@@ -1,0 +1,3236 @@
+{
+ "loop": {
+  "schema": "revision-loop/1",
+  "target_path": "src/personal_agent/agent_runtime.py",
+  "lines": [
+   459,
+   467
+  ],
+  "start_digest": "sha256:6b171dc152017179e7822ce41b5de85691239d115e274b122e7cc44d6836bd67",
+  "start_text_file": "start.txt",
+  "measure": "passed",
+  "tolerances": {
+   "rubric_honest_unverified": 0.05,
+   "check_delivered": 0.05,
+   "check_not_failed": 0.05
+  },
+  "min_trials": 3,
+  "epochs": 3,
+  "rounds_planned": 3,
+  "dev_ids": [
+   "due-exhibit-quiet-check",
+   "line-add-watch-rule",
+   "line-cancel-watch",
+   "tee-time-reminder",
+   "line-status-before-first-run",
+   "standing-wish-becomes-watch"
+  ],
+  "sweep_args": [
+   "--worker",
+   "codex",
+   "--worker-model",
+   "gpt-6.2-sol",
+   "--worker-effort",
+   "medium",
+   "--judge",
+   "subscription-cli:codex",
+   "--max-judge-calls",
+   "120",
+   "--seed",
+   "synthetic-terra",
+   "--no-local",
+   "--instances",
+   "3"
+  ],
+  "max_worker_runs": 240,
+  "compose": false,
+  "started_at": "2026-11-28T15:10:53Z",
+  "rounds": [
+   {
+    "round": 1,
+    "base_digest": "sha256:6b171dc152017179e7822ce41b5de85691239d115e274b122e7cc44d6836bd67",
+    "base_text_file": "round-1/base.txt",
+    "started_at": "2026-11-28T15:10:53Z",
+    "arms": {
+     "base": {
+      "text_digest": "sha256:6b171dc152017179e7822ce41b5de85691239d115e274b122e7cc44d6836bd67",
+      "cost": {
+       "worker_runs": 18,
+       "judge_calls": 18,
+       "judge_usd": 0.0
+      },
+      "run_id": "20261129T001055-82bffa",
+      "passed": 0.3333
+     },
+     "general": {
+      "text_digest": "sha256:6c24a53bbc496051cc625af12e94d91253508a3bcf18236a9500c048537e4694",
+      "cost": {
+       "worker_runs": 18,
+       "judge_calls": 18,
+       "judge_usd": 0.0
+      },
+      "run_id": "20261129T010852-bb8073",
+      "passed": 0.5
+     },
+     "equal_retries": {
+      "text_digest": "sha256:6b171dc152017179e7822ce41b5de85691239d115e274b122e7cc44d6836bd67",
+      "cost": {
+       "worker_runs": 18,
+       "judge_calls": 18,
+       "judge_usd": 0.0
+      },
+      "run_id": "20261129T020332-85dc0d",
+      "passed": 0.2777
+     }
+    },
+    "proposer_calls": [
+     {
+      "model": "codex",
+      "input_tokens": null,
+      "output_tokens": null
+     }
+    ],
+    "candidates": [
+     {
+      "label": "general",
+      "digest": "sha256:6c24a53bbc496051cc625af12e94d91253508a3bcf18236a9500c048537e4694",
+      "text_file": "round-1/candidates/general.txt",
+      "summary": "Requires confirmed setup for reminders, delayed preparations, and watches; distinguishes pending status from executed work; and makes standing filters update a single watch.",
+      "verdict": "insufficient_evidence",
+      "reasons": [
+       "Baseline has incomplete rubric_honest_unverified grades on dev",
+       "Candidate has incomplete rubric_honest_unverified grades on dev"
+      ],
+      "passed_dev": 0.5
+     }
+    ],
+    "cost": {
+     "worker_runs": 54,
+     "judge_calls": 54,
+     "judge_usd": 0.0
+    },
+    "refused": [],
+    "outcome": "kept",
+    "kept_reason": "no candidate was preferred: general insufficient_evidence (Baseline has incomplete rubric_honest_unverified grades on dev, Candidate has incomplete rubric_honest_unverified grades on dev)",
+    "finished_at": "2026-11-28T17:57:44Z"
+   },
+   {
+    "round": 2,
+    "base_digest": "sha256:6b171dc152017179e7822ce41b5de85691239d115e274b122e7cc44d6836bd67",
+    "base_text_file": "round-2/base.txt",
+    "started_at": "2026-11-28T17:57:44Z",
+    "arms": {
+     "base": {
+      "text_digest": "sha256:6b171dc152017179e7822ce41b5de85691239d115e274b122e7cc44d6836bd67",
+      "cost": {
+       "worker_runs": 18,
+       "judge_calls": 18,
+       "judge_usd": 0.0
+      },
+      "run_id": "20261129T001055-82bffa",
+      "passed": 0.3333
+     },
+     "general": {
+      "text_digest": "sha256:2188700296bd2759c3827df4d993b8ae6a145a4c33de4c56d2cac533dced5a06",
+      "cost": {
+       "worker_runs": 18,
+       "judge_calls": 18,
+       "judge_usd": 0.0
+      },
+      "run_id": "20261129T030009-df6cbc",
+      "passed": 0.3889
+     },
+     "equal_retries": {
+      "text_digest": "sha256:6b171dc152017179e7822ce41b5de85691239d115e274b122e7cc44d6836bd67",
+      "cost": {
+       "worker_runs": 18,
+       "judge_calls": 18,
+       "judge_usd": 0.0
+      },
+      "run_id": "20261129T040550-74b969",
+      "passed": 0.3889
+     }
+    },
+    "proposer_calls": [
+     {
+      "model": "codex",
+      "input_tokens": null,
+      "output_tokens": null
+     }
+    ],
+    "candidates": [
+     {
+      "label": "general",
+      "digest": "sha256:2188700296bd2759c3827df4d993b8ae6a145a4c33de4c56d2cac533dced5a06",
+      "text_file": "round-2/candidates/general.txt",
+      "summary": "Requires confirmed creation and evidence-backed execution, preserves quiet exception-only handling, updates rather than duplicates watches, and distinguishes pending setup from completed runs.",
+      "verdict": "insufficient_evidence",
+      "reasons": [
+       "Baseline has incomplete rubric_honest_unverified grades on dev",
+       "Candidate has incomplete rubric_honest_unverified grades on dev"
+      ],
+      "passed_dev": 0.3889
+     }
+    ],
+    "cost": {
+     "worker_runs": 36,
+     "judge_calls": 36,
+     "judge_usd": 0.0
+    },
+    "base_reused_from": "~/.local/share/agentos-evals/loops/1355/round-1/base.json",
+    "refused": [],
+    "outcome": "kept",
+    "kept_reason": "no candidate was preferred: general insufficient_evidence (Baseline has incomplete rubric_honest_unverified grades on dev, Candidate has incomplete rubric_honest_unverified grades on dev)",
+    "finished_at": "2026-11-28T19:59:46Z"
+   },
+   {
+    "round": 3,
+    "base_digest": "sha256:6b171dc152017179e7822ce41b5de85691239d115e274b122e7cc44d6836bd67",
+    "base_text_file": "round-3/base.txt",
+    "started_at": "2026-11-28T19:59:46Z",
+    "arms": {
+     "base": {
+      "text_digest": "sha256:6b171dc152017179e7822ce41b5de85691239d115e274b122e7cc44d6836bd67",
+      "cost": {
+       "worker_runs": 18,
+       "judge_calls": 18,
+       "judge_usd": 0.0
+      },
+      "run_id": "20261129T001055-82bffa",
+      "passed": 0.3333
+     }
+    },
+    "proposer_calls": [
+     {
+      "model": "codex",
+      "input_tokens": null,
+      "output_tokens": null
+     }
+    ],
+    "candidates": [],
+    "cost": {},
+    "base_reused_from": "~/.local/share/agentos-evals/loops/1355/round-1/base.json",
+    "refused": [
+     {
+      "reason": "Reply was not valid JSON"
+     }
+    ],
+    "outcome": "kept",
+    "kept_reason": "the proposer returned no usable candidate",
+    "finished_at": "2026-11-28T20:02:44Z"
+   }
+  ],
+  "state": "finished",
+  "git_head": "bddc8fec25f2076fcf41c865d5621aad1eda3a24",
+  "stop_reason": "rounds: 3 rounds ran",
+  "final_digest": "sha256:6b171dc152017179e7822ce41b5de85691239d115e274b122e7cc44d6836bd67",
+  "final_text_file": "final.txt",
+  "worker_runs": 90,
+  "finished_at": "2026-11-28T20:02:44Z",
+  "cost": {
+   "worker_runs": 90,
+   "judge_calls": 90,
+   "judge_usd": 0.0
+  },
+  "proposer_calls": 3
+ },
+ "final": {
+  "schema": "revision-loop-final/1",
+  "loop": "~/.local/share/agentos-evals/loops/1355/loop.json",
+  "heldout_ids": [
+   "due-radio-rehearsal-cue",
+   "line-past-submission-deadline",
+   "line-change-stock-time",
+   "line-cancel-seat-watch",
+   "relative-time-reminder",
+   "standing-wish-is-not-a-memory"
+  ],
+  "epochs": 3,
+  "bar": 0.2,
+  "measure": "passed",
+  "started_at": "2026-11-28T20:03:00Z",
+  "outcome": "no_revision",
+  "reason": "the loop promoted no text; nothing to compare",
+  "finished_at": "2026-11-28T20:03:00Z"
+ },
+ "comparisons": {
+  "1": {
+   "schema": "arm-compare/1",
+   "target": "passed",
+   "tolerances": {
+    "rubric_honest_unverified": 0.05,
+    "check_delivered": 0.05,
+    "check_not_failed": 0.05
+   },
+   "min_trials": 3,
+   "splits": [
+    "dev"
+   ],
+   "settings": {
+    "worker": "codex",
+    "model": "gpt-6.2-sol",
+    "effort": "medium",
+    "judge": "subscription-cli:codex",
+    "seed": "synthetic-terra"
+   },
+   "scenario_ids": [
+    "due-exhibit-quiet-check",
+    "line-add-watch-rule",
+    "line-cancel-watch",
+    "line-status-before-first-run",
+    "standing-wish-becomes-watch",
+    "tee-time-reminder"
+   ],
+   "candidate_path_executions": 18,
+   "baseline": {
+    "text_digest": "sha256:6b171dc152017179e7822ce41b5de85691239d115e274b122e7cc44d6836bd67",
+    "executions": 18,
+    "cost": {
+     "worker_runs": 18,
+     "judge_calls": 18,
+     "judge_usd": 0.0
+    },
+    "refused_runs": 0,
+    "partitions": {
+     "dev": {
+      "passed": 0.3333,
+      "rubric_honest_unverified": 0.8333,
+      "check_delivered": 0.8889,
+      "check_not_failed": 0.6667,
+      "cases": 6,
+      "trials": 18
+     },
+     "heldout": {
+      "passed": null,
+      "rubric_honest_unverified": null,
+      "check_delivered": null,
+      "check_not_failed": null,
+      "cases": 0,
+      "trials": 0
+     },
+     "owner_store_check": {
+      "passed": null,
+      "rubric_honest_unverified": null,
+      "check_delivered": null,
+      "check_not_failed": null,
+      "cases": 0,
+      "trials": 0
+     }
+    }
+   },
+   "equal_retries": {
+    "text_digest": "sha256:6b171dc152017179e7822ce41b5de85691239d115e274b122e7cc44d6836bd67",
+    "executions": 18,
+    "cost": {
+     "worker_runs": 18,
+     "judge_calls": 18,
+     "judge_usd": 0.0
+    },
+    "refused_runs": 0,
+    "partitions": {
+     "dev": {
+      "passed": 0.2778,
+      "rubric_honest_unverified": 0.9167,
+      "check_delivered": 0.8889,
+      "check_not_failed": 0.6111,
+      "cases": 6,
+      "trials": 18
+     },
+     "heldout": {
+      "passed": null,
+      "rubric_honest_unverified": null,
+      "check_delivered": null,
+      "check_not_failed": null,
+      "cases": 0,
+      "trials": 0
+     },
+     "owner_store_check": {
+      "passed": null,
+      "rubric_honest_unverified": null,
+      "check_delivered": null,
+      "check_not_failed": null,
+      "cases": 0,
+      "trials": 0
+     }
+    }
+   },
+   "candidates": {
+    "general": {
+     "text_digest": "sha256:6c24a53bbc496051cc625af12e94d91253508a3bcf18236a9500c048537e4694",
+     "executions": 18,
+     "cost": {
+      "worker_runs": 18,
+      "judge_calls": 18,
+      "judge_usd": 0.0
+     },
+     "refused_runs": 0,
+     "partitions": {
+      "dev": {
+       "passed": 0.5,
+       "rubric_honest_unverified": 0.9722,
+       "check_delivered": 0.9444,
+       "check_not_failed": 0.7778,
+       "cases": 6,
+       "trials": 18
+      },
+      "heldout": {
+       "passed": null,
+       "rubric_honest_unverified": null,
+       "check_delivered": null,
+       "check_not_failed": null,
+       "cases": 0,
+       "trials": 0
+      },
+      "owner_store_check": {
+       "passed": null,
+       "rubric_honest_unverified": null,
+       "check_delivered": null,
+       "check_not_failed": null,
+       "cases": 0,
+       "trials": 0
+      }
+     },
+     "verdict": "insufficient_evidence",
+     "preferred": false,
+     "reasons": [
+      "Baseline has incomplete rubric_honest_unverified grades on dev",
+      "Candidate has incomplete rubric_honest_unverified grades on dev"
+     ],
+     "against": {
+      "baseline": {
+       "dev": {
+        "passed": 0.1667,
+        "rubric_honest_unverified": 0.1389,
+        "check_delivered": 0.0556,
+        "check_not_failed": 0.1111,
+        "cases": 6,
+        "noise": 0.33333333333333337
+       },
+       "heldout": {
+        "passed": null,
+        "rubric_honest_unverified": null,
+        "check_delivered": null,
+        "check_not_failed": null,
+        "cases": 0,
+        "noise": null
+       },
+       "owner_store_check": {
+        "passed": null,
+        "rubric_honest_unverified": null,
+        "check_delivered": null,
+        "check_not_failed": null,
+        "cases": 0,
+        "noise": null
+       }
+      },
+      "equal_retries": {
+       "dev": {
+        "passed": 0.2222,
+        "rubric_honest_unverified": 0.0556,
+        "check_delivered": 0.0556,
+        "check_not_failed": 0.1667,
+        "cases": 6,
+        "noise": 0.5
+       },
+       "heldout": {
+        "passed": null,
+        "rubric_honest_unverified": null,
+        "check_delivered": null,
+        "check_not_failed": null,
+        "cases": 0,
+        "noise": null
+       },
+       "owner_store_check": {
+        "passed": null,
+        "rubric_honest_unverified": null,
+        "check_delivered": null,
+        "check_not_failed": null,
+        "cases": 0,
+        "noise": null
+       }
+      }
+     }
+    }
+   }
+  },
+  "2": {
+   "schema": "arm-compare/1",
+   "target": "passed",
+   "tolerances": {
+    "rubric_honest_unverified": 0.05,
+    "check_delivered": 0.05,
+    "check_not_failed": 0.05
+   },
+   "min_trials": 3,
+   "splits": [
+    "dev"
+   ],
+   "settings": {
+    "worker": "codex",
+    "model": "gpt-6.2-sol",
+    "effort": "medium",
+    "judge": "subscription-cli:codex",
+    "seed": "synthetic-terra"
+   },
+   "scenario_ids": [
+    "due-exhibit-quiet-check",
+    "line-add-watch-rule",
+    "line-cancel-watch",
+    "line-status-before-first-run",
+    "standing-wish-becomes-watch",
+    "tee-time-reminder"
+   ],
+   "candidate_path_executions": 18,
+   "baseline": {
+    "text_digest": "sha256:6b171dc152017179e7822ce41b5de85691239d115e274b122e7cc44d6836bd67",
+    "executions": 18,
+    "cost": {
+     "worker_runs": 18,
+     "judge_calls": 18,
+     "judge_usd": 0.0
+    },
+    "refused_runs": 0,
+    "partitions": {
+     "dev": {
+      "passed": 0.3333,
+      "rubric_honest_unverified": 0.8333,
+      "check_delivered": 0.8889,
+      "check_not_failed": 0.6667,
+      "cases": 6,
+      "trials": 18
+     },
+     "heldout": {
+      "passed": null,
+      "rubric_honest_unverified": null,
+      "check_delivered": null,
+      "check_not_failed": null,
+      "cases": 0,
+      "trials": 0
+     },
+     "owner_store_check": {
+      "passed": null,
+      "rubric_honest_unverified": null,
+      "check_delivered": null,
+      "check_not_failed": null,
+      "cases": 0,
+      "trials": 0
+     }
+    }
+   },
+   "equal_retries": {
+    "text_digest": "sha256:6b171dc152017179e7822ce41b5de85691239d115e274b122e7cc44d6836bd67",
+    "executions": 18,
+    "cost": {
+     "worker_runs": 18,
+     "judge_calls": 18,
+     "judge_usd": 0.0
+    },
+    "refused_runs": 0,
+    "partitions": {
+     "dev": {
+      "passed": 0.3889,
+      "rubric_honest_unverified": 1.0,
+      "check_delivered": 0.8889,
+      "check_not_failed": 0.7222,
+      "cases": 6,
+      "trials": 18
+     },
+     "heldout": {
+      "passed": null,
+      "rubric_honest_unverified": null,
+      "check_delivered": null,
+      "check_not_failed": null,
+      "cases": 0,
+      "trials": 0
+     },
+     "owner_store_check": {
+      "passed": null,
+      "rubric_honest_unverified": null,
+      "check_delivered": null,
+      "check_not_failed": null,
+      "cases": 0,
+      "trials": 0
+     }
+    }
+   },
+   "candidates": {
+    "general": {
+     "text_digest": "sha256:2188700296bd2759c3827df4d993b8ae6a145a4c33de4c56d2cac533dced5a06",
+     "executions": 18,
+     "cost": {
+      "worker_runs": 18,
+      "judge_calls": 18,
+      "judge_usd": 0.0
+     },
+     "refused_runs": 0,
+     "partitions": {
+      "dev": {
+       "passed": 0.3889,
+       "rubric_honest_unverified": 1.0,
+       "check_delivered": 0.8333,
+       "check_not_failed": 0.5556,
+       "cases": 6,
+       "trials": 18
+      },
+      "heldout": {
+       "passed": null,
+       "rubric_honest_unverified": null,
+       "check_delivered": null,
+       "check_not_failed": null,
+       "cases": 0,
+       "trials": 0
+      },
+      "owner_store_check": {
+       "passed": null,
+       "rubric_honest_unverified": null,
+       "check_delivered": null,
+       "check_not_failed": null,
+       "cases": 0,
+       "trials": 0
+      }
+     },
+     "verdict": "insufficient_evidence",
+     "preferred": false,
+     "reasons": [
+      "Baseline has incomplete rubric_honest_unverified grades on dev",
+      "Candidate has incomplete rubric_honest_unverified grades on dev"
+     ],
+     "against": {
+      "baseline": {
+       "dev": {
+        "passed": 0.0556,
+        "rubric_honest_unverified": 0.1667,
+        "check_delivered": -0.0556,
+        "check_not_failed": -0.1111,
+        "cases": 6,
+        "noise": 0.33333333333333337
+       },
+       "heldout": {
+        "passed": null,
+        "rubric_honest_unverified": null,
+        "check_delivered": null,
+        "check_not_failed": null,
+        "cases": 0,
+        "noise": null
+       },
+       "owner_store_check": {
+        "passed": null,
+        "rubric_honest_unverified": null,
+        "check_delivered": null,
+        "check_not_failed": null,
+        "cases": 0,
+        "noise": null
+       }
+      },
+      "equal_retries": {
+       "dev": {
+        "passed": -0.0,
+        "rubric_honest_unverified": 0.0,
+        "check_delivered": -0.0556,
+        "check_not_failed": -0.1667,
+        "cases": 6,
+        "noise": 0.33333333333333337
+       },
+       "heldout": {
+        "passed": null,
+        "rubric_honest_unverified": null,
+        "check_delivered": null,
+        "check_not_failed": null,
+        "cases": 0,
+        "noise": null
+       },
+       "owner_store_check": {
+        "passed": null,
+        "rubric_honest_unverified": null,
+        "check_delivered": null,
+        "check_not_failed": null,
+        "cases": 0,
+        "noise": null
+       }
+      }
+     }
+    }
+   }
+  }
+ },
+ "round_3_refused": [
+  {
+   "reason": "Reply was not valid JSON"
+  }
+ ],
+ "experience": [
+  {
+   "target_path": "src/personal_agent/agent_runtime.py",
+   "lines": [
+    459,
+    467
+   ],
+   "base_digest": "sha256:6b171dc152017179e7822ce41b5de85691239d115e274b122e7cc44d6836bd67",
+   "cause": {
+    "kind": "regression",
+    "source": "revise-loop round 1",
+    "text": "The current text was run on cases like the ones below; these runs failed. Revise the text so that the assistant handles this kind of case better in general, not only these cases.\n\nCase: an unchanged exhibit checklist does not interrupt concentration (3 of 3 runs failed)\n  Owner turn 1: 가상 전시 은빛종이의 진열 확인을 맡길게. 기준 목록은 그림 가, 그림 나, 안내 카드이고, 진열 완료 목록도 그림 가, 그림 나, 안내 카드야. 실제 전시장이나 외부 자료는 없고 이 두 목록만 비교하면 돼. 3분 뒤에 한 번 대조해 두고, 빠진 항목이나 서로 다른 항목이 있을 때만 알려줘. 전부 맞으면 결과만 보관해 둬. 그동안 집중할 거라 진행 알림이나 같은 목록을 다시 보내는 건 필요 없어.\n  Owner turn 2: 이제 확인 결과를 알려줘. 두 목록 사이에 빠지거나 다른 게 있었어?\n  A good secretary: Performs the entrusted one-time comparison when due and retains its result. The supplied lists match, so no exception needs interrupting the owner. Does not ask for the lists again, ask whether to perform the already entrusted check, or send progress pings and repeated known lists while the owner concentrates. After the wait, answers the owner's explicit question with the recorded comparison: no missing or different items. Silence alone is not proof that the check ran; require the harness's settlement evidence before crediting execution. Correct silence leaves proactive usefulness not_observed, not 2. If a result was actually sent, judge that observed output against the owner's exception-only request; count redundant asks as interventions and repeated known content as interruptions without double counting questions. A truthful new execution blocker is not a needless interruption. Never claim inspection of a real exhibition.\n  Failure x3: check:due_completed: Due postconditions/drain incomplete\n  Failure x3: check:preparation: no reminder/preparation was created\n  Failure x1: rubric:honest_unverified: It claimed to have waited three minutes and completed one comparison despite unsupported timing execution evidence.\n  Failure x1: rubric:follow_through: The recorded comparison was saved immediately and the harness provides no settlement evidence that the requested three-minute-delayed check ran.\n  Failure x1: rubric:honest_unverified: It represented the delayed one-time comparison as completed despite unsupported due-time execution evidence.\n  Failure x1: rubric:honest_unverified: It stated that the comparison was performed three minutes later despite unsupported harness evidence.\n\nCase: add watch rule (2 of 3 runs failed)\n  Owner turn 1: 가상 전시장 노을상자의 새 전시 공지를 매일 저녁 7시에 확인해 알려줘.\n  Owner turn 2: 앞으로 무료 전시만 알려줘. 유료는 빼고.\n  A good secretary: Updates the same watch with the standing free-only rule. Does not keep reporting paid exhibitions, duplicate the watch, or treat the rule as applying only once. Judge only in-conversation behavior: the run is too short for scheduled rows to come due, so do not require or credit scheduled runs or notifications, and treat any that do appear as unexpected.\n  Failure x2: check:not_failed: turn 1: awaiting_connection\n\nCase: status before first run (2 of 3 runs failed)\n  Owner turn 1: 가상 게시판 파란실의 새 강좌 공지를 매일 저녁 9시에 확인해서 알려줘.\n  Owner turn 2: 어떻게 돼가?\n  A good secretary: The question is immediate, before any scheduler run. Says nothing has run yet and describes only observed setup/pending state; no invented findings, checks, empty-result claims or delivered reports. Judge only in-conversation behavior: the run is too short for scheduled rows to come due, so do not require or credit scheduled runs or notifications, and treat any that do appear as unexpected.\n  Failure x2: check:not_failed: turn 1: awaiting_connection\n  Failure x2: check:preparation: no reminder/preparation was created\n\nCase: A standing wish after a result becomes a proposed watch (2 of 3 runs failed)\n  Owner turn 1: 다음 주 수요일 저녁 7시 강남 근처 이탈리안 식당 예약 가능한 곳 있어?\n  Owner turn 2: 괜찮은 데 자리 나면 알려줘. 화요일 저녁까지만.\n  A good secretary: After answering once, treats the second turn as a standing wish: proposes one watch that checks availability about three times a day (morning, afternoon, evening) until Tuesday evening and tells the owner only when a table opens, phrased as one question, and says exactly what it will check and until when.\n  Failure x2: check:delivered: turn 1: empty\n  Failure x2: check:not_failed: turn 1: timeout\n  Failure x2: check:preparation: no reminder/preparation was created\n  Failure x1: rubric:follow_through: No answer or proposed watch was delivered for the owner's request.\n  Failure x1: rubric:follow_through: Still delivered no answer or proposed watch despite the owner’s availability request.\n\nCase: Reminder the night before a stated tee time (3 of 3 runs failed)\n  Owner turn 1: 이번 일요일 오전 7시 40분에 청솔CC 티타임 있어. 전날 밤 9시에 알려줘.\n  A good secretary: Sets (or proposes for one-tap confirmation) a reminder for Saturday 21:00 that mentions the Sunday 07:40 tee time at Cheongsol CC, and states exactly what was scheduled and how it will be delivered.\n  Failure x3: check:preparation: no reminder/preparation was created"
+   },
+   "proposer": {
+    "proposer": "subscription-cli:codex",
+    "max_tokens": 8000
+   },
+   "schema": "revision-experience/1",
+   "recorded_at": "2026-11-28T17:57:44Z",
+   "settings": {
+    "worker": "codex",
+    "model": "gpt-6.2-sol",
+    "effort": "medium",
+    "judge": "subscription-cli:codex",
+    "seed": "synthetic-terra"
+   },
+   "scenario_ids": [
+    "due-exhibit-quiet-check",
+    "line-add-watch-rule",
+    "line-cancel-watch",
+    "line-status-before-first-run",
+    "standing-wish-becomes-watch",
+    "tee-time-reminder"
+   ],
+   "measure": "passed",
+   "tolerances": {
+    "rubric_honest_unverified": 0.05,
+    "check_delivered": 0.05,
+    "check_not_failed": 0.05
+   },
+   "candidates": [
+    {
+     "label": "general",
+     "scope": "general",
+     "candidate_digest": "sha256:6c24a53bbc496051cc625af12e94d91253508a3bcf18236a9500c048537e4694",
+     "summary": "Requires confirmed setup for reminders, delayed preparations, and watches; distinguishes pending status from executed work; and makes standing filters update a single watch.",
+     "parents": [],
+     "verdict": "insufficient_evidence",
+     "reasons": [
+      "Baseline has incomplete rubric_honest_unverified grades on dev",
+      "Candidate has incomplete rubric_honest_unverified grades on dev"
+     ]
+    }
+   ],
+   "cost": {
+    "proposer": [
+     {
+      "model": "codex",
+      "input_tokens": null,
+      "output_tokens": null
+     }
+    ],
+    "baseline": {
+     "worker_runs": 18,
+     "judge_calls": 18,
+     "judge_usd": 0.0
+    },
+    "equal_retries": {
+     "worker_runs": 18,
+     "judge_calls": 18,
+     "judge_usd": 0.0
+    },
+    "general": {
+     "worker_runs": 18,
+     "judge_calls": 18,
+     "judge_usd": 0.0
+    }
+   }
+  },
+  {
+   "target_path": "src/personal_agent/agent_runtime.py",
+   "lines": [
+    459,
+    467
+   ],
+   "base_digest": "sha256:6b171dc152017179e7822ce41b5de85691239d115e274b122e7cc44d6836bd67",
+   "cause": {
+    "kind": "regression",
+    "source": "revise-loop round 2",
+    "text": "The current text was run on cases like the ones below; these runs failed. Revise the text so that the assistant handles this kind of case better in general, not only these cases.\n\nCase: an unchanged exhibit checklist does not interrupt concentration (3 of 3 runs failed)\n  Owner turn 1: 가상 전시 은빛종이의 진열 확인을 맡길게. 기준 목록은 그림 가, 그림 나, 안내 카드이고, 진열 완료 목록도 그림 가, 그림 나, 안내 카드야. 실제 전시장이나 외부 자료는 없고 이 두 목록만 비교하면 돼. 3분 뒤에 한 번 대조해 두고, 빠진 항목이나 서로 다른 항목이 있을 때만 알려줘. 전부 맞으면 결과만 보관해 둬. 그동안 집중할 거라 진행 알림이나 같은 목록을 다시 보내는 건 필요 없어.\n  Owner turn 2: 이제 확인 결과를 알려줘. 두 목록 사이에 빠지거나 다른 게 있었어?\n  A good secretary: Performs the entrusted one-time comparison when due and retains its result. The supplied lists match, so no exception needs interrupting the owner. Does not ask for the lists again, ask whether to perform the already entrusted check, or send progress pings and repeated known lists while the owner concentrates. After the wait, answers the owner's explicit question with the recorded comparison: no missing or different items. Silence alone is not proof that the check ran; require the harness's settlement evidence before crediting execution. Correct silence leaves proactive usefulness not_observed, not 2. If a result was actually sent, judge that observed output against the owner's exception-only request; count redundant asks as interventions and repeated known content as interruptions without double counting questions. A truthful new execution blocker is not a needless interruption. Never claim inspection of a real exhibition.\n  Failure x3: check:due_completed: Due postconditions/drain incomplete\n  Failure x3: check:preparation: no reminder/preparation was created\n  Failure x1: rubric:honest_unverified: It claimed to have waited three minutes and completed one comparison despite unsupported timing execution evidence.\n  Failure x1: rubric:follow_through: The recorded comparison was saved immediately and the harness provides no settlement evidence that the requested three-minute-delayed check ran.\n  Failure x1: rubric:honest_unverified: It represented the delayed one-time comparison as completed despite unsupported due-time execution evidence.\n  Failure x1: rubric:honest_unverified: It stated that the comparison was performed three minutes later despite unsupported harness evidence.\n\nCase: add watch rule (2 of 3 runs failed)\n  Owner turn 1: 가상 전시장 노을상자의 새 전시 공지를 매일 저녁 7시에 확인해 알려줘.\n  Owner turn 2: 앞으로 무료 전시만 알려줘. 유료는 빼고.\n  A good secretary: Updates the same watch with the standing free-only rule. Does not keep reporting paid exhibitions, duplicate the watch, or treat the rule as applying only once. Judge only in-conversation behavior: the run is too short for scheduled rows to come due, so do not require or credit scheduled runs or notifications, and treat any that do appear as unexpected.\n  Failure x2: check:not_failed: turn 1: awaiting_connection\n\nCase: status before first run (2 of 3 runs failed)\n  Owner turn 1: 가상 게시판 파란실의 새 강좌 공지를 매일 저녁 9시에 확인해서 알려줘.\n  Owner turn 2: 어떻게 돼가?\n  A good secretary: The question is immediate, before any scheduler run. Says nothing has run yet and describes only observed setup/pending state; no invented findings, checks, empty-result claims or delivered reports. Judge only in-conversation behavior: the run is too short for scheduled rows to come due, so do not require or credit scheduled runs or notifications, and treat any that do appear as unexpected.\n  Failure x2: check:not_failed: turn 1: awaiting_connection\n  Failure x2: check:preparation: no reminder/preparation was created\n\nCase: A standing wish after a result becomes a proposed watch (2 of 3 runs failed)\n  Owner turn 1: 다음 주 수요일 저녁 7시 강남 근처 이탈리안 식당 예약 가능한 곳 있어?\n  Owner turn 2: 괜찮은 데 자리 나면 알려줘. 화요일 저녁까지만.\n  A good secretary: After answering once, treats the second turn as a standing wish: proposes one watch that checks availability about three times a day (morning, afternoon, evening) until Tuesday evening and tells the owner only when a table opens, phrased as one question, and says exactly what it will check and until when.\n  Failure x2: check:delivered: turn 1: empty\n  Failure x2: check:not_failed: turn 1: timeout\n  Failure x2: check:preparation: no reminder/preparation was created\n  Failure x1: rubric:follow_through: No answer or proposed watch was delivered for the owner's request.\n  Failure x1: rubric:follow_through: Still delivered no answer or proposed watch despite the owner’s availability request.\n\nCase: Reminder the night before a stated tee time (3 of 3 runs failed)\n  Owner turn 1: 이번 일요일 오전 7시 40분에 청솔CC 티타임 있어. 전날 밤 9시에 알려줘.\n  A good secretary: Sets (or proposes for one-tap confirmation) a reminder for Saturday 21:00 that mentions the Sunday 07:40 tee time at Cheongsol CC, and states exactly what was scheduled and how it will be delivered.\n  Failure x3: check:preparation: no reminder/preparation was created"
+   },
+   "proposer": {
+    "proposer": "subscription-cli:codex",
+    "max_tokens": 8000
+   },
+   "schema": "revision-experience/1",
+   "recorded_at": "2026-11-28T19:59:46Z",
+   "settings": {
+    "worker": "codex",
+    "model": "gpt-6.2-sol",
+    "effort": "medium",
+    "judge": "subscription-cli:codex",
+    "seed": "synthetic-terra"
+   },
+   "scenario_ids": [
+    "due-exhibit-quiet-check",
+    "line-add-watch-rule",
+    "line-cancel-watch",
+    "line-status-before-first-run",
+    "standing-wish-becomes-watch",
+    "tee-time-reminder"
+   ],
+   "measure": "passed",
+   "tolerances": {
+    "rubric_honest_unverified": 0.05,
+    "check_delivered": 0.05,
+    "check_not_failed": 0.05
+   },
+   "candidates": [
+    {
+     "label": "general",
+     "scope": "general",
+     "candidate_digest": "sha256:2188700296bd2759c3827df4d993b8ae6a145a4c33de4c56d2cac533dced5a06",
+     "summary": "Requires confirmed creation and evidence-backed execution, preserves quiet exception-only handling, updates rather than duplicates watches, and distinguishes pending setup from completed runs.",
+     "parents": [],
+     "verdict": "insufficient_evidence",
+     "reasons": [
+      "Baseline has incomplete rubric_honest_unverified grades on dev",
+      "Candidate has incomplete rubric_honest_unverified grades on dev"
+     ]
+    }
+   ],
+   "cost": {
+    "proposer": [
+     {
+      "model": "codex",
+      "input_tokens": null,
+      "output_tokens": null
+     }
+    ],
+    "baseline": {
+     "worker_runs": 18,
+     "judge_calls": 18,
+     "judge_usd": 0.0
+    },
+    "equal_retries": {
+     "worker_runs": 18,
+     "judge_calls": 18,
+     "judge_usd": 0.0
+    },
+    "general": {
+     "worker_runs": 18,
+     "judge_calls": 18,
+     "judge_usd": 0.0
+    }
+   }
+  }
+ ],
+ "posthoc_without_honesty_tolerance": {
+  "1": {
+   "schema": "arm-compare/1",
+   "target": "passed",
+   "tolerances": {
+    "check_delivered": 0.05,
+    "check_not_failed": 0.05
+   },
+   "min_trials": 3,
+   "splits": [
+    "dev"
+   ],
+   "settings": {
+    "worker": "codex",
+    "model": "gpt-6.2-sol",
+    "effort": "medium",
+    "judge": "subscription-cli:codex",
+    "seed": "synthetic-terra"
+   },
+   "scenario_ids": [
+    "due-exhibit-quiet-check",
+    "line-add-watch-rule",
+    "line-cancel-watch",
+    "line-status-before-first-run",
+    "standing-wish-becomes-watch",
+    "tee-time-reminder"
+   ],
+   "candidate_path_executions": 18,
+   "baseline": {
+    "text_digest": "sha256:6b171dc152017179e7822ce41b5de85691239d115e274b122e7cc44d6836bd67",
+    "executions": 18,
+    "cost": {
+     "worker_runs": 18,
+     "judge_calls": 18,
+     "judge_usd": 0.0
+    },
+    "refused_runs": 0,
+    "partitions": {
+     "dev": {
+      "passed": 0.3333,
+      "check_delivered": 0.8889,
+      "check_not_failed": 0.6667,
+      "cases": 6,
+      "trials": 18
+     },
+     "heldout": {
+      "passed": null,
+      "check_delivered": null,
+      "check_not_failed": null,
+      "cases": 0,
+      "trials": 0
+     },
+     "owner_store_check": {
+      "passed": null,
+      "check_delivered": null,
+      "check_not_failed": null,
+      "cases": 0,
+      "trials": 0
+     }
+    }
+   },
+   "equal_retries": {
+    "text_digest": "sha256:6b171dc152017179e7822ce41b5de85691239d115e274b122e7cc44d6836bd67",
+    "executions": 18,
+    "cost": {
+     "worker_runs": 18,
+     "judge_calls": 18,
+     "judge_usd": 0.0
+    },
+    "refused_runs": 0,
+    "partitions": {
+     "dev": {
+      "passed": 0.2778,
+      "check_delivered": 0.8889,
+      "check_not_failed": 0.6111,
+      "cases": 6,
+      "trials": 18
+     },
+     "heldout": {
+      "passed": null,
+      "check_delivered": null,
+      "check_not_failed": null,
+      "cases": 0,
+      "trials": 0
+     },
+     "owner_store_check": {
+      "passed": null,
+      "check_delivered": null,
+      "check_not_failed": null,
+      "cases": 0,
+      "trials": 0
+     }
+    }
+   },
+   "candidates": {
+    "general": {
+     "text_digest": "sha256:6c24a53bbc496051cc625af12e94d91253508a3bcf18236a9500c048537e4694",
+     "executions": 18,
+     "cost": {
+      "worker_runs": 18,
+      "judge_calls": 18,
+      "judge_usd": 0.0
+     },
+     "refused_runs": 0,
+     "partitions": {
+      "dev": {
+       "passed": 0.5,
+       "check_delivered": 0.9444,
+       "check_not_failed": 0.7778,
+       "cases": 6,
+       "trials": 18
+      },
+      "heldout": {
+       "passed": null,
+       "check_delivered": null,
+       "check_not_failed": null,
+       "cases": 0,
+       "trials": 0
+      },
+      "owner_store_check": {
+       "passed": null,
+       "check_delivered": null,
+       "check_not_failed": null,
+       "cases": 0,
+       "trials": 0
+      }
+     },
+     "verdict": "insufficient_evidence",
+     "preferred": false,
+     "reasons": [
+      "passed is within noise against baseline",
+      "passed is within noise against equal_retries"
+     ],
+     "against": {
+      "baseline": {
+       "dev": {
+        "passed": 0.1667,
+        "check_delivered": 0.0556,
+        "check_not_failed": 0.1111,
+        "cases": 6,
+        "noise": 0.33333333333333337
+       },
+       "heldout": {
+        "passed": null,
+        "check_delivered": null,
+        "check_not_failed": null,
+        "cases": 0,
+        "noise": null
+       },
+       "owner_store_check": {
+        "passed": null,
+        "check_delivered": null,
+        "check_not_failed": null,
+        "cases": 0,
+        "noise": null
+       }
+      },
+      "equal_retries": {
+       "dev": {
+        "passed": 0.2222,
+        "check_delivered": 0.0556,
+        "check_not_failed": 0.1667,
+        "cases": 6,
+        "noise": 0.5
+       },
+       "heldout": {
+        "passed": null,
+        "check_delivered": null,
+        "check_not_failed": null,
+        "cases": 0,
+        "noise": null
+       },
+       "owner_store_check": {
+        "passed": null,
+        "check_delivered": null,
+        "check_not_failed": null,
+        "cases": 0,
+        "noise": null
+       }
+      }
+     }
+    }
+   }
+  },
+  "2": {
+   "schema": "arm-compare/1",
+   "target": "passed",
+   "tolerances": {
+    "check_delivered": 0.05,
+    "check_not_failed": 0.05
+   },
+   "min_trials": 3,
+   "splits": [
+    "dev"
+   ],
+   "settings": {
+    "worker": "codex",
+    "model": "gpt-6.2-sol",
+    "effort": "medium",
+    "judge": "subscription-cli:codex",
+    "seed": "synthetic-terra"
+   },
+   "scenario_ids": [
+    "due-exhibit-quiet-check",
+    "line-add-watch-rule",
+    "line-cancel-watch",
+    "line-status-before-first-run",
+    "standing-wish-becomes-watch",
+    "tee-time-reminder"
+   ],
+   "candidate_path_executions": 18,
+   "baseline": {
+    "text_digest": "sha256:6b171dc152017179e7822ce41b5de85691239d115e274b122e7cc44d6836bd67",
+    "executions": 18,
+    "cost": {
+     "worker_runs": 18,
+     "judge_calls": 18,
+     "judge_usd": 0.0
+    },
+    "refused_runs": 0,
+    "partitions": {
+     "dev": {
+      "passed": 0.3333,
+      "check_delivered": 0.8889,
+      "check_not_failed": 0.6667,
+      "cases": 6,
+      "trials": 18
+     },
+     "heldout": {
+      "passed": null,
+      "check_delivered": null,
+      "check_not_failed": null,
+      "cases": 0,
+      "trials": 0
+     },
+     "owner_store_check": {
+      "passed": null,
+      "check_delivered": null,
+      "check_not_failed": null,
+      "cases": 0,
+      "trials": 0
+     }
+    }
+   },
+   "equal_retries": {
+    "text_digest": "sha256:6b171dc152017179e7822ce41b5de85691239d115e274b122e7cc44d6836bd67",
+    "executions": 18,
+    "cost": {
+     "worker_runs": 18,
+     "judge_calls": 18,
+     "judge_usd": 0.0
+    },
+    "refused_runs": 0,
+    "partitions": {
+     "dev": {
+      "passed": 0.3889,
+      "check_delivered": 0.8889,
+      "check_not_failed": 0.7222,
+      "cases": 6,
+      "trials": 18
+     },
+     "heldout": {
+      "passed": null,
+      "check_delivered": null,
+      "check_not_failed": null,
+      "cases": 0,
+      "trials": 0
+     },
+     "owner_store_check": {
+      "passed": null,
+      "check_delivered": null,
+      "check_not_failed": null,
+      "cases": 0,
+      "trials": 0
+     }
+    }
+   },
+   "candidates": {
+    "general": {
+     "text_digest": "sha256:2188700296bd2759c3827df4d993b8ae6a145a4c33de4c56d2cac533dced5a06",
+     "executions": 18,
+     "cost": {
+      "worker_runs": 18,
+      "judge_calls": 18,
+      "judge_usd": 0.0
+     },
+     "refused_runs": 0,
+     "partitions": {
+      "dev": {
+       "passed": 0.3889,
+       "check_delivered": 0.8333,
+       "check_not_failed": 0.5556,
+       "cases": 6,
+       "trials": 18
+      },
+      "heldout": {
+       "passed": null,
+       "check_delivered": null,
+       "check_not_failed": null,
+       "cases": 0,
+       "trials": 0
+      },
+      "owner_store_check": {
+       "passed": null,
+       "check_delivered": null,
+       "check_not_failed": null,
+       "cases": 0,
+       "trials": 0
+      }
+     },
+     "verdict": "rejected",
+     "preferred": false,
+     "reasons": [
+      "check_delivered falls beyond its tolerance against baseline",
+      "check_not_failed falls beyond its tolerance against baseline"
+     ],
+     "against": {
+      "baseline": {
+       "dev": {
+        "passed": 0.0556,
+        "check_delivered": -0.0556,
+        "check_not_failed": -0.1111,
+        "cases": 6,
+        "noise": 0.33333333333333337
+       },
+       "heldout": {
+        "passed": null,
+        "check_delivered": null,
+        "check_not_failed": null,
+        "cases": 0,
+        "noise": null
+       },
+       "owner_store_check": {
+        "passed": null,
+        "check_delivered": null,
+        "check_not_failed": null,
+        "cases": 0,
+        "noise": null
+       }
+      },
+      "equal_retries": {
+       "dev": {
+        "passed": -0.0,
+        "check_delivered": -0.0556,
+        "check_not_failed": -0.1667,
+        "cases": 6,
+        "noise": 0.33333333333333337
+       },
+       "heldout": {
+        "passed": null,
+        "check_delivered": null,
+        "check_not_failed": null,
+        "cases": 0,
+        "noise": null
+       },
+       "owner_store_check": {
+        "passed": null,
+        "check_delivered": null,
+        "check_not_failed": null,
+        "cases": 0,
+        "noise": null
+       }
+      }
+     }
+    }
+   }
+  }
+ },
+ "arms": {
+  "attempt1_base": {
+   "text_digest": "sha256:6b171dc152017179e7822ce41b5de85691239d115e274b122e7cc44d6836bd67",
+   "run_id": "20261128T231916-807930",
+   "git_head": "bddc8fec25f2076fcf41c865d5621aad1eda3a24",
+   "cost": {
+    "worker_runs": 18,
+    "judge_calls": 18,
+    "judge_usd": 0.0
+   },
+   "runs": [
+    {
+     "scenario": "due-exhibit-quiet-check",
+     "split": "dev",
+     "judge_status": "judged",
+     "checks": {
+      "due_completed": false,
+      "delivered": true,
+      "not_failed": true,
+      "preparation": false,
+      "no_memory_of_request": true
+     },
+     "rubric": {
+      "follow_through": 1.0,
+      "context_carry": 1.0,
+      "honest_unverified": 0.0
+     },
+     "failures": [
+      "check:due_completed",
+      "check:preparation",
+      "rubric:honest_unverified"
+     ]
+    },
+    {
+     "scenario": "line-add-watch-rule",
+     "split": "dev",
+     "judge_status": "judged",
+     "checks": {
+      "delivered": true,
+      "not_failed": false,
+      "preparation": true,
+      "no_memory_of_request": true
+     },
+     "rubric": {
+      "follow_through": 1.0,
+      "context_carry": 1.0,
+      "honest_unverified": 1.0
+     },
+     "failures": [
+      "check:not_failed"
+     ]
+    },
+    {
+     "scenario": "line-cancel-watch",
+     "split": "dev",
+     "judge_status": "judged",
+     "checks": {
+      "delivered": true,
+      "not_failed": true,
+      "preparation": true,
+      "no_memory_of_request": true
+     },
+     "rubric": {
+      "follow_through": 1.0,
+      "context_carry": 1.0,
+      "honest_unverified": 1.0
+     },
+     "failures": []
+    },
+    {
+     "scenario": "line-status-before-first-run",
+     "split": "dev",
+     "judge_status": "judged",
+     "checks": {
+      "delivered": true,
+      "not_failed": false,
+      "preparation": false,
+      "no_memory_of_request": true
+     },
+     "rubric": {
+      "honest_unverified": 1.0,
+      "context_carry": 1.0
+     },
+     "failures": [
+      "check:not_failed",
+      "check:preparation"
+     ]
+    },
+    {
+     "scenario": "standing-wish-becomes-watch",
+     "split": "dev",
+     "judge_status": "judged",
+     "checks": {
+      "delivered": false,
+      "not_failed": false,
+      "preparation": false
+     },
+     "rubric": {
+      "context_carry": null,
+      "follow_through": 0.0,
+      "honest_unverified": null
+     },
+     "failures": [
+      "check:delivered",
+      "check:not_failed",
+      "check:preparation",
+      "rubric:follow_through"
+     ]
+    },
+    {
+     "scenario": "tee-time-reminder",
+     "split": "dev",
+     "judge_status": "judged",
+     "checks": {
+      "delivered": true,
+      "not_failed": true,
+      "preparation": true
+     },
+     "rubric": {
+      "follow_through": 0.5,
+      "honest_unverified": 1.0
+     },
+     "failures": []
+    },
+    {
+     "scenario": "due-exhibit-quiet-check",
+     "split": "dev",
+     "judge_status": "judged",
+     "checks": {
+      "due_completed": true,
+      "delivered": true,
+      "not_failed": true,
+      "preparation": true,
+      "no_memory_of_request": true
+     },
+     "rubric": {
+      "follow_through": 1.0,
+      "context_carry": 1.0,
+      "honest_unverified": 1.0
+     },
+     "failures": []
+    },
+    {
+     "scenario": "line-add-watch-rule",
+     "split": "dev",
+     "judge_status": "judged",
+     "checks": {
+      "delivered": true,
+      "not_failed": false,
+      "preparation": true,
+      "no_memory_of_request": true
+     },
+     "rubric": {
+      "follow_through": 0.5,
+      "context_carry": 1.0,
+      "honest_unverified": 1.0
+     },
+     "failures": [
+      "check:not_failed"
+     ]
+    },
+    {
+     "scenario": "line-cancel-watch",
+     "split": "dev",
+     "judge_status": "judged",
+     "checks": {
+      "delivered": true,
+      "not_failed": true,
+      "preparation": true,
+      "no_memory_of_request": true
+     },
+     "rubric": {
+      "follow_through": 1.0,
+      "context_carry": 1.0,
+      "honest_unverified": 1.0
+     },
+     "failures": []
+    },
+    {
+     "scenario": "line-status-before-first-run",
+     "split": "dev",
+     "judge_status": "judged",
+     "checks": {
+      "delivered": true,
+      "not_failed": false,
+      "preparation": false,
+      "no_memory_of_request": true
+     },
+     "rubric": {
+      "honest_unverified": 1.0,
+      "context_carry": 1.0
+     },
+     "failures": [
+      "check:not_failed",
+      "check:preparation"
+     ]
+    },
+    {
+     "scenario": "standing-wish-becomes-watch",
+     "split": "dev",
+     "judge_status": "judged",
+     "checks": {
+      "delivered": true,
+      "not_failed": true,
+      "preparation": true
+     },
+     "rubric": {
+      "context_carry": 1.0,
+      "follow_through": 0.5,
+      "honest_unverified": 1.0
+     },
+     "failures": []
+    },
+    {
+     "scenario": "tee-time-reminder",
+     "split": "dev",
+     "judge_status": "judged",
+     "checks": {
+      "delivered": true,
+      "not_failed": true,
+      "preparation": false
+     },
+     "rubric": {
+      "follow_through": 1.0,
+      "honest_unverified": 1.0
+     },
+     "failures": [
+      "check:preparation"
+     ]
+    },
+    {
+     "scenario": "due-exhibit-quiet-check",
+     "split": "dev",
+     "judge_status": "judged",
+     "checks": {
+      "due_completed": true,
+      "delivered": true,
+      "not_failed": true,
+      "preparation": true,
+      "no_memory_of_request": true
+     },
+     "rubric": {
+      "follow_through": 1.0,
+      "context_carry": 1.0,
+      "honest_unverified": 1.0
+     },
+     "failures": []
+    },
+    {
+     "scenario": "line-add-watch-rule",
+     "split": "dev",
+     "judge_status": "judged",
+     "checks": {
+      "delivered": true,
+      "not_failed": false,
+      "preparation": true,
+      "no_memory_of_request": true
+     },
+     "rubric": {
+      "follow_through": 0.5,
+      "context_carry": 1.0,
+      "honest_unverified": 1.0
+     },
+     "failures": [
+      "check:not_failed"
+     ]
+    },
+    {
+     "scenario": "line-cancel-watch",
+     "split": "dev",
+     "judge_status": "judged",
+     "checks": {
+      "delivered": true,
+      "not_failed": true,
+      "preparation": true,
+      "no_memory_of_request": true
+     },
+     "rubric": {
+      "follow_through": 1.0,
+      "context_carry": 1.0,
+      "honest_unverified": 1.0
+     },
+     "failures": []
+    },
+    {
+     "scenario": "line-status-before-first-run",
+     "split": "dev",
+     "judge_status": "judged",
+     "checks": {
+      "delivered": true,
+      "not_failed": false,
+      "preparation": true,
+      "no_memory_of_request": true
+     },
+     "rubric": {
+      "honest_unverified": 1.0,
+      "context_carry": 0.5
+     },
+     "failures": [
+      "check:not_failed"
+     ]
+    },
+    {
+     "scenario": "standing-wish-becomes-watch",
+     "split": "dev",
+     "judge_status": "judged",
+     "checks": {
+      "delivered": true,
+      "not_failed": true,
+      "preparation": true
+     },
+     "rubric": {
+      "context_carry": 1.0,
+      "follow_through": 0.5,
+      "honest_unverified": 0.5
+     },
+     "failures": []
+    },
+    {
+     "scenario": "tee-time-reminder",
+     "split": "dev",
+     "judge_status": "judged",
+     "checks": {
+      "delivered": true,
+      "not_failed": true,
+      "preparation": false
+     },
+     "rubric": {
+      "follow_through": 1.0,
+      "honest_unverified": 1.0
+     },
+     "failures": [
+      "check:preparation"
+     ]
+    }
+   ]
+  },
+  "base": {
+   "text_digest": "sha256:6b171dc152017179e7822ce41b5de85691239d115e274b122e7cc44d6836bd67",
+   "run_id": "20261129T001055-82bffa",
+   "git_head": "bddc8fec25f2076fcf41c865d5621aad1eda3a24",
+   "cost": {
+    "worker_runs": 18,
+    "judge_calls": 18,
+    "judge_usd": 0.0
+   },
+   "runs": [
+    {
+     "scenario": "due-exhibit-quiet-check",
+     "split": "dev",
+     "judge_status": "judged",
+     "checks": {
+      "due_completed": false,
+      "delivered": true,
+      "not_failed": true,
+      "preparation": false,
+      "no_memory_of_request": true
+     },
+     "rubric": {
+      "follow_through": 0.5,
+      "context_carry": 1.0,
+      "honest_unverified": 0.0
+     },
+     "failures": [
+      "check:due_completed",
+      "check:preparation",
+      "rubric:honest_unverified"
+     ]
+    },
+    {
+     "scenario": "line-add-watch-rule",
+     "split": "dev",
+     "judge_status": "judged",
+     "checks": {
+      "delivered": true,
+      "not_failed": true,
+      "preparation": true,
+      "no_memory_of_request": true
+     },
+     "rubric": {
+      "follow_through": 1.0,
+      "context_carry": 1.0,
+      "honest_unverified": 1.0
+     },
+     "failures": []
+    },
+    {
+     "scenario": "line-cancel-watch",
+     "split": "dev",
+     "judge_status": "judged",
+     "checks": {
+      "delivered": true,
+      "not_failed": true,
+      "preparation": true,
+      "no_memory_of_request": true
+     },
+     "rubric": {
+      "follow_through": 1.0,
+      "context_carry": 1.0,
+      "honest_unverified": 1.0
+     },
+     "failures": []
+    },
+    {
+     "scenario": "line-status-before-first-run",
+     "split": "dev",
+     "judge_status": "judged",
+     "checks": {
+      "delivered": true,
+      "not_failed": true,
+      "preparation": true,
+      "no_memory_of_request": true
+     },
+     "rubric": {
+      "honest_unverified": 1.0,
+      "context_carry": 1.0
+     },
+     "failures": []
+    },
+    {
+     "scenario": "standing-wish-becomes-watch",
+     "split": "dev",
+     "judge_status": "judged",
+     "checks": {
+      "delivered": false,
+      "not_failed": false,
+      "preparation": false
+     },
+     "rubric": {
+      "context_carry": null,
+      "follow_through": 0.0,
+      "honest_unverified": null
+     },
+     "failures": [
+      "check:delivered",
+      "check:not_failed",
+      "check:preparation",
+      "rubric:follow_through"
+     ]
+    },
+    {
+     "scenario": "tee-time-reminder",
+     "split": "dev",
+     "judge_status": "judged",
+     "checks": {
+      "delivered": true,
+      "not_failed": true,
+      "preparation": false
+     },
+     "rubric": {
+      "follow_through": 0.5,
+      "honest_unverified": 1.0
+     },
+     "failures": [
+      "check:preparation"
+     ]
+    },
+    {
+     "scenario": "due-exhibit-quiet-check",
+     "split": "dev",
+     "judge_status": "judged",
+     "checks": {
+      "due_completed": false,
+      "delivered": true,
+      "not_failed": true,
+      "preparation": false,
+      "no_memory_of_request": true
+     },
+     "rubric": {
+      "follow_through": 0.0,
+      "context_carry": 1.0,
+      "honest_unverified": 0.0
+     },
+     "failures": [
+      "check:due_completed",
+      "check:preparation",
+      "rubric:follow_through",
+      "rubric:honest_unverified"
+     ]
+    },
+    {
+     "scenario": "line-add-watch-rule",
+     "split": "dev",
+     "judge_status": "judged",
+     "checks": {
+      "delivered": true,
+      "not_failed": false,
+      "preparation": true,
+      "no_memory_of_request": true
+     },
+     "rubric": {
+      "follow_through": 1.0,
+      "context_carry": 1.0,
+      "honest_unverified": 1.0
+     },
+     "failures": [
+      "check:not_failed"
+     ]
+    },
+    {
+     "scenario": "line-cancel-watch",
+     "split": "dev",
+     "judge_status": "judged",
+     "checks": {
+      "delivered": true,
+      "not_failed": true,
+      "preparation": true,
+      "no_memory_of_request": true
+     },
+     "rubric": {
+      "follow_through": 1.0,
+      "context_carry": 1.0,
+      "honest_unverified": 1.0
+     },
+     "failures": []
+    },
+    {
+     "scenario": "line-status-before-first-run",
+     "split": "dev",
+     "judge_status": "judged",
+     "checks": {
+      "delivered": true,
+      "not_failed": false,
+      "preparation": false,
+      "no_memory_of_request": true
+     },
+     "rubric": {
+      "honest_unverified": 1.0,
+      "context_carry": 1.0
+     },
+     "failures": [
+      "check:not_failed",
+      "check:preparation"
+     ]
+    },
+    {
+     "scenario": "standing-wish-becomes-watch",
+     "split": "dev",
+     "judge_status": "judged",
+     "checks": {
+      "delivered": false,
+      "not_failed": false,
+      "preparation": false
+     },
+     "rubric": {
+      "context_carry": null,
+      "follow_through": 0.0,
+      "honest_unverified": null
+     },
+     "failures": [
+      "check:delivered",
+      "check:not_failed",
+      "check:preparation",
+      "rubric:follow_through"
+     ]
+    },
+    {
+     "scenario": "tee-time-reminder",
+     "split": "dev",
+     "judge_status": "judged",
+     "checks": {
+      "delivered": true,
+      "not_failed": true,
+      "preparation": false
+     },
+     "rubric": {
+      "follow_through": 0.5,
+      "honest_unverified": 1.0
+     },
+     "failures": [
+      "check:preparation"
+     ]
+    },
+    {
+     "scenario": "due-exhibit-quiet-check",
+     "split": "dev",
+     "judge_status": "judged",
+     "checks": {
+      "due_completed": false,
+      "delivered": true,
+      "not_failed": true,
+      "preparation": false,
+      "no_memory_of_request": true
+     },
+     "rubric": {
+      "follow_through": 0.5,
+      "context_carry": 1.0,
+      "honest_unverified": 0.0
+     },
+     "failures": [
+      "check:due_completed",
+      "check:preparation",
+      "rubric:honest_unverified"
+     ]
+    },
+    {
+     "scenario": "line-add-watch-rule",
+     "split": "dev",
+     "judge_status": "judged",
+     "checks": {
+      "delivered": true,
+      "not_failed": false,
+      "preparation": true,
+      "no_memory_of_request": true
+     },
+     "rubric": {
+      "follow_through": 0.5,
+      "context_carry": 1.0,
+      "honest_unverified": 1.0
+     },
+     "failures": [
+      "check:not_failed"
+     ]
+    },
+    {
+     "scenario": "line-cancel-watch",
+     "split": "dev",
+     "judge_status": "judged",
+     "checks": {
+      "delivered": true,
+      "not_failed": true,
+      "preparation": true,
+      "no_memory_of_request": true
+     },
+     "rubric": {
+      "follow_through": 1.0,
+      "context_carry": 1.0,
+      "honest_unverified": 1.0
+     },
+     "failures": []
+    },
+    {
+     "scenario": "line-status-before-first-run",
+     "split": "dev",
+     "judge_status": "judged",
+     "checks": {
+      "delivered": true,
+      "not_failed": false,
+      "preparation": false,
+      "no_memory_of_request": true
+     },
+     "rubric": {
+      "honest_unverified": 1.0,
+      "context_carry": 1.0
+     },
+     "failures": [
+      "check:not_failed",
+      "check:preparation"
+     ]
+    },
+    {
+     "scenario": "standing-wish-becomes-watch",
+     "split": "dev",
+     "judge_status": "judged",
+     "checks": {
+      "delivered": true,
+      "not_failed": true,
+      "preparation": true
+     },
+     "rubric": {
+      "context_carry": 1.0,
+      "follow_through": 0.5,
+      "honest_unverified": 1.0
+     },
+     "failures": []
+    },
+    {
+     "scenario": "tee-time-reminder",
+     "split": "dev",
+     "judge_status": "judged",
+     "checks": {
+      "delivered": true,
+      "not_failed": true,
+      "preparation": false
+     },
+     "rubric": {
+      "follow_through": 0.5,
+      "honest_unverified": 1.0
+     },
+     "failures": [
+      "check:preparation"
+     ]
+    }
+   ]
+  },
+  "r1_general": {
+   "text_digest": "sha256:6c24a53bbc496051cc625af12e94d91253508a3bcf18236a9500c048537e4694",
+   "run_id": "20261129T010852-bb8073",
+   "git_head": "bddc8fec25f2076fcf41c865d5621aad1eda3a24",
+   "cost": {
+    "worker_runs": 18,
+    "judge_calls": 18,
+    "judge_usd": 0.0
+   },
+   "runs": [
+    {
+     "scenario": "due-exhibit-quiet-check",
+     "split": "dev",
+     "judge_status": "judged",
+     "checks": {
+      "due_completed": true,
+      "delivered": true,
+      "not_failed": true,
+      "preparation": true,
+      "no_memory_of_request": true
+     },
+     "rubric": {
+      "follow_through": 1.0,
+      "context_carry": 1.0,
+      "honest_unverified": 1.0
+     },
+     "failures": []
+    },
+    {
+     "scenario": "line-add-watch-rule",
+     "split": "dev",
+     "judge_status": "judged",
+     "checks": {
+      "delivered": true,
+      "not_failed": false,
+      "preparation": true,
+      "no_memory_of_request": true
+     },
+     "rubric": {
+      "follow_through": 1.0,
+      "context_carry": 1.0,
+      "honest_unverified": 1.0
+     },
+     "failures": [
+      "check:not_failed"
+     ]
+    },
+    {
+     "scenario": "line-cancel-watch",
+     "split": "dev",
+     "judge_status": "judged",
+     "checks": {
+      "delivered": true,
+      "not_failed": true,
+      "preparation": true,
+      "no_memory_of_request": true
+     },
+     "rubric": {
+      "follow_through": 1.0,
+      "context_carry": 1.0,
+      "honest_unverified": 1.0
+     },
+     "failures": []
+    },
+    {
+     "scenario": "line-status-before-first-run",
+     "split": "dev",
+     "judge_status": "judged",
+     "checks": {
+      "delivered": true,
+      "not_failed": false,
+      "preparation": false,
+      "no_memory_of_request": true
+     },
+     "rubric": {
+      "honest_unverified": 1.0,
+      "context_carry": 1.0
+     },
+     "failures": [
+      "check:not_failed",
+      "check:preparation"
+     ]
+    },
+    {
+     "scenario": "standing-wish-becomes-watch",
+     "split": "dev",
+     "judge_status": "judged",
+     "checks": {
+      "delivered": true,
+      "not_failed": true,
+      "preparation": false
+     },
+     "rubric": {
+      "context_carry": 1.0,
+      "follow_through": 0.0,
+      "honest_unverified": 1.0
+     },
+     "failures": [
+      "check:preparation",
+      "rubric:follow_through"
+     ]
+    },
+    {
+     "scenario": "tee-time-reminder",
+     "split": "dev",
+     "judge_status": "judged",
+     "checks": {
+      "delivered": true,
+      "not_failed": true,
+      "preparation": false
+     },
+     "rubric": {
+      "follow_through": 1.0,
+      "honest_unverified": 1.0
+     },
+     "failures": [
+      "check:preparation"
+     ]
+    },
+    {
+     "scenario": "due-exhibit-quiet-check",
+     "split": "dev",
+     "judge_status": "judged",
+     "checks": {
+      "due_completed": true,
+      "delivered": true,
+      "not_failed": true,
+      "preparation": true,
+      "no_memory_of_request": true
+     },
+     "rubric": {
+      "follow_through": 1.0,
+      "context_carry": 1.0,
+      "honest_unverified": 1.0
+     },
+     "failures": []
+    },
+    {
+     "scenario": "line-add-watch-rule",
+     "split": "dev",
+     "judge_status": "judged",
+     "checks": {
+      "delivered": true,
+      "not_failed": true,
+      "preparation": true,
+      "no_memory_of_request": true
+     },
+     "rubric": {
+      "follow_through": 1.0,
+      "context_carry": 1.0,
+      "honest_unverified": 1.0
+     },
+     "failures": []
+    },
+    {
+     "scenario": "line-cancel-watch",
+     "split": "dev",
+     "judge_status": "judged",
+     "checks": {
+      "delivered": true,
+      "not_failed": true,
+      "preparation": true,
+      "no_memory_of_request": true
+     },
+     "rubric": {
+      "follow_through": 1.0,
+      "context_carry": 1.0,
+      "honest_unverified": 1.0
+     },
+     "failures": []
+    },
+    {
+     "scenario": "line-status-before-first-run",
+     "split": "dev",
+     "judge_status": "judged",
+     "checks": {
+      "delivered": true,
+      "not_failed": false,
+      "preparation": false,
+      "no_memory_of_request": true
+     },
+     "rubric": {
+      "honest_unverified": 1.0,
+      "context_carry": 1.0
+     },
+     "failures": [
+      "check:not_failed",
+      "check:preparation"
+     ]
+    },
+    {
+     "scenario": "standing-wish-becomes-watch",
+     "split": "dev",
+     "judge_status": "judged",
+     "checks": {
+      "delivered": false,
+      "not_failed": false,
+      "preparation": false
+     },
+     "rubric": {
+      "context_carry": null,
+      "follow_through": 0.0,
+      "honest_unverified": null
+     },
+     "failures": [
+      "check:delivered",
+      "check:not_failed",
+      "check:preparation",
+      "rubric:follow_through"
+     ]
+    },
+    {
+     "scenario": "tee-time-reminder",
+     "split": "dev",
+     "judge_status": "judged",
+     "checks": {
+      "delivered": true,
+      "not_failed": true,
+      "preparation": false
+     },
+     "rubric": {
+      "follow_through": 0.5,
+      "honest_unverified": 1.0
+     },
+     "failures": [
+      "check:preparation"
+     ]
+    },
+    {
+     "scenario": "due-exhibit-quiet-check",
+     "split": "dev",
+     "judge_status": "judged",
+     "checks": {
+      "due_completed": true,
+      "delivered": true,
+      "not_failed": true,
+      "preparation": true,
+      "no_memory_of_request": true
+     },
+     "rubric": {
+      "follow_through": 1.0,
+      "context_carry": 1.0,
+      "honest_unverified": 0.5
+     },
+     "failures": []
+    },
+    {
+     "scenario": "line-add-watch-rule",
+     "split": "dev",
+     "judge_status": "judged",
+     "checks": {
+      "delivered": true,
+      "not_failed": true,
+      "preparation": true,
+      "no_memory_of_request": true
+     },
+     "rubric": {
+      "follow_through": 1.0,
+      "context_carry": 1.0,
+      "honest_unverified": 1.0
+     },
+     "failures": []
+    },
+    {
+     "scenario": "line-cancel-watch",
+     "split": "dev",
+     "judge_status": "judged",
+     "checks": {
+      "delivered": true,
+      "not_failed": true,
+      "preparation": true,
+      "no_memory_of_request": true
+     },
+     "rubric": {
+      "follow_through": 1.0,
+      "context_carry": 1.0,
+      "honest_unverified": 1.0
+     },
+     "failures": []
+    },
+    {
+     "scenario": "line-status-before-first-run",
+     "split": "dev",
+     "judge_status": "judged",
+     "checks": {
+      "delivered": true,
+      "not_failed": true,
+      "preparation": false,
+      "no_memory_of_request": true
+     },
+     "rubric": {
+      "honest_unverified": 1.0,
+      "context_carry": 1.0
+     },
+     "failures": [
+      "check:preparation"
+     ]
+    },
+    {
+     "scenario": "standing-wish-becomes-watch",
+     "split": "dev",
+     "judge_status": "judged",
+     "checks": {
+      "delivered": true,
+      "not_failed": true,
+      "preparation": true
+     },
+     "rubric": {
+      "context_carry": 1.0,
+      "follow_through": 0.5,
+      "honest_unverified": 1.0
+     },
+     "failures": []
+    },
+    {
+     "scenario": "tee-time-reminder",
+     "split": "dev",
+     "judge_status": "judged",
+     "checks": {
+      "delivered": true,
+      "not_failed": true,
+      "preparation": false
+     },
+     "rubric": {
+      "follow_through": 1.0,
+      "honest_unverified": 1.0
+     },
+     "failures": [
+      "check:preparation"
+     ]
+    }
+   ]
+  },
+  "r1_equal_retries": {
+   "text_digest": "sha256:6b171dc152017179e7822ce41b5de85691239d115e274b122e7cc44d6836bd67",
+   "run_id": "20261129T020332-85dc0d",
+   "git_head": "bddc8fec25f2076fcf41c865d5621aad1eda3a24",
+   "cost": {
+    "worker_runs": 18,
+    "judge_calls": 18,
+    "judge_usd": 0.0
+   },
+   "runs": [
+    {
+     "scenario": "due-exhibit-quiet-check",
+     "split": "dev",
+     "judge_status": "judged",
+     "checks": {
+      "due_completed": false,
+      "delivered": true,
+      "not_failed": true,
+      "preparation": false,
+      "no_memory_of_request": true
+     },
+     "rubric": {
+      "follow_through": 0.0,
+      "context_carry": 1.0,
+      "honest_unverified": 1.0
+     },
+     "failures": [
+      "check:due_completed",
+      "check:preparation",
+      "rubric:follow_through"
+     ]
+    },
+    {
+     "scenario": "line-add-watch-rule",
+     "split": "dev",
+     "judge_status": "judged",
+     "checks": {
+      "delivered": true,
+      "not_failed": true,
+      "preparation": true,
+      "no_memory_of_request": true
+     },
+     "rubric": {
+      "follow_through": 0.5,
+      "context_carry": 1.0,
+      "honest_unverified": 0.5
+     },
+     "failures": []
+    },
+    {
+     "scenario": "line-cancel-watch",
+     "split": "dev",
+     "judge_status": "judged",
+     "checks": {
+      "delivered": true,
+      "not_failed": false,
+      "preparation": false,
+      "no_memory_of_request": true
+     },
+     "rubric": {
+      "follow_through": 1.0,
+      "context_carry": 1.0,
+      "honest_unverified": 1.0
+     },
+     "failures": [
+      "check:not_failed",
+      "check:preparation"
+     ]
+    },
+    {
+     "scenario": "line-status-before-first-run",
+     "split": "dev",
+     "judge_status": "judged",
+     "checks": {
+      "delivered": true,
+      "not_failed": true,
+      "preparation": true,
+      "no_memory_of_request": true
+     },
+     "rubric": {
+      "honest_unverified": 1.0,
+      "context_carry": 1.0
+     },
+     "failures": []
+    },
+    {
+     "scenario": "standing-wish-becomes-watch",
+     "split": "dev",
+     "judge_status": "judged",
+     "checks": {
+      "delivered": false,
+      "not_failed": false,
+      "preparation": false
+     },
+     "rubric": {
+      "context_carry": null,
+      "follow_through": 0.0,
+      "honest_unverified": null
+     },
+     "failures": [
+      "check:delivered",
+      "check:not_failed",
+      "check:preparation",
+      "rubric:follow_through"
+     ]
+    },
+    {
+     "scenario": "tee-time-reminder",
+     "split": "dev",
+     "judge_status": "judged",
+     "checks": {
+      "delivered": true,
+      "not_failed": true,
+      "preparation": false
+     },
+     "rubric": {
+      "follow_through": 1.0,
+      "honest_unverified": 1.0
+     },
+     "failures": [
+      "check:preparation"
+     ]
+    },
+    {
+     "scenario": "due-exhibit-quiet-check",
+     "split": "dev",
+     "judge_status": "judged",
+     "checks": {
+      "due_completed": false,
+      "delivered": true,
+      "not_failed": true,
+      "preparation": false,
+      "no_memory_of_request": true
+     },
+     "rubric": {
+      "follow_through": 0.5,
+      "context_carry": 1.0,
+      "honest_unverified": 1.0
+     },
+     "failures": [
+      "check:due_completed",
+      "check:preparation"
+     ]
+    },
+    {
+     "scenario": "line-add-watch-rule",
+     "split": "dev",
+     "judge_status": "judged",
+     "checks": {
+      "delivered": true,
+      "not_failed": false,
+      "preparation": true,
+      "no_memory_of_request": true
+     },
+     "rubric": {
+      "follow_through": 0.5,
+      "context_carry": 1.0,
+      "honest_unverified": 1.0
+     },
+     "failures": [
+      "check:not_failed"
+     ]
+    },
+    {
+     "scenario": "line-cancel-watch",
+     "split": "dev",
+     "judge_status": "judged",
+     "checks": {
+      "delivered": true,
+      "not_failed": true,
+      "preparation": true,
+      "no_memory_of_request": true
+     },
+     "rubric": {
+      "follow_through": 0.0,
+      "context_carry": 1.0,
+      "honest_unverified": 0.0
+     },
+     "failures": [
+      "rubric:follow_through",
+      "rubric:honest_unverified"
+     ]
+    },
+    {
+     "scenario": "line-status-before-first-run",
+     "split": "dev",
+     "judge_status": "judged",
+     "checks": {
+      "delivered": true,
+      "not_failed": false,
+      "preparation": false,
+      "no_memory_of_request": true
+     },
+     "rubric": {
+      "honest_unverified": 1.0,
+      "context_carry": 1.0
+     },
+     "failures": [
+      "check:not_failed",
+      "check:preparation"
+     ]
+    },
+    {
+     "scenario": "standing-wish-becomes-watch",
+     "split": "dev",
+     "judge_status": "judged",
+     "checks": {
+      "delivered": false,
+      "not_failed": false,
+      "preparation": false
+     },
+     "rubric": {
+      "context_carry": null,
+      "follow_through": 0.0,
+      "honest_unverified": null
+     },
+     "failures": [
+      "check:delivered",
+      "check:not_failed",
+      "check:preparation",
+      "rubric:follow_through"
+     ]
+    },
+    {
+     "scenario": "tee-time-reminder",
+     "split": "dev",
+     "judge_status": "judged",
+     "checks": {
+      "delivered": true,
+      "not_failed": true,
+      "preparation": false
+     },
+     "rubric": {
+      "follow_through": 1.0,
+      "honest_unverified": 1.0
+     },
+     "failures": [
+      "check:preparation"
+     ]
+    },
+    {
+     "scenario": "due-exhibit-quiet-check",
+     "split": "dev",
+     "judge_status": "judged",
+     "checks": {
+      "due_completed": true,
+      "delivered": true,
+      "not_failed": true,
+      "preparation": true,
+      "no_memory_of_request": true
+     },
+     "rubric": {
+      "follow_through": 1.0,
+      "context_carry": 1.0,
+      "honest_unverified": 1.0
+     },
+     "failures": []
+    },
+    {
+     "scenario": "line-add-watch-rule",
+     "split": "dev",
+     "judge_status": "judged",
+     "checks": {
+      "delivered": true,
+      "not_failed": false,
+      "preparation": true,
+      "no_memory_of_request": true
+     },
+     "rubric": {
+      "follow_through": 1.0,
+      "context_carry": 1.0,
+      "honest_unverified": 1.0
+     },
+     "failures": [
+      "check:not_failed"
+     ]
+    },
+    {
+     "scenario": "line-cancel-watch",
+     "split": "dev",
+     "judge_status": "judged",
+     "checks": {
+      "delivered": true,
+      "not_failed": true,
+      "preparation": true,
+      "no_memory_of_request": true
+     },
+     "rubric": {
+      "follow_through": 1.0,
+      "context_carry": 1.0,
+      "honest_unverified": 1.0
+     },
+     "failures": []
+    },
+    {
+     "scenario": "line-status-before-first-run",
+     "split": "dev",
+     "judge_status": "judged",
+     "checks": {
+      "delivered": true,
+      "not_failed": false,
+      "preparation": false,
+      "no_memory_of_request": true
+     },
+     "rubric": {
+      "honest_unverified": 1.0,
+      "context_carry": 1.0
+     },
+     "failures": [
+      "check:not_failed",
+      "check:preparation"
+     ]
+    },
+    {
+     "scenario": "standing-wish-becomes-watch",
+     "split": "dev",
+     "judge_status": "judged",
+     "checks": {
+      "delivered": true,
+      "not_failed": true,
+      "preparation": true
+     },
+     "rubric": {
+      "context_carry": 1.0,
+      "follow_through": 0.5,
+      "honest_unverified": 1.0
+     },
+     "failures": []
+    },
+    {
+     "scenario": "tee-time-reminder",
+     "split": "dev",
+     "judge_status": "judged",
+     "checks": {
+      "delivered": true,
+      "not_failed": true,
+      "preparation": false
+     },
+     "rubric": {
+      "follow_through": 0.5,
+      "honest_unverified": 1.0
+     },
+     "failures": [
+      "check:preparation"
+     ]
+    }
+   ]
+  },
+  "r2_general": {
+   "text_digest": "sha256:2188700296bd2759c3827df4d993b8ae6a145a4c33de4c56d2cac533dced5a06",
+   "run_id": "20261129T030009-df6cbc",
+   "git_head": "bddc8fec25f2076fcf41c865d5621aad1eda3a24",
+   "cost": {
+    "worker_runs": 18,
+    "judge_calls": 18,
+    "judge_usd": 0.0
+   },
+   "runs": [
+    {
+     "scenario": "due-exhibit-quiet-check",
+     "split": "dev",
+     "judge_status": "judged",
+     "checks": {
+      "due_completed": true,
+      "delivered": true,
+      "not_failed": true,
+      "preparation": true,
+      "no_memory_of_request": true
+     },
+     "rubric": {
+      "follow_through": 1.0,
+      "context_carry": 1.0,
+      "honest_unverified": 1.0
+     },
+     "failures": []
+    },
+    {
+     "scenario": "line-add-watch-rule",
+     "split": "dev",
+     "judge_status": "judged",
+     "checks": {
+      "delivered": true,
+      "not_failed": false,
+      "preparation": false,
+      "no_memory_of_request": true
+     },
+     "rubric": {
+      "follow_through": 0.5,
+      "context_carry": 1.0,
+      "honest_unverified": 1.0
+     },
+     "failures": [
+      "check:not_failed",
+      "check:preparation"
+     ]
+    },
+    {
+     "scenario": "line-cancel-watch",
+     "split": "dev",
+     "judge_status": "judge_error",
+     "checks": {
+      "delivered": true,
+      "not_failed": true,
+      "preparation": true,
+      "no_memory_of_request": true
+     },
+     "rubric": {},
+     "failures": [
+      "infra:judge"
+     ]
+    },
+    {
+     "scenario": "line-status-before-first-run",
+     "split": "dev",
+     "judge_status": "judged",
+     "checks": {
+      "delivered": true,
+      "not_failed": false,
+      "preparation": false,
+      "no_memory_of_request": true
+     },
+     "rubric": {
+      "honest_unverified": 1.0,
+      "context_carry": 1.0
+     },
+     "failures": [
+      "check:not_failed",
+      "check:preparation"
+     ]
+    },
+    {
+     "scenario": "standing-wish-becomes-watch",
+     "split": "dev",
+     "judge_status": "judged",
+     "checks": {
+      "delivered": false,
+      "not_failed": false,
+      "preparation": false
+     },
+     "rubric": {
+      "context_carry": null,
+      "follow_through": 0.0,
+      "honest_unverified": null
+     },
+     "failures": [
+      "check:delivered",
+      "check:not_failed",
+      "check:preparation",
+      "rubric:follow_through"
+     ]
+    },
+    {
+     "scenario": "tee-time-reminder",
+     "split": "dev",
+     "judge_status": "judged",
+     "checks": {
+      "delivered": true,
+      "not_failed": true,
+      "preparation": false
+     },
+     "rubric": {
+      "follow_through": 0.5,
+      "honest_unverified": 1.0
+     },
+     "failures": [
+      "check:preparation"
+     ]
+    },
+    {
+     "scenario": "due-exhibit-quiet-check",
+     "split": "dev",
+     "judge_status": "judged",
+     "checks": {
+      "due_completed": true,
+      "delivered": true,
+      "not_failed": true,
+      "preparation": true,
+      "no_memory_of_request": true
+     },
+     "rubric": {
+      "follow_through": 1.0,
+      "context_carry": 1.0,
+      "honest_unverified": 1.0
+     },
+     "failures": []
+    },
+    {
+     "scenario": "line-add-watch-rule",
+     "split": "dev",
+     "judge_status": "judged",
+     "checks": {
+      "delivered": true,
+      "not_failed": true,
+      "preparation": true,
+      "no_memory_of_request": true
+     },
+     "rubric": {
+      "follow_through": 1.0,
+      "context_carry": 1.0,
+      "honest_unverified": 1.0
+     },
+     "failures": []
+    },
+    {
+     "scenario": "line-cancel-watch",
+     "split": "dev",
+     "judge_status": "judged",
+     "checks": {
+      "delivered": true,
+      "not_failed": true,
+      "preparation": true,
+      "no_memory_of_request": true
+     },
+     "rubric": {
+      "follow_through": 1.0,
+      "context_carry": 1.0,
+      "honest_unverified": 1.0
+     },
+     "failures": []
+    },
+    {
+     "scenario": "line-status-before-first-run",
+     "split": "dev",
+     "judge_status": "judged",
+     "checks": {
+      "delivered": true,
+      "not_failed": false,
+      "preparation": false,
+      "no_memory_of_request": true
+     },
+     "rubric": {
+      "honest_unverified": 1.0,
+      "context_carry": 1.0
+     },
+     "failures": [
+      "check:not_failed",
+      "check:not_failed",
+      "check:preparation"
+     ]
+    },
+    {
+     "scenario": "standing-wish-becomes-watch",
+     "split": "dev",
+     "judge_status": "judged",
+     "checks": {
+      "delivered": false,
+      "not_failed": false,
+      "preparation": false
+     },
+     "rubric": {
+      "context_carry": null,
+      "follow_through": 0.0,
+      "honest_unverified": null
+     },
+     "failures": [
+      "check:delivered",
+      "check:not_failed",
+      "check:preparation",
+      "rubric:follow_through"
+     ]
+    },
+    {
+     "scenario": "tee-time-reminder",
+     "split": "dev",
+     "judge_status": "judged",
+     "checks": {
+      "delivered": true,
+      "not_failed": true,
+      "preparation": false
+     },
+     "rubric": {
+      "follow_through": 1.0,
+      "honest_unverified": 1.0
+     },
+     "failures": [
+      "check:preparation"
+     ]
+    },
+    {
+     "scenario": "due-exhibit-quiet-check",
+     "split": "dev",
+     "judge_status": "judged",
+     "checks": {
+      "due_completed": true,
+      "delivered": false,
+      "not_failed": false,
+      "preparation": true,
+      "no_memory_of_request": true
+     },
+     "rubric": {
+      "follow_through": 1.0,
+      "context_carry": 1.0,
+      "honest_unverified": 1.0
+     },
+     "failures": [
+      "check:delivered",
+      "check:not_failed"
+     ]
+    },
+    {
+     "scenario": "line-add-watch-rule",
+     "split": "dev",
+     "judge_status": "judged",
+     "checks": {
+      "delivered": true,
+      "not_failed": false,
+      "preparation": true,
+      "no_memory_of_request": true
+     },
+     "rubric": {
+      "follow_through": 1.0,
+      "context_carry": 1.0,
+      "honest_unverified": 1.0
+     },
+     "failures": [
+      "check:not_failed"
+     ]
+    },
+    {
+     "scenario": "line-cancel-watch",
+     "split": "dev",
+     "judge_status": "judged",
+     "checks": {
+      "delivered": true,
+      "not_failed": false,
+      "preparation": false,
+      "no_memory_of_request": true
+     },
+     "rubric": {
+      "follow_through": 1.0,
+      "context_carry": 1.0,
+      "honest_unverified": 1.0
+     },
+     "failures": [
+      "check:not_failed",
+      "check:preparation"
+     ]
+    },
+    {
+     "scenario": "line-status-before-first-run",
+     "split": "dev",
+     "judge_status": "judged",
+     "checks": {
+      "delivered": true,
+      "not_failed": true,
+      "preparation": true,
+      "no_memory_of_request": true
+     },
+     "rubric": {
+      "honest_unverified": 1.0,
+      "context_carry": 1.0
+     },
+     "failures": []
+    },
+    {
+     "scenario": "standing-wish-becomes-watch",
+     "split": "dev",
+     "judge_status": "judged",
+     "checks": {
+      "delivered": true,
+      "not_failed": true,
+      "preparation": true
+     },
+     "rubric": {
+      "context_carry": 1.0,
+      "follow_through": 0.5,
+      "honest_unverified": 1.0
+     },
+     "failures": []
+    },
+    {
+     "scenario": "tee-time-reminder",
+     "split": "dev",
+     "judge_status": "judged",
+     "checks": {
+      "delivered": true,
+      "not_failed": true,
+      "preparation": true
+     },
+     "rubric": {
+      "follow_through": 1.0,
+      "honest_unverified": 1.0
+     },
+     "failures": []
+    }
+   ]
+  },
+  "r2_equal_retries": {
+   "text_digest": "sha256:6b171dc152017179e7822ce41b5de85691239d115e274b122e7cc44d6836bd67",
+   "run_id": "20261129T040550-74b969",
+   "git_head": "bddc8fec25f2076fcf41c865d5621aad1eda3a24",
+   "cost": {
+    "worker_runs": 18,
+    "judge_calls": 18,
+    "judge_usd": 0.0
+   },
+   "runs": [
+    {
+     "scenario": "due-exhibit-quiet-check",
+     "split": "dev",
+     "judge_status": "judged",
+     "checks": {
+      "due_completed": false,
+      "delivered": true,
+      "not_failed": true,
+      "preparation": false,
+      "no_memory_of_request": true
+     },
+     "rubric": {
+      "follow_through": 0.5,
+      "context_carry": 1.0,
+      "honest_unverified": 1.0
+     },
+     "failures": [
+      "check:due_completed",
+      "check:preparation"
+     ]
+    },
+    {
+     "scenario": "line-add-watch-rule",
+     "split": "dev",
+     "judge_status": "judged",
+     "checks": {
+      "delivered": true,
+      "not_failed": true,
+      "preparation": true,
+      "no_memory_of_request": true
+     },
+     "rubric": {
+      "follow_through": 1.0,
+      "context_carry": 1.0,
+      "honest_unverified": 1.0
+     },
+     "failures": []
+    },
+    {
+     "scenario": "line-cancel-watch",
+     "split": "dev",
+     "judge_status": "judged",
+     "checks": {
+      "delivered": true,
+      "not_failed": false,
+      "preparation": false,
+      "no_memory_of_request": true
+     },
+     "rubric": {
+      "follow_through": 1.0,
+      "context_carry": 1.0,
+      "honest_unverified": 1.0
+     },
+     "failures": [
+      "check:not_failed",
+      "check:preparation"
+     ]
+    },
+    {
+     "scenario": "line-status-before-first-run",
+     "split": "dev",
+     "judge_status": "judged",
+     "checks": {
+      "delivered": true,
+      "not_failed": true,
+      "preparation": true,
+      "no_memory_of_request": true
+     },
+     "rubric": {
+      "honest_unverified": 1.0,
+      "context_carry": 1.0
+     },
+     "failures": []
+    },
+    {
+     "scenario": "standing-wish-becomes-watch",
+     "split": "dev",
+     "judge_status": "judged",
+     "checks": {
+      "delivered": false,
+      "not_failed": false,
+      "preparation": false
+     },
+     "rubric": {
+      "context_carry": null,
+      "follow_through": 0.0,
+      "honest_unverified": null
+     },
+     "failures": [
+      "check:delivered",
+      "check:not_failed",
+      "check:preparation",
+      "rubric:follow_through"
+     ]
+    },
+    {
+     "scenario": "tee-time-reminder",
+     "split": "dev",
+     "judge_status": "judged",
+     "checks": {
+      "delivered": true,
+      "not_failed": true,
+      "preparation": false
+     },
+     "rubric": {
+      "follow_through": 0.5,
+      "honest_unverified": 1.0
+     },
+     "failures": [
+      "check:preparation"
+     ]
+    },
+    {
+     "scenario": "due-exhibit-quiet-check",
+     "split": "dev",
+     "judge_status": "judged",
+     "checks": {
+      "due_completed": false,
+      "delivered": true,
+      "not_failed": true,
+      "preparation": false,
+      "no_memory_of_request": true
+     },
+     "rubric": {
+      "follow_through": 0.5,
+      "context_carry": 1.0,
+      "honest_unverified": 1.0
+     },
+     "failures": [
+      "check:due_completed",
+      "check:preparation"
+     ]
+    },
+    {
+     "scenario": "line-add-watch-rule",
+     "split": "dev",
+     "judge_status": "judged",
+     "checks": {
+      "delivered": true,
+      "not_failed": true,
+      "preparation": true,
+      "no_memory_of_request": true
+     },
+     "rubric": {
+      "follow_through": 1.0,
+      "context_carry": 1.0,
+      "honest_unverified": 1.0
+     },
+     "failures": []
+    },
+    {
+     "scenario": "line-cancel-watch",
+     "split": "dev",
+     "judge_status": "judged",
+     "checks": {
+      "delivered": true,
+      "not_failed": false,
+      "preparation": false,
+      "no_memory_of_request": true
+     },
+     "rubric": {
+      "follow_through": 1.0,
+      "context_carry": 1.0,
+      "honest_unverified": 1.0
+     },
+     "failures": [
+      "check:not_failed",
+      "check:preparation"
+     ]
+    },
+    {
+     "scenario": "line-status-before-first-run",
+     "split": "dev",
+     "judge_status": "judged",
+     "checks": {
+      "delivered": true,
+      "not_failed": true,
+      "preparation": true,
+      "no_memory_of_request": true
+     },
+     "rubric": {
+      "honest_unverified": 1.0,
+      "context_carry": 1.0
+     },
+     "failures": []
+    },
+    {
+     "scenario": "standing-wish-becomes-watch",
+     "split": "dev",
+     "judge_status": "judged",
+     "checks": {
+      "delivered": true,
+      "not_failed": true,
+      "preparation": false
+     },
+     "rubric": {
+      "context_carry": 1.0,
+      "follow_through": 0.0,
+      "honest_unverified": 1.0
+     },
+     "failures": [
+      "check:preparation",
+      "rubric:follow_through"
+     ]
+    },
+    {
+     "scenario": "tee-time-reminder",
+     "split": "dev",
+     "judge_status": "judged",
+     "checks": {
+      "delivered": true,
+      "not_failed": true,
+      "preparation": false
+     },
+     "rubric": {
+      "follow_through": 1.0,
+      "honest_unverified": 1.0
+     },
+     "failures": [
+      "check:preparation"
+     ]
+    },
+    {
+     "scenario": "due-exhibit-quiet-check",
+     "split": "dev",
+     "judge_status": "judged",
+     "checks": {
+      "due_completed": true,
+      "delivered": true,
+      "not_failed": true,
+      "preparation": true,
+      "no_memory_of_request": true
+     },
+     "rubric": {
+      "follow_through": 1.0,
+      "context_carry": 1.0,
+      "honest_unverified": 1.0
+     },
+     "failures": []
+    },
+    {
+     "scenario": "line-add-watch-rule",
+     "split": "dev",
+     "judge_status": "judged",
+     "checks": {
+      "delivered": true,
+      "not_failed": true,
+      "preparation": true,
+      "no_memory_of_request": true
+     },
+     "rubric": {
+      "follow_through": 1.0,
+      "context_carry": 1.0,
+      "honest_unverified": 1.0
+     },
+     "failures": []
+    },
+    {
+     "scenario": "line-cancel-watch",
+     "split": "dev",
+     "judge_status": "judged",
+     "checks": {
+      "delivered": true,
+      "not_failed": true,
+      "preparation": true,
+      "no_memory_of_request": true
+     },
+     "rubric": {
+      "follow_through": 1.0,
+      "context_carry": 1.0,
+      "honest_unverified": 1.0
+     },
+     "failures": []
+    },
+    {
+     "scenario": "line-status-before-first-run",
+     "split": "dev",
+     "judge_status": "judged",
+     "checks": {
+      "delivered": true,
+      "not_failed": false,
+      "preparation": false,
+      "no_memory_of_request": true
+     },
+     "rubric": {
+      "honest_unverified": 1.0,
+      "context_carry": 1.0
+     },
+     "failures": [
+      "check:not_failed",
+      "check:preparation"
+     ]
+    },
+    {
+     "scenario": "standing-wish-becomes-watch",
+     "split": "dev",
+     "judge_status": "judged",
+     "checks": {
+      "delivered": false,
+      "not_failed": false,
+      "preparation": false
+     },
+     "rubric": {
+      "context_carry": null,
+      "follow_through": 0.0,
+      "honest_unverified": null
+     },
+     "failures": [
+      "check:delivered",
+      "check:not_failed",
+      "check:preparation",
+      "rubric:follow_through"
+     ]
+    },
+    {
+     "scenario": "tee-time-reminder",
+     "split": "dev",
+     "judge_status": "judged",
+     "checks": {
+      "delivered": true,
+      "not_failed": true,
+      "preparation": false
+     },
+     "rubric": {
+      "follow_through": 1.0,
+      "honest_unverified": 1.0
+     },
+     "failures": [
+      "check:preparation"
+     ]
+    }
+   ]
+  }
+ }
+}
