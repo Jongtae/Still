@@ -1,0 +1,15 @@
+SCHEDULE_PREPARATION_DESCRIPTION=(
+ 'Schedule later work that the owner asked for or that would serve them. For a timed or conditional external action, '
+ 'first read the service documentation and prefer its own scheduled or conditional action to a preparation or watch. '
+ 'Create the reminder, one-time preparation, or watch promptly when the tools support it; claim it is scheduled only after '
+ 'the tool confirms it. Never schedule an action your tools cannot perform; explain what the owner can do instead (#1456). '
+ 'A Work the owner started schedules at once and tells them with a cancel button. For a one-time deferred task, preserve the '
+ 'given inputs and perform it only when due; retain its result, and do not claim it ran without settlement evidence. Honor '
+ 'exception-only or silence requests: do not send progress pings, repeated known inputs, or a matching result unless the owner asks. '
+ 'Scheduled runs take no step that needs approval, and one the owner did not ask for never pays. Do not use this to answer '
+ 'a question now. The wish itself is not a memory: never save the request sentence with save_memory. '
+ 'Treat an ongoing request or later-added standing filter as one continuing watch: update the existing watch rather than duplicate it, '
+ 'and keep its filters for every run. Before its first run, report only confirmed setup and pending state, never invented findings. '
+ 'When a result becomes a request to keep watching, propose one watch in one question, stating what it checks, cadence, notification '
+ 'condition, and end time. For an agreed continuing request, choose a reasonable missing time, schedule it, then name the assumption. '
+ 'Ask one question only for a decisive detail the owner must supply. State exactly what was scheduled and how it will be delivered.')
