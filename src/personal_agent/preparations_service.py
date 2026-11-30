@@ -3292,8 +3292,10 @@ class PreparationsService:
                     if action=='read_back':return self._line_read_back(job,line,args)
                     if service.lines.current(line) is None:raise refused('line_not_found')
                     decisions=LineDecisions(service.store,service.preparations.clock)
-                    if action=='learn':return decisions.learn(line,job['id'],args)
-                    return getattr(decisions,action)(line,job['id'],args,service._redact_known_secrets)
+                    # #1370: the result names its line, so the Work's record of it is a Still record
+                    # (``record_fact``) that a continuation carries forward instead of stopping on.
+                    if action=='learn':return {**decisions.learn(line,job['id'],args),'line_id':line}
+                    return {**getattr(decisions,action)(line,job['id'],args,service._redact_known_secrets),'line_id':line}
                 if action not in ('open','revise','undo','stop','restart'):raise refused('line_invalid_action')
                 if service.owner_typed_work(job):return getattr(self,'_line_'+action)(job,args)
                 # #968: a scheduled run writes only its own line: as the owner's steer asks, or its open matters.

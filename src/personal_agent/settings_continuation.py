@@ -410,7 +410,9 @@ class SettingsContinuation:
         # #1170: only the owner's own typed Work revises its records in place.  A scheduled, steered or
         # line run has the scheduler's narrower replacement rules and its own bookkeeping, so it keeps
         # stopping on every change, as before (Codex review).
-        revises=purpose=='redelegate' and revising_work(service,work_id)
+        # #1370: the owner's approval resumes the same typed Work too; its attempt brief names those
+        # records (``revisable_record_note``), and the approved request itself is held by its own key.
+        revises=purpose in ('redelegate','resume') and revising_work(service,work_id)
         for action,effect,status,detail in call_effects(scoped,with_detail=True):
             if (effect==EFFECT_CHANGED and not dispatch_call_accounted(detail,accounted) and not cut_off(action,status,detail)
                     and not (carry and keyed_change(action,detail,status,observed_api))
