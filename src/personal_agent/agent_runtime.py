@@ -3169,7 +3169,8 @@ def effect_fence_error(refusal):
  return ToolError('Resolve the recorded unknown dispatch before making another change.'
                   if refusal=='effect_unknown' else EFFECT_ROUTE_TEXT,refusal)
 
-def effect_mutation_refusal(db,store,work_id,target=None,*,replay_keys=(),dispatches=None,approved_next=False,logical_action=None):
+def effect_mutation_refusal(db,store,work_id,target=None,*,replay_keys=(),dispatches=None,approved_next=False,logical_action=None,
+                            page_load=False):
  """Fence mutations using the Work's receipts and recorded browser outcomes.
 
  API and code-run share the API broker's replay keys. Connectors have their own
@@ -3179,6 +3180,12 @@ def effect_mutation_refusal(db,store,work_id,target=None,*,replay_keys=(),dispat
  Browser steps have no durable replay key, so their existing step guards are
  usable only within the current browser attempt. Keyed callers check inside
  the transaction reserving their dispatch.
+
+ #1401: ``page_load`` is a ``browser_open`` declared ``read``/``navigate`` (``BrowserSession.open``):
+ a URL navigation that presses and types nothing (RFC 9110 §9.2.1 safe method).  On the page route
+ it is not held by a browser change another Work of the lineage made, so a later run can read the
+ site back; an unknown effect, a replay and a keyed receipt still hold it, and every press, typing,
+ held or self-set submit and payment keeps this rule without ``page_load``.
  """
  observed,pending=external_effect_events(store,work_id,db=db) if dispatches is None else dispatches
  carried=effect_continuation_scope(store,work_id,db=db,dispatches=(observed,pending))
@@ -3207,8 +3214,9 @@ def effect_mutation_refusal(db,store,work_id,target=None,*,replay_keys=(),dispat
  if not approved_next and any((old_target:=_claim_target(receipt)) is None or old_target[0]!=route for receipt in changes):
   return 'effect_route_unavailable'
  # A not-applied receipt clears only its own hold, even in a browser continuation.
- if (any(route!=TARGET_PAGE or job_id!=work_id for job_id,_ in browser_changes)
-     or route==TARGET_PAGE and carried and (changes or browser_changes or not observed)):
+ released=page_load and route==TARGET_PAGE
+ if (any(route!=TARGET_PAGE or job_id!=work_id and not released for job_id,_ in browser_changes)
+     or route==TARGET_PAGE and carried and (changes or not released and (browser_changes or not observed))):
   return 'effect_route_unavailable'
  return None
 
@@ -4497,20 +4505,25 @@ class Capabilities:
    if saved is not None:
     saved.budget=self.budget;saved.approvals=self.browser_approvals;saved.judgments=self.judgments
     saved.mutation_refusal=self._browser_mutation_refusal;saved.rehearsal=self._line_rehearsal
+    saved.page_load_refusal=self._browser_page_load_refusal
     self._browser_session=saved
     return saved
    # #174: the Work's judgments, asked only whether a mutate press the payment floor missed could charge.
    self._browser_session=BrowserSession(self.browser,work_id=self.job_id,budget=self.budget,
                                         approvals=self.browser_approvals,judgments=self.judgments,
                                         mutation_refusal=self._browser_mutation_refusal,
+                                        page_load_refusal=self._browser_page_load_refusal,
                                         rehearsal=self._line_rehearsal)
   return self._browser_session
  def _line_rehearsal(self):
   with self.store.db() as db:return line_rehearsal(db,self.job_id)
- def _browser_mutation_refusal(self,url):
+ def _browser_mutation_refusal(self,url,*,page_load=False):
   host=_url_host({'url':url})
   with self.store.db() as db:
-   return effect_mutation_refusal(db,self.store,self.job_id,effect_target(TARGET_PAGE,host,(host,)))
+   return effect_mutation_refusal(db,self.store,self.job_id,effect_target(TARGET_PAGE,host,(host,)),page_load=page_load)
+ def _browser_page_load_refusal(self,url):
+  """#1401: the fence for a ``browser_open`` declared ``read``/``navigate`` only (``effect_mutation_refusal(page_load=True)``)."""
+  return self._browser_mutation_refusal(url,page_load=True)
  # #1184: evicting a view drops its claim on its durable excerpts, so they reach the judgment instead.
  def _keep_browser_page(self,result,*,row_id=None):
   """Remember a browser result's mediated page text for this attempt's goal judgment (#1282); memory only.

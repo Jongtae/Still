@@ -916,7 +916,7 @@ class BrowserSession:
 
     def __init__(self, driver_factory, *, work_id, budget=None, approvals=None, judgments=None,
                  action_seconds=ACTION_TIMEOUT_SECONDS, allowed_origins_for_tests=(), mutation_refusal=None,
-                 rehearsal=None):
+                 rehearsal=None, page_load_refusal=None):
         self._factory = driver_factory
         # Test-only exact ``host:port`` allowance for a local fixture site; only
         # a test constructor sets it (never config or environment).
@@ -930,6 +930,9 @@ class BrowserSession:
         self.budget = budget if budget is not None else WorkBudget()
         self.approvals = approvals or NoApprovals()
         self.mutation_refusal = mutation_refusal
+        #: #1401: ``(url) -> refusal or None`` for an ``open`` declared ``read``/``navigate`` only; every
+        #: press, typing, held or self-set submit and payment keeps ``mutation_refusal``.  None: the same rule.
+        self.page_load_refusal = page_load_refusal
         #: #1274: ``() -> bool``, whether this Work's line is in rehearsal, read per changing step.
         self.rehearsal = rehearsal
         self._submit_observation = None
@@ -1097,6 +1100,10 @@ class BrowserSession:
 
     def _mutation_refusal(self, url):
         return self.mutation_refusal(url) if self.mutation_refusal is not None else None
+
+    def _page_load_refusal(self, url):
+        rule = getattr(self, 'page_load_refusal', None)
+        return rule(url) if rule is not None else self._mutation_refusal(url)
 
     def _refuse_in_rehearsal(self, effect):
         """#1274: a step declared to change or pay is recorded, not pressed, while the line is in rehearsal."""
@@ -1681,7 +1688,11 @@ class BrowserSession:
             from .agent_runtime import not_run
             raise not_run(ToolError(msg('browser.provider_sign_in_off'), 'provider_sign_in_off'))
         self._check()
-        refusal = self._mutation_refusal(url)
+        # #1401: a navigation declared read/navigate presses and types nothing, so a browser change an
+        # earlier Work of the lineage made does not hold it (``effect_mutation_refusal(page_load=True)``);
+        # a held or self-set submit it sets off is released only under the full rule.  An interactive load
+        # can still run page code (a fetch, a GET with a side effect) that no guard here sees.
+        refusal = self._page_load_refusal(url) if effect in ('read', 'navigate') else self._mutation_refusal(url)
         if refusal:
             # An interactive load can run page code and submit without an input
             # step. Neither engine's navigation guard covers all that traffic.
