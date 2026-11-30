@@ -59,7 +59,7 @@ The probe is descriptive: it reports, per arm, the measures below. It makes no a
 
 ### Step 2: propose (at most two revisions)
 
-Target: the "Choosing worker, model and effort" section of `src/personal_agent/prompts/planner.md`, lines 26-35 at
+Target: the "Choosing worker, model and effort" section of `src/personal_agent/prompts/planner.md`, lines 26-33 at
 `94a54ccc`. Candidates come from `revise propose` (proposer `subscription-cli:codex`) or are written by hand when
 the probe shows a clear rule. Either way each candidate stays general (C16: no task, site or category named), is
 pinned by digest, and gets an experience entry (`revise record`). If the probe shows no arm faster at equal pass,
