@@ -60,8 +60,8 @@ license = {text = "AGPL-3.0-only"}
 # only; pure Python over jeepney (MIT, pure-Python D-Bus).
 # agent-client-protocol: #1404 the official Agent Client Protocol Python SDK
 # (Apache-2.0, agentclientprotocol/python-sdk; 0.12.1 reviewed and run against a
-# real ACP agent). The same version evals/requirements.txt pins for inspect-ai,
-# so the evaluation environment resolves with this lock (#1297). Its only
+# real ACP agent). The same version evals/requirements.txt pins, so the
+# evaluation environment resolves with this lock (#1297). Its only
 # requirement, pydantic, is already in this closure. Imported lazily by
 # acp_client when an ACP agent turn runs.
 dependencies = ["python-dateutil>=2.9,<3", "pypdf>=5.0", "python-docx>=1.1", "openpyxl>=3.1", "mcp-types==2.3.0", "agent-client-protocol==0.12.1", "oauthlib>=3.3.1,<4",
