@@ -737,3 +737,24 @@ class WaitingRunsCoalesce(_PieceCase):
             db.execute("UPDATE jobs SET status='running' WHERE id=?", (older_job['id'],))
         self.assertNotEqual(self.refusal(self.store.job(older_job['id'])), prep.LINE_RUN_SUPERSEDED)
         self.assertIsNone(self.refusal(newer))
+
+    def test_a_run_a_restart_queued_again_is_never_skipped(self):
+        from personal_agent.agent_runtime import EFFECT_CONTINUATION
+        started, recovering = self.piece_run(self.piece('started')), self.piece_run(self.piece('recovering'))
+        self.piece_run(self.piece('newer'))
+        with self.store.db() as db:
+            # Claimed once before the restart: the claim recorded its request message.
+            db.execute('INSERT INTO messages(role,content,channel,created,job_id) VALUES (?,?,?,?,?)',
+                       ('user', 'started', 'web', self.now, started['id']))
+            db.execute('INSERT INTO tool_events(job_id,tool,status,detail,created) VALUES (?,?,?,?,?)',
+                       (recovering['id'], EFFECT_CONTINUATION, 'queued', json.dumps({'epoch': 1}), self.now))
+        self.assertIsNone(self.refusal(started))
+        self.assertIsNone(self.refusal(recovering))
+
+    def test_the_lines_report_only_account_never_covers_a_piece(self):
+        older_job = self.piece_run(self.piece('older'))
+        account = self.line_row(recurrence='daily', origin=prep.ORIGIN_LINE_ACCOUNT, accepted_by=prep.ACCEPTED_LINE_PIECE)
+        work = self.store.enqueue(account['goal_text'], prep.request_key(account['id'], account['due_at']))
+        with self.store.db() as db:
+            db.execute('UPDATE preparations SET state=?,last_run_job_id=? WHERE id=?', (prep.STATE_RUNNING, work, account['id']))
+        self.assertIsNone(self.refusal(older_job))

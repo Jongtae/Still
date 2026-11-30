@@ -990,18 +990,26 @@ def line_run_superseded(db, line_id, work_id):
     """Whether queued Work ``work_id`` waits behind a newer queued run of the routine work of ``line_id``.
 
     Routine work is the line's pieces and its repeating rows; a one-time row (a stop at a set time,
-    a settlement) never covers another run.  Only queued runs count: a running one is never skipped.
+    a settlement) and the line's report-only account never cover another run.  Only a run that never
+    started is skipped: a running one, or one a restart queued again to recover its effects or reads,
+    is not.
     """
     work = db.execute('SELECT status,created,rowid FROM jobs WHERE id=?', (work_id,)).fetchone()
     if not work or work['status'] != 'queued':
+        return False
+    from .agent_runtime import EFFECT_CONTINUATION
+    if (db.execute("SELECT 1 FROM messages WHERE job_id=? LIMIT 1", (work_id,)).fetchone()
+            or db.execute("SELECT 1 FROM tool_events WHERE job_id=? AND tool=? LIMIT 1",
+                          (work_id, EFFECT_CONTINUATION)).fetchone()
+            or db.execute('SELECT 1 FROM work_read_checkpoints WHERE job_id=? LIMIT 1', (work_id,)).fetchone()):
         return False
     return db.execute(
         "SELECT 1 FROM preparations p JOIN jobs j ON j.id=p.last_run_job_id "
         "WHERE p.line_id=? AND p.state=? AND j.status='queued' AND j.id!=? "
         "AND (j.created>? OR (j.created=? AND j.rowid>?)) "
-        "AND (p.origin=? OR p.recurrence IS NOT NULL) LIMIT 1",
+        "AND (p.origin=? OR (p.recurrence IS NOT NULL AND p.origin IS NOT ?)) LIMIT 1",
         (line_id, STATE_RUNNING, work_id, work['created'], work['created'], work['rowid'],
-         ORIGIN_LINE_PIECE)).fetchone() is not None
+         ORIGIN_LINE_PIECE, ORIGIN_LINE_ACCOUNT)).fetchone() is not None
 
 
 def line_refusal(db, line_id):
