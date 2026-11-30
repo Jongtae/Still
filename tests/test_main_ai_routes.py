@@ -280,7 +280,7 @@ class MainAiRouteTests(unittest.TestCase):
         self.assertEqual(self.service.main_ai.current(), 'openai')
         self.assertEqual(self.store.secret('model_key'), OPENAI_KEY)
         self.assertEqual(self.store.config('decision_route'), judgment_before)
-        check = self.service.main_ai.status()['routes'][3]['check']
+        check = {row['id']: row for row in self.service.main_ai.status()['routes']}['anthropic']['check']
         self.assertEqual((check['state'], bool(check['checked_at'])), ('failed', True))
 
     def test_missing_key_is_refused_without_a_call(self):
@@ -305,7 +305,7 @@ class MainAiRouteTests(unittest.TestCase):
         self._save('openai', OPENAI_KEY)
         self._activate({'route': 'openai'})
         self._save('openai', 'sk-fixture-openai-NEW')
-        self.assertTrue(self.service.main_ai.status()['routes'][2]['key']['pending'])
+        self.assertTrue({row['id']: row for row in self.service.main_ai.status()['routes']}['openai']['key']['pending'])
         before = len(self.transport.calls)
         decision = self.service.decision_engine.choose(DecisionContext('p', {'a': 'b'}), ('retry', 'x'), 'q')
         self.assertEqual(decision.outcome, OUTCOME_DECIDED)
@@ -536,7 +536,7 @@ class MainAiRouteTests(unittest.TestCase):
         status = self.service.main_ai.status()
         self.assertEqual(status['current'], 'other')
         self.assertEqual(status['other']['provider'], 'ollama')
-        self.assertEqual(status['order'], ['codex', 'claude-code', 'openai', 'anthropic', 'openrouter', 'xai'])
+        self.assertEqual(status['order'], ['codex', 'claude-code', 'grok', 'openai', 'anthropic', 'openrouter', 'xai'])
         self.assertNotIn('ollama', [row['id'] for row in status['routes']])
 
     def test_opening_settings_makes_no_model_call(self):

@@ -2548,6 +2548,9 @@ class AgentService:
         """
         if isolated:return False,'strict_profile'
         if profile!=BOUNDED_PROFILE:return False,'strict_profile'
+        # #1404: an ACP engine's own searches are not read into the Work's records yet, so Still's search serves the turn.
+        from .bounded_execution import ACP_ENGINES
+        if engine in ACP_ENGINES:return False,'acp_engine'
         # #208: the CLI's own web search stays off while work mode is on.
         if work_mode.active(self.store):return False,'work_mode'
         status=ProviderRegistry.from_store(self.store).native_status()
@@ -2687,6 +2690,11 @@ class AgentService:
             for key in ('tool_calls','agentos_tool_calls'):
                 if isinstance(fields.get(key),list):
                     fields[key]=[{k:self._redact_provenance(v)[:80] for k,v in call.items() if isinstance(v,str)} for call in fields[key] if isinstance(call,dict)]
+            # #1404: an ACP engine's permission requests: the title can quote a command, so it is redacted like
+            # every other recorded string, for refused requests too; only the title and the decision are kept.
+            if isinstance(fields.get('acp_decisions'),list):
+                fields['acp_decisions']=[{'title':self._redact_provenance(str(row.get('title') or ''))[:80],'allowed':row.get('allowed') is True}
+                                         for row in fields['acp_decisions'] if isinstance(row,dict)][:50]
             # #621: the CLI's own searches as the turn record keeps them: queries, reasons and titles
             # redacted; their result text only in the redacted web_search events, never here.
             if isinstance(fields.get('native_searches'),list):
@@ -4347,16 +4355,18 @@ class AgentService:
         return {'engines':engines, 'selected':connected.get('id','')}
 
     ENGINE_LOGIN_HELP={'claude-code':msg('service.claude_setup_token_help'),
-                       'codex':msg('service.run_codex_login_in_a_terminal')}
+                       'codex':msg('service.run_codex_login_in_a_terminal'),
+                       'grok':msg('service.run_grok_login_in_a_terminal')}
 
     def check_engine_login(self, engine_id):
         """Run the official, local login check for one CLI and remember it."""
-        if engine_id not in ('codex','claude-code'):raise ValueError(msg('quickstart_service.select_subscription_engine'))
+        from .subscription_engines import ENGINES
+        if engine_id not in ENGINES:raise ValueError(msg('quickstart_service.select_subscription_engine'))
         if self.isolated_engine_adapter:return {'state':'sidecar'}
         checker=getattr(self.execution_adapter,'login_status',None)
         # Resolve the CLI exactly as discovery does, so the check and the
         # installed/selectable state describe the same binary.
-        binary=self.subscription_engines.finder({'codex':'codex','claude-code':'claude'}[engine_id])
+        binary=self.subscription_engines.finder(ENGINES[engine_id].command)
         result=checker(engine_id,binary=binary) if callable(checker) else {'state':'unknown','detail':'no checker'}
         state=result.get('state') if result.get('state') in ('signed-in','signed-out','unknown','token-saved') else 'unknown'
         return self._remember_engine_login(engine_id,state,'check')
@@ -4479,7 +4489,8 @@ class AgentService:
         if not self.isolated_engine_adapter and callable(getattr(self.execution_adapter,'login_status',None)):
             login=self.check_engine_login(record['id'])
             if login['state']=='signed-out':
-                raise ValueError(msg('service.engine_signed_out',name={'codex':'Codex','claude-code':'Claude Code'}[record['id']],
+                from .subscription_engines import ENGINES
+                raise ValueError(msg('service.engine_signed_out',name=ENGINES[record['id']].name,
                                      help=self.ENGINE_LOGIN_HELP[record['id']]))
             if require_signed_in and login['state']!='signed-in':
                 raise ValueError(msg('service.the_login_status_could_not_be'))

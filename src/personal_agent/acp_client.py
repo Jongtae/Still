@@ -72,6 +72,8 @@ class McpServer:
 @dataclass
 class Turn:
     text: str = ''
+    #: The text the agent wrote after its last tool activity: its answer, without the narration between calls.
+    answer: str = ''
     stop_reason: str = ''
     #: The agent's own result metadata (model, usage), as it reported it.
     meta: dict = field(default_factory=dict)
@@ -158,7 +160,9 @@ class _Client:
             text = getattr(getattr(update, 'content', None), 'text', None)
             if isinstance(text, str):
                 self._turn.text += text
+                self._turn.answer += text
         elif kind in ('tool_call', 'tool_call_update'):
+            self._turn.answer = ''
             call_id = getattr(update, 'tool_call_id', None)
             row = self._calls.get(call_id)
             if row is None:

@@ -137,6 +137,8 @@ NATIVE_REASONS = {
     'no_native_search': '이 AI 연결(Ollama·로컬·기타 호환 서버)에는 기본 웹 검색이 없습니다',
     'rejected': '제공자가 이 모델에서는 웹 검색 도구를 지원하지 않는다고 답했습니다',
     'refused': 'CLI가 자체 웹 검색을 쓸 수 없다고 답했습니다',
+    # #1404: an engine run over the Agent Client Protocol.
+    'acp_engine': '이 구독 엔진의 작업에서는 Still의 웹 검색을 씁니다',
     'strict_profile': '엄격 격리 실행 프로필에서는 CLI 자체 웹 검색을 켜지 않습니다',
     # #211: Claude Code on Amazon Bedrock has no WebSearch (vendor docs); every cloud turn uses Still's search.
     'cloud_provider': '클라우드 제공자로 실행하는 CLI에서는 자체 웹 검색을 켜지 않습니다',

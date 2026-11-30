@@ -47,6 +47,9 @@ ENGINES = {
                                       'https://docs.anthropic.com/en/docs/claude-code/overview',
                                       'https://code.claude.com/docs/en/setup',
                                       'curl -fsSL https://claude.ai/install.sh | bash'),
+    # #1404: xAI's Grok Build CLI (https://docs.x.ai/build/overview; source https://github.com/xai-org/grok-build).
+    'grok': SubscriptionEngine('grok', 'Grok', 'grok', 'grok login', 'https://docs.x.ai/build/overview',
+                               'https://docs.x.ai/build/overview', 'curl -fsSL https://x.ai/cli/install.sh | bash'),
 }
 
 

@@ -935,7 +935,7 @@ function renderFileAccess(settings){const box=$('file-access-scope');if(!box)ret
  restoreFocus(box,focused);}
 // Settings › AI shows Main AI and Judgment AI as peer roles; following is a preference. Changing either happens in a <dialog> whose order is fixed;
 // nothing re-sorts. Rendering calls no model and runs no CLI; only the owner's explicit actions call the server.
-const MAIN_AI_GROUPS=[['구독',['codex','claude-code']],['API',['openai','anthropic','openrouter','xai']]];
+const MAIN_AI_GROUPS=[['구독',['codex','claude-code','grok']],['API',['openai','anthropic','openrouter','xai']]];
 let aiSettings=null,aiChoice='',aiKeyEditing='',aiKeyRemoving='',aiNotice=null;const aiModelDraft={};
 function aiDate(value){return value?TIME_DAY.format(new Date(value*1000)):'';}
 function focusKey(node,key){node.dataset.focusKey=key;return node;}
@@ -1174,8 +1174,8 @@ const ENGINE_LOGIN_TEXT={'signed-in':'로그인 확인됨','signed-out':'로그�
 // A CLI that is installed but not selected: "사용 가능" only when a login was
 // actually observed; an unchecked or failed check is never shown as usable.
 const ENGINE_IDLE_STATE={'signed-in':['사용 가능','neutral'],'sidecar':['사용 가능','neutral'],'signed-out':['로그인 안 됨','attention'],'unknown':['확인 필요','attention'],'unchecked':['로그인 확인 전','neutral'],'token-saved':['로그인 확인 전','neutral']};
-const ENGINE_LOGIN_COMMAND={'claude-code':'claude setup-token','codex':'codex login'};
-const ENGINE_LOGIN_HELP={'claude-code':'터미널에서 `claude setup-token`을 실행하고, 표시된 토큰을 아래 Claude Code 토큰 칸에 붙여 넣으세요.','codex':'터미널에서 `codex login`을 실행해 로그인하세요.'};
+const ENGINE_LOGIN_COMMAND={'claude-code':'claude setup-token','codex':'codex login','grok':'grok login'};
+const ENGINE_LOGIN_HELP={'claude-code':'터미널에서 `claude setup-token`을 실행하고, 표시된 토큰을 아래 Claude Code 토큰 칸에 붙여 넣으세요.','codex':'터미널에서 `codex login`을 실행해 로그인하세요.','grok':'터미널에서 `grok login`을 실행해 로그인하세요.'};
 // Claude Code runs in an empty per-turn home, so it signs in with the
 // long-lived token from `claude setup-token` (#571). The token is sent once to
 // Still's local secret store and never shown back.
@@ -1242,7 +1242,7 @@ function renderSubscriptionEngines(subscription){const box=$('subscription-engin
 // server; rendering this section never contacts a model or runs a CLI.
 const DECISION_TRANSPORT_LABEL={off:'사용 안 함',none:'설정 안 됨'};
 const DECISION_FAILURE_TEXT={'auth':'로그인 또는 인증 실패','not-configured':'설정 필요','timeout':'시간 초과','usage-limit':'사용량 한도','request-rejected':'요청 거부','model-not-verified':'모델을 확인하지 못함','model-selection-unsupported':'모델 지정 미지원','no-qualified-candidate':'적격 모델 없음','requalification-needed':'CLI가 바뀌어 다시 확인 필요','cli-not-found':'CLI 없음','isolated-deployment':'격리 런타임에서 미지원','isolation-flags-missing':'격리 옵션 미지원','tool-surface-unverified':'도구 기능을 모두 끌 수 있는지 확인 못 함','instruction-files-unqualified':'지침 파일 전송 여부 확인 전','capability-unchecked':'CLI 기능 확인 필요','follow-unsupported':'기본 AI를 따라갈 수 없음','probe-failed':'확인 실패','not-qualified':'적격성 검사 미통과','strict-profile-unqualified':'엄격 격리 검증 실패','cloud-budget':'클라우드 하루 호출 한도','cloud-not-configured':'클라우드 제공자 설정 필요'};
-const DECISION_ENGINE_NAMES={codex:'Codex','claude-code':'Claude Code'};
+const DECISION_ENGINE_NAMES={codex:'Codex','claude-code':'Claude Code',grok:'Grok'};
 const DECISION_API_NAMES={openai:'OpenAI API',anthropic:'Anthropic API',openrouter:'OpenRouter',xai:'xAI API'};
 let decisionSettings=null,decisionEditorRevision=0,decisionActivationPending=false,decisionCredentialPending=false,decisionDiscardTarget=null,decisionEditor=null;
 

@@ -91,7 +91,34 @@ PEER_AUTH_REFRESH_REASON = ('Peer Codex is waiting for the owner login cache to 
     'Still has not started a refresh or asked you to change anything.')
 
 LOG = logging.getLogger('personal_agent.engine')
-ENGINE_NAMES = {'codex': 'Codex', 'claude-code': 'Claude Code'}
+ENGINE_NAMES = {'codex': 'Codex', 'claude-code': 'Claude Code', 'grok': 'Grok'}
+#: #1404: engines whose turn runs over the Agent Client Protocol (``acp_client``) instead of a
+#: parsed CLI stream.  Data per engine, from the CLI's own help and guide (Grok Build 1.0.92,
+#: observed 2026-11-30): its ACP entry point, where its model and effort options go, the sign-in
+#: method that uses the owner's existing login, and the variables that give the turn its own
+#: empty home while the login file stays where the CLI wrote it.  Still never reads that file.
+ACP_ENGINES = {
+    'grok': {
+        'binary': 'grok',
+        # Agent options go after `agent` and before the mode name; `--no-leader` keeps the
+        # turn in this process tree instead of a shared background leader.
+        'args': ('agent', '--no-leader'), 'mode': ('stdio',),
+        'model_flag': '--model', 'effort_flag': '--reasoning-effort',
+        'auth_method': 'cached_token',
+        'home_variable': 'GROK_HOME', 'home_folder': '.grok',
+        'login_variable': 'GROK_AUTH_PATH', 'login_file': ('.grok', 'auth.json'),
+        'env': {'GROK_DISABLE_AUTOUPDATER': '1'},
+        # How the agent names a tool of an MCP server in its permission request.
+        'server_tool': '{server}__{tool}',
+        # A local command that says whether the CLI is signed in, without a model request.
+        'login_check': ('models',),
+    },
+}
+#: The name the Still bridge has in an ACP session.
+ACP_BRIDGE_SERVER = 'agentos'
+#: ``usage`` names an ACP agent may report, as the names Work provenance records.
+ACP_USAGE_NAMES = {'inputTokens': 'input_tokens', 'outputTokens': 'output_tokens', 'totalTokens': 'total_tokens',
+                   'cachedReadTokens': 'cache_read_input_tokens', 'reasoningTokens': 'reasoning_tokens'}
 # Adapt provider-prefix recognition used by detect-secrets / gitleaks; no
 # scanner dependency or entropy-only detection. Context distinguishes short
 # passwords from ordinary prose. Keep this a stdlib compiled regex for callers.
@@ -2298,6 +2325,20 @@ class BoundedExecutionAdapter:
             if isinstance(token, str) and token:
                 env['CLAUDE_CODE_OAUTH_TOKEN'] = token
             return env
+        if engine_id in ACP_ENGINES:
+            # #1404: the turn's own empty home (no owner settings, hooks, skills or remembered
+            # approvals reach it, and nothing it writes outlives the turn); only the path of the
+            # CLI's login file is handed over.
+            spec = ACP_ENGINES[engine_id]
+            login = Path.home().joinpath(*spec['login_file'])
+            if not login.is_file():
+                raise ExecutionError(AUTH_HINT, failure_class='auth')
+            env[spec['home_variable']] = str(Path(run_dir) / spec['home_folder'])
+            env[spec['login_variable']] = str(login)
+            env.update(spec['env'])
+            if Path(binary).is_absolute():
+                env['PATH'] = str(Path(binary).resolve().parent) + ':' + env['PATH']
+            return env
         if engine_id != 'codex':
             return env
         # Codex owns its official session under CODEX_HOME. Still never
@@ -2352,7 +2393,7 @@ class BoundedExecutionAdapter:
 
         Returns {'state': 'signed-in'|'signed-out'|'unknown', 'detail': str}.
         """
-        binaries = {'codex': 'codex', 'claude-code': 'claude'}
+        binaries = {'codex': 'codex', 'claude-code': 'claude', **{name: spec['binary'] for name, spec in ACP_ENGINES.items()}}
         if engine_id not in binaries:
             return {'state': 'unknown', 'detail': 'unsupported engine'}
         binary = binary or self.finder(binaries[engine_id])
@@ -2372,7 +2413,9 @@ class BoundedExecutionAdapter:
                 return {'state': 'signed-out', 'detail': 'cloud profile incomplete'}
         if cloud is not None and engine_id == 'codex':
             return {'state': 'token-saved', 'detail': 'cloud:' + cloud.provider}
-        argv = [binary, 'auth', 'status', '--json'] if engine_id == 'claude-code' else [binary, 'login', 'status']
+        argv = ([binary, 'auth', 'status', '--json'] if engine_id == 'claude-code'
+                else [binary, *ACP_ENGINES[engine_id]['login_check']] if engine_id in ACP_ENGINES
+                else [binary, 'login', 'status'])
         self.runtime_root.mkdir(parents=True, exist_ok=True, mode=0o700)
         with tempfile.TemporaryDirectory(dir=self.runtime_root, prefix='login-') as folder:
             try:
@@ -3324,6 +3367,87 @@ class BoundedExecutionAdapter:
             note('released', {'writes': count})
         return ClaudeSteerSession(prompt, claim=claim, accepted=lambda: note('accepted', {}), release=release)
 
+    def _acp_turn(self, engine_id, binary, prompt, run_dir, env, config, offered, turn_end, work_bounded, interrupted,
+                  model, effort, launch):
+        """One Work turn with an ACP engine (#1404): the same Still bridge, decided per call.
+
+        The engine gets the bridge as the session's only MCP server.  A permission request is
+        allowed only for one of this turn's offered bridge tools, which the bridge itself
+        mediates (``Capabilities.execute``); every other request the engine makes is refused.
+        """
+        from . import acp_client
+        spec = ACP_ENGINES[engine_id]
+        bridge = json.loads(config.read_text(encoding='utf-8'))['mcpServers'][ACP_BRIDGE_SERVER]
+        server = acp_client.McpServer(ACP_BRIDGE_SERVER, bridge['command'], tuple(bridge['args']),
+                                      tuple((name, env[name]) for name in ('PYTHONPATH', 'HOME', 'PATH', 'LANG') if name in env))
+        bridge_tools = {spec['server_tool'].format(server=ACP_BRIDGE_SERVER, tool=action): action for action in offered}
+        args = (*spec['args'], *((spec['model_flag'], model) if model else ()),
+                *((spec['effort_flag'], effort) if effort else ()), *spec['mode'])
+        run_meta = {'argv': [binary, *args], 'transport': 'acp', 'requested_model': model or None,
+                    'requested_effort': effort or None}
+        reason = []
+
+        def stopped():
+            found = interrupted() if callable(interrupted) else None
+            if found:
+                reason[:] = [found]
+            return bool(found)
+        started = time.monotonic()
+
+        def elapsed():
+            return {**run_meta, 'duration_ms': int((time.monotonic() - started) * 1000)}
+        LOG.info('engine turn started engine=%s profile=%s transport=acp', engine_id, BOUNDED_PROFILE)
+        launch['started'] = True
+        try:
+            turn = acp_client.run_turn(binary, args, cwd=run_dir, env=env, prompt=prompt, servers=(server,),
+                                       decide=lambda call: call.get('title') in bridge_tools,
+                                       auth_method=spec['auth_method'], timeout=max(1, turn_end - time.monotonic()),
+                                       # #927: silence is bounded as on the other engines, whatever the Work's whole time.
+                                       stopped=stopped, idle_timeout=MAX_TIMEOUT_SECONDS)
+        except acp_client.AcpError as exc:
+            LOG.warning('engine turn failed engine=%s class=%s', engine_id, exc.code)
+            if exc.code == 'stopped':
+                raise interruption_error(reason[0] if reason else 'stopped', elapsed()) from None
+            if exc.code == 'idle':
+                raise ExecutionError(f'구독 엔진에서 {MAX_TIMEOUT_SECONDS}초 동안 진행 출력이 없어 실행과 그 하위 프로세스를 종료했습니다.',
+                                     failure_class='timeout', meta=elapsed()) from None
+            if exc.code == 'timeout':
+                raise ExecutionError('이 작업의 실행 시간이 다 되어 실행과 그 하위 프로세스를 종료했습니다.' if work_bounded else
+                                     f'구독 엔진의 실행 제한 시간 {MAX_TIMEOUT_SECONDS}초가 지나 실행과 그 하위 프로세스를 종료했습니다.',
+                                     failure_class='deadline_exceeded' if work_bounded else 'timeout', meta=elapsed()) from None
+            if exc.code == 'auth':
+                raise ExecutionError(AUTH_HINT, failure_class='auth', meta=elapsed()) from None
+            if exc.code == 'unavailable':
+                raise ExecutionError('구독 엔진 CLI를 실행하지 못했습니다.', failure_class='start-failed',
+                                     meta=dict(NOT_LAUNCHED)) from None
+            raise ExecutionError('구독 엔진 실행이 실패했습니다.', failure_class='engine-failed', reason=exc.code,
+                                 meta=elapsed()) from None
+        usage = turn.meta.get('usage') if isinstance(turn.meta.get('usage'), dict) else {}
+        calls = [({'type': 'mcp_tool_call', 'server': ACP_BRIDGE_SERVER, 'name': bridge_tools[row['title']], 'status': row['status']}
+                  if row['title'] in bridge_tools else
+                  # Titles can quote a command: passed whole, so the stored-secret redaction that
+                  # `record_turn_provenance` applies sees every value complete before it shortens them.
+                  {'type': 'acp_tool_call', 'name': str(row['title']), 'status': row['status']})
+                 for row in turn.tool_calls]
+        meta = {**elapsed(), 'tool_calls': calls,
+                'reported_model': turn.meta.get('modelId') if isinstance(turn.meta.get('modelId'), str) else None,
+                'usage': {ACP_USAGE_NAMES[name]: value for name, value in usage.items()
+                          if name in ACP_USAGE_NAMES and type(value) in (int, float)},
+                'num_turns': usage.get('modelCalls') if type(usage.get('modelCalls')) is int else None,
+                # Which requests the engine made and what each got; never their arguments.  Redacted
+                # and shortened by `record_turn_provenance` before anything is stored.
+                'acp_decisions': [{'title': str(row['title']), 'allowed': row['allowed']} for row in turn.decisions],
+                **({'stream_tail': ['result']} if turn.stop_reason == 'end_turn' else {})}
+        # The answer is what the engine wrote after its last tool activity (all of its text when it
+        # used no tool).  Narration from before a tool call is never presented as the result.
+        content = turn.answer.strip()[:24_000]
+        if turn.stop_reason != 'end_turn' or not content:
+            LOG.warning('engine turn failed engine=%s class=invalid-output stop=%s', engine_id, turn.stop_reason)
+            raise ExecutionError('구독 엔진 결과를 읽을 수 없습니다.', failure_class='invalid-output', exit_code=0,
+                                 reason=turn.stop_reason or 'no-answer', meta=meta)
+        LOG.info('engine turn completed engine=%s duration_ms=%s', engine_id, meta['duration_ms'])
+        return ExecutionResult(content, engine_id, 0, meta)
+
     def _execute(self, engine_id, prompt, tools, launch, *, context=None, model=None, images=None, effort=None):
         instructions = ''
         if context and engine_id in ('claude-code', 'codex'):
@@ -3334,7 +3458,7 @@ class BoundedExecutionAdapter:
             prompt = render_turn_prompt(context, include_instructions=False)
         if not isinstance(prompt, str) or not prompt.strip() or len(prompt.encode()) > MAX_PROMPT_BYTES:
             raise ExecutionError('요청은 비어 있지 않은 48KB 이하의 텍스트여야 합니다.')
-        binaries = {'codex': 'codex', 'claude-code': 'claude'}
+        binaries = {'codex': 'codex', 'claude-code': 'claude', **{name: spec['binary'] for name, spec in ACP_ENGINES.items()}}
         if engine_id not in binaries:
             raise ExecutionError(msg('quickstart_service.select_subscription_engine'))
         binary = self.finder(binaries[engine_id])
@@ -3365,6 +3489,14 @@ class BoundedExecutionAdapter:
         self.cleanup_stale_turns()
         with tempfile.TemporaryDirectory(dir=self.runtime_root, prefix='turn-') as folder, ExitStack() as auth_scope:
             run_dir = Path(folder)
+            if engine_id in ACP_ENGINES:
+                # #1404: an ACP engine runs the trusted-local profile with text input only.
+                if images:
+                    raise ExecutionError('이 구독 엔진은 아직 사진 입력을 지원하지 않습니다.',
+                                         failure_class='unsupported-image-input')
+                if peer_work or getattr(tools, 'PROFILE', BOUNDED_PROFILE) != BOUNDED_PROFILE:
+                    raise ExecutionError('저장된 실행 프로필을 확인할 수 없어 실행하지 않았습니다.',
+                                         failure_class='isolation-unqualified', reason='unsupported-engine')
             image_paths=[]
             for index,image in enumerate(images or ()):
                 if not isinstance(image,dict) or not isinstance(image.get('data'),bytes) or image.get('mime_type') not in ('image/jpeg','image/png','image/webp'):
@@ -3398,7 +3530,8 @@ class BoundedExecutionAdapter:
             session = launch['session'] = (self.steer_session(prompt, tools.capabilities)
                                            if session_route and self._stream_input.get(session_identity) is not False else None)
             # #678: a native-search turn's bridge lets the CLI's own search replace its search tools.
-            native_search = bool(getattr(tools, 'native_search', False)) and profile == BOUNDED_PROFILE and cloud is None
+            native_search = (bool(getattr(tools, 'native_search', False)) and profile == BOUNDED_PROFILE and cloud is None
+                             and engine_id not in ACP_ENGINES)
             barrier = getattr(tools, 'native_intake_barrier', None)
             if barrier is not None:
                 barrier.enabled = native_search
@@ -3458,6 +3591,11 @@ class BoundedExecutionAdapter:
             }}}, ensure_ascii=False), encoding='utf-8')
             env = (None if peer_work
                    else self.environment(engine_id, binary, run_dir, ai_connections=ai_connections, cloud=cloud))
+            if engine_id in ACP_ENGINES:
+                offered = [action for action in turn_actions(profile, False)
+                           if (relay is not None and getattr(tools, 'relay_browser', True)) or action not in _BROWSER_ACTIONS]
+                return self._acp_turn(engine_id, binary, prompt, run_dir, env, config, offered, turn_end, work_bounded,
+                                      getattr(budget, 'interrupted', None), model, effort, launch)
             owner_args = ()
             definitions=owner_servers
             server_env={}

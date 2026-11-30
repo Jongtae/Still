@@ -125,6 +125,9 @@ RANKED_MODELS = {
     # qualified judgment model instead of none (#1067).
     'anthropic': ('claude-haiku-5-5', 'claude-haiku-4-5', 'claude-sonnet-5-5'),
     'openrouter': ('openai/gpt-6-luna', 'anthropic/claude-haiku-5-5', 'anthropic/claude-sonnet-5-5'),
+    # Grok subscription CLI (#1404).  Source, checked 2026-11-30: `grok models` on Grok Build
+    # 1.0.92 with a subscription login lists grok-4.7, grok-4.7-build-fast, grok-4.6, grok-4.5.
+    'grok': ('grok-4.5', 'grok-4.7'),
     # xAI API (#1386).  Source, checked 2026-11-30: https://docs.x.ai/developers/models
     # (grok-4.3 $1.25/$2.50 per MTok, the lowest listed; grok-4.7 $2/$6).
     'xai': ('grok-4.3', 'grok-4.7'),
@@ -153,9 +156,19 @@ CLAUDE_CODE_MODELS = {'haiku': (), 'sonnet': ('low', 'medium', 'high', 'xhigh', 
 #: #710: models a route documents without a machine-readable list (the
 #: aliases above, from smallest to largest), offered to the orchestrator's
 #: worker catalogue in capability order, strongest first.
-DOCUMENTED_MODELS = {'claude-code': tuple(reversed(CLAUDE_CODE_MODELS))}
+#: #1404: the Grok subscription models and the effort levels xAI documents for each
+#: (https://docs.x.ai/docs/guides/reasoning, checked 2026-11-30), smallest first.
+GROK_MODELS = {'grok-4.5': ('low', 'medium', 'high'), 'grok-4.6': ('low', 'medium', 'high', 'xhigh'),
+               'grok-4.7': ('low', 'medium', 'high', 'xhigh')}
+#: CLI routes whose models and effort levels come from the vendor's documentation, not a listing.
+DOCUMENTED_CLI_MODELS = {'claude-code': CLAUDE_CODE_MODELS, 'grok': GROK_MODELS}
+DOCUMENTED_MODELS = {route: tuple(reversed(models)) for route, models in DOCUMENTED_CLI_MODELS.items()}
 #: The documented Claude Code alias of its most capable family; the CLI resolves it to the newest version.
 CLAUDE_CODE_STRONGEST = 'opus'
+#: Each documented route's most capable model.
+DOCUMENTED_STRONGEST = {'claude-code': CLAUDE_CODE_STRONGEST, 'grok': 'grok-4.7'}
+#: The CLI's own effort flag, sent only when its `--help` declares it.
+CLI_EFFORT_FLAGS = {'claude-code': '--effort', 'grok': '--reasoning-effort'}
 #: The reasoning level a strongest-model judgment asks for when the model declares it.
 STRONGEST_EFFORT = 'high'
 
@@ -238,7 +251,7 @@ API_MODEL_LISTS = {
     # name is offered (no Still catalogue); `jev-latest` stays the default.
     ROUTE_JEV: {'url': JEV_MODELS_ENDPOINT},
 }
-MODEL_LIST_ROUTES = ('codex', 'claude-code', *API_MODEL_LISTS)
+MODEL_LIST_ROUTES = ('codex', 'claude-code', 'grok', *API_MODEL_LISTS)
 #: Bounds for the secondary, technical metadata a Jev listing may carry.
 JEV_LIST_TEXT_LIMIT = 200
 
@@ -254,12 +267,15 @@ FOLLOW_CANDIDATES = {
                     'candidates': list(RANKED_MODELS['claude-code'])},
     'codex': {'transport': ROUTE_SUBSCRIPTION_CLI, 'engine': 'codex', 'model_policy': POLICY_FASTEST_QUALIFIED,
               'candidates': list(RANKED_MODELS['codex'])},
+    'grok': {'transport': ROUTE_SUBSCRIPTION_CLI, 'engine': 'grok', 'model_policy': POLICY_FASTEST_QUALIFIED,
+             'candidates': list(RANKED_MODELS['grok'])},
 }
 
-ENGINE_NAMES = {'codex': 'Codex', 'claude-code': 'Claude Code'}
+ENGINE_NAMES = {'codex': 'Codex', 'claude-code': 'Claude Code', 'grok': 'Grok'}
 #: Where each subscription engine sends the judgment.  Owner-visible so a
 #: route switch never hides a destination change.
-CLI_DESTINATIONS = {'codex': msg('decision_routes.openai_codex_subscription_account'), 'claude-code': msg('decision_routes.anthropic_claude_code_subscription_account')}
+CLI_DESTINATIONS = {'codex': msg('decision_routes.openai_codex_subscription_account'), 'claude-code': msg('decision_routes.anthropic_claude_code_subscription_account'),
+                    'grok': msg('decision_routes.xai_grok_subscription_account')}
 
 #: Flags a CLI's own help must declare before Still will run a judgment
 #: through it: the isolation/no-tools flags are mandatory, the model flag
@@ -271,6 +287,9 @@ REQUIRED_FLAGS = {
               '--skip-git-repo-check', '--config'),
     'claude-code': ('--output-format', '--json-schema', '--tools', '--strict-mcp-config', '--no-session-persistence',
                     '--system-prompt', '--setting-sources', '--restricted'),
+    # #1404: every flag ``decision_adapters.HEADLESS_JUDGMENT`` sends.
+    'grok': ('--output-format', '--json-schema', '--tools', '--disable-web-search', '--no-memory', '--no-subagents',
+             '--no-plan', '--max-turns', '--permission-mode', '--system-prompt-override'),
 }
 MODEL_FLAG = '--model'
 #: Codex CLI versions whose CODEX_HOME instruction-file behaviour was re-checked
@@ -298,7 +317,7 @@ CODEX_INSTRUCTION_FILES_LIMITATION = (msg('decision_routes.codex_instruction_fil
 FOLLOW_UNAVAILABLE = {
     'other': msg('decision_routes.follow_model_undefined'),
 }
-ROUTE_NAMES = {'codex': 'Codex', 'claude-code': 'Claude Code', 'openai': 'OpenAI API', 'anthropic': 'Anthropic API',
+ROUTE_NAMES = {'codex': 'Codex', 'claude-code': 'Claude Code', 'grok': 'Grok', 'openai': 'OpenAI API', 'anthropic': 'Anthropic API',
                'openrouter': 'OpenRouter', 'xai': 'xAI API', 'other': msg('label.other_connection')}
 API_CHECK_OPTIONS = {api: f'{ROUTE_DIRECT_API}:{api}' for api in API_BASES}
 API_CHECK_OPTIONS['openai'] = ROUTE_DIRECT_API
@@ -317,8 +336,8 @@ def supported_efforts(engine_id, model, capability=None):
     binary's bundled listing (recorded at the capability check).  Claude Code:
     the documented per-alias levels.  ``()`` when unknown, so nothing is sent.
     """
-    if engine_id == 'claude-code':
-        return tuple(CLAUDE_CODE_MODELS.get(model or '', ()))
+    if engine_id in DOCUMENTED_CLI_MODELS:
+        return tuple(DOCUMENTED_CLI_MODELS[engine_id].get(model or '', ()))
     if engine_id == 'codex':
         for row in (capability or {}).get('bundled_models') or ():
             if row.get('id') == model:
@@ -527,9 +546,10 @@ class DecisionRoutes:
         """
         if (self._capabilities().get(engine_id) or {}).get('model_override') is not True:
             return None
-        if engine_id == 'claude-code':
-            levels = CLAUDE_CODE_MODELS.get(CLAUDE_CODE_STRONGEST) or ()
-            return CLAUDE_CODE_STRONGEST, (STRONGEST_EFFORT if STRONGEST_EFFORT in levels else None)
+        if engine_id in DOCUMENTED_STRONGEST:
+            top = DOCUMENTED_STRONGEST[engine_id]
+            levels = DOCUMENTED_CLI_MODELS[engine_id].get(top) or ()
+            return top, (STRONGEST_EFFORT if STRONGEST_EFFORT in levels else None)
         if engine_id != 'codex':
             return None
         models = self.bundled_models('codex')
@@ -697,6 +717,10 @@ class DecisionRoutes:
                 if not isinstance(engine, SubscriptionCliDecisionEngine) or engine.guard():
                     return None
                 return engine
+            if main not in API_ROUTES and main != 'other':
+                # #1404: any other Main AI (a subscription engine without a tool-less judgment
+                # path) has no side lane; the retained API configuration below is not its route.
+                return None
             config = dict(self.store.config('model', {}) or {})
             key = self.store.secret('model_key')
             if not config or not self.service.model_ready(config):
@@ -1691,7 +1715,7 @@ class DecisionRoutes:
         record = {'version': ' '.join(version_out.split())[:80], 'isolation_flags': not missing,
                   'missing_flags': missing, 'model_override': has_flag(help_text, MODEL_FLAG),
                   # Claude Code's own `--effort` flag (Codex uses its `-c` config key).
-                  'effort_flag': has_flag(help_text, '--effort') if engine_id == 'claude-code' else None,
+                  'effort_flag': has_flag(help_text, CLI_EFFORT_FLAGS[engine_id]) if engine_id in CLI_EFFORT_FLAGS else None,
                   'fingerprint': cli_fingerprint(binary), 'checked_at': self.clock(), 'source': 'cli --help'}
         if engine_id == 'codex' and not missing:
             record.update(self._codex_tool_surface(run, binary))
@@ -1765,8 +1789,8 @@ class DecisionRoutes:
         listing as ``bundled_models``.  Claude Code: the documented per-alias
         levels.  Anything else: none, so no effort is offered.
         """
-        if engine_id == 'claude-code':
-            return {model: list(levels) for model, levels in CLAUDE_CODE_MODELS.items() if levels}
+        if engine_id in DOCUMENTED_CLI_MODELS:
+            return {model: list(levels) for model, levels in DOCUMENTED_CLI_MODELS[engine_id].items() if levels}
         if engine_id != 'codex' or self.bundled_models('codex') is None:
             return {}
         binary = self.service.execution_adapter.finder(CLI_BINARIES['codex'])
@@ -2084,7 +2108,7 @@ class DecisionRoutes:
         warning = {'instruction_files_present': codex_extra['instruction_files_present']} if codex_extra else {}
         # Claude Code gets `--effort` only when its own --help declares it
         # (review P2-3); otherwise nothing is sent and the reason is recorded.
-        effort_omitted = engine_id == 'claude-code' and not capability.get('effort_flag')
+        effort_omitted = engine_id in CLI_EFFORT_FLAGS and not capability.get('effort_flag')
         if effort_omitted:
             base['effort_note'] = warning['effort_note'] = 'effort-flag-missing'
 
@@ -2291,9 +2315,9 @@ class DecisionRoutes:
         ranked = [JEV_DEFAULT_MODEL] if route_id == ROUTE_JEV else list(RANKED_MODELS[route_id])
         if route_id == ROUTE_JEV:
             models, source = self._jev_models(), 'GET /v1/models'
-        elif route_id == 'claude-code':
-            models, source = [{'id': alias, 'efforts': list(levels)} for alias, levels in CLAUDE_CODE_MODELS.items()], \
-                'documented-aliases'
+        elif route_id in DOCUMENTED_CLI_MODELS:
+            models, source = [{'id': alias, 'efforts': list(levels)}
+                              for alias, levels in DOCUMENTED_CLI_MODELS[route_id].items()], 'documented-aliases'
         elif route_id == 'codex':
             if self.service.isolated_engine_adapter:
                 raise DecisionRouteError(msg('decision_routes.isolated_list_unavailable'))
