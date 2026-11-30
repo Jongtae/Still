@@ -42,6 +42,10 @@ API_ROUTES = {
                   'model': 'claude-opus-5-5', 'destination': 'api.anthropic.com'},
     'openrouter': {'name': 'OpenRouter', 'provider': 'compatible', 'endpoint': 'https://openrouter.ai/api/v1',
                    'model': 'openrouter/auto', 'destination': 'openrouter.ai'},
+    # #1386: xAI's API is OpenAI-compatible (https://docs.x.ai/developers/rest-api-reference);
+    # grok-4.7 is the model its own documentation names as the most capable (checked 2026-11-30).
+    'xai': {'name': 'xAI', 'provider': 'compatible', 'endpoint': 'https://api.x.ai/v1',
+            'model': 'grok-4.7', 'destination': 'api.x.ai'},
 }
 #: The chooser order.  Fixed: switching never re-sorts it (AC2).
 CHOOSER_ORDER = (*SUBSCRIPTION_ROUTES, *API_ROUTES)
@@ -223,7 +227,7 @@ class MainAiRoutes:
         not installed or is signed out cannot run, so neither is available.
         """
         from .bounded_execution import BOUNDED_PROFILE
-        from .search_providers import NATIVE_REASONS, ProviderRegistry
+        from .search_providers import NATIVE_DESTINATIONS, NATIVE_REASONS, ProviderRegistry
         profile = getattr(self.service, 'browser_profile', None)
         browser_reason = None
         try:
@@ -262,7 +266,10 @@ class MainAiRoutes:
                          NATIVE_REASONS.get(recorded.get('reason') or 'refused', ''), CLI_SEARCH_NOTE)
             return {'search': search, 'browser': row(browser_reason is None, browser_reason or '', browser_text)}
         preset = API_ROUTES.get(route_id) or {}
-        if not saved_key:
+        if route_id not in NATIVE_DESTINATIONS:
+            # #1386: the same rule the runtime applies (``search_providers.native_route``).
+            search = row(False, 'no_native_search', NATIVE_REASONS['no_native_search'])
+        elif not saved_key:
             search = row(False, 'no_api_key', NATIVE_REASONS['no_api_key'])
         else:
             fingerprint = registry.fingerprint(route_id, {'endpoint': preset.get('endpoint', ''),

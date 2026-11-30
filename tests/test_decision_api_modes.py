@@ -54,6 +54,10 @@ class ApiModeTests(JobFixture):
                 {'id': 'openai/gpt-6-luna', 'reasoning': {'supported_efforts': ['low', 'high', 'invalid']}},
                 {'id': 'anthropic/claude-haiku-5-5', 'reasoning': {'supported_efforts': None}},
                 {'id': 'local/full', 'reasoning': {'default_effort': 'medium'}}]}
+        if parts.hostname == 'api.x.ai':
+            return {'object': 'list', 'data': [
+                {'id': 'grok-4.7', 'capabilities': {'reasoning_effort': ['low', 'medium', 'high', 'xhigh']}},
+                {'id': 'grok-4.3', 'capabilities': {'reasoning_effort': ['none', 'low', 'medium']}}]}
         self.fail(f'Unexpected model list endpoint {url}')
 
     def test_openai_full_list_uses_documented_efforts_and_slot_key(self):
@@ -123,6 +127,21 @@ class ApiModeTests(JobFixture):
             ('local/full', False, []), ('local/unknown', False, []),
         ])
 
+    def test_xai_list_uses_the_slot_key_and_offers_no_effort(self):
+        # #1386: the compatible transport's `reasoning` object is not xAI's documented
+        # Chat Completions field, so a listed effort is never offered or sent.
+        service = self.service()
+        self.store.secret('api_key:xai', 'xai-slot-fixture')
+        record = service.list_decision_models('xai')
+        self.assertEqual(self.list_calls, [('https://api.x.ai/v1/models', None, {'Authorization': 'Bearer xai-slot-fixture'})])
+        self.assertEqual([(row['id'], row['recommended'], row['efforts']) for row in record['models']],
+                         [('grok-4.3', True, []), ('grok-4.7', True, [])])
+        status = service.activate_decision_route({'transport': 'direct_api', 'api': 'xai'})
+        self.assertEqual((status['active']['api'], status['active']['requested_model'], status['active'].get('effort')),
+                         ('xai', 'grok-4.3', None))
+        self.assertTrue(self.turns)
+        self.assertTrue(all(turn['endpoint'] == 'https://api.x.ai/v1' and 'effort' not in turn for turn in self.turns))
+
     def test_separate_openai_key_precedence_is_shared_by_status_and_listing(self):
         service = self.service()
         self.store.put('model', {'provider': 'openai', 'endpoint': 'https://api.openai.com/v1', 'model': 'gpt-5'})
@@ -133,7 +152,7 @@ class ApiModeTests(JobFixture):
                 status = service.decision_routes.status()
                 self.assertEqual(status['direct_api']['key_source'], source)
                 self.assertEqual({api['id']: api['key_source'] for api in status['apis']},
-                                 {'openai': source, 'anthropic': '', 'openrouter': ''})
+                                 {'openai': source, 'anthropic': '', 'openrouter': '', 'xai': ''})
                 service.list_decision_models('openai')
                 self.assertEqual(self.list_calls[-1][2], {'Authorization': f'Bearer {key}'})
 
