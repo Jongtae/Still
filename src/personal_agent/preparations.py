@@ -986,11 +986,12 @@ LINE_STOPPED, LINE_UNREADABLE = 'line-stopped', 'line-unreadable'
 LINE_RUN_SUPERSEDED = 'line-run-superseded'
 
 
-def line_run_superseded(db, line_id, work_id):
+def line_run_superseded(db, line_id, work_id, now):
     """Whether queued Work ``work_id`` waits behind a newer queued run of the routine work of ``line_id``.
 
     Routine work is the line's pieces and its repeating rows; a one-time row (a stop at a set time,
-    a settlement) and the line's report-only account never cover another run.  Only a run that never
+    a settlement), the line's report-only account and a window run that may no longer run (its
+    window ended or its runs are used up) never cover another run.  Only a run that never
     started is skipped: a running one, or one a restart queued again to recover its effects or reads,
     is not.
     """
@@ -1007,9 +1008,11 @@ def line_run_superseded(db, line_id, work_id):
         "SELECT 1 FROM preparations p JOIN jobs j ON j.id=p.last_run_job_id "
         "WHERE p.line_id=? AND p.state=? AND j.status='queued' AND j.id!=? "
         "AND (j.created>? OR (j.created=? AND j.rowid>?)) "
-        "AND (p.origin=? OR (p.recurrence IS NOT NULL AND p.origin IS NOT ?)) LIMIT 1",
+        "AND (p.origin=? OR (p.recurrence IS NOT NULL AND p.origin IS NOT ?)) "
+        "AND NOT (p.recurrence=? AND (?>=COALESCE(p.window_end,?) OR COALESCE(p.run_count,0)>COALESCE(p.max_runs,p.run_count,0))) "
+        "LIMIT 1",
         (line_id, STATE_RUNNING, work_id, work['created'], work['created'], work['rowid'],
-         ORIGIN_LINE_PIECE, ORIGIN_LINE_ACCOUNT)).fetchone() is not None
+         ORIGIN_LINE_PIECE, ORIGIN_LINE_ACCOUNT, RECURRENCE_WINDOW, now, math.inf)).fetchone() is not None
 
 
 def line_refusal(db, line_id):
@@ -2904,7 +2907,7 @@ class Preparations:
             return refusal
         if not row or row['state'] != STATE_RUNNING or row['last_run_job_id'] != work_id:
             return 'preparation-inactive'
-        if row['origin'] == ORIGIN_LINE_PIECE and row['line_id'] and line_run_superseded(db, row['line_id'], work_id):
+        if row['origin'] == ORIGIN_LINE_PIECE and row['line_id'] and line_run_superseded(db, row['line_id'], work_id, now):
             return LINE_RUN_SUPERSEDED
         # The current run already consumed its count; equality is allowed.
         if row['recurrence'] == RECURRENCE_WINDOW and row['run_count'] > row['max_runs']:

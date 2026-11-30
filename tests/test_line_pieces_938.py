@@ -758,3 +758,17 @@ class WaitingRunsCoalesce(_PieceCase):
         with self.store.db() as db:
             db.execute('UPDATE preparations SET state=?,last_run_job_id=? WHERE id=?', (prep.STATE_RUNNING, work, account['id']))
         self.assertIsNone(self.refusal(older_job))
+
+    def test_a_window_run_that_may_no_longer_run_never_covers_a_piece(self):
+        older_job = self.piece_run(self.piece('older'))
+        root = self.line_row(recurrence='daily')
+        work = self.store.enqueue(root['goal_text'], prep.request_key(root['id'], root['due_at']))
+        with self.store.db() as db:
+            db.execute('UPDATE preparations SET state=?,last_run_job_id=?,recurrence=?,window_end=?,run_count=1,max_runs=5 '
+                       'WHERE id=?', (prep.STATE_RUNNING, work, prep.RECURRENCE_WINDOW, self.now + 600, root['id']))
+        self.assertEqual(self.refusal(older_job), prep.LINE_RUN_SUPERSEDED)
+        for ended in ({'window_end': self.now}, {'window_end': self.now + 600, 'run_count': 6}):
+            with self.store.db() as db:
+                db.execute(f"UPDATE preparations SET {','.join(k + '=?' for k in ended)} WHERE id=?", (*ended.values(), root['id']))
+                self.assertIsNotNone(prep.Preparations.run_refusal(db, work, self.now))
+            self.assertIsNone(self.refusal(older_job))
