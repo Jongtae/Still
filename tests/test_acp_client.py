@@ -117,6 +117,29 @@ class AcpClientTurn(unittest.TestCase):
         self.assertEqual(failed.exception.code, 'stopped')
         self.assertLess(time.monotonic() - started, 20)
 
+    def test_a_stop_before_or_during_setup_sends_no_prompt_and_does_not_wait_for_the_timeout(self):
+        with self.assertRaises(AcpError) as failed:
+            self.turn('say done', stopped=lambda: True)
+        self.assertEqual(failed.exception.code, 'stopped')
+        self.assertEqual(self.events(), [], 'an already stopped turn starts no agent')
+        started = time.monotonic()
+        with self.assertRaises(AcpError) as failed:
+            self.turn('say done', mode='stalls-in-setup', timeout=60, stopped=lambda: time.monotonic() - started > 1)
+        self.assertEqual(failed.exception.code, 'stopped')
+        self.assertLess(time.monotonic() - started, 15)
+        self.assertEqual(self.events('prompt'), [])
+
+    def test_a_stop_that_arrives_with_the_result_still_stops(self):
+        # The stop flag turns true while the session is being set up; the prompt is never sent.
+        seen = []
+        def stopped():
+            seen.append(1)
+            return bool(self.events('new_session'))
+        with self.assertRaises(AcpError) as failed:
+            self.turn('say done', stopped=stopped)
+        self.assertEqual(failed.exception.code, 'stopped')
+        self.assertEqual(self.events('prompt'), [])
+
     def test_a_command_that_cannot_start_is_unavailable(self):
         with self.assertRaises(AcpError) as failed:
             run_turn(str(self.cwd / 'missing-agent'), cwd=self.cwd, env={}, prompt='x', decide=lambda call: False, timeout=5)

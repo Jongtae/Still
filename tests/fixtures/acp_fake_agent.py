@@ -37,6 +37,8 @@ class Agent:
             fs_read=bool(getattr(getattr(capabilities, 'fs', None), 'read_text_file', False)),
             fs_write=bool(getattr(getattr(capabilities, 'fs', None), 'write_text_file', False)),
             terminal=bool(getattr(capabilities, 'terminal', False)))
+        if MODE == 'stalls-in-setup':
+            await asyncio.sleep(3600)
         methods = [] if MODE == 'no-auth' else [schema.AuthMethodAgent(id='cached_token', name='cached token')]
         return schema.InitializeResponse(protocol_version=protocol_version, auth_methods=methods)
 

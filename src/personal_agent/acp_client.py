@@ -128,6 +128,8 @@ async def _watch_stop(stopped):
 async def _run(command, args, cwd, env, prompt, servers, decide, auth_method, timeout, stopped, session_meta):
     import acp
     from acp import schema
+    if stopped is not None and stopped():
+        raise AcpError('stopped')  # a stopped turn starts no agent
     turn = Turn()
     try:
         process_context = acp.spawn_agent_process(_Client(decide, turn), command, *args, env=dict(env), cwd=str(cwd),
@@ -136,55 +138,58 @@ async def _run(command, args, cwd, env, prompt, servers, decide, auth_method, ti
     except (OSError, ValueError) as exc:
         raise AcpError('unavailable', type(exc).__name__) from None
     connection, _process = connection_context
-    try:
-        async def converse():
-            initialized = await connection.initialize(protocol_version=PROTOCOL_VERSION)
-            if auth_method:
-                offered = [getattr(method, 'id', None) for method in getattr(initialized, 'auth_methods', None) or ()]
-                if auth_method not in offered:
-                    raise AcpError('auth', 'the agent does not offer this sign-in method')
-                await connection.authenticate(method_id=auth_method)
-            session = await connection.new_session(cwd=str(cwd), mcp_servers=[
-                schema.McpServerStdio(name=server.name, command=server.command, args=list(server.args),
-                                      env=[schema.EnvVariable(name=name, value=value) for name, value in server.env])
-                for server in servers], **dict(session_meta or {}))
-            watcher = asyncio.ensure_future(_watch_stop(stopped)) if stopped is not None else None
+    sessions = []
 
-            async def ask(text):
-                asking = asyncio.ensure_future(connection.prompt(
-                    session_id=session.session_id, prompt=[schema.TextContentBlock(type='text', text=text)]))
-                try:
-                    done, _pending = await asyncio.wait({asking, *({watcher} if watcher else ())},
-                                                        return_when=asyncio.FIRST_COMPLETED)
-                    if asking not in done:
-                        try:
-                            await connection.cancel(session_id=session.session_id)
-                        except Exception:
-                            pass
-                        raise AcpError('stopped')
-                    return asking.result()
-                finally:
-                    if not asking.done():
-                        asking.cancel()
+    async def ask(text):
+        return await connection.prompt(session_id=sessions[0], prompt=[schema.TextContentBlock(type='text', text=text)])
+
+    async def converse():
+        initialized = await connection.initialize(protocol_version=PROTOCOL_VERSION)
+        if auth_method:
+            offered = [getattr(method, 'id', None) for method in getattr(initialized, 'auth_methods', None) or ()]
+            if auth_method not in offered:
+                raise AcpError('auth', 'the agent does not offer this sign-in method')
+            await connection.authenticate(method_id=auth_method)
+        session = await connection.new_session(cwd=str(cwd), mcp_servers=[
+            schema.McpServerStdio(name=server.name, command=server.command, args=list(server.args),
+                                  env=[schema.EnvVariable(name=name, value=value) for name, value in server.env])
+            for server in servers], **dict(session_meta or {}))
+        sessions.append(session.session_id)
+        if stopped is not None and stopped():
+            raise AcpError('stopped')  # stopped during setup: no prompt is sent
+        result = await ask(prompt)
+        told = 0
+        for _ in range(REFUSAL_FOLLOW_UPS):
+            answered = len(turn.decisions)
+            refused = bool(turn.decisions) and not turn.decisions[-1]['allowed']
+            # One follow-up per refusal: a turn cancelled again with no new request ends here.
+            if getattr(result, 'stop_reason', None) != 'cancelled' or not refused or told == answered:
+                break
+            told = answered
+            result = await ask(REFUSAL_TEXT)
+        return result
+
+    async def end_session():
+        if sessions:
             try:
-                result = await ask(prompt)
-                told = 0
-                for _ in range(REFUSAL_FOLLOW_UPS):
-                    answered = len(turn.decisions)
-                    refused = bool(turn.decisions) and not turn.decisions[-1]['allowed']
-                    # One follow-up per refusal: a turn cancelled again with no new request ends here.
-                    if getattr(result, 'stop_reason', None) != 'cancelled' or not refused or told == answered:
-                        break
-                    told = answered
-                    result = await ask(REFUSAL_TEXT)
-                return result
-            finally:
-                if watcher is not None and not watcher.done():
-                    watcher.cancel()
+                await asyncio.wait_for(connection.cancel(session_id=sessions[0]), 2)
+            except Exception:
+                pass
+
+    # The owner's stop is watched for the whole turn, setup included, and wins a tie with a result.
+    watcher = asyncio.ensure_future(_watch_stop(stopped)) if stopped is not None else None
+    talking = asyncio.ensure_future(converse())
+    try:
+        done, _pending = await asyncio.wait({talking, *({watcher} if watcher else ())}, timeout=timeout,
+                                            return_when=asyncio.FIRST_COMPLETED)
+        if watcher is not None and watcher.done():
+            await end_session()
+            raise AcpError('stopped')
+        if talking not in done:
+            await end_session()
+            raise AcpError('timeout')
         try:
-            result = await asyncio.wait_for(converse(), timeout)
-        except asyncio.TimeoutError:
-            raise AcpError('timeout') from None
+            result = talking.result()
         except AcpError:
             raise
         except acp.RequestError as exc:
@@ -196,6 +201,10 @@ async def _run(command, args, cwd, env, prompt, servers, decide, auth_method, ti
         turn.meta = dict(meta) if isinstance(meta, dict) else {}
         return turn
     finally:
+        for task in (talking, watcher):
+            if task is not None and not task.done():
+                task.cancel()
+        await asyncio.gather(talking, *((watcher,) if watcher else ()), return_exceptions=True)
         try:
             await process_context.__aexit__(None, None, None)
         except Exception:
