@@ -32,6 +32,7 @@ import asyncio
 import os
 import signal
 import subprocess
+import threading
 from dataclasses import dataclass, field
 
 PROTOCOL_VERSION = 1
@@ -87,8 +88,34 @@ def _option(options, kind):
 class _Client:
     """The client half of the connection: per-call decisions and the turn's observed events."""
 
-    def __init__(self, decide, turn):
-        self._decide, self._turn, self._calls = decide, turn, {}
+    def __init__(self, decide, turn, over):
+        self._decide, self._turn, self._calls, self._over = decide, turn, {}, over
+
+    async def _decision(self, call):
+        """``decide(call) is True``, computed off the event loop.
+
+        A decision may take as long as a judgment takes; the deadline and the owner's stop must
+        keep running meanwhile.  Its own daemon thread, so a decision that never returns holds
+        neither the loop nor the turn's exit.
+        """
+        loop = asyncio.get_running_loop()
+        answer = loop.create_future()
+
+        def settle(value):
+            if not answer.done():
+                answer.set_result(value)
+
+        def work():
+            try:
+                value = self._decide(dict(call)) is True
+            except Exception:
+                value = False  # a decision that cannot be made is a refusal
+            try:
+                loop.call_soon_threadsafe(settle, value)
+            except RuntimeError:
+                pass  # the turn is over and its loop closed
+        threading.Thread(target=work, name='acp-decision', daemon=True).start()
+        return await answer
 
     def on_connect(self, _connection):
         return None
@@ -97,10 +124,9 @@ class _Client:
         from acp import schema
         call = {'title': getattr(tool_call, 'title', None) or '', 'kind': getattr(tool_call, 'kind', None) or '',
                 'input': getattr(tool_call, 'raw_input', None)}
-        try:
-            allowed = self._decide(dict(call)) is True
-        except Exception:
-            allowed = False  # a decision that cannot be made is a refusal
+        # An answer that arrives after the turn ended (its time ran out, or the owner stopped
+        # it) grants nothing.
+        allowed = await self._decision(call) and not self._over()
         chosen = _option(options or (), ALLOW_ONCE if allowed else REJECT_ONCE)
         self._turn.decisions.append({'title': call['title'], 'input': call['input'], 'allowed': allowed and chosen is not None,
                                      'selected': getattr(chosen, 'kind', None) or 'cancelled'})
@@ -196,7 +222,8 @@ async def _run(command, args, cwd, env, prompt, servers, decide, auth_method, ti
             env=dict(env), cwd=str(cwd), start_new_session=True, limit=STREAM_LIMIT_BYTES)
     except (OSError, ValueError) as exc:
         raise AcpError('unavailable', type(exc).__name__) from None
-    connection = acp.connect_to_agent(_Client(decide, turn), process.stdin, process.stdout)
+    ended = []
+    connection = acp.connect_to_agent(_Client(decide, turn, lambda: bool(ended)), process.stdin, process.stdout)
     sessions = []
     finished = False
 
@@ -245,9 +272,11 @@ async def _run(command, args, cwd, env, prompt, servers, decide, auth_method, ti
         # Asked once more here: a stop set while the result was arriving is still a stop,
         # whether or not the poll had come round to it.
         if (watcher is not None and watcher.done()) or (stopped is not None and stopped()):
+            ended.append('stopped')
             await end_session()
             raise AcpError('stopped')
         if talking not in done:
+            ended.append('timeout')
             await end_session()
             raise AcpError('timeout')
         try:
