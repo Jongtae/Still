@@ -980,6 +980,39 @@ def line_of_works(db, works):
 
 #: #798: ``run_refusal`` reasons of a row whose line was stopped or whose brief cannot be read.
 LINE_STOPPED, LINE_UNREADABLE = 'line-stopped', 'line-unreadable'
+#: A queued one-off piece of a line that a newer queued run of the same line's routine work already
+#: covers.  The line runs one Work at a time, so when runs take longer than the pieces' spacing they
+#: wait in a queue; only the newest waiting one runs, as a scheduler that coalesces missed runs does.
+LINE_RUN_SUPERSEDED = 'line-run-superseded'
+
+
+def line_run_superseded(db, line_id, work_id, now):
+    """Whether queued Work ``work_id`` waits behind a newer queued run of the routine work of ``line_id``.
+
+    Routine work is the line's pieces and its repeating rows; a one-time row (a stop at a set time,
+    a settlement), the line's report-only account and a window run that may no longer run (its
+    window ended or its runs are used up) never cover another run.  Only a run that never
+    started is skipped: a running one, or one a restart queued again to recover its effects or reads,
+    is not.
+    """
+    work = db.execute('SELECT status,created,rowid FROM jobs WHERE id=?', (work_id,)).fetchone()
+    if not work or work['status'] != 'queued':
+        return False
+    from .agent_runtime import EFFECT_CONTINUATION
+    if (db.execute("SELECT 1 FROM messages WHERE job_id=? LIMIT 1", (work_id,)).fetchone()
+            or db.execute("SELECT 1 FROM tool_events WHERE job_id=? AND tool=? LIMIT 1",
+                          (work_id, EFFECT_CONTINUATION)).fetchone()
+            or db.execute('SELECT 1 FROM work_read_checkpoints WHERE job_id=? LIMIT 1', (work_id,)).fetchone()):
+        return False
+    return db.execute(
+        "SELECT 1 FROM preparations p JOIN jobs j ON j.id=p.last_run_job_id "
+        "WHERE p.line_id=? AND p.state=? AND j.status='queued' AND j.id!=? "
+        "AND (j.created>? OR (j.created=? AND j.rowid>?)) "
+        "AND (p.origin=? OR (p.recurrence IS NOT NULL AND p.origin IS NOT ?)) "
+        "AND NOT (p.recurrence=? AND (?>=COALESCE(p.window_end,?) OR COALESCE(p.run_count,0)>COALESCE(p.max_runs,p.run_count,0))) "
+        "LIMIT 1",
+        (line_id, STATE_RUNNING, work_id, work['created'], work['created'], work['rowid'],
+         ORIGIN_LINE_PIECE, ORIGIN_LINE_ACCOUNT, RECURRENCE_WINDOW, now, math.inf)).fetchone() is not None
 
 
 def line_refusal(db, line_id):
@@ -2874,6 +2907,8 @@ class Preparations:
             return refusal
         if not row or row['state'] != STATE_RUNNING or row['last_run_job_id'] != work_id:
             return 'preparation-inactive'
+        if row['origin'] == ORIGIN_LINE_PIECE and row['line_id'] and line_run_superseded(db, row['line_id'], work_id, now):
+            return LINE_RUN_SUPERSEDED
         # The current run already consumed its count; equality is allowed.
         if row['recurrence'] == RECURRENCE_WINDOW and row['run_count'] > row['max_runs']:
             return 'preparation-run-limit'
@@ -2910,7 +2945,8 @@ class Preparations:
         response/effect evidence and delivery state; never re-send a receipt.
         Already running Work is stopped through the existing budget callback.
         """
-        cause = '예약된 작업의 실행 기간이나 조건이 끝나 원래 요청을 계속 실행하지 않았습니다.'
+        cause = ('같은 일의 더 최근 실행이 기다리고 있어서 이 실행은 건너뛰었어요.' if reason == LINE_RUN_SUPERSEDED
+                 else '예약된 작업의 실행 기간이나 조건이 끝나 원래 요청을 계속 실행하지 않았습니다.')
         changed = db.execute("UPDATE jobs SET status='failed',error=?,owner_cause=? WHERE id=? "
                              f"AND status IN {ws.sql_in(ws.REFUSABLE_PREPARATION)} "
                              "AND (status!='failed' OR error IS NOT ?)", (cause, cause, work_id, cause)).rowcount
