@@ -3421,7 +3421,7 @@ class PreparationsService:
         if money or marked or going_live:
             change=el.change_text(current,rule=rule,drop=drop,changes=changes,days=days,today=scope=='today',
                                   replace=replace,rehearsal=rehearsal,
-                                  today_rules=today_rules if scope=='today' and len(today_rules)>1 else None)
+                                  today_rules=today_rules if scope=='today' and not rule else None)
             judged=service.decision_judge.explicit_line_change_request(
                 service.owner_request_words(job),change,self.line_owner_rules(current),service.preparation_conversation(job),work_id=job['id'])
             if judged.outcome!=JUDGMENT_YES:

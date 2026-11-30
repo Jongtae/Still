@@ -454,6 +454,12 @@ class ContinuityTests(_LineCase):
         self.assertIn('line_change_needs_owner', str(refused))
         day = self.service.preparations.budget_day(self.service.preparations.clock())
         self.assertEqual([item['text'] for item in self.service.lines.day_rules(line_id, day)], today)
+        # A single correction sent as ``rules`` is judged on its text too.
+        verdict[0] = True
+        single = self.line_call('오늘은 10시 이후 진입', action='revise', line=line_id, expected_version='1',
+                                rules='오늘은 10시 이후 진입', rule_scope='today')
+        self.assertIn('오늘은 10시 이후 진입', single.get('today_rules', []), single)
+        self.assertIn('오늘은 10시 이후 진입', seen[-1])
         # Today still refuses mixing a rule list with standing fields.
         mixed = self.line_call('오늘만 바꿔줘', action='revise', line=line_id, expected_version='1',
                                rules='오늘 규칙', rule_scope='today', task='다른 일')
