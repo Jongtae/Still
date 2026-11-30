@@ -592,12 +592,14 @@ def rule_parts(recurrence):
     return dict(part.split('=') for part in recurrence[6:].split(';'))
 
 
-def next_rule_slot(due_at, timezone_name, recurrence, now, rule_start=None, run_count=0):
-    """Expand naive local times and localise candidates, preserving DST wall time (#580)."""
+#: #1402: the most slots ``last_rule_slot`` expands (COUNT's own maximum is 366).
+LAST_SLOT_BOUND = 400
+
+
+def _local_rule(due_at, timezone_name, recurrence, rule_start=None):
+    """``(rule, tz, parts)``: the scheduler's one reading of an RRULE on the owner's wall clock (#580)."""
     recurrence = normalize_rrule(recurrence)
     parts = rule_parts(recurrence)
-    if 'COUNT' in parts and run_count >= int(parts['COUNT']):
-        return None
     tz = zone(timezone_name) or dt_timezone.utc
     start = datetime.fromtimestamp(rule_start if rule_start is not None else due_at, tz).replace(tzinfo=None)
     # UNTIL dates include the entire local day; UTC bounds are converted to local
@@ -610,18 +612,73 @@ def next_rule_slot(due_at, timezone_name, recurrence, now, rule_start=None, run_
             until = datetime.strptime(until, '%Y%m%dT%H%M%SZ').replace(tzinfo=dt_timezone.utc).astimezone(tz).strftime('%Y%m%dT%H%M%S')
         parts['UNTIL'] = until
     text = 'RRULE:' + ';'.join(key + '=' + value for key, value in parts.items())
-    rule = rrulestr(text + ';WKST=MO', dtstart=start)
+    return rrulestr(text + ';WKST=MO', dtstart=start), tz, parts
+
+
+def _wall_slot(candidate, tz):
+    """The timestamp of a naive local rule candidate, or None for a nonexistent spring-forward time."""
+    slot = candidate.replace(tzinfo=tz).timestamp()
+    return slot if datetime.fromtimestamp(slot, tz).replace(tzinfo=None) == candidate else None
+
+
+def next_rule_slot(due_at, timezone_name, recurrence, now, rule_start=None, run_count=0):
+    """Expand naive local times and localise candidates, preserving DST wall time (#580)."""
+    rule, tz, parts = _local_rule(due_at, timezone_name, recurrence, rule_start)
+    if 'COUNT' in parts and run_count >= int(parts['COUNT']):
+        return None
     threshold = max(now, due_at)
     wall = datetime.fromtimestamp(threshold, tz).replace(tzinfo=None)
     for candidate in rule.xafter(wall):
-        local = candidate.replace(tzinfo=tz)
-        slot = local.timestamp()
         # Ignore nonexistent spring-forward wall times rather than shifting them.
-        if datetime.fromtimestamp(slot, tz).replace(tzinfo=None) != candidate:
-            continue
-        if slot > threshold:
+        slot = _wall_slot(candidate, tz)
+        if slot is not None and slot > threshold:
             return slot
     return None
+
+
+def last_rule_slot(due_at, timezone_name, recurrence, rule_start=None):
+    """The last slot a bounded RRULE (COUNT or UNTIL) can run, or None for an unbounded one (#1402).
+
+    The same rule ``next_rule_slot`` expands, so the scheduler never runs after it; a skipped slot
+    is not replayed, so the schedule can only end earlier, never later.
+    """
+    if not isinstance(recurrence, str) or not recurrence.startswith('RRULE:'):
+        return None
+    try:
+        rule, tz, parts = _local_rule(due_at, timezone_name, recurrence, rule_start)
+    except PreparationRefusal:
+        return None
+    if 'COUNT' not in parts and 'UNTIL' not in parts:
+        return None
+    if 'COUNT' in parts and rule_start is None:
+        # COUNT counts from the rule's own start; without it the end is not known.
+        return None
+    last = None
+    # COUNT is at most 366; a far UNTIL is not expanded past the bound and its end stays unknown.
+    for seen, candidate in enumerate(rule):
+        if seen >= LAST_SLOT_BOUND:
+            return None
+        slot = _wall_slot(candidate, tz)
+        last = slot if slot is not None else last
+    return last
+
+
+def schedule_end(row):
+    """When a preparation's schedule ends: its stored ``until_at``, else its bounded rule's last slot, else None."""
+    if row.get('until_at') is not None:
+        return row['until_at']
+    return last_rule_slot(row['due_at'], row['timezone'], row.get('recurrence'), row.get('rule_start'))
+
+
+def rule_run_total(recurrence):
+    """The most runs a COUNT rule allows, or None (#1402): a skipped or missed slot still uses one up."""
+    if not isinstance(recurrence, str) or not recurrence.startswith('RRULE:'):
+        return None
+    try:
+        count = rule_parts(normalize_rrule(recurrence)).get('COUNT')
+    except PreparationRefusal:
+        return None
+    return int(count) if count else None
 
 
 def normalize_goal(goal, limit=GOAL_MAX_CHARS, kind=KIND_REMINDER):
