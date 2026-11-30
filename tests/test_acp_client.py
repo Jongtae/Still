@@ -11,7 +11,7 @@ try:
 except ImportError:  # the SDK is a declared dependency; an environment without it skips
     acp = None
 
-from personal_agent.acp_client import AcpError, McpServer, run_turn
+from personal_agent.acp_client import REFUSAL_FOLLOW_UPS, REFUSAL_TEXT, AcpError, McpServer, run_turn
 
 FAKE_AGENT = str(Path(__file__).parent / 'fixtures' / 'acp_fake_agent.py')
 
@@ -67,6 +67,29 @@ class AcpClientTurn(unittest.TestCase):
                 self.assertEqual(self.events('tool_ran'), [])
                 self.assertEqual((turn.decisions[0]['allowed'], turn.decisions[0]['selected']), (False, 'reject_once'))
                 self.assertTrue(turn.text.endswith('refused'))
+
+    def test_an_agent_that_stops_after_a_refusal_is_told_once_and_the_turn_continues(self):
+        turn = self.turn('use the tool stops-when-refused')
+        self.assertEqual(self.events('tool_ran'), [])
+        self.assertEqual([row['text'] for row in self.events('prompt')], ['use the tool stops-when-refused', REFUSAL_TEXT])
+        self.assertEqual((turn.stop_reason, turn.text), ('end_turn', 'working. refused continued'))
+        # An allowed call that ran is not followed up, and nothing is sent when the turn simply ended.
+        self.log.unlink()
+        self.turn('use the tool stops-when-refused', decide=lambda call: True)
+        self.assertEqual(len(self.events('prompt')), 1)
+
+    def test_an_agent_that_keeps_cancelling_gets_one_follow_up_per_refusal_not_a_loop(self):
+        turn = self.turn('use the tool stops-when-refused', mode='always-cancels')
+        self.assertEqual(turn.stop_reason, 'cancelled')
+        self.assertEqual(len(self.events('prompt')), 2)
+        self.assertLessEqual(len(self.events('prompt')) - 1, REFUSAL_FOLLOW_UPS)
+
+    def test_session_options_reach_the_agent_as_given(self):
+        self.turn('say done', session_meta={'rules': 'answer briefly'})
+        self.assertEqual(self.events('new_session')[0]['meta'], {'rules': 'answer briefly'})
+        self.log.unlink()
+        self.turn('say done')
+        self.assertEqual(self.events('new_session')[0]['meta'], {})
 
     def test_a_standing_option_is_never_selected_even_for_an_allowed_call(self):
         turn = self.turn('standing-only', decide=lambda call: True)

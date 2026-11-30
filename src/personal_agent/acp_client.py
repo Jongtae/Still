@@ -14,6 +14,9 @@ messages and the process lifecycle are the official SDK's
   the agent offers no per-call option the request is cancelled, which denies;
 * the client declares no filesystem or terminal capability, so the agent can
   ask this process for neither;
+* an agent that ends its turn as ``cancelled`` right after a refused call is
+  told once per refusal, up to ``REFUSAL_FOLLOW_UPS`` times, that the call did
+  not run, so one refused call does not cost the owner the whole answer;
 * the turn ends on its result, on ``timeout`` or when ``stopped()`` turns
   true; the agent process is always closed on the way out.
 
@@ -31,6 +34,11 @@ PROTOCOL_VERSION = 1
 ALLOW_ONCE, REJECT_ONCE = 'allow_once', 'reject_once'
 #: How often the owner's stop is looked at while a turn runs.
 STOP_POLL_SECONDS = 0.2
+#: How many times one turn tells the agent that a refused call did not run.
+REFUSAL_FOLLOW_UPS = 3
+#: What the agent is told then.  It names no tool: the agent knows which call it made.
+REFUSAL_TEXT = ('The tool call you just made was refused and did not run. Do not make that call again. '
+                'Continue with the tools that are allowed, or answer with what you have.')
 
 
 class AcpError(RuntimeError):
@@ -117,7 +125,7 @@ async def _watch_stop(stopped):
         await asyncio.sleep(STOP_POLL_SECONDS)
 
 
-async def _run(command, args, cwd, env, prompt, servers, decide, auth_method, timeout, stopped):
+async def _run(command, args, cwd, env, prompt, servers, decide, auth_method, timeout, stopped, session_meta):
     import acp
     from acp import schema
     turn = Turn()
@@ -139,24 +147,40 @@ async def _run(command, args, cwd, env, prompt, servers, decide, auth_method, ti
             session = await connection.new_session(cwd=str(cwd), mcp_servers=[
                 schema.McpServerStdio(name=server.name, command=server.command, args=list(server.args),
                                       env=[schema.EnvVariable(name=name, value=value) for name, value in server.env])
-                for server in servers])
+                for server in servers], **dict(session_meta or {}))
             watcher = asyncio.ensure_future(_watch_stop(stopped)) if stopped is not None else None
-            asking = asyncio.ensure_future(connection.prompt(
-                session_id=session.session_id, prompt=[schema.TextContentBlock(type='text', text=prompt)]))
+
+            async def ask(text):
+                asking = asyncio.ensure_future(connection.prompt(
+                    session_id=session.session_id, prompt=[schema.TextContentBlock(type='text', text=text)]))
+                try:
+                    done, _pending = await asyncio.wait({asking, *({watcher} if watcher else ())},
+                                                        return_when=asyncio.FIRST_COMPLETED)
+                    if asking not in done:
+                        try:
+                            await connection.cancel(session_id=session.session_id)
+                        except Exception:
+                            pass
+                        raise AcpError('stopped')
+                    return asking.result()
+                finally:
+                    if not asking.done():
+                        asking.cancel()
             try:
-                done, _pending = await asyncio.wait({asking, *({watcher} if watcher else ())},
-                                                    return_when=asyncio.FIRST_COMPLETED)
-                if asking not in done:
-                    try:
-                        await connection.cancel(session_id=session.session_id)
-                    except Exception:
-                        pass
-                    raise AcpError('stopped')
-                return asking.result()
+                result = await ask(prompt)
+                told = 0
+                for _ in range(REFUSAL_FOLLOW_UPS):
+                    answered = len(turn.decisions)
+                    refused = bool(turn.decisions) and not turn.decisions[-1]['allowed']
+                    # One follow-up per refusal: a turn cancelled again with no new request ends here.
+                    if getattr(result, 'stop_reason', None) != 'cancelled' or not refused or told == answered:
+                        break
+                    told = answered
+                    result = await ask(REFUSAL_TEXT)
+                return result
             finally:
-                for task in (asking, watcher):
-                    if task is not None and not task.done():
-                        task.cancel()
+                if watcher is not None and not watcher.done():
+                    watcher.cancel()
         try:
             result = await asyncio.wait_for(converse(), timeout)
         except asyncio.TimeoutError:
@@ -178,16 +202,20 @@ async def _run(command, args, cwd, env, prompt, servers, decide, auth_method, ti
             pass
 
 
-def run_turn(command, args=(), *, cwd, env, prompt, decide, servers=(), auth_method=None, timeout, stopped=None):
+def run_turn(command, args=(), *, cwd, env, prompt, decide, servers=(), auth_method=None, timeout, stopped=None,
+             session_meta=None):
     """Run one prompt turn with the agent started by ``command`` and return its ``Turn``.
 
     ``decide(call)`` receives ``{'title', 'kind', 'input'}`` for each permission
     request and returns True to allow that one call.  ``stopped`` is an optional
-    ``() -> bool`` polled while the turn runs.  Raises ``AcpError`` when no
-    result was produced.  Must not be called from a running event loop.
+    ``() -> bool`` polled while the turn runs.  ``session_meta`` is the agent's
+    own ``session/new`` ``_meta`` options, passed through as given.  Raises
+    ``AcpError`` when no result was produced.  Must not be called from a
+    running event loop.
     """
     if not isinstance(prompt, str) or not prompt:
         raise ValueError('prompt')
     if not callable(decide):
         raise ValueError('decide')
-    return asyncio.run(_run(command, tuple(args), cwd, env, prompt, tuple(servers), decide, auth_method, timeout, stopped))
+    return asyncio.run(_run(command, tuple(args), cwd, env, prompt, tuple(servers), decide, auth_method, timeout, stopped,
+                            session_meta))

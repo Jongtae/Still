@@ -2,7 +2,8 @@
 
 argv: LOG_PATH [MODE].  Every observed fact is appended to LOG_PATH as one JSON line.
 The prompt text chooses the behaviour: ``tool`` asks permission for one tool call,
-``standing-only`` offers no per-call allow option, ``hang`` never answers.
+``standing-only`` offers no per-call allow option, ``hang`` never answers, and
+``stops-when-refused`` ends the turn as cancelled after a refusal, as some agents do.
 """
 import asyncio
 import json
@@ -43,8 +44,8 @@ class Agent:
         log(event='authenticate', method=method_id)
         return schema.AuthenticateResponse()
 
-    async def new_session(self, cwd, mcp_servers=None, **_kwargs):
-        log(event='new_session', cwd=cwd, servers=[[server.name, server.command, list(server.args),
+    async def new_session(self, cwd, mcp_servers=None, additional_directories=None, **kwargs):
+        log(event='new_session', cwd=cwd, meta=kwargs, servers=[[server.name, server.command, list(server.args),
                                                      [[item.name, item.value] for item in server.env]]
                                                     for server in mcp_servers or ()])
         return schema.NewSessionResponse(session_id='session-1')
@@ -54,6 +55,12 @@ class Agent:
         log(event='prompt', text=text)
         if 'hang' in text:
             await asyncio.sleep(3600)
+        if text.startswith('The tool call you just made was refused'):
+            if MODE == 'always-cancels':
+                return schema.PromptResponse(stop_reason='cancelled')
+            await self.connection.session_update(session_id, schema.AgentMessageChunk(
+                session_update='agent_message_chunk', content=schema.TextContentBlock(type='text', text=' continued')))
+            return schema.PromptResponse(stop_reason='end_turn', field_meta={'modelId': 'fake-model'})
         await self.connection.session_update(session_id, schema.AgentMessageChunk(
             session_update='agent_message_chunk', content=schema.TextContentBlock(type='text', text='working. ')))
         kind = next((name for name in OPTIONS if name in text), None)
@@ -74,6 +81,8 @@ class Agent:
                 session_update='tool_call_update', tool_call_id='call-1', status='completed' if ran else 'failed'))
             await self.connection.session_update(session_id, schema.AgentMessageChunk(
                 session_update='agent_message_chunk', content=schema.TextContentBlock(type='text', text='ran' if ran else 'refused')))
+            if not ran and 'stops-when-refused' in text:
+                return schema.PromptResponse(stop_reason='cancelled')
         else:
             await self.connection.session_update(session_id, schema.AgentMessageChunk(
                 session_update='agent_message_chunk', content=schema.TextContentBlock(type='text', text='done')))
