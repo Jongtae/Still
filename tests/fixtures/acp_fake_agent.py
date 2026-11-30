@@ -88,6 +88,7 @@ class Agent:
         else:
             await self.connection.session_update(session_id, schema.AgentMessageChunk(
                 session_update='agent_message_chunk', content=schema.TextContentBlock(type='text', text='done')))
+            log(event='answering')  # the last thing before the result is returned
         return schema.PromptResponse(stop_reason='end_turn', field_meta={'modelId': 'fake-model', 'usage': {'inputTokens': 3}})
 
     async def cancel(self, session_id, **_kwargs):

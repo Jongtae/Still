@@ -129,16 +129,20 @@ class AcpClientTurn(unittest.TestCase):
         self.assertLess(time.monotonic() - started, 15)
         self.assertEqual(self.events('prompt'), [])
 
-    def test_a_stop_that_arrives_with_the_result_still_stops(self):
-        # The stop flag turns true while the session is being set up; the prompt is never sent.
-        seen = []
-        def stopped():
-            seen.append(1)
-            return bool(self.events('new_session'))
+    def test_a_stop_set_while_the_session_is_created_sends_no_prompt(self):
         with self.assertRaises(AcpError) as failed:
-            self.turn('say done', stopped=stopped)
+            self.turn('say done', stopped=lambda: bool(self.events('new_session')))
         self.assertEqual(failed.exception.code, 'stopped')
         self.assertEqual(self.events('prompt'), [])
+
+    def test_a_stop_that_arrives_with_the_result_still_stops(self):
+        # The agent completes its prompt and the stop turns true as it answers: the result
+        # is there, and the turn is still stopped.
+        with self.assertRaises(AcpError) as failed:
+            self.turn('say done', stopped=lambda: bool(self.events('answering')))
+        self.assertEqual(failed.exception.code, 'stopped')
+        self.assertEqual(len(self.events('prompt')), 1)
+        self.assertEqual(len(self.events('answering')), 1, 'the prompt did complete on the agent side')
 
     def test_a_command_that_cannot_start_is_unavailable(self):
         with self.assertRaises(AcpError) as failed:
