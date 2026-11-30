@@ -2690,6 +2690,11 @@ class AgentService:
             for key in ('tool_calls','agentos_tool_calls'):
                 if isinstance(fields.get(key),list):
                     fields[key]=[{k:self._redact_provenance(v)[:80] for k,v in call.items() if isinstance(v,str)} for call in fields[key] if isinstance(call,dict)]
+            # #1404: an ACP engine's permission requests: the title can quote a command, so it is redacted like
+            # every other recorded string, for refused requests too; only the title and the decision are kept.
+            if isinstance(fields.get('acp_decisions'),list):
+                fields['acp_decisions']=[{'title':self._redact_provenance(str(row.get('title') or ''))[:80],'allowed':row.get('allowed') is True}
+                                         for row in fields['acp_decisions'] if isinstance(row,dict)][:50]
             # #621: the CLI's own searches as the turn record keeps them: queries, reasons and titles
             # redacted; their result text only in the redacted web_search events, never here.
             if isinstance(fields.get('native_searches'),list):

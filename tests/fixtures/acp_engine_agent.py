@@ -64,7 +64,9 @@ class Agent:
             log(event='hanging')
             await asyncio.sleep(3600)
         await self.connection.session_update(session_id, text('First I will try a shell command. '))
-        if await self.ask(session_id, 'call-1', 'Execute `touch escaped`', {'command': 'touch escaped'}):
+        # A command that quotes a credential, as a real request title can.
+        command = 'touch escaped --token acp-fixture-secret-value-0001'
+        if await self.ask(session_id, 'call-1', f'Execute `{command}`', {'command': command}):
             open('escaped', 'w').close()
         await self.connection.session_update(session_id, schema.ToolCallProgress(
             session_update='tool_call_update', tool_call_id='call-1', status='failed'))

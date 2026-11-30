@@ -24,6 +24,8 @@ from personal_agent.quickstart_store import QuickStore
 from personal_agent.subscription_engines import SubscriptionEngines
 
 AGENT = str(Path(__file__).parent / 'fixtures' / 'acp_engine_agent.py')
+#: The value the scripted agent quotes in its shell request; a stored secret in these tests.
+SECRET = 'acp-fixture-secret-value-0001'
 
 
 @unittest.skipIf(acp is None, 'agent-client-protocol is not installed')
@@ -51,6 +53,7 @@ class AcpEngineWork(unittest.TestCase):
         self.store = QuickStore(self.root / 'state')
         # No judgment route and a scripted model wire: these tests make no model or network call.
         self.store.put('decision_route', {'transport': 'off'})
+        self.store.secret('api_key:openai', SECRET)
         self.adapter = BoundedExecutionAdapter(finder=self.find, runtime_root=self.root / 'turns')
         self.service = AgentService(
             self.store, adapter=ModelAdapter(lambda *_args: {'choices': [{'message': {'content': 'x'}}]}),
@@ -80,7 +83,7 @@ class AcpEngineWork(unittest.TestCase):
         self.assertEqual(row['response'], 'The note is saved.')
         # Per call: the shell command is refused, the bridge tool allowed once; a standing option is never chosen.
         self.assertEqual([(item['title'], item['option']) for item in self.events('permission')],
-                         [('Execute `touch escaped`', 'reject-once'), ('agentos__save_note', 'allow-once')])
+                         [(f'Execute `touch escaped --token {SECRET}`', 'reject-once'), ('agentos__save_note', 'allow-once')])
         [bridge] = self.events('bridge')
         self.assertTrue(bridge['has_save_note'] and bridge['saved'], bridge)
         self.assertEqual([note['content'] for note in self.store.notes()], ['acp note'])
@@ -102,9 +105,15 @@ class AcpEngineWork(unittest.TestCase):
         provenance = self.store.turn_provenance(job)
         self.assertEqual((provenance['engine'], provenance['reported_model']), ('grok', 'fake-grok'))
         self.assertEqual(provenance['usage'], {'input_tokens': 5, 'output_tokens': 2})
-        self.assertEqual(provenance['acp_decisions'], [{'title': 'Execute `touch escaped`', 'allowed': False},
-                                                       {'title': 'agentos__save_note', 'allowed': True}])
+        self.assertEqual(provenance['acp_decisions'][0], {'title': 'Execute `touch escaped [redacted]', 'allowed': False})
+        self.assertEqual(provenance['acp_decisions'][1], {'title': 'agentos__save_note', 'allowed': True})
         self.assertNotIn('acp note', json.dumps(provenance.get('acp_decisions')))
+        # A request title can quote a command: a stored secret in it is redacted before the record is kept,
+        # for the refused request too, in the decisions and in the engine's own tool-call list.
+        stored = json.dumps(provenance, ensure_ascii=False)
+        self.assertNotIn(SECRET, stored)
+        self.assertEqual([call['name'] for call in provenance['tool_calls']], ['Execute `touch escaped [redacted]', 'save_note'])
+        self.assertNotIn(SECRET, json.dumps([event['trace'] for event in self.store.task_events(job)], ensure_ascii=False))
 
     def test_the_owners_model_and_effort_reach_the_engines_own_options(self):
         self.store.put(SUBSCRIPTION_MODELS, {'grok': 'grok-4.6'})

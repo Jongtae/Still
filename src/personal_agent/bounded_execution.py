@@ -3421,15 +3421,18 @@ class BoundedExecutionAdapter:
         usage = turn.meta.get('usage') if isinstance(turn.meta.get('usage'), dict) else {}
         calls = [({'type': 'mcp_tool_call', 'server': ACP_BRIDGE_SERVER, 'name': bridge_tools[row['title']], 'status': row['status']}
                   if row['title'] in bridge_tools else
-                  {'type': 'acp_tool_call', 'name': str(row['title'])[:80], 'status': row['status']})
+                  # Titles can quote a command: kept whole here so the stored-secret redaction that
+                  # `record_turn_provenance` applies sees them before they are shortened.
+                  {'type': 'acp_tool_call', 'name': str(row['title'])[:2000], 'status': row['status']})
                  for row in turn.tool_calls]
         meta = {**elapsed(), 'tool_calls': calls,
                 'reported_model': turn.meta.get('modelId') if isinstance(turn.meta.get('modelId'), str) else None,
                 'usage': {ACP_USAGE_NAMES[name]: value for name, value in usage.items()
                           if name in ACP_USAGE_NAMES and type(value) in (int, float)},
                 'num_turns': usage.get('modelCalls') if type(usage.get('modelCalls')) is int else None,
-                # Which requests the engine made and what each got; never their arguments.
-                'acp_decisions': [{'title': str(row['title'])[:80], 'allowed': row['allowed']} for row in turn.decisions],
+                # Which requests the engine made and what each got; never their arguments.  Redacted
+                # and shortened by `record_turn_provenance` before anything is stored.
+                'acp_decisions': [{'title': str(row['title'])[:2000], 'allowed': row['allowed']} for row in turn.decisions],
                 **({'stream_tail': ['result']} if turn.stop_reason == 'end_turn' else {})}
         content = (turn.answer.strip() or turn.text.strip())[:24_000]
         if turn.stop_reason != 'end_turn' or not content:
