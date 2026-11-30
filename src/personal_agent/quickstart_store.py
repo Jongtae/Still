@@ -175,6 +175,7 @@ class QuickStore:
             CREATE TABLE IF NOT EXISTS tool_events(id INTEGER PRIMARY KEY AUTOINCREMENT, job_id TEXT, tool TEXT, status TEXT, detail TEXT, created REAL);
             -- #1237: the effect scope reads preparation lineage on every effect check; keep that read off a full scan.
             CREATE INDEX IF NOT EXISTS tool_events_preparation_lineage ON tool_events(status) WHERE tool='preparation_lineage';
+            CREATE INDEX IF NOT EXISTS tool_events_job ON tool_events(job_id,id);
             CREATE TABLE IF NOT EXISTS work_read_checkpoints(
                 job_id TEXT PRIMARY KEY, epoch INTEGER NOT NULL, value TEXT NOT NULL,
                 resume_pending INTEGER NOT NULL DEFAULT 0, resume_count INTEGER NOT NULL DEFAULT 0

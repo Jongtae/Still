@@ -4069,7 +4069,7 @@ class AgentService:
             task['qualifier']=turn_qualifier(job.get('status'))
             # #240: the one typed waiting state (``work_waits_for_owner``): a finished Work that waits for the
             # owner's own decision says so, and its kinds; its stored status (often ``partial``) is unchanged.
-            waiting_for=self.work_waits_for_owner(job) if kind!='active' else ()
+            waiting_for=self.work_waits_for_owner(job,awaiting_drafts.get(job['id'],[])) if kind!='active' else ()
             task['waiting_for_owner']=self.wait_explains_outcome(job,waiting_for)
             task['waiting_for']=list(waiting_for)
             # #855: the settings drafts this Work still offers the owner (id and wording only; no digest).
@@ -7957,7 +7957,7 @@ class AgentService:
         # #631: silence from a judgment does not say the wait explains every failure.
         return KIND_STEP in waits or (bool(waits) and job.get('owner_note') is None)
 
-    def work_waits_for_owner(self, job):
+    def work_waits_for_owner(self, job, drafts=None):
         """#240: the one typed "waiting for the owner" state of a Work, read by every surface.
 
         The kinds (``owner_acts`` item kinds) of what this Work still waits on for the owner's own
@@ -7966,12 +7966,15 @@ class AgentService:
         preparation proposals not yet accepted.  () when
         nothing waits.  A ``partial`` Work that waits stays ``partial`` in the database; this only
         says why.  A read failure is () (nothing is claimed).
+
+        ``drafts`` (#1389): this Work's pending drafts when the caller already read
+        ``pending_drafts()`` for a whole listing; None reads them here.
         """
         from .owner_acts import KIND_PREPARATION, KIND_SETTINGS, KIND_STEP
         kinds=[]
         try:
             if self.step_approval_pending(job['id']):kinds.append(KIND_STEP)
-            if self.settings_orchestrator.pending_for_work(job['id']):kinds.append(KIND_SETTINGS)
+            if (self.settings_orchestrator.pending_for_work(job['id']) if drafts is None else drafts):kinds.append(KIND_SETTINGS)
             # #583: the look-back's suggestions are not this Work's own wait.
             if self.preparations.proposed_from(job['id'],suggestions=False):kinds.append(KIND_PREPARATION)
         except Exception:

@@ -615,11 +615,11 @@ class SettingsOrchestrator:
         from . import preparations as prep
         return {prep.STATE_PROPOSED: msg('settings_orchestrator.awaiting_acceptance'), prep.STATE_SCHEDULED: msg('settings_orchestrator.scheduled'), prep.STATE_RUNNING: msg('settings_orchestrator.running'), prep.STATE_PAUSED: msg('settings_orchestrator.paused'), prep.STATE_CANCELLED: msg('state.cancelled')}
 
-    def _preparation_label(self, row, full=True):
+    def _preparation_label(self, row, full=True, home_zone=...):
         """One reservation as the owner reads it: the full summary, or (#904) its title and schedule."""
         from . import preparations as prep
         from .current_context import redact_known_secrets
-        home_zone = self.service.home_zone()
+        home_zone = self.service.home_zone() if home_zone is ... else home_zone  # None is a valid zone
         text = (prep.proposal_summary(row, home_zone) if full
                 else ' · '.join((prep.owner_title(row), prep.schedule_text(row, home_zone))))
         label = f"{redact_known_secrets(self.store, text)} ({self._preparation_states().get(row['state'], row['state'])})"
@@ -650,9 +650,10 @@ class SettingsOrchestrator:
         states = self._preparation_states()
         rows = [row for row in self.service.preparations.rows() if row.get("state") in states
                 or any(prep.Preparations.self_undoable(row, change) for change in ("edit", "goal", "check"))]
-        labels = {row["id"]: self._preparation_label(row, full=False) for row in rows}
+        home_zone = self.service.home_zone()  # #1389: read once per snapshot, not once per label
+        labels = {row["id"]: self._preparation_label(row, full=False, home_zone=home_zone) for row in rows}
         # #904: the complete reservation list belongs only on cancel, not every operation/option.
-        listed = "\n".join(self._preparation_label(row) for row in rows) or msg('label.none')
+        listed = "\n".join(self._preparation_label(row, home_zone=home_zone) for row in rows) or msg('label.none')
         proposed = [row["id"] for row in rows if row["state"] == prep.STATE_PROPOSED]
         result = {"cancel": self._row("cancel", "", listed, self._options(tuple(row["id"] for row in rows if row["state"] in prep.ACTIVE_STATES), labels), format=msg('settings_orchestrator.cancel_reservation_format')),
                 "accept": self._row("accept", "", ", ".join(labels[item] for item in proposed) or msg('label.none'),
