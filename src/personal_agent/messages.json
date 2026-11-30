@@ -12287,16 +12287,16 @@
   "zh": "已重新开始。请用 schedule_preparation 并设置 line={line} 重新安排运行。"
  },
  "lines.refused_line_invalid_action": {
-  "ko": "action은 list, read, open, revise, undo, stop, restart, decide, settle, learn 중 하나예요.",
-  "en": "action is one of list, read, open, revise, undo, stop, restart, decide, settle or learn.",
-  "ja": "action は list, read, open, revise, undo, stop, restart, decide, settle, learn のいずれかです。",
-  "zh": "action 为 list、read、open、revise、undo、stop、restart、decide、settle 或 learn 之一。"
+  "ko": "action은 list, read, open, revise, undo, stop, restart, decide, settle, learn, read_back 중 하나예요.",
+  "en": "action is one of list, read, open, revise, undo, stop, restart, decide, settle, learn or read_back.",
+  "ja": "action は list、read、open、revise、undo、stop、restart、decide、settle、learn、read_back のいずれかです。",
+  "zh": "action 只能是 list、read、open、revise、undo、stop、restart、decide、settle、learn 或 read_back。"
  },
  "lines.refused_decision_required": {
-  "ko": "{action}에 필요한 값이 없어요: {fields}.",
-  "en": "{action} is missing: {fields}.",
-  "ja": "{action} に必要な値がありません: {fields}。",
-  "zh": "{action} 缺少必填值：{fields}。"
+  "ko": "{action}에 필요한 값이 없어요: {fields}. decide에는 claim, expectation, settle_after(앞으로의 시각, epoch 초나 ISO 8601)가, settle에는 decision과 outcome·matched(yes, no, unclear) 또는 unsettleable 하나가 필요해요.",
+  "en": "{action} is missing: {fields}. decide needs claim, expectation and settle_after (a future time, epoch seconds or ISO 8601); settle needs decision, with outcome and matched (yes, no or unclear), or unsettleable alone.",
+  "ja": "{action} に必要な値がありません: {fields}。decide には claim、expectation、settle_after（未来の時刻、epoch 秒か ISO 8601）が、settle には decision と、outcome と matched（yes、no、unclear）または unsettleable のみが必要です。",
+  "zh": "{action} 缺少必填值：{fields}。decide 需要 claim、expectation 和 settle_after（未来时间，epoch 秒或 ISO 8601）；settle 需要 decision，以及 outcome 和 matched（yes、no、unclear），或单独使用 unsettleable。"
  },
  "lines.refused_decision_time": {
   "ko": "{field}: 시간으로 읽을 수 없어요. epoch 초나 ISO 8601(예: 2026-01-02T15:30:00+09:00)로 주세요. 시간대가 없으면 UTC예요.",
@@ -12341,16 +12341,16 @@
   "zh": "decision：尚未到核查时间。{due} 起才能 settle。"
  },
  "lines.refused_line_decision_settled": {
-  "ko": "decision: 이 결정은 이미 마감됐어요. 아직 열려 있는 결정의 id를 주세요.",
-  "en": "decision: this decision has already been closed. Give the id of one still pending.",
-  "ja": "decision: この判断はすでに締め切られています。未確定の判断の id を指定してください。",
-  "zh": "decision：该决定已关闭。请提供仍待核查的决定 id。"
+  "ko": "decision: {sent}은 이미 닫힌 결정이에요({state}, {at}). 다시 보내지 마세요. 아직 남은 결정(확인 가능 시각): {pending}.",
+  "en": "decision: {sent} is already closed ({state}, {at}). Do not send it again. Still pending (check time): {pending}.",
+  "ja": "decision: {sent} はすでに閉じています（{state}、{at}）。再送しないでください。保留中（確認できる時刻）: {pending}。",
+  "zh": "decision：{sent} 已关闭（{state}，{at}）。请勿再次发送。仍待处理（可核查时间）：{pending}。"
  },
  "lines.refused_line_decision_unknown": {
-  "ko": "decision: 이 일에 그 id의 결정이 없어요. decide가 돌려준 id를 쓰세요.",
-  "en": "decision: no decision with that id on this line. Use the id that decide returned.",
-  "ja": "decision: この仕事にその id の判断はありません。decide が返した id を使ってください。",
-  "zh": "decision：此事项中没有该 id 的决定。请使用 decide 返回的 id。"
+  "ko": "decision: 이 일에 {sent}이라는 결정은 없어요. decide가 돌려준 id를 그대로 쓰세요. 아직 남은 결정(확인 가능 시각): {pending}.",
+  "en": "decision: there is no decision {sent} on this line. Use the id that decide returned. Still pending (check time): {pending}.",
+  "ja": "decision: この仕事に決定 {sent} はありません。decide が返した id を使ってください。保留中（確認できる時刻）: {pending}。",
+  "zh": "decision：此事项没有决定 {sent}。请使用 decide 返回的 id。仍待处理（可核查时间）：{pending}。"
  },
  "lines.refused_line_lesson_uncited": {
   "ko": "lessons[{index}].decisions: 이 일에서 결과를 확인(settle)한 결정 id를 하나 이상 목록으로 인용해 주세요.",
@@ -12455,10 +12455,10 @@
   "zh": "停止范围（scope）必须为 work 或 line。"
  },
  "lines.refused_line_invalid_rule_scope": {
-  "ko": "rule_scope는 revise에서 today 또는 standing으로 지정해 주세요. today에는 rule 하나나 rules(한 줄에 하나)만 함께 보낼 수 있어요.",
-  "en": "Use rule_scope with revise and choose today or standing. With today, pass only rule, or rules with one correction per line.",
-  "ja": "rule_scope は revise で today または standing を指定してください。today の場合は rule か rules（1 行に 1 つ）だけを渡してください。",
-  "zh": "rule_scope 只能用于 revise，请选择 today 或 standing。使用 today 时，只能传入 rule，或每行一条的 rules。"
+  "ko": "rule_scope=today는 revise에서만 쓰고, rule 하나나 rules(한 줄에 하나)만 함께 보낼 수 있어요. 다른 변경(drop_rule, task, report_promise, open_matters, title, account_every_days, rehearsal)은 별도의 revise로 보내세요. 계속 적용할 규칙은 standing(기본값)이에요. 아무것도 바꾸지 않았어요.",
+  "en": "rule_scope=today works only with revise, with rule, or rules with one correction per line, and no other change. Send other changes (drop_rule, task, report_promise, open_matters, title, account_every_days, rehearsal) in a separate revise. Lasting rules use standing (the default). Nothing was changed.",
+  "ja": "rule_scope=today は revise でのみ使え、一緒に送れるのは rule か rules（1 行に 1 つ）だけです。ほかの変更（drop_rule、task、report_promise、open_matters、title、account_every_days、rehearsal）は別の revise で送ってください。継続するルールは standing（既定）です。何も変更していません。",
+  "zh": "rule_scope=today 只能用于 revise，且只能同时传入 rule 或每行一条的 rules。其他更改（drop_rule、task、report_promise、open_matters、title、account_every_days、rehearsal）请用另一次 revise 发送。长期规则使用 standing（默认）。未做任何更改。"
  },
  "lines.refused_line_stopped": {
   "ko": "이 일은 그만한 상태예요. 소유자가 원할 때만 restart로 다시 시작하세요.",
@@ -12533,10 +12533,34 @@
   "zh": "report_promise 用不超过 300 字写明汇报什么、何时汇报。"
  },
  "lines.refused_line_invalid_open": {
-  "ko": "open_matters는 1000자 이내예요.",
-  "en": "open_matters is at most 1000 characters.",
-  "ja": "open_matters は1000文字以内です。",
-  "zh": "open_matters 不超过 1000 字。"
+  "ko": "open_matters는 1000자 이내예요. 이후 실행이 해야 할 일·기다릴 일·피할 일만 남겨 줄인 뒤 다시 보내세요. 아무것도 저장하지 않았어요.",
+  "en": "open_matters is at most 1000 characters. Shorten it to what later runs must still do, wait for or avoid, and send it again. Nothing was saved.",
+  "ja": "open_matters は1000文字以内です。今後の実行がすべきこと・待つこと・避けることに絞って短くし、もう一度送ってください。何も保存していません。",
+  "zh": "open_matters 不超过 1000 字。请缩减为后续运行仍需做、等待或避免的事项后重新发送。未保存任何内容。"
+ },
+ "lines.sent_missing": {
+  "ko": "{field}: 값을 보내지 않았어요.",
+  "en": "{field}: no value was sent.",
+  "ja": "{field}: 値が送られていません。",
+  "zh": "{field}：未传入值。"
+ },
+ "lines.sent_length": {
+  "ko": "{field}: {length}자를 보냈어요.",
+  "en": "{field}: {length} characters were sent.",
+  "ja": "{field}: {length}文字が送られました。",
+  "zh": "{field}：传入了 {length} 个字符。"
+ },
+ "lines.sent_value": {
+  "ko": "{field}: 보낸 값 '{value}'.",
+  "en": "{field}: the value sent was '{value}'.",
+  "ja": "{field}: 送られた値は「{value}」です。",
+  "zh": "{field}：传入的值是“{value}”。"
+ },
+ "lines.decide_about_defaulted": {
+  "ko": "about이 없어 claim 앞부분을 썼어요: '{about}'.",
+  "en": "No about was sent, so the start of claim was used: '{about}'.",
+  "ja": "about がないため claim の冒頭を使いました: 「{about}」。",
+  "zh": "未传入 about，已使用 claim 的开头：“{about}”。"
  },
  "lines.refused_line_invalid_account": {
   "ko": "account_every_days는 1~12일이거나 84일 이내의 주 단위예요.",
@@ -12557,10 +12581,10 @@
   "zh": "无法读取此事项的记录，因此未运行。"
  },
  "lines.refused_line_version_required": {
-  "ko": "revise와 undo에는 읽은 버전(expected_version 또는 version)이 필요해요.",
-  "en": "revise and undo need the version you read (expected_version or version).",
-  "ja": "revise と undo には読んだバージョン（expected_version または version）が必要です。",
-  "zh": "revise 和 undo 需要您读取的版本（expected_version 或 version）。"
+  "ko": "revise에는 expected_version, undo에는 version이 필요해요. 마지막으로 읽은 list·read·open·revise 결과의 version 번호를 문자열 정수(예: \"3\")로 보내세요. 아무것도 바꾸지 않았어요.",
+  "en": "revise needs expected_version and undo needs version: the version number from your last list, read, open or revise result for this line, as a whole number in a string (for example \"3\"). Nothing was changed.",
+  "ja": "revise には expected_version、undo には version が必要です。この仕事を最後に読んだ list・read・open・revise の結果の version 番号を、文字列の整数（例: \"3\"）で送ってください。何も変更していません。",
+  "zh": "revise 需要 expected_version，undo 需要 version：请传入最近一次 list、read、open 或 revise 结果中的版本号，用字符串形式的整数（例如 \"3\"）。未做任何更改。"
  },
  "lines.refused_line_nothing_to_change": {
   "ko": "바꿀 내용이 없어요.",

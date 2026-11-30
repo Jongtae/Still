@@ -11,7 +11,7 @@ import uuid
 from datetime import datetime, timezone
 
 from . import owner_model as om
-from .entrusted_lines import LineRefusal
+from .entrusted_lines import LineRefusal, excerpt
 from .messages import msg
 
 PENDING, SETTLED, UNSETTLEABLE = 'pending', 'settled', 'unsettleable'
@@ -23,6 +23,8 @@ SUBJECT_CHARS, CLAIM_CHARS, EXPECTATION_CHARS = 120, 600, 300
 CHECK_CHARS, OUTCOME_CHARS, REASON_CHARS = 600, 600, 300
 ADD_STRENGTH = 2
 RECALL_DUE, RECALL_SETTLED, RECALL_CROSS, RECALL_CHARS = 5, 5, 3, 3000
+#: #1384: how many pending decision ids a refused ``settle`` names.
+PENDING_SHOWN = 5
 ORIGIN_LINE_OUTCOMES = 'line-outcomes'
 
 DDL = '''
@@ -120,7 +122,11 @@ class LineDecisions:
             redact(_text(args.get(field)))[:limit] for field, limit in (
                 ('about', SUBJECT_CHARS), ('claim', CLAIM_CHARS),
                 ('expectation', EXPECTATION_CHARS), ('check', CHECK_CHARS)))
-        _required('decide', (('about', subject), ('claim', claim), ('expectation', expectation),
+        # #1384: ``about`` is only a short label, so a call without one takes the start of its claim.
+        defaulted = not subject and bool(claim)
+        if defaulted:
+            subject = excerpt(claim, SUBJECT_CHARS)
+        _required('decide', (('claim', claim), ('expectation', expectation),
                              ('settle_after', _text(args.get('settle_after')))))
         settle_after = _timestamp(args.get('settle_after'), 'settle_after')
 
@@ -153,7 +159,15 @@ class LineDecisions:
                            (line_id, PENDING, excess - MAX_LINE_DECISIONS))
             self._record(db, work_id, 'line_decision', now, line_id=line_id,
                          decision=decision, lessons_applied=applied)
-        return {'decision': decision, 'state': PENDING}
+        return {'decision': decision, 'state': PENDING,
+                **({'note': msg('lines.decide_about_defaulted', about=subject)} if defaulted else {})}
+
+    @staticmethod
+    def _pending_ids(db, line_id):
+        """The ids a ``settle`` can still use, earliest check time first, each with that time."""
+        rows = db.execute('SELECT id,settle_after FROM line_decisions WHERE line_id=? AND state=? '
+                          'ORDER BY settle_after,rowid LIMIT ?', (line_id, PENDING, PENDING_SHOWN))
+        return ', '.join(f'{row["id"]} ({_iso(row["settle_after"], math.ceil)})' for row in rows) or msg('label.none')
 
     def settle(self, line_id, work_id, args, redact):
         decision = _text(args.get('decision'))
@@ -168,9 +182,12 @@ class LineDecisions:
             row = db.execute('SELECT * FROM line_decisions WHERE id=? AND line_id=?',
                              (decision, line_id)).fetchone()
             if row is None:
-                raise _refusal('line_decision_unknown', 'line_decision_unknown')
+                raise _refusal('line_decision_unknown', 'line_decision_unknown',
+                               sent=excerpt(redact(decision), 60), pending=self._pending_ids(db, line_id))
             if row['state'] != PENDING:
-                raise _refusal('line_decision_settled', 'line_decision_settled')
+                raise _refusal('line_decision_settled', 'line_decision_settled', sent=row['id'], state=row['state'],
+                               at=_iso(row['settled_at']) if row['settled_at'] is not None else '-',
+                               pending=self._pending_ids(db, line_id))
             if now < row['settle_after']:
                 raise _refusal('line_decision_not_due', 'line_decision_not_due',
                                due=_iso(row['settle_after'], math.ceil))
