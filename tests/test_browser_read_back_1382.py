@@ -178,10 +178,10 @@ def test_a_receipt_of_another_line_is_not_read_back(case):
     assert 'read_back' not in evidence_of(case, receipt)
 
 
-def test_a_later_run_of_the_same_row_stays_held_from_the_site_and_records_nothing(case):
-    """Unchanged: a browser change holds the row's later runs from opening pages (``effect_mutation_refusal``).
+def test_a_later_run_of_the_same_row_reads_the_site_before_its_report_counts(case):
+    """#1401: a later run of the row may read the site back; its report still needs its own newer read.
 
-    The later run therefore cannot read the site again, and a report from it is refused; the hold is not released.
+    The earlier run's reads do not count for it, and the read-back is accepted once the later run read the host.
     """
     from test_condition_checks_972 import finish
     from test_refused_effects_1250 import woken
@@ -191,13 +191,15 @@ def test_a_later_run_of_the_same_row_stays_held_from_the_site_and_records_nothin
     case.clock[0] += 3600
     later = woken(case, row)
     assert later['id'] != job['id']
-    read_page(case, later, 'https://notes.test/posted')
-    [(status, detail)] = [(item['status'], json.loads(item['detail'])) for item in browser_rows(case, later, 'browser_open')]
-    assert (status, detail['code']) == ('failed', 'effect_route_unavailable')
     with pytest.raises(ToolError):
         report(case, later, line, receipt, 'applied')
     assert 'read_back' not in evidence_of(case, receipt)
-    assert case.service.preparations_service.line_effects(line)['awaiting_browser_read_back'] == 1
+    read_page(case, later, 'https://notes.test/posted')
+    [(status, detail)] = [(item['status'], json.loads(item['detail'])) for item in browser_rows(case, later, 'browser_open')]
+    assert (status, detail.get('code')) == ('succeeded', None)
+    report(case, later, line, receipt, 'applied')
+    assert evidence_of(case, receipt)['read_back']['outcome'] == 'applied'
+    assert case.service.preparations_service.line_effects(line)['awaiting_browser_read_back'] == 0
 
 
 def test_an_owner_work_about_the_line_can_read_back_a_runs_change(case):
