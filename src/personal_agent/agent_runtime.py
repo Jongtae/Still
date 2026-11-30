@@ -31,7 +31,8 @@ from .file_workspace import FileWorkspace, active_file_roots
 from .manifests import BUILTIN_MANIFEST, CONTEXT_GATED_ACTIONS, HOST_TOOLS, LOCAL_WRITE_ACTIONS, runtime_packages
 from .memory_service import PROFILE_KEY_GUIDANCE, CONNECTION_PREFERENCE_GUIDANCE, PROFILE_SECTION_CHARS
 from .prompt_files import prompt
-from .preparations import PREPARED_HEADING, MAX_DAILY_WINDOW_RUNS, preparation_of
+from .preparations import (PREPARED_HEADING, LINE_PIECES_PER_DAY, MAX_DAILY_WINDOW_RUNS, PIECE_LEAD_SECONDS,
+                           preparation_of)
 from .conversation_projection import clip_keeping_links, earlier_turn_line, earlier_turns_in
 
 LOG=logging.getLogger(__name__)
@@ -464,7 +465,10 @@ SCHEDULE_PREPARATION_DESCRIPTION=(
  'needs approval, and one the owner did not ask for never pays. Do not use this to answer a question now. '
  'The wish itself is not a memory: never save the request sentence with save_memory. '
  'For an agreed continuing request, choose a reasonable missing time, schedule it, then name the assumption. '
- 'Ask one question only for a decisive detail the owner must supply. Claim it is scheduled only after the tool confirms it.')
+ 'Ask one question only for a decisive detail the owner must supply. Claim it is scheduled only after the tool confirms it. '
+ # #1385: the rules a refused call kept missing, up front.
+ f'kind prepare needs offer. A line run\'s next piece: one prepare, no repeat/check/replaces, {PIECE_LEAD_SECONDS//60}+ min ahead '
+ f'(sooner is moved), {LINE_PIECES_PER_DAY}/day.')
 SCHEDULE_PREPARATION_ARGUMENTS={
  'kind':('reminder: at due Still sends goal to the owner as the reminder text; no model runs then. prepare: at due Still runs goal as a new request with the usual tools and keeps the result as a prepared answer for when the owner asks (delivery send also sends it to the owner). '
   'Set up ahead (#582, #717): when the owner would plausibly want something again on a rhythm, or a follow-up check or prepared result would serve what they are doing, in a Work the owner started, answer and also set it up, saying in one line that it is set up, when it runs, how the owner hears and that it can be cancelled (#755). A declined_before result means the owner already said no to this: drop it and do not mention it again.'),

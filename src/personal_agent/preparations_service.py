@@ -268,7 +268,8 @@ class PreparationsService:
             resume_offer=args.get('resume_line') is True
             # #961: every prepare is a card with the AI's one-line summary; refused before anything is scheduled.
             if args.get('kind')==prep.KIND_PREPARE and not ' '.join(str(args.get('offer') or '').split()):
-                raise not_run(ToolError(str(prep.PreparationRefusal('offer_required')),'offer_required'))
+                raise not_run(ToolError(str(prep.PreparationRefusal(
+                    'offer_required',sent={'kind':prep.KIND_PREPARE,'offer':args.get('offer')})),'offer_required'))
             unattended=service.unattended_work(job)
             if resume_offer and not planning:
                 if unattended:
@@ -545,11 +546,18 @@ class PreparationsService:
         return row
 
     @staticmethod
-    def piece_shaped(args, line_id=None):
+    def piece_misfits(args, line_id=None):
+        """#938: the arguments that keep a call from being one plain ``prepare`` of the run's own line."""
+        wrong={} if args.get('kind')==prep.KIND_PREPARE else {'kind':args.get('kind')}
+        if args.get('line') not in (None,'',line_id):wrong['line']=args.get('line')
+        wrong.update({key:args[key] for key in
+                      ('recurrence','rrule','every_minutes','until','max_runs','report_every_minutes','replaces','check')
+                      if args.get(key) not in (None,'')})
+        return wrong
+
+    def piece_shaped(self, args, line_id=None):
         """#938: whether a ``schedule_preparation`` call is one plain ``prepare`` of the run's own line."""
-        return not (args.get('kind')!=prep.KIND_PREPARE or args.get('line') not in (None,'',line_id)
-                    or any(args.get(key) not in (None,'') for key in
-                           ('recurrence','rrule','every_minutes','until','max_runs','report_every_minutes','replaces','check')))
+        return not self.piece_misfits(args,line_id)
 
     def schedule_piece(self, job, parent, args):
         """#938: schedule the next piece of ``parent``'s line from its run ``job`` (D1-D6).
@@ -563,10 +571,12 @@ class PreparationsService:
         control stand for it.
         """
         service=self.service
-        def refused(code):
-            return not_run(ToolError(str(prep.PreparationRefusal(code)),code))
-        if not self.piece_shaped(args,parent['line_id']):
-            raise refused('line_piece_invalid')
+        def refused(code,sent=None):
+            return not_run(ToolError(str(prep.PreparationRefusal(code,sent=sent)),code))
+        wrong=self.piece_misfits(args,parent['line_id'])
+        if wrong:
+            raise refused('line_piece_invalid',{key:service._redact_known_secrets(str(value))[:80]
+                                                for key,value in wrong.items()})
         now=service.preparations.clock()
         try:
             fields=service.preparation_fields(args,now)
@@ -596,13 +606,20 @@ class PreparationsService:
         except prep.PreparationRefusal as exc:
             raise ToolError(str(exc),exc.code,**ran_field(exc)) from None
         replaced=bool(row.get('piece_replaced'))
+        with service.store.db() as db:
+            left=service.preparations.pieces_left_today(db,row['line_id'],now)
+        # #1385: the time was moved to the lead time; the run is told, not refused.
+        moved=row['due_at']>fields['due_at']
         LOG.info('line piece %s id=%s line=%s work=%s',('replaced' if replaced else 'scheduled'),row['id'],row['line_id'],job['id'])
         when=prep.local_text(row['due_at'],row['timezone'])
         return {'preparation_id':row['id'],'kind':row['kind'],'state':row['state'],'scheduled':True,
                 'requires_owner_acceptance':False,'already_proposed':False,'replaced_pending':replaced,
                 'due':prep.iso(row['due_at'],row['timezone']),'due_local':when,'now_local':prep.local_text(now,row['timezone']),
                 'recurrence':'none','delivery':service.preparation_delivery(row),'accepted_by':row['accepted_by'],
-                'line_id':row['line_id'],'next_step':msg('preparations.line_piece_scheduled',when=when)}
+                'line_id':row['line_id'],'pieces_left_today':left,
+                **({'requested_due':args['due']} if moved else {}),
+                'next_step':msg('preparations.line_piece_scheduled',when=when)
+                +(' '+msg('preparations.line_piece_due_moved',minutes=prep.PIECE_LEAD_SECONDS//60) if moved else '')}
 
     def scheduled_line(self, line, replaced, *, accepted, planning):
         """#798: the line a new row is linked to, or None; a refusal when it cannot be."""
@@ -3649,7 +3666,10 @@ class PreparationsService:
             # #938 (D2): a run that may continue its line in pieces is told how, in one general sentence.
             if brief['state']==el.STATE_ACTIVE:
                 if self.piece_parent(job) is not None:
-                    lead+='\n'+msg('lines.piece_guidance',line=row['line_id'],minutes=prep.PIECE_LEAD_SECONDS//60)
+                    with service.store.db() as db:
+                        left=service.preparations.pieces_left_today(db,row['line_id'],service.preparations.clock())
+                    lead+='\n'+msg('lines.piece_guidance',line=row['line_id'],minutes=prep.PIECE_LEAD_SECONDS//60,
+                                   left=left,maximum=prep.LINE_PIECES_PER_DAY)
                 note=self.line_schedule_note(brief,row)
                 if note:lead+='\n'+note
                 lead+=self.plan_execute_note(row)
