@@ -1264,6 +1264,12 @@ class PreparationsService:
             LOG.info('preparation next start unavailable job=%s',job.get('id'))
             return None
 
+    @staticmethod
+    def schedule_end_text(row):
+        """#1402: when ``row``'s schedule ends, as the run judgment reads it: its until_at or its bounded rule's last slot."""
+        end=prep.schedule_end(row)
+        return prep.local_text(end,row['timezone']) if end is not None else msg('label.none')
+
     def work_schedule_fact(self, job):
         """#1270: Still's record of the schedule ``job`` is a run of, or set up, for its outcome judgment.
 
@@ -1282,8 +1288,9 @@ class PreparationsService:
                     lines.append(msg('preparations.schedule_run',id=preparation_id,run=int(row['run_count']),state=row['state'],
                                      next=prep.local_text(following,row['timezone']) if following is not None
                                      else msg('label.none'),
-                                     end=prep.local_text(row['until_at'],row['timezone']) if row.get('until_at') is not None
-                                     else msg('label.none')))
+                                     end=self.schedule_end_text(row)))
+                total=prep.rule_run_total(row.get('recurrence'))
+                if total:lines[-1]+=' '+msg('preparations.schedule_run_total',total=total)
             with service.store.db() as db:
                 own=[dict(item) for item in db.execute(
                     'SELECT * FROM preparations WHERE created_from=? AND state IN (?,?,?,?) ORDER BY created_at LIMIT 8',
@@ -1293,8 +1300,7 @@ class PreparationsService:
                 lines.append(msg('preparations.schedule_set_up',id=row['id'],state=row['state'],
                                  next=prep.local_text(start,row['timezone']) if start is not None
                                  else msg('label.none'),
-                                 end=prep.local_text(row['until_at'],row['timezone']) if row.get('until_at') is not None
-                                 else msg('label.none')))
+                                 end=self.schedule_end_text(row)))
         except Exception:
             LOG.info('work schedule fact unavailable job=%s',job.get('id'))
             return ''
