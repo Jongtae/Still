@@ -149,7 +149,7 @@ NATIVE_COSTS = {
     'anthropic': 'Anthropic 웹 검색 1,000회당 $10와 모델 토큰 비용이 과금됩니다.',
     'openrouter': 'OpenRouter 웹 검색은 호출마다 OpenRouter 요금이 과금됩니다.',
     # https://docs.x.ai/developers/pricing (checked 2026-11-30)
-    'xai': 'xAI 웹 검색 도구 호출 1,000회당 $5와 모델 토큰 비용이 과금됩니다.',
+    'xai': 'xAI 웹 검색은 도구 호출 1,000회당 $5, X 검색은 가져온 게시물 1,000개당 $5와 프로필 1,000개당 $10이며, 모델 토큰 비용이 함께 과금됩니다.',
     'codex': 'Codex 구독 사용량에 포함됩니다(별도 과금 여부는 OpenAI 기준).',
     'claude-code': 'Claude Code 구독 사용량에 포함됩니다(별도 과금 여부는 Anthropic 기준).',
 }
@@ -515,15 +515,23 @@ class AiNativeProvider:
         self._responses_output(data, collected)
         return _model(data)
 
-    # xAI Responses API with the server-side ``web_search`` tool (#1396).
-    # https://docs.x.ai/developers/tools/web-search.md , .../tools/citations.md
+    # xAI Responses API with its server-side search tools (#1396, #1398): the model chooses
+    # between the web and posts on X for the query.
+    # https://docs.x.ai/developers/tools/web-search.md , .../x-search.md , .../citations.md
     def _xai(self, prompt, region, collected):
         tool = {'type': 'web_search'}
         if region:
             tool['user_location'] = {'type': 'approximate', 'country': region}
-        data = self._send(self.config['endpoint'] + '/responses',
-                          {'model': self.config['model'], 'input': prompt, 'tools': [tool], 'store': False},
-                          {'Authorization': 'Bearer ' + self.key} if self.key else {})
+        body = {'model': self.config['model'], 'input': prompt, 'tools': [tool, {'type': 'x_search'}], 'store': False}
+        headers = {'Authorization': 'Bearer ' + self.key} if self.key else {}
+        try:
+            data = self._send(self.config['endpoint'] + '/responses', body, headers)
+        except SearchProviderError as exc:
+            # A model or account without X search still has the web search: only a refusal of
+            # the web tool alone says the route has no search of its own.
+            if exc.code != 'native_search_unavailable':
+                raise
+            data = self._send(self.config['endpoint'] + '/responses', {**body, 'tools': [tool]}, headers)
         if isinstance(data.get('error'), dict):
             raise ProviderError(SEARCH_FAILED_TEXT)
         self._responses_output(data, collected)

@@ -79,7 +79,7 @@ OPENAI_OK = {'model': 'gpt-4o-mini-2024-07-18', 'output': [
                           'start_index': 0, 'end_index': 10},
                          {'type': 'url_citation', 'url': 'javascript:alert(1)', 'title': 'bad'}]}]}]}
 XAI_OK = {'model': 'grok-4.7', 'citations': ['https://weather.example/seoul', 'https://news.example/forecast',
-                                             'javascript:alert(2)', 7],
+                                             'javascript:alert(2)', 7, 'https://x.com/example/status/1'],
           'output': [{'type': 'message', 'role': 'assistant', 'content': [
               {'type': 'output_text', 'text': ANSWER,
                'annotations': [{'type': 'url_citation', 'url': 'https://weather.example/seoul', 'title': 'Seoul forecast',
@@ -206,17 +206,41 @@ class NativeSearchRoutes(unittest.TestCase):
         result = registry(transport=transport, main=main_ai(XAI)).search('seoul weather tomorrow', locale='ko-KR')
         [request] = transport.requests
         self.assertEqual(request['url'], 'https://api.x.ai/v1/responses')
+        # #1398: both of the route's own search tools are offered; the location belongs to the web one.
         self.assertEqual(request['body']['tools'], [{'type': 'web_search',
-                                                     'user_location': {'type': 'approximate', 'country': 'KR'}}])
+                                                     'user_location': {'type': 'approximate', 'country': 'KR'}},
+                                                    {'type': 'x_search'}])
         self.assertEqual((request['body']['model'], request['body']['store']), ('grok-4.7', False))
         self.assertNotIn('include', request['body'])
         self.assertEqual(request['headers'], {'Authorization': 'Bearer ' + API_KEY})
         self.assertEqual((result['provider'], result['route']), (AI_NATIVE, 'xai'))
         # The annotated source is cited; the rest of `citations` is consulted; non-http and non-string entries are dropped.
         self.assertEqual([(row['url'], row['cited']) for row in result['results']],
-                         [('https://weather.example/seoul', True), ('https://news.example/forecast', False)])
-        self.assertEqual([row['snippet'] for row in result['results']], ['', ''])
+                         [('https://weather.example/seoul', True), ('https://news.example/forecast', False),
+                          ('https://x.com/example/status/1', False)])
+        self.assertEqual([row['snippet'] for row in result['results']], ['', '', ''])
         self.assertEqual(result['reported_model'], 'grok-4.7')
+
+    def test_xai_keeps_its_web_search_when_only_x_search_is_refused(self):
+        # #1398: a refusal of the tools list is retried once with the web tool alone.
+        refused = ProviderError('HTTP 400', status=400)
+        refused.error_detail = {'param': 'tools[1].type', 'message': 'x_search is not supported for this model'}
+        transport = Transport(refused, XAI_OK)
+        result = registry(transport=transport, main=main_ai(XAI)).search('seoul weather tomorrow')
+        self.assertEqual([[tool['type'] for tool in request['body']['tools']] for request in transport.requests],
+                         [['web_search', 'x_search'], ['web_search']])
+        self.assertEqual(result['route'], 'xai')
+        # The web tool refused too: the route has no search of its own, as for the other routes.
+        both = Transport(refused, refused)
+        with self.assertRaises(SearchProviderError) as failed:
+            AiNativeProvider('xai', XAI, API_KEY, transport=both).search('x')
+        self.assertEqual(failed.exception.code, 'native_search_unavailable')
+        self.assertEqual(len(both.requests), 2)
+        # Any other failure is not retried.
+        limited = Transport(ProviderError('HTTP 429', status=429))
+        with self.assertRaises(SearchProviderError) as failed:
+            AiNativeProvider('xai', XAI, API_KEY, transport=limited).search('x')
+        self.assertEqual((failed.exception.code, len(limited.requests)), ('provider_rate_limited', 1))
 
     def test_xai_without_any_source_is_an_empty_search_not_an_answer(self):
         transport = Transport({'model': 'grok-4.7', 'citations': [], 'output': [{'type': 'message', 'content': [
