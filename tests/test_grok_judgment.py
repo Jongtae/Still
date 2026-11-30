@@ -106,6 +106,31 @@ class GrokJudgment(unittest.TestCase):
         result = qualify(self.engine(GrokCli(), model='grok-4.5', model_policy='explicit'))
         self.assertTrue(result['qualified'], result)
 
+    def test_a_side_answer_never_goes_to_an_api_connection_kept_from_before_the_switch(self):
+        from personal_agent.providers import ModelAdapter
+        from personal_agent.quickstart_service import AgentService
+        from personal_agent.quickstart_store import QuickStore
+        from personal_agent.subscription_engines import SubscriptionEngines
+        sent = []
+        store = QuickStore(self.root / 'state')
+        cli = GrokCli()
+        adapter = BoundedExecutionAdapter(finder=lambda name: f'/fixture/bin/{name}', runner=cli, runtime_root=self.root / 'runs')
+        service = AgentService(store, adapter=ModelAdapter(lambda *args: sent.append(args) or {'choices': [{'message': {'content': 'x'}}]}),
+                               subscription_engines=SubscriptionEngines(finder=lambda name: f'/fixture/bin/{name}', clock=lambda: 1),
+                               execution_adapter=adapter)
+        # A verified API connection, then the owner switches the Main AI to the subscription engine.
+        store.put('model', {'provider': 'openai', 'endpoint': 'https://api.openai.com/v1', 'model': 'gpt-fixture'})
+        store.secret('model_key', 'kept-api-key-fixture')
+        store.put('model_test', {'ok': True, 'tools_ok': True})
+        store.put('subscription_engine', {'id': 'grok'})
+        self.assertEqual(service.main_ai.current(), 'grok')
+        store.put('decision_route', {'transport': 'off'})
+        self.assertIsNone(service.decision_routes.main_answer_engine(), 'no judgment route on the engine: no side lane')
+        # A Main AI id this module has no tool-less path for is the same: never the kept API connection.
+        with patch.object(service.main_ai, 'current', return_value='some-future-engine'):
+            self.assertIsNone(service.decision_routes.main_answer_engine())
+        self.assertEqual(sent, [])
+
     def test_the_route_tables_offer_the_engine_with_documented_models_and_efforts(self):
         self.assertEqual(FOLLOW_CANDIDATES['grok']['candidates'], list(RANKED_MODELS['grok']))
         self.assertNotIn('grok', FOLLOW_UNAVAILABLE)

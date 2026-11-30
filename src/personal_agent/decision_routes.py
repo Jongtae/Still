@@ -717,6 +717,10 @@ class DecisionRoutes:
                 if not isinstance(engine, SubscriptionCliDecisionEngine) or engine.guard():
                     return None
                 return engine
+            if main not in API_ROUTES and main != 'other':
+                # #1404: any other Main AI (a subscription engine without a tool-less judgment
+                # path) has no side lane; the retained API configuration below is not its route.
+                return None
             config = dict(self.store.config('model', {}) or {})
             key = self.store.secret('model_key')
             if not config or not self.service.model_ready(config):
