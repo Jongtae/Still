@@ -89,8 +89,11 @@ class Reconciled(StillRecords):
         self.script = [{'content': None, 'tool_calls': [
             call('2', 'entrusted_line', action='revise', line=line['line_id'], expected_version='1', open_matters='오늘 진행 중'),
             call('3', 'entrusted_line', action='decide', line=line['line_id'], about='KODEX 200', claim='상승',
-                 expectation='5분 뒤 상승', check='5분 뒤 가격')]}, finish('f2', '2', '3')]
+                 expectation='5분 뒤 상승', check='5분 뒤 가격', settle_after=str(self.now + 3600))]}, finish('f2', '2', '3')]
         resumed = self.receive('오늘 매매 이어서 해 줘')
+        with self.store.db() as db:
+            decided = db.execute("SELECT COUNT(*) FROM tool_events WHERE job_id=? AND tool='line_decision'", (resumed,)).fetchone()[0]
+        self.assertEqual(decided, 1)
         self.assertEqual(self.service.continuation_reasons(resumed, 'resume'), ())
         # The same records still stop a retry or a steer, as before (#1170).
         self.assertIn('effect', self.service.continuation_reasons(resumed, 'retry'))

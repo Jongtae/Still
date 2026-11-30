@@ -6475,7 +6475,10 @@ class AgentService:
                                      'after_work',
                                      # #1163: which brief version a Work read (``entrusted_lines.READ_EVENT``), next
                                      # to the ``entrusted_line`` read call itself.
-                                     'entrusted_line_read'})  # host slot receipt, not schedule_preparation
+                                     'entrusted_line_read',
+                                     # #1370: the line's decision, settlement and lesson receipts, next to the
+                                     # ``entrusted_line`` decide/settle/learn call itself.
+                                     'line_decision','line_settlement','line_lesson'})  # host slot receipt, not schedule_preparation
 
     def workspace_authority_need(self):
         """Which folder a save-a-result request still lacks: the read first, then the write."""
