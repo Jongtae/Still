@@ -186,7 +186,9 @@ async def _run(command, args, cwd, env, prompt, servers, decide, auth_method, ti
     try:
         done, _pending = await asyncio.wait({talking, *({watcher} if watcher else ())}, timeout=timeout,
                                             return_when=asyncio.FIRST_COMPLETED)
-        if watcher is not None and watcher.done():
+        # Asked once more here: a stop set while the result was arriving is still a stop,
+        # whether or not the poll had come round to it.
+        if (watcher is not None and watcher.done()) or (stopped is not None and stopped()):
             await end_session()
             raise AcpError('stopped')
         if talking not in done:
