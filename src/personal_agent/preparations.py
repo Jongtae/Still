@@ -393,8 +393,9 @@ REFUSALS = {
     'invalid_kind': 'kind는 reminder(정해진 때에 이 문장을 알려 주기) 또는 prepare(정해진 때에 이 목표를 미리 처리해 두기)입니다.',
     # #617: the detail (empty, or over the kind's limit) is the whole reason; no contradictory prefix.
     'invalid_goal': '',
-    'offer_required': ('a prepare needs offer: one plain line the owner reads to accept it (what you will have ready and when), '
-                       'and a short title. Nothing was scheduled; call again with offer.'),
+    'offer_required': ('a prepare needs offer: one plain line the owner reads to accept it (what you will have ready and when; '
+                       f'at most {OFFER_MAX_LINES} lines, {OFFER_MAX_CHARS} characters), and a short title. '
+                       'Nothing was scheduled; call again with offer.'),
     'invalid_offer': (f'title은 {TITLE_MAX_CHARS}자 이내의 짧은 이름, offer는 {OFFER_MAX_LINES}줄·'
                       f'{OFFER_MAX_CHARS}자 이내로 적어 주세요.'),
     'invalid_due': 'due는 RFC3339 시각입니다(예: 2026-09-28T09:00:00+09:00). 오프셋이 없으면 timezone이 필요합니다.',
@@ -424,7 +425,6 @@ REFUSALS = {
         'replace_not_found', 'replace_not_allowed', 'line_inactive', 'line_piece_invalid', 'line_piece_exists',
         'invalid_line_resume_offer', 'line_resume_unavailable', 'line_resume_already_offered', 'line_resume_stale')},
     # #938: the D3 bounds of a line's pieces.
-    'line_piece_too_soon': msg('preparations.line_piece_too_soon', minutes=PIECE_LEAD_SECONDS // 60),
     'line_pieces_daily': msg('preparations.line_pieces_daily', maximum=LINE_PIECES_PER_DAY),
     'line_pieces_limit': msg('preparations.line_pieces_limit', maximum=MAX_PENDING_PIECES),
     'line_stopped': msg('lines.refused_line_stopped'),
@@ -433,9 +433,16 @@ REFUSALS = {
 
 
 class PreparationRefusal(ValueError):
-    """A typed refusal the broker turns into a ``ToolError``."""
+    """A typed refusal the broker turns into a ``ToolError``.
 
-    def __init__(self, code, detail=''):
+    The code's line states the accepted form; ``sent`` adds the refused arguments (#1385).
+    The caller removes stored secrets from ``sent``.
+    """
+
+    def __init__(self, code, detail='', sent=None):
+        if sent:
+            detail = ' '.join(filter(None, (detail, msg('preparations.refusal_sent',
+                                                        sent=json.dumps(sent, ensure_ascii=False)))))
         super().__init__(' '.join(part for part in (REFUSALS[code], detail) if part))
         self.code = code
 
@@ -1697,8 +1704,9 @@ class Preparations:
         ``standing_end`` is the cutoff promised for today's work, independent of the schedule's window.
 
         #938: ``piece_of`` is the slot key of the run that schedules this piece of its line (origin
-        ``ORIGIN_LINE_PIECE``).  In this transaction the line must still be active (a stop at the same
-        moment wins, ``line_stopped``) and the D3 bounds hold: the lead time, ``LINE_PIECES_PER_DAY``
+        ``ORIGIN_LINE_PIECE``).  A due sooner than the lead time is moved to it (#1385).  In this
+        transaction the line must still be active (a stop at the same
+        moment wins, ``line_stopped``) and the D3 bounds hold: ``LINE_PIECES_PER_DAY``
         per line and owner-local day, ``MAX_PENDING_PIECES`` in the store.  One run has one child: a
         second call from the same run (or its continuation) changes that child's goal and time while it
         has not started, and is refused once it has started or the owner paused or cancelled it.
@@ -1733,6 +1741,9 @@ class Preparations:
             recurrence = normalize_rrule(f'{rule};COUNT={max_runs}')
             max_runs = int(rule_parts(recurrence)['COUNT'])
         now = self.clock()
+        if piece_of is not None:
+            # #1385: a sooner time means "as soon as allowed"; same clock reading as the row.
+            due_at = max(due_at, now + PIECE_LEAD_SECONDS)
         if standing_end is not None and (
                 now >= standing_end or due_at >= standing_end or recurrence is not None
                 or (window is not None and window[1] > standing_end)
@@ -1761,7 +1772,7 @@ class Preparations:
             if resume_offer:
                 brief = self._admit_line_resume(db, line_id, due_at, now)
             if piece_of is not None:
-                child = self._piece_admission(db, line_id, piece_of, due_at, now)
+                child = self._piece_admission(db, line_id, piece_of, now)
                 if child is not None:
                     db.execute('UPDATE preparations SET goal_text=?,due_at=?,timezone=?,title_text=?,offer_text=?,updated_at=? '
                                'WHERE id=? AND state=?', (goal, due_at, timezone, title, offer, now, child['id'], STATE_SCHEDULED))
@@ -1833,24 +1844,31 @@ class Preparations:
                 self.revive_line_account(line_id, created_from=created_from, db=db)
             return row
 
-    def _piece_admission(self, db, line_id, piece_of, due_at, now):
+    def pieces_left_today(self, db, line_id, now):
+        """#938: how many more pieces this line may schedule in the owner-local day of ``now``."""
+        today = db.execute('SELECT count(*) FROM preparations WHERE line_id=? AND origin=? AND created_at>=?',
+                           (line_id, ORIGIN_LINE_PIECE, self.owner_day_start(now, db))).fetchone()[0]
+        return max(0, LINE_PIECES_PER_DAY - today)
+
+    def _piece_admission(self, db, line_id, piece_of, now):
         """#938: refuse a piece the line or the D3 bounds do not admit; the run's pending child, or None."""
         from .agent_runtime import not_run
         from .entrusted_lines import STATE_ACTIVE as LINE_ACTIVE, line_state
         if line_state(db, line_id) != LINE_ACTIVE:
             raise not_run(PreparationRefusal('line_stopped'))
-        if due_at < now + PIECE_LEAD_SECONDS:
-            raise not_run(PreparationRefusal('line_piece_too_soon'))
         child = db.execute('SELECT * FROM preparations WHERE line_id=? AND piece_of=? ORDER BY created_at LIMIT 1',
                            (line_id, piece_of)).fetchone()
         if child is not None:
             if child['state'] != STATE_SCHEDULED:
-                raise not_run(PreparationRefusal('line_piece_exists'))
+                raise not_run(PreparationRefusal('line_piece_exists', msg(
+                    'preparations.line_piece_state', preparation_id=child['id'], state=child['state'])))
             return dict(child)
-        today = db.execute('SELECT count(*) FROM preparations WHERE line_id=? AND origin=? AND created_at>=?',
-                           (line_id, ORIGIN_LINE_PIECE, self.owner_day_start(now, db))).fetchone()[0]
-        if today >= LINE_PIECES_PER_DAY:
-            raise not_run(PreparationRefusal('line_pieces_daily'))
+        if not self.pieces_left_today(db, line_id, now):
+            today = db.execute('SELECT count(*) FROM preparations WHERE line_id=? AND origin=? AND created_at>=?',
+                               (line_id, ORIGIN_LINE_PIECE, self.owner_day_start(now, db))).fetchone()[0]
+            raise not_run(PreparationRefusal('line_pieces_daily', msg(
+                'preparations.line_pieces_count', count=today,
+                reset=local_text(self.owner_day_end(now, db), getattr(self._owner_zone(db), 'key', None)))))
         pending = db.execute(f"SELECT count(*) FROM preparations WHERE origin=? AND state IN ({','.join('?' * len(PIECE_PENDING_STATES))})",
                              (ORIGIN_LINE_PIECE, *PIECE_PENDING_STATES)).fetchone()[0]
         if pending >= MAX_PENDING_PIECES:

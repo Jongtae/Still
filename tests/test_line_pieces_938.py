@@ -322,12 +322,40 @@ class Bounds(_PieceCase):
                 self.refused(run, 'line_piece_exists')
         self.assertEqual(len(self.pieces()), 3)
 
-    def test_a_due_time_inside_the_lead_time_is_refused(self):
+    def test_a_due_time_inside_the_lead_time_is_moved_to_it_and_said_so(self):
         job = self.running(self.line_row())
-        self.refused(job, 'line_piece_too_soon', seconds=prep.PIECE_LEAD_SECONDS - 1)
-        self.refused(job, 'line_piece_too_soon', seconds=0)
-        self.assertEqual(self.pieces(), [])
-        self.assertTrue(self.schedule(job, seconds=prep.PIECE_LEAD_SECONDS)['scheduled'])
+        for seconds in (prep.PIECE_LEAD_SECONDS - 1, 0):
+            with self.subTest(seconds=seconds):
+                result = self.schedule(job, seconds=seconds)
+                row = self.service.preparations.get(result['preparation_id'])
+                self.assertEqual(row['due_at'], self.now + prep.PIECE_LEAD_SECONDS)
+                self.assertEqual(result['requested_due'], self.due_iso(seconds))
+                self.assertIn(msg('preparations.line_piece_due_moved', minutes=prep.PIECE_LEAD_SECONDS // 60),
+                              result['next_step'])
+        on_time = self.schedule(job, seconds=prep.PIECE_LEAD_SECONDS)
+        self.assertNotIn('requested_due', on_time)
+        self.assertEqual(on_time['pieces_left_today'], prep.LINE_PIECES_PER_DAY - 1)
+
+    def test_a_refusal_names_what_was_sent_the_state_or_the_count_and_its_reset(self):
+        root = self.line_row()
+        job = self.running(root)
+        error = str(self.refused(job, 'line_piece_invalid', recurrence='daily', max_runs='3'))
+        self.assertIn(msg('preparations.refusal_sent', sent='{"recurrence": "daily", "max_runs": "3"}'), error)
+        piece = self.service.preparations.get(self.schedule(job)['preparation_id'])
+        self.piece_run(piece)
+        self.assertIn(msg('preparations.line_piece_state', preparation_id=piece['id'], state='running'),
+                      str(self.refused(job, 'line_piece_exists')))
+        self.finished_pieces(prep.LINE_PIECES_PER_DAY - 1)
+        reset = prep.local_text(self.service.preparations.owner_day_end(self.now), 'Asia/Seoul')
+        self.assertIn(msg('preparations.line_pieces_count', count=prep.LINE_PIECES_PER_DAY, reset=reset),
+                      str(self.refused(self.running(self.line_row(goal='next')), 'line_pieces_daily')))
+
+    def test_a_stored_secret_in_a_refused_argument_is_not_echoed(self):
+        secret = 'secret-key-value-123456789'
+        save_slot(self.store, 'money', ['pay.test'], secret, money=True)
+        error = str(self.refused(self.running(self.line_row()), 'line_piece_invalid', every_minutes=secret))
+        self.assertIn('every_minutes', error)
+        self.assertNotIn(secret, error)
 
     def finished_pieces(self, count, line_id=None):
         """``count`` pieces of the line scheduled today by other runs, each already run."""
@@ -426,7 +454,8 @@ class StopAndForget(_PieceCase):
 
 class Handoff(_PieceCase):
     def test_only_a_run_that_may_continue_in_pieces_is_told_how(self):
-        guidance = msg('lines.piece_guidance', line=self.line_id, minutes=prep.PIECE_LEAD_SECONDS // 60)
+        guidance = msg('lines.piece_guidance', line=self.line_id, minutes=prep.PIECE_LEAD_SECONDS // 60,
+                       left=prep.LINE_PIECES_PER_DAY, maximum=prep.LINE_PIECES_PER_DAY)
         root = self.line_row()
         self.assertIn(guidance, self.service.preparations_service.line_run_input(self.running(root), root))
         account = self.line_row(prep.ACCEPTED_OWNER_WORK, origin=prep.ORIGIN_LINE_ACCOUNT, recurrence='daily', goal='account')
@@ -463,7 +492,8 @@ class Handoff(_PieceCase):
             seen.extend(tool_results(body, 'schedule_preparation'))
             return {'content': '첫 단계 완료, 30분 뒤 이어서 확인해요.'}
         bodies = self.run_line(row, [schedule_next, answer])
-        self.assertIn(msg('lines.piece_guidance', line=brief['line_id'], minutes=5), json.dumps(bodies, ensure_ascii=False))
+        self.assertIn(msg('lines.piece_guidance', line=brief['line_id'], minutes=5, left=prep.LINE_PIECES_PER_DAY,
+                          maximum=prep.LINE_PIECES_PER_DAY), json.dumps(bodies, ensure_ascii=False))
         self.assertTrue(seen and seen[0].get('scheduled'), seen)
         [piece] = [item for item in self.work_rows(brief['line_id']) if item.get('origin') == prep.ORIGIN_LINE_PIECE]
         self.assertEqual((piece['goal_text'], piece['line_id']), (handoff, brief['line_id']))

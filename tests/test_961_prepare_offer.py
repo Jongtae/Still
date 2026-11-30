@@ -1,6 +1,7 @@
 """#961: a prepare needs the AI's one-line offer; without it nothing is scheduled."""
 import json
 
+from personal_agent.messages import msg
 from test_preparations import _Case, call, engine
 
 
@@ -18,7 +19,8 @@ class PrepareOfferRequiredTests(_Case):
         for extra in ({}, {'offer': '  '}, {'title': '아침 요약'}):
             result = self.schedule(**extra)
             self.assertEqual((result['code'], result['retry'], result.get('ran')), ('offer_required', 'permanent', False))
-            self.assertIn('offer', result['error'])
+            self.assertIn(msg('preparations.refusal_sent', sent=json.dumps({'kind': 'prepare', 'offer': extra.get('offer')})),
+                          result['error'])
             self.assertEqual(self.rows(), [])
 
     def test_a_prepare_with_an_offer_is_scheduled(self):

@@ -12587,16 +12587,34 @@
   "zh": "此准备所属的受托事项已停止或无法读取，因此未运行。"
  },
  "preparations.line_piece_invalid": {
-  "ko": "맡은 일의 실행은 다음 한 조각만 예약할 수 있어요: kind prepare 한 번, 같은 line, recurrence·rrule·every_minutes·until·max_runs·replaces 없이. 예약하지 않았어요.",
-  "en": "A run of an entrusted line schedules only its next piece: one kind prepare for the same line, with no recurrence, rrule, every_minutes, until, max_runs or replaces. Nothing was scheduled.",
-  "ja": "任された仕事の実行が予約できるのは次の一回分だけです: kind prepare を一回、同じ line で、recurrence・rrule・every_minutes・until・max_runs・replaces なし。予約していません。",
-  "zh": "受托事项的运行只能安排它的下一步：一次 kind prepare，同一 line，不带 recurrence、rrule、every_minutes、until、max_runs 或 replaces。未安排。"
+  "ko": "맡은 일의 실행은 다음 한 조각만 예약할 수 있어요: kind prepare 한 번, 같은 line, recurrence·rrule·every_minutes·until·max_runs·report_every_minutes·replaces·check 없이. 예약하지 않았어요.",
+  "en": "A run of an entrusted line schedules only its next piece: one kind prepare for the same line, with no recurrence, rrule, every_minutes, until, max_runs, report_every_minutes, replaces or check. Nothing was scheduled.",
+  "ja": "任された仕事の実行が予約できるのは次の一回分だけです: kind prepare を一回、同じ line で、recurrence・rrule・every_minutes・until・max_runs・report_every_minutes・replaces・check なし。予約していません。",
+  "zh": "受托事项的运行只能安排它的下一步：一次 kind prepare，同一 line，不带 recurrence、rrule、every_minutes、until、max_runs、report_every_minutes、replaces 或 check。未安排。"
  },
- "preparations.line_piece_too_soon": {
-  "ko": "다음 조각은 지금부터 {minutes}분 이후로만 예약할 수 있어요. 예약하지 않았어요.",
-  "en": "The next piece can be scheduled no sooner than {minutes} minutes from now. Nothing was scheduled.",
-  "ja": "次の一回分は今から{minutes}分以降にしか予約できません。予約していません。",
-  "zh": "下一步只能安排在{minutes}分钟之后。未安排。"
+ "preparations.refusal_sent": {
+   "ko": "보낸 값: {sent}",
+   "en": "Sent: {sent}",
+   "ja": "送られた値: {sent}",
+   "zh": "传入的值：{sent}"
+ },
+ "preparations.line_piece_state": {
+   "ko": "그 조각 {preparation_id}의 상태: {state}.",
+   "en": "That piece, {preparation_id}, is {state}.",
+   "ja": "その回 {preparation_id} の状態: {state}。",
+   "zh": "该步骤 {preparation_id} 的状态：{state}。"
+ },
+ "preparations.line_pieces_count": {
+   "ko": "오늘 예약한 조각: {count}개. {reset}에 다시 세요.",
+   "en": "Pieces scheduled today: {count}. The count resets at {reset}.",
+   "ja": "今日予約した回: {count}件。{reset} に数え直します。",
+   "zh": "今天已安排：{count}步。计数将在 {reset} 重置。"
+ },
+ "preparations.line_piece_due_moved": {
+   "ko": "요청한 시각은 {minutes}분보다 빨라서 {minutes}분 뒤로 옮겨 예약했어요.",
+   "en": "The time asked for was sooner than {minutes} minutes ahead, so it was moved to {minutes} minutes from now.",
+   "ja": "指定の時刻は{minutes}分より早いため、{minutes}分後に移して予約しました。",
+   "zh": "所给时间早于{minutes}分钟之后，已改为{minutes}分钟后。"
  },
  "preparations.line_pieces_daily": {
   "ko": "이 맡은 일은 오늘 이미 {maximum}개의 조각을 예약했어요. 더 예약하지 않았어요. 지금까지의 상황을 답에 적으세요.",
@@ -12635,10 +12653,10 @@
   "zh": "这项工作的条件检查：{targets}"
  },
  "lines.piece_guidance": {
-  "ko": "이 일이 한 번에 끝나지 않으면 이번 실행에서는 한 단계만 하고 지금 상황을 말하며 끝내고, 나중에 더 할 일이 있으면 기다리지 말고 schedule_preparation으로 다음 조각을 예약하세요(kind prepare, line {line}, {minutes}분 이후, goal에는 한 일·찾은 상태·다음 조각이 확인할 것).",
-  "en": "When this work does not finish in one go, do one step in this run and end by saying where it stands; when more is needed later, do not wait inside the run but schedule the next piece with schedule_preparation (kind prepare, line {line}, at least {minutes} minutes ahead, its goal saying what was done, the state found and what the next piece should check).",
-  "ja": "この仕事が一度で終わらないときは、今回は一段階だけ行って今の状況を伝えて終え、後でさらに必要なら実行の中で待たずに schedule_preparation で次の回を予約してください（kind prepare、line {line}、{minutes}分以降、goal にはしたこと・見つけた状態・次の回が確かめること）。",
-  "zh": "如果此事无法一次完成，本次运行只做一步并在结束时说明进展；之后还需继续时，不要在运行中等待，而是用 schedule_preparation 安排下一步（kind prepare，line {line}，至少{minutes}分钟之后，goal 写明已做的事、发现的状态和下一步要确认的内容）。"
+   "ko": "이 일이 한 번에 끝나지 않으면 이번 실행에서는 한 단계만 하고 지금 상황을 말하며 끝내고, 나중에 더 할 일이 있으면 기다리지 말고 schedule_preparation으로 다음 조각을 예약하세요(kind prepare, line {line}, {minutes}분 이후, goal에는 한 일·찾은 상태·다음 조각이 확인할 것). 이 일은 오늘 조각을 {left}개 더 예약할 수 있어요(하루 {maximum}개, 자정에 다시 세요).",
+   "en": "When this work does not finish in one go, do one step in this run and end by saying where it stands; when more is needed later, do not wait inside the run but schedule the next piece with schedule_preparation (kind prepare, line {line}, at least {minutes} minutes ahead, its goal saying what was done, the state found and what the next piece should check). This line can schedule {left} more pieces today ({maximum} a day, counted afresh at midnight).",
+   "ja": "この仕事が一度で終わらないときは、今回は一段階だけ行って今の状況を伝えて終え、後でさらに必要なら実行の中で待たずに schedule_preparation で次の回を予約してください（kind prepare、line {line}、{minutes}分以降、goal にはしたこと・見つけた状態・次の回が確かめること）。この仕事は今日あと{left}回分を予約できます（1日{maximum}回分、深夜0時に数え直し）。",
+   "zh": "如果此事无法一次完成，本次运行只做一步并在结束时说明进展；之后还需继续时，不要在运行中等待，而是用 schedule_preparation 安排下一步（kind prepare，line {line}，至少{minutes}分钟之后，goal 写明已做的事、发现的状态和下一步要确认的内容）。此受托事项今天还可安排{left}步（每天{maximum}步，午夜重新计数）。"
  },
  "lines.no_following_run": {
   "ko": "이 맡은 일에는 이번 실행 뒤에 예약된 실행이 없어요. 일이 계속되면 적용되는 한도 안에서 다음 실행을 예약하세요(다른 날이어도 돼요). 일이 끝났거나 더 진행할 수 없다면 그 사실과 이유를 기록하고 소유자에게 알리세요. 계속하는 데 필요한 것이 있다면 무엇인지 소유자에게 알리세요. 이미 종료와 이유가 기록돼 있다면 그 판단을 따르세요.",
