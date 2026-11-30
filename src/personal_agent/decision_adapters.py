@@ -69,7 +69,20 @@ LOG = logging.getLogger('personal_agent.decision')
 CLI_DECISION_TIMEOUT_SECONDS = 90
 MAX_CLI_OUTPUT_BYTES = 400_000
 
-CLI_BINARIES = {'codex': 'codex', 'claude-code': 'claude'}
+CLI_BINARIES = {'codex': 'codex', 'claude-code': 'claude', 'grok': 'grok'}
+#: #1404: a judgment through a CLI's one-shot headless mode, as data from the CLI's own
+#: ``--help`` (Grok Build 1.0.92, observed 2026-11-30): the fixed flags that leave it no tool,
+#: memory, sub-agent, plan or web search and one model turn, and where the schema, the system
+#: prompt, the model and the effort go.  ``answer`` is the key of the structured answer in the
+#: one JSON object it prints.
+HEADLESS_JUDGMENT = {
+    'grok': {
+        'fixed': ('--output-format', 'json', '--tools', '', '--disable-web-search', '--no-memory', '--no-subagents',
+                  '--no-plan', '--max-turns', '1', '--permission-mode', 'dontAsk'),
+        'schema_flag': '--json-schema', 'system_flag': '--system-prompt-override',
+        'model_flag': '--model', 'effort_flag': '--reasoning-effort', 'answer': 'structuredOutput',
+    },
+}
 
 #: A model identifier the owner may type.  It is passed as one argv element
 #: (never a shell), so this only bounds its shape.
@@ -262,6 +275,11 @@ class SubscriptionCliDecisionEngine(SchemaDecisionEngine):
                 from .owner_mcp import shell_exclusion
                 argv += [*cloud.codex_arguments(), *shell_exclusion(cloud.withheld())]
             return argv + [prompt]
+        if self.engine_id in HEADLESS_JUDGMENT:
+            spec = HEADLESS_JUDGMENT[self.engine_id]
+            return [binary, '-p', prompt, *spec['fixed'], spec['schema_flag'], json.dumps(schema),
+                    spec['system_flag'], DECISION_SYSTEM,
+                    *((spec['model_flag'], model) if model else ()), *((spec['effort_flag'], effort) if effort else ())]
         argv = [binary, '-p', prompt, '--output-format', 'json', '--json-schema', json.dumps(schema),
                 # --restricted (listed by 2.1.280 --help): no code-running tools or
                 # WebFetch unless --tools names them, and no user/project/local
@@ -323,7 +341,8 @@ class SubscriptionCliDecisionEngine(SchemaDecisionEngine):
         binary = self.execution.finder(CLI_BINARIES[self.engine_id])
         if not binary:
             return done(OUTCOME_UNAVAILABLE, failure='cli-not-found')
-        prompt = (('' if self.engine_id == 'claude-code' else DECISION_SYSTEM + '\n\n')
+        # A CLI that takes the system prompt as its own flag does not get it again in the prompt.
+        prompt = (('' if self.engine_id == 'claude-code' or self.engine_id in HEADLESS_JUDGMENT else DECISION_SYSTEM + '\n\n')
                   + f'Purpose: {context.purpose}\n{rendered}\n\n{question}\n\n'
                   'Reply with only one JSON object that matches the required schema.')
         root = self.execution.runtime_root
@@ -503,6 +522,14 @@ class SubscriptionCliDecisionEngine(SchemaDecisionEngine):
         Codex ``exec --json`` ends with the last ``agent_message`` whose text
         is the ``--output-schema`` answer.  Anything else is malformed.
         """
+        if self.engine_id in HEADLESS_JUDGMENT:
+            # One JSON object, printed over several lines.
+            try:
+                record = json.loads(stdout)
+            except ValueError:
+                return None
+            answer = record.get(HEADLESS_JUDGMENT[self.engine_id]['answer']) if isinstance(record, dict) else None
+            return answer if isinstance(answer, dict) else None
         lines = jsonl_lines(stdout)
         records = []
         for line in lines:

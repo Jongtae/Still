@@ -731,7 +731,7 @@ class ServiceRouteSelectionTests(ServiceFixture):
         self.assertEqual(status['direct_api']['model'], 'gpt-6-luna')
         self.assertEqual(status['jev']['destination'], 'api.typesafe.ai')
         self.assertEqual({e['id']: e['model_selection'] for e in status['subscription_cli']},
-                         {'codex': 'unchecked', 'claude-code': 'unchecked'})
+                         {'codex': 'unchecked', 'claude-code': 'unchecked', 'grok': 'unchecked'})
         self.assertNotIn(JEV_KEY, json.dumps(status))
         self.assertNotIn(OPENAI_KEY, json.dumps(status))
 
