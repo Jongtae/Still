@@ -6,6 +6,17 @@ says `preferred`.
 
 ## Pre-registration (committed before any run of this lane)
 
+### Amendment (2026-11-30, before any recorded run)
+
+The first registration (commits `ac5b9107`, `7745fecf`) listed five arms on codex-cli 0.167.2: gpt-6.1-sol low,
+medium and high, gpt-6-astra high and opus high. Its first arm (gpt-6.1-sol low) was stopped about 30 minutes in,
+on the owner's decision, because the Codex CLI was being upgraded to 0.172.0; it wrote no arm record and is not
+used (its partial log is kept outside the repository, marked aborted). Arms on two CLI versions would not be
+comparable, so every arm runs on 0.172.0. That CLI's bundled catalog lists gpt-6.2-sol and gpt-6.2-astra first, so
+the arm list now leads with them. gpt-6.1-sol low and gpt-6-astra high are dropped (older models; budget). Scenarios,
+epochs, measures, the target text, the preferred rule and the 400-run cap are unchanged. No result of any arm was
+seen before this amendment.
+
 ### Why
 
 A 7-day live-store review (counts only) showed owner-typed Works on codex gpt-6.1-sol high averaging about 28 minutes,
@@ -17,7 +28,8 @@ prefers it.
 
 - Seed `synthetic-terra`, `--no-local`, `--instances 3`, `--epochs 3`, default `--turn-timeout` (900 s).
 - Judge `--judge subscription-cli:codex`, `--max-judge-calls 60` per arm. No API key. Never `--claude-auth api`.
-- Code: `origin/main` at `94a54ccc` (the arm runner archives `HEAD`).
+- Code: product code (`src/`) as at `origin/main` `94a54ccc`; the arm runner archives this branch's `HEAD`, which
+  adds only eval tooling and this record.
 - Scenarios (bundled only; 12):
   - **dev (6)**: `line-add-watch-rule`, `line-cancel-watch`, `tee-time-reminder`, `skill-add-reference-by-name`
     (the four that failed the #1355 screening on dev, so they have room), `shopping-lookup-compare` and
@@ -29,17 +41,20 @@ prefers it.
 
 ### Step 1: probe (pinned routes, #1296)
 
-Five arms, each `sweep --worker <w> --worker-model <m> --worker-effort <e>` on the same scenarios:
+Six arms, each `sweep --worker <w> --worker-model <m> --worker-effort <e>` on the same scenarios, all on
+codex-cli **0.172.0** (Claude Code 2.1.311 for the Claude arm):
 
 | Arm | worker | model | effort |
 | --- | --- | --- | --- |
-| `sol-low` | codex | gpt-6.1-sol | low |
-| `sol-medium` | codex | gpt-6.1-sol | medium |
-| `sol-high` | codex | gpt-6.1-sol | high |
-| `astra-high` | codex | gpt-6-astra | high |
+| `sol62-medium` | codex | gpt-6.2-sol | medium |
+| `sol62-high` | codex | gpt-6.2-sol | high |
+| `astra62-high` | codex | gpt-6.2-astra | high |
+| `sol61-medium` | codex | gpt-6.1-sol | medium |
+| `sol61-high` | codex | gpt-6.1-sol | high |
 | `opus-high` | claude-code (`--claude-auth subscription`) | opus | high |
 
-An arm whose CLI refuses the model or effort (runs recorded as `error`) is recorded and dropped, never substituted.
+An arm whose CLI refuses the model or effort (runs recorded as `error`), or whose model fails Still's route
+qualification in the sandbox, is recorded with the reason and dropped, never substituted.
 Arms run one at a time through the machine-wide test lock.
 
 The probe is descriptive: it reports, per arm, the measures below. It makes no adoption decision by itself.
@@ -90,7 +105,7 @@ grades, unbalanced epochs). Only `preferred` is adopted. The bar is not lowered 
 
 ### Budget
 
-- Probe: 5 × 36 = 180 worker runs and 180 judge calls.
+- Probe: 6 × 36 = 216 worker runs and 216 judge calls.
 - Proposal: at most 2 proposer calls.
 - Verify: at most 36 × (1 + 2 + 2) = 180 worker runs (fewer with one candidate).
 - Hard cap 400 worker runs for the whole lane, all on subscriptions, 0 USD. A sweep that stops on a usage limit
