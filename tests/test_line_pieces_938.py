@@ -678,3 +678,62 @@ class SettingsGroupsUi(unittest.TestCase):
         keys = {'pieces_finished': 'preparations.pieces_finished', 'pieces_newest': 'preparations.pieces_newest',
                 **{'delivery_' + mode: 'preparations.delivery_' + mode for mode in ('send', 'keep', 'when_needed')}}
         return {key: {lang: msg(message_id, lang) for lang in ('ko', 'en', 'ja', 'zh')} for key, message_id in keys.items()}
+
+
+class WaitingRunsCoalesce(_PieceCase):
+    """A line runs one Work at a time; when its runs wait in a queue, only the newest routine one runs."""
+
+    def piece(self, goal, line_id=None):
+        return self.service.preparations.create(
+            kind='prepare', goal=goal, due_at=self.now + 600, timezone='Asia/Seoul', recurrence=None, channel='web',
+            created_from='run', state=prep.STATE_SCHEDULED, accepted_by=prep.ACCEPTED_LINE_PIECE_OWNER,
+            origin=prep.ORIGIN_LINE_PIECE, line_id=line_id or self.line_id, piece_of=f'preparation:{goal}:1')
+
+    def refusal(self, job):
+        with self.store.db() as db:
+            return prep.Preparations.run_refusal(db, job['id'], self.now)
+
+    def test_an_older_waiting_piece_is_skipped_for_the_newest_and_the_newest_runs(self):
+        older, newer = self.piece('older'), self.piece('newer')
+        older_job, newer_job = self.piece_run(older), self.piece_run(newer)
+        self.assertEqual((older_job['status'], newer_job['status']), ('queued', 'queued'))
+        self.assertEqual(self.refusal(older_job), prep.LINE_RUN_SUPERSEDED)
+        self.assertIsNone(self.refusal(newer_job))
+        self.assertIs(self.service._claim_queued_work(), True)
+        claimed = self.service._claim_queued_work()
+        self.assertEqual(claimed['id'], newer_job['id'])
+        skipped = self.store.job(older_job['id'])
+        self.assertEqual(skipped['status'], 'failed')
+        self.assertIn('더 최근 실행', skipped['owner_cause'])
+        self.assertEqual(self.service.preparations.get(older['id'])['state'], prep.STATE_EXPIRED)
+        self.assertEqual(self.store.job(newer_job['id'])['status'], 'running')
+
+    def test_a_newer_run_of_a_repeating_row_covers_an_older_piece(self):
+        older_job = self.piece_run(self.piece('older'))
+        root = self.line_row(recurrence='daily')
+        work = self.store.enqueue(root['goal_text'], prep.request_key(root['id'], root['due_at']))
+        with self.store.db() as db:
+            db.execute('UPDATE preparations SET state=?,last_run_job_id=? WHERE id=?', (prep.STATE_RUNNING, work, root['id']))
+        self.assertEqual(self.refusal(older_job), prep.LINE_RUN_SUPERSEDED)
+
+    def test_one_time_rows_running_runs_and_other_lines_never_skip_a_piece(self):
+        older_job = self.piece_run(self.piece('older'))
+        # A newer run of a one-time row of the same line (a stop at a set time) does not cover the piece.
+        stop = self.line_row(goal='20:00 stop')
+        stop_work = self.store.enqueue(stop['goal_text'], prep.request_key(stop['id'], stop['due_at']))
+        with self.store.db() as db:
+            db.execute('UPDATE preparations SET state=?,last_run_job_id=? WHERE id=?', (prep.STATE_RUNNING, stop_work, stop['id']))
+        self.assertIsNone(self.refusal(older_job))
+        # A newer piece of another line does not either.
+        other = self.service.lines.open('owner-work', task='다른 일', report_promise=PROMISE)['line_id']
+        self.piece_run(self.piece('other', line_id=other))
+        self.assertIsNone(self.refusal(older_job))
+        # The one-time row's own run is never skipped for a newer piece.
+        newer = self.piece_run(self.piece('newer'))
+        self.assertEqual(self.refusal(older_job), prep.LINE_RUN_SUPERSEDED)
+        self.assertIsNone(self.refusal(self.store.job(stop_work)))
+        # A piece already running is never skipped.
+        with self.store.db() as db:
+            db.execute("UPDATE jobs SET status='running' WHERE id=?", (older_job['id'],))
+        self.assertNotEqual(self.refusal(self.store.job(older_job['id'])), prep.LINE_RUN_SUPERSEDED)
+        self.assertIsNone(self.refusal(newer))
