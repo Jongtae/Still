@@ -4,6 +4,7 @@ A schedule bounded by its own rule (``COUNT``/``UNTIL``) stores no ``until_at``;
 "schedule ends: none".  It now states the last slot the scheduler itself can run, expanded by the same
 rule reading as ``next_rule_slot``, and for a COUNT rule how many runs it holds.
 """
+import time
 from datetime import datetime, timezone
 
 from personal_agent import preparations as prep
@@ -25,6 +26,12 @@ def test_last_rule_slot_follows_the_scheduler():
     assert prep.next_rule_slot(start, 'UTC', 'RRULE:FREQ=DAILY;COUNT=21', last, start, 20) is None
     # UNTIL includes its whole local day.
     assert prep.last_rule_slot(start, 'UTC', 'RRULE:FREQ=DAILY;UNTIL=20261203', start) == ts(2026, 12, 3, 8)
+    # A far UNTIL is not expanded past the bound: unknown, and quickly.
+    began = time.monotonic()
+    assert prep.last_rule_slot(start, 'UTC', 'RRULE:FREQ=DAILY;UNTIL=99991231', start) is None
+    assert time.monotonic() - began < 1
+    # COUNT's maximum fits the bound.
+    assert prep.last_rule_slot(start, 'UTC', 'RRULE:FREQ=DAILY;COUNT=366', start) == start + 365 * 86400
     # Unbounded, not a rule, or COUNT with no start of its own: unknown.
     assert prep.last_rule_slot(start, 'UTC', 'RRULE:FREQ=DAILY', start) is None
     assert prep.last_rule_slot(start, 'UTC', 'daily', start) is None

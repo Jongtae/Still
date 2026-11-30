@@ -592,6 +592,10 @@ def rule_parts(recurrence):
     return dict(part.split('=') for part in recurrence[6:].split(';'))
 
 
+#: #1402: the most slots ``last_rule_slot`` expands (COUNT's own maximum is 366).
+LAST_SLOT_BOUND = 400
+
+
 def _local_rule(due_at, timezone_name, recurrence, rule_start=None):
     """``(rule, tz, parts)``: the scheduler's one reading of an RRULE on the owner's wall clock (#580)."""
     recurrence = normalize_rrule(recurrence)
@@ -650,7 +654,10 @@ def last_rule_slot(due_at, timezone_name, recurrence, rule_start=None):
         # COUNT counts from the rule's own start; without it the end is not known.
         return None
     last = None
-    for candidate in rule:
+    # COUNT is at most 366; a far UNTIL is not expanded past the bound and its end stays unknown.
+    for seen, candidate in enumerate(rule):
+        if seen >= LAST_SLOT_BOUND:
+            return None
         slot = _wall_slot(candidate, tz)
         last = slot if slot is not None else last
     return last
