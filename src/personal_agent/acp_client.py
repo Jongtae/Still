@@ -18,7 +18,10 @@ messages and the process lifecycle are the official SDK's
   told once per refusal, up to ``REFUSAL_FOLLOW_UPS`` times, that the call did
   not run, so one refused call does not cost the owner the whole answer;
 * the turn ends on its result, on ``timeout`` or when ``stopped()`` turns
-  true; the agent process is always closed on the way out.
+  true.  The agent is started in its own process group with exactly the
+  environment the caller gave, and on the way out the whole group is ended:
+  the agent and everything it started, the MCP servers included, so nothing a
+  turn launched keeps running after the turn is reported over.
 
 Nothing here names an agent.  The caller supplies the command, its
 environment and working folder, the MCP servers and the decision.
@@ -26,6 +29,8 @@ environment and working folder, the MCP servers and the decision.
 from __future__ import annotations
 
 import asyncio
+import os
+import signal
 import subprocess
 from dataclasses import dataclass, field
 
@@ -34,6 +39,11 @@ PROTOCOL_VERSION = 1
 ALLOW_ONCE, REJECT_ONCE = 'allow_once', 'reject_once'
 #: How often the owner's stop is looked at while a turn runs.
 STOP_POLL_SECONDS = 0.2
+#: How long an agent that finished its turn gets to exit on its own, and how long the
+#: group gets after each signal, before the next step.
+EXIT_GRACE_SECONDS = 2
+#: Line buffer for the agent's JSON-RPC stream (the SDK's own default for an agent).
+STREAM_LIMIT_BYTES = 50 * 1024 * 1024
 #: How many times one turn tells the agent that a refused call did not run.
 REFUSAL_FOLLOW_UPS = 3
 #: What the agent is told then.  It names no tool: the agent knows which call it made.
@@ -129,6 +139,53 @@ async def _watch_stop(stopped):
         await asyncio.sleep(STOP_POLL_SECONDS)
 
 
+def _group_alive(pid):
+    try:
+        os.killpg(pid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    return True
+
+
+async def _end_tree(process, graceful):
+    """End the agent and every process in its group; returns once the group is gone.
+
+    The agent was started as the leader of its own session, so its pid is the group id.  An
+    agent that finished its turn first gets a moment to exit by itself (its stdin is closed);
+    whatever is left then, and everything at once after a stop or timeout, gets SIGTERM and,
+    if still there, SIGKILL.
+    """
+    pid = process.pid
+    if process.stdin is not None:
+        try:
+            process.stdin.close()
+        except Exception:
+            pass
+    if graceful:
+        try:
+            await asyncio.wait_for(process.wait(), EXIT_GRACE_SECONDS)
+        except asyncio.TimeoutError:
+            pass
+    for sig in (signal.SIGTERM, signal.SIGKILL):
+        if not _group_alive(pid):
+            break
+        try:
+            os.killpg(pid, sig)
+        except ProcessLookupError:
+            break
+        except PermissionError:
+            pass
+        deadline = asyncio.get_running_loop().time() + EXIT_GRACE_SECONDS
+        while _group_alive(pid) and asyncio.get_running_loop().time() < deadline:
+            await asyncio.sleep(0.05)
+    try:
+        await asyncio.wait_for(process.wait(), EXIT_GRACE_SECONDS)
+    except asyncio.TimeoutError:
+        pass
+
+
 async def _run(command, args, cwd, env, prompt, servers, decide, auth_method, timeout, stopped, session_meta):
     import acp
     from acp import schema
@@ -136,13 +193,16 @@ async def _run(command, args, cwd, env, prompt, servers, decide, auth_method, ti
         raise AcpError('stopped')  # a stopped turn starts no agent
     turn = Turn()
     try:
-        process_context = acp.spawn_agent_process(_Client(decide, turn), command, *args, env=dict(env), cwd=str(cwd),
-                                                  transport_kwargs={'stderr': subprocess.DEVNULL})
-        connection_context = await process_context.__aenter__()
+        # Its own session and process group, and only the caller's environment (the SDK's own
+        # launcher adds inherited variables and ends only the direct child).
+        process = await asyncio.create_subprocess_exec(
+            command, *args, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+            env=dict(env), cwd=str(cwd), start_new_session=True, limit=STREAM_LIMIT_BYTES)
     except (OSError, ValueError) as exc:
         raise AcpError('unavailable', type(exc).__name__) from None
-    connection, _process = connection_context
+    connection = acp.connect_to_agent(_Client(decide, turn), process.stdin, process.stdout)
     sessions = []
+    finished = False
 
     async def ask(text):
         return await connection.prompt(session_id=sessions[0], prompt=[schema.TextContentBlock(type='text', text=text)])
@@ -205,6 +265,7 @@ async def _run(command, args, cwd, env, prompt, servers, decide, auth_method, ti
         turn.stop_reason = getattr(result, 'stop_reason', None) or ''
         meta = getattr(result, 'field_meta', None)
         turn.meta = dict(meta) if isinstance(meta, dict) else {}
+        finished = True
         return turn
     finally:
         for task in (talking, watcher):
@@ -212,9 +273,10 @@ async def _run(command, args, cwd, env, prompt, servers, decide, auth_method, ti
                 task.cancel()
         await asyncio.gather(talking, *((watcher,) if watcher else ()), return_exceptions=True)
         try:
-            await process_context.__aexit__(None, None, None)
+            await asyncio.wait_for(connection.close(), EXIT_GRACE_SECONDS)
         except Exception:
             pass
+        await _end_tree(process, graceful=finished)
 
 
 def run_turn(command, args=(), *, cwd, env, prompt, decide, servers=(), auth_method=None, timeout, stopped=None,

@@ -1,10 +1,12 @@
 """The ACP client's per-call decisions and bounded turn, against a scripted agent (#1404)."""
 import json
+import os
 import sys
 import tempfile
 import time
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 try:
     import acp  # noqa: F401
@@ -143,6 +145,37 @@ class AcpClientTurn(unittest.TestCase):
         self.assertEqual(failed.exception.code, 'stopped')
         self.assertEqual(len(self.events('prompt')), 1)
         self.assertEqual(len(self.events('answering')), 1, 'the prompt did complete on the agent side')
+
+    def gone(self, pid):
+        deadline = time.monotonic() + 5
+        while time.monotonic() < deadline:
+            try:
+                os.kill(pid, 0)
+            except ProcessLookupError:
+                return True
+            time.sleep(0.05)
+        return False
+
+    def test_everything_the_agent_started_ends_with_the_turn(self):
+        # Stopped, out of time, or finished: no process the agent launched outlives the turn.
+        for prompt, options, code in (('starts-a-child hang', {'timeout': 1.5}, 'timeout'),
+                                      ('starts-a-child hang', {'stopped': lambda: bool(self.events('child'))}, 'stopped'),
+                                      ('starts-a-child say done', {}, None)):
+            with self.subTest(code=code):
+                self.log.unlink(missing_ok=True)
+                if code:
+                    with self.assertRaises(AcpError) as failed:
+                        self.turn(prompt, **options)
+                    self.assertEqual(failed.exception.code, code)
+                else:
+                    self.assertEqual(self.turn(prompt).stop_reason, 'end_turn')
+                [child] = self.events('child')
+                self.assertTrue(self.gone(child['pid']), 'the agent\'s own child process is ended too')
+
+    def test_the_agent_gets_exactly_the_callers_environment(self):
+        with patch.dict(os.environ, {'ACP_TEST_PARENT_ONLY': 'x', 'USER': 'someone'}):
+            self.turn('say done')
+        self.assertEqual(self.events('initialize')[0]['env'], sorted(['PATH']))
 
     def test_a_command_that_cannot_start_is_unavailable(self):
         with self.assertRaises(AcpError) as failed:

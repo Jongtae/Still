@@ -7,6 +7,7 @@ The prompt text chooses the behaviour: ``tool`` asks permission for one tool cal
 """
 import asyncio
 import json
+import subprocess
 import sys
 
 import acp
@@ -33,7 +34,9 @@ class Agent:
 
     async def initialize(self, protocol_version, client_capabilities=None, **_kwargs):
         capabilities = client_capabilities
+        import os
         log(event='initialize', protocol=protocol_version,
+            env=sorted(name for name in os.environ if name not in ('__CF_USER_TEXT_ENCODING', 'LC_CTYPE')),
             fs_read=bool(getattr(getattr(capabilities, 'fs', None), 'read_text_file', False)),
             fs_write=bool(getattr(getattr(capabilities, 'fs', None), 'write_text_file', False)),
             terminal=bool(getattr(capabilities, 'terminal', False)))
@@ -55,6 +58,10 @@ class Agent:
     async def prompt(self, session_id, prompt, **_kwargs):
         text = ' '.join(getattr(block, 'text', '') for block in prompt)
         log(event='prompt', text=text)
+        if 'starts-a-child' in text:
+            # A process of its own, as an MCP server or a shell command would be.
+            child = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(600)'])
+            log(event='child', pid=child.pid)
         if 'hang' in text:
             await asyncio.sleep(3600)
         if text.startswith('The tool call you just made was refused'):
