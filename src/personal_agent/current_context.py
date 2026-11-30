@@ -84,7 +84,7 @@ def _known_secret_names():
     # #213 (#306 review): the Mattermost bot token is redacted and retired like the Telegram one; #214 the Slack ones.
     return ('model_key', 'decision_model_key', 'decision_jev_key', 'claude_code_token', 'telegram_token', 'mattermost_token',
             'slack_bot_token', 'slack_app_token',
-            'api_key:openai', 'api_key:anthropic', 'api_key:openrouter', *SECRET_SLOTS)
+            'api_key:openai', 'api_key:anthropic', 'api_key:openrouter', 'api_key:xai', *SECRET_SLOTS)
 
 
 KNOWN_SECRET_NAMES = _known_secret_names()

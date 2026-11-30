@@ -42,6 +42,10 @@ API_ROUTES = {
                   'model': 'claude-opus-5-5', 'destination': 'api.anthropic.com'},
     'openrouter': {'name': 'OpenRouter', 'provider': 'compatible', 'endpoint': 'https://openrouter.ai/api/v1',
                    'model': 'openrouter/auto', 'destination': 'openrouter.ai'},
+    # #1386: xAI's API is OpenAI-compatible (https://docs.x.ai/developers/rest-api-reference);
+    # grok-4.7 is the model its own documentation names as the most capable (checked 2026-11-30).
+    'xai': {'name': 'xAI', 'provider': 'compatible', 'endpoint': 'https://api.x.ai/v1',
+            'model': 'grok-4.7', 'destination': 'api.x.ai'},
 }
 #: The chooser order.  Fixed: switching never re-sorts it (AC2).
 CHOOSER_ORDER = (*SUBSCRIPTION_ROUTES, *API_ROUTES)

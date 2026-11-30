@@ -125,6 +125,9 @@ RANKED_MODELS = {
     # qualified judgment model instead of none (#1067).
     'anthropic': ('claude-haiku-5-5', 'claude-haiku-4-5', 'claude-sonnet-5-5'),
     'openrouter': ('openai/gpt-6-luna', 'anthropic/claude-haiku-5-5', 'anthropic/claude-sonnet-5-5'),
+    # xAI API (#1386).  Source, checked 2026-11-30: https://docs.x.ai/developers/models
+    # (grok-4.3 $1.25/$2.50 per MTok, the lowest listed; grok-4.7 $2/$6).
+    'xai': ('grok-4.3', 'grok-4.7'),
 }
 # OpenAI's model list has no capability fields. Use the documented levels.
 # https://developers.openai.com/api/docs/models
@@ -188,7 +191,7 @@ LISTED_LABEL = msg('decision_routes.listed_unverified')
 ANTHROPIC_CONFIG = {'provider': 'anthropic', 'endpoint': 'https://api.anthropic.com', 'model': 'claude-haiku-5-5'}
 API_BASES = {api: {field: config[field] for field in ('provider', 'endpoint')}
              for api, config in (('openai', DEFAULT_DECISION_PROVIDER), ('anthropic', ANTHROPIC_CONFIG),
-                                 ('openrouter', API_ROUTES['openrouter']))}
+                                 ('openrouter', API_ROUTES['openrouter']), ('xai', API_ROUTES['xai']))}
 
 
 def _anthropic_efforts(row):
@@ -221,6 +224,11 @@ API_MODEL_LISTS = {
     'openrouter': {'url': API_BASES['openrouter']['endpoint'] + '/models', 'key_header': 'Authorization',
                    'key_prefix': 'Bearer ',
                    'efforts': _openrouter_efforts},
+    # https://docs.x.ai/developers/rest-api-reference/inference/models (#1386).  No effort is
+    # offered: xAI documents `reasoning_effort` for Chat Completions, not the `reasoning`
+    # object the shared compatible transport sends, so the model's own default applies.
+    'xai': {'url': API_BASES['xai']['endpoint'] + '/models', 'key_header': 'Authorization', 'key_prefix': 'Bearer ',
+            'efforts': lambda row: ()},
     # #609: TypeSafe's own listing for the Jev decision route.  Every listed
     # name is offered (no Still catalogue); `jev-latest` stays the default.
     ROUTE_JEV: {'url': JEV_MODELS_ENDPOINT},
@@ -286,7 +294,7 @@ FOLLOW_UNAVAILABLE = {
     'other': msg('decision_routes.follow_model_undefined'),
 }
 ROUTE_NAMES = {'codex': 'Codex', 'claude-code': 'Claude Code', 'openai': 'OpenAI API', 'anthropic': 'Anthropic API',
-               'openrouter': 'OpenRouter', 'other': msg('label.other_connection')}
+               'openrouter': 'OpenRouter', 'xai': 'xAI API', 'other': msg('label.other_connection')}
 API_CHECK_OPTIONS = {api: f'{ROUTE_DIRECT_API}:{api}' for api in API_BASES}
 API_CHECK_OPTIONS['openai'] = ROUTE_DIRECT_API
 API_DECISION_KEY_SLOTS = {'openai': 'decision_model_key'}

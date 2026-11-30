@@ -228,7 +228,7 @@ class MainAiRouteTests(unittest.TestCase):
         self.store.put('model', {'provider': 'compatible', 'endpoint': 'https://example.test/v1', 'model': 'm'})
         self.store.secret('model_key', 'k-other')
         self.service.main_ai.migrate()
-        for slot in ('openai', 'anthropic', 'openrouter'):
+        for slot in ('openai', 'anthropic', 'openrouter', 'xai'):
             self.assertEqual(self.store.secret(f'api_key:{slot}'), '')
 
     # -- AC5 probe-and-switch ------------------------------------------------
@@ -246,6 +246,23 @@ class MainAiRouteTests(unittest.TestCase):
                          ('follow', 'api.anthropic.com', 'claude-haiku-5-5'))
         self.assertTrue(active['available'])
         self.assertEqual({call['host'] for call in self.transport.calls}, {'api.anthropic.com'})
+
+    def test_xai_route_switches_work_and_a_following_judgment_to_api_x_ai(self):
+        # #1386: the xAI route is table data over the compatible transport.
+        self._save('xai', 'xai-fixture-key-0001')
+        self.assertEqual(self.service.main_ai.current(), '')      # saving a key never switches
+        result = self._activate({'route': 'xai'})
+        self.assertEqual(self.service.main_ai.current(), 'xai')
+        self.assertEqual(self.store.config('model'),
+                         {'provider': 'compatible', 'endpoint': 'https://api.x.ai/v1', 'model': 'grok-4.7'})
+        self.assertEqual(self.store.secret('model_key'), 'xai-fixture-key-0001')
+        active = result['decision_route']['active']
+        self.assertEqual((active['source'], active['destination'], active['requested_model']),
+                         ('follow', 'api.x.ai', 'grok-4.3'))
+        self.assertEqual({call['host'] for call in self.transport.calls}, {'api.x.ai'})
+        self.assertEqual({call['headers'].get('Authorization') for call in self.transport.calls},
+                         {'Bearer xai-fixture-key-0001'})
+        self.assertNotIn('xai-fixture-key-0001', self.service._redact_provenance('k xai-fixture-key-0001 k'))
 
     def test_failed_probe_keeps_previous_main_and_judgment(self):
         self._save('openai', OPENAI_KEY)
@@ -514,7 +531,7 @@ class MainAiRouteTests(unittest.TestCase):
         status = self.service.main_ai.status()
         self.assertEqual(status['current'], 'other')
         self.assertEqual(status['other']['provider'], 'ollama')
-        self.assertEqual(status['order'], ['codex', 'claude-code', 'openai', 'anthropic', 'openrouter'])
+        self.assertEqual(status['order'], ['codex', 'claude-code', 'openai', 'anthropic', 'openrouter', 'xai'])
         self.assertNotIn('ollama', [row['id'] for row in status['routes']])
 
     def test_opening_settings_makes_no_model_call(self):
