@@ -80,6 +80,24 @@ class Reconciled(StillRecords):
         self.assertIs(self.step(work), False)
         self.assertIn((line['line_id'], 'stopped'), [(fact.get('line_id'), fact['state']) for fact in self.facts(work)])
 
+    def test_an_approval_resumes_a_typed_work_past_its_own_line_records(self):
+        """#1370: a revised line, a recorded decision and a scheduled row do not hold back the owner's approval."""
+        self.script = [{'content': None, 'tool_calls': [call('1', 'entrusted_line', action='open', task='ETF 장중 매매',
+                                                             report_promise='끝나면 정리', rules='예산 10만 원')]}, finish('f', '1')]
+        work = self.receive('ETF 장중 매매를 맡아 줘')
+        [line] = self.service.lines.lines()
+        self.script = [{'content': None, 'tool_calls': [
+            call('2', 'entrusted_line', action='revise', line=line['line_id'], expected_version='1', open_matters='오늘 진행 중'),
+            call('3', 'entrusted_line', action='decide', line=line['line_id'], about='KODEX 200', claim='상승',
+                 expectation='5분 뒤 상승', check='5분 뒤 가격', settle_after=str(self.now + 3600))]}, finish('f2', '2', '3')]
+        resumed = self.receive('오늘 매매 이어서 해 줘')
+        with self.store.db() as db:
+            decided = db.execute("SELECT COUNT(*) FROM tool_events WHERE job_id=? AND tool='line_decision'", (resumed,)).fetchone()[0]
+        self.assertEqual(decided, 1)
+        self.assertEqual(self.service.continuation_reasons(resumed, 'resume'), ())
+        # The same records still stop a retry or a steer, as before (#1170).
+        self.assertIn('effect', self.service.continuation_reasons(resumed, 'retry'))
+
     def test_the_note_carries_no_goal(self):
         work, _row = self.scheduled_work()
         self.assertNotIn('물 마시라고 알리기', revisable_record_note(self.store, work))
@@ -110,6 +128,14 @@ class OutsideEffectsUnchanged(StillRecords):
                                                         'declared_effect': 'mutate', 'evidence': {'state': 'page'}})
         self.assertIn('effect', self.service.continuation_reasons(work, 'redelegate'))
         self.assertEqual(self.step(work), 'changed')
+
+    def test_an_api_dispatch_still_stops_an_approval_resume(self):
+        """#1370 negative: only Still's own records are carried past; an outside change still stops a resume."""
+        work, _row = self.scheduled_work()
+        self.event(work, 'browser_click', 'running', {'scope': 's', 'call_id': 'b1', 'host_action': 'browser_click', 'declared_effect': 'mutate'})
+        self.event(work, 'browser_click', 'succeeded', {'scope': 's', 'call_id': 'b1', 'host_action': 'browser_click',
+                                                        'declared_effect': 'mutate', 'evidence': {'state': 'page'}})
+        self.assertIn('effect', self.service.continuation_reasons(work, 'resume'))
 
     def test_other_continuations_keep_todays_rule(self):
         work, _row = self.scheduled_work()

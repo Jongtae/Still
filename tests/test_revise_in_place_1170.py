@@ -63,11 +63,13 @@ class ReviseInPlace(Records):
     def test_a_redelegation_continues_past_records_it_revises_in_place(self):
         self.records()
         self.assertEqual(self.service.may_continue(self.work, 'redelegate'), (True, None))
+        self.assertEqual(self.service.may_continue(self.work, 'resume'), (True, None))
 
     def test_every_other_purpose_still_stops_on_them(self):
         # Negative: a retry starts the request again as a new Work, which would set them up a second time.
+        # #1370: an approval ``resume`` continues the same typed Work, whose brief names them, so it is not here.
         self.records()
-        for purpose in ('retry', 'steer', 'resume'):
+        for purpose in ('retry', 'steer'):
             with self.subTest(purpose=purpose):
                 self.assertEqual(self.service.may_continue(self.work, purpose), (False, 'effect'))
 
