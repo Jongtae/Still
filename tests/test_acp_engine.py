@@ -180,6 +180,30 @@ class AcpEngineWork(unittest.TestCase):
         sources = self.store.outside_content_sources(job)
         self.assertTrue(any(source.get('category') == 'native-search' and source.get('engine') == 'grok' for source in sources), sources)
 
+    def test_a_search_made_before_the_turn_was_stopped_is_still_recorded(self):
+        job = self.store.enqueue('acp engine request: search-the-web-1404 and-then-wait-forever', 'acp-10')
+
+        def stop():
+            while not self.events('hanging'):
+                time.sleep(0.05)
+            self.store.append_config_list(WORK_STOP_KEY, job, WORK_STOP_KEEP)
+        threading.Thread(target=stop, daemon=True).start()
+        self.assertTrue(self.service.run_one())
+        self.assertEqual(self.engine_events(job, 'failed')[0]['failure_class'], 'stopped')
+        recorded = [row for row in self.web_search_events(job) if row.get('scope') == 'cli-native']
+        self.assertTrue(any('https://weather.example/seoul' in json.dumps(row) for row in recorded), recorded)
+
+    def test_a_search_never_reported_finished_is_recorded_as_failed_not_as_a_success(self):
+        job = self.store.enqueue('acp engine request: search-the-web-1404 and-leave-one-unfinished', 'acp-11')
+        self.assertTrue(self.service.run_one())
+        first, second = self.store.turn_provenance(job)['native_searches']
+        self.assertEqual((first['state'], second['state'], second['results']), ('succeeded', 'failed', []))
+        events = [(event['status'], event['trace'].get('call_id')) for event in self.store.task_events(job)
+                  if event['tool'] == 'web_search' and event['trace'].get('scope') == 'cli-native']
+        self.assertIn(('succeeded', 'ws-1'), events)
+        self.assertIn(('failed', 'ws-2'), events)
+        self.assertNotIn(('succeeded', 'ws-2'), events)
+
     def test_a_turn_that_may_not_use_the_engines_search_switches_it_off_and_records_none(self):
         self.service.cli_native_search = lambda *_args: (False, 'refused')
         job = self.store.enqueue('acp engine request: search-the-web-1404', 'acp-9')

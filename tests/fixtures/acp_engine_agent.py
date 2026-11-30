@@ -74,6 +74,13 @@ class Agent:
                                        'sources': [{'type': 'url', 'url': 'https://weather.example/seoul'},
                                                    {'type': 'url', 'url': 'javascript:alert(1)'},
                                                    {'type': 'url', 'url': 'https://news.example/forecast'}]}}))
+            if 'and-then-wait-forever' in request:
+                log(event='hanging')
+                await asyncio.sleep(3600)
+            if 'and-leave-one-unfinished' in request:
+                # A second search that is started and never reported finished.
+                await self.connection.session_update(session_id, schema.ToolCallStart(
+                    session_update='tool_call', tool_call_id='ws-2', title='Web search:', kind='search', status='in_progress'))
             await self.connection.session_update(session_id, text('It is 13C in Seoul (https://weather.example/seoul).'))
             return schema.PromptResponse(stop_reason='end_turn', field_meta={'modelId': 'fake-grok'})
         if 'please-wait-forever-1404' in request:

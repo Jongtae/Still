@@ -997,6 +997,10 @@ def _claude_searches(records):
     return [call for call in calls.values() if call['state'] != 'requested']
 
 
+#: Recorded for a search the agent started and never reported finished.
+ACP_SEARCH_UNFINISHED = 'the engine did not report this search finished'
+
+
 def _acp_search(engine_id, row):
     """One of an ACP engine's own web searches, in the shape ``native_searches`` returns (#1404).
 
@@ -1013,10 +1017,15 @@ def _acp_search(engine_id, row):
     opened = _native_row({'url': action.get('url')})
     if opened and opened['url'] not in {found['url'] for found in rows}:
         rows.append(opened)
-    failed = row.get('status') == 'failed'
+    # Only a search the agent itself reported completed is a success.  One it reported failed, or
+    # never reported finished (the turn ended, was stopped or ran out of time first), is recorded
+    # as failed with what was asked: the query may already have left the machine.
+    status = row.get('status')
+    done = status == 'completed'
     return {'id': str(row.get('id') or '')[:80], 'engine': engine_id, 'action': str(action.get('type') or 'search')[:20],
-            'queries': list(dict.fromkeys(queries))[:5], 'results': [] if failed else rows[:MAX_NATIVE_RESULTS],
-            'excerpt': '', 'state': 'failed' if failed else 'succeeded', 'reason': ''}
+            'queries': list(dict.fromkeys(queries))[:5], 'results': rows[:MAX_NATIVE_RESULTS] if done else [],
+            'excerpt': '', 'state': 'succeeded' if done else 'failed',
+            'reason': '' if done or status == 'failed' else ACP_SEARCH_UNFINISHED}
 
 
 def native_searches(engine_id, records):
@@ -3425,8 +3434,16 @@ class BoundedExecutionAdapter:
             return bool(found)
         started = time.monotonic()
 
+        #: The engine's own searches as last reported, kept while the turn runs so that a turn
+        #: that fails, stops or runs out of time still accounts for every search it made.
+        searching = {}
+
+        def searches():
+            return [_acp_search(engine_id, row) for row in searching.values()][:MAX_NATIVE_SEARCHES]
+
         def elapsed():
-            return {**run_meta, 'duration_ms': int((time.monotonic() - started) * 1000)}
+            return {**run_meta, 'duration_ms': int((time.monotonic() - started) * 1000),
+                    **({'native_searches': searches()} if native_search and searching else {})}
         if not native_search and spec.get('search_off'):
             name, text = spec['search_off']
             home = Path(env[spec['home_variable']])
@@ -3438,6 +3455,7 @@ class BoundedExecutionAdapter:
             # call is decided, and shown as progress.
             if not native_search or row.get('kind') != 'search':
                 return
+            searching[row.get('id')] = row
             search = _acp_search(engine_id, row)
             step = {'id': search['id'], 'state': 'done' if row.get('status') in ('completed', 'failed') else 'running',
                     'query': search['queries'][0] if search['queries'] else ''}
@@ -3490,9 +3508,8 @@ class BoundedExecutionAdapter:
                 'acp_decisions': [{'title': str(row['title']), 'allowed': row['allowed']} for row in turn.decisions],
                 **({'stream_tail': ['result']} if turn.stop_reason == 'end_turn' else {})}
         if native_search:
-            searches = [_acp_search(engine_id, row) for row in turn.tool_calls if row.get('kind') == 'search']
-            meta['native_searches'] = searches[:MAX_NATIVE_SEARCHES]
-            if searches:
+            meta['native_searches'] = searches()
+            if meta['native_searches']:
                 # #621: what the answer itself cites, kept apart from the reported results.
                 meta['cited_urls'] = cited_urls(turn.answer)
         # The answer is what the engine wrote after its last tool activity (all of its text when it
