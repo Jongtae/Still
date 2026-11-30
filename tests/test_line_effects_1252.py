@@ -28,7 +28,8 @@ def test_nothing_recorded_adds_nothing(case):
     assert effects == {'sent': 0, 'not_applied': 0, 'unconfirmed': 0, 'refused': 0, 'asked': 0, 'rehearsed': 0, 'unconfirmed_items': [],
                        'awaiting_read_back': 0, 'awaiting_read_back_items': [], 'read_back_not_applied': [],
                        'awaiting_connector_read_back': 0, 'awaiting_connector_read_back_items': [],
-                       'read_back_not_applied_reported': []}
+                       'read_back_not_applied_reported': [],
+                       'awaiting_browser_read_back': 0, 'awaiting_browser_read_back_items': []}
     text = case.service.preparations_service.line_effects_text(effects, account=True)
     assert text == ''
 

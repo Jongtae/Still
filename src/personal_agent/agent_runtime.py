@@ -511,10 +511,10 @@ ENTRUSTED_LINE_DESCRIPTION=(
  'and its reason in open_matters. Use stop with scope work when asked to stop current work or the scope is unclear. '
  'Use scope line when asked to end the line. Still announces openings, standing rule changes and stops. '
  'Use decide to record an expectation, settle to report a due outcome you checked, and learn to save lessons citing settled decisions. '
- 'Use read_back to report a sent connector change’s outcome after reading it through the same connection.')
+ 'Use read_back to report a sent connector or browser change’s outcome after reading it again through the same connection or on the same site.')
 ENTRUSTED_LINE_ARGUMENTS={
  'action':('list, read, open, revise, undo, stop, restart, decide, settle, learn, read_back. A scheduled run can record decisions, '
-           'outcomes, lessons and connector read-backs on its own line. It may revise its own open_matters, '
+           'outcomes, lessons and read-backs on its own line. It may revise its own open_matters, '
            'or revise or stop its line as the owner steered it. If more than one active line could be meant, use list '
            'and read, then ask which title and include a recognizable detail for each. Wait for the answer and omit IDs.'),
  'line':'The line id (from list, read or open), for every action but list and open.',
@@ -549,7 +549,7 @@ ENTRUSTED_LINE_ARGUMENTS={
  'check':'For decide, an optional note about how to check the outcome.',
  'lessons_applied':'For decide, optional current lesson refs or IDs, separated by spaces or commas.',
  'decision':'For settle, the ID of a due decision of this line.',
- 'receipt':'For read_back, the sent connector change’s receipt number as a string.',
+ 'receipt':'For read_back, the sent connector or browser change’s receipt number as a string.',
  'outcome':('For settle, the outcome you observed. Use with matched; settle needs both unless unsettleable. '
             'For read_back, report applied, not-applied or unknown.'),
  'matched':'For settle, whether the observed outcome matched the expectation: yes, no or unclear.',
@@ -2945,6 +2945,39 @@ def _call_target(action,detail):
  host=next((host for host in hosts if host),'')
  if action in BROWSER_ACTIONS and host:return effect_target(TARGET_PAGE,host,(host,))
  return None
+
+def browser_step_rows(db, ids, *, after=None):
+ """#1382: ``[(row id, job id, action, effect class, detail, host)]`` of each browser call these Works ended succeeded.
+
+ The call's own terminal record is its receipt; its class is the one rule (``record_effect``) and its host the
+ page host Still recorded for it (``_call_target``, as an unknown browser effect is scoped), ``''`` when none
+ was kept.  ``after`` keeps only records written after that row id.
+ """
+ ids=list(ids)
+ if not ids:return []
+ marks=','.join('?' for _ in BROWSER_ACTIONS)
+ rows=db.execute("SELECT id,job_id,tool,detail FROM tool_events WHERE job_id IN ("+','.join('?' for _ in ids)+") "
+                 "AND status='succeeded' AND id>? AND (tool IN ("+marks+") OR json_extract(detail,'$.host_action') IN ("+marks+")) "
+                 "ORDER BY id",[*ids,after if isinstance(after,int) else 0,*BROWSER_ACTIONS,*BROWSER_ACTIONS]).fetchall()
+ out=[]
+ for row in rows:
+  try:detail=json.loads(row['detail'] or '{}')
+  except (TypeError,ValueError):continue
+  if not isinstance(detail,dict):continue
+  action=detail.get('host_action') or row['tool']
+  if action not in BROWSER_ACTIONS:continue
+  target=_call_target(action,detail)
+  host=target[1] if target and target[0]==TARGET_PAGE else ''
+  out.append((row['id'],row['job_id'],action,record_effect(action,detail,'succeeded'),detail,host))
+ return out
+
+def browser_step_kind(detail):
+ """#1382: what kind of change a browser step was: a submit Still observed, else its declared effect."""
+ evidence=detail.get('evidence') if isinstance(detail.get('evidence'),dict) else {}
+ seen=evidence.get('observed_step') if isinstance(evidence.get('observed_step'),dict) else {}
+ if seen.get('posted') is True or seen.get('approved') is True:return 'submit'
+ value=detail.get('declared_effect')
+ return value if value in ('mutate','payment') else 'change'
 
 def connector_refused_rows(db, ids):
  """``(refused, sent)`` of these Works' connector changes (#1271).
