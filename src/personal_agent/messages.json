@@ -12196,6 +12196,12 @@
   "ja": "接続を通じて送信した変更のうち、結果の確認が必要なものが{count}件あります（{items}）。同じ接続の読み取りツールで各変更の結果を確認し、entrusted_line の read_back に受領番号を receipt、結果を outcome として渡して報告してください。変更は再送しないでください。",
   "zh": "有 {count} 项已通过连接发送的变更仍需核查结果（{items}）。请用同一连接自带的读取工具查询每项结果，再通过 entrusted_line 的 read_back 操作报告，将回执编号传给 receipt，将结果传给 outcome。请勿重新发送这些变更。"
  },
+ "lines.effects_awaiting_browser_read_back": {
+  "ko": "브라우저로 바꾼 변경 {count}건의 결과를 아직 확인해야 해요({items}). 각 변경이 있던 사이트(같은 호스트)의 페이지를 브라우저로 다시 읽어 결과를 확인한 뒤, entrusted_line의 read_back 작업에 receipt로 영수증 번호를, outcome으로 결과를 넘겨 보고하세요. 변경을 다시 하지는 마세요. 이 Work에서 그 사이트를 열 수 없으면 보고하지 말고, 아직 확인되지 않았다고 말하세요.",
+  "en": "The outcomes of {count} changes made in the browser still need checking ({items}). Read each outcome again in the browser on the same site (the same host), then report it with the entrusted_line action read_back, passing the receipt number as receipt and the outcome as outcome. Do not make these changes again. If this Work cannot open that site, do not report it; say it is still unchecked.",
+  "ja": "ブラウザで行った変更のうち、結果の確認が必要なものが{count}件あります（{items}）。同じサイト（同じホスト）のページをブラウザで読み直して各変更の結果を確認し、entrusted_line の read_back に受領番号を receipt、結果を outcome として渡して報告してください。変更はやり直さないでください。この Work でそのサイトを開けない場合は報告せず、まだ確認されていないと伝えてください。",
+  "zh": "有 {count} 项在浏览器中做出的变更仍需核查结果（{items}）。请在浏览器中重新读取同一站点（同一主机）的页面以查看每项结果，再通过 entrusted_line 的 read_back 操作报告，将回执编号传给 receipt，将结果传给 outcome。请勿再次做出这些变更。如果此 Work 无法打开该站点，请不要报告，并说明它仍未核实。"
+ },
  "lines.effects_read_back_not_applied_reported": {
   "ko": "소유자의 AI가 결과를 다시 읽고 실행되지 않았다고 보고한 변경은 {items}이에요.",
   "en": "The owner’s AI read back the outcomes and reported that these changes were not carried out ({items}).",
@@ -12425,16 +12431,16 @@
   "zh": "未找到此受托事项。"
  },
  "lines.refused_read_back_not_found": {
-  "ko": "이 맡은 일에서 연결을 통해 보낸 변경의 영수증을 찾지 못했어요.",
-  "en": "This receipt did not match a sent connector change on this line that can be read back.",
-  "ja": "この仕事で読み戻せる送信済みの変更が、その受領番号では見つかりませんでした。",
-  "zh": "此回执未匹配到该受托事项中可回读的已发送连接变更。"
+  "ko": "이 맡은 일에서 연결이나 브라우저로 보낸 변경 중 이 영수증과 맞는 것을 찾지 못했어요.",
+  "en": "This receipt did not match a sent connector or browser change on this line that can be read back.",
+  "ja": "この仕事で読み戻せる、接続またはブラウザで送信済みの変更が、その受領番号では見つかりませんでした。",
+  "zh": "此回执未匹配到该受托事项中可回读的已发送连接或浏览器变更。"
  },
  "lines.refused_read_back_not_read": {
-  "ko": "변경을 보낸 뒤 이 Work가 같은 연결을 조회한 기록이 없어요. 그 연결의 조회 도구로 결과를 읽은 뒤 보고하세요.",
-  "en": "This Work has no successful read through the same connection after the change was sent. Read the outcome through that connection before reporting it.",
-  "ja": "変更の送信後に、この Work が同じ接続を通じて読み取りに成功した記録がありません。その接続で結果を読み取ってから報告してください。",
-  "zh": "变更发送后，此 Work 没有通过同一连接成功读取的记录。请通过该连接读取结果后再报告。"
+  "ko": "변경을 보낸 뒤 이 Work가 같은 연결을 조회하거나 같은 사이트(호스트)의 페이지를 읽은 기록이 없어요. 그곳에서 결과를 읽은 뒤 보고하세요.",
+  "en": "This Work has no successful read through the same connection, or of a page on the same host, after the change was sent. Read the outcome there before reporting it.",
+  "ja": "変更の送信後に、この Work が同じ接続を通じて、または同じホストのページを読み取りに成功した記録がありません。そこで結果を読み取ってから報告してください。",
+  "zh": "变更发送后，此 Work 没有通过同一连接或在同一主机的页面上成功读取的记录。请在那里读取结果后再报告。"
  },
  "lines.refused_read_back_invalid_outcome": {
   "ko": "read_back의 outcome에는 applied, not-applied, unknown 중 하나를 넣어 주세요.",

@@ -2939,7 +2939,8 @@ class PreparationsService:
         from .agent_runtime import (CODE_ACTIONS, EFFECT_CHANGED, EFFECT_UNKNOWN, REVISABLE_RECORD_ACTIONS,
                                     EFFECT_FREE_READS, _call_target, _state_free_actions, classify_effect_rows, dispatch_call_accounted,
                                     connector_refused_rows, dispatch_call_keys, effect_call_history_of, effect_rows,
-                                    EFFECT_REHEARSAL, _window_sql, refused_rows, refused_state_change, rehearsed_rows)
+                                    EFFECT_REHEARSAL, _window_sql, refused_rows, refused_state_change, rehearsed_rows,
+                                    browser_step_kind, browser_step_rows)
         store=self.service.store
         with store.db() as db:
             every,checks_ids=prep.line_effect_record_ids(db,line_id)
@@ -2953,10 +2954,12 @@ class PreparationsService:
             runs=db.execute("SELECT tool,detail FROM tool_events WHERE job_id IN ("+','.join('?' for _ in works)+") "
                             "AND status IN ('succeeded','failed') AND (tool='code_run' OR json_extract(detail,'$.host_action')='code_run')",
                             works).fetchall() if works else []
+            browser=browser_step_rows(db,works)
         observed,claims=classify_effect_rows(ledger)
         out={'sent':0,'not_applied':0,'unconfirmed':len(claims),'refused':0,'asked':0,'rehearsed':0,'unconfirmed_items':[],
              'awaiting_read_back':0,'awaiting_read_back_items':[],'read_back_not_applied':[],
-             'awaiting_connector_read_back':0,'awaiting_connector_read_back_items':[],'read_back_not_applied_reported':[]}
+             'awaiting_connector_read_back':0,'awaiting_connector_read_back_items':[],'read_back_not_applied_reported':[],
+             'awaiting_browser_read_back':0,'awaiting_browser_read_back_items':[]}
         for event,evidence in observed:
             out['not_applied' if evidence.get('resolution')=='not-applied' else 'sent']+=1
             if evidence.get('resolution'):continue
@@ -2984,6 +2987,21 @@ class PreparationsService:
                 out['awaiting_read_back']+=1
                 if len(out['awaiting_read_back_items'])<self.LINE_EFFECTS_NAMED:
                     out['awaiting_read_back_items'].append({**item,'read':'open' if read_back else 'none'})
+        # #1382: a browser step that changed something (already counted as sent, below) has no ledger row; its own
+        # record is the receipt.  Until the owner's AI reports reading it back it is named by receipt, operation,
+        # host and step kind, never page content, a typed value or an address.
+        for receipt,_work,action,effect,detail,host in browser:
+            if effect!=EFFECT_CHANGED:continue
+            evidence=detail.get('evidence') if isinstance(detail.get('evidence'),dict) else {}
+            read_back=evidence.get('read_back') if isinstance(evidence.get('read_back'),dict) else {}
+            item={'receipt':str(receipt),'operation':action,**({'host':host[:120]} if host else {}),'step':browser_step_kind(detail)}
+            if read_back.get('outcome')=='not-applied':
+                if len(out['read_back_not_applied_reported'])<self.LINE_EFFECTS_NAMED:
+                    out['read_back_not_applied_reported'].append(item)
+            elif read_back.get('outcome')!='applied':
+                out['awaiting_browser_read_back']+=1
+                if len(out['awaiting_browser_read_back_items'])<self.LINE_EFFECTS_NAMED:
+                    out['awaiting_browser_read_back_items'].append({**item,'read':'open' if read_back else 'none'})
         for _event,evidence in claims[:self.LINE_EFFECTS_NAMED]:
             out['unconfirmed_items'].append({key:str(evidence[key])[:120] for key in ('operation','host','identity','service')
                                              if isinstance(evidence.get(key),str) and evidence[key]})
@@ -3136,7 +3154,9 @@ class PreparationsService:
         if not effects or not (any(effects[key] for key in counts) or rehearsed):return ''
         awaiting=effects.get('awaiting_read_back',0)
         connector_awaiting=effects.get('awaiting_connector_read_back',0)
-        if not account and not (effects['unconfirmed'] or effects['refused'] or effects['asked'] or awaiting or connector_awaiting):return ''
+        browser_awaiting=effects.get('awaiting_browser_read_back',0)
+        if not account and not (effects['unconfirmed'] or effects['refused'] or effects['asked'] or awaiting
+                                or connector_awaiting or browser_awaiting):return ''
         text=msg('lines.effects_recorded',**{key:effects[key] for key in counts})
         if rehearsed:
             # #1274: counted apart, never as sent: nothing of it reached the outside.
@@ -3147,13 +3167,16 @@ class PreparationsService:
             text+='\n'+msg('lines.effects_unconfirmed',items=named or '-')
         def receipts(items):
             return '; '.join(' '.join([msg('lines.effects_receipt',receipt=item['receipt']),
-                                       *(item[key] for key in ('operation','host','identity') if key in item)])
+                                       *(item[key] for key in ('operation','host','identity','step') if key in item)])
                              for item in items) or '-'
         if awaiting:
             text+='\n'+msg('lines.effects_awaiting_read_back',count=awaiting,items=receipts(effects['awaiting_read_back_items']))
         if connector_awaiting:
             text+='\n'+msg('lines.effects_awaiting_connector_read_back',count=connector_awaiting,
                            items=receipts(effects['awaiting_connector_read_back_items']))
+        if browser_awaiting:
+            text+='\n'+msg('lines.effects_awaiting_browser_read_back',count=browser_awaiting,
+                           items=receipts(effects['awaiting_browser_read_back_items']))
         if account and effects.get('read_back_not_applied'):
             text+='\n'+msg('lines.effects_read_back_not_applied',items=receipts(effects['read_back_not_applied']))
         if account and effects.get('read_back_not_applied_reported'):
@@ -3312,7 +3335,7 @@ class PreparationsService:
         return handle
 
     def _line_read_back(self, job, line, args):
-        """#1361: record the owner's AI's report beside a connector send's claim."""
+        """#1361: record the owner's AI's report beside a connector send's claim; #1382: or beside a browser step's record."""
         from .agent_runtime import classify_effect_rows, effect_rows
         outcome=args.get('outcome')
         if outcome not in ('applied','not-applied','unknown'):raise el.LineRefusal('read_back_invalid_outcome')
@@ -3330,6 +3353,8 @@ class PreparationsService:
             try:observed,_=classify_effect_rows(rows)
             except (TypeError,ValueError):raise el.LineRefusal('read_back_not_found') from None
             evidence=dict(observed).get(receipt)
+            if evidence is None and not any(row['id']==receipt for row in rows):
+                return self._browser_read_back(db,job,works,receipt,outcome)
             if (not evidence or evidence.get('kind')=='api-slot' or evidence.get('resolution')
                     or evidence.get('effect') not in ('mutate','payment')):
                 raise el.LineRefusal('read_back_not_found')
@@ -3348,6 +3373,25 @@ class PreparationsService:
             read_back={'outcome':outcome,'at':float(service.preparations.clock()),'read_event':read['id'],'attributed_to':'owner-ai'}
             detail['evidence']['read_back']=read_back
             db.execute('UPDATE tool_events SET detail=? WHERE id=?',(json.dumps(detail,ensure_ascii=False),permission))
+        return {'receipt':str(receipt),'read_back':read_back}
+
+    def _browser_read_back(self, db, job, works, receipt, outcome):
+        """#1382: the owner's AI's report on a browser change of this line, written on the step's own record.
+
+        Accepted only for a succeeded browser step of one of the line's Works that changed something
+        (``record_effect``), after this Work read the same page host in a browser call that changed nothing.
+        Still checks the line, the host and the order; the outcome is the AI's claim, never Still's.
+        """
+        from .agent_runtime import EFFECT_CHANGED, EFFECT_NONE, browser_step_rows
+        step=next((item for item in browser_step_rows(db,works) if item[0]==receipt and item[3]==EFFECT_CHANGED),None)
+        if step is None:raise el.LineRefusal('read_back_not_found')
+        _receipt,_work,_action,_effect,detail,host=step
+        read=next((item for item in reversed(browser_step_rows(db,[job['id']],after=receipt))
+                   if item[3]==EFFECT_NONE and host and item[5]==host),None)
+        if read is None:raise el.LineRefusal('read_back_not_read')
+        read_back={'outcome':outcome,'at':float(self.service.preparations.clock()),'read_event':read[0],'attributed_to':'owner-ai'}
+        detail['evidence']={**(detail['evidence'] if isinstance(detail.get('evidence'),dict) else {}),'read_back':read_back}
+        db.execute('UPDATE tool_events SET detail=? WHERE id=?',(json.dumps(detail,ensure_ascii=False),receipt))
         return {'receipt':str(receipt),'read_back':read_back}
 
     def _line_open(self, job, args):
