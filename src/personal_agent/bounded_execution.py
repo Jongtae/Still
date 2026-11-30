@@ -3421,9 +3421,9 @@ class BoundedExecutionAdapter:
         usage = turn.meta.get('usage') if isinstance(turn.meta.get('usage'), dict) else {}
         calls = [({'type': 'mcp_tool_call', 'server': ACP_BRIDGE_SERVER, 'name': bridge_tools[row['title']], 'status': row['status']}
                   if row['title'] in bridge_tools else
-                  # Titles can quote a command: kept whole here so the stored-secret redaction that
-                  # `record_turn_provenance` applies sees them before they are shortened.
-                  {'type': 'acp_tool_call', 'name': str(row['title'])[:2000], 'status': row['status']})
+                  # Titles can quote a command: passed whole, so the stored-secret redaction that
+                  # `record_turn_provenance` applies sees every value complete before it shortens them.
+                  {'type': 'acp_tool_call', 'name': str(row['title']), 'status': row['status']})
                  for row in turn.tool_calls]
         meta = {**elapsed(), 'tool_calls': calls,
                 'reported_model': turn.meta.get('modelId') if isinstance(turn.meta.get('modelId'), str) else None,
@@ -3432,9 +3432,11 @@ class BoundedExecutionAdapter:
                 'num_turns': usage.get('modelCalls') if type(usage.get('modelCalls')) is int else None,
                 # Which requests the engine made and what each got; never their arguments.  Redacted
                 # and shortened by `record_turn_provenance` before anything is stored.
-                'acp_decisions': [{'title': str(row['title'])[:2000], 'allowed': row['allowed']} for row in turn.decisions],
+                'acp_decisions': [{'title': str(row['title']), 'allowed': row['allowed']} for row in turn.decisions],
                 **({'stream_tail': ['result']} if turn.stop_reason == 'end_turn' else {})}
-        content = (turn.answer.strip() or turn.text.strip())[:24_000]
+        # The answer is what the engine wrote after its last tool activity (all of its text when it
+        # used no tool).  Narration from before a tool call is never presented as the result.
+        content = turn.answer.strip()[:24_000]
         if turn.stop_reason != 'end_turn' or not content:
             LOG.warning('engine turn failed engine=%s class=invalid-output stop=%s', engine_id, turn.stop_reason)
             raise ExecutionError('구독 엔진 결과를 읽을 수 없습니다.', failure_class='invalid-output', exit_code=0,

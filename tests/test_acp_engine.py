@@ -115,6 +115,28 @@ class AcpEngineWork(unittest.TestCase):
         self.assertEqual([call['name'] for call in provenance['tool_calls']], ['Execute `touch escaped [redacted]', 'save_note'])
         self.assertNotIn(SECRET, json.dumps([event['trace'] for event in self.store.task_events(job)], ensure_ascii=False))
 
+    def test_a_turn_that_used_a_tool_and_then_said_nothing_is_not_answered_with_its_narration(self):
+        job = self.store.enqueue('acp engine request: answer-nothing-after-the-tool-1404', 'acp-5')
+        self.assertTrue(self.service.run_one())
+        failed = self.engine_events(job, 'failed')
+        self.assertTrue(failed and all(row['failure_class'] == 'invalid-output' for row in failed), failed)
+        self.assertNotIn('First I will try a shell command', self.store.job(job).get('response') or '')
+
+    def test_a_long_stored_secret_in_a_request_title_is_redacted_whole_before_it_is_shortened(self):
+        from personal_agent.acp_client import Turn
+        long_secret = 'opaque' + 'k9' * 1200   # no credential shape; only its stored value identifies it
+        self.store.secret('api_key:anthropic', long_secret)
+        title = f'Execute `echo {long_secret}`'
+        turn = Turn(text='done', answer='done', stop_reason='end_turn', meta={},
+                    tool_calls=[{'id': 'c', 'title': title, 'status': 'failed'}],
+                    decisions=[{'title': title, 'input': None, 'allowed': False, 'selected': 'reject_once'}])
+        job = self.store.enqueue('acp engine request', 'acp-6')
+        with patch('personal_agent.acp_client.run_turn', return_value=turn):
+            self.assertTrue(self.service.run_one())
+        stored = json.dumps(self.store.turn_provenance(job), ensure_ascii=False)
+        self.assertNotIn(long_secret[:24], stored, 'not even the start of the value survives')
+        self.assertIn('Execute `echo [redacted]', stored)
+
     def test_the_owners_model_and_effort_reach_the_engines_own_options(self):
         self.store.put(SUBSCRIPTION_MODELS, {'grok': 'grok-4.6'})
         self.store.put(MAIN_AI_CHOICES, {'grok': {'mode': 'pinned', 'effort': 'low'}})

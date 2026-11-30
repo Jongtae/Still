@@ -89,7 +89,8 @@ class Agent:
                 bridge_env=sorted(item.name for item in server.env))
         await self.connection.session_update(session_id, schema.ToolCallProgress(
             session_update='tool_call_update', tool_call_id='call-2', status='completed' if saved else 'failed'))
-        await self.connection.session_update(session_id, text('The note is saved.' if saved else 'The note was not saved.'))
+        if 'answer-nothing-after-the-tool-1404' not in request:
+            await self.connection.session_update(session_id, text('The note is saved.' if saved else 'The note was not saved.'))
         return schema.PromptResponse(stop_reason='end_turn', field_meta={
             'modelId': 'fake-grok', 'usage': {'inputTokens': 5, 'outputTokens': 2, 'modelCalls': 2, 'costUsdTicks': 9}})
 
