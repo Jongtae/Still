@@ -253,6 +253,8 @@ async def _run(command, args, cwd, env, prompt, servers, decide, auth_method, ti
             if getattr(result, 'stop_reason', None) != 'cancelled' or not refused or told == answered:
                 break
             told = answered
+            if stopped is not None and stopped():
+                raise AcpError('stopped')  # a stopped turn starts no further agent work
             result = await ask(REFUSAL_TEXT)
         return result
 
