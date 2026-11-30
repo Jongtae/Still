@@ -82,8 +82,9 @@ class Agent:
                 # A second search that is started and never reported finished.
                 await self.connection.session_update(session_id, schema.ToolCallStart(
                     session_update='tool_call', tool_call_id='ws-2', title='Web search:', kind='search', status='in_progress'))
-            await self.connection.session_update(session_id, text('It is 13C in Seoul (https://weather.example/seoul).'))
-            return schema.PromptResponse(stop_reason='end_turn', field_meta={'modelId': 'fake-grok'})
+            if 'and-then-use-the-tools' not in request:
+                await self.connection.session_update(session_id, text('It is 13C in Seoul (https://weather.example/seoul).'))
+                return schema.PromptResponse(stop_reason='end_turn', field_meta={'modelId': 'fake-grok'})
         if 'please-wait-forever-1404' in request:
             log(event='hanging')
             await asyncio.sleep(3600)

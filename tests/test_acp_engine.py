@@ -208,6 +208,20 @@ class AcpEngineWork(unittest.TestCase):
         self.assertIn(('failed', 'ws-2'), events)
         self.assertNotIn(('succeeded', 'ws-2'), events)
 
+    def test_a_search_that_cannot_be_marked_ends_the_turn_and_allows_nothing_after_it(self):
+        # The outside-content mark decides later authority (a Memory save after outside text needs
+        # the owner): when it cannot be written, no later call is allowed and no answer is used.
+        def broken(*_args, **_kwargs):
+            raise OSError('intake store unavailable')
+        self.service.record_cli_native_intake = broken
+        job = self.store.enqueue('acp engine request: search-the-web-1404 and-then-use-the-tools', 'acp-12')
+        self.assertTrue(self.service.run_one())
+        self.assertEqual(self.engine_events(job, 'failed')[0]['failure_class'], 'context_unverified')
+        self.assertEqual([item for item in self.events('permission') if item['option'] == 'allow-once'], [])
+        self.assertEqual(self.events('bridge'), [])
+        self.assertEqual(self.store.notes(), [])
+        self.assertNotEqual(self.store.job(job)['status'], 'succeeded')
+
     def test_a_turn_that_may_not_use_the_engines_search_switches_it_off_and_records_none(self):
         self.service.cli_native_search = lambda *_args: (False, 'refused')
         job = self.store.enqueue('acp engine request: search-the-web-1404', 'acp-9')

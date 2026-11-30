@@ -3429,8 +3429,14 @@ class BoundedExecutionAdapter:
         run_meta = {'argv': [binary, *args], 'transport': 'acp', 'requested_model': model or None,
                     'requested_effort': effort or None}
         reason = []
+        #: Set when a search the engine made could not be marked as outside content.  From then on
+        #: nothing is allowed and the turn ends: a later call must never be decided as if the
+        #: search had not happened (the stream-parsed engines raise ``NativeSearchIntakeError``).
+        unmarked = []
 
         def stopped():
+            if unmarked:
+                return True
             found = interrupted() if callable(interrupted) else None
             if found:
                 reason[:] = [found]
@@ -3462,22 +3468,32 @@ class BoundedExecutionAdapter:
             search = _acp_search(engine_id, row)
             step = {'id': search['id'], 'state': 'done' if row.get('status') in ('completed', 'failed') else 'running',
                     'query': search['queries'][0] if search['queries'] else ''}
-            for sink in ((observed,) if step['state'] == 'done' else ()) + (progress,):
-                if callable(sink):
-                    try:
-                        sink(step)
-                    except Exception:
-                        LOG.debug('live search sink failed', exc_info=False)
+            if step['state'] == 'done' and callable(observed):
+                try:
+                    observed(step)
+                except Exception:
+                    # Authority depends on this mark; without it the turn does not go on.
+                    unmarked.append(True)
+                    LOG.warning('engine search intake not recorded engine=%s', engine_id)
+                    return
+            if callable(progress):
+                try:
+                    progress(step)
+                except Exception:
+                    LOG.debug('live progress sink failed', exc_info=False)
         LOG.info('engine turn started engine=%s profile=%s transport=acp', engine_id, BOUNDED_PROFILE)
         launch['started'] = True
         try:
             turn = acp_client.run_turn(binary, args, cwd=run_dir, env=env, prompt=prompt, servers=(server,),
-                                       decide=lambda call: call.get('title') in bridge_tools,
+                                       decide=lambda call: not unmarked and call.get('title') in bridge_tools,
                                        auth_method=spec['auth_method'], timeout=max(1, turn_end - time.monotonic()),
                                        # #927: silence is bounded as on the other engines, whatever the Work's whole time.
                                        stopped=stopped, idle_timeout=MAX_TIMEOUT_SECONDS, on_tool=on_tool)
         except acp_client.AcpError as exc:
             LOG.warning('engine turn failed engine=%s class=%s', engine_id, exc.code)
+            if unmarked:
+                raise NativeSearchIntakeError(msg('agent_runtime.context_unverified'), failure_class='context_unverified',
+                                              meta=elapsed()) from None
             if exc.code == 'stopped':
                 raise interruption_error(reason[0] if reason else 'stopped', elapsed()) from None
             if exc.code == 'idle':
@@ -3494,6 +3510,10 @@ class BoundedExecutionAdapter:
                                      meta=dict(NOT_LAUNCHED)) from None
             raise ExecutionError('구독 엔진 실행이 실패했습니다.', failure_class='engine-failed', reason=exc.code,
                                  meta=elapsed()) from None
+        if unmarked:
+            # The turn ended by itself before the stop was seen: its answer is not used either.
+            raise NativeSearchIntakeError(msg('agent_runtime.context_unverified'), failure_class='context_unverified',
+                                          meta=elapsed())
         usage = turn.meta.get('usage') if isinstance(turn.meta.get('usage'), dict) else {}
         calls = [({'type': 'mcp_tool_call', 'server': ACP_BRIDGE_SERVER, 'name': bridge_tools[row['title']], 'status': row['status']}
                   if row['title'] in bridge_tools else
