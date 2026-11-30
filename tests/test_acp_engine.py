@@ -174,8 +174,12 @@ class AcpEngineWork(unittest.TestCase):
         recorded = json.dumps(self.web_search_events(job), ensure_ascii=False)
         self.assertIn('cli-native', recorded)
         self.assertIn('https://weather.example/seoul', recorded)
-        self.assertNotIn(SECRET, recorded)
-        self.assertNotIn(SECRET, json.dumps(self.store.turn_provenance(job), ensure_ascii=False))
+        # The query is redacted whole before it is shortened: not even the start of a stored secret
+        # that straddles the length limit survives, in the record, the provenance or the live mark.
+        everything = json.dumps([recorded, self.store.turn_provenance(job), self.store.outside_content_sources(job),
+                                 [event['trace'] for event in self.store.task_events(job)]], ensure_ascii=False)
+        self.assertNotIn(SECRET[:10], everything)
+        self.assertIn('seoul weather today', everything)
         # Reported live too: what the search brought in is marked as outside content for this Work.
         sources = self.store.outside_content_sources(job)
         self.assertTrue(any(source.get('category') == 'native-search' and source.get('engine') == 'grok' for source in sources), sources)

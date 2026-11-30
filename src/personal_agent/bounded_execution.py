@@ -1011,7 +1011,10 @@ def _acp_search(engine_id, row):
     """
     output = row.get('output') if isinstance(row.get('output'), dict) else {}
     action = output.get('action') if isinstance(output.get('action'), dict) else {}
-    queries = [str(value)[:200] for value in [action.get('query'), *(action.get('queries') or []), action.get('pattern')]
+    # Queries are passed whole: every consumer (the Work record, the turn provenance, the live
+    # intake mark, progress) redacts stored secrets first and shortens afterwards, and a value cut
+    # here could no longer be recognised.
+    queries = [value for value in [action.get('query'), *(action.get('queries') or []), action.get('pattern')]
                if isinstance(value, str) and value.strip()]
     rows = [found for found in (_native_row(value) for value in action.get('sources') or []) if found]
     opened = _native_row({'url': action.get('url')})

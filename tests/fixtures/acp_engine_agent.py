@@ -70,7 +70,8 @@ class Agent:
                 session_update='tool_call', tool_call_id='ws-1', title='Web search:', kind='search', status='in_progress'))
             await self.connection.session_update(session_id, schema.ToolCallProgress(
                 session_update='tool_call_update', tool_call_id='ws-1', title='Web search:', status='completed',
-                raw_output={'action': {'type': 'search', 'query': 'seoul weather today --token acp-fixture-secret-value-0001',
+                # A long query whose stored secret starts before, and ends after, the 200th character.
+                raw_output={'action': {'type': 'search', 'query': 'seoul weather today ' + 'w' * 160 + ' acp-fixture-secret-value-0001',
                                        'sources': [{'type': 'url', 'url': 'https://weather.example/seoul'},
                                                    {'type': 'url', 'url': 'javascript:alert(1)'},
                                                    {'type': 'url', 'url': 'https://news.example/forecast'}]}}))
