@@ -59,7 +59,8 @@ import threading
 from .decision_adapters import (CLI_BINARIES, JEV_DEFAULT_MODEL, JEV_DESTINATION, JEV_MODELS_ENDPOINT, JevDecisionEngine,
                                 SubscriptionCliDecisionEngine, bounded_run, cli_fingerprint, codex_disable_plan,
                                 codex_still_enabled, parse_codex_features, valid_effort, valid_model_id)
-from .bounded_execution import parse_cli_version, strict_allowed_features
+from .bounded_execution import ExecutionError, bounded_run, parse_cli_version, strict_allowed_features
+from .cloud_engines import SUBSCRIPTION
 from .decision_qualification import CASE_IDS, SUITE_VERSION, qualify
 from .main_ai import API_ROUTES, CHOOSER_ORDER, api_route_of, key_slot
 from .providers import ProviderError, request_json
@@ -105,8 +106,7 @@ RANKED_MODELS = {
     # 0.153.4 `codex debug models --bundled` (local, no network), which lists
     # gpt-5.6-luna and gpt-5.6-terra but not gpt-6-luna (`-m gpt-6-luna` warns
     # "Model metadata ... not found" on 0.153.4).  The list is filtered by the
-    # installed binary's bundled listing at activation, so on 0.153.4 the
-    # effective cheapest candidate is gpt-5.6-luna; a newer CLI that bundles
+    # CLI's model catalog (#1406) at activation; a catalog that lists
     # gpt-6-luna makes it first (after requalification).
     'codex': ('gpt-6-luna', 'gpt-5.6-luna', 'gpt-5.6-terra'),
     # Claude Code aliases.  Sources, checked 2026-09-27:
@@ -329,11 +329,23 @@ def _api_label(route):
                            or {'openai': 'openai'}.get(route.get('provider')), 'API')
 
 
+#: #1406: which command answered the Codex model catalog, recorded with the listing.
+CODEX_REFRESHED_SOURCE = 'codex debug models'
+CODEX_BUNDLED_SOURCE = 'codex debug models --bundled'
+#: The plain command takes no ``--ignore-user-config``; Still's Codex turns do, so the
+#: listing names the provider those turns use, whatever the owner's config.toml selects.
+CODEX_CATALOG_ARGUMENTS = ('debug', 'models', '-c', 'model_provider="openai"')
+#: A refresh can happen on a Work's path (once a day), so it waits less than a local check.
+CODEX_REFRESH_SECONDS = 10
+#: One refresh at a time: Works that meet an expired cache together read it once.
+_CATALOG_LOCK = threading.Lock()
+
+
 def supported_efforts(engine_id, model, capability=None):
     """Effort levels one model supports, from the CLI's own metadata (#679).
 
-    Codex: the model's ``supported_reasoning_levels`` in the installed
-    binary's bundled listing (recorded at the capability check).  Claude Code:
+    Codex: the model's ``supported_reasoning_levels`` in the CLI's model
+    catalog (#1406, recorded at the capability check).  Claude Code:
     the documented per-alias levels.  ``()`` when unknown, so nothing is sent.
     """
     if engine_id in DOCUMENTED_CLI_MODELS:
@@ -346,7 +358,7 @@ def supported_efforts(engine_id, model, capability=None):
 
 
 def parse_bundled_models(text):
-    """``[{id, efforts, visible}]`` from ``codex debug models --bundled``; ValueError otherwise.
+    """``[{id, efforts, visible}]`` from ``codex debug models [--bundled]``; ValueError otherwise.
 
     Any unexpected shape (a non-list level set, a non-object row) is a clean
     ValueError, never a TypeError from deep inside the listing (review P3).
@@ -538,9 +550,9 @@ class DecisionRoutes:
     def strongest_choice(self, engine_id):
         """``(model, effort)`` of the engine's strongest model now, or None (#420).
 
-        Never a pinned name: Codex - the first model its installed catalogue lists
-        (``codex debug models --bundled``, sorted by the CLI's own priority, cached per binary, so a
-        CLI update brings the newer top model); Claude Code - its documented top alias, which the CLI
+        Never a pinned name: Codex - the first model its catalog lists
+        (``bundled_models``, #1406, sorted by the CLI's own priority, so a newer top model arrives
+        with the account's catalog); Claude Code - its documented top alias, which the CLI
         resolves to the newest version.  Only when the installed CLI accepts a model flag.  The effort
         is ``STRONGEST_EFFORT`` when that model declares it, else the model's own default.
         """
@@ -785,11 +797,11 @@ class DecisionRoutes:
                 'model_policy': policy, 'destination': self._cli_destination(candidate['engine'])}
 
     def _ranked(self, engine_id, capability=None):
-        """The ranked candidates for one CLI, filtered by what the installed binary bundles.
+        """The ranked candidates for one CLI, filtered by what its model catalog lists.
 
-        Codex: only models the recorded ``codex debug models --bundled``
-        listing names (no listing recorded yet: the whole ranked list, and the
-        qualification decides).  No subprocess here.
+        Codex: only models the recorded catalog (#1406) marks visible (no
+        listing recorded yet: the whole ranked list, and the qualification
+        decides).  No subprocess here.
         """
         ranked = list(RANKED_MODELS.get(engine_id, ()))
         if engine_id != 'codex':
@@ -798,7 +810,7 @@ class DecisionRoutes:
         bundled = (capability or {}).get('bundled_models')
         if not bundled:
             return ranked
-        listed = {row.get('id') for row in bundled}
+        listed = {row.get('id') for row in bundled if row.get('visible')}
         return [model for model in ranked if model in listed]
 
     def follow_main_switched(self, main_id):
@@ -1720,19 +1732,22 @@ class DecisionRoutes:
         if engine_id == 'codex' and not missing:
             record.update(self._codex_tool_surface(run, binary))
         if engine_id == 'codex':
-            record['bundled_models'] = self._codex_bundled_models(run, binary)
+            record['bundled_models'], record['models_source'] = self._codex_catalog(binary)
         return record
 
-    #: #735: the installed Codex binary's listed models, keyed by its fingerprint.
+    #: #735: the Codex catalog's listed models, keyed by the installed binary's fingerprint.
     BUNDLED_CACHE = 'codex_bundled_models'
+    #: #1406: how long one catalog read is reused before the account's is asked again.
+    CATALOG_SECONDS = 24 * 60 * 60
 
     def bundled_models(self, engine_id):
-        """The model ids the installed CLI bundles and lists, or None when unknown (#735).
+        """The model ids the CLI's catalog lists, or None when unknown (#735).
 
-        Codex only: ``codex debug models --bundled`` (local, no network, an
-        empty per-call CODEX_HOME; the plain form is never run), cached per
-        binary fingerprint so it runs once per installed CLI.  Other engines
-        have no machine-readable listing (None).
+        Codex only: ``_codex_catalog`` (#1406: the account's refreshed
+        catalog, else the one compiled into the binary), visible models only,
+        cached per binary fingerprint for ``CATALOG_SECONDS``, so requests do
+        not each refresh it.  Other engines have no machine-readable listing
+        (None).
         """
         if engine_id != 'codex' or self.service.isolated_engine_adapter:
             return None
@@ -1741,27 +1756,81 @@ class DecisionRoutes:
         if not fingerprint:
             return None
         cached = self._bundled_cache(fingerprint)
-        if cached is not None:
-            # A listing that failed for this binary is not retried per Work (#735 review).
-            return list(cached['models']) if isinstance(cached.get('models'), list) else None
-        try:
-            rows = self._with_local_run('codex', binary, lambda run: self._codex_bundled_models(run, binary))
-        except DecisionRouteError:
-            rows = None
-        models = None if rows is None else [row['id'] for row in rows if row.get('visible')]
-        # #1434: the effort levels each listed model declares, for the worker plan.
-        efforts = None if rows is None else {row['id']: list(row.get('efforts') or ()) for row in rows if row.get('visible')}
-        # #1439: what the CLI says each listed model is for.
-        notes = None if rows is None else {row['id']: row.get('description') or '' for row in rows if row.get('visible')}
-        with self.service.lock:
-            self.store.put(self.BUNDLED_CACHE, {'fingerprint': fingerprint, 'models': models, 'efforts': efforts,
-                                                'notes': notes, 'failed': models is None, 'checked_at': self.clock()})
-        return models
+        if cached is None:
+            with _CATALOG_LOCK:
+                cached = self._bundled_cache(fingerprint)
+                if cached is None:
+                    rows, _source = self._codex_catalog(binary)
+                    return None if rows is None else [row['id'] for row in rows if row.get('visible')]
+        # A listing that failed for this binary is not retried per Work (#735 review).
+        return list(cached['models']) if isinstance(cached.get('models'), list) else None
+
+    def _codex_catalog(self, binary):
+        """Read the Codex model catalog now: ``(rows or None, source)``, and cache it (#1406).
+
+        The CLI's own ``codex debug models`` refreshes the catalog from the
+        owner's account.  When it fails, times out, lists nothing visible, or a
+        cloud profile is selected (#211: the account's list is not that
+        provider's), the bundled catalog (``--bundled``, no network) is used.
+        """
+        cloud = self._codex_on_cloud()
+        rows, source = None if cloud else self._codex_refreshed_models(binary), CODEX_REFRESHED_SOURCE
+        if rows is None:
+            source = CODEX_BUNDLED_SOURCE
+            try:
+                rows = self._with_local_run('codex', binary, lambda run: self._codex_bundled_models(run, binary))
+            except DecisionRouteError:
+                rows = None
+        fingerprint = cli_fingerprint(binary)
+        if fingerprint:
+            listed = None if rows is None else [row for row in rows if row.get('visible')]
+            with self.service.lock:
+                self.store.put(self.BUNDLED_CACHE, {
+                    'fingerprint': fingerprint, 'source': source, 'cloud': cloud, 'checked_at': self.clock(),
+                    'failed': listed is None, 'models': None if listed is None else [row['id'] for row in listed],
+                    # #1434: the effort levels each listed model declares, for the worker plan.
+                    'efforts': None if listed is None else {row['id']: list(row.get('efforts') or ()) for row in listed},
+                    # #1439: what the CLI says each listed model is for.
+                    'notes': None if listed is None else {row['id']: row.get('description') or '' for row in listed}})
+        return rows, source
+
+    def _codex_on_cloud(self):
+        cloud = getattr(self.service.execution_adapter, 'cloud', None)
+        return cloud is not None and cloud.provider('codex') != SUBSCRIPTION
+
+    def _codex_refreshed_models(self, binary):
+        """The account's catalog as the CLI refreshes it, or None (#1406).
+
+        ``codex debug models`` under the same environment a Codex turn runs
+        with: the CLI reads its own login in its official profile and keeps
+        its own ``models_cache.json`` there.  Still reads no credential.
+        """
+        execution = self.service.execution_adapter
+        execution.runtime_root.mkdir(parents=True, exist_ok=True, mode=0o700)
+        with tempfile.TemporaryDirectory(dir=execution.runtime_root, prefix='capability-') as folder:
+            try:
+                env = execution.environment('codex', binary, Path(folder))
+                done = bounded_run(execution.runner, [binary, *CODEX_CATALOG_ARGUMENTS], cwd=folder, env=env,
+                                   timeout=CODEX_REFRESH_SECONDS)
+                rows = parse_bundled_models(done.stdout) if done.returncode == 0 else None
+            except (subprocess.TimeoutExpired, OSError, ExecutionError, ValueError):
+                return None
+        return rows if rows and any(row['visible'] for row in rows) else None
 
     def _bundled_cache(self, fingerprint):
-        """The cached listing for this binary, or None; a row from before #1434 (no efforts) is refreshed once."""
+        """The still-current cached listing for this binary, or None.
+
+        A row from before #1434 (no efforts) or #1406 (no source), one older
+        than ``CATALOG_SECONDS``, or one read under the other cloud setting is
+        read again.
+        """
         cached = self.store.config(self.BUNDLED_CACHE, {})
-        if not isinstance(cached, dict) or cached.get('fingerprint') != fingerprint:
+        if not isinstance(cached, dict) or cached.get('fingerprint') != fingerprint or not cached.get('source'):
+            return None
+        checked = cached.get('checked_at')
+        if not isinstance(checked, (int, float)) or not 0 <= self.clock() - checked < self.CATALOG_SECONDS:
+            return None
+        if cached.get('cloud') != self._codex_on_cloud():
             return None
         if isinstance(cached.get('models'), list) and not (isinstance(cached.get('efforts'), dict)
                                                            and isinstance(cached.get('notes'), dict)):
@@ -1769,7 +1838,7 @@ class DecisionRoutes:
         return cached
 
     def bundled_notes(self, engine_id):
-        """``{model: description}`` the installed CLI gives its listed models, or ``{}`` (#1439).
+        """``{model: description}`` the CLI's catalog gives its listed models, or ``{}`` (#1439).
 
         Claude Code has no listing; its aliases are described as what they are.
         """
@@ -1783,9 +1852,9 @@ class DecisionRoutes:
         return {model: text for model, text in (notes or {}).items() if isinstance(text, str) and text}
 
     def bundled_efforts(self, engine_id):
-        """``{model: [effort, ...]}`` the installed CLI declares, or ``{}`` (#1434).
+        """``{model: [effort, ...]}`` the CLI's catalog declares, or ``{}`` (#1434).
 
-        Codex: ``supported_reasoning_levels`` from the same cached bundled
+        Codex: ``supported_reasoning_levels`` from the same cached
         listing as ``bundled_models``.  Claude Code: the documented per-alias
         levels.  Anything else: none, so no effort is offered.
         """
@@ -1803,10 +1872,9 @@ class DecisionRoutes:
     def _codex_bundled_models(run, binary):
         """The installed binary's own model catalogue, or None (#679).
 
-        Only ``codex debug models --bundled``: the catalogue compiled into the
-        binary, no network.  The plain ``codex debug models`` would refresh
-        the shared ``$CODEX_HOME/models_cache.json`` and is never run; ``run``
-        also uses an empty CODEX_HOME.  Listed is not account-supported.
+        ``codex debug models --bundled``: the catalogue compiled into the
+        binary, no network; ``run`` uses an empty CODEX_HOME.  The fallback of
+        ``_codex_catalog`` (#1406).  Listed is not account-supported.
         """
         code, out, _err = run([binary, 'debug', 'models', '--bundled'])
         if code != 0:
@@ -2302,9 +2370,8 @@ class DecisionRoutes:
     def list_models(self, route_id):
         """모델 목록 새로고침: what one route lists, labelled 목록에 있음(검증 전).
 
-        Codex: ``codex debug models --bundled`` only (local, no network, empty
-        CODEX_HOME; the plain form, which rewrites the shared
-        ``models_cache.json``, is never run).  Claude Code: the documented
+        Codex: the visible models of ``_codex_catalog`` (#1406), with the
+        command that answered as the record's ``source``.  Claude Code: the documented
         aliases (no machine-readable list exists).  APIs: the provider's
         official model list with the key that route would use. Ranked entries
         are recommended, and every other entry is listed after them.
@@ -2324,12 +2391,10 @@ class DecisionRoutes:
             binary = self.service.execution_adapter.finder(CLI_BINARIES['codex'])
             if not binary:
                 raise DecisionRouteError(msg('decision_routes.codex_missing'))
-            rows = self._with_local_run('codex', binary, lambda run: self._codex_bundled_models(run, binary))
+            rows, source = self._codex_catalog(binary)
             if rows is None:
                 raise DecisionRouteError(msg('decision_routes.codex_list_failed'))
-            models = [{'id': row['id'], 'efforts': row['efforts']} for row in rows
-                      if row['visible'] or row['id'] in ranked]
-            source = 'codex debug models --bundled'
+            models = [{'id': row['id'], 'efforts': row['efforts']} for row in rows if row['visible']]
         else:
             models, source = self._list_api_models(route_id, ranked), 'GET /v1/models'
         rank = {model: index for index, model in enumerate(ranked)}

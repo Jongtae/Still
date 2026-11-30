@@ -44,7 +44,7 @@ const source=part('const LANGUAGES=','function normalizeEndpoint(')+
  part('const providers=', 'let claimed=')+
  part('function aiFact(', 'function renderSubscriptionEngines(')+
  part('const DECISION_TRANSPORT_LABEL=','function decisionFailedSuffix(')+part('function decisionActiveTitle(','function decisionCheckText(')+
- part('function renderTelegram(', "$('telegram-change').onclick")+part("$('ai-chooser-cancel').onclick","$('ai-chooser-apply').onclick");
+ part('function renderTelegram(', "$('telegram-change').onclick")+part("$('ai-chooser-cancel').onclick","$('ai-chooser-apply').onclick")+part('function modelListNote(','function decisionModelList(');
 const calls=[];let refreshes=0,failRoute=false,consumeNotice=false,gate=null;
 const ctx={document,$,telegramDraftOpen:false,console,api:async(path,body)=>{calls.push({path,body});if(gate)return gate.promise;if(failRoute)throw new Error('switch refused');return {};},refresh:async()=>{refreshes++;if(consumeNotice)ctx.renderExecutionConnection(settings);},busy:async(button,fn)=>fn(),setError:(id,error)=>{$(id).textContent=error?.message||String(error||'');},setFeedback:(id,text)=>{$(id).textContent=text||'';}};
 vm.createContext(ctx);vm.runInContext(source,ctx);vm.runInContext("setLanguage('ko')",ctx);

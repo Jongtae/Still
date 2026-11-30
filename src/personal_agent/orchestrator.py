@@ -432,9 +432,9 @@ def model_refused(model, meta):
 def runnable_models(service, route_id, configured, known, refused):
     """The models a subscription worker offers (#735).
 
-    Codex: only what the installed binary bundles and lists
-    (``DecisionRoutes.bundled_models``: ``codex debug models --bundled`` with
-    an empty ``CODEX_HOME``, cached per binary); with no listing, only the
+    Codex: only what its model catalog lists
+    (``DecisionRoutes.bundled_models``: the CLI's refreshed catalog, else the
+    bundled one, #1406; cached per binary for a day); with no listing, only the
     configured model.  Every route: minus the models its CLI refused for the
     owner's account.
     """
@@ -531,7 +531,8 @@ def worker_catalogue(service):
     """``Catalogue`` of every configured Main AI route as a worker (#710).
 
     Read-only: stored configuration and remembered observations only (the
-    #619/#701 status), no subprocess and no model call.  A route other than
+    #619/#701 status) and no model call; the one subprocess is the Codex model
+    catalog read, at most once a day (#1406).  A route other than
     the current Main AI is available only when the owner already connected it
     with 확인하고 사용 (its check passed) and nothing observed since says it
     cannot run: a subscription CLI must be installed and not signed out (the
