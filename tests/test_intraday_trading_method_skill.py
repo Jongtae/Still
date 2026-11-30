@@ -49,7 +49,7 @@ class IntradayMethodContent(unittest.TestCase):
         self.assertEqual((record['status'], record['licence']), (['supported_as_is'], 'AGPL-3.0-only'))
         self.assertEqual(sorted(record['files']), ['SKILL.md', GATE], 'text only: no scripts Still would refuse')
         frontmatter, _body = parse_frontmatter(self.text)
-        self.assertEqual(frontmatter['metadata']['version'], '4')
+        self.assertEqual(frontmatter['metadata']['version'], '5')
         listed = {row['name']: row for row in reference_skills()}
         # #1291: pinned to one exact commit and its content digest.
         self.assertRegex(listed[NAME]['address'], rf'^github\.com/{REPO}/tree/[0-9a-f]{{40}}/skills/{NAME}$')
@@ -103,6 +103,14 @@ class IntradayMethodContent(unittest.TestCase):
                        '**Do not lean on:**', 'say in the plan which ones you could not get'):
             self.assertIn(phrase, self.text)
         self.assertLess(self.text.index('**What to read at every decision.**'), self.text.index('## 3. Judge the day'))
+
+    def test_every_decision_reads_the_tracked_index_future_beside_the_index(self):
+        # #1374: live runs read the index only; the future was never read and nothing said so.
+        regime = self.text[self.text.index('**For the regime (section 5):**'):self.text.index('**When the broker streams them:**')]
+        for phrase in ("**and** that index's future", 'the nearest contract', 'say so in the plan', 'the basis',
+                       'Do not treat them as a lead on the next bars'):
+            self.assertIn(phrase, regime)
+        self.assertNotIn('the index or index future', self.text)
 
     def test_the_gate_pins_maintained_packages_that_fit_code_run(self):
         # #1348: code_run accepts only name==version, so every named package carries its version.
