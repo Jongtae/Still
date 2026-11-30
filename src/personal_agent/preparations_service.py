@@ -3299,7 +3299,9 @@ class PreparationsService:
             if args.get('line'):args={**args,'line':el.line_id_of(args['line'])}
             action=args.get('action')
             try:
-                if 'rule_scope' in args and action!='revise':raise el.LineRefusal('line_invalid_rule_scope')
+                # #1384: ``standing`` is the default, so it changes nothing on another action; ``today`` does.
+                if args.get('rule_scope') not in (None,'','standing') and action!='revise':
+                    raise el.LineRefusal('line_invalid_rule_scope',fields=('rule_scope','action'))
                 if action=='list':return self.lines_listing()
                 if action=='read':
                     result=self.line_read(args.get('line'))
@@ -3319,7 +3321,7 @@ class PreparationsService:
                     # (``record_fact``) that a continuation carries forward instead of stopping on.
                     if action=='learn':return {**decisions.learn(line,job['id'],args),'line_id':line}
                     return {**getattr(decisions,action)(line,job['id'],args,service._redact_known_secrets),'line_id':line}
-                if action not in ('open','revise','undo','stop','restart'):raise refused('line_invalid_action')
+                if action not in ('open','revise','undo','stop','restart'):raise el.LineRefusal('line_invalid_action')
                 if service.owner_typed_work(job):return getattr(self,'_line_'+action)(job,args)
                 # #968: a scheduled run writes only its own line: as the owner's steer asks, or its open matters.
                 authority=self.own_line_authority(job,action,args.get('line'))
@@ -3331,7 +3333,11 @@ class PreparationsService:
             except el.LineRefusal as exc:
                 if getattr(exc,'message',None):
                     raise not_run(ToolError(msg(exc.message,**exc.values),exc.code)) from None
-                raise refused(exc.code) from None
+                # #1384: say what was sent for the argument(s) the refusal is about.
+                text=msg('lines.refused_'+exc.code)
+                fields=exc.fields or el.REFUSED_ARGUMENTS.get(exc.code)
+                if fields:text+=' '+el.sent_text(args,fields,service._redact_known_secrets)
+                raise not_run(ToolError(text,exc.code)) from None
         return handle
 
     def _line_read_back(self, job, line, args):
@@ -3418,9 +3424,7 @@ class PreparationsService:
         content) or ``self`` (a line run's own open matters only, recorded with undo, not sent as a notice (#1228))."""
         service=self.service
         line_id=args.get('line')
-        if args.get('expected_version') in (None,''):raise el.LineRefusal('line_version_required')
-        expected=el.whole_days(args.get('expected_version'))
-        if expected is None:raise el.LineRefusal('line_version_required')
+        expected=self.read_version(args,'expected_version','version')
         rule=' '.join(service._redact_known_secrets(args.get('rule') or '').split())
         drop=el.whole_days(args.get('drop_rule'))
         changes={key:service._redact_known_secrets(args[key]) for key in ('task','report_promise','open_matters')
@@ -3432,22 +3436,28 @@ class PreparationsService:
         # #1249: ``rules`` on revise replaces the whole standing rule set in one change, judged once.
         replace=None
         if args.get('rules') is not None:
-            if rule or args.get('drop_rule') not in (None,''):raise el.LineRefusal('line_invalid_rules')
+            if rule or args.get('drop_rule') not in (None,''):
+                raise el.LineRefusal('line_invalid_rules',fields=tuple(
+                    key for key in ('rules','rule','drop_rule') if args.get(key) not in (None,'')))
             replace=[' '.join(service._redact_known_secrets(text).split()) for text in el.split_rules(args['rules'])]
-        scope=args.get('rule_scope','standing')
+        scope=args.get('rule_scope') or 'standing'
         # #1367: today takes one ``rule`` or several as ``rules``, each kept until owner-local midnight and judged once.
         today_rules=[rule] if rule else []
         if scope=='today' and replace is not None:
             today_rules,replace=[text for text in replace if text],None
-        if scope not in ('today','standing') or (scope=='today' and (
-                not today_rules or args.get('drop_rule') not in (None,'') or changes
-                or args.get('account_every_days') not in (None,'') or rehearsal is not None)):
-            raise el.LineRefusal('line_invalid_rule_scope')
+        if scope not in ('today','standing'):raise el.LineRefusal('line_invalid_rule_scope',fields=('rule_scope',))
+        if scope=='today':
+            extra=[*(['drop_rule'] if args.get('drop_rule') not in (None,'') else []),*changes,
+                   *(['account_every_days'] if args.get('account_every_days') not in (None,'') else []),
+                   *(['rehearsal'] if rehearsal is not None else [])]
+            if extra or not today_rules:
+                raise el.LineRefusal('line_invalid_rule_scope',
+                                     fields=('rule_scope',*([] if today_rules else ['rule']),*extra))
         current=service.lines.current(line_id) if isinstance(line_id,str) and line_id else None
         if current is None:raise el.LineRefusal('line_not_found')
         if current['state']!=el.STATE_ACTIVE:raise el.LineRefusal('line_stopped')
         if args.get('drop_rule') not in (None,'') and not (drop and 1<=drop<=len(current['rules'])):
-            raise el.LineRefusal('line_invalid_rules')
+            raise el.LineRefusal('line_invalid_rules',fields=('drop_rule',))
         if replace is not None and replace==[item['text'] for item in current['rules']]:replace=None
         if rehearsal is not None and rehearsal==current.get('rehearsal',False):rehearsal=None
         if not (today_rules or drop or changes or days is not None or replace is not None or rehearsal is not None):
@@ -3543,9 +3553,20 @@ class PreparationsService:
         if isinstance(value,str) and value.strip().lower() in ('true','false'):return value.strip().lower()=='true'
         raise el.LineRefusal('line_invalid_rehearsal')
 
+    @staticmethod
+    def read_version(args, name, other):
+        """The version the caller read, from ``name`` or, when that is absent, from ``other``.
+
+        #1384: revise names it ``expected_version`` and undo ``version``; both mean the current version the
+        caller read, so either spelling is held to the same check.
+        """
+        field=name if args.get(name) not in (None,'') or args.get(other) in (None,'') else other
+        version=el.whole_days(args.get(field))
+        if version is None:raise el.LineRefusal('line_version_required',fields=(field,))
+        return version
+
     def _line_undo(self, job, args):
-        version=el.whole_days(args.get('version'))
-        if version is None:raise el.LineRefusal('line_version_required')
+        version=self.read_version(args,'version','expected_version')
         after=self.undo_line_version(args.get('line'),version,job['id'])
         day=self.service.preparations.budget_day(self.service.preparations.clock())
         return {**el.public_brief(after,day=day),'next_step':msg('lines.undone_next')}

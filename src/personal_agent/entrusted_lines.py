@@ -72,11 +72,13 @@ HELD_HEADING = (HELD_PREFIX + ' (continuing work the owner entrusted to you; whe
 class LineRefusal(ValueError):
     """A typed refusal the broker turns into a ``ToolError``."""
 
-    def __init__(self, code, detail='', *, message=None, values=None):
+    def __init__(self, code, detail='', *, message=None, values=None, fields=None):
         super().__init__(detail or code)
         self.code = code
         #: #1239: a message naming exactly what was wrong, so the caller can fix it in one try.
         self.message, self.values = message, values or {}
+        #: #1384: the arguments this refusal is about, when the code alone does not say (``REFUSED_ARGUMENTS``).
+        self.fields = fields
 
 
 class LineConflict(LineRefusal):
@@ -535,6 +537,34 @@ def held_text(briefs, clean=lambda text: text):
     if not items:
         return ''
     return (HELD_HEADING + '; '.join(items))[:HELD_CHARS]
+
+
+#: #1384: the argument(s) each argument-form refusal is about. The refusal says what was sent for them, beside
+#: the accepted form its message states, so the next call can be right.
+REFUSED_ARGUMENTS = {
+    'line_invalid_action': ('action',), 'line_not_found': ('line',), 'line_invalid_title': ('title',),
+    'line_invalid_task': ('task',), 'line_invalid_promise': ('report_promise',),
+    'line_invalid_open': ('open_matters',), 'line_invalid_account': ('account_every_days',),
+    'line_invalid_rehearsal': ('rehearsal',), 'line_invalid_scope': ('scope',),
+    'read_back_invalid_outcome': ('outcome',),
+}
+#: The brief's own words: reported by length only, never repeated.
+LENGTH_ONLY = frozenset({'title', 'task', 'report_promise', 'open_matters', 'rules', 'rule'})
+SENT_CHARS = 60
+
+
+def sent_text(args, fields, redact):
+    """What a refused call sent for ``fields``: nothing, a length, or the short value itself."""
+    parts = []
+    for field in fields:
+        value = args.get(field)
+        if value in (None, ''):
+            parts.append(msg('lines.sent_missing', field=field))
+        elif isinstance(value, str) and (field in LENGTH_ONLY or len(value) > SENT_CHARS):
+            parts.append(msg('lines.sent_length', field=field, length=len(' '.join(value.split()))))
+        else:
+            parts.append(msg('lines.sent_value', field=field, value=excerpt(redact(str(value)), SENT_CHARS)))
+    return ' '.join(parts)
 
 
 def is_notice(kind):

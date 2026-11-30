@@ -90,7 +90,7 @@ class DecisionRecordTests(_Case):
         self.assertEqual(self.decisions().line_rows(other), [])
 
     def test_missing_fields_and_past_or_unreadable_settle_time_are_refused(self):
-        for extra in ({'claim': ''}, {'expectation': ''}, {'about': ''}, {'settle_after': 'soon'},
+        for extra in ({'claim': ''}, {'expectation': ''}, {'about': '', 'claim': ''}, {'settle_after': 'soon'},
                       {'settle_after': str(self.clock[0] - 1)}):
             with self.subTest(extra=extra), self.assertRaises(ToolError) as refused:
                 self.decide(**extra)
@@ -138,9 +138,11 @@ class RefusalNamesFieldTests(_Case):
         return decision
 
     def test_decide_names_each_missing_field(self):
-        for field in ('about', 'claim', 'expectation', 'settle_after'):
+        for field in ('claim', 'expectation', 'settle_after'):
             with self.subTest(field=field):
-                self.refused('line_decision_invalid', lambda: self.decide(**{field: ''}), f': {field}.')
+                self.refused('line_decision_invalid', lambda: self.decide(**{field: ''}), f': {field}.', 'ISO 8601')
+        message = self.refused('line_decision_invalid', lambda: self.decide(about='', claim=''), ': claim.')
+        self.assertNotIn('about', message)
         self.refused('line_decision_invalid', lambda: self.decide(claim='', settle_after=''),
                      'claim, settle_after')
 

@@ -513,6 +513,8 @@ ENTRUSTED_LINE_DESCRIPTION=(
  'and its reason in open_matters. Use stop with scope work when asked to stop current work or the scope is unclear. '
  'Use scope line when asked to end the line. Still announces openings, standing rule changes and stops. '
  'Use decide to record an expectation, settle to report a due outcome you checked, and learn to save lessons citing settled decisions. '
+ 'Required: decide claim, expectation, settle_after; settle a pending decision, once; revise expected_version and undo version, '
+ 'as last read. '
  'Use read_back to report a sent connector or browser change’s outcome after reading it again through the same connection or on the same site.')
 ENTRUSTED_LINE_ARGUMENTS={
  'action':('list, read, open, revise, undo, stop, restart, decide, settle, learn, read_back. A scheduled run can record decisions, '
@@ -520,6 +522,8 @@ ENTRUSTED_LINE_ARGUMENTS={
            'or revise or stop its line as the owner steered it. If more than one active line could be meant, use list '
            'and read, then ask which title and include a recognizable detail for each. Wait for the answer and omit IDs.'),
  'line':'The line id (from list, read or open), for every action but list and open.',
+ 'task':'Required for open: the work, in the owner’s words, at most 300 characters.',
+ 'report_promise':'Required for open: what you will report and when, at most 300 characters.',
  'title':('Optional for open or revise. Copy the phrase the owner used for the line in this Work. '
           'When the owner starts calling the line by a different term, revise its title to that term. '
           'Use plain words on one line, at most 40 characters, with no IDs. Omit title if their words supply no suitable phrase; '
@@ -527,30 +531,33 @@ ENTRUSTED_LINE_ARGUMENTS={
  'scope':('For stop only. "work" (default) cancels current and pending runs and keeps the mission active. '
           '"line" ends the mission and cancels its work.'),
  'rule_scope':('For revise. Use today with rule, or with rules for several corrections, to apply them until '
-               'owner-local midnight, and tell the owner they apply today. Use standing (default) for lasting rules. '
-               'drop_rule removes a standing rule.'),
+               'owner-local midnight, and tell the owner they apply today. A today call changes nothing else: send other '
+               'changes in a separate revise. Use standing (default) for lasting rules. drop_rule removes a standing rule.'),
  'rules':('For open: the standing rules, one per line. For revise: the complete new standing rule set, one per line, '
           'when the owner asks to replace or rewrite several rules at once; it is judged and saved as one change. '
           'With rule_scope=today: today\'s corrections, one per line, judged and saved as one change.'),
- 'expected_version':'For revise: the version you read (list, read or open). A newer version wins and is shown to you.',
- 'version':'For undo: the version to undo (the current one).',
+ 'expected_version':('Required for revise: the version you last read (from list, read, open or a revise result). '
+                     'A newer version wins and is shown to you.'),
+ 'version':'Required for undo: the version to undo (the current one, as last read).',
  'account_every_days':'How often the line gives an account of itself (default 7): 1-12 days, or whole weeks up to 84 days.',
  # #1058: a run used this field as its progress log, so every run sent the owner a plan-change notice.
  'open_matters':('For open or revise: what later runs must still do, wait for or avoid, and a recorded end with its reason; '
-                 'at most 1000 characters, in plain words. It is the line\'s plan, not a log: what a run observed or did '
+                 'at most 1000 characters (a longer value is refused and nothing is saved), in plain words. It is the line\'s plan, not a log: what a run observed or did '
                  '(figures, prices, times checked) goes in that run\'s own answer, whose start later runs receive. Change it only '
                  'when what later runs should do changes. Run-written matters become dated notes after the owner’s day ends.'),
  # #1274: generic; names no task or service.
  'rehearsal':('For open or revise. true: the line runs in rehearsal. Its external changes are recorded as rehearsed, '
               'not sent. Use it when the owner asks to try the line out first. false takes the line live, and only '
               'the owner\'s own message asking for exactly that does it. Otherwise propose it to the owner.'),
- 'about':'For decide, a short label for what the decision concerns. decide needs about, claim, expectation and settle_after.',
- 'claim':'For decide, the judgment you made.',
- 'expectation':'For decide, the result you expect to observe.',
- 'settle_after':'For decide, a future time to check the outcome, as epoch seconds or ISO 8601 (UTC by default).',
+ 'about':('For decide, a short label for what the decision concerns; without one the start of claim is used. '
+          'decide needs claim, expectation and settle_after.'),
+ 'claim':'Required for decide: the judgment you made.',
+ 'expectation':'Required for decide: the result you expect to observe.',
+ 'settle_after':'Required for decide: a future time to check the outcome, as epoch seconds or ISO 8601 (UTC by default).',
  'check':'For decide, an optional note about how to check the outcome.',
  'lessons_applied':'For decide, optional current lesson refs or IDs, separated by spaces or commas.',
- 'decision':'For settle, the ID of a due decision of this line.',
+ 'decision':('Required for settle: the ID of a due, still pending decision of this line (from decide or the brief). '
+             'A decision is closed once settled; do not send its ID again.'),
  'receipt':'For read_back, the sent connector or browser change’s receipt number as a string.',
  'outcome':('For settle, the outcome you observed. Use with matched; settle needs both unless unsettleable. '
             'For read_back, report applied, not-applied or unknown.'),
