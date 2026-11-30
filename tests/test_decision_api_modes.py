@@ -57,7 +57,8 @@ class ApiModeTests(JobFixture):
         if parts.hostname == 'api.x.ai':
             return {'object': 'list', 'data': [
                 {'id': 'grok-4.7', 'capabilities': {'reasoning_effort': ['low', 'medium', 'high', 'xhigh']}},
-                {'id': 'grok-4.3', 'capabilities': {'reasoning_effort': ['none', 'low', 'medium']}}]}
+                {'id': 'grok-4.3', 'capabilities': {'reasoning_effort': ['none', 'low', 'medium']}},
+                {'id': 'grok-plain', 'capabilities': {}}]}
         self.fail(f'Unexpected model list endpoint {url}')
 
     def test_openai_full_list_uses_documented_efforts_and_slot_key(self):
@@ -127,20 +128,31 @@ class ApiModeTests(JobFixture):
             ('local/full', False, []), ('local/unknown', False, []),
         ])
 
-    def test_xai_list_uses_the_slot_key_and_offers_no_effort(self):
-        # #1386: the compatible transport's `reasoning` object is not xAI's documented
-        # Chat Completions field, so a listed effort is never offered or sent.
+    def test_xai_list_offers_declared_efforts_and_sends_the_documented_field(self):
+        # #1394: xAI documents `reasoning_effort` for Chat Completions and lists each model's levels.
         service = self.service()
         self.store.secret('api_key:xai', 'xai-slot-fixture')
         record = service.list_decision_models('xai')
         self.assertEqual(self.list_calls, [('https://api.x.ai/v1/models', None, {'Authorization': 'Bearer xai-slot-fixture'})])
         self.assertEqual([(row['id'], row['recommended'], row['efforts']) for row in record['models']],
-                         [('grok-4.3', True, []), ('grok-4.7', True, [])])
+                         [('grok-4.3', True, ['low', 'medium']), ('grok-4.7', True, ['low', 'medium', 'high', 'xhigh']),
+                          ('grok-plain', False, [])])
+        self.openai.requests.clear()
         status = service.activate_decision_route({'transport': 'direct_api', 'api': 'xai'})
-        self.assertEqual((status['active']['api'], status['active']['requested_model'], status['active'].get('effort')),
-                         ('xai', 'grok-4.3', None))
-        self.assertTrue(self.turns)
-        self.assertTrue(all(turn['endpoint'] == 'https://api.x.ai/v1' and 'effort' not in turn for turn in self.turns))
+        self.assertEqual((status['active']['api'], status['active']['effort']), ('xai', 'low'))
+        sent = [body for url, body, _headers in self.openai.requests if url == 'https://api.x.ai/v1/chat/completions']
+        self.assertTrue(sent)
+        self.assertTrue(all(body.get('reasoning_effort') == 'low' and 'reasoning' not in body for body in sent))
+
+    def test_a_compatible_endpoint_without_a_documented_field_keeps_the_reasoning_object(self):
+        from personal_agent.providers import compatible_effort
+        self.assertEqual(compatible_effort({'provider': 'compatible', 'endpoint': 'https://openrouter.ai/api/v1',
+                                            'model': 'm', 'effort': 'high'}), {'reasoning': {'effort': 'high'}})
+        self.assertEqual(compatible_effort({'provider': 'compatible', 'endpoint': 'https://example.test/v1',
+                                            'model': 'm', 'effort': 'high'}), {'reasoning': {'effort': 'high'}})
+        self.assertEqual(compatible_effort({'provider': 'compatible', 'endpoint': 'https://api.x.ai/v1',
+                                            'model': 'grok-4.7', 'effort': 'high'}), {'reasoning_effort': 'high'})
+        self.assertEqual(compatible_effort({'provider': 'compatible', 'endpoint': 'https://api.x.ai/v1', 'model': 'm'}), {})
 
     def test_separate_openai_key_precedence_is_shared_by_status_and_listing(self):
         service = self.service()

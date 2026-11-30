@@ -212,6 +212,19 @@ def _anthropic_system(leading, hints):
     return blocks
 
 
+def compatible_effort(cfg):
+    """The request fields that carry ``cfg``'s effort on a compatible Chat Completions endpoint.
+
+    The route's own data names the field its provider documents (#1394); a compatible
+    endpoint without one gets the ``reasoning`` object as before.  ``{}`` when no effort is set.
+    """
+    if not cfg.get('effort'):
+        return {}
+    from .main_ai import API_ROUTES, api_route_of
+    field = (API_ROUTES.get(api_route_of(cfg)) or {}).get('effort_field')
+    return {field: cfg['effort']} if field else {'reasoning': {'effort': cfg['effort']}}
+
+
 def validate_model(config):
     provider = config.get('provider', '')
     if provider not in ('ollama', 'compatible', 'openai', 'anthropic'):
@@ -434,7 +447,7 @@ class ModelAdapter:
                 if not message['content'] and not message.get('tool_calls'):raise TypeError()
             elif provider=='compatible':
                 body={'model':cfg['model'],'messages':messages,'tools':tools,'tool_choice':tool_choice,'stream':False}
-                if cfg.get('effort'):body['reasoning']={'effort':cfg['effort']}
+                body.update(compatible_effort(cfg))
                 if cfg['endpoint']=='https://openrouter.ai/api/v1':body['provider']={'require_parameters':True}
                 data=self._send(cfg['endpoint']+'/chat/completions',body,{'Authorization':'Bearer '+key} if key else {},timeout)
                 message=data['choices'][0]['message']
@@ -518,7 +531,7 @@ class ModelAdapter:
                 data = self.transport(endpoint+'/responses', {'model': model, 'input': _openai_input(messages), 'store': False, **({'reasoning': {'effort': cfg['effort']}} if cfg.get('effort') else {})}, headers)
                 content = _openai_message(data)['content']
             elif provider == 'compatible':
-                data = self.transport(endpoint+'/chat/completions', {'model': model, 'messages': messages, 'stream': False, **({'reasoning': {'effort': cfg['effort']}} if cfg.get('effort') else {})}, headers)
+                data = self.transport(endpoint+'/chat/completions', {'model': model, 'messages': messages, 'stream': False, **compatible_effort(cfg)}, headers)
                 content = data['choices'][0]['message']['content']
             else:
                 if not key:

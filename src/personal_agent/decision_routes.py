@@ -213,6 +213,12 @@ def _openrouter_efforts(row):
     return tuple(dict.fromkeys(level for level in levels if valid_api_effort(level))) if isinstance(levels, list) else ()
 
 
+def _xai_efforts(row):
+    capabilities = row.get('capabilities')
+    levels = capabilities.get('reasoning_effort') if isinstance(capabilities, dict) else None
+    return tuple(dict.fromkeys(level for level in levels if valid_api_effort(level))) if isinstance(levels, list) else ()
+
+
 API_MODEL_LISTS = {
     'openai': {'url': API_BASES['openai']['endpoint'] + '/models', 'key_header': 'Authorization', 'key_prefix': 'Bearer ',
                'efforts': lambda row: OPENAI_EFFORTS.get(row['id'], ())},
@@ -224,11 +230,10 @@ API_MODEL_LISTS = {
     'openrouter': {'url': API_BASES['openrouter']['endpoint'] + '/models', 'key_header': 'Authorization',
                    'key_prefix': 'Bearer ',
                    'efforts': _openrouter_efforts},
-    # https://docs.x.ai/developers/rest-api-reference/inference/models (#1386).  No effort is
-    # offered: xAI documents `reasoning_effort` for Chat Completions, not the `reasoning`
-    # object the shared compatible transport sends, so the model's own default applies.
+    # https://docs.x.ai/developers/rest-api-reference/inference/models (#1386, #1394): each
+    # model declares its levels under `capabilities.reasoning_effort`.
     'xai': {'url': API_BASES['xai']['endpoint'] + '/models', 'key_header': 'Authorization', 'key_prefix': 'Bearer ',
-            'efforts': lambda row: ()},
+            'efforts': _xai_efforts},
     # #609: TypeSafe's own listing for the Jev decision route.  Every listed
     # name is offered (no Still catalogue); `jev-latest` stays the default.
     ROUTE_JEV: {'url': JEV_MODELS_ENDPOINT},
