@@ -1,0 +1,87 @@
+"""A scripted Agent Client Protocol agent for tests (#1404): no model, no network.
+
+argv: LOG_PATH [MODE].  Every observed fact is appended to LOG_PATH as one JSON line.
+The prompt text chooses the behaviour: ``tool`` asks permission for one tool call,
+``standing-only`` offers no per-call allow option, ``hang`` never answers.
+"""
+import asyncio
+import json
+import sys
+
+import acp
+from acp import schema
+
+LOG = sys.argv[1]
+MODE = sys.argv[2] if len(sys.argv) > 2 else ''
+
+
+def log(**row):
+    with open(LOG, 'a', encoding='utf-8') as handle:
+        handle.write(json.dumps(row) + '\n')
+
+
+OPTIONS = {
+    'tool': (('always-allow', 'allow_always'), ('allow-once', 'allow_once'), ('reject-once', 'reject_once')),
+    'standing-only': (('always-allow', 'allow_always'), ('reject-always', 'reject_always')),
+}
+
+
+class Agent:
+    def on_connect(self, connection):
+        self.connection = connection
+
+    async def initialize(self, protocol_version, client_capabilities=None, **_kwargs):
+        capabilities = client_capabilities
+        log(event='initialize', protocol=protocol_version,
+            fs_read=bool(getattr(getattr(capabilities, 'fs', None), 'read_text_file', False)),
+            fs_write=bool(getattr(getattr(capabilities, 'fs', None), 'write_text_file', False)),
+            terminal=bool(getattr(capabilities, 'terminal', False)))
+        methods = [] if MODE == 'no-auth' else [schema.AuthMethodAgent(id='cached_token', name='cached token')]
+        return schema.InitializeResponse(protocol_version=protocol_version, auth_methods=methods)
+
+    async def authenticate(self, method_id, **_kwargs):
+        log(event='authenticate', method=method_id)
+        return schema.AuthenticateResponse()
+
+    async def new_session(self, cwd, mcp_servers=None, **_kwargs):
+        log(event='new_session', cwd=cwd, servers=[[server.name, server.command, list(server.args),
+                                                     [[item.name, item.value] for item in server.env]]
+                                                    for server in mcp_servers or ()])
+        return schema.NewSessionResponse(session_id='session-1')
+
+    async def prompt(self, session_id, prompt, **_kwargs):
+        text = ' '.join(getattr(block, 'text', '') for block in prompt)
+        log(event='prompt', text=text)
+        if 'hang' in text:
+            await asyncio.sleep(3600)
+        await self.connection.session_update(session_id, schema.AgentMessageChunk(
+            content=schema.TextContentBlock(type='text', text='working. ')))
+        kind = next((name for name in OPTIONS if name in text), None)
+        if kind:
+            call = schema.ToolCallUpdate(tool_call_id='call-1', title='probe__write', kind='other',
+                                         raw_input={'path': 'note.txt', 'text': 'hi'})
+            await self.connection.session_update(session_id, schema.ToolCallStart(
+                tool_call_id='call-1', title='probe__write', status='pending'))
+            answer = await self.connection.request_permission(session_id, call, [
+                schema.PermissionOption(option_id=option, name=option, kind=option_kind) for option, option_kind in OPTIONS[kind]])
+            outcome = answer.outcome
+            selected = getattr(outcome, 'option_id', None)
+            log(event='permission', outcome=outcome.outcome, option=selected)
+            ran = selected in ('allow-once', 'always-allow')
+            if ran:
+                log(event='tool_ran')
+            await self.connection.session_update(session_id, schema.ToolCallProgress(
+                tool_call_id='call-1', status='completed' if ran else 'failed'))
+            await self.connection.session_update(session_id, schema.AgentMessageChunk(
+                content=schema.TextContentBlock(type='text', text='ran' if ran else 'refused')))
+        else:
+            await self.connection.session_update(session_id, schema.AgentMessageChunk(
+                content=schema.TextContentBlock(type='text', text='done')))
+        return schema.PromptResponse(stop_reason='end_turn', field_meta={'modelId': 'fake-model', 'usage': {'inputTokens': 3}})
+
+    async def cancel(self, session_id, **_kwargs):
+        log(event='cancel')
+
+
+if __name__ == '__main__':
+    asyncio.run(acp.run_agent(Agent()))

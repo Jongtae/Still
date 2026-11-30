@@ -1,0 +1,193 @@
+"""One bounded turn with an agent CLI over the Agent Client Protocol (#1404).
+
+The Agent Client Protocol (https://agentclientprotocol.com) is JSON-RPC over
+the agent's stdio: ``initialize``, ``authenticate``, ``session/new`` with the
+MCP servers the session may use, ``session/prompt``, and the agent's own
+``session/request_permission`` before a tool call.  The wire, the typed
+messages and the process lifecycle are the official SDK's
+(``agent-client-protocol``, Apache-2.0); this module is the narrow Still side:
+
+* every permission request is answered **per call** through ``decide``: an
+  allowed call selects the agent's ``allow_once`` option and anything else its
+  ``reject_once`` option.  A standing option (``allow_always``,
+  ``reject_always``) is never selected, so no answer outlives the call.  When
+  the agent offers no per-call option the request is cancelled, which denies;
+* the client declares no filesystem or terminal capability, so the agent can
+  ask this process for neither;
+* the turn ends on its result, on ``timeout`` or when ``stopped()`` turns
+  true; the agent process is always closed on the way out.
+
+Nothing here names an agent.  The caller supplies the command, its
+environment and working folder, the MCP servers and the decision.
+"""
+from __future__ import annotations
+
+import asyncio
+import subprocess
+from dataclasses import dataclass, field
+
+PROTOCOL_VERSION = 1
+#: The only option kinds this client ever selects.
+ALLOW_ONCE, REJECT_ONCE = 'allow_once', 'reject_once'
+#: How often the owner's stop is looked at while a turn runs.
+STOP_POLL_SECONDS = 0.2
+
+
+class AcpError(RuntimeError):
+    """A turn that did not produce a result; ``code`` says why, without agent output."""
+
+    def __init__(self, code, message=''):
+        super().__init__(message or code)
+        self.code = code
+
+
+@dataclass(frozen=True)
+class McpServer:
+    """A stdio MCP server the session may use."""
+    name: str
+    command: str
+    args: tuple = ()
+    env: tuple = ()  # ((name, value), ...)
+
+
+@dataclass
+class Turn:
+    text: str = ''
+    stop_reason: str = ''
+    #: The agent's own result metadata (model, usage), as it reported it.
+    meta: dict = field(default_factory=dict)
+    #: ``{'id', 'title', 'status'}`` per tool call the agent reported, in order.
+    tool_calls: list = field(default_factory=list)
+    #: ``{'title', 'input', 'allowed', 'selected'}`` per permission request, in order.
+    decisions: list = field(default_factory=list)
+
+
+def _option(options, kind):
+    return next((option for option in options if getattr(option, 'kind', None) == kind), None)
+
+
+class _Client:
+    """The client half of the connection: per-call decisions and the turn's observed events."""
+
+    def __init__(self, decide, turn):
+        self._decide, self._turn, self._calls = decide, turn, {}
+
+    def on_connect(self, _connection):
+        return None
+
+    async def request_permission(self, session_id, tool_call, options, **_kwargs):
+        from acp import schema
+        call = {'title': getattr(tool_call, 'title', None) or '', 'kind': getattr(tool_call, 'kind', None) or '',
+                'input': getattr(tool_call, 'raw_input', None)}
+        try:
+            allowed = self._decide(dict(call)) is True
+        except Exception:
+            allowed = False  # a decision that cannot be made is a refusal
+        chosen = _option(options or (), ALLOW_ONCE if allowed else REJECT_ONCE)
+        self._turn.decisions.append({'title': call['title'], 'input': call['input'], 'allowed': allowed and chosen is not None,
+                                     'selected': getattr(chosen, 'kind', None) or 'cancelled'})
+        if chosen is None:
+            return schema.RequestPermissionResponse(outcome=schema.DeniedOutcome(outcome='cancelled'))
+        return schema.RequestPermissionResponse(outcome=schema.AllowedOutcome(outcome='selected', option_id=chosen.option_id))
+
+    async def session_update(self, session_id, update, **_kwargs):
+        kind = getattr(update, 'session_update', None)
+        if kind == 'agent_message_chunk':
+            text = getattr(getattr(update, 'content', None), 'text', None)
+            if isinstance(text, str):
+                self._turn.text += text
+        elif kind in ('tool_call', 'tool_call_update'):
+            call_id = getattr(update, 'tool_call_id', None)
+            row = self._calls.get(call_id)
+            if row is None:
+                row = self._calls[call_id] = {'id': call_id, 'title': '', 'status': ''}
+                self._turn.tool_calls.append(row)
+            row['title'] = getattr(update, 'title', None) or row['title']
+            row['status'] = getattr(update, 'status', None) or row['status']
+
+    async def ext_notification(self, method, params):
+        return None  # vendor notifications carry nothing this client acts on
+
+    async def ext_method(self, method, params):
+        return {}
+
+
+async def _watch_stop(stopped):
+    while not stopped():
+        await asyncio.sleep(STOP_POLL_SECONDS)
+
+
+async def _run(command, args, cwd, env, prompt, servers, decide, auth_method, timeout, stopped):
+    import acp
+    from acp import schema
+    turn = Turn()
+    try:
+        process_context = acp.spawn_agent_process(_Client(decide, turn), command, *args, env=dict(env), cwd=str(cwd),
+                                                  transport_kwargs={'stderr': subprocess.DEVNULL})
+        connection_context = await process_context.__aenter__()
+    except (OSError, ValueError) as exc:
+        raise AcpError('unavailable', type(exc).__name__) from None
+    connection, _process = connection_context
+    try:
+        async def converse():
+            initialized = await connection.initialize(protocol_version=PROTOCOL_VERSION)
+            if auth_method:
+                offered = [getattr(method, 'id', None) for method in getattr(initialized, 'auth_methods', None) or ()]
+                if auth_method not in offered:
+                    raise AcpError('auth', 'the agent does not offer this sign-in method')
+                await connection.authenticate(method_id=auth_method)
+            session = await connection.new_session(cwd=str(cwd), mcp_servers=[
+                schema.McpServerStdio(name=server.name, command=server.command, args=list(server.args),
+                                      env=[schema.EnvVariable(name=name, value=value) for name, value in server.env])
+                for server in servers])
+            watcher = asyncio.ensure_future(_watch_stop(stopped)) if stopped is not None else None
+            asking = asyncio.ensure_future(connection.prompt(
+                session_id=session.session_id, prompt=[schema.TextContentBlock(type='text', text=prompt)]))
+            try:
+                done, _pending = await asyncio.wait({asking, *({watcher} if watcher else ())},
+                                                    return_when=asyncio.FIRST_COMPLETED)
+                if asking not in done:
+                    try:
+                        await connection.cancel(session_id=session.session_id)
+                    except Exception:
+                        pass
+                    raise AcpError('stopped')
+                return asking.result()
+            finally:
+                for task in (asking, watcher):
+                    if task is not None and not task.done():
+                        task.cancel()
+        try:
+            result = await asyncio.wait_for(converse(), timeout)
+        except asyncio.TimeoutError:
+            raise AcpError('timeout') from None
+        except AcpError:
+            raise
+        except acp.RequestError as exc:
+            raise AcpError('agent_error', str(getattr(exc, 'code', '') or '')) from None
+        except (ConnectionError, EOFError, OSError) as exc:
+            raise AcpError('closed', type(exc).__name__) from None
+        turn.stop_reason = getattr(result, 'stop_reason', None) or ''
+        meta = getattr(result, 'field_meta', None)
+        turn.meta = dict(meta) if isinstance(meta, dict) else {}
+        return turn
+    finally:
+        try:
+            await process_context.__aexit__(None, None, None)
+        except Exception:
+            pass
+
+
+def run_turn(command, args=(), *, cwd, env, prompt, decide, servers=(), auth_method=None, timeout, stopped=None):
+    """Run one prompt turn with the agent started by ``command`` and return its ``Turn``.
+
+    ``decide(call)`` receives ``{'title', 'kind', 'input'}`` for each permission
+    request and returns True to allow that one call.  ``stopped`` is an optional
+    ``() -> bool`` polled while the turn runs.  Raises ``AcpError`` when no
+    result was produced.  Must not be called from a running event loop.
+    """
+    if not isinstance(prompt, str) or not prompt:
+        raise ValueError('prompt')
+    if not callable(decide):
+        raise ValueError('decide')
+    return asyncio.run(_run(command, tuple(args), cwd, env, prompt, tuple(servers), decide, auth_method, timeout, stopped))

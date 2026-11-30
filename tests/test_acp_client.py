@@ -1,0 +1,104 @@
+"""The ACP client's per-call decisions and bounded turn, against a scripted agent (#1404)."""
+import json
+import sys
+import tempfile
+import time
+import unittest
+from pathlib import Path
+
+try:
+    import acp  # noqa: F401
+except ImportError:  # the SDK is a declared dependency; an environment without it skips
+    acp = None
+
+from personal_agent.acp_client import AcpError, McpServer, run_turn
+
+FAKE_AGENT = str(Path(__file__).parent / 'fixtures' / 'acp_fake_agent.py')
+
+
+@unittest.skipIf(acp is None, 'agent-client-protocol is not installed')
+class AcpClientTurn(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.cwd = Path(self.tmp.name)
+        self.log = self.cwd / 'agent.log'
+
+    def turn(self, prompt, decide=lambda call: False, mode='', **options):
+        options.setdefault('auth_method', 'cached_token')
+        options.setdefault('timeout', 30)
+        return run_turn(sys.executable, (FAKE_AGENT, str(self.log), mode), cwd=self.cwd, env={'PATH': '/usr/bin:/bin'},
+                        prompt=prompt, decide=decide, **options)
+
+    def events(self, name=None):
+        rows = [json.loads(line) for line in self.log.read_text(encoding='utf-8').splitlines()] if self.log.exists() else []
+        return [row for row in rows if name is None or row['event'] == name]
+
+    def test_a_turn_returns_the_agents_text_result_metadata_and_declares_no_client_capability(self):
+        server = McpServer('bridge', '/runtime/python', ('-m', 'bridge'), (('TOKEN_FILE', '/runtime/token'),))
+        turn = self.turn('say done', servers=(server,))
+        self.assertEqual((turn.text, turn.stop_reason), ('working. done', 'end_turn'))
+        self.assertEqual(turn.meta, {'modelId': 'fake-model', 'usage': {'inputTokens': 3}})
+        self.assertEqual((turn.decisions, turn.tool_calls), ([], []))
+        [started] = self.events('initialize')
+        self.assertEqual((started['fs_read'], started['fs_write'], started['terminal']), (False, False, False))
+        self.assertEqual(self.events('authenticate'), [{'event': 'authenticate', 'method': 'cached_token'}])
+        [session] = self.events('new_session')
+        self.assertEqual(session['servers'], [['bridge', '/runtime/python', ['-m', 'bridge'], [['TOKEN_FILE', '/runtime/token']]]])
+        self.assertEqual(Path(session['cwd']).resolve(), self.cwd.resolve())
+
+    def test_an_allowed_call_selects_allow_once_and_the_decision_sees_the_call(self):
+        seen = []
+        turn = self.turn('use the tool', decide=lambda call: seen.append(call) or True)
+        self.assertEqual(seen, [{'title': 'probe__write', 'kind': 'other', 'input': {'path': 'note.txt', 'text': 'hi'}}])
+        self.assertEqual(self.events('permission'), [{'event': 'permission', 'outcome': 'selected', 'option': 'allow-once'}])
+        self.assertEqual(len(self.events('tool_ran')), 1)
+        self.assertEqual(turn.decisions, [{'title': 'probe__write', 'input': {'path': 'note.txt', 'text': 'hi'},
+                                           'allowed': True, 'selected': 'allow_once'}])
+        self.assertEqual(turn.tool_calls, [{'id': 'call-1', 'title': 'probe__write', 'status': 'completed'}])
+        self.assertTrue(turn.text.endswith('ran'))
+
+    def test_a_refused_call_selects_reject_once_and_the_tool_does_not_run(self):
+        for decide in (lambda call: False, lambda call: 'yes', lambda call: 1 / 0):
+            with self.subTest(decide=decide):
+                self.log.unlink(missing_ok=True)
+                turn = self.turn('use the tool', decide=decide)
+                self.assertEqual(self.events('permission'), [{'event': 'permission', 'outcome': 'selected', 'option': 'reject-once'}])
+                self.assertEqual(self.events('tool_ran'), [])
+                self.assertEqual((turn.decisions[0]['allowed'], turn.decisions[0]['selected']), (False, 'reject_once'))
+                self.assertTrue(turn.text.endswith('refused'))
+
+    def test_a_standing_option_is_never_selected_even_for_an_allowed_call(self):
+        turn = self.turn('standing-only', decide=lambda call: True)
+        self.assertEqual(self.events('permission'), [{'event': 'permission', 'outcome': 'cancelled', 'option': None}])
+        self.assertEqual(self.events('tool_ran'), [])
+        self.assertEqual((turn.decisions[0]['allowed'], turn.decisions[0]['selected']), (False, 'cancelled'))
+        self.log.unlink()
+        self.turn('standing-only', decide=lambda call: False)
+        self.assertEqual(self.events('permission'), [{'event': 'permission', 'outcome': 'cancelled', 'option': None}])
+
+    def test_a_sign_in_method_the_agent_does_not_offer_is_refused_before_any_session(self):
+        with self.assertRaises(AcpError) as failed:
+            self.turn('say done', mode='no-auth')
+        self.assertEqual(failed.exception.code, 'auth')
+        self.assertEqual((self.events('new_session'), self.events('prompt')), ([], []))
+
+    def test_a_turn_past_its_time_or_stopped_by_the_owner_ends_and_closes_the_agent(self):
+        started = time.monotonic()
+        with self.assertRaises(AcpError) as failed:
+            self.turn('hang', timeout=1.5)
+        self.assertEqual(failed.exception.code, 'timeout')
+        deadline = time.monotonic() + 3
+        with self.assertRaises(AcpError) as failed:
+            self.turn('hang', stopped=lambda: time.monotonic() > deadline - 2)
+        self.assertEqual(failed.exception.code, 'stopped')
+        self.assertLess(time.monotonic() - started, 20)
+
+    def test_a_command_that_cannot_start_is_unavailable(self):
+        with self.assertRaises(AcpError) as failed:
+            run_turn(str(self.cwd / 'missing-agent'), cwd=self.cwd, env={}, prompt='x', decide=lambda call: False, timeout=5)
+        self.assertEqual(failed.exception.code, 'unavailable')
+
+
+if __name__ == '__main__':
+    unittest.main()
