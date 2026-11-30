@@ -399,6 +399,28 @@ class CodePayments(Mode, unittest.TestCase):
             self.assertTrue(result['effects'])
             self.assert_receipt(self.work, 'code_run')
 
+    def test_a_host_a_saved_state_once_held_keeps_the_mode(self):
+        """#1372: live 2026-11-30, the connection's own host became a state-retired mark and every order asked again."""
+        self.service = AgentService(self.store)
+        self.switch(True)
+        self.save(money=True)
+        self.store.retire_secret_values([prior.HOST], origin='state')
+        process, result = self.run_change(self.service.browser_approvals_for(self.store.job(self.work)))
+        self.assertEqual([item['allow'] for item in process.decisions], [True])
+        self.assertTrue(result['effects'])
+        self.assert_receipt(self.work, 'code_run')
+        self.assertIsNone(self.service._browser_request(self.work))
+
+    def test_a_retired_credential_in_the_label_still_asks(self):
+        """#1372 negative: a credential mark (not a state one) in the request keeps the mode out."""
+        self.service = AgentService(self.store)
+        self.switch(True)
+        self.save(money=True)
+        self.store.retire_secret_values([prior.HOST], origin='credential')
+        process, _result = self.run_change(self.service.browser_approvals_for(self.store.job(self.work)))
+        self.assertEqual([item['allow'] for item in process.decisions], [False])
+        self.assertEqual(self.receipts(self.work), [])
+
     def test_off_before_code_dispatch_refuses_without_a_receipt(self):
         self.service = AgentService(self.store)
         self.switch(True)
