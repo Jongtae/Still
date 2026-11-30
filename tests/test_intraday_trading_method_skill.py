@@ -49,7 +49,7 @@ class IntradayMethodContent(unittest.TestCase):
         self.assertEqual((record['status'], record['licence']), (['supported_as_is'], 'AGPL-3.0-only'))
         self.assertEqual(sorted(record['files']), ['SKILL.md', GATE], 'text only: no scripts Still would refuse')
         frontmatter, _body = parse_frontmatter(self.text)
-        self.assertEqual(frontmatter['metadata']['version'], '5')
+        self.assertEqual(frontmatter['metadata']['version'], '6')
         listed = {row['name']: row for row in reference_skills()}
         # #1291: pinned to one exact commit and its content digest.
         self.assertRegex(listed[NAME]['address'], rf'^github\.com/{REPO}/tree/[0-9a-f]{{40}}/skills/{NAME}$')
@@ -111,6 +111,23 @@ class IntradayMethodContent(unittest.TestCase):
                        'Do not treat them as a lead on the next bars'):
             self.assertIn(phrase, regime)
         self.assertNotIn('the index or index future', self.text)
+
+    def test_an_opening_range_breakout_for_stocks_in_play_with_its_source_and_limits(self):
+        # #1377: a steadily rising stock never pulled back to EMA(20), so the only method gave no entry.
+        signals = self.text[self.text.index('## 6. Signals by method'):self.text.index('## 7. Entries')]
+        for phrase in ('**Opening-range breakout (stocks in play only):**', 'SSRN 4729284', 'It has not been tested on any other exchange',
+                       'first 5-minute bar', 'previous 14 sessions', 'at least 1, that is, at least its usual opening volume', 'otherwise there is no trade',
+                       'once per stock per day'):
+            self.assertIn(phrase, signals)
+        entries = self.text[self.text.index('## 7. Entries'):self.text.index('## 8. Exits')]
+        self.assertIn('anchor + 0.1 × the 14-day daily ATR', entries)
+        self.assertIn('do not enter that stock again that day', entries)
+        exits = self.text[self.text.index('## 8. Exits'):self.text.index('## 9.')]
+        for phrase in ('0.1 × the 14-day daily ATR from the fill', 'or the owner\'s stop if that is closer', 'no take profit',
+                       'half the stop distance or more'):
+            self.assertIn(phrase, exits)
+        self.assertIn('| Any day, for an allowed stock that is in play (section 6) |', self.text)
+        self.assertIn('Never use a market order to enter.', entries)
 
     def test_the_gate_pins_maintained_packages_that_fit_code_run(self):
         # #1348: code_run accepts only name==version, so every named package carries its version.
