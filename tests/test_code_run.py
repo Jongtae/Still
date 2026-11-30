@@ -113,11 +113,47 @@ class Arguments(unittest.TestCase):
         self.assertEqual(packages, ['a==1.0', 'b==2'])
         self.assertEqual(seconds, code_run.MAX_SECONDS)
 
+    def refusal(self, hosts):
+        with self.assertRaises(CodeRunError) as caught:
+            code_run._arguments({'code': 'print(1)', 'hosts': hosts})
+        self.assertEqual(caught.exception.code, 'code_run_argument_invalid')
+        return str(caught.exception)
+
+    def test_a_host_refusal_names_each_rejected_host_its_reason_and_the_form(self):
+        # #1383: a worker retried unchanged because the refusal did not say which host failed or why.
+        text = self.refusal('api.example.com, 10.0.0.1, printer.local, https://data.example.org/v1')
+        for part in ('10.0.0.1 (IP 주소)', 'printer.local (설정에 등록하지 않은 사내 이름)',
+                     'https://data.example.org/v1 (형식 오류)', 'api.example.com:9443'):
+            self.assertIn(part, text)
+        self.assertNotIn('api.example.com (', text)
+        for host in ('[::1]:8443', '::1'):
+            self.assertIn('(IP 주소)', self.refusal(host))
+        for host in ('api.example.com:0', 'api.example.com:09443', 'api.example.com:70000'):
+            self.assertIn(f'{host} (형식 오류)', self.refusal(host))
+        self.assertIn('호스트가 17개', self.refusal(','.join(f'h{i}.example.com' for i in range(17))))
+
+    def test_a_host_may_name_a_port(self):
+        # #1383: secret sets and the sandbox runtime take name:port; only this argument refused it.
+        hosts = code_run._arguments({'code': 'print(1)', 'hosts': 'api.example.com:9443'})[2]
+        self.assertEqual(hosts, ['api.example.com:9443'])
+
     def test_private_roots_cover_the_owner_home(self):
         self.assertIn(os.path.realpath(os.path.expanduser('~')), code_run.private_roots())
 
 
 class RequestPolicy(unittest.TestCase):
+    def test_a_named_port_limits_reads_to_that_port(self):
+        process = FakeProcess(requests=[
+            {'method': 'GET', 'host': 'api.example.com:9443', 'port': 9443, 'path': '/'},
+            {'method': 'GET', 'host': 'api.example.com:8443', 'port': 8443, 'path': '/'},
+            {'method': 'GET', 'host': 'plain.example.com', 'port': 80, 'path': '/'},
+            {'method': 'GET', 'host': 'plain.example.com', 'port': 443, 'path': '/'},
+            {'method': 'POST', 'host': 'api.example.com:9443', 'port': 9443, 'path': '/'}],
+            result={'stdout': '', 'stderr': ''})
+        with mock.patch('personal_agent.current_context.redact_known_secrets', lambda store, text: text):
+            runner(process).run({'code': 'print(1)', 'hosts': 'api.example.com:9443, plain.example.com:80'})
+        self.assertEqual([item['allow'] for item in process.decisions], [True, False, True, False, False])
+
     def test_reads_to_declared_hosts_only(self):
         process = FakeProcess(requests=[
             {'method': 'GET', 'host': 'api.example.com', 'path': '/v1/items'},

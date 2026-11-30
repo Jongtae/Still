@@ -407,6 +407,34 @@ class Storage(unittest.TestCase):
             self.runner(FakeProcess()).run({'code': 'print(1)', 'secrets': 'missing-set'})
         self.assertEqual((caught.exception.code, caught.exception.requires), ('needs_setup', 'api-slot:missing-set'))
 
+    def test_an_unknown_set_refusal_lists_the_code_sets_by_name_only(self):
+        # #1383: a worker guessed set names; the refusal lists the ones a code run can name, or says none.
+        for slot_name in list(api_requests.slots(self.store)):
+            api_requests.remove_slot(self.store, slot_name)
+        with self.assertRaises(CodeRunError) as caught:
+            self.runner(FakeProcess()).run({'code': 'print(1)', 'secrets': 'missing-set'})
+        self.assertIn('하나도 없어요', str(caught.exception))
+        self.save()
+        api_requests.save_slot(self.store, 'plain-api', ['api.example.com'], 'plain-api-key-value', encrypted=True)
+        with self.assertRaises(CodeRunError) as caught:
+            self.runner(FakeProcess()).run({'code': 'print(1)', 'secrets': 'plain-api'})
+        text = str(caught.exception)
+        self.assertIn('지금 있는 코드 실행용 묶음: example-broker.', text)
+        for value in (*VALUES.values(), 'plain-api-key-value'):
+            self.assertNotIn(value, text)
+
+    def test_a_port_named_on_a_set_host_keeps_its_reviewed_reads(self):
+        api_requests.save_slot(self.store, 'bare-set', ['api.example.com'], {'APP_KEY': VALUES['APP_KEY']}, note='',
+                               money=True, encrypted=True,
+                               code={'fields': [{'name': 'APP_KEY', 'label': 'k', 'use': 'in_code'}],
+                                     'reads': ['POST api.example.com/oauth2/token']})
+        process = FakeProcess(requests=[
+            {'method': 'POST', 'host': 'api.example.com:9443', 'port': 9443, 'path': '/oauth2/token'}],
+            result={'stdout': '', 'stderr': ''})
+        self.runner(process).run({'code': 'print(1)', 'hosts': 'api.example.com:9443', 'secrets': 'bare-set'})
+        self.assertEqual([item['allow'] for item in process.decisions], [True])
+        self.assertEqual(process.config['allowedDomains'], ['api.example.com'])
+
 
 class FakeApprovals:
     """The Work's per-action approval surface: ``consume`` a granted binding once, ``request`` records the ask."""

@@ -314,6 +314,22 @@ def _ip_literal(host):
     return True
 
 
+def _host_problem(host, declared):
+    """Why a run may not name ``host`` (``name[:port]``), or None; worded for the refusal (#1383)."""
+    from .api_requests import public_host
+    name = _hostname(host)
+    if _ip_literal(host.strip('[]')) or _ip_literal(name.strip('[]')):
+        return 'IP 주소'
+    port = host[len(name) + 1:]
+    # The sandbox runtime takes a port of 1-65535 with no leading zero.
+    if not HOST.match(name) or (name != host and (port.startswith('0') or int(port) > 65535)):
+        return '형식 오류'
+    # #209: an intranet host the owner declared in Settings may have a private name.
+    if not (public_host(name) or declared(host)):
+        return '설정에 등록하지 않은 사내 이름'
+    return None
+
+
 def _arguments(args, declared=lambda host: False):
     code = args.get('code')
     if not isinstance(code, str) or not code.strip() or len(code.encode()) > MAX_CODE_BYTES:
@@ -335,12 +351,14 @@ def _arguments(args, declared=lambda host: False):
     if isinstance(hosts, str):
         hosts = [part for part in re.split(r'[\s,]+', hosts) if part]
     hosts = sorted({_host(item) for item in hosts if isinstance(item, str)})
-    from .api_requests import public_host
-    # #209: an intranet host the owner declared in Settings may have a private name.
-    if len(hosts) > MAX_HOSTS or not all(HOST.match(item) and not _ip_literal(item) and (public_host(item) or declared(item))
-                                         for item in hosts):
-        raise CodeRunError('접속할 호스트는 공개 도메인 이름이나 설정에 등록한 사내 주소로 16개까지 주세요.',
-                           'code_run_argument_invalid')
+    # #1383: a worker retried unchanged; say which host is wrong and why, and the accepted form.
+    problems = [f'{host[:60]} ({why})' for host in hosts if (why := _host_problem(host, declared))][:3]
+    if len(hosts) > MAX_HOSTS:
+        problems.append(f'호스트가 {len(hosts)}개')
+    if problems:
+        raise CodeRunError(f"접속할 호스트를 받을 수 없어요: {', '.join(problems)}. https://나 경로 없이 도메인 이름[:포트]로"
+                           ' (예: api.example.com, api.example.com:9443) 16개까지 주세요. 공개 도메인 이름이나'
+                           ' 설정에 등록한 사내 주소만 됩니다.', 'code_run_argument_invalid')
     # #1470: the AI's declaration is not authority: every state-changing request needs the owner's
     # approval of exactly it (#1456), whatever the run declared.
     effect = args.get('effect') or 'read'
@@ -586,8 +604,12 @@ class CodeRunner:
         for name in names:
             slot = current.get(name)
             if slot is None or slot.get('kind') != CODE_KIND:
-                raise CodeRunError(f"코드 실행용 비밀값 묶음 '{name}'이 없어요. 먼저 연결을 준비해 주세요.", 'needs_setup',
-                                   requires=f'api-slot:{name}')
+                # #1383: a worker guessed set names; list the ones that exist (names only).
+                existing = sorted(key for key, value in current.items() if value.get('kind') == CODE_KIND)
+                listed = ', '.join(existing[:20]) + (f' 외 {len(existing) - 20}개' if len(existing) > 20 else '')
+                known = f'지금 있는 코드 실행용 묶음: {listed}.' if existing else '지금 설정된 코드 실행용 묶음은 하나도 없어요.'
+                raise CodeRunError(f"코드 실행용 비밀값 묶음 '{name}'이 없어요. {known} 필요한 묶음이 없으면 먼저 연결을 준비해 주세요.",
+                                   'needs_setup', requires=f'api-slot:{name}')
             try:
                 values, _finish = ApiCredentials(self.store).resolve(name, slot)
             except ValueError:
@@ -603,7 +625,8 @@ class CodeRunner:
             for host in slot['hosts']:
                 set_hosts.setdefault(_host(host), set()).update(slot['reads'])
                 self._owners.setdefault(_host(host), []).append((name, slot))
-        if plain and set(hosts) - set(set_hosts):
+        # A port named on a set's bare host is still that set's host.
+        if plain and any(host not in set_hosts and _hostname(host) not in set_hosts for host in hosts):
             raise CodeRunError('코드 안에서 직접 쓰는 비밀값이 있는 실행은 그 묶음의 호스트에만 접속할 수 있어요.',
                                'code_run_argument_invalid')
         return masked, plain, set_hosts
@@ -674,7 +697,8 @@ class CodeRunner:
                     return self._result(code, packages, hosts, setup, requests, names, failed='install')
                 prefix = ['.venv/bin/python', '-I']
             command = prefix + (['-c', LAUNCHER] if libraries else ['main.py'])
-            policy = {**{host: set() for host in hosts}, **set_hosts}
+            # A set's bare host covers every port; a ported entry beside it would hide its reviewed reads.
+            policy = {**{host: set() for host in hosts if _hostname(host) not in set_hosts}, **set_hosts}
             self._state_before = {}
             states = self._load_states(names, workdir, plain)
             download_options = {}
@@ -1109,7 +1133,9 @@ class CodeRunner:
         # A host named without a port covers every port of that host, as in sandbox-runtime's
         # allowedDomains (live: an API served on :9443 under a set listing the bare host).
         if host not in policy:
-            host = _hostname(host)
+            # The runner omits a default port (80) from the host, which the run itself may have named.
+            explicit = f'{name}:{port}'
+            host = explicit if explicit in policy and explicit not in self._owners else _hostname(host)
         if host not in policy:
             return False, f'host not allowed in this run; allowed: {", ".join(sorted(policy)) or "none"}'
         if method in READ_METHODS or f"{method} {host}{message.get('path') or '/'}" in policy[host]:
