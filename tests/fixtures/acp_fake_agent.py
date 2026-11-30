@@ -62,6 +62,12 @@ class Agent:
             # A process of its own, as an MCP server or a shell command would be.
             child = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(600)'])
             log(event='child', pid=child.pid)
+        if 'keeps-talking' in text:
+            # A long turn that is not silent.
+            for _ in range(8):
+                await self.connection.session_update(session_id, schema.AgentMessageChunk(
+                    session_update='agent_message_chunk', content=schema.TextContentBlock(type='text', text='.')))
+                await asyncio.sleep(0.3)
         if 'hang' in text:
             await asyncio.sleep(3600)
         if text.startswith('The tool call you just made was refused'):

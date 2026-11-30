@@ -206,6 +206,18 @@ class AcpClientTurn(unittest.TestCase):
                 self.assertEqual(self.events('tool_ran'), [])
                 self.assertEqual([row for row in self.events('permission') if row['option'] == 'allow-once'], [])
 
+    def test_a_silent_agent_ends_as_idle_long_before_the_turns_whole_time(self):
+        started = time.monotonic()
+        with self.assertRaises(AcpError) as failed:
+            self.turn('hang', timeout=120, idle_timeout=1)
+        self.assertEqual(failed.exception.code, 'idle')
+        self.assertLess(time.monotonic() - started, 15)
+        # A long turn that keeps sending events is not silent, and neither is the time Still
+        # itself takes to answer the agent's permission request.
+        self.assertEqual(self.turn('keeps-talking say done', timeout=120, idle_timeout=1).stop_reason, 'end_turn')
+        turn = self.turn('use the tool', decide=lambda call: time.sleep(2.5) or True, timeout=120, idle_timeout=1)
+        self.assertEqual((turn.stop_reason, turn.decisions[0]['selected']), ('end_turn', 'allow_once'))
+
     def test_a_command_that_cannot_start_is_unavailable(self):
         with self.assertRaises(AcpError) as failed:
             run_turn(str(self.cwd / 'missing-agent'), cwd=self.cwd, env={}, prompt='x', decide=lambda call: False, timeout=5)

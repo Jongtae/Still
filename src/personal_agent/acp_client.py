@@ -90,6 +90,18 @@ class _Client:
 
     def __init__(self, decide, turn, over):
         self._decide, self._turn, self._calls, self._over = decide, turn, {}, over
+        #: When the agent was last heard from, and how many of its requests Still is still answering
+        #: (time Still spends deciding is not the agent's silence).
+        self.heard, self.answering = None, 0
+
+    def _touch(self):
+        self.heard = asyncio.get_running_loop().time()
+
+    def silent_for(self):
+        """Seconds since the agent last sent anything; 0 while a request of its own awaits Still's answer."""
+        if self.answering or self.heard is None:
+            return 0.0
+        return asyncio.get_running_loop().time() - self.heard
 
     async def _decision(self, call):
         """``decide(call) is True``, computed off the event loop.
@@ -124,9 +136,14 @@ class _Client:
         from acp import schema
         call = {'title': getattr(tool_call, 'title', None) or '', 'kind': getattr(tool_call, 'kind', None) or '',
                 'input': getattr(tool_call, 'raw_input', None)}
-        # An answer that arrives after the turn ended (its time ran out, or the owner stopped
-        # it) grants nothing.
-        allowed = await self._decision(call) and not self._over()
+        self.answering += 1
+        try:
+            # An answer that arrives after the turn ended (its time ran out, or the owner stopped
+            # it) grants nothing.
+            allowed = await self._decision(call) and not self._over()
+        finally:
+            self.answering -= 1
+            self._touch()
         chosen = _option(options or (), ALLOW_ONCE if allowed else REJECT_ONCE)
         self._turn.decisions.append({'title': call['title'], 'input': call['input'], 'allowed': allowed and chosen is not None,
                                      'selected': getattr(chosen, 'kind', None) or 'cancelled'})
@@ -135,6 +152,7 @@ class _Client:
         return schema.RequestPermissionResponse(outcome=schema.AllowedOutcome(outcome='selected', option_id=chosen.option_id))
 
     async def session_update(self, session_id, update, **_kwargs):
+        self._touch()
         kind = getattr(update, 'session_update', None)
         if kind == 'agent_message_chunk':
             text = getattr(getattr(update, 'content', None), 'text', None)
@@ -150,15 +168,22 @@ class _Client:
             row['status'] = getattr(update, 'status', None) or row['status']
 
     async def ext_notification(self, method, params):
-        return None  # vendor notifications carry nothing this client acts on
+        self._touch()
+        return None  # vendor notifications carry nothing this client acts on, but they are a sign of life
 
     async def ext_method(self, method, params):
+        self._touch()
         return {}
 
 
 async def _watch_stop(stopped):
     while not stopped():
         await asyncio.sleep(STOP_POLL_SECONDS)
+
+
+async def _watch_silence(client, limit):
+    while client.silent_for() <= limit:
+        await asyncio.sleep(min(1.0, max(0.05, limit / 4)))
 
 
 def _group_alive(pid):
@@ -208,7 +233,8 @@ async def _end_tree(process, graceful):
         pass
 
 
-async def _run(command, args, cwd, env, prompt, servers, decide, auth_method, timeout, stopped, session_meta):
+async def _run(command, args, cwd, env, prompt, servers, decide, auth_method, timeout, stopped, session_meta,
+               idle_timeout):
     import acp
     from acp import schema
     if stopped is not None and stopped():
@@ -223,7 +249,9 @@ async def _run(command, args, cwd, env, prompt, servers, decide, auth_method, ti
     except (OSError, ValueError) as exc:
         raise AcpError('unavailable', type(exc).__name__) from None
     ended = []
-    connection = acp.connect_to_agent(_Client(decide, turn, lambda: bool(ended)), process.stdin, process.stdout)
+    client = _Client(decide, turn, lambda: bool(ended))
+    client._touch()  # the launch counts as the first sign of life
+    connection = acp.connect_to_agent(client, process.stdin, process.stdout)
     sessions = []
     finished = False
 
@@ -267,9 +295,10 @@ async def _run(command, args, cwd, env, prompt, servers, decide, auth_method, ti
 
     # The owner's stop is watched for the whole turn, setup included, and wins a tie with a result.
     watcher = asyncio.ensure_future(_watch_stop(stopped)) if stopped is not None else None
+    silence = asyncio.ensure_future(_watch_silence(client, idle_timeout)) if idle_timeout else None
     talking = asyncio.ensure_future(converse())
     try:
-        done, _pending = await asyncio.wait({talking, *({watcher} if watcher else ())}, timeout=timeout,
+        done, _pending = await asyncio.wait({talking, *(task for task in (watcher, silence) if task)}, timeout=timeout,
                                             return_when=asyncio.FIRST_COMPLETED)
         # Asked once more here: a stop set while the result was arriving is still a stop,
         # whether or not the poll had come round to it.
@@ -278,9 +307,11 @@ async def _run(command, args, cwd, env, prompt, servers, decide, auth_method, ti
             await end_session()
             raise AcpError('stopped')
         if talking not in done:
-            ended.append('timeout')
+            # Nothing heard from the agent for ``idle_timeout``, or the turn's whole time is up.
+            code = 'idle' if silence is not None and silence.done() else 'timeout'
+            ended.append(code)
             await end_session()
-            raise AcpError('timeout')
+            raise AcpError(code)
         try:
             result = talking.result()
         except AcpError:
@@ -295,10 +326,10 @@ async def _run(command, args, cwd, env, prompt, servers, decide, auth_method, ti
         finished = True
         return turn
     finally:
-        for task in (talking, watcher):
+        for task in (talking, watcher, silence):
             if task is not None and not task.done():
                 task.cancel()
-        await asyncio.gather(talking, *((watcher,) if watcher else ()), return_exceptions=True)
+        await asyncio.gather(talking, *(task for task in (watcher, silence) if task), return_exceptions=True)
         try:
             await asyncio.wait_for(connection.close(), EXIT_GRACE_SECONDS)
         except Exception:
@@ -307,13 +338,15 @@ async def _run(command, args, cwd, env, prompt, servers, decide, auth_method, ti
 
 
 def run_turn(command, args=(), *, cwd, env, prompt, decide, servers=(), auth_method=None, timeout, stopped=None,
-             session_meta=None):
+             session_meta=None, idle_timeout=None):
     """Run one prompt turn with the agent started by ``command`` and return its ``Turn``.
 
     ``decide(call)`` receives ``{'title', 'kind', 'input'}`` for each permission
     request and returns True to allow that one call.  ``stopped`` is an optional
     ``() -> bool`` polled while the turn runs.  ``session_meta`` is the agent's
-    own ``session/new`` ``_meta`` options, passed through as given.  Raises
+    own ``session/new`` ``_meta`` options, passed through as given.  ``idle_timeout``
+    ends the turn as ``idle`` when the agent has sent nothing for that many seconds
+    (time spent answering its own permission request does not count).  Raises
     ``AcpError`` when no result was produced.  Must not be called from a
     running event loop.
     """
@@ -322,4 +355,4 @@ def run_turn(command, args=(), *, cwd, env, prompt, decide, servers=(), auth_met
     if not callable(decide):
         raise ValueError('decide')
     return asyncio.run(_run(command, tuple(args), cwd, env, prompt, tuple(servers), decide, auth_method, timeout, stopped,
-                            session_meta))
+                            session_meta, idle_timeout))
