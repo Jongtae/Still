@@ -935,7 +935,7 @@ function renderFileAccess(settings){const box=$('file-access-scope');if(!box)ret
  restoreFocus(box,focused);}
 // Settings › AI shows Main AI and Judgment AI as peer roles; following is a preference. Changing either happens in a <dialog> whose order is fixed;
 // nothing re-sorts. Rendering calls no model and runs no CLI; only the owner's explicit actions call the server.
-const MAIN_AI_GROUPS=[['구독',['codex','claude-code']],['API',['openai','anthropic','openrouter','xai']]];
+const MAIN_AI_GROUPS=[['구독',['codex','claude-code','grok']],['API',['openai','anthropic','openrouter','xai']]];
 let aiSettings=null,aiChoice='',aiKeyEditing='',aiKeyRemoving='',aiNotice=null;const aiModelDraft={};
 function aiDate(value){return value?TIME_DAY.format(new Date(value*1000)):'';}
 function focusKey(node,key){node.dataset.focusKey=key;return node;}
@@ -1174,8 +1174,8 @@ const ENGINE_LOGIN_TEXT={'signed-in':'로그인 확인됨','signed-out':'로그�
 // A CLI that is installed but not selected: "사용 가능" only when a login was
 // actually observed; an unchecked or failed check is never shown as usable.
 const ENGINE_IDLE_STATE={'signed-in':['사용 가능','neutral'],'sidecar':['사용 가능','neutral'],'signed-out':['로그인 안 됨','attention'],'unknown':['확인 필요','attention'],'unchecked':['로그인 확인 전','neutral'],'token-saved':['로그인 확인 전','neutral']};
-const ENGINE_LOGIN_COMMAND={'claude-code':'claude setup-token','codex':'codex login'};
-const ENGINE_LOGIN_HELP={'claude-code':'터미널에서 `claude setup-token`을 실행하고, 표시된 토큰을 아래 Claude Code 토큰 칸에 붙여 넣으세요.','codex':'터미널에서 `codex login`을 실행해 로그인하세요.'};
+const ENGINE_LOGIN_COMMAND={'claude-code':'claude setup-token','codex':'codex login','grok':'grok login'};
+const ENGINE_LOGIN_HELP={'claude-code':'터미널에서 `claude setup-token`을 실행하고, 표시된 토큰을 아래 Claude Code 토큰 칸에 붙여 넣으세요.','codex':'터미널에서 `codex login`을 실행해 로그인하세요.','grok':'터미널에서 `grok login`을 실행해 로그인하세요.'};
 // Claude Code runs in an empty per-turn home, so it signs in with the
 // long-lived token from `claude setup-token` (#571). The token is sent once to
 // Still's local secret store and never shown back.

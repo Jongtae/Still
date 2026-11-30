@@ -20,7 +20,7 @@ class SubscriptionEngineTests(unittest.TestCase):
 
     def test_discovery_never_reads_or_reports_credentials(self):
         engines=self.service.settings()['subscription_engines']['engines']
-        self.assertEqual([(e['id'],e['installed']) for e in engines],[('codex',True),('claude-code',False)])
+        self.assertEqual([(e['id'],e['installed']) for e in engines],[('codex',True),('claude-code',False),('grok',False)])
         self.assertNotIn('token',str(engines).lower())
 
     def test_connect_requires_installed_cli_and_owner_login_confirmation(self):

@@ -32,7 +32,7 @@ import time
 
 from .providers import validate_model
 
-SUBSCRIPTION_ROUTES = ('codex', 'claude-code')
+SUBSCRIPTION_ROUTES = ('codex', 'claude-code', 'grok')
 #: API routes offered in the chooser.  Ollama/local is deliberately absent
 #: (owner decision 2026-09-26); an existing Ollama config still renders.
 API_ROUTES = {
@@ -51,8 +51,9 @@ API_ROUTES = {
 }
 #: The chooser order.  Fixed: switching never re-sorts it (AC2).
 CHOOSER_ORDER = (*SUBSCRIPTION_ROUTES, *API_ROUTES)
-ENGINE_NAMES = {'codex': 'Codex', 'claude-code': 'Claude Code'}
-ENGINE_DESTINATIONS = {'codex': msg('decision_routes.openai_codex_subscription_account'), 'claude-code': msg('decision_routes.anthropic_claude_code_subscription_account')}
+ENGINE_NAMES = {'codex': 'Codex', 'claude-code': 'Claude Code', 'grok': 'Grok'}
+ENGINE_DESTINATIONS = {'codex': msg('decision_routes.openai_codex_subscription_account'), 'claude-code': msg('decision_routes.anthropic_claude_code_subscription_account'),
+                      'grok': msg('decision_routes.xai_grok_subscription_account')}
 KEY_META = 'api_keys'
 MIGRATED = 'api_keys_migrated'
 CHECKS = 'main_ai_checks'
@@ -299,7 +300,9 @@ class MainAiRoutes:
                 login = engine.get('login') or {'state': 'unchecked'}
                 # #211: the engine's cloud provider profile; its destination replaces the subscription account's.
                 clouds = getattr(self.service, 'cloud_engines', None)
-                cloud = clouds.status(route_id) if clouds is not None else None
+                # #1404: only the engines that have cloud provider profiles show that form.
+                from .cloud_engines import ENGINES as CLOUD_ENGINES
+                cloud = clouds.status(route_id) if clouds is not None and route_id in CLOUD_ENGINES else None
                 destination = (cloud.get('destination') or cloud['provider']) if cloud and cloud['provider'] != 'subscription' \
                     else ENGINE_DESTINATIONS[route_id]
                 routes.append({'id': route_id, 'kind': 'subscription', 'name': ENGINE_NAMES[route_id],

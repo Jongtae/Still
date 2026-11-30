@@ -773,6 +773,18 @@
   "ja": "OpenAI（Codex サブスクリプションアカウント）",
   "zh": "OpenAI（Codex 订阅账户）"
  },
+ "decision_routes.xai_grok_subscription_account": {
+  "ko": "xAI (Grok 구독 계정)",
+  "en": "xAI (Grok subscription account)",
+  "ja": "xAI（Grok サブスクリプションアカウント）",
+  "zh": "xAI（Grok 订阅账户）"
+ },
+ "decision_routes.follow_acp_engine_unavailable": {
+  "ko": "이 구독 엔진은 아직 판단 AI로 쓸 수 없습니다. 판단 AI에서 다른 연결을 직접 고르세요.",
+  "en": "This subscription engine cannot be the Judgment AI yet. Choose another connection for the Judgment AI.",
+  "ja": "このサブスクリプションエンジンはまだ判断 AI として使えません。判断 AI では別の接続を選んでください。",
+  "zh": "此订阅引擎暂时不能用作判断 AI。请为判断 AI 选择其他连接。"
+ },
  "settings_orchestrator.not_connected": {
   "ko": "연결 안 됨",
   "en": "Not connected",
@@ -2578,6 +2590,12 @@
   "en": "Run `codex login` in a terminal to sign in.",
   "ja": "ターミナルで `codex login` を実行してログインしてください。",
   "zh": "在终端运行 `codex login` 登录。"
+ },
+ "service.run_grok_login_in_a_terminal": {
+  "ko": "터미널에서 `grok login`을 실행해 로그인하세요.",
+  "en": "Run `grok login` in a terminal to sign in.",
+  "ja": "ターミナルで `grok login` を実行してログインしてください。",
+  "zh": "在终端运行 `grok login` 登录。"
  },
  "service.see_the_full_result_in_the": {
   "ko": "전체 결과는 Still 웹에서 확인하세요.",

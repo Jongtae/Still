@@ -297,6 +297,8 @@ CODEX_INSTRUCTION_FILES_LIMITATION = (msg('decision_routes.codex_instruction_fil
 #: #679: Codex is followable (strict-isolated judgments, 0.153.4 qualified).
 FOLLOW_UNAVAILABLE = {
     'other': msg('decision_routes.follow_model_undefined'),
+    # #1404: an engine run over the Agent Client Protocol has no judgment route yet.
+    'grok': msg('decision_routes.follow_acp_engine_unavailable'),
 }
 ROUTE_NAMES = {'codex': 'Codex', 'claude-code': 'Claude Code', 'openai': 'OpenAI API', 'anthropic': 'Anthropic API',
                'openrouter': 'OpenRouter', 'xai': 'xAI API', 'other': msg('label.other_connection')}
