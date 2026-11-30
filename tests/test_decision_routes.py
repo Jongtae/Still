@@ -191,13 +191,16 @@ class CliRunner:
     """
 
     def __init__(self, judges=None, *, help_text=None, fail=None, logged_in=True, claude_model='claude-fixture-small',
-                 features=CODEX_FEATURES, ignore_disable=(), bundled=None, readable=()):
+                 features=CODEX_FEATURES, ignore_disable=(), bundled=None, refreshed=None, readable=()):
         # By default the engine default and every ranked candidate (#679) judge well.
         self.judges = judges or {None: oracle, **{model: oracle for route in ('codex', 'claude-code')
                                                   for model in RANKED_MODELS[route]}}
         self.help_text, self.fail, self.logged_in, self.claude_model = help_text or {}, fail, logged_in, claude_model
         self.features, self.ignore_disable = features, ignore_disable
         self.bundled = bundled_listing() if bundled is None else bundled
+        # #1406: what the plain, account-refreshing form prints: None follows ``bundled``,
+        # '' fails, an exception is raised.
+        self.refreshed = refreshed
         self.version = 'codex-cli 0.153.4'
         # Paths Codex's own sandbox runner would (wrongly) let a command read.
         self.readable = {Path(path) for path in readable}
@@ -219,8 +222,10 @@ class CliRunner:
             disabled = {argv[i + 1] for i, part in enumerate(argv) if part == '--disable'} - set(self.ignore_disable)
             return done(features_listing(disabled, self.features))
         if argv[1:3] == ['debug', 'models']:
-            assert '--bundled' in argv, 'a plain `codex debug models` rewrites the shared models_cache.json'
-            return done(self.bundled) if self.bundled else done('', 1, 'unknown subcommand')
+            listing = self.bundled if '--bundled' in argv or self.refreshed is None else self.refreshed
+            if isinstance(listing, BaseException):
+                raise listing
+            return done(listing) if listing else done('', 1, 'unknown subcommand')
         if argv[1] == 'sandbox':
             # `codex sandbox ... -P <profile> -- /bin/ls <target>`: the turn
             # directory is readable, anything else is denied unless listed.
@@ -1409,30 +1414,113 @@ class JudgmentModelTests(ServiceFixture):
         self.assertIn('건너뛰어요', effective['text'])
 
     # -- model lists (explicit refresh only) ------------------------------------
-    def test_codex_model_list_uses_only_the_bundled_catalogue_in_an_empty_codex_home(self):
-        service = self.service()
+    def listings(self):
+        return [call for call in self.runner.calls if call['argv'][1:3] == ['debug', 'models']]
+
+    def test_codex_model_list_is_the_refreshed_catalogue_under_the_cli_login_profile(self):
+        """#1406: the account's catalog leads the bundled one; hidden models are not offered."""
+        levels = [{'effort': 'low'}, {'effort': 'ultra'}]
+        refreshed = json.dumps({'models': [
+            {'slug': 'gpt-6.2-sol', 'visibility': 'list', 'priority': 1, 'supported_reasoning_levels': levels},
+            {'slug': 'gpt-5.6-luna', 'visibility': 'list', 'priority': 2, 'supported_reasoning_levels': levels[:1]},
+            {'slug': 'gpt-5.6-terra', 'visibility': 'hide', 'priority': 3}]})
+        service = self.service(runner=CliRunner(refreshed=refreshed))
         service.settings()
         self.assertEqual(self.runner.calls, [], 'opening Settings lists nothing')
         result = service.list_decision_models('codex')
-        self.assertEqual([row['id'] for row in result['models']], ['gpt-5.6-luna', 'gpt-5.6-terra'],
-                         'ranked first, hidden models are not offered')
+        self.assertEqual(result['source'], 'codex debug models')
+        self.assertEqual({row['id']: row['efforts'] for row in result['models']},
+                         {'gpt-5.6-luna': ['low'], 'gpt-6.2-sol': ['low', 'ultra']},
+                         'a ranked model the catalog hides is not offered either')
         self.assertEqual({row['label'] for row in result['models']}, {'목록에 있음(검증 전)'})
-        self.assertEqual(result['models'][0]['efforts'], ['low', 'medium', 'high', 'xhigh', 'max'])
-        listings = [call for call in self.runner.calls if call['argv'][1:3] == ['debug', 'models']]
-        self.assertEqual([call['argv'][1:] for call in listings], [['debug', 'models', '--bundled']])
-        owner_home = str(Path(self.root) / 'codex-home')
-        self.assertTrue(all(call['env']['CODEX_HOME'] != owner_home for call in listings))
-        self.assertFalse((Path(self.root) / 'codex-home' / 'models_cache.json').exists())
+        self.assertEqual([call['argv'][1:] for call in self.listings()],
+                         [['debug', 'models', '-c', 'model_provider="openai"']],
+                         'the provider Still turns use, not one the owner config.toml selects')
+        self.assertEqual(self.listings()[0]['env']['CODEX_HOME'], str(Path(self.root) / 'codex-home'),
+                         'the refresh needs the CLI login; the CLI reads its own profile')
         self.assertIsNone(self.store.config('decision_route'), 'listing never activates')
         self.assertEqual(service.settings()['decision_route']['model_lists']['codex']['models'], result['models'])
 
-    def test_no_code_path_runs_a_plain_codex_debug_models(self):
-        import re
-        source = '\n'.join((Path(__file__).resolve().parents[1] / 'src' / 'personal_agent' / name).read_text()
-                           for name in ('decision_routes.py', 'decision_adapters.py', 'bounded_execution.py',
-                                        'quickstart_service.py', 'main_ai.py'))
-        for match in re.finditer(r"'debug', 'models'([^\]]*)\]", source):
-            self.assertIn("'--bundled'", match.group(1), match.group(0))
+    def test_a_failed_refresh_falls_back_to_the_bundled_catalogue_and_says_so(self):
+        import subprocess
+        from personal_agent.decision_routes import CODEX_CATALOG_ARGUMENTS
+        nothing_visible = json.dumps({'models': [{'slug': 'gpt-9', 'visibility': 'hide'}]})
+        for name, refreshed in (('exit', ''), ('timeout', subprocess.TimeoutExpired('codex', 20)),
+                                ('missing', OSError('gone')), ('unreadable', 'not json'),
+                                ('nothing visible', nothing_visible)):
+            with self.subTest(name):
+                service = self.service(runner=CliRunner(refreshed=refreshed))
+                result = service.list_decision_models('codex')
+                self.assertEqual(result['source'], 'codex debug models --bundled')
+                self.assertEqual([row['id'] for row in result['models']], ['gpt-5.6-luna', 'gpt-5.6-terra'])
+                self.assertEqual([call['argv'][1:] for call in self.listings()],
+                                 [list(CODEX_CATALOG_ARGUMENTS), ['debug', 'models', '--bundled']])
+                bundled = self.listings()[1]
+                self.assertTrue(bundled['env']['CODEX_HOME'] == bundled['env']['HOME'] == bundled['cwd'],
+                                'the bundled dump still runs in an empty CODEX_HOME')
+                self.assertEqual(self.store.config(service.decision_routes.BUNDLED_CACHE)['source'], result['source'])
+
+    def test_the_catalogue_is_read_once_a_day_not_per_request(self):
+        service = self.service()
+        routes = service.decision_routes
+        now = [1_000_000.0]
+        routes.clock = lambda: now[0]
+        for _ in range(3):
+            routes.bundled_models('codex')
+            routes.bundled_efforts('codex')
+        now[0] += routes.CATALOG_SECONDS - 1
+        routes.bundled_models('codex')
+        self.assertEqual(len(self.listings()), 1)
+        now[0] += 1
+        self.runner.refreshed = bundled_listing(('gpt-9',))
+        self.assertEqual(routes.bundled_models('codex'), ['gpt-9'], 'a day later the account is asked again')
+        self.assertEqual(len(self.listings()), 2)
+
+    def test_works_meeting_an_expired_catalogue_together_refresh_it_once(self):
+        import threading
+        runner = CliRunner()
+        entered, release = threading.Event(), threading.Event()
+
+        def slow(argv, **kwargs):
+            if argv[1:3] == ['debug', 'models']:
+                entered.set()
+                release.wait(5)
+            return runner(argv, **kwargs)
+        service = self.service(runner=runner)
+        service.execution_adapter.runner = slow
+        routes, results = service.decision_routes, []
+        threads = [threading.Thread(target=lambda: results.append(routes.bundled_models('codex'))) for _ in range(2)]
+        threads[0].start()
+        self.assertTrue(entered.wait(5))
+        threads[1].start()
+        threads[1].join(0.2)
+        release.set()
+        for thread in threads:
+            thread.join(5)
+        self.assertEqual(results, [['gpt-5.6-terra', 'gpt-5.6-luna']] * 2)
+        self.assertEqual(len(self.listings()), 1)
+
+    def test_a_cloud_profile_gets_only_the_bundled_catalogue(self):
+        """#211/#1406: the account's list is not the cloud provider's, and no subscription call is made."""
+        service = self.service(runner=CliRunner(refreshed=bundled_listing(('gpt-9',))))
+        routes = service.decision_routes
+        self.assertEqual(routes.bundled_models('codex'), ['gpt-9'])
+        service.execution_adapter.cloud = types.SimpleNamespace(provider=lambda engine: 'azure')
+        self.assertEqual(routes.bundled_models('codex'), ['gpt-5.6-terra', 'gpt-5.6-luna'],
+                         'a changed cloud setting reads again')
+        self.assertEqual([call['argv'][1:] for call in self.listings()][1:], [['debug', 'models', '--bundled']])
+
+    def test_qualification_candidates_and_efforts_follow_the_refreshed_catalogue(self):
+        levels = [{'effort': 'low'}]
+        refreshed = json.dumps({'models': [
+            {'slug': 'gpt-6-luna', 'visibility': 'list', 'supported_reasoning_levels': levels},
+            {'slug': 'gpt-5.6-luna', 'visibility': 'hide', 'supported_reasoning_levels': levels}]})
+        service = self.service(runner=CliRunner(refreshed=refreshed))
+        capability = service.check_decision_cli_capabilities({'engine': 'codex'})
+        self.assertEqual(capability['models_source'], 'codex debug models')
+        self.assertEqual(service.decision_routes._ranked('codex'), ['gpt-6-luna'])
+        from personal_agent.decision_routes import supported_efforts
+        self.assertEqual(supported_efforts('codex', 'gpt-6-luna', capability), ('low',))
 
     def test_claude_code_model_list_is_the_documented_aliases_without_a_subprocess(self):
         service = self.service()

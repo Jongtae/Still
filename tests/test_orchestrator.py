@@ -1187,7 +1187,7 @@ class RunnableModels(Harness):
 
 
 class BundledListing(__import__('test_decision_routes').ServiceFixture):
-    """#735: `codex debug models --bundled` runs in an empty CODEX_HOME, once per installed binary."""
+    """#735/#1406: the Codex catalog is read once per installed binary (and day), not per Work."""
 
     def test_the_bundled_listing_is_cached_per_binary(self):
         service = self.service()
@@ -1195,9 +1195,8 @@ class BundledListing(__import__('test_decision_routes').ServiceFixture):
                          'hidden models are not offered')
         self.assertEqual(service.decision_routes.bundled_models('codex'), ['gpt-5.6-terra', 'gpt-5.6-luna'])
         listings = [call for call in self.runner.calls if call['argv'][1:3] == ['debug', 'models']]
-        self.assertEqual([call['argv'][1:] for call in listings], [['debug', 'models', '--bundled']], 'run once')
-        self.assertTrue(all(call['env']['CODEX_HOME'] == call['env']['HOME'] == call['cwd'] for call in listings),
-                        'an empty per-call CODEX_HOME')
+        self.assertEqual([call['argv'][1:] for call in listings], [['debug', 'models', '-c', 'model_provider="openai"']],
+                         'run once')
         self.assertIsNone(service.decision_routes.bundled_models('claude-code'), 'no machine-readable listing')
 
     def test_declared_efforts_come_from_the_same_cached_listing(self):
@@ -1247,13 +1246,13 @@ class BundledListing(__import__('test_decision_routes').ServiceFixture):
         self.assertIn('gpt-5.6-luna (lowest-cost; observed:', rendered)
 
     def test_a_failed_listing_is_cached_per_binary_too(self):
-        """#735 review: a binary whose `--bundled` listing failed is not re-run on every Work."""
+        """#735 review: a binary whose listing failed (both forms) is not re-run on every Work."""
         from test_decision_routes import CliRunner
         service = self.service(runner=CliRunner(bundled=''))
         self.assertIsNone(service.decision_routes.bundled_models('codex'))
         self.assertIsNone(service.decision_routes.bundled_models('codex'))
         listings = [call for call in self.runner.calls if call['argv'][1:3] == ['debug', 'models']]
-        self.assertEqual(len(listings), 1, 'the failed discovery is cached for this binary')
+        self.assertEqual(len(listings), 2, 'one refresh and one fallback, then cached for this binary')
         self.assertTrue(self.store.config(service.decision_routes.BUNDLED_CACHE)['failed'])
 
 

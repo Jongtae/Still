@@ -27,7 +27,7 @@ docs/decision-layer.en.md "DecisionEngine routes"):
 * Codex CLI 0.153.4 ``codex exec --help``: ``--json``, ``--ignore-user-config``,
   ``--ephemeral``, ``--output-schema FILE``, ``-m/--model``,
   ``--disable FEATURE``, ``-c key=value`` (the #616 permissions profile and
-  ``model_reasoning_effort``); ``codex debug models --bundled`` (#679).
+  ``model_reasoning_effort``); ``codex debug models [--bundled]`` (#679, #1406).
 * Claude Code 2.1.280 ``claude --help``: ``-p``, ``--output-format json``,
   ``--json-schema``, ``--tools ""``, ``--strict-mcp-config``,
   ``--no-session-persistence``, ``--system-prompt``, ``--model``, ``--effort``.

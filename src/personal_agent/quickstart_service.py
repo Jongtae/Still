@@ -5730,7 +5730,8 @@ class AgentService:
                            attachments=''):
         """The ``Orchestration`` of one Work, or None when no default Main AI exists.
 
-        The catalogue is read from stored configuration only; a failure to
+        The catalogue is read from stored configuration and the cached model
+        catalog (#1406); a failure to
         read it leaves the Work exactly as before #710.  ``rows`` are the
         stored history rows; the plan call reads only ``planner_history``.
         """
