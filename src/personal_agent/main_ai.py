@@ -44,8 +44,10 @@ API_ROUTES = {
                    'model': 'openrouter/auto', 'destination': 'openrouter.ai'},
     # #1386: xAI's API is OpenAI-compatible (https://docs.x.ai/developers/rest-api-reference);
     # grok-4.7 is the model its own documentation names as the most capable (checked 2026-11-30).
+    # #1394: `effort_field` is the Chat Completions field the provider documents for effort
+    # (https://docs.x.ai/developers/rest-api-reference/inference/chat-completions.md).
     'xai': {'name': 'xAI', 'provider': 'compatible', 'endpoint': 'https://api.x.ai/v1',
-            'model': 'grok-4.7', 'destination': 'api.x.ai'},
+            'model': 'grok-4.7', 'destination': 'api.x.ai', 'effort_field': 'reasoning_effort'},
 }
 #: The chooser order.  Fixed: switching never re-sorts it (AC2).
 CHOOSER_ORDER = (*SUBSCRIPTION_ROUTES, *API_ROUTES)
