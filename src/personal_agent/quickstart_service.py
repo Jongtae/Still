@@ -7751,7 +7751,10 @@ class AgentService:
         from .quickstart_store import REQUEST_APPROVAL_ACTIONS
         label=(str(description or '') if binding['action'] in REQUEST_APPROVAL_ACTIONS
                else self._redact_reason(' '.join(str(description or '').split()))[:120])
-        if not label or len(label)>8000 or self._redact_known_secrets(label)!=label:
+        # #1372: only a credential in the label keeps it out of the mode (C17 case 1).  A string a saved run or
+        # check state once held, such as the connection's own host or path, is no credential leaving (#1265).
+        from .current_context import redact_credentials
+        if not label or len(label)>8000 or redact_credentials(self.store,label)!=label:
             if ticket:raise not_run(ToolError(msg('payment_autonomy.changed'),'payment_autonomy_changed'))
             return None
         authorization={'authorized_by':'payment-autonomy','revision':mode['revision'],
