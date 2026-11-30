@@ -3,7 +3,7 @@ name: intraday-trading-method
 description: A method for intraday trading on short closed bars within the owner's own limits - a judgment of the day's regime and macro backdrop recorded before one method is chosen and kept, closed-bar data, an in-session regime check with hysteresis, limit-only entries that never chase, ATR exits with the owner's stop and a time exit, stop-sized positions, a backtest gate before a rule goes live, a plan that a condition check carries out between runs, and every entry and skipped signal recorded to settle later. Use when an owner's line or request trades or plans intraday trades. It grants nothing.
 license: AGPL-3.0-only
 metadata:
-  version: "5"
+  version: "6"
 ---
 # An intraday trading method
 
@@ -68,8 +68,9 @@ Choose the method from the judgment, and write down which and why:
 | Range | Range reversion (section 6), or stand aside when the range is too narrow to cover costs |
 | High volatility | Stand aside, or the matching method at reduced risk (a half or less of the normal risk per trade) after the volatility has eased for several closed bars |
 | Unclear | Stand aside and record why |
+| Any day, for an allowed stock that is in play (section 6) | Opening-range breakout (section 6) on that stock, in the direction of its opening range; the day's method still applies to every other instrument |
 
-- **Use this method; do not improvise another.** When the owner names no rule, this skill's methods are the rule: say so ("the method I use when you name no rule"), not that you chose one because none was given. A rule outside these methods (another crossover, a breakout, other thresholds) is a rule change: it goes through the backtest gate (section 9) before it trades, and until then it is at most observed.
+- **Use this method; do not improvise another.** When the owner names no rule, this skill's methods are the rule: say so ("the method I use when you name no rule"), not that you chose one because none was given. A rule outside these methods (another crossover, a different breakout, other thresholds) is a rule change: it goes through the backtest gate (section 9) before it trades, and until then it is at most observed.
 - **Keep it for the session.** Every later run of the same session reads the recorded judgment and method and continues with them.
 - **Switch only on a clear change,** and record the reason: the in-session regime changes under its hysteresis and persistence rules (section 5) against the day judgment, the initial range is left and held in the other direction, or unscheduled news of the size of a scheduled event arrives. At most one method switch per session in the usual case, and never a switch just because the method has lost or has not traded yet. When a switch would come late in the session, stand aside instead.
 - **Read what the line learned first.** When this Work belongs to a line, read its working lessons and settled decisions (they come with the run, or through `entrusted_line` `read`) before choosing, and look for lessons about the same day type. A lesson can make you stand aside on a day type where the method has been losing, or prefer one of the listed methods over another; it cannot add a method outside the table without the backtest gate.
@@ -96,6 +97,12 @@ Regimes flip back and forth when the reading sits near a threshold, and a method
 
 - **Trend pullback:** buy pullbacks in the direction of the day, not breakouts after a run. In a trend-down day this applies to the instrument the owner allowed that gains when the market falls, judged on its own bars. A signal is a closed bar that touches or comes near EMA(20) while price stays above VWAP and EMA(50). Do not buy the instrument that loses in the day's direction.
 - **Range reversion:** mean reversion. A signal is a closed bar below the lower Bollinger band (20, 2) with RSI(14) at or below 30, while price is not in a fresh downtrend.
+- **Opening-range breakout (stocks in play only):** the method of Zarattini, Barbon and Aziz, *A Profitable Day Trading Strategy For The U.S. Equity Market* (2024, SSRN 4729284). Their test covered US stocks from 2016 to 2023. It has not been tested on any other exchange: say so when you use it there.
+  - **Opening range:** the first 5-minute bar of the regular session, after any opening auction.
+  - **In play:** the volume of that bar divided by the average volume of the same first 5 minutes over the previous 14 sessions (relative volume) is at least 1, that is, at least its usual opening volume. When several allowed stocks qualify, prefer the highest relative volume. Index funds and other instruments the method was not tested on are not in play by this rule.
+  - **Direction:** the opening bar closed above its open gives a long setup at the bar's high. It closed below its open gives a short setup at its low; take it only when the owner's line allows shorting that stock, otherwise there is no trade.
+  - **Signal:** price trades through the setup level, once per stock per day. Set the level before the break, from the opening bar alone, and leave it to the condition check (section 10). A break is not a chase when the level was fixed in advance.
+  - **What to expect:** most trades stop out for a small loss, and the result comes from a few large winners held to the close. A low hit rate on its own does not show the method is failing.
 - Only one signal per instrument per bar, and no new signal while a position or an open entry order is live in that instrument.
 
 ## 7. Entries: limit orders only, never chase
@@ -103,9 +110,10 @@ Regimes flip back and forth when the reading sits near a threshold, and a method
 Chasing is the most common way an intraday plan turns a good idea into a bad fill: the limit is raised again and again while price runs away, and the position opens at the top.
 
 - Enter only with a **limit order**. Never use a market order to enter.
-- **Anchor the entry to the level the signal refers to.** For a trend pullback that is EMA(20); for range reversion it is the lower Bollinger band. VWAP stays a filter of the trend pullback signal (section 6), not its entry price: on a trend day price holds away from VWAP, so a limit or ceiling tied to VWAP would never meet the pullback the method looks for.
+- **Anchor the entry to the level the signal refers to.** For a trend pullback that is EMA(20); for range reversion it is the lower Bollinger band; for an opening-range breakout it is the opening range's high (its low for a short). VWAP stays a filter of the trend pullback signal (section 6), not its entry price: on a trend day price holds away from VWAP, so a limit or ceiling tied to VWAP would never meet the pullback the method looks for.
 - Set the limit at or below the lower of the last close and the anchor, minus one tick.
 - **Ceiling:** never place or move a buy limit above anchor + 1 × ATR(14) (for a sell, below anchor − 1 × ATR). If the last close is already past the ceiling, the pullback is over and there is no entry: record the skipped signal.
+- **Opening-range breakout:** the one method that buys strength, so it has its own limit. When price reaches the anchor, buy with a limit at the anchor plus at most two ticks (a stop-limit order where the broker offers one). Its ceiling is the anchor + 0.1 × the 14-day daily ATR, the same distance as its stop: if the last price is already beyond it, the break has run away, so record the skipped signal and do not enter that stock again that day.
 - **No upward re-pricing.** Once placed, a buy limit is never raised. If it does not fill within the time the plan states (for example 3 bars), cancel it and record it as unfilled. A later signal gets a new limit computed from scratch, still under the ceiling. At most one new limit per instrument per signal.
 - Do not average down, and do not add to a losing position.
 
@@ -115,6 +123,7 @@ Place the exits together with the entry, so they are in force the moment the ent
 
 - **Stop:** the owner's stop from the fill (section 1). If a tighter technical stop (for example below the signal bar's low or 1.5 × ATR) is closer, use the closer one; never use a wider stop than the owner's.
 - **Take profit:** 1.5 to 2 × ATR(14) from the fill, or a return to VWAP in a range trade, whichever comes first.
+- **Opening-range breakout exits (the paper's rules):** stop at 0.1 × the 14-day daily ATR from the fill, or the owner's stop if that is closer; no take profit; hold to the time exit. Compare the round-trip cost with that stop distance as well: when the cost is half the stop distance or more, the trade cannot pay and there is no entry.
 - **Time exit:** close every intraday position before the session's closing auction, at a time the plan states, and leave no open entry order past it.
 - An exit is never moved against the position: a stop may be raised to break-even after a gain of 1 × ATR, never lowered.
 
