@@ -222,10 +222,14 @@ class AcpClientTurn(unittest.TestCase):
             self.turn('hang', timeout=120, idle_timeout=1)
         self.assertEqual(failed.exception.code, 'idle')
         self.assertLess(time.monotonic() - started, 15)
-        # A long turn that keeps sending events is not silent, and neither is the time Still
-        # itself takes to answer the agent's permission request.
-        self.assertEqual(self.turn('keeps-talking say done', timeout=120, idle_timeout=1).stop_reason, 'end_turn')
-        turn = self.turn('use the tool', decide=lambda call: time.sleep(2.5) or True, timeout=120, idle_timeout=1)
+        # A turn longer than the limit that keeps sending events is not silent, and neither is the
+        # time Still itself takes to answer the agent's permission request.  The limit here is far
+        # above one gap between events (and above a slow start on a loaded machine), and well below
+        # the turn's length, so only a limit that events reset lets these finish.
+        started = time.monotonic()
+        self.assertEqual(self.turn('keeps-talking say done', timeout=120, idle_timeout=4).stop_reason, 'end_turn')
+        self.assertGreater(time.monotonic() - started, 6)
+        turn = self.turn('use the tool', decide=lambda call: time.sleep(7) or True, timeout=120, idle_timeout=4)
         self.assertEqual((turn.stop_reason, turn.decisions[0]['selected']), ('end_turn', 'allow_once'))
 
     def test_a_command_that_cannot_start_is_unavailable(self):
