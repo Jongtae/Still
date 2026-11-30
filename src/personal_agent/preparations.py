@@ -671,7 +671,7 @@ def schedule_end(row):
 
 
 def rule_run_total(recurrence):
-    """The number of runs a COUNT rule holds, or None (#1402)."""
+    """The most runs a COUNT rule allows, or None (#1402): a skipped or missed slot still uses one up."""
     if not isinstance(recurrence, str) or not recurrence.startswith('RRULE:'):
         return None
     try:
