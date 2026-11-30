@@ -212,6 +212,21 @@ class WaitingState(RefusedWriteTestCase):
         self.assertFalse(self.service.work_awaits_owner_preview(job))
         self.assertFalse(self.task(job['id'])['waiting_for_owner'])
 
+    def test_the_listing_reads_the_pending_drafts_once_for_all_works(self):
+        # #1389: the listing recomputed the pending drafts once per Work, so the view hung.
+        from unittest.mock import patch
+        self.plan = [('settings_change', self.DRAFT)]
+        self.text = '시간대 변경 초안을 만들었어요.'
+        waiting, _ = self.ask('시간대를 뉴욕으로 바꿔줘')
+        self.plan, self.text = [], '맑아요.'
+        other, _ = self.ask('오늘 날씨')
+        orchestrator = self.service.settings_orchestrator
+        with patch.object(orchestrator, 'pending_drafts', wraps=orchestrator.pending_drafts) as pending:
+            tasks = {task['id']: task for task in self.service.task_progress()['tasks']}
+        self.assertEqual(pending.call_count, 1)
+        self.assertEqual(tasks[waiting['id']]['waiting_for'], ['settings-drafts'])
+        self.assertEqual(tasks[other['id']]['waiting_for'], [])
+
     def test_a_note_left_beside_the_wait_keeps_the_web_from_calling_it_only_waiting(self):
         """#240 review: as on Telegram, a draft wait explains the outcome only when nothing else is left to
         say; with a recorded note the web keeps "partly done" and its notice, and still lists the wait."""
