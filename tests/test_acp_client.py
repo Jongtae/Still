@@ -3,6 +3,7 @@ import json
 import os
 import sys
 import tempfile
+import threading
 import time
 import unittest
 from pathlib import Path
@@ -176,6 +177,27 @@ class AcpClientTurn(unittest.TestCase):
         with patch.dict(os.environ, {'ACP_TEST_PARENT_ONLY': 'x', 'USER': 'someone'}):
             self.turn('say done')
         self.assertEqual(self.events('initialize')[0]['env'], sorted(['PATH']))
+
+    def test_a_slow_decision_does_not_hold_the_deadline_or_the_stop_and_grants_nothing_late(self):
+        released = threading.Event()
+        self.addCleanup(released.set)
+
+        def slow(call):
+            self.asked = time.monotonic()
+            released.wait(20)   # a judgment that takes far longer than the turn has
+            return True
+        for options, code in (({'timeout': 1}, 'timeout'),
+                              ({'timeout': 60, 'stopped': lambda: time.monotonic() - getattr(self, 'asked', 1e18) > 0.5}, 'stopped')):
+            with self.subTest(code=code):
+                self.log.unlink(missing_ok=True)
+                self.asked = 1e18
+                started = time.monotonic()
+                with self.assertRaises(AcpError) as failed:
+                    self.turn('use the tool', decide=slow, **options)
+                self.assertEqual(failed.exception.code, code)
+                self.assertLess(time.monotonic() - started, 12, 'the turn did not wait for the decision')
+                self.assertEqual(self.events('tool_ran'), [])
+                self.assertEqual([row for row in self.events('permission') if row['option'] == 'allow-once'], [])
 
     def test_a_command_that_cannot_start_is_unavailable(self):
         with self.assertRaises(AcpError) as failed:
