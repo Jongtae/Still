@@ -137,6 +137,20 @@ class AcpEngineWork(unittest.TestCase):
         self.assertNotIn(long_secret[:24], stored, 'not even the start of the value survives')
         self.assertIn('Execute `echo [redacted]', stored)
 
+    def test_a_silent_engine_is_bounded_by_the_idle_limit_and_ends_as_a_timeout(self):
+        from personal_agent.acp_client import AcpError
+        from personal_agent.bounded_execution import MAX_TIMEOUT_SECONDS
+        seen = {}
+
+        def silent(*_args, **kwargs):
+            seen.update(kwargs)
+            raise AcpError('idle')
+        job = self.store.enqueue('acp engine request', 'acp-7')
+        with patch('personal_agent.acp_client.run_turn', side_effect=silent):
+            self.assertTrue(self.service.run_one())
+        self.assertEqual(seen['idle_timeout'], MAX_TIMEOUT_SECONDS)
+        self.assertEqual(self.engine_events(job, 'failed')[0]['failure_class'], 'timeout')
+
     def test_the_owners_model_and_effort_reach_the_engines_own_options(self):
         self.store.put(SUBSCRIPTION_MODELS, {'grok': 'grok-4.6'})
         self.store.put(MAIN_AI_CHOICES, {'grok': {'mode': 'pinned', 'effort': 'low'}})

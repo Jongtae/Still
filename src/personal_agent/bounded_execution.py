@@ -3402,11 +3402,15 @@ class BoundedExecutionAdapter:
             turn = acp_client.run_turn(binary, args, cwd=run_dir, env=env, prompt=prompt, servers=(server,),
                                        decide=lambda call: call.get('title') in bridge_tools,
                                        auth_method=spec['auth_method'], timeout=max(1, turn_end - time.monotonic()),
-                                       stopped=stopped)
+                                       # #927: silence is bounded as on the other engines, whatever the Work's whole time.
+                                       stopped=stopped, idle_timeout=MAX_TIMEOUT_SECONDS)
         except acp_client.AcpError as exc:
             LOG.warning('engine turn failed engine=%s class=%s', engine_id, exc.code)
             if exc.code == 'stopped':
                 raise interruption_error(reason[0] if reason else 'stopped', elapsed()) from None
+            if exc.code == 'idle':
+                raise ExecutionError(f'구독 엔진에서 {MAX_TIMEOUT_SECONDS}초 동안 진행 출력이 없어 실행과 그 하위 프로세스를 종료했습니다.',
+                                     failure_class='timeout', meta=elapsed()) from None
             if exc.code == 'timeout':
                 raise ExecutionError('이 작업의 실행 시간이 다 되어 실행과 그 하위 프로세스를 종료했습니다.' if work_bounded else
                                      f'구독 엔진의 실행 제한 시간 {MAX_TIMEOUT_SECONDS}초가 지나 실행과 그 하위 프로세스를 종료했습니다.',
