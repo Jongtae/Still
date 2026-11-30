@@ -81,6 +81,13 @@ class AcpClientTurn(unittest.TestCase):
         self.turn('use the tool stops-when-refused', decide=lambda call: True)
         self.assertEqual(len(self.events('prompt')), 1)
 
+    def test_a_stop_that_arrives_with_the_refusal_sends_no_follow_up(self):
+        # The owner stops as the refused prompt comes back cancelled: nothing more is asked of the agent.
+        with self.assertRaises(AcpError) as failed:
+            self.turn('use the tool stops-when-refused', stopped=lambda: bool(self.events('permission')))
+        self.assertEqual(failed.exception.code, 'stopped')
+        self.assertEqual([row['text'] for row in self.events('prompt')], ['use the tool stops-when-refused'])
+
     def test_an_agent_that_keeps_cancelling_gets_one_follow_up_per_refusal_not_a_loop(self):
         turn = self.turn('use the tool stops-when-refused', mode='always-cancels')
         self.assertEqual(turn.stop_reason, 'cancelled')
