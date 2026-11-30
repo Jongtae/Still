@@ -59,10 +59,12 @@ license = {text = "AGPL-3.0-only"}
 # the freedesktop Secret Service (BSD-3-Clause, mitya57; 3.5.0 reviewed). Linux
 # only; pure Python over jeepney (MIT, pure-Python D-Bus).
 # agent-client-protocol: #1404 the official Agent Client Protocol Python SDK
-# (Apache-2.0, agentclientprotocol/python-sdk; 1.1.0 reviewed and run against a
-# real ACP agent). Its only requirements, pydantic and pydantic-core, are already
-# in this closure. Imported lazily by acp_client when an ACP agent turn runs.
-dependencies = ["python-dateutil>=2.9,<3", "pypdf>=5.0", "python-docx>=1.1", "openpyxl>=3.1", "mcp-types==2.3.0", "agent-client-protocol==1.1.0", "oauthlib>=3.3.1,<4",
+# (Apache-2.0, agentclientprotocol/python-sdk; 0.12.1 reviewed and run against a
+# real ACP agent). The same version evals/requirements.txt pins for inspect-ai,
+# so the evaluation environment resolves with this lock (#1297). Its only
+# requirement, pydantic, is already in this closure. Imported lazily by
+# acp_client when an ACP agent turn runs.
+dependencies = ["python-dateutil>=2.9,<3", "pypdf>=5.0", "python-docx>=1.1", "openpyxl>=3.1", "mcp-types==2.3.0", "agent-client-protocol==0.12.1", "oauthlib>=3.3.1,<4",
                 "cryptography>=42.0; sys_platform != 'darwin' or platform_machine != 'x86_64'",
                 "cryptography>=42.0,<49; sys_platform == 'darwin' and platform_machine == 'x86_64'",
                 "pyobjc-framework-WebKit>=12.2,<13; sys_platform == 'darwin'", "publicsuffixlist>=1.0.2,<2", "PyYAML>=6.0.1,<7",

@@ -55,13 +55,13 @@ class Agent:
         if 'hang' in text:
             await asyncio.sleep(3600)
         await self.connection.session_update(session_id, schema.AgentMessageChunk(
-            content=schema.TextContentBlock(type='text', text='working. ')))
+            session_update='agent_message_chunk', content=schema.TextContentBlock(type='text', text='working. ')))
         kind = next((name for name in OPTIONS if name in text), None)
         if kind:
             call = schema.ToolCallUpdate(tool_call_id='call-1', title='probe__write', kind='other',
                                          raw_input={'path': 'note.txt', 'text': 'hi'})
             await self.connection.session_update(session_id, schema.ToolCallStart(
-                tool_call_id='call-1', title='probe__write', status='pending'))
+                session_update='tool_call', tool_call_id='call-1', title='probe__write', status='pending'))
             answer = await self.connection.request_permission(session_id, call, [
                 schema.PermissionOption(option_id=option, name=option, kind=option_kind) for option, option_kind in OPTIONS[kind]])
             outcome = answer.outcome
@@ -71,12 +71,12 @@ class Agent:
             if ran:
                 log(event='tool_ran')
             await self.connection.session_update(session_id, schema.ToolCallProgress(
-                tool_call_id='call-1', status='completed' if ran else 'failed'))
+                session_update='tool_call_update', tool_call_id='call-1', status='completed' if ran else 'failed'))
             await self.connection.session_update(session_id, schema.AgentMessageChunk(
-                content=schema.TextContentBlock(type='text', text='ran' if ran else 'refused')))
+                session_update='agent_message_chunk', content=schema.TextContentBlock(type='text', text='ran' if ran else 'refused')))
         else:
             await self.connection.session_update(session_id, schema.AgentMessageChunk(
-                content=schema.TextContentBlock(type='text', text='done')))
+                session_update='agent_message_chunk', content=schema.TextContentBlock(type='text', text='done')))
         return schema.PromptResponse(stop_reason='end_turn', field_meta={'modelId': 'fake-model', 'usage': {'inputTokens': 3}})
 
     async def cancel(self, session_id, **_kwargs):
