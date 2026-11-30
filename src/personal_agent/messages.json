@@ -12449,10 +12449,10 @@
   "zh": "停止范围（scope）必须为 work 或 line。"
  },
  "lines.refused_line_invalid_rule_scope": {
-  "ko": "rule_scope는 revise에서 today 또는 standing으로 지정해 주세요. today를 쓸 때는 rule 한 가지만 바꿀 수 있어요.",
-  "en": "Use rule_scope with revise and choose today or standing. With today, pass a rule by itself.",
-  "ja": "rule_scope は revise で today または standing を指定してください。today の場合は変更内容を rule のみにしてください。",
-  "zh": "rule_scope 只能用于 revise，请选择 today 或 standing。使用 today 时，只能传入 rule。"
+  "ko": "rule_scope는 revise에서 today 또는 standing으로 지정해 주세요. today에는 rule 하나나 rules(한 줄에 하나)만 함께 보낼 수 있어요.",
+  "en": "Use rule_scope with revise and choose today or standing. With today, pass only rule, or rules with one correction per line.",
+  "ja": "rule_scope は revise で today または standing を指定してください。today の場合は rule か rules（1 行に 1 つ）だけを渡してください。",
+  "zh": "rule_scope 只能用于 revise，请选择 today 或 standing。使用 today 时，只能传入 rule，或每行一条的 rules。"
  },
  "lines.refused_line_stopped": {
   "ko": "이 일은 그만한 상태예요. 소유자가 원할 때만 restart로 다시 시작하세요.",

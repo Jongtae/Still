@@ -524,10 +524,12 @@ ENTRUSTED_LINE_ARGUMENTS={
           'never invent a label. If the owner asks to remove the title, revise it to an empty string to use the task fallback.'),
  'scope':('For stop only. "work" (default) cancels current and pending runs and keeps the mission active. '
           '"line" ends the mission and cancels its work.'),
- 'rule_scope':('For revise. Use today with rule alone to apply it until owner-local midnight, and tell the owner '
-               'it applies today. Use standing (default) for lasting rules. drop_rule removes a standing rule.'),
+ 'rule_scope':('For revise. Use today with rule, or with rules for several corrections, to apply them until '
+               'owner-local midnight, and tell the owner they apply today. Use standing (default) for lasting rules. '
+               'drop_rule removes a standing rule.'),
  'rules':('For open: the standing rules, one per line. For revise: the complete new standing rule set, one per line, '
-          'when the owner asks to replace or rewrite several rules at once; it is judged and saved as one change.'),
+          'when the owner asks to replace or rewrite several rules at once; it is judged and saved as one change. '
+          'With rule_scope=today: today\'s corrections, one per line, judged and saved as one change.'),
  'expected_version':'For revise: the version you read (list, read or open). A newer version wins and is shown to you.',
  'version':'For undo: the version to undo (the current one).',
  'account_every_days':'How often the line gives an account of itself (default 7): 1-12 days, or whole weeks up to 84 days.',

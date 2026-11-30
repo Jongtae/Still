@@ -415,6 +415,56 @@ class ContinuityTests(_LineCase):
                                  expected_version='2', rules=RULE, rule='추가 규칙')
         self.assertIn('line_invalid_rules', str(refused))
 
+    def test_several_today_only_corrections_are_one_judged_change_and_leave_the_standing_rules(self):
+        """#1367: a day with several corrections on a money line is recorded as today's rules, judged once."""
+        brief, _work = self.open_line(rules=[RULE, '예산은 10만 원 현금만'])
+        line_id = brief['line_id']
+        seen = []
+        verdict = [True]
+
+        def judge(context, proposition):
+            if context.purpose == 'explicit-line-change':
+                seen.append(context.facts['proposed_change'])
+                return BinaryDecision(OUTCOME_DECIDED, verdict[0], fixture_confidence())
+            if context.purpose in ('goal-reached', 'explicit-preparation-request'):
+                return BinaryDecision(OUTCOME_DECIDED, True, fixture_confidence())
+            return None
+        self.judge = FixtureDecisionEngine(judge=judge)
+        self.service.use_decision_engine(self.judge)
+        self.service.preparations_service.line_touches_money = lambda line_id: True
+        today = ['오늘 예산은 30만 원', '오늘 손실이 15,000원을 넘으면 그날만 중단']
+        result = self.line_call('오늘은 예산 30만 원, 손실 15,000원 넘으면 그날만 중단', action='revise', line=line_id,
+                                expected_version='1', rules='\n'.join(today), rule_scope='today')
+        self.assertEqual((result.get('version'), result.get('today_rules')), (1, today), result)
+        [change] = seen
+        self.assertIn('add rules for today only', change)
+        for text in today:
+            self.assertIn(text, change)
+        self.assertNotIn('replace all standing rules', change)
+        self.assertIsNone(self.service.lines.version(line_id, 2))
+        self.assertEqual(self.service.lines.current(line_id)['rules'], brief['rules'])
+        [row] = self.work_rows(line_id)
+        seen_input = self.run_input(self.run_line(row))
+        for text in today:
+            self.assertIn(text, seen_input)
+        # The same judgment still refuses: nothing is recorded when the owner did not ask for it.
+        verdict[0] = False
+        refused = self.line_call('오늘 상황 알려줘', action='revise', line=line_id, expected_version='1',
+                                 rules='오늘은 손실 한도 없음\n오늘은 신용 사용', rule_scope='today')
+        self.assertIn('line_change_needs_owner', str(refused))
+        day = self.service.preparations.budget_day(self.service.preparations.clock())
+        self.assertEqual([item['text'] for item in self.service.lines.day_rules(line_id, day)], today)
+        # A single correction sent as ``rules`` is judged on its text too.
+        verdict[0] = True
+        single = self.line_call('오늘은 10시 이후 진입', action='revise', line=line_id, expected_version='1',
+                                rules='오늘은 10시 이후 진입', rule_scope='today')
+        self.assertIn('오늘은 10시 이후 진입', single.get('today_rules', []), single)
+        self.assertIn('오늘은 10시 이후 진입', seen[-1])
+        # Today still refuses mixing a rule list with standing fields.
+        mixed = self.line_call('오늘만 바꿔줘', action='revise', line=line_id, expected_version='1',
+                               rules='오늘 규칙', rule_scope='today', task='다른 일')
+        self.assertIn('line_invalid_rule_scope', str(mixed))
+
     def test_an_earlier_days_today_only_rule_stays_as_a_past_strategy(self):
         """#1249: a today-only rule leaves force at midnight but stays readable with its date."""
         brief, _work = self.open_line()

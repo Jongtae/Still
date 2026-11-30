@@ -328,7 +328,9 @@ class EntrustedLines:
         return [{'date': json.loads(row['detail'])['day'], 'text': json.loads(row['detail'])['rule']['text']} for row in rows]
 
     def add_day_rule(self, line_id, work_id, expected_version, day, rule):
-        """Record a day rule without creating a brief version, under the same version fence as revise."""
+        """Record one day rule, or a list of them in one transaction (#1367), without creating a brief version,
+        under the same version fence as revise."""
+        entries = rule if isinstance(rule, list) else [rule]
         with self.store.db() as db:
             db.execute('BEGIN IMMEDIATE')
             self.store.require_read_checkpoint_writer(db)
@@ -336,11 +338,13 @@ class EntrustedLines:
             if brief['state'] != STATE_ACTIVE:
                 raise LineRefusal('line_stopped')
             rules = self.day_rules(line_id, day, db)
-            if not any((existing['from'], existing['text']) == (rule['from'], rule['text']) for existing in rules):
-                rules = validate_rules([*rules, rule])
+            for entry in entries:
+                if any((existing['from'], existing['text']) == (entry['from'], entry['text']) for existing in rules):
+                    continue
+                rules = validate_rules([*rules, entry])
                 detail = {'line_id': line_id, 'day': day, 'rule': rules[-1]}
                 db.execute('INSERT INTO tool_events(job_id,tool,status,detail,created) VALUES (?,?,?,?,?)',
-                           (work_id, DAY_RULE_EVENT, 'succeeded', json.dumps(detail), rule['at']))
+                           (work_id, DAY_RULE_EVENT, 'succeeded', json.dumps(detail), entry['at']))
             return brief, [entry['text'] for entry in rules]
 
     def stand(self, work_id, brief, stats):
@@ -652,9 +656,12 @@ def entry_text(entry, lang='ko'):
                following=following) + checks
 
 
-def change_text(brief, *, rule='', drop=None, changes=None, days=None, today=False, replace=None, rehearsal=None):
+def change_text(brief, *, rule='', drop=None, changes=None, days=None, today=False, replace=None, rehearsal=None,
+                today_rules=None):
     """A plain description of one proposed brief change, for the owner-turn judgment."""
     parts = []
+    if today_rules:
+        parts.append('add rules for today only:\n' + '\n'.join(f'{n}. {text}' for n, text in enumerate(today_rules, 1)))
     if replace is not None:
         before = '\n'.join(f'{n}. {item["text"]}' for n, item in enumerate(brief['rules'], 1)) or '(none)'
         after = '\n'.join(f'{n}. {text}' for n, text in enumerate(replace, 1)) or '(none)'

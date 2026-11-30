@@ -3389,8 +3389,12 @@ class PreparationsService:
             if rule or args.get('drop_rule') not in (None,''):raise el.LineRefusal('line_invalid_rules')
             replace=[' '.join(service._redact_known_secrets(text).split()) for text in el.split_rules(args['rules'])]
         scope=args.get('rule_scope','standing')
+        # #1367: today takes one ``rule`` or several as ``rules``, each kept until owner-local midnight and judged once.
+        today_rules=[rule] if rule else []
+        if scope=='today' and replace is not None:
+            today_rules,replace=[text for text in replace if text],None
         if scope not in ('today','standing') or (scope=='today' and (
-                not rule or args.get('drop_rule') not in (None,'') or changes or replace is not None
+                not today_rules or args.get('drop_rule') not in (None,'') or changes
                 or args.get('account_every_days') not in (None,'') or rehearsal is not None)):
             raise el.LineRefusal('line_invalid_rule_scope')
         current=service.lines.current(line_id) if isinstance(line_id,str) and line_id else None
@@ -3400,9 +3404,9 @@ class PreparationsService:
             raise el.LineRefusal('line_invalid_rules')
         if replace is not None and replace==[item['text'] for item in current['rules']]:replace=None
         if rehearsal is not None and rehearsal==current.get('rehearsal',False):rehearsal=None
-        if not (rule or drop or changes or days is not None or replace is not None or rehearsal is not None):
+        if not (today_rules or drop or changes or days is not None or replace is not None or rehearsal is not None):
             raise el.LineRefusal('line_nothing_to_change')
-        ruled=bool(rule or drop or replace is not None or set(changes)-{'open_matters'} or days is not None
+        ruled=bool(today_rules or drop or replace is not None or set(changes)-{'open_matters'} or days is not None
                    or rehearsal is not None)
         # #1274 (owner decision 2026-11-28): only the owner takes a line out of rehearsal, in a Work the owner's
         # own message started and asking for exactly that; the AI or a run may only propose it.
@@ -3416,7 +3420,8 @@ class PreparationsService:
         marked=authority=='steer' and bool(service.store.outside_content_sources(job['id']))
         if money or marked or going_live:
             change=el.change_text(current,rule=rule,drop=drop,changes=changes,days=days,today=scope=='today',
-                                  replace=replace,rehearsal=rehearsal)
+                                  replace=replace,rehearsal=rehearsal,
+                                  today_rules=today_rules if scope=='today' and not rule else None)
             judged=service.decision_judge.explicit_line_change_request(
                 service.owner_request_words(job),change,self.line_owner_rules(current),service.preparation_conversation(job),work_id=job['id'])
             if judged.outcome!=JUDGMENT_YES:
@@ -3427,7 +3432,8 @@ class PreparationsService:
         source=service.owner_steer_words(job)[-1][0] if authority=='steer' else job['id']
         rule_entry={'text':rule,'from':source,'at':now}
         if scope=='today':
-            brief,today_rules=service.lines.add_day_rule(line_id,job['id'],expected,day,rule_entry)
+            brief,today_rules=service.lines.add_day_rule(line_id,job['id'],expected,day,
+                                                         [{'text':text,'from':source,'at':now} for text in today_rules])
             return {**el.public_brief(brief,day=day),'today_rules':today_rules,'restated':False,'money_rules':money,
                     'next_step':msg('lines.today_rule_saved',date=day)}
         def update(brief):
