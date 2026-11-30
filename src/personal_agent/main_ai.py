@@ -227,7 +227,7 @@ class MainAiRoutes:
         not installed or is signed out cannot run, so neither is available.
         """
         from .bounded_execution import BOUNDED_PROFILE
-        from .search_providers import NATIVE_REASONS, ProviderRegistry
+        from .search_providers import NATIVE_DESTINATIONS, NATIVE_REASONS, ProviderRegistry
         profile = getattr(self.service, 'browser_profile', None)
         browser_reason = None
         try:
@@ -266,7 +266,10 @@ class MainAiRoutes:
                          NATIVE_REASONS.get(recorded.get('reason') or 'refused', ''), CLI_SEARCH_NOTE)
             return {'search': search, 'browser': row(browser_reason is None, browser_reason or '', browser_text)}
         preset = API_ROUTES.get(route_id) or {}
-        if not saved_key:
+        if route_id not in NATIVE_DESTINATIONS:
+            # #1386: the same rule the runtime applies (``search_providers.native_route``).
+            search = row(False, 'no_native_search', NATIVE_REASONS['no_native_search'])
+        elif not saved_key:
             search = row(False, 'no_api_key', NATIVE_REASONS['no_api_key'])
         else:
             fingerprint = registry.fingerprint(route_id, {'endpoint': preset.get('endpoint', ''),
