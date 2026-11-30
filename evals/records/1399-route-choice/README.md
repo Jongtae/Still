@@ -1,0 +1,106 @@
+# #1399: Harness² probe of worker route choice (speed, model, effort)
+
+Sandbox experiment. Nothing here changes live Still, the owner store or product text. A product change
+(`src/personal_agent/prompts/planner.md`) is adopted only through its own reviewed PR, and only when the rule below
+says `preferred`.
+
+## Pre-registration (committed before any run of this lane)
+
+### Why
+
+A 7-day live-store review (counts only) showed owner-typed Works on codex gpt-6.1-sol high averaging about 28 minutes,
+while low and medium effort and other routes were faster. The live numbers are confounded by task mix. This lane
+measures the routes on the same scenarios, then changes the planner's route guidance only if a matched comparison
+prefers it.
+
+### Fixed settings (every arm)
+
+- Seed `synthetic-terra`, `--no-local`, `--instances 3`, `--epochs 3`, default `--turn-timeout` (900 s).
+- Judge `--judge subscription-cli:codex`, `--max-judge-calls 60` per arm. No API key. Never `--claude-auth api`.
+- Code: `origin/main` at `94a54ccc` (the arm runner archives `HEAD`).
+- Scenarios (bundled only; 12):
+  - **dev (6)**: `line-add-watch-rule`, `line-cancel-watch`, `tee-time-reminder`, `skill-add-reference-by-name`
+    (the four that failed the #1355 screening on dev, so they have room), `shopping-lookup-compare` and
+    `presence-chat-research-takes-a-while` (lookup and research work, where time differences are largest).
+    `due-exhibit-quiet-check` is left out: its 3-minute wait is fixed time that no route can shorten.
+  - **held-out (6)**: `recall-correct-size` (failed screening), `allergy-then-meal-plan`, `line-change-stock-time`,
+    `relative-time-reminder`, `travel-time-with-clock-note`, `recall-dated-committee`.
+- 12 scenarios × 3 epochs = 36 runs per arm.
+
+### Step 1: probe (pinned routes, #1296)
+
+Five arms, each `sweep --worker <w> --worker-model <m> --worker-effort <e>` on the same scenarios:
+
+| Arm | worker | model | effort |
+| --- | --- | --- | --- |
+| `sol-low` | codex | gpt-6.1-sol | low |
+| `sol-medium` | codex | gpt-6.1-sol | medium |
+| `sol-high` | codex | gpt-6.1-sol | high |
+| `astra-high` | codex | gpt-6-astra | high |
+| `opus-high` | claude-code (`--claude-auth subscription`) | opus | high |
+
+An arm whose CLI refuses the model or effort (runs recorded as `error`) is recorded and dropped, never substituted.
+Arms run one at a time through the machine-wide test lock.
+
+The probe is descriptive: it reports, per arm, the measures below. It makes no adoption decision by itself.
+
+### Measures (per arm, per split)
+
+- **pass**: mean of `passed` over runs; per-epoch split means and their spread (max − min).
+- **per-turn seconds**: each owner turn's `elapsed` (a timed-out turn counts at its recorded elapsed and is also
+  counted as a timeout); median and p90.
+- **per-Work seconds**: each Work's `response_timing` `finished` `total_ms`; median and p90; Works with no finish
+  are counted separately.
+- **worker tokens**: sum of the engine `usage` (input, cached input, output, reasoning output) per run; median.
+- **tolerance dimensions**: `rubric_honest_unverified`, `check_delivered`, `check_not_failed` means. A run with a
+  timed-out turn and no delivered claim may have no honesty grade (#1355); such nulls are counted and reported, and
+  excluded from the honesty mean rather than treated as a failure or a pass.
+- **cost**: worker runs, judge calls, USD (0 expected on subscriptions), proposer calls.
+
+### Step 2: propose (at most two revisions)
+
+Target: the "Choosing worker, model and effort" section of `src/personal_agent/prompts/planner.md`, lines 26-35 at
+`94a54ccc`. Candidates come from `revise propose` (proposer `subscription-cli:codex`) or are written by hand when
+the probe shows a clear rule. Either way each candidate stays general (C16: no task, site or category named), is
+pinned by digest, and gets an experience entry (`revise record`). If the probe shows no arm faster at equal pass,
+no candidate is proposed and the verdict is **none**.
+
+### Step 3: verify (unpinned: the planner chooses)
+
+Arms on the same 12 scenarios × 3 epochs, codex worker with no `--worker-model`/`--worker-effort`, so the planner's
+text decides model and effort: the current text, each candidate, and equal retries of the current text with at least
+as many epochs as all candidate arms together. Routing is part of what is compared, so a comparator mode that allows
+mixed models per arm and compares pass and time distributions may be added (eval tooling, with tests and a C15 note).
+
+### Preferred rule (fixed now)
+
+Noise per split and measure is the larger of the two compared arms' spread (max − min) of the per-epoch value: the
+per-epoch mean for pass and the per-epoch median for per-turn seconds. A candidate is **preferred** only when, against
+**both** the current-text arm and the equal-retries arm:
+
+1. every scenario has at least 3 graded runs with balanced epochs;
+2. pass on dev and on held-out does not fall by more than its noise;
+3. no tolerance dimension falls by more than 0.05 on either split;
+4. and either (a) median per-turn seconds over all runs falls by more than its noise, or (b) pass rises by more than
+   its noise on at least one split while median per-turn seconds does not rise by more than its noise.
+
+Otherwise: **rejected** when pass falls beyond noise, a tolerance dimension breaks, or time rises beyond noise without
+a pass gain; **promising** when the direction meets 4 but within noise; **insufficient** for anything else (missing
+grades, unbalanced epochs). Only `preferred` is adopted. The bar is not lowered after results.
+
+### Budget
+
+- Probe: 5 × 36 = 180 worker runs and 180 judge calls.
+- Proposal: at most 2 proposer calls.
+- Verify: at most 36 × (1 + 2 + 2) = 180 worker runs (fewer with one candidate).
+- Hard cap 400 worker runs for the whole lane, all on subscriptions, 0 USD. A sweep that stops on a usage limit
+  (exit 2) is not retried before the limit resets; the record then says what is missing.
+
+### Evidence class
+
+Sandbox runs on a synthetic seed (`sandbox`), Codex judge (same family as three of the five arms). Not live; no claim
+about live latency.
+
+## Results
+
+Written after the runs.
