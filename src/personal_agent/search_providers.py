@@ -137,8 +137,6 @@ NATIVE_REASONS = {
     'no_native_search': '이 AI 연결(Ollama·로컬·기타 호환 서버)에는 기본 웹 검색이 없습니다',
     'rejected': '제공자가 이 모델에서는 웹 검색 도구를 지원하지 않는다고 답했습니다',
     'refused': 'CLI가 자체 웹 검색을 쓸 수 없다고 답했습니다',
-    # #1404: an engine run over the Agent Client Protocol.
-    'acp_engine': '이 구독 엔진의 작업에서는 Still의 웹 검색을 씁니다',
     'strict_profile': '엄격 격리 실행 프로필에서는 CLI 자체 웹 검색을 켜지 않습니다',
     # #211: Claude Code on Amazon Bedrock has no WebSearch (vendor docs); every cloud turn uses Still's search.
     'cloud_provider': '클라우드 제공자로 실행하는 CLI에서는 자체 웹 검색을 켜지 않습니다',
@@ -154,9 +152,10 @@ NATIVE_COSTS = {
     'xai': 'xAI 웹 검색 도구 호출 1,000회당 $5와 모델 토큰 비용이 과금됩니다.',
     'codex': 'Codex 구독 사용량에 포함됩니다(별도 과금 여부는 OpenAI 기준).',
     'claude-code': 'Claude Code 구독 사용량에 포함됩니다(별도 과금 여부는 Anthropic 기준).',
+    'grok': 'Grok 구독 사용량에 포함됩니다(별도 과금 여부는 xAI 기준).',
 }
 NATIVE_ROUTE_NAMES = {'openai': 'OpenAI API', 'anthropic': 'Anthropic API', 'openrouter': 'OpenRouter', 'xai': 'xAI API',
-                      'codex': 'Codex CLI', 'claude-code': 'Claude Code CLI'}
+                      'codex': 'Codex CLI', 'claude-code': 'Claude Code CLI', 'grok': 'Grok CLI'}
 NATIVE_DESTINATIONS = {'openai': 'api.openai.com', 'anthropic': 'api.anthropic.com', 'openrouter': 'openrouter.ai',
                        'xai': 'api.x.ai'}
 NATIVE_PROMPT = prompt('native_search')

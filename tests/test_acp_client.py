@@ -58,8 +58,18 @@ class AcpClientTurn(unittest.TestCase):
         self.assertEqual(len(self.events('tool_ran')), 1)
         self.assertEqual(turn.decisions, [{'title': 'probe__write', 'input': {'path': 'note.txt', 'text': 'hi'},
                                            'allowed': True, 'selected': 'allow_once'}])
-        self.assertEqual(turn.tool_calls, [{'id': 'call-1', 'title': 'probe__write', 'status': 'completed'}])
+        self.assertEqual(turn.tool_calls, [{'id': 'call-1', 'title': 'probe__write', 'status': 'completed', 'kind': '', 'output': None}])
         self.assertTrue(turn.text.endswith('ran'))
+
+    def test_each_report_on_a_tool_call_reaches_the_observer_in_order_and_an_observer_error_is_ignored(self):
+        seen = []
+
+        def observer(row):
+            seen.append((row['title'], row['status']))
+            raise RuntimeError('an observer never ends the turn')
+        turn = self.turn('use the tool', decide=lambda call: True, on_tool=observer)
+        self.assertEqual(seen, [('probe__write', 'pending'), ('probe__write', 'completed')])
+        self.assertEqual(turn.stop_reason, 'end_turn')
 
     def test_a_refused_call_selects_reject_once_and_the_tool_does_not_run(self):
         for decide in (lambda call: False, lambda call: 'yes', lambda call: 1 / 0):

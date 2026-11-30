@@ -60,6 +60,22 @@ class Agent:
     async def prompt(self, session_id, prompt, **_kwargs):
         request = ' '.join(getattr(block, 'text', '') for block in prompt)
         log(event='prompt', has_request='acp engine request' in request)
+        home = os.environ.get('GROK_HOME') or ''
+        config = os.path.join(home, 'config.toml')
+        log(event='home', config=open(config, encoding='utf-8').read() if os.path.exists(config) else None)
+        if 'search-the-web-1404' in request:
+            # Its own web search, reported as the real CLI reports one (protocol kind `search`,
+            # the search and its consulted sources in the raw output).
+            await self.connection.session_update(session_id, schema.ToolCallStart(
+                session_update='tool_call', tool_call_id='ws-1', title='Web search:', kind='search', status='in_progress'))
+            await self.connection.session_update(session_id, schema.ToolCallProgress(
+                session_update='tool_call_update', tool_call_id='ws-1', title='Web search:', status='completed',
+                raw_output={'action': {'type': 'search', 'query': 'seoul weather today --token acp-fixture-secret-value-0001',
+                                       'sources': [{'type': 'url', 'url': 'https://weather.example/seoul'},
+                                                   {'type': 'url', 'url': 'javascript:alert(1)'},
+                                                   {'type': 'url', 'url': 'https://news.example/forecast'}]}}))
+            await self.connection.session_update(session_id, text('It is 13C in Seoul (https://weather.example/seoul).'))
+            return schema.PromptResponse(stop_reason='end_turn', field_meta={'modelId': 'fake-grok'})
         if 'please-wait-forever-1404' in request:
             log(event='hanging')
             await asyncio.sleep(3600)

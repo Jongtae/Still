@@ -2548,9 +2548,6 @@ class AgentService:
         """
         if isolated:return False,'strict_profile'
         if profile!=BOUNDED_PROFILE:return False,'strict_profile'
-        # #1404: an ACP engine's own searches are not read into the Work's records yet, so Still's search serves the turn.
-        from .bounded_execution import ACP_ENGINES
-        if engine in ACP_ENGINES:return False,'acp_engine'
         # #208: the CLI's own web search stays off while work mode is on.
         if work_mode.active(self.store):return False,'work_mode'
         status=ProviderRegistry.from_store(self.store).native_status()
