@@ -263,11 +263,11 @@ class MainAiRouteTests(unittest.TestCase):
         self.assertEqual({call['headers'].get('Authorization') for call in self.transport.calls},
                          {'Bearer xai-fixture-key-0001'})
         self.assertNotIn('xai-fixture-key-0001', self.service._redact_provenance('k xai-fixture-key-0001 k'))
-        # The route has no native search at run time, so Settings never reports one.
+        # #1396: Settings reports the route's own search exactly when the runtime has it.
         from personal_agent.search_providers import native_route
-        self.assertEqual(native_route(self.store.config('model')), ('', 'no_native_search'))
+        self.assertEqual(native_route(self.store.config('model')), ('xai', ''))
         search = {row['id']: row for row in self.service.main_ai.status()['routes']}['xai']['agency']['search']
-        self.assertEqual((search['available'], search['reason']), (False, 'no_native_search'))
+        self.assertEqual((search['available'], search['reason']), (True, ''))
 
     def test_failed_probe_keeps_previous_main_and_judgment(self):
         self._save('openai', OPENAI_KEY)

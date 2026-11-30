@@ -148,12 +148,15 @@ NATIVE_COSTS = {
     'openai': 'OpenAI 웹 검색 도구 호출 1,000회당 $10, gpt-4o-mini·gpt-4.1-mini는 호출마다 입력 약 8,000토큰이 추가로 과금됩니다.',
     'anthropic': 'Anthropic 웹 검색 1,000회당 $10와 모델 토큰 비용이 과금됩니다.',
     'openrouter': 'OpenRouter 웹 검색은 호출마다 OpenRouter 요금이 과금됩니다.',
+    # https://docs.x.ai/developers/pricing (checked 2026-11-30)
+    'xai': 'xAI 웹 검색 도구 호출 1,000회당 $5와 모델 토큰 비용이 과금됩니다.',
     'codex': 'Codex 구독 사용량에 포함됩니다(별도 과금 여부는 OpenAI 기준).',
     'claude-code': 'Claude Code 구독 사용량에 포함됩니다(별도 과금 여부는 Anthropic 기준).',
 }
-NATIVE_ROUTE_NAMES = {'openai': 'OpenAI API', 'anthropic': 'Anthropic API', 'openrouter': 'OpenRouter',
+NATIVE_ROUTE_NAMES = {'openai': 'OpenAI API', 'anthropic': 'Anthropic API', 'openrouter': 'OpenRouter', 'xai': 'xAI API',
                       'codex': 'Codex CLI', 'claude-code': 'Claude Code CLI'}
-NATIVE_DESTINATIONS = {'openai': 'api.openai.com', 'anthropic': 'api.anthropic.com', 'openrouter': 'openrouter.ai'}
+NATIVE_DESTINATIONS = {'openai': 'api.openai.com', 'anthropic': 'api.anthropic.com', 'openrouter': 'openrouter.ai',
+                       'xai': 'api.x.ai'}
 NATIVE_PROMPT = prompt('native_search')
 
 
@@ -334,7 +337,7 @@ class BraveProvider:
 def native_route(model_config, subscription_id='', model_test=None):
     """``(route, reason)`` of the owner's Main AI for native search.
 
-    ``route`` is ``openai``, ``anthropic`` or ``openrouter`` when the Main AI
+    ``route`` is ``openai``, ``anthropic``, ``openrouter`` or ``xai`` when the Main AI
     is that API route, else ``''`` with a ``NATIVE_REASONS`` key.  The route is
     read from the owner's configuration, never from the request.
     """
@@ -433,7 +436,7 @@ class _Collected:
 class AiNativeProvider:
     """One sub-call to the owner's Main AI with its built-in web search (#678).
 
-    ``route`` is ``openai``, ``anthropic`` or ``openrouter``; ``config`` the
+    ``route`` is ``openai``, ``anthropic``, ``openrouter`` or ``xai``; ``config`` the
     validated Main AI config and ``key`` its active key.  ``transport`` has
     ``providers.request_json``'s signature, so tests inject a fake one and no
     live request is made.  ``search`` returns ``{'results', 'answer',
@@ -509,6 +512,30 @@ class AiNativeProvider:
                           {'Authorization': 'Bearer ' + self.key} if self.key else {})
         if isinstance(data.get('error'), dict):
             raise ProviderError(SEARCH_FAILED_TEXT)
+        self._responses_output(data, collected)
+        return _model(data)
+
+    # xAI Responses API with the server-side ``web_search`` tool (#1396).
+    # https://docs.x.ai/developers/tools/web-search.md , .../tools/citations.md
+    def _xai(self, prompt, region, collected):
+        tool = {'type': 'web_search'}
+        if region:
+            tool['user_location'] = {'type': 'approximate', 'country': region}
+        data = self._send(self.config['endpoint'] + '/responses',
+                          {'model': self.config['model'], 'input': prompt, 'tools': [tool], 'store': False},
+                          {'Authorization': 'Bearer ' + self.key} if self.key else {})
+        if isinstance(data.get('error'), dict):
+            raise ProviderError(SEARCH_FAILED_TEXT)
+        self._responses_output(data, collected)
+        # Every source the search consulted, as URLs; the inline annotations above are the cited ones.
+        for url in data.get('citations') or []:
+            if isinstance(url, str):
+                collected.consult(url)
+        return _model(data)
+
+    @staticmethod
+    def _responses_output(data, collected):
+        """Queries, consulted sources, answer text and citations of a Responses API ``output`` list."""
         for item in data.get('output') or []:
             if not isinstance(item, dict):
                 continue
@@ -529,9 +556,8 @@ class AiNativeProvider:
                     collected.texts.append(str(part.get('text') or ''))
                     for note in part.get('annotations') or []:
                         if isinstance(note, dict) and note.get('type') == 'url_citation':
-                            # OpenAI returns no source text: the span it annotates is model prose.
+                            # No source text is returned: the span it annotates is model prose.
                             collected.cite(note.get('url'), note.get('title'))
-        return _model(data)
 
     # Anthropic Messages API with the ``web_search_20250305`` server tool.
     def _anthropic(self, prompt, region, collected):
