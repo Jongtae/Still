@@ -72,7 +72,9 @@ Internal candidates: `Catalogue.available()` and `unrunnable` (follow the fallba
 
 **R2. Re-delegation across vendors.** After `goal_reached` says no and the Work may re-plan, the re-plan is offered every combined AI that can run, not only the Main AI. The planner chooses by fit, as today. `previous_route` and `previous_attempts` already tell it what was tried and why it fell short. The first attempt is still the Main AI's.
 
-**R3. Spillover on a usage limit.** When a worker's run ends with the CLI's own usage-limit signal, Still records a cooldown for that vendor until the reset time `limit_reset` read. When no reset time was given, the cooldown lasts until the next successful run or check of that vendor. While a vendor is cooling down, the catalogue treats it as unavailable for every Work, so the existing fallback offers the other combined AIs. The owner is told in one line which AI did the Work and why, instead of being asked to switch.
+**R3. Spillover on a usage limit.** When a worker's run ends with the CLI's own usage-limit signal, Still records a cooldown for that vendor until the reset time `limit_reset` read. When no reset time was given, the cooldown lasts until the next successful run or check of that vendor. While a vendor is cooling down, the catalogue treats it as unavailable for every Work, so the existing fallback offers the other connected AIs. The owner is told in one line which AI did the Work and why, instead of being asked to switch. R3 does not need the setting: Jongtae/agentos#1431 already offers other connected workers when the Main AI cannot run, and a usage limit is that case; R3 only stops the next Works from failing on it first.
+
+**R4. Re-planning a Work with no progress.** Today Still judges a Work only after the worker's turn ends; in #1399, 2–12 of 36 runs per route ended unfinished. When a running Work records no new tool event for a while, the decision model gets the observed facts (time since the last event, what was tried) and may re-plan on another model or, with the setting on, another combined AI. The decision model decides; Still supplies facts only, with no task-specific stall rules.
 
 ### What does not change
 
@@ -107,6 +109,7 @@ Prerequisite (owner step): a Claude Code subscription token available to the san
 - **E1, grading (before R1 is on by default).** Same scenarios and seed as #1399, with the worker pinned to Codex. Arm A grades with Codex (today); arm B with Claude Code. Measure the judge's **false-accept rate**: `goal_reached` says yes while the scenario's deterministic checks fail. Also measure the false-reject rate and time per judgment. Preferred if false accepts fall beyond the epoch spread and false rejects do not rise beyond it.
 - **E2, re-delegation (R2).** Scenarios that the first attempt fails at least once in #1399. Arm A re-plans within Codex; arm B may re-plan across vendors. Measure pass rate after the first shortfall, and time to pass. Preferred under the #1399 rule (pass not lower; time not worse beyond noise).
 - **R3** is a reliability fix with a deterministic test (a faked usage-limit failure); it needs no model sweep.
+- **E3, same assistant after an AI switch.** The same seeded Memory and entrusted lines, run with each connected worker pinned. Measure whether the checks that need saved facts and entrusted work pass equally. This measures the README's promise, *Change your AI. Keep your assistant.*
 - S5 (parallel fan-out) is measured only after E1 and E2, on read-only research scenarios.
 
 Live behavior is not claimed from any of these: they are sandbox evidence on the synthetic seed.
@@ -115,16 +118,22 @@ Live behavior is not claimed from any of these: they are sandbox evidence on the
 
 | Slice | Content | Depends on | Escalated review |
 |---|---|---|---|
-| S1 | The setting (Settings and conversation), stored per owner; catalogue reads it; information-use record lists every vendor | — | Yes (external recipient) |
-| S2 | R3 spillover: a cross-Work cooldown from the usage-limit signal; the owner line | S1 | No (no new recipient beyond S1) |
+| S1 ([#1425](https://github.com/Jongtae/Still/issues/1425)) | The setting (Settings and conversation), stored per owner; catalogue reads it; information-use record lists every vendor | — | Yes (external recipient) |
+| S2 ([#1426](https://github.com/Jongtae/Still/issues/1426)) | R3 spillover: a cross-Work cooldown from the usage-limit signal; the owner line | — | No (no new recipient; #1431 fallback) |
 | S3 | R1 grading by another vendor: judge-route resolution per worker vendor | S1, E1 | Yes |
 | S4 | R2 cross-vendor re-plan: catalogue offers combined AIs after a shortfall; general planner text | S1, E2 | Yes |
+| R4 ([#1430](https://github.com/Jongtae/Still/issues/1430)) | Re-plan a Work with no progress | S1, S2 (shared `orchestrator.py`) | Decided in its issue |
+| E3 ([#1429](https://github.com/Jongtae/Still/issues/1429)) | Same-assistant-after-switch scenarios and comparison | — | No (eval tooling) |
 | S5 | Parallel fan-out for read-only research | S3, S4 and its own measurement | Decided then |
 
 S2 gives a visible gain soonest and needs no model measurement. S3 is expected to give the largest quality gain, but it is adopted only on E1's evidence.
 
-## Open decisions for the owner
+## Owner decisions (2026-12-01)
 
-1. **Default of the setting.** Proposed: off, so Jongtae/agentos#1431 stays the default. The alternative is on for every owner with two or more connected subscriptions; that reverses #1431 for everyone.
-2. **R1 without measurement.** Proposed: S3 ships behind the setting but grades on another vendor only after E1 prefers it. The alternative is to turn it on directly, on the strength of the published self-preference finding alone.
-3. **The sandbox token for E1/E2.** A Claude Code subscription token for the sweep sandbox is an owner step.
+The owner asked to proceed with the slices in parallel lanes, which takes the proposed defaults:
+
+1. **Default of the setting: off.** Jongtae/agentos#1431 stays the default.
+2. **R1 after measurement.** S3 grades on another vendor only after E1 prefers it.
+3. **The sandbox token for E1/E2/E3** remains an owner step; until then the eval lanes land tooling and a Codex-only dry run.
+
+Related evaluation issues from the same review: [#1427](https://github.com/Jongtae/Still/issues/1427) (weekly usage trends) and [#1428](https://github.com/Jongtae/Still/issues/1428) (a larger recall held-out fixture).
