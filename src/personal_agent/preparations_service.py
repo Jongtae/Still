@@ -3456,8 +3456,8 @@ class PreparationsService:
 
     def _line_revise(self, job, args, authority='owner'):
         """``authority``: ``owner`` (a Work the owner typed), ``steer`` (#968: a scheduled run the owner
-        steered, judged against those words when the line touches money or the run read outside
-        content) or ``self`` (a line run's own open matters only, recorded with undo, not sent as a notice (#1228))."""
+        steered, judged against those words when the run read outside content; on a money line, after
+        outside content, either is judged only on whether the change follows the owner's direction, #1435) or ``self`` (a line run's own open matters only, recorded with undo, not sent as a notice (#1228))."""
         service=self.service
         line_id=args.get('line')
         expected=self.read_version(args,'expected_version','version')
@@ -3508,14 +3508,22 @@ class PreparationsService:
             authority='self'  # #984: open matters need no steer authority for a qualifying line run.
         if authority=='self' and ruled:
             raise not_run(ToolError(msg('lines.refused_run_open_matters_only'),'unattended_run'))
+        # Owner decision 2026-12-01 (C17): a money line's rules change on the owner's direction like any
+        # other line's.  The owner's chosen AI turns "trade more aggressively" into concrete rules itself;
+        # the owner is not asked to restate them word for word.  Each payment still follows payment
+        # autonomy or per-action approval, and every rule change is told with undo (#1227).
         money=ruled and self.line_touches_money(line_id)
-        marked=authority=='steer' and bool(service.store.outside_content_sources(job['id']))
-        if money or marked or going_live:
+        # C17 case 3: after outside content, a steered change, and an owner-typed Work's change to a money line,
+        # must follow the owner's direction rather than that content (Codex review of #1437).  On a money line
+        # that is all that is asked: the owner's AI may choose the concrete values.
+        marked=(authority=='steer' or (authority=='owner' and money)) and bool(service.store.outside_content_sources(job['id']))
+        if marked or going_live:
             change=el.change_text(current,rule=rule,drop=drop,changes=changes,days=days,today=scope=='today',
                                   replace=replace,rehearsal=rehearsal,
                                   today_rules=today_rules if scope=='today' and not rule else None)
             judged=service.decision_judge.explicit_line_change_request(
-                service.owner_request_words(job),change,self.line_owner_rules(current),service.preparation_conversation(job),work_id=job['id'])
+                service.owner_request_words(job),change,self.line_owner_rules(current),service.preparation_conversation(job),work_id=job['id'],
+                directed=money and not going_live)
             if judged.outcome!=JUDGMENT_YES:
                 raise el.LineRefusal('line_rehearsal_owner_only' if going_live else 'line_change_needs_owner')
         now=service.preparations.clock()
