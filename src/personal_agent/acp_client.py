@@ -53,11 +53,31 @@ REFUSAL_TEXT = ('The tool call you just made was refused and did not run. Do not
 
 
 class AcpError(RuntimeError):
-    """A turn that did not produce a result; ``code`` says why, without agent output."""
+    """A turn that did not produce a result; ``code`` says why, without agent output.
 
-    def __init__(self, code, message=''):
+    For ``agent_error``, ``status`` is the HTTP status the agent reported in its JSON-RPC
+    error ``data`` (``http_status``) and ``detail`` its own error text, so the caller can
+    classify it as it classifies a CLI's failure (#1421).
+    """
+
+    def __init__(self, code, message='', *, status=None, detail=''):
         super().__init__(message or code)
         self.code = code
+        self.status = status
+        self.detail = detail
+
+
+def _agent_error(exc):
+    """The ``AcpError`` for an agent's JSON-RPC error, keeping its structured status and text."""
+    data = getattr(exc, 'data', None)
+    data = data if isinstance(data, dict) else {}
+    status = data.get('http_status')
+    status = status if isinstance(status, int) and not isinstance(status, bool) and 100 <= status <= 599 else None
+    detail = data.get('message') if isinstance(data.get('message'), str) else ''
+    if not detail and isinstance(getattr(exc, 'data', None), str):
+        detail = exc.data
+    return AcpError('agent_error', str(getattr(exc, 'code', '') or ''), status=status,
+                    detail=(detail or str(exc) or '')[:2000])
 
 
 @dataclass(frozen=True)
@@ -321,7 +341,7 @@ async def _run(command, args, cwd, env, prompt, servers, decide, auth_method, ti
         except AcpError:
             raise
         except acp.RequestError as exc:
-            raise AcpError('agent_error', str(getattr(exc, 'code', '') or '')) from None
+            raise _agent_error(exc) from None
         except (ConnectionError, EOFError, OSError) as exc:
             raise AcpError('closed', type(exc).__name__) from None
         turn.stop_reason = getattr(result, 'stop_reason', None) or ''

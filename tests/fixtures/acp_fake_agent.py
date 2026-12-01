@@ -70,6 +70,13 @@ class Agent:
                 await asyncio.sleep(0.3)
         if 'hang' in text:
             await asyncio.sleep(3600)
+        if 'balance-exhausted' in text:
+            # The JSON-RPC error Grok Build 1.0.92 sends when its usage balance is spent (#1421).
+            raise acp.RequestError(-32603, 'Internal error', {
+                'message': 'API error (status 402 Payment Required): Grok Build usage balance exhausted',
+                'http_status': 402})
+        if 'plain-error' in text:
+            raise acp.RequestError(-32603, 'Internal error')
         if text.startswith('The tool call you just made was refused'):
             if MODE == 'always-cancels':
                 return schema.PromptResponse(stop_reason='cancelled')

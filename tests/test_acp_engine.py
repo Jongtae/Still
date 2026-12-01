@@ -151,6 +151,29 @@ class AcpEngineWork(unittest.TestCase):
         self.assertEqual(seen['idle_timeout'], MAX_TIMEOUT_SECONDS)
         self.assertEqual(self.engine_events(job, 'failed')[0]['failure_class'], 'timeout')
 
+    def test_a_spent_usage_balance_reaches_the_owner_as_the_engines_usage_limit(self):
+        # #1421 (2026-12-01): four Grok Works failed as a bare "engine failed" with no hint and no
+        # offer to switch AI, because the agent's own error never reached the classification.
+        from personal_agent.acp_client import AcpError
+        spent = AcpError('agent_error', '-32603', status=402,
+                         detail='API error (status 402 Payment Required): Grok Build usage balance exhausted')
+        job = self.store.enqueue('acp engine request', 'acp-8')
+        with patch('personal_agent.acp_client.run_turn', side_effect=spent):
+            self.assertTrue(self.service.run_one())
+        [failed] = self.engine_events(job, 'failed')
+        self.assertEqual(failed['failure_class'], 'usage-limit')
+        self.assertTrue(failed['error'].startswith('Grok 구독의 사용량 한도에 도달했습니다.'), failed)
+        self.assertIn('usage balance exhausted', failed['error'])
+
+    def test_an_agent_error_without_a_known_cause_stays_an_engine_failure_with_its_reason(self):
+        from personal_agent.acp_client import AcpError
+        job = self.store.enqueue('acp engine request', 'acp-9')
+        with patch('personal_agent.acp_client.run_turn', side_effect=AcpError('agent_error', '-32603', detail='Internal error')):
+            self.assertTrue(self.service.run_one())
+        [failed] = self.engine_events(job, 'failed')
+        self.assertEqual(failed['failure_class'], 'engine-failed')
+        self.assertEqual(failed['error'], '구독 엔진 실행이 실패했습니다. 엔진 응답: Internal error')
+
     def test_settings_says_what_the_work_turn_gets_for_the_engines_own_web_search(self):
         from personal_agent.bounded_execution import BOUNDED_PROFILE
         self.assertEqual(self.service.cli_native_search('grok', BOUNDED_PROFILE, False), (False, 'acp_engine'))
