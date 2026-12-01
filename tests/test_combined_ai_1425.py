@@ -391,3 +391,41 @@ class CatalogueCombined(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+def test_the_together_group_is_locked_while_a_save_is_pending():
+    """Each save sends the whole list, so a second box cannot be ticked before the first save lands."""
+    import shutil
+    import pytest
+    from test_settings_ui import DOM_CHECKS, ROOT
+    node = shutil.which('node')
+    if not node:
+        pytest.skip('node unavailable')
+    checks = DOM_CHECKS.split('// #781:')[0] + r"""
+const together={enabled:true,routes:['claude-code'],candidates:[
+ {id:'codex',name:'Codex',destination:'',ticked:false,joinable:false,reason:'main_ai',reason_text:''},
+ {id:'claude-code',name:'Claude Code',destination:'Anthropic (Claude Code 구독 계정)',ticked:true,joinable:true,reason:'',reason_text:''},
+ {id:'grok',name:'Grok',destination:'xAI (Grok 구독 계정)',ticked:false,joinable:true,reason:'',reason_text:''}]};
+const pending=new Promise(()=>{});
+(async()=>{
+ const group=ctx.togetherGroup(together);$('active-ai').append(group);
+ const box=id=>group.querySelectorAll('input').find(node=>node.name==='together-'+id);
+ gate={promise:pending};box('grok').checked=true;box('grok').onchange();await null;
+ assert.equal(calls.length,1);
+ assert.deepEqual(JSON.parse(JSON.stringify(calls[0].body)),{enabled:true,routes:['claude-code','grok']});
+ assert.equal(box('claude-code').disabled,true,'another box is locked while the save is pending');
+ assert.equal(group.querySelectorAll('button').every(node=>node.disabled),true,'the switch is locked too');
+ // A refused save that cannot re-render restores the controls as they were.
+ gate=null;failRoute=true;const fresh=ctx.togetherGroup(together);$('active-ai').append(fresh);
+ const other=fresh.querySelectorAll('input').find(node=>node.name==='together-claude-code');
+ const grok=fresh.querySelectorAll('input').find(node=>node.name==='together-grok');
+ grok.onchange();await new Promise(resolve=>setTimeout(resolve,0));
+ assert.equal(other.disabled,false,'controls come back after a refused save');
+ assert.equal(fresh.querySelectorAll('input').find(node=>node.name==='together-codex').disabled,true,'the Main AI box stays locked');
+ console.log('ok');
+})().catch(error=>{console.error(error);process.exit(1);});
+"""
+    import subprocess
+    result = subprocess.run([node, '-e', checks, str(ROOT / 'app.js')], capture_output=True, text=True, timeout=20)
+    assert result.returncode == 0, result.stderr[-2000:]
+    assert result.stdout.strip().endswith('ok')

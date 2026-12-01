@@ -936,8 +936,11 @@ function renderExecutionConnection(settings){
 function togetherGroup(together){
  const group=element('section',undefined,'ai-preference-group');group.setAttribute('aria-label',t('함께 쓰기'));
  const ticked=new Set(together.routes||[]),candidates=together.candidates||[],names=candidates.filter(row=>ticked.has(row.id)).map(row=>row.name);
- const save=(button,body,done)=>busy(button,async()=>{aiFeedback('');try{await api('/api/main-ai/together',body);$('active-ai').dataset.state='';await refresh();aiFeedback(done);}catch(error){// A refused change re-renders the stored choice, so no box shows a change that did not apply.
-  $('active-ai').dataset.state='';try{await refresh();}catch(_){}aiFeedback(error.message,true);}});
+ // Each request sends the whole list, so the group is locked until the save and its re-render finish:
+ // a second box ticked meanwhile would otherwise send a list without the first.
+ const save=(button,body,done)=>busy(button,async()=>{const controls=[...group.querySelectorAll('input'),...group.querySelectorAll('button')].filter(node=>node!==button),before=controls.map(node=>node.disabled);for(const node of controls)node.disabled=true;
+  aiFeedback('');try{await api('/api/main-ai/together',body);$('active-ai').dataset.state='';await refresh();aiFeedback(done);}catch(error){// A refused change re-renders the stored choice, so no box shows a change that did not apply.
+  $('active-ai').dataset.state='';try{await refresh();}catch(_){}aiFeedback(error.message,true);}finally{if(group.isConnected)controls.forEach((node,index)=>{node.disabled=before[index];});}});
  const state=together.enabled?t('기본 AI와 함께: {names}',{names:names.join(', ')}):t('꺼짐');
  const toggle=focusKey(settingsAction(together.enabled?t('끄기'):t('켜기'),event=>save(event.currentTarget,{enabled:!together.enabled},together.enabled?t('함께 쓰기를 껐습니다. 기본 AI만 씁니다.'):t('함께 쓰기를 켰습니다. 다음 요청부터 적용됩니다.'))),'together-toggle');
  group.append(aiFact('함께 쓰기',state,toggle,t('켜면 기본 AI가 먼저 작업하고, 체크한 연결된 AI도 같은 작업의 내용을 받아 도울 수 있어요. 내용을 받은 곳은 작업마다 정보 사용 기록에 남아요. 끄면 지금처럼 기본 AI만 써요.')));
