@@ -19,13 +19,13 @@ from test_decision_routes import oracle, parse_prompt, schema_answer
 class GrokCli:
     """The CLI's headless answer: one JSON object printed over several lines, as observed on 1.0.92."""
 
-    def __init__(self, answer=None, code=0, stderr=''):
-        self.calls, self.answer, self.code, self.stderr = [], answer, code, stderr
+    def __init__(self, answer=None, code=0, stderr='', stdout=''):
+        self.calls, self.answer, self.code, self.stderr, self.stdout = [], answer, code, stderr, stdout
 
     def __call__(self, argv, cwd=None, env=None, **_kwargs):
         self.calls.append({'argv': list(argv), 'cwd': cwd, 'env': dict(env or {})})
         if self.code:
-            return types.SimpleNamespace(returncode=self.code, stdout='', stderr=self.stderr)
+            return types.SimpleNamespace(returncode=self.code, stdout=self.stdout, stderr=self.stderr)
         schema = json.loads(argv[argv.index('--json-schema') + 1])
         purpose, facts = parse_prompt(argv[argv.index('-p') + 1])
         answer = schema_answer(schema, purpose, facts, oracle) if self.answer is None else self.answer
@@ -101,6 +101,17 @@ class GrokJudgment(unittest.TestCase):
         cli = GrokCli()
         self.assertEqual(self.judge(cli).outcome, OUTCOME_UNAVAILABLE)
         self.assertEqual(cli.calls, [], 'without the login file the CLI is not run')
+
+    def test_a_spent_balance_is_a_usage_limit_with_its_status(self):
+        # #1431: the CLI's own output when the Grok Build balance is spent (1.0.92, observed 2026-12-01):
+        # a one-line JSON error record on stdout, the same text over several lines on stderr.
+        body = json.dumps({'message': 'API error (status 402 Payment Required): Grok Build usage balance exhausted',
+                           'http_status': 402}, indent=2)
+        cli = GrokCli(code=1, stdout=json.dumps({'type': 'error', 'message': 'Internal error: ' + body, 'cwd': '/x'}),
+                      stderr='Error: Internal error: ' + body + '\n')
+        decision = self.judge(cli)
+        self.assertEqual((decision.outcome, self.audit[-1]['failure']), (OUTCOME_UNAVAILABLE, 'usage-limit'))
+        self.assertEqual(self.audit[-1].get('provider_status'), 402)
 
     def test_the_qualification_suite_passes_through_this_engine(self):
         result = qualify(self.engine(GrokCli(), model='grok-4.5', model_policy='explicit'))

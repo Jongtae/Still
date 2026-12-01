@@ -754,19 +754,29 @@ def mask_owner_paths(text, roots=()):
 
 
 def _provider_error(message):
-    """Return (status, message) from a provider error that may be JSON text."""
+    """Return (status, message) from a provider error that may be JSON text.
+
+    The JSON may follow a short text prefix, and its status may be ``http_status``
+    (#1431: Grok Build 1.0.92 prints ``Internal error: {"message": …, "http_status": 402}``).
+    """
     status = None
     for _ in range(3):
         if not isinstance(message, str):
             break
+        text = message.strip()
+        start = text.find('{')
+        if start < 0 or start > 200:
+            break
         try:
-            data = json.loads(message)
+            data = json.loads(text[start:])
         except ValueError:
             break
         if not isinstance(data, dict):
             break
-        if isinstance(data.get('status'), int):
-            status = data['status']
+        for key in ('status', 'http_status'):
+            if isinstance(data.get(key), int) and not isinstance(data[key], bool):
+                status = data[key]
+                break
         error = data.get('error')
         message = error.get('message') if isinstance(error, dict) else error if isinstance(error, str) else data.get('message')
     return status, message if isinstance(message, str) else ''
@@ -1579,7 +1589,8 @@ def failure_details(engine_id, stdout, stderr):
         raw = None
         if engine_id == 'codex' and record.get('type') == 'turn.failed' and isinstance(record.get('error'), dict):
             raw = record['error'].get('message')
-        elif engine_id == 'codex' and record.get('type') == 'error':
+        elif engine_id in ('codex', 'grok') and record.get('type') == 'error':
+            # #1431: Grok's headless ``--output-format json`` prints the same error record.
             raw = record.get('message')
         elif engine_id == 'claude-code' and record.get('is_error') is True:
             raw = record.get('result') or record.get('error')
