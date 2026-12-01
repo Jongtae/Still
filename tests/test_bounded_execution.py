@@ -438,9 +438,13 @@ class EngineFailureDiagnosticsTests(unittest.TestCase):
         self.assertNotIn('종료 코드',str(error))
 
     def test_status_selects_auth_and_usage_hints(self):
-        for status, expected in ((401, 'auth'), (429, 'usage-limit'), (503, 'provider-error')):
+        # #1421: 402 Payment Required (a spent balance) is a usage limit, not a rejected request.
+        for status, expected in ((401, 'auth'), (402, 'usage-limit'), (429, 'usage-limit'), (503, 'provider-error')):
             out = json.dumps({'type': 'error', 'message': json.dumps({'status': status, 'error': {'message': 'nope'}})})
-            self.assertEqual(self._run(out)[0].failure_class, expected)
+            error = self._run(out)[0]
+            self.assertEqual(error.failure_class, expected)
+            if expected == 'usage-limit':
+                self.assertTrue(str(error).startswith('Codex 구독의 사용량 한도에 도달했습니다. '), str(error))
 
     CODEX_USAGE_LIMIT = json.dumps({'type': 'error', 'message': "You've hit your usage limit. Visit https://chatgpt.com/"
                                     "codex/settings/usage to purchase more credits or try again at Oct 4th, 2026 2:09 AM."})
