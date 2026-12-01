@@ -12,10 +12,12 @@ import io
 import json
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 from unittest import mock
 
+from personal_agent import bounded_execution
 from personal_agent import browser_session as bs
 from personal_agent import mcp_bridge
 from personal_agent.agent_runtime import GOAL_NOT_SHOWN, GOAL_UNJUDGED, WorkBudget, render_turn_prompt, turn_context
@@ -29,6 +31,7 @@ from personal_agent.decision import (OUTCOME_DECIDED, OUTCOME_MALFORMED, OUTCOME
                                      UnavailableDecisionEngine, audit_record, fixture_confidence)
 from personal_agent.decision_adapters import JevDecisionEngine
 from personal_agent.memory_service import VOICE_PREFERENCE_KEY
+from personal_agent.messages import msg
 from personal_agent.orchestrator import (ATTEMPTS_CHARS, CONVERSATION_CHARS, EVENT_TOOL, OBSERVATION_CHARS, PAGE_TEXT_FLOOR_CHARS, PAGE_TEXT_HEADER,
                                          observations_with_pages, FALLBACK_TEXT, MAX_REDELEGATIONS, NOTICE_ONCE,
                                          PURPOSE, QUESTION, SECTIONS, Attempt, Catalogue, Orchestration, plan_schema,
@@ -817,7 +820,9 @@ class Redelegation(Harness):
         self.script([plan('codex', 'Look it up.'), plan('openai', 'Answer directly.')])
         job, row = self.run_work('알려줘')
         self.assertEqual(row['status'], 'succeeded')
-        self.assertEqual(row['response'], 'api answer')
+        # #1426: the usage limit rests Codex, so the owner is told which AI did the Work.
+        self.assertEqual(row['response'], msg('work_executor.usage_cooldown_other_ai', main='Codex', worker='OpenAI')
+                         + '\n\napi answer')
         first = self.events(job, 'evaluated')[0][1]
         self.assertEqual((first['outcome'], first['next']), ('worker_failed', 'redelegate'))
 
@@ -827,6 +832,116 @@ class Redelegation(Harness):
         job, row = self.run_work('알려줘')
         self.assertEqual(row['status'], 'failed')
         self.assertEqual(self.events(job, 'evaluated')[-1][1]['stop'], 'replan_failed')
+
+
+class UsageLimitCooldown(Harness):
+    """#1426: a subscription that hit its usage limit rests until its reset, across Works."""
+
+    LIMITED = "You've hit your usage limit. Try again in 2 hours."
+
+    def limit(self, phrase='in 2 hours'):
+        return ExecutionError(self.LIMITED, failure_class='usage-limit',
+                              meta={**NO_TOOL_CALLS, **({'limit_reset': phrase} if phrase else {})})
+
+    def offered(self, plan_index):
+        return set(self.asked_plans[plan_index][2]['properties']['worker']['enum'])
+
+    def openai_name(self):
+        from personal_agent.orchestrator import worker_catalogue
+        return worker_catalogue(self.service).worker('openai')['name']
+
+    def test_the_next_work_goes_to_another_ai_until_the_reset_then_the_main_ai_again(self):
+        from personal_agent.orchestrator import USAGE_COOLDOWNS_KEY, usage_cooldowns, worker_catalogue
+        judgment_route = self.service.decision_routes.active()
+        self.engine.fail = [self.limit()]
+        self.script([plan('codex', 'Look it up.'), plan('openai', 'Answer directly.')])
+        before = time.time()
+        self.run_work('하나')
+        until = usage_cooldowns(self.store)['codex']
+        self.assertAlmostEqual(until, before + 7200, delta=60)
+        codex = worker_catalogue(self.service).worker('codex')
+        self.assertEqual((codex['available'], codex['reason']), (False, 'usage_limit'))
+        # The next Work is not tried on Codex first: its plan is offered only the other AI.
+        turns = len(self.engine.turns)
+        self.script([plan('openai', 'Answer directly.')])
+        job, row = self.run_work('둘')
+        self.assertEqual(self.offered(-1), {'openai'})
+        self.assertEqual(len(self.engine.turns), turns, 'Codex was not run while it rests')
+        self.assertEqual(row['status'], 'succeeded')
+        when = self.service._owner_local_time(until)
+        self.assertTrue(when)
+        self.assertEqual(row['response'], msg('work_executor.usage_cooldown_other_ai_until', main='Codex',
+                                               worker=self.openai_name(), until=when) + '\n\napi answer')
+        self.assertNotIn('말씀해 주세요', row['response'])
+        # The reset time passed (the stored clock moves past it): the Main AI again, with no notice.
+        rows = self.store.config(USAGE_COOLDOWNS_KEY, {})
+        self.store.put(USAGE_COOLDOWNS_KEY, {'codex': {**rows['codex'], 'until': time.time() - 1}})
+        self.assertEqual(usage_cooldowns(self.store), {})
+        self.script([plan('codex', 'Look it up.')], goals=[True])
+        job, row = self.run_work('셋')
+        self.assertEqual(self.offered(-1), {'codex'})
+        self.assertEqual(self.engine.turns[-1]['engine'], 'codex')
+        self.assertEqual(row['response'], 'cli answer')
+        # The Judgment AI's route is not the worker catalogue's: the cooldown never moved it.
+        self.assertEqual(self.service.decision_routes.active(), judgment_route)
+
+    def test_a_cooldown_ends_at_its_time_on_the_fake_clock(self):
+        from personal_agent.orchestrator import remember_usage_limit, usage_cooldowns
+        from zoneinfo import ZoneInfo
+        now = Clock.START
+        until = remember_usage_limit(self.store, 'codex', 'in 2 hours', now=now, tz=ZoneInfo('Asia/Seoul'))
+        self.assertEqual(until, now + 7200)
+        self.assertEqual(usage_cooldowns(self.store, now=now + 7199), {'codex': now + 7200})
+        self.assertEqual(usage_cooldowns(self.store, now=now + 7200), {})
+
+    def test_with_no_reset_phrase_the_next_successful_run_ends_it(self):
+        from personal_agent.orchestrator import (USAGE_COOLDOWN_UNKNOWN_SECONDS, remember_usage_limit, usage_cooldowns,
+                                                 worker_catalogue)
+        self.engine.fail = [self.limit(phrase='')]
+        self.script([plan('codex', 'Look it up.'), plan('openai', 'Answer directly.')])
+        _job, row = self.run_work('하나')
+        self.assertEqual(usage_cooldowns(self.store), {'codex': None})
+        self.assertEqual(row['response'], msg('work_executor.usage_cooldown_other_ai', main='Codex',
+                                               worker=self.openai_name()) + '\n\napi answer')
+        # A run of Codex that answered (here with no other AI to offer) ends the cooldown.
+        with mock.patch('personal_agent.orchestrator.usage_cooldowns', return_value={}):
+            self.script([plan('codex', 'Look it up.')], goals=[True])
+            self.run_work('둘')
+        self.assertEqual(self.engine.turns[-1]['engine'], 'codex')
+        self.assertEqual(usage_cooldowns(self.store), {})
+        self.assertTrue(worker_catalogue(self.service).worker('codex')['available'])
+        # Unread, it still ends by itself so a worker never run again is retried at last.
+        remember_usage_limit(self.store, 'codex', '', now=Clock.START)
+        self.assertEqual(usage_cooldowns(self.store, now=Clock.START + USAGE_COOLDOWN_UNKNOWN_SECONDS), {})
+
+    def test_a_passing_settings_check_ends_it(self):
+        from personal_agent.orchestrator import remember_usage_limit, usage_cooldowns
+        remember_usage_limit(self.store, 'codex', '')
+        self.service.main_ai.check()
+        self.assertEqual(usage_cooldowns(self.store), {})
+
+    def test_with_no_other_ai_connected_the_message_is_todays(self):
+        from personal_agent.orchestrator import remember_usage_limit, worker_catalogue
+        original = self.service.main_ai.status
+
+        def only_codex():
+            data = original()
+            return {**data, 'routes': [row for row in data['routes'] if row['id'] == 'codex']}
+        with mock.patch.object(self.service.main_ai, 'status', side_effect=only_codex):
+            remember_usage_limit(self.store, 'codex', 'in 2 hours')
+            # Nothing else could take the Work, so the resting Main AI is still offered and planned.
+            self.assertEqual([worker['id'] for worker in worker_catalogue(self.service).available()], ['codex'])
+            self.engine.fail = [ExecutionError(bounded_execution.usage_limit_hint('codex', self.LIMITED),
+                                               failure_class='usage-limit', meta=NO_TOOL_CALLS)]
+            self.script([plan('codex', 'Look it up.')])
+            job, row = self.run_work('하나')
+        self.assertEqual(self.offered(-1), {'codex'})
+        self.assertEqual(self.events(job)[0][0], 'planned', 'a plan, not the judgment-unavailable fallback')
+        self.assertEqual(row['status'], 'failed')
+        # Today's message: the usage limit named on the failed Work, no "another AI did it" line.
+        self.assertIn('Codex 구독의 사용량 한도에 도달했습니다', row['owner_cause'])
+        self.assertEqual([turn['engine'] for turn in self.engine.turns], ['codex'])
+        self.assertNotIn('작업은', row['response'] or '')
 
 
 class Fallback(Harness):

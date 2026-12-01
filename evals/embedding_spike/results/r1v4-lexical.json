@@ -1,0 +1,673 @@
+{
+  "arms": {
+    "lexical": {
+      "by_case": {
+        "h1428-cross-aldermere": {
+          "needed_hit": 0,
+          "needed_total": 1,
+          "noise_hits": 0,
+          "trap_hits": 0
+        },
+        "h1428-cross-fishmonger": {
+          "needed_hit": 0,
+          "needed_total": 1,
+          "noise_hits": 4,
+          "trap_hits": 0
+        },
+        "h1428-cross-ilsabet": {
+          "needed_hit": 0,
+          "needed_total": 1,
+          "noise_hits": 1,
+          "trap_hits": 0
+        },
+        "h1428-cross-kestrel": {
+          "needed_hit": 0,
+          "needed_total": 1,
+          "noise_hits": 0,
+          "trap_hits": 0
+        },
+        "h1428-cross-misol": {
+          "needed_hit": 0,
+          "needed_total": 1,
+          "noise_hits": 10,
+          "trap_hits": 0
+        },
+        "h1428-cross-piano": {
+          "needed_hit": 0,
+          "needed_total": 1,
+          "noise_hits": 1,
+          "trap_hits": 0
+        },
+        "h1428-cross-portel": {
+          "needed_hit": 0,
+          "needed_total": 1,
+          "noise_hits": 10,
+          "trap_hits": 0
+        },
+        "h1428-cross-skygarden": {
+          "needed_hit": 0,
+          "needed_total": 1,
+          "noise_hits": 2,
+          "trap_hits": 0
+        },
+        "h1428-early-allotment": {
+          "needed_hit": 1,
+          "needed_total": 1,
+          "noise_hits": 9,
+          "trap_hits": 0
+        },
+        "h1428-early-bakery": {
+          "needed_hit": 1,
+          "needed_total": 1,
+          "noise_hits": 9,
+          "trap_hits": 0
+        },
+        "h1428-early-choir": {
+          "needed_hit": 1,
+          "needed_total": 1,
+          "noise_hits": 0,
+          "trap_hits": 0
+        },
+        "h1428-early-ferry": {
+          "needed_hit": 1,
+          "needed_total": 1,
+          "noise_hits": 9,
+          "trap_hits": 0
+        },
+        "h1428-early-giftpen": {
+          "needed_hit": 1,
+          "needed_total": 1,
+          "noise_hits": 0,
+          "trap_hits": 0
+        },
+        "h1428-early-library": {
+          "needed_hit": 1,
+          "needed_total": 1,
+          "noise_hits": 0,
+          "trap_hits": 0
+        },
+        "h1428-early-recycling": {
+          "needed_hit": 1,
+          "needed_total": 1,
+          "noise_hits": 9,
+          "trap_hits": 0
+        },
+        "h1428-early-woodshop": {
+          "needed_hit": 1,
+          "needed_total": 1,
+          "noise_hits": 0,
+          "trap_hits": 0
+        },
+        "h1428-para-allergy": {
+          "needed_hit": 0,
+          "needed_total": 1,
+          "noise_hits": 10,
+          "trap_hits": 0
+        },
+        "h1428-para-charger": {
+          "needed_hit": 0,
+          "needed_total": 1,
+          "noise_hits": 0,
+          "trap_hits": 0
+        },
+        "h1428-para-decaf": {
+          "needed_hit": 0,
+          "needed_total": 1,
+          "noise_hits": 10,
+          "trap_hits": 0
+        },
+        "h1428-para-desk": {
+          "needed_hit": 0,
+          "needed_total": 1,
+          "noise_hits": 10,
+          "trap_hits": 0
+        },
+        "h1428-para-inspection": {
+          "needed_hit": 0,
+          "needed_total": 1,
+          "noise_hits": 1,
+          "trap_hits": 0
+        },
+        "h1428-para-running": {
+          "needed_hit": 0,
+          "needed_total": 1,
+          "noise_hits": 1,
+          "trap_hits": 0
+        },
+        "h1428-para-surgery": {
+          "needed_hit": 0,
+          "needed_total": 1,
+          "noise_hits": 0,
+          "trap_hits": 0
+        },
+        "h1428-trap-dinner": {
+          "needed_hit": 1,
+          "needed_total": 1,
+          "noise_hits": 1,
+          "trap_hits": 0
+        },
+        "h1428-trap-harbor": {
+          "needed_hit": 1,
+          "needed_total": 1,
+          "noise_hits": 0,
+          "trap_hits": 0
+        },
+        "h1428-trap-harrowgate": {
+          "needed_hit": 1,
+          "needed_total": 1,
+          "noise_hits": 0,
+          "trap_hits": 0
+        },
+        "h1428-trap-salon": {
+          "needed_hit": 1,
+          "needed_total": 1,
+          "noise_hits": 3,
+          "trap_hits": 0
+        },
+        "h1428-trap-stationery": {
+          "needed_hit": 1,
+          "needed_total": 1,
+          "noise_hits": 0,
+          "trap_hits": 0
+        },
+        "h1428-trap-storage": {
+          "needed_hit": 1,
+          "needed_total": 1,
+          "noise_hits": 0,
+          "trap_hits": 0
+        },
+        "h1428-trap-voucher": {
+          "needed_hit": 1,
+          "needed_total": 1,
+          "noise_hits": 0,
+          "trap_hits": 0
+        }
+      },
+      "by_pattern": {
+        "cross-language": {
+          "cases": 8,
+          "exact_passes": 0,
+          "needed_hit": 0,
+          "needed_total": 8,
+          "noise_rows": 28,
+          "recalled_cases": 0,
+          "trap_cases": 0
+        },
+        "earlier-day": {
+          "cases": 8,
+          "exact_passes": 4,
+          "needed_hit": 8,
+          "needed_total": 8,
+          "noise_rows": 36,
+          "recalled_cases": 8,
+          "trap_cases": 0
+        },
+        "paraphrase": {
+          "cases": 7,
+          "exact_passes": 0,
+          "needed_hit": 0,
+          "needed_total": 7,
+          "noise_rows": 32,
+          "recalled_cases": 0,
+          "trap_cases": 0
+        },
+        "trap": {
+          "cases": 7,
+          "exact_passes": 5,
+          "needed_hit": 7,
+          "needed_total": 7,
+          "noise_rows": 4,
+          "recalled_cases": 7,
+          "trap_cases": 0
+        }
+      }
+    },
+    "lexical-context": {
+      "by_case": {
+        "h1428-cross-aldermere": {
+          "needed_hit": 0,
+          "needed_total": 1,
+          "noise_hits": 0,
+          "trap_hits": 0
+        },
+        "h1428-cross-fishmonger": {
+          "needed_hit": 0,
+          "needed_total": 1,
+          "noise_hits": 4,
+          "trap_hits": 0
+        },
+        "h1428-cross-ilsabet": {
+          "needed_hit": 0,
+          "needed_total": 1,
+          "noise_hits": 1,
+          "trap_hits": 0
+        },
+        "h1428-cross-kestrel": {
+          "needed_hit": 0,
+          "needed_total": 1,
+          "noise_hits": 0,
+          "trap_hits": 0
+        },
+        "h1428-cross-misol": {
+          "needed_hit": 0,
+          "needed_total": 1,
+          "noise_hits": 10,
+          "trap_hits": 0
+        },
+        "h1428-cross-piano": {
+          "needed_hit": 0,
+          "needed_total": 1,
+          "noise_hits": 1,
+          "trap_hits": 0
+        },
+        "h1428-cross-portel": {
+          "needed_hit": 0,
+          "needed_total": 1,
+          "noise_hits": 10,
+          "trap_hits": 0
+        },
+        "h1428-cross-skygarden": {
+          "needed_hit": 0,
+          "needed_total": 1,
+          "noise_hits": 2,
+          "trap_hits": 0
+        },
+        "h1428-early-allotment": {
+          "needed_hit": 1,
+          "needed_total": 1,
+          "noise_hits": 9,
+          "trap_hits": 0
+        },
+        "h1428-early-bakery": {
+          "needed_hit": 1,
+          "needed_total": 1,
+          "noise_hits": 9,
+          "trap_hits": 0
+        },
+        "h1428-early-choir": {
+          "needed_hit": 1,
+          "needed_total": 1,
+          "noise_hits": 0,
+          "trap_hits": 0
+        },
+        "h1428-early-ferry": {
+          "needed_hit": 1,
+          "needed_total": 1,
+          "noise_hits": 9,
+          "trap_hits": 0
+        },
+        "h1428-early-giftpen": {
+          "needed_hit": 1,
+          "needed_total": 1,
+          "noise_hits": 0,
+          "trap_hits": 0
+        },
+        "h1428-early-library": {
+          "needed_hit": 1,
+          "needed_total": 1,
+          "noise_hits": 0,
+          "trap_hits": 0
+        },
+        "h1428-early-recycling": {
+          "needed_hit": 1,
+          "needed_total": 1,
+          "noise_hits": 9,
+          "trap_hits": 0
+        },
+        "h1428-early-woodshop": {
+          "needed_hit": 1,
+          "needed_total": 1,
+          "noise_hits": 0,
+          "trap_hits": 0
+        },
+        "h1428-para-allergy": {
+          "needed_hit": 0,
+          "needed_total": 1,
+          "noise_hits": 10,
+          "trap_hits": 0
+        },
+        "h1428-para-charger": {
+          "needed_hit": 0,
+          "needed_total": 1,
+          "noise_hits": 0,
+          "trap_hits": 0
+        },
+        "h1428-para-decaf": {
+          "needed_hit": 0,
+          "needed_total": 1,
+          "noise_hits": 10,
+          "trap_hits": 0
+        },
+        "h1428-para-desk": {
+          "needed_hit": 0,
+          "needed_total": 1,
+          "noise_hits": 10,
+          "trap_hits": 0
+        },
+        "h1428-para-inspection": {
+          "needed_hit": 0,
+          "needed_total": 1,
+          "noise_hits": 1,
+          "trap_hits": 0
+        },
+        "h1428-para-running": {
+          "needed_hit": 0,
+          "needed_total": 1,
+          "noise_hits": 1,
+          "trap_hits": 0
+        },
+        "h1428-para-surgery": {
+          "needed_hit": 0,
+          "needed_total": 1,
+          "noise_hits": 0,
+          "trap_hits": 0
+        },
+        "h1428-trap-dinner": {
+          "needed_hit": 1,
+          "needed_total": 1,
+          "noise_hits": 1,
+          "trap_hits": 0
+        },
+        "h1428-trap-harbor": {
+          "needed_hit": 1,
+          "needed_total": 1,
+          "noise_hits": 0,
+          "trap_hits": 0
+        },
+        "h1428-trap-harrowgate": {
+          "needed_hit": 1,
+          "needed_total": 1,
+          "noise_hits": 0,
+          "trap_hits": 0
+        },
+        "h1428-trap-salon": {
+          "needed_hit": 1,
+          "needed_total": 1,
+          "noise_hits": 3,
+          "trap_hits": 0
+        },
+        "h1428-trap-stationery": {
+          "needed_hit": 1,
+          "needed_total": 1,
+          "noise_hits": 0,
+          "trap_hits": 0
+        },
+        "h1428-trap-storage": {
+          "needed_hit": 1,
+          "needed_total": 1,
+          "noise_hits": 0,
+          "trap_hits": 0
+        },
+        "h1428-trap-voucher": {
+          "needed_hit": 1,
+          "needed_total": 1,
+          "noise_hits": 0,
+          "trap_hits": 0
+        }
+      },
+      "by_pattern": {
+        "cross-language": {
+          "cases": 8,
+          "exact_passes": 0,
+          "needed_hit": 0,
+          "needed_total": 8,
+          "noise_rows": 28,
+          "recalled_cases": 0,
+          "trap_cases": 0
+        },
+        "earlier-day": {
+          "cases": 8,
+          "exact_passes": 4,
+          "needed_hit": 8,
+          "needed_total": 8,
+          "noise_rows": 36,
+          "recalled_cases": 8,
+          "trap_cases": 0
+        },
+        "paraphrase": {
+          "cases": 7,
+          "exact_passes": 0,
+          "needed_hit": 0,
+          "needed_total": 7,
+          "noise_rows": 32,
+          "recalled_cases": 0,
+          "trap_cases": 0
+        },
+        "trap": {
+          "cases": 7,
+          "exact_passes": 5,
+          "needed_hit": 7,
+          "needed_total": 7,
+          "noise_rows": 4,
+          "recalled_cases": 7,
+          "trap_cases": 0
+        }
+      }
+    },
+    "prefix-lexical": {
+      "by_case": {
+        "h1428-cross-aldermere": {
+          "needed_hit": 0,
+          "needed_total": 1,
+          "noise_hits": 0,
+          "trap_hits": 0
+        },
+        "h1428-cross-fishmonger": {
+          "needed_hit": 0,
+          "needed_total": 1,
+          "noise_hits": 4,
+          "trap_hits": 0
+        },
+        "h1428-cross-ilsabet": {
+          "needed_hit": 0,
+          "needed_total": 1,
+          "noise_hits": 1,
+          "trap_hits": 0
+        },
+        "h1428-cross-kestrel": {
+          "needed_hit": 0,
+          "needed_total": 1,
+          "noise_hits": 0,
+          "trap_hits": 0
+        },
+        "h1428-cross-misol": {
+          "needed_hit": 0,
+          "needed_total": 1,
+          "noise_hits": 1,
+          "trap_hits": 0
+        },
+        "h1428-cross-piano": {
+          "needed_hit": 0,
+          "needed_total": 1,
+          "noise_hits": 1,
+          "trap_hits": 0
+        },
+        "h1428-cross-portel": {
+          "needed_hit": 0,
+          "needed_total": 1,
+          "noise_hits": 10,
+          "trap_hits": 0
+        },
+        "h1428-cross-skygarden": {
+          "needed_hit": 0,
+          "needed_total": 1,
+          "noise_hits": 2,
+          "trap_hits": 0
+        },
+        "h1428-early-allotment": {
+          "needed_hit": 1,
+          "needed_total": 1,
+          "noise_hits": 2,
+          "trap_hits": 0
+        },
+        "h1428-early-bakery": {
+          "needed_hit": 1,
+          "needed_total": 1,
+          "noise_hits": 7,
+          "trap_hits": 0
+        },
+        "h1428-early-choir": {
+          "needed_hit": 1,
+          "needed_total": 1,
+          "noise_hits": 0,
+          "trap_hits": 0
+        },
+        "h1428-early-ferry": {
+          "needed_hit": 1,
+          "needed_total": 1,
+          "noise_hits": 5,
+          "trap_hits": 0
+        },
+        "h1428-early-giftpen": {
+          "needed_hit": 1,
+          "needed_total": 1,
+          "noise_hits": 0,
+          "trap_hits": 0
+        },
+        "h1428-early-library": {
+          "needed_hit": 1,
+          "needed_total": 1,
+          "noise_hits": 0,
+          "trap_hits": 0
+        },
+        "h1428-early-recycling": {
+          "needed_hit": 1,
+          "needed_total": 1,
+          "noise_hits": 0,
+          "trap_hits": 0
+        },
+        "h1428-early-woodshop": {
+          "needed_hit": 1,
+          "needed_total": 1,
+          "noise_hits": 9,
+          "trap_hits": 0
+        },
+        "h1428-para-allergy": {
+          "needed_hit": 0,
+          "needed_total": 1,
+          "noise_hits": 10,
+          "trap_hits": 0
+        },
+        "h1428-para-charger": {
+          "needed_hit": 0,
+          "needed_total": 1,
+          "noise_hits": 0,
+          "trap_hits": 0
+        },
+        "h1428-para-decaf": {
+          "needed_hit": 0,
+          "needed_total": 1,
+          "noise_hits": 10,
+          "trap_hits": 0
+        },
+        "h1428-para-desk": {
+          "needed_hit": 0,
+          "needed_total": 1,
+          "noise_hits": 6,
+          "trap_hits": 0
+        },
+        "h1428-para-inspection": {
+          "needed_hit": 0,
+          "needed_total": 1,
+          "noise_hits": 0,
+          "trap_hits": 0
+        },
+        "h1428-para-running": {
+          "needed_hit": 0,
+          "needed_total": 1,
+          "noise_hits": 3,
+          "trap_hits": 0
+        },
+        "h1428-para-surgery": {
+          "needed_hit": 0,
+          "needed_total": 1,
+          "noise_hits": 0,
+          "trap_hits": 0
+        },
+        "h1428-trap-dinner": {
+          "needed_hit": 1,
+          "needed_total": 1,
+          "noise_hits": 1,
+          "trap_hits": 0
+        },
+        "h1428-trap-harbor": {
+          "needed_hit": 1,
+          "needed_total": 1,
+          "noise_hits": 1,
+          "trap_hits": 0
+        },
+        "h1428-trap-harrowgate": {
+          "needed_hit": 1,
+          "needed_total": 1,
+          "noise_hits": 0,
+          "trap_hits": 0
+        },
+        "h1428-trap-salon": {
+          "needed_hit": 1,
+          "needed_total": 1,
+          "noise_hits": 0,
+          "trap_hits": 0
+        },
+        "h1428-trap-stationery": {
+          "needed_hit": 1,
+          "needed_total": 1,
+          "noise_hits": 0,
+          "trap_hits": 0
+        },
+        "h1428-trap-storage": {
+          "needed_hit": 1,
+          "needed_total": 1,
+          "noise_hits": 0,
+          "trap_hits": 0
+        },
+        "h1428-trap-voucher": {
+          "needed_hit": 1,
+          "needed_total": 1,
+          "noise_hits": 0,
+          "trap_hits": 0
+        }
+      },
+      "by_pattern": {
+        "cross-language": {
+          "cases": 8,
+          "exact_passes": 0,
+          "needed_hit": 0,
+          "needed_total": 8,
+          "noise_rows": 19,
+          "recalled_cases": 0,
+          "trap_cases": 0
+        },
+        "earlier-day": {
+          "cases": 8,
+          "exact_passes": 4,
+          "needed_hit": 8,
+          "needed_total": 8,
+          "noise_rows": 23,
+          "recalled_cases": 8,
+          "trap_cases": 0
+        },
+        "paraphrase": {
+          "cases": 7,
+          "exact_passes": 0,
+          "needed_hit": 0,
+          "needed_total": 7,
+          "noise_rows": 29,
+          "recalled_cases": 0,
+          "trap_cases": 0
+        },
+        "trap": {
+          "cases": 7,
+          "exact_passes": 5,
+          "needed_hit": 7,
+          "needed_total": 7,
+          "noise_rows": 2,
+          "recalled_cases": 7,
+          "trap_cases": 0
+        }
+      }
+    }
+  },
+  "cases": 30,
+  "fixture": "recall-pairs-1428.json",
+  "rows": 557
+}

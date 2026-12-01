@@ -754,19 +754,29 @@ def mask_owner_paths(text, roots=()):
 
 
 def _provider_error(message):
-    """Return (status, message) from a provider error that may be JSON text."""
+    """Return (status, message) from a provider error that may be JSON text.
+
+    The JSON may follow a short text prefix, and its status may be ``http_status``
+    (#1431: Grok Build 1.0.92 prints ``Internal error: {"message": …, "http_status": 402}``).
+    """
     status = None
     for _ in range(3):
         if not isinstance(message, str):
             break
+        text = message.strip()
+        start = text.find('{')
+        if start < 0 or start > 200:
+            break
         try:
-            data = json.loads(message)
+            data = json.loads(text[start:])
         except ValueError:
             break
         if not isinstance(data, dict):
             break
-        if isinstance(data.get('status'), int):
-            status = data['status']
+        for key in ('status', 'http_status'):
+            if isinstance(data.get(key), int) and not isinstance(data[key], bool):
+                status = data[key]
+                break
         error = data.get('error')
         message = error.get('message') if isinstance(error, dict) else error if isinstance(error, str) else data.get('message')
     return status, message if isinstance(message, str) else ''
@@ -788,7 +798,9 @@ def is_not_signed_in(text):
 # 2:09 AM.``).  Deterministic protocol classification like _NOT_SIGNED_IN.
 _USAGE_LIMIT = re.compile(r"hit your (?:usage )?limit|reached your (?:usage )?limit|usage limit", re.I)
 #: The reset time as the CLI states it ("try again at …", "resets at …").
-_LIMIT_RESET = re.compile(r'(?:try again|resets?|available again)\s+(?:at|in|on|after)\s+([^.\n]{1,80}?)(?:\.(?=\s|$)|\s*$)', re.I)
+#: #1426: "resets 3pm" (no preposition) is Claude Code's form.
+_LIMIT_RESET = re.compile(r'(?:(?:try again|available again)\s+(?P<prep>at|in|on|after)|resets?(?:\s+(?P<rprep>at|in|on|after))?)'
+                          r'\s+(?P<when>[^.\n]{1,80}?)(?:\.(?=\s|$)|\s*$)', re.I)
 
 
 def is_usage_limited(text):
@@ -798,7 +810,74 @@ def is_usage_limited(text):
 def limit_reset(text):
     """The reset time phrase the CLI gave, or ``''``."""
     match = _LIMIT_RESET.search(text or '')
-    return ' '.join(match.group(1).split()) if match else ''
+    return ' '.join(match.group('when').split()) if match else ''
+
+
+def limit_reset_phrase(text):
+    """#1426: the reset phrase with its preposition (``'in 2 hours'``, ``'at 3pm'``), or ``''``.
+
+    The preposition decides whether the phrase is a duration or a clock time
+    (``reset_time``).  Deterministic protocol reading, like ``limit_reset``.
+    """
+    match = _LIMIT_RESET.search(text or '')
+    if not match:
+        return ''
+    prep = (match.group('prep') or match.group('rprep') or 'at').lower()
+    return f"{prep} {' '.join(match.group('when').split())}"
+
+
+_RESET_SPAN = re.compile(r'(\d+)\s*(d|days?|h|hrs?|hours?|m|mins?|minutes?|s|secs?|seconds?)\b', re.I)
+_RESET_ZONE = re.compile(r'\(([A-Za-z_]+(?:/[A-Za-z_+-]+)+|UTC)\)')
+#: A stated reset further away than this is not believed (a misread date).
+RESET_HORIZON_SECONDS = 31 * 24 * 3600
+
+
+def reset_time(phrase, now, tz=None):
+    """#1426: Unix time of a ``limit_reset_phrase``, or ``None`` when it cannot be read.
+
+    ``in``/``after`` read a duration (``2 hours``, ``1h 30m``); ``at``/``on`` read a
+    clock time or date with ``dateutil`` in the zone the phrase names, else ``tz``
+    (the owner's zone), else the host's.  A time of day with no date that has
+    already passed today is tomorrow.  A time not in the future, or beyond
+    ``RESET_HORIZON_SECONDS``, is ``None``.
+    """
+    from datetime import timedelta
+    prep, _, when = str(phrase or '').partition(' ')
+    when = when.strip()
+    if not when:
+        return None
+    if prep in ('in', 'after'):
+        spans = _RESET_SPAN.findall(when)
+        if not spans:
+            return None
+        units = {'d': 86400, 'h': 3600, 'm': 60, 's': 1}
+        at = now + sum(int(count) * units[unit[0].lower()] for count, unit in spans)
+    else:
+        from dateutil import parser as date_parser
+        from zoneinfo import ZoneInfo
+        zone = tz
+        named = _RESET_ZONE.search(when)
+        if named:
+            try:
+                zone = ZoneInfo(named.group(1))
+            except Exception:
+                pass
+            when = _RESET_ZONE.sub(' ', when)
+        zone = zone or datetime.now().astimezone().tzinfo
+        base = datetime.fromtimestamp(now, zone).replace(second=0, microsecond=0, tzinfo=None)
+        try:
+            first = date_parser.parse(when, fuzzy=True, default=base)
+            other = date_parser.parse(when, fuzzy=True, default=base + timedelta(days=40))
+        except (ValueError, OverflowError):
+            return None
+        if first == base:
+            return None  # nothing in the phrase was a time or date
+        if first.date() != other.date():
+            # The date came from ``default``: a clock time already past today is tomorrow.
+            if (first if first.tzinfo else first.replace(tzinfo=zone)).timestamp() <= now:
+                first += timedelta(days=1)
+        at = (first if first.tzinfo else first.replace(tzinfo=zone)).timestamp()
+    return at if now < at <= now + RESET_HORIZON_SECONDS else None
 
 
 def usage_limit_hint(engine_id, text=''):
@@ -1579,7 +1658,8 @@ def failure_details(engine_id, stdout, stderr):
         raw = None
         if engine_id == 'codex' and record.get('type') == 'turn.failed' and isinstance(record.get('error'), dict):
             raw = record['error'].get('message')
-        elif engine_id == 'codex' and record.get('type') == 'error':
+        elif engine_id in ('codex', 'grok') and record.get('type') == 'error':
+            # #1431: Grok's headless ``--output-format json`` prints the same error record.
             raw = record.get('message')
         elif engine_id == 'claude-code' and record.get('is_error') is True:
             raw = record.get('result') or record.get('error')
@@ -3549,7 +3629,9 @@ class BoundedExecutionAdapter:
             if reason:
                 message += f' 엔진 응답: {reason}'
             raise ExecutionError(message, failure_class=failure_class, reason=reason or exc.code,
-                                 meta={**elapsed(), **({'http_status': exc.status} if exc.status is not None else {})}) from None
+                                 meta={**elapsed(), **({'http_status': exc.status} if exc.status is not None else {}),
+                                       **({'limit_reset': limit_reset_phrase(reason)}
+                                          if failure_class == 'usage-limit' and limit_reset_phrase(reason) else {})}) from None
         if unmarked:
             # The turn ended by itself before the stop was seen: its answer is not used either.
             raise NativeSearchIntakeError(msg('agent_runtime.context_unverified'), failure_class='context_unverified',
@@ -3904,7 +3986,10 @@ class BoundedExecutionAdapter:
                                      exit_code=completed.returncode, reason=reason,
                                      meta={**run_meta, **cli_metadata(engine_id, stdout, getattr(tools,'connector_input_digest',None), session.answer_line() if session is not None else None),
                                            'duration_ms': int(elapsed * 1000),
-                                           **({'unsupported_model': refused} if refused else {})})
+                                           **({'unsupported_model': refused} if refused else {}),
+                                           # #1426: the CLI's own reset phrase, for the cross-Work cooldown.
+                                           **({'limit_reset': limit_reset_phrase(evidence)}
+                                              if failure_class == 'usage-limit' and limit_reset_phrase(evidence) else {})})
             answer = session.answer_line() if session is not None else None
             # #1130: the CLI's own record of whether the Still bridge started.
             bridge_status = claude_bridge_status(completed.stdout) if engine_id == 'claude-code' else None

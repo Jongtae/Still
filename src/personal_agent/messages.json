@@ -13377,5 +13377,17 @@
   "en": "Once confirmed, Work content may also be sent to {destinations}, besides the Main AI. Every Work's information-use record names who received it.",
   "ja": "確認すると、作業内容はメイン AI 以外に {destinations} にも送信されることがあります。受け取った先は作業ごとに情報利用の記録に残ります。",
   "zh": "确认后，工作内容除了主 AI 之外，也可能发送到 {destinations}。每个工作的信息使用记录都会写明接收方。"
+ },
+ "work_executor.usage_cooldown_other_ai_until": {
+  "ko": "{main} 구독이 사용량 한도로 {until}까지 쉬는 동안 이 작업은 {worker}가 했어요.",
+  "en": "{main} is resting at its usage limit until {until}, so {worker} did this work.",
+  "ja": "{main} のサブスクリプションが使用量の上限で {until} まで休んでいるため、この作業は {worker} が行いました。",
+  "zh": "{main} 订阅已达用量上限，休息到 {until}，这项工作由 {worker} 完成。"
+ },
+ "work_executor.usage_cooldown_other_ai": {
+  "ko": "{main} 구독이 사용량 한도에 걸려 쉬는 동안 이 작업은 {worker}가 했어요.",
+  "en": "{main} is resting at its usage limit, so {worker} did this work.",
+  "ja": "{main} のサブスクリプションが使用量の上限で休んでいるため、この作業は {worker} が行いました。",
+  "zh": "{main} 订阅已达用量上限正在休息，这项工作由 {worker} 完成。"
  }
 }
