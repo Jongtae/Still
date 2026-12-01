@@ -929,11 +929,14 @@ class UsageLimitCooldown(Harness):
             return {**data, 'routes': [row for row in data['routes'] if row['id'] == 'codex']}
         with mock.patch.object(self.service.main_ai, 'status', side_effect=only_codex):
             remember_usage_limit(self.store, 'codex', 'in 2 hours')
-            self.assertEqual(worker_catalogue(self.service).available(), [])
+            # Nothing else could take the Work, so the resting Main AI is still offered and planned.
+            self.assertEqual([worker['id'] for worker in worker_catalogue(self.service).available()], ['codex'])
             self.engine.fail = [ExecutionError(bounded_execution.usage_limit_hint('codex', self.LIMITED),
                                                failure_class='usage-limit', meta=NO_TOOL_CALLS)]
-            self.script([])
+            self.script([plan('codex', 'Look it up.')])
             job, row = self.run_work('하나')
+        self.assertEqual(self.offered(-1), {'codex'})
+        self.assertEqual(self.events(job)[0][0], 'planned', 'a plan, not the judgment-unavailable fallback')
         self.assertEqual(row['status'], 'failed')
         # Today's message: the usage limit named on the failed Work, no "another AI did it" line.
         self.assertIn('Codex 구독의 사용량 한도에 도달했습니다', row['owner_cause'])

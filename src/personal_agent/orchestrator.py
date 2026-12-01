@@ -458,18 +458,13 @@ def remember_usage_limit(store, engine, phrase='', now=None, tz=None):
     """#1426: record that ``engine``'s subscription hit its usage limit; ``phrase`` is its reset phrase.
 
     The phrase is read into a time (``bounded_execution.reset_time``) in the
-    owner's zone; no phrase or an unreadable one records no ``until``.  Only the
+    zone it names, else ``tz``, else this machine's; no phrase or an unreadable one records no ``until``.  Only the
     time is kept, never the CLI's text.
     """
     import time as _time
     from .bounded_execution import reset_time
     now = _time.time() if now is None else now
-    if tz is None:
-        try:
-            from .current_context import host_zone
-            _name, tz = host_zone(store)
-        except Exception:
-            tz = None
+    # The CLI states a clock time in the machine's own zone (``tz=None``), not the owner's calendar zone.
     until = reset_time(phrase, now, tz) if phrase else None
     rows = store.config(USAGE_COOLDOWNS_KEY, {})
     rows = dict(rows) if isinstance(rows, dict) else {}
@@ -777,6 +772,12 @@ def worker_catalogue(service):
         worker['model_observations'] = {model: observations[(worker['id'], model)]
                                         for model in worker['models']
                                         if (worker['id'], model) in observations}
+    if not any(worker['available'] for worker in workers):
+        # #1426: with no other AI to take the Work, a resting worker is offered as before (its run
+        # then fails with today's usage-limit message), so the plan is still asked.
+        for worker in workers:
+            if worker.get('reason') == USAGE_LIMIT_REASON:
+                worker.update(available=True, reason='')
     tools_by_id = {tool['id']: tool for package in service.runtime_packages() for tool in package['tools']}
     return Catalogue(workers, routes, current, descriptions=tool_descriptions(tools_by_id))
 

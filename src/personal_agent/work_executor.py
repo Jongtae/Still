@@ -1699,7 +1699,8 @@ class WorkExecutor:
                 service._remember_engine_login(run.subscription['id'],'signed-out','run')
             # #1426: the subscription rests until its stated reset, so the next Works go to another connected AI.
             if diagnostics.get('failure_class')=='usage-limit' and not cloud_launch:
-                remember_usage_limit(service.store,run.subscription['id'],(getattr(exc,'meta',None) or {}).get('limit_reset') or '')
+                with service.lock:
+                    remember_usage_limit(service.store,run.subscription['id'],(getattr(exc,'meta',None) or {}).get('limit_reset') or '')
             run.record('subscription_engine','failed',json.dumps({'engine':run.subscription['id'],'error':str(exc),**diagnostics,**reported_usage(getattr(exc,'meta',None)),'continuation_read_only':continuation_read_only,'continuation_accounted':continuation_accounted},ensure_ascii=False))
             # #710: a failed worker may be re-delegated within the Work's bounds.
             # #1130: not to another CLI when the shared Still bridge failed; it would run without tools too.
@@ -1737,7 +1738,8 @@ class WorkExecutor:
         service.record_turn_provenance(job['id'],egress_taint=sorted(run.capabilities.private_provenance))
         run.work_sources|=run.capabilities.private_provenance
         # #1426: a run that answered ends its subscription's usage-limit cooldown.
-        if run.result.exit_code==0:clear_usage_limit(service.store,run.subscription['id'])
+        if run.result.exit_code==0:
+            with service.lock:clear_usage_limit(service.store,run.subscription['id'])
         if not isolated and run.result.exit_code==0 and (service.store.config('engine_login',{}) or {}).get(run.subscription['id'],{}).get('state')!='signed-in':
             service._remember_engine_login(run.subscription['id'],'signed-in','run')
         run.provider,run.model='subscription',run.result.engine
@@ -2071,6 +2073,7 @@ class WorkExecutor:
         """
         orchestration,attempt=run.orchestration,run.attempt
         if orchestration is None or attempt is None or not getattr(orchestration,'orchestrated',False):return ''
+        if getattr(run,'outcome',None)=='failed':return ''
         catalogue=orchestration.catalogue
         main=catalogue.default
         if not main or attempt.worker==main:return ''
