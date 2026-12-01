@@ -24,11 +24,11 @@ from .current_context import redact_known_secrets
 from .providers import DELIVERY_NOT_SENT, DELIVERY_RECEIVED, NOT_REPORTED, ProviderError, delivery_of
 from .cloud_engines import BUDGET_EXCEEDED as CLOUD_BUDGET_EXCEEDED, NOT_CONFIGURED as CLOUD_NOT_CONFIGURED, CloudLaunchError
 from .conversation_projection import BLOCKER_CLOUD_PROFILE, BLOCKER_MODEL_UNVERIFIED, BLOCKER_NO_AI_ROUTE, TERMINAL_FAILED_HEADER, BlockedTurn, context_message, answer_note, owner_cause, report_statement, verified_portion
-from .bounded_execution import reported_usage, BRIDGE_UNAVAILABLE, NO_FINAL_TEXT
+from .bounded_execution import reported_usage, BRIDGE_UNAVAILABLE, NO_FINAL_TEXT, ACP_ENGINES, STALLED, StallWatch
 from .bounded_execution import ReadOnlyAgentOSMcpTools, ExecutionError, ExecutionResult, MAX_PROMPT_BYTES, BOUNDED_PROFILE, profile_actions, profile_status, route_unavailable
 from .orchestrator import (GAP_CHARS, MIN_ATTEMPT_SECONDS, clear_usage_limit, model_refused, remember_model_refusal, remember_usage_limit, usage_cooldowns,
                            cut_profile_fact, read_text_block)
-from .orchestrator import NOT_JUDGED, NOT_REACHED, OWNER_NEEDED, REACHED, UNJUDGED
+from .orchestrator import NOT_JUDGED, NOT_REACHED, OWNER_NEEDED, REACHED, UNJUDGED, stall_window
 from .isolated_engine_gateway import EngineGatewayError
 from .file_workspace import FileWorkspace
 from .gmail import GMAIL_CONNECTOR_ID
@@ -1578,6 +1578,8 @@ class WorkExecutor:
                 run.result=ExecutionResult(content,run.subscription['id'],0)
             else:
                 served=facade(run.capabilities,**facade_options)
+                # #1430: this turn's progress clock, armed only while a re-plan could follow.
+                served.stall_watch=self._stall_watch(run)
                 # #211: the profile this Work resolved, not a later Settings change; already admitted above.
                 served.cloud_profile=cloud
                 served.cloud_admitted=cloud is not None
@@ -1715,9 +1717,12 @@ class WorkExecutor:
             if (diagnostics.get('failure_class') in (CLOUD_BUDGET_EXCEEDED,CLOUD_NOT_CONFIGURED)
                     or (cloud_launch and diagnostics.get('failure_class')=='auth')):
                 raise BlockedTurn(BLOCKER_CLOUD_PROFILE,str(exc)) from exc
+            # #1430: a turn Still stopped for no progress carries what was observed to the re-plan.
+            stall=((getattr(exc,'meta',None) or {}).get('stall') or {}) if diagnostics.get('failure_class')==STALLED else None
             following=service.orchestration_step(run.orchestration,run.attempt,job['id'],run.attempt_start,failed=str(exc),
                                               unmediated=run.unmediated_turn,engine_meta=getattr(exc,'meta',None),
-                                              pages=run.capabilities.take_browser_pages())
+                                              pages=run.capabilities.take_browser_pages(),
+                                              **({'stall':stall} if stall is not None else {}))
             if following is not None:
                 run.refusals.clear();run.owner_steps.clear();run.verified_parts.clear()
                 run.attempt=following
@@ -1780,6 +1785,35 @@ class WorkExecutor:
         # #663: an unknown effect is settled for both routes in ``_run_worker_attempts``.
         run.resolved_blocker=run.result.exit_code==0 and run.outcome=='succeeded'
         return PROCEED
+
+    def _stall_watch(self, run):
+        """#1430: the ``StallWatch`` of this CLI attempt, or None (the turn then runs to its own bounds).
+
+        Armed only for an orchestrated, non-steer attempt on a stream-parsed CLI whose
+        installation has observed turn timing (``stall_window``).  It stops the turn only
+        while a re-plan can follow: re-delegations and budget left (``Orchestration.may_replan``),
+        no continuation reason in this attempt (the one continuation rule, #618 E2) and, on
+        trusted-local, no host action the CLI's own stream reported so far (C8).
+        """
+        service=self.service
+        orchestration,attempt=run.orchestration,run.attempt
+        if (orchestration is None or attempt is None or not getattr(orchestration,'orchestrated',False)
+                or getattr(attempt,'steer',False) or run.steer_note):return None
+        engine=run.subscription.get('id')
+        if engine in ACP_ENGINES:return None
+        try:found=stall_window(service.effort_turn_medians(),attempt.effort)
+        except Exception:return None
+        if found is None:return None
+        seconds,basis=found
+        job_id,since,unmediated=run.job['id'],run.attempt_start,run.unmediated_turn
+        watch=None
+
+        def may_stop():
+            if not orchestration.may_replan():return False
+            if unmediated and service.cli_host_actions(watch.summary(engine))!=():return False
+            return not service.continuation_reasons(job_id,'redelegate',since=since)
+        watch=StallWatch(seconds,may_stop=may_stop,basis=basis)
+        return watch
 
     def _run_api_attempt(self, run):
         """One attempt on the direct model API route (``run_agent`` with Still's Capabilities)."""
