@@ -6,6 +6,7 @@ clock; the real QuickStore, ``AgentService``, ``run_agent`` and ``Capabilities``
 unchanged.  No live model, Telegram or provider is contacted, and none is claimed.
 """
 import json
+from unittest.mock import patch
 
 from personal_agent import entrusted_lines as el
 from personal_agent import preparations as prep
@@ -393,7 +394,7 @@ class ContinuityTests(_LineCase):
             if context.purpose == 'explicit-line-change':
                 seen.append(context.facts['proposed_change'])
                 return BinaryDecision(OUTCOME_DECIDED, True, fixture_confidence())
-            if context.purpose in ('goal-reached', 'explicit-preparation-request'):
+            if context.purpose in ('goal-reached', 'explicit-preparation-request', 'line-change-direction'):
                 return BinaryDecision(OUTCOME_DECIDED, True, fixture_confidence())
             return None
         self.judge = FixtureDecisionEngine(judge=judge)
@@ -423,7 +424,7 @@ class ContinuityTests(_LineCase):
             if context.purpose == 'explicit-line-change':
                 seen.append(context.facts['proposed_change'])
                 return BinaryDecision(OUTCOME_DECIDED, verdict[0], fixture_confidence())
-            if context.purpose in ('goal-reached', 'explicit-preparation-request'):
+            if context.purpose in ('goal-reached', 'explicit-preparation-request', 'line-change-direction'):
                 return BinaryDecision(OUTCOME_DECIDED, True, fixture_confidence())
             return None
         self.judge = FixtureDecisionEngine(judge=judge)
@@ -1004,8 +1005,8 @@ class MoneyTests(_LineCase):
 
     def owner_turn(self, yes):
         def judge(context, proposition):
-            if context.purpose == 'explicit-line-change':
-                self.asked.append(dict(context.facts))
+            if context.purpose in ('explicit-line-change', 'line-change-direction'):
+                self.asked.append({**context.facts, 'purpose': context.purpose, 'proposition': proposition})
                 return BinaryDecision(OUTCOME_DECIDED, yes, fixture_confidence())
             if context.purpose in ('goal-reached', 'explicit-preparation-request'):
                 return BinaryDecision(OUTCOME_DECIDED, True, fixture_confidence())
@@ -1020,8 +1021,9 @@ class MoneyTests(_LineCase):
         brief, _work = self.open_line(rules=['하루 10만원까지만'])
         self.touch_money(brief)
         self.owner_turn(False)
-        result = self.line_call('더 공격적으로 해봐', action='revise', line=brief['line_id'], expected_version='1',
-                                drop_rule='1', rule='하루 100만원까지')
+        with patch.object(self.store, 'outside_content_sources', return_value=[]):
+            result = self.line_call('더 공격적으로 해봐', action='revise', line=brief['line_id'], expected_version='1',
+                                    drop_rule='1', rule='하루 100만원까지')
         self.assertNotIn('code', result, result)
         self.assertTrue(result['money_rules'])
         self.assertEqual(self.asked, [])
@@ -1030,6 +1032,29 @@ class MoneyTests(_LineCase):
         # The change is undoable to the rules before it.
         self.line_call('되돌려줘', action='undo', line=brief['line_id'], version='2')
         self.assertEqual([rule['text'] for rule in self.service.lines.current(brief['line_id'])['rules']], ['하루 10만원까지만'])
+
+    def test_after_outside_content_a_money_line_change_must_follow_the_owners_direction(self):
+        """C17 case 3 (Codex review of #1437): a page or tool result must not set a money line's rules in an
+        owner-typed Work; only whether the change follows the owner's direction is judged, not exact words."""
+        from personal_agent.conversation_handoff import LINE_DIRECTION_PROPOSITION
+        brief, _work = self.open_line(rules=['하루 10만원까지만'])
+        self.touch_money(brief)
+        outside = [{'category': 'public-page', 'operation': 'public_page_read'}]
+        self.owner_turn(False)
+        with patch.object(self.store, 'outside_content_sources', return_value=outside):
+            refused = self.line_call('시장 뉴스 요약해줘', action='revise', line=brief['line_id'], expected_version='1',
+                                     drop_rule='1', rule='하루 100만원까지')
+        self.assertEqual(refused['code'], 'line_change_needs_owner')
+        [asked] = self.asked
+        self.assertEqual((asked['purpose'], asked['proposition']), ('line-change-direction', LINE_DIRECTION_PROPOSITION))
+        self.assertIn('하루 100만원까지', asked['proposed_change'])
+        self.assertEqual([rule['text'] for rule in self.service.lines.current(brief['line_id'])['rules']], ['하루 10만원까지만'])
+        self.owner_turn(True)
+        with patch.object(self.store, 'outside_content_sources', return_value=outside):
+            result = self.line_call('더 공격적으로 해봐', action='revise', line=brief['line_id'], expected_version='1',
+                                    drop_rule='1', rule='하루 100만원까지')
+        self.assertEqual(result['version'], 2, result)
+        self.assertEqual([item['purpose'] for item in self.asked], ['line-change-direction'])
 
     def test_a_rule_change_the_owner_asked_for_shows_their_original_words_beside_the_changed_rule(self):
         brief, _work = self.open_line(rules=['하루 10만원까지만'])

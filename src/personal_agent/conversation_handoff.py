@@ -690,6 +690,9 @@ WATCH_NOTIFY_PROPOSITION = prompt('watch_notify')
 #: #798: a rule change on an entrusted line that touches a money-marked connection is made only on the
 #: owner's own turn; the owner's AI cannot widen a limit, an end time or a stop condition on its own.
 LINE_CHANGE_PROPOSITION = prompt('line_change')
+#: #1435 (C17 case 3): after outside content, the change must come from the owner's direction, not from that content;
+#: the owner's AI may still choose the concrete values.
+LINE_DIRECTION_PROPOSITION = prompt('line_change_direction')
 WATCH_CLOSED_PROPOSITION = prompt('watch_closed')
 #: SEC-LOOP-01 (#657), ARCH-THIN-01 (#820): the one outcome judgment of a Work -
 #: did the reply serve the owner's message, given the conversation?  Step
@@ -1438,20 +1441,21 @@ class ConversationJudgments:
                         source=decision.confidence.provider or decision.outcome)
 
 
-    def explicit_line_change_request(self, utterance, change, owner_rules, conversation='', work_id=None):
+    def explicit_line_change_request(self, utterance, change, owner_rules, conversation='', work_id=None, directed=False):
         """Is ``utterance`` the owner's own request for exactly this rule ``change`` (#798)?
 
-        Asked only for an entrusted line that touches a money-marked connection, in a Work the owner's
-        own typed message started, over the full rules in force with the owner's words each came from.
+        Asked when a line goes live (#1274), and, with ``directed``, after the Work read outside content
+        (#1435, C17 case 3): then the question is only whether the change follows the owner's direction
+        rather than that content, and the owner's AI may choose the concrete values.
         A yes lets the change through; no or unavailable refuses it.
         """
-        context = self._context('explicit-line-change', {'owner_message': utterance,
+        context = self._context('line-change-direction' if directed else 'explicit-line-change', {'owner_message': utterance,
                                                          'recent_conversation': conversation or 'none',
                                                          'owner_rules': owner_rules or 'none',
                                                          'proposed_change': change},
                                 # #968: Still writes the whole change; none of it may be cut from the judgment.
                                 uncut=('owner_message', 'recent_conversation', 'proposed_change'), work_id=work_id)
-        decision = self.engine.judge(context, LINE_CHANGE_PROPOSITION)
+        decision = self.engine.judge(context, LINE_DIRECTION_PROPOSITION if directed else LINE_CHANGE_PROPOSITION)
         verdict = self.policy.binary(decision)
         return Judgment(JUDGMENT_UNAVAILABLE if verdict == 'unknown' else verdict,
                         source=decision.confidence.provider or decision.outcome)
