@@ -429,8 +429,8 @@ class PreparationsService:
                                     # the standing the owner gave it (the #1262 rule, read on the replaced row),
                                     # never past that row's end.  A replacement that would outlive it stays
                                     # the owner's AI's own (owner-work), as before.
-                                    cap=prep.replaced_standing_end(target)
-                                    if prep.standing_fits(cap,service.preparations.clock(),due_at,recurrence,window,
+                                    known,cap=prep.replaced_standing_end(target)
+                                    if known and prep.standing_fits(cap,service.preparations.clock(),due_at,recurrence,window,
                                                           fields['requested_until']):
                                         accepted_by=target['accepted_by']
                                         accepted_from=target['accepted_from']

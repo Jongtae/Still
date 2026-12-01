@@ -151,3 +151,14 @@ def test_a_steered_replacement_keeps_the_existing_outcome(case):
     run = steered_run(c, old, outside=False)
     new = replace(c, run, old, **WINDOW, until=at(c.clock[0] + 600))
     assert new['accepted_by'] == prep.ACCEPTED_OWNER_WORK
+
+
+def test_a_bounded_rule_whose_end_cannot_be_found_keeps_no_standing(case):
+    """A finite rule whose last slot lies past the scan bound is not read as having no end."""
+    c = case
+    old = entrusted(c, open_line(c), recurrence='RRULE:FREQ=DAILY;UNTIL=20300101T000000Z')
+    assert prep.schedule_end(old) is None
+    assert prep.replaced_standing_end(old) == (False, None)
+    new = replace(c, review(c), old, recurrence='daily')
+    assert (new['accepted_by'], new['standing_end']) == (prep.ACCEPTED_OWNER_WORK, None)
+    assert prep.replaced_standing_end({**old, 'recurrence': 'RRULE:FREQ=DAILY'}) == (True, None)
