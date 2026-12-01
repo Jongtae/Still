@@ -360,6 +360,10 @@ Object.assign(I18N["en"],{"로그인": "Sign in", "다시 로그인 필요": "Si
 Object.assign(I18N.en,{"되돌리기": "Undo", "되돌렸습니다.": "Undone.", "되돌렸습니다. 이 기억은 더 이상 쓰이지 않습니다.": "Undone. This memory is no longer used.", "되돌렸습니다. 이전 값이 다시 쓰입니다.": "Undone. The previous value is in use again."});
 Object.assign(I18N['zh-CN'],{"되돌리기": "撤销", "되돌렸습니다.": "已撤销。", "되돌렸습니다. 이 기억은 더 이상 쓰이지 않습니다.": "已撤销。这条记忆不再使用。", "되돌렸습니다. 이전 값이 다시 쓰입니다.": "已撤销。之前的值重新生效。"});
 Object.assign(I18N.ja,{"되돌리기": "元に戻す", "되돌렸습니다.": "元に戻しました。", "되돌렸습니다. 이 기억은 더 이상 쓰이지 않습니다.": "元に戻しました。この記憶は使われなくなりました。", "되돌렸습니다. 이전 값이 다시 쓰입니다.": "元に戻しました。以前の値が再び使われます。"});
+// #1425: use connected AIs together, and the providers that received a Work's content.
+Object.assign(I18N.en,{"함께 쓰기": "Use together", "기본 AI와 함께: {names}": "With the Main AI: {names}", "켜면 기본 AI가 먼저 작업하고, 체크한 연결된 AI도 같은 작업의 내용을 받아 도울 수 있어요. 내용을 받은 곳은 작업마다 정보 사용 기록에 남아요. 끄면 지금처럼 기본 AI만 써요.": "When on, the Main AI works first, and the connected AIs you tick may also receive a Work's content to help with it. Every Work's information-use record names who received it. When off, only the Main AI is used, as now.", "함께 쓰기를 껐습니다. 기본 AI만 씁니다.": "Use together is off. Only the Main AI is used.", "함께 쓰기를 켰습니다. 다음 요청부터 적용됩니다.": "Use together is on. It applies from the next request.", "함께 쓸 AI를 바꿨습니다.": "Changed the AIs used together.", "기본 AI라 항상 포함돼요": "Always included as the Main AI", "내용을 받은 AI 제공자": "AI providers that received content"});
+Object.assign(I18N['zh-CN'],{"함께 쓰기": "一起使用", "기본 AI와 함께: {names}": "与主 AI 一起：{names}", "켜면 기본 AI가 먼저 작업하고, 체크한 연결된 AI도 같은 작업의 내용을 받아 도울 수 있어요. 내용을 받은 곳은 작업마다 정보 사용 기록에 남아요. 끄면 지금처럼 기본 AI만 써요.": "开启后，主 AI 先处理工作，您勾选的已连接 AI 也可以接收同一工作的内容来协助。每个工作的信息使用记录都会写明内容发送给了谁。关闭时，和现在一样只使用主 AI。", "함께 쓰기를 껐습니다. 기본 AI만 씁니다.": "已关闭一起使用。只使用主 AI。", "함께 쓰기를 켰습니다. 다음 요청부터 적용됩니다.": "已开启一起使用。从下一个请求开始生效。", "함께 쓸 AI를 바꿨습니다.": "已更改一起使用的 AI。", "기본 AI라 항상 포함돼요": "作为主 AI 始终包含在内", "내용을 받은 AI 제공자": "接收内容的 AI 提供方"});
+Object.assign(I18N.ja,{"함께 쓰기": "一緒に使う", "기본 AI와 함께: {names}": "メイン AI と一緒に: {names}", "켜면 기본 AI가 먼저 작업하고, 체크한 연결된 AI도 같은 작업의 내용을 받아 도울 수 있어요. 내용을 받은 곳은 작업마다 정보 사용 기록에 남아요. 끄면 지금처럼 기본 AI만 써요.": "オンにすると、まずメイン AI が作業し、チェックした接続済みの AI も同じ作業の内容を受け取って手伝えます。内容を受け取った先は作業ごとに情報利用の記録に残ります。オフにすると今まで通りメイン AI だけを使います。", "함께 쓰기를 껐습니다. 기본 AI만 씁니다.": "一緒に使うをオフにしました。メイン AI だけを使います。", "함께 쓰기를 켰습니다. 다음 요청부터 적용됩니다.": "一緒に使うをオンにしました。次の依頼から適用されます。", "함께 쓸 AI를 바꿨습니다.": "一緒に使う AI を変更しました。", "기본 AI라 항상 포함돼요": "メイン AI として常に含まれます", "내용을 받은 AI 제공자": "内容を受け取った AI 提供元"});
 // I18N-CATALOG-END
 // #1052: Still's own server lines come from messages.json (served as /messages.js) in Korean.
 // Its translations fill what this table lacks, so rewording a catalog line never leaves it untranslated here.
@@ -658,6 +662,8 @@ function informationUseView(task,box){const audit=task.information_use;if(!audit
  fact(t('이전 대화'),audit.conversation_turns?t('메시지 {count}개 포함',{count:audit.conversation_turns}):t('포함하지 않음'));
  const sent=audit.sent_to||{};if(sent.conversation?.route)fact(t('대화 채널'),String(sent.conversation.route));for(const peer of sent.peers||[])fact(t('다른 AI 에이전트'),`${peer.peer_id}: ${peer.destination} (${peer.direction}, ${peer.status}); ${[...(peer.sections||[]),...(peer.tools||[])].join(', ')}`);fact(t('작업 AI'),(sent.workers||[]).map(row=>`${row.engine||row.provider||row.route||'-'} (${row.reported_model||row.model||t('기본 모델')})${row.own_web_search?' · '+t('자체 웹 검색 켜짐'):''}`).join('\n')||t('기록 없음'));
  if(sent.judgment_ai?.calls)fact(t('판단 AI'),t('{count}회',{count:sent.judgment_ai.calls})+(sent.judgment_ai.models?.length?` (${sent.judgment_ai.models.join(', ')})`:''));
+ // #1425: every AI provider that received this Work's content, the Judgment AI's included.
+ if(sent.recipients?.length){const roles={worker:t('작업 AI'),judgment:t('판단 AI')};fact(t('내용을 받은 AI 제공자'),sent.recipients.map(row=>`${t(row.recipient)} (${(row.roles||[]).map(role=>roles[role]||role).join(', ')})`).join('\n'));}
  fact(t('웹 검색'),(sent.lookups||[]).map(row=>`${row.cli_own_search?t('CLI 자체 검색'):(row.by||'Still')}${row.status==='failed'?' · '+t('실패'):''}: ${(row.queries||[]).map(query=>`"${query}"`).join(' / ')||t('검색어 보고 없음')}`).join('\n')||t('실행하지 않음'));
  // #467: CLI-reported numbers per attempt; missing reports are never zero.
  const usageAttempts=audit.usage?.attempts||[],usageNumber=value=>value.toLocaleString('en-US',{maximumSignificantDigits:21});
@@ -891,6 +897,7 @@ function renderExecutionConnection(settings){
   if(currentRoute.agency)mainGroup.append(aiFact('사용 가능한 도구',agencyText(currentRoute)));
  }else mainGroup.append(element('p',view.description,'ai-group-note'));
  box.append(mainGroup);
+ if(main.current&&main.together)box.append(togetherGroup(main.together));
  const judgment=judgmentView(settings),decision=settings?.decision_route||{},effective=decision.effective||{},active=decision.active||{},judgmentGroup=element('section',undefined,'ai-preference-group');judgmentGroup.setAttribute('aria-label',t('판단 AI'));
  const judgmentActions=[];
  if(judgment.followable)judgmentActions.push(focusKey(settingsAction(t('상태 확인'),event=>followMainAi(event.currentTarget)),'judgment-check'));
@@ -920,6 +927,27 @@ function renderExecutionConnection(settings){
  const feedback=element('p',undefined,'field-feedback');feedback.id='active-ai-feedback';feedback.setAttribute('role','status');feedback.setAttribute('aria-live','polite');box.append(feedback);
  if(aiNotice){feedback.textContent=aiNotice[0];feedback.classList.toggle('error',aiNotice[1]);aiNotice=null;}else if(notice){feedback.textContent=notice[0];feedback.classList.toggle('error',notice[1]);}
  restoreFocus(box,focused);
+}
+// #1425 (#1423 S1): "use connected AIs together", off by default. The Main AI is always included;
+// a CLI that is not connected, signed out or not installed cannot be ticked, and says why. The server
+// checks the same rule and refuses with the reason, so this view only reflects it.
+function togetherGroup(together){
+ const group=element('section',undefined,'ai-preference-group');group.setAttribute('aria-label',t('함께 쓰기'));
+ const ticked=new Set(together.routes||[]),candidates=together.candidates||[],names=candidates.filter(row=>ticked.has(row.id)).map(row=>row.name);
+ const save=(button,body,done)=>busy(button,async()=>{aiFeedback('');try{await api('/api/main-ai/together',body);$('active-ai').dataset.state='';await refresh();aiFeedback(done);}catch(error){// A refused change re-renders the stored choice, so no box shows a change that did not apply.
+  $('active-ai').dataset.state='';try{await refresh();}catch(_){}aiFeedback(error.message,true);}});
+ const state=together.enabled?t('기본 AI와 함께: {names}',{names:names.join(', ')}):t('꺼짐');
+ const toggle=focusKey(settingsAction(together.enabled?t('끄기'):t('켜기'),event=>save(event.currentTarget,{enabled:!together.enabled},together.enabled?t('함께 쓰기를 껐습니다. 기본 AI만 씁니다.'):t('함께 쓰기를 켰습니다. 다음 요청부터 적용됩니다.'))),'together-toggle');
+ group.append(aiFact('함께 쓰기',state,toggle,t('켜면 기본 AI가 먼저 작업하고, 체크한 연결된 AI도 같은 작업의 내용을 받아 도울 수 있어요. 내용을 받은 곳은 작업마다 정보 사용 기록에 남아요. 끄면 지금처럼 기본 AI만 써요.')));
+ const list=element('div',undefined,'together-list');
+ for(const row of candidates){
+  const label=element('label',undefined,'chooser-option'),input=element('input'),copy=element('span',undefined,'chooser-copy');input.type='checkbox';input.name='together-'+row.id;input.dataset.focusKey='together-'+row.id;
+  const main=row.reason==='main_ai';input.checked=main||ticked.has(row.id);input.disabled=main||(!row.joinable&&!ticked.has(row.id));
+  copy.append(element('strong',row.name),element('span',main?t('기본 AI라 항상 포함돼요'):row.joinable?t('전송 대상: {destination}',{destination:t(row.destination)}):t(row.reason_text),'field-hint'));
+  input.onchange=()=>{const routes=new Set(ticked);if(input.checked)routes.add(row.id);else routes.delete(row.id);save(input,{enabled:Boolean(together.enabled),routes:[...routes]},t('함께 쓸 AI를 바꿨습니다.'));};
+  label.append(input,copy);list.append(label);
+ }
+ group.append(list);return group;
 }
 // #390 U2: the one reading of the CLI execution profile both panes show, so the AI pane's
 // 파일 접근 범위 and 파일 · 권한 can never disagree. It reads the server's declared profile only.

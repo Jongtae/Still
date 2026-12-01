@@ -869,7 +869,13 @@ def _work_information_use(store, job_id, redact=None, *, compare_held_values=Tru
              'workers': workers,
              'judgment_ai': {'calls': len(judgments), 'models': judgment_models, 'contexts': judgment_contexts,
                              'earlier_exchanges':[{'purpose':row.get('purpose'),'exchanges':row['earlier_exchanges']} for row in judgments if row.get('earlier_exchanges')]},
-             'web_search_ran': bool(lookups), 'lookups': lookups[:MAX_ITEMS]}
+             'web_search_ran': bool(lookups), 'lookups': lookups[:MAX_ITEMS],
+             # #1425: every AI provider that received this Work's content, the Judgment AI's included.
+             # A judgment counts once its request reached the provider (``sent``; a decided one before #1425).
+             'recipients': recipients([*(('worker', row) for row in workers),
+                                       *(('judgment', row) for row in judgments
+                                         if row.get('sent') is True or row.get('outcome') == 'decided')],
+                                      label)}
     if conversation := surface_conversation(job.get('channel'), job.get('chat_id')):
         name, _ = conversation
         route = next((surface.information_route for surface in registered_surface_classes() if surface.name == name), None)
@@ -912,6 +918,40 @@ def _work_information_use(store, job_id, redact=None, *, compare_held_values=Tru
                                       max((row['context_messages'] for row in judgment_contexts),default=0)),
             'sent_to': sent_to,
             'results': results[-MAX_ITEMS:]}
+
+
+def recipient(row):
+    """The AI provider one worker or Judgment AI record says received the content, or '' (#1425).
+
+    Only what the record names: a recorded destination (a cloud provider or
+    an API host), else the subscription account of the CLI, else the API
+    route of the provider.  An unknown provider is named as recorded.
+    """
+    from .main_ai import API_ROUTES, ENGINE_DESTINATIONS
+    engine, provider = str(row.get('engine') or ''), str(row.get('provider') or '')
+    destination = str(row.get('destination') or '')
+    if '://' in destination:
+        destination = _host(destination) or destination
+    if destination and destination not in ENGINE_DESTINATIONS:
+        return destination
+    for name in (engine, provider, destination):
+        if name in ENGINE_DESTINATIONS:
+            return ENGINE_DESTINATIONS[name]
+    hosts = {preset['provider']: preset['destination'] for preset in API_ROUTES.values() if preset['provider'] != 'compatible'}
+    # Never the bare route: a row naming no provider names no recipient.
+    return hosts.get(provider) or provider or engine
+
+
+def recipients(rows, label=_text):
+    """``[{'recipient', 'roles'}]``: each provider once, in the order it first received content (#1425)."""
+    found = OrderedDict()
+    for role, row in rows:
+        name = label(recipient(row), 200) if isinstance(row, dict) else ''
+        if name:
+            roles = found.setdefault(name, [])
+            if role not in roles:
+                roles.append(role)
+    return [{'recipient': name, 'roles': roles} for name, roles in found.items()]
 
 
 def _host(url):
@@ -980,6 +1020,10 @@ def render_korean(audit):
     # #167: said once, for a recorded worker; remote processing of the conversation is not new.
     if workers:
         lines.append(msg('information_use.provider_processes_the_conversation'))
+    if sent.get('recipients'):
+        roles = {'worker': msg('information_use.recipient_worker'), 'judgment': msg('label.judgment_ai')}
+        lines.append(msg('information_use.recipients', recipients='; '.join(
+            f"{row['recipient']} ({', '.join(roles.get(role, role) for role in row['roles'])})" for row in sent['recipients'])))
     for photo in sent.get('attachments') or ():
         destination=photo.get('engine') or photo.get('provider') or photo.get('route') or '경로 기록 없음'
         state={'included-in-request':msg('information_use.included_in_request'),'staged':'전달 대기','not-sent':msg('information_use.not_sent'),

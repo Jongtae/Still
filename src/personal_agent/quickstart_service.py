@@ -2469,6 +2469,10 @@ class AgentService:
     def save_main_ai_key(self, body):
         return self.main_ai.save_key(body)
 
+    def set_main_ai_together(self, body):
+        # #1425: Settings' "use connected AIs together"; the conversation applies it through SettingsOrchestrator.
+        return self.main_ai.set_together(body)
+
     # -- web search providers (#655): key rows and the default ------------------
     def save_search_provider_key(self, body):
         return self.search_settings.save_key(body)

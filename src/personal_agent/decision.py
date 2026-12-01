@@ -21,6 +21,7 @@ to judgments; the binding is never rendered as model context.
 """
 import json
 import time
+from urllib.parse import urlsplit
 
 from .prompt_files import prompt
 from .providers import NOT_REPORTED, STATIC_PREFIX_KEY, ProviderError, validate_model
@@ -722,6 +723,8 @@ def audit_record(context, kind, outcome, data, confidence, at, failure='', diagn
     if confidence.sent is True and isinstance(context.context_messages, int):
         record['context_messages'] = context.context_messages
     if confidence.sent is True:
+        # #1425: the request reached the provider, so the information-use record names it as a recipient.
+        record['sent'] = True
         from .memory_service import conversation_block_refs
         refs=[]
         for value in context.facts.values():
@@ -795,7 +798,10 @@ class ModelDecisionEngine(SchemaDecisionEngine):
             return self._done(context, kind, OUTCOME_UNAVAILABLE, {}, DecisionConfidence(route=self.route_label),
                               started, 'invalid-configuration')
         identity = dict(provider=config['provider'], model=config['model'], route=self.route_label,
-                        engine=config['provider'])
+                        engine=config['provider'],
+                        # #1425: the host the judgment is sent to, so the information-use record names
+                        # its provider even when ``provider`` is a compatible endpoint.
+                        destination=urlsplit(str(config.get('endpoint') or '')).hostname or '')
         effort_options = {}
         if valid_api_effort(effort):
             effort_options['effort'] = identity['effort'] = effort

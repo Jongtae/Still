@@ -12,6 +12,7 @@ from . import work_status as ws
 import json
 import time
 import traceback
+from urllib.parse import urlsplit
 from contextlib import ExitStack
 from .messages import msg
 from .telegram_locale import owner_language
@@ -1533,6 +1534,8 @@ class WorkExecutor:
                                            # #308 S1: a worker turn made for the owner's steers.
                                            'steer_continuation':True if run.steer_note else None,'route':'subscription',
                                            'engine':run.subscription['id'],'effort':work_effort,
+                                           # #1425: a cloud provider profile's destination (#211), so the record names who received it.
+                                           'destination':cloud.destination() if cloud is not None else None,
                                            'model':work_model or None,
                                            'own_web_search':bool(native_search),
                                            'earlier_exchanges':information_use.section_references(engine_context.get('profile') if adapter_context is not None else '')['earlier_exchanges']},effort=work_effort)
@@ -1867,6 +1870,8 @@ class WorkExecutor:
                                            # #308 S1: a worker turn made for the owner's steers.
                                            'steer_continuation':True if run.steer_note else None,'route':'direct-api',
                                            'provider':runtime_config.get('provider'),'model':runtime_config.get('model'),
+                                           # #1425: the host it is sent to, so the information-use record names the provider.
+                                           'destination':urlsplit(str(runtime_config.get('endpoint') or '')).hostname or None,
                                            'effort':runtime_config.get('effort',''),'own_web_search':False,
                                            'earlier_exchanges':information_use.section_references(api_context.get('profile'))['earlier_exchanges']},effort=runtime_config.get('effort',''))
         try:

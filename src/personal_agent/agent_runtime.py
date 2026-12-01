@@ -614,7 +614,7 @@ METHOD_GAP_DESCRIPTION=("Note one way of working this owner wants that you had t
                         "never the request sentence itself or a secret.")
 SKILL_RESOURCE_DESCRIPTION=('Read one text file packaged with a skill you loaded with skill_load, when the skill points to it. skill: the skill id; '
                             'path: the file path relative to the skill, as listed in its resources.')
-SETTINGS_READ_DESCRIPTION=('Read the owner\'s current Still settings: Main AI (route, model), Judgment AI (mode, model), current context (enabled, time zone), owner-model upkeep (enabled, daily call cap), developer mode and external connections, each with the values it may take and, where given, a note on what it does. '
+SETTINGS_READ_DESCRIPTION=('Read the owner\'s current Still settings: Main AI (route, model, together), Judgment AI (mode, model), current context (enabled, time zone), owner-model upkeep (enabled, daily call cap), developer mode and external connections, each with the values it may take and, where given, a note on what it does. '
  'Read without a category, it also lists owner_commands: the exact commands the owner can type in the conversation, each with its usage line. '
  'Read it when the owner asks what Still can do or be set to, or how to use one of its options or commands, and explain from what it returns; '
  'for a change the owner wants now, propose it with settings_change. '
@@ -628,7 +628,7 @@ SETTINGS_CHANGE_DESCRIPTION=('Propose one change to an owner setting that the ow
  ' Exception (#702): a preparations edit of a reservation this same Work proposed, before the owner has been shown '
  'it, applies at once (applied true); the owner then accepts the reservation once.')
 SETTINGS_CHANGE_ARGUMENTS={
- 'setting':('category and setting: main_ai route or model, judgment_ai mode or model, current_context enabled or timezone, '
+ 'setting':('category and setting: main_ai route or model, main_ai together (off, or the connected subscription AIs to use together with the Main AI: their ids from settings_read main_ai, comma separated; the Main AI is always included; on keeps the ones ticked before), judgment_ai mode or model, current_context enabled or timezone, '
   'scheduled_work daily_calls (0 turns off the daily scheduled Work limit; owner requests and run_now are exempt), '
   'owner_model enabled or daily_calls, developer_mode enabled (on or off: show the AI and model running a Work while the owner waits), '
   'skills enabled (on or off), skills add (value is the GitHub folder address of one skill, '

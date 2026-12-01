@@ -106,7 +106,9 @@ CATEGORY_LABELS = {"scheduled_work": msg("scheduled_budget.label"), "write_allow
                    "phone_link": msg('settings_orchestrator.phone_link_label'), "ai_connections": msg('settings_orchestrator.ai_connections_label'), "api_connections": msg('settings_orchestrator.api_connections_label'),
                    "preparations": msg('settings_orchestrator.preparations_label'), "browser": msg('settings_orchestrator.browser_label'),
                    "developer_mode": msg('conversation_handoff.developer_mode')}
-SETTINGS = {"scheduled_work": ("daily_calls",), "write_allowances": ("allow", "revoke"), "payment_autonomy": ("enabled",), "current_context": ("enabled", "timezone"), "judgment_ai": ("mode", "model"), "main_ai": ("route", "model"),
+SETTINGS = {"scheduled_work": ("daily_calls",), "write_allowances": ("allow", "revoke"), "payment_autonomy": ("enabled",), "current_context": ("enabled", "timezone"), "judgment_ai": ("mode", "model"),
+            # #1425: "together" is the owner's "use connected AIs together" (off, or the ticked CLIs).
+            "main_ai": ("route", "model", "together"),
             # #805 owner-model upkeep: its pause switch and rolling 24-hour call cap.
             # #402: the once-a-day look back over recent requests has its own switch.
             "owner_model": ("enabled", "daily_calls", "dream"),
@@ -127,7 +129,7 @@ SETTINGS = {"scheduled_work": ("daily_calls",), "write_allowances": ("allow", "r
             # #183: disconnect one Google connection (``GoogleConnectionRevoker``), confirmed like any draft.
             # #438: connect a place to talk (Telegram) from the terminal conversation; its token is typed there, hidden.
             "connections": ("disconnect", "connect_chat")}
-SETTING_LABELS = {"allow": msg("write_allowances.enable"), "revoke": msg("write_allowances.disable"), "enabled": msg('label.use'), "timezone": msg('label.time_zone'), "mode": msg('settings_orchestrator.mode_label'), "model": msg('label.model'), "route": msg('settings_orchestrator.route_label'),
+SETTING_LABELS = {"allow": msg("write_allowances.enable"), "revoke": msg("write_allowances.disable"), "enabled": msg('label.use'), "timezone": msg('label.time_zone'), "mode": msg('settings_orchestrator.mode_label'), "model": msg('label.model'), "route": msg('settings_orchestrator.route_label'), "together": msg('main_ai.together_label'),
                   "daily_calls": msg('settings_orchestrator.daily_calls_label'), "dream": msg('settings_orchestrator.dream_label'), "add": msg('settings_orchestrator.add_label'),
                   "remove": msg('label.remove'), "send": msg('settings_orchestrator.send_label'), "servers": msg('settings_orchestrator.servers_label'), "review": msg('settings_orchestrator.review_label'), "money": msg('settings_orchestrator.money_label'),
                   "connect": msg('settings_orchestrator.connect_label'), "rung": msg('settings_orchestrator.rung_label'), "undo": msg('settings_orchestrator.undo_label'), "forget": msg('settings_orchestrator.forget_label'), "restore": msg('settings_orchestrator.restore_label'),
@@ -161,6 +163,7 @@ _SETTING_VALUE_IDS = {
     SETTING_LABELS['mode']: 'settings_orchestrator.setting_value_mode',
     SETTING_LABELS['model']: 'settings_orchestrator.setting_value_model',
     SETTING_LABELS['route']: 'settings_orchestrator.setting_value_route',
+    SETTING_LABELS['together']: 'settings_orchestrator.setting_value_together',
     SETTING_LABELS['daily_calls']: 'settings_orchestrator.setting_value_daily_calls',
     SETTING_LABELS['dream']: 'settings_orchestrator.setting_value_dream',
     SETTING_LABELS['add']: 'settings_orchestrator.setting_value_add',
@@ -191,6 +194,7 @@ _CHANGE_LABELS = {('scheduled_work', 'daily_calls'): msg('scheduled_budget.label
     ('judgment_ai', 'model'): msg('settings_orchestrator.label_judgment_ai_model'),
     ('main_ai', 'route'): msg('settings_orchestrator.label_main_ai_route'),
     ('main_ai', 'model'): msg('settings_orchestrator.label_main_ai_model'),
+    ('main_ai', 'together'): msg('settings_orchestrator.label_main_ai_together'),
     ('owner_model', 'enabled'): msg('settings_orchestrator.label_owner_model_enabled'),
     ('owner_model', 'daily_calls'): msg('settings_orchestrator.label_owner_model_daily_calls'),
     ('owner_model', 'dream'): msg('settings_orchestrator.label_owner_model_dream'),
@@ -280,6 +284,8 @@ DIRECT_REQUEST_SETTINGS = frozenset({
     ('current_context', 'enabled'), ('current_context', 'timezone'),
     ('owner_model', 'enabled'), ('owner_model', 'daily_calls'), ('owner_model', 'dream'),
     ('main_ai', 'model'), ('skills', 'remove'), ('write_allowances', 'revoke'), ('payment_autonomy', 'enabled', 'off'),
+    # #1425: turning "use together" off only removes recipients; turning it on keeps the confirmation.
+    ('main_ai', 'together', 'off'),
     *(('preparations', operation) for operation in ('cancel', 'accept', 'pause', 'resume', 'restore', 'edit', 'run_now')),
     ('browser', 'close_login'), ('browser', 'use_mobile'), ('connections', 'disconnect'),
     # #705: a presentation preference only.
@@ -776,7 +782,48 @@ class SettingsOrchestrator:
                 # #36 review: a subscription CLI's own default ('') is a choice too, so undo can return to it.
                 "model": self._row("model", model, model or msg('label.default_model'),
                                    ([{"value": "", "label": msg('label.default_model')}] if current in SUBSCRIPTION_ROUTES
-                                    and selectable else []) + self._options(models))}
+                                    and selectable else []) + self._options(models)),
+                "together": self._together_row(status.get("together") or {}, names)}
+
+    def _together_row(self, together, names):
+        """#1425: "use connected AIs together": ``off``, or the ticked CLIs' ids joined by commas.
+
+        Options are ``off`` and each CLI that may join now; ``unavailable`` names
+        each one that may not, with the reason, so the AI can tell the owner why.
+        """
+        value = ",".join(together.get("routes") or ()) if together.get("enabled") else "off"
+        label = (msg('main_ai.together_on', names=', '.join(names.get(item, item) for item in together.get("routes") or ()))
+                 if value != "off" else VALUE_LABELS["off"])
+        candidates = [row for row in together.get("candidates") or () if row.get("reason") != "main_ai"]
+        options = self._options(("off",)) + [{"value": row["id"], "label": row["name"], "destination": row["destination"]}
+                                             for row in candidates if row["joinable"]]
+        return self._row("together", value, label, options, note=msg('main_ai.together_note'),
+                         unavailable=[{"value": row["id"], "label": row["name"], "reason": row["reason_text"]}
+                                      for row in candidates if not row["joinable"]])
+
+    def _together_value(self, value):
+        """The canonical ``together`` value, or a refusal naming the AI and why (#1425).
+
+        ``off``; ``on`` (the ticked AIs again); or AI ids or names, comma separated.
+        """
+        from .main_ai import MainAiError
+        if value.casefold() == "off":
+            return "off"
+        main_ai = self.service.main_ai
+        status = main_ai.status()
+        rows = (status.get("together") or {}).get("candidates") or []
+        if value.casefold() == "on":
+            wanted = None
+        else:
+            names = {key: item["id"] for item in rows for key in (item["id"].casefold(), item["name"].casefold())}
+            parts = [part.strip().casefold() for part in value.split(",") if part.strip()]
+            if not parts or any(part not in names for part in parts):
+                raise SettingsError(msg('main_ai.together_unknown', listed=", ".join(item["id"] for item in rows)))
+            wanted = [names[part] for part in parts]
+        try:
+            return ",".join(main_ai.together_choice(True, wanted, status))
+        except MainAiError as exc:
+            raise SettingsError(str(exc)) from None
 
     @staticmethod
     def _category_line(category, row):
@@ -854,6 +901,8 @@ class SettingsOrchestrator:
                 return self.service.mcp_setup_value(value), row
             except ValueError as exc:
                 raise SettingsError(str(exc)) from None
+        if (category, setting) == ("main_ai", "together"):
+            return self._together_value(value), row
         if (category, setting) == ("current_context", "timezone"):
             from .context_observations import valid_timezone
             try:
@@ -1067,6 +1116,10 @@ class SettingsOrchestrator:
                                           if current else msg('settings_orchestrator.value_not_set'))
         if category == 'scheduled_work':
             return msg('scheduled_budget.value', value=value)
+        if (category, setting) == ("main_ai", "together") and value != "off":
+            # #1425: the AIs a ticked choice names, never their ids.
+            names = {item["id"]: item["name"] for item in (self.service.main_ai.status().get("together") or {}).get("candidates") or ()}
+            return msg('main_ai.together_on', names=', '.join(names.get(item, item) for item in value.split(',')))
         if setting == "daily_calls":
             return msg('settings_orchestrator.call_count', value=value)
         return options.get(value) or VALUE_LABELS.get(value) or value or msg('settings_orchestrator.value_not_set')
@@ -1254,6 +1307,11 @@ class SettingsOrchestrator:
         if (category, setting) == ("main_ai", "route"):
             destination = next((option.get("destination") for option in row["route"]["options"] if option["value"] == after), "")
             note = msg('settings_orchestrator.route_destination_note', destination=destination) if destination else note
+        elif (category, setting) == ("main_ai", "together") and after != "off":
+            # #1425: the confirmation names every added recipient of Work content.
+            destinations = {option["value"]: option.get("destination") or option["label"] for option in row["together"]["options"]}
+            note = msg('main_ai.together_destination_note',
+                       destinations=', '.join(destinations.get(item, item) for item in after.split(',')))
         reason = reason.strip()[:MAX_REASON_CHARS] if isinstance(reason, str) else ""
         from .current_context import redact_known_secrets
         now = self.now()
@@ -1399,6 +1457,9 @@ class SettingsOrchestrator:
                                                       "model_policy": "explicit", "model": after})
             else:
                 self.service.activate_decision_route({"transport": "direct_api", "model": after})
+        elif (category, setting) == ("main_ai", "together"):
+            # #1425: off keeps the ticked AIs for the next time it is turned on.
+            self.service.main_ai.set_together({"enabled": after != "off", **({"routes": after.split(",")} if after != "off" else {})})
         elif setting == "route":
             notice = self.service.activate_main_ai({"route": after}).get('model_notice')
             if notice:

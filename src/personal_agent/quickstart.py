@@ -536,7 +536,8 @@ SETTINGS_WEB_CHANGES={
     # setting, so a notice is sent only when a value there changed (a
     # re-submitted value says nothing).  A verb: the read model cannot show it
     # (a key, a folder, a policy), so the notice states the action taken.
-    '/api/ai-route':(msg('settings_orchestrator.label_main_ai_route'),None),'/api/main-ai/activate':(msg('label.main_ai'),None),'/api/model':(msg('quickstart.ai_model'),None),
+    '/api/ai-route':(msg('settings_orchestrator.label_main_ai_route'),None),'/api/main-ai/activate':(msg('label.main_ai'),None),
+    '/api/main-ai/together':(msg('settings_orchestrator.label_main_ai_together'),None),'/api/model':(msg('quickstart.ai_model'),None),
     '/api/decision-route/activate':(msg('label.judgment_ai'),None),'/api/current-context':(msg('label.current_context'),None),
     # #208: the read model shows on/off; the notice states which.
     '/api/work-mode':(msg('work_mode.label'),None),
@@ -1140,6 +1141,8 @@ def make_handler(service, public_hosts=(), public_access_token=''):
                 if path=='/api/main-ai/activate':return self.reply(200,service.activate_main_ai(body))
                 if path=='/api/main-ai/check':return self.reply(200,service.check_main_ai(body))
                 if path=='/api/main-ai/key':return self.reply(200,service.save_main_ai_key(body))
+                # #1425: use the connected AIs together with the Main AI (off by default).
+                if path=='/api/main-ai/together':return self.reply(200,service.set_main_ai_together(body))
                 # #655: web search provider keys and the default the model falls back to.
                 if path=='/api/search-providers/key':return self.reply(200,service.save_search_provider_key(body))
                 # #1197: the owner's AI-side connections switch.
