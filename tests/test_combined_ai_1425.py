@@ -11,7 +11,8 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from personal_agent import information_use
+from personal_agent import agent_runtime, information_use
+from personal_agent.bounded_execution import NOT_LAUNCHED, ExecutionError
 from personal_agent.decision import UnavailableDecisionEngine
 from personal_agent.main_ai import TOGETHER, MainAiError
 from personal_agent.orchestrator import Catalogue, plan_schema, render_catalogue, worker_catalogue
@@ -20,6 +21,7 @@ from personal_agent.quickstart_service import AgentService
 from personal_agent.quickstart_store import QuickStore
 from personal_agent.settings_orchestrator import SettingsError
 from personal_agent.subscription_engines import SubscriptionEngines
+import test_attempt_provenance as provenance
 from test_main_ai_routes import Transport, _Engine
 
 BUNDLED = ['gpt-6.2-sol', 'gpt-6.2-astra']
@@ -165,9 +167,23 @@ class Recipients(unittest.TestCase):
             store = QuickStore(Path(folder) / 'state')
             service = AgentService(store)
             job = store.enqueue('질문', 'recipients')
-            service.record_turn_worker(job, {'attempt': 1, 'route': 'subscription', 'engine': 'codex', 'model': 'gpt-6.2-sol'})
-            service.record_turn_worker(job, {'attempt': 2, 'route': 'direct-api', 'provider': 'compatible',
-                                             'model': 'grok-4.7', 'destination': 'api.x.ai'})
+
+            def attempt(entry, state):
+                ref = f"r{entry['attempt']}"
+                service.record_turn_provenance(job, attempt_input_append={
+                    **{key: entry[key] for key in ('attempt', 'route', 'engine', 'provider') if key in entry},
+                    'ref': ref, 'input': 'prepared'})
+                service.record_turn_worker(job, entry)
+                if state:
+                    service.record_attempt_input(job, ref, state)
+            attempt({'attempt': 1, 'route': 'subscription', 'engine': 'codex', 'model': 'gpt-6.2-sol'}, 'sent')
+            attempt({'attempt': 2, 'route': 'direct-api', 'provider': 'compatible', 'model': 'grok-4.7',
+                     'destination': 'api.x.ai'}, 'sent')
+            # The record cannot tell: the dispatch failed after launch, or the attempt never settled.
+            attempt({'attempt': 3, 'route': 'subscription', 'engine': 'claude-code'}, 'unknown')
+            attempt({'attempt': 4, 'route': 'direct-api', 'provider': 'openai', 'destination': 'api.openai.com'}, None)
+            # Known not sent: the budget ended the run before its first model turn.
+            attempt({'attempt': 5, 'route': 'subscription', 'engine': 'grok'}, 'not-sent')
             for record in ({'kind': 'judge', 'provider': 'claude-code', 'engine': 'claude-code', 'route': 'subscription_cli',
                             'outcome': 'unavailable', 'sent': True},
                            {'kind': 'judge', 'provider': 'openai', 'engine': 'openai', 'route': 'direct_api', 'outcome': 'decided',
@@ -183,13 +199,29 @@ class Recipients(unittest.TestCase):
                 store.add_work_decision(job, record)
             audit = information_use.work_information_use(store, job)
             self.assertEqual(audit['sent_to']['recipients'], [
-                {'recipient': 'OpenAI (Codex 구독 계정)', 'roles': ['worker', 'judgment']},
-                {'recipient': 'api.x.ai', 'roles': ['worker']},
-                {'recipient': 'Anthropic (Claude Code 구독 계정)', 'roles': ['judgment']},
-                {'recipient': 'api.openai.com', 'roles': ['judgment']}])
+                {'recipient': 'OpenAI (Codex 구독 계정)', 'roles': ['worker', 'judgment'], 'delivery': 'sent'},
+                {'recipient': 'api.x.ai', 'roles': ['worker'], 'delivery': 'sent'},
+                {'recipient': 'Anthropic (Claude Code 구독 계정)', 'roles': ['worker'], 'delivery': 'unknown'},
+                {'recipient': 'api.openai.com', 'roles': ['worker'], 'delivery': 'unknown'},
+                {'recipient': 'Anthropic (Claude Code 구독 계정)', 'roles': ['judgment'], 'delivery': 'sent'},
+                {'recipient': 'api.openai.com', 'roles': ['judgment'], 'delivery': 'sent'}])
+            text = information_use.render_korean(audit)
             self.assertIn('- 내용을 받은 AI 제공자: OpenAI (Codex 구독 계정) (작업 AI, 판단 AI); api.x.ai (작업 AI); '
-                          'Anthropic (Claude Code 구독 계정) (판단 AI); api.openai.com (판단 AI)',
-                          information_use.render_korean(audit))
+                          'Anthropic (Claude Code 구독 계정) (판단 AI); api.openai.com (판단 AI)', text)
+            self.assertIn('- 전달됐는지 기록으로 알 수 없는 AI 제공자: Anthropic (Claude Code 구독 계정) (작업 AI); '
+                          'api.openai.com (작업 AI)', text)
+            self.assertNotIn('xAI (Grok', text, 'a known not-sent attempt names no recipient')
+
+    def test_a_worker_row_with_no_recorded_input_state_is_unknown_never_received(self):
+        with tempfile.TemporaryDirectory() as folder:
+            store = QuickStore(Path(folder) / 'state')
+            service = AgentService(store)
+            job = store.enqueue('질문', 'no-input-state')
+            service.record_turn_worker(job, {'attempt': 1, 'route': 'subscription', 'engine': 'codex'})
+            audit = information_use.work_information_use(store, job)
+            self.assertEqual(audit['sent_to']['recipients'],
+                             [{'recipient': 'OpenAI (Codex 구독 계정)', 'roles': ['worker'], 'delivery': 'unknown'}])
+            self.assertNotIn('내용을 받은 AI 제공자:', information_use.render_korean(audit))
 
     def test_a_cloud_profile_or_an_endpoint_url_names_the_host_that_received_it(self):
         self.assertEqual(information_use.recipient({'engine': 'claude-code', 'destination': 'bedrock-runtime.us-east-1.amazonaws.com'}),
@@ -206,6 +238,54 @@ class Recipients(unittest.TestCase):
             audit = information_use.work_information_use(store, job)
             self.assertEqual(audit['sent_to']['recipients'], [])
             self.assertNotIn('내용을 받은 AI 제공자', information_use.render_korean(audit))
+
+
+class ExecutedRecipients(unittest.TestCase):
+    """Through the work executor: an attempt that never reached its provider names no recipient."""
+
+    # The #825 executor fixtures, borrowed without their own tests.
+    _api, _cli = provenance.RouteAttemptInputs._api, provenance.RouteAttemptInputs._cli
+
+    def recipients(self):
+        return information_use.work_information_use(self.store, self.store.jobs()[0]['id'])['sent_to']['recipients']
+
+    def test_a_direct_api_run_the_budget_ends_before_its_first_turn_names_no_worker_recipient(self):
+        calls = []
+
+        def transport(url, body, headers):
+            calls.append(url)
+            return {'choices': [{'message': {'content': 'api answer'}}]}
+
+        spend = agent_runtime.WorkBudget.spend_turn
+
+        def refuse(budget, reserve=False):
+            # The worker's own model turns are refused; the judgment reserve stays as it is.
+            if not reserve:
+                raise agent_runtime.ToolError(agent_runtime.WORK_TURNS_EXHAUSTED, 'turn_budget')
+            return spend(budget, reserve=reserve)
+        with mock.patch.object(agent_runtime.WorkBudget, 'spend_turn', refuse):
+            record = self._api(transport)
+        self.assertEqual(calls, [], 'nothing reached the provider')
+        self.assertEqual([row['input'] for row in record['attempt_inputs']], ['not-sent'])
+        self.assertEqual([row for row in self.recipients() if 'worker' in row['roles']], [])
+
+    def test_a_direct_api_run_that_answered_names_its_host_as_received(self):
+        record = self._api(lambda url, body, headers: {'choices': [{'message': {'content': 'api answer'}}]})
+        self.assertEqual(record['attempt_inputs'][-1]['input'], 'sent')
+        self.assertIn({'recipient': '127.0.0.1', 'roles': ['worker'], 'delivery': 'sent'}, self.recipients())
+
+    def test_a_cli_attempt_that_never_launched_names_no_worker_recipient(self):
+        failure = ExecutionError('binary missing', failure_class='not-installed')
+        failure.meta = dict(NOT_LAUNCHED)
+        self._cli(provenance._Engine(fail=failure))
+        self.assertEqual([row for row in self.recipients() if 'worker' in row['roles']], [])
+
+    def test_a_cli_attempt_whose_delivery_is_unknown_is_shown_as_unknown(self):
+        launched = ExecutionError('cli exited', failure_class='engine-error')
+        launched.meta = {'argv': ['codex', 'exec']}
+        self._cli(provenance._Engine(fail=launched))
+        workers = [row for row in self.recipients() if 'worker' in row['roles']]
+        self.assertEqual(workers, [{'recipient': 'OpenAI (Codex 구독 계정)', 'roles': ['worker'], 'delivery': 'unknown'}])
 
 
 class CatalogueCombined(unittest.TestCase):

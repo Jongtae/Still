@@ -7177,7 +7177,7 @@ def agency_report(goal,verified,failures,unknown,next_step,question=None):
          'unknown':list(dict.fromkeys(item for item in unknown if item))[:REPORT_ITEMS+2],
          'next':next_step or None,'question':clip_keeping_links(question or '',600) or None}
 
-def _budget_end(exc,executions,successful,incomplete,verified,config,actual,draft=None):
+def _budget_end(exc,executions,successful,incomplete,verified,config,actual,draft=None,dispatched=True):
  """End a run whose budget, deadline or Stop ran out, keeping what was observed.
 
  Nothing observed: the Work fails with the reason.  Otherwise it is at most
@@ -7187,7 +7187,10 @@ def _budget_end(exc,executions,successful,incomplete,verified,config,actual,draf
  so a run reaching its turn limit normally ends in the model's own final
  answer; this is the floor when it called tools instead.
  """
- if not successful:raise ProviderError(str(exc))
+ if not successful:
+  # #1425: ``dispatched`` False means no model turn of this run was sent (the attempt input is not-sent).
+  error=ProviderError(str(exc));error.dispatched=dispatched
+  raise error
  worker_text=isinstance(draft,str) and bool(draft.strip())
  text=(draft if worker_text else fallback_response(executions))+'\n\n'+str(exc)
  result=ModelResult(text[:24000],config['provider'],actual or NOT_REPORTED)
@@ -7392,6 +7395,8 @@ def run_agent(adapter,config,key,history,system,capabilities,record,scope='main'
  judged=0;nudges=0;nudged=False;checked_completion=False;draft=None
  budget=capabilities.budget
  active_config=dict(config);rerouted=False;checked_direct=False;actual=None
+ # #1425: whether any model turn of this run was sent, so a budget end before the first says nothing was sent.
+ model_sent=False
 
  read_snapshot=None
  def checkpoint_progress():
@@ -7490,7 +7495,7 @@ def run_agent(adapter,config,key,history,system,capabilities,record,scope='main'
   try:budget.spend_turn()
   except ToolError as exc:
    record('model','stopped',json.dumps({'scope':scope,'code':exc.code,'reason':str(exc)},ensure_ascii=False))
-   return _budget_end(exc,executions,successful,incomplete,verified,config,actual,draft)
+   return _budget_end(exc,executions,successful,incomplete,verified,config,actual,draft,dispatched=model_sent)
   # #620 (OpenAI Agents SDK ``max_turns``, LangGraph ``RemainingSteps``): the last turn before the
   # outcome judgment's reserve is told so, and its plain reply concludes the run (judged as any
   # reply after tools).  Only once a tool ran: a run with no observation is never told to answer
@@ -7502,6 +7507,7 @@ def run_agent(adapter,config,key,history,system,capabilities,record,scope='main'
    # the configured name is the *requested* model, never the observed one.
    model_options={'report_observed':True}
    if images:model_options['images']=images
+   model_sent=True
    message,actual=adapter.tool_turn(active_config,key,messages,definitions,**model_options)
   except ProviderError as exc:
    if exc.status!=429 or config.get('model')!='openrouter/free' or rerouted:raise

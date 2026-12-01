@@ -1908,7 +1908,9 @@ class WorkExecutor:
             if not self._read_checkpoint_can_settle(run):return True
             # #825: a model response in this attempt shows the input was sent; without one the
             # failure may have come before or after the request reached the provider.
-            service.record_attempt_input(job['id'],input_ref,'sent' if self._model_responded(job['id'],run.attempt_start) else 'unknown')
+            # #1425: a run the budget ended before its first model turn sent nothing (``dispatched`` False).
+            service.record_attempt_input(job['id'],input_ref,'sent' if self._model_responded(job['id'],run.attempt_start)
+                                         else 'not-sent' if getattr(exc,'dispatched',None) is False else 'unknown')
             if run.image_inputs:
                 received=service.photo_attempt_received_model_response(job['id'],run.attempt_start)
                 service.record_photo_attempt(job['id'],attempt_id=photo_attempt_id,

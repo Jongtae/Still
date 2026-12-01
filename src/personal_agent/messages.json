@@ -13389,5 +13389,11 @@
   "en": "{main} is resting at its usage limit, so {worker} did this work.",
   "ja": "{main} のサブスクリプションが使用量の上限で休んでいるため、この作業は {worker} が行いました。",
   "zh": "{main} 订阅已达用量上限正在休息，这项工作由 {worker} 完成。"
+ },
+ "information_use.recipients_unknown": {
+  "ko": "- 전달됐는지 기록으로 알 수 없는 AI 제공자: {recipients}",
+  "en": "- AI providers the records cannot show received content: {recipients}",
+  "ja": "- 内容が届いたか記録から分からない AI 提供元: {recipients}",
+  "zh": "- 记录无法确认是否收到内容的 AI 提供方：{recipients}"
  }
 }

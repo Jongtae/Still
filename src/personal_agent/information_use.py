@@ -872,8 +872,11 @@ def _work_information_use(store, job_id, redact=None, *, compare_held_values=Tru
              'web_search_ran': bool(lookups), 'lookups': lookups[:MAX_ITEMS],
              # #1425: every AI provider that received this Work's content, the Judgment AI's included.
              # A judgment counts once its request reached the provider (``sent``; a decided one before #1425).
-             'recipients': recipients([*(('worker', row) for row in workers),
-                                       *(('judgment', row) for row in judgments
+             # A worker attempt counts by its recorded input state (#825): ``not-sent`` is left out, and
+             # one the record cannot tell (no state, ``prepared`` or ``unknown``) is listed as unknown.
+             'recipients': recipients([*(('worker', row, delivery) for row, delivery
+                                         in zip(workers, worker_deliveries(workers, record.get('attempt_inputs')))),
+                                       *(('judgment', row, 'sent') for row in judgments
                                          if row.get('sent') is True or row.get('outcome') == 'decided')],
                                       label)}
     if conversation := surface_conversation(job.get('channel'), job.get('chat_id')):
@@ -942,16 +945,41 @@ def recipient(row):
     return hosts.get(provider) or provider or engine
 
 
+def worker_deliveries(workers, inputs):
+    """Per worker row, whether its attempt's input reached the provider: ``sent``, ``not-sent`` or ``unknown`` (#1425).
+
+    Read from the attempt's recorded input state (``attempt_inputs``, #825), paired in order
+    with the worker rows of the same attempt and engine or provider.  A row with no recorded
+    state, or one still ``prepared`` or ``unknown``, is ``unknown``: never claimed as sent.
+    """
+    def key(row):
+        return (row.get('attempt'), row.get('engine') or row.get('provider') or '')
+    pending = {}
+    for item in inputs or ():
+        if isinstance(item, dict):
+            pending.setdefault(key(item), []).append(item.get('input'))
+    states = []
+    for row in workers:
+        queue = pending.get(key(row)) or []
+        state = queue.pop(0) if queue else None
+        states.append(state if state in ('sent', 'not-sent') else 'unknown')
+    return states
+
+
 def recipients(rows, label=_text):
-    """``[{'recipient', 'roles'}]``: each provider once, in the order it first received content (#1425)."""
+    """``[{'recipient', 'roles', 'delivery'}]``, in first-seen order (#1425).
+
+    ``rows`` are ``(role, record, delivery)``.  ``sent`` names a provider the content reached;
+    ``unknown`` one the record cannot tell; ``not-sent`` rows are left out.
+    """
     found = OrderedDict()
-    for role, row in rows:
-        name = label(recipient(row), 200) if isinstance(row, dict) else ''
+    for role, row, delivery in rows:
+        name = label(recipient(row), 200) if isinstance(row, dict) and delivery in ('sent', 'unknown') else ''
         if name:
-            roles = found.setdefault(name, [])
+            roles = found.setdefault((name, delivery), [])
             if role not in roles:
                 roles.append(role)
-    return [{'recipient': name, 'roles': roles} for name, roles in found.items()]
+    return [{'recipient': name, 'roles': roles, 'delivery': delivery} for (name, delivery), roles in found.items()]
 
 
 def _host(url):
@@ -1020,10 +1048,12 @@ def render_korean(audit):
     # #167: said once, for a recorded worker; remote processing of the conversation is not new.
     if workers:
         lines.append(msg('information_use.provider_processes_the_conversation'))
-    if sent.get('recipients'):
-        roles = {'worker': msg('information_use.recipient_worker'), 'judgment': msg('label.judgment_ai')}
-        lines.append(msg('information_use.recipients', recipients='; '.join(
-            f"{row['recipient']} ({', '.join(roles.get(role, role) for role in row['roles'])})" for row in sent['recipients'])))
+    roles = {'worker': msg('information_use.recipient_worker'), 'judgment': msg('label.judgment_ai')}
+    for delivery, message_id in (('sent', 'information_use.recipients'), ('unknown', 'information_use.recipients_unknown')):
+        rows = [row for row in sent.get('recipients') or () if row.get('delivery', 'sent') == delivery]
+        if rows:
+            lines.append(msg(message_id, recipients='; '.join(
+                f"{row['recipient']} ({', '.join(roles.get(role, role) for role in row['roles'])})" for row in rows)))
     for photo in sent.get('attachments') or ():
         destination=photo.get('engine') or photo.get('provider') or photo.get('route') or '경로 기록 없음'
         state={'included-in-request':msg('information_use.included_in_request'),'staged':'전달 대기','not-sent':msg('information_use.not_sent'),
