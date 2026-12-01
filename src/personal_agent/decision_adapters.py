@@ -52,7 +52,7 @@ import subprocess
 import tempfile
 import time
 
-from .bounded_execution import (ExecutionError, bounded_run, cli_metadata, failure_details, is_not_signed_in, is_usage_limited,  # noqa: F401
+from .bounded_execution import (ExecutionError, bounded_run, classify_failure, cli_metadata, failure_details, is_not_signed_in, is_usage_limited,  # noqa: F401
                                 jsonl_lines,
                                 kill_process_group, strict_launch_arguments, unsupported_model)
 from .decision import (DECISION_SYSTEM, MAX_CONTEXT_CHARS, NO_CANDIDATE, OUTCOME_CANCELLED,
@@ -461,10 +461,10 @@ class SubscriptionCliDecisionEngine(SchemaDecisionEngine):
         if completed.returncode != 0:
             status, reason = failure_details(self.engine_id, stdout, stderr)
             self.refused_model = unsupported_model(self.engine_id, (choice or (self.model,))[0], reason, stderr)
-            if (isinstance(status, int) and status in (401, 403)) or is_not_signed_in(' '.join((reason or '', stderr[-4000:]))):
-                failure = 'auth'
-            elif status == 429 or is_usage_limited(' '.join((reason or '', stderr[-4000:]))):
-                failure = 'usage-limit'
+            # #1431: one classifier for every transport (#1421), not a copy that lags it.
+            shared = classify_failure(self.engine_id, status, ' '.join((reason or '', stderr[-4000:])))[0]
+            if shared in ('auth', 'usage-limit'):
+                failure = shared
             elif (isinstance(status, int) and 400 <= status < 500) or '[claude-code:unrecognized_model]' in stderr:
                 # Codex reports the provider's structured 4xx; Claude Code 2.1.x
                 # tags an unknown/inaccessible --model on stderr (observed locally).
