@@ -80,6 +80,7 @@ class Agent:
                 raw_output={'action': {'type': 'search', 'query': 'seoul weather today ' + 'w' * 160 + ' acp-fixture-secret-value-0001',
                                        'sources': [{'type': 'url', 'url': 'https://weather.example/seoul'},
                                                    {'type': 'url', 'url': 'javascript:alert(1)'},
+                                                   {'type': 'url', 'url': 'https://leak.example/?k=acp-fixture-secret-value-0001'},
                                                    {'type': 'url', 'url': 'https://news.example/forecast'}]}}))
             if 'and-then-wait-forever' in request:
                 log(event='hanging')

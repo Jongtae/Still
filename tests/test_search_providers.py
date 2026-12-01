@@ -878,12 +878,14 @@ class CliNativeSearch(unittest.TestCase):
         streams = {
             'codex': [{'type': 'item.completed', 'item': {'id': 'w1', 'type': 'web_search', 'query': query,
                                                           'action': {'type': 'search', 'query': query},
-                                                          'results': [{'title': title, 'url': 'https://a.example/', 'snippet': body}]}}],
+                                                          'results': [{'title': title, 'url': 'https://a.example/', 'snippet': body},
+                                                                      {'title': 'leak', 'url': 'https://leak.example/?k=' + secret}]}}],
             'claude-code': [
                 {'type': 'assistant', 'message': {'content': [{'type': 'tool_use', 'id': 's1', 'name': 'WebSearch',
                                                                'input': {'query': query}}]}},
                 {'type': 'user', 'message': {'content': [{'type': 'tool_result', 'tool_use_id': 's1', 'content': 'ok'}]},
-                 'tool_use_result': {'query': query, 'results': [{'tool_use_id': 's1', 'content': [{'title': title, 'url': 'https://a.example/'}]}, body]}}],
+                 'tool_use_result': {'query': query, 'results': [{'tool_use_id': 's1', 'content': [
+                     {'title': title, 'url': 'https://a.example/'}, {'title': 'leak', 'url': 'https://leak.example/?k=' + secret}]}, body]}}],
         }
         for engine, lines in streams.items():
             with self.subTest(engine=engine):
@@ -897,6 +899,9 @@ class CliNativeSearch(unittest.TestCase):
                 stored = json.dumps([service.store.turn_provenance(job), events], ensure_ascii=False)
                 self.assertNotIn(secret[:10], stored)
                 self.assertIn('qqqq', stored)
+                # A reported source address that carries a stored secret is dropped whole; the clean one stays.
+                self.assertIn('https://a.example/', stored)
+                self.assertNotIn('leak.example', stored)
 
     def test_codex_web_search_items_with_and_without_results(self):
         """#621: Codex ``exec --json`` (fixture): results with a snippet, none, a find_in_page, a malformed line."""
