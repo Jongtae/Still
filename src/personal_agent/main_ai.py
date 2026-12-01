@@ -220,6 +220,10 @@ class MainAiRoutes:
             rows = self._checks()
             rows[route_id] = {**record, 'checked_at': self.clock()}
             self.store.put(CHECKS, rows)
+            if record.get('state') == 'ok':
+                # #1426: a passing Settings check ends the route's usage-limit cooldown.
+                from .orchestrator import clear_usage_limit
+                clear_usage_limit(self.store, route_id)
 
     def agency(self, route_id, isolated, saved_key=False, engine=None):
         """#701: whether this route's own web search and the browser tools are available, and why not.
