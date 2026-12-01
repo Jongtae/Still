@@ -232,6 +232,18 @@ class AcpClientTurn(unittest.TestCase):
         turn = self.turn('use the tool', decide=lambda call: time.sleep(7) or True, timeout=120, idle_timeout=4)
         self.assertEqual((turn.stop_reason, turn.decisions[0]['selected']), ('end_turn', 'allow_once'))
 
+    def test_an_agent_error_keeps_the_status_and_text_the_agent_reported(self):
+        # #1421: the error Grok Build 1.0.92 sends for a spent usage balance, over the real protocol.
+        with self.assertRaises(AcpError) as failed:
+            self.turn('balance-exhausted')
+        error = failed.exception
+        self.assertEqual((error.code, error.status), ('agent_error', 402))
+        self.assertEqual(error.detail, 'API error (status 402 Payment Required): Grok Build usage balance exhausted')
+        with self.assertRaises(AcpError) as failed:
+            self.turn('plain-error')
+        self.assertEqual((failed.exception.code, failed.exception.status, failed.exception.detail),
+                         ('agent_error', None, 'Internal error'))
+
     def test_a_command_that_cannot_start_is_unavailable(self):
         with self.assertRaises(AcpError) as failed:
             run_turn(str(self.cwd / 'missing-agent'), cwd=self.cwd, env={}, prompt='x', decide=lambda call: False, timeout=5)

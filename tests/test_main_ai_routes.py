@@ -9,6 +9,7 @@ import json
 import tempfile
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 
 from personal_agent.bounded_execution import ExecutionResult
 from personal_agent.decision import OUTCOME_DECIDED, DecisionContext, UnavailableDecisionEngine
@@ -19,7 +20,7 @@ from personal_agent.quickstart_service import AgentService
 from personal_agent.quickstart_store import QuickStore
 from personal_agent.subscription_engines import SubscriptionEngines
 from personal_agent.decision_qualification import CASE_IDS
-from test_decision_routes import careless, oracle, parse_prompt, schema_answer
+from test_decision_routes import CliRunner, careless, cli_adapter, oracle, parse_prompt, schema_answer
 from test_openai_responses_994 import responses_reply
 
 OPENAI_KEY = 'sk-fixture-openai-0001'
@@ -636,6 +637,102 @@ class MainAiCommandTests(unittest.TestCase):
         self.assertIn('OpenAI · gpt-4.1-mini', reply)
         self.assertIn('api.openai.com', reply)
         self.assertEqual({call['host'] for call in self.transport.calls}, {'api.openai.com'})
+
+
+class UnusableModelCli(CliRunner):
+    """The fake CLIs, refusing ``code`` with each CLI's own unsupported-model signal (#1417)."""
+
+    def __init__(self):
+        super().__init__()
+        self.limited = False
+        self.judgments = []
+
+    def __call__(self, argv, **kwargs):
+        if '-p' in argv or '--output-schema' in argv:
+            if '--help' not in argv:
+                model = argv[argv.index('--model') + 1] if '--model' in argv else None
+                self.judgments.append(model)
+                done = lambda out='', err='': SimpleNamespace(returncode=1, stdout=out, stderr=err)
+                if self.limited:
+                    return done(err="You've hit your usage limit.")
+                if model == 'code':
+                    if Path(argv[0]).name == 'codex':
+                        reason = "The 'code' model is not supported when using Codex with a ChatGPT account."
+                        return done(json.dumps({'type': 'turn.failed', 'error': {'message': reason}}))
+                    # Claude Code 2.1.326, observed: exit 1, an error result and this stderr tag.
+                    return done(json.dumps({'type': 'result', 'is_error': True, 'api_error_status': 404,
+                                            'result': "There's an issue with the selected model (code)."}),
+                                '[claude-code:unrecognized_model] {"model":"code","query_source":"sdk"}')
+        return super().__call__(argv, **kwargs)
+
+
+class MainAiModelCheckTests(unittest.TestCase):
+    """#1417: a switch never leaves the route on a model its CLI refuses.
+
+    Evidence class: the real ``BoundedExecutionAdapter`` and failure classifier with a fake
+    process runner; no live CLI or model.
+    """
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        root = Path(self.tmp.name)
+        self.cli = UnusableModelCli()
+        self.service = AgentService(QuickStore(root / 'state'), adapter=ModelAdapter(Transport()),
+                                    subscription_engines=SubscriptionEngines(finder=lambda name: f'/fixture/bin/{name}',
+                                                                             clock=lambda: 1),
+                                    execution_adapter=cli_adapter(self.cli, root))
+        self.store = self.service.store
+        self.store.put('decision_route', {'transport': 'off'})
+
+    def _pin(self, current, **models):
+        self.service.connect_subscription_engine({'engine': current, 'officially_authenticated': True})
+        self.store.put('subscription_engine_models', {key.replace('_', '-'): value for key, value in models.items()})
+
+    def test_a_saved_model_the_cli_refuses_is_removed_by_the_switch_and_said(self):
+        for route, other in (('claude-code', 'codex'), ('codex', 'claude-code')):
+            with self.subTest(route=route):
+                self._pin(other, **{route.replace('-', '_'): 'code'})
+                reply = self.service.main_ai.command(route)
+                self.assertEqual(self.service.main_ai.current(), route)
+                self.assertEqual(self.service.main_ai.subscription_model(route), '')
+                row = next(row for row in self.service.main_ai.status()['routes'] if row['id'] == route)
+                self.assertEqual((row['model'], row['model_mode']), ('', 'auto'))
+                self.assertIn("'code' 모델은", reply)
+                self.assertIn('지웠어요', reply)
+                self.assertNotIn('· code', reply)
+
+    def test_a_named_model_the_cli_refuses_refuses_the_switch(self):
+        self._pin('codex', claude_code='sonnet')
+        with self.assertRaisesRegex(MainAiError, "'code' 모델을 쓸 수 없어.*그대로"):
+            self.service.main_ai.command('claude-code code')
+        self.assertEqual(self.service.main_ai.current(), 'codex')
+        self.assertEqual(self.service.main_ai.subscription_model('claude-code'), 'sonnet')
+
+    def test_a_listed_pin_survives_away_and_back_with_no_model_call(self):
+        self._pin('claude-code', claude_code='sonnet')
+        self.service.main_ai.command('codex')
+        reply = self.service.main_ai.command('claude-code')
+        self.assertEqual(self.service.main_ai.subscription_model('claude-code'), 'sonnet')
+        self.assertIn('Claude Code · sonnet', reply)
+        self.assertEqual(self.cli.judgments, [])
+
+    def test_an_unlisted_pin_that_runs_is_kept(self):
+        self._pin('codex', claude_code='claude-fixture-full-id')
+        reply = self.service.main_ai.command('claude-code')
+        self.assertEqual(self.service.main_ai.subscription_model('claude-code'), 'claude-fixture-full-id')
+        self.assertEqual(self.cli.judgments, ['claude-fixture-full-id'])
+        self.assertIn('확인을 통과했고', reply)
+        self.assertNotIn('확인하지 못했어요', reply)
+
+    def test_an_inconclusive_check_keeps_the_pin_and_does_not_claim_it_passed(self):
+        self._pin('codex', claude_code='claude-fixture-full-id')
+        self.cli.limited = True
+        reply = self.service.main_ai.command('claude-code')
+        self.assertEqual(self.service.main_ai.current(), 'claude-code')
+        self.assertEqual(self.service.main_ai.subscription_model('claude-code'), 'claude-fixture-full-id')
+        self.assertIn('로그인 확인은 통과했고', reply)
+        self.assertIn('실행되는지는 확인하지 못했어요', reply)
 
 
 if __name__ == '__main__':

@@ -670,6 +670,49 @@ def schedule_end(row):
     return last_rule_slot(row['due_at'], row['timezone'], row.get('recurrence'), row.get('rule_start'))
 
 
+def standing_fits(standing_end, now, due_at, recurrence, window, requested_until=None):
+    """#1237: whether a schedule fits inside a payment standing that ends at ``standing_end`` (None: no end)."""
+    if standing_end is None:
+        return True
+    return not (now >= standing_end or due_at >= standing_end or recurrence is not None
+                or (window is not None and window[1] > standing_end)
+                or (requested_until is not None and requested_until > standing_end))
+
+
+def _unbounded_rule(recurrence):
+    """Whether ``recurrence`` repeats with no COUNT or UNTIL at all (not merely an end too far to find)."""
+    if recurrence in ('daily', 'weekdays', 'weekly'):
+        return True
+    if not isinstance(recurrence, str) or not recurrence.startswith('RRULE:'):
+        return False
+    try:
+        parts = rule_parts(normalize_rrule(recurrence))
+    except PreparationRefusal:
+        return False
+    return 'COUNT' not in parts and 'UNTIL' not in parts
+
+
+def replaced_standing_end(row):
+    """#1416: ``(known, end)``: the latest a replacement of ``row`` may keep ``row``'s payment standing.
+
+    The row's own ``standing_end`` when it has one; else the end of its last run (its last slot, or its
+    single run, plus the time one run is given); ``end`` is None only for a rule with no COUNT or UNTIL,
+    which has no end to outlive.  A bounded schedule whose end cannot be computed is ``known=False``: no
+    standing is kept.  A replacement never stands behind the owner past this point.
+    """
+    if row.get('standing_end') is not None:
+        return True, row['standing_end']
+    recurrence = row.get('recurrence')
+    rhythm = stored_window_terms(row).get('recurrence') if recurrence == RECURRENCE_WINDOW else None
+    if rhythm:
+        # A repeating window continues past today's ``until_at`` (``next_day_window``); its end is its rhythm's.
+        return _unbounded_rule(rhythm), None
+    last = row['due_at'] if recurrence is None else schedule_end(row)
+    if last is not None:
+        return True, last + run_seconds()
+    return _unbounded_rule(recurrence), None
+
+
 def rule_run_total(recurrence):
     """The most runs a COUNT rule allows, or None (#1402): a skipped or missed slot still uses one up."""
     if not isinstance(recurrence, str) or not recurrence.startswith('RRULE:'):
@@ -1801,10 +1844,7 @@ class Preparations:
         if piece_of is not None:
             # #1385: a sooner time means "as soon as allowed"; same clock reading as the row.
             due_at = max(due_at, now + PIECE_LEAD_SECONDS)
-        if standing_end is not None and (
-                now >= standing_end or due_at >= standing_end or recurrence is not None
-                or (window is not None and window[1] > standing_end)
-                or (replaces and requested_until is not None and requested_until > standing_end)):
+        if not standing_fits(standing_end, now, due_at, recurrence, window, requested_until if replaces else None):
             raise not_run(PreparationRefusal('standing_window'))
         every_seconds = until_at = window_end = None
         try:
@@ -2897,6 +2937,49 @@ class Preparations:
             return db.execute(f'UPDATE preparations SET state=?,updated_at=? WHERE {where}',
                               (STATE_EXPIRED, now, *params)).rowcount
 
+    @classmethod
+    def _close_line_account(cls, db, line_id, now):
+        """#1299: when the line's last work has ended, its account runs now as the closing account, not days later."""
+        if not cls.line_has_live_work(db, line_id):
+            db.execute('UPDATE preparations SET due_at=?,updated_at=? WHERE line_id=? AND origin=? AND state=? AND due_at>?',
+                       (now, now, line_id, ORIGIN_LINE_ACCOUNT, STATE_SCHEDULED, now))
+
+    @staticmethod
+    def paused_past_end(row, now):
+        """#1413: a paused row that ``_resume`` would refuse as ``resume_expired`` for time alone.
+
+        A condition check ends at ``until_at``; a window ends when its window has passed and no
+        next-day window follows.  Other paused rows can still be resumed and stay paused.
+        """
+        if row.get('check_spec'):
+            return now >= row['until_at']
+        return window_ended(row, now) and not next_day_window(row, now)
+
+    def expire_ended_paused(self, now):
+        """#1413: expire paused rows whose time has run out.  Nothing to expire is one read.
+
+        Neither scheduler reads a paused row, so without this it would stay active for good,
+        counting toward ``MAX_ACTIVE`` and holding its line's closing account.  No notice:
+        the owner was already told of the pause.
+        """
+        with self.store.db() as db:
+            candidates = [dict(row) for row in db.execute(
+                'SELECT * FROM preparations WHERE state=? AND until_at IS NOT NULL AND until_at<=?',
+                (STATE_PAUSED, now))]
+            ended = [row for row in candidates if self.paused_past_end(row, now)]
+            if not ended:
+                return 0
+            db.execute('BEGIN IMMEDIATE')
+            expired = 0
+            for row in ended:
+                expired += db.execute('UPDATE preparations SET state=?,updated_at=? WHERE id=? AND state=? AND updated_at=?',
+                                      (STATE_EXPIRED, now, row['id'], STATE_PAUSED, row['updated_at'])).rowcount
+            self._clear_closed_budget_skips(db)
+            for line_id in {row['line_id'] for row in ended
+                            if row.get('line_id') and row.get('origin') != ORIGIN_LINE_ACCOUNT}:
+                self._close_line_account(db, line_id, now)
+            return expired
+
     def rows(self, limit=100, finished_pieces=True):
         """Every row with its last run's Work status and delivery, active first.
 
@@ -3348,11 +3431,8 @@ class Preparations:
                        (*updates.values(), current['id'], STATE_RUNNING))
             self._clear_closed_budget_skips(db)
             if (current.get('line_id') and current.get('origin') != ORIGIN_LINE_ACCOUNT
-                    and updates.get('state') not in ACTIVE_STATES
-                    and not self.line_has_live_work(db, current['line_id'])):
-                # #1299: the line's last work ended; its account runs now as the closing account, not days later.
-                db.execute('UPDATE preparations SET due_at=?,updated_at=? WHERE line_id=? AND origin=? AND state=? AND due_at>?',
-                           (now, now, current['line_id'], ORIGIN_LINE_ACCOUNT, STATE_SCHEDULED, now))
+                    and updates.get('state') not in ACTIVE_STATES):
+                self._close_line_account(db, current['line_id'], now)
             if job:
                 detail = {'preparation_id': current['id'], 'outcome': outcome, 'delivery': job['delivery'],
                           'next_due': iso(following) if following else None}

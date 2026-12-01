@@ -1400,7 +1400,12 @@ class SettingsOrchestrator:
             else:
                 self.service.activate_decision_route({"transport": "direct_api", "model": after})
         elif setting == "route":
-            self.service.activate_main_ai({"route": after})
+            notice = self.service.activate_main_ai({"route": after}).get('model_notice')
+            if notice:
+                # #1417: the receipt says what the switch's model check did.
+                self.__dict__.setdefault("_apply_text", {})[row["id"]] = (
+                    notice['text'].format(**notice['values']) + '\n'
+                    + msg('settings_orchestrator.changed_receipt', effect=row['effect']))
         else:
             self.service.activate_main_ai({"route": self.service.main_ai.current(), "model": after})
         return "applied"

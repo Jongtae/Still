@@ -191,7 +191,9 @@ _CONTROL = re.compile(r'[\x00-\x1f\x7f]+')
 # from free text.  An unknown status keeps only the observed reason.
 _STATUS_HINTS = (
     (lambda s: s in (401, 403), 'auth', '엔진 로그인이 만료되었거나 권한이 없습니다. 해당 CLI에서 다시 로그인하세요.'),
-    (lambda s: s == 429, 'usage-limit', '사용량 한도에 도달했습니다. 잠시 후 다시 시도하거나 다른 AI 연결을 사용하세요.'),
+    # #1421: 402 Payment Required is how a provider says the account's balance or credits are spent
+    # (Grok Build 1.0.92: "Grok Build usage balance exhausted"); for the owner it is the same as 429.
+    (lambda s: s in (402, 429), 'usage-limit', '사용량 한도에 도달했습니다. 잠시 후 다시 시도하거나 다른 AI 연결을 사용하세요.'),
     (lambda s: 400 <= s < 500, 'request-rejected', '제공자가 요청을 거부했습니다. 엔진의 모델·계정 설정을 확인하세요.'),
     (lambda s: s >= 500, 'provider-error', '제공자 쪽 오류입니다. 잠시 후 다시 시도하세요.'),
 )
@@ -808,6 +810,28 @@ def usage_limit_hint(engine_id, text=''):
     when = limit_reset(text)
     reset = f'(재개: {when})' if when else ''
     return f'{ENGINE_NAMES.get(engine_id, engine_id)} 구독의 사용량 한도에 도달했습니다{reset}. 그때까지 다른 AI로 바꾸려면 말씀해 주세요.'
+
+
+def classify_failure(engine_id, status, evidence):
+    """``(failure_class, owner hint)`` for a failed engine turn, whatever its transport (#1421).
+
+    ``status`` is the provider's structured HTTP status, if the engine reported one;
+    ``evidence`` is the engine's own error text (structured error and stderr), never model or
+    tool output, which may merely mention signing in or limits.
+    """
+    failure_class, hint = 'engine-failed', ''
+    for match, name, text in _STATUS_HINTS:
+        if status is not None and match(status):
+            failure_class, hint = name, text
+            break
+    if failure_class == 'engine-failed' and is_not_signed_in(evidence):
+        failure_class, hint = 'auth', AUTH_HINT
+    elif failure_class == 'engine-failed' and is_usage_limited(evidence):
+        # #873: the CLI reports its usage limit without a status.
+        failure_class = 'usage-limit'
+    if failure_class == 'usage-limit':
+        hint = usage_limit_hint(engine_id, evidence)
+    return failure_class, hint
 
 
 #: #735: the CLIs' own "this model is not available to this account" signals,
@@ -3516,8 +3540,16 @@ class BoundedExecutionAdapter:
             if exc.code == 'unavailable':
                 raise ExecutionError('구독 엔진 CLI를 실행하지 못했습니다.', failure_class='start-failed',
                                      meta=dict(NOT_LAUNCHED)) from None
-            raise ExecutionError('구독 엔진 실행이 실패했습니다.', failure_class='engine-failed', reason=exc.code,
-                                 meta=elapsed()) from None
+            # #1421: the agent's own error (its reported HTTP status and text) is classified as a CLI's is,
+            # so a spent usage balance reaches the owner as a usage limit with the route to switch AI.
+            reason = redact_reason(exc.detail) if exc.code == 'agent_error' else ''
+            failure_class, hint = (classify_failure(engine_id, exc.status, reason) if exc.code == 'agent_error'
+                                   else ('engine-failed', ''))
+            message = hint or '구독 엔진 실행이 실패했습니다.'
+            if reason:
+                message += f' 엔진 응답: {reason}'
+            raise ExecutionError(message, failure_class=failure_class, reason=reason or exc.code,
+                                 meta={**elapsed(), **({'http_status': exc.status} if exc.status is not None else {})}) from None
         if unmarked:
             # The turn ended by itself before the stop was seen: its answer is not used either.
             raise NativeSearchIntakeError(msg('agent_runtime.context_unverified'), failure_class='context_unverified',
@@ -3848,19 +3880,10 @@ class BoundedExecutionAdapter:
                     return text
                 stdout, stderr = scrub(completed.stdout), scrub(getattr(completed, 'stderr', ''))
                 status, reason = failure_details(engine_id, stdout, stderr)
-                failure_class, hint = 'engine-failed', ''
-                for match, name, text in _STATUS_HINTS:
-                    if status is not None and match(status):
-                        failure_class, hint = name, text
-                        break
                 # Only the structured error and stderr: stdout carries model
                 # and tool text that may merely mention signing in.
                 evidence = ' '.join((reason or '', stderr[-4000:]))
-                if failure_class == 'engine-failed' and is_not_signed_in(evidence):
-                    failure_class, hint = 'auth', AUTH_HINT
-                elif failure_class == 'engine-failed' and is_usage_limited(evidence):
-                    # #873: the CLI reports its usage limit without a status.
-                    failure_class, hint = 'usage-limit', usage_limit_hint(engine_id, evidence)
+                failure_class, hint = classify_failure(engine_id, status, evidence)
                 if cloud is not None and failure_class == 'auth':
                     # #211: the cloud credentials, not a CLI login, were refused.
                     hint = msg('cloud_engines.auth_failed', provider=cloud.definition.name)

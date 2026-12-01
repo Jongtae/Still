@@ -149,7 +149,7 @@ const ctx={element:(tag,text)=>new E(tag,text),t,$:get,document:{activeElement:n
  api:async(path,body)=>{calls.push({path,body});if(path.endsWith('/models'))throw Error('fixture list refused');return {judgment:{}};}};
 vm.createContext(ctx);
 const extract=(start,end)=>app.slice(app.indexOf(start),app.indexOf(end,app.indexOf(start)));
-vm.runInContext(extract('function chooserModel(','function renderAiChooser(')+extract('function renderAiChooser(','function openJudgmentChooser(')+extract('function mainAiView(','function judgmentView('),ctx);
+vm.runInContext(extract('function modelListNote(','function decisionModelList(')+extract('function chooserModel(','function renderAiChooser(')+extract('function renderAiChooser(','function openJudgmentChooser(')+extract('function mainAiView(','function judgmentView('),ctx);
 const controls=(field,name)=>field.querySelectorAll('input, select').filter(c=>c.name===name);
 (async()=>{
  // Rendering never fetches a list (#1051): the pinned model is the only option until a list exists.

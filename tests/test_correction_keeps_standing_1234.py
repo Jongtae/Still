@@ -77,13 +77,26 @@ def test_owner_correction_of_accepted_work_keeps_payment_standing(case, accepted
     assert c.service._authorize_payment_autonomy(run, None, 'sell') is None
 
 
-def test_a_change_the_owner_did_not_ask_for_stays_self_set(case):
+def test_a_change_in_the_owners_typed_work_keeps_the_standing_until_the_replaced_rows_end(case):
+    """#1416 (owner decision 2026-12-01): the owner's own typed Work changing entrusted work keeps its
+    standing even when the judgment does not read the words as asking for scheduled work, never past
+    the replaced row's single run; a later replacement than that stays self-set."""
     c = case
     judged(c, change_yes=False)
     old = accepted_row(c, prep.ACCEPTED_OWNER_REQUEST)
     new = schedule(c, owner(c, 'How is the position doing?', 'question'), CORRECTED, replaces=old['id'])
-    assert new['accepted_by'] == prep.ACCEPTED_OWNER_WORK
-    run = run_of(c, new)
+    assert new['accepted_by'] == prep.ACCEPTED_OWNER_REQUEST
+    assert new['standing_end'] == old['due_at'] + prep.run_seconds()
+    later = c.preps.create(kind='prepare', goal=ORIGINAL, due_at=c.clock[0] + 60, timezone='UTC', recurrence=None,
+                           channel='web', created_from=c.owner, state=prep.STATE_SCHEDULED,
+                           accepted_by=prep.ACCEPTED_OWNER_REQUEST)
+    c.clock[0] += 1
+    moved = c.service.preparation_scheduler(owner(c, 'How is the position doing?', 'again'), '')({
+        'kind': 'prepare', 'goal': CORRECTED, 'offer': 'Keep the day trading going', 'line': 'none',
+        'due': at(later['due_at'] + prep.run_seconds() + 60), 'replaces': later['id']})
+    moved = c.preps.get(moved['preparation_id'])
+    assert moved['accepted_by'] == prep.ACCEPTED_OWNER_WORK
+    run = run_of(c, moved)
     switch(c, True)
     assert c.service.self_set_run(run)
     assert c.service._authorize_payment_autonomy(run, None, 'sell') is None

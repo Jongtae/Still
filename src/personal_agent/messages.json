@@ -7150,6 +7150,24 @@
   "ja": "{name} の確認に失敗しました: {error} 現在の基本 AI と判断 AI はそのままです。",
   "zh": "{name} 检查失败：{error} 当前的基本 AI 和判断 AI 保持不变。"
  },
+ "main_ai.model_refused": {
+  "ko": "{name}에서 '{model}' 모델을 쓸 수 없어 바꾸지 않았어요. 현재 기본 AI와 판단 AI는 그대로예요.",
+  "en": "{name} cannot run the model '{model}', so nothing was changed. Your main AI and judgment AI are unchanged.",
+  "ja": "{name} では「{model}」モデルを使えないため、変更しませんでした。現在の基本 AI と判断 AI はそのままです。",
+  "zh": "{name} 无法使用“{model}”模型，因此未做更改。当前的基本 AI 和判断 AI 保持不变。"
+ },
+ "main_ai.saved_model_removed": {
+  "ko": "저장돼 있던 '{model}' 모델은 {name}에서 쓸 수 없어 지웠어요. 이제 {name}의 기본 모델로 실행해요.",
+  "en": "The saved model '{model}' cannot be used with {name}, so I removed it. {name} now runs its default model.",
+  "ja": "保存されていた「{model}」モデルは {name} で使えないため削除しました。これからは {name} の既定モデルで実行します。",
+  "zh": "之前保存的“{model}”模型无法在 {name} 中使用，已将其删除。现在使用 {name} 的默认模型运行。"
+ },
+ "main_ai.model_unverified": {
+  "ko": "'{model}' 모델이 실행되는지는 확인하지 못했어요. 작업이 모델 때문에 실패하면 다른 모델을 골라 주세요.",
+  "en": "I could not check that the model '{model}' runs. If work fails because of the model, please choose another one.",
+  "ja": "「{model}」モデルが実行できるかは確認できませんでした。モデルが原因で作業が失敗する場合は、別のモデルを選んでください。",
+  "zh": "未能确认“{model}”模型能否运行。如果任务因模型而失败，请选择其他模型。"
+ },
  "main_ai.no_response": {
   "ko": "응답 없음",
   "en": "No response",
