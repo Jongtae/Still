@@ -670,6 +670,30 @@ def schedule_end(row):
     return last_rule_slot(row['due_at'], row['timezone'], row.get('recurrence'), row.get('rule_start'))
 
 
+def standing_fits(standing_end, now, due_at, recurrence, window, requested_until=None):
+    """#1237: whether a schedule fits inside a payment standing that ends at ``standing_end`` (None: no end)."""
+    if standing_end is None:
+        return True
+    return not (now >= standing_end or due_at >= standing_end or recurrence is not None
+                or (window is not None and window[1] > standing_end)
+                or (requested_until is not None and requested_until > standing_end))
+
+
+def replaced_standing_end(row):
+    """#1416: the latest a replacement of ``row`` may keep ``row``'s payment standing.
+
+    The row's own ``standing_end`` when it has one; else the end of its last run (its last slot, or its
+    single run, plus the time one run is given); None only for an unbounded rule, which has no end to
+    outlive.  A replacement never stands behind the owner past this point.
+    """
+    if row.get('standing_end') is not None:
+        return row['standing_end']
+    last = schedule_end(row)
+    if last is None and row.get('recurrence') is None:
+        last = row['due_at']
+    return None if last is None else last + run_seconds()
+
+
 def rule_run_total(recurrence):
     """The most runs a COUNT rule allows, or None (#1402): a skipped or missed slot still uses one up."""
     if not isinstance(recurrence, str) or not recurrence.startswith('RRULE:'):
@@ -1801,10 +1825,7 @@ class Preparations:
         if piece_of is not None:
             # #1385: a sooner time means "as soon as allowed"; same clock reading as the row.
             due_at = max(due_at, now + PIECE_LEAD_SECONDS)
-        if standing_end is not None and (
-                now >= standing_end or due_at >= standing_end or recurrence is not None
-                or (window is not None and window[1] > standing_end)
-                or (replaces and requested_until is not None and requested_until > standing_end)):
+        if not standing_fits(standing_end, now, due_at, recurrence, window, requested_until if replaces else None):
             raise not_run(PreparationRefusal('standing_window'))
         every_seconds = until_at = window_end = None
         try:
