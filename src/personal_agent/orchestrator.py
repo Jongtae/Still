@@ -104,7 +104,7 @@ MAX_REDELEGATIONS = 3
 #: An attempt is started only while the Work's deadline leaves at least this, and (#671) at least
 #: as long as the longest attempt this Work has already run (``Orchestration.attempt_seconds``).
 MIN_ATTEMPT_SECONDS = 60
-#: #1430: a worker turn with no tool event for this long at the least, or for ``STALL_MEDIAN_FACTOR`` times the
+#: #1430: a worker turn with no tool event or completed output for this long at the least, or for ``STALL_MEDIAN_FACTOR`` times the
 #: observed median worker-turn time of its planned effort level, is stopped so the Work can be re-planned.
 STALL_FLOOR_SECONDS = 180
 STALL_MEDIAN_FACTOR = 2
@@ -139,9 +139,10 @@ def stall_text(stall):
     if not isinstance(stall, dict):
         return ''
     tools = ', '.join(str(name) for name in stall.get('last_tools') or ()) or 'none'
-    return (f'no tool event for {int(stall.get("silent_seconds") or 0)} s (window {int(stall.get("window_seconds") or 0)} s'
+    return (f'no tool event or completed output for {int(stall.get("silent_seconds") or 0)} s (window {int(stall.get("window_seconds") or 0)} s'
             + (f', {stall["window_basis"]}' if stall.get('window_basis') else '') + '); '
-            f'tool events this attempt: {int(stall.get("tool_events") or 0)}; last tools: {tools}; '
+            f'tool events this attempt: {int(stall.get("tool_events") or 0)}; '
+            f'completed outputs this attempt: {int(stall.get("completed_outputs") or 0)}; last tools: {tools}; '
             'the turn was stopped by Still, not by the worker')
 #: Bounds of the plan text Still keeps and forwards.
 MAX_NOTES_CHARS = 1200
@@ -229,7 +230,7 @@ FALLBACK_BUDGET = 'budget_short'
 #: What an evaluation found.
 REACHED, NOT_REACHED, UNJUDGED, OWNER_NEEDED, WORKER_FAILED, NOT_JUDGED = (
     'reached', 'not_reached', 'unjudged', 'owner_needed', 'worker_failed', 'not_judged')
-#: #1430: Still stopped the attempt because its worker recorded no tool event for its window.
+#: #1430: Still stopped the attempt because its worker recorded no tool event or completed output for its window.
 STALLED = 'stalled'
 #: Why no further attempt was made.
 STOP_REACHED, STOP_LIMIT, STOP_BUDGET, STOP_EFFECT, STOP_UNJUDGED, STOP_OWNER, STOP_REPLAN = (
@@ -262,7 +263,7 @@ EVALUATED_TEXT = {
     OWNER_NEEDED: '소유자의 확인이나 정보가 필요합니다.',
     WORKER_FAILED: '작업 AI가 이 시도를 끝내지 못했습니다.',
     # #1430: formatted with the observed seconds (``stalled_text``).
-    STALLED: '작업 AI가 {seconds}초 동안 도구를 쓰지 않아 이 시도를 멈췄습니다.',
+    STALLED: '작업 AI가 {seconds}초 동안 도구를 쓰지도 답을 내놓지도 않아 이 시도를 멈췄습니다.',
     NOT_JUDGED: '더 맡길 수 없는 시도라 요청에 부응했는지 따로 판단하지 않았습니다.',
 }
 NEXT_TEXT = {
@@ -297,7 +298,7 @@ EVALUATION_REASON = {
     UNJUDGED: 'whether the reply served the owner\'s message could not be judged',
     OWNER_NEEDED: 'the owner\'s confirmation or information is needed',
     WORKER_FAILED: 'the worker did not finish the attempt',
-    STALLED: 'the worker recorded no tool event for its no-progress window, so Still stopped the attempt; '
+    STALLED: 'the worker recorded no tool event or completed output for its no-progress window, so Still stopped the attempt; '
              'the worker can run and was not judged',
     NOT_JUDGED: 'not judged: nothing more could follow',
 }

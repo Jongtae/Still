@@ -70,15 +70,44 @@ class StallWatchClock(unittest.TestCase):
         self.assertEqual(facts['last_tools'], ['web_search'])
         self.assertIn('median', facts['window_basis'])
 
-    def test_reasoning_and_message_text_are_not_progress(self):
+    def tools_finished(self, watch):
+        watch.line(codex('item.started', 'mcp_tool_call', 'c1', server='agentos', tool='web_search'))
+        watch.line(codex('item.completed', 'mcp_tool_call', 'c1', server='agentos', tool='web_search'))
+
+    def test_reasoning_and_partial_deltas_are_not_progress(self):
+        """Tools finished, then only reasoning and partial output past the window: stopped."""
         watch, clock = self.watch()
+        self.tools_finished(watch)
         for _ in range(10):
             clock.now += 30
             watch.line(REASONING)
-            watch.line(MESSAGE)
+            watch.line(json.dumps({'type': 'item.updated', 'item': {'id': 'm1', 'type': 'agent_message', 'text': 'par'}}))
+            watch.line(json.dumps({'type': 'stream_event', 'event': {'type': 'content_block_delta',
+                                                                     'delta': {'type': 'text_delta', 'text': 'x'}}}))
             watch.line('not json at all')
         self.assertEqual(watch.poll(), STALLED)
-        self.assertEqual(watch.facts()['tool_events'], 0)
+        self.assertEqual(watch.facts()['completed_outputs'], 0)
+
+    def test_completed_messages_after_the_tools_are_progress(self):
+        """Tools finished, then a long stretch of completed agent messages: never stopped."""
+        watch, clock = self.watch()
+        self.tools_finished(watch)
+        claude = json.dumps({'type': 'assistant', 'message': {'content': [{'type': 'text', 'text': 'Part two.'}]}})
+        for number in range(20):  # 20 windows' worth of time with no tool event
+            clock.now += watch.window - 1
+            self.assertIsNone(watch.poll())
+            watch.line(MESSAGE if number % 2 else claude)
+        self.assertIsNone(watch.poll())
+        self.assertEqual(watch.facts()['tool_events'], 2)
+        self.assertEqual(watch.facts()['completed_outputs'], 20)
+
+    def test_a_completed_message_after_the_stop_keeps_the_stop_accounted(self):
+        """Model output is not a call: it never makes a quiescent stop unaccounted."""
+        watch, clock = self.watch()
+        clock.now += watch.window
+        self.assertEqual(watch.poll(), STALLED)
+        watch.line(MESSAGE)
+        self.assertTrue(watch.quiescent())
 
     def test_a_call_still_open_is_waiting_on_a_tool_not_stalled(self):
         watch, clock = self.watch()
@@ -167,6 +196,14 @@ class StallWatchClock(unittest.TestCase):
     def test_stream_tool_events_reads_the_cli_metadata_calls_only(self):
         self.assertEqual(stream_tool_events(json.loads(REASONING)), [])
         self.assertEqual(stream_tool_events(json.loads(MESSAGE)), [])
+        from personal_agent.bounded_execution import stream_output_completed
+        self.assertTrue(stream_output_completed(json.loads(MESSAGE)))
+        self.assertTrue(stream_output_completed({'type': 'result', 'result': 'done'}))
+        self.assertTrue(stream_output_completed({'type': 'assistant', 'message': {'content': [{'type': 'text', 'text': 'a'}]}}))
+        self.assertFalse(stream_output_completed({'type': 'assistant', 'message': {'content': [{'type': 'thinking'}]}}))
+        self.assertFalse(stream_output_completed(json.loads(REASONING)))
+        self.assertFalse(stream_output_completed({'type': 'item.updated', 'item': {'type': 'agent_message'}}))
+        self.assertFalse(stream_output_completed({'type': 'stream_event'}))
         self.assertEqual(stream_tool_events(json.loads(codex('item.started', 'file_change', 'f1'))),
                          [('f1', 'open', 'file_change')])
         self.assertEqual(stream_tool_events({'type': 'turn.completed'}), [])
@@ -298,10 +335,10 @@ class ServiceReplan(Harness):
         self.assertEqual(first['stall']['window_seconds'], STALL_MEDIAN_FACTOR * 100)
         self.assertGreaterEqual(first['stall']['silent_seconds'], STALL_MEDIAN_FACTOR * 100)
         # One observed-fact line: the seconds, no estimate.
-        self.assertIn(f"{first['stall']['silent_seconds']}초 동안 도구를 쓰지 않아", first['text'])
+        self.assertIn(f"{first['stall']['silent_seconds']}초 동안 도구를 쓰지도 답을 내놓지도 않아", first['text'])
         replan = self.facts(1)['previous_attempts']
         self.assertIn('evaluation=stalled', replan)
-        self.assertIn('observed stall=no tool event for', replan)
+        self.assertIn('observed stall=no tool event or completed output for', replan)
         self.assertIn('window 200 s', replan)
         # Setting off: the Main AI's worker only, and it stays runnable after a stall.
         self.assertEqual(self.offered(1), {'codex'})

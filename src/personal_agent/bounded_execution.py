@@ -1724,7 +1724,7 @@ def work_mode_interrupt(store, interrupted):
     return poll
 ENGINE_STOPPED = '소유자가 멈춤을 요청해 구독 엔진 실행과 그 하위 프로세스를 종료했습니다.'
 
-#: #1430: the interrupt reason of a worker turn Still stopped because it recorded no tool event for its window.
+#: #1430: the interrupt reason of a worker turn Still stopped because it recorded no tool event or completed output for its window.
 STALLED = 'stalled'
 #: #1430: the last ``stream_tail`` entry of a turn Still stopped while no reported call was open and whose
 #: post-kill drain showed no further tool record: read like a turn that ended at that point.
@@ -1766,11 +1766,34 @@ def stream_tool_events(record):
     return events
 
 
+def stream_output_completed(record):
+    """#1430: whether one CLI stream record is a completed model output item.
+
+    A Codex ``item.completed`` ``agent_message``, a Claude Code ``assistant`` message
+    carrying a text block (stream-json writes whole messages, not deltas) or its
+    ``result`` record.  Partial deltas (Claude ``stream_event``, Codex ``item.updated``)
+    and reasoning are not: they show the model running, not output it finished.
+    """
+    if not isinstance(record, dict):
+        return False
+    item = record.get('item')
+    if record.get('type') == 'item.completed' and isinstance(item, dict) and item.get('type') == 'agent_message':
+        return True
+    if record.get('type') == 'result':
+        return True
+    message = record.get('message') if record.get('type') == 'assistant' else None
+    return (isinstance(message, dict) and isinstance(message.get('content'), list)
+            and any(isinstance(part, dict) and part.get('type') == 'text' and str(part.get('text') or '').strip()
+                    for part in message['content']))
+
+
 class StallWatch:
     """#1430: the progress clock of one worker turn (a heartbeat timeout, as Temporal activities have).
 
-    Progress is a tool event the CLI's own stream reported (``stream_tool_events``);
-    reasoning and message text are not.  ``poll`` answers ``STALLED`` once no event
+    Progress is an observed stream event: a tool event the CLI reported
+    (``stream_tool_events``) or a completed model output item (``stream_output_completed``,
+    so a worker writing its answer or interim messages is not stopped).  Reasoning and
+    partial deltas are not.  ``poll`` answers ``STALLED`` once no event
     arrived for ``window`` seconds while no reported call is open and ``may_stop``
     (whether a re-plan can follow) agrees; the turn's Stop poll then kills it through
     the existing path (``bounded_run``).  ``clock`` is injectable for tests.
@@ -1787,6 +1810,7 @@ class StallWatch:
         self.last = self.clock()
         self.open = {}
         self.events = 0
+        self.outputs = 0
         self.names = []
         self.lines, self.kept, self.partial = [], 0, False
         self.stopped_at = None
@@ -1807,6 +1831,10 @@ class StallWatch:
             return
         for key, state, name in stream_tool_events(record):
             self.tool(key, state, name)
+        if stream_output_completed(record):
+            # Progress, not a call: it leaves open calls and the stop's accounting as they are.
+            self.last = self.clock()
+            self.outputs += 1
 
     def tool(self, key=None, state='seen', name=''):
         """One observed tool event: a call started (``open``), finished (``done``) or reported (``seen``)."""
@@ -1852,7 +1880,7 @@ class StallWatch:
         at = self.stopped_at if self.stopped_at is not None else self.clock()
         return {'silent_seconds': int(max(0, at - self.last)), 'window_seconds': int(self.window),
                 **({'window_basis': self.basis} if self.basis else {}),
-                'tool_events': self.events, 'last_tools': list(self.names)}
+                'tool_events': self.events, 'completed_outputs': self.outputs, 'last_tools': list(self.names)}
 
     def stopped_meta(self, engine_id, connector_digest=None):
         """The killed turn's meta: its stall facts and, when stopped quiescent, its own calls (#1430).
