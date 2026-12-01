@@ -703,6 +703,10 @@ def replaced_standing_end(row):
     if row.get('standing_end') is not None:
         return True, row['standing_end']
     recurrence = row.get('recurrence')
+    rhythm = stored_window_terms(row).get('recurrence') if recurrence == RECURRENCE_WINDOW else None
+    if rhythm:
+        # A repeating window continues past today's ``until_at`` (``next_day_window``); its end is its rhythm's.
+        return _unbounded_rule(rhythm), None
     last = row['due_at'] if recurrence is None else schedule_end(row)
     if last is not None:
         return True, last + run_seconds()

@@ -162,3 +162,16 @@ def test_a_bounded_rule_whose_end_cannot_be_found_keeps_no_standing(case):
     new = replace(c, review(c), old, recurrence='daily')
     assert (new['accepted_by'], new['standing_end']) == (prep.ACCEPTED_OWNER_WORK, None)
     assert prep.replaced_standing_end({**old, 'recurrence': 'RRULE:FREQ=DAILY'}) == (True, None)
+
+
+def test_a_repeating_window_keeps_its_standing_past_todays_close(case):
+    """A daily window continues after today's until; its standing has no end to outlive."""
+    c = case
+    old = c.preps.create(kind='prepare', goal='Trade within the limits', due_at=c.clock[0] + 60, timezone='UTC',
+                         recurrence='daily', window=(300, c.clock[0] + 900, 3), channel='web', created_from=c.owner,
+                         state=prep.STATE_SCHEDULED, accepted_by=prep.ACCEPTED_OWNER_BUTTON, line_id=open_line(c))
+    assert prep.stored_window_terms(old)['recurrence'] == 'daily'
+    assert prep.replaced_standing_end(old) == (True, None)
+    new = replace(c, review(c), old, **WINDOW, until=at(c.clock[0] + 900), recurrence='daily')
+    assert (new['accepted_by'], new['standing_end']) == (prep.ACCEPTED_OWNER_BUTTON, None)
+    assert prep.stored_window_terms(new)['recurrence'] == 'daily'
