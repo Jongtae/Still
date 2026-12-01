@@ -1724,6 +1724,169 @@ def work_mode_interrupt(store, interrupted):
     return poll
 ENGINE_STOPPED = '소유자가 멈춤을 요청해 구독 엔진 실행과 그 하위 프로세스를 종료했습니다.'
 
+#: #1430: the interrupt reason of a worker turn Still stopped because it recorded no tool event for its window.
+STALLED = 'stalled'
+#: #1430: the last ``stream_tail`` entry of a turn Still stopped while no reported call was open and whose
+#: post-kill drain showed no further tool record: read like a turn that ended at that point.
+STALL_STOP_RECORD = 'still.stopped_quiescent'
+#: #1430: after the stall's continuation check refused a stop, how long before it is asked again.
+STALL_RECHECK_SECONDS = 15.0
+#: #1430: the most stream text one watched turn keeps for accounting its own calls; more makes it partial.
+STALL_STREAM_CHARS = 4 * 1024 * 1024
+
+
+def stream_tool_events(record):
+    """#1430: the tool calls and results one CLI stream record reports, as ``(key, state, name)``.
+
+    The records ``cli_metadata`` counts as calls: a Codex item that is not a
+    message, reasoning, plan or error (``CODEX_NON_ACTION_ITEMS``), and a Claude Code
+    ``tool_use`` or ``tool_result`` block.  ``state`` is ``open`` (started, no result
+    yet), ``done`` or ``seen`` (reported without a start/finish pair).  Model text never counts.
+    """
+    if not isinstance(record, dict):
+        return []
+    events = []
+    item = record.get('item')
+    if isinstance(item, dict) and item.get('type') and item.get('type') not in CODEX_NON_ACTION_ITEMS:
+        key = item.get('id') if isinstance(item.get('id'), str) else None
+        kind = record.get('type')
+        state = ('open' if kind == 'item.started' else 'done' if kind == 'item.completed' else 'seen') if key else 'seen'
+        events.append((key, state, str(item.get('tool') or item.get('name') or item.get('type'))[:80]))
+    message = record.get('message') if record.get('type') in ('assistant', 'user') else None
+    if isinstance(message, dict) and isinstance(message.get('content'), list):
+        for part in message['content']:
+            if not isinstance(part, dict):
+                continue
+            if part.get('type') == 'tool_use':
+                key = part.get('id') if isinstance(part.get('id'), str) else None
+                events.append((key, 'open' if key else 'seen', str(part.get('name') or '')[:80]))
+            elif part.get('type') == 'tool_result':
+                key = part.get('tool_use_id') if isinstance(part.get('tool_use_id'), str) else None
+                events.append((key, 'done' if key else 'seen', ''))
+    return events
+
+
+class StallWatch:
+    """#1430: the progress clock of one worker turn (a heartbeat timeout, as Temporal activities have).
+
+    Progress is a tool event the CLI's own stream reported (``stream_tool_events``);
+    reasoning and message text are not.  ``poll`` answers ``STALLED`` once no event
+    arrived for ``window`` seconds while no reported call is open and ``may_stop``
+    (whether a re-plan can follow) agrees; the turn's Stop poll then kills it through
+    the existing path (``bounded_run``).  ``clock`` is injectable for tests.
+    """
+
+    def __init__(self, window, *, may_stop=None, clock=time.monotonic, basis=''):
+        self.window, self.may_stop, self.clock = float(window), may_stop, clock
+        #: How the window was derived (data for the plan, never a rule).
+        self.basis = str(basis or '')
+        self.start()
+
+    def start(self):
+        """Begin (or begin again) at a launch: nothing observed yet, the clock from now."""
+        self.last = self.clock()
+        self.open = {}
+        self.events = 0
+        self.names = []
+        self.lines, self.kept, self.partial = [], 0, False
+        self.stopped_at = None
+        self.after_stop = False
+        self._checked = None
+
+    def line(self, text):
+        """One stdout line of the turn (also during the post-kill drain)."""
+        text = str(text or '')
+        if self.kept + len(text) > STALL_STREAM_CHARS:
+            self.partial = True
+        else:
+            self.lines.append(text)
+            self.kept += len(text)
+        try:
+            record = json.loads(text)
+        except ValueError:
+            return
+        for key, state, name in stream_tool_events(record):
+            self.tool(key, state, name)
+
+    def tool(self, key=None, state='seen', name=''):
+        """One observed tool event: a call started (``open``), finished (``done``) or reported (``seen``)."""
+        if self.stopped_at is not None:
+            self.after_stop = True
+        self.last = self.clock()
+        self.events += 1
+        if name:
+            self.names = [*self.names, name][-5:]
+        if state == 'open' and key:
+            self.open[key] = name
+        elif state == 'done' and key:
+            self.open.pop(key, None)
+
+    def poll(self):
+        """``STALLED`` when the turn should be stopped for a re-plan, else None (once stopped, always)."""
+        if self.stopped_at is not None:
+            return STALLED
+        now = self.clock()
+        if self.open or now - self.last < self.window:
+            return None
+        if self.may_stop is not None:
+            if self._checked is not None and now - self._checked < STALL_RECHECK_SECONDS:
+                return None
+            self._checked = now
+            try:
+                if not self.may_stop():
+                    return None
+            except Exception:
+                return None
+        self.stopped_at = now
+        return STALLED
+
+    def quiescent(self):
+        """Whether the turn was stopped with no call open, nothing reported after the stop and its stream whole."""
+        return self.stopped_at is not None and not self.after_stop and not self.open and not self.partial
+
+    def stream(self):
+        return '\n'.join(self.lines)
+
+    def facts(self):
+        """What was observed, for ``previous_attempts`` and the Work's record (names and counts only)."""
+        at = self.stopped_at if self.stopped_at is not None else self.clock()
+        return {'silent_seconds': int(max(0, at - self.last)), 'window_seconds': int(self.window),
+                **({'window_basis': self.basis} if self.basis else {}),
+                'tool_events': self.events, 'last_tools': list(self.names)}
+
+    def stopped_meta(self, engine_id, connector_digest=None):
+        """The killed turn's meta: its stall facts and, when stopped quiescent, its own calls (#1430).
+
+        A quiescent stop is accounted like a turn that ended there: ``cli_metadata`` over the
+        lines read, with ``STALL_STOP_RECORD`` as its end.  Otherwise nothing is added and the
+        turn stays unaccounted, as any killed turn is.
+        """
+        meta = {'stall': self.facts()}
+        if self.quiescent():
+            meta.update(self.summary(engine_id, connector_digest))
+        return meta
+
+    def summary(self, engine_id, connector_digest=None):
+        """``cli_metadata`` of the lines read so far, ended by ``STALL_STOP_RECORD`` (whole stream only).
+
+        Before a stop it answers whether the CLI reported any host action so far; a stream
+        cut by the byte bound keeps no end record, so it reads as unaccounted.
+        """
+        summary = cli_metadata(engine_id, self.stream(), connector_digest)
+        if not self.partial:
+            summary['stream_tail'] = [*(summary.get('stream_tail') or [])[-11:], STALL_STOP_RECORD]
+        else:
+            summary['tool_calls_partial'] = True
+        return summary
+
+
+def stall_interrupt(watch, interrupted):
+    """``interrupted`` that also stops a turn its ``StallWatch`` found stalled (#1430); Stop and the deadline first."""
+    def poll():
+        reason = interrupted() if interrupted else None
+        return reason or watch.poll()
+    return poll
+
 
 class EngineInterrupted(Exception):
     """The CLI's process group was killed because the Work was stopped or ran out of time."""
@@ -1739,6 +1902,8 @@ def interruption_error(reason, meta=None):
     if reason == WORK_MODE_INTERRUPT:
         return ExecutionError(msg('work_mode.native_search_stopped'), failure_class=WORK_MODE_INTERRUPT,
                               meta=meta)
+    if reason == STALLED:
+        return ExecutionError(msg('bounded_execution.stalled'), failure_class=STALLED, meta=meta)
     if reason in ('run_superseded', 'budget_unavailable'):
         # #617: a newer run of the request, or an unreadable budget record, is not the time limit.
         return ExecutionError(msg('agent_runtime.' + reason), failure_class=reason, meta=meta)
@@ -3919,6 +4084,10 @@ class BoundedExecutionAdapter:
                 raise ExecutionError('확인 후 CLI가 바뀌어 실행하지 않았습니다.',
                                      failure_class='isolation-unqualified', reason='binary-unchanged')
             launch['started'] = True
+            # #1430: the progress clock the service armed for this turn (stream-parsed CLIs; an ACP turn returned above).
+            watch = getattr(tools, 'stall_watch', None)
+            if not isinstance(watch, StallWatch):
+                watch = None
 
             def run_current():
                 remaining = turn_end - time.monotonic()
@@ -3930,9 +4099,15 @@ class BoundedExecutionAdapter:
                 on_line = (live_progress_reader(engine_id, progress, observed,
                             getattr(tools, 'connector_input_digest', None), native_observed, barrier)
                            if callable(progress) or callable(observed) or callable(native_observed) else None)
+                polled = interrupted
+                if watch is not None:
+                    # #1430: the progress clock starts with this launch and reads every stdout line.
+                    watch.start()
+                    on_line = watch.line if on_line is None else _both(watch.line, on_line)
+                    polled = stall_interrupt(watch, interrupted)
                 if self.runner is subprocess.run:
                     return bounded_run(self.runner, argv, cwd=run_dir, env=env, timeout=remaining,
-                                       interrupted=interrupted, session=session,
+                                       interrupted=polled, session=session,
                                        on_line=on_line, idle_timeout=MAX_TIMEOUT_SECONDS)
                 return self.runner(argv, cwd=run_dir, env=env,
                                    **({'input': session.opening()} if session is not None else {'stdin': subprocess.DEVNULL}),
@@ -3956,7 +4131,10 @@ class BoundedExecutionAdapter:
             except EngineInterrupted as exc:
                 elapsed_ms = int((time.monotonic() - started) * 1000)
                 LOG.warning('engine turn interrupted engine=%s reason=%s', engine_id, exc.reason)
-                raise interruption_error(exc.reason, {**run_meta, 'duration_ms': elapsed_ms}) from None
+                # #1430: a stalled turn carries what was observed and, stopped quiescent, its own calls.
+                stalled = (watch.stopped_meta(engine_id, getattr(tools, 'connector_input_digest', None))
+                           if watch is not None and exc.reason == STALLED else {})
+                raise interruption_error(exc.reason, {**run_meta, **stalled, 'duration_ms': elapsed_ms}) from None
             except subprocess.TimeoutExpired as exc:
                 idle = isinstance(exc, _IdleTimeoutExpired)
                 failure_class = 'deadline_exceeded' if work_bounded and not idle else 'timeout'

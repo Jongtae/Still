@@ -47,11 +47,11 @@ from .conversation_projection import (BLOCKER_CLOUD_PROFILE, BLOCKER_MODEL_UNVER
                                       answer_note, owner_cause, report_statement, terminal_text, tried_statement, turn_qualifier,
                                       verified_portion, worker_directed_refusal)
 from .subscription_engines import SubscriptionEngines
-from .bounded_execution import SECRET_PATTERN, reported_usage, BRIDGE_UNAVAILABLE, CLI_TOOL_CALLS_KEPT, TOOL_INCOMPLETE, TOOL_INCOMPLETE_TEXT, bridge_sdk_problem, incomplete_bridge_calls, MAX_NATIVE_EXCERPT
+from .bounded_execution import SECRET_PATTERN, reported_usage, BRIDGE_UNAVAILABLE, CLI_TOOL_CALLS_KEPT, TOOL_INCOMPLETE, TOOL_INCOMPLETE_TEXT, bridge_sdk_problem, incomplete_bridge_calls, MAX_NATIVE_EXCERPT, STALL_STOP_RECORD
 from .bounded_execution import AgentOSMcpTools, ReadOnlyAgentOSMcpTools, StrictIsolatedAgentOSMcpTools, BoundedExecutionAdapter, ExecutionError, ExecutionResult, MAX_PROMPT_BYTES, BOUNDED_PROFILE, HOST_CLI_PROFILES, STRICT_PROFILE, profile_actions, profile_status, route_unavailable
 from .orchestrator import DEFAULT_MODEL_LABEL, MIN_ATTEMPT_SECONDS, model_refused, observations_with_pages, preview_text, remember_model_refusal
 from .orchestrator import (EVENT_TOOL as ORCHESTRATION_EVENT, PURPOSE as ORCHESTRATION_PURPOSE, NOT_JUDGED, NOT_REACHED, OWNER_NEEDED, REACHED, UNJUDGED, WORKER_FAILED,
-                           Orchestration, worker_catalogue)
+                           STALLED, Orchestration, worker_catalogue)
 from .isolated_engine_gateway import EngineGatewayError
 from .service_control import build_identity
 from .isolated_mcp_proxy import IsolatedMcpProxy, TaskCapabilityRegistry
@@ -443,7 +443,9 @@ FINAL_JUDGMENT_SECONDS=30
 #: ``stream-json`` ``result``), as ``cli_metadata``'s ``stream_tail`` names it.
 #: Without one the stream was empty, cut off or unparsable, so its tool-call
 #: list is not a complete report.
-CLI_TURN_END_RECORDS=frozenset({'turn.completed','turn.failed','result'})
+#: #1430: ``STALL_STOP_RECORD`` ends a turn Still stopped for no progress while no reported call was open
+#: and whose post-kill drain reported nothing more: its own calls are the ones its stream reported.
+CLI_TURN_END_RECORDS=frozenset({'turn.completed','turn.failed','result',STALL_STOP_RECORD})
 #: #787: the next step of a Work whose last worker attempt failed, chosen from
 #: its own recorded state: a typed setup/approval need, the ``safe_retry`` gate.
 FAILED_NEXT_SETUP=msg('quickstart_service.retry_after_setup')
@@ -5838,9 +5840,17 @@ class AgentService:
         when nothing is recorded.  Cached per refresh window, so the early plan and the Work's own plan
         read the same text.
         """
+        return self._effort_timing_read()[1]
+
+    def effort_turn_medians(self):
+        """#1430: ``{planned effort level: median worker-turn seconds}`` behind ``effort_timing_text``."""
+        return dict(self._effort_timing_read()[0])
+
+    def _effort_timing_read(self):
+        """``(medians, text)`` of the observed effort timing, cached per refresh window (#410, #1430)."""
         window=int(time.time()//self.EFFORT_TIMING_REFRESH)
         cached=getattr(self,'_effort_timing',None)
-        if cached and cached[0]==window:return cached[1]
+        if cached and cached[0]==window:return cached[1:]
         since=time.time()-self.EFFORT_TIMING_DAYS*86400
         try:
             with self.store.db() as db:
@@ -5858,15 +5868,19 @@ class AgentService:
             elif row['status']=='running':
                 started[row['job_id']]=row['created']
             elif row['status'] in ('succeeded','failed') and row['job_id'] in planned and row['job_id'] in started:
-                turns.setdefault(planned[row['job_id']],[]).append(row['created']-started.pop(row['job_id']))
+                elapsed=row['created']-started.pop(row['job_id'])
+                # #1430: a turn Still stopped for no progress ended at Still's window, not on its own.
+                if detail.get('failure_class')==STALLED:continue
+                turns.setdefault(planned[row['job_id']],[]).append(elapsed)
         order=('default','minimal','low','medium','high','xhigh','max')
-        parts=[f"{level} {round(sorted(times)[len(times)//2])} s ({len(times)} turns)"
-               for level,times in sorted(turns.items(),key=lambda item:(order.index(item[0]) if item[0] in order else 99,item[0]))
-               if len(times)>=self.EFFORT_TIMING_MIN_TURNS]
+        medians={level:sorted(times)[len(times)//2] for level,times in turns.items()
+                 if len(times)>=self.EFFORT_TIMING_MIN_TURNS}
+        parts=[f"{level} {round(medians[level])} s ({len(turns[level])} turns)"
+               for level in sorted(medians,key=lambda level:(order.index(level) if level in order else 99,level))]
         text=(f"median worker-turn time by planned effort on this installation, last {self.EFFORT_TIMING_DAYS} days: "
               +', '.join(parts)) if parts else ''
-        self._effort_timing=(window,text)
-        return text
+        self._effort_timing=(window,medians,text)
+        return medians,text
 
     def previous_work_route(self, job, rows):
         """Route of the linked Work, or latest earlier Work in this conversation; no new selection."""
@@ -6096,7 +6110,8 @@ class AgentService:
         return evaluation
 
     def orchestration_step(self, orchestration, attempt, job_id, since, *, result=None, answer='', outcome=None,
-                           owner_needed=False, failed=None, unmediated=False, engine_meta=None, pages=(), reply_source='worker'):
+                           owner_needed=False, failed=None, unmediated=False, engine_meta=None, pages=(), reply_source='worker',
+                           stall=None):
         """Evaluate one attempt and return the next one, or None (#710).
 
         Direct route: the run's own #657 completion judgment, no new call.
@@ -6120,6 +6135,8 @@ class AgentService:
         and bounded read results (``Capabilities.take_browser_pages``); their text joins
         the observations (``observations_with_pages``) so a reply's details
         can be checked against what the page showed.
+        #1430: ``stall`` (with ``failed``) is what was observed of an attempt Still stopped for no
+        progress: evaluated ``stalled``, not judged, and re-planned through ``Orchestration.next``.
         """
         if orchestration is None or attempt is None or not orchestration.orchestrated:return None
         orchestration.read_snapshot = self.read_checkpoint_snapshot(job_id)
@@ -6165,7 +6182,8 @@ class AgentService:
                 orchestration.continues = receipt_note
 
         if failed is not None:
-            evaluation=WORKER_FAILED
+            # #1430: an attempt Still stopped for no progress is not a worker that cannot run.
+            evaluation=STALLED if stall is not None else WORKER_FAILED
             failed_steps='; '.join(part for part in (failed_steps,self._redact_reason(failed) or '') if part)
             summary+='; the worker itself failed: '+(self._redact_reason(failed) or 'failed')[:200]
         elif result is not None:
@@ -6197,7 +6215,8 @@ class AgentService:
                 reply_source=reply_source,reply_delivery=reply_delivery)
         # #1184: give the next owner worker a bounded draft without enlarging plan history.
         following = orchestration.next(attempt,evaluation,answer=str(answer or '')[:600],
-                                       failed=summary,effect=effect,judged=judged,draft=str(answer or ''))
+                                       failed=summary,effect=effect,judged=judged,draft=str(answer or ''),
+                                       **({'stall':stall} if stall is not None else {}))
         if following is not None and effect_ledger is not None:
             from .agent_runtime import EFFECT_CONTINUATION, effect_continuation_scope
             if not effect_continuation_scope(self.store, job_id):

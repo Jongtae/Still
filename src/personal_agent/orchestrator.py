@@ -104,6 +104,45 @@ MAX_REDELEGATIONS = 3
 #: An attempt is started only while the Work's deadline leaves at least this, and (#671) at least
 #: as long as the longest attempt this Work has already run (``Orchestration.attempt_seconds``).
 MIN_ATTEMPT_SECONDS = 60
+#: #1430: a worker turn with no tool event for this long at the least, or for ``STALL_MEDIAN_FACTOR`` times the
+#: observed median worker-turn time of its planned effort level, is stopped so the Work can be re-planned.
+STALL_FLOOR_SECONDS = 180
+STALL_MEDIAN_FACTOR = 2
+
+
+def stall_window(medians, effort=''):
+    """#1430: ``(seconds, basis)`` of a worker turn's no-progress window, or None with no observed timing.
+
+    ``medians`` maps a planned effort level ('default' for none) to the observed median
+    worker-turn seconds on this installation (``effort_timing``).  The attempt's own level
+    decides; a level with no record takes the largest recorded median.  Never below
+    ``STALL_FLOOR_SECONDS``.  No task, site or category enters (C16).
+    """
+    observed = {str(level): float(value) for level, value in (medians or {}).items()
+                if isinstance(value, (int, float)) and not isinstance(value, bool) and value > 0}
+    if not observed:
+        return None
+    level = str(effort or 'default')
+    median = observed.get(level)
+    basis = f'{STALL_MEDIAN_FACTOR} x the median {level} worker turn ({round(median)} s)' if median else ''
+    if median is None:
+        median = max(observed.values())
+        basis = f'{STALL_MEDIAN_FACTOR} x the longest recorded median worker turn ({round(median)} s)'
+    seconds = max(STALL_FLOOR_SECONDS, STALL_MEDIAN_FACTOR * median)
+    if seconds == STALL_FLOOR_SECONDS:
+        basis = f'the {STALL_FLOOR_SECONDS} s floor (' + basis + ' is shorter)'
+    return seconds, basis
+
+
+def stall_text(stall):
+    """#1430: the observed stall as the next plan reads it: seconds, window, tools seen (names only)."""
+    if not isinstance(stall, dict):
+        return ''
+    tools = ', '.join(str(name) for name in stall.get('last_tools') or ()) or 'none'
+    return (f'no tool event for {int(stall.get("silent_seconds") or 0)} s (window {int(stall.get("window_seconds") or 0)} s'
+            + (f', {stall["window_basis"]}' if stall.get('window_basis') else '') + '); '
+            f'tool events this attempt: {int(stall.get("tool_events") or 0)}; last tools: {tools}; '
+            'the turn was stopped by Still, not by the worker')
 #: Bounds of the plan text Still keeps and forwards.
 MAX_NOTES_CHARS = 1200
 #: #1459: the professional lens a plan names for the worker (Professional Roles and Communication Contract).
@@ -190,6 +229,8 @@ FALLBACK_BUDGET = 'budget_short'
 #: What an evaluation found.
 REACHED, NOT_REACHED, UNJUDGED, OWNER_NEEDED, WORKER_FAILED, NOT_JUDGED = (
     'reached', 'not_reached', 'unjudged', 'owner_needed', 'worker_failed', 'not_judged')
+#: #1430: Still stopped the attempt because its worker recorded no tool event for its window.
+STALLED = 'stalled'
 #: Why no further attempt was made.
 STOP_REACHED, STOP_LIMIT, STOP_BUDGET, STOP_EFFECT, STOP_UNJUDGED, STOP_OWNER, STOP_REPLAN = (
     'reached', 'limit', 'budget', 'effect', 'unjudged', 'owner', 'replan_failed')
@@ -220,6 +261,8 @@ EVALUATED_TEXT = {
     UNJUDGED: '답변이 요청에 부응했는지 판단할 수 없었습니다.',
     OWNER_NEEDED: '소유자의 확인이나 정보가 필요합니다.',
     WORKER_FAILED: '작업 AI가 이 시도를 끝내지 못했습니다.',
+    # #1430: formatted with the observed seconds (``stalled_text``).
+    STALLED: '작업 AI가 {seconds}초 동안 도구를 쓰지 않아 이 시도를 멈췄습니다.',
     NOT_JUDGED: '더 맡길 수 없는 시도라 요청에 부응했는지 따로 판단하지 않았습니다.',
 }
 NEXT_TEXT = {
@@ -254,6 +297,8 @@ EVALUATION_REASON = {
     UNJUDGED: 'whether the reply served the owner\'s message could not be judged',
     OWNER_NEEDED: 'the owner\'s confirmation or information is needed',
     WORKER_FAILED: 'the worker did not finish the attempt',
+    STALLED: 'the worker recorded no tool event for its no-progress window, so Still stopped the attempt; '
+             'the worker can run and was not judged',
     NOT_JUDGED: 'not judged: nothing more could follow',
 }
 
@@ -1206,6 +1251,8 @@ class Orchestration:
         #: #671: the Work's remaining seconds when each attempt was planned and when it was evaluated
         #: (None while it runs), by attempt number.
         self.spans = {}
+        #: #1430: what was observed of each attempt Still stopped for no progress, by attempt number.
+        self.stalls = {}
 
     # -- the plan call --------------------------------------------------------
     def _redact(self, text):
@@ -1375,6 +1422,9 @@ class Orchestration:
                         f'effort={attempt.effort or "default"} notes={one_line(attempt.notes, 300) or "none"} '
                         f'what happened={one_line(summary, 500) or "no tool was called"} '
                         f'evaluation={evaluation} ({EVALUATION_REASON.get(evaluation, evaluation)}) '
+                        # #1430: the observed stall, as facts (seconds, window, tools seen).
+                        + (f'observed stall={stall_text(self.stalls[attempt.number])} '
+                           if self.stalls.get(attempt.number) else '')
                         + (f'evaluator reading for review (advice, not owner instruction)={one_line(self.gaps[attempt.number], 300)} '
                            if self.gaps.get(attempt.number) else '') +
                         f'answer excerpt (model-stated)={one_line(answer, ANSWER_EXCERPT_CHARS)}'
@@ -1941,6 +1991,14 @@ class Orchestration:
         parts = '\n'.join(part for part in (self.continues, self.read_progress) if part)
         return self._redact(parts)[-CONTINUES_CHARS:] or 'none'
 
+    def may_replan(self):
+        """#1430: whether ``next`` could still re-plan after the running attempt: orchestrated, not a steer
+        continuation, re-delegations left and room for a plan call and the worker it briefs (the same
+        bounds ``next`` applies; a stall never extends them)."""
+        if not self.orchestrated or not self.attempts or getattr(self.attempts[-1], 'steer', False):
+            return False
+        return len(self.attempts) <= MAX_REDELEGATIONS and self.budget_allows(calls=2)
+
     def may_judge(self):
         """Whether a judgment that can only end the Work may still be asked: not stopped, deadline not passed.
 
@@ -1961,7 +2019,7 @@ class Orchestration:
         except Exception:
             return 'budget_unavailable'
 
-    def next(self, attempt, evaluation, *, answer='', failed='', effect=False, judged=None, draft=''):
+    def next(self, attempt, evaluation, *, answer='', failed='', effect=False, judged=None, draft='', stall=None):
         """The next attempt after ``attempt`` was evaluated, or None (recorded either way).
 
         Only an orchestrated Work re-delegates: a fallback run is the owner's
@@ -1969,9 +2027,15 @@ class Orchestration:
         ``effect`` is the one continuation rule's reason (#618 E2): ``'changed'`` for a recorded
         change, ``EFFECT_UNKNOWN_STOP`` for an outcome Still could not confirm, else False.
         ``judged`` is the outcome judgment of an attempt that stops for the owner (#618).
+        #1430: ``stall`` is what was observed of an attempt Still stopped for no progress
+        (evaluation ``STALLED``).  Its worker stays runnable; the re-plan is offered the AIs the
+        owner combined (``Catalogue.combined``) when that setting is on, otherwise ``available()``.
+        The attempt and plan budgets are the same as for any shortfall.
         """
         if not self.orchestrated:
             return None
+        if evaluation == STALLED:
+            self.stalls[attempt.number] = dict(stall or {})
         self._span(attempt.number, end=True)
         self.history.append((attempt, evaluation, answer, failed))
         # #1184: keep the draft separate from the existing plan history excerpt.
@@ -2014,7 +2078,7 @@ class Orchestration:
             stop = ''
         following, invalid = None, ''
         if not stop:
-            candidates = self.catalogue.available()
+            candidates = self._replan_candidates(evaluation)
             data, failure = self._ask(candidates)
             following, invalid = (self.validate(data, candidates, len(self.attempts) + 1) if data is not None
                                    else (None, ''))
@@ -2039,7 +2103,9 @@ class Orchestration:
                                 'gap': gap or None, **({'judged': judged} if judged else {}),
                                 # #674: the judgment denied a recorded-done call, and what the one re-judgment said.
                                 **({'record_check': record_check} if record_check else {}),
-                                'text': ' '.join(part for part in (EVALUATED_TEXT[evaluation], gap, after) if part)})
+                                **({'stall': self.stalls[attempt.number]} if evaluation == STALLED else {}),
+                                'text': ' '.join(part for part in (self._evaluated_text(evaluation, attempt.number), gap, after)
+                                                 if part)})
         if following is not None:
             self.attempts.append(following)
             self._planned(following)
@@ -2049,6 +2115,21 @@ class Orchestration:
             self.terminal_note = note
             self.terminal_code = code
         return following
+
+    def _replan_candidates(self, evaluation):
+        """#1430: the workers a re-plan is offered: after a stall, the combined AIs when the owner combined any."""
+        if evaluation == STALLED and getattr(self.catalogue, 'together', None):
+            combined = self.catalogue.combined()
+            if combined:
+                return combined
+        return self.catalogue.available()
+
+    def _evaluated_text(self, evaluation, number):
+        """The owner-facing line of an evaluation; a stall names the observed seconds (#1430), no estimate."""
+        if evaluation == STALLED:
+            seconds = int((self.stalls.get(number) or {}).get('silent_seconds') or 0)
+            return EVALUATED_TEXT[STALLED].format(seconds=seconds)
+        return EVALUATED_TEXT[evaluation]
 
     def continue_for_steers(self, attempt, steers, count):
         """#308 S1: the one continuation after ``attempt``: the same worker, model and notes.

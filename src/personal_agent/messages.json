@@ -9832,6 +9832,12 @@
   "ja": "この実行はもうこの依頼の手順・時間の枠を持っていないため（依頼が一時停止中か、別の実行が再開・継続した）、次の手順を実行しませんでした。",
   "zh": "本次运行不再持有此请求的步骤和时间额度（请求已暂停，或另一个运行已恢复或继续它），因此未执行下一步。"
  },
+ "bounded_execution.stalled": {
+  "ko": "작업 AI가 한동안 도구를 쓰지 않아 이 시도를 멈췄어요.",
+  "en": "The working AI used no tool for a while, so this attempt was stopped.",
+  "ja": "作業AIがしばらくツールを使わなかったため、この試行を止めました。",
+  "zh": "工作 AI 一段时间没有使用任何工具，因此停止了这次尝试。"
+ },
  "agent_runtime.budget_unavailable": {
   "ko": "이 작업의 단계·시간 기록을 읽지 못해 다음 단계를 실행하지 않았어요. 아무것도 실행하지 않았고, 요청은 나중에 이어서 할 수 있어요.",
   "en": "Still could not read this Work's step and time record, so the next step was not run. Nothing was run; the request can be continued later.",
