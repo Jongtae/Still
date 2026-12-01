@@ -3273,8 +3273,11 @@ class WebKitIntegrationTests(unittest.TestCase):
             self.assertEqual(caught.exception.code, 'approval_required')
             self.assertEqual(self.server.posts, ['/cart'], 'no payment form was submitted')
             compound = sess.open({'url': self.origin + '/checkout-compound', 'effect': 'navigate'})
+            # The random test-server port can contain a short secret ('987'), so the
+            # snapshot is flattened with its origin masked; every other field stays checked.
+            compound_text = flat(compound).replace(self.origin, 'ORIGIN')
             for secret in ('4242424242424242', '987', '246810'):
-                self.assertNotIn(secret, flat(compound))
+                self.assertNotIn(secret, compound_text)
             reset = sess.open({'url': self.origin + '/reset/' + PASSPORT, 'effect': 'read'})
             for secret in ('hunter2', 'abcDEF123456secret'):
                 self.assertNotIn(secret, flat(reset))
