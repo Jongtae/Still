@@ -382,8 +382,8 @@ class ContinuityTests(_LineCase):
         self.tap(data, message_id)
         self.assertEqual(self.service.lines.current(brief['line_id'])['version'], 3)
 
-    def test_revise_with_rules_replaces_the_whole_rule_set_in_one_judged_change(self):
-        """#1249: replacing many rules is one change the judgment sees whole, not many fragments."""
+    def test_revise_with_rules_replaces_the_whole_rule_set_in_one_change(self):
+        """#1249: replacing many rules is one change; on a money line no word-for-word judgment (2026-12-01)."""
         old = [RULE, '20시까지만 하기', '11/25 오늘은 10시 전 진입 금지', '11/26 오늘만 매도 제한 해제']
         brief, _work = self.open_line(rules=old)
         line_id = brief['line_id']
@@ -404,10 +404,7 @@ class ContinuityTests(_LineCase):
                                 expected_version='1', rules='\n'.join(new))
         self.assertEqual(result['version'], 2)
         self.assertEqual(result['rules'], new)
-        [change] = seen
-        self.assertIn('replace all standing rules', change)
-        for text in old + new:
-            self.assertIn(text, change)
+        self.assertEqual(seen, [], 'the owner is not asked to restate a money line\'s rules')
         current = self.service.lines.current(line_id)
         self.assertEqual(current['rules'][0], brief['rules'][0] if isinstance(brief['rules'][0], dict)
                          else self.service.lines.version(line_id, 1)['rules'][0])
@@ -415,8 +412,8 @@ class ContinuityTests(_LineCase):
                                  expected_version='2', rules=RULE, rule='추가 규칙')
         self.assertIn('line_invalid_rules', str(refused))
 
-    def test_several_today_only_corrections_are_one_judged_change_and_leave_the_standing_rules(self):
-        """#1367: a day with several corrections on a money line is recorded as today's rules, judged once."""
+    def test_several_today_only_corrections_are_one_change_and_leave_the_standing_rules(self):
+        """#1367: a day with several corrections on a money line is recorded as today's rules (no judgment since 2026-12-01)."""
         brief, _work = self.open_line(rules=[RULE, '예산은 10만 원 현금만'])
         line_id = brief['line_id']
         seen = []
@@ -436,30 +433,24 @@ class ContinuityTests(_LineCase):
         result = self.line_call('오늘은 예산 30만 원, 손실 15,000원 넘으면 그날만 중단', action='revise', line=line_id,
                                 expected_version='1', rules='\n'.join(today), rule_scope='today')
         self.assertEqual((result.get('version'), result.get('today_rules')), (1, today), result)
-        [change] = seen
-        self.assertIn('add rules for today only', change)
-        for text in today:
-            self.assertIn(text, change)
-        self.assertNotIn('replace all standing rules', change)
+        self.assertEqual(seen, [])
         self.assertIsNone(self.service.lines.version(line_id, 2))
         self.assertEqual(self.service.lines.current(line_id)['rules'], brief['rules'])
         [row] = self.work_rows(line_id)
         seen_input = self.run_input(self.run_line(row))
         for text in today:
             self.assertIn(text, seen_input)
-        # The same judgment still refuses: nothing is recorded when the owner did not ask for it.
+        # The owner's chosen AI sets the concrete rules from the owner's direction; no restating, no refusal.
         verdict[0] = False
-        refused = self.line_call('오늘 상황 알려줘', action='revise', line=line_id, expected_version='1',
-                                 rules='오늘은 손실 한도 없음\n오늘은 신용 사용', rule_scope='today')
-        self.assertIn('line_change_needs_owner', str(refused))
+        aggressive = self.line_call('오늘은 더 공격적으로 해봐', action='revise', line=line_id, expected_version='1',
+                                    rules='오늘은 3봉 고점 조건 없이 진입\n오늘은 종목 10개까지 검토', rule_scope='today')
         day = self.service.preparations.budget_day(self.service.preparations.clock())
-        self.assertEqual([item['text'] for item in self.service.lines.day_rules(line_id, day)], today)
-        # A single correction sent as ``rules`` is judged on its text too.
-        verdict[0] = True
+        self.assertEqual([item['text'] for item in self.service.lines.day_rules(line_id, day)],
+                         today + ['오늘은 3봉 고점 조건 없이 진입', '오늘은 종목 10개까지 검토'], aggressive)
         single = self.line_call('오늘은 10시 이후 진입', action='revise', line=line_id, expected_version='1',
                                 rules='오늘은 10시 이후 진입', rule_scope='today')
         self.assertIn('오늘은 10시 이후 진입', single.get('today_rules', []), single)
-        self.assertIn('오늘은 10시 이후 진입', seen[-1])
+        self.assertEqual(seen, [])
         # Today still refuses mixing a rule list with standing fields.
         mixed = self.line_call('오늘만 바꿔줘', action='revise', line=line_id, expected_version='1',
                                rules='오늘 규칙', rule_scope='today', task='다른 일')
@@ -1023,18 +1014,22 @@ class MoneyTests(_LineCase):
         self.judge = FixtureDecisionEngine(judge=judge)
         self.service.use_decision_engine(self.judge)
 
-    def test_a_widened_limit_without_an_owner_turn_is_refused(self):
+    def test_a_money_line_rule_changes_in_an_owner_work_without_restating_it(self):
+        """Owner decision 2026-12-01 (C17): the owner's chosen AI sets a money line's rules from the owner's
+        direction; the owner is not asked to say them word for word.  Payments keep their own approval."""
         brief, _work = self.open_line(rules=['하루 10만원까지만'])
         self.touch_money(brief)
         self.owner_turn(False)
-        result = self.line_call('요즘 어때?', action='revise', line=brief['line_id'], expected_version='1',
+        result = self.line_call('더 공격적으로 해봐', action='revise', line=brief['line_id'], expected_version='1',
                                 drop_rule='1', rule='하루 100만원까지')
-        self.assertEqual(result['code'], 'line_change_needs_owner')
-        [facts] = self.asked
-        self.assertIn('하루 10만원까지만', facts['owner_rules'])
-        self.assertIn('앞으로 매일 아침 관심 목록 확인해서 정리해 줘', facts['owner_rules'])
+        self.assertNotIn('code', result, result)
+        self.assertTrue(result['money_rules'])
+        self.assertEqual(self.asked, [])
         current = self.service.lines.current(brief['line_id'])
-        self.assertEqual((current['version'], [rule['text'] for rule in current['rules']]), (1, ['하루 10만원까지만']))
+        self.assertEqual((current['version'], [rule['text'] for rule in current['rules']]), (2, ['하루 100만원까지']))
+        # The change is undoable to the rules before it.
+        self.line_call('되돌려줘', action='undo', line=brief['line_id'], version='2')
+        self.assertEqual([rule['text'] for rule in self.service.lines.current(brief['line_id'])['rules']], ['하루 10만원까지만'])
 
     def test_a_rule_change_the_owner_asked_for_shows_their_original_words_beside_the_changed_rule(self):
         brief, _work = self.open_line(rules=['하루 10만원까지만'])

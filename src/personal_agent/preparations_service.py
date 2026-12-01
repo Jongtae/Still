@@ -3456,7 +3456,7 @@ class PreparationsService:
 
     def _line_revise(self, job, args, authority='owner'):
         """``authority``: ``owner`` (a Work the owner typed), ``steer`` (#968: a scheduled run the owner
-        steered, judged against those words when the line touches money or the run read outside
+        steered, judged against those words when the run read outside
         content) or ``self`` (a line run's own open matters only, recorded with undo, not sent as a notice (#1228))."""
         service=self.service
         line_id=args.get('line')
@@ -3508,9 +3508,14 @@ class PreparationsService:
             authority='self'  # #984: open matters need no steer authority for a qualifying line run.
         if authority=='self' and ruled:
             raise not_run(ToolError(msg('lines.refused_run_open_matters_only'),'unattended_run'))
+        # Owner decision 2026-12-01 (C17): a money line's rules change on the owner's direction like any
+        # other line's.  The owner's chosen AI turns "trade more aggressively" into concrete rules itself;
+        # the owner is not asked to restate them word for word.  Each payment still follows payment
+        # autonomy or per-action approval, and every rule change is told with undo (#1227).
         money=ruled and self.line_touches_money(line_id)
+        # C17 case 3: after outside content, a steered change still needs the owner's own words.
         marked=authority=='steer' and bool(service.store.outside_content_sources(job['id']))
-        if money or marked or going_live:
+        if marked or going_live:
             change=el.change_text(current,rule=rule,drop=drop,changes=changes,days=days,today=scope=='today',
                                   replace=replace,rehearsal=rehearsal,
                                   today_rules=today_rules if scope=='today' and not rule else None)
