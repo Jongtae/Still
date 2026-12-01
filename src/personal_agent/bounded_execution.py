@@ -3468,7 +3468,9 @@ class BoundedExecutionAdapter:
             search = _acp_search(engine_id, row)
             step = {'id': search['id'], 'state': 'done' if row.get('status') in ('completed', 'failed') else 'running',
                     'query': search['queries'][0] if search['queries'] else ''}
-            if step['state'] == 'done' and callable(observed):
+            # Marked from the first report of the search, finished or not, as on the stream-parsed
+            # engines: a search in progress may already have brought outside text in.
+            if callable(observed):
                 try:
                     observed(step)
                 except Exception:

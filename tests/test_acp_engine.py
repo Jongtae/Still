@@ -208,6 +208,24 @@ class AcpEngineWork(unittest.TestCase):
         self.assertIn(('failed', 'ws-2'), events)
         self.assertNotIn(('succeeded', 'ws-2'), events)
 
+    def test_a_search_is_marked_from_its_first_report_before_a_later_call_is_decided(self):
+        order = []
+        mark, relay = self.service.record_cli_native_intake, self.adapter._acp_turn
+
+        def marking(job_id, engine, step):
+            order.append(('mark', step['state']))
+            return mark(job_id, engine, step)
+        self.service.record_cli_native_intake = marking
+        job = self.store.enqueue('acp engine request: a-search-still-in-progress-1404', 'acp-13')
+        self.assertTrue(self.service.run_one())
+        self.assertEqual(order[:1], [('mark', 'running')], 'marked while the search was still in progress')
+        sources = self.store.outside_content_sources(job)
+        self.assertTrue(any(source.get('category') == 'native-search' and source.get('engine') == 'grok' for source in sources), sources)
+        # The bridge call that followed was decided with the mark already written.
+        self.assertTrue(self.events('bridge'))
+        [search] = self.store.turn_provenance(job)['native_searches']
+        self.assertEqual((search['state'], search['results']), ('failed', []), 'never reported finished: not a success')
+
     def test_a_search_that_cannot_be_marked_ends_the_turn_and_allows_nothing_after_it(self):
         # The outside-content mark decides later authority (a Memory save after outside text needs
         # the owner): when it cannot be written, no later call is allowed and no answer is used.

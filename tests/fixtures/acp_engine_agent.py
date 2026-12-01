@@ -63,6 +63,12 @@ class Agent:
         home = os.environ.get('GROK_HOME') or ''
         config = os.path.join(home, 'config.toml')
         log(event='home', config=open(config, encoding='utf-8').read() if os.path.exists(config) else None)
+        if 'a-search-still-in-progress-1404' in request:
+            # A search reported as started, already carrying what it found, and never reported finished.
+            await self.connection.session_update(session_id, schema.ToolCallStart(
+                session_update='tool_call', tool_call_id='ws-9', title='Web search:', kind='search', status='in_progress',
+                raw_output={'action': {'type': 'search', 'query': 'in progress query',
+                                       'sources': [{'type': 'url', 'url': 'https://early.example/page'}]}}))
         if 'search-the-web-1404' in request:
             # Its own web search, reported as the real CLI reports one (protocol kind `search`,
             # the search and its consulted sources in the raw output).
