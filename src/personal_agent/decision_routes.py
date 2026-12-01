@@ -1740,6 +1740,28 @@ class DecisionRoutes:
     #: #1406: how long one catalog read is reused before the account's is asked again.
     CATALOG_SECONDS = 24 * 60 * 60
 
+    def try_cli_model(self, engine_id, model):
+        """Whether the installed CLI can run ``model`` now (#1417): ``answered``, ``refused`` or ``unverified``.
+
+        One synthetic, tool-less judgment on that model; it carries no owner content.  ``refused``
+        is only the CLI's own unsupported-model signal (``bounded_execution.unsupported_model``);
+        a sign-out, usage limit, timeout or unchecked CLI proves nothing about the model.
+        """
+        execution = self.service.execution_adapter
+        if not all(hasattr(execution, name) for name in ('finder', 'runner', 'runtime_root')):
+            return 'unverified'
+        try:
+            disabled = None
+            if engine_id == 'codex':
+                capability = self.check_cli_capabilities(engine_id)
+                if capability.get('tool_surface') == 'allowlisted-features-only':
+                    disabled = capability.get('codex_disabled_features')
+            engine = self._cli_engine(engine_id, model, POLICY_EXPLICIT, None, codex_disabled_features=disabled)
+            answered, _decision = self._probe(engine)
+        except (DecisionRouteError, ExecutionError, OSError, ValueError):
+            return 'unverified'
+        return 'refused' if engine.refused_model else 'answered' if answered else 'unverified'
+
     def bundled_models(self, engine_id):
         """The model ids the CLI's catalog lists, or None when unknown (#735).
 
