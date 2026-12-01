@@ -2897,6 +2897,49 @@ class Preparations:
             return db.execute(f'UPDATE preparations SET state=?,updated_at=? WHERE {where}',
                               (STATE_EXPIRED, now, *params)).rowcount
 
+    @classmethod
+    def _close_line_account(cls, db, line_id, now):
+        """#1299: when the line's last work has ended, its account runs now as the closing account, not days later."""
+        if not cls.line_has_live_work(db, line_id):
+            db.execute('UPDATE preparations SET due_at=?,updated_at=? WHERE line_id=? AND origin=? AND state=? AND due_at>?',
+                       (now, now, line_id, ORIGIN_LINE_ACCOUNT, STATE_SCHEDULED, now))
+
+    @staticmethod
+    def paused_past_end(row, now):
+        """#1413: a paused row that ``_resume`` would refuse as ``resume_expired`` for time alone.
+
+        A condition check ends at ``until_at``; a window ends when its window has passed and no
+        next-day window follows.  Other paused rows can still be resumed and stay paused.
+        """
+        if row.get('check_spec'):
+            return now >= row['until_at']
+        return window_ended(row, now) and not next_day_window(row, now)
+
+    def expire_ended_paused(self, now):
+        """#1413: expire paused rows whose time has run out.  Nothing to expire is one read.
+
+        Neither scheduler reads a paused row, so without this it would stay active for good,
+        counting toward ``MAX_ACTIVE`` and holding its line's closing account.  No notice:
+        the owner was already told of the pause.
+        """
+        with self.store.db() as db:
+            candidates = [dict(row) for row in db.execute(
+                'SELECT * FROM preparations WHERE state=? AND until_at IS NOT NULL AND until_at<=?',
+                (STATE_PAUSED, now))]
+            ended = [row for row in candidates if self.paused_past_end(row, now)]
+            if not ended:
+                return 0
+            db.execute('BEGIN IMMEDIATE')
+            expired = 0
+            for row in ended:
+                expired += db.execute('UPDATE preparations SET state=?,updated_at=? WHERE id=? AND state=? AND updated_at=?',
+                                      (STATE_EXPIRED, now, row['id'], STATE_PAUSED, row['updated_at'])).rowcount
+            self._clear_closed_budget_skips(db)
+            for line_id in {row['line_id'] for row in ended
+                            if row.get('line_id') and row.get('origin') != ORIGIN_LINE_ACCOUNT}:
+                self._close_line_account(db, line_id, now)
+            return expired
+
     def rows(self, limit=100, finished_pieces=True):
         """Every row with its last run's Work status and delivery, active first.
 
@@ -3348,11 +3391,8 @@ class Preparations:
                        (*updates.values(), current['id'], STATE_RUNNING))
             self._clear_closed_budget_skips(db)
             if (current.get('line_id') and current.get('origin') != ORIGIN_LINE_ACCOUNT
-                    and updates.get('state') not in ACTIVE_STATES
-                    and not self.line_has_live_work(db, current['line_id'])):
-                # #1299: the line's last work ended; its account runs now as the closing account, not days later.
-                db.execute('UPDATE preparations SET due_at=?,updated_at=? WHERE line_id=? AND origin=? AND state=? AND due_at>?',
-                           (now, now, current['line_id'], ORIGIN_LINE_ACCOUNT, STATE_SCHEDULED, now))
+                    and updates.get('state') not in ACTIVE_STATES):
+                self._close_line_account(db, current['line_id'], now)
             if job:
                 detail = {'preparation_id': current['id'], 'outcome': outcome, 'delivery': job['delivery'],
                           'next_due': iso(following) if following else None}
