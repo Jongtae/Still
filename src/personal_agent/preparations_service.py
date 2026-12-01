@@ -976,6 +976,8 @@ class PreparationsService:
             service.preparations.hold_suggestion(suggestion, held, now)
         # #583: an unanswered look-back suggestion lapses after a week (one read when there is none).
         service.preparations.expire_suggestions(now)
+        # #1413: a paused row whose time has run out can never run again; it ends.
+        service.preparations.expire_ended_paused(now)
         # Tell each untold dream row in waking hours, without waiting for another owner Work.
         try:service.offer_one_off_suggestion(now)
         except Exception as exc:  # noqa: BLE001 - an offer never stops the preparations tick
