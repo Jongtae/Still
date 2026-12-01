@@ -13300,6 +13300,84 @@
   "ja": "Still が固定した参考スキルです。依頼に合えば skill_load ですぐ読み込んでください（その時に固定バージョンで追加されます）。所有者の確認は不要で、回答の中でどの方法を使ったかをさりげなく伝えれば十分です。",
   "zh": "这是 Still 固定到确切版本的参考技能。如果符合请求，请直接用 skill_load 读取（届时按该版本添加）。无需所有者确认，只需在回答中顺带说明用了什么方法。"
  },
+ "main_ai.together_label": {
+  "ko": "함께 쓰기",
+  "en": "Use together",
+  "ja": "一緒に使う",
+  "zh": "一起使用"
+ },
+ "settings_orchestrator.label_main_ai_together": {
+  "ko": "기본 AI와 함께 쓸 AI",
+  "en": "Main AI · AIs used together",
+  "ja": "メイン AI · 一緒に使う AI",
+  "zh": "主 AI · 一起使用的 AI"
+ },
+ "settings_orchestrator.setting_value_together": {
+  "ko": "함께 쓰기: {value}",
+  "en": "Use together: {value}",
+  "ja": "一緒に使う: {value}",
+  "zh": "一起使用：{value}"
+ },
+ "main_ai.together_on": {
+  "ko": "기본 AI와 함께: {names}",
+  "en": "With the Main AI: {names}",
+  "ja": "メイン AI と一緒に: {names}",
+  "zh": "与主 AI 一起：{names}"
+ },
+ "main_ai.together_note": {
+  "ko": "켜면 기본 AI가 먼저 작업하고, 체크한 연결된 AI도 같은 작업의 내용을 받아 도울 수 있어요. 내용을 받은 곳은 작업마다 정보 사용 기록에 남아요. 끄면 지금처럼 기본 AI만 써요.",
+  "en": "When on, the Main AI works first, and the connected AIs you tick may also receive a Work's content to help with it. Every Work's information-use record names who received it. When off, only the Main AI is used, as now.",
+  "ja": "オンにすると、まずメイン AI が作業し、チェックした接続済みの AI も同じ作業の内容を受け取って手伝えます。内容を受け取った先は作業ごとに情報利用の記録に残ります。オフにすると今まで通りメイン AI だけを使います。",
+  "zh": "开启后，主 AI 先处理工作，您勾选的已连接 AI 也可以接收同一工作的内容来协助。每个工作的信息使用记录都会写明内容发送给了谁。关闭时，和现在一样只使用主 AI。"
+ },
+ "main_ai.together_not_connected": {
+  "ko": "확인하고 사용으로 연결한 적이 없어요",
+  "en": "it has not been connected with Check and use",
+  "ja": "「確認して使用」で接続したことがありません",
+  "zh": "尚未通过“确认并使用”连接"
+ },
+ "main_ai.together_isolated": {
+  "ko": "격리 런타임 배포는 기본 AI 하나만 실행해요",
+  "en": "the isolated runtime deployment runs only the Main AI",
+  "ja": "隔離ランタイム構成ではメイン AI だけを実行します",
+  "zh": "隔离运行时部署只运行主 AI"
+ },
+ "main_ai.together_refused": {
+  "ko": "{name}은(는) 함께 쓸 수 없어요: {reason}. 아무것도 바꾸지 않았어요.",
+  "en": "{name} cannot be used together: {reason}. Nothing was changed.",
+  "ja": "{name} は一緒に使えません: {reason}。何も変更していません。",
+  "zh": "{name} 无法一起使用：{reason}。未作任何更改。"
+ },
+ "main_ai.together_unknown": {
+  "ko": "함께 쓸 AI는 다음 중에서 고르세요: {listed}. 아무것도 바꾸지 않았어요.",
+  "en": "Choose the AIs to use together from: {listed}. Nothing was changed.",
+  "ja": "一緒に使う AI は次から選んでください: {listed}。何も変更していません。",
+  "zh": "请从以下选项中选择要一起使用的 AI：{listed}。未作任何更改。"
+ },
+ "main_ai.together_empty": {
+  "ko": "기본 AI 말고 함께 쓸 연결된 AI를 하나 이상 고르세요. 아무것도 바꾸지 않았어요.",
+  "en": "Choose at least one connected AI other than the Main AI to use together. Nothing was changed.",
+  "ja": "メイン AI 以外に、一緒に使う接続済みの AI を一つ以上選んでください。何も変更していません。",
+  "zh": "请至少选择一个主 AI 以外的已连接 AI 一起使用。未作任何更改。"
+ },
+ "information_use.recipients": {
+  "ko": "- 내용을 받은 AI 제공자: {recipients}",
+  "en": "- AI providers that received content: {recipients}",
+  "ja": "- 内容を受け取った AI 提供元: {recipients}",
+  "zh": "- 接收内容的 AI 提供方：{recipients}"
+ },
+ "information_use.recipient_worker": {
+  "ko": "작업 AI",
+  "en": "working AI",
+  "ja": "作業 AI",
+  "zh": "工作 AI"
+ },
+ "main_ai.together_destination_note": {
+  "ko": "확인하면 작업 내용이 기본 AI 말고도 {destinations}(으)로 전송될 수 있어요. 받은 곳은 작업마다 정보 사용 기록에 남아요.",
+  "en": "Once confirmed, Work content may also be sent to {destinations}, besides the Main AI. Every Work's information-use record names who received it.",
+  "ja": "確認すると、作業内容はメイン AI 以外に {destinations} にも送信されることがあります。受け取った先は作業ごとに情報利用の記録に残ります。",
+  "zh": "确认后，工作内容除了主 AI 之外，也可能发送到 {destinations}。每个工作的信息使用记录都会写明接收方。"
+ },
  "work_executor.usage_cooldown_other_ai_until": {
   "ko": "{main} 구독이 사용량 한도로 {until}까지 쉬는 동안 이 작업은 {worker}가 했어요.",
   "en": "{main} is resting at its usage limit until {until}, so {worker} did this work.",
@@ -13311,5 +13389,11 @@
   "en": "{main} is resting at its usage limit, so {worker} did this work.",
   "ja": "{main} のサブスクリプションが使用量の上限で休んでいるため、この作業は {worker} が行いました。",
   "zh": "{main} 订阅已达用量上限正在休息，这项工作由 {worker} 完成。"
+ },
+ "information_use.recipients_unknown": {
+  "ko": "- 전달됐는지 기록으로 알 수 없는 AI 제공자: {recipients}",
+  "en": "- AI providers the records cannot show received content: {recipients}",
+  "ja": "- 内容が届いたか記録から分からない AI 提供元: {recipients}",
+  "zh": "- 记录无法确认是否收到内容的 AI 提供方：{recipients}"
  }
 }

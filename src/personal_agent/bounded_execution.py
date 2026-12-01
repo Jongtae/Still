@@ -1005,6 +1005,33 @@ def cited_urls(text):
     return found
 
 
+def model_turn_observed(engine_id, raw):
+    """Whether a CLI's own output shows the model answered at least once (#1425).
+
+    Delivery evidence only, separate from ``cli_metadata`` (whose reported model may come from an
+    init record written before any request).  Codex ``exec --json`` ThreadEvents: an
+    ``item.completed`` ``agent_message`` or ``reasoning`` item, or ``turn.completed``.  Claude Code
+    ``stream-json``/``json``: an ``assistant`` message record, or a ``result`` record that is not an
+    error (an error result can be a connection failure the CLI reports itself).  ``system``/``init``
+    records, a model name alone, and any other engine's output are not evidence.
+    """
+    for line in jsonl_lines(raw):
+        try:
+            record = json.loads(line)
+        except ValueError:
+            continue
+        if not isinstance(record, dict):
+            continue
+        kind, item = record.get('type'), record.get('item')
+        if engine_id == 'codex' and (kind == 'turn.completed' or kind == 'item.completed' and isinstance(item, dict)
+                                     and item.get('type') in ('agent_message', 'reasoning')):
+            return True
+        if engine_id == 'claude-code' and (kind == 'assistant' and isinstance(record.get('message'), dict)
+                                           or kind == 'result' and record.get('is_error') is False):
+            return True
+    return False
+
+
 def final_answer_text(engine_id, records, answer=None):
     """#621: the worker's final answer text in one turn's stream: Codex's last ``agent_message``
     item, Claude Code's chosen (``answer``) or last ``result`` record.  '' when none was reported."""

@@ -779,7 +779,8 @@ def worker_catalogue(service):
             if worker.get('reason') == USAGE_LIMIT_REASON:
                 worker.update(available=True, reason='')
     tools_by_id = {tool['id']: tool for package in service.runtime_packages() for tool in package['tools']}
-    return Catalogue(workers, routes, current, descriptions=tool_descriptions(tools_by_id))
+    return Catalogue(workers, routes, current, descriptions=tool_descriptions(tools_by_id),
+                     together=service.main_ai.together_members())
 
 
 class Catalogue:
@@ -789,7 +790,7 @@ class Catalogue:
     is what the service needs to run one (never shown to a model).
     """
 
-    def __init__(self, workers, routes, default, descriptions=None):
+    def __init__(self, workers, routes, default, descriptions=None, together=()):
         self.workers = [dict(worker) for worker in workers]
         #: One declared line per tool id (#729), shown to the orchestrator once.
         self.descriptions = dict(descriptions or {})
@@ -797,9 +798,22 @@ class Catalogue:
         self.default = default if any(worker['id'] == default for worker in self.workers) else ''
         #: #1431: workers whose own run failed in this Work (usage limit, crash, unreadable output).
         self.unrunnable = set()
+        #: #1425 (#1423 S1): the AIs the owner ticked to work with the Main AI; empty while the setting is off.
+        self.together = frozenset(together or ())
 
     def worker(self, worker_id):
         return next((worker for worker in self.workers if worker['id'] == worker_id), None)
+
+    def combined(self):
+        """The Main AI and the AIs the owner combined with it that can run now (#1425).
+
+        With the setting off this is the Main AI's worker alone.  A read for
+        later slices (#1423 S3/S4); ``available`` does not use it, so what a
+        plan may choose is unchanged.
+        """
+        members = {self.default, *self.together} - {''}
+        return [worker for worker in self.workers
+                if worker['available'] and worker['id'] in members and worker['id'] not in self.unrunnable]
 
     def available(self):
         """Workers a plan may choose (#1431): the owner's Main AI while it can run, else every available one.

@@ -12,6 +12,7 @@ from . import work_status as ws
 import json
 import time
 import traceback
+from urllib.parse import urlsplit
 from contextlib import ExitStack
 from .messages import msg
 from .telegram_locale import owner_language
@@ -20,7 +21,7 @@ from .agent_runtime import Capabilities, ToolError, cut_to_fit, loop_definitions
 from .agent_runtime import effect_continuation_scope, recorded_effects_response, revisable_record_note, MEMORY_OWNER, SAVED_RESULTS_ROOT
 from .agent_runtime import read_result_label, unique_read_results, utf8_prefix
 from .current_context import redact_known_secrets
-from .providers import NOT_REPORTED, ProviderError
+from .providers import DELIVERY_NOT_SENT, DELIVERY_RECEIVED, NOT_REPORTED, ProviderError, delivery_of
 from .cloud_engines import BUDGET_EXCEEDED as CLOUD_BUDGET_EXCEEDED, NOT_CONFIGURED as CLOUD_NOT_CONFIGURED, CloudLaunchError
 from .conversation_projection import BLOCKER_CLOUD_PROFILE, BLOCKER_MODEL_UNVERIFIED, BLOCKER_NO_AI_ROUTE, TERMINAL_FAILED_HEADER, BlockedTurn, context_message, answer_note, owner_cause, report_statement, verified_portion
 from .bounded_execution import reported_usage, BRIDGE_UNAVAILABLE, NO_FINAL_TEXT
@@ -1534,6 +1535,8 @@ class WorkExecutor:
                                            # #308 S1: a worker turn made for the owner's steers.
                                            'steer_continuation':True if run.steer_note else None,'route':'subscription',
                                            'engine':run.subscription['id'],'effort':work_effort,
+                                           # #1425: a cloud provider profile's destination (#211), so the record names who received it.
+                                           'destination':cloud.destination() if cloud is not None else None,
                                            'model':work_model or None,
                                            'own_web_search':bool(native_search),
                                            'earlier_exchanges':information_use.section_references(engine_context.get('profile') if adapter_context is not None else '')['earlier_exchanges']},effort=work_effort)
@@ -1875,6 +1878,8 @@ class WorkExecutor:
                                            # #308 S1: a worker turn made for the owner's steers.
                                            'steer_continuation':True if run.steer_note else None,'route':'direct-api',
                                            'provider':runtime_config.get('provider'),'model':runtime_config.get('model'),
+                                           # #1425: the host it is sent to, so the information-use record names the provider.
+                                           'destination':urlsplit(str(runtime_config.get('endpoint') or '')).hostname or None,
                                            'effort':runtime_config.get('effort',''),'own_web_search':False,
                                            'earlier_exchanges':information_use.section_references(api_context.get('profile'))['earlier_exchanges']},effort=runtime_config.get('effort',''))
         try:
@@ -1903,7 +1908,12 @@ class WorkExecutor:
             if not self._read_checkpoint_can_settle(run):return True
             # #825: a model response in this attempt shows the input was sent; without one the
             # failure may have come before or after the request reached the provider.
-            service.record_attempt_input(job['id'],input_ref,'sent' if self._model_responded(job['id'],run.attempt_start) else 'unknown')
+            # #1425: one delivery rule for every transport (``providers.delivery_of``): an HTTP status from the
+            # provider is a request it received; a run the budget ended before its first model turn sent nothing
+            # (``dispatched`` False); a connection error or timeout after dispatch is unknown, never sent.
+            delivery=DELIVERY_NOT_SENT if getattr(exc,'dispatched',None) is False else delivery_of(exc)
+            service.record_attempt_input(job['id'],input_ref,'sent' if self._model_responded(job['id'],run.attempt_start)
+                                         or delivery==DELIVERY_RECEIVED else 'not-sent' if delivery==DELIVERY_NOT_SENT else 'unknown')
             if run.image_inputs:
                 received=service.photo_attempt_received_model_response(job['id'],run.attempt_start)
                 service.record_photo_attempt(job['id'],attempt_id=photo_attempt_id,

@@ -26,7 +26,10 @@ Invariants (tests/test_main_ai_routes.py):
 * key values are never returned, only ``saved_at``;
 * the Judgment AI follows the new Main AI only when its mode is
   ``follow_main``; a failed judgment probe leaves it needing attention and
-  never falls back to another route or key (``decision_routes.follow``).
+  never falls back to another route or key (``decision_routes.follow``);
+* #1425: "use connected AIs together" is off by default; turning it on
+  refuses, with the reason, a CLI that is not connected, signed out or not
+  installed (tests/test_combined_ai_1425.py).
 """
 from .messages import msg
 import threading
@@ -79,6 +82,14 @@ STRICT_BROWSER_TEXT = msg('main_ai.the_strict_isolated_profile_does_not')
 CLI_SEARCH_NOTE = msg('main_ai.turned_off_only_for_a_task')
 CLI_NOT_INSTALLED_TEXT = msg('main_ai.the_cli_was_not_found_on')
 CLI_SIGNED_OUT_TEXT = msg('main_ai.the_cli_is_not_signed_in')
+
+
+#: #1425 (#1423 S1): the owner's "use connected AIs together" choice, off by default:
+#: ``{'enabled': bool, 'routes': [subscription route ids]}``.  The Main AI is always included.
+TOGETHER = 'combined_ai'
+#: #1425: the owner-facing reason a CLI cannot be ticked.
+TOGETHER_REASONS = {'isolated': msg('main_ai.together_isolated'), 'not_installed': CLI_NOT_INSTALLED_TEXT,
+                    'signed_out': CLI_SIGNED_OUT_TEXT, 'not_connected': msg('main_ai.together_not_connected')}
 
 
 #: #710: the probe fields ``model_ready`` reads; no response text is kept.
@@ -349,7 +360,95 @@ class MainAiRoutes:
             other = {'provider': model.get('provider', ''), 'model': model.get('model', ''),
                      'destination': str(model.get('endpoint', ''))}
         return {'current': current, 'routes': routes, 'last_check': last, 'other': other,
-                'order': list(CHOOSER_ORDER)}
+                'order': list(CHOOSER_ORDER), 'together': self._together(routes, current, isolated)}
+
+    # -- #1425 (#1423 S1): use connected AIs together -----------------------------
+    def _together_stored(self):
+        row = self.store.config(TOGETHER, {})
+        row = row if isinstance(row, dict) else {}
+        routes = row.get('routes') if isinstance(row.get('routes'), list) else []
+        return {'enabled': row.get('enabled') is True, 'routes': [item for item in SUBSCRIPTION_ROUTES if item in routes]}
+
+    @staticmethod
+    def _joinable(row, current, isolated):
+        """'' when the CLI ``row`` may join the Main AI, else the reason it may not (#1425).
+
+        The rule the worker catalogue applies to a route other than the Main AI
+        (#710): installed, not last seen signed out, and connected once with
+        확인하고 사용 (its check passed).  The isolated deployment runs only the
+        Main AI's engine.  Read from the status row only: no subprocess, no model.
+        """
+        if row['id'] == current:
+            return 'main_ai'
+        if isolated:
+            return 'isolated'
+        if not row.get('installed'):
+            return 'not_installed'
+        if (row.get('login') or {}).get('state') == 'signed-out':
+            return 'signed_out'
+        if (row.get('check') or {}).get('state') != 'ok':
+            return 'not_connected'
+        return ''
+
+    def _together(self, routes, current, isolated):
+        stored = self._together_stored()
+        candidates = []
+        for row in routes:
+            if row['kind'] != 'subscription':
+                continue
+            reason = self._joinable(row, current, isolated)
+            candidates.append({'id': row['id'], 'name': row['name'], 'destination': row.get('destination') or '',
+                               'ticked': row['id'] in stored['routes'], 'joinable': not reason, 'reason': reason,
+                               'reason_text': TOGETHER_REASONS.get(reason, '')})
+        return {**stored, 'candidates': candidates}
+
+    def together_members(self):
+        """The CLIs ticked to work with the Main AI while the setting is on, else ``()`` (#1425).
+
+        A stored-configuration read only; whether each can run now is the
+        worker catalogue's own availability (``Catalogue.combined``).
+        """
+        stored = self._together_stored()
+        return tuple(stored['routes']) if stored['enabled'] else ()
+
+    def set_together(self, body):
+        """Turn "use connected AIs together" on or off and choose its AIs (#1425).
+
+        ``{'enabled': bool, 'routes': [ids]}``; ``routes`` left out keeps the
+        ticked ones.  Turning it on refuses, with the reason and changing
+        nothing, an AI that is not connected, signed out or not installed, and
+        a choice with no AI besides the Main AI.  Turning it off is always
+        allowed.  Nothing is probed: the status read runs no subprocess.
+        """
+        if not isinstance(body, dict) or not isinstance(body.get('enabled'), bool):
+            raise MainAiError(msg('main_ai.together_unknown', listed=', '.join(SUBSCRIPTION_ROUTES)))
+        chosen = self.together_choice(body['enabled'], body.get('routes'))
+        with self.service.lock:
+            self.store.put(TOGETHER, {'enabled': body['enabled'], 'routes': chosen})
+        return {'main_ai': self.status()}
+
+    def together_choice(self, enabled, routes=None, status=None):
+        """The CLIs a ``set_together`` would store, or a ``MainAiError`` naming the AI and why (#1425).
+
+        ``routes`` None keeps the ticked ones.  The Main AI itself is dropped:
+        it is always included.  The Settings card and the conversation's
+        settings request (``SettingsOrchestrator``) both check with this rule.
+        """
+        status = status or self.status()
+        together = status['together']
+        routes = together['routes'] if routes is None else routes
+        if not isinstance(routes, list) or any(item not in SUBSCRIPTION_ROUTES for item in routes):
+            raise MainAiError(msg('main_ai.together_unknown', listed=', '.join(SUBSCRIPTION_ROUTES)))
+        chosen = [item for item in SUBSCRIPTION_ROUTES if item in routes and item != status['current']]
+        if enabled:
+            rows = {row['id']: row for row in together['candidates']}
+            for item in chosen:
+                if not rows[item]['joinable']:
+                    raise MainAiError(msg('main_ai.together_refused', name=rows[item]['name'],
+                                          reason=rows[item]['reason_text']))
+            if not chosen:
+                raise MainAiError(msg('main_ai.together_empty'))
+        return chosen
 
     # -- explicit owner actions --------------------------------------------------
     def activate(self, body):
