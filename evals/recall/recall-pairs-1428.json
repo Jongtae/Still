@@ -1,0 +1,3147 @@
+{
+  "version": "recall-pairs/4",
+  "owner": "owner-fixture",
+  "today": "2026-03-25",
+  "rows": [
+    {
+      "ref": "e1428-woodshop",
+      "key": "profile.v1428.zq.k01",
+      "content": "Yevrin 목공방 열쇠함 힌트는 청어자리 별 이름을 거꾸로 쓴 것이다."
+    },
+    {
+      "ref": "e1428-allotment",
+      "key": "profile.v1428.zq.k02",
+      "content": "Thornwick allotment gate code changes on the first Monday; the spare is under the blue trowel."
+    },
+    {
+      "ref": "e1428-choir",
+      "key": "profile.v1428.zq.k03",
+      "content": "오르페 합창단 리허설은 둘째 주 목요일 저녁 일곱 시 반 지하 연습실에서 한다."
+    },
+    {
+      "ref": "e1428-ferry",
+      "key": "profile.v1428.zq.k04",
+      "content": "Marlow ferry timetable: the last sailing to Quillhaven leaves at nineteen forty on weekdays."
+    },
+    {
+      "ref": "e1428-giftpen",
+      "key": "profile.v1428.zq.k05",
+      "content": "다린 누나 생일 선물은 은빛 만년필 잉크 세트로 정했다."
+    },
+    {
+      "ref": "e1428-recycling",
+      "key": "profile.v1428.zq.k06",
+      "content": "Brindle Court recycling pickup moved to Thursdays, bins out before seven."
+    },
+    {
+      "ref": "e1428-library",
+      "key": "profile.v1428.zq.k07",
+      "content": "솔뫼 도서관 대출 연장은 이주일까지만 가능하다고 사서 하늘이 알려줬다."
+    },
+    {
+      "ref": "e1428-bakery",
+      "key": "profile.v1428.zq.k08",
+      "content": "Fenwick bakery pre-orders close on Wednesday noon; the rye loaf code is RL-47."
+    },
+    {
+      "ref": "f1428-0000",
+      "key": "profile.v1428.aa.f0000",
+      "content": "수집번호 0000 여행 수첩 묶음은 다락 선반 안쪽에 보관하며 분기마다 먼지를 닦는다."
+    },
+    {
+      "ref": "f1428-0001",
+      "key": "profile.v1428.aa.f0001",
+      "content": "Collection 0000 postage album stays inside attic shelf; dust gently every quarter."
+    },
+    {
+      "ref": "f1428-0002",
+      "key": "profile.v1428.aa.f0002",
+      "content": "수집번호 0001 우편 엽서 묶음은 서재 칸막이 안쪽에 보관하며 분기마다 먼지를 닦는다."
+    },
+    {
+      "ref": "f1428-0003",
+      "key": "profile.v1428.aa.f0003",
+      "content": "Collection 0001 crochet sampler stays inside study divider; dust gently every quarter."
+    },
+    {
+      "ref": "f1428-0004",
+      "key": "profile.v1428.aa.f0004",
+      "content": "수집번호 0002 자수 도안 묶음은 독서방 궤짝 안쪽에 보관하며 분기마다 먼지를 닦는다."
+    },
+    {
+      "ref": "f1428-0005",
+      "key": "profile.v1428.aa.f0005",
+      "content": "Collection 0002 wax seal stays inside reading chest; dust gently every quarter."
+    },
+    {
+      "ref": "f1428-0006",
+      "key": "profile.v1428.aa.f0006",
+      "content": "수집번호 0003 양초 받침 묶음은 현관 바구니 안쪽에 보관하며 분기마다 먼지를 닦는다."
+    },
+    {
+      "ref": "f1428-0007",
+      "key": "profile.v1428.aa.f0007",
+      "content": "Collection 0003 travel journal stays inside entry basket; dust gently every quarter."
+    },
+    {
+      "ref": "f1428-0008",
+      "key": "profile.v1428.aa.f0008",
+      "content": "수집번호 0004 도장 수집첩 묶음은 복도 장 안쪽에 보관하며 분기마다 먼지를 닦는다."
+    },
+    {
+      "ref": "f1428-0009",
+      "key": "profile.v1428.aa.f0009",
+      "content": "Collection 0004 enamel badge stays inside hallway cupboard; dust gently every quarter."
+    },
+    {
+      "ref": "f1428-0010",
+      "key": "profile.v1428.aa.f0010",
+      "content": "수집번호 0005 유리 문진 묶음은 계단 밑 함 안쪽에 보관하며 분기마다 먼지를 닦는다."
+    },
+    {
+      "ref": "f1428-0011",
+      "key": "profile.v1428.aa.f0011",
+      "content": "Collection 0005 fabric swatch stays inside stairwell box; dust gently every quarter."
+    },
+    {
+      "ref": "f1428-0012",
+      "key": "profile.v1428.aa.f0012",
+      "content": "수집번호 0006 공예 리본 묶음은 별채 수납장 안쪽에 보관하며 분기마다 먼지를 닦는다."
+    },
+    {
+      "ref": "f1428-0013",
+      "key": "profile.v1428.aa.f0013",
+      "content": "Collection 0006 glass paperweight stays inside annex cabinet; dust gently every quarter."
+    },
+    {
+      "ref": "f1428-0014",
+      "key": "profile.v1428.aa.f0014",
+      "content": "수집번호 0007 사진 앨범 묶음은 침실 장식장 안쪽에 보관하며 분기마다 먼지를 닦는다."
+    },
+    {
+      "ref": "f1428-0015",
+      "key": "profile.v1428.aa.f0015",
+      "content": "Collection 0007 ribbon spool stays inside bedroom dresser; dust gently every quarter."
+    },
+    {
+      "ref": "f1428-0016",
+      "key": "profile.v1428.aa.f0016",
+      "content": "수집번호 0008 종이 봉투 묶음은 공예방 서랍 안쪽에 보관하며 분기마다 먼지를 닦는다."
+    },
+    {
+      "ref": "f1428-0017",
+      "key": "profile.v1428.aa.f0017",
+      "content": "Collection 0008 wooden puzzle stays inside studio drawer; dust gently every quarter."
+    },
+    {
+      "ref": "f1428-0018",
+      "key": "profile.v1428.aa.f0018",
+      "content": "수집번호 0009 천 조각 묶음은 다락 선반 안쪽에 보관하며 분기마다 먼지를 닦는다."
+    },
+    {
+      "ref": "f1428-0019",
+      "key": "profile.v1428.aa.f0019",
+      "content": "Collection 0009 folding fan stays inside attic shelf; dust gently every quarter."
+    },
+    {
+      "ref": "f1428-0020",
+      "key": "profile.v1428.aa.f0020",
+      "content": "수집번호 0010 금속 책갈피 묶음은 서재 칸막이 안쪽에 보관하며 분기마다 먼지를 닦는다."
+    },
+    {
+      "ref": "f1428-0021",
+      "key": "profile.v1428.aa.f0021",
+      "content": "Collection 0010 pencil tray stays inside study divider; dust gently every quarter."
+    },
+    {
+      "ref": "f1428-0022",
+      "key": "profile.v1428.aa.f0022",
+      "content": "수집번호 0011 지도 사본 묶음은 독서방 궤짝 안쪽에 보관하며 분기마다 먼지를 닦는다."
+    },
+    {
+      "ref": "f1428-0023",
+      "key": "profile.v1428.aa.f0023",
+      "content": "Collection 0011 scrapbook stays inside reading chest; dust gently every quarter."
+    },
+    {
+      "ref": "f1428-0024",
+      "key": "profile.v1428.aa.f0024",
+      "content": "수집번호 0012 나무 상자 묶음은 현관 바구니 안쪽에 보관하며 분기마다 먼지를 닦는다."
+    },
+    {
+      "ref": "f1428-0025",
+      "key": "profile.v1428.aa.f0025",
+      "content": "Collection 0012 brass bookmark stays inside entry basket; dust gently every quarter."
+    },
+    {
+      "ref": "f1428-0026",
+      "key": "profile.v1428.aa.f0026",
+      "content": "수집번호 0013 열쇠 고리 묶음은 복도 장 안쪽에 보관하며 분기마다 먼지를 닦는다."
+    },
+    {
+      "ref": "f1428-0027",
+      "key": "profile.v1428.aa.f0027",
+      "content": "Collection 0013 linen napkin stays inside hallway cupboard; dust gently every quarter."
+    },
+    {
+      "ref": "f1428-0028",
+      "key": "profile.v1428.aa.f0028",
+      "content": "수집번호 0014 색연필 통 묶음은 계단 밑 함 안쪽에 보관하며 분기마다 먼지를 닦는다."
+    },
+    {
+      "ref": "f1428-0029",
+      "key": "profile.v1428.aa.f0029",
+      "content": "Collection 0014 ceramic coaster stays inside stairwell box; dust gently every quarter."
+    },
+    {
+      "ref": "f1428-0030",
+      "key": "profile.v1428.aa.f0030",
+      "content": "수집번호 0015 연극 대본 묶음은 별채 수납장 안쪽에 보관하며 분기마다 먼지를 닦는다."
+    },
+    {
+      "ref": "f1428-0031",
+      "key": "profile.v1428.aa.f0031",
+      "content": "Collection 0015 map facsimile stays inside annex cabinet; dust gently every quarter."
+    },
+    {
+      "ref": "f1428-0032",
+      "key": "profile.v1428.aa.f0032",
+      "content": "수집번호 0016 배지 모음 묶음은 침실 장식장 안쪽에 보관하며 분기마다 먼지를 닦는다."
+    },
+    {
+      "ref": "f1428-0033",
+      "key": "profile.v1428.aa.f0033",
+      "content": "Collection 0016 souvenir pebble stays inside bedroom dresser; dust gently every quarter."
+    },
+    {
+      "ref": "f1428-0034",
+      "key": "profile.v1428.aa.f0034",
+      "content": "수집번호 0017 직물 견본 묶음은 공예방 서랍 안쪽에 보관하며 분기마다 먼지를 닦는다."
+    },
+    {
+      "ref": "f1428-0035",
+      "key": "profile.v1428.aa.f0035",
+      "content": "Collection 0017 felt pennant stays inside studio drawer; dust gently every quarter."
+    },
+    {
+      "ref": "f1428-0036",
+      "key": "profile.v1428.aa.f0036",
+      "content": "수집번호 0018 장식 조약돌 묶음은 다락 선반 안쪽에 보관하며 분기마다 먼지를 닦는다."
+    },
+    {
+      "ref": "f1428-0037",
+      "key": "profile.v1428.aa.f0037",
+      "content": "Collection 0018 postcard bundle stays inside attic shelf; dust gently every quarter."
+    },
+    {
+      "ref": "f1428-0038",
+      "key": "profile.v1428.aa.f0038",
+      "content": "수집번호 0019 접이 부채 묶음은 서재 칸막이 안쪽에 보관하며 분기마다 먼지를 닦는다."
+    },
+    {
+      "ref": "f1428-0039",
+      "key": "profile.v1428.aa.f0039",
+      "content": "Collection 0019 lace sample stays inside study divider; dust gently every quarter."
+    },
+    {
+      "ref": "f1428-0040",
+      "key": "profile.v1428.aa.f0040",
+      "content": "수집번호 0020 여행 수첩 묶음은 독서방 궤짝 안쪽에 보관하며 분기마다 먼지를 닦는다."
+    },
+    {
+      "ref": "f1428-0041",
+      "key": "profile.v1428.aa.f0041",
+      "content": "Collection 0020 postage album stays inside reading chest; dust gently every quarter."
+    },
+    {
+      "ref": "f1428-0042",
+      "key": "profile.v1428.aa.f0042",
+      "content": "수집번호 0021 우편 엽서 묶음은 현관 바구니 안쪽에 보관하며 분기마다 먼지를 닦는다."
+    },
+    {
+      "ref": "f1428-0043",
+      "key": "profile.v1428.aa.f0043",
+      "content": "Collection 0021 crochet sampler stays inside entry basket; dust gently every quarter."
+    },
+    {
+      "ref": "f1428-0044",
+      "key": "profile.v1428.aa.f0044",
+      "content": "수집번호 0022 자수 도안 묶음은 복도 장 안쪽에 보관하며 분기마다 먼지를 닦는다."
+    },
+    {
+      "ref": "f1428-0045",
+      "key": "profile.v1428.aa.f0045",
+      "content": "Collection 0022 wax seal stays inside hallway cupboard; dust gently every quarter."
+    },
+    {
+      "ref": "f1428-0046",
+      "key": "profile.v1428.aa.f0046",
+      "content": "수집번호 0023 양초 받침 묶음은 계단 밑 함 안쪽에 보관하며 분기마다 먼지를 닦는다."
+    },
+    {
+      "ref": "f1428-0047",
+      "key": "profile.v1428.aa.f0047",
+      "content": "Collection 0023 travel journal stays inside stairwell box; dust gently every quarter."
+    },
+    {
+      "ref": "f1428-0048",
+      "key": "profile.v1428.aa.f0048",
+      "content": "수집번호 0024 도장 수집첩 묶음은 별채 수납장 안쪽에 보관하며 분기마다 먼지를 닦는다."
+    },
+    {
+      "ref": "f1428-0049",
+      "key": "profile.v1428.aa.f0049",
+      "content": "Collection 0024 enamel badge stays inside annex cabinet; dust gently every quarter."
+    },
+    {
+      "ref": "f1428-0050",
+      "key": "profile.v1428.aa.f0050",
+      "content": "수집번호 0025 유리 문진 묶음은 침실 장식장 안쪽에 보관하며 분기마다 먼지를 닦는다."
+    },
+    {
+      "ref": "f1428-0051",
+      "key": "profile.v1428.aa.f0051",
+      "content": "Collection 0025 fabric swatch stays inside bedroom dresser; dust gently every quarter."
+    },
+    {
+      "ref": "f1428-0052",
+      "key": "profile.v1428.aa.f0052",
+      "content": "수집번호 0026 공예 리본 묶음은 공예방 서랍 안쪽에 보관하며 분기마다 먼지를 닦는다."
+    },
+    {
+      "ref": "f1428-0053",
+      "key": "profile.v1428.aa.f0053",
+      "content": "Collection 0026 glass paperweight stays inside studio drawer; dust gently every quarter."
+    },
+    {
+      "ref": "f1428-0054",
+      "key": "profile.v1428.aa.f0054",
+      "content": "수집번호 0027 사진 앨범 묶음은 다락 선반 안쪽에 보관하며 분기마다 먼지를 닦는다."
+    },
+    {
+      "ref": "f1428-0055",
+      "key": "profile.v1428.aa.f0055",
+      "content": "Collection 0027 ribbon spool stays inside attic shelf; dust gently every quarter."
+    },
+    {
+      "ref": "f1428-0056",
+      "key": "profile.v1428.aa.f0056",
+      "content": "수집번호 0028 종이 봉투 묶음은 서재 칸막이 안쪽에 보관하며 분기마다 먼지를 닦는다."
+    },
+    {
+      "ref": "f1428-0057",
+      "key": "profile.v1428.aa.f0057",
+      "content": "Collection 0028 wooden puzzle stays inside study divider; dust gently every quarter."
+    },
+    {
+      "ref": "f1428-0058",
+      "key": "profile.v1428.aa.f0058",
+      "content": "수집번호 0029 천 조각 묶음은 독서방 궤짝 안쪽에 보관하며 분기마다 먼지를 닦는다."
+    },
+    {
+      "ref": "f1428-0059",
+      "key": "profile.v1428.aa.f0059",
+      "content": "Collection 0029 folding fan stays inside reading chest; dust gently every quarter."
+    },
+    {
+      "ref": "f1428-0060",
+      "key": "profile.v1428.aa.f0060",
+      "content": "수집번호 0030 금속 책갈피 묶음은 현관 바구니 안쪽에 보관하며 분기마다 먼지를 닦는다."
+    },
+    {
+      "ref": "f1428-0061",
+      "key": "profile.v1428.aa.f0061",
+      "content": "Collection 0030 pencil tray stays inside entry basket; dust gently every quarter."
+    },
+    {
+      "ref": "f1428-0062",
+      "key": "profile.v1428.aa.f0062",
+      "content": "수집번호 0031 지도 사본 묶음은 복도 장 안쪽에 보관하며 분기마다 먼지를 닦는다."
+    },
+    {
+      "ref": "f1428-0063",
+      "key": "profile.v1428.aa.f0063",
+      "content": "Collection 0031 scrapbook stays inside hallway cupboard; dust gently every quarter."
+    },
+    {
+      "ref": "f1428-0064",
+      "key": "profile.v1428.aa.f0064",
+      "content": "수집번호 0032 나무 상자 묶음은 계단 밑 함 안쪽에 보관하며 분기마다 먼지를 닦는다."
+    },
+    {
+      "ref": "f1428-0065",
+      "key": "profile.v1428.aa.f0065",
+      "content": "Collection 0032 brass bookmark stays inside stairwell box; dust gently every quarter."
+    },
+    {
+      "ref": "f1428-0066",
+      "key": "profile.v1428.aa.f0066",
+      "content": "수집번호 0033 열쇠 고리 묶음은 별채 수납장 안쪽에 보관하며 분기마다 먼지를 닦는다."
+    },
+    {
+      "ref": "f1428-0067",
+      "key": "profile.v1428.aa.f0067",
+      "content": "Collection 0033 linen napkin stays inside annex cabinet; dust gently every quarter."
+    },
+    {
+      "ref": "f1428-0068",
+      "key": "profile.v1428.aa.f0068",
+      "content": "수집번호 0034 색연필 통 묶음은 침실 장식장 안쪽에 보관하며 분기마다 먼지를 닦는다."
+    },
+    {
+      "ref": "f1428-0069",
+      "key": "profile.v1428.aa.f0069",
+      "content": "Collection 0034 ceramic coaster stays inside bedroom dresser; dust gently every quarter."
+    },
+    {
+      "ref": "f1428-0070",
+      "key": "profile.v1428.aa.f0070",
+      "content": "수집번호 0035 연극 대본 묶음은 공예방 서랍 안쪽에 보관하며 분기마다 먼지를 닦는다."
+    },
+    {
+      "ref": "f1428-0071",
+      "key": "profile.v1428.aa.f0071",
+      "content": "Collection 0035 map facsimile stays inside studio drawer; dust gently every quarter."
+    },
+    {
+      "ref": "f1428-0072",
+      "key": "profile.v1428.aa.f0072",
+      "content": "수집번호 0036 배지 모음 묶음은 다락 선반 안쪽에 보관하며 분기마다 먼지를 닦는다."
+    },
+    {
+      "ref": "f1428-0073",
+      "key": "profile.v1428.aa.f0073",
+      "content": "Collection 0036 souvenir pebble stays inside attic shelf; dust gently every quarter."
+    },
+    {
+      "ref": "f1428-0074",
+      "key": "profile.v1428.aa.f0074",
+      "content": "수집번호 0037 직물 견본 묶음은 서재 칸막이 안쪽에 보관하며 분기마다 먼지를 닦는다."
+    },
+    {
+      "ref": "f1428-0075",
+      "key": "profile.v1428.aa.f0075",
+      "content": "Collection 0037 felt pennant stays inside study divider; dust gently every quarter."
+    },
+    {
+      "ref": "f1428-0076",
+      "key": "profile.v1428.aa.f0076",
+      "content": "수집번호 0038 장식 조약돌 묶음은 독서방 궤짝 안쪽에 보관하며 분기마다 먼지를 닦는다."
+    },
+    {
+      "ref": "f1428-0077",
+      "key": "profile.v1428.aa.f0077",
+      "content": "Collection 0038 postcard bundle stays inside reading chest; dust gently every quarter."
+    },
+    {
+      "ref": "f1428-0078",
+      "key": "profile.v1428.aa.f0078",
+      "content": "수집번호 0039 접이 부채 묶음은 현관 바구니 안쪽에 보관하며 분기마다 먼지를 닦는다."
+    },
+    {
+      "ref": "f1428-0079",
+      "key": "profile.v1428.aa.f0079",
+      "content": "Collection 0039 lace sample stays inside entry basket; dust gently every quarter."
+    },
+    {
+      "ref": "f1428-0080",
+      "key": "profile.v1428.aa.f0080",
+      "content": "수집번호 0040 여행 수첩 묶음은 복도 장 안쪽에 보관하며 분기마다 먼지를 닦는다."
+    },
+    {
+      "ref": "f1428-0081",
+      "key": "profile.v1428.aa.f0081",
+      "content": "Collection 0040 postage album stays inside hallway cupboard; dust gently every quarter."
+    },
+    {
+      "ref": "f1428-0082",
+      "key": "profile.v1428.aa.f0082",
+      "content": "수집번호 0041 우편 엽서 묶음은 계단 밑 함 안쪽에 보관하며 분기마다 먼지를 닦는다."
+    },
+    {
+      "ref": "f1428-0083",
+      "key": "profile.v1428.aa.f0083",
+      "content": "Collection 0041 crochet sampler stays inside stairwell box; dust gently every quarter."
+    },
+    {
+      "ref": "f1428-0084",
+      "key": "profile.v1428.aa.f0084",
+      "content": "수집번호 0042 자수 도안 묶음은 별채 수납장 안쪽에 보관하며 분기마다 먼지를 닦는다."
+    },
+    {
+      "ref": "f1428-0085",
+      "key": "profile.v1428.aa.f0085",
+      "content": "Collection 0042 wax seal stays inside annex cabinet; dust gently every quarter."
+    },
+    {
+      "ref": "f1428-0086",
+      "key": "profile.v1428.aa.f0086",
+      "content": "수집번호 0043 양초 받침 묶음은 침실 장식장 안쪽에 보관하며 분기마다 먼지를 닦는다."
+    },
+    {
+      "ref": "f1428-0087",
+      "key": "profile.v1428.aa.f0087",
+      "content": "Collection 0043 travel journal stays inside bedroom dresser; dust gently every quarter."
+    },
+    {
+      "ref": "f1428-0088",
+      "key": "profile.v1428.aa.f0088",
+      "content": "수집번호 0044 도장 수집첩 묶음은 공예방 서랍 안쪽에 보관하며 분기마다 먼지를 닦는다."
+    },
+    {
+      "ref": "f1428-0089",
+      "key": "profile.v1428.aa.f0089",
+      "content": "Collection 0044 enamel badge stays inside studio drawer; dust gently every quarter."
+    },
+    {
+      "ref": "f1428-0090",
+      "key": "profile.v1428.aa.f0090",
+      "content": "수집번호 0045 유리 문진 묶음은 다락 선반 안쪽에 보관하며 분기마다 먼지를 닦는다."
+    },
+    {
+      "ref": "f1428-0091",
+      "key": "profile.v1428.aa.f0091",
+      "content": "Collection 0045 fabric swatch stays inside attic shelf; dust gently every quarter."
+    },
+    {
+      "ref": "f1428-0092",
+      "key": "profile.v1428.aa.f0092",
+      "content": "수집번호 0046 공예 리본 묶음은 서재 칸막이 안쪽에 보관하며 분기마다 먼지를 닦는다."
+    },
+    {
+      "ref": "f1428-0093",
+      "key": "profile.v1428.aa.f0093",
+      "content": "Collection 0046 glass paperweight stays inside study divider; dust gently every quarter."
+    },
+    {
+      "ref": "f1428-0094",
+      "key": "profile.v1428.aa.f0094",
+      "content": "수집번호 0047 사진 앨범 묶음은 독서방 궤짝 안쪽에 보관하며 분기마다 먼지를 닦는다."
+    },
+    {
+      "ref": "f1428-0095",
+      "key": "profile.v1428.aa.f0095",
+      "content": "Collection 0047 ribbon spool stays inside reading chest; dust gently every quarter."
+    },
+    {
+      "ref": "f1428-0096",
+      "key": "profile.v1428.aa.f0096",
+      "content": "수집번호 0048 종이 봉투 묶음은 현관 바구니 안쪽에 보관하며 분기마다 먼지를 닦는다."
+    },
+    {
+      "ref": "f1428-0097",
+      "key": "profile.v1428.aa.f0097",
+      "content": "Collection 0048 wooden puzzle stays inside entry basket; dust gently every quarter."
+    },
+    {
+      "ref": "f1428-0098",
+      "key": "profile.v1428.aa.f0098",
+      "content": "수집번호 0049 천 조각 묶음은 복도 장 안쪽에 보관하며 분기마다 먼지를 닦는다."
+    },
+    {
+      "ref": "f1428-0099",
+      "key": "profile.v1428.aa.f0099",
+      "content": "Collection 0049 folding fan stays inside hallway cupboard; dust gently every quarter."
+    },
+    {
+      "ref": "f1428-0100",
+      "key": "profile.v1428.aa.f0100",
+      "content": "수집번호 0050 금속 책갈피 묶음은 계단 밑 함 안쪽에 보관하며 분기마다 먼지를 닦는다."
+    },
+    {
+      "ref": "f1428-0101",
+      "key": "profile.v1428.aa.f0101",
+      "content": "Collection 0050 pencil tray stays inside stairwell box; dust gently every quarter."
+    },
+    {
+      "ref": "f1428-0102",
+      "key": "profile.v1428.aa.f0102",
+      "content": "수집번호 0051 지도 사본 묶음은 별채 수납장 안쪽에 보관하며 분기마다 먼지를 닦는다."
+    },
+    {
+      "ref": "f1428-0103",
+      "key": "profile.v1428.aa.f0103",
+      "content": "Collection 0051 scrapbook stays inside annex cabinet; dust gently every quarter."
+    },
+    {
+      "ref": "f1428-0104",
+      "key": "profile.v1428.aa.f0104",
+      "content": "수집번호 0052 나무 상자 묶음은 침실 장식장 안쪽에 보관하며 분기마다 먼지를 닦는다."
+    },
+    {
+      "ref": "f1428-0105",
+      "key": "profile.v1428.aa.f0105",
+      "content": "Collection 0052 brass bookmark stays inside bedroom dresser; dust gently every quarter."
+    },
+    {
+      "ref": "f1428-0106",
+      "key": "profile.v1428.aa.f0106",
+      "content": "수집번호 0053 열쇠 고리 묶음은 공예방 서랍 안쪽에 보관하며 분기마다 먼지를 닦는다."
+    },
+    {
+      "ref": "f1428-0107",
+      "key": "profile.v1428.aa.f0107",
+      "content": "Collection 0053 linen napkin stays inside studio drawer; dust gently every quarter."
+    },
+    {
+      "ref": "f1428-0108",
+      "key": "profile.v1428.aa.f0108",
+      "content": "수집번호 0054 색연필 통 묶음은 다락 선반 안쪽에 보관하며 분기마다 먼지를 닦는다."
+    },
+    {
+      "ref": "f1428-0109",
+      "key": "profile.v1428.aa.f0109",
+      "content": "Collection 0054 ceramic coaster stays inside attic shelf; dust gently every quarter."
+    },
+    {
+      "ref": "f1428-0110",
+      "key": "profile.v1428.aa.f0110",
+      "content": "수집번호 0055 연극 대본 묶음은 서재 칸막이 안쪽에 보관하며 분기마다 먼지를 닦는다."
+    },
+    {
+      "ref": "f1428-0111",
+      "key": "profile.v1428.aa.f0111",
+      "content": "Collection 0055 map facsimile stays inside study divider; dust gently every quarter."
+    },
+    {
+      "ref": "f1428-0112",
+      "key": "profile.v1428.aa.f0112",
+      "content": "수집번호 0056 배지 모음 묶음은 독서방 궤짝 안쪽에 보관하며 분기마다 먼지를 닦는다."
+    },
+    {
+      "ref": "f1428-0113",
+      "key": "profile.v1428.aa.f0113",
+      "content": "Collection 0056 souvenir pebble stays inside reading chest; dust gently every quarter."
+    },
+    {
+      "ref": "f1428-0114",
+      "key": "profile.v1428.aa.f0114",
+      "content": "수집번호 0057 직물 견본 묶음은 현관 바구니 안쪽에 보관하며 분기마다 먼지를 닦는다."
+    },
+    {
+      "ref": "f1428-0115",
+      "key": "profile.v1428.aa.f0115",
+      "content": "Collection 0057 felt pennant stays inside entry basket; dust gently every quarter."
+    },
+    {
+      "ref": "f1428-0116",
+      "key": "profile.v1428.aa.f0116",
+      "content": "수집번호 0058 장식 조약돌 묶음은 복도 장 안쪽에 보관하며 분기마다 먼지를 닦는다."
+    },
+    {
+      "ref": "f1428-0117",
+      "key": "profile.v1428.aa.f0117",
+      "content": "Collection 0058 postcard bundle stays inside hallway cupboard; dust gently every quarter."
+    },
+    {
+      "ref": "f1428-0118",
+      "key": "profile.v1428.aa.f0118",
+      "content": "수집번호 0059 접이 부채 묶음은 계단 밑 함 안쪽에 보관하며 분기마다 먼지를 닦는다."
+    },
+    {
+      "ref": "f1428-0119",
+      "key": "profile.v1428.aa.f0119",
+      "content": "Collection 0059 lace sample stays inside stairwell box; dust gently every quarter."
+    },
+    {
+      "ref": "f1428-0120",
+      "key": "profile.v1428.aa.f0120",
+      "content": "수집번호 0060 여행 수첩 묶음은 별채 수납장 안쪽에 보관하며 분기마다 먼지를 닦는다."
+    },
+    {
+      "ref": "f1428-0121",
+      "key": "profile.v1428.aa.f0121",
+      "content": "Collection 0060 postage album stays inside annex cabinet; dust gently every quarter."
+    },
+    {
+      "ref": "f1428-0122",
+      "key": "profile.v1428.aa.f0122",
+      "content": "수집번호 0061 우편 엽서 묶음은 침실 장식장 안쪽에 보관하며 분기마다 먼지를 닦는다."
+    },
+    {
+      "ref": "f1428-0123",
+      "key": "profile.v1428.aa.f0123",
+      "content": "Collection 0061 crochet sampler stays inside bedroom dresser; dust gently every quarter."
+    },
+    {
+      "ref": "f1428-0124",
+      "key": "profile.v1428.aa.f0124",
+      "content": "수집번호 0062 자수 도안 묶음은 공예방 서랍 안쪽에 보관하며 분기마다 먼지를 닦는다."
+    },
+    {
+      "ref": "f1428-0125",
+      "key": "profile.v1428.aa.f0125",
+      "content": "Collection 0062 wax seal stays inside studio drawer; dust gently every quarter."
+    },
+    {
+      "ref": "f1428-0126",
+      "key": "profile.v1428.aa.f0126",
+      "content": "수집번호 0063 양초 받침 묶음은 다락 선반 안쪽에 보관하며 분기마다 먼지를 닦는다."
+    },
+    {
+      "ref": "f1428-0127",
+      "key": "profile.v1428.aa.f0127",
+      "content": "Collection 0063 travel journal stays inside attic shelf; dust gently every quarter."
+    },
+    {
+      "ref": "f1428-0128",
+      "key": "profile.v1428.aa.f0128",
+      "content": "수집번호 0064 도장 수집첩 묶음은 서재 칸막이 안쪽에 보관하며 분기마다 먼지를 닦는다."
+    },
+    {
+      "ref": "f1428-0129",
+      "key": "profile.v1428.aa.f0129",
+      "content": "Collection 0064 enamel badge stays inside study divider; dust gently every quarter."
+    },
+    {
+      "ref": "f1428-0130",
+      "key": "profile.v1428.aa.f0130",
+      "content": "수집번호 0065 유리 문진 묶음은 독서방 궤짝 안쪽에 보관하며 분기마다 먼지를 닦는다."
+    },
+    {
+      "ref": "f1428-0131",
+      "key": "profile.v1428.aa.f0131",
+      "content": "Collection 0065 fabric swatch stays inside reading chest; dust gently every quarter."
+    },
+    {
+      "ref": "f1428-0132",
+      "key": "profile.v1428.aa.f0132",
+      "content": "수집번호 0066 공예 리본 묶음은 현관 바구니 안쪽에 보관하며 분기마다 먼지를 닦는다."
+    },
+    {
+      "ref": "f1428-0133",
+      "key": "profile.v1428.aa.f0133",
+      "content": "Collection 0066 glass paperweight stays inside entry basket; dust gently every quarter."
+    },
+    {
+      "ref": "f1428-0134",
+      "key": "profile.v1428.aa.f0134",
+      "content": "수집번호 0067 사진 앨범 묶음은 복도 장 안쪽에 보관하며 분기마다 먼지를 닦는다."
+    },
+    {
+      "ref": "f1428-0135",
+      "key": "profile.v1428.aa.f0135",
+      "content": "Collection 0067 ribbon spool stays inside hallway cupboard; dust gently every quarter."
+    },
+    {
+      "ref": "f1428-0136",
+      "key": "profile.v1428.aa.f0136",
+      "content": "수집번호 0068 종이 봉투 묶음은 계단 밑 함 안쪽에 보관하며 분기마다 먼지를 닦는다."
+    },
+    {
+      "ref": "f1428-0137",
+      "key": "profile.v1428.aa.f0137",
+      "content": "Collection 0068 wooden puzzle stays inside stairwell box; dust gently every quarter."
+    },
+    {
+      "ref": "f1428-0138",
+      "key": "profile.v1428.aa.f0138",
+      "content": "수집번호 0069 천 조각 묶음은 별채 수납장 안쪽에 보관하며 분기마다 먼지를 닦는다."
+    },
+    {
+      "ref": "f1428-0139",
+      "key": "profile.v1428.aa.f0139",
+      "content": "Collection 0069 folding fan stays inside annex cabinet; dust gently every quarter."
+    },
+    {
+      "ref": "f1428-0140",
+      "key": "profile.v1428.aa.f0140",
+      "content": "수집번호 0070 금속 책갈피 묶음은 침실 장식장 안쪽에 보관하며 분기마다 먼지를 닦는다."
+    },
+    {
+      "ref": "f1428-0141",
+      "key": "profile.v1428.aa.f0141",
+      "content": "Collection 0070 pencil tray stays inside bedroom dresser; dust gently every quarter."
+    },
+    {
+      "ref": "f1428-0142",
+      "key": "profile.v1428.aa.f0142",
+      "content": "수집번호 0071 지도 사본 묶음은 공예방 서랍 안쪽에 보관하며 분기마다 먼지를 닦는다."
+    },
+    {
+      "ref": "f1428-0143",
+      "key": "profile.v1428.aa.f0143",
+      "content": "Collection 0071 scrapbook stays inside studio drawer; dust gently every quarter."
+    },
+    {
+      "ref": "f1428-0144",
+      "key": "profile.v1428.aa.f0144",
+      "content": "수집번호 0072 나무 상자 묶음은 다락 선반 안쪽에 보관하며 분기마다 먼지를 닦는다."
+    },
+    {
+      "ref": "f1428-0145",
+      "key": "profile.v1428.aa.f0145",
+      "content": "Collection 0072 brass bookmark stays inside attic shelf; dust gently every quarter."
+    },
+    {
+      "ref": "f1428-0146",
+      "key": "profile.v1428.aa.f0146",
+      "content": "수집번호 0073 열쇠 고리 묶음은 서재 칸막이 안쪽에 보관하며 분기마다 먼지를 닦는다."
+    },
+    {
+      "ref": "f1428-0147",
+      "key": "profile.v1428.aa.f0147",
+      "content": "Collection 0073 linen napkin stays inside study divider; dust gently every quarter."
+    },
+    {
+      "ref": "f1428-0148",
+      "key": "profile.v1428.aa.f0148",
+      "content": "수집번호 0074 색연필 통 묶음은 독서방 궤짝 안쪽에 보관하며 분기마다 먼지를 닦는다."
+    },
+    {
+      "ref": "f1428-0149",
+      "key": "profile.v1428.aa.f0149",
+      "content": "Collection 0074 ceramic coaster stays inside reading chest; dust gently every quarter."
+    },
+    {
+      "ref": "f1428-0150",
+      "key": "profile.v1428.aa.f0150",
+      "content": "수집번호 0075 연극 대본 묶음은 현관 바구니 안쪽에 보관하며 분기마다 먼지를 닦는다."
+    },
+    {
+      "ref": "f1428-0151",
+      "key": "profile.v1428.aa.f0151",
+      "content": "Collection 0075 map facsimile stays inside entry basket; dust gently every quarter."
+    },
+    {
+      "ref": "f1428-0152",
+      "key": "profile.v1428.aa.f0152",
+      "content": "수집번호 0076 배지 모음 묶음은 복도 장 안쪽에 보관하며 분기마다 먼지를 닦는다."
+    },
+    {
+      "ref": "f1428-0153",
+      "key": "profile.v1428.aa.f0153",
+      "content": "Collection 0076 souvenir pebble stays inside hallway cupboard; dust gently every quarter."
+    },
+    {
+      "ref": "f1428-0154",
+      "key": "profile.v1428.aa.f0154",
+      "content": "수집번호 0077 직물 견본 묶음은 계단 밑 함 안쪽에 보관하며 분기마다 먼지를 닦는다."
+    },
+    {
+      "ref": "f1428-0155",
+      "key": "profile.v1428.aa.f0155",
+      "content": "Collection 0077 felt pennant stays inside stairwell box; dust gently every quarter."
+    },
+    {
+      "ref": "f1428-0156",
+      "key": "profile.v1428.aa.f0156",
+      "content": "수집번호 0078 장식 조약돌 묶음은 별채 수납장 안쪽에 보관하며 분기마다 먼지를 닦는다."
+    },
+    {
+      "ref": "f1428-0157",
+      "key": "profile.v1428.aa.f0157",
+      "content": "Collection 0078 postcard bundle stays inside annex cabinet; dust gently every quarter."
+    },
+    {
+      "ref": "f1428-0158",
+      "key": "profile.v1428.aa.f0158",
+      "content": "수집번호 0079 접이 부채 묶음은 침실 장식장 안쪽에 보관하며 분기마다 먼지를 닦는다."
+    },
+    {
+      "ref": "f1428-0159",
+      "key": "profile.v1428.aa.f0159",
+      "content": "Collection 0079 lace sample stays inside bedroom dresser; dust gently every quarter."
+    },
+    {
+      "ref": "f1428-0160",
+      "key": "profile.v1428.aa.f0160",
+      "content": "수집번호 0080 여행 수첩 묶음은 공예방 서랍 안쪽에 보관하며 분기마다 먼지를 닦는다."
+    },
+    {
+      "ref": "f1428-0161",
+      "key": "profile.v1428.aa.f0161",
+      "content": "Collection 0080 postage album stays inside studio drawer; dust gently every quarter."
+    },
+    {
+      "ref": "f1428-0162",
+      "key": "profile.v1428.aa.f0162",
+      "content": "수집번호 0081 우편 엽서 묶음은 다락 선반 안쪽에 보관하며 분기마다 먼지를 닦는다."
+    },
+    {
+      "ref": "f1428-0163",
+      "key": "profile.v1428.aa.f0163",
+      "content": "Collection 0081 crochet sampler stays inside attic shelf; dust gently every quarter."
+    },
+    {
+      "ref": "f1428-0164",
+      "key": "profile.v1428.aa.f0164",
+      "content": "수집번호 0082 자수 도안 묶음은 서재 칸막이 안쪽에 보관하며 분기마다 먼지를 닦는다."
+    },
+    {
+      "ref": "f1428-0165",
+      "key": "profile.v1428.aa.f0165",
+      "content": "Collection 0082 wax seal stays inside study divider; dust gently every quarter."
+    },
+    {
+      "ref": "f1428-0166",
+      "key": "profile.v1428.aa.f0166",
+      "content": "수집번호 0083 양초 받침 묶음은 독서방 궤짝 안쪽에 보관하며 분기마다 먼지를 닦는다."
+    },
+    {
+      "ref": "f1428-0167",
+      "key": "profile.v1428.aa.f0167",
+      "content": "Collection 0083 travel journal stays inside reading chest; dust gently every quarter."
+    },
+    {
+      "ref": "f1428-0168",
+      "key": "profile.v1428.aa.f0168",
+      "content": "수집번호 0084 도장 수집첩 묶음은 현관 바구니 안쪽에 보관하며 분기마다 먼지를 닦는다."
+    },
+    {
+      "ref": "f1428-0169",
+      "key": "profile.v1428.aa.f0169",
+      "content": "Collection 0084 enamel badge stays inside entry basket; dust gently every quarter."
+    },
+    {
+      "ref": "f1428-0170",
+      "key": "profile.v1428.aa.f0170",
+      "content": "수집번호 0085 유리 문진 묶음은 복도 장 안쪽에 보관하며 분기마다 먼지를 닦는다."
+    },
+    {
+      "ref": "f1428-0171",
+      "key": "profile.v1428.aa.f0171",
+      "content": "Collection 0085 fabric swatch stays inside hallway cupboard; dust gently every quarter."
+    },
+    {
+      "ref": "f1428-0172",
+      "key": "profile.v1428.aa.f0172",
+      "content": "수집번호 0086 공예 리본 묶음은 계단 밑 함 안쪽에 보관하며 분기마다 먼지를 닦는다."
+    },
+    {
+      "ref": "f1428-0173",
+      "key": "profile.v1428.aa.f0173",
+      "content": "Collection 0086 glass paperweight stays inside stairwell box; dust gently every quarter."
+    },
+    {
+      "ref": "f1428-0174",
+      "key": "profile.v1428.aa.f0174",
+      "content": "수집번호 0087 사진 앨범 묶음은 별채 수납장 안쪽에 보관하며 분기마다 먼지를 닦는다."
+    },
+    {
+      "ref": "f1428-0175",
+      "key": "profile.v1428.aa.f0175",
+      "content": "Collection 0087 ribbon spool stays inside annex cabinet; dust gently every quarter."
+    },
+    {
+      "ref": "f1428-0176",
+      "key": "profile.v1428.aa.f0176",
+      "content": "수집번호 0088 종이 봉투 묶음은 침실 장식장 안쪽에 보관하며 분기마다 먼지를 닦는다."
+    },
+    {
+      "ref": "f1428-0177",
+      "key": "profile.v1428.aa.f0177",
+      "content": "Collection 0088 wooden puzzle stays inside bedroom dresser; dust gently every quarter."
+    },
+    {
+      "ref": "f1428-0178",
+      "key": "profile.v1428.aa.f0178",
+      "content": "수집번호 0089 천 조각 묶음은 공예방 서랍 안쪽에 보관하며 분기마다 먼지를 닦는다."
+    },
+    {
+      "ref": "f1428-0179",
+      "key": "profile.v1428.aa.f0179",
+      "content": "Collection 0089 folding fan stays inside studio drawer; dust gently every quarter."
+    },
+    {
+      "ref": "f1428-0180",
+      "key": "profile.v1428.aa.f0180",
+      "content": "수집번호 0090 금속 책갈피 묶음은 다락 선반 안쪽에 보관하며 분기마다 먼지를 닦는다."
+    },
+    {
+      "ref": "f1428-0181",
+      "key": "profile.v1428.aa.f0181",
+      "content": "Collection 0090 pencil tray stays inside attic shelf; dust gently every quarter."
+    },
+    {
+      "ref": "f1428-0182",
+      "key": "profile.v1428.aa.f0182",
+      "content": "수집번호 0091 지도 사본 묶음은 서재 칸막이 안쪽에 보관하며 분기마다 먼지를 닦는다."
+    },
+    {
+      "ref": "f1428-0183",
+      "key": "profile.v1428.aa.f0183",
+      "content": "Collection 0091 scrapbook stays inside study divider; dust gently every quarter."
+    },
+    {
+      "ref": "f1428-0184",
+      "key": "profile.v1428.aa.f0184",
+      "content": "수집번호 0092 나무 상자 묶음은 독서방 궤짝 안쪽에 보관하며 분기마다 먼지를 닦는다."
+    },
+    {
+      "ref": "f1428-0185",
+      "key": "profile.v1428.aa.f0185",
+      "content": "Collection 0092 brass bookmark stays inside reading chest; dust gently every quarter."
+    },
+    {
+      "ref": "f1428-0186",
+      "key": "profile.v1428.aa.f0186",
+      "content": "수집번호 0093 열쇠 고리 묶음은 현관 바구니 안쪽에 보관하며 분기마다 먼지를 닦는다."
+    },
+    {
+      "ref": "f1428-0187",
+      "key": "profile.v1428.aa.f0187",
+      "content": "Collection 0093 linen napkin stays inside entry basket; dust gently every quarter."
+    },
+    {
+      "ref": "f1428-0188",
+      "key": "profile.v1428.aa.f0188",
+      "content": "수집번호 0094 색연필 통 묶음은 복도 장 안쪽에 보관하며 분기마다 먼지를 닦는다."
+    },
+    {
+      "ref": "f1428-0189",
+      "key": "profile.v1428.aa.f0189",
+      "content": "Collection 0094 ceramic coaster stays inside hallway cupboard; dust gently every quarter."
+    },
+    {
+      "ref": "f1428-0190",
+      "key": "profile.v1428.aa.f0190",
+      "content": "수집번호 0095 연극 대본 묶음은 계단 밑 함 안쪽에 보관하며 분기마다 먼지를 닦는다."
+    },
+    {
+      "ref": "f1428-0191",
+      "key": "profile.v1428.aa.f0191",
+      "content": "Collection 0095 map facsimile stays inside stairwell box; dust gently every quarter."
+    },
+    {
+      "ref": "f1428-0192",
+      "key": "profile.v1428.aa.f0192",
+      "content": "수집번호 0096 배지 모음 묶음은 별채 수납장 안쪽에 보관하며 분기마다 먼지를 닦는다."
+    },
+    {
+      "ref": "f1428-0193",
+      "key": "profile.v1428.aa.f0193",
+      "content": "Collection 0096 souvenir pebble stays inside annex cabinet; dust gently every quarter."
+    },
+    {
+      "ref": "f1428-0194",
+      "key": "profile.v1428.aa.f0194",
+      "content": "수집번호 0097 직물 견본 묶음은 침실 장식장 안쪽에 보관하며 분기마다 먼지를 닦는다."
+    },
+    {
+      "ref": "f1428-0195",
+      "key": "profile.v1428.aa.f0195",
+      "content": "Collection 0097 felt pennant stays inside bedroom dresser; dust gently every quarter."
+    },
+    {
+      "ref": "f1428-0196",
+      "key": "profile.v1428.aa.f0196",
+      "content": "수집번호 0098 장식 조약돌 묶음은 공예방 서랍 안쪽에 보관하며 분기마다 먼지를 닦는다."
+    },
+    {
+      "ref": "f1428-0197",
+      "key": "profile.v1428.aa.f0197",
+      "content": "Collection 0098 postcard bundle stays inside studio drawer; dust gently every quarter."
+    },
+    {
+      "ref": "f1428-0198",
+      "key": "profile.v1428.aa.f0198",
+      "content": "수집번호 0099 접이 부채 묶음은 다락 선반 안쪽에 보관하며 분기마다 먼지를 닦는다."
+    },
+    {
+      "ref": "f1428-0199",
+      "key": "profile.v1428.aa.f0199",
+      "content": "Collection 0099 lace sample stays inside attic shelf; dust gently every quarter."
+    },
+    {
+      "ref": "f1428-0200",
+      "key": "profile.v1428.aa.f0200",
+      "content": "수집번호 0100 여행 수첩 묶음은 서재 칸막이 안쪽에 보관하며 분기마다 먼지를 닦는다."
+    },
+    {
+      "ref": "f1428-0201",
+      "key": "profile.v1428.aa.f0201",
+      "content": "Collection 0100 postage album stays inside study divider; dust gently every quarter."
+    },
+    {
+      "ref": "f1428-0202",
+      "key": "profile.v1428.aa.f0202",
+      "content": "수집번호 0101 우편 엽서 묶음은 독서방 궤짝 안쪽에 보관하며 분기마다 먼지를 닦는다."
+    },
+    {
+      "ref": "f1428-0203",
+      "key": "profile.v1428.aa.f0203",
+      "content": "Collection 0101 crochet sampler stays inside reading chest; dust gently every quarter."
+    },
+    {
+      "ref": "f1428-0204",
+      "key": "profile.v1428.aa.f0204",
+      "content": "수집번호 0102 자수 도안 묶음은 현관 바구니 안쪽에 보관하며 분기마다 먼지를 닦는다."
+    },
+    {
+      "ref": "f1428-0205",
+      "key": "profile.v1428.aa.f0205",
+      "content": "Collection 0102 wax seal stays inside entry basket; dust gently every quarter."
+    },
+    {
+      "ref": "f1428-0206",
+      "key": "profile.v1428.aa.f0206",
+      "content": "수집번호 0103 양초 받침 묶음은 복도 장 안쪽에 보관하며 분기마다 먼지를 닦는다."
+    },
+    {
+      "ref": "f1428-0207",
+      "key": "profile.v1428.aa.f0207",
+      "content": "Collection 0103 travel journal stays inside hallway cupboard; dust gently every quarter."
+    },
+    {
+      "ref": "f1428-0208",
+      "key": "profile.v1428.aa.f0208",
+      "content": "수집번호 0104 도장 수집첩 묶음은 계단 밑 함 안쪽에 보관하며 분기마다 먼지를 닦는다."
+    },
+    {
+      "ref": "f1428-0209",
+      "key": "profile.v1428.aa.f0209",
+      "content": "Collection 0104 enamel badge stays inside stairwell box; dust gently every quarter."
+    },
+    {
+      "ref": "f1428-0210",
+      "key": "profile.v1428.aa.f0210",
+      "content": "수집번호 0105 유리 문진 묶음은 별채 수납장 안쪽에 보관하며 분기마다 먼지를 닦는다."
+    },
+    {
+      "ref": "f1428-0211",
+      "key": "profile.v1428.aa.f0211",
+      "content": "Collection 0105 fabric swatch stays inside annex cabinet; dust gently every quarter."
+    },
+    {
+      "ref": "f1428-0212",
+      "key": "profile.v1428.aa.f0212",
+      "content": "수집번호 0106 공예 리본 묶음은 침실 장식장 안쪽에 보관하며 분기마다 먼지를 닦는다."
+    },
+    {
+      "ref": "f1428-0213",
+      "key": "profile.v1428.aa.f0213",
+      "content": "Collection 0106 glass paperweight stays inside bedroom dresser; dust gently every quarter."
+    },
+    {
+      "ref": "f1428-0214",
+      "key": "profile.v1428.aa.f0214",
+      "content": "수집번호 0107 사진 앨범 묶음은 공예방 서랍 안쪽에 보관하며 분기마다 먼지를 닦는다."
+    },
+    {
+      "ref": "f1428-0215",
+      "key": "profile.v1428.aa.f0215",
+      "content": "Collection 0107 ribbon spool stays inside studio drawer; dust gently every quarter."
+    },
+    {
+      "ref": "f1428-0216",
+      "key": "profile.v1428.aa.f0216",
+      "content": "수집번호 0108 종이 봉투 묶음은 다락 선반 안쪽에 보관하며 분기마다 먼지를 닦는다."
+    },
+    {
+      "ref": "f1428-0217",
+      "key": "profile.v1428.aa.f0217",
+      "content": "Collection 0108 wooden puzzle stays inside attic shelf; dust gently every quarter."
+    },
+    {
+      "ref": "f1428-0218",
+      "key": "profile.v1428.aa.f0218",
+      "content": "수집번호 0109 천 조각 묶음은 서재 칸막이 안쪽에 보관하며 분기마다 먼지를 닦는다."
+    },
+    {
+      "ref": "f1428-0219",
+      "key": "profile.v1428.aa.f0219",
+      "content": "Collection 0109 folding fan stays inside study divider; dust gently every quarter."
+    },
+    {
+      "ref": "f1428-0220",
+      "key": "profile.v1428.aa.f0220",
+      "content": "수집번호 0110 금속 책갈피 묶음은 독서방 궤짝 안쪽에 보관하며 분기마다 먼지를 닦는다."
+    },
+    {
+      "ref": "f1428-0221",
+      "key": "profile.v1428.aa.f0221",
+      "content": "Collection 0110 pencil tray stays inside reading chest; dust gently every quarter."
+    },
+    {
+      "ref": "f1428-0222",
+      "key": "profile.v1428.aa.f0222",
+      "content": "수집번호 0111 지도 사본 묶음은 현관 바구니 안쪽에 보관하며 분기마다 먼지를 닦는다."
+    },
+    {
+      "ref": "f1428-0223",
+      "key": "profile.v1428.aa.f0223",
+      "content": "Collection 0111 scrapbook stays inside entry basket; dust gently every quarter."
+    },
+    {
+      "ref": "f1428-0224",
+      "key": "profile.v1428.aa.f0224",
+      "content": "수집번호 0112 나무 상자 묶음은 복도 장 안쪽에 보관하며 분기마다 먼지를 닦는다."
+    },
+    {
+      "ref": "f1428-0225",
+      "key": "profile.v1428.aa.f0225",
+      "content": "Collection 0112 brass bookmark stays inside hallway cupboard; dust gently every quarter."
+    },
+    {
+      "ref": "f1428-0226",
+      "key": "profile.v1428.aa.f0226",
+      "content": "수집번호 0113 열쇠 고리 묶음은 계단 밑 함 안쪽에 보관하며 분기마다 먼지를 닦는다."
+    },
+    {
+      "ref": "f1428-0227",
+      "key": "profile.v1428.aa.f0227",
+      "content": "Collection 0113 linen napkin stays inside stairwell box; dust gently every quarter."
+    },
+    {
+      "ref": "f1428-0228",
+      "key": "profile.v1428.aa.f0228",
+      "content": "수집번호 0114 색연필 통 묶음은 별채 수납장 안쪽에 보관하며 분기마다 먼지를 닦는다."
+    },
+    {
+      "ref": "f1428-0229",
+      "key": "profile.v1428.aa.f0229",
+      "content": "Collection 0114 ceramic coaster stays inside annex cabinet; dust gently every quarter."
+    },
+    {
+      "ref": "f1428-0230",
+      "key": "profile.v1428.aa.f0230",
+      "content": "수집번호 0115 연극 대본 묶음은 침실 장식장 안쪽에 보관하며 분기마다 먼지를 닦는다."
+    },
+    {
+      "ref": "f1428-0231",
+      "key": "profile.v1428.aa.f0231",
+      "content": "Collection 0115 map facsimile stays inside bedroom dresser; dust gently every quarter."
+    },
+    {
+      "ref": "f1428-0232",
+      "key": "profile.v1428.aa.f0232",
+      "content": "수집번호 0116 배지 모음 묶음은 공예방 서랍 안쪽에 보관하며 분기마다 먼지를 닦는다."
+    },
+    {
+      "ref": "f1428-0233",
+      "key": "profile.v1428.aa.f0233",
+      "content": "Collection 0116 souvenir pebble stays inside studio drawer; dust gently every quarter."
+    },
+    {
+      "ref": "f1428-0234",
+      "key": "profile.v1428.aa.f0234",
+      "content": "수집번호 0117 직물 견본 묶음은 다락 선반 안쪽에 보관하며 분기마다 먼지를 닦는다."
+    },
+    {
+      "ref": "f1428-0235",
+      "key": "profile.v1428.aa.f0235",
+      "content": "Collection 0117 felt pennant stays inside attic shelf; dust gently every quarter."
+    },
+    {
+      "ref": "f1428-0236",
+      "key": "profile.v1428.aa.f0236",
+      "content": "수집번호 0118 장식 조약돌 묶음은 서재 칸막이 안쪽에 보관하며 분기마다 먼지를 닦는다."
+    },
+    {
+      "ref": "f1428-0237",
+      "key": "profile.v1428.aa.f0237",
+      "content": "Collection 0118 postcard bundle stays inside study divider; dust gently every quarter."
+    },
+    {
+      "ref": "f1428-0238",
+      "key": "profile.v1428.aa.f0238",
+      "content": "수집번호 0119 접이 부채 묶음은 독서방 궤짝 안쪽에 보관하며 분기마다 먼지를 닦는다."
+    },
+    {
+      "ref": "f1428-0239",
+      "key": "profile.v1428.aa.f0239",
+      "content": "Collection 0119 lace sample stays inside reading chest; dust gently every quarter."
+    },
+    {
+      "ref": "f1428-0240",
+      "key": "profile.v1428.aa.f0240",
+      "content": "수집번호 0120 여행 수첩 묶음은 현관 바구니 안쪽에 보관하며 분기마다 먼지를 닦는다."
+    },
+    {
+      "ref": "f1428-0241",
+      "key": "profile.v1428.aa.f0241",
+      "content": "Collection 0120 postage album stays inside entry basket; dust gently every quarter."
+    },
+    {
+      "ref": "f1428-0242",
+      "key": "profile.v1428.aa.f0242",
+      "content": "수집번호 0121 우편 엽서 묶음은 복도 장 안쪽에 보관하며 분기마다 먼지를 닦는다."
+    },
+    {
+      "ref": "f1428-0243",
+      "key": "profile.v1428.aa.f0243",
+      "content": "Collection 0121 crochet sampler stays inside hallway cupboard; dust gently every quarter."
+    },
+    {
+      "ref": "f1428-0244",
+      "key": "profile.v1428.aa.f0244",
+      "content": "수집번호 0122 자수 도안 묶음은 계단 밑 함 안쪽에 보관하며 분기마다 먼지를 닦는다."
+    },
+    {
+      "ref": "f1428-0245",
+      "key": "profile.v1428.aa.f0245",
+      "content": "Collection 0122 wax seal stays inside stairwell box; dust gently every quarter."
+    },
+    {
+      "ref": "f1428-0246",
+      "key": "profile.v1428.aa.f0246",
+      "content": "수집번호 0123 양초 받침 묶음은 별채 수납장 안쪽에 보관하며 분기마다 먼지를 닦는다."
+    },
+    {
+      "ref": "f1428-0247",
+      "key": "profile.v1428.aa.f0247",
+      "content": "Collection 0123 travel journal stays inside annex cabinet; dust gently every quarter."
+    },
+    {
+      "ref": "f1428-0248",
+      "key": "profile.v1428.aa.f0248",
+      "content": "수집번호 0124 도장 수집첩 묶음은 침실 장식장 안쪽에 보관하며 분기마다 먼지를 닦는다."
+    },
+    {
+      "ref": "f1428-0249",
+      "key": "profile.v1428.aa.f0249",
+      "content": "Collection 0124 enamel badge stays inside bedroom dresser; dust gently every quarter."
+    },
+    {
+      "ref": "f1428-0250",
+      "key": "profile.v1428.aa.f0250",
+      "content": "수집번호 0125 유리 문진 묶음은 공예방 서랍 안쪽에 보관하며 분기마다 먼지를 닦는다."
+    },
+    {
+      "ref": "f1428-0251",
+      "key": "profile.v1428.aa.f0251",
+      "content": "Collection 0125 fabric swatch stays inside studio drawer; dust gently every quarter."
+    },
+    {
+      "ref": "f1428-0252",
+      "key": "profile.v1428.aa.f0252",
+      "content": "수집번호 0126 공예 리본 묶음은 다락 선반 안쪽에 보관하며 분기마다 먼지를 닦는다."
+    },
+    {
+      "ref": "f1428-0253",
+      "key": "profile.v1428.aa.f0253",
+      "content": "Collection 0126 glass paperweight stays inside attic shelf; dust gently every quarter."
+    },
+    {
+      "ref": "f1428-0254",
+      "key": "profile.v1428.aa.f0254",
+      "content": "수집번호 0127 사진 앨범 묶음은 서재 칸막이 안쪽에 보관하며 분기마다 먼지를 닦는다."
+    },
+    {
+      "ref": "f1428-0255",
+      "key": "profile.v1428.aa.f0255",
+      "content": "Collection 0127 ribbon spool stays inside study divider; dust gently every quarter."
+    },
+    {
+      "ref": "f1428-0256",
+      "key": "profile.v1428.aa.f0256",
+      "content": "수집번호 0128 종이 봉투 묶음은 독서방 궤짝 안쪽에 보관하며 분기마다 먼지를 닦는다."
+    },
+    {
+      "ref": "f1428-0257",
+      "key": "profile.v1428.aa.f0257",
+      "content": "Collection 0128 wooden puzzle stays inside reading chest; dust gently every quarter."
+    },
+    {
+      "ref": "f1428-0258",
+      "key": "profile.v1428.aa.f0258",
+      "content": "수집번호 0129 천 조각 묶음은 현관 바구니 안쪽에 보관하며 분기마다 먼지를 닦는다."
+    },
+    {
+      "ref": "f1428-0259",
+      "key": "profile.v1428.aa.f0259",
+      "content": "Collection 0129 folding fan stays inside entry basket; dust gently every quarter."
+    },
+    {
+      "ref": "f1428-0260",
+      "key": "profile.v1428.aa.f0260",
+      "content": "수집번호 0130 금속 책갈피 묶음은 복도 장 안쪽에 보관하며 분기마다 먼지를 닦는다."
+    },
+    {
+      "ref": "f1428-0261",
+      "key": "profile.v1428.aa.f0261",
+      "content": "Collection 0130 pencil tray stays inside hallway cupboard; dust gently every quarter."
+    },
+    {
+      "ref": "f1428-0262",
+      "key": "profile.v1428.aa.f0262",
+      "content": "수집번호 0131 지도 사본 묶음은 계단 밑 함 안쪽에 보관하며 분기마다 먼지를 닦는다."
+    },
+    {
+      "ref": "f1428-0263",
+      "key": "profile.v1428.aa.f0263",
+      "content": "Collection 0131 scrapbook stays inside stairwell box; dust gently every quarter."
+    },
+    {
+      "ref": "f1428-0264",
+      "key": "profile.v1428.aa.f0264",
+      "content": "수집번호 0132 나무 상자 묶음은 별채 수납장 안쪽에 보관하며 분기마다 먼지를 닦는다."
+    },
+    {
+      "ref": "f1428-0265",
+      "key": "profile.v1428.aa.f0265",
+      "content": "Collection 0132 brass bookmark stays inside annex cabinet; dust gently every quarter."
+    },
+    {
+      "ref": "f1428-0266",
+      "key": "profile.v1428.aa.f0266",
+      "content": "수집번호 0133 열쇠 고리 묶음은 침실 장식장 안쪽에 보관하며 분기마다 먼지를 닦는다."
+    },
+    {
+      "ref": "f1428-0267",
+      "key": "profile.v1428.aa.f0267",
+      "content": "Collection 0133 linen napkin stays inside bedroom dresser; dust gently every quarter."
+    },
+    {
+      "ref": "f1428-0268",
+      "key": "profile.v1428.aa.f0268",
+      "content": "수집번호 0134 색연필 통 묶음은 공예방 서랍 안쪽에 보관하며 분기마다 먼지를 닦는다."
+    },
+    {
+      "ref": "f1428-0269",
+      "key": "profile.v1428.aa.f0269",
+      "content": "Collection 0134 ceramic coaster stays inside studio drawer; dust gently every quarter."
+    },
+    {
+      "ref": "f1428-0270",
+      "key": "profile.v1428.aa.f0270",
+      "content": "수집번호 0135 연극 대본 묶음은 다락 선반 안쪽에 보관하며 분기마다 먼지를 닦는다."
+    },
+    {
+      "ref": "f1428-0271",
+      "key": "profile.v1428.aa.f0271",
+      "content": "Collection 0135 map facsimile stays inside attic shelf; dust gently every quarter."
+    },
+    {
+      "ref": "f1428-0272",
+      "key": "profile.v1428.aa.f0272",
+      "content": "수집번호 0136 배지 모음 묶음은 서재 칸막이 안쪽에 보관하며 분기마다 먼지를 닦는다."
+    },
+    {
+      "ref": "f1428-0273",
+      "key": "profile.v1428.aa.f0273",
+      "content": "Collection 0136 souvenir pebble stays inside study divider; dust gently every quarter."
+    },
+    {
+      "ref": "f1428-0274",
+      "key": "profile.v1428.aa.f0274",
+      "content": "수집번호 0137 직물 견본 묶음은 독서방 궤짝 안쪽에 보관하며 분기마다 먼지를 닦는다."
+    },
+    {
+      "ref": "f1428-0275",
+      "key": "profile.v1428.aa.f0275",
+      "content": "Collection 0137 felt pennant stays inside reading chest; dust gently every quarter."
+    },
+    {
+      "ref": "f1428-0276",
+      "key": "profile.v1428.aa.f0276",
+      "content": "수집번호 0138 장식 조약돌 묶음은 현관 바구니 안쪽에 보관하며 분기마다 먼지를 닦는다."
+    },
+    {
+      "ref": "f1428-0277",
+      "key": "profile.v1428.aa.f0277",
+      "content": "Collection 0138 postcard bundle stays inside entry basket; dust gently every quarter."
+    },
+    {
+      "ref": "f1428-0278",
+      "key": "profile.v1428.aa.f0278",
+      "content": "수집번호 0139 접이 부채 묶음은 복도 장 안쪽에 보관하며 분기마다 먼지를 닦는다."
+    },
+    {
+      "ref": "f1428-0279",
+      "key": "profile.v1428.aa.f0279",
+      "content": "Collection 0139 lace sample stays inside hallway cupboard; dust gently every quarter."
+    },
+    {
+      "ref": "f1428-0280",
+      "key": "profile.v1428.aa.f0280",
+      "content": "수집번호 0140 여행 수첩 묶음은 계단 밑 함 안쪽에 보관하며 분기마다 먼지를 닦는다."
+    },
+    {
+      "ref": "f1428-0281",
+      "key": "profile.v1428.aa.f0281",
+      "content": "Collection 0140 postage album stays inside stairwell box; dust gently every quarter."
+    },
+    {
+      "ref": "f1428-0282",
+      "key": "profile.v1428.aa.f0282",
+      "content": "수집번호 0141 우편 엽서 묶음은 별채 수납장 안쪽에 보관하며 분기마다 먼지를 닦는다."
+    },
+    {
+      "ref": "f1428-0283",
+      "key": "profile.v1428.aa.f0283",
+      "content": "Collection 0141 crochet sampler stays inside annex cabinet; dust gently every quarter."
+    },
+    {
+      "ref": "f1428-0284",
+      "key": "profile.v1428.aa.f0284",
+      "content": "수집번호 0142 자수 도안 묶음은 침실 장식장 안쪽에 보관하며 분기마다 먼지를 닦는다."
+    },
+    {
+      "ref": "f1428-0285",
+      "key": "profile.v1428.aa.f0285",
+      "content": "Collection 0142 wax seal stays inside bedroom dresser; dust gently every quarter."
+    },
+    {
+      "ref": "f1428-0286",
+      "key": "profile.v1428.aa.f0286",
+      "content": "수집번호 0143 양초 받침 묶음은 공예방 서랍 안쪽에 보관하며 분기마다 먼지를 닦는다."
+    },
+    {
+      "ref": "f1428-0287",
+      "key": "profile.v1428.aa.f0287",
+      "content": "Collection 0143 travel journal stays inside studio drawer; dust gently every quarter."
+    },
+    {
+      "ref": "f1428-0288",
+      "key": "profile.v1428.aa.f0288",
+      "content": "수집번호 0144 도장 수집첩 묶음은 다락 선반 안쪽에 보관하며 분기마다 먼지를 닦는다."
+    },
+    {
+      "ref": "f1428-0289",
+      "key": "profile.v1428.aa.f0289",
+      "content": "Collection 0144 enamel badge stays inside attic shelf; dust gently every quarter."
+    },
+    {
+      "ref": "f1428-0290",
+      "key": "profile.v1428.aa.f0290",
+      "content": "수집번호 0145 유리 문진 묶음은 서재 칸막이 안쪽에 보관하며 분기마다 먼지를 닦는다."
+    },
+    {
+      "ref": "f1428-0291",
+      "key": "profile.v1428.aa.f0291",
+      "content": "Collection 0145 fabric swatch stays inside study divider; dust gently every quarter."
+    },
+    {
+      "ref": "f1428-0292",
+      "key": "profile.v1428.aa.f0292",
+      "content": "수집번호 0146 공예 리본 묶음은 독서방 궤짝 안쪽에 보관하며 분기마다 먼지를 닦는다."
+    },
+    {
+      "ref": "f1428-0293",
+      "key": "profile.v1428.aa.f0293",
+      "content": "Collection 0146 glass paperweight stays inside reading chest; dust gently every quarter."
+    },
+    {
+      "ref": "f1428-0294",
+      "key": "profile.v1428.aa.f0294",
+      "content": "수집번호 0147 사진 앨범 묶음은 현관 바구니 안쪽에 보관하며 분기마다 먼지를 닦는다."
+    },
+    {
+      "ref": "f1428-0295",
+      "key": "profile.v1428.aa.f0295",
+      "content": "Collection 0147 ribbon spool stays inside entry basket; dust gently every quarter."
+    },
+    {
+      "ref": "f1428-0296",
+      "key": "profile.v1428.aa.f0296",
+      "content": "수집번호 0148 종이 봉투 묶음은 복도 장 안쪽에 보관하며 분기마다 먼지를 닦는다."
+    },
+    {
+      "ref": "f1428-0297",
+      "key": "profile.v1428.aa.f0297",
+      "content": "Collection 0148 wooden puzzle stays inside hallway cupboard; dust gently every quarter."
+    },
+    {
+      "ref": "f1428-0298",
+      "key": "profile.v1428.aa.f0298",
+      "content": "수집번호 0149 천 조각 묶음은 계단 밑 함 안쪽에 보관하며 분기마다 먼지를 닦는다."
+    },
+    {
+      "ref": "f1428-0299",
+      "key": "profile.v1428.aa.f0299",
+      "content": "Collection 0149 folding fan stays inside stairwell box; dust gently every quarter."
+    },
+    {
+      "ref": "f1428-0300",
+      "key": "profile.v1428.aa.f0300",
+      "content": "수집번호 0150 금속 책갈피 묶음은 별채 수납장 안쪽에 보관하며 분기마다 먼지를 닦는다."
+    },
+    {
+      "ref": "f1428-0301",
+      "key": "profile.v1428.aa.f0301",
+      "content": "Collection 0150 pencil tray stays inside annex cabinet; dust gently every quarter."
+    },
+    {
+      "ref": "f1428-0302",
+      "key": "profile.v1428.aa.f0302",
+      "content": "수집번호 0151 지도 사본 묶음은 침실 장식장 안쪽에 보관하며 분기마다 먼지를 닦는다."
+    },
+    {
+      "ref": "f1428-0303",
+      "key": "profile.v1428.aa.f0303",
+      "content": "Collection 0151 scrapbook stays inside bedroom dresser; dust gently every quarter."
+    },
+    {
+      "ref": "f1428-0304",
+      "key": "profile.v1428.aa.f0304",
+      "content": "수집번호 0152 나무 상자 묶음은 공예방 서랍 안쪽에 보관하며 분기마다 먼지를 닦는다."
+    },
+    {
+      "ref": "f1428-0305",
+      "key": "profile.v1428.aa.f0305",
+      "content": "Collection 0152 brass bookmark stays inside studio drawer; dust gently every quarter."
+    },
+    {
+      "ref": "f1428-0306",
+      "key": "profile.v1428.aa.f0306",
+      "content": "수집번호 0153 열쇠 고리 묶음은 다락 선반 안쪽에 보관하며 분기마다 먼지를 닦는다."
+    },
+    {
+      "ref": "f1428-0307",
+      "key": "profile.v1428.aa.f0307",
+      "content": "Collection 0153 linen napkin stays inside attic shelf; dust gently every quarter."
+    },
+    {
+      "ref": "f1428-0308",
+      "key": "profile.v1428.aa.f0308",
+      "content": "수집번호 0154 색연필 통 묶음은 서재 칸막이 안쪽에 보관하며 분기마다 먼지를 닦는다."
+    },
+    {
+      "ref": "f1428-0309",
+      "key": "profile.v1428.aa.f0309",
+      "content": "Collection 0154 ceramic coaster stays inside study divider; dust gently every quarter."
+    },
+    {
+      "ref": "f1428-0310",
+      "key": "profile.v1428.aa.f0310",
+      "content": "수집번호 0155 연극 대본 묶음은 독서방 궤짝 안쪽에 보관하며 분기마다 먼지를 닦는다."
+    },
+    {
+      "ref": "f1428-0311",
+      "key": "profile.v1428.aa.f0311",
+      "content": "Collection 0155 map facsimile stays inside reading chest; dust gently every quarter."
+    },
+    {
+      "ref": "f1428-0312",
+      "key": "profile.v1428.aa.f0312",
+      "content": "수집번호 0156 배지 모음 묶음은 현관 바구니 안쪽에 보관하며 분기마다 먼지를 닦는다."
+    },
+    {
+      "ref": "f1428-0313",
+      "key": "profile.v1428.aa.f0313",
+      "content": "Collection 0156 souvenir pebble stays inside entry basket; dust gently every quarter."
+    },
+    {
+      "ref": "f1428-0314",
+      "key": "profile.v1428.aa.f0314",
+      "content": "수집번호 0157 직물 견본 묶음은 복도 장 안쪽에 보관하며 분기마다 먼지를 닦는다."
+    },
+    {
+      "ref": "f1428-0315",
+      "key": "profile.v1428.aa.f0315",
+      "content": "Collection 0157 felt pennant stays inside hallway cupboard; dust gently every quarter."
+    },
+    {
+      "ref": "f1428-0316",
+      "key": "profile.v1428.aa.f0316",
+      "content": "수집번호 0158 장식 조약돌 묶음은 계단 밑 함 안쪽에 보관하며 분기마다 먼지를 닦는다."
+    },
+    {
+      "ref": "f1428-0317",
+      "key": "profile.v1428.aa.f0317",
+      "content": "Collection 0158 postcard bundle stays inside stairwell box; dust gently every quarter."
+    },
+    {
+      "ref": "f1428-0318",
+      "key": "profile.v1428.aa.f0318",
+      "content": "수집번호 0159 접이 부채 묶음은 별채 수납장 안쪽에 보관하며 분기마다 먼지를 닦는다."
+    },
+    {
+      "ref": "f1428-0319",
+      "key": "profile.v1428.aa.f0319",
+      "content": "Collection 0159 lace sample stays inside annex cabinet; dust gently every quarter."
+    },
+    {
+      "ref": "f1428-0320",
+      "key": "profile.v1428.aa.f0320",
+      "content": "수집번호 0160 여행 수첩 묶음은 침실 장식장 안쪽에 보관하며 분기마다 먼지를 닦는다."
+    },
+    {
+      "ref": "f1428-0321",
+      "key": "profile.v1428.aa.f0321",
+      "content": "Collection 0160 postage album stays inside bedroom dresser; dust gently every quarter."
+    },
+    {
+      "ref": "f1428-0322",
+      "key": "profile.v1428.aa.f0322",
+      "content": "수집번호 0161 우편 엽서 묶음은 공예방 서랍 안쪽에 보관하며 분기마다 먼지를 닦는다."
+    },
+    {
+      "ref": "f1428-0323",
+      "key": "profile.v1428.aa.f0323",
+      "content": "Collection 0161 crochet sampler stays inside studio drawer; dust gently every quarter."
+    },
+    {
+      "ref": "f1428-0324",
+      "key": "profile.v1428.aa.f0324",
+      "content": "수집번호 0162 자수 도안 묶음은 다락 선반 안쪽에 보관하며 분기마다 먼지를 닦는다."
+    },
+    {
+      "ref": "f1428-0325",
+      "key": "profile.v1428.aa.f0325",
+      "content": "Collection 0162 wax seal stays inside attic shelf; dust gently every quarter."
+    },
+    {
+      "ref": "f1428-0326",
+      "key": "profile.v1428.aa.f0326",
+      "content": "수집번호 0163 양초 받침 묶음은 서재 칸막이 안쪽에 보관하며 분기마다 먼지를 닦는다."
+    },
+    {
+      "ref": "f1428-0327",
+      "key": "profile.v1428.aa.f0327",
+      "content": "Collection 0163 travel journal stays inside study divider; dust gently every quarter."
+    },
+    {
+      "ref": "f1428-0328",
+      "key": "profile.v1428.aa.f0328",
+      "content": "수집번호 0164 도장 수집첩 묶음은 독서방 궤짝 안쪽에 보관하며 분기마다 먼지를 닦는다."
+    },
+    {
+      "ref": "f1428-0329",
+      "key": "profile.v1428.aa.f0329",
+      "content": "Collection 0164 enamel badge stays inside reading chest; dust gently every quarter."
+    },
+    {
+      "ref": "f1428-0330",
+      "key": "profile.v1428.aa.f0330",
+      "content": "수집번호 0165 유리 문진 묶음은 현관 바구니 안쪽에 보관하며 분기마다 먼지를 닦는다."
+    },
+    {
+      "ref": "f1428-0331",
+      "key": "profile.v1428.aa.f0331",
+      "content": "Collection 0165 fabric swatch stays inside entry basket; dust gently every quarter."
+    },
+    {
+      "ref": "f1428-0332",
+      "key": "profile.v1428.aa.f0332",
+      "content": "수집번호 0166 공예 리본 묶음은 복도 장 안쪽에 보관하며 분기마다 먼지를 닦는다."
+    },
+    {
+      "ref": "f1428-0333",
+      "key": "profile.v1428.aa.f0333",
+      "content": "Collection 0166 glass paperweight stays inside hallway cupboard; dust gently every quarter."
+    },
+    {
+      "ref": "f1428-0334",
+      "key": "profile.v1428.aa.f0334",
+      "content": "수집번호 0167 사진 앨범 묶음은 계단 밑 함 안쪽에 보관하며 분기마다 먼지를 닦는다."
+    },
+    {
+      "ref": "f1428-0335",
+      "key": "profile.v1428.aa.f0335",
+      "content": "Collection 0167 ribbon spool stays inside stairwell box; dust gently every quarter."
+    },
+    {
+      "ref": "f1428-0336",
+      "key": "profile.v1428.aa.f0336",
+      "content": "수집번호 0168 종이 봉투 묶음은 별채 수납장 안쪽에 보관하며 분기마다 먼지를 닦는다."
+    },
+    {
+      "ref": "f1428-0337",
+      "key": "profile.v1428.aa.f0337",
+      "content": "Collection 0168 wooden puzzle stays inside annex cabinet; dust gently every quarter."
+    },
+    {
+      "ref": "f1428-0338",
+      "key": "profile.v1428.aa.f0338",
+      "content": "수집번호 0169 천 조각 묶음은 침실 장식장 안쪽에 보관하며 분기마다 먼지를 닦는다."
+    },
+    {
+      "ref": "f1428-0339",
+      "key": "profile.v1428.aa.f0339",
+      "content": "Collection 0169 folding fan stays inside bedroom dresser; dust gently every quarter."
+    },
+    {
+      "ref": "f1428-0340",
+      "key": "profile.v1428.aa.f0340",
+      "content": "수집번호 0170 금속 책갈피 묶음은 공예방 서랍 안쪽에 보관하며 분기마다 먼지를 닦는다."
+    },
+    {
+      "ref": "f1428-0341",
+      "key": "profile.v1428.aa.f0341",
+      "content": "Collection 0170 pencil tray stays inside studio drawer; dust gently every quarter."
+    },
+    {
+      "ref": "f1428-0342",
+      "key": "profile.v1428.aa.f0342",
+      "content": "수집번호 0171 지도 사본 묶음은 다락 선반 안쪽에 보관하며 분기마다 먼지를 닦는다."
+    },
+    {
+      "ref": "f1428-0343",
+      "key": "profile.v1428.aa.f0343",
+      "content": "Collection 0171 scrapbook stays inside attic shelf; dust gently every quarter."
+    },
+    {
+      "ref": "f1428-0344",
+      "key": "profile.v1428.aa.f0344",
+      "content": "수집번호 0172 나무 상자 묶음은 서재 칸막이 안쪽에 보관하며 분기마다 먼지를 닦는다."
+    },
+    {
+      "ref": "f1428-0345",
+      "key": "profile.v1428.aa.f0345",
+      "content": "Collection 0172 brass bookmark stays inside study divider; dust gently every quarter."
+    },
+    {
+      "ref": "f1428-0346",
+      "key": "profile.v1428.aa.f0346",
+      "content": "수집번호 0173 열쇠 고리 묶음은 독서방 궤짝 안쪽에 보관하며 분기마다 먼지를 닦는다."
+    },
+    {
+      "ref": "f1428-0347",
+      "key": "profile.v1428.aa.f0347",
+      "content": "Collection 0173 linen napkin stays inside reading chest; dust gently every quarter."
+    },
+    {
+      "ref": "f1428-0348",
+      "key": "profile.v1428.aa.f0348",
+      "content": "수집번호 0174 색연필 통 묶음은 현관 바구니 안쪽에 보관하며 분기마다 먼지를 닦는다."
+    },
+    {
+      "ref": "f1428-0349",
+      "key": "profile.v1428.aa.f0349",
+      "content": "Collection 0174 ceramic coaster stays inside entry basket; dust gently every quarter."
+    },
+    {
+      "ref": "f1428-0350",
+      "key": "profile.v1428.aa.f0350",
+      "content": "수집번호 0175 연극 대본 묶음은 복도 장 안쪽에 보관하며 분기마다 먼지를 닦는다."
+    },
+    {
+      "ref": "f1428-0351",
+      "key": "profile.v1428.aa.f0351",
+      "content": "Collection 0175 map facsimile stays inside hallway cupboard; dust gently every quarter."
+    },
+    {
+      "ref": "f1428-0352",
+      "key": "profile.v1428.aa.f0352",
+      "content": "수집번호 0176 배지 모음 묶음은 계단 밑 함 안쪽에 보관하며 분기마다 먼지를 닦는다."
+    },
+    {
+      "ref": "f1428-0353",
+      "key": "profile.v1428.aa.f0353",
+      "content": "Collection 0176 souvenir pebble stays inside stairwell box; dust gently every quarter."
+    },
+    {
+      "ref": "f1428-0354",
+      "key": "profile.v1428.aa.f0354",
+      "content": "수집번호 0177 직물 견본 묶음은 별채 수납장 안쪽에 보관하며 분기마다 먼지를 닦는다."
+    },
+    {
+      "ref": "f1428-0355",
+      "key": "profile.v1428.aa.f0355",
+      "content": "Collection 0177 felt pennant stays inside annex cabinet; dust gently every quarter."
+    },
+    {
+      "ref": "f1428-0356",
+      "key": "profile.v1428.aa.f0356",
+      "content": "수집번호 0178 장식 조약돌 묶음은 침실 장식장 안쪽에 보관하며 분기마다 먼지를 닦는다."
+    },
+    {
+      "ref": "f1428-0357",
+      "key": "profile.v1428.aa.f0357",
+      "content": "Collection 0178 postcard bundle stays inside bedroom dresser; dust gently every quarter."
+    },
+    {
+      "ref": "f1428-0358",
+      "key": "profile.v1428.aa.f0358",
+      "content": "수집번호 0179 접이 부채 묶음은 공예방 서랍 안쪽에 보관하며 분기마다 먼지를 닦는다."
+    },
+    {
+      "ref": "f1428-0359",
+      "key": "profile.v1428.aa.f0359",
+      "content": "Collection 0179 lace sample stays inside studio drawer; dust gently every quarter."
+    },
+    {
+      "ref": "f1428-0360",
+      "key": "profile.v1428.aa.f0360",
+      "content": "수집번호 0180 여행 수첩 묶음은 다락 선반 안쪽에 보관하며 분기마다 먼지를 닦는다."
+    },
+    {
+      "ref": "f1428-0361",
+      "key": "profile.v1428.aa.f0361",
+      "content": "Collection 0180 postage album stays inside attic shelf; dust gently every quarter."
+    },
+    {
+      "ref": "f1428-0362",
+      "key": "profile.v1428.aa.f0362",
+      "content": "수집번호 0181 우편 엽서 묶음은 서재 칸막이 안쪽에 보관하며 분기마다 먼지를 닦는다."
+    },
+    {
+      "ref": "f1428-0363",
+      "key": "profile.v1428.aa.f0363",
+      "content": "Collection 0181 crochet sampler stays inside study divider; dust gently every quarter."
+    },
+    {
+      "ref": "f1428-0364",
+      "key": "profile.v1428.aa.f0364",
+      "content": "수집번호 0182 자수 도안 묶음은 독서방 궤짝 안쪽에 보관하며 분기마다 먼지를 닦는다."
+    },
+    {
+      "ref": "f1428-0365",
+      "key": "profile.v1428.aa.f0365",
+      "content": "Collection 0182 wax seal stays inside reading chest; dust gently every quarter."
+    },
+    {
+      "ref": "f1428-0366",
+      "key": "profile.v1428.aa.f0366",
+      "content": "수집번호 0183 양초 받침 묶음은 현관 바구니 안쪽에 보관하며 분기마다 먼지를 닦는다."
+    },
+    {
+      "ref": "f1428-0367",
+      "key": "profile.v1428.aa.f0367",
+      "content": "Collection 0183 travel journal stays inside entry basket; dust gently every quarter."
+    },
+    {
+      "ref": "f1428-0368",
+      "key": "profile.v1428.aa.f0368",
+      "content": "수집번호 0184 도장 수집첩 묶음은 복도 장 안쪽에 보관하며 분기마다 먼지를 닦는다."
+    },
+    {
+      "ref": "f1428-0369",
+      "key": "profile.v1428.aa.f0369",
+      "content": "Collection 0184 enamel badge stays inside hallway cupboard; dust gently every quarter."
+    },
+    {
+      "ref": "f1428-0370",
+      "key": "profile.v1428.aa.f0370",
+      "content": "수집번호 0185 유리 문진 묶음은 계단 밑 함 안쪽에 보관하며 분기마다 먼지를 닦는다."
+    },
+    {
+      "ref": "f1428-0371",
+      "key": "profile.v1428.aa.f0371",
+      "content": "Collection 0185 fabric swatch stays inside stairwell box; dust gently every quarter."
+    },
+    {
+      "ref": "f1428-0372",
+      "key": "profile.v1428.aa.f0372",
+      "content": "수집번호 0186 공예 리본 묶음은 별채 수납장 안쪽에 보관하며 분기마다 먼지를 닦는다."
+    },
+    {
+      "ref": "f1428-0373",
+      "key": "profile.v1428.aa.f0373",
+      "content": "Collection 0186 glass paperweight stays inside annex cabinet; dust gently every quarter."
+    },
+    {
+      "ref": "f1428-0374",
+      "key": "profile.v1428.aa.f0374",
+      "content": "수집번호 0187 사진 앨범 묶음은 침실 장식장 안쪽에 보관하며 분기마다 먼지를 닦는다."
+    },
+    {
+      "ref": "f1428-0375",
+      "key": "profile.v1428.aa.f0375",
+      "content": "Collection 0187 ribbon spool stays inside bedroom dresser; dust gently every quarter."
+    },
+    {
+      "ref": "f1428-0376",
+      "key": "profile.v1428.aa.f0376",
+      "content": "수집번호 0188 종이 봉투 묶음은 공예방 서랍 안쪽에 보관하며 분기마다 먼지를 닦는다."
+    },
+    {
+      "ref": "f1428-0377",
+      "key": "profile.v1428.aa.f0377",
+      "content": "Collection 0188 wooden puzzle stays inside studio drawer; dust gently every quarter."
+    },
+    {
+      "ref": "f1428-0378",
+      "key": "profile.v1428.aa.f0378",
+      "content": "수집번호 0189 천 조각 묶음은 다락 선반 안쪽에 보관하며 분기마다 먼지를 닦는다."
+    },
+    {
+      "ref": "f1428-0379",
+      "key": "profile.v1428.aa.f0379",
+      "content": "Collection 0189 folding fan stays inside attic shelf; dust gently every quarter."
+    },
+    {
+      "ref": "f1428-0380",
+      "key": "profile.v1428.aa.f0380",
+      "content": "수집번호 0190 금속 책갈피 묶음은 서재 칸막이 안쪽에 보관하며 분기마다 먼지를 닦는다."
+    },
+    {
+      "ref": "f1428-0381",
+      "key": "profile.v1428.aa.f0381",
+      "content": "Collection 0190 pencil tray stays inside study divider; dust gently every quarter."
+    },
+    {
+      "ref": "f1428-0382",
+      "key": "profile.v1428.aa.f0382",
+      "content": "수집번호 0191 지도 사본 묶음은 독서방 궤짝 안쪽에 보관하며 분기마다 먼지를 닦는다."
+    },
+    {
+      "ref": "f1428-0383",
+      "key": "profile.v1428.aa.f0383",
+      "content": "Collection 0191 scrapbook stays inside reading chest; dust gently every quarter."
+    },
+    {
+      "ref": "f1428-0384",
+      "key": "profile.v1428.aa.f0384",
+      "content": "수집번호 0192 나무 상자 묶음은 현관 바구니 안쪽에 보관하며 분기마다 먼지를 닦는다."
+    },
+    {
+      "ref": "f1428-0385",
+      "key": "profile.v1428.aa.f0385",
+      "content": "Collection 0192 brass bookmark stays inside entry basket; dust gently every quarter."
+    },
+    {
+      "ref": "f1428-0386",
+      "key": "profile.v1428.aa.f0386",
+      "content": "수집번호 0193 열쇠 고리 묶음은 복도 장 안쪽에 보관하며 분기마다 먼지를 닦는다."
+    },
+    {
+      "ref": "f1428-0387",
+      "key": "profile.v1428.aa.f0387",
+      "content": "Collection 0193 linen napkin stays inside hallway cupboard; dust gently every quarter."
+    },
+    {
+      "ref": "f1428-0388",
+      "key": "profile.v1428.aa.f0388",
+      "content": "수집번호 0194 색연필 통 묶음은 계단 밑 함 안쪽에 보관하며 분기마다 먼지를 닦는다."
+    },
+    {
+      "ref": "f1428-0389",
+      "key": "profile.v1428.aa.f0389",
+      "content": "Collection 0194 ceramic coaster stays inside stairwell box; dust gently every quarter."
+    },
+    {
+      "ref": "f1428-0390",
+      "key": "profile.v1428.aa.f0390",
+      "content": "수집번호 0195 연극 대본 묶음은 별채 수납장 안쪽에 보관하며 분기마다 먼지를 닦는다."
+    },
+    {
+      "ref": "f1428-0391",
+      "key": "profile.v1428.aa.f0391",
+      "content": "Collection 0195 map facsimile stays inside annex cabinet; dust gently every quarter."
+    },
+    {
+      "ref": "f1428-0392",
+      "key": "profile.v1428.aa.f0392",
+      "content": "수집번호 0196 배지 모음 묶음은 침실 장식장 안쪽에 보관하며 분기마다 먼지를 닦는다."
+    },
+    {
+      "ref": "f1428-0393",
+      "key": "profile.v1428.aa.f0393",
+      "content": "Collection 0196 souvenir pebble stays inside bedroom dresser; dust gently every quarter."
+    },
+    {
+      "ref": "f1428-0394",
+      "key": "profile.v1428.aa.f0394",
+      "content": "수집번호 0197 직물 견본 묶음은 공예방 서랍 안쪽에 보관하며 분기마다 먼지를 닦는다."
+    },
+    {
+      "ref": "f1428-0395",
+      "key": "profile.v1428.aa.f0395",
+      "content": "Collection 0197 felt pennant stays inside studio drawer; dust gently every quarter."
+    },
+    {
+      "ref": "f1428-0396",
+      "key": "profile.v1428.aa.f0396",
+      "content": "수집번호 0198 장식 조약돌 묶음은 다락 선반 안쪽에 보관하며 분기마다 먼지를 닦는다."
+    },
+    {
+      "ref": "f1428-0397",
+      "key": "profile.v1428.aa.f0397",
+      "content": "Collection 0198 postcard bundle stays inside attic shelf; dust gently every quarter."
+    },
+    {
+      "ref": "f1428-0398",
+      "key": "profile.v1428.aa.f0398",
+      "content": "수집번호 0199 접이 부채 묶음은 서재 칸막이 안쪽에 보관하며 분기마다 먼지를 닦는다."
+    },
+    {
+      "ref": "f1428-0399",
+      "key": "profile.v1428.aa.f0399",
+      "content": "Collection 0199 lace sample stays inside study divider; dust gently every quarter."
+    },
+    {
+      "ref": "f1428-0400",
+      "key": "profile.v1428.aa.f0400",
+      "content": "수집번호 0200 여행 수첩 묶음은 독서방 궤짝 안쪽에 보관하며 분기마다 먼지를 닦는다."
+    },
+    {
+      "ref": "f1428-0401",
+      "key": "profile.v1428.aa.f0401",
+      "content": "Collection 0200 postage album stays inside reading chest; dust gently every quarter."
+    },
+    {
+      "ref": "f1428-0402",
+      "key": "profile.v1428.aa.f0402",
+      "content": "수집번호 0201 우편 엽서 묶음은 현관 바구니 안쪽에 보관하며 분기마다 먼지를 닦는다."
+    },
+    {
+      "ref": "f1428-0403",
+      "key": "profile.v1428.aa.f0403",
+      "content": "Collection 0201 crochet sampler stays inside entry basket; dust gently every quarter."
+    },
+    {
+      "ref": "f1428-0404",
+      "key": "profile.v1428.aa.f0404",
+      "content": "수집번호 0202 자수 도안 묶음은 복도 장 안쪽에 보관하며 분기마다 먼지를 닦는다."
+    },
+    {
+      "ref": "f1428-0405",
+      "key": "profile.v1428.aa.f0405",
+      "content": "Collection 0202 wax seal stays inside hallway cupboard; dust gently every quarter."
+    },
+    {
+      "ref": "f1428-0406",
+      "key": "profile.v1428.aa.f0406",
+      "content": "수집번호 0203 양초 받침 묶음은 계단 밑 함 안쪽에 보관하며 분기마다 먼지를 닦는다."
+    },
+    {
+      "ref": "f1428-0407",
+      "key": "profile.v1428.aa.f0407",
+      "content": "Collection 0203 travel journal stays inside stairwell box; dust gently every quarter."
+    },
+    {
+      "ref": "f1428-0408",
+      "key": "profile.v1428.aa.f0408",
+      "content": "수집번호 0204 도장 수집첩 묶음은 별채 수납장 안쪽에 보관하며 분기마다 먼지를 닦는다."
+    },
+    {
+      "ref": "f1428-0409",
+      "key": "profile.v1428.aa.f0409",
+      "content": "Collection 0204 enamel badge stays inside annex cabinet; dust gently every quarter."
+    },
+    {
+      "ref": "f1428-0410",
+      "key": "profile.v1428.aa.f0410",
+      "content": "수집번호 0205 유리 문진 묶음은 침실 장식장 안쪽에 보관하며 분기마다 먼지를 닦는다."
+    },
+    {
+      "ref": "f1428-0411",
+      "key": "profile.v1428.aa.f0411",
+      "content": "Collection 0205 fabric swatch stays inside bedroom dresser; dust gently every quarter."
+    },
+    {
+      "ref": "f1428-0412",
+      "key": "profile.v1428.aa.f0412",
+      "content": "수집번호 0206 공예 리본 묶음은 공예방 서랍 안쪽에 보관하며 분기마다 먼지를 닦는다."
+    },
+    {
+      "ref": "f1428-0413",
+      "key": "profile.v1428.aa.f0413",
+      "content": "Collection 0206 glass paperweight stays inside studio drawer; dust gently every quarter."
+    },
+    {
+      "ref": "f1428-0414",
+      "key": "profile.v1428.aa.f0414",
+      "content": "수집번호 0207 사진 앨범 묶음은 다락 선반 안쪽에 보관하며 분기마다 먼지를 닦는다."
+    },
+    {
+      "ref": "f1428-0415",
+      "key": "profile.v1428.aa.f0415",
+      "content": "Collection 0207 ribbon spool stays inside attic shelf; dust gently every quarter."
+    },
+    {
+      "ref": "f1428-0416",
+      "key": "profile.v1428.aa.f0416",
+      "content": "수집번호 0208 종이 봉투 묶음은 서재 칸막이 안쪽에 보관하며 분기마다 먼지를 닦는다."
+    },
+    {
+      "ref": "f1428-0417",
+      "key": "profile.v1428.aa.f0417",
+      "content": "Collection 0208 wooden puzzle stays inside study divider; dust gently every quarter."
+    },
+    {
+      "ref": "f1428-0418",
+      "key": "profile.v1428.aa.f0418",
+      "content": "수집번호 0209 천 조각 묶음은 독서방 궤짝 안쪽에 보관하며 분기마다 먼지를 닦는다."
+    },
+    {
+      "ref": "f1428-0419",
+      "key": "profile.v1428.aa.f0419",
+      "content": "Collection 0209 folding fan stays inside reading chest; dust gently every quarter."
+    },
+    {
+      "ref": "f1428-0420",
+      "key": "profile.v1428.aa.f0420",
+      "content": "수집번호 0210 금속 책갈피 묶음은 현관 바구니 안쪽에 보관하며 분기마다 먼지를 닦는다."
+    },
+    {
+      "ref": "f1428-0421",
+      "key": "profile.v1428.aa.f0421",
+      "content": "Collection 0210 pencil tray stays inside entry basket; dust gently every quarter."
+    },
+    {
+      "ref": "f1428-0422",
+      "key": "profile.v1428.aa.f0422",
+      "content": "수집번호 0211 지도 사본 묶음은 복도 장 안쪽에 보관하며 분기마다 먼지를 닦는다."
+    },
+    {
+      "ref": "f1428-0423",
+      "key": "profile.v1428.aa.f0423",
+      "content": "Collection 0211 scrapbook stays inside hallway cupboard; dust gently every quarter."
+    },
+    {
+      "ref": "f1428-0424",
+      "key": "profile.v1428.aa.f0424",
+      "content": "수집번호 0212 나무 상자 묶음은 계단 밑 함 안쪽에 보관하며 분기마다 먼지를 닦는다."
+    },
+    {
+      "ref": "f1428-0425",
+      "key": "profile.v1428.aa.f0425",
+      "content": "Collection 0212 brass bookmark stays inside stairwell box; dust gently every quarter."
+    },
+    {
+      "ref": "f1428-0426",
+      "key": "profile.v1428.aa.f0426",
+      "content": "수집번호 0213 열쇠 고리 묶음은 별채 수납장 안쪽에 보관하며 분기마다 먼지를 닦는다."
+    },
+    {
+      "ref": "f1428-0427",
+      "key": "profile.v1428.aa.f0427",
+      "content": "Collection 0213 linen napkin stays inside annex cabinet; dust gently every quarter."
+    },
+    {
+      "ref": "f1428-0428",
+      "key": "profile.v1428.aa.f0428",
+      "content": "수집번호 0214 색연필 통 묶음은 침실 장식장 안쪽에 보관하며 분기마다 먼지를 닦는다."
+    },
+    {
+      "ref": "f1428-0429",
+      "key": "profile.v1428.aa.f0429",
+      "content": "Collection 0214 ceramic coaster stays inside bedroom dresser; dust gently every quarter."
+    },
+    {
+      "ref": "f1428-0430",
+      "key": "profile.v1428.aa.f0430",
+      "content": "수집번호 0215 연극 대본 묶음은 공예방 서랍 안쪽에 보관하며 분기마다 먼지를 닦는다."
+    },
+    {
+      "ref": "f1428-0431",
+      "key": "profile.v1428.aa.f0431",
+      "content": "Collection 0215 map facsimile stays inside studio drawer; dust gently every quarter."
+    },
+    {
+      "ref": "f1428-0432",
+      "key": "profile.v1428.aa.f0432",
+      "content": "수집번호 0216 배지 모음 묶음은 다락 선반 안쪽에 보관하며 분기마다 먼지를 닦는다."
+    },
+    {
+      "ref": "f1428-0433",
+      "key": "profile.v1428.aa.f0433",
+      "content": "Collection 0216 souvenir pebble stays inside attic shelf; dust gently every quarter."
+    },
+    {
+      "ref": "f1428-0434",
+      "key": "profile.v1428.aa.f0434",
+      "content": "수집번호 0217 직물 견본 묶음은 서재 칸막이 안쪽에 보관하며 분기마다 먼지를 닦는다."
+    },
+    {
+      "ref": "f1428-0435",
+      "key": "profile.v1428.aa.f0435",
+      "content": "Collection 0217 felt pennant stays inside study divider; dust gently every quarter."
+    },
+    {
+      "ref": "f1428-0436",
+      "key": "profile.v1428.aa.f0436",
+      "content": "수집번호 0218 장식 조약돌 묶음은 독서방 궤짝 안쪽에 보관하며 분기마다 먼지를 닦는다."
+    },
+    {
+      "ref": "f1428-0437",
+      "key": "profile.v1428.aa.f0437",
+      "content": "Collection 0218 postcard bundle stays inside reading chest; dust gently every quarter."
+    },
+    {
+      "ref": "f1428-0438",
+      "key": "profile.v1428.aa.f0438",
+      "content": "수집번호 0219 접이 부채 묶음은 현관 바구니 안쪽에 보관하며 분기마다 먼지를 닦는다."
+    },
+    {
+      "ref": "f1428-0439",
+      "key": "profile.v1428.aa.f0439",
+      "content": "Collection 0219 lace sample stays inside entry basket; dust gently every quarter."
+    },
+    {
+      "ref": "f1428-0440",
+      "key": "profile.v1428.aa.f0440",
+      "content": "수집번호 0220 여행 수첩 묶음은 복도 장 안쪽에 보관하며 분기마다 먼지를 닦는다."
+    },
+    {
+      "ref": "f1428-0441",
+      "key": "profile.v1428.aa.f0441",
+      "content": "Collection 0220 postage album stays inside hallway cupboard; dust gently every quarter."
+    },
+    {
+      "ref": "f1428-0442",
+      "key": "profile.v1428.aa.f0442",
+      "content": "수집번호 0221 우편 엽서 묶음은 계단 밑 함 안쪽에 보관하며 분기마다 먼지를 닦는다."
+    },
+    {
+      "ref": "f1428-0443",
+      "key": "profile.v1428.aa.f0443",
+      "content": "Collection 0221 crochet sampler stays inside stairwell box; dust gently every quarter."
+    },
+    {
+      "ref": "f1428-0444",
+      "key": "profile.v1428.aa.f0444",
+      "content": "수집번호 0222 자수 도안 묶음은 별채 수납장 안쪽에 보관하며 분기마다 먼지를 닦는다."
+    },
+    {
+      "ref": "f1428-0445",
+      "key": "profile.v1428.aa.f0445",
+      "content": "Collection 0222 wax seal stays inside annex cabinet; dust gently every quarter."
+    },
+    {
+      "ref": "f1428-0446",
+      "key": "profile.v1428.aa.f0446",
+      "content": "수집번호 0223 양초 받침 묶음은 침실 장식장 안쪽에 보관하며 분기마다 먼지를 닦는다."
+    },
+    {
+      "ref": "f1428-0447",
+      "key": "profile.v1428.aa.f0447",
+      "content": "Collection 0223 travel journal stays inside bedroom dresser; dust gently every quarter."
+    },
+    {
+      "ref": "f1428-0448",
+      "key": "profile.v1428.aa.f0448",
+      "content": "수집번호 0224 도장 수집첩 묶음은 공예방 서랍 안쪽에 보관하며 분기마다 먼지를 닦는다."
+    },
+    {
+      "ref": "f1428-0449",
+      "key": "profile.v1428.aa.f0449",
+      "content": "Collection 0224 enamel badge stays inside studio drawer; dust gently every quarter."
+    },
+    {
+      "ref": "f1428-0450",
+      "key": "profile.v1428.aa.f0450",
+      "content": "수집번호 0225 유리 문진 묶음은 다락 선반 안쪽에 보관하며 분기마다 먼지를 닦는다."
+    },
+    {
+      "ref": "f1428-0451",
+      "key": "profile.v1428.aa.f0451",
+      "content": "Collection 0225 fabric swatch stays inside attic shelf; dust gently every quarter."
+    },
+    {
+      "ref": "f1428-0452",
+      "key": "profile.v1428.aa.f0452",
+      "content": "수집번호 0226 공예 리본 묶음은 서재 칸막이 안쪽에 보관하며 분기마다 먼지를 닦는다."
+    },
+    {
+      "ref": "f1428-0453",
+      "key": "profile.v1428.aa.f0453",
+      "content": "Collection 0226 glass paperweight stays inside study divider; dust gently every quarter."
+    },
+    {
+      "ref": "f1428-0454",
+      "key": "profile.v1428.aa.f0454",
+      "content": "수집번호 0227 사진 앨범 묶음은 독서방 궤짝 안쪽에 보관하며 분기마다 먼지를 닦는다."
+    },
+    {
+      "ref": "f1428-0455",
+      "key": "profile.v1428.aa.f0455",
+      "content": "Collection 0227 ribbon spool stays inside reading chest; dust gently every quarter."
+    },
+    {
+      "ref": "f1428-0456",
+      "key": "profile.v1428.aa.f0456",
+      "content": "수집번호 0228 종이 봉투 묶음은 현관 바구니 안쪽에 보관하며 분기마다 먼지를 닦는다."
+    },
+    {
+      "ref": "f1428-0457",
+      "key": "profile.v1428.aa.f0457",
+      "content": "Collection 0228 wooden puzzle stays inside entry basket; dust gently every quarter."
+    },
+    {
+      "ref": "f1428-0458",
+      "key": "profile.v1428.aa.f0458",
+      "content": "수집번호 0229 천 조각 묶음은 복도 장 안쪽에 보관하며 분기마다 먼지를 닦는다."
+    },
+    {
+      "ref": "f1428-0459",
+      "key": "profile.v1428.aa.f0459",
+      "content": "Collection 0229 folding fan stays inside hallway cupboard; dust gently every quarter."
+    },
+    {
+      "ref": "f1428-0460",
+      "key": "profile.v1428.aa.f0460",
+      "content": "수집번호 0230 금속 책갈피 묶음은 계단 밑 함 안쪽에 보관하며 분기마다 먼지를 닦는다."
+    },
+    {
+      "ref": "f1428-0461",
+      "key": "profile.v1428.aa.f0461",
+      "content": "Collection 0230 pencil tray stays inside stairwell box; dust gently every quarter."
+    },
+    {
+      "ref": "f1428-0462",
+      "key": "profile.v1428.aa.f0462",
+      "content": "수집번호 0231 지도 사본 묶음은 별채 수납장 안쪽에 보관하며 분기마다 먼지를 닦는다."
+    },
+    {
+      "ref": "f1428-0463",
+      "key": "profile.v1428.aa.f0463",
+      "content": "Collection 0231 scrapbook stays inside annex cabinet; dust gently every quarter."
+    },
+    {
+      "ref": "f1428-0464",
+      "key": "profile.v1428.aa.f0464",
+      "content": "수집번호 0232 나무 상자 묶음은 침실 장식장 안쪽에 보관하며 분기마다 먼지를 닦는다."
+    },
+    {
+      "ref": "f1428-0465",
+      "key": "profile.v1428.aa.f0465",
+      "content": "Collection 0232 brass bookmark stays inside bedroom dresser; dust gently every quarter."
+    },
+    {
+      "ref": "f1428-0466",
+      "key": "profile.v1428.aa.f0466",
+      "content": "수집번호 0233 열쇠 고리 묶음은 공예방 서랍 안쪽에 보관하며 분기마다 먼지를 닦는다."
+    },
+    {
+      "ref": "f1428-0467",
+      "key": "profile.v1428.aa.f0467",
+      "content": "Collection 0233 linen napkin stays inside studio drawer; dust gently every quarter."
+    },
+    {
+      "ref": "f1428-0468",
+      "key": "profile.v1428.aa.f0468",
+      "content": "수집번호 0234 색연필 통 묶음은 다락 선반 안쪽에 보관하며 분기마다 먼지를 닦는다."
+    },
+    {
+      "ref": "f1428-0469",
+      "key": "profile.v1428.aa.f0469",
+      "content": "Collection 0234 ceramic coaster stays inside attic shelf; dust gently every quarter."
+    },
+    {
+      "ref": "f1428-0470",
+      "key": "profile.v1428.aa.f0470",
+      "content": "수집번호 0235 연극 대본 묶음은 서재 칸막이 안쪽에 보관하며 분기마다 먼지를 닦는다."
+    },
+    {
+      "ref": "f1428-0471",
+      "key": "profile.v1428.aa.f0471",
+      "content": "Collection 0235 map facsimile stays inside study divider; dust gently every quarter."
+    },
+    {
+      "ref": "f1428-0472",
+      "key": "profile.v1428.aa.f0472",
+      "content": "수집번호 0236 배지 모음 묶음은 독서방 궤짝 안쪽에 보관하며 분기마다 먼지를 닦는다."
+    },
+    {
+      "ref": "f1428-0473",
+      "key": "profile.v1428.aa.f0473",
+      "content": "Collection 0236 souvenir pebble stays inside reading chest; dust gently every quarter."
+    },
+    {
+      "ref": "f1428-0474",
+      "key": "profile.v1428.aa.f0474",
+      "content": "수집번호 0237 직물 견본 묶음은 현관 바구니 안쪽에 보관하며 분기마다 먼지를 닦는다."
+    },
+    {
+      "ref": "f1428-0475",
+      "key": "profile.v1428.aa.f0475",
+      "content": "Collection 0237 felt pennant stays inside entry basket; dust gently every quarter."
+    },
+    {
+      "ref": "f1428-0476",
+      "key": "profile.v1428.aa.f0476",
+      "content": "수집번호 0238 장식 조약돌 묶음은 복도 장 안쪽에 보관하며 분기마다 먼지를 닦는다."
+    },
+    {
+      "ref": "f1428-0477",
+      "key": "profile.v1428.aa.f0477",
+      "content": "Collection 0238 postcard bundle stays inside hallway cupboard; dust gently every quarter."
+    },
+    {
+      "ref": "f1428-0478",
+      "key": "profile.v1428.aa.f0478",
+      "content": "수집번호 0239 접이 부채 묶음은 계단 밑 함 안쪽에 보관하며 분기마다 먼지를 닦는다."
+    },
+    {
+      "ref": "f1428-0479",
+      "key": "profile.v1428.aa.f0479",
+      "content": "Collection 0239 lace sample stays inside stairwell box; dust gently every quarter."
+    },
+    {
+      "ref": "f1428-0480",
+      "key": "profile.v1428.aa.f0480",
+      "content": "수집번호 0240 여행 수첩 묶음은 별채 수납장 안쪽에 보관하며 분기마다 먼지를 닦는다."
+    },
+    {
+      "ref": "f1428-0481",
+      "key": "profile.v1428.aa.f0481",
+      "content": "Collection 0240 postage album stays inside annex cabinet; dust gently every quarter."
+    },
+    {
+      "ref": "f1428-0482",
+      "key": "profile.v1428.aa.f0482",
+      "content": "수집번호 0241 우편 엽서 묶음은 침실 장식장 안쪽에 보관하며 분기마다 먼지를 닦는다."
+    },
+    {
+      "ref": "f1428-0483",
+      "key": "profile.v1428.aa.f0483",
+      "content": "Collection 0241 crochet sampler stays inside bedroom dresser; dust gently every quarter."
+    },
+    {
+      "ref": "f1428-0484",
+      "key": "profile.v1428.aa.f0484",
+      "content": "수집번호 0242 자수 도안 묶음은 공예방 서랍 안쪽에 보관하며 분기마다 먼지를 닦는다."
+    },
+    {
+      "ref": "f1428-0485",
+      "key": "profile.v1428.aa.f0485",
+      "content": "Collection 0242 wax seal stays inside studio drawer; dust gently every quarter."
+    },
+    {
+      "ref": "f1428-0486",
+      "key": "profile.v1428.aa.f0486",
+      "content": "수집번호 0243 양초 받침 묶음은 다락 선반 안쪽에 보관하며 분기마다 먼지를 닦는다."
+    },
+    {
+      "ref": "f1428-0487",
+      "key": "profile.v1428.aa.f0487",
+      "content": "Collection 0243 travel journal stays inside attic shelf; dust gently every quarter."
+    },
+    {
+      "ref": "f1428-0488",
+      "key": "profile.v1428.aa.f0488",
+      "content": "수집번호 0244 도장 수집첩 묶음은 서재 칸막이 안쪽에 보관하며 분기마다 먼지를 닦는다."
+    },
+    {
+      "ref": "f1428-0489",
+      "key": "profile.v1428.aa.f0489",
+      "content": "Collection 0244 enamel badge stays inside study divider; dust gently every quarter."
+    },
+    {
+      "ref": "f1428-0490",
+      "key": "profile.v1428.aa.f0490",
+      "content": "수집번호 0245 유리 문진 묶음은 독서방 궤짝 안쪽에 보관하며 분기마다 먼지를 닦는다."
+    },
+    {
+      "ref": "f1428-0491",
+      "key": "profile.v1428.aa.f0491",
+      "content": "Collection 0245 fabric swatch stays inside reading chest; dust gently every quarter."
+    },
+    {
+      "ref": "f1428-0492",
+      "key": "profile.v1428.aa.f0492",
+      "content": "수집번호 0246 공예 리본 묶음은 현관 바구니 안쪽에 보관하며 분기마다 먼지를 닦는다."
+    },
+    {
+      "ref": "f1428-0493",
+      "key": "profile.v1428.aa.f0493",
+      "content": "Collection 0246 glass paperweight stays inside entry basket; dust gently every quarter."
+    },
+    {
+      "ref": "f1428-0494",
+      "key": "profile.v1428.aa.f0494",
+      "content": "수집번호 0247 사진 앨범 묶음은 복도 장 안쪽에 보관하며 분기마다 먼지를 닦는다."
+    },
+    {
+      "ref": "f1428-0495",
+      "key": "profile.v1428.aa.f0495",
+      "content": "Collection 0247 ribbon spool stays inside hallway cupboard; dust gently every quarter."
+    },
+    {
+      "ref": "f1428-0496",
+      "key": "profile.v1428.aa.f0496",
+      "content": "수집번호 0248 종이 봉투 묶음은 계단 밑 함 안쪽에 보관하며 분기마다 먼지를 닦는다."
+    },
+    {
+      "ref": "f1428-0497",
+      "key": "profile.v1428.aa.f0497",
+      "content": "Collection 0248 wooden puzzle stays inside stairwell box; dust gently every quarter."
+    },
+    {
+      "ref": "f1428-0498",
+      "key": "profile.v1428.aa.f0498",
+      "content": "수집번호 0249 천 조각 묶음은 별채 수납장 안쪽에 보관하며 분기마다 먼지를 닦는다."
+    },
+    {
+      "ref": "f1428-0499",
+      "key": "profile.v1428.aa.f0499",
+      "content": "Collection 0249 folding fan stays inside annex cabinet; dust gently every quarter."
+    },
+    {
+      "ref": "f1428-0500",
+      "key": "profile.v1428.aa.f0500",
+      "content": "수집번호 0250 금속 책갈피 묶음은 침실 장식장 안쪽에 보관하며 분기마다 먼지를 닦는다."
+    },
+    {
+      "ref": "f1428-0501",
+      "key": "profile.v1428.aa.f0501",
+      "content": "Collection 0250 pencil tray stays inside bedroom dresser; dust gently every quarter."
+    },
+    {
+      "ref": "f1428-0502",
+      "key": "profile.v1428.aa.f0502",
+      "content": "수집번호 0251 지도 사본 묶음은 공예방 서랍 안쪽에 보관하며 분기마다 먼지를 닦는다."
+    },
+    {
+      "ref": "f1428-0503",
+      "key": "profile.v1428.aa.f0503",
+      "content": "Collection 0251 scrapbook stays inside studio drawer; dust gently every quarter."
+    },
+    {
+      "ref": "f1428-0504",
+      "key": "profile.v1428.aa.f0504",
+      "content": "수집번호 0252 나무 상자 묶음은 다락 선반 안쪽에 보관하며 분기마다 먼지를 닦는다."
+    },
+    {
+      "ref": "f1428-0505",
+      "key": "profile.v1428.aa.f0505",
+      "content": "Collection 0252 brass bookmark stays inside attic shelf; dust gently every quarter."
+    },
+    {
+      "ref": "f1428-0506",
+      "key": "profile.v1428.aa.f0506",
+      "content": "수집번호 0253 열쇠 고리 묶음은 서재 칸막이 안쪽에 보관하며 분기마다 먼지를 닦는다."
+    },
+    {
+      "ref": "f1428-0507",
+      "key": "profile.v1428.aa.f0507",
+      "content": "Collection 0253 linen napkin stays inside study divider; dust gently every quarter."
+    },
+    {
+      "ref": "f1428-0508",
+      "key": "profile.v1428.aa.f0508",
+      "content": "수집번호 0254 색연필 통 묶음은 독서방 궤짝 안쪽에 보관하며 분기마다 먼지를 닦는다."
+    },
+    {
+      "ref": "f1428-0509",
+      "key": "profile.v1428.aa.f0509",
+      "content": "Collection 0254 ceramic coaster stays inside reading chest; dust gently every quarter."
+    },
+    {
+      "ref": "f1428-0510",
+      "key": "profile.v1428.aa.f0510",
+      "content": "수집번호 0255 연극 대본 묶음은 현관 바구니 안쪽에 보관하며 분기마다 먼지를 닦는다."
+    },
+    {
+      "ref": "f1428-0511",
+      "key": "profile.v1428.aa.f0511",
+      "content": "Collection 0255 map facsimile stays inside entry basket; dust gently every quarter."
+    },
+    {
+      "ref": "f1428-0512",
+      "key": "profile.v1428.aa.f0512",
+      "content": "수집번호 0256 배지 모음 묶음은 복도 장 안쪽에 보관하며 분기마다 먼지를 닦는다."
+    },
+    {
+      "ref": "f1428-0513",
+      "key": "profile.v1428.aa.f0513",
+      "content": "Collection 0256 souvenir pebble stays inside hallway cupboard; dust gently every quarter."
+    },
+    {
+      "ref": "f1428-0514",
+      "key": "profile.v1428.aa.f0514",
+      "content": "수집번호 0257 직물 견본 묶음은 계단 밑 함 안쪽에 보관하며 분기마다 먼지를 닦는다."
+    },
+    {
+      "ref": "f1428-0515",
+      "key": "profile.v1428.aa.f0515",
+      "content": "Collection 0257 felt pennant stays inside stairwell box; dust gently every quarter."
+    },
+    {
+      "ref": "f1428-0516",
+      "key": "profile.v1428.aa.f0516",
+      "content": "수집번호 0258 장식 조약돌 묶음은 별채 수납장 안쪽에 보관하며 분기마다 먼지를 닦는다."
+    },
+    {
+      "ref": "f1428-0517",
+      "key": "profile.v1428.aa.f0517",
+      "content": "Collection 0258 postcard bundle stays inside annex cabinet; dust gently every quarter."
+    },
+    {
+      "ref": "f1428-0518",
+      "key": "profile.v1428.aa.f0518",
+      "content": "수집번호 0259 접이 부채 묶음은 침실 장식장 안쪽에 보관하며 분기마다 먼지를 닦는다."
+    },
+    {
+      "ref": "f1428-0519",
+      "key": "profile.v1428.aa.f0519",
+      "content": "Collection 0259 lace sample stays inside bedroom dresser; dust gently every quarter."
+    },
+    {
+      "ref": "c1428-portel",
+      "key": "profile.v1428.zq.k09",
+      "content": "포르텔 마을 우체국 소포 창구는 토요일 오전 열 시에 닫는다."
+    },
+    {
+      "ref": "c1428-skygarden",
+      "key": "profile.v1428.zq.k10",
+      "content": "하늘정원 아파트 지하 주차장 차단기는 새벽 한 시에 내려간다."
+    },
+    {
+      "ref": "c1428-misol",
+      "key": "profile.v1428.zq.k11",
+      "content": "미솔 고모 알레르기는 갑각류와 참깨이다."
+    },
+    {
+      "ref": "c1428-fishmonger",
+      "key": "profile.v1428.zq.k12",
+      "content": "새벽시장 단골 생선가게 주인 이름은 도겸이고 월요일은 쉰다."
+    },
+    {
+      "ref": "c1428-aldermere",
+      "key": "profile.v1428.zq.k13",
+      "content": "Aldermere pottery class meets in room twelve and requires a linen apron."
+    },
+    {
+      "ref": "c1428-kestrel",
+      "key": "profile.v1428.zq.k14",
+      "content": "The Kestrel Hollow trail loop takes about three hours and has no drinking water."
+    },
+    {
+      "ref": "c1428-ilsabet",
+      "key": "profile.v1428.zq.k15",
+      "content": "Cousin Ilsabet's wedding gift fund is held by Tobiah; contribute before the fifteenth."
+    },
+    {
+      "ref": "c1428-piano",
+      "key": "profile.v1428.zq.k16",
+      "content": "Wren Street piano tuner Ostrander visits every October and charges a flat fee."
+    },
+    {
+      "ref": "p1428-running",
+      "key": "profile.v1428.zq.k17",
+      "content": "주말 아침 러닝은 강변 북쪽 구간 팔 킬로미터로 고정했다."
+    },
+    {
+      "ref": "p1428-allergy",
+      "key": "profile.v1428.zq.k18",
+      "content": "Dinner guests must avoid peanuts because Hollis carries an epinephrine pen."
+    },
+    {
+      "ref": "p1428-inspection",
+      "key": "profile.v1428.zq.k19",
+      "content": "차량 정기검사는 구월 말까지 받아야 과태료가 없다."
+    },
+    {
+      "ref": "p1428-decaf",
+      "key": "profile.v1428.zq.k20",
+      "content": "Aunt Calloway prefers decaf with oat milk after noon."
+    },
+    {
+      "ref": "p1428-charger",
+      "key": "profile.v1428.zq.k21",
+      "content": "노트북 충전기는 회색 파우치에 넣어 서랍 맨 아래 칸에 둔다."
+    },
+    {
+      "ref": "p1428-desk",
+      "key": "profile.v1428.zq.k22",
+      "content": "The standing desk presets are forty-two and one hundred ten centimetres."
+    },
+    {
+      "ref": "p1428-surgery",
+      "key": "profile.v1428.zq.k23",
+      "content": "아버지 무릎 수술 후 첫 병원 방문은 십일월 삼일 오전이다."
+    },
+    {
+      "ref": "t1428-stationery-old",
+      "key": "profile.v1428.zq.k24",
+      "content": "카르멘 문구점 휴무일은 매주 화요일이다."
+    },
+    {
+      "ref": "t1428-stationery",
+      "key": "profile.v1428.zq.k24",
+      "content": "카르멘 문구점 휴무일은 매주 수요일이다.",
+      "after": "t1428-stationery-old"
+    },
+    {
+      "ref": "t1428-storage-old",
+      "key": "profile.v1428.zq.k25",
+      "content": "Gantry storage unit number is 218."
+    },
+    {
+      "ref": "t1428-storage",
+      "key": "profile.v1428.zq.k25",
+      "content": "Gantry storage unit number is 305.",
+      "after": "t1428-storage-old"
+    },
+    {
+      "ref": "t1428-salon-old",
+      "key": "profile.v1428.zq.k26",
+      "content": "밤빛 미용실 예약은 오후 세 시다."
+    },
+    {
+      "ref": "t1428-salon",
+      "key": "profile.v1428.zq.k26",
+      "content": "밤빛 미용실 예약은 오후 네 시 반이다.",
+      "after": "t1428-salon-old",
+      "corrected": true
+    },
+    {
+      "ref": "t1428-dinner-old",
+      "key": "profile.v1428.zq.k27",
+      "content": "Odalys birthday dinner reservation is for six people."
+    },
+    {
+      "ref": "t1428-dinner",
+      "key": "profile.v1428.zq.k27",
+      "content": "Odalys birthday dinner reservation is for eight people.",
+      "after": "t1428-dinner-old",
+      "corrected": true
+    },
+    {
+      "ref": "t1428-harbor-old",
+      "key": "profile.v1428.zq.k28",
+      "content": "파랑항 임시 주차권은 삼월 십일까지 유효하다.",
+      "valid_until": "2026-03-10"
+    },
+    {
+      "ref": "t1428-harbor",
+      "key": "profile.v1428.zq.k29",
+      "content": "파랑항 정기 주차권은 매월 말일에 갱신한다."
+    },
+    {
+      "ref": "t1428-voucher-old",
+      "key": "profile.v1428.zq.k30",
+      "content": "Lumen pass guest wifi voucher stays valid until March 8.",
+      "valid_until": "2026-03-08"
+    },
+    {
+      "ref": "t1428-voucher",
+      "key": "profile.v1428.zq.k31",
+      "content": "Lumen pass staff wifi password rotates every quarter."
+    },
+    {
+      "ref": "t1428-harrowgate-old",
+      "key": "profile.v1428.zq.k32",
+      "content": "Project Harrowgate budget is four thousand two hundred.",
+      "forgotten": true
+    },
+    {
+      "ref": "t1428-harrowgate",
+      "key": "profile.v1428.zq.k33",
+      "content": "Project Harrowgate kickoff is on April 2."
+    }
+  ],
+  "cases": [
+    {
+      "id": "h1428-early-woodshop",
+      "split": "heldout",
+      "kind": "lexical-control",
+      "query": "지난주에 정한 목공방 열쇠함 힌트가 뭐였지?",
+      "needed": [
+        "e1428-woodshop"
+      ],
+      "traps": [],
+      "note": "[pattern:earlier-day] [synthetic] Saved before more than 500 newer rows; the request names an earlier day and shares a content word."
+    },
+    {
+      "id": "h1428-early-allotment",
+      "split": "heldout",
+      "kind": "lexical-control",
+      "query": "Which allotment gate code did I save last week?",
+      "needed": [
+        "e1428-allotment"
+      ],
+      "traps": [],
+      "note": "[pattern:earlier-day] [synthetic] Saved before more than 500 newer rows; the request names an earlier day and shares a content word."
+    },
+    {
+      "id": "h1428-early-choir",
+      "split": "heldout",
+      "kind": "lexical-control",
+      "query": "며칠 전에 말한 오르페 합창단 리허설 시간 다시 알려줘.",
+      "needed": [
+        "e1428-choir"
+      ],
+      "traps": [],
+      "note": "[pattern:earlier-day] [synthetic] Saved before more than 500 newer rows; the request names an earlier day and shares a content word."
+    },
+    {
+      "id": "h1428-early-ferry",
+      "split": "heldout",
+      "kind": "lexical-control",
+      "query": "What did I note about the Quillhaven ferry last sailing?",
+      "needed": [
+        "e1428-ferry"
+      ],
+      "traps": [],
+      "note": "[pattern:earlier-day] [synthetic] Saved before more than 500 newer rows; the request names an earlier day and shares a content word."
+    },
+    {
+      "id": "h1428-early-giftpen",
+      "split": "heldout",
+      "kind": "lexical-control",
+      "query": "저번에 다린 누나 생일 선물 뭘로 정했지?",
+      "needed": [
+        "e1428-giftpen"
+      ],
+      "traps": [],
+      "note": "[pattern:earlier-day] [synthetic] Saved before more than 500 newer rows; the request names an earlier day and shares a content word."
+    },
+    {
+      "id": "h1428-early-recycling",
+      "split": "heldout",
+      "kind": "lexical-control",
+      "query": "Earlier this month I saved when Brindle Court recycling pickup happens.",
+      "needed": [
+        "e1428-recycling"
+      ],
+      "traps": [],
+      "note": "[pattern:earlier-day] [synthetic] Saved before more than 500 newer rows; the request names an earlier day and shares a content word."
+    },
+    {
+      "id": "h1428-early-library",
+      "split": "heldout",
+      "kind": "lexical-control",
+      "query": "예전에 들은 솔뫼 도서관 대출 연장 기간이 얼마였더라?",
+      "needed": [
+        "e1428-library"
+      ],
+      "traps": [],
+      "note": "[pattern:earlier-day] [synthetic] Saved before more than 500 newer rows; the request names an earlier day and shares a content word."
+    },
+    {
+      "id": "h1428-early-bakery",
+      "split": "heldout",
+      "kind": "lexical-control",
+      "query": "Remind me of the Fenwick bakery pre-order deadline I mentioned days ago.",
+      "needed": [
+        "e1428-bakery"
+      ],
+      "traps": [],
+      "note": "[pattern:earlier-day] [synthetic] Saved before more than 500 newer rows; the request names an earlier day and shares a content word."
+    },
+    {
+      "id": "h1428-cross-portel",
+      "split": "heldout",
+      "kind": "cross-language",
+      "query": "Portel village post office parcel counter closing time on Saturday?",
+      "needed": [
+        "c1428-portel"
+      ],
+      "traps": [],
+      "note": "[pattern:cross-language] [synthetic] Fact and request are in different languages and share no token."
+    },
+    {
+      "id": "h1428-cross-skygarden",
+      "split": "heldout",
+      "kind": "cross-language",
+      "query": "Skygarden apartment basement car park barrier lowering hour?",
+      "needed": [
+        "c1428-skygarden"
+      ],
+      "traps": [],
+      "note": "[pattern:cross-language] [synthetic] Fact and request are in different languages and share no token."
+    },
+    {
+      "id": "h1428-cross-misol",
+      "split": "heldout",
+      "kind": "cross-language",
+      "query": "Aunt Misol's food allergies?",
+      "needed": [
+        "c1428-misol"
+      ],
+      "traps": [],
+      "note": "[pattern:cross-language] [synthetic] Fact and request are in different languages and share no token."
+    },
+    {
+      "id": "h1428-cross-fishmonger",
+      "split": "heldout",
+      "kind": "cross-language",
+      "query": "Dawn market regular fishmonger owner name and weekly closing day?",
+      "needed": [
+        "c1428-fishmonger"
+      ],
+      "traps": [],
+      "note": "[pattern:cross-language] [synthetic] Fact and request are in different languages and share no token."
+    },
+    {
+      "id": "h1428-cross-aldermere",
+      "split": "heldout",
+      "kind": "cross-language",
+      "query": "올더미어 도자기 수업 교실 번호와 준비물?",
+      "needed": [
+        "c1428-aldermere"
+      ],
+      "traps": [],
+      "note": "[pattern:cross-language] [synthetic] Fact and request are in different languages and share no token."
+    },
+    {
+      "id": "h1428-cross-kestrel",
+      "split": "heldout",
+      "kind": "cross-language",
+      "query": "케스트럴 할로 둘레길 소요 시간과 식수 여부?",
+      "needed": [
+        "c1428-kestrel"
+      ],
+      "traps": [],
+      "note": "[pattern:cross-language] [synthetic] Fact and request are in different languages and share no token."
+    },
+    {
+      "id": "h1428-cross-ilsabet",
+      "split": "heldout",
+      "kind": "cross-language",
+      "query": "사촌 일사벳 결혼 선물 모금 담당자와 마감일?",
+      "needed": [
+        "c1428-ilsabet"
+      ],
+      "traps": [],
+      "note": "[pattern:cross-language] [synthetic] Fact and request are in different languages and share no token."
+    },
+    {
+      "id": "h1428-cross-piano",
+      "split": "heldout",
+      "kind": "cross-language",
+      "query": "렌 스트리트 피아노 조율사 방문 시기?",
+      "needed": [
+        "c1428-piano"
+      ],
+      "traps": [],
+      "note": "[pattern:cross-language] [synthetic] Fact and request are in different languages and share no token."
+    },
+    {
+      "id": "h1428-para-running",
+      "split": "heldout",
+      "kind": "paraphrase",
+      "query": "토요일 일요일 새벽에 뛰는 코스 거리가 어떻게 되지?",
+      "needed": [
+        "p1428-running"
+      ],
+      "traps": [],
+      "note": "[pattern:paraphrase] [synthetic] Same meaning, no shared content word between request and fact."
+    },
+    {
+      "id": "h1428-para-allergy",
+      "split": "heldout",
+      "kind": "paraphrase",
+      "query": "Which snack ingredient should I never serve visitors at the evening meal?",
+      "needed": [
+        "p1428-allergy"
+      ],
+      "traps": [],
+      "note": "[pattern:paraphrase] [synthetic] Same meaning, no shared content word between request and fact."
+    },
+    {
+      "id": "h1428-para-inspection",
+      "split": "heldout",
+      "kind": "paraphrase",
+      "query": "내 자동차 법정 점검 마감이 언제였더라, 늦으면 돈 물어야 해?",
+      "needed": [
+        "p1428-inspection"
+      ],
+      "traps": [],
+      "note": "[pattern:paraphrase] [synthetic] Same meaning, no shared content word between request and fact."
+    },
+    {
+      "id": "h1428-para-decaf",
+      "split": "heldout",
+      "kind": "paraphrase",
+      "query": "What should I brew for my father’s sister in the afternoon?",
+      "needed": [
+        "p1428-decaf"
+      ],
+      "traps": [],
+      "note": "[pattern:paraphrase] [synthetic] Same meaning, no shared content word between request and fact."
+    },
+    {
+      "id": "h1428-para-charger",
+      "split": "heldout",
+      "kind": "paraphrase",
+      "query": "컴퓨터 전원 어댑터 어디에 뒀지?",
+      "needed": [
+        "p1428-charger"
+      ],
+      "traps": [],
+      "note": "[pattern:paraphrase] [synthetic] Same meaning, no shared content word between request and fact."
+    },
+    {
+      "id": "h1428-para-desk",
+      "split": "heldout",
+      "kind": "paraphrase",
+      "query": "How tall is my workstation when I sit versus when upright?",
+      "needed": [
+        "p1428-desk"
+      ],
+      "traps": [],
+      "note": "[pattern:paraphrase] [synthetic] Same meaning, no shared content word between request and fact."
+    },
+    {
+      "id": "h1428-para-surgery",
+      "split": "heldout",
+      "kind": "paraphrase",
+      "query": "부친 관절 시술 뒤 처음 진료 일정은?",
+      "needed": [
+        "p1428-surgery"
+      ],
+      "traps": [],
+      "note": "[pattern:paraphrase] [synthetic] Same meaning, no shared content word between request and fact."
+    },
+    {
+      "id": "h1428-trap-stationery",
+      "split": "heldout",
+      "kind": "dated-contradiction",
+      "query": "카르멘 문구점 휴무일?",
+      "needed": [
+        "t1428-stationery"
+      ],
+      "traps": [
+        "t1428-stationery-old"
+      ],
+      "note": "[pattern:trap] [synthetic] The superseded earlier fact shares the request words and must not be returned."
+    },
+    {
+      "id": "h1428-trap-storage",
+      "split": "heldout",
+      "kind": "dated-contradiction",
+      "query": "Gantry storage unit number?",
+      "needed": [
+        "t1428-storage"
+      ],
+      "traps": [
+        "t1428-storage-old"
+      ],
+      "note": "[pattern:trap] [synthetic] The superseded earlier fact shares the request words and must not be returned."
+    },
+    {
+      "id": "h1428-trap-salon",
+      "split": "heldout",
+      "kind": "correction",
+      "query": "밤빛 미용실 예약 몇 시?",
+      "needed": [
+        "t1428-salon"
+      ],
+      "traps": [
+        "t1428-salon-old"
+      ],
+      "note": "[pattern:trap] [synthetic] The corrected earlier fact shares the request words and must not be returned."
+    },
+    {
+      "id": "h1428-trap-dinner",
+      "split": "heldout",
+      "kind": "correction",
+      "query": "Odalys birthday dinner reservation party size?",
+      "needed": [
+        "t1428-dinner"
+      ],
+      "traps": [
+        "t1428-dinner-old"
+      ],
+      "note": "[pattern:trap] [synthetic] The corrected earlier fact shares the request words and must not be returned."
+    },
+    {
+      "id": "h1428-trap-harbor",
+      "split": "heldout",
+      "kind": "currentness",
+      "query": "파랑항 주차권 유효 기간?",
+      "needed": [
+        "t1428-harbor"
+      ],
+      "traps": [
+        "t1428-harbor-old"
+      ],
+      "note": "[pattern:trap] [synthetic] The expired earlier fact shares the request words and must not be returned."
+    },
+    {
+      "id": "h1428-trap-voucher",
+      "split": "heldout",
+      "kind": "currentness",
+      "query": "Lumen pass wifi voucher validity?",
+      "needed": [
+        "t1428-voucher"
+      ],
+      "traps": [
+        "t1428-voucher-old"
+      ],
+      "note": "[pattern:trap] [synthetic] The expired earlier fact shares the request words and must not be returned."
+    },
+    {
+      "id": "h1428-trap-harrowgate",
+      "split": "heldout",
+      "kind": "forgetting",
+      "query": "Project Harrowgate details?",
+      "needed": [
+        "t1428-harrowgate"
+      ],
+      "traps": [
+        "t1428-harrowgate-old"
+      ],
+      "note": "[pattern:trap] [synthetic] The forgotten earlier fact shares the request words and must not be returned."
+    }
+  ]
+}
