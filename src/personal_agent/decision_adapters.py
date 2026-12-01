@@ -52,7 +52,7 @@ import subprocess
 import tempfile
 import time
 
-from .bounded_execution import (ExecutionError, bounded_run, classify_failure, cli_metadata, failure_details, is_not_signed_in, is_usage_limited,  # noqa: F401
+from .bounded_execution import (ExecutionError, bounded_run, classify_failure, cli_metadata, failure_details, model_turn_observed, is_not_signed_in, is_usage_limited,  # noqa: F401
                                 jsonl_lines,
                                 kill_process_group, strict_launch_arguments, unsupported_model)
 from .decision import (DECISION_SYSTEM, MAX_CONTEXT_CHARS, NO_CANDIDATE, OUTCOME_CANCELLED,
@@ -458,8 +458,9 @@ class SubscriptionCliDecisionEngine(SchemaDecisionEngine):
         stderr = getattr(completed, 'stderr', '') or ''
         observed = cli_metadata(self.engine_id, stdout).get('reported_model') or ''
         identity_seen = DecisionConfidence(observed_model=observed, **identity)
-        # #1425: the CLI's own output shows a model turn when it reports the model that answered.
-        turn_seen = DELIVERY_RECEIVED if observed else DELIVERY_UNKNOWN
+        # #1425: received only when the output shows the model answered (``model_turn_observed``),
+        # never on an init record or a model name alone.
+        turn_seen = DELIVERY_RECEIVED if model_turn_observed(self.engine_id, stdout) else DELIVERY_UNKNOWN
         if completed.returncode != 0:
             status, reason = failure_details(self.engine_id, stdout, stderr)
             self.refused_model = unsupported_model(self.engine_id, (choice or (self.model,))[0], reason, stderr)

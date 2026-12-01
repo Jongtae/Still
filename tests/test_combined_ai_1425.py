@@ -372,6 +372,47 @@ class Delivery(unittest.TestCase):
             raise subprocess.TimeoutExpired(argv, 1)
         self.assertEqual(delivery(timeout), 'unknown')
 
+    # The CLIs' own records (Claude Code stream-json, Codex exec --json ThreadEvents).
+    CLAUDE_INIT = {'type': 'system', 'subtype': 'init', 'model': 'claude-fixture', 'session_id': 's'}
+    CLAUDE_ASSISTANT = {'type': 'assistant', 'message': {'model': 'claude-fixture', 'role': 'assistant',
+                                                         'content': [{'type': 'text', 'text': 'thinking it over'}]}}
+    CLAUDE_ERROR = {'type': 'result', 'subtype': 'error_during_execution', 'is_error': True,
+                    'result': 'API Error: Connection error.'}
+    CODEX_START = [{'type': 'thread.started', 'thread_id': 't'}, {'type': 'turn.started'}]
+    CODEX_REASONING = {'type': 'item.completed', 'item': {'id': 'i', 'type': 'reasoning', 'text': 'considering'}}
+    CODEX_ERROR = {'type': 'error', 'message': 'stream disconnected before completion'}
+
+    def cli_delivery(self, engine_id, records):
+        import types
+        from personal_agent.decision_adapters import SubscriptionCliDecisionEngine
+        from test_decision_routes import PLAN, CliRunner, cli_adapter
+        stdout = '\n'.join(json.dumps(record) for record in records)
+        audit = []
+        with tempfile.TemporaryDirectory() as root:
+            runner = CliRunner(fail=lambda engine, argv: types.SimpleNamespace(returncode=1, stdout=stdout, stderr='crashed'))
+            options = {'codex_disabled_features': PLAN} if engine_id == 'codex' else {}
+            SubscriptionCliDecisionEngine(cli_adapter(runner, root), engine_id, audit=audit.append,
+                                          **options).judge(self.context(), 'q?')
+        return audit[-1]['delivery']
+
+    def test_an_init_record_before_a_connection_failure_is_unknown_never_received(self):
+        self.assertEqual(self.cli_delivery('claude-code', [self.CLAUDE_INIT, self.CLAUDE_ERROR]), 'unknown',
+                         'the init record names a model but nothing was answered')
+        self.assertEqual(self.cli_delivery('codex', [*self.CODEX_START, self.CODEX_ERROR]), 'unknown')
+
+    def test_a_model_turn_before_a_crash_is_received(self):
+        self.assertEqual(self.cli_delivery('claude-code', [self.CLAUDE_INIT, self.CLAUDE_ASSISTANT]), 'received')
+        self.assertEqual(self.cli_delivery('codex', [*self.CODEX_START, self.CODEX_REASONING, self.CODEX_ERROR]), 'received')
+
+    def test_model_turn_evidence_is_separate_from_the_reported_model(self):
+        from personal_agent.bounded_execution import cli_metadata, model_turn_observed
+        init = json.dumps(self.CLAUDE_INIT)
+        self.assertEqual(cli_metadata('claude-code', init)['reported_model'], 'claude-fixture', 'turn provenance keeps its meaning')
+        self.assertFalse(model_turn_observed('claude-code', init))
+        self.assertTrue(model_turn_observed('claude-code', json.dumps({'type': 'result', 'is_error': False, 'result': 'ok'})))
+        self.assertTrue(model_turn_observed('codex', json.dumps({'type': 'turn.completed', 'usage': {}})))
+        self.assertFalse(model_turn_observed('grok', json.dumps(self.CLAUDE_ASSISTANT)), 'another engine is not read')
+
 
 class CatalogueCombined(unittest.TestCase):
     def workers(self):
