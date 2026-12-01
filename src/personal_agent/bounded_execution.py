@@ -112,6 +112,10 @@ ACP_ENGINES = {
         'server_tool': '{server}__{tool}',
         # A local command that says whether the CLI is signed in, without a model request.
         'login_check': ('models',),
+        # A file in the turn's own home that drops the CLI's own web search, written when the
+        # turn may not use it (its config reference: `disable_web_search`; observed to apply
+        # in agent mode, where the command-line flag does not).
+        'search_off': ('config.toml', 'disable_web_search = true\n'),
     },
 }
 #: The name the Still bridge has in an ACP session.
@@ -865,6 +869,11 @@ MAX_NATIVE_SEARCHES = 10
 MAX_NATIVE_RESULTS = 10
 #: #621: the most characters of one search's or page open's reported result text kept as evidence.
 MAX_NATIVE_EXCERPT = 1500
+#: #1414: how much more than a text's final length limit a search parser keeps.  The recorders
+#: redact stored secrets by their literal value and only then shorten, so a parser must not cut a
+#: value in two: with this slack, longer than the longest stored secret (4096 characters), any
+#: secret that starts inside the final limit is still whole when the redactor sees it.
+REDACTION_SLACK = 8192
 #: #621: the most URLs of the worker's final answer kept beside a search that reported none.
 MAX_CITED_URLS = 8
 _ANSWER_URL = re.compile(r'https?://[^\s<>()\[\]{}"\'`|\\^]+')
@@ -886,7 +895,8 @@ def _native_row(value):
     from .search_providers import public_http_url
     if not isinstance(value, dict) or not public_http_url(value.get('url')):
         return None
-    return {'title': ' '.join(str(value.get('title') or '').replace('\x7f', ' ').split())[:300], 'url': value['url']}
+    return {'title': ' '.join(str(value.get('title') or '').replace('\x7f', ' ').split())[:300 + REDACTION_SLACK],
+            'url': value['url']}
 
 
 def _native_excerpt(*values):
@@ -896,7 +906,7 @@ def _native_excerpt(*values):
     """
     text = ' '.join(' '.join(str(value).replace('\x7f', ' ').split()) for value in values
                     if isinstance(value, str) and value.strip())
-    return text[:MAX_NATIVE_EXCERPT]
+    return text[:MAX_NATIVE_EXCERPT + REDACTION_SLACK]
 
 
 def cited_urls(text):
@@ -946,7 +956,7 @@ def _codex_searches(records):
             continue
         action = item.get('action') if isinstance(item.get('action'), dict) else {}
         # #621: find_in_page's ``pattern`` is what the worker looked for on that page.
-        queries = [str(value)[:200] for value in [item.get('query'), action.get('query'), *(action.get('queries') or []),
+        queries = [str(value)[:200 + REDACTION_SLACK] for value in [item.get('query'), action.get('query'), *(action.get('queries') or []),
                                                   action.get('pattern')]
                    if isinstance(value, str) and value.strip()]
         results = item.get('results') if isinstance(item.get('results'), list) else []
@@ -980,7 +990,7 @@ def _claude_searches(records):
                 query = part.get('input', {}).get('query') if isinstance(part.get('input'), dict) else None
                 call = call_for(str(part.get('id') or ''))
                 if isinstance(query, str) and query.strip():
-                    call['queries'] = [query[:200]]
+                    call['queries'] = [query[:200 + REDACTION_SLACK]]
             elif record.get('type') == 'assistant' and part.get('type') == 'tool_use' and part.get('name') == CLAUDE_NATIVE_FETCH_TOOL:
                 # #621: a page open; the requested URL is kept only once its result reports the page read.
                 values = part.get('input') if isinstance(part.get('input'), dict) else {}
@@ -1015,6 +1025,40 @@ def _claude_searches(records):
     for call in calls.values():
         call.pop('requested_url', None)
     return [call for call in calls.values() if call['state'] != 'requested']
+
+
+#: Recorded for a search the agent started and never reported finished.
+ACP_SEARCH_UNFINISHED = 'the engine did not report this search finished'
+
+
+def _acp_search(engine_id, row):
+    """One of an ACP engine's own web searches, in the shape ``native_searches`` returns (#1404).
+
+    ``row`` is a tool call of protocol kind ``search``.  Its raw output carries the search as the
+    agent reported it (observed on Grok Build 1.0.92: ``action`` with ``type``, ``query`` and the
+    ``sources`` it consulted, the Responses web-search action shape).  Only reported values are
+    kept; a URL that is not a public http(s) URL is dropped, and none is invented.
+    """
+    output = row.get('output') if isinstance(row.get('output'), dict) else {}
+    action = output.get('action') if isinstance(output.get('action'), dict) else {}
+    # Queries keep ``REDACTION_SLACK`` beyond their final limit: every consumer (the Work record, the
+    # turn provenance, the live intake mark, progress) redacts stored secrets first and shortens
+    # afterwards, and a value cut inside a secret could no longer be recognised.
+    queries = [value[:200 + REDACTION_SLACK] for value in [action.get('query'), *(action.get('queries') or []), action.get('pattern')]
+               if isinstance(value, str) and value.strip()]
+    rows = [found for found in (_native_row(value) for value in action.get('sources') or []) if found]
+    opened = _native_row({'url': action.get('url')})
+    if opened and opened['url'] not in {found['url'] for found in rows}:
+        rows.append(opened)
+    # Only a search the agent itself reported completed is a success.  One it reported failed, or
+    # never reported finished (the turn ended, was stopped or ran out of time first), is recorded
+    # as failed with what was asked: the query may already have left the machine.
+    status = row.get('status')
+    done = status == 'completed'
+    return {'id': str(row.get('id') or '')[:80], 'engine': engine_id, 'action': str(action.get('type') or 'search')[:20],
+            'queries': list(dict.fromkeys(queries))[:5], 'results': rows[:MAX_NATIVE_RESULTS] if done else [],
+            'excerpt': '', 'state': 'succeeded' if done else 'failed',
+            'reason': '' if done or status == 'failed' else ACP_SEARCH_UNFINISHED}
 
 
 def native_searches(engine_id, records):
@@ -1078,8 +1122,8 @@ def live_native_search_steps(engine_id, record):
         queries = [value for value in [item.get('query'), action.get('query'), *(action.get('queries') or [])]
                    if isinstance(value, str) and value.strip()]
         return [{'id': str(item.get('id') or '')[:80], 'state': 'done' if kind == 'item.completed' else 'running',
-                 'query': queries[0][:200] if queries else '',
-                 **({'url':action['url'][:2000]} if isinstance(action.get('url'),str) else {})}]
+                 'query': queries[0][:200 + REDACTION_SLACK] if queries else '',
+                 **({'url':action['url'][:2000 + REDACTION_SLACK]} if isinstance(action.get('url'),str) else {})}]
     if engine_id == 'claude-code':
         message = record.get('message') if isinstance(record.get('message'), dict) else {}
         content = message.get('content') if isinstance(message.get('content'), list) else []
@@ -1091,8 +1135,8 @@ def live_native_search_steps(engine_id, record):
                 values = part.get('input') if isinstance(part.get('input'), dict) else {}
                 query = values.get('query')
                 steps.append({'id': str(part.get('id') or '')[:80], 'state': 'running',
-                              'query': query[:200] if isinstance(query, str) else '',
-                              **({'url':values['url'][:2000]} if isinstance(values.get('url'),str) else {})})
+                              'query': query[:200 + REDACTION_SLACK] if isinstance(query, str) else '',
+                              **({'url':values['url'][:2000 + REDACTION_SLACK]} if isinstance(values.get('url'),str) else {})})
             elif record.get('type') == 'user' and part.get('type') == 'tool_result':
                 steps.append({'id': str(part.get('tool_use_id') or '')[:80], 'state': 'done', 'query': ''})
         return steps
@@ -3392,12 +3436,17 @@ class BoundedExecutionAdapter:
         return ClaudeSteerSession(prompt, claim=claim, accepted=lambda: note('accepted', {}), release=release)
 
     def _acp_turn(self, engine_id, binary, prompt, run_dir, env, config, offered, turn_end, work_bounded, interrupted,
-                  model, effort, launch):
+                  model, effort, launch, *, native_search=False, observed=None, progress=None):
         """One Work turn with an ACP engine (#1404): the same Still bridge, decided per call.
 
         The engine gets the bridge as the session's only MCP server.  A permission request is
         allowed only for one of this turn's offered bridge tools, which the bridge itself
         mediates (``Capabilities.execute``); every other request the engine makes is refused.
+
+        The engine's own web search: on a turn that may use it (``native_search``) each search
+        the engine reports is observed as it happens (``observed``, ``progress``) and returned
+        as ``native_searches``; on any other turn the engine's search is switched off in the
+        turn's own home, so Still's search tools are the only search.
         """
         from . import acp_client
         spec = ACP_ENGINES[engine_id]
@@ -3410,26 +3459,73 @@ class BoundedExecutionAdapter:
         run_meta = {'argv': [binary, *args], 'transport': 'acp', 'requested_model': model or None,
                     'requested_effort': effort or None}
         reason = []
+        #: Set when a search the engine made could not be marked as outside content.  From then on
+        #: nothing is allowed and the turn ends: a later call must never be decided as if the
+        #: search had not happened (the stream-parsed engines raise ``NativeSearchIntakeError``).
+        unmarked = []
 
         def stopped():
+            if unmarked:
+                return True
             found = interrupted() if callable(interrupted) else None
             if found:
                 reason[:] = [found]
             return bool(found)
         started = time.monotonic()
 
+        #: The engine's own searches as last reported, kept while the turn runs so that a turn
+        #: that fails, stops or runs out of time still accounts for every search it made.
+        searching = {}
+
+        def searches():
+            return [_acp_search(engine_id, row) for row in searching.values()][:MAX_NATIVE_SEARCHES]
+
         def elapsed():
-            return {**run_meta, 'duration_ms': int((time.monotonic() - started) * 1000)}
+            return {**run_meta, 'duration_ms': int((time.monotonic() - started) * 1000),
+                    **({'native_searches': searches()} if native_search and searching else {})}
+        if not native_search and spec.get('search_off'):
+            name, text = spec['search_off']
+            home = Path(env[spec['home_variable']])
+            home.mkdir(parents=True, exist_ok=True, mode=0o700)
+            (home / name).write_text(text, encoding='utf-8')
+
+        def on_tool(row):
+            # The engine's own search, reported live: recorded as outside content before any later
+            # call is decided, and shown as progress.
+            if not native_search or row.get('kind') != 'search':
+                return
+            searching[row.get('id')] = row
+            search = _acp_search(engine_id, row)
+            step = {'id': search['id'], 'state': 'done' if row.get('status') in ('completed', 'failed') else 'running',
+                    'query': search['queries'][0] if search['queries'] else ''}
+            # Marked from the first report of the search, finished or not, as on the stream-parsed
+            # engines: a search in progress may already have brought outside text in.
+            if callable(observed):
+                try:
+                    observed(step)
+                except Exception:
+                    # Authority depends on this mark; without it the turn does not go on.
+                    unmarked.append(True)
+                    LOG.warning('engine search intake not recorded engine=%s', engine_id)
+                    return
+            if callable(progress):
+                try:
+                    progress(step)
+                except Exception:
+                    LOG.debug('live progress sink failed', exc_info=False)
         LOG.info('engine turn started engine=%s profile=%s transport=acp', engine_id, BOUNDED_PROFILE)
         launch['started'] = True
         try:
             turn = acp_client.run_turn(binary, args, cwd=run_dir, env=env, prompt=prompt, servers=(server,),
-                                       decide=lambda call: call.get('title') in bridge_tools,
+                                       decide=lambda call: not unmarked and call.get('title') in bridge_tools,
                                        auth_method=spec['auth_method'], timeout=max(1, turn_end - time.monotonic()),
                                        # #927: silence is bounded as on the other engines, whatever the Work's whole time.
-                                       stopped=stopped, idle_timeout=MAX_TIMEOUT_SECONDS)
+                                       stopped=stopped, idle_timeout=MAX_TIMEOUT_SECONDS, on_tool=on_tool)
         except acp_client.AcpError as exc:
             LOG.warning('engine turn failed engine=%s class=%s', engine_id, exc.code)
+            if unmarked:
+                raise NativeSearchIntakeError(msg('agent_runtime.context_unverified'), failure_class='context_unverified',
+                                              meta=elapsed()) from None
             if exc.code == 'stopped':
                 raise interruption_error(reason[0] if reason else 'stopped', elapsed()) from None
             if exc.code == 'idle':
@@ -3454,6 +3550,10 @@ class BoundedExecutionAdapter:
                 message += f' 엔진 응답: {reason}'
             raise ExecutionError(message, failure_class=failure_class, reason=reason or exc.code,
                                  meta={**elapsed(), **({'http_status': exc.status} if exc.status is not None else {})}) from None
+        if unmarked:
+            # The turn ended by itself before the stop was seen: its answer is not used either.
+            raise NativeSearchIntakeError(msg('agent_runtime.context_unverified'), failure_class='context_unverified',
+                                          meta=elapsed())
         usage = turn.meta.get('usage') if isinstance(turn.meta.get('usage'), dict) else {}
         calls = [({'type': 'mcp_tool_call', 'server': ACP_BRIDGE_SERVER, 'name': bridge_tools[row['title']], 'status': row['status']}
                   if row['title'] in bridge_tools else
@@ -3470,6 +3570,11 @@ class BoundedExecutionAdapter:
                 # and shortened by `record_turn_provenance` before anything is stored.
                 'acp_decisions': [{'title': str(row['title']), 'allowed': row['allowed']} for row in turn.decisions],
                 **({'stream_tail': ['result']} if turn.stop_reason == 'end_turn' else {})}
+        if native_search:
+            meta['native_searches'] = searches()
+            if meta['native_searches']:
+                # #621: what the answer itself cites, kept apart from the reported results.
+                meta['cited_urls'] = cited_urls(turn.answer)
         # The answer is what the engine wrote after its last tool activity (all of its text when it
         # used no tool).  Narration from before a tool call is never presented as the result.
         content = turn.answer.strip()[:24_000]
@@ -3562,11 +3667,13 @@ class BoundedExecutionAdapter:
             session = launch['session'] = (self.steer_session(prompt, tools.capabilities)
                                            if session_route and self._stream_input.get(session_identity) is not False else None)
             # #678: a native-search turn's bridge lets the CLI's own search replace its search tools.
-            native_search = (bool(getattr(tools, 'native_search', False)) and profile == BOUNDED_PROFILE and cloud is None
-                             and engine_id not in ACP_ENGINES)
+            native_search = bool(getattr(tools, 'native_search', False)) and profile == BOUNDED_PROFILE and cloud is None
             barrier = getattr(tools, 'native_intake_barrier', None)
             if barrier is not None:
-                barrier.enabled = native_search
+                # An ACP engine reports its searches and asks for each bridge call on one ordered
+                # connection, so a search is recorded before a later call is decided; the barrier
+                # synchronises the two separate channels the stream-parsed CLIs use.
+                barrier.enabled = native_search and engine_id not in ACP_ENGINES
             # #701: only the trusted-local route is ever given the service's browser relay.
             relay = getattr(tools, 'browser_relay', None) if profile == BOUNDED_PROFILE or peer_work else None
             # #1197: the owner's AI connections, only for Claude Code on the trusted-local
@@ -3624,10 +3731,16 @@ class BoundedExecutionAdapter:
             env = (None if peer_work
                    else self.environment(engine_id, binary, run_dir, ai_connections=ai_connections, cloud=cloud))
             if engine_id in ACP_ENGINES:
-                offered = [action for action in turn_actions(profile, False)
+                offered = [action for action in turn_actions(profile, native_search)
                            if (relay is not None and getattr(tools, 'relay_browser', True)) or action not in _BROWSER_ACTIONS]
+                interrupted = getattr(budget, 'interrupted', None)
+                if native_search:
+                    # #208: work mode turned on mid-turn ends a turn that may search, as on the other engines.
+                    interrupted = work_mode_interrupt(getattr(tools.capabilities, 'store', None), interrupted)
                 return self._acp_turn(engine_id, binary, prompt, run_dir, env, config, offered, turn_end, work_bounded,
-                                      getattr(budget, 'interrupted', None), model, effort, launch)
+                                      interrupted, model, effort, launch, native_search=native_search,
+                                      observed=getattr(tools, 'native_search_observed', None),
+                                      progress=getattr(tools, 'progress', None))
             owner_args = ()
             definitions=owner_servers
             server_env={}

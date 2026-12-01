@@ -58,8 +58,18 @@ class AcpClientTurn(unittest.TestCase):
         self.assertEqual(len(self.events('tool_ran')), 1)
         self.assertEqual(turn.decisions, [{'title': 'probe__write', 'input': {'path': 'note.txt', 'text': 'hi'},
                                            'allowed': True, 'selected': 'allow_once'}])
-        self.assertEqual(turn.tool_calls, [{'id': 'call-1', 'title': 'probe__write', 'status': 'completed'}])
+        self.assertEqual(turn.tool_calls, [{'id': 'call-1', 'title': 'probe__write', 'status': 'completed', 'kind': '', 'output': None}])
         self.assertTrue(turn.text.endswith('ran'))
+
+    def test_each_report_on_a_tool_call_reaches_the_observer_in_order_and_an_observer_error_is_ignored(self):
+        seen = []
+
+        def observer(row):
+            seen.append((row['title'], row['status']))
+            raise RuntimeError('an observer never ends the turn')
+        turn = self.turn('use the tool', decide=lambda call: True, on_tool=observer)
+        self.assertEqual(seen, [('probe__write', 'pending'), ('probe__write', 'completed')])
+        self.assertEqual(turn.stop_reason, 'end_turn')
 
     def test_a_refused_call_selects_reject_once_and_the_tool_does_not_run(self):
         for decide in (lambda call: False, lambda call: 'yes', lambda call: 1 / 0):
@@ -212,10 +222,14 @@ class AcpClientTurn(unittest.TestCase):
             self.turn('hang', timeout=120, idle_timeout=1)
         self.assertEqual(failed.exception.code, 'idle')
         self.assertLess(time.monotonic() - started, 15)
-        # A long turn that keeps sending events is not silent, and neither is the time Still
-        # itself takes to answer the agent's permission request.
-        self.assertEqual(self.turn('keeps-talking say done', timeout=120, idle_timeout=1).stop_reason, 'end_turn')
-        turn = self.turn('use the tool', decide=lambda call: time.sleep(2.5) or True, timeout=120, idle_timeout=1)
+        # A turn longer than the limit that keeps sending events is not silent, and neither is the
+        # time Still itself takes to answer the agent's permission request.  The limit here is far
+        # above one gap between events (and above a slow start on a loaded machine), and well below
+        # the turn's length, so only a limit that events reset lets these finish.
+        started = time.monotonic()
+        self.assertEqual(self.turn('keeps-talking say done', timeout=120, idle_timeout=4).stop_reason, 'end_turn')
+        self.assertGreater(time.monotonic() - started, 6)
+        turn = self.turn('use the tool', decide=lambda call: time.sleep(7) or True, timeout=120, idle_timeout=4)
         self.assertEqual((turn.stop_reason, turn.decisions[0]['selected']), ('end_turn', 'allow_once'))
 
     def test_an_agent_error_keeps_the_status_and_text_the_agent_reported(self):

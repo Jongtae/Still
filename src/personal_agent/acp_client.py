@@ -97,7 +97,9 @@ class Turn:
     stop_reason: str = ''
     #: The agent's own result metadata (model, usage), as it reported it.
     meta: dict = field(default_factory=dict)
-    #: ``{'id', 'title', 'status'}`` per tool call the agent reported, in order.
+    #: ``{'id', 'title', 'status', 'kind', 'output'}`` per tool call the agent reported, in order:
+    #: ``kind`` is the protocol's tool kind (``search``, ``fetch``, ``execute``, ...) and ``output``
+    #: the agent's own raw result for the call, when it reported one.
     tool_calls: list = field(default_factory=list)
     #: ``{'title', 'input', 'allowed', 'selected'}`` per permission request, in order.
     decisions: list = field(default_factory=list)
@@ -110,8 +112,9 @@ def _option(options, kind):
 class _Client:
     """The client half of the connection: per-call decisions and the turn's observed events."""
 
-    def __init__(self, decide, turn, over):
+    def __init__(self, decide, turn, over, on_tool=None):
         self._decide, self._turn, self._calls, self._over = decide, turn, {}, over
+        self._on_tool = on_tool
         #: When the agent was last heard from, and how many of its requests Still is still answering
         #: (time Still spends deciding is not the agent's silence).
         self.heard, self.answering = None, 0
@@ -186,10 +189,19 @@ class _Client:
             call_id = getattr(update, 'tool_call_id', None)
             row = self._calls.get(call_id)
             if row is None:
-                row = self._calls[call_id] = {'id': call_id, 'title': '', 'status': ''}
+                row = self._calls[call_id] = {'id': call_id, 'title': '', 'status': '', 'kind': '', 'output': None}
                 self._turn.tool_calls.append(row)
             row['title'] = getattr(update, 'title', None) or row['title']
             row['status'] = getattr(update, 'status', None) or row['status']
+            row['kind'] = getattr(update, 'kind', None) or row['kind']
+            output = getattr(update, 'raw_output', None)
+            if output is not None:
+                row['output'] = output
+            if self._on_tool is not None:
+                try:
+                    self._on_tool(dict(row))
+                except Exception:
+                    pass  # an observer never ends the turn
 
     async def ext_notification(self, method, params):
         self._touch()
@@ -258,7 +270,7 @@ async def _end_tree(process, graceful):
 
 
 async def _run(command, args, cwd, env, prompt, servers, decide, auth_method, timeout, stopped, session_meta,
-               idle_timeout):
+               idle_timeout, on_tool):
     import acp
     from acp import schema
     if stopped is not None and stopped():
@@ -273,7 +285,7 @@ async def _run(command, args, cwd, env, prompt, servers, decide, auth_method, ti
     except (OSError, ValueError) as exc:
         raise AcpError('unavailable', type(exc).__name__) from None
     ended = []
-    client = _Client(decide, turn, lambda: bool(ended))
+    client = _Client(decide, turn, lambda: bool(ended), on_tool)
     client._touch()  # the launch counts as the first sign of life
     connection = acp.connect_to_agent(client, process.stdin, process.stdout)
     sessions = []
@@ -362,7 +374,7 @@ async def _run(command, args, cwd, env, prompt, servers, decide, auth_method, ti
 
 
 def run_turn(command, args=(), *, cwd, env, prompt, decide, servers=(), auth_method=None, timeout, stopped=None,
-             session_meta=None, idle_timeout=None):
+             session_meta=None, idle_timeout=None, on_tool=None):
     """Run one prompt turn with the agent started by ``command`` and return its ``Turn``.
 
     ``decide(call)`` receives ``{'title', 'kind', 'input'}`` for each permission
@@ -370,7 +382,9 @@ def run_turn(command, args=(), *, cwd, env, prompt, decide, servers=(), auth_met
     ``() -> bool`` polled while the turn runs.  ``session_meta`` is the agent's
     own ``session/new`` ``_meta`` options, passed through as given.  ``idle_timeout``
     ends the turn as ``idle`` when the agent has sent nothing for that many seconds
-    (time spent answering its own permission request does not count).  Raises
+    (time spent answering its own permission request does not count).  ``on_tool``
+    is called with a copy of a tool call's row each time the agent reports on it,
+    in the order the agent's messages arrive.  Raises
     ``AcpError`` when no result was produced.  Must not be called from a
     running event loop.
     """
@@ -379,4 +393,4 @@ def run_turn(command, args=(), *, cwd, env, prompt, decide, servers=(), auth_met
     if not callable(decide):
         raise ValueError('decide')
     return asyncio.run(_run(command, tuple(args), cwd, env, prompt, tuple(servers), decide, auth_method, timeout, stopped,
-                            session_meta, idle_timeout))
+                            session_meta, idle_timeout, on_tool))

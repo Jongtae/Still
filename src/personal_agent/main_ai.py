@@ -265,11 +265,6 @@ class MainAiRoutes:
             if clouds is not None and clouds.provider(route_id) != 'subscription':
                 return {'search': row(False, 'cloud_provider', NATIVE_REASONS['cloud_provider']),
                         'browser': row(browser_reason is None, browser_reason or '', browser_text)}
-            from .bounded_execution import ACP_ENGINES
-            if route_id in ACP_ENGINES:
-                # #1404: the same answer the Work turn gets (``cli_native_search``): Still's search serves it.
-                return {'search': row(False, 'acp_engine', NATIVE_REASONS['acp_engine']),
-                        'browser': row(browser_reason is None, browser_reason or '', browser_text)}
             recorded = registry.recorded_native(route_id, route_id) or {}
             refused = recorded.get('state') == 'unavailable'
             search = row(not refused, recorded.get('reason') or 'refused',

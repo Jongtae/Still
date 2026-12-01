@@ -2548,9 +2548,6 @@ class AgentService:
         """
         if isolated:return False,'strict_profile'
         if profile!=BOUNDED_PROFILE:return False,'strict_profile'
-        # #1404: an ACP engine's own searches are not read into the Work's records yet, so Still's search serves the turn.
-        from .bounded_execution import ACP_ENGINES
-        if engine in ACP_ENGINES:return False,'acp_engine'
         # #208: the CLI's own web search stays off while work mode is on.
         if work_mode.active(self.store):return False,'work_mode'
         status=ProviderRegistry.from_store(self.store).native_status()
@@ -2610,7 +2607,7 @@ class AgentService:
                 record('web_search','failed',json.dumps({**base,'code':'tool_failed','retry':'permanent','effect':'none',
                                                          'error':reason or 'web search failed'},ensure_ascii=False))
                 continue
-            rows=[row for row in search.get('results') or [] if isinstance(row,dict) and public_http_url(row.get('url'))]
+            rows=[row for row in search.get('results') or [] if isinstance(row,dict) and self._reported_url(row.get('url'))]
             found=[row['url'] for row in rows]
             urls.extend(found)
             # #621: worker-reported (C6): the CLI's own account of its search or page open, not a page Still opened.
@@ -2667,6 +2664,15 @@ class AgentService:
         # secrets' values, then the credential shapes (``redact_known_secrets`` ends with them).
         return self._redact_known_secrets(str(text or ''))[:60000]
 
+    def _reported_url(self, value):
+        """A URL a worker reported, as a record may keep it, or ''.
+
+        Kept only when it is a public http(s) URL that carries no stored secret or credential
+        shape: an address the redactor would change is dropped whole, never stored in part.
+        """
+        if not isinstance(value,str) or not public_http_url(value):return ''
+        return value if self._redact_provenance(value)==value else ''
+
     def record_turn_provenance(self, job_id, *, db=None, terminal=False, **fields):
         """Keep what this Work actually sent and what the worker reported.
 
@@ -2701,8 +2707,9 @@ class AgentService:
                 fields['native_searches']=[{**{k:v for k,v in search.items() if k not in ('excerpt','queries','reason','results')},
                                             'queries':[self._redact_provenance(str(query))[:200] for query in search.get('queries') or []][:5],
                                             'reason':self._redact_provenance(str(search.get('reason') or ''))[:200],
-                                            'results':[{'title':self._redact_provenance(str(row.get('title') or ''))[:300],'url':row.get('url')}
-                                                       for row in search.get('results') or [] if isinstance(row,dict)][:10]}
+                                            'results':[{'title':self._redact_provenance(str(row.get('title') or ''))[:300],'url':url}
+                                                       for row in search.get('results') or [] if isinstance(row,dict)
+                                                       for url in [self._reported_url(row.get('url'))] if url][:10]}
                                            for search in fields['native_searches'] if isinstance(search,dict)]
             if isinstance(fields.get('cited_urls'),list):
                 fields['cited_urls']=[url for url in (self._redact_provenance(str(url))[:300] for url in fields['cited_urls'])

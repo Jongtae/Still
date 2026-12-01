@@ -64,10 +64,10 @@ class Agent:
             log(event='child', pid=child.pid)
         if 'keeps-talking' in text:
             # A long turn that is not silent.
-            for _ in range(8):
+            for _ in range(20):
                 await self.connection.session_update(session_id, schema.AgentMessageChunk(
                     session_update='agent_message_chunk', content=schema.TextContentBlock(type='text', text='.')))
-                await asyncio.sleep(0.3)
+                await asyncio.sleep(0.4)
         if 'hang' in text:
             await asyncio.sleep(3600)
         if 'balance-exhausted' in text:

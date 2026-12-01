@@ -176,9 +176,100 @@ class AcpEngineWork(unittest.TestCase):
 
     def test_settings_says_what_the_work_turn_gets_for_the_engines_own_web_search(self):
         from personal_agent.bounded_execution import BOUNDED_PROFILE
-        self.assertEqual(self.service.cli_native_search('grok', BOUNDED_PROFILE, False), (False, 'acp_engine'))
+        self.assertEqual(self.service.cli_native_search('grok', BOUNDED_PROFILE, False), (True, ''))
         search = {row['id']: row for row in self.service.main_ai.status()['routes']}['grok']['agency']['search']
-        self.assertEqual((search['available'], search['reason']), (False, 'acp_engine'))
+        self.assertEqual((search['available'], search['reason']), (True, ''))
+
+    def web_search_events(self, job):
+        return [event['trace'] for event in self.store.task_events(job) if event['tool'] == 'web_search']
+
+    def test_the_engines_own_web_search_is_recorded_with_what_it_reported_and_nothing_invented(self):
+        job = self.store.enqueue('acp engine request: search-the-web-1404', 'acp-8')
+        self.assertTrue(self.service.run_one())
+        self.assertEqual(self.store.job(job)['status'], 'succeeded', self.engine_events(job, 'failed'))
+        # The turn may use the engine's own search: nothing switches it off in the turn's home.
+        self.assertEqual(self.events('home')[0]['config'], None)
+        [search] = self.store.turn_provenance(job)['native_searches']
+        self.assertEqual((search['engine'], search['action'], search['state']), ('grok', 'search', 'succeeded'))
+        self.assertEqual([row['url'] for row in search['results']],
+                         ['https://weather.example/seoul', 'https://news.example/forecast'], 'only public http(s) URLs it reported')
+        # The Work's own record of the search (the information-use audit reads it), redacted like the rest.
+        recorded = json.dumps(self.web_search_events(job), ensure_ascii=False)
+        self.assertIn('cli-native', recorded)
+        self.assertIn('https://weather.example/seoul', recorded)
+        # The query is redacted whole before it is shortened: not even the start of a stored secret
+        # that straddles the length limit survives, in the record, the provenance or the live mark.
+        everything = json.dumps([recorded, self.store.turn_provenance(job), self.store.outside_content_sources(job),
+                                 [event['trace'] for event in self.store.task_events(job)]], ensure_ascii=False)
+        self.assertNotIn(SECRET[:10], everything)
+        self.assertIn('seoul weather today', everything)
+        # Reported live too: what the search brought in is marked as outside content for this Work.
+        sources = self.store.outside_content_sources(job)
+        self.assertTrue(any(source.get('category') == 'native-search' and source.get('engine') == 'grok' for source in sources), sources)
+
+    def test_a_search_made_before_the_turn_was_stopped_is_still_recorded(self):
+        job = self.store.enqueue('acp engine request: search-the-web-1404 and-then-wait-forever', 'acp-10')
+
+        def stop():
+            while not self.events('hanging'):
+                time.sleep(0.05)
+            self.store.append_config_list(WORK_STOP_KEY, job, WORK_STOP_KEEP)
+        threading.Thread(target=stop, daemon=True).start()
+        self.assertTrue(self.service.run_one())
+        self.assertEqual(self.engine_events(job, 'failed')[0]['failure_class'], 'stopped')
+        recorded = [row for row in self.web_search_events(job) if row.get('scope') == 'cli-native']
+        self.assertTrue(any('https://weather.example/seoul' in json.dumps(row) for row in recorded), recorded)
+
+    def test_a_search_never_reported_finished_is_recorded_as_failed_not_as_a_success(self):
+        job = self.store.enqueue('acp engine request: search-the-web-1404 and-leave-one-unfinished', 'acp-11')
+        self.assertTrue(self.service.run_one())
+        first, second = self.store.turn_provenance(job)['native_searches']
+        self.assertEqual((first['state'], second['state'], second['results']), ('succeeded', 'failed', []))
+        events = [(event['status'], event['trace'].get('call_id')) for event in self.store.task_events(job)
+                  if event['tool'] == 'web_search' and event['trace'].get('scope') == 'cli-native']
+        self.assertIn(('succeeded', 'ws-1'), events)
+        self.assertIn(('failed', 'ws-2'), events)
+        self.assertNotIn(('succeeded', 'ws-2'), events)
+
+    def test_a_search_is_marked_from_its_first_report_before_a_later_call_is_decided(self):
+        order = []
+        mark, relay = self.service.record_cli_native_intake, self.adapter._acp_turn
+
+        def marking(job_id, engine, step):
+            order.append(('mark', step['state']))
+            return mark(job_id, engine, step)
+        self.service.record_cli_native_intake = marking
+        job = self.store.enqueue('acp engine request: a-search-still-in-progress-1404', 'acp-13')
+        self.assertTrue(self.service.run_one())
+        self.assertEqual(order[:1], [('mark', 'running')], 'marked while the search was still in progress')
+        sources = self.store.outside_content_sources(job)
+        self.assertTrue(any(source.get('category') == 'native-search' and source.get('engine') == 'grok' for source in sources), sources)
+        # The bridge call that followed was decided with the mark already written.
+        self.assertTrue(self.events('bridge'))
+        [search] = self.store.turn_provenance(job)['native_searches']
+        self.assertEqual((search['state'], search['results']), ('failed', []), 'never reported finished: not a success')
+
+    def test_a_search_that_cannot_be_marked_ends_the_turn_and_allows_nothing_after_it(self):
+        # The outside-content mark decides later authority (a Memory save after outside text needs
+        # the owner): when it cannot be written, no later call is allowed and no answer is used.
+        def broken(*_args, **_kwargs):
+            raise OSError('intake store unavailable')
+        self.service.record_cli_native_intake = broken
+        job = self.store.enqueue('acp engine request: search-the-web-1404 and-then-use-the-tools', 'acp-12')
+        self.assertTrue(self.service.run_one())
+        self.assertEqual(self.engine_events(job, 'failed')[0]['failure_class'], 'context_unverified')
+        self.assertEqual([item for item in self.events('permission') if item['option'] == 'allow-once'], [])
+        self.assertEqual(self.events('bridge'), [])
+        self.assertEqual(self.store.notes(), [])
+        self.assertNotEqual(self.store.job(job)['status'], 'succeeded')
+
+    def test_a_turn_that_may_not_use_the_engines_search_switches_it_off_and_records_none(self):
+        self.service.cli_native_search = lambda *_args: (False, 'refused')
+        job = self.store.enqueue('acp engine request: search-the-web-1404', 'acp-9')
+        self.assertTrue(self.service.run_one())
+        self.assertEqual(self.events('home')[0]['config'], 'disable_web_search = true\n')
+        self.assertFalse(self.store.turn_provenance(job).get('native_searches'))
+        self.assertEqual([row for row in self.web_search_events(job) if row.get('scope') == 'cli-native'], [])
 
     def test_the_owners_model_and_effort_reach_the_engines_own_options(self):
         self.store.put(SUBSCRIPTION_MODELS, {'grok': 'grok-4.6'})
