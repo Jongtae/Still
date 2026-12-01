@@ -845,6 +845,11 @@ MAX_NATIVE_SEARCHES = 10
 MAX_NATIVE_RESULTS = 10
 #: #621: the most characters of one search's or page open's reported result text kept as evidence.
 MAX_NATIVE_EXCERPT = 1500
+#: #1414: how much more than a text's final length limit a search parser keeps.  The recorders
+#: redact stored secrets by their literal value and only then shorten, so a parser must not cut a
+#: value in two: with this slack, longer than the longest stored secret (4096 characters), any
+#: secret that starts inside the final limit is still whole when the redactor sees it.
+REDACTION_SLACK = 8192
 #: #621: the most URLs of the worker's final answer kept beside a search that reported none.
 MAX_CITED_URLS = 8
 _ANSWER_URL = re.compile(r'https?://[^\s<>()\[\]{}"\'`|\\^]+')
@@ -866,7 +871,8 @@ def _native_row(value):
     from .search_providers import public_http_url
     if not isinstance(value, dict) or not public_http_url(value.get('url')):
         return None
-    return {'title': ' '.join(str(value.get('title') or '').replace('\x7f', ' ').split())[:300], 'url': value['url']}
+    return {'title': ' '.join(str(value.get('title') or '').replace('\x7f', ' ').split())[:300 + REDACTION_SLACK],
+            'url': value['url']}
 
 
 def _native_excerpt(*values):
@@ -876,7 +882,7 @@ def _native_excerpt(*values):
     """
     text = ' '.join(' '.join(str(value).replace('\x7f', ' ').split()) for value in values
                     if isinstance(value, str) and value.strip())
-    return text[:MAX_NATIVE_EXCERPT]
+    return text[:MAX_NATIVE_EXCERPT + REDACTION_SLACK]
 
 
 def cited_urls(text):
@@ -926,7 +932,7 @@ def _codex_searches(records):
             continue
         action = item.get('action') if isinstance(item.get('action'), dict) else {}
         # #621: find_in_page's ``pattern`` is what the worker looked for on that page.
-        queries = [str(value)[:200] for value in [item.get('query'), action.get('query'), *(action.get('queries') or []),
+        queries = [str(value)[:200 + REDACTION_SLACK] for value in [item.get('query'), action.get('query'), *(action.get('queries') or []),
                                                   action.get('pattern')]
                    if isinstance(value, str) and value.strip()]
         results = item.get('results') if isinstance(item.get('results'), list) else []
@@ -960,7 +966,7 @@ def _claude_searches(records):
                 query = part.get('input', {}).get('query') if isinstance(part.get('input'), dict) else None
                 call = call_for(str(part.get('id') or ''))
                 if isinstance(query, str) and query.strip():
-                    call['queries'] = [query[:200]]
+                    call['queries'] = [query[:200 + REDACTION_SLACK]]
             elif record.get('type') == 'assistant' and part.get('type') == 'tool_use' and part.get('name') == CLAUDE_NATIVE_FETCH_TOOL:
                 # #621: a page open; the requested URL is kept only once its result reports the page read.
                 values = part.get('input') if isinstance(part.get('input'), dict) else {}
@@ -1011,10 +1017,10 @@ def _acp_search(engine_id, row):
     """
     output = row.get('output') if isinstance(row.get('output'), dict) else {}
     action = output.get('action') if isinstance(output.get('action'), dict) else {}
-    # Queries are passed whole: every consumer (the Work record, the turn provenance, the live
-    # intake mark, progress) redacts stored secrets first and shortens afterwards, and a value cut
-    # here could no longer be recognised.
-    queries = [value for value in [action.get('query'), *(action.get('queries') or []), action.get('pattern')]
+    # Queries keep ``REDACTION_SLACK`` beyond their final limit: every consumer (the Work record, the
+    # turn provenance, the live intake mark, progress) redacts stored secrets first and shortens
+    # afterwards, and a value cut inside a secret could no longer be recognised.
+    queries = [value[:200 + REDACTION_SLACK] for value in [action.get('query'), *(action.get('queries') or []), action.get('pattern')]
                if isinstance(value, str) and value.strip()]
     rows = [found for found in (_native_row(value) for value in action.get('sources') or []) if found]
     opened = _native_row({'url': action.get('url')})
@@ -1092,8 +1098,8 @@ def live_native_search_steps(engine_id, record):
         queries = [value for value in [item.get('query'), action.get('query'), *(action.get('queries') or [])]
                    if isinstance(value, str) and value.strip()]
         return [{'id': str(item.get('id') or '')[:80], 'state': 'done' if kind == 'item.completed' else 'running',
-                 'query': queries[0][:200] if queries else '',
-                 **({'url':action['url'][:2000]} if isinstance(action.get('url'),str) else {})}]
+                 'query': queries[0][:200 + REDACTION_SLACK] if queries else '',
+                 **({'url':action['url'][:2000 + REDACTION_SLACK]} if isinstance(action.get('url'),str) else {})}]
     if engine_id == 'claude-code':
         message = record.get('message') if isinstance(record.get('message'), dict) else {}
         content = message.get('content') if isinstance(message.get('content'), list) else []
@@ -1105,8 +1111,8 @@ def live_native_search_steps(engine_id, record):
                 values = part.get('input') if isinstance(part.get('input'), dict) else {}
                 query = values.get('query')
                 steps.append({'id': str(part.get('id') or '')[:80], 'state': 'running',
-                              'query': query[:200] if isinstance(query, str) else '',
-                              **({'url':values['url'][:2000]} if isinstance(values.get('url'),str) else {})})
+                              'query': query[:200 + REDACTION_SLACK] if isinstance(query, str) else '',
+                              **({'url':values['url'][:2000 + REDACTION_SLACK]} if isinstance(values.get('url'),str) else {})})
             elif record.get('type') == 'user' and part.get('type') == 'tool_result':
                 steps.append({'id': str(part.get('tool_use_id') or '')[:80], 'state': 'done', 'query': ''})
         return steps

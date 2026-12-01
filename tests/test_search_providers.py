@@ -851,7 +851,7 @@ class CliNativeSearch(unittest.TestCase):
         self.assertTrue(meta['tool_calls_partial'])
 
     def test_a_claude_page_open_that_failed_keeps_no_url_and_long_text_is_capped(self):
-        from personal_agent.bounded_execution import MAX_NATIVE_EXCERPT
+        from personal_agent.bounded_execution import MAX_NATIVE_EXCERPT, REDACTION_SLACK
         lines = [
             {'type': 'assistant', 'message': {'content': [{'type': 'tool_use', 'id': 'f1', 'name': 'WebFetch',
                                                            'input': {'url': 'https://down.example/'}}]}},
@@ -859,10 +859,44 @@ class CliNativeSearch(unittest.TestCase):
                                                       'content': 'Error: request failed'}]}, 'tool_use_result': 'Error: failed'},
             {'type': 'assistant', 'message': {'content': [{'type': 'tool_use', 'id': 's1', 'name': 'WebSearch', 'input': {'query': 'q'}}]}},
             {'type': 'user', 'message': {'content': [{'type': 'tool_result', 'tool_use_id': 's1', 'content': 'ok'}]},
-             'tool_use_result': {'query': 'q', 'results': ['x' * 5000]}}]
+             'tool_use_result': {'query': 'q', 'results': ['x' * 50000]}}]
         failed, long = cli_metadata('claude-code', '\n'.join(json.dumps(line) for line in lines))['native_searches']
         self.assertEqual((failed['action'], failed['state'], failed['results']), ('open_page', 'failed', []))
-        self.assertEqual(len(long['excerpt']), MAX_NATIVE_EXCERPT)
+        # #1414: the parser's cap leaves room for the recorder to redact a whole stored secret
+        # before it shortens the text to MAX_NATIVE_EXCERPT.
+        self.assertEqual(len(long['excerpt']), MAX_NATIVE_EXCERPT + REDACTION_SLACK)
+
+    def test_a_stored_secret_across_a_length_limit_never_survives_in_a_recorded_cli_search(self):
+        """#1414: query, result title and result text of a CLI's own search, for both stream-parsed engines."""
+        secret = 'cli-search-fixture-secret-0001'
+        tmp = tempfile.TemporaryDirectory(); self.addCleanup(tmp.cleanup)
+        service = AgentService(QuickStore(Path(tmp.name)), adapter=ModelAdapter(lambda *a, **k: {}),
+                               subscription_engines=SubscriptionEngines(finder=lambda _: '/runtime/cli', clock=lambda: 1),
+                               execution_adapter=_Engine())
+        service.store.secret('api_key:openai', secret)
+        query, title, body = 'q' * 185 + ' ' + secret, 't' * 285 + ' ' + secret, 'b' * 1485 + ' ' + secret
+        streams = {
+            'codex': [{'type': 'item.completed', 'item': {'id': 'w1', 'type': 'web_search', 'query': query,
+                                                          'action': {'type': 'search', 'query': query},
+                                                          'results': [{'title': title, 'url': 'https://a.example/', 'snippet': body}]}}],
+            'claude-code': [
+                {'type': 'assistant', 'message': {'content': [{'type': 'tool_use', 'id': 's1', 'name': 'WebSearch',
+                                                               'input': {'query': query}}]}},
+                {'type': 'user', 'message': {'content': [{'type': 'tool_result', 'tool_use_id': 's1', 'content': 'ok'}]},
+                 'tool_use_result': {'query': query, 'results': [{'tool_use_id': 's1', 'content': [{'title': title, 'url': 'https://a.example/'}]}, body]}}],
+        }
+        for engine, lines in streams.items():
+            with self.subTest(engine=engine):
+                meta = cli_metadata(engine, '\n'.join(json.dumps(line) for line in lines))
+                self.assertTrue(meta['native_searches'], meta)
+                job = service.store.enqueue('q', f'trunc-{engine}')
+                service.record_turn_provenance(job, **{key: meta[key] for key in ('native_searches',)})
+                events = []
+                service.record_cli_native_searches(job, engine, meta, lambda *event: events.append(event), True)
+                self.assertTrue(any(event[1] == 'succeeded' for event in events), events)
+                stored = json.dumps([service.store.turn_provenance(job), events], ensure_ascii=False)
+                self.assertNotIn(secret[:10], stored)
+                self.assertIn('qqqq', stored)
 
     def test_codex_web_search_items_with_and_without_results(self):
         """#621: Codex ``exec --json`` (fixture): results with a snippet, none, a find_in_page, a malformed line."""
