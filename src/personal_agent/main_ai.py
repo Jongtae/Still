@@ -21,6 +21,8 @@ Invariants (tests/test_main_ai_routes.py):
 * reading the status runs no subprocess and calls no model;
 * saving or removing a key never switches the Main AI;
 * a failed probe leaves the Main AI *and* the Judgment AI unchanged;
+* a CLI switch never leaves a model the CLI refuses: a named one refuses the
+  switch, a saved one is removed (#1417);
 * key values are never returned, only ``saved_at``;
 * the Judgment AI follows the new Main AI only when its mode is
   ``follow_main``; a failed judgment probe leaves it needing attention and
@@ -388,9 +390,10 @@ class MainAiRoutes:
             if mode == 'auto':
                 model = '' if route_id in SUBSCRIPTION_ROUTES else API_ROUTES[route_id]['model']
             self.migrate()
+            notice = None
             if route_id in SUBSCRIPTION_ROUTES:
-                # None keeps the saved model (an old body without one).
-                self._activate_subscription(route_id, model)
+                # None keeps the saved model (an old body without one), if the route can run it (#1417).
+                notice = self._activate_subscription(route_id, model)
                 mode = mode or ('pinned' if self.subscription_model(route_id) else 'auto')
             else:
                 self._activate_api(route_id, model, effort)
@@ -399,20 +402,58 @@ class MainAiRoutes:
             self._save_choice(route_id, mode, effort)
             judgment = self.service.decision_routes.follow_main_switched(route_id)
             return {'main_ai': self.status(), 'decision_route': self.service.decision_routes.status(),
-                    'judgment': judgment}
+                    'judgment': judgment, 'model_notice': notice}
         finally:
             self._switching.release()
 
+    def _check_model(self, route_id, model):
+        """Whether the route can run ``model`` (#1417): ``answered``, ``refused`` or ``unverified``.
+
+        A model the route itself lists (the Codex account catalog, else the documented names) and
+        has not refused is taken as listed, with no call; any other pin is run once on the CLI.
+        """
+        from .decision_routes import DOCUMENTED_MODELS
+        from .orchestrator import refused_models, remember_model_refusal
+        if model not in refused_models(self.store).get(route_id, set()):
+            listed = DOCUMENTED_MODELS.get(route_id)
+            if route_id == 'codex':
+                try:
+                    listed = self.service.decision_routes.bundled_models(route_id)
+                except Exception:  # noqa: BLE001 - no readable catalog: the model is run instead
+                    listed = None
+            if model in (listed or ()):
+                return 'answered'
+        verdict = self.service.decision_routes.try_cli_model(route_id, model)
+        if verdict == 'refused':
+            remember_model_refusal(self.store, route_id, model)
+        return verdict
+
     def _activate_subscription(self, route_id, model_name=None):
+        """Switch to one CLI; the owner-facing ``{'text', 'values'}`` about its model, or None.
+
+        The model the route will use (the named one, else the saved pin) is checked before
+        anything changes (#1417): a named model the CLI refuses refuses the switch, and a saved
+        one it refuses is removed, so a switch never leaves a model that cannot run.
+        """
         # #679: an explicit Work model for this CLI ('' clears it to the CLI
         # default); checked for shape before anything else changes.
         from .decision_adapters import valid_model_id
+        isolated = bool(getattr(self.service, 'isolated_engine_adapter', None))
         if model_name is not None:
             model_name = model_name.strip() if isinstance(model_name, str) else model_name
             if model_name and not valid_model_id(model_name):
                 raise MainAiError('모델 이름 형식을 확인하세요. 현재 기본 AI와 판단 AI는 그대로입니다.')
-            if model_name and getattr(self.service, 'isolated_engine_adapter', None):
+            if model_name and isolated:
                 raise MainAiError(ISOLATED_MODEL_NOTE + ' 현재 기본 AI와 판단 AI는 그대로입니다.')
+        name = ENGINE_NAMES[route_id]
+        used = self.subscription_model(route_id) if model_name is None else model_name
+        verdict = ''
+        if used and not isolated:
+            verdict = self._check_model(route_id, used)
+            if verdict == 'refused' and model_name is not None:
+                raise MainAiError(msg('main_ai.model_refused', name=name, model=used))
+        # The isolated sidecar takes no model, and every Work with a saved one is refused.
+        stale = bool(used) and model_name is None and (isolated or verdict == 'refused')
         try:
             # The owner's 확인하고 사용 is the login attestation; the CLI's own
             # login check runs first and a known sign-out refuses the switch.
@@ -420,7 +461,7 @@ class MainAiRoutes:
         except ValueError as exc:
             self._record_check(route_id, {'state': 'failed', 'failure': str(exc)[:300]})
             raise MainAiError(f'{exc} 현재 기본 AI와 판단 AI는 그대로입니다.') from None
-        if model_name is not None:
+        if model_name is not None or stale:
             with self.service.lock:
                 rows = self.store.config(SUBSCRIPTION_MODELS, {})
                 rows = dict(rows) if isinstance(rows, dict) else {}
@@ -430,6 +471,11 @@ class MainAiRoutes:
                     rows.pop(route_id, None)
                 self.store.put(SUBSCRIPTION_MODELS, rows)
         self._record_check(route_id, {'state': 'ok'})
+        if stale:
+            return {'text': msg('main_ai.saved_model_removed'), 'values': {'name': name, 'model': used}}
+        if verdict == 'unverified':
+            return {'text': msg('main_ai.model_unverified'), 'values': {'model': used}}
+        return None
 
     def _activate_api(self, route_id, model_name, effort=''):
         preset = API_ROUTES[route_id]
@@ -530,8 +576,14 @@ class MainAiRoutes:
             return f"기본 AI는 이미 {row['name']}입니다. 바꿀 것이 없습니다."
         result = self.activate({'route': row['id'], **({'model': rest[0]} if rest else {})})
         model = next((item.get('model') for item in result['main_ai']['routes'] if item['id'] == row['id']), '')
-        lines = [f"기본 AI를 {row['name']}{f' · {model}' if model else ''}(으)로 바꿨어요. 확인을 통과했고, 다음 요청부터 적용됩니다.",
+        # #1417: "확인을 통과했고" only when the check covered the model the route uses.
+        notice = result.get('model_notice')
+        unchecked = bool(notice) and notice['text'] == msg('main_ai.model_unverified')
+        lines = [f"기본 AI를 {row['name']}{f' · {model}' if model else ''}(으)로 바꿨어요. "
+                 f"{'로그인 확인은 통과했고' if unchecked else '확인을 통과했고'}, 다음 요청부터 적용됩니다.",
                  f"작업 내용 전송처: {row['destination']}"]
+        if notice:
+            lines.append(notice['text'].format(**notice['values']))
         judgment = result.get('judgment') or {}
         if judgment.get('state') == 'queued':
             lines.append(f"판단 AI도 {row['name']}에 맞춰 확인하는 중이에요(1분쯤 걸려요). "

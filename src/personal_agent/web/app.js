@@ -1127,7 +1127,8 @@ async function applyAiChoice(button,discarded=false){
  if(body.model_mode==='pinned')body.model=draft.model;
  chooserClearDiscard();aiPending=true;renderAiChooser();chooserFeedback(t('{name}에 확인 요청을 보내는 중… 통과한 경우에만 바뀝니다.',{name:chosen.name})+' '+t('창을 닫아도 요청은 계속됩니다.'));
  try{const result=await api('/api/main-ai/activate',body),judgment=result.judgment||{};
-  completion=[judgment.state==='attention'?t('기본 AI를 {name}(으)로 바꿨습니다. 판단 AI는 확인이 필요합니다: {reason}',{name:chosen.name,reason:t(judgment.message||'-')}):judgment.state==='queued'?t('기본 AI를 {name}(으)로 바꿨습니다. 판단 AI는 백그라운드에서 확인합니다.',{name:chosen.name}):t('기본 AI를 {name}(으)로 바꿨습니다.',{name:chosen.name}),judgment.state==='attention'];aiNotice=completion;
+  completion=[judgment.state==='attention'?t('기본 AI를 {name}(으)로 바꿨습니다. 판단 AI는 확인이 필요합니다: {reason}',{name:chosen.name,reason:t(judgment.message||'-')}):judgment.state==='queued'?t('기본 AI를 {name}(으)로 바꿨습니다. 판단 AI는 백그라운드에서 확인합니다.',{name:chosen.name}):t('기본 AI를 {name}(으)로 바꿨습니다.',{name:chosen.name}),judgment.state==='attention'];
+  if(result.model_notice)completion[0]+=' '+t(result.model_notice.text,result.model_notice.values);aiNotice=completion;
   if(session===aiChooserSession&&$('ai-chooser').open)$('ai-chooser').close();$('active-ai').dataset.state='';await refresh();
  }catch(error){completion=[error.message,true];aiNotice=completion;aiFeedback(error.message,true);if(session===aiChooserSession&&$('ai-chooser').open)chooserFeedback(error.message,true);}
  finally{aiPending=false;if($('ai-chooser').open){renderAiChooser();if(session!==aiChooserSession&&completion)chooserFeedback(...completion);}}

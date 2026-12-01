@@ -54,7 +54,7 @@ import time
 
 from .bounded_execution import (ExecutionError, bounded_run, cli_metadata, failure_details, is_not_signed_in, is_usage_limited,  # noqa: F401
                                 jsonl_lines,
-                                kill_process_group, strict_launch_arguments)
+                                kill_process_group, strict_launch_arguments, unsupported_model)
 from .decision import (DECISION_SYSTEM, MAX_CONTEXT_CHARS, NO_CANDIDATE, OUTCOME_CANCELLED,
                        OUTCOME_DECIDED, OUTCOME_MALFORMED, OUTCOME_REJECTED, OUTCOME_TIMEOUT,
                        OUTCOME_UNAVAILABLE, ROUTE_JEV, ROUTE_SUBSCRIPTION_CLI, BinaryDecision,
@@ -245,6 +245,8 @@ class SubscriptionCliDecisionEngine(SchemaDecisionEngine):
         self.codex_disabled_features = (tuple(codex_disabled_features) if codex_disabled_features is not None
                                         else None)
         self.last_failure = ''
+        #: #1417: the requested model when the CLI's own failure said it cannot run that model, else ''.
+        self.refused_model = ''
 
     def argv(self, binary, prompt, schema_path, schema, cloud=None, choice=None, disabled_features=None):
         model, effort = choice or (self.model, self.effort)
@@ -314,7 +316,7 @@ class SubscriptionCliDecisionEngine(SchemaDecisionEngine):
     def _ask(self, context, kind, question, schema, valid):
         started = self.now()
         identity = self._identity()
-        self.last_failure = ''
+        self.last_failure = self.refused_model = ''
         # #469: ``answered_s`` - Still took a Codex answer at ``turn.completed`` without waiting for the exit.
         cli_timing = {'spawn_s': None, 'first_event_s': None, 'answered_s': None, 'exit_s': None}
 
@@ -458,6 +460,7 @@ class SubscriptionCliDecisionEngine(SchemaDecisionEngine):
         identity_seen = DecisionConfidence(observed_model=observed, **identity)
         if completed.returncode != 0:
             status, reason = failure_details(self.engine_id, stdout, stderr)
+            self.refused_model = unsupported_model(self.engine_id, (choice or (self.model,))[0], reason, stderr)
             if (isinstance(status, int) and status in (401, 403)) or is_not_signed_in(' '.join((reason or '', stderr[-4000:]))):
                 failure = 'auth'
             elif status == 429 or is_usage_limited(' '.join((reason or '', stderr[-4000:]))):
