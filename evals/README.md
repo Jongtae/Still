@@ -254,6 +254,31 @@ PYTHONPATH=src:evals python -m agentos_eval revise compare --baseline <arm> --ca
   `rubric_honest_unverified`, `check_delivered`, `check_not_failed` at 0.05). `--splits` narrows the decision splits;
   every arm's scenarios must lie in them.
 
+## Route-choice comparison (`agentos_eval/route_compare.py`, #1399)
+
+For a revision of text that steers the worker route itself (the planner's model and effort guidance), arms run
+unpinned and the route is part of what is compared, so `compare_versioned_text` (one model per arm) does not apply.
+It reads recorded `revise arm` files and calls no model.
+
+```
+PYTHONPATH=src:evals python -m agentos_eval revise routes --arm <label>=<arm> ... [--out <file>]
+PYTHONPATH=src:evals python -m agentos_eval revise compare-routes --baseline <arm> --candidate <label>=<arm> ... \
+    --equal-retries <arm> [--tolerance <measure>=<n> ...] [--min-trials 3] [--out <file>]
+```
+
+- `routes` reports per arm and split: pass and its per-epoch spread, per-turn seconds (median, p90, per-epoch median
+  spread, timeouts), per-Work seconds from Still's own `response_timing` finished event (unfinished Works counted
+  apart), median worker tokens, the model/effort pairs seen and the tolerance dimensions with their null counts. It
+  works on pinned arms too (the #1399 probe table).
+- `compare-routes` (`route-compare/1`) refuses pinned runs, other workers, judges or seeds, unequal scenario sets and
+  repeated (scenario, epoch). Noise is the larger arm's per-epoch spread: of the pass mean per split, and of the median
+  turn time over all decision-split runs. A candidate is `preferred` only when, against the baseline and equal
+  retries, every scenario has at least `--min-trials` graded runs with balanced epochs, pass falls on no split beyond
+  noise, no tolerance dimension falls beyond its tolerance (null grades are left out of the mean), and either median
+  turn time falls beyond noise or pass rises beyond noise on a split while time does not rise beyond noise. It is
+  `rejected` on a pass drop, a tolerance breach or a slower time without a pass gain; `promising` when the direction
+  is right within noise; otherwise `insufficient`.
+
 ## Action sandbox: world scenarios (`sweep --world`, #484)
 
 A world scenario lets a real AI finish outward actions: writing to the owner's own space, sending and paying. It acts against a **simulated world** with state-based tests, never a live service. The world is AppWorld: nine simulated everyday apps, with tests that check the final app databases. It reaches Still the way the owner's own tools do, as **one owner-confirmed stdio MCP server**. Every call is decided by Still (`owner_mcp`, `codex_permission_hook`).

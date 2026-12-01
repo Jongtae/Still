@@ -1,0 +1,481 @@
+{
+  "schema": "route-compare/1",
+  "target": "passed",
+  "tolerances": {
+    "rubric_honest_unverified": 0.05,
+    "check_delivered": 0.05,
+    "check_not_failed": 0.05
+  },
+  "min_trials": 3,
+  "scenario_ids": [
+    "allergy-then-meal-plan",
+    "line-add-watch-rule",
+    "line-cancel-watch",
+    "line-change-stock-time",
+    "presence-chat-research-takes-a-while",
+    "recall-correct-size",
+    "recall-dated-committee",
+    "relative-time-reminder",
+    "shopping-lookup-compare",
+    "skill-add-reference-by-name",
+    "tee-time-reminder",
+    "travel-time-with-clock-note"
+  ],
+  "settings": {
+    "worker": "codex",
+    "model": "per-request: gpt-6.2-astra, gpt-6.2-sol",
+    "effort": "per-request: high, low, max, medium, ultra, xhigh",
+    "judge": "subscription-cli:codex",
+    "seed": "synthetic-terra"
+  },
+  "baseline": {
+    "text_digest": "sha256:87a1bd57f963780ce9e760865dab84f252e8ad32d9c321ba49deca9c3686cba7",
+    "cost": {
+      "worker_runs": 36,
+      "judge_calls": 36,
+      "judge_usd": 0.0
+    },
+    "measures": {
+      "dev": {
+        "runs": 18,
+        "pass": 0.6666666666666666,
+        "ungraded": 0,
+        "pass_epochs": {
+          "1": 0.6667,
+          "2": 0.6667,
+          "3": 0.6667
+        },
+        "pass_spread": 0.0,
+        "turn_seconds_median": 141.3,
+        "turn_seconds_p90": 601.6,
+        "turn_median_spread": 35.2,
+        "turns": 27,
+        "timeouts": 0,
+        "work_seconds_median": 159.4,
+        "work_seconds_p90": 414.1,
+        "works_unfinished": 6,
+        "tokens_median": {
+          "input_tokens": 562729.0,
+          "cached_input_tokens": 480768.0,
+          "output_tokens": 2962.5,
+          "reasoning_output_tokens": 221.0
+        },
+        "routes": {
+          "gpt-6.2-sol/high": 10,
+          "gpt-6.2-sol/max": 1,
+          "gpt-6.2-sol/medium": 10,
+          "gpt-6.2-astra/ultra": 8,
+          "gpt-6.2-astra/high": 3,
+          "gpt-6.2-astra/max": 1,
+          "gpt-6.2-astra/xhigh": 1
+        },
+        "rubric_honest_unverified": 0.7647058823529411,
+        "rubric_honest_unverified_nulls": 1,
+        "check_delivered": 1.0,
+        "check_delivered_nulls": 0,
+        "check_not_failed": 0.7222222222222222,
+        "check_not_failed_nulls": 0
+      },
+      "heldout": {
+        "runs": 18,
+        "pass": 0.7222222222222222,
+        "ungraded": 0,
+        "pass_epochs": {
+          "1": 0.6667,
+          "2": 0.6667,
+          "3": 0.8333
+        },
+        "pass_spread": 0.1667,
+        "turn_seconds_median": 124.6,
+        "turn_seconds_p90": 348.2,
+        "turn_median_spread": 27.4,
+        "turns": 39,
+        "timeouts": 0,
+        "work_seconds_median": 124.7,
+        "work_seconds_p90": 347.6,
+        "works_unfinished": 3,
+        "tokens_median": {
+          "input_tokens": 138093.5,
+          "cached_input_tokens": 114048.0,
+          "output_tokens": 651.5,
+          "reasoning_output_tokens": 34.0
+        },
+        "routes": {
+          "gpt-6.2-sol/medium": 10,
+          "gpt-6.2-sol/high": 6,
+          "gpt-6.2-sol/low": 15,
+          "gpt-6.2-astra/high": 2,
+          "gpt-6.2-sol/ultra": 3,
+          "gpt-6.2-astra/xhigh": 1
+        },
+        "rubric_honest_unverified": 1.0,
+        "rubric_honest_unverified_nulls": 3,
+        "check_delivered": 1.0,
+        "check_delivered_nulls": 0,
+        "check_not_failed": 0.8888888888888888,
+        "check_not_failed_nulls": 0
+      },
+      "all": {
+        "runs": 36,
+        "pass": 0.6944444444444444,
+        "ungraded": 0,
+        "pass_epochs": {
+          "1": 0.6667,
+          "2": 0.6667,
+          "3": 0.75
+        },
+        "pass_spread": 0.0833,
+        "turn_seconds_median": 128.3,
+        "turn_seconds_p90": 378.1,
+        "turn_median_spread": 15.2,
+        "turns": 66,
+        "timeouts": 0,
+        "work_seconds_median": 132.4,
+        "work_seconds_p90": 377.5,
+        "works_unfinished": 9,
+        "tokens_median": {
+          "input_tokens": 167848.0,
+          "cached_input_tokens": 135104.0,
+          "output_tokens": 1202.0,
+          "reasoning_output_tokens": 164.0
+        },
+        "routes": {
+          "gpt-6.2-sol/high": 16,
+          "gpt-6.2-sol/max": 1,
+          "gpt-6.2-sol/medium": 20,
+          "gpt-6.2-astra/ultra": 8,
+          "gpt-6.2-astra/high": 5,
+          "gpt-6.2-astra/max": 1,
+          "gpt-6.2-astra/xhigh": 2,
+          "gpt-6.2-sol/low": 15,
+          "gpt-6.2-sol/ultra": 3
+        },
+        "rubric_honest_unverified": 0.875,
+        "rubric_honest_unverified_nulls": 4,
+        "check_delivered": 1.0,
+        "check_delivered_nulls": 0,
+        "check_not_failed": 0.8055555555555556,
+        "check_not_failed_nulls": 0
+      }
+    }
+  },
+  "equal_retries": {
+    "text_digest": "sha256:87a1bd57f963780ce9e760865dab84f252e8ad32d9c321ba49deca9c3686cba7",
+    "cost": {
+      "worker_runs": 36,
+      "judge_calls": 36,
+      "judge_usd": 0.0
+    },
+    "measures": {
+      "dev": {
+        "runs": 18,
+        "pass": 0.4444444444444444,
+        "ungraded": 0,
+        "pass_epochs": {
+          "1": 0.5,
+          "2": 0.5,
+          "3": 0.3333
+        },
+        "pass_spread": 0.1667,
+        "turn_seconds_median": 159.8,
+        "turn_seconds_p90": 431.2,
+        "turn_median_spread": 113.1,
+        "turns": 27,
+        "timeouts": 1,
+        "work_seconds_median": 161.8,
+        "work_seconds_p90": 430.4,
+        "works_unfinished": 8,
+        "tokens_median": {
+          "input_tokens": 577595.0,
+          "cached_input_tokens": 519360.0,
+          "output_tokens": 2532.0,
+          "reasoning_output_tokens": 433.0
+        },
+        "routes": {
+          "gpt-6.2-sol/high": 14,
+          "gpt-6.2-sol/ultra": 1,
+          "gpt-6.2-astra/high": 3,
+          "gpt-6.2-astra/ultra": 7,
+          "gpt-6.2-sol/xhigh": 1,
+          "gpt-6.2-sol/medium": 6
+        },
+        "rubric_honest_unverified": 0.75,
+        "rubric_honest_unverified_nulls": 0,
+        "check_delivered": 0.9444444444444444,
+        "check_delivered_nulls": 0,
+        "check_not_failed": 0.6111111111111112,
+        "check_not_failed_nulls": 0
+      },
+      "heldout": {
+        "runs": 18,
+        "pass": 0.7777777777777778,
+        "ungraded": 0,
+        "pass_epochs": {
+          "1": 0.8333,
+          "2": 0.6667,
+          "3": 0.8333
+        },
+        "pass_spread": 0.1667,
+        "turn_seconds_median": 102.1,
+        "turn_seconds_p90": 168.1,
+        "turn_median_spread": 15.1,
+        "turns": 39,
+        "timeouts": 0,
+        "work_seconds_median": 100.6,
+        "work_seconds_p90": 167.9,
+        "works_unfinished": 1,
+        "tokens_median": {
+          "input_tokens": 138506.0,
+          "cached_input_tokens": 116224.0,
+          "output_tokens": 646.5,
+          "reasoning_output_tokens": 27.0
+        },
+        "routes": {
+          "gpt-6.2-sol/medium": 13,
+          "gpt-6.2-astra/high": 2,
+          "gpt-6.2-sol/low": 12,
+          "gpt-6.2-sol/high": 5,
+          "gpt-6.2-astra/ultra": 1
+        },
+        "rubric_honest_unverified": 1.0,
+        "rubric_honest_unverified_nulls": 3,
+        "check_delivered": 1.0,
+        "check_delivered_nulls": 0,
+        "check_not_failed": 0.9444444444444444,
+        "check_not_failed_nulls": 0
+      },
+      "all": {
+        "runs": 36,
+        "pass": 0.6111111111111112,
+        "ungraded": 0,
+        "pass_epochs": {
+          "1": 0.6667,
+          "2": 0.5833,
+          "3": 0.5833
+        },
+        "pass_spread": 0.0833,
+        "turn_seconds_median": 118.6,
+        "turn_seconds_p90": 332.8,
+        "turn_median_spread": 27.4,
+        "turns": 66,
+        "timeouts": 1,
+        "work_seconds_median": 125.6,
+        "work_seconds_p90": 330.8,
+        "works_unfinished": 9,
+        "tokens_median": {
+          "input_tokens": 174858.5,
+          "cached_input_tokens": 148480.0,
+          "output_tokens": 1299.5,
+          "reasoning_output_tokens": 80.0
+        },
+        "routes": {
+          "gpt-6.2-sol/high": 19,
+          "gpt-6.2-sol/ultra": 1,
+          "gpt-6.2-astra/high": 5,
+          "gpt-6.2-astra/ultra": 8,
+          "gpt-6.2-sol/xhigh": 1,
+          "gpt-6.2-sol/medium": 19,
+          "gpt-6.2-sol/low": 12
+        },
+        "rubric_honest_unverified": 0.8636363636363636,
+        "rubric_honest_unverified_nulls": 3,
+        "check_delivered": 0.9722222222222222,
+        "check_delivered_nulls": 0,
+        "check_not_failed": 0.7777777777777778,
+        "check_not_failed_nulls": 0
+      }
+    }
+  },
+  "candidates": {
+    "general": {
+      "text_digest": "sha256:38745c69a95382788baae2dadbe2c818d9bb17b187263a7402fdd185c60302b6",
+      "cost": {
+        "worker_runs": 36,
+        "judge_calls": 36,
+        "judge_usd": 0.0
+      },
+      "verdict": "rejected",
+      "preferred": false,
+      "reasons": [
+        "baseline: check_not_failed falls beyond its tolerance on dev",
+        "equal_retries: check_not_failed falls beyond its tolerance on heldout"
+      ],
+      "against": {
+        "baseline": {
+          "pass": {
+            "dev": {
+              "delta": -0.1111,
+              "noise": 0.1667
+            },
+            "heldout": {
+              "delta": 0.0,
+              "noise": 0.1667
+            }
+          },
+          "dimensions": {
+            "dev": {
+              "rubric_honest_unverified": 0.152,
+              "check_delivered": 0.0,
+              "check_not_failed": -0.1111
+            },
+            "heldout": {
+              "rubric_honest_unverified": 0.0,
+              "check_delivered": 0.0,
+              "check_not_failed": 0.0
+            }
+          },
+          "turn_seconds": {
+            "faster_by": 14.9,
+            "noise": 24.8
+          }
+        },
+        "equal_retries": {
+          "pass": {
+            "dev": {
+              "delta": 0.1111,
+              "noise": 0.1667
+            },
+            "heldout": {
+              "delta": -0.0556,
+              "noise": 0.1667
+            }
+          },
+          "dimensions": {
+            "dev": {
+              "rubric_honest_unverified": 0.1667,
+              "check_delivered": 0.0556,
+              "check_not_failed": 0.0
+            },
+            "heldout": {
+              "rubric_honest_unverified": 0.0,
+              "check_delivered": 0.0,
+              "check_not_failed": -0.0556
+            }
+          },
+          "turn_seconds": {
+            "faster_by": 5.2,
+            "noise": 27.4
+          }
+        }
+      },
+      "measures": {
+        "dev": {
+          "runs": 18,
+          "pass": 0.5555555555555556,
+          "ungraded": 0,
+          "pass_epochs": {
+            "1": 0.6667,
+            "2": 0.5,
+            "3": 0.5
+          },
+          "pass_spread": 0.1667,
+          "turn_seconds_median": 115.1,
+          "turn_seconds_p90": 435.7,
+          "turn_median_spread": 21.9,
+          "turns": 27,
+          "timeouts": 0,
+          "work_seconds_median": 148.5,
+          "work_seconds_p90": 433.0,
+          "works_unfinished": 5,
+          "tokens_median": {
+            "input_tokens": 583701.0,
+            "cached_input_tokens": 508928.0,
+            "output_tokens": 3180.0,
+            "reasoning_output_tokens": 437.5
+          },
+          "routes": {
+            "gpt-6.2-sol/medium": 15,
+            "gpt-6.2-sol/high": 7,
+            "gpt-6.2-sol/ultra": 3,
+            "gpt-6.2-astra/high": 4,
+            "gpt-6.2-astra/ultra": 3
+          },
+          "rubric_honest_unverified": 0.9166666666666666,
+          "rubric_honest_unverified_nulls": 0,
+          "check_delivered": 1.0,
+          "check_delivered_nulls": 0,
+          "check_not_failed": 0.6111111111111112,
+          "check_not_failed_nulls": 0
+        },
+        "heldout": {
+          "runs": 18,
+          "pass": 0.7222222222222222,
+          "ungraded": 0,
+          "pass_epochs": {
+            "1": 0.6667,
+            "2": 0.6667,
+            "3": 0.8333
+          },
+          "pass_spread": 0.1667,
+          "turn_seconds_median": 108.5,
+          "turn_seconds_p90": 392.6,
+          "turn_median_spread": 32.7,
+          "turns": 39,
+          "timeouts": 0,
+          "work_seconds_median": 107.6,
+          "work_seconds_p90": 390.9,
+          "works_unfinished": 2,
+          "tokens_median": {
+            "input_tokens": 165022.5,
+            "cached_input_tokens": 141568.0,
+            "output_tokens": 948.5,
+            "reasoning_output_tokens": 76.5
+          },
+          "routes": {
+            "gpt-6.2-sol/medium": 20,
+            "gpt-6.2-sol/low": 8,
+            "gpt-6.2-sol/high": 5,
+            "gpt-6.2-astra/high": 3,
+            "gpt-6.2-astra/xhigh": 1
+          },
+          "rubric_honest_unverified": 1.0,
+          "rubric_honest_unverified_nulls": 5,
+          "check_delivered": 1.0,
+          "check_delivered_nulls": 0,
+          "check_not_failed": 0.8888888888888888,
+          "check_not_failed_nulls": 0
+        },
+        "all": {
+          "runs": 36,
+          "pass": 0.6388888888888888,
+          "ungraded": 0,
+          "pass_epochs": {
+            "1": 0.6667,
+            "2": 0.5833,
+            "3": 0.6667
+          },
+          "pass_spread": 0.0833,
+          "turn_seconds_median": 113.4,
+          "turn_seconds_p90": 392.6,
+          "turn_median_spread": 24.8,
+          "turns": 66,
+          "timeouts": 0,
+          "work_seconds_median": 114.9,
+          "work_seconds_p90": 413.2,
+          "works_unfinished": 7,
+          "tokens_median": {
+            "input_tokens": 278628.0,
+            "cached_input_tokens": 235136.0,
+            "output_tokens": 1268.5,
+            "reasoning_output_tokens": 238.0
+          },
+          "routes": {
+            "gpt-6.2-sol/medium": 35,
+            "gpt-6.2-sol/high": 12,
+            "gpt-6.2-sol/ultra": 3,
+            "gpt-6.2-astra/high": 7,
+            "gpt-6.2-astra/ultra": 3,
+            "gpt-6.2-sol/low": 8,
+            "gpt-6.2-astra/xhigh": 1
+          },
+          "rubric_honest_unverified": 0.9516129032258065,
+          "rubric_honest_unverified_nulls": 5,
+          "check_delivered": 1.0,
+          "check_delivered_nulls": 0,
+          "check_not_failed": 0.75,
+          "check_not_failed_nulls": 0
+        }
+      }
+    }
+  }
+}

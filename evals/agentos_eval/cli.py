@@ -484,6 +484,48 @@ def _revise_compare(args, revise):
         print(f"{label} {row['verdict']}" + (f": {'; '.join(row['reasons'])}" if row['reasons'] else ''))
 
 
+def _arm_files(values):
+    arms = {}
+    for value in values or ():
+        label, separator, path = value.partition('=')
+        if not separator or not label or label in arms:
+            raise ValueError('an arm must be a distinct <label>=<arm file>')
+        arms[label] = Path(path).expanduser()
+    return arms
+
+
+def _write_result(args, revise, result):
+    text = json.dumps(result, indent=2) + '\n'
+    if args.out is None:
+        print(text, end='')
+        return
+    out = revise._outside_repo(args.out)
+    out.parent.mkdir(parents=True, exist_ok=True)
+    out.write_text(text, encoding='utf-8')
+    print(out)
+
+
+def _revise_routes(args, revise):
+    """#1399: per-arm pass, time and token measures, and the route-mixed comparison."""
+    from . import route_compare
+
+    meta = _scenario_meta(scenario_module.load())
+    tolerances = _tolerances(args.tolerance)
+    if args.action == 'routes':
+        result = {label: route_compare.measures(revise._read_json(path), meta, tolerances)
+                  for label, path in _arm_files(args.arm).items()}
+        _write_result(args, revise, {'schema': 'route-measures/1', 'arms': result})
+        return
+    result = route_compare.compare_routes(
+        revise._read_json(args.baseline.expanduser()),
+        {label: revise._read_json(path) for label, path in _arm_files(args.candidate).items()},
+        meta=meta, tolerances=tolerances, min_trials=args.min_trials,
+        equal_retries=revise._read_json(args.equal_retries.expanduser()) if args.equal_retries else None)
+    _write_result(args, revise, result)
+    for label, row in result['candidates'].items():
+        print(f"{label} {row['verdict']}" + (f": {'; '.join(row['reasons'])}" if row['reasons'] else ''))
+
+
 def _sweep_args(values):
     return values[1:] if values[:1] == ['--'] else values
 
@@ -494,6 +536,9 @@ def cmd_revise(args):
     try:
         if args.action == 'compare':
             _revise_compare(args, revise)
+            return
+        if args.action in ('routes', 'compare-routes'):
+            _revise_routes(args, revise)
             return
         if args.action in ('loop', 'final'):
             from . import revise_loop
@@ -827,6 +872,18 @@ def main(argv=None):
     comparing.add_argument('--min-trials', type=int, default=3)
     comparing.add_argument('--splits', default='dev,heldout', help='decision splits (default dev,heldout)')
     comparing.add_argument('--out', type=Path)
+    route_measures = revision_actions.add_parser('routes', help='pass, time and token measures per arm (#1399)')
+    route_measures.add_argument('--arm', action='append', required=True, help='<label>=<arm file>, repeatable')
+    route_measures.add_argument('--tolerance', action='append', help='<measure>=<number>, repeatable')
+    route_measures.add_argument('--out', type=Path)
+    routing = revision_actions.add_parser('compare-routes',
+                                          help='compare unpinned arms on pass and turn time (route-compare/1)')
+    routing.add_argument('--baseline', type=Path, required=True)
+    routing.add_argument('--candidate', action='append', required=True, help='<label>=<arm file>, repeatable')
+    routing.add_argument('--equal-retries', type=Path)
+    routing.add_argument('--tolerance', action='append', help='<measure>=<number>, repeatable')
+    routing.add_argument('--min-trials', type=int, default=3)
+    routing.add_argument('--out', type=Path)
     looping = revision_actions.add_parser('loop', help='automatic multi-round revision on dev scenarios only')
     looping.add_argument('--target', type=Path, required=True)
     looping.add_argument('--lines', type=_revision_lines)
