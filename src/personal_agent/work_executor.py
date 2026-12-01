@@ -25,7 +25,8 @@ from .cloud_engines import BUDGET_EXCEEDED as CLOUD_BUDGET_EXCEEDED, NOT_CONFIGU
 from .conversation_projection import BLOCKER_CLOUD_PROFILE, BLOCKER_MODEL_UNVERIFIED, BLOCKER_NO_AI_ROUTE, TERMINAL_FAILED_HEADER, BlockedTurn, context_message, answer_note, owner_cause, report_statement, verified_portion
 from .bounded_execution import reported_usage, BRIDGE_UNAVAILABLE, NO_FINAL_TEXT
 from .bounded_execution import ReadOnlyAgentOSMcpTools, ExecutionError, ExecutionResult, MAX_PROMPT_BYTES, BOUNDED_PROFILE, profile_actions, profile_status, route_unavailable
-from .orchestrator import GAP_CHARS, MIN_ATTEMPT_SECONDS, model_refused, remember_model_refusal, cut_profile_fact, read_text_block
+from .orchestrator import (GAP_CHARS, MIN_ATTEMPT_SECONDS, clear_usage_limit, model_refused, remember_model_refusal, remember_usage_limit, usage_cooldowns,
+                           cut_profile_fact, read_text_block)
 from .orchestrator import NOT_JUDGED, NOT_REACHED, OWNER_NEEDED, REACHED, UNJUDGED
 from .isolated_engine_gateway import EngineGatewayError
 from .file_workspace import FileWorkspace
@@ -1696,6 +1697,9 @@ class WorkExecutor:
             cloud_launch=bool((getattr(exc,'meta',None) or {}).get('cloud_provider'))
             if not isolated and diagnostics.get('failure_class')=='auth' and not cloud_launch:
                 service._remember_engine_login(run.subscription['id'],'signed-out','run')
+            # #1426: the subscription rests until its stated reset, so the next Works go to another connected AI.
+            if diagnostics.get('failure_class')=='usage-limit' and not cloud_launch:
+                remember_usage_limit(service.store,run.subscription['id'],(getattr(exc,'meta',None) or {}).get('limit_reset') or '')
             run.record('subscription_engine','failed',json.dumps({'engine':run.subscription['id'],'error':str(exc),**diagnostics,**reported_usage(getattr(exc,'meta',None)),'continuation_read_only':continuation_read_only,'continuation_accounted':continuation_accounted},ensure_ascii=False))
             # #710: a failed worker may be re-delegated within the Work's bounds.
             # #1130: not to another CLI when the shared Still bridge failed; it would run without tools too.
@@ -1732,6 +1736,8 @@ class WorkExecutor:
         # record the final set, not only the pre-run snapshot.
         service.record_turn_provenance(job['id'],egress_taint=sorted(run.capabilities.private_provenance))
         run.work_sources|=run.capabilities.private_provenance
+        # #1426: a run that answered ends its subscription's usage-limit cooldown.
+        if run.result.exit_code==0:clear_usage_limit(service.store,run.subscription['id'])
         if not isolated and run.result.exit_code==0 and (service.store.config('engine_login',{}) or {}).get(run.subscription['id'],{}).get('state')!='signed-in':
             service._remember_engine_login(run.subscription['id'],'signed-in','run')
         run.provider,run.model='subscription',run.result.engine
@@ -2055,6 +2061,28 @@ class WorkExecutor:
         with self.service.store.read_checkpoint_writer(run.job['id'], epoch):
             return self._finish_work_fenced(run)
 
+    def _usage_cooldown_notice(self, run):
+        """#1426: one line naming the AI that did this Work while the Main AI's subscription rests, or ''.
+
+        Only when an orchestrated attempt ran on another worker and the Main AI
+        is in a usage-limit cooldown now; it takes the place of the failure's
+        "tell me to switch" sentence.  With no other worker connected nothing
+        ran elsewhere, so today's usage-limit message stands.
+        """
+        orchestration,attempt=run.orchestration,run.attempt
+        if orchestration is None or attempt is None or not getattr(orchestration,'orchestrated',False):return ''
+        catalogue=orchestration.catalogue
+        main=catalogue.default
+        if not main or attempt.worker==main:return ''
+        cooling=usage_cooldowns(self.service.store)
+        if main not in cooling:return ''
+        name=lambda worker_id:(catalogue.worker(worker_id) or {}).get('name') or worker_id
+        until=cooling[main]
+        when=self.service._owner_local_time(until) if until is not None else ''
+        line=(msg('work_executor.usage_cooldown_other_ai_until',main=name(main),worker=name(attempt.worker),until=when) if when
+              else msg('work_executor.usage_cooldown_other_ai',main=name(main),worker=name(attempt.worker)))
+        return line+'\n\n'
+
     def _finish_work_fenced(self, run):
         """Phase 7: the answer, its disclosures and the Work row, written once."""
         if not self._read_checkpoint_can_settle(run):return False
@@ -2063,6 +2091,7 @@ class WorkExecutor:
         goal=run.goal_outcome if hasattr(run,'goal_outcome') else service.run_goal_outcome(run)
         effect=run.effect_state if hasattr(run,'effect_state') else service.work_effect_state(job['id'],run.claimed_at)
         terms_available=service._terms_engine_available()
+        run.reply_notice+=self._usage_cooldown_notice(run)
         run.response=run.reply_notice+run.response
         # #659: a preparation's answer is kept and replayed into later
         # turns, so it is scrubbed before it is persisted anywhere.

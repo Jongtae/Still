@@ -419,6 +419,74 @@ def remember_model_refusal(store, route, model, now=None):
     store.put(MODEL_REFUSALS_KEY, rows)
 
 
+#: #1426: per-engine usage-limit cooldowns ``{engine: {'at': t, 'until': t | None}}`` in the config table.
+USAGE_COOLDOWNS_KEY = 'route_usage_cooldowns'
+#: The catalogue reason of a worker resting after its subscription's usage limit.
+USAGE_LIMIT_REASON = 'usage_limit'
+#: #1426: a cooldown with no stated reset still ends by itself after this long, so a
+#: worker that is never run again (another one took its Works) is retried at last.
+USAGE_COOLDOWN_UNKNOWN_SECONDS = 5 * 3600
+
+
+def usage_cooldowns(store, now=None):
+    """#1426: ``{engine: until}`` of the subscriptions resting after a usage limit, still in force.
+
+    ``until`` is the Unix time of the reset the CLI stated, or ``None`` when it
+    gave none (the cooldown then ends at the next successful run or Settings
+    check, or after ``USAGE_COOLDOWN_UNKNOWN_SECONDS``).  The LiteLLM Router
+    cooldown pattern: a rate-limited deployment rests until its reset and calls
+    go to the next one.
+    """
+    import time as _time
+    now = _time.time() if now is None else now
+    rows = store.config(USAGE_COOLDOWNS_KEY, {})
+    rows = rows if isinstance(rows, dict) else {}
+    active = {}
+    for engine, row in rows.items():
+        if not isinstance(row, dict) or not isinstance(row.get('at'), (int, float)):
+            continue
+        until = row.get('until')
+        if isinstance(until, (int, float)):
+            if now < until:
+                active[engine] = until
+        elif now - row['at'] < USAGE_COOLDOWN_UNKNOWN_SECONDS:
+            active[engine] = None
+    return active
+
+
+def remember_usage_limit(store, engine, phrase='', now=None, tz=None):
+    """#1426: record that ``engine``'s subscription hit its usage limit; ``phrase`` is its reset phrase.
+
+    The phrase is read into a time (``bounded_execution.reset_time``) in the
+    owner's zone; no phrase or an unreadable one records no ``until``.  Only the
+    time is kept, never the CLI's text.
+    """
+    import time as _time
+    from .bounded_execution import reset_time
+    now = _time.time() if now is None else now
+    if tz is None:
+        try:
+            from .current_context import host_zone
+            _name, tz = host_zone(store)
+        except Exception:
+            tz = None
+    until = reset_time(phrase, now, tz) if phrase else None
+    rows = store.config(USAGE_COOLDOWNS_KEY, {})
+    rows = dict(rows) if isinstance(rows, dict) else {}
+    rows[engine] = {'at': now, 'until': until}
+    store.put(USAGE_COOLDOWNS_KEY, rows)
+    return until
+
+
+def clear_usage_limit(store, engine):
+    """#1426: end ``engine``'s cooldown (a successful run or Settings check of it)."""
+    rows = store.config(USAGE_COOLDOWNS_KEY, {})
+    if isinstance(rows, dict) and engine in rows:
+        rows = dict(rows)
+        rows.pop(engine)
+        store.put(USAGE_COOLDOWNS_KEY, rows)
+
+
 def model_refused(model, meta):
     """Whether one CLI failure refused ``model`` itself (#735 review).
 
@@ -558,7 +626,8 @@ def worker_catalogue(service):
     meta = meta if isinstance(meta, dict) else {}
     listed = store.config('decision_model_lists', {})
     refused = refused_models(store)
-    isolated = bool(getattr(service, 'isolated_engine_adapter', None))
+    cooling = usage_cooldowns(store)
+    isolated =bool(getattr(service, 'isolated_engine_adapter', None))
     profile = service.subscription_isolation()['profile']
     host_profile = profile if profile in HOST_CLI_PROFILES else STRICT_PROFILE
     package_tools = sorted({tool['id'] for package in service.runtime_packages() for tool in package['tools']})
@@ -643,6 +712,9 @@ def worker_catalogue(service):
                                      if record.get('engine') == route_id and record.get('kind') == 'ai-connection'
                                      and trust_record.readable(store, record, seed.get(record['name'], ())))
                 worker['own_connections'] = sorted(servers | connectors)
+            if not reason and route_id in cooling:
+                # #1426: the subscription rests until its stated reset; the #1431 fallback offers the others.
+                reason = USAGE_LIMIT_REASON
             substitute = configured and configured in (refused.get(route_id) or set())
             worker.update(available=not reason, reason=reason, models=models,
                           default_model=(models[0] if models else '') if substitute else configured,

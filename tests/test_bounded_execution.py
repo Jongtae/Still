@@ -464,6 +464,35 @@ class EngineFailureDiagnosticsTests(unittest.TestCase):
         self.assertNotIn('종료 코드', cause)
         self.assertNotIn('…', cause)
 
+    def test_usage_limit_carries_its_reset_phrase_for_the_cooldown(self):
+        """#1426: the CLI's reset phrase, with its preposition, rides on the failure's meta."""
+        error, _ = self._run(self.CODEX_USAGE_LIMIT)
+        self.assertEqual(error.meta.get('limit_reset'), 'at Oct 4th, 2026 2:09 AM')
+        error, _ = self._run('', stderr='Error: usage limit reached\n', engine='claude-code')
+        self.assertNotIn('limit_reset', error.meta)
+
+    def test_reset_phrases_are_read_into_times(self):
+        """#1426: durations, clock times and dates; an unreadable or past phrase is None."""
+        from datetime import datetime
+        from zoneinfo import ZoneInfo
+        seoul = ZoneInfo('Asia/Seoul')
+        now = datetime(2026, 10, 3, 12, 0, tzinfo=seoul).timestamp()
+        at = lambda *parts, tz=seoul: datetime(*parts, tzinfo=tz).timestamp()
+        phrase = bounded_execution.limit_reset_phrase
+        for text, expected in (
+                ("try again at Oct 4th, 2026 2:09 AM.", at(2026, 10, 4, 2, 9)),
+                ('5-hour limit reached ∙ resets 3pm', at(2026, 10, 3, 15, 0)),
+                ('resets 9am (Asia/Seoul)', at(2026, 10, 4, 9, 0)),
+                ('resets at 3:00 PM (UTC). more', at(2026, 10, 3, 15, 0, tz=ZoneInfo('UTC'))),
+                ('try again in 2 hours.', now + 7200),
+                ('try again in 1h 30m', now + 5400),
+                ('try again at soon', None),
+                ('try again at Oct 1st, 2026 2:09 AM.', None),
+                ('try again later', None)):
+            with self.subTest(text=text):
+                self.assertEqual(bounded_execution.reset_time(phrase(text), now, seoul), expected)
+        self.assertEqual(bounded_execution.limit_reset('5-hour limit reached ∙ resets 3pm'), '3pm')
+
     def test_usage_limit_without_a_reset_time_and_from_stderr(self):
         error, _ = self._run('', stderr='Error: usage limit reached\n', engine='claude-code')
         self.assertEqual(error.failure_class, 'usage-limit')

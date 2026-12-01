@@ -13299,5 +13299,17 @@
   "en": "This is a Still reference skill pinned to an exact revision. If it fits the request, load it with skill_load now (it is added at that revision then). No owner confirmation is needed; say in passing in your answer which method you used.",
   "ja": "Still が固定した参考スキルです。依頼に合えば skill_load ですぐ読み込んでください（その時に固定バージョンで追加されます）。所有者の確認は不要で、回答の中でどの方法を使ったかをさりげなく伝えれば十分です。",
   "zh": "这是 Still 固定到确切版本的参考技能。如果符合请求，请直接用 skill_load 读取（届时按该版本添加）。无需所有者确认，只需在回答中顺带说明用了什么方法。"
+ },
+ "work_executor.usage_cooldown_other_ai_until": {
+  "ko": "{main} 구독이 사용량 한도로 {until}까지 쉬는 동안 이 작업은 {worker}가 했어요.",
+  "en": "{main} is resting at its usage limit until {until}, so {worker} did this work.",
+  "ja": "{main} のサブスクリプションが使用量の上限で {until} まで休んでいるため、この作業は {worker} が行いました。",
+  "zh": "{main} 订阅已达用量上限，休息到 {until}，这项工作由 {worker} 完成。"
+ },
+ "work_executor.usage_cooldown_other_ai": {
+  "ko": "{main} 구독이 사용량 한도에 걸려 쉬는 동안 이 작업은 {worker}가 했어요.",
+  "en": "{main} is resting at its usage limit, so {worker} did this work.",
+  "ja": "{main} のサブスクリプションが使用量の上限で休んでいるため、この作業は {worker} が行いました。",
+  "zh": "{main} 订阅已达用量上限正在休息，这项工作由 {worker} 完成。"
  }
 }
