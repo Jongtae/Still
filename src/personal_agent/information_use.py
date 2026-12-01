@@ -34,6 +34,7 @@ from .manifests import HOST_TOOLS
 from .messages import msg
 from .conversation_surface import registered_surface_classes, surface_conversation
 from .bounded_execution import reported_usage
+from .providers import DELIVERIES, DELIVERY_NOT_SENT, DELIVERY_RECEIVED, DELIVERY_UNKNOWN
 import json
 import re
 import copy
@@ -870,14 +871,12 @@ def _work_information_use(store, job_id, redact=None, *, compare_held_values=Tru
              'judgment_ai': {'calls': len(judgments), 'models': judgment_models, 'contexts': judgment_contexts,
                              'earlier_exchanges':[{'purpose':row.get('purpose'),'exchanges':row['earlier_exchanges']} for row in judgments if row.get('earlier_exchanges')]},
              'web_search_ran': bool(lookups), 'lookups': lookups[:MAX_ITEMS],
-             # #1425: every AI provider that received this Work's content, the Judgment AI's included.
-             # A judgment counts once its request reached the provider (``sent``; a decided one before #1425).
-             # A worker attempt counts by its recorded input state (#825): ``not-sent`` is left out, and
-             # one the record cannot tell (no state, ``prepared`` or ``unknown``) is listed as unknown.
+             # #1425: every AI provider this Work's content went to, the Judgment AI's included, by one
+             # delivery rule for every row (``providers.DELIVERIES``): ``received`` only on response evidence,
+             # ``not_sent`` left out, anything else ``unknown``.
              'recipients': recipients([*(('worker', row, delivery) for row, delivery
                                          in zip(workers, worker_deliveries(workers, record.get('attempt_inputs')))),
-                                       *(('judgment', row, 'sent') for row in judgments
-                                         if row.get('sent') is True or row.get('outcome') == 'decided')],
+                                       *(('judgment', row, judgment_delivery(row)) for row in judgments)],
                                       label)}
     if conversation := surface_conversation(job.get('channel'), job.get('chat_id')):
         name, _ = conversation
@@ -945,12 +944,28 @@ def recipient(row):
     return hosts.get(provider) or provider or engine
 
 
+#: #825 attempt input states in the shared delivery vocabulary: ``sent`` is recorded only on a
+#: provider response or a completed CLI turn.
+ATTEMPT_DELIVERY = {'sent': DELIVERY_RECEIVED, 'not-sent': DELIVERY_NOT_SENT}
+
+
+def judgment_delivery(row):
+    """Whether a Judgment AI record's request reached its provider (#1425).
+
+    The record's own ``delivery``; a record made before it existed is ``received`` only when it
+    was decided (the provider answered), else ``unknown``.
+    """
+    if row.get('delivery') in DELIVERIES:
+        return row['delivery']
+    return DELIVERY_RECEIVED if row.get('outcome') == 'decided' else DELIVERY_UNKNOWN
+
+
 def worker_deliveries(workers, inputs):
-    """Per worker row, whether its attempt's input reached the provider: ``sent``, ``not-sent`` or ``unknown`` (#1425).
+    """Per worker row, whether its attempt's input reached the provider (#1425).
 
     Read from the attempt's recorded input state (``attempt_inputs``, #825), paired in order
     with the worker rows of the same attempt and engine or provider.  A row with no recorded
-    state, or one still ``prepared`` or ``unknown``, is ``unknown``: never claimed as sent.
+    state, or one still ``prepared`` or ``unknown``, is ``unknown``: never claimed as received.
     """
     def key(row):
         return (row.get('attempt'), row.get('engine') or row.get('provider') or '')
@@ -962,19 +977,19 @@ def worker_deliveries(workers, inputs):
     for row in workers:
         queue = pending.get(key(row)) or []
         state = queue.pop(0) if queue else None
-        states.append(state if state in ('sent', 'not-sent') else 'unknown')
+        states.append(ATTEMPT_DELIVERY.get(state, DELIVERY_UNKNOWN))
     return states
 
 
 def recipients(rows, label=_text):
     """``[{'recipient', 'roles', 'delivery'}]``, in first-seen order (#1425).
 
-    ``rows`` are ``(role, record, delivery)``.  ``sent`` names a provider the content reached;
-    ``unknown`` one the record cannot tell; ``not-sent`` rows are left out.
+    ``rows`` are ``(role, record, delivery)``.  ``received`` names a provider the content reached;
+    ``unknown`` one the record cannot tell; ``not_sent`` rows are left out.
     """
     found = OrderedDict()
     for role, row, delivery in rows:
-        name = label(recipient(row), 200) if isinstance(row, dict) and delivery in ('sent', 'unknown') else ''
+        name = label(recipient(row), 200) if isinstance(row, dict) and delivery in (DELIVERY_RECEIVED, DELIVERY_UNKNOWN) else ''
         if name:
             roles = found.setdefault((name, delivery), [])
             if role not in roles:
@@ -1049,8 +1064,8 @@ def render_korean(audit):
     if workers:
         lines.append(msg('information_use.provider_processes_the_conversation'))
     roles = {'worker': msg('information_use.recipient_worker'), 'judgment': msg('label.judgment_ai')}
-    for delivery, message_id in (('sent', 'information_use.recipients'), ('unknown', 'information_use.recipients_unknown')):
-        rows = [row for row in sent.get('recipients') or () if row.get('delivery', 'sent') == delivery]
+    for delivery, message_id in ((DELIVERY_RECEIVED, 'information_use.recipients'), (DELIVERY_UNKNOWN, 'information_use.recipients_unknown')):
+        rows = [row for row in sent.get('recipients') or () if row.get('delivery') == delivery]
         if rows:
             lines.append(msg(message_id, recipients='; '.join(
                 f"{row['recipient']} ({', '.join(roles.get(role, role) for role in row['roles'])})" for row in rows)))

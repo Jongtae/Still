@@ -217,9 +217,9 @@ class ModelEngineTests(unittest.TestCase):
                                          # #580: route provenance, requested kept apart from observed.
                                          'route', 'engine', 'model_policy', 'requested_model',
                                          # #1425: the host the judgment went to, for the information-use record.
-                                         'destination', 'sent'})
+                                         'destination', 'delivery'})
         self.assertEqual((audit[0]['route'], audit[0]['requested_model']), ('direct_api', DEFAULT_DECISION_MODEL))
-        self.assertEqual(audit[0]['destination'], 'api.openai.com')
+        self.assertEqual((audit[0]['destination'], audit[0]['delivery']), ('api.openai.com', 'received'))
 
     def test_an_unreported_api_model_is_recorded_as_not_reported_never_as_the_requested_one(self):
         reply = openai_tool_reply({'answer': True, 'confidence': 0.9})

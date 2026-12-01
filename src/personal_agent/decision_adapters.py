@@ -60,7 +60,7 @@ from .decision import (DECISION_SYSTEM, MAX_CONTEXT_CHARS, NO_CANDIDATE, OUTCOME
                        OUTCOME_UNAVAILABLE, ROUTE_JEV, ROUTE_SUBSCRIPTION_CLI, BinaryDecision,
                        DecisionConfidence, DecisionEngine, SchemaDecisionEngine, ScoreDecision,
                        SelectionDecision, audit_record)
-from .providers import ProviderError, request_json
+from .providers import DELIVERY_NOT_SENT, DELIVERY_RECEIVED, DELIVERY_UNKNOWN, ProviderError, delivery_of, request_json
 
 LOG = logging.getLogger('personal_agent.decision')
 
@@ -324,10 +324,10 @@ class SubscriptionCliDecisionEngine(SchemaDecisionEngine):
             if cli_timing[moment] is None:
                 cli_timing[moment] = round(self.now() - started, 3)
 
-        def done(outcome, data=None, confidence=None, failure='', diagnostics=None, sent=False):
+        def done(outcome, data=None, confidence=None, failure='', diagnostics=None, sent=False, delivery=None):
             self.last_failure = failure
             return self._done(context, kind, outcome, data or {}, confidence or DecisionConfidence(**identity),
-                              started, failure, diagnostics, sent=sent, timing=cli_timing)
+                              started, failure, diagnostics, sent=sent, timing=cli_timing, delivery=delivery)
 
         if self.guard:
             blocked = self.guard()
@@ -458,6 +458,8 @@ class SubscriptionCliDecisionEngine(SchemaDecisionEngine):
         stderr = getattr(completed, 'stderr', '') or ''
         observed = cli_metadata(self.engine_id, stdout).get('reported_model') or ''
         identity_seen = DecisionConfidence(observed_model=observed, **identity)
+        # #1425: the CLI's own output shows a model turn when it reports the model that answered.
+        turn_seen = DELIVERY_RECEIVED if observed else DELIVERY_UNKNOWN
         if completed.returncode != 0:
             status, reason = failure_details(self.engine_id, stdout, stderr)
             self.refused_model = unsupported_model(self.engine_id, (choice or (self.model,))[0], reason, stderr)
@@ -484,15 +486,18 @@ class SubscriptionCliDecisionEngine(SchemaDecisionEngine):
             LOG.warning('decision call failed engine=%s kind=%s purpose=%s exit_code=%s class=%s status=%s '
                         'source=%s duration=%.1fs', self.engine_id, kind, context.purpose,
                         completed.returncode, failure, status, diagnostics['error_source'], self.now() - started)
-            return done(OUTCOME_UNAVAILABLE, confidence=identity_seen, failure=failure, diagnostics=diagnostics, sent=True)
+            # A provider status the CLI reports is the provider's own response.
+            return done(OUTCOME_UNAVAILABLE, confidence=identity_seen, failure=failure, diagnostics=diagnostics, sent=True,
+                        delivery=DELIVERY_RECEIVED if isinstance(status, int) and not isinstance(status, bool) else turn_seen)
         data = self._structured(stdout)
         if data is None:
-            return done(OUTCOME_MALFORMED, confidence=identity_seen, failure='invalid-output', sent=True)
+            return done(OUTCOME_MALFORMED, confidence=identity_seen, failure='invalid-output', sent=True, delivery=turn_seen)
         confidence = DecisionConfidence(data.get('confidence') if isinstance(data, dict) else None,
                                         observed_model=observed, **identity)
         outcome = self._checked(data, confidence, valid)
+        # A structured answer in the CLI's output is the model's own turn.
         return done(outcome, data if outcome == OUTCOME_DECIDED else {}, confidence,
-                    '' if outcome == OUTCOME_DECIDED else 'invalid-output', sent=True)
+                    '' if outcome == OUTCOME_DECIDED else 'invalid-output', sent=True, delivery=DELIVERY_RECEIVED)
 
     def _failure_diagnostics(self, exit_code, status, stdout, stderr, env):
         """#797: structured exit/status/source diagnostics for the audit and log.
@@ -671,10 +676,11 @@ class JevDecisionEngine(DecisionEngine):
         identity = dict(provider='typesafe', engine='jev', model=self.model, route=self.route_label)
         self.last_failure = ''
 
-        def done(outcome, data=None, confidence=None, failure='', sent=False):
+        def done(outcome, data=None, confidence=None, failure='', sent=False, delivery=None):
             confidence = confidence or DecisionConfidence(**identity)
             confidence.elapsed_seconds = round(self.now() - started, 3)
             confidence.sent = sent
+            confidence.delivery = delivery if sent else DELIVERY_NOT_SENT
             self.last_failure = failure
             if self.audit:
                 self.audit(audit_record(context, kind, outcome, data or {}, confidence, self.now(), failure))
@@ -693,25 +699,26 @@ class JevDecisionEngine(DecisionEngine):
         try:
             reply = self.transport(JEV_ENDPOINT, body, {'Authorization': 'Bearer ' + key}, self.timeout)
         except ProviderError as exc:
+            delivery = delivery_of(exc)
             if exc.status == 'timeout':
-                return done(OUTCOME_TIMEOUT, failure='timeout', sent=True)
+                return done(OUTCOME_TIMEOUT, failure='timeout', sent=True, delivery=delivery)
             if exc.status in (401, 403):
-                return done(OUTCOME_UNAVAILABLE, failure='auth', sent=True)
+                return done(OUTCOME_UNAVAILABLE, failure='auth', sent=True, delivery=delivery)
             if exc.status in (413, 422):
-                return done(OUTCOME_REJECTED, failure='request-rejected', sent=True)
+                return done(OUTCOME_REJECTED, failure='request-rejected', sent=True, delivery=delivery)
             if exc.status in (429, 529):
-                return done(OUTCOME_UNAVAILABLE, failure='usage-limit', sent=True)
-            return done(OUTCOME_UNAVAILABLE, failure='provider-error', sent=True)
+                return done(OUTCOME_UNAVAILABLE, failure='usage-limit', sent=True, delivery=delivery)
+            return done(OUTCOME_UNAVAILABLE, failure='provider-error', sent=True, delivery=delivery)
         observed = reply.get('model') if isinstance(reply, dict) else None
         seen = DecisionConfidence(observed_model=observed[:120] if isinstance(observed, str) else '', **identity)
         answers = reply.get('answers') if isinstance(reply, dict) else None
         answer = answers.get(_QUESTION) if isinstance(answers, dict) else None
         parsed = parse(answer) if isinstance(answer, dict) else None
         if not parsed:
-            return done(OUTCOME_MALFORMED, confidence=seen, failure='invalid-output', sent=True)
+            return done(OUTCOME_MALFORMED, confidence=seen, failure='invalid-output', sent=True, delivery=DELIVERY_RECEIVED)
         data, probability = parsed
         seen.probability = probability
-        return done(OUTCOME_DECIDED, data, seen, sent=True)
+        return done(OUTCOME_DECIDED, data, seen, sent=True, delivery=DELIVERY_RECEIVED)
 
 
 def cli_fingerprint(binary):

@@ -21,7 +21,7 @@ from .agent_runtime import Capabilities, ToolError, cut_to_fit, loop_definitions
 from .agent_runtime import effect_continuation_scope, recorded_effects_response, revisable_record_note, MEMORY_OWNER, SAVED_RESULTS_ROOT
 from .agent_runtime import read_result_label, unique_read_results, utf8_prefix
 from .current_context import redact_known_secrets
-from .providers import NOT_REPORTED, ProviderError
+from .providers import DELIVERY_NOT_SENT, DELIVERY_RECEIVED, NOT_REPORTED, ProviderError, delivery_of
 from .cloud_engines import BUDGET_EXCEEDED as CLOUD_BUDGET_EXCEEDED, NOT_CONFIGURED as CLOUD_NOT_CONFIGURED, CloudLaunchError
 from .conversation_projection import BLOCKER_CLOUD_PROFILE, BLOCKER_MODEL_UNVERIFIED, BLOCKER_NO_AI_ROUTE, TERMINAL_FAILED_HEADER, BlockedTurn, context_message, answer_note, owner_cause, report_statement, verified_portion
 from .bounded_execution import reported_usage, BRIDGE_UNAVAILABLE, NO_FINAL_TEXT
@@ -1908,9 +1908,12 @@ class WorkExecutor:
             if not self._read_checkpoint_can_settle(run):return True
             # #825: a model response in this attempt shows the input was sent; without one the
             # failure may have come before or after the request reached the provider.
-            # #1425: a run the budget ended before its first model turn sent nothing (``dispatched`` False).
+            # #1425: one delivery rule for every transport (``providers.delivery_of``): an HTTP status from the
+            # provider is a request it received; a run the budget ended before its first model turn sent nothing
+            # (``dispatched`` False); a connection error or timeout after dispatch is unknown, never sent.
+            delivery=DELIVERY_NOT_SENT if getattr(exc,'dispatched',None) is False else delivery_of(exc)
             service.record_attempt_input(job['id'],input_ref,'sent' if self._model_responded(job['id'],run.attempt_start)
-                                         else 'not-sent' if getattr(exc,'dispatched',None) is False else 'unknown')
+                                         or delivery==DELIVERY_RECEIVED else 'not-sent' if delivery==DELIVERY_NOT_SENT else 'unknown')
             if run.image_inputs:
                 received=service.photo_attempt_received_model_response(job['id'],run.attempt_start)
                 service.record_photo_attempt(job['id'],attempt_id=photo_attempt_id,

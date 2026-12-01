@@ -24,7 +24,8 @@ import time
 from urllib.parse import urlsplit
 
 from .prompt_files import prompt
-from .providers import NOT_REPORTED, STATIC_PREFIX_KEY, ProviderError, validate_model
+from .providers import (DELIVERIES, DELIVERY_NOT_SENT, DELIVERY_RECEIVED, DELIVERY_UNKNOWN, NOT_REPORTED,
+                        STATIC_PREFIX_KEY, ProviderError, delivery_of, validate_model)
 
 class StructuredSchema(dict):
     """A wire schema with locally optional response fields.
@@ -174,7 +175,7 @@ class DecisionConfidence:
     """
 
     __slots__ = ('probability', 'provider', 'model', 'observed_model', 'elapsed_seconds',
-                 'route', 'engine', 'model_policy', 'sent', 'destination', 'cloud_profile', 'effort')
+                 'route', 'engine', 'model_policy', 'sent', 'destination', 'cloud_profile', 'effort', 'delivery')
 
     def __init__(self, probability=None, *, provider='', model='', observed_model='', elapsed_seconds=None,
                  route='', engine='', model_policy='', sent=None, destination='', cloud_profile='', effort=None):
@@ -190,6 +191,9 @@ class DecisionConfidence:
         #: request, a CLI process).  False when it answered before one; None when
         #: the engine does not report it (a caller counting calls counts it).
         self.sent = sent
+        #: #1425: whether the provider received the request (``providers.DELIVERIES``): ``received``
+        #: only on response evidence.  None: not known beyond ``sent`` (read as ``unknown`` when sent).
+        self.delivery = None
 
 
 # NOT_REPORTED (imported from ``providers``) is recorded when a provider/CLI
@@ -674,9 +678,10 @@ class SchemaDecisionEngine(DecisionEngine):
                      'structured': None}
 
     def _done(self, context, kind, outcome, data, confidence, started, failure='', diagnostics=None, sent=False,
-              timing=None, usage=None):
+              timing=None, usage=None, delivery=None):
         confidence.elapsed_seconds = round(self.now() - started, 3)
         confidence.sent = bool(sent)
+        confidence.delivery = delivery if sent else DELIVERY_NOT_SENT
         if self.audit:
             record = audit_record(context, kind, outcome, data, confidence, self.now(), failure, diagnostics)
             # #309 L3: process moments of a CLI judgment, numbers or None only, never content.
@@ -722,9 +727,11 @@ def audit_record(context, kind, outcome, data, confidence, at, failure='', diagn
               'model_policy': confidence.model_policy, 'requested_model': confidence.model or ''}
     if confidence.sent is True and isinstance(context.context_messages, int):
         record['context_messages'] = context.context_messages
+    # #1425: whether the provider received it (``received`` only on response evidence), so the
+    # information-use record names a recipient only when it did.
+    record['delivery'] = (confidence.delivery if confidence.delivery in DELIVERIES
+                          else DELIVERY_UNKNOWN if confidence.sent else DELIVERY_NOT_SENT)
     if confidence.sent is True:
-        # #1425: the request reached the provider, so the information-use record names it as a recipient.
-        record['sent'] = True
         from .memory_service import conversation_block_refs
         refs=[]
         for value in context.facts.values():
@@ -831,7 +838,8 @@ class ModelDecisionEngine(SchemaDecisionEngine):
                 return self._ask(context, kind, question, schema, valid)
             outcome = OUTCOME_TIMEOUT if exc.status == 'timeout' else OUTCOME_REJECTED if exc.status in (400, 413) else OUTCOME_UNAVAILABLE
             failure = 'auth' if exc.status in (401, 403) else 'usage-limit' if exc.status == 429 else ''
-            return self._done(context, kind, outcome, {}, DecisionConfidence(**identity), started, failure, sent=True)
+            return self._done(context, kind, outcome, {}, DecisionConfidence(**identity), started, failure, sent=True,
+                              delivery=delivery_of(exc))
         except ValueError:
             # The adapter refuses a configuration it cannot call (for example
             # a provider that requires a key).  Nothing was sent.
@@ -843,7 +851,7 @@ class ModelDecisionEngine(SchemaDecisionEngine):
         outcome = self._checked(data, confidence, valid)
         usage = getattr(self.adapter, 'last_usage', None)
         return self._done(context, kind, outcome, data if outcome == OUTCOME_DECIDED else {}, confidence, started,
-                          sent=True, usage=usage if isinstance(usage, dict) else None)
+                          sent=True, usage=usage if isinstance(usage, dict) else None, delivery=DELIVERY_RECEIVED)
 
     @staticmethod
     def _arguments(message):

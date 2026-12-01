@@ -664,7 +664,7 @@ function informationUseView(task,box){const audit=task.information_use;if(!audit
  if(sent.judgment_ai?.calls)fact(t('판단 AI'),t('{count}회',{count:sent.judgment_ai.calls})+(sent.judgment_ai.models?.length?` (${sent.judgment_ai.models.join(', ')})`:''));
  // #1425: every AI provider that received this Work's content, the Judgment AI's included.
  if(sent.recipients?.length){const roles={worker:t('작업 AI'),judgment:t('판단 AI')},line=rows=>rows.map(row=>`${t(row.recipient)} (${(row.roles||[]).map(role=>roles[role]||role).join(', ')})`).join('\n');
-  const received=sent.recipients.filter(row=>(row.delivery||'sent')==='sent'),unknown=sent.recipients.filter(row=>row.delivery==='unknown');
+  const received=sent.recipients.filter(row=>row.delivery==='received'),unknown=sent.recipients.filter(row=>row.delivery==='unknown');
   if(received.length)fact(t('내용을 받은 AI 제공자'),line(received));if(unknown.length)fact(t('전달됐는지 기록으로 알 수 없는 AI 제공자'),line(unknown));}
  fact(t('웹 검색'),(sent.lookups||[]).map(row=>`${row.cli_own_search?t('CLI 자체 검색'):(row.by||'Still')}${row.status==='failed'?' · '+t('실패'):''}: ${(row.queries||[]).map(query=>`"${query}"`).join(' / ')||t('검색어 보고 없음')}`).join('\n')||t('실행하지 않음'));
  // #467: CLI-reported numbers per attempt; missing reports are never zero.

@@ -185,26 +185,26 @@ class Recipients(unittest.TestCase):
             # Known not sent: the budget ended the run before its first model turn.
             attempt({'attempt': 5, 'route': 'subscription', 'engine': 'grok'}, 'not-sent')
             for record in ({'kind': 'judge', 'provider': 'claude-code', 'engine': 'claude-code', 'route': 'subscription_cli',
-                            'outcome': 'unavailable', 'sent': True},
+                            'outcome': 'unavailable', 'delivery': 'received'},
                            {'kind': 'judge', 'provider': 'openai', 'engine': 'openai', 'route': 'direct_api', 'outcome': 'decided',
-                            'sent': True, 'destination': 'api.openai.com'},
+                            'delivery': 'received', 'destination': 'api.openai.com'},
                            # A decided judgment recorded before the sent flag existed.
                            {'kind': 'judge', 'provider': 'codex', 'engine': 'codex', 'route': 'subscription_cli', 'outcome': 'decided'},
                            # Not sent: the CLI was missing, or no Judgment AI was configured at all.
                            {'kind': 'judge', 'provider': 'grok', 'engine': 'grok', 'route': 'subscription_cli',
-                            'outcome': 'unavailable', 'failure': 'cli-not-found'},
+                            'outcome': 'unavailable', 'failure': 'cli-not-found', 'delivery': 'not_sent'},
                            {'kind': 'judge', 'provider': '', 'engine': '', 'route': 'direct_api', 'outcome': 'unavailable',
-                            'sent': True},
+                            'delivery': 'received'},
                            {'kind': 'route', 'provider': 'grok', 'engine': 'grok'}):
                 store.add_work_decision(job, record)
             audit = information_use.work_information_use(store, job)
             self.assertEqual(audit['sent_to']['recipients'], [
-                {'recipient': 'OpenAI (Codex 구독 계정)', 'roles': ['worker', 'judgment'], 'delivery': 'sent'},
-                {'recipient': 'api.x.ai', 'roles': ['worker'], 'delivery': 'sent'},
+                {'recipient': 'OpenAI (Codex 구독 계정)', 'roles': ['worker', 'judgment'], 'delivery': 'received'},
+                {'recipient': 'api.x.ai', 'roles': ['worker'], 'delivery': 'received'},
                 {'recipient': 'Anthropic (Claude Code 구독 계정)', 'roles': ['worker'], 'delivery': 'unknown'},
                 {'recipient': 'api.openai.com', 'roles': ['worker'], 'delivery': 'unknown'},
-                {'recipient': 'Anthropic (Claude Code 구독 계정)', 'roles': ['judgment'], 'delivery': 'sent'},
-                {'recipient': 'api.openai.com', 'roles': ['judgment'], 'delivery': 'sent'}])
+                {'recipient': 'Anthropic (Claude Code 구독 계정)', 'roles': ['judgment'], 'delivery': 'received'},
+                {'recipient': 'api.openai.com', 'roles': ['judgment'], 'delivery': 'received'}])
             text = information_use.render_korean(audit)
             self.assertIn('- 내용을 받은 AI 제공자: OpenAI (Codex 구독 계정) (작업 AI, 판단 AI); api.x.ai (작업 AI); '
                           'Anthropic (Claude Code 구독 계정) (판단 AI); api.openai.com (판단 AI)', text)
@@ -272,7 +272,17 @@ class ExecutedRecipients(unittest.TestCase):
     def test_a_direct_api_run_that_answered_names_its_host_as_received(self):
         record = self._api(lambda url, body, headers: {'choices': [{'message': {'content': 'api answer'}}]})
         self.assertEqual(record['attempt_inputs'][-1]['input'], 'sent')
-        self.assertIn({'recipient': '127.0.0.1', 'roles': ['worker'], 'delivery': 'sent'}, self.recipients())
+        self.assertIn({'recipient': '127.0.0.1', 'roles': ['worker'], 'delivery': 'received'}, self.recipients())
+
+    def test_a_worker_http_error_is_received_and_a_connection_error_unknown(self):
+        import io
+        from urllib.error import HTTPError, URLError
+        from personal_agent.providers import request_json
+        for error, state in ((HTTPError('http://127.0.0.1:9999/chat/completions', 500, 'x', {}, io.BytesIO(b'{}')), 'sent'),
+                             (URLError(ConnectionRefusedError()), 'unknown')):
+            with self.subTest(state=state), Delivery.opener(error):
+                record = self._api(lambda url, body, headers: request_json(url, body, headers))
+            self.assertEqual(record['attempt_inputs'][-1]['input'], state)
 
     def test_a_cli_attempt_that_never_launched_names_no_worker_recipient(self):
         failure = ExecutionError('binary missing', failure_class='not-installed')
@@ -286,6 +296,81 @@ class ExecutedRecipients(unittest.TestCase):
         self._cli(provenance._Engine(fail=launched))
         workers = [row for row in self.recipients() if 'worker' in row['roles']]
         self.assertEqual(workers, [{'recipient': 'OpenAI (Codex 구독 계정)', 'roles': ['worker'], 'delivery': 'unknown'}])
+
+
+class Delivery(unittest.TestCase):
+    """One delivery rule for every transport: ``received`` only on response evidence."""
+
+    def context(self):
+        from personal_agent.decision import DecisionContext
+        return DecisionContext('fixture', {'owner_message': '확인'})
+
+    @staticmethod
+    def opener(error):
+        class Opener:
+            def open(self, request, timeout=None):
+                raise error
+        return mock.patch('personal_agent.providers.build_opener', return_value=Opener())
+
+    def direct(self, error):
+        from personal_agent.decision import ModelDecisionEngine
+        from personal_agent.providers import ModelAdapter, request_json
+        audit = []
+        engine = ModelDecisionEngine(ModelAdapter(request_json), lambda: ({'provider': 'openai', 'endpoint': 'https://api.openai.com/v1',
+                                                                          'model': 'gpt-fixture'}, 'sk-fixture'), audit=audit.append)
+        with self.opener(error):
+            engine.judge(self.context(), 'q?')
+        return audit[-1]['delivery']
+
+    def test_direct_api_judgment_failures_follow_response_evidence(self):
+        import io
+        import socket
+        from urllib.error import HTTPError, URLError
+        self.assertEqual(self.direct(URLError(socket.gaierror(8, 'nodename nor servname provided'))), 'unknown',
+                         'a DNS failure before connect is never received')
+        self.assertEqual(self.direct(URLError(ConnectionResetError())), 'unknown')
+        self.assertEqual(self.direct(TimeoutError('timed out')), 'unknown')
+        for status in (401, 500):
+            with self.subTest(status=status):
+                error = HTTPError('https://api.openai.com/v1/responses', status, 'x', {}, io.BytesIO(b'{}'))
+                self.assertEqual(self.direct(error), 'received', 'the provider answered with a status')
+
+    def test_jev_judgment_failures_follow_response_evidence(self):
+        from personal_agent.decision_adapters import JevDecisionEngine
+        from personal_agent.providers import ProviderError
+
+        def delivery(error):
+            audit = []
+
+            def transport(*args):
+                raise error
+            JevDecisionEngine(lambda: 'k', transport=transport, audit=audit.append).judge(self.context(), 'q?')
+            return audit[-1]['delivery']
+        self.assertEqual(delivery(ProviderError('unreachable', delivery='unknown')), 'unknown')
+        self.assertEqual(delivery(ProviderError('unreachable', status='timeout')), 'unknown')
+        self.assertEqual(delivery(ProviderError('HTTP 429', status=429)), 'received')
+        audit = []
+        JevDecisionEngine(lambda: '', audit=audit.append).judge(self.context(), 'q?')
+        self.assertEqual(audit[-1]['delivery'], 'not_sent', 'no key: nothing left this machine')
+
+    def test_cli_judgment_failures_follow_the_cli_output(self):
+        import types
+        from personal_agent.decision_adapters import SubscriptionCliDecisionEngine
+        from test_decision_routes import CliRunner, cli_adapter
+
+        def delivery(fail=None):
+            audit = []
+            with tempfile.TemporaryDirectory() as root:
+                engine = SubscriptionCliDecisionEngine(cli_adapter(CliRunner(fail=fail), root), 'claude-code', audit=audit.append)
+                engine.judge(self.context(), 'q?')
+            return audit[-1]['delivery']
+        self.assertEqual(delivery(), 'received', 'a structured answer is the model turn')
+        self.assertEqual(delivery(lambda engine, argv: types.SimpleNamespace(returncode=1, stdout='', stderr='network error')),
+                         'unknown', 'a failed run with no model turn in its output')
+
+        def timeout(engine, argv):
+            raise subprocess.TimeoutExpired(argv, 1)
+        self.assertEqual(delivery(timeout), 'unknown')
 
 
 class CatalogueCombined(unittest.TestCase):
