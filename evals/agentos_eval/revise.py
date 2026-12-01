@@ -270,8 +270,9 @@ def experience_entry(candidates_dir, comparison, *, recorded_at):
     manifest = _read_json(folder / 'manifest.json')
     if not isinstance(manifest, dict) or manifest.get('schema') != 'revision-candidates/1':
         raise ValueError('Expected a revision-candidates/1 manifest')
-    if not isinstance(comparison, dict) or comparison.get('schema') != 'arm-compare/1':
-        raise ValueError('Expected an arm-compare/1 comparison')
+    # A route-compare/1 result (#1399) carries the same digests, verdicts, costs and settings.
+    if not isinstance(comparison, dict) or comparison.get('schema') not in ('arm-compare/1', 'route-compare/1'):
+        raise ValueError('Expected an arm-compare/1 or route-compare/1 comparison')
     baseline = comparison.get('baseline')
     if not isinstance(baseline, dict) or baseline.get('text_digest') != manifest['base_digest']:
         raise ValueError('Comparison baseline digest does not match the candidate bundle')

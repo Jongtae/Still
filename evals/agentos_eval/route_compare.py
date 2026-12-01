@@ -327,13 +327,15 @@ def compare_routes(baseline, candidates, *, meta, tolerances, equal_retries=None
                 verdict = 'promising'
             else:
                 verdict = 'insufficient'
-        rows[label] = {'text_digest': candidates[label]['text_digest'], 'verdict': verdict,
+        rows[label] = {'text_digest': candidates[label]['text_digest'], 'cost': candidates[label].get('cost'),
+                       'verdict': verdict,
                        'preferred': verdict == 'preferred', 'reasons': reasons, 'against': against,
                        'measures': measures(candidates[label], meta, tolerances)}
     return {'schema': 'route-compare/1', 'target': TARGET, 'tolerances': dict(tolerances), 'min_trials': min_trials,
-            'scenario_ids': sorted(baseline['scenario_ids']),
-            'baseline': {'text_digest': baseline['text_digest'], 'measures': measures(baseline, meta, tolerances)},
-            'equal_retries': ({'text_digest': equal_retries['text_digest'],
+            'scenario_ids': sorted(baseline['scenario_ids']), 'settings': baseline['settings'],
+            'baseline': {'text_digest': baseline['text_digest'], 'cost': baseline.get('cost'),
+                         'measures': measures(baseline, meta, tolerances)},
+            'equal_retries': ({'text_digest': equal_retries['text_digest'], 'cost': equal_retries.get('cost'),
                                'measures': measures(equal_retries, meta, tolerances)}
                               if equal_retries is not None else None),
             'candidates': rows}

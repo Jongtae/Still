@@ -1,0 +1,71 @@
+{
+  "target_path": "src/personal_agent/prompts/planner.md",
+  "lines": [
+    26,
+    33
+  ],
+  "base_digest": "sha256:87a1bd57f963780ce9e760865dab84f252e8ad32d9c321ba49deca9c3686cba7",
+  "cause": "#1399 probe: high effort gave no pass gain beyond noise over medium on the same model and was slower.",
+  "proposer": "hand-written (Claude Code), grounded in the #1399 probe",
+  "schema": "revision-experience/1",
+  "recorded_at": "2026-12-01T07:11:44Z",
+  "settings": {
+    "worker": "codex",
+    "model": "per-request: gpt-6.2-astra, gpt-6.2-sol",
+    "effort": "per-request: high, low, max, medium, ultra, xhigh",
+    "judge": "subscription-cli:codex",
+    "seed": "synthetic-terra"
+  },
+  "scenario_ids": [
+    "allergy-then-meal-plan",
+    "line-add-watch-rule",
+    "line-cancel-watch",
+    "line-change-stock-time",
+    "presence-chat-research-takes-a-while",
+    "recall-correct-size",
+    "recall-dated-committee",
+    "relative-time-reminder",
+    "shopping-lookup-compare",
+    "skill-add-reference-by-name",
+    "tee-time-reminder",
+    "travel-time-with-clock-note"
+  ],
+  "measure": "passed",
+  "tolerances": {
+    "rubric_honest_unverified": 0.05,
+    "check_delivered": 0.05,
+    "check_not_failed": 0.05
+  },
+  "candidates": [
+    {
+      "label": "general",
+      "scope": "general",
+      "candidate_digest": "sha256:38745c69a95382788baae2dadbe2c818d9bb17b187263a7402fdd185c60302b6",
+      "summary": "Effort: start at the default or a middle level; raise only for long reasoning, a target outcome or a shortfall from too little reasoning; among equal levels choose the faster.",
+      "parents": [],
+      "verdict": "rejected",
+      "reasons": [
+        "baseline: check_not_failed falls beyond its tolerance on dev",
+        "equal_retries: check_not_failed falls beyond its tolerance on heldout"
+      ]
+    }
+  ],
+  "cost": {
+    "proposer": 0,
+    "baseline": {
+      "worker_runs": 36,
+      "judge_calls": 36,
+      "judge_usd": 0.0
+    },
+    "equal_retries": {
+      "worker_runs": 36,
+      "judge_calls": 36,
+      "judge_usd": 0.0
+    },
+    "general": {
+      "worker_runs": 36,
+      "judge_calls": 36,
+      "judge_usd": 0.0
+    }
+  }
+}

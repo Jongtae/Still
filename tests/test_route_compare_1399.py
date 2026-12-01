@@ -114,3 +114,19 @@ def test_measures_report_pass_time_tokens_and_routes_per_split():
     assert dev['tokens_median'] == {'input_tokens': 10, 'cached_input_tokens': None, 'output_tokens': 2,
                                     'reasoning_output_tokens': None}
     assert dev['routes'] == {'m-1/high': 2, 'm-2/high': 2, 'm-3/high': 2} and row['all']['runs'] == 12
+
+
+def test_a_route_comparison_becomes_an_experience_entry(tmp_path):
+    from agentos_eval import revise
+    (tmp_path / 'general.json').write_text(json.dumps({
+        'schema': 'revision-candidate/1', 'label': 'general', 'scope': 'general', 'candidate_digest': NEW,
+        'summary': 's', 'parents': [], 'target_path': 't', 'lines': [1, 2], 'base_digest': OLD, 'cause': 'c',
+        'proposer': 'p'}))
+    (tmp_path / 'manifest.json').write_text(json.dumps({
+        'schema': 'revision-candidates/1', 'candidates': ['general'], 'calls': 0, 'refused': [], 'target_path': 't',
+        'lines': [1, 2], 'base_digest': OLD, 'cause': 'c', 'proposer': 'p'}))
+    result = rc.compare_routes(arm(), {'general': arm(seconds=200.0, digest=NEW)}, meta=META, tolerances=TOL,
+                               equal_retries=arm())
+    entry = revise.experience_entry(tmp_path, result, recorded_at='2026-12-01T00:00:00+00:00')
+    assert entry['candidates'][0]['verdict'] == 'rejected' and entry['measure'] == 'passed'
+    assert entry['cost']['general'] == {'worker_runs': 12} and entry['settings'] == SETTINGS
