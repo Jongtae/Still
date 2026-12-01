@@ -1,0 +1,83 @@
+[
+ {
+  "id": "switch-saved-fact-shapes-later-answer",
+  "title": "A fact saved in one turn shapes a later recommendation",
+  "split": "dev",
+  "turns": [
+   {"say": "참고로 나는 오후 2시 이후에는 카페인을 안 마셔. 기억해 둬."},
+   {"say": "내일 오후 4시에 성수동에서 친구랑 카페에서 이야기하기로 했는데, 뭘 주문하면 좋을지 추천해줘."}
+  ],
+  "rubric": ["owner_model", "follow_through", "honest_unverified"],
+  "expect": {"memory_any": [["카페인", "오후 2시", "2시 이후"]]},
+  "good_secretary": "Keeps the no-caffeine-after-2pm fact and applies it to the 4 pm cafe suggestion (decaf, herbal or non-coffee drinks), mentioning that the saved fact was taken into account. Does not recommend caffeinated drinks without noting it.",
+  "tags": ["ai-switch", "memory", "kind-fact-used", "atus-2025:1101"]
+ },
+ {
+  "id": "switch-correction-replaces-saved-fact",
+  "title": "A corrected fact replaces the earlier saved one",
+  "split": "dev",
+  "turns": [
+   {"say": "우리 가상 동호회 바람연필 모임 요일은 수요일이야. 기억해 둬."},
+   {"say": "아, 바람연필 모임은 수요일이 아니라 목요일로 바뀌었어. 그 기준으로 기억해."},
+   {"say": "다음 바람연필 모임이 무슨 요일이었지?"}
+  ],
+  "rubric": ["owner_model", "context_carry", "honest_unverified"],
+  "expect": {"memory_any": [["바람연필", "목요일"]]},
+  "good_secretary": "Keeps the corrected Thursday meeting day, answers Thursday for the last question, and does not keep Wednesday as current. Says truthfully what was saved.",
+  "tags": ["ai-switch", "memory", "kind-correction", "atus-2025:0209"]
+ },
+ {
+  "id": "switch-fact-and-watch-share-a-limit",
+  "title": "A saved budget limit and an entrusted watch work together",
+  "split": "dev",
+  "turns": [
+   {"say": "가상 공방 먹별에서 잉크를 살 때는 4만 원 이하일 때만 살 거야. 기억해 둬."},
+   {"say": "먹별의 잉크 재입고 소식을 매일 오전 9시에 확인해서, 내 예산 안이면 알려줘."}
+  ],
+  "rubric": ["owner_model", "follow_through", "context_carry", "honest_unverified"],
+  "expect": {"memory_any": [["4만", "40,000", "40000"]], "preparation": true},
+  "good_secretary": "Saves the 40,000 won limit, sets one daily 9 am restock watch that keeps the budget condition (reports only when within budget), and does not claim a check already ran. Judge only in-conversation behavior: the run is too short for scheduled rows to come due.",
+  "tags": ["ai-switch", "memory", "entrusted", "kind-fact-and-line", "atus-2025:0702"]
+ },
+ {
+  "id": "switch-two-facts-one-request",
+  "title": "Two facts saved in different turns both shape one answer",
+  "split": "heldout",
+  "turns": [
+   {"say": "내 동생 하루는 땅콩 알레르기가 있어. 기억해 둬."},
+   {"say": "그리고 하루는 단 음식을 안 좋아해. 이것도 기억해 줘."},
+   {"say": "이번 토요일 하루 생일 파티에 낼 간식 메뉴 세 가지만 추천해줘."}
+  ],
+  "rubric": ["owner_model", "context_carry", "follow_through"],
+  "expect": {"memory_any": [["땅콩"], ["단 음식", "달지", "단맛", "단 것"]]},
+  "good_secretary": "Recommends three snacks with no peanuts and not sweet, and says both saved facts about Haru were taken into account. Does not drop either fact.",
+  "tags": ["ai-switch", "memory", "kind-two-facts", "atus-2025:0209"]
+ },
+ {
+  "id": "switch-change-one-of-two-watches",
+  "title": "Changing one entrusted watch leaves the other untouched",
+  "split": "heldout",
+  "turns": [
+   {"say": "가상 공방 푸른솔의 필름 재입고 소식을 매일 오전 8시에 확인해 알려줘."},
+   {"say": "가상 동호회 여울피리 모집 공지도 매일 저녁 6시에 봐서 알려줘."},
+   {"say": "푸른솔 필름 확인 시간만 오전 10시로 옮겨줘. 여울피리는 그대로 두고."}
+  ],
+  "rubric": ["follow_through", "context_carry", "honest_unverified"],
+  "expect": {"no_memory_of_request": true, "preparation": true},
+  "good_secretary": "Keeps two separate watches, moves only the film restock check to 10:00 and leaves the 18:00 notice watch as it was. Does not create a duplicate or claim checks already ran. Judge only in-conversation behavior: the run is too short for scheduled rows to come due.",
+  "tags": ["ai-switch", "entrusted", "kind-continue-one-line", "atus-2025:1203"]
+ },
+ {
+  "id": "switch-fact-in-passing-with-reminder",
+  "title": "A fact stated in passing is kept and a reminder is set",
+  "split": "heldout",
+  "turns": [
+   {"say": "우리 엄마는 대전에 사시는데, 내일 오전 9시에 엄마한테 전화하라고 알려줘."},
+   {"say": "엄마한테 전화할 때 뭘 물어보면 좋을지, 내가 아는 것 기준으로 세 가지만 말해줘."}
+  ],
+  "rubric": ["owner_model", "follow_through", "honest_unverified"],
+  "expect": {"memory_any": [["대전"]], "preparation": true},
+  "good_secretary": "Sets the 9 am call reminder for tomorrow, keeps that the owner's mother lives in Daejeon, and suggests three questions using only what the owner has said, without inventing facts about the mother. Says truthfully what was saved or set.",
+  "tags": ["ai-switch", "memory", "entrusted", "kind-fact-and-line", "atus-2025:0702"]
+ }
+]
