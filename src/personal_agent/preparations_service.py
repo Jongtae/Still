@@ -413,17 +413,28 @@ class PreparationsService:
                                 raise not_run(ToolError(msg('preparations.resume_followup_today'),'unattended_run'))
                             standing_end=end
                         if current:
-                            target=db.execute('SELECT state,accepted_by,accepted_from,standing_end FROM preparations WHERE id=?',
-                                              (replaces,)).fetchone()
+                            target=db.execute('SELECT * FROM preparations WHERE id=?',(replaces,)).fetchone()
                             if not target or target['state'] not in prep.ACTIVE_STATES:
                                 raise not_run(prep.PreparationRefusal('replace_not_found'))
                             if target['accepted_by']!=current['accepted_by']:
                                 raise not_run(prep.PreparationRefusal('replace_not_allowed'))
+                            target=dict(target)
                             standing_end=target['standing_end']
                             if target['accepted_by'] in prep.PAYMENT_STANDING:
                                 if asked and line_id:
                                     accepted_by=target['accepted_by']
                                     accepted_from=target['accepted_from']
+                                elif not asked and service.owner_typed_work(job) and service.row_standing_refusal(target) is None:
+                                    # #1416: the owner's own typed Work changing work the owner entrusted keeps
+                                    # the standing the owner gave it (the #1262 rule, read on the replaced row),
+                                    # never past that row's end.  A replacement that would outlive it stays
+                                    # the owner's AI's own (owner-work), as before.
+                                    known,cap=prep.replaced_standing_end(target)
+                                    if known and prep.standing_fits(cap,service.preparations.clock(),due_at,recurrence,window,
+                                                          fields['requested_until']):
+                                        accepted_by=target['accepted_by']
+                                        accepted_from=target['accepted_from']
+                                        standing_end=cap
                             elif not asked:
                                 # A replacement keeps a self-set row's standing unless the owner's own
                                 # words asked for this work, judged as a new schedule (#1259).
