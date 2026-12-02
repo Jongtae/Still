@@ -56,7 +56,60 @@ def _activation_body(engine, model, effort):
     return body
 
 
-def build(out, *, engine='codex', model=None, effort=None, factory=None, activate=None) -> dict:
+#: #1444: the one live secret a synthetic seed may carry, and the product path that stores it.
+CLAUDE_TOKEN_KEY = 'claude_code_token'
+MANIFEST = 'synthetic-seed.json'
+
+
+def live_claude_token(source=None):
+    """The Claude Code token saved in the owner's Still (``claude setup-token``, #571), or ValueError.
+
+    Reads only the secret file, read-only; the live database is never opened. The value is
+    returned to the caller and never printed.
+    """
+    path = Path(source or LIVE_DATA) / 'private' / 'connections.json'
+    try:
+        values = json.loads(path.read_text(encoding='utf-8'))
+    except (OSError, ValueError):
+        values = {}
+    token = values.get(CLAUDE_TOKEN_KEY) if isinstance(values, dict) else None
+    if not isinstance(token, str) or not token.strip():
+        raise ValueError("No Claude Code token is saved in Still. Save one in Settings › AI 연결 "
+                         "(claude setup-token) and try again.")
+    return token.strip()
+
+
+def _store_claude_token(service, source):
+    """Store the live token through the product path and return the manifest note (no value)."""
+    service.save_engine_credential({'engine': 'claude-code', 'token': live_claude_token(source)})
+    return {'claude_code_token': 'copied from the live store', 'claude_code_token_copied_at':
+            datetime.now(timezone.utc).isoformat()}
+
+
+def add_claude_token(out, *, source=None, factory=None) -> dict:
+    """Give an existing synthetic seed the owner's Claude Code token (#1444).
+
+    Only a folder this module built (its manifest present) is accepted; the manifest records
+    that a token was copied and when, never the token.
+    """
+    path = Path(out).expanduser()
+    if not path.is_absolute() and len(path.parts) == 1:
+        path = eval_home() / 'seeds' / path
+    path = path.resolve()
+    if path == LIVE_DATA.resolve():
+        raise ValueError('The live data folder is never used directly.')
+    manifest = path / MANIFEST
+    if not manifest.is_file():
+        raise ValueError(f'Not a synthetic seed (no {MANIFEST}): {path}')
+    summary = json.loads(manifest.read_text(encoding='utf-8'))
+    summary.update(_store_claude_token((factory or judgments.service_factory)(path), source))
+    manifest.write_text(json.dumps(summary, ensure_ascii=False, indent=2) + '\n', encoding='utf-8')
+    manifest.chmod(0o600)
+    return summary
+
+
+def build(out, *, engine='codex', model=None, effort=None, factory=None, activate=None,
+          claude_token=False, token_source=None) -> dict:
     """Build an empty seed, qualifying via the host CLI login (real calls).
 
     Test seams: ``factory(path)`` returns a service; ``activate(service, body)``
@@ -76,7 +129,9 @@ def build(out, *, engine='codex', model=None, effort=None, factory=None, activat
                        git_head=cli.git_head(), engine=engine,
                        requested_model=model, requested_effort=effort,
                        runtime=judgments.effective_runtime(service), owner_data='none')
-        manifest = path / 'synthetic-seed.json'
+        if claude_token:
+            summary.update(_store_claude_token(service, token_source))
+        manifest = path / MANIFEST
         manifest.write_text(json.dumps(summary, ensure_ascii=False, indent=2) + '\n', encoding='utf-8')
         manifest.chmod(0o600)
         return summary
@@ -92,9 +147,15 @@ def main(argv=None) -> int:
     parser.add_argument('--model')
     parser.add_argument('--effort')
     parser.add_argument('--dry-run', action='store_true')
+    parser.add_argument('--claude-token-from-live', action='store_true',
+                        help="Also store the Claude Code token saved in the owner's Still (only that secret) (#1444)")
+    parser.add_argument('--add-claude-token', action='store_true',
+                        help="Give the existing synthetic seed --out the owner's Claude Code token; builds nothing (#1444)")
     args = parser.parse_args(argv)
     try:
-        if args.dry_run:
+        if args.add_claude_token:
+            summary = add_claude_token(args.out)
+        elif args.dry_run:
             _output(args.out)
             body = _activation_body(args.engine, args.model, args.effort)
             suite = judgments.still().decision_qualification
@@ -110,7 +171,8 @@ def main(argv=None) -> int:
                            note='Per candidate; failures may stop early. Ranked models may be filtered by the CLI. '
                                 'Local isolation probes use a scripted model; CLI-internal calls are not counted.')
         else:
-            summary = build(args.out, engine=args.engine, model=args.model, effort=args.effort)
+            summary = build(args.out, engine=args.engine, model=args.model, effort=args.effort,
+                            claude_token=args.claude_token_from_live)
         print(json.dumps(summary, ensure_ascii=False, indent=2))
         return 0
     except Exception as exc:
