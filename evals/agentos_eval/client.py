@@ -210,7 +210,10 @@ class AgentOSClient:
     # -- state snapshot -------------------------------------------------------
     SNAPSHOT_ROUTES = {'personal_space': '/api/personal-space', 'candidates': '/api/personal-space/memory-candidates',
                        'profile': '/api/personal-space/profile', 'owner_model': '/api/owner-model',
-                       'preparations': '/api/preparations', 'settings': '/api/settings'}
+                       'preparations': '/api/preparations', 'settings': '/api/settings',
+                       # #1450: the personal-space summary lists a memory's value without its key, so a fact saved
+                       # as key + bare value ("L") cannot be matched; the owner's records view carries the key.
+                       'memory_records': '/api/personal-records?filter=memory&limit=100'}
 
     def snapshot(self):
         """Owner-state views before and after a scenario; an unavailable route is recorded, not fatal."""
@@ -255,7 +258,11 @@ def state_diff(before, after):
     space_candidates = new('personal_space', 'memory_candidates')
     known = {row.get('id') for row in candidates}
     candidates.extend(row for row in space_candidates if row.get('id') not in known)
-    return {'memories': new('personal_space', 'memories'),
+    keys = {row.get('id'): row.get('memory_key') for row in _rows(after.get('memory_records', {}), 'items')
+            if row.get('memory_key')}
+    memories = [{**row, 'memory_key': keys[row.get('id')]} if not row.get('memory_key') and row.get('id') in keys
+                else row for row in new('personal_space', 'memories')]
+    return {'memories': memories,
             'candidates': candidates,
             'preparations': new('preparations', 'preparations', 'items'),
             'current_state': new('current_context', 'hypotheses', ident='ref'),
