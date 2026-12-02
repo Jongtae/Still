@@ -1072,8 +1072,10 @@ class CodeRunner:
                     url = f"https://{destination}{request.get('path') or '/'}" + (f'?{query}' if query else '')
                     api = ApiRequests(self.store, self.work_id, ledger=getattr(self.download_budget, 'ledger', None),
                                       reconcile=self.reconcile)
+                    # Every set this run named on that host: the sandbox filled each one's masked values there.
+                    covering = [owner for _name, owner in self._owners.get(under, ())]
                     settled = api.code_status_read(slot, receipt, url, headers, host=under,
-                                                   extra_values=tuple(scratch))
+                                                   extra_values=tuple(scratch), covering=covering)
         except (ApiError, ValueError):
             settled = False
         result['reconciled_receipt' if settled else 'unreconciled_receipt'] = receipt

@@ -213,3 +213,18 @@ def test_a_bare_set_host_reconciles_a_receipt_sent_on_another_port(broker):
                           reconcile_receipt=str(receipt), reconcile_path='/orders')
     assert output['reconciled_receipt'] == receipt
     assert [url for _, url, _ in service_wire.sent] == [f'https://{HOST}:9443/orders?day=today']
+
+
+def test_the_copied_status_read_fills_every_named_set_on_its_host(broker):
+    store, _, _, service_wire = broker
+    receipt = unknown_order(broker)
+    save_slot(store, 'broker-app', [HOST], {'SECRET': 'fixture-app-secret-0123'}, money=False, encrypted=True,
+              code={'fields': ['SECRET']})
+    judgment, _ = judged('applied')
+    status = {**STATUS, 'headers': [['authorization', 'Bearer {{BROKER_KEY}}'],
+                                    ['appsecret', '{{BROKER_APP_SECRET}}']]}
+    allowed, output = run(broker, [status], reconcile=judgment, secrets='broker,broker-app',
+                          reconcile_receipt=str(receipt), reconcile_path='/orders')
+    assert allowed == [True] and output['reconciled_receipt'] == receipt
+    [(_, _, headers)] = service_wire.sent
+    assert headers == {'authorization': f'Bearer {KEY}', 'appsecret': 'fixture-app-secret-0123'}

@@ -1375,7 +1375,7 @@ class ApiRequests:
             evidence['request'] = text
             db.execute('UPDATE tool_events SET detail=? WHERE id=?', (json.dumps(detail), claim))
 
-    def code_status_read(self, slot, receipt, url, headers, *, host, extra_values=()):
+    def code_status_read(self, slot, receipt, url, headers, *, host, extra_values=(), covering=()):
         """#1446: Still's own copy of a code run's status GET, to reconcile that run's set's unknown claim.
 
         The sandbox shows Still each request, never its response, so a code run's own read cannot
@@ -1389,7 +1389,8 @@ class ApiRequests:
         ``host`` is the set's host the run's request went under, as its receipt names it: a set's bare
         host covers every port of it, as in the sandbox (``CodeRunner._decide``).  The GET goes only
         to addresses the sandbox would also reach: a declared intranet host's checked addresses, else
-        public addresses only, pinned for the connection (#1446 review).
+        public addresses only, pinned for the connection (#1446 review).  ``covering`` is every other set the
+        run named on that host: the sandbox filled their masked values for it as well, so Still does too.
         """
         from . import intranet
         from .api_credentials import ApiCredentials
@@ -1405,15 +1406,21 @@ class ApiRequests:
         if parts.scheme != 'https' or parts.username or parts.password or host not in (named, name):
             return False
         refuse_in_work_mode(self.store, url)
-        try:
-            values, _finish = ApiCredentials(self.store).resolve(slot['name'], slot)
-        except Exception:
-            return False
+        fills, values = [], {}
+        for each in (slot, *(other for other in covering if other.get('name') != slot['name'])):
+            if each.get('kind') != CODE_KIND or not ({named, name} & set(each.get('hosts') or ())):
+                return False
+            try:
+                found, _finish = ApiCredentials(self.store).resolve(each['name'], each)
+            except Exception:
+                return False
+            values.update({f"{each['name']}:{key}": value for key, value in found.items()})
+            fills.extend(('{{' + env_name(each['name'], item['name']) + '}}', found[item['name']])
+                         for item in each['fields'] if item['use'] != 'in_code')
         filled = {}
         for header, value in headers:
-            for item in slot['fields']:
-                if item['use'] != 'in_code':
-                    value = value.replace('{{' + env_name(slot['name'], item['name']) + '}}', values[item['name']])
+            for placeholder, secret in fills:
+                value = value.replace(placeholder, secret)
             filled[header] = value
         checked = intranet_addresses(self.store, url, self.resolver)
         if checked is None:
