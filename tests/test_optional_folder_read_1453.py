@@ -3,10 +3,12 @@
 The real service, store and orchestration with an injected CLI engine, an injected model transport
 and a scripted Judgment AI (``test_orchestrator.Harness``).  The worker's folder read runs through
 Still's own tool (no folder is granted, so it returns ``needs_setup``); the one outcome judgment
-decides whether the attempt served the request.  No model, browser or account calls.
+decides whether the attempt served the request and, when not, whether the missing folder is its gap
+(a typed ``missing_grants`` id in its ``not_done``).  No model, browser or account calls.
 """
 import json
 import time
+import unittest
 
 from personal_agent.agent_runtime import evidence_summary
 from personal_agent.conversation_handoff import LOCAL_AUTHORITY_SKIPPED, LOCAL_FOLDER_READ, local_authority_guidance
@@ -63,6 +65,25 @@ class OptionalFolderRead(Harness):
     def evaluated(self, job):
         return [detail for _status, detail in self.events(job, 'evaluated')]
 
+    def script_gaps(self, plans, verdicts):
+        """``verdicts``: ``(answer, not_done)`` per outcome judgment; ``not_done`` are the typed ids it names.
+
+        Also keeps the ``missing_grants`` fact each outcome judgment was given (``self.grant_facts``).
+        """
+        engine = self.script(plans, goals=[answer for answer, _ in verdicts])
+        judge, not_done = engine._judge, [ids for _, ids in verdicts]
+        self.grant_facts = []
+
+        def judge_with_ids(context, proposition):
+            result = judge(context, proposition)
+            if context.purpose == 'goal-reached':
+                self.grant_facts.append(context.facts.get('missing_grants'))
+                if result is not None and not_done:
+                    result.not_done = list(not_done.pop(0))
+            return result
+        engine._judge = judge_with_ids
+        return engine
+
 
 class CliRoute(OptionalFolderRead):
     def test_a_served_answer_is_delivered_without_parking(self):
@@ -74,8 +95,8 @@ class CliRoute(OptionalFolderRead):
         self.assertEqual(len(self.asked_goals), 1, 'the one outcome judgment decided')
         self.assertEqual([detail['outcome'] for detail in self.evaluated(job)], ['reached'])
 
-    def test_an_answer_the_judgment_found_short_parks_as_before(self):
-        self.script([plan('codex', 'Find the file.'), plan('codex', 'unused')], goals=[False])
+    def test_a_shortfall_the_judgment_names_the_missing_folder_for_parks_as_before(self):
+        self.script_gaps([plan('codex', 'Find the file.'), plan('codex', 'unused')], [(False, ['g1'])])
         self.engine.before = self.folder_read
         self.engine.answers = ['폴더 권한이 필요해요.']
         job, row = self.run_work('내 계약서 파일 찾아줘')
@@ -84,6 +105,51 @@ class CliRoute(OptionalFolderRead):
         [evaluated] = self.evaluated(job)
         self.assertEqual((evaluated['outcome'], evaluated['stop'], evaluated.get('judged')),
                          ('owner_needed', 'owner', 'not_reached'))
+        [fact] = self.grant_facts
+        self.assertTrue(fact.startswith('g1 find_files: '), fact)
+
+    def test_a_shortfall_whose_judgment_gives_no_not_done_parks_as_before(self):
+        """An engine that does not answer the typed question (no ``not_done``) keeps the earlier park."""
+        self.script([plan('codex', 'Find the file.'), plan('codex', 'unused')], goals=[False])
+        self.engine.before = self.folder_read
+        self.engine.answers = ['폴더 권한이 필요해요.']
+        job, row = self.run_work('내 계약서 파일 찾아줘')
+        self.assert_parked(job, row)
+        self.assertEqual(len(self.engine.turns), 1)
+
+    def test_a_shortfall_for_another_reason_is_re_planned_not_parked(self):
+        """The judgment's gap is not the folder: the normal re-plan follows, with no folder request."""
+        self.script_gaps([plan('codex', 'Set up the check.'), plan('codex', 'Search the shop page again.')],
+                         [(False, ['other']), (True, [])])
+        self.engine.before = lambda tools: self.folder_read(tools) if len(self.engine.turns) == 1 else None
+        self.engine.answers = ['가게 페이지를 찾지 못했어요.', ANSWER]
+        job, row = self.run_work(REQUEST)
+        self.assertEqual(len(self.engine.turns), 2, 're-planned through the normal path')
+        self.assertEqual(row['status'], 'succeeded', row.get('error'))
+        self.assertEqual(row['response'], ANSWER, 'no folder line: the second attempt read no folder')
+        self.assertEqual(self.local_requests(job), [])
+        self.assertEqual(self.service.local_authority_requests()['requests'], [])
+        self.assertEqual([d['outcome'] for d in self.evaluated(job)], ['not_reached', 'reached'])
+        self.assertTrue(self.grant_facts[0].startswith('g1 find_files: '))
+        self.assertIsNone(self.grant_facts[1], 'an attempt with no refused read adds no fact')
+
+    def test_a_shortfall_for_another_reason_with_no_re_plan_is_delivered_short(self):
+        self.script_gaps([plan('codex', 'Set up the check.')], [(False, [])])
+        self.engine.before = self.folder_read
+        self.engine.answers = ['가게 페이지를 찾지 못했어요.']
+        job, row = self.run_work(REQUEST)
+        self.assertEqual(len(self.engine.turns), 1)
+        self.assertNotEqual(row['status'], 'awaiting_connection')
+        self.assertTrue(row['response'].startswith('가게 페이지를 찾지 못했어요.'))
+        self.assertNotIn(LOCAL_AUTHORITY_SKIPPED[LOCAL_FOLDER_READ], row['response'])
+        self.assertEqual(self.local_requests(job), [])
+        # A follow-up turn inherits no folder park: it runs as a Work of its own.
+        self.script_gaps([plan('codex', 'Move it.')], [(True, [])])
+        self.engine.before = None
+        self.engine.answers = ['11시로 옮겼어요.']
+        follow, row = self.run_work('11시로 옮겨줘')
+        self.assertEqual(row['status'], 'succeeded', row.get('error'))
+        self.assertEqual(self.local_requests(follow), [])
 
     def test_an_attempt_with_a_recorded_change_keeps_todays_rule(self):
         """#618: a change in the attempt never parks and resumes, whatever the judgment says."""
@@ -141,9 +207,46 @@ class DirectRoute(OptionalFolderRead):
         self.assertEqual(self.calls, 1)
         self.assert_delivered(job, row, ANSWER)
 
-    def test_an_answer_the_judgment_found_short_parks_as_before(self):
-        self.script([plan('openai', 'Find the file.'), plan('openai', 'unused')], goals=[False, False])
+    def test_a_shortfall_the_judgment_names_the_missing_folder_for_parks_as_before(self):
+        self.script_gaps([plan('openai', 'Find the file.'), plan('openai', 'unused')],
+                         [(False, ['g1']), (False, ['g1'])])
         self.transport.answers = ['폴더 권한이 필요해요.']
         job, row = self.run_work('내 계약서 파일 찾아줘')
         self.assertEqual(self.calls, 1)
         self.assert_parked(job, row)
+        self.assertTrue(self.grant_facts[0].startswith('g1 find_files: '))
+
+    def test_a_shortfall_for_another_reason_is_not_parked(self):
+        self.script_gaps([plan('openai', 'Set up the check.'), plan('openai', 'Search again.')],
+                         [(False, ['other']), (False, ['other']), (True, []), (True, [])])
+        self.transport.answers = ['가게 페이지를 찾지 못했어요.', ANSWER]
+        job, row = self.run_work(REQUEST)
+        self.assertNotEqual(row['status'], 'awaiting_connection')
+        self.assertEqual(self.local_requests(job), [])
+        self.assertEqual(self.service.local_authority_requests()['requests'], [])
+        self.assertEqual(self.evaluated(job)[0]['outcome'], 'not_reached')
+        self.assertTrue(self.grant_facts[0].startswith('g1 find_files: '), 'the judgment was given the typed fact')
+        self.assertNotIn(LOCAL_AUTHORITY_SKIPPED[LOCAL_FOLDER_READ], row['response'])
+
+
+class TypedFacts(unittest.TestCase):
+    """The fact and the gap are typed: ``needs_setup``/``requires`` in, judgment ids out, never wording."""
+
+    def test_only_a_typed_missing_grant_is_listed(self):
+        from personal_agent.agent_runtime import missing_grants
+        steps = [('find_files', 'find_files', 'succeeded', {'needs_setup': True, 'requires': LOCAL_FOLDER_READ}, None),
+                 ('read_file', 'read_file', 'succeeded',
+                  {'evidence': {'requires': 'local-result-write', 'qualifiers': ['setup-required']}}, None),
+                 ('web_search', 'web_search', 'succeeded', {'message': 'connect a folder on this Mac'}, None),
+                 ('calendar_query', 'calendar_query', 'succeeded', {'needs_setup': True, 'requires': 'google-calendar'}, None),
+                 ('find_files', 'find_files', 'failed', {'needs_setup': True, 'requires': LOCAL_FOLDER_READ}, 'x')]
+        self.assertEqual(missing_grants(steps), [('g1', 'find_files', LOCAL_FOLDER_READ),
+                                                 ('g2', 'read_file', 'local-result-write')])
+
+    def test_only_listed_ids_count_as_the_gap(self):
+        from personal_agent.agent_runtime import grant_gap
+        grants = [('g1', 'find_files', LOCAL_FOLDER_READ)]
+        self.assertEqual(grant_gap(grants, ['G1 ', 'other', 'e1', 'g2']), ('g1',))
+        self.assertEqual(grant_gap(grants, ['other']), ())
+        self.assertIsNone(grant_gap(grants, None), 'no not_done: the judgment did not say')
+        self.assertEqual(grant_gap((), ['g1']), ())

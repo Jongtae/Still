@@ -1175,6 +1175,9 @@ class Orchestration:
         #: plan weighs a raised level against the owner's wait as data, not a rule.
         self.effort_timing = str(effort_timing or '')
         self.retry_warranted = None
+        #: #1453: the ``missing_grants`` ids the latest outcome judgment named as its gap, None when its
+        #: no did not say; () otherwise.
+        self.grant_gap = ()
         #: #1293: whether the first plan may ask the owner for a current position (a Work the paired
         #: chat can answer, not itself a location continuation).  Later plans never may.
         self.can_ask_location = bool(can_ask_location)
@@ -1883,6 +1886,8 @@ class Orchestration:
         # #1451: the run's own judgment's gap, when it said no.
         self.gap = self._redact(getattr(getattr(result, 'judgment', None), 'gap', '') or '')[:GAP_CHARS]
         self.retry_warranted = getattr(getattr(result, 'judgment', None), 'retry_warranted', None)
+        gaps = getattr(getattr(result, 'judgment', None), 'grant_gap', ())
+        self.grant_gap = None if gaps is None else tuple(gaps)
         if outcome == 'succeeded':
             return REACHED
         if owner_needed:
@@ -1892,7 +1897,7 @@ class Orchestration:
         return NOT_REACHED
 
     def evaluate_answer(self, answer, observations, failed='', final=False, effects=(),
-                        reply_source='worker', reply_delivery='to_owner'):
+                        reply_source='worker', reply_delivery='to_owner', grants=()):
         """The one outcome judgment of a CLI attempt (#657, #820).
 
         ``goal_reached`` over the owner's message (whole), the recent
@@ -1907,9 +1912,12 @@ class Orchestration:
         this attempt's outcome, so the Work need only be neither stopped nor
         past its deadline.  #674: ``effects`` (``agent_runtime.recorded_effects``) are the attempt's
         calls whose own record shows them completed; a judgment denying one is asked once more (``goal_reached``).
+        #1453: ``grants`` (``agent_runtime.missing_grants``) are the attempt's calls that found a local grant
+        missing; the ids a no names as its gap are kept in ``grant_gap``.
         """
         self.gap, self.note, self.record_check = '', None, None
         self.retry_warranted = None
+        self.grant_gap = ()
         goal_reached = getattr(self.judgments, 'goal_reached', None)
         if goal_reached is None:
             return UNJUDGED
@@ -1963,7 +1971,8 @@ class Orchestration:
                                   **({'schedule': scheduled} if (scheduled := self._schedule_text()) else {}),
                                   **({'recorded_effects': tuple(effects),
                                       'may_rejudge': lambda: second_judgment_allowed(self.judgments, self.budget)}
-                                     if effects else {}))
+                                     if effects else {}),
+                                  **({'missing_grants': tuple(grants)} if grants else {}))
         except Exception:
             if spend_refusal is None:
                 return UNJUDGED
@@ -1979,6 +1988,8 @@ class Orchestration:
         self.retry_warranted = getattr(judged, 'retry_warranted', None)
         self.record_check = getattr(judged, 'record_check', None)
         if verdict == 'no':
+            gaps = getattr(judged, 'grant_gap', ())
+            self.grant_gap = None if gaps is None else tuple(gaps)
             # #1451: the judgment's own statement of what is missing (already owner-facing text).
             self.gap = self._redact(getattr(judged, 'value', None) or '')[:GAP_CHARS]
         # #631: either verdict owns the closing line, including explicit silence.

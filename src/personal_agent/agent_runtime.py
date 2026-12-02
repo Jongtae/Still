@@ -4032,6 +4032,46 @@ def recorded_effects_text(effects):
  """The outcome judgment's ``recorded_effects`` fact (#674): one line per ``recorded_effects`` entry, or ''."""
  return '\n'.join(f'{ident} {tool}: '+RECORDED_EFFECT_FACT.format(receipt=receipt) for ident,tool,receipt in effects or ())
 
+#: #1453: what the outcome judgment reads beside each call this attempt made that found its local
+#: grant missing; the judgment's ``not_done`` names its id when that missing grant is the gap.
+MISSING_GRANT_FACT='this computer has no {kind} granted for this call, so it read or saved nothing'
+MISSING_GRANT_KINDS={'local-folder-read':'folder','local-reference-read':'source folder',
+                     'local-result-write':'result folder'}
+
+def missing_grants(steps, limit=RECORDED_EFFECTS_LIMIT):
+ """``[(id, tool, requires)]``: the calls of ``steps`` whose own typed result says a local grant is missing (#1453).
+
+ The same ``(tool, host_action, state, detail, reason)`` steps ``recorded_effects`` reads.  Listed
+ only from the typed result (``needs_setup`` or the ``setup-required`` qualifier, with ``requires``
+ one of the local authorities), never from wording.  The ids (``g1``...) are the handles the outcome
+ judgment's ``not_done`` names when the missing grant is what keeps the request from being served.
+ """
+ found=[]
+ for tool,_action,state,detail,_reason in steps:
+  detail=detail if isinstance(detail,dict) else {}
+  record=detail.get('evidence') if isinstance(detail.get('evidence'),dict) else detail
+  requires=record.get('requires')
+  if (state!='succeeded' or requires not in MISSING_GRANT_KINDS
+      or not (record.get('needs_setup') is True or 'setup-required' in (record.get('qualifiers') or ()))):continue
+  found.append((f'g{len(found)+1}',str(tool),requires))
+ return found[:limit]
+
+def missing_grants_text(grants):
+ """The outcome judgment's ``missing_grants`` fact (#1453): one line per ``missing_grants`` entry, or ''."""
+ return '\n'.join(f'{ident} {tool}: '+MISSING_GRANT_FACT.format(kind=MISSING_GRANT_KINDS[requires])
+                  for ident,tool,requires in grants or ())
+
+def grant_gap(grants, not_done):
+ """The ``missing_grants`` ids a judgment's ``not_done`` names (#1453): typed ids only, never wording.
+
+ None when the judgment gave no ``not_done`` (an engine that does not report it): it did not
+ answer whether a missing grant is the gap, so the caller keeps the earlier park.
+ """
+ if not isinstance(not_done,(list,tuple)):return None
+ known={entry[0] for entry in grants or ()}
+ return tuple(dict.fromkeys(item for item in (str(entry).strip().lower() for entry in not_done if isinstance(entry,str))
+                            if item in known))
+
 #: #674: the fact the one re-judgment reads when the first reported a recorded-done call as not done.
 RECORD_CONTRADICTION_FACT=('Your first reading reported {ids} as not done. Still\'s own record says otherwise: {facts}. '
                            'Still\'s record stands; judge again with it as a fact.')
@@ -7031,6 +7071,9 @@ class GoalVerdict(str):
  retry_warranted=None
  #: #674: ``Judgment.record_check`` of the outcome judgment, or None.
  record_check=None
+ #: #1453: the ``missing_grants`` ids a no names as its gap (``grant_gap``), None when it did not
+ #: say; () otherwise.
+ grant_gap=()
  #: #1163: for ``unavailable``, a short code saying why no verdict came (``GOAL_UNAVAILABLE_REASONS``,
  #: or ``error:<exception type>``), recorded on the run's ``concluded`` event; None otherwise.
  reason=None
@@ -7074,7 +7117,7 @@ def work_awaiting_owner_text(capabilities):
  try:return awaiting_owner_text(work_awaiting_owner(capabilities.store,capabilities.job_id))[:AWAITING_OWNER_CHARS]
  except Exception:return ''
 
-def goal_judgment(judgments,goal,claim,observations,failures,work_id=None,redact=None,conversation='',owner_context=None,*,budget=None,attachments='',read_state='',awaiting='',conversation_turns=None,effects=(),reply_source='worker',reply_delivery='to_owner',plan_reading='',continues='',read_snapshot=None,retry_on_read_change=False,effect_facts='',earlier_reads=(),schedule=''):
+def goal_judgment(judgments,goal,claim,observations,failures,work_id=None,redact=None,conversation='',owner_context=None,*,budget=None,attachments='',read_state='',awaiting='',conversation_turns=None,effects=(),reply_source='worker',reply_delivery='to_owner',plan_reading='',continues='',read_snapshot=None,retry_on_read_change=False,effect_facts='',earlier_reads=(),schedule='',grants=()):
  """``yes`` / ``no`` / ``unavailable``: did the reply serve the owner's message ``goal``?
 
  The one outcome judgment (#657, #820): one ``ConversationJudgments.goal_reached``
@@ -7085,7 +7128,9 @@ def goal_judgment(judgments,goal,claim,observations,failures,work_id=None,redact
  ``current_context`` sections, rendered by ``owner_context_fact``.  #151: ``read_state``
  (``steps_read_state``) says which listed items the run opened and read through.  #240: ``awaiting``
  (``work_awaiting_owner_text``) is what this Work showed for the owner's own approval.  #674: ``effects``
- (``recorded_effects``) are the calls whose own record shows them completed; a judgment denying one is asked once more.  No judgments, an engine error or a non-answer is
+ (``recorded_effects``) are the calls whose own record shows them completed; a judgment denying one is asked once more.
+ #1453: ``grants`` (``missing_grants``) are the calls that found a local grant missing; a no whose
+ ``not_done`` names one sets ``grant_gap``.  No judgments, an engine error or a non-answer is
  ``unavailable``, which never yields ``succeeded``.  ``redact(text)``
  (``Capabilities.judgment_text``) runs on every fact before it is
  bounded, so a cut can never leave part of a secret; the owner's request is
@@ -7152,7 +7197,8 @@ def goal_judgment(judgments,goal,claim,observations,failures,work_id=None,redact
                                    **({'awaiting_owner':clean(awaiting)} if awaiting else {}),
                                    **({'schedule':clean(schedule)} if schedule else {}),
                                    **({'recorded_effects':tuple(effects),
-                                       'may_rejudge':lambda:second_judgment_allowed(judgments,budget)} if effects else {}))
+                                       'may_rejudge':lambda:second_judgment_allowed(judgments,budget)} if effects else {}),
+                                   **({'missing_grants':tuple(grants)} if grants else {}))
  except Exception as exc:return goal_verdict('unavailable',reason='error:'+type(exc).__name__)
  if retry_on_read_change:
   from .work_download import INPUT_CHANGED
@@ -7167,6 +7213,8 @@ def goal_judgment(judgments,goal,claim,observations,failures,work_id=None,redact
  note=clean(' '.join(note.split()))[:GOAL_GAP_CHARS] if isinstance(note,str) else None
  verdict=goal_verdict(outcome,clean(' '.join(str(getattr(judged,'value',None) or '').split()))[:GOAL_GAP_CHARS],note,getattr(judged,'retry_warranted',None))
  verdict.record_check=getattr(judged,'record_check',None) # #674
+ gaps=getattr(judged,'grant_gap',())
+ verdict.grant_gap=(None if gaps is None else tuple(gaps)) if outcome=='no' else () # #1453
  return verdict
 
 def agency_report(goal,verified,failures,unknown,next_step,question=None):
@@ -7427,7 +7475,8 @@ def run_agent(adapter,config,key,history,system,capabilities,record,scope='main'
                         attachments=attachment_facts(images=len(images)) if images else '',read_state=steps_read_state(steps),
                         awaiting=work_awaiting_owner_text(capabilities),conversation_turns=conversation_turns,
                         schedule=work_schedule_text(capabilities),
-                        effect_facts=receipt_note,effects=recorded_effects(steps),reply_source=reply_source,reply_delivery=reply_delivery,
+                        effect_facts=receipt_note,effects=recorded_effects(steps),grants=missing_grants(steps),
+                        reply_source=reply_source,reply_delivery=reply_delivery,
                         plan_reading=capabilities.plan_reading,continues=note,read_snapshot=read_snapshot,
                         retry_on_read_change=bool(note),earlier_reads=getattr(capabilities,'earlier_reads',()))
 
