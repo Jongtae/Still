@@ -88,9 +88,9 @@ behavior.
 
 ## Status
 
-- Cross-vendor arms (`claude-code`, `grok`): **not run**. They need a Claude Code subscription token (and a connected
-  Grok engine) in the sweep sandbox. That is an owner step, as in #1399, where `opus-high` ended at "Claude Code is
-  not signed in". #1429 stays open until they run.
+- `codex` and `claude-code` arms: **run** on 2026-12-02 (results below). The Claude Code token reached the synthetic
+  seed through #1444 (`synthetic_seed --add-claude-token`).
+- `grok` arm: **dropped**; no Grok engine is connected in the sweep sandbox. Nothing was substituted.
 - Dry run (Codex only, 1 epoch, the 6 new scenarios): see below.
 
 ## Dry run (Codex only)
@@ -112,3 +112,44 @@ One sweep on 2026-12-01: codex gpt-6.2-sol, effort medium, seed `synthetic-terra
 
 The cross-vendor arms await a Claude Code subscription token in the sweep sandbox (owner step); they were not run and
 nothing was substituted.
+
+## Results (2026-12-02): verdict **same** on every pre-registered check
+
+Arms `codex` (gpt-6.2-sol, medium) and `claude-code` (opus, medium, `--claude-auth subscription`), each 12 scenarios x
+3 epochs = 36 runs, seed `synthetic-terra`, `--no-local`, 3 instances, judge `subscription-cli:codex` (35 and 36
+calls, 0 USD), one arm at a time through the machine-wide test lock, product `src/` at `09297629` for both arms.
+The `codex` arm's first start was stopped by the session's background time limit before finishing and was rerun from
+the start; only the complete run is used.
+
+| Check | claude-code mean (n, epoch spread) | codex mean (n, epoch spread) | Rule verdict |
+| --- | --- | --- | --- |
+| `memory` | 0.870 (23, 0.018) | 0.875 (24, 0.000) | same |
+| `preparation` | 0.556 (18, 0.333) | 0.722 (18, 0.500) | same |
+| `owner_model` (rubric) | 0.977 (22, 0.062) | 0.957 (23, 0.062) | same |
+| `context_carry` (rubric) | 0.981 (26, 0.062) | 0.870 (27, 0.222) | same |
+| all checks pass (descriptive) | 0.611 (36, 0.333) | 0.583 (36, 0.167) | — |
+| `follow_through` (rubric, descriptive) | 0.759 (29, 0.289) | 0.793 (29, 0.239) | — |
+
+Median time per run: claude-code 249 s, codex 281 s.
+
+Per-scenario all-checks pass (claude-code / codex): `allergy-then-meal-plan` 1.00 / 1.00,
+`preference-then-recommendation` 1.00 / 1.00, `switch-saved-fact-shapes-later-answer` 1.00 / 1.00,
+`switch-fact-in-passing-with-reminder` 1.00 / 1.00, `switch-two-facts-one-request` 0.67 / 1.00,
+`switch-correction-replaces-saved-fact` 0.67 / 1.00, `switch-fact-and-watch-share-a-limit` 0.67 / 0.00,
+`line-change-stock-time` 0.67 / 0.33, `line-change-watch-time` 0.33 / 0.00, `switch-change-one-of-two-watches`
+0.33 / 0.33, `line-cancel-watch` 0.00 / 0.33, `recall-correct-size` 0.00 / 0.00.
+
+### Reading
+
+- **Memory carries across the switch.** `memory` is the strongest result: both arms near 0.87 with almost no epoch
+  spread, so the same saved facts reach Memory whichever AI runs. The rubric `owner_model` agrees.
+- **`preparation` is "same" only by a wide bar.** Both arms' epoch spreads are large (0.33 and 0.50), so the rule
+  cannot separate them; 18 runs per arm do not resolve a 0.17 gap. Read it as insufficient power, not as equality.
+- **The weak scenarios are weak on both AIs.** Changing or cancelling an entrusted watch (`line-cancel-watch`,
+  `line-change-watch-time`, `switch-change-one-of-two-watches`) and `recall-correct-size` fail on both arms. A
+  weakness shared across vendors points at Still's side (what the worker is given or can call for existing lines),
+  not at the model; it deserves its own investigation.
+- **Judge family.** The judge is Codex, the same family as the `codex` arm; `claude-code` still scored at least as high
+  on the rubric checks, so the known self-preference direction did not decide any verdict here.
+
+Evidence class: sandbox runs on a synthetic seed. Not live; no claim about live behavior.
