@@ -1118,6 +1118,8 @@ class WorkExecutor:
             run.unmediated_turn,run.engine_meta=False,None
             # #981: set by a CLI attempt whose worker asked for the owner's sign-in.
             run.waits_for_sign_in=False
+            # #1453: set by an attempt whose tool found a local authority missing.
+            run.local_need=run.local_skipped=None
             # #710 review P2-1: what earlier attempts of this Work read from a private
             # store stays with the Work's provenance: it keeps the local envelope to size
             # and digest and is part of the Work's information-use record (#826).
@@ -1152,7 +1154,15 @@ class WorkExecutor:
                                                                             or run.waits_for_sign_in
                                                                             # #1468: never re-delegated past a pending approval.
                                                                             or service.step_approval_pending(job['id'])),
-                                              unmediated=run.unmediated_turn,engine_meta=run.engine_meta)
+                                              unmediated=run.unmediated_turn,engine_meta=run.engine_meta,
+                                              local_need=bool(run.local_need))
+            if run.local_need:
+                # #1453: the judgment found the request not served (or could not judge it): the missing
+                # local authority is the owner's next step, parked exactly as before.  Served: the answer
+                # is delivered and the missing folder stays a fact (the tool's own setup-required record).
+                if getattr(run.orchestration,'terminal',None)!=REACHED:
+                    return self._park_local_need(run,run.local_need)
+                run.local_skipped=run.local_need
             if following is not None:run.attempt=following
             elif not service._continue_for_steers(run):break
             run.refusals.clear();run.owner_steps.clear();run.verified_parts.clear();run.agency_report=None;run.unknown_statement=None
@@ -1776,15 +1786,36 @@ class WorkExecutor:
             if service.park_for_connector_read(job,connector_need,run.reply_notice):
                 return True
         # #182 review: a folder read or result save the bridge ran found its folder grant missing;
-        # park for that one local authority, as the direct route does (#505).
+        # park for that one local authority, as the direct route does (#505).  #1453: after the
+        # outcome judgment, and only when it did not find the request served (``_judged_local_need``).
         local_need=service.recorded_local_authority_need(job['id'],since=run.attempt_start)
-        if local_need:
-            service.record_work_sources(job['id'],run.work_sources|run.capabilities.private_provenance)
-            service.record_turn_provenance(job['id'],status='setup-required')
-            return service.park_for_local_authority(job,local_need,run.reply_notice)
+        if local_need and not self._judged_local_need(run,local_need):
+            return self._park_local_need(run,local_need)
         # #663: an unknown effect is settled for both routes in ``_run_worker_attempts``.
         run.resolved_blocker=run.result.exit_code==0 and run.outcome=='succeeded'
         return PROCEED
+
+    @staticmethod
+    def _judged_local_need(run, need):
+        """#1453: hold ``need`` for the attempt's outcome judgment instead of parking now.
+
+        A tool's missing folder grant (``needs_setup``) is the owner's prerequisite only when the
+        attempt did not otherwise serve the request: a worker that tried an optional folder read
+        and answered from the web is delivered.  Only an orchestrated attempt has that one outcome
+        judgment (``orchestration_step``); any other parks at once, as before.
+        """
+        orchestration=run.orchestration
+        if orchestration is None or run.attempt is None or not getattr(orchestration,'orchestrated',False):return False
+        run.local_need=need
+        return True
+
+    def _park_local_need(self, run, need):
+        """Park the Work for one local authority (#505), recording the turn as setup-required."""
+        service=self.service
+        job=run.job
+        service.record_work_sources(job['id'],run.work_sources|run.capabilities.private_provenance)
+        service.record_turn_provenance(job['id'],status='setup-required')
+        return service.park_for_local_authority(job,need,run.reply_notice)
 
     def _stall_watch(self, run):
         """#1430: the ``StallWatch`` of this CLI attempt, or None (the turn then runs to its own bounds).
@@ -1989,11 +2020,10 @@ class WorkExecutor:
         # #505: a read-only turn whose file tool found no covering
         # folder grant is setup-required, not an answer.  The model
         # chose the tool; Still parks the Work for one local grant.
+        # #1453: after the outcome judgment, and only when it did not find the request served.
         local_need=service.local_authority_need(run.capabilities,job['id'])
-        if local_need:
-            service.record_work_sources(job['id'],run.work_sources|run.capabilities.private_provenance)
-            service.record_turn_provenance(job['id'],status='setup-required')
-            return service.park_for_local_authority(job,local_need,run.reply_notice)
+        if local_need and not self._judged_local_need(run,local_need):
+            return self._park_local_need(run,local_need)
         # #606 T5: a calendar read with no calendar connection is
         # parked once for the existing connector handoff.
         connector_need=service.connector_need(run.capabilities,job['id'],run.attempt_start)
@@ -2059,6 +2089,12 @@ class WorkExecutor:
                 seen=db.execute("SELECT 1 FROM tool_events WHERE job_id=? AND id>? AND tool='model' AND status='stopped' LIMIT 1",
                                 (job['id'],run.attempt_start or 0)).fetchone()
             if not seen:service.record_budget_stop(run,'orchestration',code,budget_stop_text(code))
+        # #1453: the answer served the request without a local authority a tool found missing;
+        # one line offers the grant.  Nothing waits: the tool's setup-required record keeps the fact.
+        if run.local_skipped:
+            from .conversation_handoff import LOCAL_AUTHORITY_SKIPPED
+            if line:=LOCAL_AUTHORITY_SKIPPED.get(run.local_skipped):
+                run.response=(run.response or '').rstrip()+'\n\n'+line
         # Said once when working orchestration fell back to the default Main AI.
         if run.orchestration is not None and run.orchestration.notice:
             run.response=run.response.rstrip()+'\n\n'+run.orchestration.notice

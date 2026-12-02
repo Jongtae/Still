@@ -46,6 +46,11 @@ class WorkRun:
         # #981: a CLI attempt may ask the owner to sign in; other routes
         # still reach the shared completion path without entering that branch.
         self.waits_for_sign_in = False
+        # #1453: a local authority this attempt's tool found missing, parked for only
+        # when the outcome judgment did not find the request served; ``local_skipped``
+        # is the one it served without.
+        self.local_need = None
+        self.local_skipped = None
         self.resolved_blocker = False
         self.context_approval_needed = [False]
         self.refusals = []
