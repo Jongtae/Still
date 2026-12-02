@@ -1410,11 +1410,11 @@ class ApiRequests:
         except Exception:
             return False
         filled = {}
-        for name, value in headers:
+        for header, value in headers:
             for item in slot['fields']:
                 if item['use'] != 'in_code':
                     value = value.replace('{{' + env_name(slot['name'], item['name']) + '}}', values[item['name']])
-            filled[name] = value
+            filled[header] = value
         checked = intranet_addresses(self.store, url, self.resolver)
         if checked is None:
             try:

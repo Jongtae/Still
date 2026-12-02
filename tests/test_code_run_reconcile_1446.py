@@ -37,8 +37,10 @@ class Broker:
         self.status, self.headers = 200, {}
         #: What the service's name resolves to, and the addresses each sent request was pinned to.
         self.addresses, self.pinned = ['93.184.216.34'], []
+        self.resolved = []
 
     def resolve(self, host, port, **_kwargs):
+        self.resolved.append((host, port))
         return [(2, 1, 6, '', (address, port)) for address in self.addresses]
 
     def pin(self, method, url, headers, body, timeout, addresses):
@@ -118,7 +120,7 @@ def test_a_reconciled_applied_order_can_be_cancelled_but_never_placed_again(brok
     assert (method, url) == ('GET', f'https://{HOST}/orders?day=today')
     assert headers == {'authorization': f'Bearer {KEY}'}
     # It connected only to the public address it checked, as the sandbox would (#1446 review).
-    assert service_wire.pinned == [['93.184.216.34']]
+    assert service_wire.resolved == [(HOST, 443)] and service_wire.pinned == [['93.184.216.34']]
     # The judgment compared the recorded request with the service's own records; no stored value reached it.
     [facts] = seen
     assert facts['request_reference'] == f'POST {HOST}/order\n{ORDER}'
