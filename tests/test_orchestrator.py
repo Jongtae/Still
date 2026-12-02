@@ -271,6 +271,7 @@ class Harness(unittest.TestCase):
         self.service.decision_routes.bundled_models = lambda engine: list(BUNDLED)
         self.plans, self.goals = [], []
         self.asked_plans = []
+        self.same_first_plan = False
 
     def use_main(self, route):
         """Make ``route`` the Main AI; #1431: a plan then runs that worker while it can run."""
@@ -284,17 +285,32 @@ class Harness(unittest.TestCase):
         self.plans, self.goals, self.owner_inputs = list(plans), list(goals), list(owner_inputs)
         self.asked_owner_inputs = []
         self.asked_goals = []
+        # ``same_first_plan``: the first plan each Work was given answers that Work's first-plan
+        # question again.  A Work asks its first plan again when the #1261 early plan's inputs no
+        # longer match; on a loaded CI runner that took the next scripted plan (the one meant for a
+        # re-plan), so the Work ran the wrong worker and the test read no evaluation.  A class that
+        # tests what follows the first plan, not the early-plan reuse itself, turns it on.
+        first_plans = {}
+        self.reasked_first_plans = []
 
         def structured(context, question, schema):
             # Background upkeep and other semantic questions do not own this
             # Work's orchestration script (#1286).
             if context.purpose != PURPOSE:
                 return None
+            first = (self.same_first_plan and context.work_id is not None
+                     and (context.facts or {}).get('previous_attempts') == 'none')
+            if first and context.work_id in first_plans:
+                self.reasked_first_plans.append(context.work_id)
+                return first_plans[context.work_id]
             self.asked_plans.append((context, question, schema))
             if not self.plans:
                 return None
             item = self.plans.pop(0)
-            return item if isinstance(item, StructuredDecision) or item is None else decided(item)
+            answer = item if isinstance(item, StructuredDecision) or item is None else decided(item)
+            if first:
+                first_plans[context.work_id] = answer
+            return answer
 
         def judge(context, proposition):
             if context.purpose == 'owner-input-needed':
@@ -1955,6 +1971,11 @@ def bridge_step(record, tool, declared=None, *, status='succeeded', host='page.e
 
 class ReadIsNotAnEffect(Harness):
     """ORCH-05 (#787): a page load the worker declared read/navigate is repeatable; a state change is not."""
+
+    def setUp(self):
+        super().setUp()
+        # These Works run in subtest loops over one store; see ``Harness.script``.
+        self.same_first_plan = True
 
     def attempt_with(self, *steps, plans=None):
         def run(tools):
@@ -4351,6 +4372,11 @@ if __name__ == '__main__':
 
 class PlanDirectReply749(Harness):
     """Injected engines, real Work executor and finish/delivery, temporary owner store."""
+
+    def setUp(self):
+        super().setUp()
+        # These Works run in subtest loops over one store; see ``Harness.script``.
+        self.same_first_plan = True
 
     def test_given_facts_reply_finishes_without_worker_or_goal_judgment(self):
         from personal_agent.agent_runtime import MEMORY_OWNER
