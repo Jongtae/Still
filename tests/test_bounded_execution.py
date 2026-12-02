@@ -697,6 +697,40 @@ class ReportedUsageTests(unittest.TestCase):
         self.assertNotIn(payload, json.dumps(meta))
         self.assertLess(len(json.dumps(meta).encode()), 1000)
 
+    def test_1447_cli_tool_names_without_inputs_or_outputs(self):
+        secret = 'sk-' + 'a1B2c3D4' * 5
+        rows = [
+            {'type': 'assistant', 'message': {'content': [
+                {'type': 'tool_use', 'id': 'u1', 'name': 'WebFetch', 'input': {'url': 'https://x.example/?k=' + secret}},
+                {'type': 'tool_use', 'id': 'u2', 'name': 'Bash', 'input': {'command': 'echo owner-private-text'}}]}},
+            {'type': 'user', 'message': {'content': [
+                {'type': 'tool_result', 'tool_use_id': 'u1', 'content': 'page body owner-private-text'},
+                {'type': 'tool_result', 'tool_use_id': 'u2', 'is_error': True, 'content': 'boom owner-private-text'}]}},
+        ]
+        meta = bounded_execution.cli_metadata('claude-code', '\n'.join(json.dumps(r) for r in rows))
+        fields = bounded_execution.reported_usage(meta)
+        self.assertEqual(fields['cli_tool_calls'], 2)
+        self.assertEqual(fields['cli_tool_names'], [
+            {'name': 'WebFetch', 'call_status': 'succeeded', 'is_error': False},
+            {'name': 'Bash', 'call_status': 'failed', 'is_error': True}])
+        self.assertNotIn(secret, json.dumps(fields))
+        self.assertNotIn('owner-private-text', json.dumps(fields))
+
+    def test_1447_codex_item_names_and_bounds(self):
+        secret = 'sk-' + 'a1B2c3D4' * 5
+        records = [{'type': 'item.started', 'item': {'id': 'c1', 'type': 'command_execution', 'command': secret}},
+                   {'type': 'item.completed', 'item': {'id': 'c1', 'type': 'command_execution', 'status': 'failed',
+                                                       'command': secret, 'aggregated_output': 'owner-private-text'}}]
+        records += [{'type': 'item.completed', 'item': {'id': f'm{i}', 'type': 'mcp_tool_call', 'server': 'other',
+                                                       'tool': 'tool_' + 'x' * 120, 'status': 'completed'}} for i in range(60)]
+        fields = bounded_execution.reported_usage(bounded_execution.cli_metadata('codex', '\n'.join(json.dumps(r) for r in records)))
+        names = fields['cli_tool_names']
+        self.assertEqual(len(names), bounded_execution.CLI_TOOL_NAMES_KEPT)
+        self.assertEqual(names[0], {'name': 'command_execution', 'call_status': 'failed', 'is_error': True})
+        self.assertTrue(all(len(row['name']) <= 80 for row in names))
+        self.assertNotIn(secret, json.dumps(fields))
+        self.assertNotIn('owner-private-text', json.dumps(fields))
+
     def test_numeric_boundary_and_bounds(self):
         meta = {'usage': {'input_tokens': 0, 'bad-key': 99, 'secret': 'sk-fixture-secret',
                           'boolean': True, 'nested': {'tokens': 1}, 'infinite': float('inf'),
