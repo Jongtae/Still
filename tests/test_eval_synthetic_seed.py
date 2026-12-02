@@ -162,3 +162,80 @@ def test_system_temp_output_refused_before_construction(tmp_path, monkeypatch, f
         seed.build(tmp_path / 'rejected', model='fixture-model', factory=factory)
     factory.assert_not_called()
     assert not (tmp_path / 'rejected').exists()
+
+
+# #1444: a synthetic seed can carry the owner's Claude Code token, and nothing else from the live store.
+TOKEN = 'sk-ant-oat01-' + 'x' * 40
+
+
+def _live(tmp_path, monkeypatch, values):
+    live = tmp_path / 'live'
+    (live / 'private').mkdir(parents=True)
+    (live / 'private' / 'connections.json').write_text(json.dumps(values))
+    monkeypatch.setattr(seed, 'LIVE_DATA', live)
+    return live
+
+
+@pytest.fixture
+def quiet_factory(factory):
+    def make(path):
+        service = factory(path)
+        service.check_engine_login = Mock(return_value={'state': 'token-saved'})  # no CLI call
+        return service
+    return Mock(side_effect=make)
+
+
+def _seed_secrets(out):
+    return json.loads((out / 'private' / 'connections.json').read_text())
+
+
+def test_build_carries_only_the_claude_token(tmp_path, monkeypatch, quiet_factory, capsys):
+    _live(tmp_path, monkeypatch, {'claude_code_token': TOKEN, 'telegram_token': 'tg-secret',
+                                  'api_key:openai': 'sk-openai-secret', 'model_key': 'model-secret'})
+    out = tmp_path / 'seed'
+    result = seed.build(out, factory=quiet_factory, activate=lambda service, body: None, claude_token=True)
+    assert _seed_secrets(out) == {'claude_code_token': TOKEN}
+    manifest = (out / 'synthetic-seed.json').read_text()
+    assert TOKEN not in manifest and TOKEN not in json.dumps(result)
+    assert result['claude_code_token'] == 'copied from the live store'
+    assert result['claude_code_token_copied_at']
+    assert result['owner_data'] == 'none'
+
+
+def test_add_to_existing_seed_keeps_its_manifest(tmp_path, monkeypatch, quiet_factory, capsys):
+    _live(tmp_path, monkeypatch, {'claude_code_token': TOKEN, 'model_key': 'model-secret'})
+    out = tmp_path / 'seed'
+    built = seed.build(out, factory=quiet_factory, activate=lambda service, body: None)
+    assert not (out / 'private' / 'connections.json').exists()
+    monkeypatch.setattr(judgments, 'service_factory', quiet_factory)
+    assert seed.main(['--out', str(out), '--add-claude-token']) == 0
+    result = json.loads((out / 'synthetic-seed.json').read_text())
+    assert _seed_secrets(out) == {'claude_code_token': TOKEN}
+    assert result['created_at'] == built['created_at'] and result['engine'] == built['engine']
+    assert TOKEN not in (out / 'synthetic-seed.json').read_text()
+    assert TOKEN not in capsys.readouterr().out
+
+
+def test_no_live_token_is_refused_and_nothing_is_stored(tmp_path, monkeypatch, quiet_factory):
+    out = tmp_path / 'seed'
+    seed.build(out, factory=quiet_factory, activate=lambda service, body: None)
+    for index, values in enumerate(({}, {'claude_code_token': ''}, {'model_key': 'model-secret'})):
+        _live(tmp_path / f'case{index}', monkeypatch, values)
+        with pytest.raises(ValueError, match='No Claude Code token'):
+            seed.add_claude_token(out, factory=quiet_factory)
+    assert not (out / 'private' / 'connections.json').exists()
+    # a build that asked for the token and could not get one leaves nothing behind
+    with pytest.raises(ValueError, match='No Claude Code token'):
+        seed.build(tmp_path / 'other', factory=quiet_factory, activate=lambda s, b: None, claude_token=True)
+    assert not (tmp_path / 'other').exists()
+
+
+def test_add_refuses_a_folder_that_is_not_a_synthetic_seed(tmp_path, monkeypatch, quiet_factory):
+    live = _live(tmp_path, monkeypatch, {'claude_code_token': TOKEN})
+    plain = tmp_path / 'plain'
+    plain.mkdir()
+    with pytest.raises(ValueError, match='Not a synthetic seed'):
+        seed.add_claude_token(plain, factory=quiet_factory)
+    with pytest.raises(ValueError, match='live data folder'):
+        seed.add_claude_token(live, factory=quiet_factory)
+    quiet_factory.assert_not_called()
