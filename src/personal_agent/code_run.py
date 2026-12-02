@@ -182,6 +182,12 @@ CHECK_SESSION_SECONDS = 30
 CHECK_TOTAL_SECONDS = 120
 MAX_CHECKED_FUNCTIONS = 8
 MAX_CHECKED_REQUESTS = 50
+#: #1446: headers of a run's status GET that Still does not copy when it sends that GET itself:
+#: connection-level ones and an encoding its transport would not decode.
+UNFORWARDED_HEADERS = frozenset({'host', 'connection', 'keep-alive', 'proxy-connection', 'proxy-authorization',
+                                 'transfer-encoding', 'te', 'trailer', 'upgrade', 'content-length', 'accept-encoding'})
+#: ``runner.mjs`` HEADER_COUNT and HEADER_CHARS: a header list or value at these bounds may be cut.
+RUNNER_HEADER_COUNT, RUNNER_HEADER_CHARS = 64, 2048
 
 
 class CodeRunError(ValueError):
@@ -378,6 +384,23 @@ def _arguments(args, declared=lambda host: False):
     return code, packages, hosts, names, max(1, min(seconds, MAX_SECONDS))
 
 
+def _reconcile_argument(args, names):
+    """#1446: ``(receipt, path)`` of a run that reads an unknown claim's status, or None.
+
+    ``reconcile_receipt`` names the unknown dispatch receipt; ``reconcile_path`` the path of the
+    service's status GET the code sends.  Still sends that GET once more itself after the run and
+    reconciles the receipt from what it reads (``ApiRequests.code_status_read``).
+    """
+    receipt, path = args.get('reconcile_receipt'), args.get('reconcile_path')
+    if receipt in (None, '') and path in (None, ''):
+        return None
+    if (not isinstance(receipt, str) or not receipt.isascii() or not receipt.isdecimal() or len(receipt) > 18
+            or not isinstance(path, str) or not path.startswith('/') or len(path) > 300 or '?' in path or not names):
+        raise CodeRunError('reconcile_receipt는 영수증 번호, reconcile_path는 그 묶음의 상태 조회(GET) 경로(/로 시작, 쿼리 없이)로 '
+                           '함께 주고, secrets에 그 묶음을 넣어 주세요.', 'code_run_argument_invalid')
+    return int(receipt), path
+
+
 def check_arguments_digest(code, hosts, names, timeout):
     """Identity of the normalized, replayable arguments of a check's proving run."""
     encoded = json.dumps([code, hosts, names, timeout], separators=(',', ':')).encode()
@@ -528,7 +551,7 @@ class CodeRunner:
 
     def __init__(self, store, work_id, *, popen=subprocess.Popen, node=None, interrupted=None,
                  install=ensure_runtime, clock=time.monotonic, approvals=None, provide_node=node_runtime.ensure,
-                 download_budget=None):
+                 download_budget=None, reconcile=None):
         self.store, self.work_id = store, work_id
         self.popen, self.interrupted, self.install, self.clock = popen, interrupted, install, clock
         self._node = node
@@ -538,6 +561,13 @@ class CodeRunner:
         #: Without one, every state-changing request is refused as before.
         self.approvals = approvals
         self.download_budget = download_budget
+        #: #1446: the reconcile judgment ``api_request`` uses (``ConversationJudgments.effect_reconciled``).
+        self.reconcile = reconcile
+        #: #1446: claim -> the request the sandbox showed for it, until the run's state values are known.
+        self._claim_requests = {}
+        #: #1446: ``(receipt, path)`` a run reads status for, and the last such GET it sent.
+        self._reconcile, self._status_read = None, None
+        self._named = frozenset()
         #: Per run: host -> [(set name, slot), ...] of every named secret set on it (#619: all of them, so a
         #: money set is never hidden behind another set on the same host), approval requests, dispatch claims.
         self._owners, self._asked, self._claims = {}, [], []
@@ -600,6 +630,7 @@ class CodeRunner:
         masked, plain, set_hosts = [], {}, {}
         # #1456: each run starts with no set hosts, approval requests or dispatch claims of an earlier run.
         self._owners, self._asked, self._claims, self._refused, self._claim_digests = {}, [], [], [], {}
+        self._claim_requests, self._status_read = {}, None
         self._refused_overflow = False
         for name in names:
             slot = current.get(name)
@@ -655,6 +686,7 @@ class CodeRunner:
             args = {key: value for key, value in args.items() if key != 'download_artifact'}
         code, packages, hosts, names, timeout = _arguments(args if isinstance(args, dict) else {}, self._intranet_host)
         download = self._download(args['download_artifact']) if 'download_artifact' in args else None
+        self._reconcile = _reconcile_argument(args, names)
         proposed = _library_argument(args, names)
         # #1470: the AI's plain words for a state change this run may ask the owner to approve.
         self._note = approval_note_text(args.get('approval_note') if isinstance(args, dict) else None)
@@ -665,6 +697,7 @@ class CodeRunner:
         if seconds is not None:
             timeout = max(1, min(timeout, int(seconds)))
         masked, plain, set_hosts = self.secret_sets(names, hosts)
+        self._named = frozenset(names)
         # #209: a run that reaches a declared intranet host reaches only declared hosts, so the sandbox can
         # refuse private-use addresses to every run that names none (``_session``).
         intranet = {host for host in [*hosts, *set_hosts] if self._intranet_host(host)}
@@ -714,6 +747,7 @@ class CodeRunner:
                                         masked=masked, plain=plain, **download_options)
             except Exception as exc:
                 self.scratch_secrets = self._scratch_values(states)
+                self._record_claim_requests()
                 # #1250 review: a run cut off after Still refused a change still reports that refusal.  Its
                 # state values may not be known, so the records are withheld unless they are.
                 if self._refused or self._refused_overflow:
@@ -753,6 +787,7 @@ class CodeRunner:
                               for name, item in libraries.items()},
             }
         self._settle(outcome, result)
+        self._reconcile_status(result)
         return result
 
     def _download(self, artifact):
@@ -950,6 +985,7 @@ class CodeRunner:
         unknown. Checks also leave it unknown on a failed exit, which can be a transport failure.
         """
         from .api_requests import ApiError, ApiRequests
+        self._record_claim_requests()
         exit_status = outcome.get('exit_status')
         observed = (not outcome.get('timed_out') and exit_status is not None
                     and (not self.require_success_for_observed_effects or exit_status == 0))
@@ -975,6 +1011,74 @@ class CodeRunner:
             result['refused_effects'] = self._redacted_refusals()
         self._asked, self._claims, self._refused, self._claim_digests = [], [], [], {}
         self._refused_overflow = False
+
+    def _record_claim_requests(self):
+        """#1446: keep each claim's request on its receipt, redacted with this run's own state values.
+
+        Done once the run's state values are known (``scratch_secrets``); when they are not, nothing is
+        kept and such a claim can only stay held.  The request is ``METHOD host/path?query`` and the body
+        as the sandbox showed it (a masked value as ``{{NAME}}``).
+        """
+        from .api_requests import ApiRequests
+        from .current_context import redact_known_secrets
+        pending, self._claim_requests = self._claim_requests, {}
+        scratch = self.scratch_secrets
+        if scratch is None or not pending:
+            return
+        extra = {'extra_values': scratch} if scratch else {}
+        api = ApiRequests(self.store, self.work_id)
+        for claim, message in pending.items():
+            query, body = str(message.get('query') or ''), message.get('bodyText')
+            text = (f"{str(message.get('method') or '').upper()} {_host(message.get('host'))}{message.get('path') or '/'}"
+                    + (f'?{query}' if query else '') + (f'\n{body}' if body else ''))
+            try:
+                api.record_request(claim, redact_known_secrets(self.store, text, **extra))
+            except Exception:  # noqa: BLE001 - an unrecorded request only keeps its claim held
+                continue
+
+    def _reconcile_status(self, result):
+        """#1446: reconcile the named unknown claim from Still's own copy of this run's status GET.
+
+        Only a claim of a set this run named, on the host the GET went to, can be settled, and only by
+        the reconcile judgment over a fresh, complete answer (``ApiRequests._reconcile_dispatch``).
+        """
+        from .agent_runtime import external_effect_events
+        from .api_requests import ApiError, ApiRequests, slots
+        request, self._status_read = self._status_read, None
+        if self._reconcile is None:
+            return
+        receipt, _path = self._reconcile
+        settled = False
+        try:
+            claim = dict(external_effect_events(self.store, self.work_id)[1]).get(receipt)
+            slot = slots(self.store).get(claim.get('identity')) if isinstance(claim, dict) else None
+            scratch = self.scratch_secrets
+            if request is not None and slot is not None and scratch is not None and claim.get('kind') == 'api-slot':
+                destination = _host(request.get('host'))
+                port = request.get('port')
+                if destination == _hostname(destination) and isinstance(port, int) and port != 443:
+                    destination = f'{destination}:{port}'
+                pairs = request.get('headers') if isinstance(request.get('headers'), list) else []
+                headers = [(pair[0], pair[1]) for pair in pairs if isinstance(pair, list) and len(pair) == 2
+                           and isinstance(pair[0], str) and isinstance(pair[1], str)
+                           and pair[0].lower() not in UNFORWARDED_HEADERS]
+                # The runner bounds what it reports; a header list or value at its bound may be cut.
+                whole = len(pairs) < RUNNER_HEADER_COUNT and all(
+                    len(str(pair[1])) < RUNNER_HEADER_CHARS for pair in pairs if isinstance(pair, list) and len(pair) == 2)
+                query = str(request.get('query') or '')
+                # The receipt names the set's host the request went under: a bare set host covers its ports.
+                under = claim.get('host')
+                if whole and under in (destination, _hostname(destination)) and claim['identity'] in self._named:
+                    url = f"https://{destination}{request.get('path') or '/'}" + (f'?{query}' if query else '')
+                    api = ApiRequests(self.store, self.work_id, ledger=getattr(self.download_budget, 'ledger', None),
+                                      reconcile=self.reconcile)
+                    # Every set this run named on that host: the sandbox filled each one's masked values there.
+                    covering = [owner for _name, owner in self._owners.get(under, ())]
+                    settled = api.code_status_read(slot, receipt, url, headers, host=under,
+                                                   extra_values=tuple(scratch), covering=covering)
+        except (ApiError, ValueError):
+            settled = False
+        result['reconciled_receipt' if settled else 'unreconciled_receipt'] = receipt
 
     def _note_refused(self, message, reason):
         """#1250: keep a state-changing request to a secret set's host that Still refused before sending it.
@@ -1367,6 +1471,12 @@ class CodeRunner:
                     allow, reason = self._decide(message, policy, check=recorded is not None)
                     if not allow and phase == 'run' and recorded is None and len(self._asked) == asked:
                         self._note_refused(message, reason)
+                    if len(self._claims) > claims:
+                        self._claim_requests[self._claims[-1][0]] = message
+                    if (allow and phase == 'run' and self._reconcile is not None and recorded is None
+                            and str(message.get('method') or '').upper() == 'GET'
+                            and str(message.get('path') or '/') == self._reconcile[1]):
+                        self._status_read = message
                     if callable(on_claim) and len(self._claims) > claims:
                         receipt, method, host, path = self._claims[-1]
                         # Rendered after the run, once its state values are known (#1195 review).

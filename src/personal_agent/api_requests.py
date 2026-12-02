@@ -88,6 +88,8 @@ TIMEOUT = 15
 MAX_TRANSPORT_ATTEMPTS = 2  # reads only; writes remain single-attempt/no-replay
 RETRY_SLEEP_SECONDS = 1
 MAX_RESPONSE_BYTES = 1_000_000
+#: #1446: the redacted request a code-run claim keeps as its reconciliation reference.
+MAX_RECORDED_REQUEST_CHARS = 4000
 MAX_BODY_BYTES = 64 * 1024
 MAX_CHECKS = 8
 MAX_PATH_CHARS = 200
@@ -1287,8 +1289,19 @@ class ApiRequests:
             claim = sent
         else:
             sent = None
-        values = list(select(data, ref_field))
-        if (not claim or not claim.get('request_ref') or values != [claim['request_ref']]
+        # #1446: a claim with a service-visible request reference (an Idempotency-Key) is matched by it, as
+        # payment APIs reconcile.  A code-run claim has none: the sandbox's request carried no key Still
+        # set.  It is matched as an order API without a client order id is: by the dispatched request
+        # itself (``request``, redacted and bounded when its run ended), which the judgment compares with
+        # the records the service returns.  Only Still's own status read (``code_status_read``) passes no
+        # reference field; an ``api_request`` read must still name one.
+        reference = claim.get('request_ref') if claim else None
+        if reference:
+            matched = ref_field is not None and list(select(data, ref_field)) == [reference]
+        else:
+            reference = claim.get('request') if claim else None
+            matched = ref_field is None and isinstance(reference, str) and bool(reference)
+        if (not claim or not matched
                 or claim.get('kind') != 'api-slot' or claim.get('identity') != slot['name']
                 or claim.get('host') != record['source']['host'] or not dispatch_slot_matches(slot, claim)):
             return False
@@ -1299,7 +1312,7 @@ class ApiRequests:
         # unknown, and no judgment is spent on a Work that can no longer settle it.
         if len(proof) > 12000 or not self._effect_run_current():
             return False
-        resolution = self.reconcile(self.work_id, claim['request_ref'], proof,
+        resolution = self.reconcile(self.work_id, reference, proof,
                                     source=record['source'], operation=claim['operation'])
         if resolution not in ('applied', 'not-applied') and not (sent and resolution == 'unknown'):
             return False
@@ -1340,6 +1353,114 @@ class ApiRequests:
                 detail['evidence'].update(resolution=resolution, read_digest=record['content_digest'])
             db.execute("UPDATE tool_events SET status='observed',detail=? WHERE id=?", (json.dumps(detail), receipt))
         return True
+
+    def record_request(self, claim, text):
+        """#1446: keep a code-run claim's dispatched request, already redacted, as its reconciliation reference.
+
+        Written once, on a claim that has neither a request reference nor a recorded request.  It changes
+        no status, so it never settles or releases anything on its own.
+        """
+        # A cut request could match another record, so a longer one is not kept and its claim stays held.
+        if claim is None or not isinstance(text, str) or not text or len(text) > MAX_RECORDED_REQUEST_CHARS:
+            return
+        with self.store.db() as db:
+            db.execute('BEGIN IMMEDIATE')
+            row = db.execute("SELECT detail FROM tool_events WHERE id=? AND tool='api_dispatch'", (claim,)).fetchone()
+            if row is None:
+                return
+            detail = json.loads(row['detail'])
+            evidence = detail.get('evidence')
+            if not isinstance(evidence, dict) or evidence.get('request_ref') or evidence.get('request'):
+                return
+            evidence['request'] = text
+            db.execute('UPDATE tool_events SET detail=? WHERE id=?', (json.dumps(detail), claim))
+
+    def code_status_read(self, slot, receipt, url, headers, *, host, extra_values=(), covering=()):
+        """#1446: Still's own copy of a code run's status GET, to reconcile that run's set's unknown claim.
+
+        The sandbox shows Still each request, never its response, so a code run's own read cannot
+        settle anything.  Still sends the same GET itself (``headers`` as the run sent them, with each
+        masked value filled in as the sandbox fills it for this set's hosts), to the claim's own set and
+        host only, and reads the answer as ``api_request`` reads a status GET: redacted, with
+        provenance, then ``_reconcile_dispatch`` under the current Work and slot.  The response is
+        the service's records at retrieval (``live``), since Still asked for it just now.  Returns
+        whether the claim was settled; nothing is returned to the run or the AI but that outcome.
+
+        ``host`` is the set's host the run's request went under, as its receipt names it: a set's bare
+        host covers every port of it, as in the sandbox (``CodeRunner._decide``).  The GET goes only
+        to addresses the sandbox would also reach: a declared intranet host's checked addresses, else
+        public addresses only, pinned for the connection (#1446 review).  ``covering`` is every other set the
+        run named on that host: the sandbox filled their masked values for it as well, so Still does too.
+        """
+        from . import intranet
+        from .api_credentials import ApiCredentials
+        if slot.get('kind') != CODE_KIND or host not in slot['hosts']:
+            return False
+        parts = urlsplit(url)
+        try:
+            port = parts.port
+        except ValueError:
+            return False
+        name = (parts.hostname or '').lower()
+        named = f'{name}:{port}' if port else name
+        if parts.scheme != 'https' or parts.username or parts.password or host not in (named, name):
+            return False
+        refuse_in_work_mode(self.store, url)
+        fills, values = [], {}
+        for each in (slot, *(other for other in covering if other.get('name') != slot['name'])):
+            if each.get('kind') != CODE_KIND or not ({named, name} & set(each.get('hosts') or ())):
+                return False
+            try:
+                found, _finish = ApiCredentials(self.store).resolve(each['name'], each)
+            except Exception:
+                return False
+            values.update({f"{each['name']}:{key}": value for key, value in found.items()})
+            fills.extend(('{{' + env_name(each['name'], item['name']) + '}}', found[item['name']])
+                         for item in each['fields'] if item['use'] != 'in_code')
+        filled = {}
+        for header, value in headers:
+            for placeholder, secret in fills:
+                value = value.replace(placeholder, secret)
+            filled[header] = value
+        checked = intranet_addresses(self.store, url, self.resolver)
+        if checked is None:
+            try:
+                records = self.resolver(name, port or 443, type=socket.SOCK_STREAM, timeout=TIMEOUT)
+                checked = list(dict.fromkeys(str(record[4][0]).split('%')[0] for record in records or ()))
+                if not checked or not all(intranet.address_admitted(ipaddress.ip_address(address))
+                                          and not intranet.private_use(ipaddress.ip_address(address))
+                                          for address in checked):
+                    return False
+            except (OSError, ValueError, TimeoutError, IndexError, TypeError):
+                return False
+        self._pins[url] = checked
+        try:
+            status, response_headers, raw = self.transport('GET', url, filled, None, TIMEOUT)
+        except Exception:
+            return False
+        if status != 200 or len(raw) > MAX_RESPONSE_BYTES:
+            return False
+        try:
+            private = [value for value in (*encrypted_secret_values(self.store, fresh=True), *values.values(), *extra_values)
+                       if isinstance(value, str) and len(value) >= _min_redacted_chars()]
+        except Exception:
+            return False
+        text = raw.decode('utf-8', 'replace')
+        for value in private:
+            text = text.replace(value, '[redacted]')
+        try:
+            data = json.loads(text) if text.strip() else None
+        except ValueError:
+            return False
+        for value in private:
+            data = scrub(data, value)
+        retrieved = datetime.fromtimestamp(self.clock(), timezone.utc)
+        record = provenance(data, status=status, headers=response_headers, retrieved_at=retrieved,
+                            max_age_seconds=slot['max_age_seconds'], live=True)
+        record.update({'source': {'slot': slot['name'], 'host': host, 'path': parts.path or '/', 'method': 'GET',
+                                  **({'query': parts.query[:200]} if parts.query else {})},
+                       'status': status, 'effect': 'read'})
+        return self._reconcile_dispatch(slot, int(receipt), None, data, record, text)
 
     def call(self, args):
         slot = self.slots().get(args.get('slot'))
