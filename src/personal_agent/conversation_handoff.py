@@ -708,11 +708,14 @@ REJUDGED_YES, REJUDGED_NO, REJUDGED_DENIED_AGAIN, REJUDGED_UNAVAILABLE, REJUDGED
 class Judgment:
     """One bounded judgment reduced by policy.  It informs routing; it never authorizes."""
 
-    __slots__ = ('outcome', 'value', 'source', 'note', 'retry_warranted', 'refused', 'record_check', 'work')
+    __slots__ = ('outcome', 'value', 'source', 'note', 'retry_warranted', 'refused', 'record_check', 'work', 'grant_gap')
 
     def __init__(self, outcome, value=None, source='policy', note=None, retry_warranted=None, refused=None,
-                 record_check=None, work=None):
+                 record_check=None, work=None, grant_gap=()):
         self.outcome, self.value, self.source = outcome, value, source
+        #: #1453: the ``missing_grants`` ids the outcome judgment's no names as its gap (typed ids only);
+        #: None when that no did not say (no ``not_done``, or a verdict Still's record contradicted).
+        self.grant_gap = None if grant_gap is None else tuple(grant_gap)
         #: #1087: the follow-up judgment's chosen candidate (an index into the Works it was given).
         self.work = work
         #: #674: when the outcome judgment reported a call Still recorded as done as not done:
@@ -1077,7 +1080,8 @@ class ConversationJudgments:
     def goal_reached(self, request, observations, failed_steps='', work_id=None, answer='', conversation='',
                      owner_context='', continues='', attachments='', awaiting_owner='', conversation_messages=None,
                      recorded_effects=(), may_rejudge=None, reply_source='worker', reply_delivery='to_owner',
-                     plan_reading='', read_snapshot=..., retry_on_read_change=False, admit=None, schedule=''):
+                     plan_reading='', read_snapshot=..., retry_on_read_change=False, admit=None, schedule='',
+                     missing_grants=()):
         """Did the reply serve the owner's ``request`` (#657, #820)?  The one outcome judgment.
 
         One ``judge`` call over the owner's message (never cut), the recent
@@ -1102,8 +1106,11 @@ class ConversationJudgments:
         names no recorded-done call; otherwise, or when it is unavailable or not allowed, the first
         verdict stands with neither its note nor its gap (the truth floor, or nothing, follows #631).
         Still never turns a verdict into another one; only typed ids are compared, never wording.
+        #1453: ``missing_grants`` (``agent_runtime.missing_grants``), when given, are this attempt's calls
+        that found a local grant missing; a no whose ``not_done`` names one sets ``grant_gap``.  Absent,
+        no fact is added.
         """
-        from .agent_runtime import recorded_effects_text
+        from .agent_runtime import missing_grants_text, recorded_effects_text
         if read_snapshot is ... and callable(self.checkpoint_snapshot):
             read_snapshot = self.checkpoint_snapshot(work_id)
         request = str(request or '')
@@ -1124,12 +1131,15 @@ class ConversationJudgments:
             facts['plan_reading'] = plan_reading
         if schedule:
             facts['schedule'] = str(schedule)
+        if missing_grants:
+            facts['missing_grants'] = missing_grants_text(missing_grants)
 
         def evaluate():
             # Unrouted callers charge their own turn only once a dispatch is needed.
             if admit is not None:
                 admit()
-            result = self._evaluate_goal(facts, work_id, conversation_messages, recorded_effects, may_rejudge)
+            result = self._evaluate_goal(facts, work_id, conversation_messages, recorded_effects, may_rejudge,
+                                         missing_grants)
             return {key: getattr(result, key) for key in Judgment.__slots__}
 
         if self.checkpoint_judgment is not None and continues and not recorded_effects:
@@ -1145,8 +1155,8 @@ class ConversationJudgments:
             result = evaluate()
         return Judgment(**result) if result else Judgment(JUDGMENT_UNAVAILABLE)
 
-    def _evaluate_goal(self, facts, work_id, conversation_messages, recorded_effects, may_rejudge):
-        from .agent_runtime import record_contradiction_text, record_contradictions
+    def _evaluate_goal(self, facts, work_id, conversation_messages, recorded_effects, may_rejudge, missing_grants=()):
+        from .agent_runtime import grant_gap, record_contradiction_text, record_contradictions
 
         def ask(facts):
             # #1071 (owner decision 2026-11-21): the outcome judgment asks for the route's most capable
@@ -1189,10 +1199,15 @@ class ConversationJudgments:
                     check['rejudged'] = REJUDGED_DENIED_AGAIN if again[4] else REJUDGED_UNAVAILABLE
                 # The first verdict stands; neither of its sentences is said (#631 note states).
                 note, gap = None, ''
+        # #1453: the missing grants the no names as its gap; unsaid (None) when its ``not_done`` is absent
+        # or was the one Still's own record contradicted and no re-judgment replaced.
+        gaps = (None if check is not None and check['rejudged'] not in (REJUDGED_YES, REJUDGED_NO)
+                else grant_gap(missing_grants, getattr(decision, 'not_done', None))) if verdict == 'no' else ()
         return Judgment(JUDGMENT_UNAVAILABLE if verdict == 'unknown' else verdict, gap or None,
                         source=decision.confidence.provider or decision.outcome, note=note,
                         retry_warranted=retry,
-                        refused=context.refused if verdict == 'unknown' else None, record_check=check)
+                        refused=context.refused if verdict == 'unknown' else None, record_check=check,
+                        grant_gap=gaps)
 
     def explicit_memory_request(self, utterance):
         """Does ``utterance`` explicitly ask Still to remember a stated value (#597)?

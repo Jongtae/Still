@@ -6084,7 +6084,7 @@ class AgentService:
 
     def evaluate_cli_attempt(self, orchestration, answer, observations, failed_steps, *,
                              owner_needed=False, effect=False, unknown=False, outcome=None, effects=(),
-                             reply_source='worker', reply_delivery='to_owner'):
+                             reply_source='worker', reply_delivery='to_owner', grants=()):
         """Use the same reserved/final judgment rules for owner and peer CLI Work."""
         if owner_needed:
             evaluation=OWNER_NEEDED
@@ -6100,13 +6100,13 @@ class AgentService:
             try:time_left=budget.remaining() if budget is not None else FINAL_JUDGMENT_SECONDS
             except Exception:time_left=0
             evaluation=(orchestration.evaluate_answer(answer,observations,failed_steps,final=True,effects=effects,
-                            reply_source=reply_source,reply_delivery=reply_delivery)
+                            reply_source=reply_source,reply_delivery=reply_delivery,grants=grants)
                         if not unknown and orchestration.may_judge()
                         and (effect or ws.has_incomplete_result(outcome) or time_left>=FINAL_JUDGMENT_SECONDS)
                         else NOT_JUDGED)
         else:
             evaluation=orchestration.evaluate_answer(answer,observations,failed_steps,effects=effects,
-                reply_source=reply_source,reply_delivery=reply_delivery)
+                reply_source=reply_source,reply_delivery=reply_delivery,grants=grants)
         return evaluation
 
     def orchestration_step(self, orchestration, attempt, job_id, since, *, result=None, answer='', outcome=None,
@@ -6138,8 +6138,10 @@ class AgentService:
         #1430: ``stall`` (with ``failed``) is what was observed of an attempt Still stopped for no
         progress: evaluated ``stalled``, not judged, and re-planned through ``Orchestration.next``.
         #1453: ``local_need`` is an attempt whose tool found a local authority (a folder grant)
-        missing.  It stops for the owner only when the one outcome judgment did not find the
-        request served (the judgment is recorded as ``judged``); a reached attempt stays reached.
+        missing.  The judgment reads those calls as typed facts (``missing_grants``).  The attempt
+        stops for the owner only when that judgment names one of them as its gap (``grant_gap``,
+        recorded as ``judged``) or gave no verdict; any other verdict follows the normal path
+        (delivered when reached, re-planned or delivered short when not).
         """
         if orchestration is None or attempt is None or not orchestration.orchestrated:return None
         orchestration.read_snapshot = self.read_checkpoint_snapshot(job_id)
@@ -6168,6 +6170,11 @@ class AgentService:
         from .orchestrator import EFFECT_UNKNOWN_STOP
         effect=EFFECT_UNKNOWN_STOP if unknown else 'changed' if 'effect' in reasons else False
         observations,failed_steps,effects,summary=self.attempt_observations(orchestration,rows,pages=pages)
+        # #1453: only an attempt that found a local grant missing gives its judgment that fact.
+        if local_need:
+            from .agent_runtime import missing_grants, trail_steps
+            grants=missing_grants(trail_steps(self.attempt_tool_rows(rows)))
+        else:grants=()
         if read_checkpoint := self.read_checkpoint_note({'id': job_id}, include_fresh=True):
             orchestration.read_progress = read_checkpoint
             observations=read_checkpoint+'\n'+observations[:max(0,16000-len(read_checkpoint)-1)]
@@ -6203,7 +6210,7 @@ class AgentService:
             if (evaluation==REACHED or asked) and getattr(result,'judgment',None) is None and not effect \
                     and orchestration.budget_allows(reserve=True):
                 judged=orchestration.evaluate_answer(answer,observations,failed_steps,effects=effects,
-                    reply_source=reply_source,reply_delivery=reply_delivery)
+                    reply_source=reply_source,reply_delivery=reply_delivery,grants=grants)
                 reply_judged=True
                 if evaluation==REACHED:
                     if judged==NOT_REACHED:evaluation=NOT_REACHED
@@ -6211,15 +6218,20 @@ class AgentService:
         else:
             evaluation=self.evaluate_cli_attempt(orchestration,answer,observations,failed_steps,
                 owner_needed=owner_needed,effect=effect,unknown=unknown,outcome=outcome,effects=effects,
-                reply_source=reply_source,reply_delivery=reply_delivery)
+                reply_source=reply_source,reply_delivery=reply_delivery,grants=grants)
         # #618 E2: an attempt that stops for a recorded owner prerequisite is still judged once (the
         # one outcome judgment always runs); the judgment is recorded, the stop stays the owner's.
         judged=None
         # #1453: a direct run's success no judgment confirmed (no time left to ask) is not served.
         if local_need and evaluation==REACHED and result is not None and not reply_judged:
             evaluation=UNJUDGED
-        if local_need and evaluation not in (REACHED,OWNER_NEEDED):
-            # #1453: the missing grant is the owner's prerequisite because the attempt fell short.
+        # #1453: the missing grant is the owner's prerequisite only when the judgment named it as the
+        # gap (a typed id in its ``not_done``) or gave no verdict; a shortfall for another reason
+        # follows the normal path, so the owner is never asked for a folder that was not the gap.
+        if local_need and (evaluation in (UNJUDGED,NOT_JUDGED)
+                           or (evaluation==NOT_REACHED and ((gaps:=getattr(orchestration,'grant_gap',())) is None or gaps
+                                                            # a direct run that fell short with no verdict
+                                                            or (result is not None and not reply_judged)))):
             judged=NOT_REACHED if evaluation==NOT_REACHED else None
             evaluation=OWNER_NEEDED
         elif (evaluation==OWNER_NEEDED and not unknown and orchestration.may_judge()

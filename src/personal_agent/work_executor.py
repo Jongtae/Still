@@ -1156,13 +1156,16 @@ class WorkExecutor:
                                                                             or service.step_approval_pending(job['id'])),
                                               unmediated=run.unmediated_turn,engine_meta=run.engine_meta,
                                               local_need=bool(run.local_need))
-            if run.local_need:
-                # #1453: the judgment found the request not served (or could not judge it): the missing
-                # local authority is the owner's next step, parked exactly as before.  Served: the answer
-                # is delivered and the missing folder stays a fact (the tool's own setup-required record).
-                if getattr(run.orchestration,'terminal',None)!=REACHED:
+            if run.local_need and following is None:
+                # #1453: the judgment named the missing grant as its gap (or gave no verdict): the attempt
+                # stopped for the owner (``orchestration_step``) and is parked exactly as before.  Served:
+                # the answer is delivered with one line offering the grant.  Short for another reason:
+                # the normal path (re-planned above, or delivered short) with no folder line; the
+                # missing folder stays a fact either way (the tool's own setup-required record).
+                terminal=getattr(run.orchestration,'terminal',None)
+                if terminal==OWNER_NEEDED:
                     return self._park_local_need(run,run.local_need)
-                run.local_skipped=run.local_need
+                if terminal==REACHED:run.local_skipped=run.local_need
             if following is not None:run.attempt=following
             elif not service._continue_for_steers(run):break
             run.refusals.clear();run.owner_steps.clear();run.verified_parts.clear();run.agency_report=None;run.unknown_statement=None
@@ -1800,9 +1803,10 @@ class WorkExecutor:
         """#1453: hold ``need`` for the attempt's outcome judgment instead of parking now.
 
         A tool's missing folder grant (``needs_setup``) is the owner's prerequisite only when the
-        attempt did not otherwise serve the request: a worker that tried an optional folder read
-        and answered from the web is delivered.  Only an orchestrated attempt has that one outcome
-        judgment (``orchestration_step``); any other parks at once, as before.
+        outcome judgment names it as the gap (``missing_grants`` / ``grant_gap``): a worker that
+        tried an optional folder read and answered from the web is delivered, and one that fell
+        short for another reason is re-planned or delivered short.  Only an orchestrated attempt
+        has that one outcome judgment (``orchestration_step``); any other parks at once, as before.
         """
         orchestration=run.orchestration
         if orchestration is None or run.attempt is None or not getattr(orchestration,'orchestrated',False):return False
