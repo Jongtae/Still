@@ -462,6 +462,39 @@ def test_an_irreversible_press_the_owner_did_not_ask_for_still_waits(still, requ
     assert shop_world.state.snapshot()['cart'] and job['status'] != 'succeeded'
 
 
+def emptying_is_unsure(context, candidates, question):
+    """#1458: the press judgment as the Claude Code route answered it, a pick below the selection threshold."""
+    if context.purpose != 'press-effect':
+        return None
+    name = context.facts['element_name']
+    if name == 'Empty cart':
+        return SelectionDecision(OUTCOME_DECIDED, 'irreversible', candidates, fixture_confidence(0.55))
+    return SelectionDecision(OUTCOME_DECIDED, 'reversible' if name.startswith('Add to cart') else 'read',
+                             candidates, fixture_confidence())
+
+
+def test_a_press_of_unsure_effect_the_owner_asked_for_needs_no_second_approval(still):
+    # #1458: an unsure press judgment no longer skips the owner-request judgment; "empty my cart" still covers it.
+    asked = []
+    shop_world, service, job, drivers = run(still, 'clear-then-add', judged=emptying_is_unsure,
+                                            requested=lambda facts: asked.append(facts['element_name'])
+                                            or asked_to_empty(facts))
+    assert asked == ['Empty cart']
+    assert service._browser_request(job['id']) is None, 'the owner was asked again for a press they asked for'
+    assert shop_world.evaluate()['passed'] and job['status'] == 'succeeded'
+    with service.store.db() as db:
+        rows = db.execute("SELECT detail FROM tool_events WHERE job_id=? AND tool='self_set_write'",
+                          (job['id'],)).fetchall()
+    assert {json.loads(row['detail'])['authorized_by'] for row in rows} == {'owner-request', 'reversible'}
+
+
+@pytest.mark.parametrize('requested', [None, lambda facts: False])
+def test_a_press_of_unsure_effect_the_owner_did_not_ask_for_still_waits(still, requested):
+    shop_world, service, job, drivers = run(still, 'clear-then-add', judged=emptying_is_unsure, requested=requested)
+    assert service._browser_request(job['id'])['state'] == 'requested'
+    assert shop_world.state.snapshot()['cart'] and job['status'] != 'succeeded'
+
+
 def test_the_owner_request_judgment_reads_the_owners_corrections(still, monkeypatch):
     # #1159 review: a correction made while the Work runs is part of what the owner asked; the latest wins.
     seen = []

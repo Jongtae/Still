@@ -247,11 +247,17 @@ def authorize(service, job, binding, connection, operation, target, names=(), *,
     # again.  A judgment reads the owner's words against the element, which stays untrusted page
     # data, so a press only a page asked for, or one broader than the request, still asks.
     # Payments never reach it (above, and the judgment's own question).
+    # #1458: a press whose effect the press judgment left unsure (no pick confident enough) is asked
+    # the same question.  Whether emptying a cart is reversible or irreversible is a close call some
+    # routes answer below the selection threshold, and that uncertainty does not change what the
+    # owner asked for.  A browser press reaches this gate only past the deterministic payment floor
+    # (purchase-committing labels, payment forms, a declared payment; #619), so an unsure press is not
+    # an unchecked payment; the judgment's own question still excludes payments.
     requested, steers = False, []
     # #1159 review: the judgment sees the press's whole state or does not run; a cut value could hide the
     # recipient or record, so a state larger than the bound falls back to the owner's explicit approval.
     whole = json.dumps(values, ensure_ascii=False) if values else ''
-    if (effect == 'irreversible' and browser_press and len(whole) <= PRESS_REQUESTED_VALUES_LIMIT
+    if (effect in ('irreversible', None) and browser_press and len(whole) <= PRESS_REQUESTED_VALUES_LIMIT
             and not service.unattended_work(job) and service.owner_typed_work(job)):
         try:
             from .conversation_handoff import JUDGMENT_YES
