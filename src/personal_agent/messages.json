@@ -1037,6 +1037,24 @@
   "ja": "この依頼には結果ファイルを保存するフォルダーが必要なため、まだ実行していません。",
   "zh": "这个请求需要一个保存结果文件的文件夹，所以还没有执行。"
  },
+ "handoff.local_skipped_folder_read": {
+  "ko": "이 Mac의 폴더는 읽기 권한이 없어 찾아보지 않았어요. 폴더도 찾아보길 원하면 Mac에서 설정 → 파일 · 권한에서 폴더를 허용해 주세요.",
+  "en": "I did not look in folders on this Mac because no folder is allowed for reading. If you want me to, allow a folder in Settings → Files & permissions on the Mac.",
+  "ja": "この Mac のフォルダーは読み取りが許可されていないため、探していません。フォルダーも探してほしい場合は、Mac の 設定 → ファイル・権限 でフォルダーを許可してください。",
+  "zh": "这台 Mac 上没有允许读取的文件夹，所以没有在文件夹中查找。如果需要，请在 Mac 的 设置 → 文件与权限 中允许一个文件夹。"
+ },
+ "handoff.local_skipped_reference_read": {
+  "ko": "원본 폴더를 읽는 권한이 없어 그 폴더는 보지 않았어요. 필요하면 Mac에서 설정 → 파일 · 권한에서 원본 폴더를 허용해 주세요.",
+  "en": "I did not read the source folder because it is not allowed for reading. If you want me to, allow it in Settings → Files & permissions on the Mac.",
+  "ja": "元フォルダーの読み取りが許可されていないため、そのフォルダーは見ていません。必要なら Mac の 設定 → ファイル・権限 で元フォルダーを許可してください。",
+  "zh": "没有读取原始文件夹的权限，所以没有查看该文件夹。如果需要，请在 Mac 的 设置 → 文件与权限 中允许原始文件夹。"
+ },
+ "handoff.local_skipped_result_write": {
+  "ko": "결과 파일을 저장할 폴더가 없어 파일로는 저장하지 않았어요. 필요하면 Mac에서 설정 → 파일 · 권한에서 결과 폴더를 정해 주세요.",
+  "en": "I did not save a result file because no result folder is set. If you want one, choose a result folder in Settings → Files & permissions on the Mac.",
+  "ja": "結果を保存するフォルダーがないため、ファイルには保存していません。必要なら Mac の 設定 → ファイル・権限 で結果フォルダーを選んでください。",
+  "zh": "没有保存结果文件的文件夹，所以没有保存为文件。如果需要，请在 Mac 的 设置 → 文件与权限 中选择结果文件夹。"
+ },
  "handoff.local_next_action": {
   "ko": "{need} 지금 필요한 다음 단계는 하나예요: Mac에서 계속 — Mac에서 Still을 열고 설정 → 파일 · 권한에서 폴더를 선택해 주세요. {preview} 휴대폰이나 다른 기기에서는 Mac 폴더 권한을 줄 수 없으며, 요청은 그대로 기다려요. 허용하면 방금 요청을 한 번만 이어서 처리해요.",
   "en": "{need} One next step: continue on the Mac. Open Still on the Mac and choose a folder in Settings → Files & permissions. {preview} A phone or another device cannot give Mac folder permission, and the request keeps waiting. Once you allow it, I will continue this request once.",

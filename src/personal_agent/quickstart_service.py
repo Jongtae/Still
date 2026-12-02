@@ -6111,7 +6111,7 @@ class AgentService:
 
     def orchestration_step(self, orchestration, attempt, job_id, since, *, result=None, answer='', outcome=None,
                            owner_needed=False, failed=None, unmediated=False, engine_meta=None, pages=(), reply_source='worker',
-                           stall=None):
+                           stall=None, local_need=False):
         """Evaluate one attempt and return the next one, or None (#710).
 
         Direct route: the run's own #657 completion judgment, no new call.
@@ -6137,6 +6137,9 @@ class AgentService:
         can be checked against what the page showed.
         #1430: ``stall`` (with ``failed``) is what was observed of an attempt Still stopped for no
         progress: evaluated ``stalled``, not judged, and re-planned through ``Orchestration.next``.
+        #1453: ``local_need`` is an attempt whose tool found a local authority (a folder grant)
+        missing.  It stops for the owner only when the one outcome judgment did not find the
+        request served (the judgment is recorded as ``judged``); a reached attempt stays reached.
         """
         if orchestration is None or attempt is None or not orchestration.orchestrated:return None
         orchestration.read_snapshot = self.read_checkpoint_snapshot(job_id)
@@ -6181,12 +6184,14 @@ class AgentService:
                 effect = False
                 orchestration.continues = receipt_note
 
+        reply_judged=False
         if failed is not None:
             # #1430: an attempt Still stopped for no progress is not a worker that cannot run.
             evaluation=STALLED if stall is not None else WORKER_FAILED
             failed_steps='; '.join(part for part in (failed_steps,self._redact_reason(failed) or '') if part)
             summary+='; the worker itself failed: '+(self._redact_reason(failed) or 'failed')[:200]
         elif result is not None:
+            reply_judged=getattr(result,'judgment',None) is not None
             # #820: the direct route's own outcome judgment (#657) is the one judgment.  A run that
             # asked none (ordinary conversation: no external tool ran) gets it here, as a CLI attempt
             # does (#820 review).  Only a verdict that the reply did not serve changes the run's own
@@ -6199,6 +6204,7 @@ class AgentService:
                     and orchestration.budget_allows(reserve=True):
                 judged=orchestration.evaluate_answer(answer,observations,failed_steps,effects=effects,
                     reply_source=reply_source,reply_delivery=reply_delivery)
+                reply_judged=True
                 if evaluation==REACHED:
                     if judged==NOT_REACHED:evaluation=NOT_REACHED
                 else:evaluation=judged
@@ -6209,7 +6215,14 @@ class AgentService:
         # #618 E2: an attempt that stops for a recorded owner prerequisite is still judged once (the
         # one outcome judgment always runs); the judgment is recorded, the stop stays the owner's.
         judged=None
-        if (evaluation==OWNER_NEEDED and not unknown and orchestration.may_judge()
+        # #1453: a direct run's success no judgment confirmed (no time left to ask) is not served.
+        if local_need and evaluation==REACHED and result is not None and not reply_judged:
+            evaluation=UNJUDGED
+        if local_need and evaluation not in (REACHED,OWNER_NEEDED):
+            # #1453: the missing grant is the owner's prerequisite because the attempt fell short.
+            judged=NOT_REACHED if evaluation==NOT_REACHED else None
+            evaluation=OWNER_NEEDED
+        elif (evaluation==OWNER_NEEDED and not unknown and orchestration.may_judge()
                 and (result is None or getattr(result,'judgment',None) is None)):
             judged=orchestration.evaluate_answer(answer,observations,failed_steps,final=True,effects=effects,
                 reply_source=reply_source,reply_delivery=reply_delivery)

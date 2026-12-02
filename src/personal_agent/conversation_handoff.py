@@ -2133,6 +2133,13 @@ LOCAL_AUTHORITY_GUIDANCE = {
 #: #242: the need, the one next action, the preview and the phone note are one
 #: catalog line (with and without the Mac's address), so the whole message is
 #: translated for the owner.
+#: #1453: the one optional line after an answer that served the request without
+#: the missing local authority; it offers the grant and asks for nothing.
+LOCAL_AUTHORITY_SKIPPED = {
+    LOCAL_FOLDER_READ: msg('handoff.local_skipped_folder_read'),
+    LOCAL_REFERENCE_READ: msg('handoff.local_skipped_reference_read'),
+    LOCAL_RESULT_WRITE: msg('handoff.local_skipped_result_write'),
+}
 LOCAL_AUTHORITY_NEXT_ACTION = msg('handoff.local_next_action')
 LOCAL_AUTHORITY_LINK = msg('handoff.local_next_action_link')
 
