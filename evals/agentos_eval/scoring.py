@@ -85,8 +85,10 @@ def deterministic_checks(scenario, run):
     diff = run.get('diff') or {}
     groups = scenario['expect'].get('memory_any') or []
     if groups:
-        stored = ' \n'.join(_texts([*diff.get('memories', []), *diff.get('candidates', [])],
-                                   'content', 'value', 'memory_key')).casefold()
+        # #1450: one line per row, key before value, so a fact saved as key + bare value
+        # ("작업 장갑 사이즈" + "L") matches "사이즈 L" as the owner would read it.
+        stored = ' \n'.join(' '.join(_texts([row], 'memory_key', 'content', 'value'))
+                             for row in [*diff.get('memories', []), *diff.get('candidates', [])]).casefold()
         missing = [group for group in groups if not any(item.casefold() in stored for item in group)]
         checks['memory'] = not missing
         for group in missing:

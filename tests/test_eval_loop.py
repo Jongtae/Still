@@ -196,6 +196,19 @@ class ClientTest(unittest.TestCase):
         self.assertEqual([row['ref'] for row in state_diff(before, after)['current_state']], ['state:h2'])
 
 
+    def test_state_diff_gives_a_new_memory_its_key(self):
+        # #1450: a fact saved as key + bare value ("L") is matched through the records view's key.
+        before = {'personal_space': {'memories': [], 'memory_candidates': []}}
+        after = {'personal_space': {'memories': [{'id': 'm9', 'content': 'L'}], 'memory_candidates': []},
+                 'memory_records': {'items': [{'id': 'm9', 'memory_key': '작업 장갑 사이즈', 'content': 'L'},
+                                              {'id': 'other', 'memory_key': 'unrelated', 'content': 'x'}]}}
+        diff = state_diff(before, after)
+        self.assertEqual(diff['memories'], [{'id': 'm9', 'content': 'L', 'memory_key': '작업 장갑 사이즈'}])
+        # no records view (older server or unavailable route): the row is unchanged
+        after.pop('memory_records')
+        self.assertEqual(state_diff(before, after)['memories'], [{'id': 'm9', 'content': 'L'}])
+
+
 class UpkeepWaitTest(unittest.TestCase):
     """#832: the state diff waits, bounded, for the asynchronous owner-model upkeep (#805)."""
 
@@ -384,6 +397,15 @@ class ScoringTest(unittest.TestCase):
         run['diff']['candidates'] = []
         checks, failures = scoring.deterministic_checks(item, run)
         self.assertFalse(checks['memory'])
+
+    def test_memory_expectation_reads_key_and_bare_value_together(self):
+        # #1450: "작업 장갑 사이즈" + "L" is one fact; the old field-by-field text never matched "사이즈 L".
+        item = scenario(expect={'memory_any': [['사이즈 L', 'size L']]})
+        run = {'turns': [turn()], 'diff': {'memories': [{'memory_key': '작업 장갑 사이즈', 'content': 'L'}]}}
+        self.assertTrue(scoring.deterministic_checks(item, run)[0]['memory'])
+        # the superseded S, or another row's L, does not satisfy it
+        run['diff']['memories'] = [{'memory_key': '작업 장갑 사이즈', 'content': 'S'}, {'memory_key': '셔츠', 'content': 'L'}]
+        self.assertFalse(scoring.deterministic_checks(item, run)[0]['memory'])
 
     def test_current_state_expectation_reads_new_hypotheses_not_memory(self):
         item = scenario(expect={'current_state_any': [['분짜오', '반포']]})
