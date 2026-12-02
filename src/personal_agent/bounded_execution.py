@@ -1470,6 +1470,8 @@ CLAUDE_FOREGROUND_ENV = ('CLAUDE_CODE_DISABLE_BACKGROUND_TASKS', '1')
 CODEX_NON_ACTION_ITEMS = frozenset({'agent_message', 'reasoning', 'todo_list', 'error'})
 #: #808: the most tool-call entries one turn's summary keeps; more makes the report partial.
 CLI_TOOL_CALLS_KEPT = 30
+#: #1447: the most named tool calls (bridge and CLI-own) one turn's event keeps.
+CLI_TOOL_NAMES_KEPT = 40
 #: #808: the meta of an execute that never launched the CLI, so it ran nothing.
 NOT_LAUNCHED = {'launched': False}
 
@@ -1495,6 +1497,17 @@ def reported_usage(meta):
         fields['cli_tool_calls'] = meta['cli_tool_calls']
     if meta.get('tool_calls_partial') is True or meta.get('cli_tool_calls_partial') is True:
         fields['cli_tool_calls_partial'] = True
+    named = meta.get('cli_tool_names')
+    if isinstance(named, list):
+        # #1447: which tools the CLI called: names and outcome only, never inputs or outputs.
+        kept = []
+        for row in named[:CLI_TOOL_NAMES_KEPT]:
+            if not isinstance(row, dict) or not isinstance(row.get('name'), str):continue
+            item = {'name': redact_reason(row['name'])[:80]}
+            if isinstance(row.get('call_status'), str):item['call_status'] = redact_reason(row['call_status'])[:20]
+            if type(row.get('is_error')) is bool:item['is_error'] = row['is_error']
+            kept.append(item)
+        if kept:fields['cli_tool_names'] = kept
     return fields
 
 
@@ -1533,8 +1546,16 @@ def cli_metadata(engine_id, raw, connector_digest=None, answer=None):
                 or (entry['type'] == 'tool_use' and name.startswith('mcp__agentos__') and name[len('mcp__agentos__'):] in bridge))
     observe=connector_observation_reader(connector_digest)
     meta['connector_reads'] = []
+    # #1447: every call's name and outcome (no inputs or outputs); Claude's result is matched by tool_use_id.
+    named, named_by_id = [], {}
     for record in records:
         meta['connector_reads'].extend(observe(record))
+        if record.get('type') == 'user' and isinstance(record.get('message'), dict) and isinstance(record['message'].get('content'), list):
+            for part in record['message']['content']:
+                row = named_by_id.get(part.get('tool_use_id')) if isinstance(part, dict) and part.get('type') == 'tool_result' else None
+                if row is not None:
+                    row['is_error'] = part.get('is_error') is True
+                    row['call_status'] = 'failed' if row['is_error'] else 'succeeded'
         models = record.get('modelUsage')
         if isinstance(models, dict) and models:
             meta['reported_model'] = ', '.join(str(name) for name in list(models)[:3])
@@ -1551,10 +1572,14 @@ def cli_metadata(engine_id, raw, connector_digest=None, answer=None):
             for part in message['content']:
                 if isinstance(part, dict) and part.get('type') == 'tool_use':
                     entry = {'type': 'tool_use', 'name': str(part.get('name') or '')[:80], 'status': 'requested'}
+                    row = {'name': entry['name'], 'call_status': 'requested'}
+                    named.append(row)
+                    if isinstance(part.get('id'), str):named_by_id[part['id']] = row
                     (bridge_calls if bridge_call(entry) else meta['tool_calls']).append(entry)
         for denial in record.get('permission_denials') or []:
             if isinstance(denial, dict):
                 entry = {'type': 'tool_use', 'name': str(denial.get('tool_name') or '')[:80], 'status': 'denied'}
+                named.append({'name': entry['name'], 'call_status': 'denied'})
                 (bridge_calls if bridge_call(entry) else meta['tool_calls']).append(entry)
         item = record.get('item')
         # #808: every Codex item but the known non-actions is a call (collab_tool_call, apps, ...).
@@ -1564,6 +1589,13 @@ def cli_metadata(engine_id, raw, connector_digest=None, answer=None):
             if item.get('server') is not None:
                 entry['server'] = str(item.get('server'))[:80]
             key = item.get('id')
+            row = {'name': entry['name'], 'call_status': entry['status']}
+            if entry['status'] in ('failed', 'declined'):row['is_error'] = True
+            elif entry['status'] == 'completed':row['is_error'] = False
+            if isinstance(key, str) and key in named_by_id:named_by_id[key].update(row)
+            else:
+                named.append(row)
+                if isinstance(key, str):named_by_id[key] = row
             if isinstance(key, str) and key in codex_items:
                 # Review P2: one id reported as two kinds is not one call; do not merge it away.
                 # #372: nor one first counted as a bridge call and later reported as something else.
@@ -1585,6 +1617,8 @@ def cli_metadata(engine_id, raw, connector_digest=None, answer=None):
         meta['cost_usd'] = chosen['total_cost_usd'] if isinstance(chosen.get('total_cost_usd'), (int, float)) else None
     if bridge_calls:
         meta['bridge_calls'] = len(bridge_calls)
+    if named:
+        meta['cli_tool_names'] = named[:CLI_TOOL_NAMES_KEPT]
     if len(meta['tool_calls']) > CLI_TOOL_CALLS_KEPT:
         partial = True
     meta['tool_calls'] = meta['tool_calls'][:CLI_TOOL_CALLS_KEPT]
