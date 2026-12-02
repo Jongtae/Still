@@ -3062,14 +3062,22 @@ def work_state_change_short(store, work_id, steps):
 def dispatch_call_keys(observed, pending):
  """Call records with their own dispatch claim use its outcome, even after a crash."""
  api = [(event,row) for event,row in (*observed,*pending) if row.get('kind')=='api-slot']
- return {row['call_ref'] for _,row in api if row.get('call_ref')}, {event for event,_ in api}
+ return ({row['call_ref'] for _,row in api if row.get('call_ref')}, {event for event,_ in api},
+         {row['input_digest'] for _,row in api if isinstance(row.get('input_digest'),str)})
 
 
 def dispatch_call_accounted(detail, keys):
- refs, events = keys
+ refs, events, *rest = keys
  evidence = detail.get('evidence') or detail.get('provenance')
  event = evidence.get('dispatch_event') if isinstance(evidence,dict) else None
- return detail.get('effect_call_ref') in refs or detail.get('dispatch_event') in events or event in events
+ if detail.get('effect_call_ref') in refs or detail.get('dispatch_event') in events or event in events:
+  return True
+ # #1463: a code run's own record names each change it sent by its keyed identity (``effect_digests``);
+ # when every one of them has its claim, the claims carry the outcome, as ``dispatch_event`` does.
+ digests = evidence.get('effect_digests') if isinstance(evidence,dict) else None
+ effects = evidence.get('effects') if isinstance(evidence,dict) else None
+ return bool(rest and isinstance(digests,list) and digests and isinstance(effects,list)
+             and len(digests)==len(effects) and all(isinstance(item,str) and item in rest[0] for item in digests))
 
 
 def refused_field(exc):
