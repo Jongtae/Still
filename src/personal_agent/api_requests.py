@@ -1375,7 +1375,7 @@ class ApiRequests:
             evidence['request'] = text
             db.execute('UPDATE tool_events SET detail=? WHERE id=?', (json.dumps(detail), claim))
 
-    def code_status_read(self, slot, receipt, url, headers, *, extra_values=()):
+    def code_status_read(self, slot, receipt, url, headers, *, host, extra_values=()):
         """#1446: Still's own copy of a code run's status GET, to reconcile that run's set's unknown claim.
 
         The sandbox shows Still each request, never its response, so a code run's own read cannot
@@ -1385,11 +1385,25 @@ class ApiRequests:
         provenance, then ``_reconcile_dispatch`` under the current Work and slot.  The response is
         the service's records at retrieval (``live``), since Still asked for it just now.  Returns
         whether the claim was settled; nothing is returned to the run or the AI but that outcome.
+
+        ``host`` is the set's host the run's request went under, as its receipt names it: a set's bare
+        host covers every port of it, as in the sandbox (``CodeRunner._decide``).  The GET goes only
+        to addresses the sandbox would also reach: a declared intranet host's checked addresses, else
+        public addresses only, pinned for the connection (#1446 review).
         """
+        from . import intranet
         from .api_credentials import ApiCredentials
-        if slot.get('kind') != CODE_KIND:
+        if slot.get('kind') != CODE_KIND or host not in slot['hosts']:
             return False
-        parts, named = self._target(slot, url)
+        parts = urlsplit(url)
+        try:
+            port = parts.port
+        except ValueError:
+            return False
+        name = (parts.hostname or '').lower()
+        named = f'{name}:{port}' if port else name
+        if parts.scheme != 'https' or parts.username or parts.password or host not in (named, name):
+            return False
         refuse_in_work_mode(self.store, url)
         try:
             values, _finish = ApiCredentials(self.store).resolve(slot['name'], slot)
@@ -1402,8 +1416,17 @@ class ApiRequests:
                     value = value.replace('{{' + env_name(slot['name'], item['name']) + '}}', values[item['name']])
             filled[name] = value
         checked = intranet_addresses(self.store, url, self.resolver)
-        if checked is not None:
-            self._pins[url] = checked
+        if checked is None:
+            try:
+                records = self.resolver(name, port or 443, type=socket.SOCK_STREAM, timeout=TIMEOUT)
+                checked = list(dict.fromkeys(str(record[4][0]).split('%')[0] for record in records or ()))
+                if not checked or not all(intranet.address_admitted(ipaddress.ip_address(address))
+                                          and not intranet.private_use(ipaddress.ip_address(address))
+                                          for address in checked):
+                    return False
+            except (OSError, ValueError, TimeoutError, IndexError, TypeError):
+                return False
+        self._pins[url] = checked
         try:
             status, response_headers, raw = self.transport('GET', url, filled, None, TIMEOUT)
         except Exception:
@@ -1427,7 +1450,7 @@ class ApiRequests:
         retrieved = datetime.fromtimestamp(self.clock(), timezone.utc)
         record = provenance(data, status=status, headers=response_headers, retrieved_at=retrieved,
                             max_age_seconds=slot['max_age_seconds'], live=True)
-        record.update({'source': {'slot': slot['name'], 'host': named, 'path': parts.path or '/', 'method': 'GET',
+        record.update({'source': {'slot': slot['name'], 'host': host, 'path': parts.path or '/', 'method': 'GET',
                                   **({'query': parts.query[:200]} if parts.query else {})},
                        'status': status, 'effect': 'read'})
         return self._reconcile_dispatch(slot, int(receipt), None, data, record, text)

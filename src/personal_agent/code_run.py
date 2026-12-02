@@ -1066,11 +1066,14 @@ class CodeRunner:
                 whole = len(pairs) < RUNNER_HEADER_COUNT and all(
                     len(str(pair[1])) < RUNNER_HEADER_CHARS for pair in pairs if isinstance(pair, list) and len(pair) == 2)
                 query = str(request.get('query') or '')
-                if whole and destination == claim.get('host') and claim['identity'] in self._named:
+                # The receipt names the set's host the request went under: a bare set host covers its ports.
+                under = claim.get('host')
+                if whole and under in (destination, _hostname(destination)) and claim['identity'] in self._named:
                     url = f"https://{destination}{request.get('path') or '/'}" + (f'?{query}' if query else '')
                     api = ApiRequests(self.store, self.work_id, ledger=getattr(self.download_budget, 'ledger', None),
                                       reconcile=self.reconcile)
-                    settled = api.code_status_read(slot, receipt, url, headers, extra_values=tuple(scratch))
+                    settled = api.code_status_read(slot, receipt, url, headers, host=under,
+                                                   extra_values=tuple(scratch))
         except (ApiError, ValueError):
             settled = False
         result['reconciled_receipt' if settled else 'unreconciled_receipt'] = receipt

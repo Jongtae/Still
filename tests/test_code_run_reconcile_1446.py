@@ -35,6 +35,15 @@ class Broker:
         self.orders = [{'order_no': '0001', 'symbol': 'A100', 'side': 'sell', 'qty': '3', 'price': '70000',
                         'state': 'open'}]
         self.status, self.headers = 200, {}
+        #: What the service's name resolves to, and the addresses each sent request was pinned to.
+        self.addresses, self.pinned = ['93.184.216.34'], []
+
+    def resolve(self, host, port, **_kwargs):
+        return [(2, 1, 6, '', (address, port)) for address in self.addresses]
+
+    def pin(self, method, url, headers, body, timeout, addresses):
+        self.pinned.append(list(addresses))
+        return self(method, url, headers, body, timeout)
 
     def __call__(self, method, url, headers, body, timeout):
         self.sent.append((method, url, dict(headers)))
@@ -59,6 +68,8 @@ def broker(setup, monkeypatch):  # noqa: F811
     job, _, _ = claim(setup, 'Sell three shares at the limit, and cancel the order if it is still open later.')
     service_wire = Broker(wire)
     monkeypatch.setattr('personal_agent.api_requests.http_request', service_wire)
+    monkeypatch.setattr('personal_agent.api_requests.pinned_http_request', service_wire.pin)
+    monkeypatch.setattr('personal_agent.local_tools._bounded_system_resolver', service_wire.resolve)
     return store, service, job, service_wire
 
 
@@ -106,6 +117,8 @@ def test_a_reconciled_applied_order_can_be_cancelled_but_never_placed_again(brok
     [(method, url, headers)] = service_wire.sent
     assert (method, url) == ('GET', f'https://{HOST}/orders?day=today')
     assert headers == {'authorization': f'Bearer {KEY}'}
+    # It connected only to the public address it checked, as the sandbox would (#1446 review).
+    assert service_wire.pinned == [['93.184.216.34']]
     # The judgment compared the recorded request with the service's own records; no stored value reached it.
     [facts] = seen
     assert facts['request_reference'] == f'POST {HOST}/order\n{ORDER}'
@@ -174,3 +187,27 @@ def test_a_receipt_of_a_set_the_run_did_not_name_is_not_read(broker, monkeypatch
     output = runner.run({'code': 'print(1)', 'secrets': 'other', 'reconcile_receipt': str(receipt),
                          'reconcile_path': '/orders'})
     assert output['unreconciled_receipt'] == receipt and not seen and not service_wire.sent
+
+
+@pytest.mark.parametrize('address', ['127.0.0.1', '10.0.0.5', '169.254.169.254', '::1'])
+def test_the_copied_status_read_never_reaches_an_address_the_sandbox_refuses(broker, address):
+    store, _, job, service_wire = broker
+    receipt = unknown_order(broker)
+    service_wire.addresses = ['93.184.216.34', address]
+    output, seen = reconcile(broker, receipt, 'applied')
+    assert output['unreconciled_receipt'] == receipt and not seen and not service_wire.sent
+    assert [row for row, _ in external_effect_events(store, job['id'])[1]] == [receipt]
+
+
+def test_a_bare_set_host_reconciles_a_receipt_sent_on_another_port(broker):
+    store, _, job, service_wire = broker
+    on_port = {**PLACE, 'host': f'{HOST}:9443', 'port': 9443}
+    allowed, output = run(broker, [on_port], result={'timedOut': True, 'exit': None})
+    assert allowed == [True]
+    [], [(receipt, evidence)] = external_effect_events(store, job['id'])
+    assert evidence['host'] == HOST
+    judgment, _ = judged('applied')
+    allowed, output = run(broker, [{**STATUS, 'host': f'{HOST}:9443', 'port': 9443}], reconcile=judgment,
+                          reconcile_receipt=str(receipt), reconcile_path='/orders')
+    assert output['reconciled_receipt'] == receipt
+    assert [url for _, url, _ in service_wire.sent] == [f'https://{HOST}:9443/orders?day=today']
