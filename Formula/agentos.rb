@@ -4,8 +4,8 @@
 class Agentos < Formula
   desc "Self-hosted personal agent with browser setup and Telegram"
   homepage "https://github.com/Jongtae/Still"
-  url "https://github.com/Jongtae/Still/archive/refs/tags/v0.8.0.tar.gz"
-  sha256 "f22f9c6c2ba7234a07181975c1a186c9848e7f4ff74e583cc71d22f39c1dc943"
+  url "https://github.com/Jongtae/Still/archive/refs/tags/v0.9.0.tar.gz"
+  sha256 "c9121ba381f3c8bd7cbd73cfd1cccd9c91b0fbfa91f1506f5cba357e01c092c9"
   version_scheme 1
   depends_on arch: :arm64
   depends_on "python@3.13"
