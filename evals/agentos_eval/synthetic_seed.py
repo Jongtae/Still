@@ -121,6 +121,8 @@ def build(out, *, engine='codex', model=None, effort=None, factory=None, activat
     path.mkdir(parents=True, exist_ok=True, mode=0o700)
     try:
         service = (factory or judgments.service_factory)(path)
+        # #1477: a Claude Code Judgment AI qualifies only with the token already stored (the sandbox has no login).
+        token_note = _store_claude_token(service, token_source) if claude_token else {}
         if activate is None:
             service.decision_routes.activate(body)
         else:
@@ -129,8 +131,7 @@ def build(out, *, engine='codex', model=None, effort=None, factory=None, activat
                        git_head=cli.git_head(), engine=engine,
                        requested_model=model, requested_effort=effort,
                        runtime=judgments.effective_runtime(service), owner_data='none')
-        if claude_token:
-            summary.update(_store_claude_token(service, token_source))
+        summary.update(token_note)
         manifest = path / MANIFEST
         manifest.write_text(json.dumps(summary, ensure_ascii=False, indent=2) + '\n', encoding='utf-8')
         manifest.chmod(0o600)
