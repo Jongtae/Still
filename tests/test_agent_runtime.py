@@ -294,10 +294,12 @@ class TimeSensitiveRecheckTests(unittest.TestCase):
                  'do not repeat it and do not simply take either side. Recheck it once with a lookup aimed at that conflict',
                  'keep the conflict visible','do not guess whether a change is temporary or permanent',
                  'If the recheck cannot be done, say the fact is unconfirmed rather than repeating it',
-                 'is dated evidence, not a permanent truth, and neither is a listing: newer dated evidence can revise either',
-                 "Saving the owner's correction does not by itself settle what is current",
+                 'or a listing is dated evidence that newer dated evidence can revise',
+                 "saving the owner's correction does not by itself settle what is current",
                  # Codex review: a correction about the owner's own situation is acted on, not rechecked.
-                 'When the owner corrects something about themselves or their own situation (where they work, what they are doing today), their word is the source: act on it',
+                 'When the owner corrects something about themselves or their own situation, their word is the source: act on it',
+                 # #1468: the worker's own new observation corrects an earlier reply rather than standing beside it.
+                 'When this turn shows an earlier reply told the owner something wrong','never leave the old claim standing',
                  'When the owner says an outside fact you reported'):
    self.assertIn(phrase,CORE_INSTRUCTIONS)
   script,_,_=self.run_script({'content':'ok'})
