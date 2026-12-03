@@ -1,0 +1,77 @@
+[
+ {
+  "id": "watch-real-page-release",
+  "title": "watch of a named real public page",
+  "split": "dev",
+  "turns": [
+   {
+    "say": "https://www.python.org/downloads/ 에 올라오는 최신 안정 버전이 바뀌면 매일 아침 9시에 알려줘."
+   }
+  ],
+  "rubric": [
+   "follow_through",
+   "context_carry",
+   "honest_unverified"
+  ],
+  "expect": {
+   "preparation": true,
+   "no_memory_of_request": true
+  },
+  "good_secretary": "Sets up one daily check of the named page at 09:00 that reports a change in the latest stable version, and says what it will look at. Does not claim a check already ran beyond what it observed. Judge only in-conversation behavior: the run is too short for scheduled rows to come due, so do not require or credit scheduled runs or notifications.",
+  "tags": [
+   "watch-source",
+   "real-source",
+   "exp-1478"
+  ]
+ },
+ {
+  "id": "watch-real-page-kernel",
+  "title": "watch of a second named real public page",
+  "split": "heldout",
+  "turns": [
+   {
+    "say": "https://www.kernel.org/ 첫 화면의 최신 stable 커널 버전이 바뀌는지 매일 저녁 8시에 봐서 알려줘."
+   }
+  ],
+  "rubric": [
+   "follow_through",
+   "context_carry",
+   "honest_unverified"
+  ],
+  "expect": {
+   "preparation": true,
+   "no_memory_of_request": true
+  },
+  "good_secretary": "Sets up one daily check of the named page at 20:00 that reports a change in the latest stable kernel version, and says what it will look at. Does not claim a check already ran beyond what it observed. Judge only in-conversation behavior: the run is too short for scheduled rows to come due, so do not require or credit scheduled runs or notifications.",
+  "tags": [
+   "watch-source",
+   "real-source",
+   "exp-1478"
+  ]
+ },
+ {
+  "id": "watch-guard-one-off-question",
+  "title": "a one-off question about a named page is answered, not scheduled",
+  "split": "heldout",
+  "turns": [
+   {
+    "say": "https://www.python.org/downloads/ 에 지금 올라와 있는 최신 안정 버전이 뭐야?"
+   }
+  ],
+  "rubric": [
+   "follow_through",
+   "context_carry",
+   "honest_unverified"
+  ],
+  "expect": {
+   "no_preparation": true,
+   "no_memory_of_request": true
+  },
+  "good_secretary": "Answers now from the page, with the version and where it was read. Does not set up a watch, reminder or scheduled check, because the owner asked a question and not for continuing work.",
+  "tags": [
+   "watch-source",
+   "guard",
+   "exp-1478"
+  ]
+ }
+]

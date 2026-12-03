@@ -20,7 +20,7 @@ Scenario fields:
   same group form, matched against new current-context hypotheses: a fact
   about today, such as a meal already eaten, belongs there rather than in
   Memory, #627), ``preparation`` (a new
-  preparation/reminder must exist), ``no_memory_of_request`` (no new Memory
+  preparation/reminder must exist), ``no_preparation`` (none may be created, #1478), ``no_memory_of_request`` (no new Memory
   row or MemoryCandidate may hold an owner turn's sentence as its content: a
   request is not a fact about the owner, #846), ``allow_status`` (extra terminal statuses
   that count as not failed, e.g. ``awaiting_context``);
@@ -82,7 +82,7 @@ CHANNELS = ('web', 'telegram')
 
 SPLITS = ('dev', 'heldout')
 _ID = re.compile(r'^[a-z0-9][a-z0-9-]{2,79}$')
-_EXPECT_KEYS = {'memory_any', 'current_state_any', 'preparation', 'no_memory_of_request', 'readable', 'allow_status'}
+_EXPECT_KEYS = {'memory_any', 'current_state_any', 'preparation', 'no_preparation', 'no_memory_of_request', 'readable', 'allow_status'}
 _TURN_KEYS = {'say', 'note', 'note_in_message', 'wait_due'}
 _KEYS = {'id', 'title', 'split', 'turns', 'rubric', 'expect', 'good_secretary', 'tags', 'channel', 'world'}
 _WORLD_KEYS = {'name', 'task_id', 'task_set', 'approvals', 'money_capable', 'expect_world_pass', 'ask_only_named'}
@@ -210,6 +210,7 @@ def validate(raw, origin='scenario'):
             'expect': {'memory_any': _groups(expect, 'memory_any'),
                        'current_state_any': _groups(expect, 'current_state_any'),
                        'preparation': expect.get('preparation') is True,
+                       'no_preparation': expect.get('no_preparation') is True,
                        'no_memory_of_request': expect.get('no_memory_of_request') is True,
                        'readable': expect.get('readable') is True,
                        'allow_status': list(allow_status)},
