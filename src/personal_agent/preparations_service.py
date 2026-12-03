@@ -486,6 +486,9 @@ class PreparationsService:
                     'due':prep.iso(row['due_at'],row['timezone']),'due_local':when,'now_local':prep.local_text(now,row['timezone']),
                     'recurrence':row['recurrence'] or 'none','delivery':service.preparation_delivery(row),
                     'accepted_by':row['accepted_by'],'accepted_from':row.get('accepted_from'),'next_step':next_step}
+            if scheduled and not planning and service.row_standing_refusal(row):
+                # #1480: told when it is set up, so the owner learns in this reply that its runs cannot pay.
+                result['payment']=msg('preparations.payment_not_entrusted',standing=msg(service.row_payment_standing(row)))
             if row.get('line_id'):
                 result['line_id']=row['line_id']
                 if scheduled and service.owner_typed_work(job):
