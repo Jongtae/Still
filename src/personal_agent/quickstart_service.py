@@ -1076,7 +1076,11 @@ class AgentService:
     def row_payment_standing(self, row, *, db=None):
         """#1262: whether a run of ``row`` may pay now, as the message key that says so and why."""
         refusal=self.row_standing_refusal(row)
-        if refusal=='payment_autonomy.changed':return 'payment_autonomy.run_self_set'
+        if refusal=='payment_autonomy.changed':
+            # #1480: a row the owner's AI set up in the owner's conversation is not one Still set up on its own;
+            # its runs are told why they cannot pay and how the owner entrusts them (the rule is unchanged).
+            return ('payment_autonomy.run_not_entrusted' if row is not None and dict(row).get('accepted_by')==prep.ACCEPTED_OWNER_WORK
+                    and dict(row).get('origin') not in prep.STILL_SET_ORIGINS else 'payment_autonomy.run_self_set')
         if refusal:return 'payment_autonomy.run_standing_ended'
         return ('payment_autonomy.run_allowed' if self.payment_autonomy_settings(db=db)['enabled']
                 else 'payment_autonomy.run_approval')

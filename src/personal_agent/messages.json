@@ -11824,6 +11824,12 @@
   "ja": "一日の計画",
   "zh": "每日计划"
  },
+ "preparations.payment_not_entrusted": {
+  "ko": "{standing} 이 일이 주문이나 결제를 해야 한다면, 이 답에서 소유자에게 그 사실과 대화에서 주문까지 맡긴다고 하면 된다는 점을 알려 주세요.",
+  "en": "{standing} If this work is meant to place orders or payments, tell the owner so in this reply, and that saying in conversation that it may place them is enough.",
+  "ja": "{standing} この作業が注文や決済をするべきものなら、この返答でオーナーにそのことと、会話で注文まで任せると伝えればよいことを知らせてください。",
+  "zh": "{standing} 如果这项工作需要下单或付款，请在本次回复中告诉主人这一点，并说明在对话中说把下单也交给AI即可。"
+ },
  "preparations.day_plan_scheduled": {
   "ko": "{when}에 예약했어요. 소유자에게 따로 알리지 않으며, 설정에서 보고 취소할 수 있어요.",
   "en": "Scheduled for {when}. The owner is not told separately; it is listed in Settings, where it can be cancelled.",
@@ -13245,6 +13251,12 @@
   "en": "Payments: payment autonomy is off, so each order or payment needs the owner's approval, which a scheduled run cannot ask for.",
   "ja": "決済: 自律決済がオフのため、注文・決済ごとにオーナーの承認が必要です。予約実行は承認を求められません。",
   "zh": "付款：自主付款已关闭，每笔订单或付款都需要主人批准，而定时运行无法请求批准。"
+ },
+ "payment_autonomy.run_not_entrusted": {
+  "ko": "결제: 대화 중에 AI가 잡은 예약이고, 이 예약의 주문까지 맡긴 것으로 판단되지 않아 실행이 주문·결제를 보낼 수 없어요. 대화에서 이 예약의 주문까지 맡기면 사장님 권한의 일로 다시 잡혀요.",
+  "en": "Payments: the owner's AI set this work up in conversation, and the owner's words were not judged to entrust its orders, so its runs cannot send orders or payments. When the owner entrusts its orders in conversation, it is set up again under the owner's standing.",
+  "ja": "決済: 会話中にAIが設定した予約で、オーナーの言葉がこの予約の注文まで任せたとは判断されなかったため、実行は注文・決済を送れません。会話でこの予約の注文まで任せると伝えると、オーナーの権限の作業として設定し直されます。",
+  "zh": "付款：这是对话中由AI设置的预约，主人的话未被判断为把它的下单也交给AI，因此运行无法发送订单或付款。主人在对话中说把这个预约的下单也交给AI后，会按主人的权限重新设置。"
  },
  "payment_autonomy.run_self_set": {
   "ko": "결제: Still이 스스로 잡은 일이라 실행은 주문·결제를 보낼 수 없어요. 사장님이 대화에서 이 일을 직접 맡기면 사장님 권한의 일로 다시 잡혀요.",
