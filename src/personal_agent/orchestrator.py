@@ -149,6 +149,8 @@ MAX_NOTES_CHARS = 1200
 #: #1459: the professional lens a plan names for the worker (Professional Roles and Communication Contract).
 MAX_LENS_CHARS = 400
 MAX_REASON_CHARS = 200
+#: #1469: the bound of the installed-skill catalogue the plan reads.
+SKILLS_FACT_CHARS = 6000
 MAX_ACKNOWLEDGEMENT_CHARS = 300
 #: Bounds of the facts the orchestrator is asked over, besides the owner's
 #: request and the catalogue, which are never cut.
@@ -1477,6 +1479,10 @@ class Orchestration:
         if self._linked_turn_sent(facts['recent_conversation']):
             # #1084: only when a linked line was sent, so a plan without a recorded link asks exactly as before.
             facts['conversation_topics'] = LINKED_NOTE
+        skills = str(self.sections.get('skills') or '')[:SKILLS_FACT_CHARS]
+        if skills:
+            # #1469: only when this Work has installed skills, so a plan without them asks exactly as before.
+            facts['installed_skills'] = skills
         if getattr(self, 'corrections', ()):
             # #428: only when the owner corrected this Work, so an uncorrected plan asks exactly as before.
             facts['owner_corrections'] = '\n'.join(f'- {text}' for text in self.corrections)
@@ -1485,7 +1491,8 @@ class Orchestration:
         return DecisionContext(PURPOSE, facts, work_id=self.work_id, qualified_strongest=True,
                                context_messages=self._turns_in(facts['recent_conversation']),
                                max_chars=MAX_CONTEXT_CHARS + len(request) + len(workers) + len(tools_text)
-                               + len(profile) + len(current) + len(connections) + CONVERSATION_CHARS)
+                               + len(profile) + len(current) + len(connections) + CONVERSATION_CHARS
+                               + len(facts.get('installed_skills', '')))
 
     def plan_digest(self, candidates):
         """#1261: what a plan call over ``candidates`` would be asked, except what moves by itself
@@ -1782,6 +1789,8 @@ class Orchestration:
                               # #407: the step count of the preview the plan wrote (its words are the transcript's).
                               **({'preview_steps': len(attempt.preview['steps'])} if getattr(attempt, 'preview', None) else {}),
                               **({'early_missed': self.early_missed} if attempt.number == 1 and getattr(self, 'early_missed', None) else {}),
+                              # #1469: the professional lens the plan named, so a Work's framing can be checked afterwards.
+                              **({'lens': self._redact(attempt.lens)} if getattr(attempt, 'lens', '') else {}),
                               'brief_digest': attempt.digest, 'sections': sorted(attempt.sections),
                               'reason': self._redact(attempt.reason),
                               'text': f'{attempt.number}번째 시도: {self._worker_label(attempt)} — {self._redact(attempt.reason)}'})

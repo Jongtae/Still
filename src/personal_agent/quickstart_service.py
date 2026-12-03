@@ -5806,11 +5806,15 @@ class AgentService:
         if prep.preparation_of(job.get('request_key')) and job.get('model')!='preparation':
             request=str(self.effect_mandate(job,request) or '')+'\n\n'+self.preparation_run_fact(job)
         read_snapshot = self.read_checkpoint_snapshot(job['id'])
+        # #1469: the plan reads the skill catalogue the worker is offered (ids and descriptions only), so its
+        # lens can name a fitting method; the early plan and the Work's own plan read the same one.
+        binding=self.skill_binding()
+        skills={'skills':binding.catalogue_text()} if binding is not None else {}
         orchestration = Orchestration(self.decision_judge,catalogue,request=request,conversation=conversation,
                              linked_turns=linked_turns,
                              continues='\n'.join(part for part in (self.continued_exchange(job),
                                                     self.action_continuation_note(job, include_read=False)) if part),
-                             sections={**sections,'history':len(earlier)},budget=budget,record=event,state=state,
+                             sections={**sections,'history':len(earlier),**skills},budget=budget,record=event,state=state,
                              work_id=job['id'],qualifying=self.decision_routes.qualifying,
                              can_ask_location=can_ask_location,attachments=attachments,previous_route=previous_route,
                              effort_timing=self.effort_timing_text(),

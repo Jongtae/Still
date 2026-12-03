@@ -5958,7 +5958,7 @@ def brief_section(context):
  return BRIEF_HEADING+'\n'+brief if brief else ''
 
 #: #961: the skills this Work may load, one line each (``SkillBinding.catalogue_text``).
-SKILLS_HEADING=('# Installed skills (optional know-how; descriptions only. Load one with skill_load only when it fits the request; '
+SKILLS_HEADING=('# Installed skills (optional know-how; descriptions only. When one\'s description fits the request or the brief names it, load it with skill_load before you work, and only then; '
                 'screen an unclear one with part header first. A Still reference skill listed here loads the same way and is added at its pinned revision then; '
                 'say in passing which method you used. For a method nothing here offers, find a public candidate and inspect it with capability_search source skill. '
                 'Explain the fit in reason and propose settings_change skills add with continue_work=yes. The original Work resumes on owner confirmation; '

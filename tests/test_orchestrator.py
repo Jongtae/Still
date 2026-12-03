@@ -4735,3 +4735,83 @@ class RecallShortCircuits883(Harness):
             self.run_work('location request')
             refresh.assert_not_called()
         self.assertEqual(len(self.asked_plans),2)
+
+
+class PlanSeesInstalledSkills(unittest.TestCase):
+    """#1469: the plan reads the Work's installed-skill catalogue, so its lens can name a fitting method."""
+
+    def make(self, plans, **kwargs):
+        pending = iter(plans)
+        self.plans, self.events = [], []
+
+        def plan_call(context, question, schema):
+            self.plans.append(context)
+            return decided(next(pending))
+
+        engine = FixtureDecisionEngine(structured=plan_call)
+        return Orchestration(ConversationJudgments(engine), OrchestrationUnit.catalogue(None),
+                             request='Check the market before the open.',
+                             record=lambda status, detail: self.events.append((status, detail)), **kwargs)
+
+    def test_the_catalogue_is_a_plan_fact_only_when_the_work_has_skills(self):
+        catalogue = '- methods/intraday: A method for intraday trading on short closed bars.'
+        with_skills = self.make([plan('a', '')], sections={'skills': catalogue})
+        with_skills.first()
+        self.assertEqual(self.plans[-1].facts['installed_skills'], catalogue)
+        without = self.make([plan('a', '')], sections={})
+        without.first()
+        self.assertNotIn('installed_skills', self.plans[-1].facts)
+
+    def test_the_catalogue_fact_is_bounded(self):
+        from personal_agent.orchestrator import SKILLS_FACT_CHARS
+        orchestration = self.make([plan('a', '')], sections={'skills': 'x' * (SKILLS_FACT_CHARS + 50)})
+        orchestration.first()
+        self.assertEqual(len(self.plans[-1].facts['installed_skills']), SKILLS_FACT_CHARS)
+
+    def test_the_lens_reaches_the_worker_brief_and_the_attempt_event(self):
+        lens = 'An investment adviser: lead with the decision and the risk; use methods/intraday.'
+        orchestration = self.make([{**plan('a', ''), 'brief': {'notes': '', 'lens': lens, 'needs': ''}}],
+                                  sections={'skills': '- methods/intraday: A method.'})
+        attempt = orchestration.first()
+        self.assertTrue(attempt.planned)
+        self.assertIn(lens, attempt.brief())
+        recorded = [detail for _, detail in self.events if isinstance(detail, dict) and detail.get('attempt') == 1]
+        self.assertTrue(recorded)
+        self.assertEqual(recorded[0].get('lens'), lens)
+
+    def test_no_lens_records_no_lens_key(self):
+        orchestration = self.make([plan('a', '')])
+        orchestration.first()
+        self.assertFalse(any('lens' in detail for _, detail in self.events if isinstance(detail, dict)))
+
+    def test_the_planner_and_worker_texts_state_the_method_route(self):
+        from personal_agent.agent_runtime import SKILLS_HEADING
+        from personal_agent import prompt_files
+        planner = prompt_files.prompt('planner')
+        self.assertIn('installed_skills lists a method', planner)
+        self.assertIn('name only listed ids', planner)
+        self.assertIn('load it with skill_load before you work', SKILLS_HEADING)
+
+
+class PlanSkillsThroughWork(Harness):
+    """#1469: a Work with installed skills hands the plan the same catalogue the worker is offered."""
+
+    def test_the_plan_reads_the_bundled_catalogue_and_the_early_plan_is_reused(self):
+        from personal_agent.skills import SETTINGS_KEY
+        self.store.put(SETTINGS_KEY, {'enabled': True})
+        catalogue = self.service.skill_binding().catalogue_text()
+        self.assertTrue(catalogue)
+        self.script([plan('codex', '')], goals=[True])
+        _, row = self.run_work('장 전 점검해줘')
+        self.assertEqual(row['status'], 'succeeded')
+        self.assertEqual(len(self.asked_plans), 1)  # the #1261 early plan asked over the same catalogue
+        self.assertEqual(self.asked_plans[0][0].facts['installed_skills'], catalogue)
+
+    def test_skills_off_sends_no_catalogue_fact(self):
+        from personal_agent.skills import SETTINGS_KEY
+        self.store.put(SETTINGS_KEY, {'enabled': False})
+        self.assertIsNone(self.service.skill_binding())
+        self.script([plan('codex', '')], goals=[True])
+        _, row = self.run_work('장 전 점검해줘')
+        self.assertEqual(row['status'], 'succeeded')
+        self.assertNotIn('installed_skills', self.asked_plans[0][0].facts)
