@@ -13253,7 +13253,7 @@
   "zh": "付款：自主付款已关闭，每笔订单或付款都需要主人批准，而定时运行无法请求批准。"
  },
  "payment_autonomy.run_not_entrusted": {
-  "ko": "결제: 대화 중에 AI가 잡은 예약이고, 사장님 말씀이 이 예약의 주문까지 맡긴 것으로 판단되지 않아 실행이 주문·결제를 보낼 수 없어요. 대화에서 이 예약의 주문까지 맡긴다고 하시면 사장님 권한의 일로 다시 잡혀요.",
+  "ko": "결제: 대화 중에 AI가 잡은 예약이고, 이 예약의 주문까지 맡긴 것으로 판단되지 않아 실행이 주문·결제를 보낼 수 없어요. 대화에서 이 예약의 주문까지 맡기면 사장님 권한의 일로 다시 잡혀요.",
   "en": "Payments: the owner's AI set this work up in conversation, and the owner's words were not judged to entrust its orders, so its runs cannot send orders or payments. When the owner entrusts its orders in conversation, it is set up again under the owner's standing.",
   "ja": "決済: 会話中にAIが設定した予約で、オーナーの言葉がこの予約の注文まで任せたとは判断されなかったため、実行は注文・決済を送れません。会話でこの予約の注文まで任せると伝えると、オーナーの権限の作業として設定し直されます。",
   "zh": "付款：这是对话中由AI设置的预约，主人的话未被判断为把它的下单也交给AI，因此运行无法发送订单或付款。主人在对话中说把这个预约的下单也交给AI后，会按主人的权限重新设置。"
