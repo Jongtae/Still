@@ -3044,8 +3044,8 @@ class SecretaryStandard(Harness):
         self.assertIn('look them up and cite the sources', CORE_INSTRUCTIONS)
         # #1423: an answer may carry a guide the owner can follow along with, judged by the worker
         # (#1508: stated for any request, not only a how-to one).
-        self.assertIn('When an existing guide the owner can follow along with', CORE_INSTRUCTIONS)
-        self.assertIn('only links a lookup actually returned', CORE_INSTRUCTIONS)
+        self.assertIn('Link a step-by-step guide (page or video) next to the step it helps', CORE_INSTRUCTIONS)
+        self.assertIn('only links a lookup returned', CORE_INSTRUCTIONS)
         for guidance in (API_TOOL_GUIDANCE, CLI_TOOL_GUIDANCE):
             self.assertIn('ordinary conversation that needs no current facts', guidance)
         # #846, #755: a standing wish is set up as a watch; #1508: its method and cadence are stated once,
