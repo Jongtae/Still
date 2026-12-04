@@ -268,7 +268,7 @@ def run_world_sweep(args, run_scenario=None, pool_factory=None, folder=None, wor
     return 1 if report['trend']['regressions'] else 0
 
 
-def cmd_sweep(args, folder=None, inspect_eval=None, task_factory=None, key_loader=None):
+def cmd_sweep(args, folder=None, inspect_eval=None, task_factory=None, key_loader=None, warm=None):
     # The run's spending cap applies to every route, the world sweep included (#545).
     if args.cap_usd is not None:
         os.environ['AGENTOS_EVAL_JUDGE_CAP_USD'] = str(args.cap_usd)
@@ -279,6 +279,14 @@ def cmd_sweep(args, folder=None, inspect_eval=None, task_factory=None, key_loade
     except ValueError as exc:
         raise SystemExit(str(exc)) from None
     pinned = {'worker_model': model, 'worker_effort': effort} if pin else {}
+    transport = getattr(args, 'engine_transport', '')
+    if transport and (args.world or args.worker == 'both'):
+        raise SystemExit('--engine-transport sets one worker: use --worker codex or claude-code, not --world')
+    pinned = {**pinned, **({'engine_transport': transport} if transport else {})}
+    if transport == 'acp':
+        from .sandbox import warm_acp_tools
+        # Installed once for every sandbox; its time is not part of any run's time (#1489).
+        print(f'ACP adapter warm-up: {(warm or warm_acp_tools)(None, args.worker)} s')
     if pin and args.world:
         raise SystemExit('--worker-model is not supported with --world')
     if args.world:
@@ -760,6 +768,9 @@ def main(argv=None):
     sweep.add_argument('--worker-model', default='',
                        help="pin the worker's main AI model for every run (#1296); not with --worker both or --world")
     sweep.add_argument('--worker-effort', default='', help='pin its reasoning effort too; needs --worker-model')
+    sweep.add_argument('--engine-transport', choices=('cli', 'acp'), default='',
+                       help="set the worker's engine transport in each sandbox through Still's own setter (#1489); "
+                            'default keeps the product default')
     sweep.add_argument('--instances', type=int, default=3)
     sweep.add_argument('--epochs', type=int, default=1)
     sweep.add_argument('--seed', default=os.environ.get('AGENTOS_EVAL_SEED', ''),

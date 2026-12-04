@@ -115,6 +115,63 @@ def pin_main_ai(data, pin):
     write_config(data, {keys[0]: json.dumps(models), keys[1]: json.dumps(choices)})
 
 
+def set_sandbox_engine_transport(data, python, worker, transport, src=SRC, timeout=60):
+    """Choose ``cli`` or ``acp`` for one worker in the stopped sandbox's store, through Still's own setter (#1489).
+
+    Runs ``bounded_execution.set_engine_transport`` in Still's interpreter (the eval venv imports no runtime
+    code), so the stored row is the one the product reads, never a hand-written copy.
+    """
+    code = ('import sys\nfrom personal_agent.quickstart_store import QuickStore\n'
+            'from personal_agent.bounded_execution import set_engine_transport\n'
+            'set_engine_transport(QuickStore(sys.argv[1]), sys.argv[2], sys.argv[3])\n')
+    try:
+        done = subprocess.run([python, '-c', code, str(data), worker, transport], cwd=str(data),
+                              env=sandbox_environment(data, src=src), capture_output=True, text=True, timeout=timeout)
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        raise SandboxError(f'sandbox engine transport failed: {type(exc).__name__}') from exc
+    if done.returncode != 0:
+        raise SandboxError('sandbox engine transport failed: ' + (done.stderr or '').strip()[-300:])
+
+
+def acp_tools_cache():
+    """The warm copy of the pinned ACP adapters and Node.js that sandboxes start from (#1489).
+
+    A sandbox's data folder is wiped for every run, so without this each run would download about 860 MB.
+    ``warm_acp_tools`` fills it once through the product's own ``acp_adapters.provide``.
+    """
+    return eval_home() / 'acp-store' / 'tools'
+
+
+def warm_acp_tools(python, worker, src=SRC, timeout=1800):
+    """Install the adapters into ``acp_tools_cache`` with Still's own provisioning; returns elapsed seconds."""
+    python = python or os.environ.get('AGENTOS_EVAL_SERVER_PYTHON') or shutil.which('python3') or sys.executable
+    store = acp_tools_cache().parent
+    store.mkdir(parents=True, exist_ok=True, mode=0o700)
+    code = ('import sys\nfrom personal_agent import acp_adapters\nacp_adapters.provide(sys.argv[1], sys.argv[2])\n')
+    started = time.time()
+    try:
+        done = subprocess.run([python, '-c', code, str(store), worker], cwd=str(store),
+                              env=sandbox_environment(store, src=src), capture_output=True, text=True, timeout=timeout)
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        raise SandboxError(f'ACP adapter warm-up failed: {type(exc).__name__}') from exc
+    if done.returncode != 0:
+        raise SandboxError('ACP adapter warm-up failed: ' + (done.stderr or '').strip()[-300:])
+    return round(time.time() - started, 1)
+
+
+def clone_acp_tools(data):
+    """Copy the warm adapters into a sandbox store (an APFS clone where available); False when none is warm."""
+    cache = acp_tools_cache()
+    if not cache.is_dir():
+        return False
+    target = Path(data) / 'tools'
+    shutil.rmtree(target, ignore_errors=True)
+    if subprocess.run(['cp', '-cRp', str(cache), str(target)], capture_output=True).returncode != 0:
+        shutil.rmtree(target, ignore_errors=True)
+        shutil.copytree(cache, target, symlinks=True)
+    return True
+
+
 def baseline_readable_roots(src=SRC):
     """The product's ``bounded_execution.BASELINE_READABLE_ROOTS`` of the checkout a sandbox runs (#1199).
 
@@ -505,7 +562,8 @@ class Sandbox:
     """
 
     def __init__(self, root, seed=None, port=None, slot=None, python=None, src=SRC, keep=False, start_timeout=60,
-                 telegram=None, world=None, worker_api=None, worker_pin=None):
+                 telegram=None, world=None, worker_api=None, worker_pin=None, engine_transport='',
+                 engine_worker=''):
         self.root = Path(root)
         self.seed = Path(seed).expanduser() if seed else None
         self.port = port
@@ -527,6 +585,9 @@ class Sandbox:
         self.worker_api = worker_api
         #: #1296: the pinned worker model of this run (``worker_pin``), or None for Still's own choice.
         self.worker_pin = worker_pin
+        #: #1489: ``'acp'`` sets the worker's engine transport in the sandbox store; empty keeps the product default.
+        self.engine_transport = engine_transport
+        self.engine_worker = engine_worker
         self.worker_folder = None
         #: ``worker_key.usage_totals`` of the last run, read when the sandbox stops.
         self.worker_usage = None
@@ -580,6 +641,13 @@ class Sandbox:
                 if not (self.data / 'private' / 'quickstart.db').is_file():
                     initialize_store(self.data, self.python, src=self.src, timeout=self.start_timeout)
                 pin_main_ai(self.data, self.worker_pin)
+            if self.engine_transport:
+                if not (self.data / 'private' / 'quickstart.db').is_file():
+                    initialize_store(self.data, self.python, src=self.src, timeout=self.start_timeout)
+                set_sandbox_engine_transport(self.data, self.python, self.engine_worker, self.engine_transport,
+                                             src=self.src)
+                if self.engine_transport == 'acp':
+                    clone_acp_tools(self.data)
             if self.telegram is not None:
                 from .fake_telegram import TOKEN
                 if not (self.data / 'private' / 'quickstart.db').is_file():
@@ -684,7 +752,7 @@ class SandboxPool:
     MAX_SLOTS = 16
 
     def __init__(self, size=3, seed=None, root=None, keep=False, sandbox_factory=Sandbox, worker_api=None,
-                 worker_pin=None):
+                 worker_pin=None, engine_transport=''):
         if not 1 <= size <= self.MAX_SLOTS:
             raise ValueError(f'instances must be between 1 and {self.MAX_SLOTS}')
         self.size = size
@@ -696,6 +764,8 @@ class SandboxPool:
         self.worker_api = worker_api
         #: #1296: ``worker_pin`` for every sandbox of that worker, or None.
         self.worker_pin = worker_pin
+        #: #1489: the engine transport every sandbox of the arm runs on ('' = product default).
+        self.engine_transport = engine_transport
         self.slots = threading.BoundedSemaphore(size)
         self.lock = threading.Lock()
         self.ports = set()
@@ -762,7 +832,9 @@ class SandboxPool:
                                    **({'telegram': telegram} if telegram is not None else {}),
                                    **({'world': world} if world is not None else {}),
                                    **({'worker_api': api} if api is not None else {}),
-                                   **({'worker_pin': pin} if pin is not None else {}))
+                                   **({'worker_pin': pin} if pin is not None else {}),
+                                   **({'engine_transport': self.engine_transport, 'engine_worker': worker}
+                                      if self.engine_transport and worker else {}))
                 box._port_reservation = reservation
                 box.cached = self.cached_judgment(slot, worker) if worker else None
                 box.start(config=box.cached)
