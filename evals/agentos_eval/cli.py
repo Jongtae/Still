@@ -283,6 +283,16 @@ def cmd_sweep(args, folder=None, inspect_eval=None, task_factory=None, key_loade
     if transport and (args.world or args.worker == 'both'):
         raise SystemExit('--engine-transport sets one worker: use --worker codex or claude-code, not --world')
     pinned = {**pinned, **({'engine_transport': transport} if transport else {})}
+    combined = getattr(args, 'combined_ai', '') or ''
+    if combined:
+        if args.world or args.worker == 'both':
+            raise SystemExit('--combined-ai sets one arm: use --worker codex or claude-code, not --world')
+        # The eval venv imports no runtime code; the product setter refuses an unknown route again in the sandbox.
+        known = ('codex', 'claude-code', 'grok')
+        unknown = [item for item in combined.split(',') if item not in known]
+        if unknown:
+            raise SystemExit(f'--combined-ai: unknown AI {unknown}; choose from {", ".join(known)}')
+        pinned = {**pinned, 'combined_ai': combined}
     if transport == 'acp':
         from .sandbox import warm_acp_tools
         # Installed once for every sandbox; its time is not part of any run's time (#1489).
@@ -774,6 +784,10 @@ def main(argv=None):
     sweep.add_argument('--engine-transport', choices=('cli', 'acp'), default='',
                        help="set the worker's engine transport in each sandbox through Still's own setter (#1489); "
                             'default keeps the product default')
+    sweep.add_argument('--combined-ai', default='',
+                       help="turn the sandbox's 'use connected AIs together' setting on with these comma-separated "
+                            'CLIs combined with the Main AI, through the product setting row (#1506); '
+                            'default keeps it off; recorded as run metadata combined_ai')
     sweep.add_argument('--instances', type=int, default=3)
     sweep.add_argument('--epochs', type=int, default=1)
     sweep.add_argument('--seed', default=os.environ.get('AGENTOS_EVAL_SEED', ''),

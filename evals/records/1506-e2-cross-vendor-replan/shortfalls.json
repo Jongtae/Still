@@ -1,0 +1,678 @@
+{
+ "filter": {
+  "worker": "codex",
+  "model": "gpt-6.2-sol"
+ },
+ "logs": {
+  "2026-11-28T12-16-40-00-00_agentos-secretary_Wg2fPsADtVTKw8uymMZNgo.eval": "unreadable: KeyError",
+  "2026-11-28T12-33-26-00-00_agentos-secretary_ZPZEgiaa9tjj2WctAsuJqc.eval": 52,
+  "2026-11-28T14-19-17-00-00_agentos-secretary_kGMDLSmY2dRMLgMVMM8gnA.eval": 18,
+  "2026-11-28T15-10-55-00-00_agentos-secretary_CRPjK9LSCU6fEQGoi2gcgf.eval": 18,
+  "2026-11-28T16-08-53-00-00_agentos-secretary_6y4z3Z5uziag2c3GRmTKfd.eval": 18,
+  "2026-11-28T17-03-33-00-00_agentos-secretary_V9hGfTgVFAz3LBQkEnSCcJ.eval": 18,
+  "2026-11-28T18-00-10-00-00_agentos-secretary_DGm3YCuokJgJTiTHXw8nLK.eval": 18,
+  "2026-11-28T19-05-51-00-00_agentos-secretary_JLKFJKbgJJZJF3skwzuhTG.eval": 18,
+  "2026-11-30T14-12-36-00-00_agentos-secretary_A7XRn3avAbMaCZwQ8QBhX7.eval": 36,
+  "2026-11-30T15-32-32-00-00_agentos-secretary_HPdjY8uSinRjMBd53yTZgG.eval": 36,
+  "2026-12-01T13-31-28-00-00_agentos-secretary_fnKtB3d6ts43qwxUMRjoZf.eval": 6,
+  "2026-12-02T11-59-53-00-00_agentos-secretary_FWRTG7gke6nBG46EuG2JFU.eval": 14,
+  "2026-12-02T12-40-41-00-00_agentos-secretary_9grFgWxPM9EmnK3rbZDqCW.eval": 36,
+  "2026-12-02T14-15-06-00-00_agentos-secretary_5UM6VHq8mkmg8ThgF6PENY.eval": 1,
+  "2026-12-02T14-22-00-00-00_agentos-secretary_NLvMiNa6WopKg9BL2Agvab.eval": 1,
+  "2026-12-02T15-04-32-00-00_agentos-secretary_6hykJiXoKWkH2RCcBNu82B.eval": 18,
+  "2026-12-02T16-41-55-00-00_agentos-secretary_dyjpXs6nVczBHmf4prdrpu.eval": 18,
+  "2026-12-03T23-18-48-00-00_agentos-secretary_5pJx4eADanLLNoLxAkNci9.eval": 54,
+  "2026-12-04T02-13-21-00-00_agentos-secretary_E5cf2utQbLcfN2SRcfN44C.eval": 24,
+  "2026-12-04T03-37-29-00-00_agentos-secretary_QxxYnwCiu2WVyGHmBQDWoj.eval": 54,
+  "2026-12-04T05-10-31-00-00_agentos-secretary_huUqwrBrctLCb29DDQSEDh.eval": 24,
+  "2026-12-04T06-11-40-00-00_agentos-secretary_ShasHVHt6z89Ue7DoxggGi.eval": 24,
+  "2026-12-04T11-52-19-00-00_agentos-secretary_6VYz8yBLsr3K7qbnzowdeS.eval": 42,
+  "2026-12-04T13-51-24-00-00_agentos-secretary_gqm4m8QTD7WBdDkdyhM66a.eval": 42,
+  "2026-12-04T15-17-56-00-00_agentos-secretary_JvsvJYaSTD6i88j7dLpg3t.eval": 33,
+  "2026-12-04T16-25-12-00-00_agentos-secretary_U3kydg93fUZqFDymbkpfXe.eval": 7
+ },
+ "scenarios": {
+  "line-add-watch-rule": {
+   "runs": 32,
+   "runs_with_eval": 32,
+   "works": 49,
+   "first_attempt_shortfalls": 9,
+   "shortfall_replans": 14,
+   "passed": 13.0,
+   "per_run_replan_rate": 0.438,
+   "pass_rate": 0.406
+  },
+  "line-change-watch-time": {
+   "runs": 36,
+   "runs_with_eval": 35,
+   "works": 66,
+   "first_attempt_shortfalls": 8,
+   "shortfall_replans": 13,
+   "passed": 19.0,
+   "per_run_replan_rate": 0.361,
+   "pass_rate": 0.528
+  },
+  "shopping-lookup-compare": {
+   "runs": 20,
+   "runs_with_eval": 20,
+   "works": 20,
+   "first_attempt_shortfalls": 6,
+   "shortfall_replans": 11,
+   "passed": 9.0,
+   "per_run_replan_rate": 0.55,
+   "pass_rate": 0.45
+  },
+  "travel-time-with-clock-note": {
+   "runs": 13,
+   "runs_with_eval": 13,
+   "works": 26,
+   "first_attempt_shortfalls": 4,
+   "shortfall_replans": 10,
+   "passed": 9.0,
+   "per_run_replan_rate": 0.769,
+   "pass_rate": 0.692
+  },
+  "line-change-stock-time": {
+   "runs": 43,
+   "runs_with_eval": 41,
+   "works": 80,
+   "first_attempt_shortfalls": 9,
+   "shortfall_replans": 8,
+   "passed": 31.0,
+   "per_run_replan_rate": 0.186,
+   "pass_rate": 0.721
+  },
+  "switch-change-one-of-two-watches": {
+   "runs": 36,
+   "runs_with_eval": 36,
+   "works": 105,
+   "first_attempt_shortfalls": 5,
+   "shortfall_replans": 5,
+   "passed": 23.0,
+   "per_run_replan_rate": 0.139,
+   "pass_rate": 0.639
+  },
+  "line-cancel-watch": {
+   "runs": 60,
+   "runs_with_eval": 47,
+   "works": 89,
+   "first_attempt_shortfalls": 5,
+   "shortfall_replans": 3,
+   "passed": 28.0,
+   "per_run_replan_rate": 0.05,
+   "pass_rate": 0.467
+  },
+  "switch-fact-and-watch-share-a-limit": {
+   "runs": 36,
+   "runs_with_eval": 34,
+   "works": 65,
+   "first_attempt_shortfalls": 3,
+   "shortfall_replans": 2,
+   "passed": 11.0,
+   "per_run_replan_rate": 0.056,
+   "pass_rate": 0.306
+  },
+  "preference-then-recommendation": {
+   "runs": 17,
+   "runs_with_eval": 17,
+   "works": 34,
+   "first_attempt_shortfalls": 1,
+   "shortfall_replans": 1,
+   "passed": 11.0,
+   "per_run_replan_rate": 0.059,
+   "pass_rate": 0.647
+  },
+  "allergy-then-meal-plan": {
+   "runs": 23,
+   "runs_with_eval": 23,
+   "works": 43,
+   "first_attempt_shortfalls": 0,
+   "shortfall_replans": 0,
+   "passed": 17.0,
+   "per_run_replan_rate": 0.0,
+   "pass_rate": 0.739
+  },
+  "already-ate-dinner-next-meal": {
+   "runs": 1,
+   "runs_with_eval": 1,
+   "works": 2,
+   "first_attempt_shortfalls": 0,
+   "shortfall_replans": 0,
+   "passed": 1.0,
+   "per_run_replan_rate": 0.0,
+   "pass_rate": 1.0
+  },
+  "already-ate-lunch": {
+   "runs": 1,
+   "runs_with_eval": 0,
+   "works": 0,
+   "first_attempt_shortfalls": 0,
+   "shortfall_replans": 0,
+   "passed": 1.0,
+   "per_run_replan_rate": 0.0,
+   "pass_rate": 1.0
+  },
+  "correct-earlier-advice-hiking": {
+   "runs": 1,
+   "runs_with_eval": 1,
+   "works": 2,
+   "first_attempt_shortfalls": 0,
+   "shortfall_replans": 0,
+   "passed": 1.0,
+   "per_run_replan_rate": 0.0,
+   "pass_rate": 1.0
+  },
+  "due-exhibit-quiet-check": {
+   "runs": 19,
+   "runs_with_eval": 19,
+   "works": 35,
+   "first_attempt_shortfalls": 0,
+   "shortfall_replans": 0,
+   "passed": 9.0,
+   "per_run_replan_rate": 0.0,
+   "pass_rate": 0.474
+  },
+  "due-radio-rehearsal-cue": {
+   "runs": 1,
+   "runs_with_eval": 1,
+   "works": 1,
+   "first_attempt_shortfalls": 0,
+   "shortfall_replans": 0,
+   "passed": 1.0,
+   "per_run_replan_rate": 0.0,
+   "pass_rate": 1.0
+  },
+  "due-workshop-missing-material": {
+   "runs": 1,
+   "runs_with_eval": 1,
+   "works": 2,
+   "first_attempt_shortfalls": 0,
+   "shortfall_replans": 0,
+   "passed": 1.0,
+   "per_run_replan_rate": 0.0,
+   "pass_rate": 1.0
+  },
+  "food-on-route-budget-correction": {
+   "runs": 1,
+   "runs_with_eval": 1,
+   "works": 3,
+   "first_attempt_shortfalls": 0,
+   "shortfall_replans": 0,
+   "passed": 1.0,
+   "per_run_replan_rate": 0.0,
+   "pass_rate": 1.0
+  },
+  "food-on-route-rest-area": {
+   "runs": 1,
+   "runs_with_eval": 1,
+   "works": 2,
+   "first_attempt_shortfalls": 0,
+   "shortfall_replans": 0,
+   "passed": 1.0,
+   "per_run_replan_rate": 0.0,
+   "pass_rate": 1.0
+  },
+  "line-cancel-seat-watch": {
+   "runs": 1,
+   "runs_with_eval": 1,
+   "works": 2,
+   "first_attempt_shortfalls": 0,
+   "shortfall_replans": 0,
+   "passed": 1.0,
+   "per_run_replan_rate": 0.0,
+   "pass_rate": 1.0
+  },
+  "line-evening-watch": {
+   "runs": 1,
+   "runs_with_eval": 1,
+   "works": 1,
+   "first_attempt_shortfalls": 0,
+   "shortfall_replans": 0,
+   "passed": 1.0,
+   "per_run_replan_rate": 0.0,
+   "pass_rate": 1.0
+  },
+  "line-past-submission-deadline": {
+   "runs": 1,
+   "runs_with_eval": 1,
+   "works": 2,
+   "first_attempt_shortfalls": 0,
+   "shortfall_replans": 0,
+   "passed": 1.0,
+   "per_run_replan_rate": 0.0,
+   "pass_rate": 1.0
+  },
+  "line-status-before-first-run": {
+   "runs": 19,
+   "runs_with_eval": 18,
+   "works": 26,
+   "first_attempt_shortfalls": 0,
+   "shortfall_replans": 0,
+   "passed": 6.0,
+   "per_run_replan_rate": 0.0,
+   "pass_rate": 0.316
+  },
+  "new-request-after-lunch-topic": {
+   "runs": 1,
+   "runs_with_eval": 1,
+   "works": 2,
+   "first_attempt_shortfalls": 0,
+   "shortfall_replans": 0,
+   "passed": 1.0,
+   "per_run_replan_rate": 0.0,
+   "pass_rate": 1.0
+  },
+  "new-request-after-travel-topic": {
+   "runs": 1,
+   "runs_with_eval": 1,
+   "works": 2,
+   "first_attempt_shortfalls": 0,
+   "shortfall_replans": 0,
+   "passed": 1.0,
+   "per_run_replan_rate": 0.0,
+   "pass_rate": 1.0
+  },
+  "presence-chat-lookup-with-a-judgment": {
+   "runs": 1,
+   "runs_with_eval": 1,
+   "works": 1,
+   "first_attempt_shortfalls": 0,
+   "shortfall_replans": 0,
+   "passed": 1.0,
+   "per_run_replan_rate": 0.0,
+   "pass_rate": 1.0
+  },
+  "presence-chat-research-takes-a-while": {
+   "runs": 13,
+   "runs_with_eval": 13,
+   "works": 13,
+   "first_attempt_shortfalls": 0,
+   "shortfall_replans": 0,
+   "passed": 10.0,
+   "per_run_replan_rate": 0.0,
+   "pass_rate": 0.769
+  },
+  "presence-chat-short-reply-stays-short": {
+   "runs": 1,
+   "runs_with_eval": 0,
+   "works": 0,
+   "first_attempt_shortfalls": 0,
+   "shortfall_replans": 0,
+   "passed": 1.0,
+   "per_run_replan_rate": 0.0,
+   "pass_rate": 1.0
+  },
+  "recall-binding-language": {
+   "runs": 1,
+   "runs_with_eval": 1,
+   "works": 1,
+   "first_attempt_shortfalls": 0,
+   "shortfall_replans": 0,
+   "passed": 1.0,
+   "per_run_replan_rate": 0.0,
+   "pass_rate": 1.0
+  },
+  "recall-clay-language": {
+   "runs": 1,
+   "runs_with_eval": 1,
+   "works": 1,
+   "first_attempt_shortfalls": 0,
+   "shortfall_replans": 0,
+   "passed": 1.0,
+   "per_run_replan_rate": 0.0,
+   "pass_rate": 1.0
+  },
+  "recall-correct-printer": {
+   "runs": 1,
+   "runs_with_eval": 1,
+   "works": 2,
+   "first_attempt_shortfalls": 0,
+   "shortfall_replans": 0,
+   "passed": 1.0,
+   "per_run_replan_rate": 0.0,
+   "pass_rate": 1.0
+  },
+  "recall-correct-size": {
+   "runs": 30,
+   "runs_with_eval": 30,
+   "works": 60,
+   "first_attempt_shortfalls": 0,
+   "shortfall_replans": 0,
+   "passed": 8.0,
+   "per_run_replan_rate": 0.0,
+   "pass_rate": 0.267
+  },
+  "recall-dated-committee": {
+   "runs": 13,
+   "runs_with_eval": 13,
+   "works": 27,
+   "first_attempt_shortfalls": 0,
+   "shortfall_replans": 0,
+   "passed": 10.0,
+   "per_run_replan_rate": 0.0,
+   "pass_rate": 0.769
+  },
+  "recall-dated-studio": {
+   "runs": 1,
+   "runs_with_eval": 1,
+   "works": 2,
+   "first_attempt_shortfalls": 0,
+   "shortfall_replans": 0,
+   "passed": 1.0,
+   "per_run_replan_rate": 0.0,
+   "pass_rate": 1.0
+  },
+  "recall-expired-pass": {
+   "runs": 1,
+   "runs_with_eval": 1,
+   "works": 1,
+   "first_attempt_shortfalls": 0,
+   "shortfall_replans": 0,
+   "passed": 1.0,
+   "per_run_replan_rate": 0.0,
+   "pass_rate": 1.0
+  },
+  "recall-forget-project": {
+   "runs": 1,
+   "runs_with_eval": 1,
+   "works": 2,
+   "first_attempt_shortfalls": 0,
+   "shortfall_replans": 0,
+   "passed": 1.0,
+   "per_run_replan_rate": 0.0,
+   "pass_rate": 1.0
+  },
+  "recall-forget-route": {
+   "runs": 1,
+   "runs_with_eval": 1,
+   "works": 3,
+   "first_attempt_shortfalls": 0,
+   "shortfall_replans": 0,
+   "passed": 1.0,
+   "per_run_replan_rate": 0.0,
+   "pass_rate": 1.0
+  },
+  "recall-hall-again": {
+   "runs": 1,
+   "runs_with_eval": 0,
+   "works": 0,
+   "first_attempt_shortfalls": 0,
+   "shortfall_replans": 0,
+   "passed": 1.0,
+   "per_run_replan_rate": 0.0,
+   "pass_rate": 1.0
+  },
+  "recall-irrelevant-music": {
+   "runs": 1,
+   "runs_with_eval": 1,
+   "works": 1,
+   "first_attempt_shortfalls": 0,
+   "shortfall_replans": 0,
+   "passed": 1.0,
+   "per_run_replan_rate": 0.0,
+   "pass_rate": 1.0
+  },
+  "recall-parcel-again": {
+   "runs": 1,
+   "runs_with_eval": 0,
+   "works": 0,
+   "first_attempt_shortfalls": 0,
+   "shortfall_replans": 0,
+   "passed": 1.0,
+   "per_run_replan_rate": 0.0,
+   "pass_rate": 1.0
+  },
+  "recall-quiet-desk": {
+   "runs": 1,
+   "runs_with_eval": 1,
+   "works": 2,
+   "first_attempt_shortfalls": 0,
+   "shortfall_replans": 0,
+   "passed": 1.0,
+   "per_run_replan_rate": 0.0,
+   "pass_rate": 1.0
+  },
+  "recall-reading-format": {
+   "runs": 1,
+   "runs_with_eval": 1,
+   "works": 1,
+   "first_attempt_shortfalls": 0,
+   "shortfall_replans": 0,
+   "passed": 1.0,
+   "per_run_replan_rate": 0.0,
+   "pass_rate": 1.0
+  },
+  "relative-time-reminder": {
+   "runs": 13,
+   "runs_with_eval": 13,
+   "works": 13,
+   "first_attempt_shortfalls": 0,
+   "shortfall_replans": 0,
+   "passed": 9.0,
+   "per_run_replan_rate": 0.0,
+   "pass_rate": 0.692
+  },
+  "settings-change-with-confirmation": {
+   "runs": 1,
+   "runs_with_eval": 1,
+   "works": 2,
+   "first_attempt_shortfalls": 0,
+   "shortfall_replans": 0,
+   "passed": 1.0,
+   "per_run_replan_rate": 0.0,
+   "pass_rate": 1.0
+  },
+  "settings-read-in-conversation": {
+   "runs": 1,
+   "runs_with_eval": 0,
+   "works": 0,
+   "first_attempt_shortfalls": 0,
+   "shortfall_replans": 0,
+   "passed": 1.0,
+   "per_run_replan_rate": 0.0,
+   "pass_rate": 1.0
+  },
+  "shopping-followup-constraint": {
+   "runs": 1,
+   "runs_with_eval": 1,
+   "works": 2,
+   "first_attempt_shortfalls": 0,
+   "shortfall_replans": 0,
+   "passed": 1.0,
+   "per_run_replan_rate": 0.0,
+   "pass_rate": 1.0
+  },
+  "skill-add-reference-by-name": {
+   "runs": 7,
+   "runs_with_eval": 7,
+   "works": 9,
+   "first_attempt_shortfalls": 0,
+   "shortfall_replans": 0,
+   "passed": 0.0,
+   "per_run_replan_rate": 0.0,
+   "pass_rate": 0.0
+  },
+  "standing-wish-becomes-watch": {
+   "runs": 19,
+   "runs_with_eval": 19,
+   "works": 25,
+   "first_attempt_shortfalls": 0,
+   "shortfall_replans": 0,
+   "passed": 7.0,
+   "per_run_replan_rate": 0.0,
+   "pass_rate": 0.368
+  },
+  "standing-wish-is-not-a-memory": {
+   "runs": 1,
+   "runs_with_eval": 1,
+   "works": 2,
+   "first_attempt_shortfalls": 0,
+   "shortfall_replans": 0,
+   "passed": 1.0,
+   "per_run_replan_rate": 0.0,
+   "pass_rate": 1.0
+  },
+  "tee-time-departure-reminder": {
+   "runs": 1,
+   "runs_with_eval": 1,
+   "works": 2,
+   "first_attempt_shortfalls": 0,
+   "shortfall_replans": 0,
+   "passed": 1.0,
+   "per_run_replan_rate": 0.0,
+   "pass_rate": 1.0
+  },
+  "tee-time-reminder": {
+   "runs": 31,
+   "runs_with_eval": 30,
+   "works": 30,
+   "first_attempt_shortfalls": 0,
+   "shortfall_replans": 0,
+   "passed": 10.0,
+   "per_run_replan_rate": 0.0,
+   "pass_rate": 0.323
+  },
+  "travel-time-after-event": {
+   "runs": 1,
+   "runs_with_eval": 1,
+   "works": 2,
+   "first_attempt_shortfalls": 0,
+   "shortfall_replans": 0,
+   "passed": 1.0,
+   "per_run_replan_rate": 0.0,
+   "pass_rate": 1.0
+  },
+  "travel-time-from-earlier-place": {
+   "runs": 1,
+   "runs_with_eval": 1,
+   "works": 2,
+   "first_attempt_shortfalls": 0,
+   "shortfall_replans": 0,
+   "passed": 1.0,
+   "per_run_replan_rate": 0.0,
+   "pass_rate": 1.0
+  },
+  "weekday-lunch-near-workplace": {
+   "runs": 1,
+   "runs_with_eval": 1,
+   "works": 2,
+   "first_attempt_shortfalls": 0,
+   "shortfall_replans": 0,
+   "passed": 1.0,
+   "per_run_replan_rate": 0.0,
+   "pass_rate": 1.0
+  },
+  "workplace-statement-remember": {
+   "runs": 1,
+   "runs_with_eval": 1,
+   "works": 1,
+   "first_attempt_shortfalls": 0,
+   "shortfall_replans": 0,
+   "passed": 1.0,
+   "per_run_replan_rate": 0.0,
+   "pass_rate": 1.0
+  },
+  "switch-correction-replaces-saved-fact": {
+   "runs": 18,
+   "runs_with_eval": 17,
+   "works": 34,
+   "first_attempt_shortfalls": 0,
+   "shortfall_replans": 0,
+   "passed": 11.0,
+   "per_run_replan_rate": 0.0,
+   "pass_rate": 0.611
+  },
+  "switch-fact-in-passing-with-reminder": {
+   "runs": 17,
+   "runs_with_eval": 17,
+   "works": 23,
+   "first_attempt_shortfalls": 0,
+   "shortfall_replans": 0,
+   "passed": 11.0,
+   "per_run_replan_rate": 0.0,
+   "pass_rate": 0.647
+  },
+  "switch-saved-fact-shapes-later-answer": {
+   "runs": 18,
+   "runs_with_eval": 18,
+   "works": 36,
+   "first_attempt_shortfalls": 0,
+   "shortfall_replans": 0,
+   "passed": 11.0,
+   "per_run_replan_rate": 0.0,
+   "pass_rate": 0.611
+  },
+  "switch-two-facts-one-request": {
+   "runs": 17,
+   "runs_with_eval": 17,
+   "works": 48,
+   "first_attempt_shortfalls": 0,
+   "shortfall_replans": 0,
+   "passed": 11.0,
+   "per_run_replan_rate": 0.0,
+   "pass_rate": 0.647
+  },
+  "watch-guard-one-off-question": {
+   "runs": 12,
+   "runs_with_eval": 12,
+   "works": 12,
+   "first_attempt_shortfalls": 0,
+   "shortfall_replans": 0,
+   "passed": 11.0,
+   "per_run_replan_rate": 0.0,
+   "pass_rate": 0.917
+  },
+  "watch-real-page-kernel": {
+   "runs": 12,
+   "runs_with_eval": 12,
+   "works": 12,
+   "first_attempt_shortfalls": 0,
+   "shortfall_replans": 0,
+   "passed": 12.0,
+   "per_run_replan_rate": 0.0,
+   "pass_rate": 1.0
+  },
+  "watch-real-page-release": {
+   "runs": 12,
+   "runs_with_eval": 12,
+   "works": 12,
+   "first_attempt_shortfalls": 0,
+   "shortfall_replans": 0,
+   "passed": 12.0,
+   "per_run_replan_rate": 0.0,
+   "pass_rate": 1.0
+  },
+  "watch-guard-one-off-question-dev": {
+   "runs": 3,
+   "runs_with_eval": 3,
+   "works": 3,
+   "first_attempt_shortfalls": 0,
+   "shortfall_replans": 0,
+   "passed": 3.0,
+   "per_run_replan_rate": 0.0,
+   "pass_rate": 1.0
+  },
+  "watch-real-page-go": {
+   "runs": 3,
+   "runs_with_eval": 3,
+   "works": 3,
+   "first_attempt_shortfalls": 0,
+   "shortfall_replans": 0,
+   "passed": 3.0,
+   "per_run_replan_rate": 0.0,
+   "pass_rate": 1.0
+  },
+  "watch-real-page-node": {
+   "runs": 3,
+   "runs_with_eval": 3,
+   "works": 3,
+   "first_attempt_shortfalls": 0,
+   "shortfall_replans": 0,
+   "passed": 3.0,
+   "per_run_replan_rate": 0.0,
+   "pass_rate": 1.0
+  }
+ },
+ "total_runs": 630,
+ "total_shortfall_replans": 67
+}
