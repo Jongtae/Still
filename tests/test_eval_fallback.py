@@ -42,6 +42,9 @@ def fallback_db(data):
                      ('owner', 'orchestrator', 'planned', 'judgment_unavailable'),
                  ])]
         rows += [('owner', 'orchestrator', 'fallback', bad, 99) for bad in ('{', '[]', '{"code": false}')]
+        rows += [('owner', 'orchestrator', 'evaluated', json.dumps(
+            {'attempt': 1, 'worker': 'codex', 'outcome': 'not_reached', 'next': 'redelegate', 'stop': None,
+             'text': 'private payload'}), 98)]
         db.executemany('INSERT INTO tool_events(job_id,tool,status,detail,created) VALUES(?,?,?,?,?)', rows)
     return path
 
@@ -116,3 +119,10 @@ def test_reply_text_and_old_compact_events_do_not_create_fallbacks():
     _, meta = scoring.combine(scenario(), run, {'delivered': True}, [])
     assert not meta.get('judgment_fallbacks')
     assert not meta.get('judgment_fallback_work_count')
+
+
+def test_runner_keeps_the_outcome_verdict_of_each_evaluated_attempt(fallback_run):
+    tools = fallback_run['work']['owner']['tools']
+    evaluated = [t for t in tools if t['tool'] == 'orchestrator' and t['status'] == 'evaluated']
+    assert evaluated and evaluated[0]['outcome'] == 'not_reached' and evaluated[0]['attempt'] == 1
+    assert evaluated[0]['next'] == 'redelegate' and 'text' not in evaluated[0]

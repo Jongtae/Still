@@ -202,6 +202,15 @@ def test_build_carries_only_the_claude_token(tmp_path, monkeypatch, quiet_factor
     assert result['owner_data'] == 'none'
 
 
+def test_build_stores_the_claude_token_before_activation(tmp_path, monkeypatch, quiet_factory):
+    _live(tmp_path, monkeypatch, {'claude_code_token': TOKEN})
+    out = tmp_path / 'seed'
+    seen = {}
+    seed.build(out, factory=quiet_factory, engine='claude-code', claude_token=True,
+               activate=lambda service, body: seen.update(secrets=_seed_secrets(out), engine=body['engine']))
+    assert seen == {'secrets': {'claude_code_token': TOKEN}, 'engine': 'claude-code'}
+
+
 def test_add_to_existing_seed_keeps_its_manifest(tmp_path, monkeypatch, quiet_factory, capsys):
     _live(tmp_path, monkeypatch, {'claude_code_token': TOKEN, 'model_key': 'model-secret'})
     out = tmp_path / 'seed'

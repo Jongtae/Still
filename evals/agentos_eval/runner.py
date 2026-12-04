@@ -953,6 +953,13 @@ def work_measurements(data, task_ids):
                     for key in ('call_id', 'host_action', 'scope'):
                         if isinstance(detail.get(key), str):
                             tool[key] = detail[key]
+                    if row['tool'] == 'orchestrator' and row['status'] == 'evaluated':
+                        # #1477: the outcome judgment's verdict per attempt (no free text), so a grader can be audited.
+                        for key in ('outcome', 'next', 'stop', 'judged', 'worker'):
+                            if isinstance(detail.get(key), str):
+                                tool[key] = detail[key]
+                        if type(detail.get('attempt')) is int:
+                            tool['attempt'] = detail['attempt']
                     if row['tool'] == 'response_timing':
                         if isinstance(detail.get('stage'), str):
                             tool['stage'] = detail['stage']
