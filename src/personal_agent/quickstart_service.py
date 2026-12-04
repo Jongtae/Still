@@ -1627,13 +1627,16 @@ class AgentService:
 
     def _terms_engine_available(self):
         """Cheap local preflight of the same active engine upkeep uses; no judgment."""
-        from .decision import DecisionEngine, FixtureDecisionEngine, ModelDecisionEngine, RoutedDecisionEngine
+        from .decision import (DecisionEngine, FixtureDecisionEngine, ModelDecisionEngine, RoutedDecisionEngine,
+                               UnavailableDecisionEngine)
         from .decision_adapters import SubscriptionCliDecisionEngine, CLI_BINARIES
         from .providers import validate_model
         try:
             if not self.owner_model.settings()['enabled']:return False
             engine=self.decision_judge.engine
             if isinstance(engine,RoutedDecisionEngine):engine=engine.resolve()
+            # #1502: the no-route engine now answers structured() with its reason; it is still no engine.
+            if isinstance(engine,UnavailableDecisionEngine):return False
             if type(engine).structured is DecisionEngine.structured:return False
             if isinstance(engine,FixtureDecisionEngine):return engine._structured is not None
             if isinstance(engine,ModelDecisionEngine):

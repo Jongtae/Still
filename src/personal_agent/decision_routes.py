@@ -576,7 +576,9 @@ class DecisionRoutes:
         fallback = self._fallback_route()
         route = fallback or self.active()
         if self._follow_failed() and not fallback:
-            return UnavailableDecisionEngine()
+            check = self._checks().get(f'{MODE_FOLLOW}:{self.service.main_ai.current()}') or {}
+            failure = check.get('failure') or check.get('reason') or 'unknown'
+            return UnavailableDecisionEngine(f'follow-check-failed:{failure}')
         if fallback:
             notice = self._fallback_text(fallback)
             audit = lambda record: self.service.record_decision({**record, **(
@@ -584,14 +586,14 @@ class DecisionRoutes:
         if route is not None and route.get('mode') == MODE_FOLLOW:
             if not fallback and route.get('main') != self.service.main_ai.current():
                 # Resolved for a previous Main AI: no stale destination.
-                return UnavailableDecisionEngine()
+                return UnavailableDecisionEngine('follow-route-stale')
             if route['transport'] == ROUTE_DIRECT_API:
                 return ModelDecisionEngine(self.service.adapter, lambda: self._follow_resolve(route), audit=audit,
                                            strongest_model=strongest_qualified(route))
         if route is None or route['transport'] == ROUTE_DIRECT_API:
             return self._direct_engine(audit, route)
         if route['transport'] == ROUTE_OFF:
-            return UnavailableDecisionEngine()
+            return UnavailableDecisionEngine('judgment-off')
         if route['transport'] == ROUTE_JEV:
             return self._jev_engine(route.get('requested_model') or JEV_DEFAULT_MODEL, audit)
         return self._qualified_cli_engine(route, audit)
@@ -684,7 +686,7 @@ class DecisionRoutes:
         """Reuse the recorded isolation qualification, including its dispatch guard."""
         engine_id, policy = route.get('engine'), route.get('model_policy')
         if engine_id not in CLI_BINARIES or policy not in MODEL_POLICIES:
-            return UnavailableDecisionEngine()
+            return UnavailableDecisionEngine('route-invalid')
         model = None if policy == POLICY_ENGINE_DEFAULT else route.get('requested_model')
 
         def guard():

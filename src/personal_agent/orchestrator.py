@@ -44,6 +44,7 @@ availability), cost tiers and observed per-model latency/usage.  See docs/decisi
 import copy
 import hashlib
 import json
+import logging
 import math
 import time
 from statistics import median
@@ -60,6 +61,9 @@ from .api_requests import CONTEXT_LINE_PREFIXES as API_SLOTS_LINES
 from .information_use import BROWSER_SIGNINS_PREFIX
 from .skills import CATALOGUE_BYTES, catalogue_ids
 from .decision import MAX_CONTEXT_CHARS, OUTCOME_DECIDED, OUTCOME_MALFORMED, DecisionContext, DecisionPolicy, StructuredSchema
+
+
+log = logging.getLogger(__name__)
 
 
 def cut_profile_fact(text, items=(), *, redact=None, limit_chars=None):
@@ -1246,6 +1250,7 @@ class Orchestration:
         self.awaiting_work = awaiting_work
         self.sections = dict(sections or {})
         self.plan_profile = self.sections.get('profile') or ''
+        self.plan_cause = ''
         self.budget, self.record = budget, record or (lambda status, detail: None)
         self.state, self.work_id = state, work_id
         #: #1227: whether the Judgment AI check for the current Main AI is still running.
@@ -1554,7 +1559,7 @@ class Orchestration:
                 'question': digest(inputs['question']), 'schema': digest(inputs['schema'])}
 
     def early_plan(self):
-        """#1261: the first plan call, asked ahead of routing: ``{'digest', 'data', 'failure'}``.
+        """#1261: the first plan call, asked ahead of routing, with its answer or failure.
 
         Records nothing; ``first(early=...)`` uses the answer only when the
         inputs it would ask over are the same.
@@ -1566,11 +1571,12 @@ class Orchestration:
         if self.read_snapshot is not snapshot:
             inputs = self._input_digests(candidates)
         inventory = tuple(dict(item) for item in getattr(self, 'plan_inventory', ()))
-        return {'digest': self.plan_digest(candidates), 'data': data, 'failure': failure, 'inputs': inputs,
-                'profile_items': inventory}
+        return {'digest': self.plan_digest(candidates), 'data': data, 'failure': failure, 'cause': self.plan_cause,
+                'inputs': inputs, 'profile_items': inventory}
 
     def _ask(self, candidates):
         """``(data, failure)`` for one plan call over ``candidates``."""
+        self.plan_cause = ''
         checkpoint_judgment = getattr(self.judgments, 'checkpoint_judgment', None)
         if self.read_progress and checkpoint_judgment is not None:
             from .work_download import INPUT_CHANGED, checkpoint_note
@@ -1591,6 +1597,7 @@ class Orchestration:
 
             data = ask()
             if data is INPUT_CHANGED:
+                self.plan_cause = ''
                 self.read_snapshot = self.judgments.checkpoint_snapshot(self.work_id)
                 if self.read_snapshot:
                     self.read_progress = checkpoint_note(self.read_snapshot['checkpoint'])
@@ -1605,6 +1612,7 @@ class Orchestration:
         engine = getattr(self.judgments, 'engine', None)
         method = getattr(engine, 'structured', None)
         if method is None or not candidates:
+            self.plan_cause = 'structured-unsupported' if method is None else 'no-candidates'
             return None, FALLBACK_UNAVAILABLE
         # The Work's deadline is checked before the call, never after spending it.
         code = self.budget_code()
@@ -1623,7 +1631,8 @@ class Orchestration:
         self.context_sent = False
         try:
             decision = method(context, self._question(), self._schema(candidates), plan_shape)
-        except Exception:
+        except Exception as exc:
+            self.plan_cause = f'exception:{type(exc).__name__}'
             return None, FALLBACK_UNAVAILABLE
         # #258: a rejected/unsent context is not an information-use receipt.
         if decision.confidence.sent is not False:
@@ -1641,6 +1650,7 @@ class Orchestration:
             self.budget_stop = context.refused
             return None, FALLBACK_BUDGET
         if decision.outcome != OUTCOME_DECIDED:
+            self.plan_cause = getattr(decision.confidence, 'failure', '') or decision.outcome
             return None, FALLBACK_UNAVAILABLE
         data = self.policy.structured(decision)
         if data is None:
@@ -1877,6 +1887,7 @@ class Orchestration:
         if (isinstance(ahead, dict) and ahead.get('failure') != FALLBACK_BUDGET and self.budget_allows()
                 and ahead.get('digest') == self.plan_digest(candidates)):
             data, failure, self.early_used = ahead.get('data'), ahead.get('failure') or '', True
+            self.plan_cause = ahead.get('cause') or ''
             # Equal rendered inputs may name different row revisions. Adopt the inventory
             # frozen with the accepted early call, never reconstruct it from today's rows.
             self.plan_inventory = tuple(dict(item) for item in ahead.get('profile_items', ()))
@@ -1920,7 +1931,14 @@ class Orchestration:
         # #627: a budget fallback names the budget's own code and text.
         code = (self.budget_stop or self.budget_code() or None) if failure == FALLBACK_BUDGET else None
         self.budget_stop = None
+        cause, self.plan_cause = self.plan_cause, ''
+        if failure == FALLBACK_UNAVAILABLE or (failure == FALLBACK_QUALIFYING and cause):
+            cause = cause or 'unknown'
+            log.warning('orchestrator plan fallback work=%s code=%s cause=%s', self.work_id, failure, cause)
+        else:
+            cause = ''
         self.record(FALLBACK, {'attempt': 1, 'worker': attempt.worker, 'code': failure, 'invalid': invalid or None,
+                               **({'cause': cause} if cause else {}),
                                **({'budget_code': code} if code else {}),
                                **({'early_missed': self.early_missed} if self.early_missed else {}),
                                'notice': bool(self.notice),
