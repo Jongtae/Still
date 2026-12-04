@@ -119,7 +119,7 @@ class Turn:
     #: ``kind`` is the protocol's tool kind (``search``, ``fetch``, ``execute``, ...) and ``output``
     #: the agent's own raw result for the call, when it reported one.
     tool_calls: list = field(default_factory=list)
-    #: ``{'title', 'input', 'allowed', 'selected'}`` per permission request, in order.
+    #: ``{'id', 'title', 'input', 'allowed', 'selected'}`` per permission request, in order (``id``: the call's).
     decisions: list = field(default_factory=list)
     #: The prompt result's own ``usage`` (the protocol's names), when the agent reported it.
     usage: dict = field(default_factory=dict)
@@ -201,9 +201,9 @@ class _Client:
 
     async def request_permission(self, session_id, tool_call, options, **_kwargs):
         from acp import schema
-        call = {'title': getattr(tool_call, 'title', None) or '', 'kind': getattr(tool_call, 'kind', None) or '',
-                'input': getattr(tool_call, 'raw_input', None)}
         call_id = getattr(tool_call, 'tool_call_id', None)
+        call = {'id': call_id, 'title': getattr(tool_call, 'title', None) or '', 'kind': getattr(tool_call, 'kind', None) or '',
+                'input': getattr(tool_call, 'raw_input', None)}
         if call_id in self._calls:
             # #1475: a permission request updates a call the agent already reported; what it reported
             # then (title, kind, input, ``_meta``) goes with it.  The request's own fields stay as sent: a
@@ -221,7 +221,7 @@ class _Client:
         chosen = _option(options or (), ALLOW_ONCE if allowed else REJECT_ONCE)
         # The record names the call as the agent reported it when the request itself carried no title.
         title = call['title'] or (call.get('reported') or {}).get('title') or ''
-        self._turn.decisions.append({'title': title, 'input': call['input'], 'allowed': allowed and chosen is not None,
+        self._turn.decisions.append({'id': call_id, 'title': title, 'input': call['input'], 'allowed': allowed and chosen is not None,
                                      'selected': getattr(chosen, 'kind', None) or 'cancelled'})
         if chosen is None:
             return schema.RequestPermissionResponse(outcome=schema.DeniedOutcome(outcome='cancelled'))

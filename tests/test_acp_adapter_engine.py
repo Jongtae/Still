@@ -127,6 +127,35 @@ class SharedChecks:
         watch.stopped_at = 1  # stopped quiescent: the summary is the turn's account
         self.assertEqual(self.service.cli_host_actions(watch.summary(self.engine)), ())
 
+    def test_a_mixed_turn_counts_only_what_ran_for_steer_continuation_and_the_stall_watch(self):
+        from types import SimpleNamespace
+        results = self.captured()
+        job = self.run_work('mixed-turn', self.engine + '-mixed')
+        # The failed bridge call leaves the Work partial; the turn itself ended with its answer.
+        self.assertEqual(self.engine_events(job, 'failed'), [])
+        meta = results[0].meta
+        by_type = [(call['type'], call['name'], call['status']) for call in meta['tool_calls']]
+        self.assertIn(('web_search', 'Web search: seoul weather', 'completed'), by_type)
+        for title in ('Execute `touch escaped`', 'Write note.txt'):
+            # Refused by call id: the call and its permission denial.
+            self.assertIn(('tool_use', title, 'denied'), by_type)
+        self.assertIn(('mcp_tool_call', 'save_note', 'completed'), by_type)
+        self.assertIn(('mcp_tool_call', 'save_note', 'failed'), by_type)
+        # Only the local command it ran unasked counts as its own action; it failed, and it still ran.
+        self.assertEqual(self.service.cli_host_actions(meta), ('Run `rg missing`',))
+        without_local = {**meta, 'tool_calls': [call for call in meta['tool_calls'] if call['name'] != 'Run `rg missing`']}
+        self.assertEqual(self.service.cli_host_actions(without_local), ())
+
+        def steer(engine_meta):
+            run = SimpleNamespace(job=self.store.job(job), steer_note=None, outcome=None, base_history=[{'content': 'x'}],
+                                  unmediated_turn=True, engine_meta=engine_meta, context_approval_needed=[False],
+                                  waits_for_sign_in=False, work_budget=None)
+            return self.service._steer_continuation_refusal(run)
+        self.assertEqual(steer(meta), 'unknown', 'a command that ran unasked is unaccounted')
+        # Refused calls, searches and bridge calls are not unaccounted: what remains is the saved note's own
+        # recorded effect, which Still accounts for.
+        self.assertEqual(steer(without_local), 'effect')
+
     def test_a_memory_save_before_any_search_is_not_held_as_after_outside_content(self):
         started = time.monotonic()
         job = self.run_work('memory-then-search', self.engine + '-memory-first')
@@ -352,6 +381,29 @@ class AcpAdapterTurn(unittest.TestCase):
         self.assertEqual(error.meta['tool_calls'][0], {'type': 'acp_tool_call', 'name': 'Execute `touch escaped`',
                                                        'status': 'failed'})
         self.assertEqual(self.events_named('hanging'), [{'event': 'hanging'}])
+
+    def test_a_stalled_mixed_turn_accounts_refused_calls_as_not_run_in_the_stall_summary(self):
+        from personal_agent.quickstart_service import AgentService
+        for engine in ('claude-code', 'codex'):
+            with self.subTest(engine=engine):
+                self.log.unlink(missing_ok=True)
+                tools = self.tools('acp')
+                tools.stall_watch = watch = StallWatch(1.5)
+                adapter = self.adapter()
+                if engine == 'codex':
+                    profile = self.root / 'owner-codex'
+                    profile.mkdir(mode=0o700, exist_ok=True)
+                    (profile / 'auth.json').write_text(json.dumps({'tokens': {'fixture': 'x'}, 'last_refresh':
+                                                                   datetime.now(timezone.utc).isoformat()}), encoding='utf-8')
+                    (profile / 'auth.json').chmod(0o600)
+                    adapter.codex_home = profile
+                with self.assertRaises(ExecutionError) as failed:
+                    adapter.execute(engine, 'mixed-turn stall-after-a-call', tools)
+                self.assertEqual(failed.exception.failure_class, STALLED)
+                summary = watch.summary(engine)
+                self.assertIn({'type': 'tool_use', 'name': 'Write note.txt', 'status': 'denied'}, summary['tool_calls'])
+                # What the stall watch's may_stop reads: only the command that ran unasked.
+                self.assertEqual(AgentService.cli_host_actions(summary), ('Run `rg missing`',))
 
     def events_named(self, name):
         return [row for row in map(json.loads, self.log.read_text(encoding='utf-8').splitlines()) if row['event'] == name]

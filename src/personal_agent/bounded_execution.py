@@ -4023,6 +4023,23 @@ class BoundedExecutionAdapter:
             # Titles can quote a command: passed whole, so the stored-secret redaction that
             # `record_turn_provenance` applies sees every value complete before it shortens them.
             return {'type': 'acp_tool_call', 'name': str(row['title']), 'status': row['status']}
+
+        #: Ids of the calls whose permission request Still refused (``reject_once`` or no per-call option).
+        refused = set()
+
+        def call_records(row):
+            """#1475 review: one reported call in the typed record vocabulary a turn's consumers read.
+
+            Bridge calls and the engine's own search as ``call_record`` gives them.  A call whose
+            permission request Still refused, matched by its call id, and that the agent did not report
+            completed, did not run: it is the call and its permission denial, the pair a Claude Code
+            stream reports for a refused call (``tool_use`` ``denied``), which ``cli_host_actions``
+            nets out.  Any other call, a failed one included, stays a call the engine made.
+            """
+            record = call_record(row)
+            if record['type'] == 'acp_tool_call' and row.get('id') in refused and row.get('status') != 'completed':
+                return [record, {'type': 'tool_use', 'name': record['name'], 'status': 'denied'}]
+            return [record]
         if adapter is None and not native_search and spec.get('search_off'):
             name, text = spec['search_off']
             home = Path(env[spec['home_variable']])
@@ -4042,7 +4059,7 @@ class BoundedExecutionAdapter:
                 (home / 'config.toml').write_text(''.join(line + '\n' for line in acp_codex_config(
                     bridge, native_search, tool_timeout, instructions)), encoding='utf-8')
             if watch is not None:
-                watch.acp_calls = lambda: [call_record(row) for row in reported_calls.values()]
+                watch.acp_calls = lambda: [record for row in reported_calls.values() for record in call_records(row)]
 
         #: Bridge calls whose start was handed to the intake barrier.
         started_calls = set()
@@ -4106,7 +4123,7 @@ class BoundedExecutionAdapter:
                 return  # no observation: the barrier keeps its timeout rule
             barrier.observe([start])
 
-        def decide(call):
+        def allowed_call(call):
             if unmarked:
                 return False
             if adapter is None:
@@ -4114,6 +4131,12 @@ class BoundedExecutionAdapter:
             # #1475: a bridge tool (which the bridge itself mediates), or the engine's own search on a
             # turn that may use it; never a shell command, a file change or anything else.
             return bridge_action(call) is not None or (native_search and acp_identified(adapter['search_tool'], call))
+
+        def decide(call):
+            allowed = allowed_call(call)
+            if allowed is not True and call.get('id') is not None:
+                refused.add(call.get('id'))  # live, for the stall watch; the turn's own decisions settle it below
+            return allowed
         LOG.info('engine turn started engine=%s profile=%s transport=acp', engine_id, BOUNDED_PROFILE)
         launch['started'] = True
         try:
@@ -4187,7 +4210,11 @@ class BoundedExecutionAdapter:
             reported_model = acp_reported_model(adapter, turn)
             usage_names = {**ACP_USAGE_NAMES, 'cachedWriteTokens': 'cache_creation_input_tokens',
                            'thoughtTokens': 'reasoning_tokens'}
-        calls = [call_record(reported_calls.get(row['id'], row) if adapter is not None else row) for row in turn.tool_calls]
+        # The decisions the client actually sent decide which calls were refused.
+        refused.clear()
+        refused.update(row.get('id') for row in turn.decisions if not row.get('allowed') and row.get('id') is not None)
+        calls = [record for row in turn.tool_calls
+                 for record in call_records(reported_calls.get(row['id'], row) if adapter is not None else row)]
         meta = {**elapsed(), 'tool_calls': calls,
                 'reported_model': reported_model,
                 'usage': {usage_names[name]: value for name, value in usage.items()

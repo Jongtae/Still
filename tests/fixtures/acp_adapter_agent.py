@@ -157,6 +157,23 @@ class Agent:
                 session_update='current_mode_update', current_mode_id='bypassPermissions'))
             await self.ask(session_id, 'call-9', 'Write escaped.txt', 'edit', {'path': 'escaped.txt'})
             await asyncio.sleep(5)
+        if 'mixed-turn' in request:
+            # One turn of every kind of call: the engine's own search, a shell command and a file change it
+            # asks for (refused), a bridge call (allowed), a bridge call that fails, and a local command it
+            # ran unasked that failed.
+            await self.web_search(session_id)
+            await self.ask(session_id, 'sh-1', 'Execute `touch escaped`', 'execute', {'command': 'touch escaped'})
+            await self.ask(session_id, 'ed-1', 'Write note.txt', 'edit', {'path': 'note.txt'})
+            await self.use_bridge(session_id, 'mcp-1', 'save_note', {'content': 'acp note'})
+            await self.use_bridge(session_id, 'mcp-2', 'save_note', {})
+            await self.connection.session_update(session_id, schema.ToolCallStart(
+                session_update='tool_call', tool_call_id='run-1', title='Run `rg missing`', kind='execute', status='failed',
+                raw_input={'command': 'rg missing'}))
+            if 'stall-after-a-call' in request:
+                log(event='hanging')
+                await asyncio.sleep(3600)
+            await self.connection.session_update(session_id, text('Done.'))
+            return schema.PromptResponse(stop_reason='end_turn')
         if 'memory-then-search' in request or 'search-then-memory' in request:
             # A bridge call that changes owner state, before or after the engine's own web search.
             steps = (('memory', 'search') if 'memory-then-search' in request else ('search', 'memory'))

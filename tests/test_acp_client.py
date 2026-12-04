@@ -54,12 +54,12 @@ class AcpClientTurn(unittest.TestCase):
         seen = []
         turn = self.turn('use the tool', decide=lambda call: seen.append(call) or True)
         # #1475: with what the agent reported about the call before it asked.
-        self.assertEqual(seen, [{'title': 'probe__write', 'kind': 'other', 'input': {'path': 'note.txt', 'text': 'hi'},
+        self.assertEqual(seen, [{'id': 'call-1', 'title': 'probe__write', 'kind': 'other', 'input': {'path': 'note.txt', 'text': 'hi'},
                                  'reported': {'id': 'call-1', 'title': 'probe__write', 'status': 'pending', 'kind': '',
                                               'output': None, 'input': None, 'meta': {}}}])
         self.assertEqual(self.events('permission'), [{'event': 'permission', 'outcome': 'selected', 'option': 'allow-once'}])
         self.assertEqual(len(self.events('tool_ran')), 1)
-        self.assertEqual(turn.decisions, [{'title': 'probe__write', 'input': {'path': 'note.txt', 'text': 'hi'},
+        self.assertEqual(turn.decisions, [{'id': 'call-1', 'title': 'probe__write', 'input': {'path': 'note.txt', 'text': 'hi'},
                                            'allowed': True, 'selected': 'allow_once'}])
         self.assertEqual(turn.tool_calls, [{'id': 'call-1', 'title': 'probe__write', 'status': 'completed', 'kind': '', 'output': None}])
         self.assertTrue(turn.text.endswith('ran'))

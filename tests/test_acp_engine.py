@@ -112,7 +112,11 @@ class AcpEngineWork(unittest.TestCase):
         # for the refused request too, in the decisions and in the engine's own tool-call list.
         stored = json.dumps(provenance, ensure_ascii=False)
         self.assertNotIn(SECRET, stored)
-        self.assertEqual([call['name'] for call in provenance['tool_calls']], ['Execute `touch escaped [redacted]', 'save_note'])
+        # #1475 review: the refused command is the call and its permission denial, which net out as not run.
+        self.assertEqual([(call['type'], call['name']) for call in provenance['tool_calls']],
+                         [('acp_tool_call', 'Execute `touch escaped [redacted]'), ('tool_use', 'Execute `touch escaped [redacted]'),
+                          ('mcp_tool_call', 'save_note')])
+        self.assertEqual(self.service.cli_host_actions({**provenance, 'stream_tail': ['result']}), ())
         self.assertNotIn(SECRET, json.dumps([event['trace'] for event in self.store.task_events(job)], ensure_ascii=False))
 
     def test_a_turn_that_used_a_tool_and_then_said_nothing_is_not_answered_with_its_narration(self):
