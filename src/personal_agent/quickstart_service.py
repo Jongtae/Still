@@ -10494,7 +10494,8 @@ class AgentService:
         with self.store.db() as db:
             piece = db.execute("SELECT 1 FROM preparations WHERE created_from=? AND origin=? AND state=?",
                                (job['id'], prep.ORIGIN_LINE_PIECE, prep.STATE_SCHEDULED)).fetchone()
-        return '' if piece else 'Remaining work is pending. The recorded dispatch receipts are retained.'
+        # #1492: the owner reads this line in their own language, not Still's internal wording.
+        return '' if piece else msg('effects.pending_retained')
 
     def can_resume_effect(self, work_id, _checkpoint):
         """Only replay-fenced dispatches can carry an interrupted Work forward."""

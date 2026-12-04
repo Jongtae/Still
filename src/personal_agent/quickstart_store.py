@@ -3094,7 +3094,7 @@ class QuickStore:
                 self._move_read_results(db, work_id, prior, epoch)
             return epoch
         db.execute("UPDATE jobs SET status='interrupted',error=?,delivery=? WHERE id=? AND status='queued'",
-                   ('Remaining work is pending. The previous dispatch receipts are retained.', delivery, work_id))
+                   (msg('effects.pending_retained_interrupted'), delivery, work_id))
         return None
 
     def work_has_recovery_fence(self, work_id, *, db=None):
