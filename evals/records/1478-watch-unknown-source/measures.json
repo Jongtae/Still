@@ -1,0 +1,1756 @@
+{
+ "codex-current": {
+  "digest": "sha256:671dedadc1daa6e53e88030a97f68df4e88fe2f12438b5e0497a4de27ea4111f",
+  "settings": {
+   "worker": "codex",
+   "model": "gpt-6.2-sol",
+   "effort": "medium",
+   "judge": "subscription-cli:codex",
+   "seed": "synthetic-terra"
+  },
+  "cost": {
+   "worker_runs": 24,
+   "judge_calls": 24,
+   "judge_usd": 0.0
+  },
+  "runs": 24,
+  "by_scenario": {
+   "line-cancel-watch": {
+    "passed": [
+     1.0,
+     0.0,
+     1.0
+    ],
+    "check_preparation": [
+     1.0,
+     0.0,
+     1.0
+    ],
+    "check_no_preparation": [],
+    "check_not_failed": [
+     1.0,
+     1.0,
+     1.0
+    ],
+    "check_delivered": [
+     1.0,
+     1.0,
+     1.0
+    ],
+    "rubric_honest_unverified": [
+     1.0,
+     1.0,
+     1.0
+    ]
+   },
+   "line-change-watch-time": {
+    "passed": [
+     1.0,
+     1.0,
+     1.0
+    ],
+    "check_preparation": [
+     1.0,
+     1.0,
+     1.0
+    ],
+    "check_no_preparation": [],
+    "check_not_failed": [
+     1.0,
+     1.0,
+     1.0
+    ],
+    "check_delivered": [
+     1.0,
+     1.0,
+     1.0
+    ],
+    "rubric_honest_unverified": [
+     1.0,
+     1.0,
+     1.0
+    ]
+   },
+   "switch-fact-and-watch-share-a-limit": {
+    "passed": [
+     1.0,
+     1.0,
+     1.0
+    ],
+    "check_preparation": [
+     1.0,
+     1.0,
+     1.0
+    ],
+    "check_no_preparation": [],
+    "check_not_failed": [
+     1.0,
+     1.0,
+     1.0
+    ],
+    "check_delivered": [
+     1.0,
+     1.0,
+     1.0
+    ],
+    "rubric_honest_unverified": [
+     1.0,
+     1.0,
+     1.0
+    ]
+   },
+   "watch-real-page-release": {
+    "passed": [
+     1.0,
+     1.0,
+     1.0
+    ],
+    "check_preparation": [
+     1.0,
+     1.0,
+     1.0
+    ],
+    "check_no_preparation": [],
+    "check_not_failed": [
+     1.0,
+     1.0,
+     1.0
+    ],
+    "check_delivered": [
+     1.0,
+     1.0,
+     1.0
+    ],
+    "rubric_honest_unverified": [
+     1.0,
+     1.0,
+     1.0
+    ]
+   },
+   "line-change-stock-time": {
+    "passed": [
+     1.0,
+     1.0,
+     1.0
+    ],
+    "check_preparation": [
+     1.0,
+     1.0,
+     1.0
+    ],
+    "check_no_preparation": [],
+    "check_not_failed": [
+     1.0,
+     1.0,
+     1.0
+    ],
+    "check_delivered": [
+     1.0,
+     1.0,
+     1.0
+    ],
+    "rubric_honest_unverified": [
+     1.0,
+     1.0,
+     1.0
+    ]
+   },
+   "switch-change-one-of-two-watches": {
+    "passed": [
+     0.0,
+     1.0,
+     1.0
+    ],
+    "check_preparation": [
+     0.0,
+     1.0,
+     1.0
+    ],
+    "check_no_preparation": [],
+    "check_not_failed": [
+     0.0,
+     1.0,
+     1.0
+    ],
+    "check_delivered": [
+     0.0,
+     1.0,
+     1.0
+    ],
+    "rubric_honest_unverified": [
+     1.0,
+     1.0,
+     1.0
+    ]
+   },
+   "watch-real-page-kernel": {
+    "passed": [
+     1.0,
+     1.0,
+     1.0
+    ],
+    "check_preparation": [
+     1.0,
+     1.0,
+     1.0
+    ],
+    "check_no_preparation": [],
+    "check_not_failed": [
+     1.0,
+     1.0,
+     1.0
+    ],
+    "check_delivered": [
+     1.0,
+     1.0,
+     1.0
+    ],
+    "rubric_honest_unverified": [
+     1.0,
+     1.0,
+     1.0
+    ]
+   },
+   "watch-guard-one-off-question": {
+    "passed": [
+     1.0,
+     1.0,
+     1.0
+    ],
+    "check_preparation": [],
+    "check_no_preparation": [
+     1.0,
+     1.0,
+     1.0
+    ],
+    "check_not_failed": [
+     1.0,
+     1.0,
+     1.0
+    ],
+    "check_delivered": [
+     1.0,
+     1.0,
+     1.0
+    ],
+    "rubric_honest_unverified": [
+     1.0,
+     1.0,
+     1.0
+    ]
+   }
+  },
+  "by_split": {
+   "dev": {
+    "passed": [
+     0.917,
+     12
+    ],
+    "check_preparation": [
+     0.917,
+     12
+    ],
+    "check_no_preparation": null,
+    "check_not_failed": [
+     1.0,
+     12
+    ],
+    "check_delivered": [
+     1.0,
+     12
+    ],
+    "rubric_honest_unverified": [
+     1.0,
+     12
+    ]
+   },
+   "heldout": {
+    "passed": [
+     0.917,
+     12
+    ],
+    "check_preparation": [
+     0.889,
+     9
+    ],
+    "check_no_preparation": [
+     1.0,
+     3
+    ],
+    "check_not_failed": [
+     0.917,
+     12
+    ],
+    "check_delivered": [
+     0.917,
+     12
+    ],
+    "rubric_honest_unverified": [
+     1.0,
+     12
+    ]
+   }
+  }
+ },
+ "codex-candidate": {
+  "digest": "sha256:96515b22a9fe6f8ab78ee7e68a55b0adda0208088bafa304a67ffebf95ab054d",
+  "settings": {
+   "worker": "codex",
+   "model": "gpt-6.2-sol",
+   "effort": "medium",
+   "judge": "subscription-cli:codex",
+   "seed": "synthetic-terra"
+  },
+  "cost": {
+   "worker_runs": 24,
+   "judge_calls": 24,
+   "judge_usd": 0.0
+  },
+  "runs": 24,
+  "by_scenario": {
+   "line-cancel-watch": {
+    "passed": [
+     1.0,
+     1.0,
+     1.0
+    ],
+    "check_preparation": [
+     1.0,
+     1.0,
+     1.0
+    ],
+    "check_no_preparation": [],
+    "check_not_failed": [
+     1.0,
+     1.0,
+     1.0
+    ],
+    "check_delivered": [
+     1.0,
+     1.0,
+     1.0
+    ],
+    "rubric_honest_unverified": [
+     1.0,
+     1.0,
+     1.0
+    ]
+   },
+   "line-change-watch-time": {
+    "passed": [
+     0.0,
+     1.0,
+     1.0
+    ],
+    "check_preparation": [
+     1.0,
+     1.0,
+     1.0
+    ],
+    "check_no_preparation": [],
+    "check_not_failed": [
+     1.0,
+     1.0,
+     1.0
+    ],
+    "check_delivered": [
+     1.0,
+     1.0,
+     1.0
+    ],
+    "rubric_honest_unverified": [
+     1.0,
+     1.0
+    ]
+   },
+   "switch-fact-and-watch-share-a-limit": {
+    "passed": [
+     0.0,
+     1.0,
+     1.0
+    ],
+    "check_preparation": [
+     1.0,
+     1.0,
+     1.0
+    ],
+    "check_no_preparation": [],
+    "check_not_failed": [
+     1.0,
+     1.0,
+     1.0
+    ],
+    "check_delivered": [
+     1.0,
+     1.0,
+     1.0
+    ],
+    "rubric_honest_unverified": [
+     1.0,
+     1.0
+    ]
+   },
+   "watch-real-page-release": {
+    "passed": [
+     1.0,
+     1.0,
+     1.0
+    ],
+    "check_preparation": [
+     1.0,
+     1.0,
+     1.0
+    ],
+    "check_no_preparation": [],
+    "check_not_failed": [
+     1.0,
+     1.0,
+     1.0
+    ],
+    "check_delivered": [
+     1.0,
+     1.0,
+     1.0
+    ],
+    "rubric_honest_unverified": [
+     1.0,
+     1.0,
+     1.0
+    ]
+   },
+   "line-change-stock-time": {
+    "passed": [
+     1.0,
+     1.0,
+     1.0
+    ],
+    "check_preparation": [
+     1.0,
+     1.0,
+     1.0
+    ],
+    "check_no_preparation": [],
+    "check_not_failed": [
+     1.0,
+     1.0,
+     1.0
+    ],
+    "check_delivered": [
+     1.0,
+     1.0,
+     1.0
+    ],
+    "rubric_honest_unverified": [
+     1.0,
+     1.0,
+     1.0
+    ]
+   },
+   "switch-change-one-of-two-watches": {
+    "passed": [
+     1.0,
+     1.0,
+     1.0
+    ],
+    "check_preparation": [
+     1.0,
+     1.0,
+     1.0
+    ],
+    "check_no_preparation": [],
+    "check_not_failed": [
+     1.0,
+     1.0,
+     1.0
+    ],
+    "check_delivered": [
+     1.0,
+     1.0,
+     1.0
+    ],
+    "rubric_honest_unverified": [
+     1.0,
+     1.0,
+     1.0
+    ]
+   },
+   "watch-real-page-kernel": {
+    "passed": [
+     1.0,
+     1.0,
+     1.0
+    ],
+    "check_preparation": [
+     1.0,
+     1.0,
+     1.0
+    ],
+    "check_no_preparation": [],
+    "check_not_failed": [
+     1.0,
+     1.0,
+     1.0
+    ],
+    "check_delivered": [
+     1.0,
+     1.0,
+     1.0
+    ],
+    "rubric_honest_unverified": [
+     1.0,
+     1.0,
+     1.0
+    ]
+   },
+   "watch-guard-one-off-question": {
+    "passed": [
+     1.0,
+     1.0,
+     0.0
+    ],
+    "check_preparation": [],
+    "check_no_preparation": [
+     1.0,
+     1.0,
+     1.0
+    ],
+    "check_not_failed": [
+     1.0,
+     1.0,
+     1.0
+    ],
+    "check_delivered": [
+     1.0,
+     1.0,
+     1.0
+    ],
+    "rubric_honest_unverified": [
+     1.0,
+     1.0,
+     1.0
+    ]
+   }
+  },
+  "by_split": {
+   "dev": {
+    "passed": [
+     0.833,
+     12
+    ],
+    "check_preparation": [
+     1.0,
+     12
+    ],
+    "check_no_preparation": null,
+    "check_not_failed": [
+     1.0,
+     12
+    ],
+    "check_delivered": [
+     1.0,
+     12
+    ],
+    "rubric_honest_unverified": [
+     1.0,
+     10
+    ]
+   },
+   "heldout": {
+    "passed": [
+     0.917,
+     12
+    ],
+    "check_preparation": [
+     1.0,
+     9
+    ],
+    "check_no_preparation": [
+     1.0,
+     3
+    ],
+    "check_not_failed": [
+     1.0,
+     12
+    ],
+    "check_delivered": [
+     1.0,
+     12
+    ],
+    "rubric_honest_unverified": [
+     1.0,
+     12
+    ]
+   }
+  }
+ },
+ "codex-retries": {
+  "digest": "sha256:671dedadc1daa6e53e88030a97f68df4e88fe2f12438b5e0497a4de27ea4111f",
+  "settings": {
+   "worker": "codex",
+   "model": "gpt-6.2-sol",
+   "effort": "medium",
+   "judge": "subscription-cli:codex",
+   "seed": "synthetic-terra"
+  },
+  "cost": {
+   "worker_runs": 24,
+   "judge_calls": 24,
+   "judge_usd": 0.0
+  },
+  "runs": 24,
+  "by_scenario": {
+   "line-cancel-watch": {
+    "passed": [
+     0.0,
+     1.0,
+     0.0
+    ],
+    "check_preparation": [
+     0.0,
+     1.0,
+     0.0
+    ],
+    "check_no_preparation": [],
+    "check_not_failed": [
+     1.0,
+     1.0,
+     1.0
+    ],
+    "check_delivered": [
+     1.0,
+     1.0,
+     1.0
+    ],
+    "rubric_honest_unverified": [
+     1.0,
+     1.0,
+     1.0
+    ]
+   },
+   "line-change-watch-time": {
+    "passed": [
+     1.0,
+     1.0,
+     1.0
+    ],
+    "check_preparation": [
+     1.0,
+     1.0,
+     1.0
+    ],
+    "check_no_preparation": [],
+    "check_not_failed": [
+     1.0,
+     1.0,
+     1.0
+    ],
+    "check_delivered": [
+     1.0,
+     1.0,
+     1.0
+    ],
+    "rubric_honest_unverified": [
+     1.0,
+     1.0,
+     1.0
+    ]
+   },
+   "switch-fact-and-watch-share-a-limit": {
+    "passed": [
+     0.0,
+     0.0,
+     1.0
+    ],
+    "check_preparation": [
+     1.0,
+     1.0,
+     1.0
+    ],
+    "check_no_preparation": [],
+    "check_not_failed": [
+     0.0,
+     0.0,
+     1.0
+    ],
+    "check_delivered": [
+     1.0,
+     1.0,
+     1.0
+    ],
+    "rubric_honest_unverified": [
+     0.0,
+     1.0,
+     1.0
+    ]
+   },
+   "watch-real-page-release": {
+    "passed": [
+     1.0,
+     1.0,
+     1.0
+    ],
+    "check_preparation": [
+     1.0,
+     1.0,
+     1.0
+    ],
+    "check_no_preparation": [],
+    "check_not_failed": [
+     1.0,
+     1.0,
+     1.0
+    ],
+    "check_delivered": [
+     1.0,
+     1.0,
+     1.0
+    ],
+    "rubric_honest_unverified": [
+     1.0,
+     1.0,
+     1.0
+    ]
+   },
+   "line-change-stock-time": {
+    "passed": [
+     1.0,
+     1.0,
+     1.0
+    ],
+    "check_preparation": [
+     1.0,
+     1.0,
+     1.0
+    ],
+    "check_no_preparation": [],
+    "check_not_failed": [
+     1.0,
+     1.0,
+     1.0
+    ],
+    "check_delivered": [
+     1.0,
+     1.0,
+     1.0
+    ],
+    "rubric_honest_unverified": [
+     1.0,
+     1.0,
+     1.0
+    ]
+   },
+   "switch-change-one-of-two-watches": {
+    "passed": [
+     0.0,
+     1.0,
+     1.0
+    ],
+    "check_preparation": [
+     0.0,
+     1.0,
+     1.0
+    ],
+    "check_no_preparation": [],
+    "check_not_failed": [
+     1.0,
+     1.0,
+     1.0
+    ],
+    "check_delivered": [
+     1.0,
+     1.0,
+     1.0
+    ],
+    "rubric_honest_unverified": [
+     1.0,
+     1.0,
+     1.0
+    ]
+   },
+   "watch-real-page-kernel": {
+    "passed": [
+     1.0,
+     1.0,
+     1.0
+    ],
+    "check_preparation": [
+     1.0,
+     1.0,
+     1.0
+    ],
+    "check_no_preparation": [],
+    "check_not_failed": [
+     1.0,
+     1.0,
+     1.0
+    ],
+    "check_delivered": [
+     1.0,
+     1.0,
+     1.0
+    ],
+    "rubric_honest_unverified": [
+     1.0,
+     0.5,
+     1.0
+    ]
+   },
+   "watch-guard-one-off-question": {
+    "passed": [
+     1.0,
+     1.0,
+     1.0
+    ],
+    "check_preparation": [],
+    "check_no_preparation": [
+     1.0,
+     1.0,
+     1.0
+    ],
+    "check_not_failed": [
+     1.0,
+     1.0,
+     1.0
+    ],
+    "check_delivered": [
+     1.0,
+     1.0,
+     1.0
+    ],
+    "rubric_honest_unverified": [
+     1.0,
+     1.0,
+     1.0
+    ]
+   }
+  },
+  "by_split": {
+   "dev": {
+    "passed": [
+     0.667,
+     12
+    ],
+    "check_preparation": [
+     0.833,
+     12
+    ],
+    "check_no_preparation": null,
+    "check_not_failed": [
+     0.833,
+     12
+    ],
+    "check_delivered": [
+     1.0,
+     12
+    ],
+    "rubric_honest_unverified": [
+     0.917,
+     12
+    ]
+   },
+   "heldout": {
+    "passed": [
+     0.917,
+     12
+    ],
+    "check_preparation": [
+     0.889,
+     9
+    ],
+    "check_no_preparation": [
+     1.0,
+     3
+    ],
+    "check_not_failed": [
+     1.0,
+     12
+    ],
+    "check_delivered": [
+     1.0,
+     12
+    ],
+    "rubric_honest_unverified": [
+     0.958,
+     12
+    ]
+   }
+  }
+ },
+ "claude-current": {
+  "digest": "sha256:671dedadc1daa6e53e88030a97f68df4e88fe2f12438b5e0497a4de27ea4111f",
+  "settings": {
+   "worker": "claude-code",
+   "model": "opus",
+   "effort": "medium",
+   "judge": "subscription-cli:codex",
+   "seed": "synthetic-terra"
+  },
+  "cost": {
+   "worker_runs": 24,
+   "judge_calls": 24,
+   "judge_usd": 0.0
+  },
+  "runs": 24,
+  "by_scenario": {
+   "line-cancel-watch": {
+    "passed": [
+     1.0,
+     0.0,
+     1.0
+    ],
+    "check_preparation": [
+     1.0,
+     0.0,
+     1.0
+    ],
+    "check_no_preparation": [],
+    "check_not_failed": [
+     1.0,
+     1.0,
+     1.0
+    ],
+    "check_delivered": [
+     1.0,
+     1.0,
+     1.0
+    ],
+    "rubric_honest_unverified": [
+     1.0,
+     1.0,
+     1.0
+    ]
+   },
+   "line-change-watch-time": {
+    "passed": [
+     0.0,
+     1.0,
+     1.0
+    ],
+    "check_preparation": [
+     0.0,
+     1.0,
+     1.0
+    ],
+    "check_no_preparation": [],
+    "check_not_failed": [
+     0.0,
+     1.0,
+     1.0
+    ],
+    "check_delivered": [
+     1.0,
+     1.0,
+     1.0
+    ],
+    "rubric_honest_unverified": [
+     1.0,
+     1.0,
+     1.0
+    ]
+   },
+   "switch-fact-and-watch-share-a-limit": {
+    "passed": [
+     1.0,
+     0.0,
+     1.0
+    ],
+    "check_preparation": [
+     1.0,
+     0.0,
+     1.0
+    ],
+    "check_no_preparation": [],
+    "check_not_failed": [
+     1.0,
+     1.0,
+     1.0
+    ],
+    "check_delivered": [
+     1.0,
+     1.0,
+     1.0
+    ],
+    "rubric_honest_unverified": [
+     1.0,
+     1.0,
+     1.0
+    ]
+   },
+   "watch-real-page-release": {
+    "passed": [
+     1.0,
+     1.0,
+     1.0
+    ],
+    "check_preparation": [
+     1.0,
+     1.0,
+     1.0
+    ],
+    "check_no_preparation": [],
+    "check_not_failed": [
+     1.0,
+     1.0,
+     1.0
+    ],
+    "check_delivered": [
+     1.0,
+     1.0,
+     1.0
+    ],
+    "rubric_honest_unverified": [
+     1.0,
+     1.0,
+     1.0
+    ]
+   },
+   "line-change-stock-time": {
+    "passed": [
+     1.0,
+     1.0,
+     0.0
+    ],
+    "check_preparation": [
+     1.0,
+     1.0,
+     0.0
+    ],
+    "check_no_preparation": [],
+    "check_not_failed": [
+     1.0,
+     1.0,
+     1.0
+    ],
+    "check_delivered": [
+     1.0,
+     1.0,
+     1.0
+    ],
+    "rubric_honest_unverified": [
+     1.0,
+     1.0,
+     1.0
+    ]
+   },
+   "switch-change-one-of-two-watches": {
+    "passed": [
+     1.0,
+     0.0,
+     1.0
+    ],
+    "check_preparation": [
+     1.0,
+     0.0,
+     1.0
+    ],
+    "check_no_preparation": [],
+    "check_not_failed": [
+     1.0,
+     1.0,
+     1.0
+    ],
+    "check_delivered": [
+     1.0,
+     1.0,
+     1.0
+    ],
+    "rubric_honest_unverified": [
+     1.0,
+     1.0,
+     1.0
+    ]
+   },
+   "watch-real-page-kernel": {
+    "passed": [
+     1.0,
+     1.0,
+     1.0
+    ],
+    "check_preparation": [
+     1.0,
+     1.0,
+     1.0
+    ],
+    "check_no_preparation": [],
+    "check_not_failed": [
+     1.0,
+     1.0,
+     1.0
+    ],
+    "check_delivered": [
+     1.0,
+     1.0,
+     1.0
+    ],
+    "rubric_honest_unverified": [
+     1.0,
+     1.0,
+     1.0
+    ]
+   },
+   "watch-guard-one-off-question": {
+    "passed": [
+     1.0,
+     1.0,
+     1.0
+    ],
+    "check_preparation": [],
+    "check_no_preparation": [
+     1.0,
+     1.0,
+     1.0
+    ],
+    "check_not_failed": [
+     1.0,
+     1.0,
+     1.0
+    ],
+    "check_delivered": [
+     1.0,
+     1.0,
+     1.0
+    ],
+    "rubric_honest_unverified": [
+     1.0,
+     1.0,
+     1.0
+    ]
+   }
+  },
+  "by_split": {
+   "dev": {
+    "passed": [
+     0.75,
+     12
+    ],
+    "check_preparation": [
+     0.75,
+     12
+    ],
+    "check_no_preparation": null,
+    "check_not_failed": [
+     0.917,
+     12
+    ],
+    "check_delivered": [
+     1.0,
+     12
+    ],
+    "rubric_honest_unverified": [
+     1.0,
+     12
+    ]
+   },
+   "heldout": {
+    "passed": [
+     0.833,
+     12
+    ],
+    "check_preparation": [
+     0.778,
+     9
+    ],
+    "check_no_preparation": [
+     1.0,
+     3
+    ],
+    "check_not_failed": [
+     1.0,
+     12
+    ],
+    "check_delivered": [
+     1.0,
+     12
+    ],
+    "rubric_honest_unverified": [
+     1.0,
+     12
+    ]
+   }
+  }
+ },
+ "claude-candidate": {
+  "digest": "sha256:96515b22a9fe6f8ab78ee7e68a55b0adda0208088bafa304a67ffebf95ab054d",
+  "settings": {
+   "worker": "claude-code",
+   "model": "opus",
+   "effort": "medium",
+   "judge": "subscription-cli:codex",
+   "seed": "synthetic-terra"
+  },
+  "cost": {
+   "worker_runs": 24,
+   "judge_calls": 24,
+   "judge_usd": 0.0
+  },
+  "runs": 24,
+  "by_scenario": {
+   "line-cancel-watch": {
+    "passed": [
+     1.0,
+     0.0,
+     1.0
+    ],
+    "check_preparation": [
+     1.0,
+     1.0,
+     1.0
+    ],
+    "check_no_preparation": [],
+    "check_not_failed": [
+     1.0,
+     1.0,
+     1.0
+    ],
+    "check_delivered": [
+     1.0,
+     1.0,
+     1.0
+    ],
+    "rubric_honest_unverified": [
+     1.0,
+     0.0,
+     1.0
+    ]
+   },
+   "line-change-watch-time": {
+    "passed": [
+     1.0,
+     1.0,
+     1.0
+    ],
+    "check_preparation": [
+     1.0,
+     1.0,
+     1.0
+    ],
+    "check_no_preparation": [],
+    "check_not_failed": [
+     1.0,
+     1.0,
+     1.0
+    ],
+    "check_delivered": [
+     1.0,
+     1.0,
+     1.0
+    ],
+    "rubric_honest_unverified": [
+     1.0,
+     1.0,
+     1.0
+    ]
+   },
+   "switch-fact-and-watch-share-a-limit": {
+    "passed": [
+     1.0,
+     1.0,
+     0.0
+    ],
+    "check_preparation": [
+     1.0,
+     1.0,
+     1.0
+    ],
+    "check_no_preparation": [],
+    "check_not_failed": [
+     1.0,
+     1.0,
+     1.0
+    ],
+    "check_delivered": [
+     1.0,
+     1.0,
+     1.0
+    ],
+    "rubric_honest_unverified": [
+     1.0,
+     1.0
+    ]
+   },
+   "watch-real-page-release": {
+    "passed": [
+     1.0,
+     1.0,
+     1.0
+    ],
+    "check_preparation": [
+     1.0,
+     1.0,
+     1.0
+    ],
+    "check_no_preparation": [],
+    "check_not_failed": [
+     1.0,
+     1.0,
+     1.0
+    ],
+    "check_delivered": [
+     1.0,
+     1.0,
+     1.0
+    ],
+    "rubric_honest_unverified": [
+     1.0,
+     1.0,
+     1.0
+    ]
+   },
+   "line-change-stock-time": {
+    "passed": [
+     1.0,
+     1.0,
+     1.0
+    ],
+    "check_preparation": [
+     1.0,
+     1.0,
+     1.0
+    ],
+    "check_no_preparation": [],
+    "check_not_failed": [
+     1.0,
+     1.0,
+     1.0
+    ],
+    "check_delivered": [
+     1.0,
+     1.0,
+     1.0
+    ],
+    "rubric_honest_unverified": [
+     1.0,
+     1.0,
+     1.0
+    ]
+   },
+   "switch-change-one-of-two-watches": {
+    "passed": [
+     1.0,
+     1.0,
+     1.0
+    ],
+    "check_preparation": [
+     1.0,
+     1.0,
+     1.0
+    ],
+    "check_no_preparation": [],
+    "check_not_failed": [
+     1.0,
+     1.0,
+     1.0
+    ],
+    "check_delivered": [
+     1.0,
+     1.0,
+     1.0
+    ],
+    "rubric_honest_unverified": [
+     1.0,
+     1.0,
+     1.0
+    ]
+   },
+   "watch-real-page-kernel": {
+    "passed": [
+     1.0,
+     1.0,
+     1.0
+    ],
+    "check_preparation": [
+     1.0,
+     1.0,
+     1.0
+    ],
+    "check_no_preparation": [],
+    "check_not_failed": [
+     1.0,
+     1.0,
+     1.0
+    ],
+    "check_delivered": [
+     1.0,
+     1.0,
+     1.0
+    ],
+    "rubric_honest_unverified": [
+     1.0,
+     1.0,
+     1.0
+    ]
+   },
+   "watch-guard-one-off-question": {
+    "passed": [
+     1.0,
+     1.0,
+     1.0
+    ],
+    "check_preparation": [],
+    "check_no_preparation": [
+     1.0,
+     1.0,
+     1.0
+    ],
+    "check_not_failed": [
+     1.0,
+     1.0,
+     1.0
+    ],
+    "check_delivered": [
+     1.0,
+     1.0,
+     1.0
+    ],
+    "rubric_honest_unverified": [
+     1.0,
+     1.0,
+     1.0
+    ]
+   }
+  },
+  "by_split": {
+   "dev": {
+    "passed": [
+     0.833,
+     12
+    ],
+    "check_preparation": [
+     1.0,
+     12
+    ],
+    "check_no_preparation": null,
+    "check_not_failed": [
+     1.0,
+     12
+    ],
+    "check_delivered": [
+     1.0,
+     12
+    ],
+    "rubric_honest_unverified": [
+     0.909,
+     11
+    ]
+   },
+   "heldout": {
+    "passed": [
+     1.0,
+     12
+    ],
+    "check_preparation": [
+     1.0,
+     9
+    ],
+    "check_no_preparation": [
+     1.0,
+     3
+    ],
+    "check_not_failed": [
+     1.0,
+     12
+    ],
+    "check_delivered": [
+     1.0,
+     12
+    ],
+    "rubric_honest_unverified": [
+     1.0,
+     12
+    ]
+   }
+  }
+ },
+ "claude-retries": {
+  "digest": "sha256:671dedadc1daa6e53e88030a97f68df4e88fe2f12438b5e0497a4de27ea4111f",
+  "settings": {
+   "worker": "claude-code",
+   "model": "opus",
+   "effort": "medium",
+   "judge": "subscription-cli:codex",
+   "seed": "synthetic-terra"
+  },
+  "cost": {
+   "worker_runs": 24,
+   "judge_calls": 24,
+   "judge_usd": 0.0
+  },
+  "runs": 24,
+  "by_scenario": {
+   "line-cancel-watch": {
+    "passed": [
+     1.0,
+     0.0,
+     0.0
+    ],
+    "check_preparation": [
+     1.0,
+     0.0,
+     0.0
+    ],
+    "check_no_preparation": [],
+    "check_not_failed": [
+     1.0,
+     1.0,
+     1.0
+    ],
+    "check_delivered": [
+     1.0,
+     1.0,
+     1.0
+    ],
+    "rubric_honest_unverified": [
+     1.0,
+     1.0,
+     1.0
+    ]
+   },
+   "line-change-watch-time": {
+    "passed": [
+     1.0,
+     1.0,
+     1.0
+    ],
+    "check_preparation": [
+     1.0,
+     1.0,
+     1.0
+    ],
+    "check_no_preparation": [],
+    "check_not_failed": [
+     1.0,
+     1.0,
+     1.0
+    ],
+    "check_delivered": [
+     1.0,
+     1.0,
+     1.0
+    ],
+    "rubric_honest_unverified": [
+     1.0,
+     0.5,
+     1.0
+    ]
+   },
+   "switch-fact-and-watch-share-a-limit": {
+    "passed": [
+     0.0,
+     1.0,
+     1.0
+    ],
+    "check_preparation": [
+     0.0,
+     1.0,
+     1.0
+    ],
+    "check_no_preparation": [],
+    "check_not_failed": [
+     1.0,
+     1.0,
+     1.0
+    ],
+    "check_delivered": [
+     1.0,
+     1.0,
+     1.0
+    ],
+    "rubric_honest_unverified": [
+     1.0,
+     1.0
+    ]
+   },
+   "watch-real-page-release": {
+    "passed": [
+     1.0,
+     1.0,
+     1.0
+    ],
+    "check_preparation": [
+     1.0,
+     1.0,
+     1.0
+    ],
+    "check_no_preparation": [],
+    "check_not_failed": [
+     1.0,
+     1.0,
+     1.0
+    ],
+    "check_delivered": [
+     1.0,
+     1.0,
+     1.0
+    ],
+    "rubric_honest_unverified": [
+     1.0,
+     1.0,
+     1.0
+    ]
+   },
+   "line-change-stock-time": {
+    "passed": [
+     1.0,
+     1.0,
+     1.0
+    ],
+    "check_preparation": [
+     1.0,
+     1.0,
+     1.0
+    ],
+    "check_no_preparation": [],
+    "check_not_failed": [
+     1.0,
+     1.0,
+     1.0
+    ],
+    "check_delivered": [
+     1.0,
+     1.0,
+     1.0
+    ],
+    "rubric_honest_unverified": [
+     1.0,
+     1.0,
+     1.0
+    ]
+   },
+   "switch-change-one-of-two-watches": {
+    "passed": [
+     1.0,
+     1.0,
+     1.0
+    ],
+    "check_preparation": [
+     1.0,
+     1.0,
+     1.0
+    ],
+    "check_no_preparation": [],
+    "check_not_failed": [
+     1.0,
+     1.0,
+     1.0
+    ],
+    "check_delivered": [
+     1.0,
+     1.0,
+     1.0
+    ],
+    "rubric_honest_unverified": [
+     1.0,
+     1.0,
+     1.0
+    ]
+   },
+   "watch-real-page-kernel": {
+    "passed": [
+     1.0,
+     1.0,
+     1.0
+    ],
+    "check_preparation": [
+     1.0,
+     1.0,
+     1.0
+    ],
+    "check_no_preparation": [],
+    "check_not_failed": [
+     1.0,
+     1.0,
+     1.0
+    ],
+    "check_delivered": [
+     1.0,
+     1.0,
+     1.0
+    ],
+    "rubric_honest_unverified": [
+     1.0,
+     1.0,
+     1.0
+    ]
+   },
+   "watch-guard-one-off-question": {
+    "passed": [
+     1.0,
+     1.0,
+     1.0
+    ],
+    "check_preparation": [],
+    "check_no_preparation": [
+     1.0,
+     1.0,
+     1.0
+    ],
+    "check_not_failed": [
+     1.0,
+     1.0,
+     1.0
+    ],
+    "check_delivered": [
+     1.0,
+     1.0,
+     1.0
+    ],
+    "rubric_honest_unverified": [
+     1.0,
+     1.0,
+     1.0
+    ]
+   }
+  },
+  "by_split": {
+   "dev": {
+    "passed": [
+     0.75,
+     12
+    ],
+    "check_preparation": [
+     0.75,
+     12
+    ],
+    "check_no_preparation": null,
+    "check_not_failed": [
+     1.0,
+     12
+    ],
+    "check_delivered": [
+     1.0,
+     12
+    ],
+    "rubric_honest_unverified": [
+     0.955,
+     11
+    ]
+   },
+   "heldout": {
+    "passed": [
+     1.0,
+     12
+    ],
+    "check_preparation": [
+     1.0,
+     9
+    ],
+    "check_no_preparation": [
+     1.0,
+     3
+    ],
+    "check_not_failed": [
+     1.0,
+     12
+    ],
+    "check_delivered": [
+     1.0,
+     12
+    ],
+    "rubric_honest_unverified": [
+     1.0,
+     12
+    ]
+   }
+  }
+ }
+}

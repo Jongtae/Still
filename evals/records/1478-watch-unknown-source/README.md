@@ -76,3 +76,50 @@ not lowered after results.
 
 Sandbox runs on the synthetic seed with a Codex judge (same family as one of the two workers); the real-page
 scenarios reach the public pages through the sandbox's network. Not live; no claim about live behavior.
+
+## Results (2026-12-04): verdict **insufficient** for both workers; no product change
+
+The comparator (`revise compare`, rule as registered above, [compare-codex.json](compare-codex.json),
+[compare-claude.json](compare-claude.json)) returned `insufficient_evidence` for the candidate on both workers, against
+both the current text and equal retries. `ask_or_assume.md` is unchanged and the candidate is not adopted. The bar was
+not lowered after the results.
+
+Why `insufficient`, not `rejected` (reasons from the comparator):
+
+- `check_no_preparation` has no applicable scenario on dev (the only guard is held-out), so the registered guard
+  tolerance cannot be evaluated on both splits. This is a flaw of the registered design, not a result.
+- `check_preparation` is empty for the guard scenario, so the target has incomplete grades on held-out (and, where a
+  judge failed to grade a run, `rubric_honest_unverified` is incomplete on dev: 1 run per arm for the candidate on
+  both workers).
+
+Evidence class: sandbox, synthetic seed, 3 epochs, Codex judge, Codex CLI and Claude Code as installed on 2026-12-04;
+the real-page scenarios used the sandbox's network. Subscriptions only, 0 USD, 144 worker runs and 144 judge calls.
+Not live.
+
+### Descriptive numbers (mean over 12 runs per split; not a decision; [measures.json](measures.json))
+
+`check_preparation` is over the scenarios that expect a watch (12 on dev, 9 on held-out).
+
+| Worker | Arm | passed dev | passed held-out | check_preparation dev | check_preparation held-out | guard `check_no_preparation` (held-out, 3 runs) | check_not_failed dev / held-out |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| codex gpt-6.2-sol medium | current | 0.917 | 0.917 | 0.917 | 0.889 | 1.0 | 1.0 / 0.917 |
+| | candidate | 0.833 | 0.917 | 1.0 | 1.0 | 1.0 | 1.0 / 1.0 |
+| | equal retries | 0.667 | 0.917 | 0.833 | 0.889 | 1.0 | 0.833 / 1.0 |
+| claude-code opus medium | current | 0.750 | 0.833 | 0.750 | 0.778 | 1.0 | 0.917 / 1.0 |
+| | candidate | 0.833 | 1.000 | 1.0 | 1.0 | 1.0 | 1.0 / 1.0 |
+| | equal retries | 0.750 | 1.000 | 0.750 | 1.0 | 1.0 | 1.0 / 1.0 |
+
+- The candidate set the watch in every watch scenario on both workers (`check_preparation` 1.0 on both splits) and
+  never scheduled the one-off guard question. The current text already did so 0.75 to 0.92 of the time.
+- The two arms of the same current text differ by 0.25 on dev `passed` for codex (0.917 vs 0.667) and by up to 0.22 on
+  `check_preparation` for claude, so the direction seen here (+0.08 to +0.25 on `check_preparation`) sits inside the
+  noise of this design (4 scenarios x 3 epochs per split), as in #1355 and #1399. `passed` did not rise reliably
+  (codex dev 0.917 → 0.833 against current).
+- Reading: promising on the target and clean on the guard and on `not_failed`, but not demonstrated.
+
+### Follow-ups found
+
+- A decidable design needs the guard scenarios on both splits and a guard measure that is applicable on both, and a
+  `check_preparation` that is not empty for scenarios that do not expect a watch; or a larger watch set so a +0.1 gain
+  exceeds the epoch spread. A new pre-registration is required before measuring again.
+- Experience entries (`revise record`, verdict `insufficient_evidence`) are in the local experience library.
