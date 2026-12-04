@@ -14,6 +14,7 @@ import os
 import subprocess
 import sys
 import tomllib
+from datetime import datetime, timedelta, timezone
 
 import acp
 from acp import schema
@@ -64,7 +65,13 @@ class Agent:
 
     async def new_session(self, cwd, mcp_servers=None, additional_directories=None, **kwargs):
         self.servers = list(mcp_servers or ())
-        log(event='new_session', servers=[server.name for server in self.servers],
+        # #1521: as claude-agent-acp does, ``_meta.claudeCode.options.tools`` is passed through and its absence
+        # means the whole ``claude_code`` preset, ToolSearch included; with ToolSearch available Claude Code
+        # defers every MCP tool, so a bridge tool is not in the model's prompt (its CLI: "Tool search disabled:
+        # ToolSearchTool is not available" otherwise).  This scripted model does not search for a deferred one.
+        tools = ((kwargs.get('claudeCode') or {}).get('options') or {}).get('tools')
+        self.deferred = FLAVOR == 'claude-code' and (tools is None or 'ToolSearch' in tools)
+        log(event='new_session', servers=[server.name for server in self.servers], tools=tools,
             server_env={server.name: {item.name: item.value for item in server.env} for server in self.servers},
             meta=kwargs)
         return schema.NewSessionResponse(session_id='session-1', config_options=self.options())
@@ -183,6 +190,16 @@ class Agent:
                 log(event='hanging')
                 await asyncio.sleep(3600)
             await self.connection.session_update(session_id, text('Done.'))
+            return schema.PromptResponse(stop_reason='end_turn')
+        if 'remind-me' in request:
+            # #1521: a bridge tool that declares an effect, called when it is in the model's prompt.
+            scheduled = None
+            if not self.deferred:
+                scheduled = await self.use_bridge(session_id, 'prep-1', 'schedule_preparation', {
+                    'kind': 'reminder', 'goal': 'Time to leave.',
+                    'due': (datetime.now(timezone.utc) + timedelta(days=1)).isoformat(timespec='seconds')})
+            log(event='schedule', called=not self.deferred, done=scheduled)
+            await self.connection.session_update(session_id, text('I will remind you.' if scheduled else 'No reminder.'))
             return schema.PromptResponse(stop_reason='end_turn')
         if 'memory-then-search' in request or 'search-then-memory' in request:
             # A bridge call that changes owner state, before or after the engine's own web search.

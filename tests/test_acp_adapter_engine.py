@@ -220,6 +220,25 @@ class ClaudeCodeOverAcp(SharedChecks, AcpAdapterWork):
         self.assertIn({'type': 'mcp_tool_call', 'server': 'agentos', 'name': 'save_note', 'status': 'completed'},
                       provenance['tool_calls'])
 
+    def test_its_built_in_tools_are_the_cli_paths_so_an_effect_bridge_tool_is_offered_and_reaches_still(self):
+        """#1521: the adapter's default preset carries ToolSearch, which defers every bridge tool; the
+        session gets the CLI path's ``--tools`` set instead, and a schedule_preparation call goes through
+        the permission request, the bridge and the service's own preparation path."""
+        job = self.run_work('remind-me at nine', 'claude-remind')
+        self.assertEqual(self.engine_events(job, 'failed'), [])
+        [session] = self.events('new_session')
+        self.assertIsNotNone(session['tools'], 'the built-in tool list is given, not left to the preset')
+        self.assertLessEqual(set(session['tools']), {'WebSearch'})
+        self.assertEqual(self.events('schedule'), [{'event': 'schedule', 'called': True, 'done': True}])
+        self.assertEqual([(item['title'], item['option']) for item in self.events('permission')],
+                         [('agentos: schedule_preparation', 'allow-once')])
+        with self.store.db() as db:
+            rows = db.execute('SELECT state, created_from FROM preparations').fetchall()
+        # Still's own path: a proposal the owner's acceptance decides (no judgment AI here to read the request).
+        self.assertEqual([(row['state'], row['created_from']) for row in rows], [('proposed', job)])
+        self.assertIn({'type': 'mcp_tool_call', 'server': 'agentos', 'name': 'schedule_preparation', 'status': 'completed'},
+                      self.store.turn_provenance(job)['tool_calls'])
+
     def test_a_mode_the_agent_does_not_confirm_refuses_the_turn_before_any_prompt(self):
         for self.mode in ('mode-not-confirmed', 'mode-refused'):
             with self.subTest(mode=self.mode):
