@@ -4776,6 +4776,9 @@ class PlanSeesInstalledSkills(unittest.TestCase):
         attempt = orchestration.first()
         self.assertTrue(attempt.planned)
         self.assertIn(lens, attempt.brief())
+        # #1494: the lens shapes the answer as that professional's judgment, the request's items briefly after it.
+        self.assertIn('Lead with the judgment this professional would give the owner now', attempt.brief())
+        self.assertIn('Items the request lists still appear', attempt.brief())
         recorded = [detail for _, detail in self.events if isinstance(detail, dict) and detail.get('attempt') == 1]
         self.assertTrue(recorded)
         self.assertEqual(recorded[0].get('lens'), lens)
