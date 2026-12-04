@@ -175,10 +175,11 @@ class DecisionConfidence:
     """
 
     __slots__ = ('probability', 'provider', 'model', 'observed_model', 'elapsed_seconds',
-                 'route', 'engine', 'model_policy', 'sent', 'destination', 'cloud_profile', 'effort', 'delivery')
+                 'route', 'engine', 'model_policy', 'sent', 'destination', 'cloud_profile', 'effort', 'delivery', 'failure')
 
     def __init__(self, probability=None, *, provider='', model='', observed_model='', elapsed_seconds=None,
-                 route='', engine='', model_policy='', sent=None, destination='', cloud_profile='', effort=None):
+                 route='', engine='', model_policy='', sent=None, destination='', cloud_profile='', effort=None,
+                 failure=''):
         self.probability = probability
         #: #211: a CLI judgment on a cloud provider profile names where it went and which
         #: profile revision; empty on the subscription and for other routes.
@@ -194,6 +195,8 @@ class DecisionConfidence:
         #: #1425: whether the provider received the request (``providers.DELIVERIES``): ``received``
         #: only on response evidence.  None: not known beyond ``sent`` (read as ``unknown`` when sent).
         self.delivery = None
+        # #1502: the fixed failure label of a non-answer, never provider or CLI text.
+        self.failure = failure
 
 
 # NOT_REPORTED (imported from ``providers``) is recorded when a provider/CLI
@@ -327,14 +330,28 @@ class DecisionEngine:
 class UnavailableDecisionEngine(DecisionEngine):
     """No provider: every judgment is explicitly unavailable."""
 
+    def __init__(self, reason='not-configured'):
+        self.reason = reason
+
     def judge(self, context, proposition):
-        return BinaryDecision(OUTCOME_UNAVAILABLE)
+        return BinaryDecision(OUTCOME_UNAVAILABLE, confidence=DecisionConfidence(failure=self.reason, sent=False))
 
     def choose(self, context, candidates, question):
-        return SelectionDecision(OUTCOME_UNAVAILABLE, candidates=candidates)
+        return SelectionDecision(OUTCOME_UNAVAILABLE, candidates=candidates,
+                                 confidence=DecisionConfidence(failure=self.reason, sent=False))
 
     def score(self, context, question, scale=(0, 1)):
-        return ScoreDecision(OUTCOME_UNAVAILABLE, scale=scale)
+        return ScoreDecision(OUTCOME_UNAVAILABLE, scale=scale,
+                             confidence=DecisionConfidence(failure=self.reason, sent=False))
+
+    def choose_many(self, context, candidates, question):
+        return SelectionSetDecision(OUTCOME_UNAVAILABLE, candidates=candidates,
+                                    confidence=DecisionConfidence(engine=MULTI_SELECTION_UNSUPPORTED, sent=False,
+                                                                  failure=self.reason))
+
+    def structured(self, context, question, schema, valid=None):
+        return StructuredDecision(OUTCOME_UNAVAILABLE, confidence=DecisionConfidence(engine=STRUCTURED_UNSUPPORTED,
+                                                                                     sent=False, failure=self.reason))
 
 
 class RoutedDecisionEngine(DecisionEngine):
@@ -682,6 +699,7 @@ class SchemaDecisionEngine(DecisionEngine):
         confidence.elapsed_seconds = round(self.now() - started, 3)
         confidence.sent = bool(sent)
         confidence.delivery = delivery if sent else DELIVERY_NOT_SENT
+        confidence.failure = failure if outcome != OUTCOME_DECIDED else ''
         if self.audit:
             record = audit_record(context, kind, outcome, data, confidence, self.now(), failure, diagnostics)
             # #309 L3: process moments of a CLI judgment, numbers or None only, never content.

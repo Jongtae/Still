@@ -975,6 +975,46 @@ class Fallback(Harness):
         self.assert_default_raw_run(job, 'judgment_unavailable')
         self.assertNotIn(NOTICE_ONCE, row['response'], 'nothing changed: orchestration never worked here')
 
+    def test_an_unavailable_plan_records_why_on_the_row_and_in_the_log(self):
+        # #1502 (live 2026-12-04): every owner-typed Work fell back for six hours and neither the
+        # fallback row nor the log said why.  The route's fixed failure label is now on both.
+        self.service.use_decision_engine(UnavailableDecisionEngine('follow-check-failed:strict-profile-unqualified'))
+        with self.assertLogs('personal_agent.orchestrator', 'WARNING') as logs:
+            job, _row = self.run_work('알려줘')
+        self.assert_default_raw_run(job, 'judgment_unavailable')
+        [(_status, detail)] = self.events(job)
+        self.assertEqual(detail['cause'], 'follow-check-failed:strict-profile-unqualified')
+        self.assertTrue(any('code=judgment_unavailable' in line
+                            and 'cause=follow-check-failed:strict-profile-unqualified' in line
+                            for line in logs.output), logs.output)
+
+    def test_an_engine_without_a_route_names_not_configured(self):
+        job, _row = self.run_work('알려줘')
+        [(_status, detail)] = self.events(job)
+        self.assertEqual(detail['cause'], 'not-configured')
+
+    def test_an_adapter_failure_label_reaches_the_fallback_row(self):
+        from personal_agent.decision import DecisionConfidence
+        self.script([StructuredDecision(OUTCOME_UNAVAILABLE, confidence=DecisionConfidence(failure='usage-limit'))])
+        job, _row = self.run_work('알려줘')
+        [(_status, detail)] = self.events(job)
+        self.assertEqual((detail['code'], detail['cause']), ('judgment_unavailable', 'usage-limit'))
+
+    def test_a_raising_engine_records_the_exception_class_only(self):
+        secret = 'sk-fixture-should-not-leak-1502'
+
+        def structured(context, question, schema):
+            if context.purpose != PURPOSE:
+                return None
+            raise RuntimeError(f'provider said {secret}')
+        self.service.use_decision_engine(FixtureDecisionEngine(structured=structured))
+        with self.assertLogs('personal_agent.orchestrator', 'WARNING') as logs:
+            job, _row = self.run_work('알려줘')
+        [(_status, detail)] = self.events(job)
+        self.assertEqual((detail['code'], detail['cause']), ('judgment_unavailable', 'exception:RuntimeError'))
+        self.assertNotIn(secret, json.dumps(detail))
+        self.assertNotIn(secret, '\n'.join(logs.output))
+
     def test_an_invalid_plan_runs_the_default_with_the_raw_request(self):
         # #1495: an unlisted model is no longer an invalid plan (it runs the worker's default).
         for bad, what in ((plan('not-a-worker', 'x'), 'worker'),):

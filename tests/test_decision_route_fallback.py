@@ -143,6 +143,21 @@ class QualifiedFallback(ServiceFixture):
             row = db.execute("SELECT detail FROM tool_events WHERE job_id=? AND tool='orchestrator' AND status='fallback'",
                              (job,)).fetchone()
         self.assertEqual(json.loads(row['detail'])['code'], 'judgment_unavailable')
+        # #1502: the row names why no route answered, with the failed check's fixed label.
+        self.assertEqual(json.loads(row['detail'])['cause'], 'follow-check-failed:no-qualified-candidate')
+
+    def test_a_route_resolved_for_an_earlier_main_ai_names_that(self):
+        # #1502: a follow route for the previous Main AI is refused while the new one has no check yet.
+        previous = self.qualify_cli('claude-code')
+        self.store.put('decision_route', {**previous, 'mode': MODE_FOLLOW, 'main': previous['engine']})
+        service = self.service_under_test
+        service.save_main_ai_key({'provider': 'openai', 'key': 'sk-fixture-fallback-key'})
+        with mock.patch.object(self.routes, 'follow_main_switched', return_value={'state': 'skipped'}):
+            service.activate_main_ai({'route': 'openai'})
+        engine = self.routes.engine()
+        self.assertIsInstance(engine, UnavailableDecisionEngine)
+        decision = engine.structured(DecisionContext('work-orchestration', facts={}), 'q', {'type': 'object'})
+        self.assertEqual(decision.confidence.failure, 'follow-route-stale')
 
     def test_newest_qualification_wins_and_unavailable_routes_are_skipped(self):
         older = self.qualify_cli('claude-code')
