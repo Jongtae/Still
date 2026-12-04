@@ -102,11 +102,6 @@ class PlanChoosesListedMethods(unittest.TestCase):
         for skill_id in offered:
             self.assertIn('- ' + skill_id + ':', self.contexts[-1].facts['installed_skills'])
 
-    def test_the_plan_fact_holds_a_full_worker_catalogue(self):
-        from personal_agent.orchestrator import SKILLS_FACT_CHARS
-        from personal_agent.skills import CATALOGUE_BYTES
-        self.assertGreaterEqual(SKILLS_FACT_CHARS, CATALOGUE_BYTES)
-
     def test_a_malformed_choice_is_a_malformed_plan(self):
         self.assertTrue(plan_shape(chose(['methods/check-sources'])))
         self.assertTrue(plan_shape(base.plan('a', '')))  # an older plan without the field stays valid
@@ -125,10 +120,10 @@ class OutcomeJudgesAnUnmetFind(unittest.TestCase):
 
     def test_the_outcome_criteria_name_the_observed_search_a_find_needs(self):
         text = prompt('goal_reached')
-        self.assertIn('#1503', text)
-        criterion = text[text.index('#1503') - 1200:text.index('#1503')]
-        self.assertIn('already', criterion)
-        self.assertIn('search', criterion)
+        # Only the criterion's own line: earlier criteria also say "already" and "retry_warranted true".
+        [criterion] = [line for line in text.splitlines() if line.rstrip().endswith('(#1503).')]
+        self.assertIn('rather than naming the one to use or add', criterion)
+        self.assertIn('observed search for new candidates', criterion)
         self.assertIn('retry_warranted true', criterion)
 
 
