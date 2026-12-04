@@ -134,6 +134,12 @@ ACP_ENGINES = {
 #: * ``home_variable``: where the turn's own home is; ``withheld``: variables the bridge must not get;
 #: * ``instructions``: where Still's standing instructions go (``config`` or the session ``_meta`` key);
 #: * ``model_meta``: the ``usage_update`` ``_meta`` key that names the model that answered;
+#: * ``builtin_tools``: the session ``_meta`` path of the agent's own built-in tool list, or None (#1521).
+#:   Set to what the CLI path gives with ``--tools``: the engine's own web search on a turn that may use
+#:   it, else none.  The adapter's default (the whole ``claude_code`` preset) includes ToolSearch, and with
+#:   it Claude Code defers every MCP tool: the bridge tools were not in the prompt, and the ToolSearch call
+#:   that loads some of them runs unasked, so Still read it as an unaccounted host action and stopped
+#:   the Work instead of re-delegating.  The other built-ins are ones Still refuses or never decides;
 #: * ``errors``: structured fields of the agent's JSON-RPC error ``data`` and the HTTP status each
 #:   value means (the adapters' own failure categories), for ``classify_failure`` (#1421).
 ACP_ADAPTERS = {
@@ -142,7 +148,7 @@ ACP_ADAPTERS = {
         'bridge': 'config', 'home_variable': 'CODEX_HOME', 'withheld': (), 'instructions': 'config',
         'bridge_tool': ((('input', 'server'), '{server}'), (('input', 'tool'), '{tool}')),
         'search_tool': ((('input', 'type'), 'webSearch'),), 'bridge_arguments': ('input', 'arguments'),
-        'model_meta': None,
+        'model_meta': None, 'builtin_tools': None,
         'errors': {'codexErrorInfo': {'usageLimitExceeded': 429, 'rateLimitExceeded': 429, 'unauthorized': 401}},
     },
     'claude-code': {
@@ -151,7 +157,7 @@ ACP_ADAPTERS = {
         'instructions': 'systemPrompt',
         'bridge_tool': ((('meta', 'claudeCode', 'toolName'), 'mcp__{server}__{tool}'),),
         'search_tool': ((('meta', 'claudeCode', 'toolName'), 'WebSearch'),), 'bridge_arguments': ('input',),
-        'model_meta': '_claude/model',
+        'model_meta': '_claude/model', 'builtin_tools': ('claudeCode', 'options', 'tools'),
         'errors': {'errorKind': {'rate_limit': 429, 'billing_error': 402, 'account_on_hold': 402,
                                  'authentication_failed': 401, 'oauth_org_not_allowed': 403}},
     },
@@ -4059,8 +4065,17 @@ class BoundedExecutionAdapter:
         if adapter is not None:
             session_config = tuple((option, value) for option, value in ((adapter['model_option'], model),
                                                                          (adapter['effort_option'], effort)) if value)
+            session_meta = {}
             if adapter['instructions'] != 'config' and instructions:
-                session_meta = {adapter['instructions']: {'append': instructions}}
+                session_meta[adapter['instructions']] = {'append': instructions}
+            if adapter.get('builtin_tools'):
+                # #1521: the built-in tools the CLI path's ``--tools`` gives, nothing more.
+                *outer, last = adapter['builtin_tools']
+                place = session_meta
+                for key in outer:
+                    place = place.setdefault(key, {})
+                place[last] = [CLAUDE_NATIVE_SEARCH_TOOL] if native_search else []
+            session_meta = session_meta or None
             if adapter['bridge'] == 'config':
                 # The turn's own CODEX_HOME carries exactly the keys the CLI path passes as `-c`.
                 servers = ()
