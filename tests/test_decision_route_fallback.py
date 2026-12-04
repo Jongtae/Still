@@ -89,6 +89,22 @@ class QualifiedFallback(ServiceFixture):
         self.assertIn('fallback-observed-model', audit['sent_to']['judgment_ai']['models'])
         self.assertEqual(self.routes.active(), before, 'fallback does not replace the follow choice')
 
+    def test_a_strict_profile_failure_also_uses_the_qualified_route(self):
+        # #1498 (live 2026-12-04): the new Main AI's isolation check timed out; plans then fell back to no
+        # judgment for hours although the earlier qualified route was still active.
+        previous = self.qualify_cli('claude-code')
+        self.failed_follow(previous)
+        checks = self.routes._checks()
+        checks['follow_main:openai'] = {**checks['follow_main:openai'], 'failure': 'strict-profile-unqualified'}
+        self.store.put('decision_route_checks', checks)
+        self.assertEqual(self.routes.status()['effective']['state'], 'fallback')
+        self.assertNotIsInstance(self.routes.engine(), UnavailableDecisionEngine)
+        job = self.store.enqueue('Explain this.', 'strict-failure-work')
+        self.assertTrue(self.service_under_test.run_one())
+        with self.store.db() as db:
+            rows = db.execute("SELECT status FROM tool_events WHERE job_id=? AND tool='orchestrator'", (job,)).fetchall()
+        self.assertIn('planned', [row['status'] for row in rows])
+
     def test_notice_and_information_use_survive_switchback_before_delivery(self):
         previous = self.qualify_cli('claude-code')
         self.failed_follow(previous)

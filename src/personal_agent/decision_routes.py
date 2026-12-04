@@ -647,9 +647,11 @@ class DecisionRoutes:
         return None
 
     def _follow_failed(self):
+        # #1498: any failed check of the new Main AI (no qualified model, a strict-profile timeout, a probe
+        # error) leaves the follow choice without a route; the newest still-qualified route answers meanwhile,
+        # as the failure notice tells the owner, instead of every judgment becoming unavailable.
         check = self._checks().get(f'{MODE_FOLLOW}:{self.service.main_ai.current()}') or {}
-        return (self.mode() == MODE_FOLLOW and check.get('state') == 'failed'
-                and (check.get('failure') or check.get('reason')) == 'no-qualified-candidate')
+        return self.mode() == MODE_FOLLOW and check.get('state') == 'failed'
 
     def _legacy_checked_cli(self, option, check):
         """Read old CLI checks with their recorded capability evidence, without probing."""
