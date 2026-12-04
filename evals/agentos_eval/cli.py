@@ -300,11 +300,13 @@ def cmd_sweep(args, folder=None, inspect_eval=None, task_factory=None, key_loade
         os.environ['AGENTOS_EVAL_JUDGE_MAX_CALLS'] = str(args.max_judge_calls)
     key_source = judge_notice(judge, key_loader)
     seed = resolve_seed(args.seed)
+    judge_seed = resolve_seed(getattr(args, 'judge_seed', '') or '')
     run = {'id': run_id(), 'started': time.time(), 'git_head': git_head(), 'worker': args.worker,
            **({'claude_auth': getattr(args, 'claude_auth', 'api')} if args.worker != 'codex' else {}),
            'instances': args.instances, 'epochs': args.epochs, 'judge': judge, 'judge_key': key_source,
            'judgment_timeout': getattr(args, 'judgment_timeout', JUDGMENT_TIMEOUT),
-           'seed': seed.name if seed else 'fresh', **({'arm': args.arm} if getattr(args, 'arm', '') else {}),
+           'seed': seed.name if seed else 'fresh',
+           **({'judge_seed': judge_seed.name} if judge_seed else {}), **({'arm': args.arm} if getattr(args, 'arm', '') else {}),
            **pinned}
     if getattr(args, 'continuity', None):
         run['continuity'] = args.continuity
@@ -313,6 +315,7 @@ def cmd_sweep(args, folder=None, inspect_eval=None, task_factory=None, key_loade
                              instances=args.instances, seed=str(seed or ''), judge=judge,
                              turn_timeout=args.turn_timeout, judgment_timeout=run['judgment_timeout'],
                              **({'arm': args.arm} if getattr(args, 'arm', '') else {}), **pinned,
+                             **({'judge_seed': str(judge_seed)} if judge_seed else {}),
                              include_local=not args.no_local,
                              keep_sandboxes=args.keep_sandboxes, measures=getattr(args, 'measures', ''),
                              sample_limit=args.limit, judge_notice=False,
@@ -780,6 +783,9 @@ def main(argv=None):
     sweep.add_argument('--no-local', action='store_true', help='bundled synthetic scenarios only')
     sweep.add_argument('--judge', default='', help="Inspect model name, e.g. openai/gpt-6.1-terra, or 'none'")
     sweep.add_argument('--arm', default='', help='candidate reporting form for progress-update scenarios (evals/progress-update-arms.json)')
+    sweep.add_argument('--judge-seed', default='',
+                       help='seed whose Judgment AI route runs the subscription-cli rubric judge, independent of '
+                            "the arm's --seed route (#1497; recorded as run metadata judge_seed)")
     sweep.add_argument('--max-judge-calls', type=int, default=None,
                        help='call cap for --judge subscription-cli:codex[:model] (default 400)')
     sweep.add_argument('--cap-usd', type=float, default=None,
