@@ -3263,6 +3263,8 @@ class OwnerModelAlwaysOn(Harness):
 
     @mock.patch.dict('os.environ', {'TZ': 'Asia/Seoul'})  # #804: a host zone, not the CI's unset UTC
     def test_the_plan_call_reads_the_owner_model_and_selects_only_the_extra_sections(self):
+        from personal_agent.skills import SETTINGS_KEY
+        self.store.put(SETTINGS_KEY, {'enabled': False})  # #1503: pin the brief schema without a methods catalogue.
         self.script([plan('codex', 'Answer.')], goals=[True])
         self.run_work('오늘 점심 추천해줘')
         context, _question, schema = self.asked_plans[0]
@@ -4738,7 +4740,7 @@ class RecallShortCircuits883(Harness):
 
 
 class PlanSeesInstalledSkills(unittest.TestCase):
-    """#1469: the plan reads the Work's installed-skill catalogue, so its lens can name a fitting method."""
+    """#1503: the plan reads the Work's catalogue and names fitting methods in brief.skills."""
 
     def make(self, plans, **kwargs):
         pending = iter(plans)
@@ -4770,7 +4772,7 @@ class PlanSeesInstalledSkills(unittest.TestCase):
         self.assertEqual(len(self.plans[-1].facts['installed_skills']), len(SKILLS_NOTE) + 1 + SKILLS_FACT_CHARS)
 
     def test_the_lens_reaches_the_worker_brief_and_the_attempt_event(self):
-        lens = 'An investment adviser: lead with the decision and the risk; use methods/intraday.'
+        lens = 'An investment adviser: lead with the decision and the risk.'
         orchestration = self.make([{**plan('a', ''), 'brief': {'notes': '', 'lens': lens, 'needs': ''}}],
                                   sections={'skills': '- methods/intraday: A method.'})
         attempt = orchestration.first()
@@ -4791,7 +4793,7 @@ class PlanSeesInstalledSkills(unittest.TestCase):
     def test_the_planner_and_worker_texts_state_the_method_route(self):
         from personal_agent.agent_runtime import SKILLS_HEADING
         from personal_agent.orchestrator import SKILLS_NOTE
-        self.assertIn('end the lens by naming its exact id', SKILLS_NOTE)
+        self.assertIn('In brief.skills list the ids here', SKILLS_NOTE)
         self.assertIn('load it with skill_load before you work', SKILLS_HEADING)
 
 
