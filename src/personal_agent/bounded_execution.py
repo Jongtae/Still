@@ -3248,18 +3248,22 @@ class BoundedExecutionAdapter:
             raise ExecutionError(PEER_AUTH_REFRESH_REASON, failure_class='isolation-unqualified',
                                  reason='peer-auth-refresh-due: ' + PEER_AUTH_REFRESH_REASON)
 
-    def peer_environment(self, engine_id, binary, run_dir, *, _auth_source=None):
+    def peer_environment(self, engine_id, binary, run_dir, *, _auth_source=None, owner_work=False):
         """#673 owner decision: prepare an auth-only environment inside its locked scope.
 
         Production callers use peer_environment_scope so refreshes are persisted
         before temporary cleanup, including failures, cancellation and judgments.
+        ``owner_work`` (#1515): the owner's own Work keeps the CLI path's rule, where
+        Codex refreshes a login that is due itself; the refreshed copy is written back.
+        Peer/A2A runs and judgments keep the refresh-age gate.
         """
         env = self.environment(engine_id, binary, run_dir)
         if engine_id != 'codex':
             return env
         try:
             value = self._read_peer_auth(self._login_profile() / 'auth.json') if _auth_source is None else _auth_source
-            self._check_peer_auth_age(value)
+            if not owner_work:
+                self._check_peer_auth_age(value)
             home = Path(run_dir) / 'codex-auth'
             home.mkdir(mode=0o700)
             target = os.open(home / 'auth.json', os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
@@ -3349,10 +3353,16 @@ class BoundedExecutionAdapter:
             self._peer_auth_event(store_root, work_id, code)
 
     @contextmanager
-    def peer_environment_scope(self, engine_id, binary, run_dir, *, store_root=None, work_id=None, interrupted=None, deadline=None):
-        """#673 owner decision: serialize copy/run/write-back across peer workers and judgments."""
+    def peer_environment_scope(self, engine_id, binary, run_dir, *, store_root=None, work_id=None, interrupted=None, deadline=None,
+                               owner_work=False):
+        """#673 owner decision: serialize copy/run/write-back across peer workers and judgments.
+
+        The lock covers every copy's whole lifetime, ``owner_work`` ones (#1515) included: a
+        copy cannot see another copy's refresh, so two copies used at once could both spend
+        the same rotating refresh token.
+        """
         if engine_id != 'codex':
-            yield self.peer_environment(engine_id, binary, run_dir)
+            yield self.peer_environment(engine_id, binary, run_dir, owner_work=owner_work)
             return
         def stop_reason():
             """#673: the Work's existing Stop/deadline also bounds lock acquisition."""
@@ -3372,7 +3382,7 @@ class BoundedExecutionAdapter:
             except (OSError, ValueError):
                 raise ExecutionError('No safe auth-only Codex login cache is available.',
                     failure_class='isolation-unqualified', reason='peer-auth-only-home-unavailable') from None
-            env = self.peer_environment(engine_id, binary, run_dir, _auth_source=snapshot)
+            env = self.peer_environment(engine_id, binary, run_dir, _auth_source=snapshot, owner_work=owner_work)
             try:
                 yield env
             finally:
@@ -4248,7 +4258,8 @@ class BoundedExecutionAdapter:
         The same isolated home and login as the CLI path, through the same code: Claude Code gets the
         stored token as ``CLAUDE_CODE_OAUTH_TOKEN`` in the turn's own HOME (``environment``); Codex
         gets only a copy of its login file in a temporary CODEX_HOME, written back under the lock
-        (``peer_environment_scope``, #673).  Nothing else is read.  The same bridge, offered tools,
+        (``peer_environment_scope``, #673).  Nothing else is read.  As on the CLI path, Codex
+        refreshes a login that is due itself; the peer refresh-age gate is not applied (#1515).  The same bridge, offered tools,
         stop, work-mode stop and stall watch (#1430) as the CLI path.
         """
         from .acp_adapters import AdapterUnavailable
@@ -4274,7 +4285,7 @@ class BoundedExecutionAdapter:
             try:
                 env = auth_scope.enter_context(self.peer_environment_scope(
                     engine_id, binary, run_dir, store_root=tools.capabilities.store.root, work_id=tools.capabilities.job_id,
-                    interrupted=interrupted, deadline=deadline))
+                    interrupted=interrupted, deadline=deadline, owner_work=True))
             except ExecutionError as exc:
                 # Refused before anything was launched: no input was sent.
                 raise ExecutionError(str(exc), failure_class=exc.failure_class, reason=exc.reason,

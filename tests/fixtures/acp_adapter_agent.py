@@ -146,6 +146,16 @@ class Agent:
             await self.connection._conn.send_notification('auth/status_update', {'state': 'unauthenticated'})
             await asyncio.sleep(0.2)
             raise acp.RequestError(-32603, 'Internal error', {'message': 'Not logged in'})
+        if 'refresh-login' in request:
+            # As Codex does on a login due for refresh: it rewrites the auth.json in its own CODEX_HOME.
+            path = os.path.join(os.environ['CODEX_HOME'], 'auth.json')
+            with open(path, encoding='utf-8') as handle:
+                data = json.load(handle)
+            data['tokens'] = {'fixture': 'refreshed, not a credential'}
+            data['last_refresh'] = '2026-12-05T00:00:00+00:00'
+            with open(path, 'w', encoding='utf-8') as handle:
+                json.dump(data, handle)
+            log(event='refreshed')
         if 'auth-required' in request:
             raise acp.RequestError(-32000, 'Authentication required')
         if 'usage-limit' in request:
