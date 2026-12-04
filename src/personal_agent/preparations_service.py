@@ -380,11 +380,15 @@ class PreparationsService:
             standing_end=None
             if (line_id and not current and not recurrence and not resume and not planning
                     and not steered and owner_work and owner_words_work(job)):
-                end=service.preparations.owner_day_end(now)
+                # #1479: the owner's current day, or the owner's next day when the work starts then (an
+                # evening ask for work that runs in the morning); the standing never outlives that day.
+                today_end=service.preparations.owner_day_end(now)
+                end=today_end if due_at<today_end else service.preparations.owner_day_end(today_end)
                 if now<=due_at<end and (not window or window[1]<=end):
                     brief=service.lines.current(line_id)
                     if brief:
-                        preview=(f"Continue the line {el.line_name(brief)!r} for today with the owner's current "
+                        day='today' if end==today_end else "the owner's next day (tomorrow)"
+                        preview=(f"Continue the line {el.line_name(brief)!r} for {day} with the owner's current "
                                  f"payment autonomy. Line task: {brief['task']}. Proposed work: {summary}")
                         keep_today=service.decision_judge.explicit_preparation_request(
                             service.owner_request_words(job),preview,service.preparation_conversation(job)).outcome==JUDGMENT_YES
