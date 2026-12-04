@@ -278,6 +278,8 @@ class ClaudeCodeOverAcp(SharedChecks, AcpAdapterWork):
         self.assertEqual(self.store.job(job)['status'], 'succeeded', self.engine_events(job, 'failed'))
         searches = self.store.turn_provenance(job).get('native_searches') or []
         self.assertEqual([(row['id'], row['queries']) for row in searches], [('ws-1', ['seoul weather'])])
+        # #1521: a turn that may search keeps the engine's own search among its built-in tools, as `--tools` does.
+        self.assertEqual([row['tools'] for row in self.events('new_session')], [['WebSearch']])
 
     def test_the_cli_path_stays_the_default_and_an_unsupported_turn_keeps_it(self):
         self.assertEqual(engine_transport(self.store, 'claude-code'), 'cli')
