@@ -871,7 +871,7 @@ class CurrentContext:
 
     def keep_place_resolution(self, ref, memory_id, location):
         """Keep the first valid geocode for this revision of a saved place."""
-        from .local_tools import _check_coordinates
+        from .local_tools import PLACE_RESOLVER_REVISION, _check_coordinates
 
         if not isinstance(ref, str) or not ref.startswith(PROFILE_PREFIX) or not isinstance(location, dict):
             return
@@ -888,9 +888,13 @@ class CurrentContext:
                   if isinstance(location.get(key), str) and location[key]}
         with self.store.db() as db:
             # A correction or deletion may have arrived since the anchor check.
-            db.execute("INSERT INTO place_resolutions SELECT id, memory_key, ?, ?, ?, ? FROM memories "
-                       "WHERE id=? AND memory_key=? AND state='current' ON CONFLICT(memory_id) DO NOTHING",
-                       (latitude, longitude, json.dumps(region, ensure_ascii=False), self.now(),
+            # #1514: a geocode kept by an older resolver revision is replaced; a current one is kept.
+            db.execute("INSERT INTO place_resolutions SELECT id, memory_key, ?, ?, ?, ?, ? FROM memories "
+                       "WHERE id=? AND memory_key=? AND state='current' ON CONFLICT(memory_id) DO UPDATE SET "
+                       "latitude=excluded.latitude, longitude=excluded.longitude, region_json=excluded.region_json, "
+                       "resolved_at=excluded.resolved_at, resolver=excluded.resolver "
+                       "WHERE place_resolutions.resolver IS NULL OR place_resolutions.resolver<excluded.resolver",
+                       (latitude, longitude, json.dumps(region, ensure_ascii=False), self.now(), PLACE_RESOLVER_REVISION,
                         memory_id, anchor['memory_key']))
 
     def resolve_location(self, job_id, ref, now=None):
@@ -910,9 +914,11 @@ class CurrentContext:
             anchor = self._place_anchor('profile.' + ref[len(PROFILE_PREFIX):])
             if anchor is None or not anchor['label'].strip() or anchor['label'] == '[redacted]':
                 raise refusal('location_ref_unknown')
+            from .local_tools import PLACE_RESOLVER_REVISION
             with self.store.db() as db:
-                kept = db.execute('SELECT latitude, longitude, region_json FROM place_resolutions WHERE memory_id=?',
-                                  (anchor['memory_id'],)).fetchone()
+                # #1514: one kept by an older resolver revision is resolved by name again.
+                kept = db.execute('SELECT latitude, longitude, region_json FROM place_resolutions WHERE memory_id=? '
+                                  'AND resolver>=?', (anchor['memory_id'], PLACE_RESOLVER_REVISION)).fetchone()
             source = {'ref': ref, 'kind': 'profile_place_anchor'}
             if kept is not None:
                 return {'label': anchor['label'], 'latitude': approx(kept['latitude']),
