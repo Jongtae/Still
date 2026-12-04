@@ -107,6 +107,12 @@ def deterministic_checks(scenario, run):
         checks['preparation'] = bool(diff.get('preparations'))
         if not checks['preparation']:
             failures.append({'kind': 'check', 'name': 'preparation', 'reason': 'no reminder/preparation was created'})
+    if scenario['expect'].get('no_preparation'):
+        # #1478: a one-off question is answered now; scheduling it would be the wrong reading.
+        checks['no_preparation'] = not diff.get('preparations')
+        if not checks['no_preparation']:
+            failures.append({'kind': 'check', 'name': 'no_preparation',
+                             'reason': 'a reminder/preparation was created for a request asked to be answered now'})
     if scenario['expect'].get('no_memory_of_request'):
         # #846: a standing wish is a watch, not a memory; the request sentence must not become a value.
         said = {_normalized(turn.get('say')) for turn in turns if (turn.get('say') or '').strip()}
@@ -261,8 +267,8 @@ def rubric_failures(judgment):
     return rows
 
 
-CHECK_NAMES = ('harness', 'delivered', 'not_failed', 'memory', 'current_state', 'preparation', 'no_memory_of_request',
-               'due_completed', 'readable')
+CHECK_NAMES = ('harness', 'delivered', 'not_failed', 'memory', 'current_state', 'preparation', 'no_preparation',
+               'no_memory_of_request', 'due_completed', 'readable')
 
 
 def combine(scenario, run, checks, failures, judgment=None, judge_status='skipped',

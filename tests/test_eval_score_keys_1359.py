@@ -23,3 +23,12 @@ def test_readable_and_other_scenarios_score_the_same_keys():
     one, _ = scoring.combine(readable, run, {'delivered': True, 'readable': True}, [])
     two, _ = scoring.combine(other, run, {'delivered': True}, [])
     assert one.keys() == two.keys() and 'check_readable' in two
+
+
+def test_no_preparation_check_fails_only_when_a_preparation_was_created_1478():
+    scenario = {'id': 'g', 'split': 'dev', 'turns': [{'say': 'q'}], 'expect': {'no_preparation': True}}
+    run = {'turns': [{'status': 'succeeded', 'say': 'q'}]}
+    ok, _ = scoring.deterministic_checks(scenario, {**run, 'diff': {}})
+    bad, failures = scoring.deterministic_checks(scenario, {**run, 'diff': {'preparations': [{'id': 1}]}})
+    assert ok['no_preparation'] is True and bad['no_preparation'] is False
+    assert any(f['name'] == 'no_preparation' for f in failures)
