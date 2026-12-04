@@ -94,6 +94,48 @@ resolves only large differences (see #1399: about 0.2 on pass).
 Sandbox runs on a synthetic seed, rubric judge Codex. Not live; no claim about live behavior. Within the observed route
 pair only: it says nothing about other judge models.
 
-## Status
+## Results (2026-12-04): verdict **insufficient**; R1 is not adopted or rejected on this evidence
 
-Not yet run.
+Both arms ran complete (54 runs each, 3 epochs of 18, 54 judge calls each, 0 USD) through the machine-wide lock, product
+`src/` at the branch's tooling commit on top of `53faf26f`. Numbers are in `measures.json`, computed by `measures.py`.
+
+| Measure | A: Codex judgment route | B: Claude Code judgment route | B minus A | noise (larger epoch spread) |
+| --- | --- | --- | --- | --- |
+| false-accept rate | 0.20 (1 of 5 runs with failing checks) | 0.75 (3 of 4) | +0.55 | 0.50 |
+| false-reject rate | 0.32 (15 of 47) | 0.14 (7 of 50) | -0.18 | 0.125 |
+| no-better re-plan rate | 0.135 (n 52) | 0.056 (n 54) | -0.08 | 0.16 |
+| pass rate (pre-registered, includes rubric) | 0.78 | **0.00, infrastructure artifact** | n/a | n/a |
+| deterministic checks pass (descriptive) | 0.89 | 0.93 | +0.04 | 0.06 |
+| judgment time, median / p90 (approximate) | 29.5 s / 68.0 s (n 128) | 13.2 s / 35.7 s (n 116) | | |
+
+Verdicts per attempt: A `reached` 87, `not_reached` 36, `owner_needed` 5, plus 2 runs with no evaluated event
+(`judgment_unavailable` fallback); B `reached` 98, `not_reached` 18.
+
+### Reading
+
+- **The pre-registered pass rate cannot be read for arm B.** The rubric judge (`subscription-cli:codex`) runs on the seed's
+  own Judgment AI route and refuses a seed whose route is not Codex (`the seed Judgment AI route is not the subscription CLI
+  codex`). Every arm B run therefore recorded a judge infrastructure error and scored `passed = 0`; arm A had 6 such errors
+  of 54. This is a design flaw in this pre-registration (the rubric judge was assumed independent of the seed route), found
+  only after the runs. Under the rule, an unreadable pass rate means no `preferred` and no `harm` can be declared, so the
+  verdict is `insufficient`. The deterministic checks (`checks_pass`) do not use the rubric judge and are valid in both arms,
+  and the false-accept and false-reject measures use only them.
+- **False accepts cannot be resolved.** Only 5 (A) and 4 (B) runs had failing checks, below the pre-registered minimum of 8.
+  The direction (1 of 5 versus 3 of 4) is the opposite of the hope, but on 9 runs it is not evidence either way.
+- **False rejects fell beyond noise** (0.32 to 0.14), and no-better re-plans fell within noise. Taken alone this is the
+  opposite of the Humanize harm direction. It is a descriptive observation, not a verdict: arm B moves every judgment, not
+  only `goal_reached`, and changes the vendor and the model tier together (Claude `haiku` against Codex `gpt-5.6-terra`),
+  so a fall in not_reached verdicts can be a more lenient grader as well as a more accurate one. With 3 of 4 failing-check
+  runs accepted by B, leniency is not excluded. Arm B was also about 2x faster per judgment.
+- **Arm A had 5 `owner_needed` verdicts and 2 runs with a judgment fallback; arm B had none.** The runs differ in more than
+  the grader's vendor.
+
+### What a decision needs
+
+An E1 rerun, not part of this lane, would (1) run the rubric judge on a route independent of the arm (for example
+`--judge subscription-cli:codex` against a copy of the seed whose route is Codex, or a rubric-free pass measure), (2) include
+more scenarios whose deterministic checks fail often enough to give at least 8 failing-check runs per arm, and (3) separate
+vendor from model tier (a Claude model of the Codex tier, or a Codex judgment pinned to the same tier as haiku). Until then
+R1 stays unadopted, and S3 is not unblocked by this lane.
+
+Evidence class: sandbox runs on a synthetic seed. Not live; no claim about live behavior or other judge models.
