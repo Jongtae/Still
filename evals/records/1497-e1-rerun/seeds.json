@@ -1,0 +1,52 @@
+{
+ "A": {
+  "seed": "synthetic-sol",
+  "git_head": "546a92ce",
+  "engine": "codex",
+  "active": {
+   "transport": "subscription_cli",
+   "source": "owner",
+   "engine": "codex",
+   "requested_model": "gpt-6.2-sol",
+   "model_policy": "explicit",
+   "effort": "low",
+   "destination": "OpenAI (Codex 구독 계정)",
+   "available": true,
+   "requalification_needed": false,
+   "cli_version": "codex-cli 0.172.0",
+   "qualification": {
+    "suite_version": "decision-qualification/5",
+    "model": "gpt-6.2-sol",
+    "score": 1.0,
+    "cli_version": "codex-cli 0.172.0",
+    "p50_seconds": 30.685,
+    "p95_seconds": 60.334
+   }
+  }
+ },
+ "B": {
+  "seed": "synthetic-opus",
+  "git_head": "546a92ce",
+  "engine": "claude-code",
+  "active": {
+   "transport": "subscription_cli",
+   "source": "owner",
+   "engine": "claude-code",
+   "requested_model": "opus",
+   "model_policy": "explicit",
+   "effort": "low",
+   "destination": "Anthropic (Claude Code 구독 계정)",
+   "available": true,
+   "requalification_needed": false,
+   "cli_version": "2.1.326 (Claude Code)",
+   "qualification": {
+    "suite_version": "decision-qualification/5",
+    "model": "opus",
+    "score": 1.0,
+    "cli_version": "2.1.326 (Claude Code)",
+    "p50_seconds": 13.31,
+    "p95_seconds": 48.253
+   }
+  }
+ }
+}

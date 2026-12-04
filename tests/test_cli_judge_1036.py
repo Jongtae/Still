@@ -100,3 +100,38 @@ def test_a_seed_on_another_route_is_refused_before_any_call(monkeypatch, tmp_pat
                         service_factory=lambda store: SimpleNamespace(decision_routes=routes))
     with pytest.raises(RuntimeError, match='not the subscription CLI'):
         judge._start()
+
+
+def test_the_rubric_judge_seed_is_independent_of_the_arm_seed(tmp_path, monkeypatch):
+    """#1497: --judge-seed names the seed whose Codex route runs the rubric judge; the arm's seed keeps its own route."""
+    task_module = pytest.importorskip('inspect_ai') and __import__('agentos_eval.task', fromlist=['x'])
+    monkeypatch.setenv('AGENTOS_EVAL_HOME', str(tmp_path))
+    (tmp_path / 'seeds' / 'arm-claude').mkdir(parents=True)
+    (tmp_path / 'seeds' / 'judge-codex').mkdir()
+    built, seen = [], {}
+
+    def factory(**kwargs):
+        seen.update(kwargs)
+        return 'task'
+
+    def inspect_eval(task, **kwargs):
+        seen['metadata'] = kwargs['metadata']
+        return [SimpleNamespace(samples=[], location='f.eval', results=None)]
+
+    ns = SimpleNamespace(cap_usd=None, worker='codex', world=False, judge='subscription-cli:codex', max_judge_calls=3,
+                         seed='arm-claude', judge_seed='judge-codex', instances=1, epochs=1, turn_timeout=5,
+                         display='plain', scenarios='', split=None, no_local=True, limit=None, keep_sandboxes=False)
+    try:
+        cli.cmd_sweep(ns, folder=tmp_path, task_factory=factory, inspect_eval=inspect_eval, key_loader=lambda j: '')
+    except Exception:
+        pass
+    assert seen['judge_seed'].endswith('judge-codex') and seen['seed'].endswith('arm-claude')
+    assert seen['metadata']['judge_seed'] == 'judge-codex' and seen['metadata']['seed'] == 'arm-claude'
+
+    class Spy:
+        def __init__(self, judge, seed, **kw):
+            built.append(seed)
+    monkeypatch.setattr(cj, 'CliJudge', Spy)
+    task_module.secretary('subscription-cli:codex', seed=Path('arm'), judge_seed=Path('judge'))
+    task_module.secretary('subscription-cli:codex', seed=Path('arm'))
+    assert built == [Path('judge'), Path('arm')]

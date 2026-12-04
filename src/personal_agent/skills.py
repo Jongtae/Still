@@ -870,6 +870,12 @@ class SkillLibrary:
         return rows
 
 
+def catalogue_ids(text):
+    """#1503: the ids in SkillBinding.catalogue_text order, once each."""
+    rows = re.finditer(r'^- ([^\s:]+/([^/\s:]+)): .*$', text, re.MULTILINE)
+    return tuple(dict.fromkeys(row[1] for row in rows if NAME.fullmatch(row[2])))
+
+
 class SkillBinding:
     """One Work's pinned skill catalogue and what it has loaded (#961).
 
