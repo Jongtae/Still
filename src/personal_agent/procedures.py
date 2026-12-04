@@ -283,18 +283,28 @@ class ProcedureLibrary:
             return ''
         if current is None:
             return ''
-        parts = []
+        parts, docs = [], []
         for item in current['functions'][:LISTED_FUNCTIONS]:
             done, failed, streak = (list(current['stats'].get(item['name']) or []) + [0, 0, 0])[:3]
             counts = f' [{done} ok, {failed} failed]' if done or failed else ''
             if streak >= RECENT_FAILURES:
                 # A remote API that changed shows here before the worker relies on the function again.
                 counts += f' [failed in the last {streak} runs in a row: check the documentation and fix it before relying on it]'
-            parts.append(f"{item['name']}{item['signature']}{counts}" + (f" - {item['doc']}" if item['doc'] else ''))
+            parts.append(f"{item['name']}{item['signature']}{counts}")
+            docs.append(f" - {item['doc']}" if item['doc'] else '')
         more = len(current['functions']) - LISTED_FUNCTIONS
         # Live 2026-10-14: a worker read the saved functions (one lookup) as all the set can do and told the
         # owner orders were not possible.  They are what worked before, not a limit.
-        text = (f"saved functions v{current['version']} (import {module_name(slot)}; ref {REF_PREFIX}{current['id']}; "
-                "what worked before, not a limit on what this set can do - write code for anything else): "
-                + '; '.join(parts) + (f'; and {more} more' if more > 0 else ''))
+        head = (f"saved functions v{current['version']} (import {module_name(slot)}; ref {REF_PREFIX}{current['id']}; "
+                "what worked before, not a limit on what this set can do - write code for anything else): ")
+        tail = f'; and {more} more' if more > 0 else ''
+        # #1513: every listed function's name and signature first; descriptions only in the room left, in
+        # order.  Cutting the joined text dropped the later functions' signatures, and a worker called one
+        # without its required argument in every attempt.
+        room = LISTING_CHARS - len(head + '; '.join(parts) + tail)
+        for index, doc in enumerate(docs):
+            if doc and len(doc) <= room:
+                parts[index] += doc
+                room -= len(doc)
+        text = head + '; '.join(parts) + tail
         return text if len(text) <= LISTING_CHARS else text[:LISTING_CHARS - 1] + '…'
