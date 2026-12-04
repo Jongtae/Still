@@ -11842,6 +11842,18 @@
   "ja": "ほかの有効な予約は still_active にあります。同じ作業をする予約がまだ残っていれば、止めたとは言わず、残っていると返答で伝えてください。",
   "zh": "其他有效的预约在 still_active 中。如果做同一件事的预约仍然存在，请在回复中说明它仍在，而不是说已停止。"
  },
+ "effects.pending_retained": {
+  "ko": "남은 작업이 있어요. 보낸 요청 기록은 그대로 남겨 뒀어요.",
+  "en": "Some work is still pending. The records of the requests already sent are kept.",
+  "ja": "まだ残っている作業があります。送信済みのリクエストの記録はそのまま残しています。",
+  "zh": "还有未完成的工作。已发送请求的记录会保留。"
+ },
+ "effects.pending_retained_interrupted": {
+  "ko": "남은 작업이 있어요. 이전에 보낸 요청 기록은 그대로 남겨 뒀어요.",
+  "en": "Some work is still pending. The records of the requests sent earlier are kept.",
+  "ja": "まだ残っている作業があります。以前に送信したリクエストの記録はそのまま残しています。",
+  "zh": "还有未完成的工作。之前发送请求的记录会保留。"
+ },
  "preparations.day_plan_scheduled": {
   "ko": "{when}에 예약했어요. 소유자에게 따로 알리지 않으며, 설정에서 보고 취소할 수 있어요.",
   "en": "Scheduled for {when}. The owner is not told separately; it is listed in Settings, where it can be cancelled.",

@@ -10,6 +10,7 @@ from personal_agent.agent_runtime import (EFFECT_ROUTE_TEXT, WORK_STOP_KEY, Capa
                                           external_effect_events, unknown_effect_targets)
 from personal_agent.api_requests import ApiError, ApiRequests, remove_slot, save_slot
 from personal_agent.browser_jar import MemoryKey
+from personal_agent.messages import msg
 from personal_agent.browser_session import step_binding
 from personal_agent.code_run import CodeRunner
 from personal_agent.conversation_handoff import ConversationJudgments
@@ -909,7 +910,8 @@ def test_shortfall_retains_pending_work_without_creating_a_schedule(setup):
     assert service.run_one()
     work = store.job(work_id)
     assert work['status'] == 'partial'
-    assert 'Remaining work is pending' in work['response']
+    assert msg('effects.pending_retained') in work['response']
+    assert 'Remaining work is pending' not in work['response']  # #1492: no internal English wording
     assert wire.sent == ['open']
     with store.db() as db:
         assert db.execute('SELECT count(*) FROM preparations').fetchone()[0] == 0
