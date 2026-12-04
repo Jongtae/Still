@@ -502,8 +502,16 @@ class PreparationsService:
             if stopped:
                 self.withdraw_cancelled_location(stopped)
                 LOG.info('preparation replaced id=%s by=%s work=%s changed=%s',replaces,row['id'],job['id'],stopped['changed'])
-                result['replaced']={'preparation_id':replaces,'state':stopped['state']}
-                result['next_step']+=f' 이 준비가 대신하는 {replaces}는 더 실행되지 않습니다. 답에서 무엇을 멈추고 무엇으로 바꿨는지 한 줄로 말하세요.'
+                result['replaced']={'preparation_id':replaces,'title':prep.owner_title(stopped),'state':stopped['state']}
+                result['next_step']+=' '+msg('preparations.replaced_stops',id=replaces,title=prep.owner_title(stopped))
+            if scheduled and not planning:
+                # #1482: what else still runs, so the reply says what was stopped and what was not from Still's rows,
+                # not from what the worker assumed it replaced.
+                others=service.preparations.active_rows(exclude=(row['id'],replaces if isinstance(replaces,str) else None))
+                if others:
+                    result['still_active']=[{'preparation_id':other['id'],'title':prep.owner_title(other),
+                                             'runs_can_order':service.row_standing_refusal(other) is None} for other in others]
+                    result['next_step']+=' '+msg('preparations.still_active')
             if window:
                 result.update(every_minutes=row['every_seconds']//60,until=prep.iso(row['until_at'],row['timezone']),
                               max_runs=row['max_runs'],
