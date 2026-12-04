@@ -118,6 +118,142 @@ ACP_ENGINES = {
         'search_off': ('config.toml', 'disable_web_search = true\n'),
     },
 }
+#: #1475: CLIs that can also run over the Agent Client Protocol through their pinned official adapter
+#: (``acp_adapters``), next to their CLI path.  Data per engine, from the adapters' own sources and the
+#: #1473 spike (codex-acp 2.13.0, claude-agent-acp 0.114.0, observed 2026-12-04):
+#: * ``mode``: the session configuration option and value that make every shell command and file
+#:   change a per-call permission request.  Without it an adapter's initial mode let a file write run
+#:   unasked, so it is set and read back on every session (``acp_client.run_turn``'s ``mode``);
+#: * ``model_option`` / ``effort_option``: where the model and reasoning effort go;
+#: * ``bridge``: how the Still bridge reaches the session.  ``config``: in the turn's own CODEX_HOME
+#:   ``config.toml``, with exactly the keys the CLI path passes as ``-c`` (Codex skips a session MCP
+#:   server its config already defines, and only the config carries the bridge's approval mode and
+#:   tool timeout); ``session``: as the session's MCP server;
+#: * ``bridge_tool`` / ``search_tool``: what identifies a call of a bridge tool, and the engine's own web
+#:   search, in what the agent reported about the call: ``((path, template), ...)``, every one equal;
+#: * ``home_variable``: where the turn's own home is; ``withheld``: variables the bridge must not get;
+#: * ``instructions``: where Still's standing instructions go (``config`` or the session ``_meta`` key);
+#: * ``model_meta``: the ``usage_update`` ``_meta`` key that names the model that answered;
+#: * ``errors``: structured fields of the agent's JSON-RPC error ``data`` and the HTTP status each
+#:   value means (the adapters' own failure categories), for ``classify_failure`` (#1421).
+ACP_ADAPTERS = {
+    'codex': {
+        'mode': ('mode', 'read-only'), 'model_option': 'model', 'effort_option': 'reasoning_effort',
+        'bridge': 'config', 'home_variable': 'CODEX_HOME', 'withheld': (), 'instructions': 'config',
+        'bridge_tool': ((('input', 'server'), '{server}'), (('input', 'tool'), '{tool}')),
+        'search_tool': ((('input', 'type'), 'webSearch'),), 'bridge_arguments': ('input', 'arguments'),
+        'model_meta': None,
+        'errors': {'codexErrorInfo': {'usageLimitExceeded': 429, 'rateLimitExceeded': 429, 'unauthorized': 401}},
+    },
+    'claude-code': {
+        'mode': ('mode', 'default'), 'model_option': 'model', 'effort_option': 'effort',
+        'bridge': 'session', 'home_variable': 'HOME', 'withheld': ('CLAUDE_CODE_OAUTH_TOKEN',),
+        'instructions': 'systemPrompt',
+        'bridge_tool': ((('meta', 'claudeCode', 'toolName'), 'mcp__{server}__{tool}'),),
+        'search_tool': ((('meta', 'claudeCode', 'toolName'), 'WebSearch'),), 'bridge_arguments': ('input',),
+        'model_meta': '_claude/model',
+        'errors': {'errorKind': {'rate_limit': 429, 'billing_error': 402, 'account_on_hold': 402,
+                                 'authentication_failed': 401, 'oauth_org_not_allowed': 403}},
+    },
+}
+#: #1475: the store row of the owner's transport per engine (``{'codex': 'acp'}``); absent means the CLI.
+ENGINE_TRANSPORT = 'engine_transport'
+ENGINE_TRANSPORTS = ('cli', 'acp')
+#: The JSON-RPC error code the protocol gives "authentication required".
+ACP_AUTH_REQUIRED = -32000
+ACP_MODE_UNCONFIRMED = '실행 권한 모드를 확인할 수 없어 이 AI에서 작업을 시작하지 않았습니다.'
+
+
+def engine_transport(store, engine_id):
+    """``'acp'`` when the owner chose the ACP adapter for this engine, else ``'cli'`` (the default) (#1475)."""
+    try:
+        chosen = (store.config(ENGINE_TRANSPORT, {}) or {}).get(engine_id)
+    except Exception:
+        return 'cli'
+    return 'acp' if chosen == 'acp' and engine_id in ACP_ADAPTERS else 'cli'
+
+
+def set_engine_transport(store, engine_id, transport):
+    """Record the owner's transport for one engine; ``'cli'`` removes the choice."""
+    if engine_id not in ACP_ADAPTERS or transport not in ENGINE_TRANSPORTS:
+        raise ValueError('transport')
+    chosen = {key: value for key, value in (store.config(ENGINE_TRANSPORT, {}) or {}).items()
+              if key in ACP_ADAPTERS and value == 'acp' and key != engine_id}
+    if transport == 'acp':
+        chosen[engine_id] = 'acp'
+    store.put(ENGINE_TRANSPORT, chosen)
+
+
+def _reported(call, path):
+    """One value of what an ACP agent reported about a call: the request itself first, then its earlier report."""
+    for source in (call, call.get('reported') if isinstance(call.get('reported'), dict) else {}):
+        value = source
+        for key in path:
+            value = value.get(key) if isinstance(value, dict) else None
+        if value not in (None, ''):
+            return value
+    return None
+
+
+def acp_identified(rules, call, **names):
+    """Whether every ``(path, template)`` of ``rules`` matches what the agent reported about ``call``."""
+    return bool(rules) and all(_reported(call, path) == template.format(**names) for path, template in rules)
+
+
+def acp_bridge_action(spec, call, offered):
+    """The offered bridge action an ACP call is, or None (#1475: by its reported identity, not its title)."""
+    return next((action for action in offered
+                 if acp_identified(spec['bridge_tool'], call, server=ACP_BRIDGE_SERVER, tool=action)), None)
+
+
+def acp_error_status(spec, data):
+    """The HTTP status the agent's structured error ``data`` means (#1475), or None."""
+    for name, values in spec.get('errors', {}).items():
+        value = data.get(name) if isinstance(data, dict) else None
+        if isinstance(value, str) and value in values:
+            return values[value]
+        if isinstance(value, dict):
+            # Codex's structured form: ``{kind: {'httpStatusCode': n}}``.
+            for detail in value.values():
+                status = detail.get('httpStatusCode') if isinstance(detail, dict) else None
+                if isinstance(status, int) and not isinstance(status, bool) and 100 <= status <= 599:
+                    return status
+    return None
+
+
+def acp_adapter_identity(engine_id):
+    """The ``(name, version)`` the engine's pinned ACP adapter must report (#1475)."""
+    from .acp_adapters import agent
+    return agent(engine_id)
+
+
+def acp_reported_model(spec, turn):
+    """The model an ACP adapter reported answering (#1475): its ``usage_update`` key, else its prompt result's
+    ``quota.model_usage`` (the adapters' own per-model accounting), else None."""
+    key = spec.get('model_meta')
+    if key and isinstance(turn.usage_meta.get(key), str) and turn.usage_meta[key]:
+        return turn.usage_meta[key]
+    quota = turn.meta.get('quota') if isinstance(turn.meta.get('quota'), dict) else {}
+    rows = quota.get('model_usage') if isinstance(quota.get('model_usage'), list) else []
+    models = [row.get('model') for row in rows if isinstance(row, dict) and isinstance(row.get('model'), str) and row['model']]
+    return models[-1] if models else None
+
+
+def acp_codex_config(bridge, native_search, tool_timeout, instructions):
+    """#1475: the lines of the Codex ACP turn's own ``config.toml``: exactly the ``-c`` keys the CLI path passes.
+
+    Its own web search setting, no CODEX_HOME skills, the Still bridge with Still deciding its tools
+    (#709) and its tool-call timeout (#729), the login read from the turn's auth-only file, and the
+    standing instructions.  TOML takes JSON strings and arrays as values, as ``-c`` does.
+    """
+    return ['web_search="live"' if native_search else 'web_search="disabled"', CODEX_NO_HOST_SKILLS,
+            'cli_auth_credentials_store="file"',
+            f'mcp_servers.agentos.command={json.dumps(sys.executable, ensure_ascii=False)}',
+            f'mcp_servers.agentos.args={json.dumps(bridge["args"], ensure_ascii=False)}',
+            f'mcp_servers.agentos.env.PYTHONPATH={json.dumps(str(Path(__file__).resolve().parents[1]), ensure_ascii=False)}',
+            codex_bridge_approval_argument(),
+            *([codex_bridge_timeout_argument(tool_timeout)] if tool_timeout else []),
+            *(['developer_instructions=' + json.dumps(instructions, ensure_ascii=False)] if instructions else [])]
 #: The name the Still bridge has in an ACP session.
 ACP_BRIDGE_SERVER = 'agentos'
 #: ``usage`` names an ACP agent may report, as the names Work provenance records.
@@ -1837,6 +1973,9 @@ class StallWatch:
         self.window, self.may_stop, self.clock = float(window), may_stop, clock
         #: How the window was derived (data for the plan, never a rule).
         self.basis = str(basis or '')
+        #: #1475: on an ACP turn, ``() -> [tool call, ...]`` of the calls reported so far, which take the
+        #: place of the parsed stream lines; None on a stream-parsed CLI.
+        self.acp_calls = None
         self.start()
 
     def start(self):
@@ -1934,7 +2073,8 @@ class StallWatch:
         Before a stop it answers whether the CLI reported any host action so far; a stream
         cut by the byte bound keeps no end record, so it reads as unaccounted.
         """
-        summary = cli_metadata(engine_id, self.stream(), connector_digest)
+        summary = ({'tool_calls': list(self.acp_calls())} if self.acp_calls is not None
+                   else cli_metadata(engine_id, self.stream(), connector_digest))
         if not self.partial:
             summary['stream_tail'] = [*(summary.get('stream_tail') or [])[-11:], STALL_STOP_RECORD]
         else:
@@ -2660,6 +2800,10 @@ class BoundedExecutionAdapter:
         # #211: the owner's cloud provider profiles (``cloud_engines.CloudEngines``); None: subscription only.
         self.cloud = cloud
         self._stream_input = {}  # capability observations, never shared across binary identities
+        # #1475: ``(store root, engine id) -> (command, args)`` of the engine's pinned ACP adapter
+        # (replaceable in tests).
+        from .acp_adapters import provide
+        self.acp_adapter = provide
 
     def cloud_profile(self, engine_id, tools=None):
         """#211: the engine's cloud profile for one launch, or None on the subscription.
@@ -3770,7 +3914,8 @@ class BoundedExecutionAdapter:
         return ClaudeSteerSession(prompt, claim=claim, accepted=lambda: note('accepted', {}), release=release)
 
     def _acp_turn(self, engine_id, binary, prompt, run_dir, env, config, offered, turn_end, work_bounded, interrupted,
-                  model, effort, launch, *, native_search=False, observed=None, progress=None):
+                  model, effort, launch, *, native_search=False, observed=None, progress=None, adapter=None,
+                  command=None, instructions='', watch=None, tool_timeout=None, barrier=None, digest=None):
         """One Work turn with an ACP engine (#1404): the same Still bridge, decided per call.
 
         The engine gets the bridge as the session's only MCP server.  A permission request is
@@ -3781,27 +3926,74 @@ class BoundedExecutionAdapter:
         the engine reports is observed as it happens (``observed``, ``progress``) and returned
         as ``native_searches``; on any other turn the engine's search is switched off in the
         turn's own home, so Still's search tools are the only search.
+
+        ``adapter`` (#1475): a CLI's pinned ACP adapter (``ACP_ADAPTERS``), started by
+        ``command`` (``(node, (entry,))``).  Its session gets the model and effort as session
+        options and its permission mode set and read back before the prompt; a call is a bridge
+        call by what the agent reported about it (``bridge_tool``), not by its title; Still's
+        standing ``instructions`` go where the adapter takes them; each reported tool event
+        reaches ``watch`` (the #1430 stall watch); a prompt result that arrived is recorded as
+        delivered (``delivery``), and the sign-in state the agent reported decides a sign-in
+        failure.
         """
         from . import acp_client
-        spec = ACP_ENGINES[engine_id]
+        spec = adapter or ACP_ENGINES[engine_id]
         bridge = json.loads(config.read_text(encoding='utf-8'))['mcpServers'][ACP_BRIDGE_SERVER]
         server = acp_client.McpServer(ACP_BRIDGE_SERVER, bridge['command'], tuple(bridge['args']),
-                                      tuple((name, env[name]) for name in ('PYTHONPATH', 'HOME', 'PATH', 'LANG') if name in env))
-        bridge_tools = {spec['server_tool'].format(server=ACP_BRIDGE_SERVER, tool=action): action for action in offered}
-        args = (*spec['args'], *((spec['model_flag'], model) if model else ()),
-                *((spec['effort_flag'], effort) if effort else ()), *spec['mode'])
-        run_meta = {'argv': [binary, *args], 'transport': 'acp', 'requested_model': model or None,
-                    'requested_effort': effort or None}
+                                      tuple((name, env[name]) for name in ('PYTHONPATH', 'HOME', 'PATH', 'LANG') if name in env)
+                                      + tuple((name, '') for name in (adapter or {}).get('withheld', ())))
+        if adapter is None:
+            bridge_tools = {spec['server_tool'].format(server=ACP_BRIDGE_SERVER, tool=action): action for action in offered}
+            args = (*spec['args'], *((spec['model_flag'], model) if model else ()),
+                    *((spec['effort_flag'], effort) if effort else ()), *spec['mode'])
+            run_meta = {'argv': [binary, *args], 'transport': 'acp', 'requested_model': model or None,
+                        'requested_effort': effort or None}
+        else:
+            binary, args = command
+            run_meta = {'argv': [binary, *args], 'transport': 'acp', 'requested_model': model or None,
+                        'requested_effort': effort or None}
+
+        def bridge_action(call):
+            if adapter is None:
+                return bridge_tools.get(call.get('title'))
+            return acp_bridge_action(adapter, call, offered)
+
+        def is_search(row):
+            if adapter is None:
+                return row.get('kind') == 'search'
+            return acp_identified(adapter['search_tool'], row)
+
+        def search_row(row):
+            """#1475: an adapter's search in the shape ``_acp_search`` reads (the action in the raw output).
+
+            The adapters report the search in the call's input (codex-acp: ``{type, query, action}``;
+            claude-agent-acp: ``{query}``), so its action and query are taken from there when the output
+            has none.  Grok's rows are read as they are.
+            """
+            if adapter is None:
+                return row
+            given = row.get('input') if isinstance(row.get('input'), dict) else {}
+            output = row.get('output') if isinstance(row.get('output'), dict) else {}
+            action = output.get('action') if isinstance(output.get('action'), dict) else (
+                given.get('action') if isinstance(given.get('action'), dict) else {})
+            action = {**action}
+            if not action.get('query') and isinstance(given.get('query'), str):
+                action['query'] = given['query']
+            return {**row, 'output': {**output, 'action': action}}
         reason = []
         #: Set when a search the engine made could not be marked as outside content.  From then on
         #: nothing is allowed and the turn ends: a later call must never be decided as if the
         #: search had not happened (the stream-parsed engines raise ``NativeSearchIntakeError``).
         unmarked = []
+        if watch is not None:
+            # #1430: the progress clock starts with this launch; the agent's tool reports move it.
+            watch.start()
+        polled = stall_interrupt(watch, interrupted) if watch is not None else interrupted
 
         def stopped():
             if unmarked:
                 return True
-            found = interrupted() if callable(interrupted) else None
+            found = polled() if callable(polled) else None
             if found:
                 reason[:] = [found]
             return bool(found)
@@ -3810,6 +4002,8 @@ class BoundedExecutionAdapter:
         #: The engine's own searches as last reported, kept while the turn runs so that a turn
         #: that fails, stops or runs out of time still accounts for every search it made.
         searching = {}
+        #: #1475: every tool call the agent reported so far, for the stall watch's accounting.
+        reported_calls = {}
 
         def searches():
             return [_acp_search(engine_id, row) for row in searching.values()][:MAX_NATIVE_SEARCHES]
@@ -3817,18 +4011,72 @@ class BoundedExecutionAdapter:
         def elapsed():
             return {**run_meta, 'duration_ms': int((time.monotonic() - started) * 1000),
                     **({'native_searches': searches()} if native_search and searching else {})}
-        if not native_search and spec.get('search_off'):
+
+        def call_record(row):
+            action = bridge_action(row) if adapter is not None else bridge_tools.get(row['title'])
+            if action is not None:
+                return {'type': 'mcp_tool_call', 'server': ACP_BRIDGE_SERVER, 'name': action, 'status': row['status']}
+            if is_search(row):
+                # #1475 review: the engine's own web search in the shape every consumer of a turn's calls
+                # already reads as a search (``cli_host_actions``: a public read, not a host action).
+                return {'type': 'web_search', 'name': str(row['title']), 'status': row['status']}
+            # Titles can quote a command: passed whole, so the stored-secret redaction that
+            # `record_turn_provenance` applies sees every value complete before it shortens them.
+            return {'type': 'acp_tool_call', 'name': str(row['title']), 'status': row['status']}
+
+        #: Ids of the calls whose permission request Still refused (``reject_once`` or no per-call option).
+        refused = set()
+
+        def call_records(row):
+            """#1475 review: one reported call in the typed record vocabulary a turn's consumers read.
+
+            Bridge calls and the engine's own search as ``call_record`` gives them.  A call whose
+            permission request Still refused, matched by its call id, and that the agent did not report
+            completed, did not run: it is the call and its permission denial, the pair a Claude Code
+            stream reports for a refused call (``tool_use`` ``denied``), which ``cli_host_actions``
+            nets out.  Any other call, a failed one included, stays a call the engine made.
+            """
+            record = call_record(row)
+            if record['type'] == 'acp_tool_call' and row.get('id') in refused and row.get('status') != 'completed':
+                return [record, {'type': 'tool_use', 'name': record['name'], 'status': 'denied'}]
+            return [record]
+        if adapter is None and not native_search and spec.get('search_off'):
             name, text = spec['search_off']
             home = Path(env[spec['home_variable']])
             home.mkdir(parents=True, exist_ok=True, mode=0o700)
             (home / name).write_text(text, encoding='utf-8')
+        session_meta, session_config, servers = None, (), (server,)
+        if adapter is not None:
+            session_config = tuple((option, value) for option, value in ((adapter['model_option'], model),
+                                                                         (adapter['effort_option'], effort)) if value)
+            if adapter['instructions'] != 'config' and instructions:
+                session_meta = {adapter['instructions']: {'append': instructions}}
+            if adapter['bridge'] == 'config':
+                # The turn's own CODEX_HOME carries exactly the keys the CLI path passes as `-c`.
+                servers = ()
+                home = Path(env[adapter['home_variable']])
+                home.mkdir(parents=True, exist_ok=True, mode=0o700)
+                (home / 'config.toml').write_text(''.join(line + '\n' for line in acp_codex_config(
+                    bridge, native_search, tool_timeout, instructions)), encoding='utf-8')
+            if watch is not None:
+                watch.acp_calls = lambda: [record for row in reported_calls.values() for record in call_records(row)]
+
+        #: Bridge calls whose start was handed to the intake barrier.
+        started_calls = set()
 
         def on_tool(row):
+            if adapter is not None:
+                reported_calls[row.get('id')] = row
+                observe_start(row)
+                if watch is not None:
+                    status = row.get('status')
+                    watch.tool(row.get('id'), 'open' if status in ('pending', 'in_progress') else
+                               'done' if status in ('completed', 'failed') else 'seen', str(row.get('title') or '')[:80])
             # The engine's own search, reported live: recorded as outside content before any later
             # call is decided, and shown as progress.
-            if not native_search or row.get('kind') != 'search':
+            if not native_search or not is_search(row):
                 return
-            searching[row.get('id')] = row
+            row = searching[row.get('id')] = search_row(row)
             search = _acp_search(engine_id, row)
             step = {'id': search['id'], 'state': 'done' if row.get('status') in ('completed', 'failed') else 'running',
                     'query': search['queries'][0] if search['queries'] else ''}
@@ -3847,21 +4095,74 @@ class BoundedExecutionAdapter:
                     progress(step)
                 except Exception:
                     LOG.debug('live progress sink failed', exc_info=False)
+
+        def observe_start(row):
+            """#1475 review: a bridge call's start, as the agent reported it, releases the intake barrier.
+
+            The barrier (#744) holds an authority-changing bridge call until its start is observed on the
+            stream that reports the engine's own searches, so a search reported before the call is marked
+            as outside content first.  The ACP connection is that stream: its reports are handled in order,
+            and a search report earlier on it has been marked (``on_tool`` below) before this start is.
+            Without a start the barrier times out and treats the call as after intake, as on the CLI path.
+            """
+            if barrier is None or not callable(digest) or not getattr(barrier, 'enabled', False):
+                return
+            action, call_id = bridge_action(row), row.get('id')
+            if action is None or not isinstance(call_id, str) or not call_id or call_id in started_calls:
+                return
+            started_calls.add(call_id)
+            tool = 'mcp__agentos__' + action
+            values = _reported(row, adapter['bridge_arguments'])
+            try:
+                from .agent_runtime import split_status
+                if isinstance(values, dict):
+                    values, _status = split_status(values)
+                start = {'tool': tool, 'input_digest': digest(tool, values if isinstance(values, dict) else {}),
+                         'call_ref': digest('call-id:' + tool, {'id': call_id}), 'status': 'started'}
+            except Exception:
+                return  # no observation: the barrier keeps its timeout rule
+            barrier.observe([start])
+
+        def allowed_call(call):
+            if unmarked:
+                return False
+            if adapter is None:
+                return call.get('title') in bridge_tools
+            # #1475: a bridge tool (which the bridge itself mediates), or the engine's own search on a
+            # turn that may use it; never a shell command, a file change or anything else.
+            return bridge_action(call) is not None or (native_search and acp_identified(adapter['search_tool'], call))
+
+        def decide(call):
+            allowed = allowed_call(call)
+            if allowed is not True and call.get('id') is not None:
+                refused.add(call.get('id'))  # live, for the stall watch; the turn's own decisions settle it below
+            return allowed
         LOG.info('engine turn started engine=%s profile=%s transport=acp', engine_id, BOUNDED_PROFILE)
         launch['started'] = True
         try:
-            turn = acp_client.run_turn(binary, args, cwd=run_dir, env=env, prompt=prompt, servers=(server,),
-                                       decide=lambda call: not unmarked and call.get('title') in bridge_tools,
-                                       auth_method=spec['auth_method'], timeout=max(1, turn_end - time.monotonic()),
+            turn = acp_client.run_turn(binary, args, cwd=run_dir, env=env, prompt=prompt, servers=servers,
+                                       decide=decide,
+                                       auth_method=spec['auth_method'] if adapter is None else None,
+                                       timeout=max(1, turn_end - time.monotonic()),
                                        # #927: silence is bounded as on the other engines, whatever the Work's whole time.
-                                       stopped=stopped, idle_timeout=MAX_TIMEOUT_SECONDS, on_tool=on_tool)
+                                       stopped=stopped, idle_timeout=MAX_TIMEOUT_SECONDS, on_tool=on_tool,
+                                       **({'session_meta': session_meta, 'session_config': session_config,
+                                           'mode': adapter['mode'], 'agent': acp_adapter_identity(engine_id)}
+                                          if adapter is not None else {}))
         except acp_client.AcpError as exc:
             LOG.warning('engine turn failed engine=%s class=%s', engine_id, exc.code)
             if unmarked:
                 raise NativeSearchIntakeError(msg('agent_runtime.context_unverified'), failure_class='context_unverified',
                                               meta=elapsed()) from None
             if exc.code == 'stopped':
-                raise interruption_error(reason[0] if reason else 'stopped', elapsed()) from None
+                stalled = (watch.stopped_meta(engine_id) if watch is not None and reason and reason[0] == STALLED else {})
+                raise interruption_error(reason[0] if reason else 'stopped', {**elapsed(), **stalled}) from None
+            if adapter is not None and exc.code in ('mode', 'identity'):
+                # #1475: a session whose permission mode was not confirmed (or that left it), or an
+                # adapter that is not the pinned one, runs no Work.
+                raise ExecutionError(ACP_MODE_UNCONFIRMED, failure_class='isolation-unqualified',
+                                     reason='acp-mode-unconfirmed' if exc.code == 'mode' else 'acp-adapter-identity',
+                                     meta=elapsed() if getattr(exc, 'prompted', False) else dict(NOT_LAUNCHED)) from None
             if exc.code == 'idle':
                 raise ExecutionError(f'구독 엔진에서 {MAX_TIMEOUT_SECONDS}초 동안 진행 출력이 없어 실행과 그 하위 프로세스를 종료했습니다.',
                                      failure_class='timeout', meta=elapsed()) from None
@@ -3874,38 +4175,57 @@ class BoundedExecutionAdapter:
             if exc.code == 'unavailable':
                 raise ExecutionError('구독 엔진 CLI를 실행하지 못했습니다.', failure_class='start-failed',
                                      meta=dict(NOT_LAUNCHED)) from None
+            if adapter is not None and (getattr(exc, 'rpc_code', None) == ACP_AUTH_REQUIRED
+                                        or getattr(exc, 'auth', '') == 'signed-out'):
+                # #1475: the protocol's "authentication required", or an agent that reported itself
+                # signed out before it failed: the existing sign-in signal.
+                raise ExecutionError(AUTH_HINT, failure_class='auth', reason=exc.code,
+                                     meta=elapsed() if getattr(exc, 'prompted', False) else dict(NOT_LAUNCHED)) from None
             # #1421: the agent's own error (its reported HTTP status and text) is classified as a CLI's is,
             # so a spent usage balance reaches the owner as a usage limit with the route to switch AI.
             reason = redact_reason(exc.detail) if exc.code == 'agent_error' else ''
-            failure_class, hint = (classify_failure(engine_id, exc.status, reason) if exc.code == 'agent_error'
+            status = exc.status
+            if adapter is not None and status is None and exc.code == 'agent_error':
+                status = acp_error_status(adapter, getattr(exc, 'data', None))
+            failure_class, hint = (classify_failure(engine_id, status, reason) if exc.code == 'agent_error'
                                    else ('engine-failed', ''))
             message = hint or '구독 엔진 실행이 실패했습니다.'
             if reason:
                 message += f' 엔진 응답: {reason}'
             raise ExecutionError(message, failure_class=failure_class, reason=reason or exc.code,
-                                 meta={**elapsed(), **({'http_status': exc.status} if exc.status is not None else {}),
+                                 meta={**(elapsed() if adapter is None or getattr(exc, 'prompted', False) else dict(NOT_LAUNCHED)),
+                                       **({'http_status': status} if status is not None else {}),
                                        **({'limit_reset': limit_reset_phrase(reason)}
                                           if failure_class == 'usage-limit' and limit_reset_phrase(reason) else {})}) from None
         if unmarked:
             # The turn ended by itself before the stop was seen: its answer is not used either.
             raise NativeSearchIntakeError(msg('agent_runtime.context_unverified'), failure_class='context_unverified',
                                           meta=elapsed())
-        usage = turn.meta.get('usage') if isinstance(turn.meta.get('usage'), dict) else {}
-        calls = [({'type': 'mcp_tool_call', 'server': ACP_BRIDGE_SERVER, 'name': bridge_tools[row['title']], 'status': row['status']}
-                  if row['title'] in bridge_tools else
-                  # Titles can quote a command: passed whole, so the stored-secret redaction that
-                  # `record_turn_provenance` applies sees every value complete before it shortens them.
-                  {'type': 'acp_tool_call', 'name': str(row['title']), 'status': row['status']})
-                 for row in turn.tool_calls]
+        if adapter is None:
+            usage = turn.meta.get('usage') if isinstance(turn.meta.get('usage'), dict) else {}
+            reported_model = turn.meta.get('modelId') if isinstance(turn.meta.get('modelId'), str) else None
+            usage_names = ACP_USAGE_NAMES
+        else:
+            usage = turn.usage
+            reported_model = acp_reported_model(adapter, turn)
+            usage_names = {**ACP_USAGE_NAMES, 'cachedWriteTokens': 'cache_creation_input_tokens',
+                           'thoughtTokens': 'reasoning_tokens'}
+        # The decisions the client actually sent decide which calls were refused.
+        refused.clear()
+        refused.update(row.get('id') for row in turn.decisions if not row.get('allowed') and row.get('id') is not None)
+        calls = [record for row in turn.tool_calls
+                 for record in call_records(reported_calls.get(row['id'], row) if adapter is not None else row)]
         meta = {**elapsed(), 'tool_calls': calls,
-                'reported_model': turn.meta.get('modelId') if isinstance(turn.meta.get('modelId'), str) else None,
-                'usage': {ACP_USAGE_NAMES[name]: value for name, value in usage.items()
-                          if name in ACP_USAGE_NAMES and type(value) in (int, float)},
+                'reported_model': reported_model,
+                'usage': {usage_names[name]: value for name, value in usage.items()
+                          if name in usage_names and type(value) in (int, float)},
                 'num_turns': usage.get('modelCalls') if type(usage.get('modelCalls')) is int else None,
                 # Which requests the engine made and what each got; never their arguments.  Redacted
                 # and shortened by `record_turn_provenance` before anything is stored.
                 'acp_decisions': [{'title': str(row['title']), 'allowed': row['allowed']} for row in turn.decisions],
-                **({'stream_tail': ['result']} if turn.stop_reason == 'end_turn' else {})}
+                **({'stream_tail': ['result']} if turn.stop_reason == 'end_turn' or adapter is not None else {}),
+                # #1475: the prompt's result arrived, so the agent received the input.
+                **({'delivery': 'received'} if adapter is not None else {})}
         if native_search:
             meta['native_searches'] = searches()
             if meta['native_searches']:
@@ -3920,6 +4240,56 @@ class BoundedExecutionAdapter:
                                  reason=turn.stop_reason or 'no-answer', meta=meta)
         LOG.info('engine turn completed engine=%s duration_ms=%s', engine_id, meta['duration_ms'])
         return ExecutionResult(content, engine_id, 0, meta)
+
+    def _acp_adapter_turn(self, engine_id, binary, prompt, run_dir, env, config, tools, relay, profile, native_search,
+                          turn_end, timeout, work_bounded, budget, model, effort, launch, instructions, auth_scope):
+        """#1475: one Work turn of a CLI on its pinned ACP adapter, with the inputs its CLI path gives it.
+
+        The same isolated home and login as the CLI path, through the same code: Claude Code gets the
+        stored token as ``CLAUDE_CODE_OAUTH_TOKEN`` in the turn's own HOME (``environment``); Codex
+        gets only a copy of its login file in a temporary CODEX_HOME, written back under the lock
+        (``peer_environment_scope``, #673).  Nothing else is read.  The same bridge, offered tools,
+        stop, work-mode stop and stall watch (#1430) as the CLI path.
+        """
+        from .acp_adapters import AdapterUnavailable
+        offered = [action for action in turn_actions(profile, native_search)
+                   if (relay is not None and getattr(tools, 'relay_browser', True)) or action not in _BROWSER_ACTIONS]
+        interrupted = getattr(budget, 'interrupted', None)
+        if native_search:
+            # #208: work mode turned on mid-turn ends a turn that may search, as on the other engines.
+            interrupted = work_mode_interrupt(getattr(tools.capabilities, 'store', None), interrupted)
+        try:
+            # A first install runs inside this Work: its Stop and its time end it, with every install process.
+            command = self.acp_adapter(tools.capabilities.store.root, engine_id, deadline=turn_end,
+                                       interrupted=interrupted if callable(interrupted) else None)
+        except AdapterUnavailable as exc:
+            LOG.warning('engine turn refused engine=%s transport=acp class=start-failed code=%s', engine_id, exc.code)
+            if exc.code == 'stopped':
+                found = interrupted() if callable(interrupted) else None
+                raise interruption_error(found or 'stopped', dict(NOT_LAUNCHED)) from None
+            raise ExecutionError('구독 엔진의 ACP 어댑터를 준비하지 못해 실행하지 않았습니다.', failure_class='start-failed',
+                                 reason=exc.code, meta=dict(NOT_LAUNCHED)) from None
+        if engine_id == 'codex':
+            deadline = time.monotonic() + budget.remaining() if work_bounded else None
+            try:
+                env = auth_scope.enter_context(self.peer_environment_scope(
+                    engine_id, binary, run_dir, store_root=tools.capabilities.store.root, work_id=tools.capabilities.job_id,
+                    interrupted=interrupted, deadline=deadline))
+            except ExecutionError as exc:
+                # Refused before anything was launched: no input was sent.
+                raise ExecutionError(str(exc), failure_class=exc.failure_class, reason=exc.reason,
+                                     meta={**(exc.meta or {}), **NOT_LAUNCHED}) from None
+        env = {**env, 'PATH': str(Path(command[0]).parent) + ':' + env['PATH']}
+        watch = getattr(tools, 'stall_watch', None)
+        return self._acp_turn(engine_id, binary, prompt, run_dir, env, config, offered, turn_end, work_bounded,
+                              interrupted, model, effort, launch, native_search=native_search,
+                              observed=getattr(tools, 'native_search_observed', None),
+                              progress=getattr(tools, 'progress', None), adapter=ACP_ADAPTERS[engine_id],
+                              command=command, instructions=instructions,
+                              watch=watch if isinstance(watch, StallWatch) else None,
+                              tool_timeout=bridge_tool_timeout(offered, timeout),
+                              barrier=getattr(tools, 'native_intake_barrier', None),
+                              digest=getattr(tools, 'connector_input_digest', None))
 
     def _execute(self, engine_id, prompt, tools, launch, *, context=None, model=None, images=None, effort=None):
         instructions = ''
@@ -3998,7 +4368,12 @@ class BoundedExecutionAdapter:
             cloud = self.cloud_profile(engine_id, tools)
             # #308 S2: a Claude Code turn outside the strict profile is a stream-json session; the
             # owner's steers reach it on stdin, so its bridge leaves them off tool results.
-            session_route = engine_id == 'claude-code' and profile != STRICT_PROFILE
+            # #1475: the owner chose this CLI's pinned ACP adapter.  It runs a trusted-local subscription turn
+            # with text input and no owner AI connections; any other turn of this CLI keeps its CLI path.
+            acp = (engine_id in ACP_ADAPTERS and getattr(tools, 'engine_transport', None) == 'acp'
+                   and profile == BOUNDED_PROFILE and not peer_work and cloud is None and not image_paths
+                   and not getattr(tools, 'ai_connections', False))
+            session_route = engine_id == 'claude-code' and profile != STRICT_PROFILE and not acp
             session_identity = self._session_identity(engine_id, binary) if session_route else None
             session = launch['session'] = (self.steer_session(prompt, tools.capabilities)
                                            if session_route and self._stream_input.get(session_identity) is not False else None)
@@ -4077,6 +4452,10 @@ class BoundedExecutionAdapter:
                                       interrupted, model, effort, launch, native_search=native_search,
                                       observed=getattr(tools, 'native_search_observed', None),
                                       progress=getattr(tools, 'progress', None))
+            if acp:
+                return self._acp_adapter_turn(engine_id, binary, prompt, run_dir, env, config, tools, relay, profile,
+                                              native_search, turn_end, timeout, work_bounded, budget, model, effort,
+                                              launch, instructions, auth_scope)
             owner_args = ()
             definitions=owner_servers
             server_env={}

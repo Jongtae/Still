@@ -24,7 +24,7 @@ from .current_context import redact_known_secrets
 from .providers import DELIVERY_NOT_SENT, DELIVERY_RECEIVED, NOT_REPORTED, ProviderError, delivery_of
 from .cloud_engines import BUDGET_EXCEEDED as CLOUD_BUDGET_EXCEEDED, NOT_CONFIGURED as CLOUD_NOT_CONFIGURED, CloudLaunchError
 from .conversation_projection import BLOCKER_CLOUD_PROFILE, BLOCKER_MODEL_UNVERIFIED, BLOCKER_NO_AI_ROUTE, TERMINAL_FAILED_HEADER, BlockedTurn, context_message, answer_note, owner_cause, report_statement, verified_portion
-from .bounded_execution import reported_usage, BRIDGE_UNAVAILABLE, NO_FINAL_TEXT, ACP_ENGINES, STALLED, StallWatch
+from .bounded_execution import reported_usage, BRIDGE_UNAVAILABLE, NO_FINAL_TEXT, ACP_ENGINES, STALLED, StallWatch, engine_transport
 from .bounded_execution import ReadOnlyAgentOSMcpTools, ExecutionError, ExecutionResult, MAX_PROMPT_BYTES, BOUNDED_PROFILE, profile_actions, profile_status, route_unavailable
 from .orchestrator import (GAP_CHARS, MIN_ATTEMPT_SECONDS, clear_usage_limit, model_refused, remember_model_refusal, remember_usage_limit, usage_cooldowns,
                            cut_profile_fact, read_text_block)
@@ -1593,6 +1593,8 @@ class WorkExecutor:
                 served=facade(run.capabilities,**facade_options)
                 # #1430: this turn's progress clock, armed only while a re-plan could follow.
                 served.stall_watch=self._stall_watch(run)
+                # #1475: the owner's transport for this CLI (its CLI path unless the ACP adapter was chosen).
+                served.engine_transport=engine_transport(service.store,run.subscription['id'])
                 # #211: the profile this Work resolved, not a later Settings change; already admitted above.
                 served.cloud_profile=cloud
                 served.cloud_admitted=cloud is not None
@@ -1678,7 +1680,9 @@ class WorkExecutor:
                 if saved_content:reply_evidence['reply_content']='saved-record'
         except (ExecutionError,EngineGatewayError) as exc:
             # #825: an attempt whose CLI never launched was a failed preflight, not sent input.
-            service.record_attempt_input(job['id'],input_ref,'not-sent' if not dispatched or (getattr(exc,'meta',None) or {}).get('launched') is False else 'unknown')
+            # #1475: an ACP prompt result that arrived shows the input was received, whatever the answer was.
+            service.record_attempt_input(job['id'],input_ref,'not-sent' if not dispatched or (getattr(exc,'meta',None) or {}).get('launched') is False
+                                         else 'sent' if (getattr(exc,'meta',None) or {}).get('delivery')=='received' else 'unknown')
             # #211: an admitted cloud call whose CLI never launched (a local preflight failed first)
             # is given back, so local failures never spend the owner's cloud limit.
             if cloud is not None and (getattr(exc,'meta',None) or {}).get('launched') is False:
