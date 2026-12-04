@@ -32,3 +32,17 @@ def test_no_preparation_check_fails_only_when_a_preparation_was_created_1478():
     bad, failures = scoring.deterministic_checks(scenario, {**run, 'diff': {'preparations': [{'id': 1}]}})
     assert ok['no_preparation'] is True and bad['no_preparation'] is False
     assert any(f['name'] == 'no_preparation' for f in failures)
+
+
+def test_guard_scenario_defines_preparation_as_expected_false_1501():
+    guard = {'id': 'g', 'split': 'dev', 'turns': [{'say': 'q'}], 'expect': {'no_preparation': True}}
+    watch = {'id': 'w', 'split': 'dev', 'turns': [{'say': 'q'}], 'expect': {'preparation': True}}
+    run = {'turns': [{'status': 'succeeded', 'say': 'q'}]}
+    made_row = {'preparations': [{'id': 1}]}
+    none, _ = scoring.deterministic_checks(guard, {**run, 'diff': {}})
+    made, _ = scoring.deterministic_checks(guard, {**run, 'diff': made_row})
+    want, _ = scoring.deterministic_checks(watch, {**run, 'diff': made_row})
+    lack, _ = scoring.deterministic_checks(watch, {**run, 'diff': {}})
+    assert none['preparation'] is True and made['preparation'] is False
+    assert want['preparation'] is True and lack['preparation'] is False
+    assert 'no_preparation' not in want

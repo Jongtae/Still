@@ -110,6 +110,9 @@ def deterministic_checks(scenario, run):
     if scenario['expect'].get('no_preparation'):
         # #1478: a one-off question is answered now; scheduling it would be the wrong reading.
         checks['no_preparation'] = not diff.get('preparations')
+        # #1501: `preparation` reads "a watch exists exactly when the owner asked for one", so it is defined
+        # (expected false) for a guard scenario and the target measure is graded on every scenario.
+        checks.setdefault('preparation', checks['no_preparation'])
         if not checks['no_preparation']:
             failures.append({'kind': 'check', 'name': 'no_preparation',
                              'reason': 'a reminder/preparation was created for a request asked to be answered now'})
