@@ -53,7 +53,10 @@ class AcpClientTurn(unittest.TestCase):
     def test_an_allowed_call_selects_allow_once_and_the_decision_sees_the_call(self):
         seen = []
         turn = self.turn('use the tool', decide=lambda call: seen.append(call) or True)
-        self.assertEqual(seen, [{'title': 'probe__write', 'kind': 'other', 'input': {'path': 'note.txt', 'text': 'hi'}}])
+        # #1475: with what the agent reported about the call before it asked.
+        self.assertEqual(seen, [{'title': 'probe__write', 'kind': 'other', 'input': {'path': 'note.txt', 'text': 'hi'},
+                                 'reported': {'id': 'call-1', 'title': 'probe__write', 'status': 'pending', 'kind': '',
+                                              'output': None, 'input': None, 'meta': {}}}])
         self.assertEqual(self.events('permission'), [{'event': 'permission', 'outcome': 'selected', 'option': 'allow-once'}])
         self.assertEqual(len(self.events('tool_ran')), 1)
         self.assertEqual(turn.decisions, [{'title': 'probe__write', 'input': {'path': 'note.txt', 'text': 'hi'},
