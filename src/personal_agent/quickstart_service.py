@@ -277,6 +277,17 @@ def approval_exact_html(exact, heading='notice.exact_values'):
     return '<blockquote expandable>' + approval_exact_text(escape(exact), heading) + '</blockquote>'
 
 
+#: #1504: a number with its thousands separators, decimal point or time colon kept as one value.
+_REQUEST_NUMBER=re.compile(r'\d+(?:[,.:]\d+)*')
+
+
+def _number_value(text):
+    """A number's value for matching: thousands separators and leading zeros of the integer part dropped."""
+    text=text.replace(',','')
+    head,sep,tail=text.partition('.')
+    return (head.lstrip('0') or '0')+sep+tail
+
+
 def request_prompt_parts(label):
     """``(title, summary, rest, check, exact)`` of one request-approval label (owner choice 2026-10-14, mockup C).
 
@@ -302,13 +313,20 @@ def request_prompt_parts(label):
         others=APPROVAL_FIELDS_UNLABELED.split('{')[0]
         warn=any(line.startswith('⚠️') or line.startswith(others) for line in field_lines)
         return title,summary,rest+field_lines,'',(exact if warn else '')
-    numbers=list(dict.fromkeys(re.findall(r'\d[\d,]*\d|\d',summary)))
-    digits=exact.replace(',','')
+    # #1504: one number stays one number (a time, a decimal), and each is matched as a whole value of
+    # the request, not as a substring of its digits.  As in the labelled check above (owner feedback
+    # 2026-10-14), a number the request does not carry is said plainly when others match; the warning
+    # is for a summary none of whose numbers the request carries.
+    numbers=list(dict.fromkeys(_REQUEST_NUMBER.findall(summary)))
+    carried={_number_value(item) for item in _REQUEST_NUMBER.findall(exact)}
     check=''
     if numbers:
-        missing=[item for item in numbers if item.replace(',','') not in digits]
-        check=(msg('notice.request_check_warn',numbers=' · '.join(missing)) if missing
-               else msg('notice.request_check_ok',numbers=' · '.join(numbers)))
+        found=[item for item in numbers if _number_value(item) in carried]
+        missing=[item for item in numbers if item not in found]
+        if not found:check=msg('notice.request_check_warn',numbers=' · '.join(missing))
+        else:
+            check=msg('notice.request_check_ok',numbers=' · '.join(found))
+            if missing:check+='\n'+msg('notice.request_check_context',numbers=' · '.join(missing))
     title=msg('notice.request_title_money') if money else msg('notice.request_title')
     # #945: callers head the exact request with notice.request_raw; it is not labelled twice.
     return title,summary,rest,check,exact
