@@ -94,7 +94,59 @@ class AcpAdapterWork(unittest.TestCase):
         return job
 
 
-class ClaudeCodeOverAcp(AcpAdapterWork):
+class SharedChecks:
+    """#1475 review findings, held for both adapters through the consumers that read a turn's calls."""
+
+    def captured(self):
+        results, turn = [], self.adapter._acp_turn
+
+        def capture(*args, **kwargs):
+            result = turn(*args, **kwargs)
+            results.append(result)
+            return result
+        self.adapter._acp_turn = capture
+        return results
+
+    def test_its_web_search_is_a_search_for_steer_continuation_and_the_stall_watch_not_a_host_action(self):
+        results = self.captured()
+        # A local search command the adapter reports as a search is still the CLI's own action.  (First: the
+        # next Work's prompt carries this one's request in its conversation.)
+        self.run_work('search-the-web', self.engine + '-with-rg')
+        self.assertEqual(self.service.cli_host_actions(results[0].meta), ('Search TODO',), results[0].meta['tool_calls'])
+        results.clear()
+        job = self.run_work('search-the-web web-only', self.engine + '-web-only')
+        self.assertEqual(self.store.job(job)['status'], 'succeeded', self.engine_events(job, 'failed'))
+        [result] = results
+        self.assertIn({'type': 'web_search', 'name': 'Web search: seoul weather', 'status': 'completed'},
+                      result.meta['tool_calls'])
+        # Steer continuation (`_steer_continuation_refusal`) reads the turn's own calls this way.
+        self.assertEqual(self.service.cli_host_actions(result.meta), ())
+        # The stall watch's may_stop reads its summary this way.
+        watch = StallWatch(60)
+        watch.acp_calls = lambda: result.meta['tool_calls']
+        watch.stopped_at = 1  # stopped quiescent: the summary is the turn's account
+        self.assertEqual(self.service.cli_host_actions(watch.summary(self.engine)), ())
+
+    def test_a_memory_save_before_any_search_is_not_held_as_after_outside_content(self):
+        started = time.monotonic()
+        job = self.run_work('memory-then-search', self.engine + '-memory-first')
+        self.assertEqual(self.store.job(job)['status'], 'succeeded', self.engine_events(job, 'failed'))
+        self.assertLess(time.monotonic() - started, 30)
+        self.assertEqual([row['content'] for row in self.store.memories()], ['cobalt tea'])
+        categories = [row.get('category') for row in self.store.outside_content_sources(job)]
+        self.assertNotIn('native-search-barrier', categories, 'the start was observed: no timeout fallback')
+        self.assertIn('native-search', categories)
+
+    def test_a_memory_save_after_the_engines_own_search_is_held_by_the_barrier(self):
+        job = self.run_work('search-then-memory', self.engine + '-search-first')
+        self.assertEqual(self.store.job(job)['status'], 'succeeded', self.engine_events(job, 'failed'))
+        self.assertEqual(self.store.memories(), [], 'not saved as the owner\'s own fact after outside text')
+        categories = [row.get('category') for row in self.store.outside_content_sources(job)]
+        self.assertIn('native-search', categories)
+        self.assertNotIn('native-search-barrier', categories)
+
+
+class ClaudeCodeOverAcp(SharedChecks, AcpAdapterWork):
     engine = 'claude-code'
 
     def test_a_work_runs_with_the_mode_confirmed_the_bridge_allowed_and_every_command_and_change_refused(self):
@@ -193,7 +245,7 @@ class ClaudeCodeOverAcp(AcpAdapterWork):
             set_engine_transport(self.store, 'codex', 'smoke-signals')
 
 
-class CodexOverAcp(AcpAdapterWork):
+class CodexOverAcp(SharedChecks, AcpAdapterWork):
     engine = 'codex'
 
     def test_a_work_runs_with_only_the_login_file_and_the_cli_paths_bridge_configuration(self):
@@ -425,6 +477,60 @@ class Provisioning(unittest.TestCase):
         acp_adapters.ensure_installed(self.root / 'tools', self.node, run=self.npm(calls=calls), check=lambda *_a, **_k: None)
         self.assertEqual(len(calls), 2)
         self.assertFalse((target / 'node_modules' / 'planted.js').exists())
+
+    def test_the_works_stop_ends_a_slow_install_with_its_processes(self):
+        import os
+        npm = self.node.parent / 'npm'
+        pids = self.root / 'npm.pid'
+        # A stand-in for a slow `npm ci` that starts a child of its own, as npm does.
+        npm.write_text(f'#!/bin/sh\nsleep 120 &\necho "$$ $!" > "{pids}"\nwait\n', encoding='utf-8')
+        npm.chmod(0o755)
+        started = time.monotonic()
+        stop_after = lambda: pids.exists() and time.monotonic() - started > 0.5
+        with self.assertRaises(acp_adapters.AdapterUnavailable) as failed:
+            acp_adapters.ensure_installed(self.root / 'tools', self.node, check=lambda *_a, **_k: self.fail('no check'),
+                                          interrupted=stop_after)
+        self.assertEqual(failed.exception.code, 'stopped')
+        self.assertLess(time.monotonic() - started, 15)
+
+        def gone(pid):
+            deadline = time.monotonic() + 5
+            while time.monotonic() < deadline:
+                try:
+                    os.kill(pid, 0)
+                except ProcessLookupError:
+                    return True
+                time.sleep(0.05)
+            return False
+        for pid in map(int, pids.read_text().split()):
+            self.assertTrue(gone(pid), 'no install process outlives the stop')
+        self.assertEqual([path.name for path in (self.root / 'tools').iterdir()], [], 'nothing was published or left staged')
+        # A Stop that came first starts nothing, and a wait for another install ends with the Stop too.
+        with self.assertRaises(acp_adapters.AdapterUnavailable) as failed:
+            acp_adapters.ensure_installed(self.root / 'tools', self.node, run=self.npm(), interrupted=lambda: True)
+        self.assertEqual(failed.exception.code, 'stopped')
+        acp_adapters._INSTALL_LOCK.acquire()
+        try:
+            with self.assertRaises(acp_adapters.AdapterUnavailable) as failed:
+                acp_adapters.ensure_installed(self.root / 'tools', self.node, run=self.npm(),
+                                              interrupted=lambda: time.monotonic() - started > 0)
+            self.assertEqual(failed.exception.code, 'stopped')
+        finally:
+            acp_adapters._INSTALL_LOCK.release()
+
+    def test_a_stop_during_provisioning_ends_the_work_as_stopped_with_nothing_launched(self):
+        adapter = BoundedExecutionAdapter(finder=lambda name: '/opt/fixture/bin/' + name, runtime_root=self.root / 'turns',
+                                          credentials=lambda engine_id: TOKEN)
+
+        def stopped_install(*_args, **_kwargs):
+            raise acp_adapters.AdapterUnavailable('stopped', 'stopped')
+        adapter.acp_adapter = stopped_install
+        store = QuickStore(self.root / 'state')
+        tools = AgentOSMcpTools(_Capabilities(store.root, store.enqueue('fixture', 'k')))
+        tools.engine_transport = 'acp'
+        with self.assertRaises(ExecutionError) as failed:
+            adapter.execute('claude-code', 'save a note', tools)
+        self.assertEqual((failed.exception.failure_class, failed.exception.meta), ('stopped', {'launched': False}))
 
     def test_an_install_with_no_time_left_runs_nothing(self):
         calls = []

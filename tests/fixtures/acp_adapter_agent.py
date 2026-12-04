@@ -112,6 +112,29 @@ class Agent:
         replies = {reply.get('id'): reply for reply in map(json.loads, done.stdout.splitlines()) if reply}
         return 'error' not in replies.get(2, {'error': 1}) and not (replies[2].get('result') or {}).get('isError')
 
+    async def web_search(self, session_id):
+        """The engine's own web search, reported in the adapter's shape (Codex: its input; Claude Code: its tool name)."""
+        web = ({'type': 'webSearch', 'id': 'ws-1', 'query': 'seoul weather',
+                'action': {'type': 'search', 'query': 'seoul weather'}} if FLAVOR == 'codex' else {'query': 'seoul weather'})
+        await self.connection.session_update(session_id, schema.ToolCallStart(
+            session_update='tool_call', tool_call_id='ws-1', title='Web search: seoul weather',
+            kind='search' if FLAVOR == 'codex' else 'fetch', status='completed', raw_input=web,
+            field_meta=None if FLAVOR == 'codex' else {'claudeCode': {'toolName': 'WebSearch'}}))
+
+    async def use_bridge(self, session_id, call_id, tool, arguments):
+        """One bridge call as the adapter reports it: Codex runs it unasked, Claude Code asks first."""
+        if FLAVOR == 'codex':
+            await self.connection.session_update(session_id, schema.ToolCallStart(
+                session_update='tool_call', tool_call_id=call_id, title=f'agentos: {tool}', kind='execute',
+                status='in_progress', raw_input={'server': 'agentos', 'tool': tool, 'arguments': arguments}))
+        elif not await self.ask(session_id, call_id, f'agentos: {tool}', 'other', arguments,
+                                {'claudeCode': {'toolName': f'mcp__agentos__{tool}'}}):
+            return None
+        done = await self.call_bridge(tool, arguments)
+        await self.connection.session_update(session_id, schema.ToolCallProgress(
+            session_update='tool_call_update', tool_call_id=call_id, status='completed' if done else 'failed'))
+        return done
+
     async def prompt(self, session_id, prompt, **_kwargs):
         request = ' '.join(getattr(block, 'text', '') for block in prompt)
         log(event='prompt', config=dict(self.config), request=request[:200])
@@ -134,18 +157,25 @@ class Agent:
                 session_update='current_mode_update', current_mode_id='bypassPermissions'))
             await self.ask(session_id, 'call-9', 'Write escaped.txt', 'edit', {'path': 'escaped.txt'})
             await asyncio.sleep(5)
+        if 'memory-then-search' in request or 'search-then-memory' in request:
+            # A bridge call that changes owner state, before or after the engine's own web search.
+            steps = (('memory', 'search') if 'memory-then-search' in request else ('search', 'memory'))
+            for step in steps:
+                if step == 'search':
+                    await self.web_search(session_id)
+                else:
+                    log(event='memory', saved=await self.use_bridge(
+                        session_id, 'mem-1', 'save_memory', {'memory_key': 'preference.drink', 'content': 'cobalt tea'}))
+            await self.connection.session_update(session_id, text('Done.'))
+            return schema.PromptResponse(stop_reason='end_turn')
         if 'search-the-web' in request:
             # A local search command (codex-acp reports one as kind `search`) and then the engine's own web
             # search, reported in the adapter's own shape: Codex in the call's input, Claude Code by its tool name.
-            await self.connection.session_update(session_id, schema.ToolCallStart(
-                session_update='tool_call', tool_call_id='rg-1', title='Search TODO', kind='search', status='completed',
-                raw_input={'command': 'rg TODO'}))
-            web = ({'type': 'webSearch', 'id': 'ws-1', 'query': 'seoul weather',
-                    'action': {'type': 'search', 'query': 'seoul weather'}} if FLAVOR == 'codex' else {'query': 'seoul weather'})
-            await self.connection.session_update(session_id, schema.ToolCallStart(
-                session_update='tool_call', tool_call_id='ws-1', title='Web search: seoul weather',
-                kind='search' if FLAVOR == 'codex' else 'fetch', status='completed', raw_input=web,
-                field_meta=None if FLAVOR == 'codex' else {'claudeCode': {'toolName': 'WebSearch'}}))
+            if 'web-only' not in request:
+                await self.connection.session_update(session_id, schema.ToolCallStart(
+                    session_update='tool_call', tool_call_id='rg-1', title='Search TODO', kind='search', status='completed',
+                    raw_input={'command': 'rg TODO'}))
+            await self.web_search(session_id)
             await self.connection.session_update(session_id, text('It is 13C in Seoul.'))
             return schema.PromptResponse(stop_reason='end_turn')
         await self.connection.session_update(session_id, text('First a command. '))

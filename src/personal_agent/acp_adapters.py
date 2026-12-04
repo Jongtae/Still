@@ -43,6 +43,8 @@ ADAPTERS = {
 _PACKAGES = {package: version for package, version, _entry in ADAPTERS.values()}
 _INSTALL_SECONDS = 900
 _HEALTH_SECONDS = 60
+#: How often a wait for another install looks at the Work's Stop and deadline.
+_LOCK_POLL_SECONDS = 0.2
 _INSTALL_MANIFEST = '.still-install.json'
 _INSTALL_LOCK = threading.Lock()
 #: Installs whose file digests matched their manifest in this process.
@@ -144,8 +146,13 @@ def entry(target, engine_id):
     return target / 'node_modules' / package / Path(*path)
 
 
-def _left(cap, deadline):
-    """Seconds an install step may take: ``cap``, or less when the Work's ``deadline`` (monotonic) is nearer."""
+def _left(cap, deadline, interrupted=None):
+    """Seconds an install step may take: ``cap``, or less when the Work's ``deadline`` (monotonic) is nearer.
+
+    A Work that was stopped (``interrupted()`` answers) or has no time left starts no further step.
+    """
+    if callable(interrupted) and interrupted():
+        raise AdapterUnavailable('The Work was stopped while the ACP adapter was prepared. Nothing ran.', 'stopped')
     if deadline is None:
         return cap
     left = min(cap, deadline - time.monotonic())
@@ -154,7 +161,7 @@ def _left(cap, deadline):
     return left
 
 
-def health_check(node, target, *, identify=None, deadline=None):
+def health_check(node, target, *, identify=None, deadline=None, interrupted=None):
     """Both adapters answer ``initialize`` with their pinned name and version, in an empty home."""
     from . import acp_client
     identify = identify or acp_client.identify
@@ -164,8 +171,12 @@ def health_check(node, target, *, identify=None, deadline=None):
         for engine_id in ADAPTERS:
             try:
                 reported = identify(str(node), (str(entry(target, engine_id)),), cwd=home, env=env,
-                                    timeout=_left(_HEALTH_SECONDS, deadline))
+                                    timeout=_left(_HEALTH_SECONDS, deadline, interrupted),
+                                    **({'stopped': interrupted} if callable(interrupted) else {}))
             except acp_client.AcpError as error:
+                if error.code == 'stopped':
+                    raise AdapterUnavailable('The Work was stopped while the ACP adapter was checked. Nothing ran.',
+                                             'stopped') from None
                 raise AdapterUnavailable(f'The {engine_id} ACP adapter did not start ({error.code}). It was not enabled.',
                                          'health_check_failed') from None
             if tuple(reported) != agent(engine_id):
@@ -173,17 +184,26 @@ def health_check(node, target, *, identify=None, deadline=None):
                                          'health_check_failed')
 
 
-def ensure_installed(tools, node, *, run=subprocess.run, check=health_check, source=SOURCE, deadline=None):
+def _lock(deadline, interrupted):
+    """Take the install lock, waiting at most until the deadline and never past the Work's Stop."""
+    while not _INSTALL_LOCK.acquire(timeout=_LOCK_POLL_SECONDS):
+        _left(_INSTALL_SECONDS, deadline, interrupted)
+
+
+def ensure_installed(tools, node, *, run=subprocess.run, check=health_check, source=SOURCE, deadline=None,
+                     interrupted=None):
     """The verified install directory under ``tools``, installed and health-checked first when needed.
 
-    ``deadline`` (monotonic) bounds the wait for another install, ``npm ci`` and the health check, so a
-    first install inside a Work ends with the Work's time.
+    ``deadline`` (monotonic) and ``interrupted`` (the Work's Stop) bound the wait for another install,
+    ``npm ci`` and the health check, so a first install inside a Work ends with the Work.  ``npm ci``
+    runs through ``bounded_execution.bounded_run``: in its own process group, which a Stop or the
+    deadline ends whole, so no install process outlives the Work.
     """
+    from .bounded_execution import EngineInterrupted, bounded_run
     check_source(source)
     tools = Path(tools)
     target = tools / f'acp-adapters-{runtime_digest(source)[:16]}'
-    if not _INSTALL_LOCK.acquire(timeout=-1 if deadline is None else _left(_INSTALL_SECONDS, deadline)):
-        raise AdapterUnavailable('Another ACP adapter install is still running. Nothing ran.', 'install_busy')
+    _lock(deadline, interrupted)
     try:
         if target.exists() and verify_installed(target, source):
             return target
@@ -206,12 +226,17 @@ def ensure_installed(tools, node, *, run=subprocess.run, check=health_check, sou
             # transient home and cache stay out of the install.
             with tempfile.TemporaryDirectory(dir=staging) as npm_home:
                 env = {'PATH': f'{npm.parent}:/usr/bin:/bin', 'HOME': npm_home, 'npm_config_update_notifier': 'false'}
-                done = run([str(npm), 'ci', '--ignore-scripts', '--no-bin-links', '--omit=dev', '--no-audit', '--no-fund'],
-                           cwd=staging, env=env, capture_output=True, text=True, timeout=_left(_INSTALL_SECONDS, deadline),
-                           stdin=subprocess.DEVNULL)
+                try:
+                    done = bounded_run(run, [str(npm), 'ci', '--ignore-scripts', '--no-bin-links', '--omit=dev',
+                                             '--no-audit', '--no-fund'],
+                                       cwd=staging, env=env, timeout=_left(_INSTALL_SECONDS, deadline, interrupted),
+                                       interrupted=(lambda: 'stopped' if interrupted() else None) if callable(interrupted) else None)
+                except EngineInterrupted:
+                    raise AdapterUnavailable('The Work was stopped while the ACP adapter was installed. Nothing ran.',
+                                             'stopped') from None
             if done.returncode != 0 or not _versions_match(staging):
                 raise AdapterUnavailable('The pinned ACP adapters could not be installed. Nothing ran.', 'install_failed')
-            check(node, staging, deadline=deadline)
+            check(node, staging, deadline=deadline, interrupted=interrupted)
             files = _installed_hashes(staging)
             with (staging / _INSTALL_MANIFEST).open('x', encoding='utf-8') as manifest:
                 json.dump({'files': files}, manifest, sort_keys=True)
@@ -228,7 +253,8 @@ def ensure_installed(tools, node, *, run=subprocess.run, check=health_check, sou
     return target
 
 
-def provide(store_root, engine_id, *, provide_node=node_runtime.ensure, install=ensure_installed, deadline=None):
+def provide(store_root, engine_id, *, provide_node=node_runtime.ensure, install=ensure_installed, deadline=None,
+            interrupted=None):
     """``(command, args)`` that start the engine's pinned adapter: Still's Node.js and the adapter's entry."""
     if engine_id not in ADAPTERS:
         raise AdapterUnavailable('No ACP adapter is pinned for this AI.', 'unsupported_engine')
@@ -237,7 +263,7 @@ def provide(store_root, engine_id, *, provide_node=node_runtime.ensure, install=
         node = provide_node(tools)
     except (OSError, RuntimeError) as error:
         raise AdapterUnavailable('Node.js for the ACP adapter is unavailable. Nothing ran.', 'node_unavailable') from error
-    target = install(tools, node, deadline=deadline)
+    target = install(tools, node, deadline=deadline, interrupted=interrupted)
     path = entry(target, engine_id)
     if not path.is_file():
         raise AdapterUnavailable('The ACP adapter entry is missing. Nothing ran.', 'integrity_mismatch')

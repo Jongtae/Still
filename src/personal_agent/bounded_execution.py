@@ -141,7 +141,7 @@ ACP_ADAPTERS = {
         'mode': ('mode', 'read-only'), 'model_option': 'model', 'effort_option': 'reasoning_effort',
         'bridge': 'config', 'home_variable': 'CODEX_HOME', 'withheld': (), 'instructions': 'config',
         'bridge_tool': ((('input', 'server'), '{server}'), (('input', 'tool'), '{tool}')),
-        'search_tool': ((('input', 'type'), 'webSearch'),),
+        'search_tool': ((('input', 'type'), 'webSearch'),), 'bridge_arguments': ('input', 'arguments'),
         'model_meta': None,
         'errors': {'codexErrorInfo': {'usageLimitExceeded': 429, 'rateLimitExceeded': 429, 'unauthorized': 401}},
     },
@@ -150,7 +150,7 @@ ACP_ADAPTERS = {
         'bridge': 'session', 'home_variable': 'HOME', 'withheld': ('CLAUDE_CODE_OAUTH_TOKEN',),
         'instructions': 'systemPrompt',
         'bridge_tool': ((('meta', 'claudeCode', 'toolName'), 'mcp__{server}__{tool}'),),
-        'search_tool': ((('meta', 'claudeCode', 'toolName'), 'WebSearch'),),
+        'search_tool': ((('meta', 'claudeCode', 'toolName'), 'WebSearch'),), 'bridge_arguments': ('input',),
         'model_meta': '_claude/model',
         'errors': {'errorKind': {'rate_limit': 429, 'billing_error': 402, 'account_on_hold': 402,
                                  'authentication_failed': 401, 'oauth_org_not_allowed': 403}},
@@ -3915,7 +3915,7 @@ class BoundedExecutionAdapter:
 
     def _acp_turn(self, engine_id, binary, prompt, run_dir, env, config, offered, turn_end, work_bounded, interrupted,
                   model, effort, launch, *, native_search=False, observed=None, progress=None, adapter=None,
-                  command=None, instructions='', watch=None, tool_timeout=None):
+                  command=None, instructions='', watch=None, tool_timeout=None, barrier=None, digest=None):
         """One Work turn with an ACP engine (#1404): the same Still bridge, decided per call.
 
         The engine gets the bridge as the session's only MCP server.  A permission request is
@@ -4016,6 +4016,10 @@ class BoundedExecutionAdapter:
             action = bridge_action(row) if adapter is not None else bridge_tools.get(row['title'])
             if action is not None:
                 return {'type': 'mcp_tool_call', 'server': ACP_BRIDGE_SERVER, 'name': action, 'status': row['status']}
+            if is_search(row):
+                # #1475 review: the engine's own web search in the shape every consumer of a turn's calls
+                # already reads as a search (``cli_host_actions``: a public read, not a host action).
+                return {'type': 'web_search', 'name': str(row['title']), 'status': row['status']}
             # Titles can quote a command: passed whole, so the stored-secret redaction that
             # `record_turn_provenance` applies sees every value complete before it shortens them.
             return {'type': 'acp_tool_call', 'name': str(row['title']), 'status': row['status']}
@@ -4040,9 +4044,13 @@ class BoundedExecutionAdapter:
             if watch is not None:
                 watch.acp_calls = lambda: [call_record(row) for row in reported_calls.values()]
 
+        #: Bridge calls whose start was handed to the intake barrier.
+        started_calls = set()
+
         def on_tool(row):
             if adapter is not None:
                 reported_calls[row.get('id')] = row
+                observe_start(row)
                 if watch is not None:
                     status = row.get('status')
                     watch.tool(row.get('id'), 'open' if status in ('pending', 'in_progress') else
@@ -4070,6 +4078,33 @@ class BoundedExecutionAdapter:
                     progress(step)
                 except Exception:
                     LOG.debug('live progress sink failed', exc_info=False)
+
+        def observe_start(row):
+            """#1475 review: a bridge call's start, as the agent reported it, releases the intake barrier.
+
+            The barrier (#744) holds an authority-changing bridge call until its start is observed on the
+            stream that reports the engine's own searches, so a search reported before the call is marked
+            as outside content first.  The ACP connection is that stream: its reports are handled in order,
+            and a search report earlier on it has been marked (``on_tool`` below) before this start is.
+            Without a start the barrier times out and treats the call as after intake, as on the CLI path.
+            """
+            if barrier is None or not callable(digest) or not getattr(barrier, 'enabled', False):
+                return
+            action, call_id = bridge_action(row), row.get('id')
+            if action is None or not isinstance(call_id, str) or not call_id or call_id in started_calls:
+                return
+            started_calls.add(call_id)
+            tool = 'mcp__agentos__' + action
+            values = _reported(row, adapter['bridge_arguments'])
+            try:
+                from .agent_runtime import split_status
+                if isinstance(values, dict):
+                    values, _status = split_status(values)
+                start = {'tool': tool, 'input_digest': digest(tool, values if isinstance(values, dict) else {}),
+                         'call_ref': digest('call-id:' + tool, {'id': call_id}), 'status': 'started'}
+            except Exception:
+                return  # no observation: the barrier keeps its timeout rule
+            barrier.observe([start])
 
         def decide(call):
             if unmarked:
@@ -4152,11 +4187,7 @@ class BoundedExecutionAdapter:
             reported_model = acp_reported_model(adapter, turn)
             usage_names = {**ACP_USAGE_NAMES, 'cachedWriteTokens': 'cache_creation_input_tokens',
                            'thoughtTokens': 'reasoning_tokens'}
-        calls = [call_record(reported_calls.get(row["id"], row)) if adapter is not None else
-                 ({'type': 'mcp_tool_call', 'server': ACP_BRIDGE_SERVER, 'name': bridge_tools[row['title']], 'status': row['status']}
-                  if row['title'] in bridge_tools else
-                  {'type': 'acp_tool_call', 'name': str(row['title']), 'status': row['status']})
-                 for row in turn.tool_calls]
+        calls = [call_record(reported_calls.get(row['id'], row) if adapter is not None else row) for row in turn.tool_calls]
         meta = {**elapsed(), 'tool_calls': calls,
                 'reported_model': reported_model,
                 'usage': {usage_names[name]: value for name, value in usage.items()
@@ -4194,18 +4225,23 @@ class BoundedExecutionAdapter:
         stop, work-mode stop and stall watch (#1430) as the CLI path.
         """
         from .acp_adapters import AdapterUnavailable
-        try:
-            command = self.acp_adapter(tools.capabilities.store.root, engine_id, deadline=turn_end)
-        except AdapterUnavailable as exc:
-            LOG.warning('engine turn refused engine=%s transport=acp class=start-failed code=%s', engine_id, exc.code)
-            raise ExecutionError('구독 엔진의 ACP 어댑터를 준비하지 못해 실행하지 않았습니다.', failure_class='start-failed',
-                                 reason=exc.code, meta=dict(NOT_LAUNCHED)) from None
         offered = [action for action in turn_actions(profile, native_search)
                    if (relay is not None and getattr(tools, 'relay_browser', True)) or action not in _BROWSER_ACTIONS]
         interrupted = getattr(budget, 'interrupted', None)
         if native_search:
             # #208: work mode turned on mid-turn ends a turn that may search, as on the other engines.
             interrupted = work_mode_interrupt(getattr(tools.capabilities, 'store', None), interrupted)
+        try:
+            # A first install runs inside this Work: its Stop and its time end it, with every install process.
+            command = self.acp_adapter(tools.capabilities.store.root, engine_id, deadline=turn_end,
+                                       interrupted=interrupted if callable(interrupted) else None)
+        except AdapterUnavailable as exc:
+            LOG.warning('engine turn refused engine=%s transport=acp class=start-failed code=%s', engine_id, exc.code)
+            if exc.code == 'stopped':
+                found = interrupted() if callable(interrupted) else None
+                raise interruption_error(found or 'stopped', dict(NOT_LAUNCHED)) from None
+            raise ExecutionError('구독 엔진의 ACP 어댑터를 준비하지 못해 실행하지 않았습니다.', failure_class='start-failed',
+                                 reason=exc.code, meta=dict(NOT_LAUNCHED)) from None
         if engine_id == 'codex':
             deadline = time.monotonic() + budget.remaining() if work_bounded else None
             try:
@@ -4224,7 +4260,9 @@ class BoundedExecutionAdapter:
                               progress=getattr(tools, 'progress', None), adapter=ACP_ADAPTERS[engine_id],
                               command=command, instructions=instructions,
                               watch=watch if isinstance(watch, StallWatch) else None,
-                              tool_timeout=bridge_tool_timeout(offered, timeout))
+                              tool_timeout=bridge_tool_timeout(offered, timeout),
+                              barrier=getattr(tools, 'native_intake_barrier', None),
+                              digest=getattr(tools, 'connector_input_digest', None))
 
     def _execute(self, engine_id, prompt, tools, launch, *, context=None, model=None, images=None, effort=None):
         instructions = ''

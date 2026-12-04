@@ -544,8 +544,10 @@ def run_turn(command, args=(), *, cwd, env, prompt, decide, servers=(), auth_met
                             session_meta, idle_timeout, on_tool, tuple(session_config), mode, agent))
 
 
-async def _identify(command, args, cwd, env, timeout):
+async def _identify(command, args, cwd, env, timeout, stopped):
     import acp
+    if stopped is not None and stopped():
+        raise AcpError('stopped')
     try:
         process = await asyncio.create_subprocess_exec(
             command, *args, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
@@ -555,27 +557,41 @@ async def _identify(command, args, cwd, env, timeout):
     client = _Client(lambda call: False, Turn(), lambda: True)
     connection = acp.connect_to_agent(client, process.stdin, process.stdout)
     _listen_for_auth_status(connection, client)
+    asking = asyncio.ensure_future(connection.initialize(protocol_version=PROTOCOL_VERSION))
+    watcher = asyncio.ensure_future(_watch_stop(stopped)) if stopped is not None else None
+    finished = False
     try:
-        initialized = await asyncio.wait_for(connection.initialize(protocol_version=PROTOCOL_VERSION), timeout)
+        done, _pending = await asyncio.wait({asking, *((watcher,) if watcher else ())}, timeout=timeout,
+                                            return_when=asyncio.FIRST_COMPLETED)
+        if (watcher is not None and watcher.done()) or (stopped is not None and stopped()):
+            raise AcpError('stopped')
+        if asking not in done:
+            raise AcpError('timeout')
+        try:
+            initialized = asking.result()
+        except acp.RequestError as exc:
+            raise _agent_error(exc) from None
+        except (ConnectionError, EOFError, OSError) as exc:
+            raise AcpError('closed', type(exc).__name__) from None
+        finished = True
         info = getattr(initialized, 'agent_info', None)
         return getattr(info, 'name', None), getattr(info, 'version', None)
-    except asyncio.TimeoutError:
-        raise AcpError('timeout') from None
-    except acp.RequestError as exc:
-        raise _agent_error(exc) from None
-    except (ConnectionError, EOFError, OSError) as exc:
-        raise AcpError('closed', type(exc).__name__) from None
     finally:
+        for task in (asking, watcher):
+            if task is not None and not task.done():
+                task.cancel()
+        await asyncio.gather(asking, *((watcher,) if watcher else ()), return_exceptions=True)
         try:
             await asyncio.wait_for(connection.close(), EXIT_GRACE_SECONDS)
         except Exception:
             pass
-        await _end_tree(process, graceful=True)
+        await _end_tree(process, graceful=finished)
 
 
-def identify(command, args=(), *, cwd, env, timeout=60):
+def identify(command, args=(), *, cwd, env, timeout=60, stopped=None):
     """The ``(name, version)`` an agent reports in ``initialize``: a health check that opens no session (#1475).
 
-    No sign-in, no session and no prompt; the agent and everything it started end afterwards.
+    No sign-in, no session and no prompt; the agent and everything it started end afterwards, at once
+    when ``stopped()`` turns true while it answers (``AcpError('stopped')``).
     """
-    return asyncio.run(_identify(command, tuple(args), cwd, env, timeout))
+    return asyncio.run(_identify(command, tuple(args), cwd, env, timeout, stopped))
