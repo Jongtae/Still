@@ -5854,11 +5854,16 @@ class AgentService:
         """#1430: ``{planned effort level: median worker-turn seconds}`` behind ``effort_timing_text``."""
         return dict(self._effort_timing_read()[0])
 
+    def engine_turn_medians(self):
+        """#1443: ``{engine: {planned effort level: median worker-turn seconds}}``, the same records keyed by engine too."""
+        self._effort_timing_read()
+        return {engine:dict(levels) for engine,levels in self._effort_timing[3].items()}
+
     def _effort_timing_read(self):
         """``(medians, text)`` of the observed effort timing, cached per refresh window (#410, #1430)."""
         window=int(time.time()//self.EFFORT_TIMING_REFRESH)
         cached=getattr(self,'_effort_timing',None)
-        if cached and cached[0]==window:return cached[1:]
+        if cached and cached[0]==window:return cached[1:3]
         since=time.time()-self.EFFORT_TIMING_DAYS*86400
         try:
             with self.store.db() as db:
@@ -5866,7 +5871,7 @@ class AgentService:
                                 "tool IN (?,'subscription_engine') ORDER BY id",(since,ORCHESTRATION_EVENT)).fetchall()
         except Exception:
             rows=[]
-        planned,started,turns={},{},{}
+        planned,started,turns,engine_turns={},{},{},{}
         for row in rows:
             try:detail=json.loads(row['detail'] or '{}')
             except (TypeError,ValueError):continue
@@ -5874,12 +5879,16 @@ class AgentService:
             if row['tool']==ORCHESTRATION_EVENT:
                 if row['status']=='planned':planned[row['job_id']]=str(detail.get('effort') or 'default')
             elif row['status']=='running':
-                started[row['job_id']]=row['created']
+                started[row['job_id']]=(row['created'],str(detail.get('engine') or ''))
             elif row['status'] in ('succeeded','failed') and row['job_id'] in planned and row['job_id'] in started:
-                elapsed=row['created']-started.pop(row['job_id'])
+                began,engine=started.pop(row['job_id'])
+                elapsed=row['created']-began
                 # #1430: a turn Still stopped for no progress ended at Still's window, not on its own.
                 if detail.get('failure_class')==STALLED:continue
                 turns.setdefault(planned[row['job_id']],[]).append(elapsed)
+                if engine:engine_turns.setdefault(engine,{}).setdefault(planned[row['job_id']],[]).append(elapsed)
+        by_engine={engine:{level:sorted(times)[len(times)//2] for level,times in levels.items()
+                           if len(times)>=self.EFFORT_TIMING_MIN_TURNS} for engine,levels in engine_turns.items()}
         order=('default','minimal','low','medium','high','xhigh','max')
         medians={level:sorted(times)[len(times)//2] for level,times in turns.items()
                  if len(times)>=self.EFFORT_TIMING_MIN_TURNS}
@@ -5887,7 +5896,7 @@ class AgentService:
                for level in sorted(medians,key=lambda level:(order.index(level) if level in order else 99,level))]
         text=(f"median worker-turn time by planned effort on this installation, last {self.EFFORT_TIMING_DAYS} days: "
               +', '.join(parts)) if parts else ''
-        self._effort_timing=(window,medians,text)
+        self._effort_timing=(window,medians,text,by_engine)
         return medians,text
 
     def previous_work_route(self, job, rows):
