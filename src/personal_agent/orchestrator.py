@@ -1123,8 +1123,13 @@ class Attempt:
             return None
         lines = [self.notes] if self.notes else []
         if self.lens:
+            # #1494: the lens shapes the answer as that professional's judgment, not as the request's list of items.
             lines.append('Read and answer this message as this professional would (a way of reading and reporting, '
-                         'never a permission and never extra work): ' + self.lens)
+                         'never a permission and never extra work): ' + self.lens + '\n'
+                         'Lead with the judgment this professional would give the owner now (what to do or watch, and why), '
+                         'then only what supports or would change it, as they would tell a client. Items the request lists '
+                         'still appear, each in a line or two after that judgment; leave out what such a professional would not '
+                         'bring up.')
         if self.corrections and not self.steer:
             # #428: an earlier attempt of this Work received these; this attempt's conversation does not carry them.
             lines.append('While this request was being worked on, the owner added the following, in their own words. '
