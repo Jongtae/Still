@@ -252,6 +252,8 @@ REACHED, NOT_REACHED, UNJUDGED, OWNER_NEEDED, WORKER_FAILED, NOT_JUDGED = (
     'reached', 'not_reached', 'unjudged', 'owner_needed', 'worker_failed', 'not_judged')
 #: #1430: Still stopped the attempt because its worker recorded no tool event or completed output for its window.
 STALLED = 'stalled'
+#: #1505 (#1423 R2): evaluations whose re-plan is offered the AIs the owner combined (``Catalogue.combined``).
+REPLAN_COMBINED = frozenset((STALLED, NOT_REACHED))
 #: Why no further attempt was made.
 STOP_REACHED, STOP_LIMIT, STOP_BUDGET, STOP_EFFECT, STOP_UNJUDGED, STOP_OWNER, STOP_REPLAN = (
     'reached', 'limit', 'budget', 'effect', 'unjudged', 'owner', 'replan_failed')
@@ -2110,9 +2112,9 @@ class Orchestration:
         change, ``EFFECT_UNKNOWN_STOP`` for an outcome Still could not confirm, else False.
         ``judged`` is the outcome judgment of an attempt that stops for the owner (#618).
         #1430: ``stall`` is what was observed of an attempt Still stopped for no progress
-        (evaluation ``STALLED``).  Its worker stays runnable; the re-plan is offered the AIs the
-        owner combined (``Catalogue.combined``) when that setting is on, otherwise ``available()``.
-        The attempt and plan budgets are the same as for any shortfall.
+        (evaluation ``STALLED``).  Its worker stays runnable.  After a stall or a judged shortfall
+        (#1505) the re-plan is offered the AIs the owner combined (``Catalogue.combined``) when that
+        setting is on, otherwise ``available()``.  The attempt and plan budgets are the same either way.
         """
         if not self.orchestrated:
             return None
@@ -2199,8 +2201,13 @@ class Orchestration:
         return following
 
     def _replan_candidates(self, evaluation):
-        """#1430: the workers a re-plan is offered: after a stall, the combined AIs when the owner combined any."""
-        if evaluation == STALLED and getattr(self.catalogue, 'together', None):
+        """The workers a re-plan is offered: after a stall (#1430) or a judged shortfall (#1505, #1423 R2),
+        the combined AIs when the owner combined any; otherwise, and after a worker failure, ``available()``.
+
+        A first plan never comes here, so it stays the Main AI's.  An attempt that recorded an effect
+        either stops (``STOP_EFFECT``) or continues with its receipts under the Work's replay fence,
+        which is keyed on the Work, not the worker, so another AI never repeats it (C8)."""
+        if evaluation in REPLAN_COMBINED and getattr(self.catalogue, 'together', None):
             combined = self.catalogue.combined()
             if combined:
                 return combined
