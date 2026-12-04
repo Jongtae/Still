@@ -136,7 +136,7 @@ def claude_worker_api(worker, claude_auth='api', key_loader=None, budget_path=No
 def agentos_secretary(scenarios='', split='', worker='codex', instances=3, seed='', judge='',
                       turn_timeout=900, judgment_timeout=300, include_local=True, keep_sandboxes=False, measures='',
                       sample_limit=None, judge_notice=True, arm='', claude_auth='api', worker_model='',
-                      worker_effort='', engine_transport='', judge_seed=''):
+                      worker_effort='', engine_transport='', judge_seed='', combined_ai=''):
     """Multi-turn owner scenarios against fresh Still sandboxes, on Codex and/or Claude Code."""
     seed = seed or os.environ.get('AGENTOS_EVAL_SEED', '')
     from agentos_eval.cli import judge_notice as announce_judge, task_judge_settings
@@ -144,7 +144,8 @@ def agentos_secretary(scenarios='', split='', worker='codex', instances=3, seed=
     if announce:
         announce_judge(judge)
     pin = worker_pin(worker, worker_model, worker_effort)
-    pool = SandboxPool(size=int(instances), worker_pin=pin, engine_transport=engine_transport, seed=Path(seed).expanduser() if seed else None,
+    pool = SandboxPool(size=int(instances), worker_pin=pin, engine_transport=engine_transport,
+                       combined_ai=tuple(item for item in str(combined_ai).split(',') if item), seed=Path(seed).expanduser() if seed else None,
                        keep=str(keep_sandboxes).lower() in ('1', 'true', 'yes'),
                        worker_api=claude_worker_api(worker, claude_auth))
     include_local = str(include_local).lower() not in ('0', 'false', 'no')
@@ -164,4 +165,5 @@ def agentos_secretary(scenarios='', split='', worker='codex', instances=3, seed=
                           'scenario_ids': scenario_ids, 'arm': arm,
                           **({'judge_seed': Path(judge_seed).name} if judge_seed else {}),
                           **({'engine_transport': engine_transport} if engine_transport else {}),
+                          **({'combined_ai': combined_ai} if combined_ai else {}),
                           **({'worker_model': worker_model, 'worker_effort': worker_effort} if pin else {})})

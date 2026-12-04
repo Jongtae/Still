@@ -133,6 +133,30 @@ def set_sandbox_engine_transport(data, python, worker, transport, src=SRC, timeo
         raise SandboxError('sandbox engine transport failed: ' + (done.stderr or '').strip()[-300:])
 
 
+def set_sandbox_combined_ai(data, python, routes, src=SRC, timeout=60):
+    """Turn "use connected AIs together" on in the stopped sandbox's store with ``routes`` ticked (#1506, #1423 E2).
+
+    Writes the row ``main_ai.MainAi.set_together`` stores (key ``main_ai.TOGETHER``, ``{'enabled', 'routes'}``) in
+    Still's interpreter, after refusing a route the product does not know.  ``set_together`` itself is not called: it
+    needs a running service and a connected-CLI status probe, which a stopped sandbox store has not.
+    """
+    routes = [item for item in routes if item]
+    code = ('import sys\nfrom personal_agent.quickstart_store import QuickStore\n'
+            'from personal_agent.main_ai import TOGETHER, SUBSCRIPTION_ROUTES\n'
+            'routes = sys.argv[2:]\n'
+            'unknown = [item for item in routes if item not in SUBSCRIPTION_ROUTES]\n'
+            'if unknown or not routes:\n'
+            '    raise SystemExit("unknown or empty combined AI list: " + ",".join(unknown))\n'
+            'QuickStore(sys.argv[1]).put(TOGETHER, {"enabled": True, "routes": routes})\n')
+    try:
+        done = subprocess.run([python, '-c', code, str(data), *routes], cwd=str(data),
+                              env=sandbox_environment(data, src=src), capture_output=True, text=True, timeout=timeout)
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        raise SandboxError(f'sandbox combined AI failed: {type(exc).__name__}') from exc
+    if done.returncode != 0:
+        raise SandboxError('sandbox combined AI failed: ' + (done.stderr or '').strip()[-300:])
+
+
 def acp_tools_cache():
     """The warm copy of the pinned ACP adapters and Node.js that sandboxes start from (#1489).
 
@@ -563,7 +587,7 @@ class Sandbox:
 
     def __init__(self, root, seed=None, port=None, slot=None, python=None, src=SRC, keep=False, start_timeout=60,
                  telegram=None, world=None, worker_api=None, worker_pin=None, engine_transport='',
-                 engine_worker=''):
+                 engine_worker='', combined_ai=()):
         self.root = Path(root)
         self.seed = Path(seed).expanduser() if seed else None
         self.port = port
@@ -588,6 +612,8 @@ class Sandbox:
         #: #1489: ``'acp'`` sets the worker's engine transport in the sandbox store; empty keeps the product default.
         self.engine_transport = engine_transport
         self.engine_worker = engine_worker
+        #: #1506: the CLIs ticked in "use connected AIs together" for this run (the setting is off when empty).
+        self.combined_ai = tuple(combined_ai)
         self.worker_folder = None
         #: ``worker_key.usage_totals`` of the last run, read when the sandbox stops.
         self.worker_usage = None
@@ -648,6 +674,10 @@ class Sandbox:
                                              src=self.src)
                 if self.engine_transport == 'acp':
                     clone_acp_tools(self.data)
+            if self.combined_ai:
+                if not (self.data / 'private' / 'quickstart.db').is_file():
+                    initialize_store(self.data, self.python, src=self.src, timeout=self.start_timeout)
+                set_sandbox_combined_ai(self.data, self.python, self.combined_ai, src=self.src)
             if self.telegram is not None:
                 from .fake_telegram import TOKEN
                 if not (self.data / 'private' / 'quickstart.db').is_file():
@@ -752,7 +782,7 @@ class SandboxPool:
     MAX_SLOTS = 16
 
     def __init__(self, size=3, seed=None, root=None, keep=False, sandbox_factory=Sandbox, worker_api=None,
-                 worker_pin=None, engine_transport=''):
+                 worker_pin=None, engine_transport='', combined_ai=()):
         if not 1 <= size <= self.MAX_SLOTS:
             raise ValueError(f'instances must be between 1 and {self.MAX_SLOTS}')
         self.size = size
@@ -766,6 +796,8 @@ class SandboxPool:
         self.worker_pin = worker_pin
         #: #1489: the engine transport every sandbox of the arm runs on ('' = product default).
         self.engine_transport = engine_transport
+        #: #1506: the CLIs combined with the Main AI in every sandbox of the arm (empty = setting off).
+        self.combined_ai = tuple(combined_ai)
         self.slots = threading.BoundedSemaphore(size)
         self.lock = threading.Lock()
         self.ports = set()
@@ -834,7 +866,8 @@ class SandboxPool:
                                    **({'worker_api': api} if api is not None else {}),
                                    **({'worker_pin': pin} if pin is not None else {}),
                                    **({'engine_transport': self.engine_transport, 'engine_worker': worker}
-                                      if self.engine_transport and worker else {}))
+                                      if self.engine_transport and worker else {}),
+                                   **({'combined_ai': self.combined_ai} if self.combined_ai else {}))
                 box._port_reservation = reservation
                 box.cached = self.cached_judgment(slot, worker) if worker else None
                 box.start(config=box.cached)
