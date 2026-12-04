@@ -650,6 +650,8 @@ def _check_coordinates(latitude, longitude):
 
 #: Where ``weather`` sends a city (and country code) to find its coordinates (#167: named in the information-use audit).
 GEOCODING_SEARCH='https://geocoding-api.open-meteo.com/v1/search'
+#: #1514: the revision of the name-to-place rule below; a saved place's kept geocode from an older one is resolved again.
+PLACE_RESOLVER_REVISION=2
 #: Extra geocoding requests with a shortened name when a multi-word place matches nothing (#1125).
 GEOCODING_RETRIES=3
 
@@ -747,7 +749,9 @@ class LocalTools:
         exact=[p for p in places if str(p.get('name','')).casefold()==city.strip().casefold()]
         if exact:places=exact
         place=places[0]
-        if len({(p.get('country_code'),p.get('admin1')) for p in places})>1:
+        # #1514: places in one province but different counties are different places (the geocoder's own
+        # ``admin2``); comparing only ``admin1`` used the first of them and kept it for a saved place.
+        if len({(p.get('country_code'),p.get('admin1'),p.get('admin2')) for p in places})>1:
             raise ValueError('같은 이름의 지역이 여러 곳입니다. 도시 이름 뒤에 지역 이름을 붙여 다시 조회하세요: '+', '.join(
                 ' '.join(str(p.get(k)) for k in ('name','admin2','admin1','country') if p.get(k)) for p in ranked[:5]))
         # #233: the city already went to the geocoding host, so a refusal of its coordinates is not "not sent".
