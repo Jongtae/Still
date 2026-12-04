@@ -241,6 +241,58 @@ class Window(unittest.TestCase):
         self.assertIn('longest', basis)
 
 
+class WindowPerEngine(Harness):
+    """#1443: the window follows the engine's own observed timing, then the pooled level median, then no watch."""
+
+    def record(self, engine, effort, seconds, number):
+        from personal_agent.orchestrator import EVENT_TOOL
+        job_id, start = f'{engine}-{number}', time.time() - 3600 + number * 2000
+        with self.store.db() as db:
+            for tool, status, detail, at in ((EVENT_TOOL, 'planned', {'effort': effort}, start),
+                                             ('subscription_engine', 'running', {'engine': engine}, start),
+                                             ('subscription_engine', 'succeeded', {'engine': engine}, start + seconds)):
+                db.execute('INSERT INTO tool_events(job_id,tool,status,detail,created) VALUES (?,?,?,?,?)',
+                           (job_id, tool, status, json.dumps(detail), at))
+
+    def window(self, engine, effort='high'):
+        self.service._effort_timing = None
+        return stall_window(self.service.effort_turn_medians(), effort, self.service.engine_turn_medians(), engine)
+
+    def test_a_slow_engine_is_not_stopped_inside_its_own_window(self):
+        for number in range(3):
+            self.record('claude', 'high', 600, number)
+        for number in range(3, 9):
+            self.record('codex', 'high', 60, number)
+        pooled = stall_window(self.service.effort_turn_medians(), 'high')
+        seconds, basis = self.window('claude')
+        self.assertEqual(seconds, STALL_MEDIAN_FACTOR * 600)
+        self.assertIn('claude', basis)
+        self.assertLess(pooled[0], seconds)
+        clock = FakeClock()
+        watch = StallWatch(seconds, clock=clock, basis=basis)
+        watch.line(codex('item.completed', 'web_search', 's1'))
+        clock.now += pooled[0] + 100  # past the pooled window, inside the engine's own
+        self.assertIsNone(watch.poll())
+        self.assertIsNone(watch.stopped_at)
+        self.assertEqual(self.window('codex')[0], STALL_FLOOR_SECONDS)
+
+    def test_an_engine_without_its_own_records_uses_the_pooled_median(self):
+        for number in range(3):
+            self.record('claude', 'high', 300, number)
+        seconds, basis = self.window('codex')
+        self.assertEqual(seconds, STALL_MEDIAN_FACTOR * 300)
+        self.assertNotIn('codex', basis)
+
+    def test_too_few_own_turns_fall_back_to_the_pooled_median(self):
+        for number in range(3):
+            self.record('claude', 'high', 300, number)
+        self.record('codex', 'high', 900, 5)
+        self.assertEqual(self.window('codex')[0], STALL_MEDIAN_FACTOR * 300)
+
+    def test_no_records_means_no_watch(self):
+        self.assertIsNone(self.window('codex'))
+
+
 class RealProcess(unittest.TestCase):
     """The stall stops a real child through the existing Stop poll (process-group kill and drain)."""
 
@@ -370,6 +422,15 @@ class ServiceReplan(Harness):
         _job, row = self.run_work('알려줘')
         self.assertEqual(row['status'], 'succeeded')
         self.assertEqual(self.engine.watches, [None])
+
+    def test_the_armed_watch_uses_the_engines_own_median(self):
+        """#1443: the caller passes the engine, so a slow engine's watch is longer than the pooled one."""
+        self.service.engine_turn_medians = lambda: {'codex': {'default': 700}}
+        self.engine.stalls = [None]
+        self.script([plan('codex', 'Look it up.')], goals=[True])
+        self.run_work('알려줘')
+        self.assertEqual(self.engine.watches[0].window, STALL_MEDIAN_FACTOR * 700)
+        self.assertIn('codex', self.engine.watches[0].basis)
 
     def test_an_attempt_that_recorded_an_effect_is_not_stopped(self):
         """C8: an attempt with a recorded effect cannot be re-delegated, so the stall never stops it."""

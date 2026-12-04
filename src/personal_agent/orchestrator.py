@@ -110,21 +110,28 @@ STALL_FLOOR_SECONDS = 180
 STALL_MEDIAN_FACTOR = 2
 
 
-def stall_window(medians, effort=''):
+def stall_window(medians, effort='', engine_medians=None, engine=''):
     """#1430: ``(seconds, basis)`` of a worker turn's no-progress window, or None with no observed timing.
 
     ``medians`` maps a planned effort level ('default' for none) to the observed median
     worker-turn seconds on this installation (``effort_timing``).  The attempt's own level
     decides; a level with no record takes the largest recorded median.  Never below
-    ``STALL_FLOOR_SECONDS``.  No task, site or category enters (C16).
+    ``STALL_FLOOR_SECONDS``.  #1443: the engine's own median for the level (``engine_medians``:
+    ``{engine: {level: seconds}}``) decides first; without one the pooled medians apply.  No task, site or category enters (C16).
     """
     observed = {str(level): float(value) for level, value in (medians or {}).items()
                 if isinstance(value, (int, float)) and not isinstance(value, bool) and value > 0}
     if not observed:
         return None
     level = str(effort or 'default')
-    median = observed.get(level)
-    basis = f'{STALL_MEDIAN_FACTOR} x the median {level} worker turn ({round(median)} s)' if median else ''
+    own = (engine_medians or {}).get(engine) if engine else None
+    own_value = own.get(level) if isinstance(own, dict) else None
+    if isinstance(own_value, (int, float)) and not isinstance(own_value, bool) and own_value > 0:
+        median = float(own_value)
+        basis = f'{STALL_MEDIAN_FACTOR} x the median {engine} {level} worker turn ({round(median)} s)'
+    else:
+        median = observed.get(level)
+        basis = f'{STALL_MEDIAN_FACTOR} x the median {level} worker turn ({round(median)} s)' if median else ''
     if median is None:
         median = max(observed.values())
         basis = f'{STALL_MEDIAN_FACTOR} x the longest recorded median worker turn ({round(median)} s)'

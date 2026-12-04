@@ -1840,7 +1840,7 @@ class WorkExecutor:
                 or getattr(attempt,'steer',False) or run.steer_note):return None
         engine=run.subscription.get('id')
         if engine in ACP_ENGINES:return None
-        try:found=stall_window(service.effort_turn_medians(),attempt.effort)
+        try:found=stall_window(service.effort_turn_medians(),attempt.effort,service.engine_turn_medians(),engine)
         except Exception:return None
         if found is None:return None
         seconds,basis=found
