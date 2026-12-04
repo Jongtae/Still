@@ -2838,6 +2838,9 @@ def effect_continuation_scope(store, work_id, *, db=None, dispatches=None):
   return bool(piece and any(external_effect_events(store, work_id, db=db) if dispatches is None else dispatches))
 
 
+#: #1486: the bound of a receipt's redacted request shown to a later run.
+RECEIPT_REQUEST_CHARS = 600
+
 def effect_receipt_note(store, work_id):
  """Bounded host facts. A transport receipt alone does not prove the objective."""
  with store.db() as db:
@@ -2847,10 +2850,20 @@ def effect_receipt_note(store, work_id):
  observed, pending = external_effect_events(store, work_id)
  if not (observed or pending):
   return ''
+ shown = [(receipts[-12:], state) for receipts, state in ((pending, 'unknown'), (observed, 'observed'))]
+ # #1486: when each was sent and what it asked (Still's already-redacted copy), so a later run can match a
+ # receipt that carries no service reference with the service's own records instead of holding on a number.
+ ids = [event for receipts, _ in shown for event, _ in receipts]
+ with store.db() as db:
+  sent = {row['id']: row['created'] for row in db.execute(
+   'SELECT id,created FROM tool_events WHERE id IN (' + ','.join('?' * len(ids)) + ')', ids)} if ids else {}
  facts = [{'receipt': event, 'state': row.get('resolution', state),
-           **{key: row[key] for key in ('identity', 'operation', 'host', 'response_status', 'request_ref') if key in row}}
-          for receipts, state in ((pending, 'unknown'), (observed, 'observed'))
-          for event, row in receipts[-12:]]
+           **({'sent_at': datetime.fromtimestamp(sent[event], timezone.utc).isoformat(timespec='seconds')}
+              if event in sent else {}),
+           **{key: row[key] for key in ('identity', 'operation', 'host', 'response_status', 'request_ref') if key in row},
+           **({'request': row['request'][:RECEIPT_REQUEST_CHARS]} if isinstance(row.get('request'), str) and row['request'] else {})}
+          for receipts, state in shown
+          for event, row in receipts]
  return prompt('effect_continuation') + '\n' + json.dumps(facts, ensure_ascii=False)
 
 
