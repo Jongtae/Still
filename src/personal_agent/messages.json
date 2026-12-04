@@ -11830,6 +11830,18 @@
   "ja": "{standing} この作業が注文や決済をするべきものなら、この返答でオーナーにそのことと、会話で注文まで任せると伝えればよいことを知らせてください。",
   "zh": "{standing} 如果这项工作需要下单或付款，请在本次回复中告诉主人这一点，并说明在对话中说把下单也交给AI即可。"
  },
+ "preparations.replaced_stops": {
+  "ko": "이 준비가 대신하는 {id}({title})는 더 실행되지 않아요. 답에서 무엇을 멈추고 무엇으로 바꿨는지 그 이름으로 한 줄로 말하세요.",
+  "en": "{id} ({title}), which this preparation replaces, will not run again. Say in one line of the reply, by name, what was stopped and what replaced it.",
+  "ja": "この準備が置き換える {id}（{title}）はもう実行されません。何を止めて何に替えたかを、その名前で返答に一行で伝えてください。",
+  "zh": "此准备取代的 {id}（{title}）将不再运行。请在回复中用一行按名称说明停止了什么、换成了什么。"
+ },
+ "preparations.still_active": {
+  "ko": "다른 활성 예약은 still_active에 있어요. 같은 일을 하는 예약이 아직 남아 있으면, 멈췄다고 하지 말고 남아 있다고 답에서 말하세요.",
+  "en": "The other active schedules are in still_active. If one that does the same work is still there, say in the reply that it remains rather than that it stopped.",
+  "ja": "ほかの有効な予約は still_active にあります。同じ作業をする予約がまだ残っていれば、止めたとは言わず、残っていると返答で伝えてください。",
+  "zh": "其他有效的预约在 still_active 中。如果做同一件事的预约仍然存在，请在回复中说明它仍在，而不是说已停止。"
+ },
  "preparations.day_plan_scheduled": {
   "ko": "{when}에 예약했어요. 소유자에게 따로 알리지 않으며, 설정에서 보고 취소할 수 있어요.",
   "en": "Scheduled for {when}. The owner is not told separately; it is listed in Settings, where it can be cancelled.",

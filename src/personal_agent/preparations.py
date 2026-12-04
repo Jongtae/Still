@@ -2775,6 +2775,15 @@ class Preparations:
                               'ORDER BY created_at DESC LIMIT ?', (*ACTIVE_STATES, int(limit))).fetchall()
         return [owner_title(dict(row)) for row in rows]
 
+    def active_rows(self, exclude=(), limit=10):
+        """#1482: the owner's other active preparations (newest first): id, owner title and standing fields."""
+        exclude = tuple(item for item in exclude if item)
+        with self.store.db() as db:
+            rows = db.execute('SELECT id,title_text,goal_text,accepted_by,origin,standing_end FROM preparations '
+                              'WHERE state IN (?,?,?,?) AND id NOT IN (' + ','.join('?' * len(exclude)) + ') '
+                              'ORDER BY created_at DESC LIMIT ?', (*ACTIVE_STATES, *exclude, int(limit))).fetchall()
+        return [dict(row) for row in rows]
+
     # -- the daily plan (#780) ------------------------------------------------
 
     def day_plan(self):
