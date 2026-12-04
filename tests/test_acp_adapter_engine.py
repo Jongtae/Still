@@ -9,7 +9,7 @@ import tempfile
 import threading
 import time
 import unittest
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from unittest.mock import patch
 
@@ -20,7 +20,7 @@ except ImportError:
 
 from personal_agent import acp_adapters
 from personal_agent.bounded_execution import (ACP_ADAPTERS, AgentOSMcpTools, BoundedExecutionAdapter, ExecutionError,
-                                              STALLED, StallWatch, engine_transport, set_engine_transport)
+                                              PEER_AUTH_REFRESH_REASON, STALLED, StallWatch, engine_transport, set_engine_transport)
 from personal_agent.browser_session import BrowserProfile
 from personal_agent.main_ai import MAIN_AI_CHOICES, SUBSCRIPTION_MODELS
 from personal_agent.providers import ModelAdapter
@@ -311,6 +311,48 @@ class CodexOverAcp(SharedChecks, AcpAdapterWork):
         provenance = self.store.turn_provenance(job)
         self.assertEqual((provenance['transport'], provenance['reported_model']), ('acp', 'gpt-fixture'))
 
+    def age_login(self, days):
+        """The owner's login file as Codex left it ``days`` ago: a fixture, not a credential."""
+        self.login.write_text(json.dumps({'auth_mode': 'chatgpt', 'tokens': {'fixture': 'not a credential'},
+                                          'last_refresh': (datetime.now(timezone.utc) - timedelta(days=days)).isoformat()}),
+                              encoding='utf-8')
+        return self.login.read_text(encoding='utf-8')
+
+    def test_an_owner_work_runs_on_a_login_older_than_the_peer_gate_as_the_cli_path_does(self):
+        # #1515: the CLI path lets Codex refresh the owner's login itself; the peer gate is not the owner's rule.
+        before = self.age_login(8)
+        job = self.run_work('save a note', 'codex-old-login')
+        self.assertEqual(self.store.job(job)['status'], 'succeeded', self.engine_events(job, 'failed'))
+        [started] = self.events('start')
+        self.assertEqual(started['login'], before, 'the turn got the owner login, copied once')
+        self.assertEqual(self.login.read_text(encoding='utf-8'), before, 'an unrefreshed login is left as it was')
+        self.assertEqual([row for row in self.engine_events(job, 'failed')], [])
+
+    def test_a_login_codex_refreshes_in_the_turn_is_written_back_to_the_owner_profile(self):
+        self.age_login(8)
+        job = self.run_work('refresh-login save a note', 'codex-refresh')
+        self.assertEqual(self.store.job(job)['status'], 'succeeded', self.engine_events(job, 'failed'))
+        self.assertEqual(len(self.events('refreshed')), 1)
+        written = json.loads(self.login.read_text(encoding='utf-8'))
+        self.assertEqual((written['tokens'], written['last_refresh']),
+                         ({'fixture': 'refreshed, not a credential'}, '2026-12-05T00:00:00+00:00'))
+        self.assertEqual(self.login.stat().st_mode & 0o777, 0o600)
+        self.assertEqual(list(self.codex_home.glob('.auth-peer-*')), [])
+        self.assertEqual([event for event in self.store.task_events(job) if event['tool'] == 'subscription_auth'], [])
+        self.assertEqual(list((self.root / 'turns').glob('turn-*/codex-auth')), [], 'no copy outlives the turn')
+
+    def test_a_peer_run_with_the_same_login_is_still_refused_with_the_peer_reason(self):
+        before = self.age_login(8)
+        run = self.root / 'peer-turn'
+        run.mkdir(mode=0o700)
+        with self.assertRaises(ExecutionError) as refused:
+            with self.adapter.peer_environment_scope('codex', str(self.bin / 'codex'), run):
+                self.fail('a peer run admitted a login due for refresh')
+        self.assertTrue(refused.exception.reason.startswith('peer-auth-refresh-due:'))
+        self.assertEqual(str(refused.exception), PEER_AUTH_REFRESH_REASON)
+        self.assertFalse((run / 'codex-auth').exists())
+        self.assertEqual(self.login.read_text(encoding='utf-8'), before)
+
     def test_only_the_engines_own_web_search_is_recorded_with_its_query_not_a_local_search_command(self):
         job = self.run_work('search-the-web', 'codex-search')
         self.assertEqual(self.store.job(job)['status'], 'succeeded', self.engine_events(job, 'failed'))
@@ -431,6 +473,12 @@ class AcpAdapterTurn(unittest.TestCase):
             return Done()
         profile = self.root / 'owner-codex'
         profile.mkdir()
+        # #1515: a login older than the peer gate changes nothing on the CLI path, which never reads it.
+        login = profile / 'auth.json'
+        login.write_text(json.dumps({'tokens': {'fixture': 'x'}, 'last_refresh':
+                                     (datetime.now(timezone.utc) - timedelta(days=8)).isoformat()}), encoding='utf-8')
+        login.chmod(0o600)
+        before = login.read_bytes()
         for transport in (None, 'cli', 'acp-but-images', 'acp-but-connections'):
             adapter = BoundedExecutionAdapter(finder=lambda name: '/opt/fixture/bin/' + name, runtime_root=self.root / 'turns',
                                               codex_home=profile, runner=runner)
@@ -453,6 +501,8 @@ class AcpAdapterTurn(unittest.TestCase):
         self.assertEqual(env_none['CODEX_HOME'], str(profile), 'the CLI path keeps the owner\'s own Codex profile')
         self.assertEqual(seen[2][0][1:3], ['exec', '--json'], 'a photo turn keeps the CLI path')
         self.assertEqual(seen[3][0][1:3], ['exec', '--json'], 'a turn with the owner\'s AI connections keeps the CLI path')
+        self.assertEqual(login.read_bytes(), before)
+        self.assertEqual(list(self.root.glob('turns/turn-*/codex-auth')), [], 'the CLI path copies no login')
 
 
 class Provisioning(unittest.TestCase):
