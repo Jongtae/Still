@@ -2280,6 +2280,8 @@ class WorkExecutor:
                         if following is not None:due=prep.local_text(following,row['timezone'])
                 except Exception:due=None
                 return text+' '+(msg('work_executor.host_store_busy_retry',due=due) if due else msg('work_executor.host_store_busy_ask_again'))
+            # A failed file operation (disk full, permission) keeps its own reason, as before.
+            if isinstance(exc,OSError) and not isinstance(exc,sqlite3.Error):return None
             return msg('work_executor.host_error_after_start' if started else 'work_executor.host_error')
         except Exception:
             return msg('work_executor.host_error_after_start')
