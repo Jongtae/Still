@@ -61,6 +61,8 @@ from .quickstart_service import (
     subscription_public_lookup_query,
     workspace_summary_command
 )
+#: #1533: the judgment-fallback notice the owner was last told, so it is not repeated on every answer.
+FALLBACK_TOLD_KEY='decision_fallback_told'
 
 #: #970: claims one dispatcher pass may make per lane; a settled candidate counts as one.
 DISPATCH_CLAIMS=8
@@ -2110,8 +2112,16 @@ class WorkExecutor:
         # Work, even if follow re-qualification finished before delivery.
         notices=dict.fromkeys(record['route_fallback'] for record in service.store.work_decisions(job['id'])
                               if record.get('route_fallback'))
+        # #1533: told once per fallback, not on every answer; each Work's information-use record still
+        # names the judgment AI that actually received it. A Work judged without a fallback resets it.
+        told=service.store.config(FALLBACK_TOLD_KEY,None)
         for notice in notices:
-            run.response=run.response.rstrip()+'\n\n'+notice
+            if notice!=told:
+                run.response=run.response.rstrip()+'\n\n'+notice
+        if notices:
+            service.store.put(FALLBACK_TOLD_KEY,next(reversed(notices)))
+        elif told is not None and service.store.work_decisions(job['id']):
+            service.store.put(FALLBACK_TOLD_KEY,None)
         if run.workspace_request:
             FileWorkspace(service.store).save(job['id'],run.workspace_request['title'],run.response,run.workspace_request['sources'])
         # #182: a result file this Work saved, whether by the explicit command or the worker's
