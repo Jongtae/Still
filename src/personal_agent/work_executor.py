@@ -1167,10 +1167,14 @@ class WorkExecutor:
                 # the answer is delivered with one line offering the grant.  Short for another reason:
                 # the normal path (re-planned above, or delivered short) with no folder line; the
                 # missing folder stays a fact either way (the tool's own setup-required record).
+                # #1559: an attempt that stops for another owner prerequisite (a draft, an approval)
+                # parks for the folder only when the judgment named it too (``grant_stop``); a served
+                # answer is delivered with its own owner step and the one folder line.
                 terminal=getattr(run.orchestration,'terminal',None)
-                if terminal==OWNER_NEEDED:
+                if terminal==OWNER_NEEDED and getattr(run.orchestration,'grant_stop',True):
                     return self._park_local_need(run,run.local_need)
-                if terminal==REACHED:run.local_skipped=run.local_need
+                if terminal==REACHED or getattr(run.orchestration,'grant_served',False):
+                    run.local_skipped=run.local_need
             if following is not None:run.attempt=following
             elif not service._continue_for_steers(run):break
             run.refusals.clear();run.owner_steps.clear();run.verified_parts.clear();run.agency_report=None;run.unknown_statement=None
