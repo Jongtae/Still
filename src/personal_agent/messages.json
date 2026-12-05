@@ -13456,6 +13456,24 @@
   "ja": "{main} のサブスクリプションが使用量の上限で休んでいるため、この作業は {worker} が行いました。",
   "zh": "{main} 订阅已达用量上限正在休息，这项工作由 {worker} 完成。"
  },
+ "work_executor.transport_fallback.acp-adapter-unavailable": {
+  "ko": "{engine}의 ACP 연결 프로그램을 준비하지 못해서, 이 작업은 예전처럼 CLI로 실행했어요. 준비될 때까지 CLI로 실행하고, 이 안내는 한 번만 드려요.",
+  "en": "The ACP connector for {engine} could not be set up, so this work ran over the CLI as before. It keeps using the CLI until the connector is ready; this is the only notice.",
+  "ja": "{engine} の ACP 接続プログラムを準備できなかったため、この作業は以前と同じく CLI で実行しました。準備できるまで CLI で実行します。このお知らせは一度だけです。",
+  "zh": "{engine} 的 ACP 连接程序未能准备好，所以这项工作像以前一样通过 CLI 运行。在准备好之前会继续使用 CLI，此提示只显示一次。"
+ },
+ "work_executor.transport_fallback.acp-adapter-identity": {
+  "ko": "{engine}의 ACP 연결 프로그램이 Still이 고정한 버전과 달라서, 이 작업은 예전처럼 CLI로 실행했어요. 해결될 때까지 CLI로 실행하고, 이 안내는 한 번만 드려요.",
+  "en": "The ACP connector for {engine} is not the version Still pinned, so this work ran over the CLI as before. It keeps using the CLI until that is resolved; this is the only notice.",
+  "ja": "{engine} の ACP 接続プログラムが Still の固定したバージョンと異なるため、この作業は以前と同じく CLI で実行しました。解決するまで CLI で実行します。このお知らせは一度だけです。",
+  "zh": "{engine} 的 ACP 连接程序与 Still 固定的版本不同，所以这项工作像以前一样通过 CLI 运行。在解决之前会继续使用 CLI，此提示只显示一次。"
+ },
+ "work_executor.transport_fallback.acp-mode-unconfirmed": {
+  "ko": "{engine}의 ACP 연결에서 실행 권한 모드를 확인하지 못해서, 이 작업은 예전처럼 CLI로 실행했어요. 해결될 때까지 CLI로 실행하고, 이 안내는 한 번만 드려요.",
+  "en": "The ACP connection for {engine} did not confirm its permission mode, so this work ran over the CLI as before. It keeps using the CLI until that is resolved; this is the only notice.",
+  "ja": "{engine} の ACP 接続で実行権限モードを確認できなかったため、この作業は以前と同じく CLI で実行しました。解決するまで CLI で実行します。このお知らせは一度だけです。",
+  "zh": "{engine} 的 ACP 连接未能确认执行权限模式，所以这项工作像以前一样通过 CLI 运行。在解决之前会继续使用 CLI，此提示只显示一次。"
+ },
  "information_use.recipients_unknown": {
   "ko": "- 전달됐는지 기록으로 알 수 없는 AI 제공자: {recipients}",
   "en": "- AI providers the records cannot show received content: {recipients}",

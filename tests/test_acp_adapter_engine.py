@@ -248,23 +248,22 @@ class ClaudeCodeOverAcp(SharedChecks, AcpAdapterWork):
         self.assertIn({'type': 'mcp_tool_call', 'server': 'agentos', 'name': 'schedule_preparation', 'status': 'completed'},
                       self.store.turn_provenance(job)['tool_calls'])
 
-    def test_a_mode_the_agent_does_not_confirm_refuses_the_turn_before_any_prompt(self):
+    def test_a_mode_the_agent_does_not_confirm_sends_no_prompt_and_the_turn_runs_on_the_cli_path(self):
+        # #1554: refused before any prompt, so the turn falls back (here to a CLI stand-in with no answer).
         for self.mode in ('mode-not-confirmed', 'mode-refused'):
             with self.subTest(mode=self.mode):
                 self.log.unlink(missing_ok=True)
                 job = self.run_work('save a note', 'claude-mode-' + self.mode)
-                failed = self.engine_events(job, 'failed')
-                self.assertTrue(failed, self.store.job(job))
-                self.assertEqual({(row['failure_class'], row.get('reason')) for row in failed},
-                                 {('isolation-unqualified', 'acp-mode-unconfirmed')})
+                self.assertEqual(self.store.turn_provenance(job).get('transport_fallback'), 'acp-mode-unconfirmed')
+                self.assertNotIn('isolation-unqualified', {row['failure_class'] for row in self.engine_events(job, 'failed')})
                 self.assertEqual(self.events('prompt'), [], 'no prompt was sent')
                 self.assertEqual(self.events('permission'), [])
-                self.assertNotEqual(self.store.job(job)['status'], 'succeeded')
+                self.assertEqual(self.store.notes(), [], 'nothing the adapter was asked ran')
 
-    def test_an_adapter_that_is_not_the_pinned_one_runs_nothing(self):
+    def test_an_adapter_that_is_not_the_pinned_one_runs_nothing_and_the_turn_runs_on_the_cli_path(self):
         self.mode = 'wrong-identity'
         job = self.run_work('save a note', 'claude-identity')
-        self.assertEqual({row.get('reason') for row in self.engine_events(job, 'failed')}, {'acp-adapter-identity'})
+        self.assertEqual(self.store.turn_provenance(job).get('transport_fallback'), 'acp-adapter-identity')
         self.assertEqual((self.events('new_session'), self.events('prompt')), ([], []))
 
     def test_a_session_that_leaves_its_mode_ends_and_its_requests_are_refused(self):
@@ -290,14 +289,14 @@ class ClaudeCodeOverAcp(SharedChecks, AcpAdapterWork):
         # #1521: a turn that may search keeps the engine's own search among its built-in tools, as `--tools` does.
         self.assertEqual([row['tools'] for row in self.events('new_session')], [['WebSearch']])
 
-    def test_the_cli_path_stays_the_default_and_an_unsupported_turn_keeps_it(self):
-        self.assertEqual(engine_transport(self.store, 'claude-code'), 'cli')
+    def test_a_stored_choice_is_kept_and_an_unsupported_engine_keeps_the_cli_path(self):
+        # #1554: the default itself is held in test_acp_default_1554 (this suite keeps the CLI default).
         set_engine_transport(self.store, 'claude-code', 'acp')
         self.assertEqual(engine_transport(self.store, 'claude-code'), 'acp')
         self.assertEqual(engine_transport(self.store, 'grok'), 'cli')
         set_engine_transport(self.store, 'claude-code', 'cli')
         self.assertEqual(engine_transport(self.store, 'claude-code'), 'cli')
-        self.assertEqual(self.store.config('engine_transport'), {})
+        self.assertEqual(self.store.config('engine_transport'), {'claude-code': 'cli'})
         with self.assertRaises(ValueError):
             set_engine_transport(self.store, 'grok', 'acp')
         with self.assertRaises(ValueError):
@@ -623,9 +622,11 @@ class AcpAdapterTurn(unittest.TestCase):
                          ('invalid-output', 'received'))
         adapter = self.adapter()
         adapter.acp_adapter = lambda _root, engine_id, **_k: (sys.executable, (AGENT, str(self.log), engine_id, 'mode-refused'))
-        with self.assertRaises(ExecutionError) as failed:
-            adapter.execute('claude-code', 'save a note', self.tools('acp'))
-        self.assertEqual(failed.exception.meta, {'launched': False})
+        # #1554: refused before the prompt, so not an ExecutionError of the Work but the turn's CLI fallback.
+        with self.assertRaises(bounded_execution.AcpFallback) as fallback:
+            adapter._execute('claude-code', 'save a note', self.tools('acp'), {'started': False})
+        self.assertEqual((fallback.exception.reason, fallback.exception.detail),
+                         ('acp-mode-unconfirmed', ''))
 
     def test_without_the_setting_the_cli_path_runs_exactly_as_before(self):
         seen = []

@@ -7,7 +7,7 @@ This module is deliberately independent of the API-key provider path.  An
 engine gets a fresh, empty working directory and a small MCP tool catalogue;
 it never receives the owner store, a host path, or arbitrary shell access.
 """
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from contextlib import contextmanager, ExitStack
 from datetime import datetime, timezone
 import json
@@ -183,32 +183,76 @@ ACP_ADAPTERS = {
                                  'authentication_failed': 401, 'oauth_org_not_allowed': 403}},
     },
 }
-#: #1475: the store row of the owner's transport per engine (``{'codex': 'acp'}``); absent means the CLI.
+#: #1475: the store row of the owner's transport per engine (``{'codex': 'cli'}``).  #1554: an engine with
+#: no stored choice uses ``DEFAULT_ENGINE_TRANSPORT``; a stored ``cli`` keeps the CLI path.
 ENGINE_TRANSPORT = 'engine_transport'
 ENGINE_TRANSPORTS = ('cli', 'acp')
+#: #1554: Codex and Claude Code run over their pinned ACP adapters unless the owner stored ``cli``.
+DEFAULT_ENGINE_TRANSPORT = 'acp'
+#: #1554: the store row of the ACP fallbacks the owner was told about (``{'codex': reason}``).  A turn
+#: that ran over ACP clears its engine's entry, so a later fallback is told again.
+ENGINE_TRANSPORT_FALLBACK = 'engine_transport_fallback'
+#: #1554: why an ACP turn ran on the CLI path instead, each found before any prompt was sent.
+ACP_FALLBACK_UNAVAILABLE = 'acp-adapter-unavailable'
+ACP_FALLBACK_IDENTITY = 'acp-adapter-identity'
+ACP_FALLBACK_MODE = 'acp-mode-unconfirmed'
+ACP_FALLBACK_REASONS = (ACP_FALLBACK_UNAVAILABLE, ACP_FALLBACK_IDENTITY, ACP_FALLBACK_MODE)
 #: The JSON-RPC error code the protocol gives "authentication required".
 ACP_AUTH_REQUIRED = -32000
 ACP_MODE_UNCONFIRMED = '실행 권한 모드를 확인할 수 없어 이 AI에서 작업을 시작하지 않았습니다.'
 
 
 def engine_transport(store, engine_id):
-    """``'acp'`` when the owner chose the ACP adapter for this engine, else ``'cli'`` (the default) (#1475)."""
+    """This engine's transport (#1475, #1554).
+
+    ``'cli'`` for an engine with no pinned ACP adapter, a stored ``cli`` or a store that cannot be
+    read (the choice is unknown, so the path that always existed); else ``'acp'``, stored or the default.
+    """
+    if engine_id not in ACP_ADAPTERS:
+        return 'cli'
     try:
         chosen = (store.config(ENGINE_TRANSPORT, {}) or {}).get(engine_id)
     except Exception:
         return 'cli'
-    return 'acp' if chosen == 'acp' and engine_id in ACP_ADAPTERS else 'cli'
+    return chosen if chosen in ENGINE_TRANSPORTS else DEFAULT_ENGINE_TRANSPORT
 
 
 def set_engine_transport(store, engine_id, transport):
-    """Record the owner's transport for one engine; ``'cli'`` removes the choice."""
+    """Record the owner's transport for one engine; each choice is kept, ``cli`` included (#1554)."""
     if engine_id not in ACP_ADAPTERS or transport not in ENGINE_TRANSPORTS:
         raise ValueError('transport')
     chosen = {key: value for key, value in (store.config(ENGINE_TRANSPORT, {}) or {}).items()
-              if key in ACP_ADAPTERS and value == 'acp' and key != engine_id}
-    if transport == 'acp':
-        chosen[engine_id] = 'acp'
+              if key in ACP_ADAPTERS and value in ENGINE_TRANSPORTS and key != engine_id}
+    chosen[engine_id] = transport
     store.put(ENGINE_TRANSPORT, chosen)
+
+
+class AcpFallback(Exception):
+    """#1554: an ACP adapter turn refused before any prompt was sent, for a cause of the adapter itself.
+
+    Not an ``ExecutionError``, so it never ends a Work: ``execute`` runs the same turn on the CLI path.
+    """
+
+    def __init__(self, reason, detail=''):
+        super().__init__(reason)
+        self.reason, self.detail = reason, detail
+
+
+def acp_fallback_reason(exc):
+    """#1554: why an ACP adapter turn's failure falls back to the CLI path, or None when it stands.
+
+    Only a failure with nothing sent toward the model (``NOT_LAUNCHED``) whose cause is the adapter:
+    it could not be provided or started, ended its connection before the prompt (``closed``), or its
+    identity or permission mode was not confirmed.  A stop, a spent time, a sign-in or usage failure,
+    and anything after the prompt or after a call it asked for keep their own failure (C8).
+    """
+    if (exc.meta or {}) != NOT_LAUNCHED:
+        return None
+    if exc.failure_class == 'isolation-unqualified' and exc.reason in (ACP_FALLBACK_IDENTITY, ACP_FALLBACK_MODE):
+        return exc.reason
+    if exc.failure_class == 'start-failed' or (exc.failure_class == 'engine-failed' and exc.reason == 'closed'):
+        return ACP_FALLBACK_UNAVAILABLE
+    return None
 
 
 def _reported(call, path):
@@ -2828,9 +2872,9 @@ class BoundedExecutionAdapter:
         self.cloud = cloud
         self._stream_input = {}  # capability observations, never shared across binary identities
         # #1475: ``(store root, engine id) -> (command, args)`` of the engine's pinned ACP adapter
-        # (replaceable in tests).
-        from .acp_adapters import provide
-        self.acp_adapter = provide
+        # (replaceable in tests).  #1554: a Work never installs it; the first use starts a background install.
+        from .acp_adapters import provide_prepared
+        self.acp_adapter = provide_prepared
 
     def cloud_profile(self, engine_id, tools=None):
         """#211: the engine's cloud profile for one launch, or None on the subscription.
@@ -3921,14 +3965,34 @@ class BoundedExecutionAdapter:
         return content[:24_000]
 
     def execute(self, engine_id, prompt, tools, *, context=None, model=None, images=None, effort=None):
-        """Run one CLI turn; a failure before the CLI was launched carries ``NOT_LAUNCHED`` (#808)."""
+        """Run one CLI turn; a failure before the CLI was launched carries ``NOT_LAUNCHED`` (#808).
+
+        #1554: an ACP adapter turn refused before any prompt was sent, for a cause of the adapter itself
+        (``AcpFallback``), runs once more on the CLI path.  Its result, or its failure, carries
+        ``transport: 'cli'`` and the reason as ``transport_fallback``.
+        """
         launch = {'started': False}
+        fallback = None
         try:
-            return self._execute(engine_id, prompt, tools, launch, context=context, model=model, images=images,
-                                 effort=effort)
+            try:
+                return self._execute(engine_id, prompt, tools, launch, context=context, model=model, images=images,
+                                     effort=effort)
+            except AcpFallback as exc:
+                fallback = {'transport': 'cli', 'transport_fallback': exc.reason,
+                            **({'transport_fallback_detail': exc.detail} if exc.detail else {})}
+            LOG.warning('engine turn falls back engine=%s transport=cli reason=%s', engine_id, fallback['transport_fallback'])
+            watch = getattr(tools, 'stall_watch', None)
+            if isinstance(watch, StallWatch):
+                watch.acp_calls = None  # the CLI path's own stream is this turn's account
+            launch = {'started': False}
+            result = self._execute(engine_id, prompt, tools, launch, context=context, model=model, images=images,
+                                   effort=effort, transport='cli')
+            return replace(result, meta={**(result.meta or {}), **fallback})
         except ExecutionError as exc:
             if not launch['started'] and not exc.meta:
                 exc.meta = dict(NOT_LAUNCHED)
+            if fallback:
+                exc.meta = {**(exc.meta or {}), **fallback}
             raise
         finally:
             # #308 S2: a steer no result of this turn followed goes back to the finish guard (S1).
@@ -4198,7 +4262,11 @@ class BoundedExecutionAdapter:
             # turn that may use it; never a shell command, a file change or anything else.
             return bridge_action(call) is not None or (native_search and acp_identified(adapter['search_tool'], call))
 
+        #: #1554: whether the agent asked for any call; one asked before the prompt still means it acted.
+        asked = []
+
         def decide(call):
+            asked.append(True)
             allowed = allowed_call(call)
             if allowed is not True and call.get('id') is not None:
                 refused.add(call.get('id'))  # live, for the stall watch; the turn's own decisions settle it below
@@ -4225,10 +4293,11 @@ class BoundedExecutionAdapter:
                 raise interruption_error(reason[0] if reason else 'stopped', {**elapsed(), **stalled}) from None
             if adapter is not None and exc.code in ('mode', 'identity'):
                 # #1475: a session whose permission mode was not confirmed (or that left it), or an
-                # adapter that is not the pinned one, runs no Work.
+                # adapter that is not the pinned one, runs no Work.  #1554: only a session that was sent no
+                # prompt and asked for no call counts as not launched, so only it may run on the CLI path.
                 raise ExecutionError(ACP_MODE_UNCONFIRMED, failure_class='isolation-unqualified',
                                      reason='acp-mode-unconfirmed' if exc.code == 'mode' else 'acp-adapter-identity',
-                                     meta=elapsed() if getattr(exc, 'prompted', False) else dict(NOT_LAUNCHED)) from None
+                                     meta=elapsed() if getattr(exc, 'prompted', False) or asked else dict(NOT_LAUNCHED)) from None
             if exc.code == 'idle':
                 raise ExecutionError(f'구독 엔진에서 {MAX_TIMEOUT_SECONDS}초 동안 진행 출력이 없어 실행과 그 하위 프로세스를 종료했습니다.',
                                      failure_class='timeout', meta=elapsed()) from None
@@ -4246,7 +4315,7 @@ class BoundedExecutionAdapter:
                 # #1475: the protocol's "authentication required", or an agent that reported itself
                 # signed out before it failed: the existing sign-in signal.
                 raise ExecutionError(AUTH_HINT, failure_class='auth', reason=exc.code,
-                                     meta=elapsed() if getattr(exc, 'prompted', False) else dict(NOT_LAUNCHED)) from None
+                                     meta=elapsed() if getattr(exc, 'prompted', False) or asked else dict(NOT_LAUNCHED)) from None
             # #1421: the agent's own error (its reported HTTP status and text) is classified as a CLI's is,
             # so a spent usage balance reaches the owner as a usage limit with the route to switch AI.
             reason = redact_reason(exc.detail) if exc.code == 'agent_error' else ''
@@ -4259,7 +4328,7 @@ class BoundedExecutionAdapter:
             if reason:
                 message += f' 엔진 응답: {reason}'
             raise ExecutionError(message, failure_class=failure_class, reason=reason or exc.code,
-                                 meta={**(elapsed() if adapter is None or getattr(exc, 'prompted', False) else dict(NOT_LAUNCHED)),
+                                 meta={**(elapsed() if adapter is None or getattr(exc, 'prompted', False) or asked else dict(NOT_LAUNCHED)),
                                        **({'http_status': status} if status is not None else {}),
                                        **({'limit_reset': limit_reset_phrase(reason)}
                                           if failure_class == 'usage-limit' and limit_reset_phrase(reason) else {})}) from None
@@ -4327,7 +4396,8 @@ class BoundedExecutionAdapter:
             # #208: work mode turned on mid-turn ends a turn that may search, as on the other engines.
             interrupted = work_mode_interrupt(getattr(tools.capabilities, 'store', None), interrupted)
         try:
-            # A first install runs inside this Work: its Stop and its time end it, with every install process.
+            # #1554: the default provider installs nothing here (a first install runs in the background and
+            # this turn takes the CLI path); a provider that does install is bounded by this Work's Stop and time.
             command = self.acp_adapter(tools.capabilities.store.root, engine_id, deadline=turn_end,
                                        interrupted=interrupted if callable(interrupted) else None)
         except AdapterUnavailable as exc:
@@ -4335,8 +4405,12 @@ class BoundedExecutionAdapter:
             if exc.code == 'stopped':
                 found = interrupted() if callable(interrupted) else None
                 raise interruption_error(found or 'stopped', dict(NOT_LAUNCHED)) from None
-            raise ExecutionError('구독 엔진의 ACP 어댑터를 준비하지 못해 실행하지 않았습니다.', failure_class='start-failed',
-                                 reason=exc.code, meta=dict(NOT_LAUNCHED)) from None
+            if exc.code == 'deadline_exceeded':
+                # The Work's time is spent: the CLI path would have none either.
+                raise ExecutionError('구독 엔진의 ACP 어댑터를 준비하지 못해 실행하지 않았습니다.', failure_class='start-failed',
+                                     reason=exc.code, meta=dict(NOT_LAUNCHED)) from None
+            # #1554: nothing ran; the turn runs on the CLI path instead.
+            raise AcpFallback(ACP_FALLBACK_UNAVAILABLE, exc.code) from None
         if engine_id == 'codex':
             deadline = time.monotonic() + budget.remaining() if work_bounded else None
             try:
@@ -4348,17 +4422,26 @@ class BoundedExecutionAdapter:
                                      meta={**(exc.meta or {}), **NOT_LAUNCHED}) from None
         env = {**env, 'PATH': str(Path(command[0]).parent) + ':' + env['PATH']}
         watch = getattr(tools, 'stall_watch', None)
-        return self._acp_turn(engine_id, binary, prompt, run_dir, env, config, offered, turn_end, work_bounded,
-                              interrupted, model, effort, launch, native_search=native_search,
-                              observed=getattr(tools, 'native_search_observed', None),
-                              progress=getattr(tools, 'progress', None), adapter=ACP_ADAPTERS[engine_id],
-                              command=command, instructions=instructions,
-                              watch=watch if isinstance(watch, StallWatch) else None,
-                              tool_timeout=bridge_tool_timeout(offered, timeout),
-                              barrier=getattr(tools, 'native_intake_barrier', None),
-                              digest=getattr(tools, 'connector_input_digest', None))
+        try:
+            return self._acp_turn(engine_id, binary, prompt, run_dir, env, config, offered, turn_end, work_bounded,
+                                  interrupted, model, effort, launch, native_search=native_search,
+                                  observed=getattr(tools, 'native_search_observed', None),
+                                  progress=getattr(tools, 'progress', None), adapter=ACP_ADAPTERS[engine_id],
+                                  command=command, instructions=instructions,
+                                  watch=watch if isinstance(watch, StallWatch) else None,
+                                  tool_timeout=bridge_tool_timeout(offered, timeout),
+                                  barrier=getattr(tools, 'native_intake_barrier', None),
+                                  digest=getattr(tools, 'connector_input_digest', None))
+        except ExecutionError as exc:
+            # #1554: an adapter that did not start, or whose identity or permission mode was not confirmed,
+            # before any prompt: the turn runs on the CLI path instead.  Anything else stands (C8).
+            reason = acp_fallback_reason(exc)
+            if reason is None:
+                raise
+            raise AcpFallback(reason, '' if exc.reason == reason else str(exc.reason or '')) from None
 
-    def _execute(self, engine_id, prompt, tools, launch, *, context=None, model=None, images=None, effort=None):
+    def _execute(self, engine_id, prompt, tools, launch, *, context=None, model=None, images=None, effort=None,
+                 transport=None):
         instructions = ''
         if context and engine_id in ('claude-code', 'codex'):
             # Standing instructions use each CLI's supported instruction channel;
@@ -4435,9 +4518,10 @@ class BoundedExecutionAdapter:
             cloud = self.cloud_profile(engine_id, tools)
             # #308 S2: a Claude Code turn outside the strict profile is a stream-json session; the
             # owner's steers reach it on stdin, so its bridge leaves them off tool results.
-            # #1475: the owner chose this CLI's pinned ACP adapter.  It runs a trusted-local subscription turn
-            # with text input and no owner AI connections; any other turn of this CLI keeps its CLI path.
-            acp = (engine_id in ACP_ADAPTERS and getattr(tools, 'engine_transport', None) == 'acp'
+            # #1475: this CLI's pinned ACP adapter (#1554: the default).  It runs a trusted-local subscription turn
+            # with text input and no owner AI connections; any other turn of this CLI keeps its CLI path, and
+            # so does a turn that fell back (``transport='cli'``).
+            acp = (engine_id in ACP_ADAPTERS and transport != 'cli' and getattr(tools, 'engine_transport', None) == 'acp'
                    and profile == BOUNDED_PROFILE and not peer_work and cloud is None and not image_paths
                    and not getattr(tools, 'ai_connections', False))
             session_route = engine_id == 'claude-code' and profile != STRICT_PROFILE and not acp
