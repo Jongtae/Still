@@ -137,9 +137,10 @@ def verdict(a, b):
          'no_better_replan': delta('no_better_replan', 'rate')}
     n = {name: noise(name) for name in d}
     unreadable = any(m['rubric_judge_infra_errors'] > 0.1 * m['runs'] for m in (a, b))
-    if (unreadable or a['shortfall_replans'] < 10 or b['shortfall_replans'] < 10 or b['cross_vendor_replans'] < 5
-            or None in d.values()):
+    if unreadable or a['shortfall_replans'] < 10 or b['shortfall_replans'] < 10 or None in d.values():
         return 'insufficient', d, n
+    if b['cross_vendor_replans'] < 5:  # pre-registration amendment: offered, not chosen by the planner
+        return 'not used', d, n
     harm = (-d['pass_after_shortfall'] > n['pass_after_shortfall'] or d['time_to_pass'] > n['time_to_pass']
             or d['no_better_replan'] > n['no_better_replan'])
     better = d['pass_after_shortfall'] > n['pass_after_shortfall'] or -d['time_to_pass'] > n['time_to_pass']

@@ -31,6 +31,30 @@ not `available`. The synthetic seed carries the Claude Code token but has no `ma
 `available()` because `combined()` held only the Main AI. This is not a product defect: the setting was never legitimately
 on. The tooling now goes through the product's routes.
 
+### Tooling finding 2: the second smoke gate aborted on a wrong precondition (not a verdict)
+
+After the fix, smoke B had 10 shortfall re-plans and 0 on another vendor, and the gate aborted ("setting ineffective"). A kept
+sandbox check (same seed, pin and `combine` calls) shows the setting did take effect in the product: activate Claude Code
+-> `main_ai_checks['claude-code'].state` `ok`; activate Codex -> Main AI Codex, Claude Code `joinable`; together ->
+`{enabled: true, routes: ['claude-code']}`, Claude Code `ticked`. `worker_catalogue` over that store gives `together =
+['claude-code']`, Claude Code `available: true` (models opus, sonnet, haiku), `combined() = ['codex', 'claude-code']` and
+`available() = ['codex']`. So a shortfall re-plan was offered both; the planner chose Codex each time. "No cross-vendor
+re-plan" is therefore the planner's choice, a measured outcome of E2, not a tooling failure; the gate is removed. The
+pre-registered rule already makes fewer than 5 cross-vendor re-plans in arm B **insufficient** (the planner never used the
+offer). Smoke sweeps' exit code 1 is the report's trend-regression flag, not an error.
+
+### Pre-registration amendment (before any full run): offered versus chosen
+
+The orchestrator does not record which workers a re-plan was offered, only the worker it chose. "Offered" is therefore
+established by construction and by the kept-sandbox probe above (`probe-combine.out`, `probe-catalogue.out` in this folder):
+with the setting on and Claude Code checked, `Catalogue.combined()` is `[codex, claude-code]` and, per #1512
+(`tests/test_replan_combined_ai_1505.py`), a shortfall re-plan is offered `combined()`. Arm B is therefore "offered", and the
+vendor of each re-plan is what the planner **chose** (the first smoke: 10 of 10 on Codex; keeping the model is a normal
+choice). The rule above is amended only in this respect: when arm B has fewer than 5 cross-vendor re-plans the verdict is
+**not used** (R2's offer was available and the planner did not take it; B is then effectively a replicate of A and no
+recommendation to turn R2 on follows), not insufficient and not harm. Measures and the other conditions are unchanged. The
+amendment is committed before any full run.
+
 ## Pre-registration (committed before any measured run)
 
 ### Arms
@@ -92,7 +116,7 @@ epochs of the epoch's value of that measure, epochs with no value skipped).
 - **harm**: B's pass after the first shortfall is lower, or its time to pass longer, or its no-better rate higher, by more than
   its noise. Harm rejects R2 as the recommended default for opted-in owners.
 - **insufficient**: anything else, including fewer than 10 shortfall re-plans in either arm, fewer than 5 cross-vendor re-plans
-  in arm B (the setting changed nothing), a rubric judge that errors in more than 10 % of the runs of an arm, an arm whose
+  in arm B (see the amendment: reported as `not used`), a rubric judge that errors in more than 10 % of the runs of an arm, an arm whose
   Claude Code route fails qualification or is not signed in (recorded as such, nothing substituted), or a measure with no value
   in either arm.
 
