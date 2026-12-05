@@ -5,7 +5,7 @@ behaviour the tests need, as observed in codex-acp 2.13.0 and claude-agent-acp 0
 name and version it reports, its session options (``mode``, ``model``, the effort option), where the
 Still bridge comes from (the turn's own CODEX_HOME ``config.toml`` for Codex, the session's MCP server
 for Claude Code) and how it reports a bridge call.  MODE changes how it answers: ``wrong-identity``,
-``mode-not-confirmed``, ``mode-refused``.  The prompt text chooses the turn.  Every observed fact is
+``mode-not-confirmed``, ``mode-refused``, ``ask-then-refuse-mode``.  The prompt text chooses the turn.  Every observed fact is
 one JSON line in LOG_PATH.  A Codex login refresh (#1518) follows ``fake_codex_login``, with the fake
 authority at ``authority.json`` and the owner's profile at ``owner-codex`` beside LOG_PATH.
 """
@@ -81,6 +81,10 @@ class Agent:
 
     async def set_config_option(self, config_id, session_id, value, **_kwargs):
         log(event='set_config', id=config_id, value=value)
+        if config_id == 'mode' and MODE == 'ask-then-refuse-mode':
+            # #1554: a call asked for before any prompt, then the mode refused.
+            await self.ask(session_id, 'early-1', 'Execute `touch early`', 'execute', {'command': 'touch early'})
+            raise acp.RequestError(-32602, 'Invalid params')
         if config_id == 'mode' and MODE == 'mode-refused':
             raise acp.RequestError(-32602, 'Invalid params')
         if not (config_id == 'mode' and MODE == 'mode-not-confirmed'):

@@ -179,3 +179,10 @@ What combining does today:
 Owner decisions left:
 1. Whether the combined-AI setting should be on for this owner. The measurements show no quality gain from it beyond the R3 spillover, which works without it.
 2. Whether the ACP transport becomes the default for Codex and Claude Code. Parity is shown, and the guards are in place.
+
+## Decisions recorded (2026-12-06)
+
+Both were decided under the owner's standing direction to decide routine items (not secrets, money or C17).
+
+1. **The combined-AI setting stays off by default.** No measurement showed a quality gain from it beyond the R3 usage-limit spillover, which works without it. S4 is not recommended as a reason to turn it on (#1552). The setting stays available in Settings › AI.
+2. **ACP is the default transport for Codex and Claude Code** (#1554). An engine with no stored choice runs its Work turns over its pinned ACP adapter; an explicit stored `cli` keeps the CLI path, and the per-CLI parsing stays (#1475 step 5 remains open). Turns that kept the CLI path before still do: photo input, the strict and peer profiles, cloud provider profiles and the owner's AI connections. When the adapter cannot be provided, reports another identity, or does not confirm its permission mode, all before any prompt is sent, that turn runs on the CLI path instead. The turn record keeps the reason (`transport_fallback`), and the owner is told once per engine and reason. A failure after the prompt is never retried on the CLI path (C8). Settings › AI shows the transport in use. Cancellation, usage-limit and signed-out mapping and full Claude model ids are watched in live use after the switch.
