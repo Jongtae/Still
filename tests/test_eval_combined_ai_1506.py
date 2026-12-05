@@ -1,4 +1,8 @@
-"""#1506: a sweep turns the sandbox's "use connected AIs together" setting on through the product's own row."""
+"""#1506: a sweep turns "use connected AIs together" on through the owner's own routes, after the owner's check.
+
+The first version wrote the stored row directly; the product then listed Claude Code as ``not_connected`` (no 확인하고 사용
+check was recorded in the sandbox), ``Catalogue.combined()`` dropped it and no re-plan left the Main AI's vendor.
+"""
 import argparse
 import sys
 from pathlib import Path
@@ -8,24 +12,50 @@ import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'evals'))
-from agentos_eval import cli, sandbox  # noqa: E402
-from personal_agent.main_ai import TOGETHER  # noqa: E402
-from personal_agent.quickstart_store import QuickStore  # noqa: E402
+from agentos_eval import cli, client as eval_client, runner, sandbox  # noqa: E402
 
 
-def test_the_stored_row_is_the_one_the_product_reads(tmp_path):
-    store = QuickStore(tmp_path)
-    assert store.config(TOGETHER, {}) == {}
-    sandbox.set_sandbox_combined_ai(tmp_path, sys.executable, ['claude-code'], src=ROOT / 'src')
-    row = QuickStore(tmp_path).config(TOGETHER, {})
-    assert row == {'enabled': True, 'routes': ['claude-code']}
+def test_the_owner_check_comes_before_the_setting_and_the_main_ai_is_restored():
+    calls = []
+    http = eval_client.AgentOSClient('http://127.0.0.1:1')
+    http.post = lambda path, body=None: calls.append((path, body)) or {}
+    http.combine('codex', ['claude-code'])
+    assert calls == [('/api/main-ai/activate', {'route': 'claude-code'}),
+                     ('/api/main-ai/activate', {'route': 'codex'}),
+                     ('/api/main-ai/together', {'enabled': True, 'routes': ['claude-code']})]
 
 
-def test_an_unknown_ai_is_refused_in_the_sandbox(tmp_path):
-    QuickStore(tmp_path)
-    with pytest.raises(sandbox.SandboxError):
-        sandbox.set_sandbox_combined_ai(tmp_path, sys.executable, ['smoke-signal'], src=ROOT / 'src')
-    assert QuickStore(tmp_path).config(TOGETHER, {}) == {}
+@pytest.mark.parametrize('ais', [(), ('claude-code',)])
+def test_the_runner_combines_after_the_judgment_is_ready_and_only_when_the_arm_asks(ais, monkeypatch):
+    order = []
+
+    class Client:
+        def __init__(self, url):
+            pass
+
+        def combine(self, worker, routes):
+            order.append(('combine', worker, tuple(routes)))
+
+        def __getattr__(self, name):
+            return lambda *args, **kwargs: {}
+
+    box = SimpleNamespace(url='', data=None, slot=None, combined_ai=ais, wait_healthy=lambda client: True)
+
+    class Pool:
+        worker_pin = None
+
+        @__import__('contextlib').contextmanager
+        def sandbox(self, worker):
+            yield box
+
+    monkeypatch.setattr(runner, 'prepare_judgment', lambda *a, **k: order.append(('judgment',)) or {})
+    monkeypatch.setattr(runner, 'sandbox_zone', lambda *a: None)
+    monkeypatch.setattr(runner, 'run_turns', lambda *a, **k: order.append(('turns',)) or [])
+    monkeypatch.setattr(runner, 'work_measurements', lambda *a: {})
+    monkeypatch.setattr(runner, 'state_diff', lambda *a: {})
+    runner.run_scenario({'id': 's', 'turns': []}, 'codex', Pool(), client_factory=Client)
+    expected = [('judgment',), ('combine', 'codex', ais), ('turns',)] if ais else [('judgment',), ('turns',)]
+    assert order == expected
 
 
 def test_a_pool_hands_the_combined_ais_to_each_sandbox(tmp_path):

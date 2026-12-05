@@ -11,12 +11,25 @@ shortfall that is re-planned) is counted before any measured run, and the rubric
 
 ## Tooling (this PR)
 
-`sweep --combined-ai claude-code` turns the sandbox's setting on with that CLI ticked. It writes the row
-`main_ai.MainAi.set_together` stores (`main_ai.TOGETHER`, `{'enabled': true, 'routes': [...]}`) in Still's interpreter before
-each sandbox starts (`sandbox.set_sandbox_combined_ai`), and records `combined_ai` in the run metadata. Test:
-`tests/test_eval_combined_ai_1506.py`. `set_together` itself is not called because it needs a running service and a probe of
-connected CLIs; the stored row is the one the product reads (`MainAi.together_members`). Whether the Claude Code worker is then
-actually offered is read from the logs (the vendor of each re-plan), not assumed.
+`sweep --combined-ai claude-code` turns the sandbox's setting on through the owner's own routes once the sandbox server runs
+(`AgentOSClient.combine`, called by the runner after the Judgment AI is ready): `/api/main-ai/activate` for each combined CLI
+(the owner's check), `/api/main-ai/activate` for the Main AI again (restores it; the seeds' Judgment AI is explicit, so no
+requalification), then `/api/main-ai/together` `{enabled, routes}`. `combined_ai` is recorded in the run metadata. Test:
+`tests/test_eval_combined_ai_1506.py`. Whether the Claude Code worker is then actually offered is read from the logs (the
+vendor of each re-plan), not assumed.
+
+### Tooling finding: the first smoke gate aborted (not a verdict)
+
+The first version of this tooling wrote the stored `main_ai.TOGETHER` row directly into the sandbox store. The smoke gate then
+aborted: arm B had 13 shortfall re-plans, 0 on another vendor (`combined_ai` was recorded correctly in the log metadata and
+all evaluated events were `worker: codex`; counts in `smoke-aborted-direct-row.json`). Cause, from the product code:
+`worker_catalogue` marks a CLI other than the Main AI `not_connected` unless `main_ai_checks[<cli>].state == 'ok'`, the record
+the owner's check ("confirm and use") writes (`orchestrator.py`: `checked = (checks.get(route_id) or {}).get('state') == 'ok'`);
+`MainAi._joinable` refuses to tick such a CLI in the product's own setter, and `Catalogue.combined()` drops a worker that is
+not `available`. The synthetic seed carries the Claude Code token but has no `main_ai_checks` row, and the raw row bypassed
+`_joinable`. The shortfall re-plans did go through `_replan_candidates` (all `not_reached`/`redelegate`), which fell back to
+`available()` because `combined()` held only the Main AI. This is not a product defect: the setting was never legitimately
+on. The tooling now goes through the product's routes.
 
 ## Pre-registration (committed before any measured run)
 
