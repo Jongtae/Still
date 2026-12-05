@@ -6242,6 +6242,9 @@ class AgentService:
         # #618 E2: an attempt that stops for a recorded owner prerequisite is still judged once (the
         # one outcome judgment always runs); the judgment is recorded, the stop stays the owner's.
         judged=None
+        #: #1559: whether this attempt stops for the missing grant itself (the Work parks for it), not for
+        #: another owner prerequisite it also left.  Only read when ``local_need``.
+        orchestration.grant_stop=orchestration.grant_served=False
         # #1453: a direct run's success no judgment confirmed (no time left to ask) is not served.
         if local_need and evaluation==REACHED and result is not None and not reply_judged:
             evaluation=UNJUDGED
@@ -6254,10 +6257,24 @@ class AgentService:
                                                             or (result is not None and not reply_judged)))):
             judged=NOT_REACHED if evaluation==NOT_REACHED else None
             evaluation=OWNER_NEEDED
-        elif (evaluation==OWNER_NEEDED and not unknown and orchestration.may_judge()
-                and (result is None or getattr(result,'judgment',None) is None)):
-            judged=orchestration.evaluate_answer(answer,observations,failed_steps,final=True,effects=effects,
-                reply_source=reply_source,reply_delivery=reply_delivery)
+            orchestration.grant_stop=True
+        elif evaluation==OWNER_NEEDED:
+            own=getattr(result,'judgment',None) if result is not None else None
+            if not unknown and orchestration.may_judge() and own is None:
+                # #1559: the judgment also reads the missing grants, so it can say whether one is the gap.
+                judged=orchestration.evaluate_answer(answer,observations,failed_steps,final=True,effects=effects,
+                    reply_source=reply_source,reply_delivery=reply_delivery,grants=grants)
+            if local_need:
+                # #1559: the attempt stops for another owner prerequisite (a draft, an approval, a sign-in).
+                # The missing grant is also the owner's stop only on the #1453 terms: the judgment named it
+                # (or gave no verdict).  A run's own judgment (direct route: ``yes``/``no``/``unavailable``,
+                # #632 ``goal_judgment``) already set ``grant_gap`` (``evaluate_run``).
+                ran=getattr(result,'goal_judgment',own) if own is not None else None
+                verdict=judged if judged is not None else REACHED if ran=='yes' else NOT_REACHED if ran=='no' else None
+                gaps=getattr(orchestration,'grant_gap',())
+                orchestration.grant_stop=(verdict not in (REACHED,NOT_REACHED)
+                                          or (verdict==NOT_REACHED and (gaps is None or bool(gaps))))
+                orchestration.grant_served=verdict==REACHED
         # #1184: give the next owner worker a bounded draft without enlarging plan history.
         following = orchestration.next(attempt,evaluation,answer=str(answer or '')[:600],
                                        failed=summary,effect=effect,judged=judged,draft=str(answer or ''),
