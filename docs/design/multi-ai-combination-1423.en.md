@@ -123,7 +123,7 @@ Live behavior is not claimed from any of these: they are sandbox evidence on the
 |---|---|---|---|
 | S1 ([#1425](https://github.com/Jongtae/Still/issues/1425)) | The setting (Settings and conversation), stored per owner; catalogue reads it; information-use record lists every vendor | — | Yes (external recipient) |
 | S2 ([#1426](https://github.com/Jongtae/Still/issues/1426)) | R3 spillover: a cross-Work cooldown from the usage-limit signal; the owner line | — | No (no new recipient; #1431 fallback) |
-| S3 | R1 grading by another vendor: judge-route resolution per worker vendor | S1, E1 | Yes |
+| S3 | R1 grading by another vendor: judge-route resolution per worker vendor | S1, E1 | **Not built** (E1, see below) |
 | S4 | R2 cross-vendor re-plan: catalogue offers combined AIs after a shortfall; general planner text | S1, E2 | Yes |
 | R4 ([#1430](https://github.com/Jongtae/Still/issues/1430)) | Re-plan a Work with no progress | S1, S2 (shared `orchestrator.py`) | Decided in its issue |
 | E3 ([#1429](https://github.com/Jongtae/Still/issues/1429)) | Same-assistant-after-switch scenarios and comparison | — | No (eval tooling) |
@@ -140,3 +140,15 @@ The owner asked to proceed with the slices in parallel lanes, which takes the pr
 3. **The sandbox token for E1/E2/E3** remains an owner step; until then the eval lanes land tooling and a Codex-only dry run.
 
 Related evaluation issues from the same review: [#1427](https://github.com/Jongtae/Still/issues/1427) (weekly usage trends) and [#1428](https://github.com/Jongtae/Still/issues/1428) (a larger recall held-out fixture).
+
+## Decision on R1 / S3 (2026-12-05)
+
+**S3 is not built.** The design adopts R1 only if E1 prefers it. E1 ran twice:
+
+- #1477: insufficient. The rubric judge followed the arm's route, and there were too few failing runs.
+- #1497 (`evals/records/1497-e1-rerun/`): matched strongest models (Codex `gpt-6.2-sol` vs Claude Code `opus`), an independent rubric judge, and 70 runs per arm.
+  - The rule gave insufficient, but the measures point one way. Other-vendor grading accepted 12 of 15 runs whose deterministic checks failed, against 0 of 12 for same-vendor grading. That difference exceeds the noise.
+  - False rejects and re-plans fell, and the final pass rate was equal.
+  - So the other vendor behaved as a more lenient grader, not a better one. This matches the Humanize finding (#1472).
+
+Revisit only with new evidence: for example, a grader that can run checks, or a different model pairing measured the same way. Evidence class: sandbox, synthetic seeds; not live.
