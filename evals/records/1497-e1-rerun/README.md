@@ -90,6 +90,47 @@ now graded by the same judge in both arms.
 Sandbox runs on synthetic seeds, rubric judge Codex `gpt-5.6-terra`. Not live; no claim about live behavior. Within the
 observed route pair (Codex `gpt-6.2-sol` against Claude `opus`) only.
 
-## Results
+## Results (2026-12-05): verdict **insufficient** by the pre-registered rule; descriptively, R1 is not supported
 
-(filled in when the measured runs finish)
+Both arms ran complete (70 runs each, 5 blocks of 14; 2 of 70 rubric-judge infrastructure errors per arm = 2.9 %, under the
+10 % limit; product `src/` at `origin/main` `556bf28b`). Numbers: `measures.json`, computed by `measures.py` from the two
+sweep logs. The failing-check minimum was met: 12 (A) and 15 (B) runs with failing checks and an evaluated event (minimum 8).
+
+| Measure | A: Codex `gpt-6.2-sol` judgment | B: Claude Code `opus` judgment | B minus A | noise (larger block spread) |
+| --- | --- | --- | --- | --- |
+| false-accept rate | 0.00 (0 of 12) | 0.80 (12 of 15) | +0.80 | 0.50 |
+| false-reject rate | 0.69 (n 55) | 0.38 (n 55) | -0.31 | 0.35 |
+| no-better re-plan rate | 0.27 (n 67) | 0.11 (n 70) | -0.15 | 0.22 |
+| pass rate (rubric, same judge in both arms) | 0.757 | 0.757 | 0.00 | 0.36 |
+| deterministic checks pass (descriptive) | 0.786 | 0.786 | 0.00 | 0.14 |
+| judgment time, median / p90 (approximate) | 17.6 s / 43.5 s (n 187) | 11.2 s / 23.0 s (n 175) | | |
+
+Verdicts per attempt: A `reached` 72, `not_reached` 94, `owner_needed` 17, unjudged 4, 3 runs without an evaluated event
+(judgment fallback); B `reached` 123, `not_reached` 38, `owner_needed` 14, none without an evaluated event.
+
+### Reading
+
+- **Rule.** Preferred needs the false-accept rate to fall by more than its noise; it rose by 0.80 (noise 0.50), so not
+  preferred. Harm needs a rise in false rejects or no-better re-plans, or a fall in pass beyond noise; false rejects and
+  re-plans fell and pass is equal, so not harm. The verdict is **insufficient**, though the finding below is not a null.
+- **B accepted most failing runs** (12 of 15), A none (0 of 12), a difference beyond the noise and the opposite of the
+  hoped direction. B's lower false-reject rate and fewer re-plans come with this leniency: B stops earlier and calls more
+  runs reached. Pass rate and checks-pass rate are equal in both arms, so the leniency did not change end results here, but
+  accepting failing runs is exactly what R1 was meant to reduce. A's false-reject rate (0.69) is high.
+- This confirms #1477's direction (3 of 4 failing runs accepted by B) on enough runs, with the tier now the top of each
+  vendor. Vendor and model still move together within the tier pairing and both arms move every judgment, so the result is
+  about the whole route pair, not outcome grading alone.
+- Caveats: the strongest-model pairing is a tier pairing, not a measured equivalence (qualification p50 30.7 s Codex against
+  13.3 s Claude). The smoke-A run had one transient rubric-judge error (1 of 7), the same class as the 2.9 % in the full
+  arms; smoke logs are not data. `full-B` exited non-zero because of run failures (failing checks: preparation 12,
+  follow-through 11, not-failed 3), not infrastructure. The block spread is wide, so the design resolves only large
+  differences; this one is large.
+
+### Decision
+
+R1 (outcome judgment by another vendor) is **not supported** on this evidence and is not adopted: Claude `opus` judgment
+accepted 12 of 15 runs whose deterministic checks failed, against none for Codex `gpt-6.2-sol`. S3 is not unblocked by this
+lane. A different outcome-judgment prompt or a second judge would be a separate experiment.
+
+Evidence class: sandbox runs on synthetic seeds, rubric judge Codex `gpt-5.6-terra`. Not live; no claim about live behavior or
+other models.
