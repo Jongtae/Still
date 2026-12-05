@@ -133,30 +133,6 @@ def set_sandbox_engine_transport(data, python, worker, transport, src=SRC, timeo
         raise SandboxError('sandbox engine transport failed: ' + (done.stderr or '').strip()[-300:])
 
 
-def set_sandbox_combined_ai(data, python, routes, src=SRC, timeout=60):
-    """Turn "use connected AIs together" on in the stopped sandbox's store with ``routes`` ticked (#1506, #1423 E2).
-
-    Writes the row ``main_ai.MainAi.set_together`` stores (key ``main_ai.TOGETHER``, ``{'enabled', 'routes'}``) in
-    Still's interpreter, after refusing a route the product does not know.  ``set_together`` itself is not called: it
-    needs a running service and a connected-CLI status probe, which a stopped sandbox store has not.
-    """
-    routes = [item for item in routes if item]
-    code = ('import sys\nfrom personal_agent.quickstart_store import QuickStore\n'
-            'from personal_agent.main_ai import TOGETHER, SUBSCRIPTION_ROUTES\n'
-            'routes = sys.argv[2:]\n'
-            'unknown = [item for item in routes if item not in SUBSCRIPTION_ROUTES]\n'
-            'if unknown or not routes:\n'
-            '    raise SystemExit("unknown or empty combined AI list: " + ",".join(unknown))\n'
-            'QuickStore(sys.argv[1]).put(TOGETHER, {"enabled": True, "routes": routes})\n')
-    try:
-        done = subprocess.run([python, '-c', code, str(data), *routes], cwd=str(data),
-                              env=sandbox_environment(data, src=src), capture_output=True, text=True, timeout=timeout)
-    except (OSError, subprocess.TimeoutExpired) as exc:
-        raise SandboxError(f'sandbox combined AI failed: {type(exc).__name__}') from exc
-    if done.returncode != 0:
-        raise SandboxError('sandbox combined AI failed: ' + (done.stderr or '').strip()[-300:])
-
-
 def acp_tools_cache():
     """The warm copy of the pinned ACP adapters and Node.js that sandboxes start from (#1489).
 
@@ -612,7 +588,7 @@ class Sandbox:
         #: #1489: ``'acp'`` sets the worker's engine transport in the sandbox store; empty keeps the product default.
         self.engine_transport = engine_transport
         self.engine_worker = engine_worker
-        #: #1506: the CLIs ticked in "use connected AIs together" for this run (the setting is off when empty).
+        #: #1506: the CLIs the runner ticks in "use connected AIs together" through the owner's routes once the server runs.
         self.combined_ai = tuple(combined_ai)
         self.worker_folder = None
         #: ``worker_key.usage_totals`` of the last run, read when the sandbox stops.
@@ -674,10 +650,6 @@ class Sandbox:
                                              src=self.src)
                 if self.engine_transport == 'acp':
                     clone_acp_tools(self.data)
-            if self.combined_ai:
-                if not (self.data / 'private' / 'quickstart.db').is_file():
-                    initialize_store(self.data, self.python, src=self.src, timeout=self.start_timeout)
-                set_sandbox_combined_ai(self.data, self.python, self.combined_ai, src=self.src)
             if self.telegram is not None:
                 from .fake_telegram import TOKEN
                 if not (self.data / 'private' / 'quickstart.db').is_file():

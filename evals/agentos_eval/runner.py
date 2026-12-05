@@ -644,6 +644,8 @@ def run_scenario(scenario, worker, pool, client_factory=AgentOSClient, turn_time
             client.login()
             client.select_worker(worker)
             record['judgment'] = prepare_judgment(client, pool, box, worker, judgment_timeout)
+            if getattr(box, 'combined_ai', ()):
+                client.combine(worker, box.combined_ai)
             before = client.snapshot()
             record['turns'] = run_turns(client, scenario, turn_timeout, poll_interval, zone=sandbox_zone(before, box),
                                         telegram=telegram, data=box.data, before=before)

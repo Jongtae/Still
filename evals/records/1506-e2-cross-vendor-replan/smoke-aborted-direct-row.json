@@ -1,0 +1,120 @@
+{
+ "A": {
+  "log_metadata": {
+   "worker": "codex",
+   "worker_model": "gpt-6.2-sol",
+   "worker_effort": "medium",
+   "seed": true,
+   "judge_seed": "synthetic-terra",
+   "combined_ai": null,
+   "judge": "subscription-cli:codex"
+  },
+  "runs": 8,
+  "runs_with_evaluated_event": 8,
+  "rubric_judge_infra_errors": 2,
+  "shortfall_runs": 5,
+  "shortfall_works": 5,
+  "shortfall_replans": 6,
+  "pass_after_shortfall": {
+   "rate": 0.4,
+   "n": 5,
+   "spread": 0.0
+  },
+  "time_to_pass": {
+   "median_seconds": 125.1,
+   "n": 2,
+   "works_never_reached": 3,
+   "spread": 0.0
+  },
+  "no_better_replan": {
+   "rate": 0.5,
+   "n": 4,
+   "spread": 0.0
+  },
+  "replan_vendors": {
+   "codex": 5,
+   "none": 1
+  },
+  "cross_vendor_replans": 0,
+  "recipients_per_run": {
+   "codex": 8
+  },
+  "per_epoch": {
+   "1": {
+    "shortfall_runs": 5,
+    "replans": 6,
+    "pass_after_shortfall": 0.4,
+    "no_better": 0.5,
+    "median_seconds_to_pass": 125.1
+   }
+  },
+  "pass_all_runs": {
+   "rate": 0.625,
+   "n": 8
+  }
+ },
+ "B": {
+  "log_metadata": {
+   "worker": "codex",
+   "worker_model": "gpt-6.2-sol",
+   "worker_effort": "medium",
+   "seed": true,
+   "judge_seed": "synthetic-terra",
+   "combined_ai": "claude-code",
+   "judge": "subscription-cli:codex"
+  },
+  "runs": 8,
+  "runs_with_evaluated_event": 8,
+  "rubric_judge_infra_errors": 0,
+  "shortfall_runs": 7,
+  "shortfall_works": 9,
+  "shortfall_replans": 13,
+  "pass_after_shortfall": {
+   "rate": 0.857,
+   "n": 7,
+   "spread": 0.0
+  },
+  "time_to_pass": {
+   "median_seconds": 112.2,
+   "n": 4,
+   "works_never_reached": 5,
+   "spread": 0.0
+  },
+  "no_better_replan": {
+   "rate": 0.5,
+   "n": 8,
+   "spread": 0.0
+  },
+  "replan_vendors": {
+   "codex": 13
+  },
+  "cross_vendor_replans": 0,
+  "recipients_per_run": {
+   "codex": 8
+  },
+  "per_epoch": {
+   "1": {
+    "shortfall_runs": 7,
+    "replans": 13,
+    "pass_after_shortfall": 0.8571428571428571,
+    "no_better": 0.5,
+    "median_seconds_to_pass": 112.2
+   }
+  },
+  "pass_all_runs": {
+   "rate": 0.875,
+   "n": 8
+  }
+ },
+ "verdict": "insufficient",
+ "delta_b_minus_a": {
+  "pass_after_shortfall": 0.457,
+  "time_to_pass": -12.9,
+  "no_better_replan": 0.0
+ },
+ "noise": {
+  "pass_after_shortfall": 0,
+  "time_to_pass": 0,
+  "no_better_replan": 0
+ }
+}
