@@ -352,3 +352,66 @@ def test_process_signals_propagate_regression_pin(case, signal):
         case.service.run_one()
     assert case.store.job(work_id(case))['status'] == 'running'
     assert not markers(case)
+
+
+# #1531: a host-side failure before the worker ran tells the owner the cause in owner terms.
+LEAKS = ('OperationalError', 'RuntimeError', 'sqlite3', 'Traceback', 'database is locked', '.py', 'SELECT')
+
+
+def failure_texts(case, exc):
+    with patch.object(case.service, '_prepare_worker_turn', side_effect=exc):
+        assert case.service.run_one()
+    work = work_id(case)
+    job = case.store.job(work)
+    [reply] = assistant_messages(case, work)
+    assert job['status'] == 'failed'
+    notice = case.service.telegram_result_text(job['response'], job.get('owner_cause') or job.get('error'),
+                                               job['status'])
+    return job, reply['content'], notice
+
+
+def test_store_busy_failure_names_the_cause_and_a_true_retry(case):
+    job, reply, notice = failure_texts(case, sqlite3.OperationalError('database is locked'))
+    cause = msg('work_executor.host_store_busy')
+    assert job['error'].startswith(cause) and job['owner_cause'] == job['error']
+    assert cause in reply and cause in notice
+    assert msg('projection.i_couldn_t_complete_this_request') in notice
+    # A one-run watch has no next slot: the retry is the owner's, never a promised schedule.
+    assert msg('work_executor.host_store_busy_ask_again') in reply
+    assert msg('work_executor.host_store_busy_retry', due='') .split('{')[0] not in reply
+    for text in (job['error'], reply, notice):
+        assert not any(leak in text for leak in LEAKS)
+
+
+def test_store_busy_failure_of_a_recurring_preparation_names_its_next_slot(service_case):
+    service_case.watched = service_case.watch(runs=3)
+    service_case.now = service_case.watched['due_at'] + 1
+    assert service_case.tick()
+    row = service_case.service.preparations.get(service_case.watched['id'])
+    following = service_case.service.preparations_service.run_following(row, service_case.service.preparations.clock())
+    assert following is not None
+    due = prep.local_text(following, row['timezone'])
+    job, reply, notice = failure_texts(service_case, sqlite3.OperationalError('database is locked'))
+    assert msg('work_executor.host_store_busy_retry', due=due) in reply
+    assert msg('work_executor.host_store_busy_retry', due=due) in notice
+    assert not any(leak in notice for leak in LEAKS)
+
+
+def test_other_host_error_says_internal_error_and_nothing_done(case):
+    job, reply, notice = failure_texts(case, RuntimeError('boom at /Users/x/secret_path.py'))
+    cause = msg('work_executor.host_error')
+    assert job['error'] == cause and cause in reply and cause in notice
+    for text in (job['error'], reply, notice):
+        assert not any(leak in text for leak in LEAKS) and 'boom' not in text
+    assert msg('work_executor.host_store_busy') not in reply
+
+
+def test_terminal_fallback_keeps_the_cause_when_the_failure_handler_cannot_write(case):
+    with patch.object(case.service, '_prepare_worker_turn', side_effect=sqlite3.OperationalError('database is locked')), \
+         patch.object(case.service, 'record_work_sources', side_effect=sqlite3.OperationalError('locked again')):
+        assert case.service.run_one()
+    work = work_id(case)
+    job = case.store.job(work)
+    [reply] = assistant_messages(case, work)
+    assert msg('work_executor.host_store_busy') in job['error'] and msg('work_executor.host_store_busy') in reply['content']
+    assert not any(leak in reply['content'] + job['error'] for leak in LEAKS)

@@ -52,6 +52,8 @@ class WorkRun:
         self.local_need = None
         self.local_skipped = None
         self.resolved_blocker = False
+        #: #1531: the owner-terms cause of a host-side failure outside the worker turn; None otherwise.
+        self.host_cause = None
         self.context_approval_needed = [False]
         self.refusals = []
         self.owner_steps = []
