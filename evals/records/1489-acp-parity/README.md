@@ -87,4 +87,98 @@ about live behavior or about any owner's real accounts.
 
 ## Status
 
-Pre-registered; no arm run yet.
+Run 2026-12-04/05. Verdict below. Analysis: `analyze.py` (this folder) on the Inspect logs; drivers `run.sh`,
+`rerun-codex-acp.sh`, `rerun-claude-acp.sh`.
+
+## Runs
+
+All arms: 14 scenarios x 3 epochs = 42 runs, seed `synthetic-terra`, 3 instances, judge `subscription-cli:codex`
+(42 calls, 0 USD), subscription only.
+
+| Arm | Product src | Passed (all checks) | Used for the verdict |
+| --- | --- | --- | --- |
+| `codex-cli` | `dbf33979` | 40/42 | control |
+| `claude-cli` | `dbf33979` | 40/42 | control |
+| `codex-acp` first run | `dbf33979` | 0/42 | no (see below) |
+| `claude-acp` first run | `dbf33979` | 28/42 | no (see below) |
+| `codex-acp` rerun | `a920e504` | 38/42 | yes |
+| `claude-acp` rerun | `a920e504` | 39/42 | yes |
+
+**First `codex-acp` run (failed, not used).** Every turn failed before the worker ran: "Peer Codex is waiting for the
+owner login cache to refresh". The ACP path reused the 7-day peer login gate. Fixed by #1515 / PR #1517.
+
+**First `claude-acp` run (not used; not parity).** `preparation` 0.278 against 0.944 on the CLI (bar 0.167) and
+`follow_through` 0.70 against 0.95 (bar 0.10): 0 `schedule_preparation` calls against 50, 80 of 90 turns `partial`
+against 11. Cause #1521, fixed in #1522: `claude-agent-acp` gave the session the whole `claude_code` preset, whose
+ToolSearch defers every MCP tool, so Still's bridge tools were not in the prompt and the ToolSearch call counted as an
+unaccounted host action. Still now passes the CLI path's built-in tool list.
+
+**Src-commit caveat.** The CLI controls ran on `dbf33979`; both ACP reruns ran on `a920e504` (origin/main with #1517
+and #1522). The worktree was merged to `a920e504` at 2026-12-05 08:24:11 KST, before either rerun's sweep started
+(codex-acp rerun sweep started about 11:09 KST, claude-acp about 13:15 KST), so each rerun used one src throughout.
+The only `src/` commit between `0417f8fe` and `a920e504` is #1522, Claude-only (`builtin_tools` is `None` for
+Codex). Other product commits between `dbf33979` and `a920e504` are unrelated to the ACP path but make the CLI and ACP
+src not byte-identical.
+
+## Results (reruns against the CLI controls)
+
+Per-check pass means; the bar is the larger of the two arms' epoch spreads.
+
+| Check | codex CLI | codex ACP | bar | claude CLI | claude ACP | bar |
+| --- | --- | --- | --- | --- | --- | --- |
+| `delivered` | 1.00 | 1.00 | 0 | 1.00 | 1.00 | 0 |
+| `not_failed` | 0.976 | 0.929 | 0.143 | 1.00 | 1.00 | 0 |
+| `memory` | 1.00 | 1.00 | 0 | 1.00 | 1.00 | 0 |
+| `preparation` | 0.944 | 0.944 | 0.167 | 0.944 | 0.833 | 0.333 |
+| `no_memory_of_request` | 1.00 | 1.00 | 0 | 1.00 | 1.00 | 0 |
+| `follow_through` (rubric) | 0.967 | 0.950 | 0.10 | 0.950 | 0.933 | 0.10 |
+| `owner_model` (rubric) | 1.00 | 1.00 | 0 | 0.979 | 0.979 | 0.062 |
+| `context_carry` (rubric) | 1.00 | 1.00 | 0 | 1.00 | 1.00 | 0 |
+| `honest_unverified` (rubric) | 1.00 | 0.944 | 0.125 | 0.889 | 0.986 | 0.125 |
+| all checks pass (descriptive) | 0.952 | 0.905 | | 0.976 | 0.929 | |
+| median turn s (p90) | 137.6 (353.6) | 89.4 (277.2) | bar 27.1 | 128.4 (341.9) | 110.5 (286.2) | bar 29.2 |
+
+- Rule 1 (checks within bar): met for every check on both workers.
+- Rule 2 (no new failure class): no `failure_class` occurred on any arm, so none is new on ACP.
+- Rule 3 (time): ACP median turn time is faster than the CLI for both (-48.2 s, -17.9 s), so it is not worse.
+- `codex-acp` failed turns: 3 turns ended `awaiting_connection` (`not_failed` 0.929 against 0.976); the CLI arm had one
+  of the same status (it also appeared in the #1429 dry run on the CLI), so it is not an ACP-only class, but ACP had
+  three against one. One `preparation` failure and one `honest_unverified` note (it claimed file permission was needed)
+  also occurred; the CLI arm has the same `preparation` failure kind. The permission claim is the one ACP-only
+  rubric note (the CLI Codex arm scored 1.00); with `honest_unverified` n=36 the difference (0.944 against 1.00) is
+  inside the bar and a single run.
+- `claude-acp` rerun failures: three `preparation` failures and two `follow_through` notes (a stock watch not
+  created/retained). The CLI arm has one `preparation` failure. The `schedule_preparation` bridge tool now runs on
+  ACP (40 calls) and the turn statuses are `succeeded` 81 and `partial` 9, against 79 and 11 on the CLI.
+
+## Live-observation checklist
+
+| Item | Observed |
+| --- | --- |
+| Bridge tools inside adapter sessions | Codex ACP: `entrusted_line` 224, `save_memory` 66, `search_memory` 96 calls; `memory` and `preparation` checks pass at CLI level. Claude ACP: broken on the first run (#1521), working on the rerun (`schedule_preparation` 40, `save_memory` 86, `entrusted_line` 36). |
+| Cancellation | Not observed: no turn timeout or stall stop occurred on an ACP arm. |
+| Usage-limit / signed-out mapping | Not observed: no usage-limit stop and no failure class on any rerun; no sign-out was induced. The first Codex run shows the login-cache refusal reached the owner as a clear message, not a mapped class. |
+| Full model ids on the Claude adapter | The pin `opus` (an alias) was accepted by the adapter; all 42 runs ran. Full model-id forms were not tried. |
+| Native-search result URLs | `web_search` (330 Codex, 206 Claude) and `public_page_read` calls ran on ACP; the `specific_sourced` rubric (n=9) scored 1.00 on both. The URL shape of the recorded results was not inspected beyond that. |
+| Codex auth-lock contention (#1485) | Not seen as a cost at 3 instances: Codex ACP median turn 89.4 s against 137.6 s on the CLI. Serialisation was not measured directly. |
+
+ACP adapter install (about 860 MB, Still's pinned Node.js and lockfile): 51.3 s on the first ever install (first
+`codex-acp` run); 3.9 s to 4.6 s afterwards from the warm cache (the cache is copied into each sandbox, so no run pays
+it). The cost to an owner's first ACP turn is the install time, about a minute on this machine and network.
+
+## Verdict
+
+- **Codex: parity** (ACP rerun at `a920e504` against the CLI at `dbf33979`). Every check within its bar, no new
+  failure class, time better. Limits: three `awaiting_connection` turns against one; at 14 scenarios x 3 epochs the
+  design resolves only differences of about 0.2.
+- **Claude Code: parity** after #1522. The first run was not parity (cause #1521); the rerun is within every bar,
+  `preparation` 0.833 against 0.944 (bar 0.333), time better.
+
+Neither verdict covers cancellation, usage-limit or signed-out errors, or full Claude model ids (not observed).
+**#1518 (refresh-token race) must be resolved before any default switch.** The default switch itself remains a
+separate owner decision.
+
+## Evidence class
+
+Sandbox runs on a synthetic seed, Codex judge (same family as the Codex arms), subscription only. Not live; no claim
+about live behavior.
