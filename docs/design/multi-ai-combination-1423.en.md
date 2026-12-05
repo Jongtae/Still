@@ -152,3 +152,30 @@ Related evaluation issues from the same review: [#1427](https://github.com/Jongt
   - So the other vendor behaved as a more lenient grader, not a better one. This matches the Humanize finding (#1472).
 
 Revisit only with new evidence: for example, a grader that can run checks, or a different model pairing measured the same way. Evidence class: sandbox, synthetic seeds; not live.
+
+## Program outcome (2026-12-06)
+
+Every slice and measurement in this design is closed. Evidence class throughout: sandbox runs on synthetic seeds; not live.
+
+| Item | Outcome |
+| --- | --- |
+| S1 combined-AI setting and recipient record (#1425) | Built (#1439). Off by default. The information-use record names each vendor with its delivery state |
+| S2 / R3 usage-limit spillover (#1426) | Built (#1436) |
+| R4 stalled-Work re-plan (#1430, #1443) | Built (#1442, #1490) |
+| E3 same assistant after a switch (#1429) | **Same** on every pre-registered check (#1451) |
+| S3 / R1 other-vendor grading (#1477, #1497) | **Not built.** Other-vendor grading accepted 12 of 15 failing runs vs 0 of 12, with equal final pass rates (#1537) |
+| S4 / R2 cross-vendor re-plan (#1505) | Built (#1512), behind the setting |
+| E2 cross-vendor re-plan (#1506) | **Not used.** With Claude Code offered, the planner chose another vendor 0 times in 40 shortfall re-plans. A−B differences were within noise (#1552). S4 is not recommended as a reason to turn the setting on |
+| ACP transport for Codex and Claude Code (#1473, #1475, #1489) | Built (#1485). Off by default. **Parity** for both workers after fixes #1515/#1517, #1521/#1522 and #1518/#1528 (#1527). ACP turns were faster (median 89 s vs 138 s for Codex, 111 s vs 128 s for Claude Code). Not yet observed: cancellation, usage-limit and signed-out mapping, full Claude model ids |
+| S5 parallel fan-out | Not started. No evidence that combining helps beyond R3/R4 |
+
+Defects found and fixed along the way: #1453 (folder park), #1515 (ACP login gate), #1521 (Claude ACP deferred tools), #1518 (refresh race), #1440 (flaky test), and the harness fixes #1452 and #1460.
+
+What combining does today:
+- When one subscription hits its limit, another connected AI takes the Work (R3).
+- A stalled Work can be re-planned onto another AI when the setting is on (R4).
+- Grading and shortfall re-plans stay on the Main AI's vendor in practice.
+
+Owner decisions left:
+1. Whether the combined-AI setting should be on for this owner. The measurements show no quality gain from it beyond the R3 spillover, which works without it.
+2. Whether the ACP transport becomes the default for Codex and Claude Code. Parity is shown, and the guards are in place.
