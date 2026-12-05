@@ -3005,7 +3005,10 @@ class Preparations:
                 'SELECT p.*, j.status AS last_status, j.delivery AS last_delivery, j.response AS last_response '
                 'FROM preparations p LEFT JOIN jobs j ON j.id=p.last_run_job_id ' + where +
                 "ORDER BY CASE p.state WHEN 'proposed' THEN 0 WHEN 'running' THEN 1 WHEN 'scheduled' THEN 2 WHEN 'paused' THEN 3 ELSE 4 END, "
-                'p.due_at LIMIT ?', (*values, int(limit)))]
+                # #1542: active rows by their next run; finished ones newest first, so the limit keeps a row
+                # cancelled a moment ago (restorable) instead of the oldest history.
+                "CASE WHEN p.state IN ('proposed','running','scheduled','paused') THEN p.due_at END, "
+                'p.updated_at DESC LIMIT ?', (*values, int(limit)))]
 
     def finished_pieces_by_line(self, shown=FINISHED_PIECES_SHOWN):
         """#1005: each line's pieces that no longer run, as counts by state and the newest ``shown`` rows.

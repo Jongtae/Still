@@ -3666,6 +3666,10 @@ class PreparationsService:
             if not self.steer_asked(job,f"{change} on {el.line_name(current)!r}. Task: {current['task']}",
                                     self.line_owner_rules(current)):
                 raise el.LineRefusal('line_change_needs_owner')
+        # #1542: what this stop cancels, read before it runs, so the reply can name it and the worker can restore
+        # a run the owner did not mean to stop (a later day's run when the owner ended only today).
+        with service.store.db() as db:
+            pending=[row for row in self.line_rows(line_id,db) if row['state'] in prep.ACTIVE_STATES]
         after,changed=self.stop_line(line_id,job['id'],end_line=scope=='line')
         kind,next_key=(el.NOTICE_STOPPED,'lines.stopped_next') if scope=='line' else (
             el.NOTICE_WORK_STOPPED,'lines.work_stopped_next' if after['state']==el.STATE_ACTIVE else 'lines.refused_line_stopped')
@@ -3678,6 +3682,10 @@ class PreparationsService:
             next_step+=' '+msg('lines.stopped_unconfirmed',count=effects['unconfirmed'])
         day=service.preparations.budget_day(service.preparations.clock())
         result={**el.public_brief(after,day=day),'scope':scope,'changed':changed,'effects':effects}
+        if changed and pending and scope=='work':
+            result['cancelled']=[{'preparation_id':row['id'],'title':prep.owner_title(row),
+                                  'next_run':prep.local_text(row['due_at'],row['timezone'])} for row in pending][:12]
+            next_step+=' '+msg('lines.stop_cancelled_all')
         if scope=='line' and changed and not steered:
             # #1272: the line promised a report at its end; the owner's AI that ended it gives that report in this
             # reply, from what the periodic account reads (the brief, the line's outcomes, its recorded changes).
