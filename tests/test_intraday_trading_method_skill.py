@@ -49,7 +49,7 @@ class IntradayMethodContent(unittest.TestCase):
         self.assertEqual((record['status'], record['licence']), (['supported_as_is'], 'AGPL-3.0-only'))
         self.assertEqual(sorted(record['files']), ['SKILL.md', GATE], 'text only: no scripts Still would refuse')
         frontmatter, _body = parse_frontmatter(self.text)
-        self.assertEqual(frontmatter['metadata']['version'], '7')
+        self.assertEqual(frontmatter['metadata']['version'], '8')
         listed = {row['name']: row for row in reference_skills()}
         # #1291: pinned to one exact commit and its content digest.
         self.assertRegex(listed[NAME]['address'], rf'^github\.com/{REPO}/tree/[0-9a-f]{{40}}/skills/{NAME}$')
@@ -64,6 +64,14 @@ class IntradayMethodContent(unittest.TestCase):
                        'never an owner limit', 'It also grants nothing',
                        "owner's approval, or the owner's standing autonomy setting", 'never widens a budget'):
             self.assertIn(phrase, header)
+
+    def test_it_carries_the_adopted_general_methods(self):
+        # v8: relative-volume admission, exhaustion exit, one-bet limit, plan outcome classes, strength check.
+        for phrase in ('**Candidates must be in play by relative volume, for every method.**', '**Exhaustion exit:**',
+                       '**Do not double one bet.**', '**Settle each entry plan by what the bars show.**',
+                       '**Check that stronger signals do better.**', 'record the order as unknown rather than guessing',
+                       'it never widens them', 'davdunc/davdunc-plugins, MIT', 'aidalong/hk-intraday-trading, MIT-0'):
+            self.assertIn(phrase, self.text)
 
     def test_venue_sessions_come_from_their_operators_not_from_bars(self):
         # Live 2026-12-05: bars until 19:59 were read as one venue's after-hours session, which ends earlier.
