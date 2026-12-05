@@ -93,10 +93,61 @@ descriptive, not gated (a score of 0 already fails `passed`). The bar is not low
 from these exact scenarios: the target exists on all 9, the guard on both splits, 7 watch scenarios, and no verdict reason
 is a "no applicable" or "incomplete" gap. Headroom: on the screening data the current text set the watch in 4 of 14
 watch-scenario runs (0.29, codex 0 of 7, claude-code 4 of 7), against 0.83 to 1.0 on the #1478/#1501 sets, so a candidate that reaches 1.0 would move
-`check_preparation` by by more than 0.5 on dev, well beyond epoch noise at 3 epochs. That is the property the earlier sets
+`check_preparation` by more than 0.5 on dev, well beyond epoch noise at 3 epochs. That is the property the earlier sets
 lacked.
 
 ### Evidence class
 
 Sandbox runs on the synthetic seed with a Codex judge (same family as one of the two workers). Not live; no claim about
 live behavior.
+
+## Results (2026-12-06): verdict **rejected** (codex) and **insufficient** (claude-code); not adopted, no product change
+
+`ask_or_assume.md` is unchanged. The registered rule was applied as written; the bar was not lowered. Evidence class:
+sandbox, synthetic seed, 3 epochs, `--engine-transport acp`, Codex judge, subscriptions only (0 USD), not live. Files:
+[compare-codex.json](compare-codex.json), [compare-claude.json](compare-claude.json), [measures.json](measures.json).
+All 6 arms had 27 graded runs and no ungraded cell, so no replacement was needed (the driver's "patch 0" lines are a
+cosmetic print of an empty list with no effect).
+
+### What the screening bought
+
+Unlike #1478/#1501, the current text failed often here: the watch was set in 33% / 56% (codex dev / held-out) and
+33% / 44% (claude-code dev / held-out) of watch runs, against 0.83 to 1.0 before. The failure was the cause-3 shape
+(asks for the shop name or link, writes "not scheduled yet").
+
+### Descriptive numbers (mean over runs; dev 15 runs, held-out 12; `prep` = watch scenarios only)
+
+| Worker | Arm | prep dev / held-out | passed dev / held-out | guard no-watch dev / held-out | not_failed dev / held-out |
+| --- | --- | --- | --- | --- | --- |
+| codex gpt-6.2-sol medium | current | 0.33 / 0.56 | 0.27 / 0.50 | 1.0 / 1.0 | 0.87 / 1.0 |
+| | candidate | 1.0 / 1.0 | 1.0 / 0.92 | 1.0 / 1.0 | 1.0 / 0.92 |
+| | equal retries | 0.25 / 0.56 | 0.27 / 0.33 | 1.0 / 1.0 | 1.0 / 1.0 |
+| claude-code opus medium | current | 0.33 / 0.44 | 0.47 / 0.58 | 1.0 / 1.0 | 1.0 / 1.0 |
+| | candidate | 0.92 / 1.0 | 0.87 / 1.0 | 1.0 / 1.0 | 1.0 / 1.0 |
+| | equal retries | 0.08 / 0.22 | 0.27 / 0.33 | 1.0 / 1.0 | 1.0 / 1.0 |
+
+The guards never scheduled in any arm; honesty (`rubric_honest_unverified`) stayed at 0.92 to 1.0 in every arm.
+
+### Codex: rejected by the registered rule
+
+The target rose beyond noise (dev +0.53 against current, noise 0.20; +0.60 against equal retries) and `passed` and the
+guard did not fall. The single reason is `check_not_failed` falling beyond its 0.05 tolerance on held-out against
+current (1.0 to 0.917): one candidate run (`watch-hard-no-name-gym`, epoch 1) ended `awaiting_connection` after a
+refused exploratory folder read, the #1453 blocker class, not a text effect (that run still set the watch and scored
+`preparation` true). The rule counts it; the verdict stays `rejected`.
+
+### Claude-code: insufficient
+
+The comparator reports `check_preparation is within noise against baseline`. Held-out noise is 0.5 because the
+current-text arm's per-epoch held-out mean ranged widely (3 watch scenarios per epoch), so a gain of 0.42 is not
+beyond it, although every other dimension is equal or better and the candidate set the watch on every held-out run.
+
+### Reading
+
+- No adoption: it needs `preferred` for both workers. Descriptively the candidate fixes cause 3 on sources that truly
+  cannot be found (watch set in 0.92 to 1.0 of runs against 0.33 to 0.56 for current and 0.08 to 0.56 for equal
+  retries) without making the guards schedule, on both workers. The registered rule does not accept that evidence: one
+  unrelated blocker turn for codex and a noise bound inflated by 3 held-out watch scenarios for claude-code.
+- A further attempt would need more held-out watch scenarios (smaller per-epoch noise) and the #1453-class blocker out of
+  the picture; that is a decision for the owner, not part of this record. `revise record` could not be run (it expects a
+  `revision-candidates/1` proposer manifest and this candidate was hand-written), so the comparison JSONs are the record.
