@@ -11854,6 +11854,12 @@
   "ja": "まだ残っている作業があります。以前に送信したリクエストの記録はそのまま残しています。",
   "zh": "还有未完成的工作。之前发送请求的记录会保留。"
  },
+ "lines.stop_cancelled_all": {
+  "ko": "이 멈춤은 오늘 것만이 아니라 이 일의 남은 실행을 모두 취소했어요(cancelled 목록). 소유자가 오늘 것만 멈추라고 했다면, 나중 날짜의 실행은 settings_change preparations restore로 되살리세요. 되살린 예약은 원래 권한을 그대로 가져요. 답에서 무엇을 멈췄고 무엇을 되살렸는지 이름으로 말하세요.",
+  "en": "This stop cancelled every remaining run of this work, not only today's (the cancelled list). If the owner meant only today, restore the later runs with settings_change preparations restore; a restored reservation keeps its standing. Say in the reply, by name, what was stopped and what was restored.",
+  "ja": "この停止は今日の分だけでなく、この作業の残りの実行をすべて取り消しました（cancelled の一覧）。オーナーが今日の分だけ止めるよう言ったなら、後日の実行は settings_change preparations restore で戻してください。戻した予約は元の権限をそのまま持ちます。返答で何を止め、何を戻したかを名前で伝えてください。",
+  "zh": "这次停止取消了这项工作剩余的全部运行，而不只是今天的（见 cancelled 列表）。如果主人只要求停止今天的，请用 settings_change preparations restore 恢复之后日期的运行；恢复的预约保留原有权限。请在回复中按名称说明停止了什么、恢复了什么。"
+ },
  "preparations.day_plan_scheduled": {
   "ko": "{when}에 예약했어요. 소유자에게 따로 알리지 않으며, 설정에서 보고 취소할 수 있어요.",
   "en": "Scheduled for {when}. The owner is not told separately; it is listed in Settings, where it can be cancelled.",
