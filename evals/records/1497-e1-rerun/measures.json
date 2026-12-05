@@ -1,0 +1,189 @@
+{
+ "A": {
+  "runs": 70,
+  "false_accept": {
+   "rate": 0.0,
+   "n": 12,
+   "epochs": {
+    "1": 0.0,
+    "2": 0.0,
+    "3": 0.0,
+    "4": 0.0,
+    "5": 0.0
+   },
+   "spread": 0.0
+  },
+  "false_reject": {
+   "rate": 0.691,
+   "n": 55,
+   "epochs": {
+    "1": 0.667,
+    "2": 0.583,
+    "3": 0.692,
+    "4": 0.727,
+    "5": 0.8
+   },
+   "spread": 0.217
+  },
+  "no_better_replan": {
+   "rate": 0.269,
+   "n": 67,
+   "epochs": {
+    "1": 0.364,
+    "2": 0.143,
+    "3": 0.357,
+    "4": 0.214,
+    "5": 0.286
+   },
+   "spread": 0.221
+  },
+  "pass": {
+   "rate": 0.757,
+   "n": 70,
+   "epochs": {
+    "1": 0.643,
+    "2": 0.857,
+    "3": 0.929,
+    "4": 0.786,
+    "5": 0.571
+   },
+   "spread": 0.358
+  },
+  "checks_pass_descriptive": {
+   "rate": 0.786,
+   "n": 70,
+   "epochs": {
+    "1": 0.643,
+    "2": 0.857,
+    "3": 0.929,
+    "4": 0.786,
+    "5": 0.714
+   },
+   "spread": 0.286
+  },
+  "judgment_seconds": {
+   "n": 187,
+   "median": 17.6,
+   "p90": 43.5
+  },
+  "descriptive": {
+   "runs_without_evaluated_event": 3,
+   "runs_with_failing_checks": 15,
+   "outcome_counts": {
+    "not_judged": 2,
+    "not_reached": 94,
+    "owner_needed": 17,
+    "reached": 72,
+    "unjudged": 2
+   },
+   "rubric_judge_infra_errors": 2,
+   "judgment_fallback_runs": 3,
+   "epoch_run_counts": {
+    "1": 14,
+    "2": 14,
+    "3": 14,
+    "4": 14,
+    "5": 14
+   }
+  }
+ },
+ "B": {
+  "runs": 70,
+  "false_accept": {
+   "rate": 0.8,
+   "n": 15,
+   "epochs": {
+    "1": 1.0,
+    "2": 0.5,
+    "3": 1.0,
+    "4": 0.667,
+    "5": 1.0
+   },
+   "spread": 0.5
+  },
+  "false_reject": {
+   "rate": 0.382,
+   "n": 55,
+   "epochs": {
+    "1": 0.25,
+    "2": 0.6,
+    "3": 0.3,
+    "4": 0.455,
+    "5": 0.333
+   },
+   "spread": 0.35
+  },
+  "no_better_replan": {
+   "rate": 0.114,
+   "n": 70,
+   "epochs": {
+    "1": 0.0,
+    "2": 0.071,
+    "3": 0.143,
+    "4": 0.214,
+    "5": 0.143
+   },
+   "spread": 0.214
+  },
+  "pass": {
+   "rate": 0.757,
+   "n": 70,
+   "epochs": {
+    "1": 0.857,
+    "2": 0.714,
+    "3": 0.714,
+    "4": 0.786,
+    "5": 0.714
+   },
+   "spread": 0.143
+  },
+  "checks_pass_descriptive": {
+   "rate": 0.786,
+   "n": 70,
+   "epochs": {
+    "1": 0.857,
+    "2": 0.714,
+    "3": 0.714,
+    "4": 0.786,
+    "5": 0.857
+   },
+   "spread": 0.143
+  },
+  "judgment_seconds": {
+   "n": 175,
+   "median": 11.2,
+   "p90": 23.0
+  },
+  "descriptive": {
+   "runs_without_evaluated_event": 0,
+   "runs_with_failing_checks": 15,
+   "outcome_counts": {
+    "not_reached": 38,
+    "owner_needed": 14,
+    "reached": 123
+   },
+   "rubric_judge_infra_errors": 2,
+   "judgment_fallback_runs": 0,
+   "epoch_run_counts": {
+    "1": 14,
+    "2": 14,
+    "3": 14,
+    "4": 14,
+    "5": 14
+   }
+  }
+ },
+ "verdict": "insufficient",
+ "delta_b_minus_a": {
+  "false_accept": 0.8,
+  "false_reject": -0.309,
+  "no_better_replan": -0.155,
+  "pass": 0.0
+ },
+ "noise": {
+  "false_accept": 0.5,
+  "false_reject": 0.35,
+  "no_better_replan": 0.221,
+  "pass": 0.358
+ }
+}
