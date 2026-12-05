@@ -8,6 +8,7 @@ import json
 import re
 import sys
 import tempfile
+import time
 import unittest
 from datetime import datetime, timezone
 from pathlib import Path
@@ -126,11 +127,15 @@ class TurnFallback(unittest.TestCase):
 
         def unavailable(*_args, **_kwargs):
             raise acp_adapters.AdapterUnavailable('fixture', 'install_failed')
+        def preparing(store_root, engine_id, **_kwargs):
+            # The shipped provider with an adapter not installed yet: it starts no install in this test.
+            return acp_adapters.provide_prepared(store_root, engine_id, prepare=lambda _root: False)
         cases = (('wrong-identity', None, ACP_FALLBACK_IDENTITY), ('mode-refused', None, ACP_FALLBACK_MODE),
-                 ('mode-not-confirmed', None, ACP_FALLBACK_MODE), ('', unavailable, ACP_FALLBACK_UNAVAILABLE))
+                 ('mode-not-confirmed', None, ACP_FALLBACK_MODE), ('', unavailable, ACP_FALLBACK_UNAVAILABLE),
+                 ('', preparing, ACP_FALLBACK_UNAVAILABLE), ('exit-in-setup', None, ACP_FALLBACK_UNAVAILABLE))
         for engine in ('codex', 'claude-code'):
             for mode, provide, reason in cases:
-                with self.subTest(engine=engine, mode=mode or 'provisioning', reason=reason):
+                with self.subTest(engine=engine, mode=mode or provide.__name__, reason=reason):
                     self.log.unlink(missing_ok=True)
                     self.launches.clear()
                     adapter = self.adapter(mode)
@@ -292,6 +297,65 @@ class WorkNotice(AcpAdapterWork):
         # A route with no pinned adapter shows no transport line.
         grok = next(row for row in self.service.main_ai.status()['routes'] if row['id'] == 'grok')
         self.assertNotIn('engine_transport', grok)
+
+    def test_settings_names_the_cli_path_under_strict_or_an_unrecognised_isolation_profile(self):
+        for row in ({'profile': 'strict-isolated', 'qualified': {}}, {'profile': 'from-a-later-build'}):
+            with self.subTest(row=row):
+                self.store.put('subscription_isolation', row)
+                self.assertEqual((self.route()['engine_transport'], self.route()['transport_kept']), ('cli', 'profile'))
+
+
+class BackgroundInstall(unittest.TestCase):
+    """#1554: a Work never waits for the first adapter install; it runs in the background, one at a time."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.root = Path(self.tmp.name)
+        acp_adapters._PREPARE_FAILED.clear()
+        self.addCleanup(acp_adapters._PREPARE_FAILED.clear)
+
+    def test_an_adapter_not_installed_yet_raises_preparing_and_starts_the_install(self):
+        started = []
+        with self.assertRaises(acp_adapters.AdapterUnavailable) as failed:
+            acp_adapters.provide_prepared(self.root, 'codex', prepare=started.append)
+        self.assertEqual((failed.exception.code, started), ('preparing', [self.root]))
+        with patch.object(acp_adapters, 'ready', return_value=True), \
+                patch.object(acp_adapters, 'provide', return_value=('node', ('entry',))) as provide:
+            self.assertEqual(acp_adapters.provide_prepared(self.root, 'codex', prepare=started.append), ('node', ('entry',)))
+        provide.assert_called_once()
+        self.assertEqual(len(started), 1, 'an installed adapter starts no install')
+
+    def test_one_install_at_a_time_and_a_failed_one_waits_before_the_next(self):
+        import threading
+        release, calls, now = threading.Event(), [], [100.0]
+
+        def slow_install(store_root, engine_id):
+            calls.append(engine_id)
+            release.wait(10)
+            raise acp_adapters.AdapterUnavailable('fixture', 'install_failed')
+        clock = lambda: now[0]
+        self.assertTrue(acp_adapters.prepare_in_background(self.root, install=slow_install, clock=clock))
+        self.assertFalse(acp_adapters.prepare_in_background(self.root, install=slow_install, clock=clock), 'one at a time')
+        # A Work meanwhile is not ready: its turn takes the CLI path at once.
+        self.assertFalse(acp_adapters.ready(self.root))
+        release.set()
+        for _ in range(200):
+            if not acp_adapters._PREPARING.locked():
+                break
+            time.sleep(0.01)
+        self.assertFalse(acp_adapters._PREPARING.locked())
+        self.assertFalse(acp_adapters.prepare_in_background(self.root, install=slow_install, clock=clock), 'cooling down')
+        now[0] += acp_adapters.PREPARE_RETRY_SECONDS + 1
+        done = []
+        self.assertTrue(acp_adapters.prepare_in_background(self.root, install=lambda *a: done.append(a), clock=clock))
+        for _ in range(200):
+            if not acp_adapters._PREPARING.locked():
+                break
+            time.sleep(0.01)
+        self.assertEqual(len(done), 1)
+        self.assertNotIn(str(self.root), acp_adapters._PREPARE_FAILED)
+        self.assertEqual(calls, ['codex'])
 
 
 class NoticeText(unittest.TestCase):

@@ -242,14 +242,15 @@ def acp_fallback_reason(exc):
     """#1554: why an ACP adapter turn's failure falls back to the CLI path, or None when it stands.
 
     Only a failure with nothing sent toward the model (``NOT_LAUNCHED``) whose cause is the adapter:
-    it could not be provided or started, or its identity or permission mode was not confirmed.  A stop,
-    a spent time, a sign-in or usage failure, and anything after the prompt keep their own failure (C8).
+    it could not be provided or started, ended its connection before the prompt (``closed``), or its
+    identity or permission mode was not confirmed.  A stop, a spent time, a sign-in or usage failure,
+    and anything after the prompt or after a call it asked for keep their own failure (C8).
     """
     if (exc.meta or {}) != NOT_LAUNCHED:
         return None
     if exc.failure_class == 'isolation-unqualified' and exc.reason in (ACP_FALLBACK_IDENTITY, ACP_FALLBACK_MODE):
         return exc.reason
-    if exc.failure_class == 'start-failed':
+    if exc.failure_class == 'start-failed' or (exc.failure_class == 'engine-failed' and exc.reason == 'closed'):
         return ACP_FALLBACK_UNAVAILABLE
     return None
 
@@ -2871,9 +2872,9 @@ class BoundedExecutionAdapter:
         self.cloud = cloud
         self._stream_input = {}  # capability observations, never shared across binary identities
         # #1475: ``(store root, engine id) -> (command, args)`` of the engine's pinned ACP adapter
-        # (replaceable in tests).
-        from .acp_adapters import provide
-        self.acp_adapter = provide
+        # (replaceable in tests).  #1554: a Work never installs it; the first use starts a background install.
+        from .acp_adapters import provide_prepared
+        self.acp_adapter = provide_prepared
 
     def cloud_profile(self, engine_id, tools=None):
         """#211: the engine's cloud profile for one launch, or None on the subscription.
@@ -4314,7 +4315,7 @@ class BoundedExecutionAdapter:
                 # #1475: the protocol's "authentication required", or an agent that reported itself
                 # signed out before it failed: the existing sign-in signal.
                 raise ExecutionError(AUTH_HINT, failure_class='auth', reason=exc.code,
-                                     meta=elapsed() if getattr(exc, 'prompted', False) else dict(NOT_LAUNCHED)) from None
+                                     meta=elapsed() if getattr(exc, 'prompted', False) or asked else dict(NOT_LAUNCHED)) from None
             # #1421: the agent's own error (its reported HTTP status and text) is classified as a CLI's is,
             # so a spent usage balance reaches the owner as a usage limit with the route to switch AI.
             reason = redact_reason(exc.detail) if exc.code == 'agent_error' else ''
@@ -4327,7 +4328,7 @@ class BoundedExecutionAdapter:
             if reason:
                 message += f' 엔진 응답: {reason}'
             raise ExecutionError(message, failure_class=failure_class, reason=reason or exc.code,
-                                 meta={**(elapsed() if adapter is None or getattr(exc, 'prompted', False) else dict(NOT_LAUNCHED)),
+                                 meta={**(elapsed() if adapter is None or getattr(exc, 'prompted', False) or asked else dict(NOT_LAUNCHED)),
                                        **({'http_status': status} if status is not None else {}),
                                        **({'limit_reset': limit_reset_phrase(reason)}
                                           if failure_class == 'usage-limit' and limit_reset_phrase(reason) else {})}) from None
@@ -4395,7 +4396,8 @@ class BoundedExecutionAdapter:
             # #208: work mode turned on mid-turn ends a turn that may search, as on the other engines.
             interrupted = work_mode_interrupt(getattr(tools.capabilities, 'store', None), interrupted)
         try:
-            # A first install runs inside this Work: its Stop and its time end it, with every install process.
+            # #1554: the default provider installs nothing here (a first install runs in the background and
+            # this turn takes the CLI path); a provider that does install is bounded by this Work's Stop and time.
             command = self.acp_adapter(tools.capabilities.store.root, engine_id, deadline=turn_end,
                                        interrupted=interrupted if callable(interrupted) else None)
         except AdapterUnavailable as exc:

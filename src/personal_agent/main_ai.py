@@ -369,7 +369,7 @@ class MainAiRoutes:
 
         ``engine_transport`` is ``acp`` or ``cli`` for an engine with a pinned ACP adapter (absent
         otherwise).  ``transport_kept`` says why its turns keep the CLI path: ``setting`` (the owner
-        stored it), ``cloud`` (a cloud provider profile) or ``ai_connections`` (the owner's AI
+        stored it), ``profile`` (the strict-isolated or an unrecognised profile), ``cloud`` (a cloud provider profile) or ``ai_connections`` (the owner's AI
         connections are on), the same conditions ``BoundedExecutionAdapter._execute`` applies.
         ``transport_fallback`` is the reason its last ACP turn ran on the CLI path instead, until a
         turn runs over ACP again.  Read from the store only.
@@ -380,6 +380,8 @@ class MainAiRoutes:
         transport, kept = engine_transport(self.store, route_id), ''
         if transport == 'cli':
             kept = 'setting'
+        elif not self._trusted_local():
+            transport, kept = 'cli', 'profile'
         elif cloud and cloud.get('provider') not in (None, 'subscription'):
             transport, kept = 'cli', 'cloud'
         elif self._ai_connections_on():
@@ -388,6 +390,15 @@ class MainAiRoutes:
         fallback = told.get(route_id) if isinstance(told, dict) and transport == 'acp' else None
         return {'engine_transport': transport, 'transport_kept': kept,
                 'transport_fallback': fallback if isinstance(fallback, str) else ''}
+
+    def _trusted_local(self):
+        """Whether Work turns run the trusted-local profile, the only one an ACP turn runs (fails closed)."""
+        from .bounded_execution import BOUNDED_PROFILE
+        isolation = getattr(self.service, 'subscription_isolation', None)
+        try:
+            return callable(isolation) and isolation().get('profile') == BOUNDED_PROFILE
+        except Exception:
+            return False
 
     def _ai_connections_on(self):
         enabled = getattr(self.service, 'ai_connections_enabled', None)
