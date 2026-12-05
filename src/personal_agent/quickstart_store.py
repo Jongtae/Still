@@ -332,6 +332,9 @@ class QuickStore:
             columns={row['name'] for row in db.execute('PRAGMA table_info(messages)')}
             if 'workspace_id' not in columns: db.execute('ALTER TABLE messages ADD COLUMN workspace_id TEXT')
             if 'job_id' not in columns: db.execute('ALTER TABLE messages ADD COLUMN job_id TEXT')
+            # #1523: the line-bundle flush checks each part's messages inside its transaction; without this
+            # index that check scanned every message per part and held the store for seconds on every tick.
+            db.execute('CREATE INDEX IF NOT EXISTS messages_job ON messages(job_id)')
             if 'delivery_projection' not in columns: db.execute('ALTER TABLE messages ADD COLUMN delivery_projection TEXT')
             columns={row['name'] for row in db.execute('PRAGMA table_info(jobs)')}
             if 'workspace_id' not in columns: db.execute('ALTER TABLE jobs ADD COLUMN workspace_id TEXT')
