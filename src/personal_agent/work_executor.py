@@ -2265,7 +2265,8 @@ class WorkExecutor:
         when it is true: the scheduler's own next slot (``run_following``) for a preparation;
         otherwise the owner can ask again.
         """
-        if isinstance(exc,(ExecutionError,ToolError,ProviderError,BlockedTurn)):return None
+        # ValueError (SettingsError, MainAiError, ...) is Still's own owner-worded refusal: its text stays the cause.
+        if isinstance(exc,(ExecutionError,ToolError,ProviderError,BlockedTurn,ValueError)):return None
         try:
             started=run.attempt_started_at is not None or bool(run.handled) or run.result is not None
             if isinstance(exc,sqlite3.OperationalError) and any(word in str(exc).lower() for word in ('locked','busy')):
