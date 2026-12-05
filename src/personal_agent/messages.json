@@ -13457,13 +13457,13 @@
   "zh": "- 记录无法确认是否收到内容的 AI 提供方：{recipients}"
  },
  "work_executor.host_store_busy": {
-  "ko": "Still가 그 순간 자기 기록을 읽지 못해서 요청이 실행되지 않았어요.",
+  "ko": "Still이 그 순간 자기 기록을 읽지 못해서 요청이 실행되지 않았어요.",
   "en": "Still could not read its own records at that moment, so the request did not run.",
   "ja": "Stillがその時点で自分の記録を読み取れなかったため、依頼は実行されませんでした。",
   "zh": "Still 当时无法读取自己的记录，所以这个请求没有运行。"
  },
  "work_executor.host_store_busy_after_start": {
-  "ko": "Still가 그 순간 자기 기록을 읽지 못해서 요청을 마무리하지 못했어요.",
+  "ko": "Still이 그 순간 자기 기록을 읽지 못해서 요청을 마무리하지 못했어요.",
   "en": "Still could not read its own records at that moment, so it could not finish the request.",
   "ja": "Stillがその時点で自分の記録を読み取れなかったため、依頼を締めくくれませんでした。",
   "zh": "Still 当时无法读取自己的记录，所以没能完成这个请求的收尾。"
