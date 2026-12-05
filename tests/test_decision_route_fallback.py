@@ -105,6 +105,21 @@ class QualifiedFallback(ServiceFixture):
             rows = db.execute("SELECT status FROM tool_events WHERE job_id=? AND tool='orchestrator'", (job,)).fetchall()
         self.assertIn('planned', [row['status'] for row in rows])
 
+    def test_the_fallback_is_told_once_and_every_work_still_records_its_recipient(self):
+        # #1533 (live 2026-12-05): the same fallback line ended every answer.
+        previous = self.qualify_cli('claude-code')
+        self.failed_follow(previous)
+        service = self.service_under_test
+        first = self.store.enqueue('Explain this.', 'told-first')
+        self.assertTrue(service.run_one())
+        second = self.store.enqueue('Explain that.', 'told-second')
+        self.assertTrue(service.run_one())
+        self.assertIn('haiku', self.store.job(first)['response'])
+        self.assertNotIn('haiku', self.store.job(second)['response'])
+        for job in (first, second):
+            audit = work_information_use(self.store, job, compare_held_values=False)
+            self.assertIn('fallback-observed-model', audit['sent_to']['judgment_ai']['models'])
+
     def test_notice_and_information_use_survive_switchback_before_delivery(self):
         previous = self.qualify_cli('claude-code')
         self.failed_follow(previous)
