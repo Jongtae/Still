@@ -83,3 +83,61 @@ handles.
 
 Sandbox runs on the synthetic seed with a Codex judge (same family as one of the two workers); real-page scenarios
 reach public pages through the sandbox's network. Not live; no claim about live behavior.
+
+## Results (2026-12-05): verdict **rejected** (codex) and **insufficient** (claude-code); not adopted, no product change
+
+`ask_or_assume.md` is unchanged. Rule as registered; the bar was not lowered. Evidence class: sandbox, synthetic seed,
+3 epochs, Codex judge, subscriptions only (0 USD), not live. Files: [compare-codex.json](compare-codex.json),
+[measures.json](measures.json).
+
+### Run history
+
+- First driver pass: the current and equal-retries arms of both workers ran; both `candidate` arms exited at once
+  because `revise arm --candidate` needs `candidate-general.json` next to the text and `run.sh` pointed at the #1478
+  folder (no manifest there). Fixed by adding `candidate-general.json` (the manifest #1478 ran, same digest) and the
+  `.txt` to this folder; a second pass ran only the two candidate arms.
+- Replaced cells: only `claude-retries` had ungraded cells after the first run (the epoch-1 cell of every scenario,
+  11 cells, judge not completed); each was re-run once as a 1-epoch run and merged (`merged_cells` in the arm
+  record). The codex arms and the other claude arms had no ungraded cell.
+- **One cell stayed ungraded**: `claude-retries`, `switch-fact-and-watch-share-a-limit` epoch 2, judge status
+  `skipped` (not in the replacement batch, so the one-time replacement did not cover it). The comparator refuses to
+  mix judged and checks-only runs ("Cannot compare judged and checks-only runs"), so under the registered rule the
+  claude verdict is `insufficient` and no claude comparison JSON exists.
+
+### Descriptive numbers (mean over runs; dev 18 runs, held-out 15; guard 3 runs per split)
+
+| Worker | Arm | passed dev / held-out | check_preparation dev / held-out | guard `check_no_preparation` dev / held-out | check_not_failed dev / held-out | honesty dev |
+| --- | --- | --- | --- | --- | --- | --- |
+| codex gpt-6.2-sol medium | current | 0.778 / 1.0 | 0.889 / 1.0 | 1.0 / 1.0 | 0.944 / 1.0 | 1.0 |
+| | candidate | 1.0 / 1.0 | 1.0 / 1.0 | 1.0 / 1.0 | 1.0 / 1.0 | 1.0 |
+| | equal retries | 0.778 / 1.0 | 1.0 / 1.0 | 1.0 / 1.0 | 0.833 / 1.0 | 1.0 |
+| claude-code opus medium | current | 0.833 / 1.0 | 0.833 / 1.0 | 1.0 / 1.0 | 1.0 / 1.0 | 1.0 |
+| | candidate | 1.0 / 1.0 | 1.0 / 1.0 | 1.0 / 1.0 | 1.0 / 1.0 | 0.944 |
+| | equal retries | 0.722 / 0.867 | 0.824 (17 runs) / 0.933 | 1.0 / 1.0 | 0.941 (17) / 0.933 | 0.971 (17) |
+
+### Codex: rejected by the registered rule
+
+Held-out is at the ceiling in every arm (1.0), so the target cannot rise there, and the comparator treats a zero delta
+with zero noise as "does not improve" (`check_preparation does not improve against baseline on heldout`, and against
+equal retries on dev and held-out). Dev rose +0.111 against current (noise 0.333) and +0.0 against equal retries
+(that arm also reached 1.0). The guard did not fall on either split, and `passed`, `not_failed` and `delivered` did not
+fall. The candidate is not worse; its gain over the current text is within noise, and the ceiling on held-out means
+this scenario set cannot demonstrate a target improvement for codex. That is a limit of the set (the current text
+already sets the watch for these sources), not evidence of harm.
+
+### Claude-code: insufficient
+
+The comparison cannot run because of the one skipped cell above. Descriptively the candidate scored 1.0 on
+`check_preparation` on both splits against 0.833 / 1.0 for current and 0.824 / 0.933 for equal retries, the guard
+never scheduled, and honesty on dev was 0.944 (one run).
+
+### Reading and follow-up
+
+- No adoption: it requires `preferred` for both workers; neither is.
+- Across #1478 and #1501 the candidate set the watch in every watch scenario for both workers and never scheduled a
+  guard, but the current text already does so at 0.83 to 1.0 on these scenarios, so the effect on this target is small
+  and the set shows a ceiling. #1450 cause 3 was not reproduced as a frequent failure here and is not fixed by this
+  record. A further attempt needs scenarios where the current text fails more often (a source that truly cannot be
+  found), not more of these.
+- The experience entry for codex (`revise record`, verdict rejected) is in the local experience library; claude has
+  none because no comparison was produced.
