@@ -1,6 +1,7 @@
 """Portable, secret-free owner-state export and restore."""
 
 from . import work_status as ws
+from contextlib import closing
 import hashlib
 import json
 from pathlib import Path
@@ -26,8 +27,20 @@ def _sha256(path):
 
 def _portable_db(source, target, redaction=((), None)):
     """Snapshot SQLite then remove data which can authenticate or target a host."""
-    with sqlite3.connect(source) as original, sqlite3.connect(target) as copy:
+    try:
+        _portable_db_scrub(source, target, redaction)
+    finally:
+        # #1526: the copy left WAL for rollback mode, which moved every page into the file; SQLite keeps an
+        # empty shared-memory index beside it, which is not part of the portable state.
+        for suffix in ("-wal", "-shm"):
+            Path(str(target) + suffix).unlink(missing_ok=True)
+
+def _portable_db_scrub(source, target, redaction):
+    with closing(sqlite3.connect(source)) as original, closing(sqlite3.connect(target)) as copy:
         original.backup(copy)
+        # #1526: the backup carries the live store's WAL mode; the portable copy is one self-contained file,
+        # so every scrub and the final VACUUM land in it, not in a -wal file beside it.
+        copy.execute("PRAGMA journal_mode=DELETE")
         tables = {row[0] for row in copy.execute("SELECT name FROM sqlite_master WHERE type='table'")}
         if not {"auth", "sessions", "config"} <= tables: raise ValueError("Still owner database has an unsupported schema.")
         # #258 (Codex review): the export carries no secrets, so a secret the owner typed into a
@@ -310,7 +323,9 @@ def restore_owner_state(archive, data):
             if Path(name).is_absolute() or ".." in Path(name).parts or _sha256(path) != digest: raise ValueError("Owner-state archive integrity check failed.")
             # Declarations are the direct plugins/*.json; skill content below plugins/skills/ is data (#961).
             if name.startswith("plugins/") and name.count("/") == 1: validate(json.loads(path.read_text()))
-        with sqlite3.connect(staged / DB_RELATIVE) as db:
+        with closing(sqlite3.connect(staged / DB_RELATIVE)) as db, db:
+            # #1526: an archived file may carry WAL mode; the restore's deletions and VACUUM must land in the file itself.
+            db.execute("PRAGMA journal_mode=DELETE")
             if not db.execute("SELECT name FROM sqlite_master WHERE type='table' AND name='config'").fetchone(): raise ValueError("Invalid owner-state database.")
             db.execute("DELETE FROM config WHERE key=?", (CHROME_HISTORY_GRANTS_KEY,))
             if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='work_read_results'").fetchone():
@@ -319,6 +334,8 @@ def restore_owner_state(archive, data):
                         db.execute("INSERT INTO read_pages_search(read_pages_search) VALUES('rebuild')")
                     db.commit()
                     db.execute("VACUUM")
+        for suffix in ("-wal", "-shm"):
+            Path(str(staged / DB_RELATIVE) + suffix).unlink(missing_ok=True)
         if data.exists():
             # rmdir is deliberately race-safe: if anything appeared after the
             # initial emptiness check, restoration refuses instead of merging.
