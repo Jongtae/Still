@@ -13455,5 +13455,41 @@
   "en": "- AI providers the records cannot show received content: {recipients}",
   "ja": "- 内容が届いたか記録から分からない AI 提供元: {recipients}",
   "zh": "- 记录无法确认是否收到内容的 AI 提供方：{recipients}"
+ },
+ "work_executor.host_store_busy": {
+  "ko": "Still가 그 순간 자기 기록을 읽지 못해서 요청이 실행되지 않았어요.",
+  "en": "Still could not read its own records at that moment, so the request did not run.",
+  "ja": "Stillがその時点で自分の記録を読み取れなかったため、依頼は実行されませんでした。",
+  "zh": "Still 当时无法读取自己的记录，所以这个请求没有运行。"
+ },
+ "work_executor.host_store_busy_after_start": {
+  "ko": "Still가 그 순간 자기 기록을 읽지 못해서 요청을 마무리하지 못했어요.",
+  "en": "Still could not read its own records at that moment, so it could not finish the request.",
+  "ja": "Stillがその時点で自分の記録を読み取れなかったため、依頼を締めくくれませんでした。",
+  "zh": "Still 当时无法读取自己的记录，所以没能完成这个请求的收尾。"
+ },
+ "work_executor.host_store_busy_retry": {
+  "ko": "다음 예정 시각({due})에 다시 시도해요. 그 전에 다시 요청하셔도 돼요.",
+  "en": "It will try again at the next scheduled time ({due}). You can also ask again before then.",
+  "ja": "次の予定時刻（{due}）にもう一度試します。その前にもう一度ご依頼いただくこともできます。",
+  "zh": "会在下一个预定时间（{due}）再试一次。在此之前你也可以再次提出请求。"
+ },
+ "work_executor.host_store_busy_ask_again": {
+  "ko": "다시 요청해 주세요.",
+  "en": "Please ask again.",
+  "ja": "もう一度ご依頼ください。",
+  "zh": "请再次提出请求。"
+ },
+ "work_executor.host_error": {
+  "ko": "Still 안에서 예상하지 못한 오류가 나서 시작하기 전에 멈췄어요. 한 일은 없어요.",
+  "en": "Still hit an unexpected internal error before starting the work, so nothing was done.",
+  "ja": "Still内部で予期しないエラーが起き、作業を始める前に止まりました。行ったことはありません。",
+  "zh": "Still 内部出现意外错误，在开始之前就停止了，没有做任何事。"
+ },
+ "work_executor.host_error_after_start": {
+  "ko": "Still 안에서 예상하지 못한 오류가 나서 요청을 마무리하지 못했어요.",
+  "en": "Still hit an unexpected internal error and could not finish the request.",
+  "ja": "Still内部で予期しないエラーが起き、依頼を締めくくれませんでした。",
+  "zh": "Still 内部出现意外错误，没能完成这个请求的收尾。"
  }
 }

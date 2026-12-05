@@ -10,6 +10,7 @@ the service imports this collaborator lazily to avoid a module import cycle.
 
 from . import work_status as ws
 import json
+import sqlite3
 import time
 import traceback
 from urllib.parse import urlsplit
@@ -323,14 +324,15 @@ class WorkExecutor:
         try:
             outcome='unknown' if service._work_has_unknown_effect(job['id']) else 'failed'
             reason=msg('projection.i_couldn_t_complete_this_request')
+            host_cause=run.host_cause
             with service.store.db() as db:
                 db.execute('BEGIN IMMEDIATE')
                 if not self._read_checkpoint_can_settle(run, db=db):return
-                changed=db.execute("UPDATE jobs SET status=?,error=?,delivery=? WHERE id=? AND status='running'",
-                                   (outcome,reason,service.reply_delivery(job),job['id'])).rowcount
+                changed=db.execute("UPDATE jobs SET status=?,error=?,delivery=?,owner_cause=COALESCE(?,owner_cause) WHERE id=? AND status='running'",
+                                   (outcome,host_cause or reason,service.reply_delivery(job),host_cause,job['id'])).rowcount
                 if changed:
                     transcript=run.reply_notice+(msg('compose.i_couldn_t_complete_this_request', reason=run.response or reason)
-                                                 if outcome=='unknown' else reason)
+                                                 if outcome=='unknown' or host_cause else reason)
                     if prep.preparation_of(job.get('request_key')):
                         transcript=service.scrub_work_text(job['id'],transcript)
                     db.execute('INSERT INTO messages(role,content,channel,created,workspace_id,job_id,delivery_projection) VALUES (?,?,?,?,?,?,?)',
@@ -2256,6 +2258,31 @@ class WorkExecutor:
             service.owner_model.arm_terms(db,available=terms_available)
             self._record_after_work(run,db)
 
+    def _host_failure_cause(self, run, exc):
+        """#1531: what the owner reads when Still's own code failed outside the worker turn, or None for a typed failure.
+
+        Owner terms only: no class name, text of the exception, path or SQL. A retry is named only
+        when it is true: the scheduler's own next slot (``run_following``) for a preparation;
+        otherwise the owner can ask again.
+        """
+        if isinstance(exc,(ExecutionError,ToolError,ProviderError,BlockedTurn)):return None
+        try:
+            started=run.attempt_started_at is not None or bool(run.handled) or run.result is not None
+            if isinstance(exc,sqlite3.OperationalError) and any(word in str(exc).lower() for word in ('locked','busy')):
+                text=msg('work_executor.host_store_busy_after_start' if started else 'work_executor.host_store_busy')
+                due=None
+                try:
+                    service=self.service
+                    row=service.preparations.get(prep.preparation_of(run.job.get('request_key')) or '')
+                    if row and not row.get('check_spec'):
+                        following=service.preparations_service.run_following(row,service.preparations.clock())
+                        if following is not None:due=prep.local_text(following,row['timezone'])
+                except Exception:due=None
+                return text+' '+(msg('work_executor.host_store_busy_retry',due=due) if due else msg('work_executor.host_store_busy_ask_again'))
+            return msg('work_executor.host_error_after_start' if started else 'work_executor.host_error')
+        except Exception:
+            return msg('work_executor.host_error_after_start')
+
     def _fail_work(self, run, exc):
         epoch = self._read_checkpoint_epoch(run)
         with self.service.store.read_checkpoint_writer(run.job['id'], epoch):
@@ -2268,6 +2295,9 @@ class WorkExecutor:
         job=run.job
         run.resolved_blocker=False
         run.response=str(exc)
+        # #1531: an exception from Still's own code is never the owner's sentence; say the cause in owner terms.
+        run.host_cause=self._host_failure_cause(run,exc)
+        if run.host_cause:run.response=run.host_cause
         # Render first, then apply the existing stored-secret/credential pass.
         # exc_info would let logging format the original, unredacted exception.
         diagnostic=' '.join(f'{k}={v}' for k,v in exc.diagnostics().items() if k!='reason') if isinstance(exc,ExecutionError) else ''
@@ -2295,6 +2325,7 @@ class WorkExecutor:
             except Exception:
                 LOG.warning('failed-attempt report could not be built job=%s',job['id'])
             if report:transcript=run.reply_notice+TERMINAL_FAILED_HEADER+'\n\n'+report
+            elif run.host_cause:report=run.host_cause
         # #782: see the success path; the line reads only this Work's own records.
         transcript=service._with_payment_autonomy_closing(job['id'],transcript)
         if prep.preparation_of(job.get('request_key')):
