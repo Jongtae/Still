@@ -130,8 +130,50 @@ live behavior. Within the observed pair (Codex `gpt-6.2-sol` medium first attemp
 
 ## Status
 
-Tooling and pre-registration committed. Dry runs and measured runs: see Results.
+Done. Smoke runs (1 epoch per arm) and the full arms (5 epochs per arm) ran on 2026-12-05 through the machine-wide test lock,
+one arm at a time, subscription only.
 
-## Results
+## Results (2026-12-05): verdict **not used**
 
-(filled in when the runs finish)
+Arms: A setting off, B setting on with Claude Code combined (`full-measures.json`; logs `2026-12-05T11-38-21` and
+`13-12-20`, rubric judge Codex via `--judge-seed synthetic-terra`, 0 judge infrastructure errors in either arm). 8 scenarios x
+5 epochs = 40 runs per arm, all with an evaluated event.
+
+| Measure | A (off) | B (on, Claude Code combined) | B minus A | noise (larger epoch spread) |
+| --- | --- | --- | --- | --- |
+| runs with a first-attempt shortfall | 31 of 40 (37 Works) | 30 of 40 (36 Works) | | |
+| shortfall re-plans | 47 | 40 | | |
+| vendor of each re-plan | codex 46, none 1 | codex 40 | | |
+| **cross-vendor re-plans** | **0** | **0** | | |
+| pass after the first shortfall | 0.645 (n=31) | 0.800 (n=30) | +0.155 | 0.404 |
+| time to pass, median seconds | 87.9 (23 Works; 14 never reached) | 103.0 (24 Works; 12 never reached) | +15.1 | 90.8 |
+| re-plans that end no better | 0.303 (n=33 Works) | 0.250 (n=32) | -0.053 | 0.500 |
+| pass over all runs | 0.700 | 0.800 | | |
+
+The "none" in arm A is a last attempt with no following evaluated event; it is not a vendor.
+
+**Cross-vendor re-plans: 0 of 40 in arm B.** The setting was on and Claude Code was joinable and available in every arm-B
+sandbox (smoke-B probe above and the run's `combine` step raising nothing), so every shortfall re-plan was offered Codex and
+Claude Code, and the planner chose Codex each time. Under the amended rule (fewer than 5 cross-vendor re-plans in arm B) the
+verdict is **not used**: R2's offer existed and was not taken, so arm B is effectively a second sample of arm A. The
+differences in the table are therefore not an effect of cross-vendor re-planning; they are also all inside the noise (the
+largest epoch spreads), so the run says nothing for or against it.
+
+Recipients: in both arms every Work's attempts ran on Codex only (recipients per run: `codex`); no Work in arm B sent owner
+data to Claude Code.
+
+What this does and does not show:
+- It shows that, with the planner text and catalogue of #1505/#1512, the Codex planner does not choose Claude Code for a
+  shortfall re-plan on these eight scenarios (0 of 40, plus 0 of 10 in the smoke). Turning R2 on, as built, would not change
+  what these Works do, so there is no ground to recommend it on from this experiment.
+- It does not show that a cross-vendor re-plan would help or harm: it was never taken. Testing that would need the planner to
+  choose it (a change to what the planner is told or shown, which is a product change and out of this issue's scope) or a
+  forced-vendor arm.
+- The rubric judge is Codex (same family as the Main AI), a limit on every grading measure.
+
+Evidence class: sandbox runs on a synthetic seed (`synthetic-terra`), Codex `gpt-6.2-sol` medium first attempt, Claude Code
+combined, rubric judge Codex `gpt-5.6-terra`. Not live; no claim about live behavior. Within this pair only.
+
+Tooling findings (both before any measured run; neither is a verdict): (1) the first tooling wrote the stored row directly and
+left Claude Code `not_connected`; (2) the second smoke gate treated "no cross-vendor re-plan" as a tooling failure although
+the product offered it; see the sections above.
