@@ -399,15 +399,12 @@ class CodexOverAcp(SharedChecks, AcpAdapterWork):
         self.assertEqual(self.authority.state()['issued'], 1)
         self.assert_owner_login_is_current()
 
-    def test_the_turn_home_links_the_owner_login_and_its_lock_and_takes_no_still_lock(self):
+    def test_the_turn_home_links_the_owner_login_and_its_lock(self):
         run = self.root / 'owner-turn'
         run.mkdir(mode=0o700)
-        # The #673 peer lock held elsewhere (a peer Work's copy) does not hold up the owner's Work.
-        self.assertTrue(bounded_execution._PEER_CODEX_AUTH_LOCK.acquire(timeout=1))
-        try:
-            env = self.adapter.owner_codex_environment('codex', str(self.bin / 'codex'), run)
-        finally:
-            bounded_execution._PEER_CODEX_AUTH_LOCK.release()
+        with self.adapter.owner_codex_environment_scope('codex', str(self.bin / 'codex'), run) as env:
+            self.assertFalse(bounded_execution._PEER_CODEX_AUTH_LOCK.acquire(blocking=False),
+                             'the owner turn holds the #673 lock for its duration')
         home = Path(env['CODEX_HOME'])
         self.assertEqual(home, run / 'codex-auth')
         self.assertEqual(home.stat().st_mode & 0o777, 0o700)
@@ -457,6 +454,46 @@ class CodexOverAcp(SharedChecks, AcpAdapterWork):
         waiting.join(5)
         self.assertEqual(outcome, ['reloaded'])
         self.assertEqual(self.authority.state()['issued'], 1)
+
+    def test_an_owner_turn_waits_for_a_peer_copy_so_no_refresh_token_is_spent_twice(self):
+        # Codex review on #1528: a peer copy has its own auth.lock and publishes its refresh only when its
+        # scope ends.  The owner turn waits for that scope (the #673 lock), then refreshes what it published.
+        self.age_login(3)
+        peer_run, owner_run = self.root / 'peer-turn', self.root / 'owner-turn'
+        peer_run.mkdir(mode=0o700)
+        owner_run.mkdir(mode=0o700)
+        outcomes, started = [], threading.Event()
+
+        def owner_turn():
+            with self.adapter.owner_codex_environment_scope('codex', str(self.bin / 'codex'), owner_run) as env:
+                started.set()
+                try:
+                    outcomes.append(('owner', fake_codex_login.CodexProcess(env['CODEX_HOME'], self.authority).refresh()))
+                except fake_codex_login.RefreshTokenReused:
+                    outcomes.append(('owner', 'refresh_token_reused'))
+        with self.adapter.peer_environment_scope('codex', str(self.bin / 'codex'), peer_run) as peer_env:
+            peer = fake_codex_login.CodexProcess(peer_env['CODEX_HOME'], self.authority)
+            owner = threading.Thread(target=owner_turn)
+            owner.start()
+            self.assertFalse(started.wait(0.5), 'the owner turn ran beside a peer copy')
+            outcomes.append(('peer', peer.refresh()))
+        owner.join(5)
+        self.assertEqual(outcomes, [('peer', 'refreshed'), ('owner', 'refreshed')])
+        self.assertEqual(self.authority.state()['issued'], 2)
+        self.assert_owner_login_is_current()
+
+    def test_a_stop_ends_an_owner_turn_waiting_for_a_peer_copy_with_nothing_launched(self):
+        run = self.root / 'owner-turn'
+        run.mkdir(mode=0o700)
+        self.assertTrue(bounded_execution._PEER_CODEX_AUTH_LOCK.acquire(timeout=1))
+        try:
+            with self.assertRaises(ExecutionError):
+                with self.adapter.owner_codex_environment_scope('codex', str(self.bin / 'codex'), run,
+                                                                interrupted=lambda: 'stopped'):
+                    self.fail('the owner turn ran beside a peer copy')
+        finally:
+            bounded_execution._PEER_CODEX_AUTH_LOCK.release()
+        self.assertFalse((run / 'codex-auth').exists())
 
     def test_without_the_owner_login_file_nothing_is_launched(self):
         self.login.unlink()
