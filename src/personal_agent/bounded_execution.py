@@ -86,6 +86,27 @@ _STRICT_FAILURE_BACKOFF_SECONDS = 60
 # just the file operations. Ordinary owner CLI processes do not take this lock.
 _PEER_CODEX_AUTH_LOCK = threading.Lock()
 PEER_AUTH_MAX_AGE_SECONDS = 7 * 24 * 60 * 60
+
+
+@contextmanager
+def _peer_codex_auth_lock(interrupted=None, deadline=None):
+    """#673: hold ``_PEER_CODEX_AUTH_LOCK``; the Work's existing Stop/deadline also bounds acquisition."""
+    def stop_reason():
+        reason = interrupted() if interrupted else None
+        return reason or ('deadline_exceeded' if deadline is not None and time.monotonic() >= deadline else None)
+    while not _PEER_CODEX_AUTH_LOCK.acquire(timeout=STOP_POLL_SECONDS):
+        reason = stop_reason()
+        if reason:
+            raise interruption_error(reason)
+    try:
+        reason = stop_reason()
+        if reason:
+            raise interruption_error(reason)
+        yield
+    finally:
+        _PEER_CODEX_AUTH_LOCK.release()
+
+
 PEER_AUTH_REFRESH_REASON = ('Peer Codex is waiting for the owner login cache to refresh. '
     'Still can use this CLI again after normal owner Codex use refreshes the cache; '
     'Still has not started a refresh or asked you to change anything.')
@@ -3254,22 +3275,19 @@ class BoundedExecutionAdapter:
             raise ExecutionError(PEER_AUTH_REFRESH_REASON, failure_class='isolation-unqualified',
                                  reason='peer-auth-refresh-due: ' + PEER_AUTH_REFRESH_REASON)
 
-    def peer_environment(self, engine_id, binary, run_dir, *, _auth_source=None, owner_work=False):
+    def peer_environment(self, engine_id, binary, run_dir, *, _auth_source=None):
         """#673 owner decision: prepare an auth-only environment inside its locked scope.
 
         Production callers use peer_environment_scope so refreshes are persisted
         before temporary cleanup, including failures, cancellation and judgments.
-        ``owner_work`` (#1515): the owner's own Work keeps the CLI path's rule, where
-        Codex refreshes a login that is due itself; the refreshed copy is written back.
-        Peer/A2A runs and judgments keep the refresh-age gate.
+        The owner's own Work does not use a copy (``owner_codex_environment``, #1518).
         """
         env = self.environment(engine_id, binary, run_dir)
         if engine_id != 'codex':
             return env
         try:
             value = self._read_peer_auth(self._login_profile() / 'auth.json') if _auth_source is None else _auth_source
-            if not owner_work:
-                self._check_peer_auth_age(value)
+            self._check_peer_auth_age(value)
             home = Path(run_dir) / 'codex-auth'
             home.mkdir(mode=0o700)
             target = os.open(home / 'auth.json', os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
@@ -3284,6 +3302,33 @@ class BoundedExecutionAdapter:
         except (OSError, ValueError):
             raise ExecutionError('Peer Work needs an owner-only Codex file login cache; no safe auth-only launch is available.',
                                  failure_class='isolation-unqualified', reason='peer-auth-only-home-unavailable') from None
+
+    def owner_codex_environment(self, engine_id, binary, run_dir):
+        """#1518: the owner's own Work on the Codex ACP adapter uses the owner's login itself, not a copy.
+
+        The turn keeps its own CODEX_HOME (its ``config.toml`` carries the bridge, #1485), where
+        ``auth.json`` and ``auth.lock`` are links to the owner's profile.  Codex's own login code
+        (codex-rs/login/src/auth, 0.172.0 as bundled by the pinned adapter) then treats the turn as
+        one more Codex process on that profile: it saves a refreshed login onto the link's target
+        (``resolve_auth_file``, atomic rename in the target's directory), serialises every
+        read-modify-write across processes with an exclusive lock on ``CODEX_HOME/auth.lock``
+        (``lock_for_write``), and before refreshing reloads the file and skips the refresh when
+        another process already refreshed it (guarded reload, ``compare_and_save``).  So a refresh
+        in the turn cannot spend the single-use refresh token another Codex process on the
+        profile holds, and the new login is in the owner's file the moment Codex saves it: a host
+        killed afterwards loses nothing.  As on the CLI path, Still reads no login bytes; the links go
+        when the turn's folder does.  Production uses ``owner_codex_environment_scope``.
+        """
+        env = self.environment(engine_id, binary, run_dir)
+        profile = Path(os.path.abspath(self._login_profile()))
+        if not (profile / 'auth.json').is_file():
+            raise ExecutionError(AUTH_HINT, failure_class='auth', reason='codex-login-file-missing')
+        home = Path(run_dir) / 'codex-auth'
+        home.mkdir(mode=0o700)
+        for name in ('auth.json', 'auth.lock'):
+            os.symlink(profile / name, home / name)
+        env['CODEX_HOME'] = str(home)
+        return env
 
     @staticmethod
     def _peer_auth_event(store_root, work_id, code):
@@ -3359,42 +3404,38 @@ class BoundedExecutionAdapter:
             self._peer_auth_event(store_root, work_id, code)
 
     @contextmanager
-    def peer_environment_scope(self, engine_id, binary, run_dir, *, store_root=None, work_id=None, interrupted=None, deadline=None,
-                               owner_work=False):
+    def peer_environment_scope(self, engine_id, binary, run_dir, *, store_root=None, work_id=None, interrupted=None, deadline=None):
         """#673 owner decision: serialize copy/run/write-back across peer workers and judgments.
 
-        The lock covers every copy's whole lifetime, ``owner_work`` ones (#1515) included: a
-        copy cannot see another copy's refresh, so two copies used at once could both spend
-        the same rotating refresh token.
+        The lock covers every copy's whole lifetime: a copy cannot see another copy's refresh,
+        so two copies used at once could both spend the same rotating refresh token.
         """
         if engine_id != 'codex':
-            yield self.peer_environment(engine_id, binary, run_dir, owner_work=owner_work)
+            yield self.peer_environment(engine_id, binary, run_dir)
             return
-        def stop_reason():
-            """#673: the Work's existing Stop/deadline also bounds lock acquisition."""
-            reason = interrupted() if interrupted else None
-            return reason or ('deadline_exceeded' if deadline is not None and time.monotonic() >= deadline else None)
-        while not _PEER_CODEX_AUTH_LOCK.acquire(timeout=STOP_POLL_SECONDS):
-            reason = stop_reason()
-            if reason:
-                raise interruption_error(reason)
-        try:
-            reason = stop_reason()
-            if reason:
-                raise interruption_error(reason)
+        with _peer_codex_auth_lock(interrupted, deadline):
             original = self._login_profile() / 'auth.json'
             try:
                 snapshot = self._read_peer_auth(original)
             except (OSError, ValueError):
                 raise ExecutionError('No safe auth-only Codex login cache is available.',
                     failure_class='isolation-unqualified', reason='peer-auth-only-home-unavailable') from None
-            env = self.peer_environment(engine_id, binary, run_dir, _auth_source=snapshot, owner_work=owner_work)
+            env = self.peer_environment(engine_id, binary, run_dir, _auth_source=snapshot)
             try:
                 yield env
             finally:
                 self._persist_peer_auth(original, Path(env['CODEX_HOME']) / 'auth.json', snapshot, store_root, work_id)
-        finally:
-            _PEER_CODEX_AUTH_LOCK.release()
+
+    @contextmanager
+    def owner_codex_environment_scope(self, engine_id, binary, run_dir, *, interrupted=None, deadline=None):
+        """#1518: ``owner_codex_environment`` held under the #673 lock for the whole turn.
+
+        Codex's own ``auth.lock`` coordinates the turn with every Codex process on the owner's
+        profile, but not with a peer copy: that has its own ``auth.lock`` and publishes a refresh
+        only when its scope ends.  So owner ACP turns and peer copies still run one at a time.
+        """
+        with _peer_codex_auth_lock(interrupted, deadline):
+            yield self.owner_codex_environment(engine_id, binary, run_dir)
 
     def cleanup_stale_turns(self):
         """Reuse bounded turn cleanup for #673 auth-only judgment directories too.
@@ -4272,9 +4313,10 @@ class BoundedExecutionAdapter:
 
         The same isolated home and login as the CLI path, through the same code: Claude Code gets the
         stored token as ``CLAUDE_CODE_OAUTH_TOKEN`` in the turn's own HOME (``environment``); Codex
-        gets only a copy of its login file in a temporary CODEX_HOME, written back under the lock
-        (``peer_environment_scope``, #673).  Nothing else is read.  As on the CLI path, Codex
-        refreshes a login that is due itself; the peer refresh-age gate is not applied (#1515).  The same bridge, offered tools,
+        gets links to the owner's own login file and its lock in a temporary CODEX_HOME, under the
+        #673 lock that peer copies take (``owner_codex_environment_scope``, #1518).  Nothing else is
+        read.  As on the CLI path, Codex refreshes a login that is due itself, on the owner's profile
+        (#1515).  The same bridge, offered tools,
         stop, work-mode stop and stall watch (#1430) as the CLI path.
         """
         from .acp_adapters import AdapterUnavailable
@@ -4298,9 +4340,8 @@ class BoundedExecutionAdapter:
         if engine_id == 'codex':
             deadline = time.monotonic() + budget.remaining() if work_bounded else None
             try:
-                env = auth_scope.enter_context(self.peer_environment_scope(
-                    engine_id, binary, run_dir, store_root=tools.capabilities.store.root, work_id=tools.capabilities.job_id,
-                    interrupted=interrupted, deadline=deadline, owner_work=True))
+                env = auth_scope.enter_context(self.owner_codex_environment_scope(
+                    engine_id, binary, run_dir, interrupted=interrupted, deadline=deadline))
             except ExecutionError as exc:
                 # Refused before anything was launched: no input was sent.
                 raise ExecutionError(str(exc), failure_class=exc.failure_class, reason=exc.reason,

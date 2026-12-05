@@ -6,7 +6,8 @@ name and version it reports, its session options (``mode``, ``model``, the effor
 Still bridge comes from (the turn's own CODEX_HOME ``config.toml`` for Codex, the session's MCP server
 for Claude Code) and how it reports a bridge call.  MODE changes how it answers: ``wrong-identity``,
 ``mode-not-confirmed``, ``mode-refused``.  The prompt text chooses the turn.  Every observed fact is
-one JSON line in LOG_PATH.
+one JSON line in LOG_PATH.  A Codex login refresh (#1518) follows ``fake_codex_login``, with the fake
+authority at ``authority.json`` and the owner's profile at ``owner-codex`` beside LOG_PATH.
 """
 import asyncio
 import json
@@ -18,6 +19,8 @@ from datetime import datetime, timedelta, timezone
 
 import acp
 from acp import schema
+
+import fake_codex_login
 
 LOG, FLAVOR = sys.argv[1], sys.argv[2]
 MODE = sys.argv[3] if len(sys.argv) > 3 else ''
@@ -154,15 +157,22 @@ class Agent:
             await asyncio.sleep(0.2)
             raise acp.RequestError(-32603, 'Internal error', {'message': 'Not logged in'})
         if 'refresh-login' in request:
-            # As Codex does on a login due for refresh: it rewrites the auth.json in its own CODEX_HOME.
-            path = os.path.join(os.environ['CODEX_HOME'], 'auth.json')
-            with open(path, encoding='utf-8') as handle:
-                data = json.load(handle)
-            data['tokens'] = {'fixture': 'refreshed, not a credential'}
-            data['last_refresh'] = '2026-12-05T00:00:00+00:00'
-            with open(path, 'w', encoding='utf-8') as handle:
-                json.dump(data, handle)
-            log(event='refreshed')
+            # As Codex does on a login due for refresh (fake_codex_login).  ``outside-refresh-first`` /
+            # ``-after``: another Codex process on the owner's own profile (a CLI-path Work, a judgment
+            # call, the owner's terminal) refreshes before or after this turn does.
+            here = os.path.dirname(LOG)
+            authority = fake_codex_login.Authority(os.path.join(here, 'authority.json'))
+            turn = fake_codex_login.CodexProcess(os.environ['CODEX_HOME'], authority)
+            outside = fake_codex_login.CodexProcess(os.path.join(here, 'owner-codex'), authority)
+            order = [(outside, 'outside')] if 'outside-refresh-first' in request else []
+            order.append((turn, 'turn'))
+            if 'outside-refresh-after' in request:
+                order.append((outside, 'outside'))
+            for process, who in order:
+                try:
+                    log(event='refreshed', who=who, outcome=process.refresh())
+                except fake_codex_login.RefreshTokenReused:
+                    log(event='refreshed', who=who, outcome='refresh_token_reused')
         if 'auth-required' in request:
             raise acp.RequestError(-32000, 'Authentication required')
         if 'usage-limit' in request:
