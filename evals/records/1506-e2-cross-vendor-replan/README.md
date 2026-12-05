@@ -31,6 +31,18 @@ not `available`. The synthetic seed carries the Claude Code token but has no `ma
 `available()` because `combined()` held only the Main AI. This is not a product defect: the setting was never legitimately
 on. The tooling now goes through the product's routes.
 
+### Tooling finding 2: the second smoke gate aborted on a wrong precondition (not a verdict)
+
+After the fix, smoke B had 10 shortfall re-plans and 0 on another vendor, and the gate aborted ("setting ineffective"). A kept
+sandbox check (same seed, pin and `combine` calls) shows the setting did take effect in the product: activate Claude Code
+-> `main_ai_checks['claude-code'].state` `ok`; activate Codex -> Main AI Codex, Claude Code `joinable`; together ->
+`{enabled: true, routes: ['claude-code']}`, Claude Code `ticked`. `worker_catalogue` over that store gives `together =
+['claude-code']`, Claude Code `available: true` (models opus, sonnet, haiku), `combined() = ['codex', 'claude-code']` and
+`available() = ['codex']`. So a shortfall re-plan was offered both; the planner chose Codex each time. "No cross-vendor
+re-plan" is therefore the planner's choice, a measured outcome of E2, not a tooling failure; the gate is removed. The
+pre-registered rule already makes fewer than 5 cross-vendor re-plans in arm B **insufficient** (the planner never used the
+offer). Smoke sweeps' exit code 1 is the report's trend-regression flag, not an error.
+
 ## Pre-registration (committed before any measured run)
 
 ### Arms
