@@ -4,6 +4,8 @@ The adapters are stood in for by a scripted agent that speaks ACP over stdio thr
 (``fixtures/acp_adapter_agent.py``); no model, no network, no credential file of the owner.
 """
 import json
+import fcntl
+import os
 import sys
 import tempfile
 import threading
@@ -19,6 +21,7 @@ except ImportError:
     acp = None
 
 from personal_agent import acp_adapters
+from personal_agent import bounded_execution
 from personal_agent.bounded_execution import (ACP_ADAPTERS, AgentOSMcpTools, BoundedExecutionAdapter, ExecutionError,
                                               PEER_AUTH_REFRESH_REASON, STALLED, StallWatch, engine_transport, set_engine_transport)
 from personal_agent.browser_session import BrowserProfile
@@ -27,6 +30,9 @@ from personal_agent.providers import ModelAdapter
 from personal_agent.quickstart_service import AgentService
 from personal_agent.quickstart_store import QuickStore
 from personal_agent.subscription_engines import SubscriptionEngines
+
+sys.path.insert(0, str(Path(__file__).parent / 'fixtures'))
+import fake_codex_login  # noqa: E402
 
 AGENT = str(Path(__file__).parent / 'fixtures' / 'acp_adapter_agent.py')
 #: The value handed to Claude Code as its token in these tests; not a credential.
@@ -56,9 +62,12 @@ class AcpAdapterWork(unittest.TestCase):
         self.codex_home = self.root / 'owner-codex'
         self.codex_home.mkdir(mode=0o700)
         self.login = self.codex_home / 'auth.json'
-        self.login.write_text(json.dumps({'auth_mode': 'chatgpt', 'tokens': {'fixture': 'not a credential'},
-                                          'last_refresh': datetime.now(timezone.utc).isoformat()}), encoding='utf-8')
+        self.login.write_text(fake_codex_login.login('fixture-refresh-token-0', datetime.now(timezone.utc).isoformat()),
+                              encoding='utf-8')
         self.login.chmod(0o600)
+        # #1518: the fake authority that issues and spends those fixture refresh tokens (no network).
+        self.authority = fake_codex_login.Authority(self.root / 'authority.json')
+        self.authority.start('fixture-refresh-token-0')
         self.store = QuickStore(self.root / 'state')
         self.store.put('decision_route', {'transport': 'off'})
         self.adapter = BoundedExecutionAdapter(finder=self.find, runtime_root=self.root / 'turns', codex_home=self.codex_home,
@@ -313,12 +322,13 @@ class CodexOverAcp(SharedChecks, AcpAdapterWork):
                          [('Execute `touch escaped`', 'reject-once'), ('Write note.txt', 'reject-once'),
                           ('agentos: save_note', 'reject-once')])
         self.assertEqual([note['content'] for note in self.store.notes()], ['acp note'])
-        # Only a copy of the login file in the turn's own CODEX_HOME, and the bridge as the CLI path passes it.
+        # Only the owner's login file and its lock (links, #1518) in the turn's own CODEX_HOME, and the
+        # bridge as the CLI path passes it.
         [started] = self.events('start')
         turn_dir = Path(started['cwd'])
         self.assertEqual(started['env']['CODEX_HOME'], str(turn_dir / 'codex-auth'))
         self.assertEqual(started['env']['CLAUDE_CODE_OAUTH_TOKEN'], None)
-        self.assertEqual(started['codex_home'], ['auth.json', 'config.toml'])
+        self.assertEqual(started['codex_home'], ['auth.json', 'auth.lock', 'config.toml'])
         self.assertEqual(started['login'], before)
         config = started['config']
         # This Work may use Codex's own web search (the service's choice), so the config switches it on as `-c` does.
@@ -334,9 +344,8 @@ class CodexOverAcp(SharedChecks, AcpAdapterWork):
 
     def age_login(self, days):
         """The owner's login file as Codex left it ``days`` ago: a fixture, not a credential."""
-        self.login.write_text(json.dumps({'auth_mode': 'chatgpt', 'tokens': {'fixture': 'not a credential'},
-                                          'last_refresh': (datetime.now(timezone.utc) - timedelta(days=days)).isoformat()}),
-                              encoding='utf-8')
+        self.login.write_text(fake_codex_login.login(
+            'fixture-refresh-token-0', (datetime.now(timezone.utc) - timedelta(days=days)).isoformat()), encoding='utf-8')
         return self.login.read_text(encoding='utf-8')
 
     def test_an_owner_work_runs_on_a_login_older_than_the_peer_gate_as_the_cli_path_does(self):
@@ -345,22 +354,121 @@ class CodexOverAcp(SharedChecks, AcpAdapterWork):
         job = self.run_work('save a note', 'codex-old-login')
         self.assertEqual(self.store.job(job)['status'], 'succeeded', self.engine_events(job, 'failed'))
         [started] = self.events('start')
-        self.assertEqual(started['login'], before, 'the turn got the owner login, copied once')
+        self.assertEqual(started['login'], before, 'the turn reads the owner login itself')
         self.assertEqual(self.login.read_text(encoding='utf-8'), before, 'an unrefreshed login is left as it was')
         self.assertEqual([row for row in self.engine_events(job, 'failed')], [])
 
-    def test_a_login_codex_refreshes_in_the_turn_is_written_back_to_the_owner_profile(self):
+    def assert_owner_login_is_current(self):
+        """The owner's own file holds the refresh token the authority accepts next, as Codex wrote it."""
+        self.assertFalse(self.login.is_symlink())
+        self.assertEqual(self.login.stat().st_mode & 0o777, 0o600)
+        self.assertEqual(json.loads(self.login.read_text(encoding='utf-8'))['tokens']['refresh_token'],
+                         self.authority.state()['current'])
+        self.assertEqual([path.name for path in self.codex_home.iterdir() if path.name.startswith('.auth-')], [])
+
+    def test_a_login_codex_refreshes_in_the_turn_lands_in_the_owner_profile(self):
         self.age_login(8)
         job = self.run_work('refresh-login save a note', 'codex-refresh')
         self.assertEqual(self.store.job(job)['status'], 'succeeded', self.engine_events(job, 'failed'))
-        self.assertEqual(len(self.events('refreshed')), 1)
-        written = json.loads(self.login.read_text(encoding='utf-8'))
-        self.assertEqual((written['tokens'], written['last_refresh']),
-                         ({'fixture': 'refreshed, not a credential'}, '2026-12-05T00:00:00+00:00'))
-        self.assertEqual(self.login.stat().st_mode & 0o777, 0o600)
-        self.assertEqual(list(self.codex_home.glob('.auth-peer-*')), [])
+        self.assertEqual([(row['who'], row['outcome']) for row in self.events('refreshed')], [('turn', 'refreshed')])
+        self.assertEqual(self.authority.state()['issued'], 1)
+        self.assert_owner_login_is_current()
+        self.assertEqual(json.loads(self.login.read_text(encoding='utf-8'))['last_refresh'], '2026-12-05T00:00:00+00:00')
         self.assertEqual([event for event in self.store.task_events(job) if event['tool'] == 'subscription_auth'], [])
-        self.assertEqual(list((self.root / 'turns').glob('turn-*/codex-auth')), [], 'no copy outlives the turn')
+        self.assertEqual(list((self.root / 'turns').glob('turn-*/codex-auth')), [], 'nothing outlives the turn')
+
+    def test_a_refresh_on_the_owner_profile_during_the_turn_spends_no_token_twice(self):
+        # #1518: another Codex process on the owner's profile (a CLI-path Work, a judgment call, the owner's
+        # terminal) refreshes first; the turn sees it, as Codex's guarded reload does, and spends nothing.
+        self.age_login(8)
+        job = self.run_work('outside-refresh-first refresh-login save a note', 'codex-outside-first')
+        self.assertEqual(self.store.job(job)['status'], 'succeeded', self.engine_events(job, 'failed'))
+        self.assertEqual([(row['who'], row['outcome']) for row in self.events('refreshed')],
+                         [('outside', 'refreshed'), ('turn', 'reloaded')])
+        self.assertEqual(self.authority.state()['issued'], 1)
+        self.assert_owner_login_is_current()
+
+    def test_a_refresh_in_the_turn_is_seen_by_a_codex_process_already_running_on_the_owner_profile(self):
+        # The other order: the turn refreshes while a Codex process that read the login earlier runs on
+        # the owner's profile; that process reloads the turn's refresh instead of spending the old token.
+        self.age_login(8)
+        job = self.run_work('outside-refresh-after refresh-login save a note', 'codex-outside-after')
+        self.assertEqual(self.store.job(job)['status'], 'succeeded', self.engine_events(job, 'failed'))
+        self.assertEqual([(row['who'], row['outcome']) for row in self.events('refreshed')],
+                         [('turn', 'refreshed'), ('outside', 'reloaded')])
+        self.assertEqual(self.authority.state()['issued'], 1)
+        self.assert_owner_login_is_current()
+
+    def test_the_turn_home_links_the_owner_login_and_its_lock_and_takes_no_still_lock(self):
+        run = self.root / 'owner-turn'
+        run.mkdir(mode=0o700)
+        # The #673 peer lock held elsewhere (a peer Work's copy) does not hold up the owner's Work.
+        self.assertTrue(bounded_execution._PEER_CODEX_AUTH_LOCK.acquire(timeout=1))
+        try:
+            env = self.adapter.owner_codex_environment('codex', str(self.bin / 'codex'), run)
+        finally:
+            bounded_execution._PEER_CODEX_AUTH_LOCK.release()
+        home = Path(env['CODEX_HOME'])
+        self.assertEqual(home, run / 'codex-auth')
+        self.assertEqual(home.stat().st_mode & 0o777, 0o700)
+        self.assertEqual(sorted(path.name for path in home.iterdir()), ['auth.json', 'auth.lock'])
+        for name in ('auth.json', 'auth.lock'):
+            self.assertTrue((home / name).is_symlink())
+            self.assertEqual(Path(os.readlink(home / name)), self.codex_home / name)
+        self.assertFalse((self.codex_home / 'auth.lock').exists(), 'Still writes nothing in the owner profile')
+
+    def test_a_host_killed_after_the_turns_refresh_keeps_the_new_login(self):
+        # #1518: Codex saves the refresh onto the owner's file at once; stale-turn cleanup later removes the
+        # turn's folder and only the links go with it.
+        self.age_login(8)
+        run = self.root / 'turns' / 'turn-killed'
+        run.mkdir(parents=True, mode=0o700)
+        env = self.adapter.owner_codex_environment('codex', str(self.bin / 'codex'), run)
+        self.assertEqual(fake_codex_login.CodexProcess(env['CODEX_HOME'], self.authority).refresh(), 'refreshed')
+        # The host was killed here: nothing of the turn ran after the refresh.  Later stale-turn cleanup.
+        os.utime(run, (0, 0))
+        self.adapter.cleanup_stale_turns()
+        self.assertFalse(run.exists())
+        self.assertTrue(self.login.is_file())
+        self.assert_owner_login_is_current()
+        # The owner's own Codex then refreshes from the file without signing in again.
+        self.assertEqual(fake_codex_login.CodexProcess(self.codex_home, self.authority).refresh(), 'refreshed')
+
+    def test_a_refresh_in_the_turn_waits_for_codexs_lock_on_the_owner_profile(self):
+        # A Codex process on the owner's profile holds auth.lock (mid refresh): the turn's refresh, through
+        # its link, waits for it as Codex's lock_for_write does, then sees that refresh instead of spending.
+        run = self.root / 'owner-turn'
+        run.mkdir(mode=0o700)
+        env = self.adapter.owner_codex_environment('codex', str(self.bin / 'codex'), run)
+        turn = fake_codex_login.CodexProcess(env['CODEX_HOME'], self.authority)
+        outside = fake_codex_login.CodexProcess(self.codex_home, self.authority)
+        outcome = []
+        with open(self.codex_home / 'auth.lock', 'a+') as held:
+            fcntl.flock(held.fileno(), fcntl.LOCK_EX)
+            waiting = threading.Thread(target=lambda: outcome.append(turn.refresh()))
+            waiting.start()
+            waiting.join(0.5)
+            self.assertTrue(waiting.is_alive(), 'the turn refreshed while the owner profile was locked')
+            # The holder finishes its refresh under its lock, as Codex would.
+            data = json.loads(outside.memory)
+            data['tokens'] = {'refresh_token': self.authority.refresh(data['tokens']['refresh_token'])}
+            self.login.write_text(json.dumps(data), encoding='utf-8')
+            fcntl.flock(held.fileno(), fcntl.LOCK_UN)
+        waiting.join(5)
+        self.assertEqual(outcome, ['reloaded'])
+        self.assertEqual(self.authority.state()['issued'], 1)
+
+    def test_without_the_owner_login_file_nothing_is_launched(self):
+        self.login.unlink()
+        run = self.root / 'owner-turn'
+        run.mkdir(mode=0o700)
+        with self.assertRaises(ExecutionError) as refused:
+            self.adapter.owner_codex_environment('codex', str(self.bin / 'codex'), run)
+        self.assertEqual((refused.exception.failure_class, refused.exception.reason), ('auth', 'codex-login-file-missing'))
+        self.assertFalse((run / 'codex-auth').exists())
+        job = self.run_work('save a note', 'codex-no-login')
+        self.assertEqual(self.store.job(job)['status'], 'failed')
+        self.assertEqual(self.events('start'), [], 'no adapter was started')
 
     def test_a_peer_run_with_the_same_login_is_still_refused_with_the_peer_reason(self):
         before = self.age_login(8)
