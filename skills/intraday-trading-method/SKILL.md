@@ -3,7 +3,7 @@ name: intraday-trading-method
 description: A method for intraday trading on short closed bars within the owner's own limits - a judgment of the day's regime and macro backdrop recorded before one method is chosen and kept, closed-bar data, an in-session regime check with hysteresis, limit-only entries that never chase, ATR exits with the owner's stop and a time exit, stop-sized positions, a backtest gate before a rule goes live, a plan that a condition check carries out between runs, and every entry and skipped signal recorded to settle later. Use when an owner's line or request trades or plans intraday trades. It grants nothing.
 license: AGPL-3.0-only
 metadata:
-  version: "6"
+  version: "7"
 ---
 # An intraday trading method
 
@@ -24,7 +24,8 @@ If one of these is missing, use the most cautious reading (no new position) and 
 
 - Get bars and quotes from the owner's connected broker or market-data tool. Use a public source only for reference data the broker lacks, and say which source each figure came from.
 - **Act only on closed bars.** The last bar is closed only when its end time is at or before the data source's current time. Drop a bar that is still forming; never compute a signal or an entry from it.
-- Keep every timestamp in the exchange's own timezone, and take session hours, holidays, half days and auctions from the exchange calendar. Do not mix sessions: the first bars after the open and the last bars before the close (auction periods) are not normal bars; skip the first one or two bars of the session for signals.
+- Keep every timestamp in the exchange's own timezone, and take session hours, holidays, half days and auctions from the exchange calendar.
+- **Venue sessions come from each venue's own operator, not from bars.** Where one instrument trades on more than one venue, state each venue's session hours from that operator's published page, with the link, and never infer a session's hours from when bars or trades appear. A bar at a time only one venue's session covers belongs to that venue; when a broker's feed merges venues, say the bars cannot be told apart rather than naming a venue. Do not mix sessions: the first bars after the open and the last bars before the close (auction periods) are not normal bars; skip the first one or two bars of the session for signals.
 - **Stale data stops the run.** If the newest closed bar is older than about two bar lengths during the session, or bars are missing, do not plan new entries. Say the data was stale and keep existing exits in force.
 - Note the instrument's tick size and lot size from the broker. Every price you plan is rounded to a valid tick (buy limits down, sell limits up).
 

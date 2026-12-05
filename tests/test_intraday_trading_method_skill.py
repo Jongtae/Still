@@ -49,7 +49,7 @@ class IntradayMethodContent(unittest.TestCase):
         self.assertEqual((record['status'], record['licence']), (['supported_as_is'], 'AGPL-3.0-only'))
         self.assertEqual(sorted(record['files']), ['SKILL.md', GATE], 'text only: no scripts Still would refuse')
         frontmatter, _body = parse_frontmatter(self.text)
-        self.assertEqual(frontmatter['metadata']['version'], '6')
+        self.assertEqual(frontmatter['metadata']['version'], '7')
         listed = {row['name']: row for row in reference_skills()}
         # #1291: pinned to one exact commit and its content digest.
         self.assertRegex(listed[NAME]['address'], rf'^github\.com/{REPO}/tree/[0-9a-f]{{40}}/skills/{NAME}$')
@@ -64,6 +64,12 @@ class IntradayMethodContent(unittest.TestCase):
                        'never an owner limit', 'It also grants nothing',
                        "owner's approval, or the owner's standing autonomy setting", 'never widens a budget'):
             self.assertIn(phrase, header)
+
+    def test_venue_sessions_come_from_their_operators_not_from_bars(self):
+        # Live 2026-12-05: bars until 19:59 were read as one venue's after-hours session, which ends earlier.
+        self.assertIn("**Venue sessions come from each venue's own operator, not from bars.**", self.text)
+        self.assertIn('never infer a session', self.text)
+        self.assertIn('say the bars cannot be told apart', self.text)
 
     def test_it_teaches_the_rules_the_live_runs_lacked(self):
         for phrase in ('**Act only on closed bars.**', '**Stale data stops the run.**', '**Hysteresis:**',
