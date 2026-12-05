@@ -2479,8 +2479,14 @@ class PreparationsService:
             if now<slot+BUNDLE_SETTLE_SECONDS:
                 running=[dict(r) for r in db.execute('SELECT * FROM preparations WHERE state=? AND due_at<=?',(prep.STATE_RUNNING,slot))]
                 if any(self.held_row(r,db) for r in running):return None
+            # #1530: after a read that bundled nothing, the same inputs give the same answer. Skip the
+            # full parts read until a new event/Work/line revision, pairing, slot, day or schedule appears.
+            mark=self.bundle_idle_mark(db,day,at,times)
+            if getattr(self,'_bundle_idle',None)==mark:return None
             parts=self.line_bundle_parts(db,slot)
-            if not parts:return None
+            if not parts:
+                self._bundle_idle=mark
+                return None
             destinations={}
             for part in parts:
                 surface=next((s for s in service.surfaces if s.name==part['destination']),None)
@@ -2508,7 +2514,24 @@ class PreparationsService:
                 db.execute('INSERT INTO tool_events(job_id,tool,status,detail,created) VALUES (?,?,?,?,?)',
                            (work_id,'line_bundle','succeeded',json.dumps({'day':day,'slot':at,'report_times':times,'parts':len(group['parts'])}),now))
                 created.append(work_id)
+            if not created:self._bundle_idle=mark
             return created[0] if created else None
+
+    def bundle_idle_mark(self, db, day, at, times):
+        """Everything the parts read depends on, cheaply: a changed value forces a fresh read.
+
+        Parts depend on tool_events (settlement, line_held, line_bundled, pairing receipts), jobs
+        (status, response, delivery), line revisions/stops (procedure_versions) and the surfaces'
+        current pairing/config. Notification and forget rows only remove parts, never add them.
+        """
+        def top(table):return db.execute('SELECT MAX(rowid) FROM '+table).fetchone()[0]
+        surfaces=[]
+        for surface in self.service.surfaces:
+            pairing=surface.pairing()
+            config=surface.config() if hasattr(surface,'config') else None
+            surfaces.append((surface.name,repr(pairing),repr(surface.owner_generation()) if pairing else None,repr(config)))
+        return (day,at,json.dumps(times),top('tool_events'),top('jobs'),top('procedure_versions'),
+                db.execute('SELECT COUNT(*) FROM jobs').fetchone()[0],tuple(surfaces))
 
     # -- #798: entrusted lines ---------------------------------------------------------------------
 
