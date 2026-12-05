@@ -623,6 +623,24 @@ class CurrentContext:
                            'end': min(row['effective_until'], row['expires_at']), 'expires_at': row['expires_at']})
         return mark_conflicts(claims)
 
+    def _sent_changes(self, since, now):
+        """#1484: external changes Still observed sent between ``since`` and ``now`` (any Work), oldest first."""
+        try:
+            with self.store.db() as db:
+                rows = db.execute("SELECT created,detail FROM tool_events WHERE tool='api_dispatch' AND status='observed' "
+                                  'AND created>? AND created<=? ORDER BY id DESC LIMIT 20', (since, now)).fetchall()
+        except Exception:
+            return []
+        changes = []
+        for row in reversed(rows):
+            try:
+                evidence = json.loads(row['detail']).get('evidence') or {}
+            except (TypeError, ValueError, AttributeError):
+                continue
+            changes.append({'at': row['created'], 'service': str(evidence.get('identity') or ''),
+                            'operation': str(evidence.get('operation') or '')})
+        return changes
+
     def hypotheses(self, now=None):
         """Live hypotheses of the current owner and epoch (empty while paused)."""
         now = self.now() if now is None else now
@@ -1002,12 +1020,20 @@ class CurrentContext:
             snap['request_sent_at'] = iso(sent) if sent else 'unknown'
         hypotheses = []
         if enabled:
-            for claim in self.hypotheses(now):
+            claims = self.hypotheses(now)
+            sent = self._sent_changes(min((c['effective_from'] for c in claims), default=now), now) if claims else []
+            for claim in claims:
                 item = {'ref': STATE_PREFIX + claim['id'], 'predicate': claim['predicate'], 'value': claim['value'],
                         'kind': claim['kind'], 'state': claim['state'], 'since': iso(claim['effective_from']),
                         'until': iso(claim['end']), 'sources': [s['ref'] for s in claim['sources']]}
                 if claim.get('place_ref'):
                     item['place_ref'] = claim['place_ref']
+                # #1484: external changes Still sent after this hypothesis began, so a later run re-reads
+                # what they may have changed instead of repeating the hypothesis as current.
+                later = [change for change in sent if change['at'] > claim['effective_from']][-CHANGES_SHOWN:]
+                if later:
+                    item['changes_since'] = [{'sent_at': iso(change['at']), 'service': change['service'],
+                                              'operation': change['operation']} for change in later]
                 hypotheses.append(item)
         locations = []
         for entry in observations:
@@ -1122,12 +1148,16 @@ class CurrentContext:
         return status
 
 
+#: #1484: at most this many later external changes are listed on one hypothesis.
+CHANGES_SHOWN = 3
+
 LEGEND = ('Refs are opaque. Pass a location ref to weather(location_ref) instead of asking again; a profile: ref is '
           'a saved place. status fresh = a recent sender-reported position (not verified GPS); stale = last known, '
           'not current; reference = a place that was shared, not where the owner is. hypotheses are revisable '
           'interpretations for their interval, not Memory; record or correct today\'s situation with '
           'propose_current_state. A situation hypothesis is the assistant\'s own running note of the owner\'s day '
-          'so far, summarised from earlier messages: background, not the owner\'s words.')
+          'so far, summarised from earlier messages: background, not the owner\'s words. changes_since lists external '
+          'changes Still sent after a hypothesis began; read again what they may have changed before stating it as current.')
 
 
 #: #804: the legend and keys of a clock-only snapshot (context off: no refs to explain).

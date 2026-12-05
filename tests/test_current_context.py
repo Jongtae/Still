@@ -514,6 +514,32 @@ class Snapshot(ContextCase):
         self.now += FRESHNESS_SECONDS
         self.assertEqual(self.context.snapshot(job)['locations'][0]['status'], 'stale')
 
+    def test_a_hypothesis_lists_external_changes_sent_after_it_began(self):
+        # #1484 (live 2026-12-04): a 'holding N shares' note outlived a sale another Work made minutes later.
+        self.enable()
+        self.anchors()
+        self.live()
+        self.now += 120
+        job, _ = self.request('오늘 재택이야')
+        self.propose(job, predicate='work_mode', value='remote', place_ref='profile:place.home')
+        [before] = self.context.snapshot(job)['hypotheses']
+        self.assertNotIn('changes_since', before)
+
+        def dispatch(at, status='observed'):
+            evidence = {'identity': 'broker', 'operation': 'POST', 'request': 'POST [redacted]'}
+            with self.store.db() as db:
+                db.execute('INSERT INTO tool_events(job_id,tool,status,detail,created) VALUES (?,?,?,?,?)',
+                           ('other-work', 'api_dispatch', status, json.dumps({'evidence': evidence}), at))
+        dispatch(self.now - 3600)            # before the hypothesis: not listed
+        dispatch(self.now + 60, 'dispatching')  # not observed sent: not listed
+        dispatch(self.now + 120)
+        self.now += 180
+        [after] = self.context.snapshot(job)['hypotheses']
+        self.assertEqual(after['changes_since'], [{'sent_at': '2026-09-21T03:04:00Z', 'service': 'broker',
+                                                   'operation': 'POST'}])
+        self.assertNotIn('[redacted]', json.dumps(after))
+        self.assertIn('changes_since lists external changes', self.context.render(job))
+
     def test_an_unset_owner_zone_gives_the_clock_in_the_host_zone_said_to_be_the_hosts(self):
         """#804: the turn always knows the time; a hypothesis interval still never guesses the zone."""
         self.enable(timezone='')
