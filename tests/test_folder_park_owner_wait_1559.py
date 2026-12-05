@@ -120,6 +120,7 @@ class DirectRouteBesideAnOwnerWait(OptionalFolderRead):
         self.assertNotEqual(row['status'], 'awaiting_connection', row['response'])
         self.assertEqual(self.local_requests(job), [])
         self.assertTrue(row['response'].startswith(ANSWER), row['response'])
+        self.assertEqual(row['response'].count(LOCAL_AUTHORITY_SKIPPED[LOCAL_FOLDER_READ]), 1)
 
     def test_a_shortfall_naming_the_missing_folder_parks_as_before(self):
         self.script_gaps([plan('openai', 'Find the file.'), plan('openai', 'unused')],
