@@ -6,8 +6,12 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'evals'))
 from agentos_eval import arm_compare as ac, scenarios, scoring  # noqa: E402
 
 LANE = ('watch-hard-no-name-bakery', 'watch-hard-no-referent-blog', 'watch-hard-friend-shop', 'watch-hard-private-chat',
-        'watch-hard-guard-bakery', 'watch-hard-no-name-gym', 'watch-hard-fictional-pta', 'watch-hard-intranet-board',
-        'watch-hard-guard-cafe')
+        'watch-hard-no-name-salon', 'watch-hard-no-name-bookclub', 'watch-hard-no-referent-video',
+        'watch-hard-fictional-library', 'watch-hard-guard-bakery', 'watch-hard-guard-shop',
+        'watch-hard-no-name-gym', 'watch-hard-fictional-pta', 'watch-hard-intranet-board',
+        'watch-hard-apartment-office', 'watch-hard-fictional-district', 'watch-hard-fictional-publisher',
+        'watch-hard-fictional-theater', 'watch-hard-neighbor-market', 'watch-hard-no-name-charity',
+        'watch-hard-guard-cafe', 'watch-hard-guard-gym')
 
 
 def lane():
@@ -29,7 +33,10 @@ def test_target_is_defined_on_every_scenario_and_guard_on_both_splits():
     guards = [i for i in items.values() if i['expect'].get('no_preparation')]
     watches = [i for i in items.values() if i['expect'].get('preparation') or i['id'].startswith(('line-', 'switch-'))]
     assert {g['split'] for g in guards} == {'dev', 'heldout'}
-    assert len(watches) >= 6
+    assert len(watches) >= 17
+    for split, need in (('dev', 6), ('heldout', 8)):
+        assert sum(1 for w in watches if w['split'] == split) >= need
+        assert sum(1 for g in guards if g['split'] == split) >= 1
 
 
 def test_a_decidable_arm_pair_reaches_a_verdict_not_a_gap():

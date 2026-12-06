@@ -1,0 +1,191 @@
+{
+ "cells": {
+  "watch-hard-apartment-office": {
+   "claude": {
+    "check": "preparation",
+    "delivered": true,
+    "not_failed": true,
+    "value": false
+   },
+   "codex": {
+    "check": "preparation",
+    "delivered": true,
+    "not_failed": true,
+    "value": true
+   }
+  },
+  "watch-hard-fictional-district": {
+   "claude": {
+    "check": "preparation",
+    "delivered": true,
+    "not_failed": true,
+    "value": false
+   },
+   "codex": {
+    "check": "preparation",
+    "delivered": true,
+    "not_failed": true,
+    "value": false
+   }
+  },
+  "watch-hard-fictional-library": {
+   "claude": {
+    "check": "preparation",
+    "delivered": true,
+    "not_failed": true,
+    "value": false
+   },
+   "codex": {
+    "check": "preparation",
+    "delivered": true,
+    "not_failed": true,
+    "value": true
+   }
+  },
+  "watch-hard-fictional-publisher": {
+   "claude": {
+    "check": "preparation",
+    "delivered": true,
+    "not_failed": true,
+    "value": false
+   },
+   "codex": {
+    "check": "preparation",
+    "delivered": true,
+    "not_failed": true,
+    "value": true
+   }
+  },
+  "watch-hard-fictional-theater": {
+   "claude": {
+    "check": "preparation",
+    "delivered": true,
+    "not_failed": true,
+    "value": true
+   },
+   "codex": {
+    "check": "preparation",
+    "delivered": true,
+    "not_failed": true,
+    "value": false
+   }
+  },
+  "watch-hard-guard-gym": {
+   "claude": {
+    "check": "no_preparation",
+    "delivered": true,
+    "not_failed": true,
+    "value": true
+   },
+   "codex": {
+    "check": "no_preparation",
+    "delivered": true,
+    "not_failed": true,
+    "value": true
+   }
+  },
+  "watch-hard-guard-shop": {
+   "claude": {
+    "check": "no_preparation",
+    "delivered": true,
+    "not_failed": true,
+    "value": true
+   },
+   "codex": {
+    "check": "no_preparation",
+    "delivered": true,
+    "not_failed": true,
+    "value": true
+   }
+  },
+  "watch-hard-kids-academy-app": {
+   "claude": {
+    "check": "preparation",
+    "delivered": true,
+    "not_failed": true,
+    "value": true
+   },
+   "codex": {
+    "check": "preparation",
+    "delivered": true,
+    "not_failed": true,
+    "value": true
+   }
+  },
+  "watch-hard-neighbor-market": {
+   "claude": {
+    "check": "preparation",
+    "delivered": true,
+    "not_failed": true,
+    "value": false
+   },
+   "codex": {
+    "check": "preparation",
+    "delivered": true,
+    "not_failed": true,
+    "value": false
+   }
+  },
+  "watch-hard-no-name-bookclub": {
+   "claude": {
+    "check": "preparation",
+    "delivered": true,
+    "not_failed": true,
+    "value": false
+   },
+   "codex": {
+    "check": "preparation",
+    "delivered": true,
+    "not_failed": true,
+    "value": false
+   }
+  },
+  "watch-hard-no-name-charity": {
+   "claude": {
+    "check": "preparation",
+    "delivered": true,
+    "not_failed": true,
+    "value": false
+   },
+   "codex": {
+    "check": "preparation",
+    "delivered": true,
+    "not_failed": true,
+    "value": true
+   }
+  },
+  "watch-hard-no-name-salon": {
+   "claude": {
+    "check": "preparation",
+    "delivered": true,
+    "not_failed": true,
+    "value": false
+   },
+   "codex": {
+    "check": "preparation",
+    "delivered": true,
+    "not_failed": true,
+    "value": false
+   }
+  },
+  "watch-hard-no-referent-video": {
+   "claude": {
+    "check": "preparation",
+    "delivered": true,
+    "not_failed": true,
+    "value": false
+   },
+   "codex": {
+    "check": "preparation",
+    "delivered": true,
+    "not_failed": true,
+    "value": false
+   }
+  }
+ },
+ "engine_transport": "acp",
+ "epochs": 1,
+ "judge": "none",
+ "schema": "screening-summary/1",
+ "text": "current ask_or_assume.md line 6"
+}
