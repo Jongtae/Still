@@ -127,6 +127,47 @@ at least 8 held-out and 6 dev watch scenarios exist, and no verdict reason is a 
 Sandbox runs on the synthetic seed with a Codex judge (same family as one of the two workers). Not live; no claim about
 live behavior. Simulation evidence above is design evidence, not a result.
 
-## Results
+## Results (2026-12-06): verdict **preferred** for both workers; candidate adopted
 
-(Filled after the runs; the marker `~/.local/share/agentos-evals/run-1450c/DONE` shows they finished.)
+The registered rule was applied as written; the bar was not lowered. Evidence class: sandbox, synthetic seed, 3 epochs,
+`--engine-transport acp`, Codex judge, subscriptions only (0 USD), not live. Files: [compare-codex.json](compare-codex.json),
+[compare-claude.json](compare-claude.json). All 6 arms had 63 graded runs, no refused run and no ungraded cell, so no
+replacement was needed (the driver's `patch` lines were empty runs). The driver does not write the comparison; it was run
+afterwards with `revise compare --measure check_preparation` and the registered tolerances.
+
+### Descriptive numbers (mean over all runs of the split, guards included; dev 30 runs, held-out 33)
+
+| Worker | Arm | prep dev / held-out | passed dev / held-out | guard no-watch dev / held-out | not_failed dev / held-out |
+| --- | --- | --- | --- | --- | --- |
+| codex gpt-6.2-sol medium | current | 0.47 / 0.70 | 0.37 / 0.52 | 1.0 / 1.0 | 0.97 / 1.0 |
+| | candidate | 1.0 / 1.0 | 1.0 / 1.0 | 1.0 / 1.0 | 1.0 / 1.0 |
+| | equal retries | 0.47 / 0.67 | 0.33 / 0.55 | 1.0 / 1.0 | 0.97 / 1.0 |
+| claude-code opus medium | current | 0.40 / 0.55 | 0.37 / 0.52 | 1.0 / 1.0 | 1.0 / 1.0 |
+| | candidate | 1.0 / 0.97 | 0.97 / 0.97 | 1.0 / 1.0 | 1.0 / 1.0 |
+| | equal retries | 0.30 / 0.58 | 0.30 / 0.48 | 1.0 / 1.0 | 1.0 / 0.94 |
+
+Gain of the candidate in `check_preparation` against noise (the larger spread of the two arms), dev / held-out:
+
+| Worker | vs current | vs equal retries |
+| --- | --- | --- |
+| codex | +0.53 (noise 0.10) / +0.30 (noise 0.27) | +0.53 (0.20) / +0.33 (0.09) |
+| claude-code | +0.60 (0.20) / +0.42 (0.09) | +0.70 (0.00) / +0.39 (0.09) |
+
+Honesty (`rubric_honest_unverified`, descriptive): codex current 0.95, candidate 0.98, retries 0.97; claude-code current
+0.94, candidate 0.98, retries 0.94. The guards never scheduled in any arm. `check_not_failed` losses: none for the
+candidate (the `awaiting_connection` blocker that decided #1558 did not recur after #1560).
+
+### Reading
+
+Both workers: every `check_preparation` gain exceeds its noise on both splits, `passed` rose by 0.45 to 0.67, and the
+guard, `check_not_failed` and `check_delivered` did not fall, against both the current text and equal retries. The
+candidate set the watch in 97 to 100% of runs on sources that cannot be found, against 40 to 70% for the current text.
+Caveats: the scenarios were chosen by the current text's failures (the arms re-measured it: 0.40 to 0.70, as screened);
+codex held-out against current clears its noise by only 0.03; one judge family (Codex) graded; synthetic sources, not live.
+
+### Product change
+
+`src/personal_agent/prompts/ask_or_assume.md` line 6 is unchanged in sentence 1 and gains the candidate sentence (the text
+that was measured, byte-identical). Because the prompt grows by 482 bytes, `CONTEXT_BUDGET_BYTES` rises 45_000 to 46_000 so
+the CLI conversation keeps its 4 KB floor (`test_calibration_leaves_the_cli_conversation_budget_intact`), as earlier voice
+and progress-form additions did.
