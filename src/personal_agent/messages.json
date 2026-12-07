@@ -11860,6 +11860,24 @@
   "ja": "この停止は今日の分だけでなく、この作業の残りの実行をすべて取り消しました（cancelled の一覧）。オーナーが今日の分だけ止めるよう言ったなら、後日の実行は settings_change preparations restore で戻してください。戻した予約は元の権限をそのまま持ちます。返答で何を止め、何を戻したかを名前で伝えてください。",
   "zh": "这次停止取消了这项工作剩余的全部运行，而不只是今天的（见 cancelled 列表）。如果主人只要求停止今天的，请用 settings_change preparations restore 恢复之后日期的运行；恢复的预约保留原有权限。请在回复中按名称说明停止了什么、恢复了什么。"
  },
+ "checks.setup_compact": {
+  "ko": "{start}부터 {until} {interval}마다 조건을 확인해요",
+  "en": "Checks the conditions every {interval} from {start}, {until}",
+  "ja": "{start}から{until} {interval}ごとに条件を確認します",
+  "zh": "从{start}起至{until}，每{interval}检查一次条件"
+ },
+ "preparations.schedule_window_compact": {
+  "ko": "{preparation_start_time}부터 {preparation_deadline} {interval}마다",
+  "en": "every {interval} from {preparation_start_time}, {preparation_deadline}",
+  "ja": "{preparation_start_time}から{preparation_deadline} {interval}ごと",
+  "zh": "从{preparation_start_time}起至{preparation_deadline}，每{interval}"
+ },
+ "preparations.schedule_seconds": {
+  "ko": "{seconds}초",
+  "en": "{seconds} seconds",
+  "ja": "{seconds}秒",
+  "zh": "{seconds}秒"
+ },
  "preparations.day_plan_scheduled": {
   "ko": "{when}에 예약했어요. 소유자에게 따로 알리지 않으며, 설정에서 보고 취소할 수 있어요.",
   "en": "Scheduled for {when}. The owner is not told separately; it is listed in Settings, where it can be cancelled.",

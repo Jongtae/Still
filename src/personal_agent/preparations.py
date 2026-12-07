@@ -1254,6 +1254,14 @@ def _minutes_text(minutes, lang='ko'):
     return msg('preparations.schedule_hours', lang, hours=hours)
 
 
+def _seconds_text(seconds, lang='ko'):
+    """#1570: a check interval in the owner's words: minutes when whole, else seconds."""
+    seconds = int(seconds)
+    if seconds >= 60 and seconds % 60 == 0:
+        return _minutes_text(seconds // 60, lang)
+    return msg('preparations.schedule_seconds', lang, seconds=seconds)
+
+
 def last_slot(row):
     """#404: a watch's last scheduled slot (``max_runs`` never exceeds the slots before its deadline).
 
@@ -1330,7 +1338,7 @@ def rule_text(recurrence, lang='ko', *, timezone_name=None, home_zone=None):
     return text
 
 
-def schedule_text(row, home_zone=None, lang='ko'):
+def schedule_text(row, home_zone=None, lang='ko', compact=False):
     """#393: one owner-readable line - when it runs and how the owner hears of it.
 
     A date in the owner's words (``10월 28일(수) 18:35``), the end time alone
@@ -1369,12 +1377,19 @@ def schedule_text(row, home_zone=None, lang='ko'):
         end = msg('preparations.schedule_until_zone' if zone_note else 'preparations.rule_until', lang,
                   until=end, zone=row['timezone'])
         start = f'{day} {at}'
-        if row.get('check_spec'):
+        if row.get('check_spec') and compact:
+            # #1570: an accepted schedule's notice says what the owner gets; hosts, secret sets and wake
+            # counts stay in Settings and in the proposal the owner approves.
+            when = msg('checks.setup_compact', lang, start=start, until=end, interval=_seconds_text(every, lang))
+        elif row.get('check_spec'):
             args = json.loads(row['check_spec'])['arguments']
             when = msg('checks.setup', lang, seconds=every, until=end, start=start, runs=runs,
                        hosts=', '.join(args['hosts']) or '-', secrets=', '.join(args['secrets']) or '-')
         elif runs == 1:
             when = msg('preparations.schedule_window_once', lang, preparation_start_time=start, preparation_deadline=end)
+        elif compact:
+            when = msg('preparations.schedule_window_compact', lang, preparation_start_time=start, preparation_deadline=end,
+                       interval=_minutes_text(every // 60, lang))
         else:
             when = msg('preparations.schedule_window_many', lang, preparation_start_time=start, preparation_deadline=end,
                        interval=_minutes_text(every // 60, lang), runs=runs)
@@ -1494,7 +1509,12 @@ def accepted_offer(row):
     return '\n'.join(part for part in (row.get('title_text'), row.get('offer_text')) if part)
 
 
-def proposal_summary(row, home_zone=None, brief=True, lang='ko'):
+def _when(row, home_zone, lang, compact):
+    # The compact form only when asked, so a caller of the full line keeps its exact call.
+    return schedule_text(row, home_zone, lang, compact=True) if compact else schedule_text(row, home_zone, lang)
+
+
+def proposal_summary(row, home_zone=None, brief=True, lang='ko', compact=False):
     """What the owner reads for one proposal (Telegram, web, judgment context).
 
     #393: with an offer, its title, the schedule line and the offer come
@@ -1505,8 +1525,8 @@ def proposal_summary(row, home_zone=None, brief=True, lang='ko'):
         # #689: fixed kind labels must translate with the schedule on cards.
         kind = 'reminder' if row['kind'] == KIND_REMINDER else 'prepare'
         return msg('preparations.summary_' + kind, lang,
-                   owner_preparation_schedule_with_delivery=schedule_text(row, home_zone, lang), goal_text=brief_preview(row))
-    lines = [row.get('title_text') or owner_title(row), schedule_text(row, home_zone, lang)]
+                   owner_preparation_schedule_with_delivery=_when(row, home_zone, lang, compact), goal_text=brief_preview(row))
+    lines = [row.get('title_text') or owner_title(row), _when(row, home_zone, lang, compact)]
     if row.get('offer_text'):
         lines.append(row['offer_text'])
     if brief:
