@@ -11128,6 +11128,12 @@
   "ja": "準備の予定を変更しました。",
   "zh": "已更改准备计划。"
  },
+ "preparations.backed_off": {
+  "ko": "바뀐 게 없어서 확인 간격을 늘렸어요. 다음 확인: {at}",
+  "en": "Nothing has changed, so it checks less often. Next check: {at}",
+  "ja": "変化がないので確認の間隔を広げました。次の確認: {at}",
+  "zh": "一直没有变化，已拉长检查间隔。下次检查：{at}"
+ },
  "preparations.pieces_finished": {
   "ko": "이 일의 끝난 조각 {count}개",
   "en": "{count} finished pieces of this work",

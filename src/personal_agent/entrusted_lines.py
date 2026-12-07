@@ -676,6 +676,9 @@ def entry_text(entry, lang='ko'):
         following = msg('lines.blocked_unscheduled', lang)
     elif entry.get('blocked'):
         following = msg('lines.list_blocked', lang, reason=entry['blocked'])
+    elif entry.get('backed_off'):
+        # #1636: a quiet row checks less often until something changes.
+        following = msg('preparations.backed_off', lang, at=entry['next'])
     elif entry.get('next_is_account'):
         following = msg('lines.list_next_account', lang, at=entry['next'])
     else:

@@ -275,7 +275,9 @@ COLUMN_MIGRATIONS = (('prepared_text', 'TEXT'),
                      # #938: a piece's parent run, as that run's slot key (one child per run).
                      ('piece_of', 'TEXT'), ('check_spec', 'TEXT'), ('check_next_at', 'REAL'), ('check_status', 'TEXT'),
                      # #1237: payment standing expires independently of the schedule's slot and run bounds.
-                     ('standing_end', 'REAL'))
+                     ('standing_end', 'REAL'),
+                     # #1636: a quiet row's back-off (``backoff_state``): quiet streak, factor, slots left to skip.
+                     ('quiet_backoff', 'TEXT'))
 
 
 def run_seconds():
@@ -1059,6 +1061,99 @@ def next_due(due_at, timezone_name, recurrence, now, rule_start=None, run_count=
         if slot > now and slot > due_at:
             return slot
     raise AssertionError('recurrence has no slot within 16 days')  # pragma: no cover - unreachable
+
+
+#: #1636 (#1619 round 2, R2A; parameters frozen by the pre-registration in ``evals/records/1619-round2``):
+#: after ``QUIET_BACKOFF_RUNS`` quiet runs a recurring row skips slots, its effective interval doubling after
+#: each further quiet run up to ``QUIET_BACKOFF_CEILING`` times its own.  The first run that reaches the owner
+#: or places an effect resets it.  ``BACKED_OFF`` is the status of one skipped slot's ``preparation`` event.
+QUIET_BACKOFF_RUNS = 1
+QUIET_BACKOFF_CEILING = 16
+BACKED_OFF = 'backed_off'
+#: A run's effect as Still's own call records show it (#632): applied, or possibly applied.
+BACKOFF_EFFECT_STATES = (ws.EFFECT_APPLIED, ws.EFFECT_UNKNOWN_STATE)
+#: Connector calls that change something outside (``api_requests.STATE_CHANGING_EFFECTS``).
+BACKOFF_DISPATCH_EFFECTS = ('mutate', 'payment')
+
+
+def backoff_state(row):
+    """``{'streak', 'factor', 'left'}`` of a row's quiet back-off (#1636); a fresh state when it has none."""
+    try:
+        state = json.loads(row.get('quiet_backoff') or '{}')
+    except (TypeError, ValueError):
+        state = {}
+    if not isinstance(state, dict):
+        state = {}
+    return {'streak': int(state.get('streak') or 0), 'factor': int(state.get('factor') or 1),
+            'left': int(state.get('left') or 0)}
+
+
+def backoff_eligible(row):
+    """Whether a row may back off at all (#1636).
+
+    Only a recurring or window prepare row on the regular path: never a reminder, a one-off row, a host
+    check (it already wakes the engine only when it fires) or a row with payment standing, so a row that
+    can place an effect keeps every slot.  A row's past effect is ``row_placed_effect``.
+    """
+    return (row.get('kind') == KIND_PREPARE and bool(row.get('recurrence')) and not row.get('check_spec')
+            and row.get('accepted_by') not in PAYMENT_STANDING)
+
+
+def row_placed_effect(db, preparation_id):
+    """Whether any run of the row (its continuations included) placed, or may have placed, an effect."""
+    return db.execute(
+        'SELECT 1 FROM jobs j WHERE j.request_key GLOB ? AND (j.effect_state IN (?,?) OR EXISTS ('
+        "SELECT 1 FROM tool_events e WHERE e.job_id=j.id AND e.tool='api_dispatch' "
+        "AND json_extract(e.detail,'$.evidence.effect') IN (?,?))) LIMIT 1",
+        (f'{REQUEST_KEY_PREFIX}{preparation_id}:*', *BACKOFF_EFFECT_STATES, *BACKOFF_DISPATCH_EFFECTS)).fetchone() is not None
+
+
+def backoff_promised(row, slot, now):
+    """Whether the slot carries a stated report (#1636): a report boundary, a report time or the window's close.
+
+    The same ``window_report_reason`` settlement reads, for the row as this slot's run would settle.
+    """
+    if row.get('recurrence') != RECURRENCE_WINDOW:
+        return False
+    current = {**row, 'due_at': slot, 'run_count': int(row.get('run_count') or 0) + 1, 'run_return_state': None}
+    return window_report_reason(current, now) is not None
+
+
+def backoff_following(row, slot, now):
+    """The slot after a skipped ``slot``, or None when the schedule has none (the slot then runs)."""
+    if row.get('recurrence') == RECURRENCE_WINDOW:
+        return next_window_slot({**row, 'due_at': slot}, now)
+    return next_due(slot, row['timezone'], row['recurrence'], now, row.get('rule_start'), row.get('run_count', 0))
+
+
+def backoff_next_check(row, now=None):
+    """When a backed-off row's next run is due (#1636), or None when it is not backing off.
+
+    Walks the slots its back-off will skip with the claim's own rules, so a promised report or the
+    schedule's end stops the walk where the claim would run the slot.
+    """
+    left = backoff_state(row)['left']
+    if row.get('state') != STATE_SCHEDULED or left <= 0 or not backoff_eligible(row):
+        return None
+    slot = row['due_at']
+    for _ in range(left):
+        at = max(slot, now or slot)
+        following = None if backoff_promised(row, slot, at) else backoff_following(row, slot, at)
+        if following is None:
+            break
+        slot = following
+    return slot
+
+
+def backoff_after_run(state, news):
+    """The R2A step after one settled run (``commitment_replay.c1_quiet_backoff`` with k and ceiling frozen)."""
+    if news:
+        return {'streak': 0, 'factor': 1, 'left': 0}
+    state = {**state, 'left': 0, 'streak': state['streak'] + 1}
+    if state['streak'] >= QUIET_BACKOFF_RUNS:
+        state['factor'] = min(state['factor'] * 2, QUIET_BACKOFF_CEILING)
+        state['left'] = state['factor'] - 1
+    return state
 
 
 def request_key(preparation_id, due_at):
@@ -2632,7 +2727,8 @@ class Preparations:
                     following = next_due(following, row['timezone'], row['recurrence'], now, row.get('rule_start'), row.get('run_count', 0))
                 if following is None or following <= now:
                     raise PreparationRefusal('resume_expired')
-                db.execute('UPDATE preparations SET state=?,due_at=?,updated_at=? WHERE id=?',
+                # #1636: the owner's resume starts at the row's own interval.
+                db.execute('UPDATE preparations SET state=?,due_at=?,updated_at=?,quiet_backoff=NULL WHERE id=?',
                            (STATE_SCHEDULED, following, revision, row['id']))
             if row.get('line_id') and row.get('origin') != ORIGIN_LINE_ACCOUNT:
                 # #1299: restored line work brings back an account that ended with the line's work.
@@ -2655,6 +2751,8 @@ class Preparations:
                 raise PreparationRefusal('invalid_edit')
             updates['updated_at'] = max(now, math.nextafter(row['updated_at'], math.inf))
             updates['self_change_undone'] = int(bool(row['self_change']) or row['self_change_undone'])
+            # #1636: an owner edit resumes the row's own interval.
+            updates['quiet_backoff'] = None
             db.execute(f"UPDATE preparations SET {','.join(k + '=?' for k in updates)} WHERE id=?",
                        (*updates.values(), preparation_id))
         return self.get(preparation_id)
@@ -3291,6 +3389,21 @@ class Preparations:
                 if immediate:
                     raise PreparationRefusal('line_inactive')
                 return None
+            backoff = backoff_state(current)
+            if (not immediate and not wake and not existing and backoff['left'] > 0 and backoff_eligible(current)
+                    and not backoff_promised(current, slot, now) and not row_placed_effect(db, current['id'])):
+                # #1636: a quiet row skips this slot: no Work, no allowance charged.  The skip is counted
+                # as a ``preparation`` event of the slot's key; the next slot is due as settlement would set it.
+                following = backoff_following(current, slot, now)
+                if following is not None:
+                    backoff['left'] -= 1
+                    db.execute('UPDATE preparations SET due_at=?,quiet_backoff=? WHERE id=? AND state=?',
+                               (following, json.dumps(backoff, sort_keys=True), current['id'], STATE_SCHEDULED))
+                    db.execute('INSERT INTO tool_events(job_id,tool,status,detail,created) VALUES (?,?,?,?,?)',
+                               (key, 'preparation', BACKED_OFF,
+                                json.dumps({'preparation_id': current['id'], 'slot': iso(slot), 'next_due': iso(following),
+                                            'factor': backoff['factor'], 'left': backoff['left']}), now))
+                    return None
             # Owner-pressed run-now and builtin reminders use no unattended allowance.
             # Existing Works (and their WorkLedger retries/continuations) keep their admission.
             counted = not immediate and not existing and current['kind'] == KIND_PREPARE
@@ -3357,8 +3470,12 @@ class Preparations:
             run = int(current['run_count'] or 0) + (0 if existing or extra_rule else 1)
             return_state = current['state'] if immediate else wake['return_state'] if wake else None
             revision = max(now, math.nextafter(current['updated_at'], math.inf)) if current.get('check_spec') else now
-            db.execute('UPDATE preparations SET state=?,last_run_job_id=?,run_count=?,updated_at=?,own_run_revision=?,run_return_state=? WHERE id=?',
-                       (STATE_RUNNING, job_id, run, revision, revision, return_state, current['id']))
+            # #1636: the owner's run-now resumes the row's own interval; a slot that runs ends the skipping.
+            quiet = None if immediate else (json.dumps({**backoff, 'left': 0}, sort_keys=True) if backoff['left'] > 0
+                                            else current.get('quiet_backoff'))
+            db.execute('UPDATE preparations SET state=?,last_run_job_id=?,run_count=?,updated_at=?,own_run_revision=?,run_return_state=?,'
+                       'quiet_backoff=? WHERE id=?',
+                       (STATE_RUNNING, job_id, run, revision, revision, return_state, quiet, current['id']))
             if wake:
                 db.execute('INSERT INTO tool_events(job_id,tool,status,detail,created) VALUES (?,?,?,?,?)',
                            (job_id, CHECK_EVENT_TOOL, 'woken', json.dumps(wake['handoff']), now))
@@ -3514,6 +3631,14 @@ class Preparations:
                                (str(uuid.uuid4()), job['id'], chat_id, generation, NOTIFY_KIND, text_digest(answer),
                                 'queued', None, now, surface[0] if surface else 'telegram'))
                     notified = True
+            if job and not current.get('run_return_state') and backoff_eligible(current):
+                # #1636: a run that reached the owner (its reply sent or its notification decided) or placed an
+                # effect resets the back-off; a quiet one widens it.  A row with any past effect never backs off.
+                if row_placed_effect(db, current['id']):
+                    updates['quiet_backoff'] = None
+                else:
+                    news = job.get('delivery') == 'sent' or (decision is not None and decision[0] == DECISION_NOTIFY)
+                    updates['quiet_backoff'] = json.dumps(backoff_after_run(backoff_state(current), news), sort_keys=True)
             db.execute(f"UPDATE preparations SET {','.join(k + '=?' for k in updates)} WHERE id=? AND state=?",
                        (*updates.values(), current['id'], STATE_RUNNING))
             self._clear_closed_budget_skips(db)

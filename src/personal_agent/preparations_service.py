@@ -1807,6 +1807,11 @@ class PreparationsService:
                          'line_account':row.get('origin')==prep.ORIGIN_LINE_ACCOUNT})
             if row['state']==prep.STATE_PROPOSED and row.get('origin')==prep.ORIGIN_LINE_RESUME:
                 rows[-1]['resume_offer_fingerprint']=prep.digest([row])
+            # #1636: a quiet row checks less often; the owner sees it with the time of the next check.
+            next_check=prep.backoff_next_check(row,service.preparations.clock())
+            if next_check is not None:
+                at=prep.local_text(next_check,row['timezone'],home_zone)
+                rows[-1]['backed_off']={lang:msg('preparations.backed_off',lang,at=at) for lang in LANGUAGES}
             if row.get('check_spec'):
                 try:
                     view=checks.owner_view(service.store,row,day,home_zone)
@@ -2680,9 +2685,13 @@ class PreparationsService:
             return entry
         # The line's own work first; its periodic account is the fallback.
         account=[row for row in active if row['state']==prep.STATE_SCHEDULED and row.get('origin')==prep.ORIGIN_LINE_ACCOUNT]
-        following=min(work or account,key=lambda row:row['due_at'],default=None)
+        # #1636: a quiet row checking less often is next at its next real check.
+        clock=service.preparations.clock()
+        following=min(work or account,key=lambda row:prep.backoff_next_check(row,clock) or row['due_at'],default=None)
         if following:
-            entry['next']=prep.local_text(following['due_at'],following['timezone'],home_zone)
+            next_check=prep.backoff_next_check(following,clock)
+            entry['next']=prep.local_text(next_check or following['due_at'],following['timezone'],home_zone)
+            if next_check is not None:entry['backed_off']=True
             if not work:entry['next_is_account']=True
         elif any(row['state']==prep.STATE_PAUSED for row in active):
             entry['blocked']=msg('settings_orchestrator.paused')
