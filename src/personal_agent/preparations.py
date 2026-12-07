@@ -2918,13 +2918,16 @@ class Preparations:
 
         A declined proposal is a row cancelled without ever being accepted; newest first.  #717: so is
         a row set up without the owner asking (``SELF_SET``) that was then cancelled - its cancel button
-        is the owner's no.
+        is the owner's no.  #1643: a row a newer row replaced (its ``preparation_lineage`` record) is not:
+        the AI changed its own work, and the owner declined nothing.
         """
         with self.store.db() as db:
             return [row['goal_text'] for row in db.execute(
                 'SELECT goal_text FROM preparations WHERE state=? AND (accepted_by IS NULL OR accepted_by IN '
                 f"({','.join('?' * len(SELF_SET))})) AND COALESCE(origin,'') NOT IN (?,?) "
-                'AND updated_at>=? ORDER BY updated_at DESC LIMIT ?',
+                'AND updated_at>=? AND id NOT IN (SELECT json_extract(detail,\'$.replaces\') FROM tool_events '
+                "WHERE tool='preparation_lineage' AND status='replaced' AND json_extract(detail,'$.replaces') IS NOT NULL) "
+                'ORDER BY updated_at DESC LIMIT ?',
                 # #938: a piece cancelled with its line (or by the owner) ends a chain; it is not a declined proposal.
                 (STATE_CANCELLED, *SELF_SET, ORIGIN_DAY_PLAN, ORIGIN_LINE_PIECE, now - DECLINED_SECONDS, int(limit)))]
 

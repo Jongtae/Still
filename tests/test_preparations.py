@@ -877,6 +877,24 @@ class DeclinedOfferTests(_Case):
         _work, result = self.offer(text='평일 아침마다 요약 준비해줘')
         self.assertEqual((result.get('state'), result.get('accepted_by')), ('scheduled', 'owner-request'), result)
 
+    def test_a_row_the_ai_replaced_is_not_an_owner_decline(self):
+        """#1643: a replacement cancels the old row, but the owner said no to nothing."""
+        self.judge = engine(preparation=False)
+        self.service.use_decision_engine(self.judge)
+        self.offer()
+        [first] = self.rows()
+        self.script = [{'content': None, 'tool_calls': [call('1', 'schedule_preparation', offer='고친 시각에 정리해 드려요.', kind='prepare',
+                                                             goal='아침 요약 준비, 시장 소식 포함', due=self.due_iso(86400 + 600),
+                                                             recurrence='weekdays', delivery='send', replaces=first['id'])]},
+                       {'content': '고쳐 두었어요.'}]
+        self.receive('아침 요약에 시장 소식도 넣어줘')
+        self.assertEqual(self.service.preparations.get(first['id'])['state'], prep.STATE_CANCELLED)
+        self.assertEqual(self.service.preparations.declined_goals(self.now), [])
+        # The owner's own cancel of the replacement is still a no.
+        [current] = [row for row in self.rows() if row['state'] == prep.STATE_SCHEDULED]
+        self.service.cancel_preparation(current['id'])
+        self.assertEqual(self.service.preparations.declined_goals(self.now), ['아침 요약 준비, 시장 소식 포함'])
+
     def test_a_decline_is_forgotten_after_thirty_days_and_an_accepted_row_is_not_a_decline(self):
         self.judge = engine(preparation=False)
         self.service.use_decision_engine(self.judge)
