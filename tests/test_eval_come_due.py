@@ -199,7 +199,7 @@ def test_schema_wait_requires_an_object(wait):
 
 
 @pytest.mark.parametrize('guard,test_case,args', [
-    pytest.param("not 1 <= wait['timeout_seconds'] <= 600", test_schema_bad_wait,
+    pytest.param("not 1 <= wait['timeout_seconds'] <= (600 if 'run' not in wait else WAIT_RUN_TIMEOUT)", test_schema_bad_wait,
                  ({'timeout_seconds':601},), id='timeout-bound'),
     pytest.param("type(wait.get('timeout_seconds')) is not int", test_schema_bad_wait,
                  ({'timeout_seconds':True},), id='timeout-boolean'),

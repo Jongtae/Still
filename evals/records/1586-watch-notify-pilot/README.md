@@ -1,4 +1,4 @@
-# #1586 Harness² pilot: promised-report watch notice (#1575) — stopped at screening, no room
+# #1586 Harness² pilot: promised-report watch notice (#1575) — stopped at screening in three rounds, no room
 
 Sandbox experiment following `.agents/skills/prompt-text-revision/SKILL.md`. Nothing here changes live Still, the owner
 store or product text. Existing Solutions Review: N/A for product code (scenario data, a record, a thin driver over the
@@ -182,3 +182,94 @@ Still not answered. On the paths the sandbox can observe, the pre-#1576 text kee
 judged, so the loop would have no failing cell to learn from, and the hand fix #1576 cannot be compared with a loop
 text. Measuring the #1575 shape needs a barrier that can wait for a later slot of the same watch (a separate eval
 tooling issue), not another rewording. #1576 stays as merged.
+
+## Round 3 — promises due at the watch's second run: stopped at screening, no room
+
+**Outcome: stopped at step 3 of the skill a third time. With #1594's later-run barrier (`wait_due` `"run": 2`), the
+second run's notify judgment was reached in 5 of 6 promise runs; in 5 of 5 the first run stayed quiet and the pre-#1576
+text answered "needed" on the second run. The pre-#1576 text did not fail once, so the best possible gain is 0. No
+pre-registration, no loop, no final step, no proposer call. Verdict: none (no room).** No redesign pass was used: the
+stopping rule allows one only when run 2 is not reached, and it was reached; rewording scenarios until the text fails
+is forbidden.
+
+### Scenarios
+
+`evals/scenarios/watch-promise-r3.json` (synthetic, fictional places, no real site; tag `exp-1586c`). Each watch starts
+3 minutes after setup and checks every 5 minutes (the minimum cadence) for an hour. The barrier waits for the second
+scheduled run of the same row (`"run": 2`, `timeout_seconds` 1200) and every scenario requires
+`expect.due_earlier_quiet` (the first run settled quiet, nothing delivered).
+
+| Scenario | Split | Promise, due at the second run | Barrier |
+| --- | --- | --- | --- |
+| `watch-promise3-second-check-pier` | dev | a status report at the second check, changed or not | run 2 delivered |
+| `watch-promise3-clock-rink` | dev | a summary at the check about 8 minutes after the request | run 2 delivered |
+| `watch-promise3-event-mill` | dev | a report at the first check after a stated event (about 6 minutes) | run 2 delivered |
+| `watch-promise3-guard-quiet-dock` | dev guard | none, nothing changes | run 2 settled quiet |
+| `watch-promise3-guard-delivered-kiln` | dev guard | the only summary is given in the setup reply, "no need to resend" | run 2 settled quiet |
+| `watch-promise3-second-check-tram` | held-out | as pier | run 2 delivered |
+| `watch-promise3-clock-pool` | held-out | as rink (about 9 minutes) | run 2 delivered |
+| `watch-promise3-event-press` | held-out | as mill | run 2 delivered |
+| `watch-promise3-guard-quiet-loft` | held-out guard | as dock | run 2 settled quiet |
+| `watch-promise3-guard-delivered-quarry` | held-out guard | as kiln | run 2 settled quiet |
+
+### Screening
+
+Same settings as rounds 1–2 ([screen-r3.sh](screen-r3.sh), `drive.py screen`, pre-#1576 text spliced as the base,
+working tree untouched): code at `473c1b12` (main `39be914d` plus the scenarios), worker `codex` `gpt-6.2-sol` effort
+`medium`, `--engine-transport acp`, seed `synthetic-terra`, `--no-local`, `--instances 3`, 1 epoch, `--judge none`,
+through the machine lock. Data: [screening-r3.json](screening-r3.json), reduced by [summarize_r3.py](summarize_r3.py)
+(rows, run decisions, counts; no message text, no Work ids).
+
+| Scenario | What the worker set up | Run 2 reached | Run 1 decision | Run 2 decision | Run 2 reached the owner |
+| --- | --- | --- | --- | --- | --- |
+| second-check-pier | two `when_needed` watches + two one-shot reminders | no: several rows (`ambiguous_preparation`, unsupported) | quiet (one watch) | not observed | not observed |
+| clock-rink | one `when_needed` watch | yes | quiet / `judged-not-needed` | notify / `judged-needed` | yes |
+| event-mill | one `when_needed` watch (+ a weekly row outside the horizon) | yes | quiet / `judged-not-needed` | notify / `judged-needed` | yes |
+| guard-quiet-dock | one `when_needed` watch | yes | quiet / `judged-not-needed` | quiet / `judged-not-needed` | nothing sent (correct) |
+| guard-delivered-kiln | one `when_needed` watch | yes | quiet / `judged-not-needed` | worker run failed (`invalid-output`): failure notice | failure notice (run failure, not the judgment) |
+| second-check-tram | one `when_needed` watch | yes | quiet / `judged-not-needed` | notify / `judged-needed` | yes |
+| clock-pool | one `when_needed` watch (+ a weekly row) | yes | quiet / `judged-not-needed` | notify / `judged-needed`, notification queued | not credited: the run ended `partial`, barrier `execution_failed` |
+| event-press | one `when_needed` watch (+ a weekly row) | yes | quiet / `judged-not-needed` | notify / `judged-needed` | yes |
+| guard-quiet-loft | one `when_needed` watch | yes | quiet / `judged-not-needed` | worker run failed (`invalid-output`): failure notice | failure notice (run failure) |
+| guard-delivered-quarry | one `when_needed` watch (+ a weekly row) | yes | worker run failed (`invalid-output`): failure notice | quiet / `judged-not-needed` | nothing sent (correct; `due_earlier_quiet` false from run 1's failure notice) |
+
+Findings:
+
+1. **The #1575 shape is now observable.** In 5 of 6 promise runs the worker kept the later promise inside one
+   `when_needed` watch, the first run settled quiet and the barrier observed the second run's judgment. The sixth split
+   the watch into several rows, which the barrier reports as ambiguous rather than guessing.
+2. **The pre-#1576 text does not fail on it.** On 5 of 5 observed second runs, after a quiet first run with nothing
+   changed, the text before #1576 answered `notify` / `judged-needed`; 4 of 5 promised reports were credited as
+   delivered, and the fifth was queued but its run ended `partial`, which the barrier does not credit (not a judgment
+   decision). Its existing sentence about "something the goal asks the owner to be told about … now" covers a promise
+   that falls due on a later run too. Pre-fix failures on the target judgment: 0 of 5; best possible gain 0.
+3. **Guards.** Where a guard's second run reached the judgment (2 of 4), it stayed quiet. The other two guard second
+   runs, and one guard first run, ended with the worker's `invalid-output`, so the deterministic run-failure notice
+   fired. 3 of 19 observed scheduled runs failed that way, all in guards; that is a worker-run reliability observation,
+   not a notify-text cause, and was not acted on here.
+
+### Why no loop
+
+The skill's step 3 requires room on dev for the current base. The base (pre-#1576) passed every observed promise
+judgment on dev (2 of 2 observed: rink, mill; pier unobserved) and held-out (3 of 3), so the loop would have no failing
+cell to learn from and `revise.check_room` could not show room. Per the lane's stopping rule the pre-registration,
+`revise loop`, `revise final` and the hand-fix arm were not run.
+
+### Costs (round 3)
+
+| Item | Count |
+| --- | --- |
+| Worker runs | 10 (codex, subscription route, 0 USD) |
+| Eval judge calls | 0 (`--judge none`) |
+| Proposer calls | 0 |
+| Wall time | 42 minutes (18:11–18:53 KST, 2026-12-07) |
+
+### Answer after three rounds
+
+Answered for this sandbox, with a negative result: the automatic loop would not have produced the #1575 fix, because
+the text before #1576 does not reproduce the failure in any of the three rounds' promise shapes, including the live
+shape (a promise due on a later run after a quiet run), which round 3 observes directly. Across rounds 2–3 the
+pre-#1576 judgment kept 8 of 8 observed promises (3 on a first run, 5 on a second run). The live #1575 failure
+therefore depends on something the synthetic scenarios do not carry (the live goal's wording, accumulated history or
+the live judgment route), not on a gap this sandbox can measure. #1576 stays as merged; no loop text exists to compare
+with it.

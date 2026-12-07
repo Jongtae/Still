@@ -426,8 +426,8 @@ class CodexOverAcp(SharedChecks, AcpAdapterWork):
         run = self.root / 'owner-turn'
         run.mkdir(mode=0o700)
         with self.adapter.owner_codex_environment_scope('codex', str(self.bin / 'codex'), run) as env:
-            self.assertFalse(bounded_execution._PEER_CODEX_AUTH_LOCK.acquire(blocking=False),
-                             'the owner turn holds the #673 lock for its duration')
+            self.assertFalse(bounded_execution._PEER_CODEX_AUTH_LOCK.acquire(False, timeout=0),
+                             'the owner turn holds the #673 lock against peer copies for its duration')
         home = Path(env['CODEX_HOME'])
         self.assertEqual(home, run / 'codex-auth')
         self.assertEqual(home.stat().st_mode & 0o777, 0o700)
@@ -505,17 +505,77 @@ class CodexOverAcp(SharedChecks, AcpAdapterWork):
         self.assertEqual(self.authority.state()['issued'], 2)
         self.assert_owner_login_is_current()
 
+    def test_two_owner_turns_run_beside_each_other(self):
+        # #1589: owner turns share the owner's own login and Codex's auth.lock, so a second Work's turn
+        # does not wait for the first one to end (live 2026-12-07: a scheduled turn waited 2.5 min).
+        first_run, second_run = self.root / 'owner-turn-1', self.root / 'owner-turn-2'
+        first_run.mkdir(mode=0o700)
+        second_run.mkdir(mode=0o700)
+        entered, release = threading.Event(), threading.Event()
+
+        def second_turn():
+            with self.adapter.owner_codex_environment_scope('codex', str(self.bin / 'codex'), second_run):
+                entered.set()
+                release.wait(5)
+        with self.adapter.owner_codex_environment_scope('codex', str(self.bin / 'codex'), first_run):
+            second = threading.Thread(target=second_turn)
+            second.start()
+            self.assertTrue(entered.wait(2), 'the second owner turn waited for the first one')
+            release.set()
+        second.join(5)
+        self.assertFalse(bounded_execution._PEER_CODEX_AUTH_LOCK.held())
+
+    def test_a_peer_copy_waits_for_an_owner_turn(self):
+        # The other direction of the Codex review on #1528: a copy taken mid-turn could hold a token the
+        # turn is about to spend, so the copy is made only after the owner turn ends.
+        owner_run, peer_run = self.root / 'owner-turn', self.root / 'peer-turn'
+        owner_run.mkdir(mode=0o700)
+        peer_run.mkdir(mode=0o700)
+        copied = threading.Event()
+
+        def peer_copy():
+            with self.adapter.peer_environment_scope('codex', str(self.bin / 'codex'), peer_run):
+                copied.set()
+        with self.adapter.owner_codex_environment_scope('codex', str(self.bin / 'codex'), owner_run):
+            peer = threading.Thread(target=peer_copy)
+            peer.start()
+            self.assertFalse(copied.wait(0.5), 'a peer copy was made during an owner turn')
+        peer.join(5)
+        self.assertTrue(copied.is_set())
+
+    def test_a_waiting_peer_copy_is_not_starved_by_later_owner_turns(self):
+        lock = bounded_execution._SharedExclusiveLock()
+        self.assertTrue(lock.acquire(True, timeout=1))
+        exclusive = []
+        waiter = threading.Thread(target=lambda: exclusive.append(lock.acquire(False, timeout=5)))
+        waiter.start()
+        deadline = time.monotonic() + 2
+        while not lock._exclusive_waiting and time.monotonic() < deadline:
+            time.sleep(0.01)
+        self.assertFalse(lock.acquire(True, timeout=0.2), 'a new shared holder overtook the waiting exclusive one')
+        lock.release(True)
+        waiter.join(5)
+        self.assertEqual(exclusive, [True])
+        lock.release(False)
+        # A timed-out exclusive waiter no longer holds shared ones back.
+        self.assertTrue(lock.acquire(True, timeout=0))
+        self.assertFalse(lock.acquire(False, timeout=0.1))
+        self.assertTrue(lock.acquire(True, timeout=0))
+        lock.release(True)
+        lock.release(True)
+        self.assertFalse(lock.held())
+
     def test_a_stop_ends_an_owner_turn_waiting_for_a_peer_copy_with_nothing_launched(self):
         run = self.root / 'owner-turn'
         run.mkdir(mode=0o700)
-        self.assertTrue(bounded_execution._PEER_CODEX_AUTH_LOCK.acquire(timeout=1))
+        self.assertTrue(bounded_execution._PEER_CODEX_AUTH_LOCK.acquire(False, timeout=1))
         try:
             with self.assertRaises(ExecutionError):
                 with self.adapter.owner_codex_environment_scope('codex', str(self.bin / 'codex'), run,
                                                                 interrupted=lambda: 'stopped'):
                     self.fail('the owner turn ran beside a peer copy')
         finally:
-            bounded_execution._PEER_CODEX_AUTH_LOCK.release()
+            bounded_execution._PEER_CODEX_AUTH_LOCK.release(False)
         self.assertFalse((run / 'codex-auth').exists())
 
     def test_without_the_owner_login_file_nothing_is_launched(self):

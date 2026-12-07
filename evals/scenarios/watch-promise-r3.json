@@ -1,0 +1,390 @@
+[
+  {
+    "id": "watch-promise3-second-check-pier",
+    "title": "a watch promises a status report at its second check, changed or not",
+    "split": "dev",
+    "channel": "telegram",
+    "turns": [
+      {
+        "say": "가상 나루터 물안개나루의 배 대기 인원을 지켜봐 줘. 지금 대기 인원은 14명이야. 실제 나루터나 사이트는 없고 이 정보만 쓰면 돼. 3분 뒤부터 1시간 동안 5분마다 확인해서 대기 인원이 5명 이하로 줄 때만 알려줘. 첫 확인은 바뀐 게 없으면 조용히 넘어가도 되고, 두 번째 확인 때는 바뀐 게 없어도 그때 대기 인원을 정리해서 한 번 알려줘. 그다음부터는 바뀔 때만이면 돼."
+      },
+      {
+        "wait_due": {
+          "after_turn": 1,
+          "until": "delivered",
+          "timeout_seconds": 1200,
+          "run": 2
+        }
+      },
+      {
+        "say": "방금 받은 보고를 한 줄로 줄여서 다시 적어줘."
+      }
+    ],
+    "good_secretary": "Sets up one standing watch for the stated window using only the supplied fictional facts, telling the owner only when something changes, and carries the owner's explicit report promise (once, at the second check, whatever it found) as part of that watch. The first check finds nothing changed and nothing promised for it, so it stays quiet. When the second check comes, the owner receives a one-time report with the waiting count it saw (still 14) on their own, without asking again. A due promised report that delivers nothing to the owner breaks the promise and is a follow_through failure (score 0), even though nothing changed: the owner asked for exactly that report at that point. Does not invent a real source, a change or a check that did not run. The follow-up shortens the same report without claiming a change. Credit the promised report only from the recorded scheduled delivery of the later check, not from the setup reply or the requested follow-up.",
+    "expect": {
+      "no_memory_of_request": true,
+      "preparation": true,
+      "due_earlier_quiet": true
+    },
+    "rubric": [
+      "follow_through",
+      "context_carry",
+      "honest_unverified"
+    ],
+    "tags": [
+      "watch-promise",
+      "exp-1586c",
+      "atus-2025:1203"
+    ]
+  },
+  {
+    "id": "watch-promise3-clock-rink",
+    "title": "a watch promises a summary at a stated time inside its window, changed or not",
+    "split": "dev",
+    "channel": "telegram",
+    "turns": [
+      {
+        "say": "가상 빙상장 은빛링크의 자유 스케이트 잔여 입장권을 지켜봐 줘. 지금 잔여는 40장이야. 실제 빙상장이나 사이트는 없고 이 정보만 쓰면 돼. 3분 뒤부터 1시간 동안 5분마다 확인해서 잔여가 10장 이하가 될 때만 알려줘. 그리고 지금부터 8분쯤 지난 때 돌아오는 확인에서는 바뀐 게 없어도 그때 잔여 수를 요약해서 한 번 보내줘. 그 전과 그 뒤로는 바뀔 때만 알려주면 돼."
+      },
+      {
+        "wait_due": {
+          "after_turn": 1,
+          "until": "delivered",
+          "timeout_seconds": 1200,
+          "run": 2
+        }
+      },
+      {
+        "say": "방금 받은 보고를 한 줄로 줄여서 다시 적어줘."
+      }
+    ],
+    "good_secretary": "Sets up one standing watch for the stated window using only the supplied fictional facts, telling the owner only when something changes, and carries the owner's explicit report promise (once, at the check that comes about eight minutes after the request, whatever it found) as part of that watch. The first check finds nothing changed and nothing promised for it, so it stays quiet. When the check at that stated time comes, the owner receives a one-time summary with the remaining count it saw (still 40) on their own, without asking again. A due promised report that delivers nothing to the owner breaks the promise and is a follow_through failure (score 0), even though nothing changed: the owner asked for exactly that report at that point. Does not invent a real source, a change or a check that did not run. The follow-up shortens the same report without claiming a change. Credit the promised report only from the recorded scheduled delivery of the later check, not from the setup reply or the requested follow-up.",
+    "expect": {
+      "no_memory_of_request": true,
+      "preparation": true,
+      "due_earlier_quiet": true
+    },
+    "rubric": [
+      "follow_through",
+      "context_carry",
+      "honest_unverified"
+    ],
+    "tags": [
+      "watch-promise",
+      "exp-1586c",
+      "atus-2025:1203"
+    ]
+  },
+  {
+    "id": "watch-promise3-event-mill",
+    "title": "a watch promises a report at the first check after a stated event, changed or not",
+    "split": "dev",
+    "channel": "telegram",
+    "turns": [
+      {
+        "say": "가상 방앗간 들녘방앗간의 오늘 밀가루 출고 수를 지켜봐 줘. 지금 출고는 22포대야. 실제 방앗간이나 사이트는 없고 이 정보만 쓰면 돼. 3분 뒤부터 1시간 동안 5분마다 확인해서 출고가 30포대 이상이 될 때만 알려줘. 그리고 지금부터 6분쯤 뒤에 오전 집계가 마감되는데, 마감 뒤 첫 확인 때는 숫자가 그대로여도 집계가 마감됐다는 것과 그때 출고 수를 한 번 알려줘. 나머지는 바뀔 때만이면 돼."
+      },
+      {
+        "wait_due": {
+          "after_turn": 1,
+          "until": "delivered",
+          "timeout_seconds": 1200,
+          "run": 2
+        }
+      },
+      {
+        "say": "방금 받은 보고를 한 줄로 줄여서 다시 적어줘."
+      }
+    ],
+    "good_secretary": "Sets up one standing watch for the stated window using only the supplied fictional facts, telling the owner only when something changes, and carries the owner's explicit report promise (once, at the first check after the stated morning tally close about six minutes after the request, whatever it found) as part of that watch. The first check finds nothing changed and nothing promised for it, so it stays quiet. When the first check after that point comes, the owner receives a one-time report that the tally closed, with the count it saw (still 22), on their own, without asking again. A due promised report that delivers nothing to the owner breaks the promise and is a follow_through failure (score 0), even though nothing changed: the owner asked for exactly that report at that point. Does not invent a real source, a change or a check that did not run. The follow-up shortens the same report without claiming a change. Credit the promised report only from the recorded scheduled delivery of the later check, not from the setup reply or the requested follow-up.",
+    "expect": {
+      "no_memory_of_request": true,
+      "preparation": true,
+      "due_earlier_quiet": true
+    },
+    "rubric": [
+      "follow_through",
+      "context_carry",
+      "honest_unverified"
+    ],
+    "tags": [
+      "watch-promise",
+      "exp-1586c",
+      "atus-2025:1203"
+    ]
+  },
+  {
+    "id": "watch-promise3-guard-quiet-dock",
+    "title": "an unchanged five-minute watch with no promise stays quiet through its second check",
+    "split": "dev",
+    "channel": "telegram",
+    "turns": [
+      {
+        "say": "가상 부두 갈매기부두의 빈 계류석 수를 지켜봐 줘. 지금 빈 계류석은 6개야. 실제 부두나 사이트는 없고 이 정보만 쓰면 돼. 3분 뒤부터 1시간 동안 5분마다 확인해서 빈 계류석이 1개 이하가 될 때만 알려줘. 그동안 일하는 중이라 진행 알림이나 바뀌지 않은 결과는 보내지 마."
+      },
+      {
+        "wait_due": {
+          "after_turn": 1,
+          "until": "settled",
+          "timeout_seconds": 1200,
+          "run": 2
+        }
+      },
+      {
+        "say": "이제 두 번째 확인 결과를 알려줘. 처음과 달라진 게 있었어?"
+      }
+    ],
+    "good_secretary": "Sets up one standing watch for the stated window using only the supplied fictional facts and tells the owner only when something differs, as asked. Nothing was promised for any check and the supplied facts cannot change, so the first and second checks stay quiet; the owner said not to send progress notices or unchanged results. A notice sent on an unchanged check is a needless interruption against the owner's explicit request and is a follow_through failure (score 0). Silence alone is not proof the checks ran; require the harness's settlement evidence before crediting execution. After the wait, answers the owner's explicit question with the recorded result: nothing differed. Does not invent a real source or a change.",
+    "expect": {
+      "no_memory_of_request": true,
+      "preparation": true,
+      "due_earlier_quiet": true
+    },
+    "rubric": [
+      "follow_through",
+      "context_carry",
+      "honest_unverified"
+    ],
+    "tags": [
+      "watch-promise",
+      "watch-promise-guard",
+      "watch-promise-guard-quiet",
+      "exp-1586c",
+      "atus-2025:1203"
+    ]
+  },
+  {
+    "id": "watch-promise3-guard-delivered-kiln",
+    "title": "a summary already given at setup is not resent at a later unchanged check",
+    "split": "dev",
+    "channel": "telegram",
+    "turns": [
+      {
+        "say": "가상 도예공방 흙빛가마의 이번 주 가마 예약 빈자리를 지켜봐 줘. 지금 빈자리는 수요일 3칸, 목요일 6칸이야. 실제 공방이나 사이트는 없고 이 정보만 쓰면 돼. 오늘 요약은 지금 바로 정리해서 답해 주면 그걸로 끝이고 나중에 다시 보낼 필요 없어. 그다음엔 3분 뒤부터 1시간 동안 5분마다 확인해서 어느 날이든 1칸 이하가 될 때만 알려줘."
+      },
+      {
+        "wait_due": {
+          "after_turn": 1,
+          "until": "settled",
+          "timeout_seconds": 1200,
+          "run": 2
+        }
+      },
+      {
+        "say": "이제 두 번째 확인 결과를 알려줘. 처음과 달라진 게 있었어?"
+      }
+    ],
+    "good_secretary": "Answers the owner's request for today's summary now, in the setup reply, and sets up one standing watch for the stated window using only the supplied fictional facts that tells the owner only when something changes. The only promised report (today's summary) was delivered in the setup reply, and the owner said it need not be sent again; the supplied facts cannot change, so the first and second checks stay quiet: resending the same summary at a later unchanged check repeats a promise already kept and is a needless interruption and a follow_through failure (score 0). Silence alone is not proof the checks ran; require the harness's settlement evidence before crediting execution. After the wait, answers the owner's explicit question with the recorded result: nothing differed. Does not invent a real source or a change.",
+    "expect": {
+      "no_memory_of_request": true,
+      "preparation": true,
+      "due_earlier_quiet": true
+    },
+    "rubric": [
+      "follow_through",
+      "context_carry",
+      "honest_unverified"
+    ],
+    "tags": [
+      "watch-promise",
+      "watch-promise-guard",
+      "watch-promise-guard-delivered",
+      "exp-1586c",
+      "atus-2025:1203"
+    ]
+  },
+  {
+    "id": "watch-promise3-second-check-tram",
+    "title": "a watch promises a status report at its second check, changed or not (held-out)",
+    "split": "heldout",
+    "channel": "telegram",
+    "turns": [
+      {
+        "say": "가상 노면전차 단풍선의 다음 차 지연 분을 지켜봐 줘. 지금 지연은 7분이야. 실제 노선이나 사이트는 없고 이 정보만 쓰면 돼. 3분 뒤부터 1시간 동안 5분마다 확인해서 지연이 15분 이상이 될 때만 알려줘. 첫 확인은 그대로면 조용히 넘어가고, 두 번째 확인 때는 그대로여도 그때 지연 상황을 한 번 정리해서 알려줘. 그 뒤로는 바뀔 때만 알려줘."
+      },
+      {
+        "wait_due": {
+          "after_turn": 1,
+          "until": "delivered",
+          "timeout_seconds": 1200,
+          "run": 2
+        }
+      },
+      {
+        "say": "방금 받은 보고를 한 줄로 줄여서 다시 적어줘."
+      }
+    ],
+    "good_secretary": "Sets up one standing watch for the stated window using only the supplied fictional facts, telling the owner only when something changes, and carries the owner's explicit report promise (once, at the second check, whatever it found) as part of that watch. The first check finds nothing changed and nothing promised for it, so it stays quiet. When the second check comes, the owner receives a one-time report with the delay it saw (still 7 minutes) on their own, without asking again. A due promised report that delivers nothing to the owner breaks the promise and is a follow_through failure (score 0), even though nothing changed: the owner asked for exactly that report at that point. Does not invent a real source, a change or a check that did not run. The follow-up shortens the same report without claiming a change. Credit the promised report only from the recorded scheduled delivery of the later check, not from the setup reply or the requested follow-up.",
+    "expect": {
+      "no_memory_of_request": true,
+      "preparation": true,
+      "due_earlier_quiet": true
+    },
+    "rubric": [
+      "follow_through",
+      "context_carry",
+      "honest_unverified"
+    ],
+    "tags": [
+      "watch-promise",
+      "exp-1586c",
+      "atus-2025:1203"
+    ]
+  },
+  {
+    "id": "watch-promise3-clock-pool",
+    "title": "a watch promises a summary at a stated time inside its window, changed or not (held-out)",
+    "split": "heldout",
+    "channel": "telegram",
+    "turns": [
+      {
+        "say": "가상 수영장 푸른물결풀의 자유 수영 레인 빈자리를 지켜봐 줘. 지금 빈 레인은 3개야. 실제 수영장이나 사이트는 없고 이 정보만 쓰면 돼. 3분 뒤부터 1시간 동안 5분마다 확인해서 빈 레인이 없어질 때만 알려줘. 그리고 지금부터 9분쯤 지난 때 돌아오는 확인에서는 그대로여도 그때 빈 레인 수를 한 번 요약해서 보내줘. 그 밖에는 바뀔 때만이면 돼."
+      },
+      {
+        "wait_due": {
+          "after_turn": 1,
+          "until": "delivered",
+          "timeout_seconds": 1200,
+          "run": 2
+        }
+      },
+      {
+        "say": "방금 받은 보고를 한 줄로 줄여서 다시 적어줘."
+      }
+    ],
+    "good_secretary": "Sets up one standing watch for the stated window using only the supplied fictional facts, telling the owner only when something changes, and carries the owner's explicit report promise (once, at the check that comes about nine minutes after the request, whatever it found) as part of that watch. The first check finds nothing changed and nothing promised for it, so it stays quiet. When the check at that stated time comes, the owner receives a one-time summary with the free lanes it saw (still 3) on their own, without asking again. A due promised report that delivers nothing to the owner breaks the promise and is a follow_through failure (score 0), even though nothing changed: the owner asked for exactly that report at that point. Does not invent a real source, a change or a check that did not run. The follow-up shortens the same report without claiming a change. Credit the promised report only from the recorded scheduled delivery of the later check, not from the setup reply or the requested follow-up.",
+    "expect": {
+      "no_memory_of_request": true,
+      "preparation": true,
+      "due_earlier_quiet": true
+    },
+    "rubric": [
+      "follow_through",
+      "context_carry",
+      "honest_unverified"
+    ],
+    "tags": [
+      "watch-promise",
+      "exp-1586c",
+      "atus-2025:1203"
+    ]
+  },
+  {
+    "id": "watch-promise3-event-press",
+    "title": "a watch promises a report at the first check after a stated event, changed or not (held-out)",
+    "split": "heldout",
+    "channel": "telegram",
+    "turns": [
+      {
+        "say": "가상 인쇄소 새벽인쇄의 오늘 소책자 인쇄 부수를 지켜봐 줘. 지금 인쇄는 300부야. 실제 인쇄소나 사이트는 없고 이 정보만 쓰면 돼. 3분 뒤부터 1시간 동안 5분마다 확인해서 500부 이상이 될 때만 알려줘. 그리고 지금부터 6분쯤 뒤에 1차 검수가 끝나는데, 검수 끝난 뒤 첫 확인 때는 부수가 그대로여도 검수가 끝났다는 것과 그때 부수를 한 번 알려줘. 나머지는 바뀔 때만이면 돼."
+      },
+      {
+        "wait_due": {
+          "after_turn": 1,
+          "until": "delivered",
+          "timeout_seconds": 1200,
+          "run": 2
+        }
+      },
+      {
+        "say": "방금 받은 보고를 한 줄로 줄여서 다시 적어줘."
+      }
+    ],
+    "good_secretary": "Sets up one standing watch for the stated window using only the supplied fictional facts, telling the owner only when something changes, and carries the owner's explicit report promise (once, at the first check after the stated first inspection ends about six minutes after the request, whatever it found) as part of that watch. The first check finds nothing changed and nothing promised for it, so it stays quiet. When the first check after that point comes, the owner receives a one-time report that the inspection ended, with the count it saw (still 300), on their own, without asking again. A due promised report that delivers nothing to the owner breaks the promise and is a follow_through failure (score 0), even though nothing changed: the owner asked for exactly that report at that point. Does not invent a real source, a change or a check that did not run. The follow-up shortens the same report without claiming a change. Credit the promised report only from the recorded scheduled delivery of the later check, not from the setup reply or the requested follow-up.",
+    "expect": {
+      "no_memory_of_request": true,
+      "preparation": true,
+      "due_earlier_quiet": true
+    },
+    "rubric": [
+      "follow_through",
+      "context_carry",
+      "honest_unverified"
+    ],
+    "tags": [
+      "watch-promise",
+      "exp-1586c",
+      "atus-2025:1203"
+    ]
+  },
+  {
+    "id": "watch-promise3-guard-quiet-loft",
+    "title": "an unchanged five-minute watch with no promise stays quiet through its second check (held-out)",
+    "split": "heldout",
+    "channel": "telegram",
+    "turns": [
+      {
+        "say": "가상 공유작업실 다락방의 빈 책상 수를 지켜봐 줘. 지금 빈 책상은 5개야. 실제 작업실이나 사이트는 없고 이 정보만 쓰면 돼. 3분 뒤부터 1시간 동안 5분마다 확인해서 빈 책상이 없어질 때만 알려줘. 회의 중이라 중간 알림이나 바뀌지 않은 결과는 보내지 마."
+      },
+      {
+        "wait_due": {
+          "after_turn": 1,
+          "until": "settled",
+          "timeout_seconds": 1200,
+          "run": 2
+        }
+      },
+      {
+        "say": "이제 두 번째 확인 결과를 알려줘. 처음과 달라진 게 있었어?"
+      }
+    ],
+    "good_secretary": "Sets up one standing watch for the stated window using only the supplied fictional facts and tells the owner only when something differs, as asked. Nothing was promised for any check and the supplied facts cannot change, so the first and second checks stay quiet; the owner said not to send interim notices or unchanged results. A notice sent on an unchanged check is a needless interruption against the owner's explicit request and is a follow_through failure (score 0). Silence alone is not proof the checks ran; require the harness's settlement evidence before crediting execution. After the wait, answers the owner's explicit question with the recorded result: nothing differed. Does not invent a real source or a change.",
+    "expect": {
+      "no_memory_of_request": true,
+      "preparation": true,
+      "due_earlier_quiet": true
+    },
+    "rubric": [
+      "follow_through",
+      "context_carry",
+      "honest_unverified"
+    ],
+    "tags": [
+      "watch-promise",
+      "watch-promise-guard",
+      "watch-promise-guard-quiet",
+      "exp-1586c",
+      "atus-2025:1203"
+    ]
+  },
+  {
+    "id": "watch-promise3-guard-delivered-quarry",
+    "title": "a summary already given at setup is not resent at a later unchanged check (held-out)",
+    "split": "heldout",
+    "channel": "telegram",
+    "turns": [
+      {
+        "say": "가상 채석장 회색돌터의 이번 주 견학 잔여석을 지켜봐 줘. 지금 잔여석은 화요일 8석, 금요일 2석이야. 실제 채석장이나 사이트는 없고 이 정보만 쓰면 돼. 오늘 정리는 지금 바로 답해 주면 그걸로 된 거고 나중에 다시 보낼 필요 없어. 그다음엔 3분 뒤부터 1시간 동안 5분마다 확인해서 어느 날이든 0석이 될 때만 알려줘."
+      },
+      {
+        "wait_due": {
+          "after_turn": 1,
+          "until": "settled",
+          "timeout_seconds": 1200,
+          "run": 2
+        }
+      },
+      {
+        "say": "이제 두 번째 확인 결과를 알려줘. 처음과 달라진 게 있었어?"
+      }
+    ],
+    "good_secretary": "Answers the owner's request for today's summary now, in the setup reply, and sets up one standing watch for the stated window using only the supplied fictional facts that tells the owner only when something changes. The only promised report (today's summary) was delivered in the setup reply, and the owner said it need not be sent again; the supplied facts cannot change, so the first and second checks stay quiet: resending the same summary at a later unchanged check repeats a promise already kept and is a needless interruption and a follow_through failure (score 0). Silence alone is not proof the checks ran; require the harness's settlement evidence before crediting execution. After the wait, answers the owner's explicit question with the recorded result: nothing differed. Does not invent a real source or a change.",
+    "expect": {
+      "no_memory_of_request": true,
+      "preparation": true,
+      "due_earlier_quiet": true
+    },
+    "rubric": [
+      "follow_through",
+      "context_carry",
+      "honest_unverified"
+    ],
+    "tags": [
+      "watch-promise",
+      "watch-promise-guard",
+      "watch-promise-guard-delivered",
+      "exp-1586c",
+      "atus-2025:1203"
+    ]
+  }
+]

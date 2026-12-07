@@ -499,7 +499,9 @@ SCHEDULE_PREPARATION_ARGUMENTS={
  'title':'For kind prepare, what the owner reads for the scheduled preparation or proposal (#393, #755), apart from goal: a short name in the owner\'s language (at most 60 characters).',
  'check':('A JSON object with the proven code_run code, hosts, secrets and timeout_seconds, plus every_seconds '
   '(minimum 15, default 60). For prepare windows with until. Output wakes the AI; use no packages. '
-  'Print nothing when the condition is not met. In a check run, CHECKSTATEFILE is a JSON object (at most 16 KB) kept '
+  'Print nothing when the condition is not met. On a temporary failure (a 5xx or 429 answer, a timeout, a reset '
+  'connection) exit 75 (EX_TEMPFAIL), with any Retry-After as a last stderr line "Retry-After: <value>"; Still runs it '
+  'again up to twice within the interval. Other failures count at once. In a check run, CHECKSTATEFILE is a JSON object (at most 16 KB) kept '
   'between runs and absent while you prove the code. Keep its own records there. Use update_check_state from the '
   'Work a check wakes to change the reserved calls and expires keys. For continuing work that must act on time, '
   'judge in the Work and let the check carry out the plan\'s conditions between runs.'),
@@ -2755,7 +2757,7 @@ def effect_work_chain(db, work_id):
 
 
 def _effect_preparation_tree(db, preparation, *, include_replacements=True):
- """Find connected lineage. Check-state access uses only same-line piece links."""
+ """Find connected lineage. Check-state access uses only same-line links: pieces and rows one Work set up."""
  line = None
  if not include_replacements:
   from .preparations import preparation_lineage
@@ -2775,12 +2777,22 @@ def _effect_preparation_tree(db, preparation, *, include_replacements=True):
   if parent := row['replaces'] or preparation_of(row['piece_of']):
    parents.setdefault(row['id'], set()).add(parent)
    children.setdefault(parent, set()).add(row['id'])
+ siblings = {}
+ if line:
+  # #1596: live rows of the line that one Work set up side by side (a planning row and its
+  # between-run check) share that Work's scope, as a piece shares its parent's. An ended row
+  # links nothing, so a piece of a replaced row still does not reach the replacement.
+  made = {}
+  for row in db.execute("SELECT id,created_from FROM preparations WHERE line_id=? AND created_from IS NOT NULL "
+                        "AND state IN ('scheduled','running','paused')", (line,)):
+   made.setdefault(row['created_from'], set()).add(row['id'])
+  siblings = {row: rows for rows in made.values() for row in rows}
 
  # A row can have both piece and replacement parents.
  tree, pending = {preparation}, [preparation]
  while pending:
   current = pending.pop()
-  for relatives in (parents, children):
+  for relatives in (parents, children, siblings):
    for relative in relatives.get(current, ()):
     if relative not in tree:
      tree.add(relative)
