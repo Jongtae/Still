@@ -99,6 +99,18 @@ start (a slot folder still held by a stopped Claude cell). Fix: a resumed wake n
 (instructions, conversation, profile, skill catalogue). The `session-codex` cell is re-run in full on the fixed code;
 the `current-codex` cell is unaffected (it never resumes). The aborted cell's counts are kept locally only.
 
+### Amendment 3 (2026-12-08, before any session-arm measure was summarised)
+
+The second `session-codex` cell (session v2, the brief fix) was also **aborted** after 7 of 9 runs and is not used
+for the verdict. Its watch runs still failed (one run: all 6 wakes failed; another: 1 of 6) and one stop-guard run had
+2 wakes after the stop. Inspecting a live sandbox: resumed Codex turns made **0 tool calls**, because the Still MCP
+bridge tools were absent (`mcp__agentos__*` not in the tool list), and the evaluator re-delegated "state not saved"
+until its limit. Cause, confirmed with a minimal stdio MCP server on Codex 0.172.0: `codex exec resume` restores the
+session's original working folder, which was the first wake's per-turn folder (deleted after that turn), so the MCP
+server never started on a resumed turn; with a kept folder, or with `codex exec -C <dir> resume`, it starts. Fix:
+a session's turns run in one stable per-intent folder, and a resume passes `-C` to it. The `session-codex` cell is
+re-run in full (session v3). Prototype defects found by v1 and v2 are reported with the results.
+
 ## Budget
 
 Subscription engines only (no API key, 0 USD). Worker runs capped as above. Wall time about 2-3 hours.

@@ -13,7 +13,7 @@ def _canonical_uuid(value):
     return str(uuid.UUID(value))
 
 
-def session_argv(argv, prompt, session_id=None):
+def session_argv(argv, prompt, session_id=None, *, cwd=None):
     """Make a trusted-local Codex exec argv persistent, optionally resuming a session."""
     argv = list(argv)
     if len(argv) < 3 or argv[1] != 'exec' or Path(argv[0]).name not in ('codex', 'codex.exe'):
@@ -26,6 +26,9 @@ def session_argv(argv, prompt, session_id=None):
     result = argv[:2]
     if session_id is not None:
         session_id = _canonical_uuid(session_id)
+        if cwd is not None:
+            # --cd is an exec option. It overrides the saved cwd, including deleted per-turn folders.
+            result.extend(('-C', str(cwd)))
         result.append('resume')
 
     # The builder puts options before the prompt and image pairs after it.

@@ -29,8 +29,9 @@ class SessionArgvTests(unittest.TestCase):
         self.assertEqual(self.argv, original)
 
     def test_resume_converts_sandbox_and_preserves_option_and_image_order(self):
-        self.assertEqual(session_argv(self.argv, PROMPT, SESSION_ID.upper()), [
-            '/usr/bin/codex', 'exec', 'resume', '--json', '-c', 'sandbox_mode="read-only"',
+        cwd = Path('/fixture/intent work')
+        self.assertEqual(session_argv(self.argv, PROMPT, SESSION_ID.upper(), cwd=cwd), [
+            '/usr/bin/codex', 'exec', '-C', str(cwd), 'resume', '--json', '-c', 'sandbox_mode="read-only"',
             '--ignore-rules', '-c', 'web_search="disabled"', '--skip-git-repo-check',
             '--ignore-user-config', '-c', 'mcp_servers.agentos.args=["-m", "x"]',
             '--model', 'gpt-6.2-sol', '-c', 'model_reasoning_effort="medium"',

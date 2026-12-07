@@ -4136,14 +4136,16 @@ class BoundedExecutionAdapter:
         from .engine_sessions import claude_session_argv
         folder = handle.home(engine_id)
         handle.mode = 'resumed' if resume_id else 'started'
+        # The working folder stays with the intent across wakes.
+        work = folder / 'work'
+        work.mkdir(parents=True, exist_ok=True, mode=0o700)
         if engine_id == 'codex':
             from .engine_session_codex import prepare_home, session_argv
             env['CODEX_HOME'] = str(prepare_home(folder / 'codex-home', self._login_profile()))
-            return session_argv(argv, prompt, resume_id), None, resume_id
+            return session_argv(argv, prompt, resume_id, cwd=work), str(work), resume_id
         # Claude Code keeps a session under HOME, by working folder: both stay the same for the intent.
-        home, work = folder / 'home', folder / 'work'
-        for path in (home, work):
-            path.mkdir(parents=True, exist_ok=True, mode=0o700)
+        home = folder / 'home'
+        home.mkdir(parents=True, exist_ok=True, mode=0o700)
         env['HOME'] = str(home)
         kept = resume_id or str(uuid.uuid4())
         return claude_session_argv(argv, kept, resume=bool(resume_id)), str(work), kept

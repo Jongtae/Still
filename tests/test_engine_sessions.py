@@ -3,6 +3,7 @@
 Real store, fake clock, injected engine turns: no CLI, model, Telegram or network is contacted.
 """
 import json
+import subprocess
 import tempfile
 import unittest
 import uuid
@@ -110,6 +111,45 @@ class RecordTests(Base):
         self.assertEqual(positions, sorted(positions))
         for old in ('OLD', 'PROFILE', 'INSTR', 'SKILLS'):
             self.assertNotIn(old, text)
+
+
+class CodexSessionLaunchTests(Base):
+    def test_started_and_resumed_wakes_use_the_same_private_working_folder(self):
+        root = Path(self.store.root)
+        login = root / 'codex-login'
+        login.mkdir()
+        (login / 'auth.json').write_text('fixture login')
+        session_id = str(uuid.uuid4())
+        launched = []
+
+        def runner(argv, *, cwd, **_kwargs):
+            path = Path(cwd)
+            self.assertEqual(path.stat().st_mode & 0o777, 0o700)
+            launched.append((argv, path))
+            stdout = '\n'.join(map(json.dumps, (
+                {'type': 'thread.started', 'thread_id': session_id},
+                {'type': 'item.completed', 'item': {'type': 'agent_message', 'text': 'ok'}},
+                {'type': 'turn.completed'},
+            )))
+            return subprocess.CompletedProcess(argv, 0, stdout, '')
+
+        adapter = BoundedExecutionAdapter(finder=lambda name: '/fixture/' + name, runner=runner,
+                                          runtime_root=root / 'turns', codex_home=login)
+        adapter.bridge_check = lambda: None
+        context = {'instructions': '', 'conversation': [], 'request': 'Prepare the briefing'}
+        for job_id, mode in (('w1', 'started'), ('w2', 'resumed')):
+            handle = es.EngineSession(self.store, 'line:L1', job_id)
+            capabilities = SimpleNamespace(store=self.store, job_id=job_id)
+            tools = SimpleNamespace(engine_session=handle, capabilities=capabilities)
+            result = adapter.execute('codex', context['request'], tools, context=context)
+            self.assertEqual(result.content, 'ok')
+            self.assertEqual(handle.mode, mode)
+
+        work = handle.home('codex') / 'work'
+        self.assertEqual([cwd for _argv, cwd in launched], [work, work])
+        self.assertTrue(work.is_dir())
+        self.assertEqual(launched[1][0][1:5], ['exec', '-C', str(work), 'resume'])
+        self.assertIn(session_id, launched[1][0])
 
 
 class FallbackAdapter(BoundedExecutionAdapter):
