@@ -1624,7 +1624,13 @@ class PreparationsService:
             row['state'] in prep.ACTIVE_STATES or row.get('accepted_by')==prep.ACCEPTED_DREAM
             and row['state'] in (prep.STATE_DELIVERED,prep.STATE_FAILED,prep.STATE_UNKNOWN))]
         if not rows:return None
-        return (msg('notice.preparation_scheduled')+'\n'+'\n'.join(service._redact_known_secrets(prep.proposal_summary(row,service.home_zone(),brief=False)) for row in rows)
+        # #1570: the owner's own clock when no zone is set (the device's zone), the day's order, and plain terms.
+        home=service.home_zone()
+        if not home:
+            from .current_context import host_zone
+            home=host_zone()[0]
+        rows=sorted(rows,key=lambda row:row['due_at'])
+        return (msg('notice.preparation_scheduled')+'\n'+'\n'.join(service._redact_known_secrets(prep.proposal_summary(row,home,brief=False,compact=True)) for row in rows)
                 +'\n'+msg('notice.preparation_cancel_hint'))
 
     def offered_proposals(self, notification):
