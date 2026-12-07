@@ -6572,43 +6572,17 @@ class AgentService:
         """The one pending-resume index; connector and local handoffs share its rows."""
         return self.connector_handoff or self.local_handoff
 
-    def local_authority_need(self, capabilities, job_id):
-        """The declared local authority a read-only turn found missing, or None.
+    @cached_property
+    def local_folder_authority(self):
+        """Local folder requests and grants over this service's existing state (#21, #1646)."""
+        from .local_folder_authority import LocalFolderAuthority
+        return LocalFolderAuthority(self)
 
-        Keyed on the typed tool result (``needs_setup`` + ``requires``), never
-        on the owner's wording: the model chose the tool, Still decides
-        whether the grant exists.
-        """
-        # Eligibility is decided from every *attempted* call, including one that
-        # raised, so a failed effect (a delegation, a note) is never re-run.
-        if not self.may_continue(job_id,'resume')[0]:return None
-        need=None
-        for result in capabilities.memo.values():
-            if isinstance(result,dict) and result.get('needs_setup') is True and result.get('requires') in LOCAL_AUTHORITY_SCOPES:
-                need=need or result['requires']
-        return need
+    def local_authority_need(self, capabilities, job_id):
+        return self.local_folder_authority.local_authority_need(capabilities, job_id)
 
     def recorded_local_authority_need(self, job_id, since=None):
-        """The declared local authority a call another process ran found missing, or None (#182 review).
-
-        A trusted-local CLI's folder reads and result saves run in the bridge, so their results never
-        reach this process's ``memo``; their durable events carry the typed ``requires``.  Guarded
-        by the one continuation rule (``may_continue``, #618): only a Work whose every prior action,
-        the CLI turn included, has an observed disposition that changed nothing parks and resumes.
-        """
-        if not self.may_continue(job_id,'resume')[0]:return None
-        with self.store.db() as db:
-            # ``since``: the attempt's first event id (``last_event_id``), so an earlier attempt's need is not reused.
-            rows=db.execute("SELECT detail FROM tool_events WHERE job_id=? AND status='succeeded' AND id>? ORDER BY id",
-                            (job_id,since or 0)).fetchall()
-        for row in rows:
-            try:detail=json.loads(row['detail'] or '{}')
-            except (TypeError,ValueError):continue
-            evidence=detail.get('evidence') if isinstance(detail,dict) else None
-            if (isinstance(evidence,dict) and evidence.get('requires') in LOCAL_AUTHORITY_SCOPES
-                    and 'setup-required' in (evidence.get('qualifiers') or ())):
-                return evidence['requires']
-        return None
+        return self.local_folder_authority.recorded_local_authority_need(job_id, since)
 
     #: Records that are Still's own bookkeeping, not tool attempts.
     #: #710: ``orchestrator`` events record the plan and its evaluation, never a tool attempt.
@@ -6625,215 +6599,53 @@ class AgentService:
                                      'line_decision','line_settlement','line_lesson'})  # host slot receipt, not schedule_preparation
 
     def workspace_authority_need(self):
-        """Which folder a save-a-result request still lacks: the read first, then the write."""
-        active=FileWorkspace(self.store).active()
-        if not active.get('references'):return LOCAL_REFERENCE_READ
-        if not active.get('workspace'):return LOCAL_RESULT_WRITE
-        return None
+        return self.local_folder_authority.workspace_authority_need()
 
     def local_folder_request_url(self):
-        base=self.local_settings_url()
-        return base+'#settings/files' if base else ''
+        return self.local_folder_authority.local_folder_request_url()
 
     def park_for_local_authority(self, job, key, notice=''):
-        """Park one Work for one local authority and say the one next action."""
-        owner_id=self.issuer_owner_id(job)
-        try:
-            _handle,superseded=self.local_handoff.park(owner_id,job['id'],key,generation=self._owner_generation(owner_id))
-        except ConnectorContractError as exc:
-            raise ValueError(local_refusal_text(exc.reason)) from None
-        if superseded:
-            self.cancel_superseded_work([superseded])
-        guidance=notice+local_authority_guidance(key,self.local_folder_request_url())
-        with self.store.db() as db:
-            self._record_connection_wait(db,job,guidance)
-            db.execute('INSERT INTO tool_events(job_id,tool,status,detail,created) VALUES (?,?,?,?,?)',(job['id'],'local_authority','requested',json.dumps({'authority':LOCAL_AUTHORITY_KIND[key],'scopes':list(LOCAL_AUTHORITY_SCOPES[key])}),time.time()))
-        self.update_task_card(job,'awaiting_connection')
-        return True
+        return self.local_folder_authority.park_for_local_authority(job, key, notice)
 
     def _local_handoff_owner(self, row):
-        """Recover the parked owner from the hashed index row, never from the request."""
-        # Match current issuers by their stored hash; ordering grants no authority.
-        candidates=[*self.surface_connector_owners(),'local-owner']
-        for candidate in candidates:
-            if hmac.compare_digest(_owner_key(candidate),str(row.get('owner',''))):
-                return candidate
-        return None
+        return self.local_folder_authority._local_handoff_owner(row)
 
     def _local_row(self, handoff_id):
-        if not isinstance(handoff_id,str) or not handoff_id:return None
-        for key in LOCAL_AUTHORITY_SCOPES:
-            row=self.resume_index.record(key,handoff_id=handoff_id)
-            if row:
-                return key,row
-        return None
+        return self.local_folder_authority._local_row(handoff_id)
 
     def _plan_local_grant(self, key, value):
-        """Validate one folder for one declared authority; nothing is written yet."""
-        if key==LOCAL_FOLDER_READ:
-            # #820: a folder a Work asked for is never a broad one; the owner grants that in Settings.
-            path=folder_grants.validate(value,self.store,broad_allowed=False)
-            paths=[root.get('path') for root in self.store.config('file_roots',[]) if isinstance(root,dict)]
-            if str(path) not in paths and len(paths)>=8:raise ValueError(msg('quickstart_service.folder_limit'))
-            def commit(*, db=None):
-                with self.lock:
-                    current=[root.get('path') for root in self.store.config('file_roots',[],db=db) if isinstance(root,dict)]
-                    if str(path) not in current:self._save_roots({'paths':[*current,str(path)]},db=db)
-            return path,commit
-        return FileWorkspace(self.store).plan_grant('reference' if key==LOCAL_REFERENCE_READ else 'workspace',value)
+        return self.local_folder_authority._plan_local_grant(key, value)
 
     def folder_picker_available(self):
-        return bool(self.folder_picker) or local_folder_picker.available()
+        return self.local_folder_authority.folder_picker_available()
 
     def pick_settings_folder(self, body):
-        """Return a validated Settings draft path without saving or granting it."""
-        prompts={'read':LOCAL_FOLDER_READ,'reference':LOCAL_REFERENCE_READ,'result':LOCAL_RESULT_WRITE}
-        kind=body.get('kind')
-        if not isinstance(kind,str) or kind not in prompts:
-            raise ValueError(msg('quickstart_service.invalid_folder_kind'))
-        picker=self.folder_picker or local_folder_picker.choose_folder
-        value=picker(self.LOCAL_PICKER_PROMPTS[prompts[kind]])
-        if value is None:return {'state':'cancelled'}
-        # A draft, not a grant: a broad read folder is confirmed when it is saved (#820); the
-        # result-write folder is never a broad one.
-        path=folder_grants.validate(value,self.store,confirm_broad=True,broad_allowed=kind!='result')
-        return {'state':'selected','name':path.name,'path':str(path)}
+        return self.local_folder_authority.pick_settings_folder(body)
 
     def local_authority_requests(self):
-        """Pending folder requests for the owner-local approval surface."""
-        requests=[]
-        for key in LOCAL_AUTHORITY_SCOPES:
-            for row in self.resume_index.records(key):
-                job=self.store.job(row['work_id']) if row else None
-                if not job or job.get('status')!='awaiting_connection':continue
-                selected=self._local_selections.get(row['handoff_id'])
-                requests.append({'handoff_id':row['handoff_id'],'authority':LOCAL_AUTHORITY_KIND[key],
-                                 'label':LOCAL_AUTHORITY_LABELS[key],'preview':LOCAL_AUTHORITY_PREVIEWS[key],
-                                 'request':self._progress_title(job.get('message'),job['id']),
-                                 'selection':{'name':Path(selected).name,'path':selected} if selected else None})
-        return {'requests':requests,'picker':self.folder_picker_available()}
+        return self.local_folder_authority.local_authority_requests()
 
     def select_local_folder(self, body):
-        """Choose (not yet grant) one folder for one pending request on this Mac."""
-        found=self._local_row(body.get('handoff_id') if isinstance(body,dict) else None)
-        if not found:raise ConversationHandoffError('no_pending_work')
-        key,row=found
-        value=body.get('path')
-        if value is None:
-            picker=self.folder_picker or local_folder_picker.choose_folder
-            value=picker(self.LOCAL_PICKER_PROMPTS[key])
-            if not value:return {'state':'cancelled'}
-        path,_commit=self._plan_local_grant(key,value)
-        self._local_selections[row['handoff_id']]=str(path)
-        return {'state':'selected','authority':LOCAL_AUTHORITY_KIND[key],'name':path.name,'path':str(path),
-                'preview':LOCAL_AUTHORITY_PREVIEWS[key]}
+        return self.local_folder_authority.select_local_folder(body)
 
     def approve_local_folder(self, body):
-        """Grant exactly the selected folder for exactly one authority, then resume once."""
-        with self._local_approve_lock:
-            return self._approve_local_folder(body)
+        return self.local_folder_authority.approve_local_folder(body)
 
     def _approve_local_folder(self, body):
-        found=self._local_row(body.get('handoff_id') if isinstance(body,dict) else None)
-        if not found:raise ConversationHandoffError('no_pending_work')
-        key,row=found
-        selected=self._local_selections.get(row['handoff_id'])
-        if not selected:raise ValueError(msg('quickstart_service.pick_folder_on_mac'))
-        # Re-validate at approval: the folder may have changed since selection.
-        _path,commit=self._plan_local_grant(key,selected)
-        owner=self._local_handoff_owner(row)
-        if owner is None:raise ConversationHandoffError('wrong_owner')
-        job=self.store.job(row['work_id'])
-        if not job or job.get('status')!='awaiting_connection':
-            self.resume_index.supersede(connector_id=key,owner_id=owner,work_id=row['work_id'])
-            self._local_selections.pop(row['handoff_id'],None)
-            raise ConversationHandoffError('work_already_completed')
-        # A result folder set in Settings meanwhile is never silently replaced:
-        # the request continues with it and the owner is told so.
-        # Keyed on a usable workspace actually existing (active() drops a blocked
-        # one), not on what else the request still lacks.
-        kept_existing=False
-        def schedule(work_id):
-            nonlocal kept_existing
-            # The exact grant, queue CAS and continuation marker commit together.
-            # A lost pending.complete may leave a claim, but never a granted
-            # folder with an unreachable original Work. Settings shares the lock.
-            with self.lock, self.store.db() as db:
-                db.execute('BEGIN IMMEDIATE')
-                if self._local_handoff_owner(row)!=owner:
-                    raise ConversationHandoffError('wrong_owner')
-                if row.get('generation','')!=self._owner_generation(owner):
-                    raise ConversationHandoffError('generation_changed')
-                if self.work_stopped(work_id):
-                    raise ConversationHandoffError('work_already_completed')
-                scheduled=self._schedule_resumed_work(work_id,db=db)
-                if not scheduled:raise ConversationHandoffError('work_already_completed')
-                kept_existing=key==LOCAL_RESULT_WRITE and bool(FileWorkspace(self.store).active().get('workspace'))
-                if not kept_existing:commit(db=db)
-                self._remember_work(LOCAL_RESUMED_KEY,work_id,db=db)
-                return True
-        try:
-            try:
-                _work_id,scheduled=self.local_handoff.resume(owner,key,LOCAL_AUTHORITY_SCOPES[key],schedule,
-                                                             generation=self._owner_generation(owner),
-                                                             abandon=self._abandon_local_work,handoff_id=row['handoff_id'])
-            except ConnectorContractError:
-                # Another approval of the same request completed first; the
-                # compare-and-set already refused a second schedule.
-                raise ConversationHandoffError('replayed_resume') from None
-        except ConversationHandoffError as exc:
-            if exc.reason in ('wrong_owner','generation_changed','work_already_completed'):
-                changed=self.local_handoff.settle(row,exc.reason,self._abandon_local_work)
-                if changed and self._surface_work(job):
-                    self._present_outcome(self.store.job(job['id']),delivered=False,blocked=False)
-            if self._surface_work(job):self._notify_owner(owner,local_refusal_text(exc.reason))
-            raise
-        finally:
-            current=self.resume_index.record(key,handoff_id=row['handoff_id'])
-            if not current or current.get('handoff_id')!=row['handoff_id']:
-                self._local_selections.pop(row['handoff_id'],None)
-        if self._surface_work(job):
-            self._notify_owner(owner,LOCAL_KEPT_WORKSPACE_TEXT if kept_existing else LOCAL_RESUMED_NOTICE[LOCAL_AUTHORITY_KIND[key]])
-        return {'state':'approved','authority':LOCAL_AUTHORITY_KIND[key],'scheduled':scheduled,'name':Path(selected).name,
-                'kept_existing':kept_existing}
+        return self.local_folder_authority._approve_local_folder(body)
 
     def deny_local_folder(self, body):
-        """The owner declined: nothing is granted and the parked Work fails explicitly."""
-        found=self._local_row(body.get('handoff_id') if isinstance(body,dict) else None)
-        if not found:raise ConversationHandoffError('no_pending_work')
-        key,row=found
-        self._local_selections.pop(row['handoff_id'],None)
-        self.resume_index._release(key,row.get('handoff_id'))
-        self._abandon_local_work(row['work_id'],'denied')
-        owner=self._local_handoff_owner(row)
-        if owner:self._notify_owner(owner,local_refusal_text('denied'))
-        return {'state':'denied'}
+        return self.local_folder_authority.deny_local_folder(body)
 
     def _remember_work(self, key, work_id, *, db=None):
         rows=[row for row in self.store.config(key,[],db=db) if isinstance(row,str) and row!=work_id]
         self.store.put(key,[*rows,work_id][-100:],db=db)
 
     def retire_document_consent(self):
-        """Clear what the removed document-sharing consent stored (#820); returns the parked Works dropped.
-
-        A Work an earlier version parked for that approval is no longer parked on
-        anything: it stays failed as recorded and is never resumed now.  Its kept
-        Telegram photo is released unless another owner wait still needs it.
-        """
-        with self.lock:
-            raw=self.store.config(LOCAL_DOCUMENT_RESUME_KEY,{})
-            with self.store.db() as db:
-                # #820: the removed public page approval's list of addresses goes with it.
-                db.execute('DELETE FROM config WHERE key IN (?,?,?)',(LOCAL_DOCUMENT_RESUME_KEY,'document_sharing','public_page_sharing'))
-        parked=[key for key in (raw if isinstance(raw,dict) else ()) if isinstance(key,str)]
-        for work_id in parked:
-            if not self.photo_work_has_pending_resume(work_id):self.store.remove_telegram_photo(work_id)
-        return parked
+        return self.local_folder_authority.retire_document_consent()
 
     def _abandon_local_work(self, work_id, reason):
-        changed=self._fail_waiting_work(work_id,local_refusal_text(reason))
-        if changed:self.update_task_card(self.store.job(work_id),'failed')
-        return changed
+        return self.local_folder_authority._abandon_local_work(work_id, reason)
 
     # -- the browser half of the connector handoff (PA1-INT-01 / #394) ----
     def connector_callback_owner(self, connector_id):
@@ -9297,178 +9109,47 @@ class AgentService:
         return undecided
 
     # -- phone input (PHONE-INPUT-01 #1213) ------------------------------------
+    @cached_property
+    def tunnel_sessions(self):
+        """Phone input and remote login tunnel sessions over this service's existing state (#21, #1646)."""
+        from .tunnel_sessions import TunnelSessions
+        return TunnelSessions(self)
+
     def phone_input_kinds(self):
-        """``{kind: owner word}`` this install can open a phone link for, now."""
-        from . import phone_input
-        kinds={}
-        # Google consent itself is done on the desktop only (owner decision 2026-10-09, #1225).
-        if callable(self.google_client_installer) and self.google_client_source!='environment':
-            kinds[phone_input.GOOGLE_CLIENT]=msg('quickstart.own_google_client')
-        return kinds
+        return self.tunnel_sessions.phone_input_kinds()
 
     def phone_input_session(self):
-        session=self._phone_input
-        return session if session is not None and session.alive() else None
+        return self.tunnel_sessions.phone_input_session()
 
     def end_tunnel_sessions(self, reason='closed'):
-        """End a live phone input or remote login session and its tunnel (#1380).
-
-        Called when the server stops: a tunnel process outlives its server otherwise, and a
-        provider that allows one tunnel at a time then refuses the next session's link (live
-        2026-10-12: "비밀 입력 링크를 열지 못했습니다" after a restart).
-        """
-        for session in (self.phone_input_session(),self.remote_login_session()):
-            if session is None:continue
-            try:session.finish(reason)
-            except Exception as exc:
-                LOG.warning('tunnel session not ended on stop (%s)',type(exc).__name__)
+        return self.tunnel_sessions.end_tunnel_sessions(reason)
 
     def phone_input_started(self):
-        """Whether a phone input link was ever started in this process: the tunnel gate stays closed from then on."""
-        return self._phone_input_started
+        return self.tunnel_sessions.phone_input_started()
 
     def start_phone_input(self, kind):
-        """Open the one phone input session for ``kind`` and send its link to the paired Telegram chat.
-
-        Returns the conversation's answer.  Raises ``ValueError`` (owner-facing)
-        when the kind is not offered, Telegram is not paired, one is already
-        open, no tunnel tool can be had or the link could not open or be delivered.
-        """
-        from . import phone_input
-        from .https_tunnel import tunnel_available
-        kinds=self.phone_input_kinds()
-        if kind not in kinds:raise ValueError(msg('quickstart_service.phone_link_unsupported'))
-        cfg=self.store.config('telegram',{})
-        if not (cfg.get('enabled') and isinstance(cfg.get('user_id'),int)):raise ValueError(phone_input.NOT_PAIRED_TEXT)
-        popen=self.phone_input_popen or subprocess.Popen
-        with self.lock:
-            if self.phone_input_session() is not None:raise ValueError(phone_input.BUSY_TEXT)
-            if popen is subprocess.Popen and not tunnel_available():raise ValueError(phone_input.NO_TUNNEL_TEXT)
-            port=self.local_server_port
-            if not isinstance(port,int):raise ValueError(phone_input.NO_PORT_TEXT)
-            session=phone_input.PhoneInput(kind,kinds[kind],store=self.store,popen=popen)
-            self._phone_input=session
-            self._phone_input_started=True
-        try:
-            session.start(port)
-        except phone_input.PhoneInputError as exc:
-            session.finish('failed')
-            raise ValueError(str(exc)) from None
-        minutes=max(1,int(session.expires-session.clock())//60)
-        text=phone_input.LINK_TEXT.format(label=session.label,minutes=minutes,link=session.link)
-        try:self.telegram.call('sendMessage',{'chat_id':cfg['user_id'],'text':text,'link_preview_options':{'is_disabled':True}})
-        except Exception as exc:
-            # A link nobody received must not keep a public tunnel open.
-            LOG.warning('phone input: link not sent (%s)',type(exc).__name__)
-            session.finish('failed')
-            raise ValueError(phone_input.TUNNEL_FAILED_TEXT) from None
-        return phone_input.SENT_TEXT.format(minutes=minutes)
+        return self.tunnel_sessions.start_phone_input(kind)
 
     def phone_input_client(self, session, body):
-        """The phone page saves the owner's own Google client; the conversation is told (#1211)."""
-        from . import phone_input
-        if session.kind!=phone_input.GOOGLE_CLIENT:raise ValueError(msg('quickstart_service.phone_client_link_invalid'))
-        before=self.settings_snapshot()
-        self.save_google_client({'client_json':body.get('client_json')})
-        notice=self.settings_web_change_notice(msg('quickstart.own_google_client'),msg('quickstart_service.saved_verb'),before)
-        if notice:self._conversation_notice(notice.replace(msg('quickstart_service.settings_location'),msg('quickstart_service.phone_link_location'),1))
-        session.finish_later('done')
-        return {'ok':True}
+        return self.tunnel_sessions.phone_input_client(session, body)
 
     def remote_login_session(self):
-        """The current remote login session while it is alive, else None."""
-        session=self._remote_login
-        return session if session is not None and session.alive() else None
+        return self.tunnel_sessions.remote_login_session()
 
     def remote_login_started(self):
-        """Whether a remote login was ever started in this process: the tunnel gate stays closed from then on."""
-        return self._remote_login_started
+        return self.tunnel_sessions.remote_login_started()
 
     def start_remote_login(self, window, site, close, *, chat_id=None):
-        """Start the one remote login session for login window ``window`` and return its link.
-
-        ``close(reason)`` closes that window the way its opener does.  Raises
-        ``remote_login.RemoteLoginError`` (owner-facing message) when one is
-        already open, no tunnel tool can be had, the local port is unknown or the
-        tunnel did not open.  ``chat_id`` must be the paired owner's chat when
-        given; the link is sent there and nowhere else.
-        """
-        from .https_tunnel import tunnel_available
-        popen=self.remote_login_popen or subprocess.Popen
-        with self.lock:
-            if self.remote_login_session() is not None:raise remote_login.RemoteLoginError(remote_login.BUSY_TEXT)
-            if popen is subprocess.Popen and not tunnel_available():raise remote_login.RemoteLoginError(remote_login.NO_TUNNEL_TEXT)
-            port=self.local_server_port
-            if not isinstance(port,int):raise remote_login.RemoteLoginError(remote_login.NO_PORT_TEXT)
-            # #255: its end is said on the link message the owner got.
-            session=remote_login.RemoteLogin(self.browser_profile,window,site,close,store=self.store,popen=popen,
-                                             on_end=lambda reason:self._end_remote_login_link(session,reason))
-            self._remote_login=session
-            self._remote_login_started=True
-        try:
-            link=session.start(port)
-        except remote_login.RemoteLoginError:
-            # Review P2-1: the window and its prompt stay for the owner at the Mac; only the session ends.
-            session.finish('failed')
-            raise
-        if chat_id is not None and not self._send_remote_login_link(session,chat_id):
-            # A link nobody received must not keep a public tunnel open; the window stays (review P2-1).
-            LOG.warning('remote login: link not delivered; closing site=%s',session.site)
-            session.finish('failed')
-            raise remote_login.RemoteLoginError(remote_login.TUNNEL_FAILED_TEXT)
-        return link
+        return self.tunnel_sessions.start_remote_login(window, site, close, chat_id=chat_id)
 
     def _send_remote_login_link(self, session, chat_id):
-        """Send the link to the paired owner's chat only; False when it was not sent."""
-        cfg=self.store.config('telegram',{})
-        if not (cfg.get('enabled') and isinstance(cfg.get('user_id'),int) and chat_id==cfg['user_id']):return False
-        text=remote_login.LINK_TEXT.format(site=session.site or msg('label.sign_in'),minutes=max(1,int(session.expires-session.clock())//60),link=session.link)
-        try:sent=self.telegram.call('sendMessage',{'chat_id':chat_id,'text':text,'link_preview_options':{'is_disabled':True}})
-        except Exception as exc:
-            LOG.warning('remote login: link not sent (%s)',type(exc).__name__)
-            return False
-        message_id=sent.get('message_id') if isinstance(sent,dict) else None
-        # The session may have ended while the send was in flight: then its end is said now.
-        if isinstance(message_id,int) and not session.link_sent(chat_id,message_id):
-            self._end_remote_login_link(session,session.reason)
-        return True
+        return self.tunnel_sessions._send_remote_login_link(session, chat_id)
 
     def _end_remote_login_link(self, session, reason):
-        """#255: rewrite the sent link message, in place, to how the session ended; it never looks live after."""
-        sent=session.take_link_message()
-        if sent is None:return
-        text=remote_login.LINK_ENDED_TEXT.get(reason,remote_login.LINK_ENDED_TEXT['closed']).format(site=session.site or msg('label.sign_in'))
-        try:self.telegram.edit_message_text(sent[0],sent[1],text)
-        except Exception as exc:
-            LOG.warning('remote login: link message not updated (%s)',type(exc).__name__)
+        return self.tunnel_sessions._end_remote_login_link(session, reason)
 
     def _start_remote_login_for_work(self, work_id, nonce, chat_id, *, automatic=False):
-        """The prompt's 휴대폰에서 로그인: start the session for this Work's offered window on its own thread."""
-        if self.remote_login_session() is not None:return False
-        row=self._browser_login(work_id) or {}
-        window=row.get('window')
-        if not window or not self.browser_profile.login_window_known(window):return False
-        site=row.get('landed_site') or row.get('site') or registrable_domain(row.get('host')) or ''
-        # 완료 is the prompt's 로그인 완료; expiry is its own deadline passing (the work loop settles both).
-        close=lambda reason:self._request_login_decision(work_id,nonce,'resume' if reason=='done' else 'expire')
-
-        def run():
-            opened=False
-            try:
-                self.start_remote_login(window,site,close,chat_id=chat_id)
-                opened=True
-            except remote_login.RemoteLoginError as exc:
-                self._notify_owner(f'telegram:{chat_id}',str(exc))
-            except Exception as exc:
-                LOG.warning('remote login failed to start (%s)',type(exc).__name__)
-                self._notify_owner(f'telegram:{chat_id}',remote_login.TUNNEL_FAILED_TEXT)
-            finally:
-                if opened or automatic:
-                    try:self._show_phone_login_prompt(work_id,nonce,failed=not opened)
-                    except Exception as exc:
-                        LOG.warning('remote login: prompt not updated (%s)',type(exc).__name__)
-        threading.Thread(target=run,name='agentos-remote-login-start',daemon=True).start()
-        return True
+        return self.tunnel_sessions._start_remote_login_for_work(work_id, nonce, chat_id, automatic=automatic)
 
     def process_browser_logins(self, now=None):
         """The work loop's pass over in-flow logins (#709).  Cheap: one config read when none waits.
