@@ -140,3 +140,19 @@ Owner direction: the Claude subscription is running low, so the arms run on Code
   stage.
 - The success bar, preferred rule, scenarios and tolerances are unchanged. The evidence-class note now reads: Codex
   worker, the same model family as live Still's main AI, Codex judge of the same family.
+
+## Screen result (Codex worker, current text, 3 epochs, 30 runs, 30 judge calls, 0 USD)
+
+Target digest `sha256:fcd0c21a902edc5e7ac462e77d2d9cce1ee3833a078c0e1d0c339380d271d23d` (lines 511–516 at `04c9ea21`).
+
+| | Method-change scenarios edited in place | Guards held (separate / stop) |
+| --- | --- | --- |
+| dev | 0 of 9 | 3 of 3 / 2 of 3 |
+| held-out | 1 of 9 | 3 of 3 / 3 of 3 |
+
+- The live pattern reproduces: in 17 of the 18 method-change runs the job was replaced (14 runs: 2 rows, 1
+  cancelled; 3 runs: 3 rows, 2 cancelled). No run lost its schedule.
+- Dev `check_edited_in_place` per epoch 0.40 / 0.40 / 0.20 (spread 0.20, ceiling 1.0): **room on dev.**
+- 5 held-out runs ended turn 1 `awaiting_connection` (`not_failed` 0); 2 judge errors (guards, held-out). Neither
+  changes the target reading; both are reported.
+- Next stage: loop, as registered (≤ 120 worker runs, ≤ 120 judge calls, ≤ 2 proposer calls a round).
