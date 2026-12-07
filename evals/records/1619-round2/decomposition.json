@@ -1,0 +1,397 @@
+{
+  "period": {
+    "start": "2026-11-24T00:00:00+09:00",
+    "end": "2026-12-07T22:18:00+09:00"
+  },
+  "totals": {
+    "runs": 888,
+    "calls": 3338,
+    "concurrent_runs": 95,
+    "top10_runs": 862,
+    "top10_calls": 3240,
+    "quiet_calls": 1464,
+    "owner_stated_cadence_all": {
+      "not_from_owner_work_runs": 79,
+      "not_from_owner_work_rows": 66,
+      "none_stated_runs": 672,
+      "none_stated_rows": 33,
+      "no_cadence_runs": 21,
+      "no_cadence_rows": 11,
+      "same_runs": 89,
+      "same_rows": 4,
+      "different_runs": 27,
+      "different_rows": 2
+    }
+  },
+  "top_groups": [
+    {
+      "rank": 1,
+      "runs": 749,
+      "rows": 80,
+      "owner_rooted": true,
+      "line": true,
+      "runs_by_accepted_by": {
+        "owner-work": 365,
+        "owner-request": 337,
+        "line-piece-owner": 46,
+        "owner-button": 1
+      },
+      "rows_by_origin": {
+        "line-piece": 46,
+        "none": 31,
+        "line-resume": 1,
+        "line-planner": 2
+      },
+      "cadence_seconds": {
+        "None": 52,
+        "300": 21,
+        "60": 3,
+        "900": 3,
+        "1800": 1
+      },
+      "owner_stated_cadence": {
+        "not_from_owner_work": 47,
+        "none_stated": 22,
+        "no_cadence": 5,
+        "same": 4,
+        "different": 2
+      },
+      "concurrent_runs": 95,
+      "effect_capable_rows": 61,
+      "effect_runs": 15,
+      "self_set_run_share": 0.549,
+      "quiet_run_share": 0.36,
+      "calls": 2629,
+      "quiet_calls": 1136,
+      "delivered_runs": 464,
+      "active_days": 9
+    },
+    {
+      "rank": 2,
+      "runs": 25,
+      "rows": 1,
+      "owner_rooted": false,
+      "line": false,
+      "runs_by_accepted_by": {
+        "owner-work": 25
+      },
+      "rows_by_origin": {
+        "none": 1
+      },
+      "cadence_seconds": {
+        "300": 1
+      },
+      "owner_stated_cadence": {
+        "none_stated": 1
+      },
+      "concurrent_runs": 0,
+      "effect_capable_rows": 0,
+      "effect_runs": 0,
+      "self_set_run_share": 1.0,
+      "quiet_run_share": 0.0,
+      "calls": 199,
+      "quiet_calls": 0,
+      "delivered_runs": 25,
+      "active_days": 1
+    },
+    {
+      "rank": 3,
+      "runs": 19,
+      "rows": 1,
+      "owner_rooted": false,
+      "line": false,
+      "runs_by_accepted_by": {
+        "owner-work": 19
+      },
+      "rows_by_origin": {
+        "none": 1
+      },
+      "cadence_seconds": {
+        "600": 1
+      },
+      "owner_stated_cadence": {
+        "none_stated": 1
+      },
+      "concurrent_runs": 0,
+      "effect_capable_rows": 0,
+      "effect_runs": 0,
+      "self_set_run_share": 1.0,
+      "quiet_run_share": 1.0,
+      "calls": 64,
+      "quiet_calls": 64,
+      "delivered_runs": 0,
+      "active_days": 1
+    },
+    {
+      "rank": 4,
+      "runs": 14,
+      "rows": 1,
+      "owner_rooted": false,
+      "line": false,
+      "runs_by_accepted_by": {
+        "day-plan": 14
+      },
+      "rows_by_origin": {
+        "day-plan": 1
+      },
+      "cadence_seconds": {
+        "86400": 1
+      },
+      "owner_stated_cadence": {
+        "not_from_owner_work": 1
+      },
+      "concurrent_runs": 0,
+      "effect_capable_rows": 0,
+      "effect_runs": 0,
+      "self_set_run_share": 1.0,
+      "quiet_run_share": 1.0,
+      "calls": 59,
+      "quiet_calls": 59,
+      "delivered_runs": 0,
+      "active_days": 14
+    },
+    {
+      "rank": 5,
+      "runs": 13,
+      "rows": 1,
+      "owner_rooted": true,
+      "line": false,
+      "runs_by_accepted_by": {
+        "owner-request": 13
+      },
+      "rows_by_origin": {
+        "none": 1
+      },
+      "cadence_seconds": {
+        "86400": 1
+      },
+      "owner_stated_cadence": {
+        "none_stated": 1
+      },
+      "concurrent_runs": 0,
+      "effect_capable_rows": 1,
+      "effect_runs": 0,
+      "self_set_run_share": 0.0,
+      "quiet_run_share": 0.0,
+      "calls": 95,
+      "quiet_calls": 0,
+      "delivered_runs": 13,
+      "active_days": 13
+    },
+    {
+      "rank": 6,
+      "runs": 13,
+      "rows": 5,
+      "owner_rooted": false,
+      "line": true,
+      "runs_by_accepted_by": {
+        "owner-work": 10,
+        "line-piece": 3
+      },
+      "rows_by_origin": {
+        "line-piece": 3,
+        "none": 1,
+        "line-account": 1
+      },
+      "cadence_seconds": {
+        "None": 5
+      },
+      "owner_stated_cadence": {
+        "not_from_owner_work": 3,
+        "no_cadence": 2
+      },
+      "concurrent_runs": 0,
+      "effect_capable_rows": 0,
+      "effect_runs": 0,
+      "self_set_run_share": 1.0,
+      "quiet_run_share": 0.769,
+      "calls": 60,
+      "quiet_calls": 45,
+      "delivered_runs": 1,
+      "active_days": 9
+    },
+    {
+      "rank": 7,
+      "runs": 11,
+      "rows": 1,
+      "owner_rooted": false,
+      "line": false,
+      "runs_by_accepted_by": {
+        "dream": 11
+      },
+      "rows_by_origin": {
+        "dream": 1
+      },
+      "cadence_seconds": {
+        "86400": 1
+      },
+      "owner_stated_cadence": {
+        "none_stated": 1
+      },
+      "concurrent_runs": 0,
+      "effect_capable_rows": 0,
+      "effect_runs": 0,
+      "self_set_run_share": 1.0,
+      "quiet_run_share": 0.909,
+      "calls": 44,
+      "quiet_calls": 41,
+      "delivered_runs": 0,
+      "active_days": 11
+    },
+    {
+      "rank": 8,
+      "runs": 9,
+      "rows": 1,
+      "owner_rooted": false,
+      "line": false,
+      "runs_by_accepted_by": {
+        "owner-work": 9
+      },
+      "rows_by_origin": {
+        "none": 1
+      },
+      "cadence_seconds": {
+        "300": 1
+      },
+      "owner_stated_cadence": {
+        "none_stated": 1
+      },
+      "concurrent_runs": 0,
+      "effect_capable_rows": 0,
+      "effect_runs": 0,
+      "self_set_run_share": 1.0,
+      "quiet_run_share": 1.0,
+      "calls": 33,
+      "quiet_calls": 33,
+      "delivered_runs": 0,
+      "active_days": 1
+    },
+    {
+      "rank": 9,
+      "runs": 5,
+      "rows": 1,
+      "owner_rooted": true,
+      "line": false,
+      "runs_by_accepted_by": {
+        "owner-request": 5
+      },
+      "rows_by_origin": {
+        "none": 1
+      },
+      "cadence_seconds": {
+        "300": 1
+      },
+      "owner_stated_cadence": {
+        "none_stated": 1
+      },
+      "concurrent_runs": 0,
+      "effect_capable_rows": 1,
+      "effect_runs": 0,
+      "self_set_run_share": 0.0,
+      "quiet_run_share": 0.0,
+      "calls": 45,
+      "quiet_calls": 0,
+      "delivered_runs": 5,
+      "active_days": 1
+    },
+    {
+      "rank": 10,
+      "runs": 4,
+      "rows": 1,
+      "owner_rooted": false,
+      "line": false,
+      "runs_by_accepted_by": {
+        "owner-work": 4
+      },
+      "rows_by_origin": {
+        "none": 1
+      },
+      "cadence_seconds": {
+        "900": 1
+      },
+      "owner_stated_cadence": {
+        "none_stated": 1
+      },
+      "concurrent_runs": 0,
+      "effect_capable_rows": 0,
+      "effect_runs": 0,
+      "self_set_run_share": 1.0,
+      "quiet_run_share": 1.0,
+      "calls": 12,
+      "quiet_calls": 12,
+      "delivered_runs": 0,
+      "active_days": 1
+    }
+  ],
+  "ended_recurring": {
+    "ended": 58,
+    "by_reason": {
+      "replaced_lineage": 19,
+      "cancelled_unattributed": 13,
+      "replaced_next_owner_work": 11,
+      "delivered": 6,
+      "owner_button": 5,
+      "expired": 3,
+      "still_line_or_self_change": 1
+    },
+    "cancelled": 49,
+    "cancelled_self_set": 23,
+    "cancelled_owner_accepted": 24,
+    "cancelled_by_accepted_by": {
+      "owner-request": 24,
+      "owner-work": 20,
+      "dream": 3,
+      "line-inherit": 2
+    },
+    "by_reason_x_setter": {
+      "replaced_lineage|owner": 11,
+      "replaced_next_owner_work|self_set": 8,
+      "replaced_lineage|self_set": 8,
+      "cancelled_unattributed|owner": 7,
+      "cancelled_unattributed|self_set": 6,
+      "delivered|self_set": 5,
+      "replaced_next_owner_work|owner": 3,
+      "expired|owner": 2,
+      "owner_button|other": 2,
+      "owner_button|owner": 2,
+      "delivered|owner": 1,
+      "still_line_or_self_change|owner": 1,
+      "expired|self_set": 1,
+      "owner_button|self_set": 1
+    },
+    "all_median_runs": 1.0,
+    "all_median_hours": 3.1550000000000002,
+    "all_within_1h": 18,
+    "all_le_3_runs": 32,
+    "cancelled_median_runs": 1,
+    "cancelled_median_hours": 4.01,
+    "cancelled_within_1h": 18,
+    "cancelled_le_3_runs": 30
+  },
+  "owner_work_engagement": {
+    "reply_linkage": {
+      "telegram_turns": 1946,
+      "owner_turns_with_reply_to": 1,
+      "owner_works_with_related_job": 523,
+      "owner_works_by_relation": {
+        "reference": 344,
+        "correction": 108,
+        "steer": 64,
+        "cancel": 7
+      }
+    },
+    "owner_work_rows_with_runs": 31,
+    "runs": 437,
+    "delivered_runs": 281,
+    "delivered_runs_owner_acted_on": 32,
+    "acts_by_kind": {
+      "linked_followup": 31,
+      "reaction_or_button": 2
+    },
+    "rows_with_delivered_runs": 22,
+    "rows_owner_acted_on_any_result": 12,
+    "delivered_runs_any_owner_message_in_chat_6h": 276,
+    "all_rows_delivered_runs_owner_acted_on": 44,
+    "all_rows_delivered_runs": 514
+  }
+}

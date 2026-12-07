@@ -61,11 +61,14 @@ def _effect(details):
     return False
 
 
-def load(path, *, start, end):
+def load(path, *, start, end, count_notified=False):
     """Rows, unattended runs (with provenance, group and outcome) and decision records of one period.
 
     ``commitment_replay`` keeps, skips or relabels these runs and measures them with ``summarize``,
-    so the replay and the live check share one definition.
+    so the replay and the live check share one definition. A ``when_needed`` run that judged the
+    owner should hear reaches them as a separate notification (``NOTIFY_KIND``), not as the run's
+    own delivery; ``count_notified`` counts that as delivered (#1619 round 2 correction). Every run
+    carries ``notified`` either way.
     """
     db = sqlite3.connect(f'file:{path}?mode=ro', uri=True)
     rows = {r['id']: dict(r) for r in _rows(db, 'SELECT * FROM preparations')}
@@ -86,6 +89,11 @@ def load(path, *, start, end):
     owner_groups = {group(i) for i, r in rows.items() if r.get('accepted_by') in prep.OWNER_ACCEPTED}
     jobs = _rows(db, "SELECT * FROM jobs WHERE request_key LIKE 'preparation:%' AND COALESCE(owner_typed,0)=0 "
                      "AND created>=? AND created<? ORDER BY created", start, end)
+    try:
+        notified = {n['job_id'] for n in _rows(db, "SELECT job_id FROM telegram_notifications WHERE kind=? AND state='sent'",
+                                                prep.NOTIFY_KIND)}
+    except sqlite3.OperationalError:
+        notified = set()
     events = collections.defaultdict(list)
     for e in _rows(db, 'SELECT job_id, tool, status, detail FROM tool_events WHERE created>=? AND created<?',
                    start - 86400, end + 86400):
@@ -111,7 +119,8 @@ def load(path, *, start, end):
         runs.append({'job_id': job['id'], 'row_id': rid, 'created': job['created'], 'channel': job.get('channel'),
                      'chat_id': job.get('chat_id'), 'group': g, 'accepted_by': accepted,
                      'self_set': accepted not in prep.OWNER_ACCEPTED, 'owner_root': g in owner_groups,
-                     'owner_row': accepted in prep.OWNER_ACCEPTED, 'delivered': job['delivery'] == 'sent',
+                     'owner_row': accepted in prep.OWNER_ACCEPTED, 'notified': job['id'] in notified,
+                     'delivered': job['delivery'] == 'sent' or (count_notified and job['id'] in notified),
                      'effect': _effect(e['detail'] for e in ev), 'failed': job['status'] in ('failed', 'error'),
                      'calls': calls, 'tokens': tokens, 'capped': any(e['tool'] == CALL_CAP_TOOL for e in ev)})
     try:

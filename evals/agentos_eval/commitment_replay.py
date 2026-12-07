@@ -277,21 +277,19 @@ def replay(loaded, ctx, policies, *, days):
     """Apply ``policies`` (list of (name, params)) in order; measure kept runs and the guard events."""
     runs = [dict(r) for r in loaded['runs']]
     links, root, ended_rows = {}, {}, None
-    if any(name == 'C3' for name, _ in policies):
-        links = versions(loaded, ctx)
+    versioners = [VERSIONERS[name] for name, _ in policies if name in VERSIONERS]
+    if versioners:
+        for versioner in versioners:
+            links.update(versioner(loaded, ctx))
         root = chain_roots(links)
         ended_rows, merged = c3_versions(loaded, links, root)
         for r in runs:
             r['group'] = merged.get(r['group'], r['group'])
     skipped = set()
     for name, params in policies:
-        kept = [r for r in runs if r['job_id'] not in skipped]
-        if name == 'C1':
-            skipped |= c1_quiet_backoff(kept, loaded, ctx, **params)
-        elif name == 'C2':
-            skipped |= c2_unacknowledged_pause(kept, loaded, ctx, **params)
-        elif name == 'C4':
-            skipped |= c4_call_cap(kept, loaded, ctx, cap=params['cap'])
+        if name in POLICIES:
+            kept = [r for r in runs if r['job_id'] not in skipped]
+            skipped |= POLICIES[name](kept, loaded, ctx, **params)
     guard = collections.Counter()
     chain = lambda rid: root.get(rid, rid)  # noqa: E731
     kept = [r for r in runs if r['job_id'] not in skipped]
@@ -313,6 +311,8 @@ def replay(loaded, ctx, policies, *, days):
             nxt['delivered'] = nxt['delivered'] or r['delivered']
             nxt['effect'] = nxt['effect'] or r['effect']
         fate = 'delayed' if delayed else 'lost'
+        if r['delivered'] and ctx.get('bound', {}).get(r['job_id']):
+            guard[f'acted_on_deliveries_{fate}'] += 1   # round 2: a result the owner acted on
         if r['delivered']:
             guard[f"{'owner_row' if r['owner_row'] else 'other_row'}_deliveries_{fate}"] += 1
         if r['effect']:
@@ -321,7 +321,9 @@ def replay(loaded, ctx, policies, *, days):
     owner_rows_kept = {r['row_id'] for r in kept if r['owner_row']}
     guard['owner_rows_silenced'] = len(owner_rows_ran - owner_rows_kept)
     guard['owner_row_delivered_runs'] = sum(r['delivered'] for r in runs if r['owner_row'])
-    if any(name == 'C3' for name, _ in policies):
+    if 'bound' in ctx:
+        guard['acted_on_delivered_runs'] = sum(1 for r in runs if r['delivered'] and ctx['bound'].get(r['job_id']))
+    if versioners:
         in_period = [r for r in links if loaded['start'] <= (loaded['rows'][r].get('created_at') or 0) < loaded['end']]
         guard['versioned_rows'] = len(in_period)
     guard['affected_runs'] = sum(1 for r in runs if r['job_id'] in skipped or r['row_id'] in root)
@@ -329,6 +331,11 @@ def replay(loaded, ctx, policies, *, days):
 
 
 # ---------------------------------------------------------------- tuning and the adoption rule
+
+#: Skip policies by candidate name, and the candidates that relabel rows as versions instead.
+POLICIES = {'C1': c1_quiet_backoff, 'C2': c2_unacknowledged_pause, 'C4': c4_call_cap}
+VERSIONERS = {'C3': versions}
+
 
 def relative(base, value):
     if base in (None, 0) or value is None:
@@ -348,6 +355,10 @@ def verdict(base, cand, guard, *, minimum_affected=20):
         'owner_deliveries_delayed_le_10pct': guard.get('owner_row_deliveries_delayed', 0) / delivered <= 0.10,
         'no_report_promise_skipped': guard.get('report_promises_skipped', 0) == 0,
     }
+    if 'acted_on_delivered_runs' in guard:
+        # Round 2 (pre-registered): a result the owner acted on is guarded like an owner row's delivery.
+        g['acted_on_deliveries_lost_le_2pct'] = (guard.get('acted_on_deliveries_lost', 0)
+                                                 / (guard['acted_on_delivered_runs'] or 1) <= 0.02)
     keeps_owner_decisions = guard.get('owner_rows_silenced', 0) == 0
     if guard.get('affected_runs', 0) < minimum_affected:
         result = 'insufficient'
