@@ -1659,8 +1659,30 @@ class PreparationsService:
             try:home=host_zone()[0]
             except LookupError:home=None  # an unset container UTC: the zone stays named, as before
         rows=sorted(rows,key=lambda row:row['due_at'])
-        return (msg('notice.preparation_scheduled')+'\n'+'\n'.join(service._redact_known_secrets(prep.proposal_summary(row,home,brief=False,compact=True)) for row in rows)
-                +'\n'+msg('notice.preparation_cancel_hint'))
+        # #1642: one entrusted line's day is often several rows (each row holds one time or rhythm). The owner
+        # reads it as one plan under the line's name, a line per step, and learns the button cancels all of them.
+        counts={}
+        for row in rows:
+            if row.get('line_id'):counts[row['line_id']]=counts.get(row['line_id'],0)+1
+        names={}
+        for line_id,count in counts.items():
+            brief=service.lines.readable(line_id) if count>1 else None
+            if brief:names[line_id]=el.line_name(brief,service._redact_known_secrets)
+        parts,shown=[],set()
+        for row in rows:
+            line_id=row.get('line_id')
+            if line_id not in names:
+                parts.append(service._redact_known_secrets(prep.proposal_summary(row,home,brief=False,compact=True)))
+                continue
+            if line_id in shown:continue
+            shown.add(line_id)
+            steps=[item for item in rows if item.get('line_id')==line_id]
+            parts.append('\n'.join([msg('notice.preparation_line_group',line=names[line_id],count=len(steps))]+[
+                service._redact_known_secrets(msg('notice.preparation_line_step',title=prep.owner_title(item),
+                                                  when=prep.schedule_text(item,home,compact=True))) for item in steps]))
+        hint=(msg('notice.preparation_cancel_hint_all',count=len(rows)) if len(rows)>1
+              else msg('notice.preparation_cancel_hint'))
+        return msg('notice.preparation_scheduled')+'\n'+'\n'.join(parts)+'\n'+hint
 
     def offered_proposals(self, notification):
         """The exact proposals a proposal message shows, or [] if they changed (#659).

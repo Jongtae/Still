@@ -1865,6 +1865,24 @@
   "ja": "取り消すには下のボタンを押すか、会話で伝えてください。",
   "zh": "要取消，请点下面的按钮，或直接告诉我。"
  },
+ "notice.preparation_cancel_hint_all": {
+  "ko": "아래 버튼은 위 일정 {count}개를 모두 취소해요. 하나만 바꾸거나 취소하려면 대화로 말해 주세요.",
+  "en": "The button below cancels all {count} of these. To change or cancel just one, tell me.",
+  "ja": "下のボタンは上の{count}件をすべて取り消します。一つだけ変える・取り消すときは会話で伝えてください。",
+  "zh": "下面的按钮会取消以上全部 {count} 项。只想修改或取消其中一项，请直接告诉我。"
+ },
+ "notice.preparation_line_group": {
+  "ko": "{line} — 이 일을 위한 일정 {count}개",
+  "en": "{line} — {count} scheduled steps for this work",
+  "ja": "{line} — この仕事のための予定 {count}件",
+  "zh": "{line} — 这件事的 {count} 个日程"
+ },
+ "notice.preparation_line_step": {
+  "ko": "· {title} — {when}",
+  "en": "· {title} — {when}",
+  "ja": "· {title} — {when}",
+  "zh": "· {title} — {when}"
+ },
  "notice.preparation_cancelled": {
   "ko": "예약을 취소했어요. 이미 실행 중인 작업은 그대로 끝나요.",
   "en": "Cancelled. A run already in progress still finishes.",
