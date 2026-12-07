@@ -199,7 +199,7 @@ class PreparationsService:
         check_args=None
         if has_check:
             if (kind!=prep.KIND_PREPARE or recurrence is not None or
-                    any(args.get(key) not in (None,'') for key in ('every_minutes','report_every_minutes'))):
+                    any(args.get(key) not in (None,'') for key in ('every_minutes','report_every_minutes','report_times'))):
                 raise prep.PreparationRefusal('invalid_check')
             check_args,interval=checks.parse_for_store(service.store,args['check'])
             until_at=prep.parse_due(args.get('until'),timezone,timezone,now)[0]
@@ -226,10 +226,12 @@ class PreparationsService:
         # Send already delivers each check, so an equal report interval adds nothing.
         if delivery=='send' and window and prep._whole_number(report_every_minutes)==window[0]//60:
             report_every_minutes=None
-        terms=prep.window_terms(window,recurrence,due_at,timezone,report_every_minutes,delivery_mode,requested_until)
+        terms=prep.window_terms(window,recurrence,due_at,timezone,report_every_minutes,delivery_mode,requested_until,
+                                report_times=args.get('report_times'))
         return {'kind':kind,'goal':goal,'title':title,'offer':offer,'due_at':due_at,'timezone':timezone,
                 'recurrence':recurrence,'window':window,'delivery_mode':delivery_mode,'window_terms':terms,
-                'report_every_minutes':report_every_minutes,'requested_until':requested_until,'check_args':check_args}
+                'report_every_minutes':report_every_minutes,'report_times':args.get('report_times'),
+                'requested_until':requested_until,'check_args':check_args}
 
     def preparation_channel(self, job, kind, delivery):
         """Where a preparation's results go (#306 review): the surface ``job`` came from, or kept in Still.
@@ -308,7 +310,7 @@ class PreparationsService:
             except prep.PreparationRefusal as exc:
                 # #785: the failure record keeps only bounded window arguments, never the brief or offer.
                 window_args={key:service._redact_known_secrets(str(args.get(key)))[:160]
-                             for key in ('every_minutes','until','max_runs','recurrence','due','report_every_minutes') if args.get(key) not in (None,'')}
+                             for key in ('every_minutes','until','max_runs','recurrence','due','report_every_minutes','report_times') if args.get(key) not in (None,'')}
                 detail=service._redact_known_secrets(str(exc))[:600]+' '+json.dumps(window_args,ensure_ascii=False)
                 raise not_run(ToolError(detail,exc.code)) from None
             kind,goal,title,offer=fields['kind'],fields['goal'],fields['title'],fields['offer']
@@ -468,7 +470,7 @@ class PreparationsService:
                                                  state=prep.STATE_SCHEDULED if accepted else prep.STATE_PROPOSED,
                                                  accepted_by=accepted_by,accepted_from=accepted_from,
                                                  window=window,delivery_mode=delivery_mode,title=title,offer=offer,
-                                                 report_every_minutes=fields['report_every_minutes'],line_id=line_id,
+                                                 report_every_minutes=fields['report_every_minutes'],report_times=fields['report_times'],line_id=line_id,
                                                  requested_until=fields['requested_until'],check=spec,db=db,replaces=replaces,
                                                  standing_end=standing_end)
                     # #574: another Work's identical proposal is this one; the owner's own Work accepts it.
@@ -546,6 +548,7 @@ class PreparationsService:
                                   covering_every_minutes=terms['covering_every_minutes'])
                 if terms.get('recurrence'):result['window_recurrence']=terms['recurrence']
                 if terms.get('report_seconds'):result['report_every_minutes']=terms['report_seconds']//60
+                if terms.get('report_times'):result['report_times']=terms['report_times']
             return result
         return schedule
 
@@ -595,7 +598,7 @@ class PreparationsService:
         wrong={} if args.get('kind')==prep.KIND_PREPARE else {'kind':args.get('kind')}
         if args.get('line') not in (None,'',line_id):wrong['line']=args.get('line')
         wrong.update({key:args[key] for key in
-                      ('recurrence','rrule','every_minutes','until','max_runs','report_every_minutes','replaces','check')
+                      ('recurrence','rrule','every_minutes','until','max_runs','report_every_minutes','report_times','replaces','check')
                       if args.get(key) not in (None,'')})
         return wrong
 
