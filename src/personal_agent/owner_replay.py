@@ -304,10 +304,10 @@ class OwnerReplay:
 
     def _correction(self, db, work_id):
         from .quickstart_store import forgotten_turn
-        row = db.execute(f"SELECT CASE WHEN {forgotten_turn('user', 'id')} THEN '' ELSE message END AS message FROM jobs "
+        row = db.execute(f"SELECT id,CASE WHEN {forgotten_turn('user', 'id')} THEN '' ELSE message END AS message FROM jobs "
                          "WHERE related_job_id=? AND id<>? AND relation_kind IN ('correction','retry') ORDER BY created LIMIT 1",
                          (work_id, work_id)).fetchone()
-        return (row['message'] or '') if row else ''
+        return ((row['message'] or ''), row['id']) if row else ('', None)
 
     def sources(self, candidate):
         """``{'misses': [...], 'kept': [...]}`` of eligible past Works, each ``{id, message, response, correction}``.
@@ -326,8 +326,9 @@ class OwnerReplay:
                 outcome, kinds = self._outcome(db, row)
                 is_miss = outcome in MISS_OUTCOMES
                 done = (outcome == 'done' and row['status'] == 'succeeded' and 'cancel' not in kinds)
+                correction = self._correction(db, row['id'])
                 item = {'id': row['id'], 'message': row['message'], 'response': row['response'] or '',
-                        'correction': self._correction(db, row['id'])}
+                        'correction': correction[0], 'correction_id': correction[1]}
                 if want == SPLIT_MISSES and is_miss and len(misses) < MISS_SOURCES and item['id'] not in {m['id'] for m in misses}:
                     misses.append(item)
                 elif want == SPLIT_KEPT and done and len(kept) < KEPT_SOURCES and item['id'] not in {m['id'] for m in misses}:

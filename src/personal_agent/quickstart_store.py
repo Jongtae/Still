@@ -3204,6 +3204,8 @@ class QuickStore:
         with self.db() as db:
             db.execute('BEGIN IMMEDIATE')
             running=[row['id'] for row in db.execute("SELECT id FROM jobs WHERE status='running'")]
+            # #1601: a replay belongs to the night runner that queued it, which a restart ends.
+            db.execute(f"UPDATE jobs SET status='cancelled',delivery='none' WHERE status='queued' AND channel=?",(REPLAY_CHANNEL,))
             replies=self.telegram.running_without_task_cards(db,tuple(reply_prefixes))
             resumes=[]
             if can_resume_checkpoint is not None:

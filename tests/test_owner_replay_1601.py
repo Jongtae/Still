@@ -565,6 +565,10 @@ def test_a_replay_work_through_the_executor_reads_refuses_writes_and_delivers_no
     assert service.test_model()['ok']
     ready[0] = True
     service.owner_model.set_controls({'replay': True})
+    service._owner_local_hour = lambda now: 2
+    with store.db() as db:
+        db.execute("INSERT INTO owner_model_upkeep(job_id,kind,state,created,claimed) VALUES ('a',?,?,?,?)",
+                   (om.KIND_REPLAY, om.STATE_CLAIMED, time.time(), time.time()))
     owner = past(store, 'what notes do I have', 'owner-earlier')
     service.conversation_focus.record(SimpleNamespace(intent='conversation'), owner)
     focus = service.conversation_focus.current().get('work_id')
@@ -597,8 +601,13 @@ def test_the_service_queues_claims_and_runs_one_night_on_the_judgment_route(tmp_
     service = AgentService(store)
     purposes = []
 
+    reads = {}
+
     def judge(context, proposition):
         purposes.append((context.purpose, context.facts.get('check')))
+        works = getattr(service._work_local, 'read_works', ())
+        for work in works:
+            reads.setdefault(work, set()).update(works)
         if context.purpose != om.REPLAY_GRADE_PURPOSE:
             return None
         return BinaryDecision(OUTCOME_DECIDED, 'good' in context.facts['new_answer'], fixture_confidence())
@@ -631,19 +640,29 @@ def test_the_service_queues_claims_and_runs_one_night_on_the_judgment_route(tmp_
     assert upkeep['calls'] == 1 + summary['judgments'], 'each judgment counts in the owner\'s daily calls'
     assert {purpose for purpose, _check in purposes} == {om.REPLAY_GRADE_PURPOSE}
     assert {check for _purpose, check in purposes} <= {'avoid', 'serve'}
+    assert m1 in reads and any(m1 in works for works in reads.values()), 'each grade is linked to the Works it read'
     last = service.owner_model.status()['replay_last_night']
     assert last['runs'] == summary['runs'] and last['cost_usd'] == pytest.approx(0.01 * summary['runs'])
 
 
-def test_a_replay_work_stops_when_the_owner_starts_a_work_or_switches_replay_off(tmp_path):
+def test_a_replay_work_stops_when_the_owner_starts_a_work_or_switches_replay_off(tmp_path, monkeypatch):
     from personal_agent.quickstart_service import AgentService
     store = QuickStore(tmp_path / 'state')
     service = AgentService(store)
+    hour = [2]
+    monkeypatch.setattr(service, '_owner_local_hour', lambda now: hour[0])
     service.owner_model.set_controls({'replay': True})
     work = store.enqueue('compare offers', replay.replay_key('c1', 0), replay.CHANNEL, None)
     with store.db() as db:
         db.execute("UPDATE jobs SET status='running' WHERE id=?", (work,))
+    assert service.work_stopped(work), 'with no night in flight a replay never runs on its own'
+    with store.db() as db:
+        db.execute("INSERT INTO owner_model_upkeep(job_id,kind,state,created,claimed) VALUES ('a',?,?,?,?)",
+                   (om.KIND_REPLAY, om.STATE_CLAIMED, time.time(), time.time()))
     assert not service.work_stopped(work)
+    hour[0] = 9
+    assert service.work_stopped(work), 'never outside the night hours'
+    hour[0] = 2
     owner = store.enqueue('hello', 'owner-now', owner_typed=True)
     assert service.work_stopped(work), 'an owner Work ends the night at the next step'
     with store.db() as db:
@@ -651,3 +670,31 @@ def test_a_replay_work_stops_when_the_owner_starts_a_work_or_switches_replay_off
     assert not service.work_stopped(work)
     service.owner_model.set_controls({'replay': False})
     assert service.work_stopped(work)
+
+
+def test_a_restart_cancels_queued_replays_and_replay_code_runs_keep_no_state(store):
+    queued = store.enqueue('compare offers', replay.replay_key('c1', 0), replay.CHANNEL, None)
+    owner = store.enqueue('compare offers', 'owner-queued', owner_typed=True)
+    store.recover()
+    assert store.job(queued)['status'] == 'cancelled' and store.job(owner)['status'] == 'queued'
+    work = store.enqueue('compare offers', replay.replay_key('c1', 1), replay.CHANNEL, None)
+    assert Capabilities(store, None, {}, '', work, lambda *a: None).code_runner().persist_states is False
+    assert Capabilities(store, None, {}, '', owner, lambda *a: None).code_runner().persist_states is True
+
+
+def test_replay_grading_text_is_redacted_whole_before_it_is_cut():
+    from personal_agent.conversation_handoff import ConversationJudgments
+    seen = {}
+
+    class Engine:
+        def judge(self, context, proposition):
+            seen.update(context.facts)
+            return None
+    secret = 'SECRET-VALUE-0123456789'
+    judgments = ConversationJudgments(Engine(), redactor=lambda text: text.replace(secret, '[redacted]'))
+    long = 'x' * (om.REPLAY_GRADE_CHARS - 5) + secret
+    try:
+        judgments.replay_grade(long, long, '', 'answer', kept=False)
+    except Exception:
+        pass
+    assert seen and all(secret[:5] not in value for value in seen.values())

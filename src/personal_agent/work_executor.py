@@ -688,7 +688,7 @@ class WorkExecutor:
                        if service.resume_index and previous_focus else ())
         parked=tuple(dict.fromkeys(row['connector_id'] for row in focused_waits))
         if parked and not answered \
-                and not replayed and not owner_command and not service._answered_before(job['id']) \
+                and not replayed and not is_replay(job) and not owner_command and not service._answered_before(job['id']) \
                 and service.decision_judge.parked_work_withdrawn(run.prompt,parked).outcome==JUDGMENT_YES:
             dropped=service.resume_index.supersede(owner_id=run.connector_owner,work_id=previous_focus)
             service.cancel_superseded_work(dropped)

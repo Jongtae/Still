@@ -4536,10 +4536,12 @@ class Capabilities:
   if getattr(self,'_code_runner',None) is None:
    from .code_run import CodeRunner
    # #1456: the same per-action approval surface api_request uses; a state-changing request waits for it.
+   # #1601: a replay's code runs are scratch: no saved session or token state is written back.
    self._code_runner=CodeRunner(self.store,self.job_id,interrupted=getattr(self,'interrupted',None),
                                 approvals=getattr(self,'browser_approvals',None),
                                 download_budget=None if self.readonly or self.delegated else self.budget,
                                 reconcile=getattr(self.judgments,'effect_reconciled',None))
+   if self.replay:self._code_runner.persist_states=False
   return self._code_runner
  def offered_tools(self):
   """Allowed tool ids minus the browser tools when no profile is registered (#656)

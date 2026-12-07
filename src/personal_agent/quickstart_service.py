@@ -1877,7 +1877,12 @@ class AgentService:
         if not is_replay(job):return False
         settings=self.owner_model.settings()
         if not (settings['enabled'] and settings['replay']):return True
+        if self._owner_local_hour(self.owner_model.clock()) not in om.DREAM_NIGHT_HOURS:return True
         with self.store.db() as db:
+            # Only while its night is in flight: a replay left over from a stopped runner never runs on its own.
+            if not db.execute('SELECT 1 FROM owner_model_upkeep WHERE kind=? AND state=? LIMIT 1',
+                              (om.KIND_REPLAY,om.STATE_CLAIMED)).fetchone():
+                return True
             return db.execute(f"SELECT 1 FROM jobs WHERE owner_typed=1 AND status IN {ws.sql_in(ws.ACTIVE)} LIMIT 1").fetchone() is not None
 
     def _replay_cancelled(self, deadline):
@@ -1959,8 +1964,11 @@ class AgentService:
         def judge(source,response,split):
             if upkeep.allowance(upkeep.clock())[0]<1 or cancelled():return None,False
             self.current_work_id=anchor
-            verdict,decision=judgments.replay_grade(source['message'],source['response'],source['correction'],response,
-                                                    kept=split=='kept',work_id=anchor,cancelled=cancelled)
+            # The grade reads the source request, its answer and the owner's follow-up: each of those Works'
+            # information-use records names the call (#818), not only the anchor's.
+            with self.judgments_read([source['id'],source.get('correction_id')]):
+                verdict,decision=judgments.replay_grade(source['message'],source['response'],source['correction'],response,
+                                                        kept=split=='kept',work_id=anchor,cancelled=cancelled)
             sent=om.call_sent(decision)
             if sent:
                 calls[0]+=1

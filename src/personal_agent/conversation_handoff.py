@@ -1362,7 +1362,8 @@ class ConversationJudgments:
         """#1601: ``(judgment, decision)``: does a replay's new answer avoid the earlier shortfall
         (``kept`` False) or serve the request at least as well as the earlier answer did (``kept`` True)?"""
         from .owner_model import REPLAY_GRADE_CHARS, REPLAY_GRADE_PURPOSE, REPLAY_GRADE_QUESTION
-        cut = lambda text: str(text or '')[:REPLAY_GRADE_CHARS]
+        # Redacted whole before it is cut, so a cut never splits a stored secret out of recognition.
+        cut = lambda text: self.redact(str(text or ''))[:REPLAY_GRADE_CHARS]
         context = self._context(REPLAY_GRADE_PURPOSE, {
             'request': cut(request), 'earlier_answer': cut(earlier_answer), 'owner_followup': cut(followup),
             'new_answer': cut(new_answer), 'check': 'serve' if kept else 'avoid'},
