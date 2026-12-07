@@ -1,0 +1,202 @@
+"""#1639 spike: one standing intent = one resumed engine session (setting ``engine_session_mode``, default off).
+
+Real store, fake clock, injected engine turns: no CLI, model, Telegram or network is contacted.
+"""
+import json
+import tempfile
+import unittest
+import uuid
+from pathlib import Path
+from types import SimpleNamespace
+
+from personal_agent import engine_sessions as es
+from personal_agent import preparations as prep
+from personal_agent.bounded_execution import BoundedExecutionAdapter, ExecutionError, ExecutionResult
+from personal_agent.quickstart_store import QuickStore
+
+START = 1_900_000_000.0
+
+
+class Base(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.store = QuickStore(Path(tmp.name))
+        self.now = START
+        self.preparations = prep.Preparations(self.store, clock=lambda: self.now)
+
+    def events(self, job_id=None):
+        with self.store.db() as db:
+            rows = db.execute("SELECT job_id,status,detail FROM tool_events WHERE tool='engine_session' ORDER BY id").fetchall()
+        return [(r['job_id'], r['status'], json.loads(r['detail'])) for r in rows if job_id in (None, r['job_id'])]
+
+    def window_row(self, every=300, accepted_by=prep.ACCEPTED_OWNER_WORK, line_id=None):
+        return self.preparations.create(kind='prepare', goal='확인 방법 A', due_at=self.now + every, timezone='Asia/Seoul',
+                                        recurrence=None, channel='web', created_from='w-setup',
+                                        state=prep.STATE_SCHEDULED, accepted_by=accepted_by,
+                                        window=(every, self.now + 2100, 8), line_id=line_id)
+
+
+class SettingTests(Base):
+    def test_off_by_default_and_only_true_turns_it_on(self):
+        self.assertFalse(es.enabled(self.store))
+        for value in (1, 'true', 'on', {}, None):
+            self.store.put(es.SETTING, value)
+            self.assertFalse(es.enabled(self.store), value)
+        self.store.put(es.SETTING, True)
+        self.assertTrue(es.enabled(self.store))
+
+    def test_no_handle_when_off_or_not_a_preparation_run(self):
+        row = self.window_row()
+        job = {'id': 'w1', 'request_key': prep.request_key(row['id'], row['due_at'])}
+        self.assertIsNone(es.for_work(self.store, job, self.preparations))  # setting off: product path
+        self.store.put(es.SETTING, True)
+        self.assertIsNone(es.for_work(self.store, {'id': 'w2', 'request_key': 'owner:abc'}, self.preparations))
+        handle = es.for_work(self.store, job, self.preparations)
+        self.assertEqual(handle.key, 'row:' + row['id'])
+        self.assertEqual(es.intent_key({'id': 'r', 'line_id': 'L1'}), 'line:L1')
+
+
+class RecordTests(Base):
+    def test_record_keeps_ids_and_counts_only_and_bounds_growth(self):
+        handle = es.EngineSession(self.store, 'line:L1', 'w1', clock=lambda: self.now)
+        self.assertIsNone(handle.stored_id('codex'))
+        sid = str(uuid.uuid4())
+        self.assertEqual(handle.remember('codex', sid, resumed=False), 1)
+        self.assertEqual(handle.remember('codex', sid, resumed=True), 2)
+        self.assertEqual(handle.stored_id('codex'), sid)
+        record = self.store.config(es.RECORD_PREFIX + 'line:L1')
+        self.assertEqual(set(record['codex']), {'id', 'wakes', 'updated'})  # no authority, standing or budget
+        self.store.put(es.RECORD_PREFIX + 'line:L1', {'codex': {'id': sid, 'wakes': es.MAX_WAKES}})
+        self.assertIsNone(handle.stored_id('codex'))  # grown past the bound: a fresh session
+        self.store.put(es.RECORD_PREFIX + 'line:L1', {'codex': {'id': 'not-a-uuid', 'wakes': 1}})
+        self.assertIsNone(handle.stored_id('codex'))
+        handle.forget('codex')
+        self.assertEqual(self.store.config(es.RECORD_PREFIX + 'line:L1'), {})
+
+    def test_invalid_key_refused(self):
+        with self.assertRaises(ValueError):
+            es.EngineSession(self.store, '../x', 'w1')
+
+    def test_claude_argv(self):
+        sid = str(uuid.uuid4())
+        argv = ['claude', '-p', '--input-format', 'stream-json', '--allowedTools', 'a']
+        self.assertEqual(es.claude_session_argv(argv, sid, resume=False)[1:4], ['-p', '--session-id', sid])
+        self.assertEqual(es.claude_session_argv(argv, sid, resume=True)[1:4], ['-p', '--resume', sid])
+        self.assertEqual(es.claude_session_argv(argv, sid, resume=True)[-2:], ['--allowedTools', 'a'])
+        with self.assertRaises(ValueError):
+            es.claude_session_argv([*argv, '--no-session-persistence'], sid, resume=True)
+
+    def test_resume_prompt_carries_only_new_facts(self):
+        text = es.resume_prompt({'request': 'run 3 of the watch', 'conversation': [{'role': 'user', 'content': 'OLD'}],
+                                 'profile': 'PROFILE', 'instructions': 'INSTR'})
+        self.assertIn('run 3 of the watch', text)
+        for old in ('OLD', 'PROFILE', 'INSTR'):
+            self.assertNotIn(old, text)
+
+
+class FallbackAdapter(BoundedExecutionAdapter):
+    """``_execute_turn`` replaced by a script; ``execute``'s fallback logic is the real one."""
+
+    def __init__(self, script):
+        super().__init__()
+        self.script, self.seen = list(script), []
+
+    def _execute_turn(self, engine_id, prompt, tools, **_kw):
+        handle = self._engine_session(engine_id, tools, None)
+        self.seen.append(None if handle is None else handle.stored_id(engine_id))
+        if handle is not None:
+            handle.mode = 'resumed' if handle.stored_id(engine_id) else 'started'
+        step = self.script.pop(0)
+        if isinstance(step, Exception):
+            raise step
+        return ExecutionResult('ok', engine_id, 0, {})
+
+
+class FallbackTests(Base):
+    def tools(self, handle):
+        return SimpleNamespace(engine_session=handle, PROFILE='trusted-local')
+
+    def resumed_handle(self):
+        handle = es.EngineSession(self.store, 'row:r1', 'w9', clock=lambda: self.now)
+        handle.remember('codex', str(uuid.uuid4()), resumed=False)
+        return handle
+
+    def test_resume_failure_before_tool_calls_runs_cold_once_and_is_recorded(self):
+        handle = self.resumed_handle()
+        adapter = FallbackAdapter([ExecutionError('no such session', failure_class='engine-error'), 'ok'])
+        tools = self.tools(handle)
+        result = adapter.execute('codex', 'p', tools)
+        self.assertEqual(result.content, 'ok')
+        self.assertIsNotNone(adapter.seen[0])
+        self.assertIsNone(adapter.seen[1])  # the second run had no session: the cold product path
+        self.assertFalse(tools.engine_session_cold)
+        self.assertEqual([s for _j, s, _d in self.events('w9')], ['resume_failed', 'cold_fallback'])
+        self.assertIsNone(handle.stored_id('codex'))
+
+    def test_no_fallback_after_tool_calls_or_for_limits(self):
+        for error in (ExecutionError('x', failure_class='engine-error', meta={'cli_tool_calls': 2}),
+                      ExecutionError('limit', failure_class='usage-limit'),
+                      ExecutionError('stop', failure_class='stopped')):
+            handle = self.resumed_handle()
+            adapter = FallbackAdapter([error, 'ok'])
+            with self.assertRaises(ExecutionError):
+                adapter.execute('codex', 'p', self.tools(handle))
+            self.assertEqual(len(adapter.seen), 1)  # never run twice: no duplicate effects
+
+    def test_setting_off_is_the_old_path(self):
+        adapter = FallbackAdapter([ExecutionError('x', failure_class='engine-error')])
+        with self.assertRaises(ExecutionError):
+            adapter.execute('codex', 'p', SimpleNamespace(PROFILE='trusted-local'))
+        self.assertEqual(adapter.seen, [None])
+        self.assertEqual(self.events(), [])
+
+    def test_session_only_on_plain_trusted_local_turns(self):
+        handle = self.resumed_handle()
+        pick = BoundedExecutionAdapter._engine_session
+        self.assertIs(pick('codex', self.tools(handle), None), handle)
+        self.assertIsNone(pick('codex', self.tools(handle), [{'data': b''}]))
+        self.assertIsNone(pick('grok', self.tools(handle), None))
+        self.assertIsNone(pick('codex', SimpleNamespace(engine_session=handle, PROFILE='strict-isolated'), None))
+        self.assertIsNone(pick('codex', SimpleNamespace(engine_session=handle, PROFILE='trusted-local',
+                                                         ai_connections=True), None))
+        self.assertIsNone(pick('codex', SimpleNamespace(engine_session=object(), PROFILE='trusted-local'), None))
+
+
+class SteerInPlaceTests(Base):
+    def steer(self, target, **over):
+        args = dict(kind='prepare', goal='확인 방법 B', title=None, offer=None, recurrence=None,
+                    window=(target['every_seconds'], target['until_at'], 8), check=None, job_id='w-steer', now=self.now)
+        args.update(over)
+        with self.store.db() as db:
+            db.execute('BEGIN IMMEDIATE')
+            return es.steer_in_place(self.store, db, target, **args)
+
+    def test_off_keeps_the_replacement_path(self):
+        self.assertIsNone(self.steer(self.window_row()))
+
+    def test_same_schedule_changes_the_row_and_keeps_its_standing(self):
+        self.store.put(es.SETTING, True)
+        row = self.window_row(accepted_by=prep.ACCEPTED_OWNER_WORK)
+        changed = self.steer(row)
+        self.assertEqual(changed['id'], row['id'])
+        self.assertEqual(changed['goal_text'], '확인 방법 B')
+        for key in ('accepted_by', 'accepted_from', 'standing_end', 'state', 'every_seconds', 'until_at'):
+            self.assertEqual(changed[key], row[key], key)
+        self.assertEqual([s for _j, s, _d in self.events('w-steer')], ['steered'])
+        with self.store.db() as db:
+            self.assertEqual(db.execute('SELECT count(*) FROM preparations').fetchone()[0], 1)
+
+    def test_other_schedule_kind_or_check_takes_the_replacement_path(self):
+        self.store.put(es.SETTING, True)
+        row = self.window_row()
+        self.assertIsNone(self.steer(row, window=(600, row['until_at'], 8)))
+        self.assertIsNone(self.steer(row, window=(300, row['until_at'] + 3600, 8)))
+        self.assertIsNone(self.steer(row, kind='reminder'))
+        self.assertIsNone(self.steer(row, check={'digest': 'x'}))
+        self.assertIsNone(self.steer(row, window=None))
+        self.assertEqual(self.preparations.get(row['id'])['goal_text'], '확인 방법 A')
+
+
+if __name__ == '__main__':
+    unittest.main()

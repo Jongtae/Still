@@ -1,0 +1,192 @@
+"""#1639 spike: one standing intent = one resumed engine session (setting ``engine_session_mode``, default OFF).
+
+With the setting off nothing here is used and every turn takes the product path unchanged.  With it on, the
+engine turn of an unattended preparation run resumes one engine session kept per standing intent (the row's
+entrusted line, else the row itself) with only the new facts, instead of a cold turn that rebuilds the whole
+context.  Adopted from the engines' own continuation: Codex ``codex exec resume <id>`` and Claude Code
+``--session-id`` / ``--resume <id>`` (each CLI's ``--help`` is authoritative).
+
+Still keeps everything an engine session must not own: each wake is its own Work with its own bridge, Grants,
+payment standing and budget, decided per wake by Still; the stored session record holds only the engine's
+session id and counters, never authority.  A resume that fails before any tool call falls back to the cold
+path once and is recorded (``engine_session`` tool events).
+"""
+
+import hashlib
+import json
+import re
+import time
+import uuid
+from pathlib import Path
+
+#: The setting (a store config key).  Absent or false: off, the product path.
+SETTING = 'engine_session_mode'
+#: Store config prefix of one intent's session record.
+RECORD_PREFIX = 'engine_session:'
+#: The tool event of each session step (content-free facts).
+EVENT_TOOL = 'engine_session'
+ENGINES = ('codex', 'claude-code')
+#: A resumed session that has grown past this many wakes starts cold again (a crude compaction bound).
+MAX_WAKES = 48
+_KEY = re.compile(r'^(?:line|row):[A-Za-z0-9_.:-]{1,160}$')
+
+
+def enabled(store):
+    """Whether the spike setting is on.  Any read failure is off."""
+    try:
+        return store.config(SETTING, False) is True
+    except Exception:
+        return False
+
+
+def intent_key(row):
+    """The standing intent a preparation row serves: its entrusted line, else the row itself."""
+    if not isinstance(row, dict) or not row.get('id'):
+        return None
+    return f"line:{row['line_id']}" if row.get('line_id') else f"row:{row['id']}"
+
+
+class EngineSession:
+    """One wake's handle on its intent's engine session (set on the turn's tool facade)."""
+
+    def __init__(self, store, key, job_id, clock=time.time):
+        if not isinstance(key, str) or not _KEY.match(key):
+            raise ValueError('invalid intent key')
+        self.store, self.key, self.job_id, self.clock = store, key, job_id, clock
+        #: Set by the adapter for this wake: 'resumed', 'started' or None (cold, not kept).
+        self.mode = None
+
+    @property
+    def digest(self):
+        return hashlib.sha256(self.key.encode()).hexdigest()[:24]
+
+    def _record(self):
+        value = self.store.config(RECORD_PREFIX + self.key, {}) or {}
+        return value if isinstance(value, dict) else {}
+
+    def stored_id(self, engine_id):
+        """The session id kept for this engine, or None (absent, malformed or grown past ``MAX_WAKES``)."""
+        entry = self._record().get(engine_id)
+        if not isinstance(entry, dict):
+            return None
+        try:
+            value = str(uuid.UUID(str(entry.get('id'))))
+        except (ValueError, TypeError):
+            return None
+        if type(entry.get('wakes')) is not int or entry['wakes'] >= MAX_WAKES:
+            return None
+        return value
+
+    def remember(self, engine_id, session_id, *, resumed):
+        """Keep the engine's session id after a turn that ran in it (ids and counters only)."""
+        session_id = str(uuid.UUID(str(session_id)))
+        record = self._record()
+        entry = record.get(engine_id) if isinstance(record.get(engine_id), dict) else {}
+        wakes = (entry.get('wakes', 0) + 1) if resumed and entry.get('id') == session_id else 1
+        record[engine_id] = {'id': session_id, 'wakes': wakes, 'updated': self.clock()}
+        self.store.put(RECORD_PREFIX + self.key, record)
+        return wakes
+
+    def forget(self, engine_id):
+        record = self._record()
+        if engine_id in record:
+            record.pop(engine_id)
+            self.store.put(RECORD_PREFIX + self.key, record)
+
+    def home(self, engine_id):
+        """The durable folder of this intent's engine session (outlives the turn's own folder)."""
+        if engine_id not in ENGINES:
+            raise ValueError('unsupported engine')
+        folder = Path(self.store.root) / 'private' / 'engine-sessions' / self.digest / engine_id
+        folder.mkdir(parents=True, exist_ok=True, mode=0o700)
+        return folder
+
+    def event(self, status, **facts):
+        """One content-free ``engine_session`` tool event on this wake's Work."""
+        detail = {'intent': self.digest, **{k: v for k, v in facts.items() if isinstance(v, (str, int, float, bool))}}
+        try:
+            with self.store.db() as db:
+                self.store.require_read_checkpoint_writer(db)
+                db.execute('INSERT INTO tool_events(job_id,tool,status,detail,created) VALUES (?,?,?,?,?)',
+                           (self.job_id, EVENT_TOOL, status, json.dumps(detail), self.clock()))
+        except Exception:
+            pass
+
+
+def for_work(store, job, preparations):
+    """The ``EngineSession`` of an unattended preparation run when the setting is on, else None."""
+    if not enabled(store) or not isinstance(job, dict):
+        return None
+    from . import preparations as prep
+    preparation_id = prep.preparation_of(job.get('request_key'))
+    if not preparation_id:
+        return None
+    row = preparations.get(preparation_id)
+    key = intent_key(row)
+    return EngineSession(store, key, job['id']) if key else None
+
+
+def resume_prompt(context):
+    """The prompt of a resumed wake: only what is new since the session's last turn.
+
+    The session already holds the standing instructions, the conversation it started from and its own earlier
+    turns; the wake brings the current context (time) and the current request (this run's goal, run facts,
+    line input and any owner correction), nothing rebuilt.
+    """
+    from .agent_runtime import current_context_section
+    parts = ['# New wake of the same standing work\nThis is a new scheduled run of the work you set up earlier in '
+             'this session. Use the facts below; earlier turns of this session are your own history. Authority, '
+             'payment and budgets for this run are decided by Still for this run only.']
+    if context.get('current_context'):
+        parts.append(current_context_section(context))
+    parts.append('# Current request\n' + context['request'])
+    return '\n\n'.join(parts)
+
+
+def claude_session_argv(argv, session_id, *, resume):
+    """Claude Code: name the session on a fresh wake (``--session-id``), resume it on a later one (``--resume``)."""
+    session_id = str(uuid.UUID(str(session_id)))
+    if not argv or '-p' not in argv or '--no-session-persistence' in argv:
+        raise ValueError('not a persistent Claude Code print argv')
+    at = argv.index('-p') + 1
+    return [*argv[:at], *(('--resume', session_id) if resume else ('--session-id', session_id)), *argv[at:]]
+
+
+#: How far a restated window end may move and still be the same schedule (seconds).
+SAME_END_SECONDS = 180
+
+
+def steer_in_place(store, db, target, *, kind, goal, title, offer, recurrence, window, check, job_id, now):
+    """An owner correction of an active recurring row, applied to that row instead of a replacement row.
+
+    Only with the setting on, for the same kind and the same schedule (recurrence, cadence and window end), with
+    no condition check on either side and not a line piece.  The row keeps its own standing (``accepted_by``,
+    ``accepted_from``, ``standing_end`` are not touched, so a correction never raises it); its goal text changes,
+    so the next wake carries the correction into the same engine session.  Returns the updated row, or None for
+    the ordinary replacement path.  Runs inside the caller's write transaction (``db``).
+    """
+    from . import preparations as prep
+    if not enabled(store) or not isinstance(target, dict) or check is not None or target.get('check_spec'):
+        return None
+    if target.get('state') != prep.STATE_SCHEDULED or target.get('kind') != kind or target.get('piece_of'):
+        return None
+    if (target.get('recurrence') or None) != (prep.RECURRENCE_WINDOW if window is not None else recurrence or None):
+        return None
+    if window is None or target.get('every_seconds') is None:
+        if window is not None or target.get('every_seconds') is not None or not recurrence:
+            return None  # a one-shot row is replaced as before
+    else:
+        every, until, _runs = window
+        if (int(target['every_seconds']) != int(every)
+                or abs(float(target.get('until_at') or 0) - float(until)) > SAME_END_SECONDS):
+            return None
+    db.execute('UPDATE preparations SET goal_text=?,title_text=?,offer_text=?,updated_at=? WHERE id=? AND state=?',
+               (goal, title, offer, now, target['id'], prep.STATE_SCHEDULED))
+    row = db.execute('SELECT * FROM preparations WHERE id=?', (target['id'],)).fetchone()
+    if row is None:
+        return None
+    row = dict(row)
+    digest = hashlib.sha256(intent_key(row).encode()).hexdigest()[:24]
+    db.execute('INSERT INTO tool_events(job_id,tool,status,detail,created) VALUES (?,?,?,?,?)',
+               (job_id, EVENT_TOOL, 'steered', json.dumps({'intent': digest, 'preparation_id': row['id']}), now))
+    return row

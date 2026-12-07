@@ -25,6 +25,7 @@ import sys
 import tempfile
 import time
 import threading
+import uuid
 
 from . import owner_mcp
 from . import work_mode
@@ -4107,7 +4108,85 @@ class BoundedExecutionAdapter:
             raise ExecutionError('엔진 응답에 최종 텍스트 결과가 없습니다.')
         return content[:24_000]
 
+    #: #1639: failures after which a failed resume is not run again cold (the Work's own end, the owner's stop,
+    #: the engine's limits).
+    SESSION_NO_FALLBACK = frozenset({'stopped', 'usage-limit', 'deadline_exceeded', 'timeout', 'auth',
+                                     'run_superseded', 'budget_unavailable', STALLED, WORK_MODE_INTERRUPT})
+
+    @staticmethod
+    def _engine_session(engine_id, tools, images):
+        """#1639 spike: the wake's ``EngineSession`` when this turn can keep one, else None (the product path).
+
+        Only a trusted-local subscription turn of Codex or Claude Code on the CLI path, with text input, no owner
+        AI connections and no peer relay; the session handle comes from the service only for an unattended
+        preparation run with the setting on.
+        """
+        handle = getattr(tools, 'engine_session', None)
+        if handle is None or getattr(tools, 'engine_session_cold', False):
+            return None
+        from .engine_sessions import ENGINES, EngineSession
+        if (not isinstance(handle, EngineSession) or engine_id not in ENGINES or images
+                or getattr(tools, 'PROFILE', BOUNDED_PROFILE) != BOUNDED_PROFILE or getattr(tools, 'peer_work', False)
+                or getattr(tools, 'cloud_profile', None) is not None or getattr(tools, 'ai_connections', False)):
+            return None
+        return handle
+
+    def _session_launch(self, handle, engine_id, argv, prompt, env, resume_id):
+        """#1639: this wake's argv, working folder and session id in the intent's durable session folder."""
+        from .engine_sessions import claude_session_argv
+        folder = handle.home(engine_id)
+        handle.mode = 'resumed' if resume_id else 'started'
+        if engine_id == 'codex':
+            from .engine_session_codex import prepare_home, session_argv
+            env['CODEX_HOME'] = str(prepare_home(folder / 'codex-home', self._login_profile()))
+            return session_argv(argv, prompt, resume_id), None, resume_id
+        # Claude Code keeps a session under HOME, by working folder: both stay the same for the intent.
+        home, work = folder / 'home', folder / 'work'
+        for path in (home, work):
+            path.mkdir(parents=True, exist_ok=True, mode=0o700)
+        env['HOME'] = str(home)
+        kept = resume_id or str(uuid.uuid4())
+        return claude_session_argv(argv, kept, resume=bool(resume_id)), str(work), kept
+
+    @staticmethod
+    def _session_kept(handle, engine_id, stdout, kept_id, resume_id):
+        """#1639: keep the session id the engine ran this wake in, and record the step (ids and counts only)."""
+        if engine_id == 'codex':
+            from .engine_session_codex import thread_id
+            kept_id = resume_id or thread_id(stdout or '')
+        if not kept_id:
+            handle.event('not_kept', engine=engine_id)
+            return
+        wakes = handle.remember(engine_id, kept_id, resumed=bool(resume_id))
+        handle.event('resumed' if resume_id else 'started', engine=engine_id, wakes=wakes)
+
     def execute(self, engine_id, prompt, tools, *, context=None, model=None, images=None, effort=None):
+        """#1639 spike: a resumed engine session that failed before any tool call runs once more cold.
+
+        Without a session handle (the setting off, the product default) this is ``_execute_turn`` unchanged.
+        """
+        handle = getattr(tools, 'engine_session', None)
+        try:
+            return self._execute_turn(engine_id, prompt, tools, context=context, model=model, images=images,
+                                      effort=effort)
+        except ExecutionError as exc:
+            meta = exc.meta if isinstance(exc.meta, dict) else {}
+            if (handle is None or getattr(handle, 'mode', None) != 'resumed'
+                    or exc.failure_class in self.SESSION_NO_FALLBACK or meta.get('cli_tool_calls')):
+                raise
+            handle.event('resume_failed', engine=engine_id, failure=str(exc.failure_class or 'unknown')[:40])
+            handle.forget(engine_id)
+            handle.mode = None
+            tools.engine_session_cold = True
+        try:
+            result = self._execute_turn(engine_id, prompt, tools, context=context, model=model, images=images,
+                                        effort=effort)
+        finally:
+            tools.engine_session_cold = False
+        handle.event('cold_fallback', engine=engine_id)
+        return result
+
+    def _execute_turn(self, engine_id, prompt, tools, *, context=None, model=None, images=None, effort=None):
         """Run one CLI turn; a failure before the CLI was launched carries ``NOT_LAUNCHED`` (#808).
 
         #1554: an ACP adapter turn refused before any prompt was sent, for a cause of the adapter itself
@@ -4601,12 +4680,21 @@ class BoundedExecutionAdapter:
     def _execute(self, engine_id, prompt, tools, launch, *, context=None, model=None, images=None, effort=None,
                  transport=None):
         instructions = ''
+        # #1639 spike: this wake's engine session (setting engine_session_mode; None leaves the product path).
+        engine_session = self._engine_session(engine_id, tools, images)
+        resume_id = engine_session.stored_id(engine_id) if engine_session is not None else None
         if context and engine_id in ('claude-code', 'codex'):
             # Standing instructions use each CLI's supported instruction channel;
             # owner data and the request stay in the prompt.
             from .agent_runtime import render_turn_prompt
             instructions = context['instructions']
             prompt = render_turn_prompt(context, include_instructions=False)
+            if resume_id:
+                # A resumed session already holds everything else; the wake brings only the new facts.
+                from .engine_sessions import resume_prompt
+                prompt = resume_prompt(context)
+        elif resume_id:
+            resume_id = None  # no context to cut down: a fresh session for this wake
         if not isinstance(prompt, str) or not prompt.strip() or len(prompt.encode()) > MAX_PROMPT_BYTES:
             raise ExecutionError('요청은 비어 있지 않은 48KB 이하의 텍스트여야 합니다.')
         binaries = {'codex': 'codex', 'claude-code': 'claude', **{name: spec['binary'] for name, spec in ACP_ENGINES.items()}}
@@ -4681,7 +4769,7 @@ class BoundedExecutionAdapter:
             # so does a turn that fell back (``transport='cli'``).
             acp = (engine_id in ACP_ADAPTERS and transport != 'cli' and getattr(tools, 'engine_transport', None) == 'acp'
                    and profile == BOUNDED_PROFILE and not peer_work and cloud is None and not image_paths
-                   and not getattr(tools, 'ai_connections', False))
+                   and not getattr(tools, 'ai_connections', False) and engine_session is None)
             session_route = engine_id == 'claude-code' and profile != STRICT_PROFILE and not acp
             session_identity = self._session_identity(engine_id, binary) if session_route else None
             session = launch['session'] = (self.steer_session(prompt, tools.capabilities)
@@ -4824,6 +4912,9 @@ class BoundedExecutionAdapter:
                                 cloud=cloud, **({'peer_tools': [row['name'] for row in tools.definitions()]} if peer_work else {}))
             if session_route and session is None:
                 argv = self._plain_claude_argv(argv, prompt)
+            session_cwd = None
+            if engine_session is not None:
+                argv, session_cwd, kept_id = self._session_launch(engine_session, engine_id, argv, prompt, env, resume_id)
             run_meta = {'argv': display_argv(argv, prompt, instructions), 'requested_model': model or None,
                         'requested_effort': effort or None, **(cloud.record() if cloud else {})}
             # #211: the last check before launch; a spent daily cap launches nothing.  A Work turn the
@@ -4856,10 +4947,10 @@ class BoundedExecutionAdapter:
                     on_line = watch.line if on_line is None else _both(watch.line, on_line)
                     polled = stall_interrupt(watch, interrupted)
                 if self.runner is subprocess.run:
-                    return bounded_run(self.runner, argv, cwd=run_dir, env=env, timeout=remaining,
+                    return bounded_run(self.runner, argv, cwd=session_cwd or run_dir, env=env, timeout=remaining,
                                        interrupted=polled, session=session,
                                        on_line=on_line, idle_timeout=MAX_TIMEOUT_SECONDS)
-                return self.runner(argv, cwd=run_dir, env=env,
+                return self.runner(argv, cwd=session_cwd or run_dir, env=env,
                                    **({'input': session.opening()} if session is not None else {'stdin': subprocess.DEVNULL}),
                                    **({'on_line': on_line} if _runner_accepts(self.runner, 'on_line') else {}),
                                    capture_output=True, text=True, timeout=remaining, shell=False)
@@ -4965,6 +5056,8 @@ class BoundedExecutionAdapter:
                 raise ExecutionError(str(exc), failure_class='invalid-output', exit_code=0,
                                      meta={**run_meta, **cli_metadata(engine_id, completed.stdout, getattr(tools,'connector_input_digest',None), answer), 'duration_ms': int(elapsed * 1000)}) from None
             LOG.info('engine turn succeeded engine=%s duration=%.1fs', engine_id, elapsed)
+            if engine_session is not None:
+                self._session_kept(engine_session, engine_id, completed.stdout, kept_id, resume_id)
             return ExecutionResult(content, engine_id, completed.returncode,
                                    {**run_meta, **cli_metadata(engine_id, completed.stdout, getattr(tools,'connector_input_digest',None), answer),
                                     **({'final_text': 'absent'} if engine_id == 'codex' and not content else {}),

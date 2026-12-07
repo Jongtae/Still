@@ -13,6 +13,7 @@ from contextlib import contextmanager, nullcontext
 from datetime import datetime
 
 from . import entrusted_lines as el
+from . import engine_sessions
 from . import condition_checks as checks
 from .line_decisions import LineDecisions
 from . import preparations as prep
@@ -469,7 +470,16 @@ class PreparationsService:
                                 # #1568 review P2: a row that cannot cover this schedule leaves the others to try.
                         if line_id and prep.line_refusal(db,line_id):
                             raise not_run(prep.PreparationRefusal('line_inactive'))
-                    row=service.preparations.create(kind=kind,goal=goal,due_at=due_at,timezone=timezone,recurrence=recurrence,
+                    # #1639 spike (setting engine_session_mode, default off): a correction of the same running
+                    # work changes that row in place, so its next wake reaches the same engine session.
+                    in_place=(engine_sessions.steer_in_place(service.store,db,target,kind=kind,goal=goal,title=title,
+                                                             offer=offer,recurrence=recurrence,window=window,check=spec,
+                                                             job_id=job['id'],now=now)
+                              if current and accepted and not planning else None)
+                    if in_place is not None:
+                        row,replaces=in_place,None
+                    else:
+                        row=service.preparations.create(kind=kind,goal=goal,due_at=due_at,timezone=timezone,recurrence=recurrence,
                                                  channel=channel,created_from=job['id'],
                                                  state=prep.STATE_SCHEDULED if accepted else prep.STATE_PROPOSED,
                                                  accepted_by=accepted_by,accepted_from=accepted_from,

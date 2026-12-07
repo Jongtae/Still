@@ -1608,6 +1608,10 @@ class WorkExecutor:
                 served.stall_watch=self._stall_watch(run)
                 # #1475, #1554: this CLI's transport (its pinned ACP adapter unless the owner stored the CLI path).
                 served.engine_transport=engine_transport(service.store,run.subscription['id'])
+                # #1639 spike (setting engine_session_mode, default off): an unattended preparation run's one
+                # engine session per standing intent; None leaves this turn on the product path.
+                from . import engine_sessions
+                served.engine_session=engine_sessions.for_work(service.store,job,service.preparations)
                 # #211: the profile this Work resolved, not a later Settings change; already admitted above.
                 served.cloud_profile=cloud
                 served.cloud_admitted=cloud is not None
