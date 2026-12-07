@@ -117,3 +117,17 @@ def test_a_lost_result_the_owner_acted_on_fails_the_round2_guard(tmp_path):
     assert guard['acted_on_delivered_runs'] == 1 and guard['acted_on_deliveries_lost'] == 1
     check = cr.verdict(cm.summarize(data, days=7), metrics, {**guard, 'affected_runs': 25})
     assert check['guard_checks']['acted_on_deliveries_lost_le_2pct'] is False
+
+
+def test_the_held_out_verdict_uses_the_frozen_parameters_under_both_delivery_definitions(tmp_path):
+    rows = [('ai', 'owner-work', 300, 'window', 'scheduled', None, None, 1)]
+    path = store(tmp_path, rows, [(f'j{i}', 'ai', i * 300, 'none') for i in range(6)])
+    frozen = {'candidates': {'R2D': {'params': {}}, 'R2A': {'params': {'k': 1, 'ceiling': 4}},
+                             'R2B': {'params': {'floor_seconds': 900, 'unanswered': 2}}}}
+    out = r2.run_heldout(path, START, END, frozen)
+    assert out['frozen_params']['R2A'] == {'k': 1, 'ceiling': 4}
+    for label in ('corrected_delivery', 'round1_delivery'):
+        r2a = out[label]['candidates']['R2A']
+        assert r2a['guard']['skipped_runs'] == 4             # j1, then j3-j5 after the doubling
+        assert r2a['check']['verdict'] == 'insufficient'     # fewer than 20 affected runs
+        assert out[label]['combination_adopted'] == {'order': []}
