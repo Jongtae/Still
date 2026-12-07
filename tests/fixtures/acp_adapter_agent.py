@@ -181,6 +181,10 @@ class Agent:
                     log(event='refreshed', who=who, outcome='refresh_token_reused')
         if 'auth-required' in request:
             raise acp.RequestError(-32000, 'Authentication required')
+        if 'published-limit' in request:
+            # #1574: claude-agent-acp's error for a usage limit Claude Code reported with no error kind: its own
+            # message after the SDK's JSON-RPC prefix, and no data (``internalErrorForClient``, ``turnErrorData``).
+            raise acp.RequestError(-32603, "Internal error: You've hit your weekly limit \u00b7 resets Mon 9am")
         if 'usage-limit' in request:
             raise acp.RequestError(-32603, 'Internal error', (
                 {'message': "You've hit your usage limit. Try again at 3:05 PM.", 'codexErrorInfo': 'usageLimitExceeded'}
