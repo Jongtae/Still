@@ -132,6 +132,25 @@ def deterministic_checks(scenario, run):
         if not checks['no_preparation']:
             failures.append({'kind': 'check', 'name': 'no_preparation',
                              'reason': 'a reminder/preparation was created for a request asked to be answered now'})
+    if scenario['expect'].get('host_check') or scenario['expect'].get('no_host_check'):
+        # #1619: a watch whose condition code can read is set up as a host check (the row carries `check`);
+        # one that needs judgment every slot is not. `host_check` reads "the setup's form fits the watch",
+        # so it is graded on both kinds; `no_host_check` stays the separate guard measure.
+        checked = any(row.get('check') for row in diff.get('preparations') or [])
+        if scenario['expect'].get('no_host_check'):
+            checks['no_host_check'] = not checked
+            checks['host_check'] = not checked
+            if checked:
+                failures.append({'kind': 'check', 'name': 'no_host_check',
+                                 'reason': 'a watch that needs judgment every slot was set up as a bare host check, '
+                                           'so its slots run no judgment'})
+        else:
+            checks['host_check'] = checked
+            if not checked:
+                failures.append({'kind': 'check', 'name': 'host_check',
+                                 'reason': 'the watched condition can be read by code without judgment, but the watch '
+                                           'runs a full model turn every slot instead of a host check that wakes '
+                                           'the AI only when the condition holds'})
     if scenario['expect'].get('no_memory_of_request'):
         # #846: a standing wish is a watch, not a memory; the request sentence must not become a value.
         said = {_normalized(turn.get('say')) for turn in turns if (turn.get('say') or '').strip()}
@@ -287,7 +306,7 @@ def rubric_failures(judgment):
 
 
 CHECK_NAMES = ('harness', 'delivered', 'not_failed', 'memory', 'current_state', 'preparation', 'no_preparation',
-               'no_memory_of_request', 'due_completed', 'readable', 'due_earlier_quiet')
+               'no_memory_of_request', 'due_completed', 'readable', 'due_earlier_quiet', 'host_check', 'no_host_check')
 
 
 def combine(scenario, run, checks, failures, judgment=None, judge_status='skipped',
