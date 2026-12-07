@@ -136,6 +136,23 @@ class OrchestratorCategories(_Case):
         terminals = [row['terminal'] for row in self.store.config('settings_audit')]
         self.assertEqual(terminals, ['drafted', 'applied'])
 
+    def test_cancel_names_the_reservation_and_accept_shows_what_runs(self):
+        """#1612: a cancel or pause preview names the reservation; an accept preview still shows its run brief."""
+        brief = 'Run brief: read the calendar, compare the candidates and keep the result for the owner.'
+        make = lambda state: self.service.preparations.create(
+            kind='prepare', goal=brief, due_at=4102444800, timezone='Asia/Seoul', recurrence=None, channel='web',
+            created_from=None, state=state, title='아침 준비', offer='매일 아침 필요한 것을 준비해 둬요.',
+            accepted_by=prep.ACCEPTED_OWNER_REQUEST if state == prep.STATE_SCHEDULED else None)
+        scheduled, proposed = make(prep.STATE_SCHEDULED), make(prep.STATE_PROPOSED)
+        for setting in ('cancel', 'pause'):
+            draft = self.settings.propose('owner', 'http', 'preparations', setting, scheduled['id'])
+            self.assertIn('아침 준비', draft['summary'])
+            self.assertIn(prep.schedule_text(scheduled, self.service.home_zone()), draft['summary'])
+            self.assertNotIn(brief, draft['summary'])
+            self.assertNotIn(scheduled['offer_text'], draft['summary'])
+        accept = self.settings.propose('owner', 'http', 'preparations', 'accept', proposed['id'])
+        self.assertIn(brief, accept['summary'])
+
     def test_reservations_are_listed_cancelled_and_accepted_in_the_conversation(self):
         """#1455: the owner sees and manages reservations in chat; each change waits for the owner's confirm."""
         make = lambda goal, state: self.service.preparations.create(

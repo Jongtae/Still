@@ -1112,8 +1112,10 @@ class SettingsOrchestrator:
             from .current_context import redact_known_secrets
             current = self.service.preparations.get(value)
             # #904: the draft the owner confirms names the reservation in full, not its short option label.
+            # #1612: a cancel or pause only has to identify it (title and schedule); what will run is
+            # shown in full where the owner approves it running (accept, resume, run_now, restore).
             if current and value in options:
-                return self._preparation_label(current)
+                return self._preparation_label(current, full=setting not in ('cancel', 'pause'))
             return options.get(value) or (redact_known_secrets(self.store, prep.owner_title(current))
                                           if current else msg('settings_orchestrator.value_not_set'))
         if category == 'scheduled_work':
