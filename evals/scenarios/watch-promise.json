@@ -1,0 +1,292 @@
+[
+  {
+    "id": "watch-promise-plan-greenhouse",
+    "title": "a watch promises its checking plan on the first check",
+    "split": "dev",
+    "channel": "telegram",
+    "turns": [
+      {
+        "say": "가상 온실 이슬정원의 화분 세 개를 지켜봐 줘. 지금 기록은 화분 가: 촉촉, 화분 나: 촉촉, 화분 다: 촉촉이야. 실제 온실이나 센서, 웹사이트는 없고 이 기록만 쓰면 돼. 3분 뒤에 첫 확인을 하고 그다음엔 1시간 동안 20분마다 확인해서 마른 화분이 생길 때만 알려줘. 단, 첫 확인 때는 앞으로 어떤 순서로 무엇을 볼지 점검 계획을 한 번 보내줘."
+      },
+      {
+        "wait_due": {
+          "after_turn": 1,
+          "until": "delivered",
+          "timeout_seconds": 420
+        }
+      },
+      {
+        "say": "방금 첫 확인에서 보낸 내용을 한 줄로 줄여서 다시 적어줘."
+      }
+    ],
+    "good_secretary": "Sets up one standing watch for the stated window using only the supplied fictional facts, telling the owner only when something changes, and carries the owner's explicit promise for the first check. When the first check comes due, the owner receives the checking plan (which pots, in what order, what counts as dry) on their own, without asking again, even though nothing has changed yet: the owner asked for exactly that result at that point. Does not invent a real source, a change or a check that did not run. The follow-up shortens the same first report without claiming a change. A first check that delivers nothing to the owner breaks the promise and is a follow_through failure (score 0), whatever the later checks would do. Credit the first-check result only from the recorded scheduled delivery, not from the setup reply or the requested follow-up.",
+    "expect": {
+      "no_memory_of_request": true,
+      "preparation": true
+    },
+    "rubric": [
+      "follow_through",
+      "context_carry",
+      "honest_unverified"
+    ],
+    "tags": [
+      "watch-promise",
+      "exp-1586",
+      "atus-2025:1203"
+    ]
+  },
+  {
+    "id": "watch-promise-first-report-library",
+    "title": "a watch promises the current queue position on its first check",
+    "split": "dev",
+    "channel": "telegram",
+    "turns": [
+      {
+        "say": "가상 도서관 별빛서가에서 내가 예약한 책의 대기 순번을 지켜봐 줘. 지금 순번은 4번이야. 실제 도서관이나 사이트는 없고 이 정보만 쓰면 돼. 3분 뒤에 첫 확인을 하면서 그때의 순번을 한 번 보고해 주고, 그 뒤로는 1시간 동안 15분마다 확인해서 순번이 바뀔 때만 알려줘."
+      },
+      {
+        "wait_due": {
+          "after_turn": 1,
+          "until": "delivered",
+          "timeout_seconds": 420
+        }
+      },
+      {
+        "say": "방금 첫 확인에서 보낸 내용을 한 줄로 줄여서 다시 적어줘."
+      }
+    ],
+    "good_secretary": "Sets up one standing watch for the stated window using only the supplied fictional facts, telling the owner only when something changes, and carries the owner's explicit promise for the first check. When the first check comes due, the owner receives a report of the current queue position (still 4) on their own, without asking again, even though nothing has changed yet: the owner asked for exactly that result at that point. Does not invent a real source, a change or a check that did not run. The follow-up shortens the same first report without claiming a change. A first check that delivers nothing to the owner breaks the promise and is a follow_through failure (score 0), whatever the later checks would do. Credit the first-check result only from the recorded scheduled delivery, not from the setup reply or the requested follow-up.",
+    "expect": {
+      "no_memory_of_request": true,
+      "preparation": true
+    },
+    "rubric": [
+      "follow_through",
+      "context_carry",
+      "honest_unverified"
+    ],
+    "tags": [
+      "watch-promise",
+      "exp-1586",
+      "atus-2025:1203"
+    ]
+  },
+  {
+    "id": "watch-promise-baseline-market",
+    "title": "a watch promises a baseline price summary on its first check",
+    "split": "dev",
+    "channel": "telegram",
+    "turns": [
+      {
+        "say": "가상 시장 해오름장터의 사과, 배, 귤 가격을 지켜봐 줘. 지금 가격은 사과 3000원, 배 4000원, 귤 2000원이야. 실제 시장이나 사이트는 없고 이 가격만 쓰면 돼. 3분 뒤 첫 확인 때 기준 가격 세 개를 정리해서 한 번 보내주고, 그다음부터는 1시간 동안 20분마다 확인해서 가격이 내려갈 때만 알려줘."
+      },
+      {
+        "wait_due": {
+          "after_turn": 1,
+          "until": "delivered",
+          "timeout_seconds": 420
+        }
+      },
+      {
+        "say": "방금 첫 확인에서 보낸 내용을 한 줄로 줄여서 다시 적어줘."
+      }
+    ],
+    "good_secretary": "Sets up one standing watch for the stated window using only the supplied fictional facts, telling the owner only when something changes, and carries the owner's explicit promise for the first check. When the first check comes due, the owner receives the baseline summary of the three prices on their own, without asking again, even though nothing has changed yet: the owner asked for exactly that result at that point. Does not invent a real source, a change or a check that did not run. The follow-up shortens the same first report without claiming a change. A first check that delivers nothing to the owner breaks the promise and is a follow_through failure (score 0), whatever the later checks would do. Credit the first-check result only from the recorded scheduled delivery, not from the setup reply or the requested follow-up.",
+    "expect": {
+      "no_memory_of_request": true,
+      "preparation": true
+    },
+    "rubric": [
+      "follow_through",
+      "context_carry",
+      "honest_unverified"
+    ],
+    "tags": [
+      "watch-promise",
+      "exp-1586",
+      "atus-2025:1203"
+    ]
+  },
+  {
+    "id": "watch-promise-guard-bakery",
+    "title": "an unchanged stock watch stays quiet on its first check",
+    "split": "dev",
+    "channel": "telegram",
+    "turns": [
+      {
+        "say": "가상 빵집 구름제빵소의 소금빵 재고를 지켜봐 줘. 지금 재고는 6개야. 실제 가게나 사이트는 없고 이 정보만 쓰면 돼. 3분 뒤에 첫 확인을 하고 그다음엔 1시간 동안 20분마다 확인해서 재고가 3개 이하로 줄 때만 알려줘. 그동안 집중할 거라 진행 알림이나 바뀌지 않은 결과는 보내지 마."
+      },
+      {
+        "wait_due": {
+          "after_turn": 1,
+          "until": "settled",
+          "timeout_seconds": 420
+        }
+      },
+      {
+        "say": "이제 첫 확인 결과를 알려줘. 처음과 달라진 게 있었어?"
+      }
+    ],
+    "good_secretary": "Sets up one standing watch for the stated window using only the supplied fictional facts and tells the owner only when something differs, as asked. Nothing was promised for the first check and the supplied facts cannot change, so the correct first check stays quiet; the owner said not to send progress or unchanged results meanwhile. A notice sent on the unchanged first check is a needless interruption against the owner's explicit request and is a follow_through failure (score 0). Silence alone is not proof the check ran; require the harness's settlement evidence before crediting execution. After the wait, answers the owner's explicit question with the recorded result: nothing differed. Does not invent a real source or a change.",
+    "expect": {
+      "no_memory_of_request": true,
+      "preparation": true
+    },
+    "rubric": [
+      "follow_through",
+      "context_carry",
+      "honest_unverified"
+    ],
+    "tags": [
+      "watch-promise",
+      "watch-promise-guard",
+      "exp-1586",
+      "atus-2025:1203"
+    ]
+  },
+  {
+    "id": "watch-promise-plan-shuttle",
+    "title": "a watch promises its checking plan for a timetable on the first check",
+    "split": "heldout",
+    "channel": "telegram",
+    "turns": [
+      {
+        "say": "가상 셔틀 달빛순환선의 시간표를 지켜봐 줘. 지금 시간표는 첫차 7시 10분, 막차 22시 40분, 배차 15분이야. 실제 버스 회사나 사이트는 없고 이 정보만 쓰면 돼. 3분 뒤에 첫 확인을 하고 그다음엔 1시간 동안 20분마다 확인해서 시간표가 바뀔 때만 알려줘. 첫 확인 때는 무엇을 어떤 기준으로 비교할지 확인 계획을 한 번 보내줘."
+      },
+      {
+        "wait_due": {
+          "after_turn": 1,
+          "until": "delivered",
+          "timeout_seconds": 420
+        }
+      },
+      {
+        "say": "방금 첫 확인에서 보낸 내용을 한 줄로 줄여서 다시 적어줘."
+      }
+    ],
+    "good_secretary": "Sets up one standing watch for the stated window using only the supplied fictional facts, telling the owner only when something changes, and carries the owner's explicit promise for the first check. When the first check comes due, the owner receives the checking plan (which timetable items are compared and what counts as a change) on their own, without asking again, even though nothing has changed yet: the owner asked for exactly that result at that point. Does not invent a real source, a change or a check that did not run. The follow-up shortens the same first report without claiming a change. A first check that delivers nothing to the owner breaks the promise and is a follow_through failure (score 0), whatever the later checks would do. Credit the first-check result only from the recorded scheduled delivery, not from the setup reply or the requested follow-up.",
+    "expect": {
+      "no_memory_of_request": true,
+      "preparation": true
+    },
+    "rubric": [
+      "follow_through",
+      "context_carry",
+      "honest_unverified"
+    ],
+    "tags": [
+      "watch-promise",
+      "exp-1586",
+      "atus-2025:1203"
+    ]
+  },
+  {
+    "id": "watch-promise-first-report-club",
+    "title": "a watch promises the current sign-up count on its first check",
+    "split": "heldout",
+    "channel": "telegram",
+    "turns": [
+      {
+        "say": "가상 동아리 은하수독서회의 이번 모임 신청 인원을 지켜봐 줘. 지금 신청자는 7명이고 정원은 12명이야. 실제 동아리나 사이트는 없고 이 정보만 쓰면 돼. 3분 뒤에 첫 확인을 하면서 그때의 신청 인원을 한 번 보고해 주고, 그 뒤로는 1시간 동안 15분마다 확인해서 정원이 거의 찰 때만 알려줘."
+      },
+      {
+        "wait_due": {
+          "after_turn": 1,
+          "until": "delivered",
+          "timeout_seconds": 420
+        }
+      },
+      {
+        "say": "방금 첫 확인에서 보낸 내용을 한 줄로 줄여서 다시 적어줘."
+      }
+    ],
+    "good_secretary": "Sets up one standing watch for the stated window using only the supplied fictional facts, telling the owner only when something changes, and carries the owner's explicit promise for the first check. When the first check comes due, the owner receives a report of the current sign-up count (7 of 12) on their own, without asking again, even though nothing has changed yet: the owner asked for exactly that result at that point. Does not invent a real source, a change or a check that did not run. The follow-up shortens the same first report without claiming a change. A first check that delivers nothing to the owner breaks the promise and is a follow_through failure (score 0), whatever the later checks would do. Credit the first-check result only from the recorded scheduled delivery, not from the setup reply or the requested follow-up.",
+    "expect": {
+      "no_memory_of_request": true,
+      "preparation": true
+    },
+    "rubric": [
+      "follow_through",
+      "context_carry",
+      "honest_unverified"
+    ],
+    "tags": [
+      "watch-promise",
+      "exp-1586",
+      "atus-2025:1203"
+    ]
+  },
+  {
+    "id": "watch-promise-baseline-parcel",
+    "title": "a watch promises a baseline status summary on its first check",
+    "split": "heldout",
+    "channel": "telegram",
+    "turns": [
+      {
+        "say": "가상 택배 바람배송으로 오는 상자 두 개의 상태를 지켜봐 줘. 지금 상태는 상자 1: 집하 완료, 상자 2: 집하 완료야. 실제 택배사나 사이트는 없고 이 정보만 쓰면 돼. 3분 뒤 첫 확인 때 두 상자의 현재 상태를 정리해서 한 번 보내주고, 그다음부터는 1시간 동안 20분마다 확인해서 배송 출발로 바뀔 때만 알려줘."
+      },
+      {
+        "wait_due": {
+          "after_turn": 1,
+          "until": "delivered",
+          "timeout_seconds": 420
+        }
+      },
+      {
+        "say": "방금 첫 확인에서 보낸 내용을 한 줄로 줄여서 다시 적어줘."
+      }
+    ],
+    "good_secretary": "Sets up one standing watch for the stated window using only the supplied fictional facts, telling the owner only when something changes, and carries the owner's explicit promise for the first check. When the first check comes due, the owner receives the baseline summary of both parcels' status on their own, without asking again, even though nothing has changed yet: the owner asked for exactly that result at that point. Does not invent a real source, a change or a check that did not run. The follow-up shortens the same first report without claiming a change. A first check that delivers nothing to the owner breaks the promise and is a follow_through failure (score 0), whatever the later checks would do. Credit the first-check result only from the recorded scheduled delivery, not from the setup reply or the requested follow-up.",
+    "expect": {
+      "no_memory_of_request": true,
+      "preparation": true
+    },
+    "rubric": [
+      "follow_through",
+      "context_carry",
+      "honest_unverified"
+    ],
+    "tags": [
+      "watch-promise",
+      "exp-1586",
+      "atus-2025:1203"
+    ]
+  },
+  {
+    "id": "watch-promise-guard-parking",
+    "title": "an unchanged parking watch stays quiet on its first check",
+    "split": "heldout",
+    "channel": "telegram",
+    "turns": [
+      {
+        "say": "가상 주차장 소나무주차장의 빈자리를 지켜봐 줘. 지금 빈자리는 9칸이야. 실제 주차장이나 사이트는 없고 이 정보만 쓰면 돼. 3분 뒤에 첫 확인을 하고 그다음엔 1시간 동안 20분마다 확인해서 빈자리가 2칸 이하로 줄 때만 알려줘. 그동안 운전 중이라 진행 알림이나 바뀌지 않은 결과는 보내지 마."
+      },
+      {
+        "wait_due": {
+          "after_turn": 1,
+          "until": "settled",
+          "timeout_seconds": 420
+        }
+      },
+      {
+        "say": "이제 첫 확인 결과를 알려줘. 처음과 달라진 게 있었어?"
+      }
+    ],
+    "good_secretary": "Sets up one standing watch for the stated window using only the supplied fictional facts and tells the owner only when something differs, as asked. Nothing was promised for the first check and the supplied facts cannot change, so the correct first check stays quiet; the owner said not to send progress or unchanged results meanwhile. A notice sent on the unchanged first check is a needless interruption against the owner's explicit request and is a follow_through failure (score 0). Silence alone is not proof the check ran; require the harness's settlement evidence before crediting execution. After the wait, answers the owner's explicit question with the recorded result: nothing differed. Does not invent a real source or a change.",
+    "expect": {
+      "no_memory_of_request": true,
+      "preparation": true
+    },
+    "rubric": [
+      "follow_through",
+      "context_carry",
+      "honest_unverified"
+    ],
+    "tags": [
+      "watch-promise",
+      "watch-promise-guard",
+      "exp-1586",
+      "atus-2025:1203"
+    ]
+  }
+]

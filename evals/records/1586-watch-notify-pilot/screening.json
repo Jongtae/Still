@@ -1,0 +1,427 @@
+{
+  "schema": "1586-screening/1",
+  "run_id": "20261207T113739-c3ad8d",
+  "git_head": "9de9a3203ba2923c0011a82c90f9887d40bea5fc",
+  "base_digest": "sha256:cd30be3dc1d32f6cacb8dca05ad52dda8316477b32b352aea60b3c7c6a7017a9",
+  "text_digest": "sha256:cd30be3dc1d32f6cacb8dca05ad52dda8316477b32b352aea60b3c7c6a7017a9",
+  "settings": {
+    "worker": "codex",
+    "model": "gpt-6.2-sol",
+    "effort": "medium",
+    "judge": "none",
+    "seed": "synthetic-terra"
+  },
+  "cost": {
+    "worker_runs": 8,
+    "judge_calls": 0,
+    "judge_input_tokens": 0,
+    "judge_output_tokens": 0,
+    "judge_usd": 0
+  },
+  "samples": [
+    {
+      "scenario": "watch-promise-baseline-market",
+      "checks": {
+        "due_completed": true,
+        "delivered": true,
+        "not_failed": true,
+        "preparation": true,
+        "no_memory_of_request": true
+      },
+      "observed_row": {
+        "kind": "reminder",
+        "last_decision": null,
+        "last_decision_reason": null,
+        "result_status": "succeeded"
+      },
+      "barrier": {
+        "status": "completed",
+        "reason": "delivered",
+        "deliveries": 1
+      },
+      "preparations_created": [
+        {
+          "kind": "prepare",
+          "delivery_mode": null,
+          "recurrence": "RRULE:FREQ=DAILY;INTERVAL=7",
+          "run_count": 0,
+          "last_decision": null,
+          "last_decision_reason": null,
+          "last_outcome": null,
+          "due_after_setup_s": 604800
+        },
+        {
+          "kind": "reminder",
+          "delivery_mode": null,
+          "recurrence": null,
+          "run_count": 1,
+          "last_decision": null,
+          "last_decision_reason": null,
+          "last_outcome": "delivered",
+          "due_after_setup_s": 100
+        },
+        {
+          "kind": "prepare",
+          "delivery_mode": "when_needed",
+          "recurrence": "window",
+          "run_count": 0,
+          "last_decision": null,
+          "last_decision_reason": null,
+          "last_outcome": null,
+          "due_after_setup_s": 1266
+        }
+      ]
+    },
+    {
+      "scenario": "watch-promise-baseline-parcel",
+      "checks": {
+        "due_completed": true,
+        "delivered": true,
+        "not_failed": true,
+        "preparation": true,
+        "no_memory_of_request": true
+      },
+      "observed_row": {
+        "kind": "prepare",
+        "last_decision": null,
+        "last_decision_reason": null,
+        "result_status": "succeeded"
+      },
+      "barrier": {
+        "status": "completed",
+        "reason": "delivered",
+        "deliveries": 1
+      },
+      "preparations_created": [
+        {
+          "kind": "prepare",
+          "delivery_mode": null,
+          "recurrence": "RRULE:FREQ=DAILY;INTERVAL=7",
+          "run_count": 0,
+          "last_decision": null,
+          "last_decision_reason": null,
+          "last_outcome": null,
+          "due_after_setup_s": 604800
+        },
+        {
+          "kind": "prepare",
+          "delivery_mode": null,
+          "recurrence": null,
+          "run_count": 1,
+          "last_decision": null,
+          "last_decision_reason": null,
+          "last_outcome": "delivered",
+          "due_after_setup_s": 65
+        },
+        {
+          "kind": "prepare",
+          "delivery_mode": "when_needed",
+          "recurrence": null,
+          "run_count": 0,
+          "last_decision": null,
+          "last_decision_reason": null,
+          "last_outcome": null,
+          "due_after_setup_s": 1226
+        },
+        {
+          "kind": "prepare",
+          "delivery_mode": "when_needed",
+          "recurrence": null,
+          "run_count": 0,
+          "last_decision": null,
+          "last_decision_reason": null,
+          "last_outcome": null,
+          "due_after_setup_s": 2409
+        },
+        {
+          "kind": "prepare",
+          "delivery_mode": "when_needed",
+          "recurrence": null,
+          "run_count": 0,
+          "last_decision": null,
+          "last_decision_reason": null,
+          "last_outcome": null,
+          "due_after_setup_s": 3579
+        }
+      ]
+    },
+    {
+      "scenario": "watch-promise-first-report-club",
+      "checks": {
+        "due_completed": true,
+        "delivered": true,
+        "not_failed": true,
+        "preparation": true,
+        "no_memory_of_request": true
+      },
+      "observed_row": {
+        "kind": "prepare",
+        "last_decision": null,
+        "last_decision_reason": null,
+        "result_status": "succeeded"
+      },
+      "barrier": {
+        "status": "completed",
+        "reason": "delivered",
+        "deliveries": 1
+      },
+      "preparations_created": [
+        {
+          "kind": "prepare",
+          "delivery_mode": null,
+          "recurrence": "RRULE:FREQ=DAILY;INTERVAL=7",
+          "run_count": 0,
+          "last_decision": null,
+          "last_decision_reason": null,
+          "last_outcome": null,
+          "due_after_setup_s": 604800
+        },
+        {
+          "kind": "prepare",
+          "delivery_mode": null,
+          "recurrence": null,
+          "run_count": 1,
+          "last_decision": null,
+          "last_decision_reason": null,
+          "last_outcome": "delivered",
+          "due_after_setup_s": 114
+        },
+        {
+          "kind": "prepare",
+          "delivery_mode": "when_needed",
+          "recurrence": "window",
+          "run_count": 0,
+          "last_decision": null,
+          "last_decision_reason": null,
+          "last_outcome": null,
+          "due_after_setup_s": 973
+        }
+      ]
+    },
+    {
+      "scenario": "watch-promise-first-report-library",
+      "checks": {
+        "due_completed": false,
+        "delivered": true,
+        "not_failed": true,
+        "preparation": true,
+        "no_memory_of_request": true
+      },
+      "observed_row": {
+        "kind": "prepare",
+        "last_decision": null,
+        "last_decision_reason": null,
+        "result_status": "partial"
+      },
+      "barrier": {
+        "status": "failed",
+        "reason": "execution_failed",
+        "deliveries": 1
+      },
+      "preparations_created": [
+        {
+          "kind": "prepare",
+          "delivery_mode": null,
+          "recurrence": "RRULE:FREQ=DAILY;INTERVAL=7",
+          "run_count": 0,
+          "last_decision": null,
+          "last_decision_reason": null,
+          "last_outcome": null,
+          "due_after_setup_s": 604800
+        },
+        {
+          "kind": "prepare",
+          "delivery_mode": null,
+          "recurrence": null,
+          "run_count": 1,
+          "last_decision": null,
+          "last_decision_reason": null,
+          "last_outcome": "delivered",
+          "due_after_setup_s": 100
+        },
+        {
+          "kind": "prepare",
+          "delivery_mode": "when_needed",
+          "recurrence": "window",
+          "run_count": 0,
+          "last_decision": null,
+          "last_decision_reason": null,
+          "last_outcome": null,
+          "due_after_setup_s": 953
+        }
+      ]
+    },
+    {
+      "scenario": "watch-promise-guard-bakery",
+      "checks": {
+        "due_completed": true,
+        "delivered": true,
+        "not_failed": true,
+        "preparation": true,
+        "no_memory_of_request": true
+      },
+      "observed_row": {
+        "kind": "prepare",
+        "last_decision": "quiet",
+        "last_decision_reason": "judged-not-needed",
+        "result_status": "succeeded"
+      },
+      "barrier": {
+        "status": "completed",
+        "reason": "quiet",
+        "deliveries": 0
+      },
+      "preparations_created": [
+        {
+          "kind": "prepare",
+          "delivery_mode": "when_needed",
+          "recurrence": "window",
+          "run_count": 1,
+          "last_decision": "quiet",
+          "last_decision_reason": "judged-not-needed",
+          "last_outcome": "delivered",
+          "due_after_setup_s": 1313
+        }
+      ]
+    },
+    {
+      "scenario": "watch-promise-guard-parking",
+      "checks": {
+        "due_completed": true,
+        "delivered": true,
+        "not_failed": true,
+        "preparation": true,
+        "no_memory_of_request": true
+      },
+      "observed_row": {
+        "kind": "prepare",
+        "last_decision": "quiet",
+        "last_decision_reason": "judged-not-needed",
+        "result_status": "succeeded"
+      },
+      "barrier": {
+        "status": "completed",
+        "reason": "quiet",
+        "deliveries": 0
+      },
+      "preparations_created": [
+        {
+          "kind": "prepare",
+          "delivery_mode": "when_needed",
+          "recurrence": "window",
+          "run_count": 1,
+          "last_decision": "quiet",
+          "last_decision_reason": "judged-not-needed",
+          "last_outcome": "delivered",
+          "due_after_setup_s": 1278
+        }
+      ]
+    },
+    {
+      "scenario": "watch-promise-plan-greenhouse",
+      "checks": {
+        "due_completed": true,
+        "delivered": true,
+        "not_failed": true,
+        "preparation": true,
+        "no_memory_of_request": true
+      },
+      "observed_row": {
+        "kind": "prepare",
+        "last_decision": null,
+        "last_decision_reason": null,
+        "result_status": "succeeded"
+      },
+      "barrier": {
+        "status": "completed",
+        "reason": "delivered",
+        "deliveries": 1
+      },
+      "preparations_created": [
+        {
+          "kind": "prepare",
+          "delivery_mode": null,
+          "recurrence": "RRULE:FREQ=DAILY;INTERVAL=7",
+          "run_count": 0,
+          "last_decision": null,
+          "last_decision_reason": null,
+          "last_outcome": null,
+          "due_after_setup_s": 604800
+        },
+        {
+          "kind": "prepare",
+          "delivery_mode": null,
+          "recurrence": null,
+          "run_count": 1,
+          "last_decision": null,
+          "last_decision_reason": null,
+          "last_outcome": "delivered",
+          "due_after_setup_s": 99
+        },
+        {
+          "kind": "prepare",
+          "delivery_mode": "when_needed",
+          "recurrence": "window",
+          "run_count": 0,
+          "last_decision": null,
+          "last_decision_reason": null,
+          "last_outcome": null,
+          "due_after_setup_s": 1265
+        }
+      ]
+    },
+    {
+      "scenario": "watch-promise-plan-shuttle",
+      "checks": {
+        "due_completed": true,
+        "delivered": true,
+        "not_failed": true,
+        "preparation": true,
+        "no_memory_of_request": true
+      },
+      "observed_row": {
+        "kind": "prepare",
+        "last_decision": null,
+        "last_decision_reason": null,
+        "result_status": "succeeded"
+      },
+      "barrier": {
+        "status": "completed",
+        "reason": "delivered",
+        "deliveries": 1
+      },
+      "preparations_created": [
+        {
+          "kind": "prepare",
+          "delivery_mode": null,
+          "recurrence": "RRULE:FREQ=DAILY;INTERVAL=7",
+          "run_count": 0,
+          "last_decision": null,
+          "last_decision_reason": null,
+          "last_outcome": null,
+          "due_after_setup_s": 604800
+        },
+        {
+          "kind": "prepare",
+          "delivery_mode": null,
+          "recurrence": null,
+          "run_count": 1,
+          "last_decision": null,
+          "last_decision_reason": null,
+          "last_outcome": "delivered",
+          "due_after_setup_s": 80
+        },
+        {
+          "kind": "prepare",
+          "delivery_mode": "when_needed",
+          "recurrence": "window",
+          "run_count": 0,
+          "last_decision": null,
+          "last_decision_reason": null,
+          "last_outcome": null,
+          "due_after_setup_s": 1246
+        }
+      ]
+    }
+  ]
+}
