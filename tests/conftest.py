@@ -49,6 +49,17 @@ def _subscription_works_keep_the_cli_path_unless_a_test_opts_in(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def _quiet_backoff_off_unless_a_module_opts_in(request, monkeypatch):
+    """#1636: a quiet recurring row skips slots in the shipped default.  The suite's scheduling cases run
+    quiet rows slot by slot to test other behaviour, so the back-off widens nothing (ceiling 1) unless a
+    test module sets ``QUIET_BACKOFF = True`` (``test_quiet_backoff_1636``)."""
+    if getattr(request.module, 'QUIET_BACKOFF', False):
+        return
+    from personal_agent import preparations
+    monkeypatch.setattr(preparations, 'QUIET_BACKOFF_CEILING', 1)
+
+
+@pytest.fixture(autouse=True)
 def _no_cloudflared_download(monkeypatch):
     """#523: no test downloads cloudflared (a test that wants it injects ``fetch``) or waits for DNS."""
     from personal_agent import quick_tunnel

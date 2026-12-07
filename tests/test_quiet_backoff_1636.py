@@ -21,6 +21,8 @@ from personal_agent.quickstart_store import QuickStore
 
 from test_preparations import START
 
+#: Opts this module into the shipped back-off (``conftest``).
+QUIET_BACKOFF = True
 EVERY = 300
 NOTIFY_TO = (77, 'gen-1')
 
