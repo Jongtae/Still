@@ -285,6 +285,20 @@ def test_selection_takes_cited_misses_and_a_done_guard_and_checks_what_each_work
     assert sources['misses'][0]['correction'] == 'no, cheapest first please'
 
 
+def test_a_skill_whose_own_work_wrote_still_gets_a_done_guard(store):
+    # #1601 review: the Work that saved the skill wrote (``skill_save``), so it is not eligible; the
+    # guard split falls back to the newest eligible done Work instead of running without one.
+    m1, _m2, k1 = world(store)
+    saved = past(store, 'compare offers again', 's', events=[('skill_save', 'succeeded', {'host_action': 'skill_save'})])
+    with store.db() as db:
+        db.execute("UPDATE jobs SET related_job_id=?,relation_kind='correction' WHERE id=?", (m1, saved))
+    rp = OwnerReplay(store)
+    candidate = {'id': 'c', 'kind': replay.KIND_SKILL, 'payload': {'work_id': saved}}
+    sources = rp.sources(candidate)
+    assert [item['id'] for item in sources['misses']] == [m1]
+    assert [item['id'] for item in sources['kept']] == [k1]
+
+
 def test_a_forgotten_or_not_owner_typed_work_is_never_selected(store):
     m1, m2, k1 = world(store)
     bare = store.enqueue('compare offers', 'bare-api')

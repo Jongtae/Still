@@ -348,7 +348,8 @@ class OwnerReplay:
         """``{'misses': [...], 'kept': [...]}`` of eligible past Works, each ``{id, message, response, correction}``.
 
         A lesson: the misses its look back cited, then one done Work it cited (else the newest eligible done
-        Work).  A skill: the miss its Work followed up (a correction or retry of it), and its own Work as kept.
+        Work).  A skill: the miss its Work followed up (a correction or retry of it), and its own Work as kept
+        (else the newest eligible done Work).
         """
         since = self.clock() - SOURCE_DAYS * 86400
         payload = candidate['payload']
@@ -374,14 +375,6 @@ class OwnerReplay:
                     take(work, SPLIT_MISSES)
                 for work in cited:
                     take(work, SPLIT_KEPT)
-                if not kept:
-                    from . import work_status as ws
-                    from .quickstart_store import OWNER_WORDS_SQL
-                    for row in db.execute(f"SELECT j.id FROM jobs j WHERE j.created>=? AND j.status='succeeded' "
-                                          f"AND {OWNER_WORDS_SQL} ORDER BY j.created DESC LIMIT 20", (since,)):
-                        take(row['id'], SPLIT_KEPT)
-                        if kept:
-                            break
             else:
                 work = payload.get('work_id')
                 earlier = db.execute("SELECT related_job_id FROM jobs WHERE id=? AND relation_kind IN ('correction','retry')",
@@ -389,6 +382,15 @@ class OwnerReplay:
                 if earlier and earlier['related_job_id']:
                     take(earlier['related_job_id'], SPLIT_MISSES)
                 take(work, SPLIT_KEPT)
+            if not kept:
+                # #1601 review: both kinds fall back to the newest eligible done Work, so the guard split is
+                # never empty only because the cited Work wrote (a skill's own ``skill_save``, for one).
+                from .quickstart_store import OWNER_WORDS_SQL
+                for row in db.execute(f"SELECT j.id FROM jobs j WHERE j.created>=? AND j.status='succeeded' "
+                                      f"AND {OWNER_WORDS_SQL} ORDER BY j.created DESC LIMIT 20", (since,)):
+                    take(row['id'], SPLIT_KEPT)
+                    if kept:
+                        break
         return {SPLIT_MISSES: misses, SPLIT_KEPT: kept}
 
     @staticmethod
