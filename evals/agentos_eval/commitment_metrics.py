@@ -61,9 +61,13 @@ def _effect(details):
     return False
 
 
-def measure(path, *, end, days=14):
+def load(path, *, start, end):
+    """Rows, unattended runs (with provenance, group and outcome) and decision records of one period.
+
+    ``commitment_replay`` keeps, skips or relabels these runs and measures them with ``summarize``,
+    so the replay and the live check share one definition.
+    """
     db = sqlite3.connect(f'file:{path}?mode=ro', uri=True)
-    start = end - days * 86400
     rows = {r['id']: dict(r) for r in _rows(db, 'SELECT * FROM preparations')}
     slot_parent = {}
     for r in rows.values():
@@ -80,21 +84,19 @@ def measure(path, *, end, days=14):
         return row.get('line_id') or row_id
 
     owner_groups = {group(i) for i, r in rows.items() if r.get('accepted_by') in prep.OWNER_ACCEPTED}
-    jobs = _rows(db, "SELECT id, request_key, created, status, delivery, owner_typed FROM jobs "
-                     "WHERE request_key LIKE 'preparation:%' AND COALESCE(owner_typed,0)=0 AND created>=? AND created<?",
-                 start, end)
+    jobs = _rows(db, "SELECT * FROM jobs WHERE request_key LIKE 'preparation:%' AND COALESCE(owner_typed,0)=0 "
+                     "AND created>=? AND created<? ORDER BY created", start, end)
     events = collections.defaultdict(list)
     for e in _rows(db, 'SELECT job_id, tool, status, detail FROM tool_events WHERE created>=? AND created<?',
                    start - 86400, end + 86400):
         events[e['job_id']].append(e)
 
-    runs, by_accept = [], collections.Counter()
-    per_day = collections.defaultdict(lambda: {'runs': 0, 'groups': set()})
+    runs = []
     for j in jobs:
-        rid = _prep_id(j['request_key'])
-        row = rows.get(rid) or {}
-        accepted = row.get('accepted_by') or 'unknown'
-        ev = events.get(j['id'], [])
+        job = dict(j)
+        rid = _prep_id(job['request_key'])
+        accepted = (rows.get(rid) or {}).get('accepted_by') or 'unknown'
+        ev = events.get(job['id'], [])
         engine = [e for e in ev if e['tool'] == 'subscription_engine' and e['status'] in ('succeeded', 'failed')]
         tokens = 0
         for e in engine:
@@ -105,28 +107,13 @@ def measure(path, *, end, days=14):
             tokens += int(usage.get('input_tokens') or 0)
         calls = (len(engine) + sum(e['tool'] == 'orchestrator' and e['status'] in ('planned', 'evaluated') for e in ev)
                  + sum(e['tool'] == 'model' and e['status'] == 'responded' for e in ev))
-        delivered = j['delivery'] == 'sent'
-        effect = _effect(e['detail'] for e in ev)
-        failed = j['status'] in ('failed', 'error')
-        capped = any(e['tool'] == CALL_CAP_TOOL for e in ev)
         g = group(rid)
-        runs.append({'self_set': accepted not in prep.OWNER_ACCEPTED, 'owner_root': g in owner_groups,
-                     'owner_row': accepted in prep.OWNER_ACCEPTED, 'delivered': delivered, 'effect': effect,
-                     'failed': failed, 'calls': calls, 'tokens': tokens, 'capped': capped})
-        by_accept[accepted] += 1
-        day = dt.datetime.fromtimestamp(j['created'], KST).date().isoformat()
-        per_day[day]['runs'] += 1
-        if g in owner_groups:
-            per_day[day]['groups'].add(g)
-
-    n = len(runs) or 1
-    created = [r for r in rows.values() if start <= (r.get('created_at') or 0) < end]
-    recurring_ended = [r for r in created if (r.get('every_seconds') or r.get('recurrence'))
-                       and r.get('state') not in prep.ACTIVE_STATES]
-    quiet = [r for r in runs if not r['delivered'] and not r['effect'] and not r['failed']]
-    total_calls = sum(r['calls'] for r in runs) or 1
-    total_tokens = sum(r['tokens'] for r in runs) or 1
-    owner_rows = [r for r in runs if r['owner_row']]
+        runs.append({'job_id': job['id'], 'row_id': rid, 'created': job['created'], 'channel': job.get('channel'),
+                     'chat_id': job.get('chat_id'), 'group': g, 'accepted_by': accepted,
+                     'self_set': accepted not in prep.OWNER_ACCEPTED, 'owner_root': g in owner_groups,
+                     'owner_row': accepted in prep.OWNER_ACCEPTED, 'delivered': job['delivery'] == 'sent',
+                     'effect': _effect(e['detail'] for e in ev), 'failed': job['status'] in ('failed', 'error'),
+                     'calls': calls, 'tokens': tokens, 'capped': any(e['tool'] == CALL_CAP_TOOL for e in ev)})
     try:
         decisions = _rows(db, 'SELECT * FROM line_decisions')
         cols = decisions[0].keys() if decisions else []
@@ -134,6 +121,30 @@ def measure(path, *, end, days=14):
         pending = sum(1 for d in decisions if status_col and d[status_col] in (None, '', 'pending'))
     except sqlite3.OperationalError:
         decisions, pending = [], 0
+    return {'start': start, 'end': end, 'rows': rows, 'runs': runs, 'owner_groups': owner_groups,
+            'decisions': len(decisions), 'decisions_pending': pending, 'db': db}
+
+
+def summarize(loaded, runs=None, *, days, ended_rows=None):
+    """M1-M5 and G over ``runs`` (default: every loaded run); ``ended_rows`` replaces M3's ended rows."""
+    start, end, rows = loaded['start'], loaded['end'], loaded['rows']
+    runs = loaded['runs'] if runs is None else runs
+    by_accept = collections.Counter(r['accepted_by'] for r in runs)
+    per_day = collections.defaultdict(lambda: {'runs': 0, 'groups': set()})
+    for r in runs:
+        day = dt.datetime.fromtimestamp(r['created'], KST).date().isoformat()
+        per_day[day]['runs'] += 1
+        if r['owner_root']:
+            per_day[day]['groups'].add(r['group'])
+
+    n = len(runs) or 1
+    created = [r for r in rows.values() if start <= (r.get('created_at') or 0) < end]
+    recurring_ended = ended_rows if ended_rows is not None else [
+        r for r in created if (r.get('every_seconds') or r.get('recurrence')) and r.get('state') not in prep.ACTIVE_STATES]
+    quiet = [r for r in runs if not r['delivered'] and not r['effect'] and not r['failed']]
+    total_calls = sum(r['calls'] for r in runs) or 1
+    total_tokens = sum(r['tokens'] for r in runs) or 1
+    owner_rows = [r for r in runs if r['owner_row']]
     ratios = [d['runs'] / len(d['groups']) for d in per_day.values() if d['groups']]
     return {
         'period': {'start': dt.datetime.fromtimestamp(start, KST).isoformat(),
@@ -153,12 +164,16 @@ def measure(path, *, end, days=14):
         'M4_quiet_input_token_share': round(sum(r['tokens'] for r in quiet) / total_tokens, 3),
         'M4_quiet_calls_per_run': round(statistics.mean(r['calls'] for r in quiet), 2) if quiet else 0,
         'M5_uncapped_call_share': round(sum(r['calls'] for r in runs if not r['capped']) / total_calls, 3),
-        'M5_decisions_pending': f'{pending}/{len(decisions)}',
+        'M5_decisions_pending': f"{loaded['decisions_pending']}/{loaded['decisions']}",
         'G_owner_row_runs': len(owner_rows),
         'G_owner_row_delivered_share': round(sum(r['delivered'] for r in owner_rows) / (len(owner_rows) or 1), 3),
         'G_effect_runs': sum(r['effect'] for r in runs),
         'G_failed_runs': sum(r['failed'] for r in runs),
     }
+
+
+def measure(path, *, end, days=14):
+    return summarize(load(path, start=end - days * 86400, end=end), days=days)
 
 
 def main(argv=None):
