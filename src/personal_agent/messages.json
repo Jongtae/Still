@@ -13613,13 +13613,13 @@
   "zh": "已作为候选保存。若此任务完成了请求，它会成为所有者的技能，Still 会在回答末尾说明。请继续回答请求。"
  },
  "owner_skills.switched_on": {
-  "ko": "내 스킬 '{name}'을(를) 다시 켰어요.",
+  "ko": "내 스킬 '{name}' 사용을 다시 켰어요.",
   "en": "Your skill '{name}' is switched on again.",
   "ja": "あなたのスキル「{name}」を再びオンにしました。",
   "zh": "已重新开启你的技能“{name}”。"
  },
  "owner_skills.switch_on_summary": {
-  "ko": "내 스킬 '{name}'을(를) 다시 켜요.",
+  "ko": "내 스킬 '{name}' 사용을 다시 켜요.",
   "en": "Switch your skill '{name}' back on.",
   "ja": "あなたのスキル「{name}」を再びオンにします。",
   "zh": "重新开启你的技能“{name}”。"

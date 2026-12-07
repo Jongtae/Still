@@ -1,7 +1,7 @@
 """#1600: the owner's own skills, a method the owner's AI saved from a Work that reached its outcome.
 
 A Voyager-style skill library (a method is added only after it served) on the Agent
-Skills ``SKILL.md`` format ``skills.py`` already adopted, kept in the outcome-gated
+Skills skill-file format ``skills.py`` already adopted, kept in the outcome-gated
 version store of procedural memory (``procedures``, reserved prefix ``SKILL_PREFIX``):
 
 * ``skill_save`` (``propose``) keeps one Work's candidate; ``ProcedureLibrary.settle``
@@ -69,7 +69,7 @@ def copied_run(text, sources, size=COPY_WORDS):
 
 
 def source_text(name, description, body):
-    """The ``SKILL.md`` of one owner skill: generated frontmatter, then the method body."""
+    """The skill file text of one owner skill: generated frontmatter, then the method body."""
     import yaml
     head = yaml.safe_dump({'name': name, 'description': description}, allow_unicode=True, sort_keys=False,
                           default_flow_style=False, width=10_000)
@@ -126,7 +126,7 @@ class OwnerSkills:
         return [entry for entry in rows if entry is not None and entry['name'] not in off]
 
     def read(self, entry):
-        """The exact ``SKILL.md`` text of a pinned owner skill revision, while it is the current one."""
+        """The exact skill file text of a pinned owner skill revision, while it is the current one."""
         with self.store.db() as db:
             row = db.execute('SELECT source FROM procedure_versions WHERE slot=? AND digest=? AND state=?',
                              (slot(entry['name']), entry['digest'], CURRENT)).fetchone()
