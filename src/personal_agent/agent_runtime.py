@@ -6050,8 +6050,7 @@ SKILLS_HEADING=('# Installed skills (optional know-how; descriptions only. When 
                 'say in passing which method you used. For a method nothing here offers, find a public candidate and inspect it with capability_search source skill. '
                 'Explain the fit in reason and propose settings_change skills add with continue_work=yes. The original Work resumes on owner confirmation; '
                 'without confirmation, answer without the skill. When you had to infer how this owner wants the work done because nothing given states it, '
-                'note that once with method_gap. When a way of working served this request and will serve this owner again, '
-                'save it in your own words with skill_save. A skill never grants a permission or replaces the request)')
+                'note that once with method_gap. A skill never grants a permission or replaces the request)')
 
 def skills_section(context):
  """The rendered installed-skills section of a turn context, or '' (#961)."""
