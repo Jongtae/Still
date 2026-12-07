@@ -216,3 +216,33 @@ class RealOrchestration(Harness):
         brief = worker.bodies[2][0]
         self.assertIn(job['row'], brief)
         self.assertIn('\\"state\\": \\"cancelled\\"', brief, 'the record as a fact with its current state')
+
+
+class LineBookkeeping(StillRecords):
+    """#1564: a scheduled run's decision record does not stop its own re-delegation; a line change still does."""
+
+    def run_with(self, evidence):
+        work = self.store.enqueue('line run', f'line-run-{len(evidence)}-{evidence.get("line_record", "change")}')
+        call_id = 'c-' + evidence.get('line_record', 'change')
+        base = {'scope': 'subscription-mcp-bridge', 'call_id': call_id, 'host_action': 'entrusted_line'}
+        self.event(work, 'entrusted_line', 'running', {**base, 'step': {'action': 'entrusted_line'}})
+        self.event(work, 'entrusted_line', 'succeeded', {**base, 'evidence': evidence})
+        return work
+
+    def test_a_decision_settlement_or_lesson_re_delegates(self):
+        for record in ('decide', 'settle', 'learn'):
+            with self.subTest(record=record):
+                work = self.run_with({'line_id': 'line-1', 'state': 'pending', 'line_record': record})
+                self.assertFalse(self.service.store.job(work)['owner_typed'])
+                self.assertNotIn('effect', self.service.continuation_reasons(work, 'redelegate'))
+                # Other continuations keep today's rule.
+                self.assertIn('effect', self.service.continuation_reasons(work, 'retry'))
+
+    def test_a_change_to_the_line_still_stops_a_scheduled_run(self):
+        work = self.run_with({'line_id': 'line-1', 'version': 3, 'state': 'active', 'changed': True})
+        self.assertIn('effect', self.service.continuation_reasons(work, 'redelegate'))
+
+    def test_the_handler_names_the_record_kind(self):
+        from personal_agent.agent_runtime import evidence_summary
+        self.assertEqual(evidence_summary('entrusted_line', {'line_id': 'l', 'state': 'pending', 'line_record': 'decide'})['line_record'],
+                         'decide')

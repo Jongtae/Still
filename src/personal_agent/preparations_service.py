@@ -3393,8 +3393,11 @@ class PreparationsService:
                     decisions=LineDecisions(service.store,service.preparations.clock)
                     # #1370: the result names its line, so the Work's record of it is a Still record
                     # (``record_fact``) that a continuation carries forward instead of stopping on.
-                    if action=='learn':return {**decisions.learn(line,job['id'],args),'line_id':line}
-                    return {**getattr(decisions,action)(line,job['id'],args,service._redact_known_secrets),'line_id':line}
+                    # #1564: the result names the bookkeeping kind, so a continuation can tell a decision record from a
+                    # change to what the line does.
+                    if action=='learn':return {**decisions.learn(line,job['id'],args),'line_id':line,'line_record':action}
+                    return {**getattr(decisions,action)(line,job['id'],args,service._redact_known_secrets),'line_id':line,
+                            'line_record':action}
                 if action not in ('open','revise','undo','stop','restart'):raise el.LineRefusal('line_invalid_action')
                 if service.owner_typed_work(job):return getattr(self,'_line_'+action)(job,args)
                 # #968: a scheduled run writes only its own line: as the owner's steer asks, or its open matters.

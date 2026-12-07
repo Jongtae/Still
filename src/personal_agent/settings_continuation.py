@@ -336,7 +336,7 @@ class SettingsContinuation:
         from .agent_runtime import (API_ACTIONS, EFFECT_CHANGED, EFFECT_FREE_READS, EFFECT_LEDGER_TOOLS, EFFECT_UNKNOWN,
                                     INTERNAL_STATE_ACTIONS, MAX_CONTINUATIONS, call_effects, continuation_count, dispatch_call_accounted,
                                     dispatch_call_keys, effect_free_call, external_effect_events, keyed_change, replaced_preparations, revisable_record, revising_work,
-                                    unknown_effect_targets)
+                                    unknown_effect_targets, line_bookkeeping_call)
         if purpose not in service.CONTINUE_PURPOSES:raise ValueError(purpose)
         reasons=[]
         def add(reason):
@@ -418,7 +418,9 @@ class SettingsContinuation:
                     and not (carry and keyed_change(action,detail,status,observed_api))
                     # #1170: a re-delegation of this same Work revises Still's own record in place
                     # (``revisable_record_note`` names it in the brief); every other purpose still stops.
-                    and not (revises and revisable_record(action,status,detail,service.store,replaced))):add('effect')
+                    and not (revises and revisable_record(action,status,detail,service.store,replaced))
+                    # #1564: any run's line bookkeeping record is no external change for its own re-delegation.
+                    and not (purpose=='redelegate' and line_bookkeeping_call(action,status,detail))):add('effect')
         return tuple(sorted(reasons,key=CONTINUE_REASONS.index))
 
     def may_continue(self, work_id, purpose, **kwargs):

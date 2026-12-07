@@ -6451,7 +6451,7 @@ def _evidence_detail(name,result):
  if name=='update_check_state':return {key:result[key] for key in ('keys','bytes') if key in result}
  if name=='entrusted_line':
   # #798: which line, its version and state; never the brief's text.
-  return {key:result.get(key) for key in ('line_id','version','state','restated','changed','money_rules','receipt','read_back') if key in result}|(
+  return {key:result.get(key) for key in ('line_id','version','state','restated','changed','money_rules','receipt','read_back','line_record') if key in result}|(
    {'lines':len(result.get('lines') or [])} if 'lines' in result else {})
  if name=='tell_owner':return {'sent':bool(result.get('sent')),'channel':result.get('channel')}
  if name=='ask_location':return {'requested':bool(result.get('requested')),'channel':result.get('channel'),
@@ -7279,6 +7279,13 @@ def _budget_end(exc,executions,successful,incomplete,verified,config,actual,draf
 #: them concludes like ordinary conversation, and a done claim cannot rest on
 #: them (they are dropped from its evidence before the judgment).
 INTERNAL_STATE_ACTIONS=frozenset({'propose_current_state'})
+#: #1564: a line's append-only bookkeeping (a decision, its settlement, a lesson).  It changes nothing outside
+#: Still and not what the line does, so a re-delegation of the same run carries it forward instead of stopping.
+LINE_BOOKKEEPING=frozenset({'decide','settle','learn'})
+
+def line_bookkeeping_call(action,status,detail):
+ evidence=(detail or {}).get('evidence') if isinstance((detail or {}).get('evidence'),dict) else {}
+ return action in LINE_ACTIONS and status=='succeeded' and evidence.get('line_record') in LINE_BOOKKEEPING
 
 def _external(trail):
  # #818: a memory proposal concludes like internal bookkeeping too.
