@@ -120,3 +120,15 @@ start text and its equal retries, under the same tolerances. Otherwise the verdi
 Sandbox runs on the synthetic seed, real public hosts through the sandbox's network, Codex judge (same family as the
 worker). Not live: a preferred text predicts, but does not show, a change in live check use or M4; that is measured on
 the live store after a restart.
+
+## Run log (quota protection: expected calls written before each stage)
+
+The Codex subscription is also live Still's judgment route. Before each stage the expected worker, judge and proposer
+calls are written here. A stage stops if `codex exec` reports a usage limit, and that is recorded. Coordinator limits
+on 2026-12-07 are within the registered caps: loop ≤ 150 worker runs (registered 240) and final ≤ 90 (registered 120).
+Code base for every stage below: main `04c9ea21`. That is the registered `79a7575d` plus #1634/#1635, which change
+condition-check refusal messages in code. The target lines 503–510 are byte-identical (same digest).
+
+| Stage | Started (KST) | Expected worker runs | Expected judge calls | Expected proposer calls | Observed |
+| --- | --- | --- | --- | --- | --- |
+| screen (`screen.sh current 3 subscription-cli:codex`, 10 scenarios × 3 epochs) | 2026-12-07 | 30 | ≤ 30 (cap 80) | 0 | pending |
