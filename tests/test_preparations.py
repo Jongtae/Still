@@ -2080,9 +2080,11 @@ class OwnerOfferTests(_WatchCase):
         self.assertNotIn('완성분봉', text[:brief_at], 'the method is not in what the owner reads first')
         self.assertNotIn(prep.PROPOSAL_HEADER, text)
         self.assertNotIn(prep.PROPOSAL_QUESTION, text)
-        # The judged-answer path and other surfaces get the same offer first, the brief under its label.
+        # #1614: plain-text surfaces cannot fold, so they show the offer and leave the brief out.
         plain = prep.proposal_text([row], 0, 'Asia/Seoul')
-        self.assertLess(plain.index(self.OFFER.splitlines()[-1]), plain.index(prep.BRIEF_LABEL))
+        self.assertIn(self.OFFER.splitlines()[-1], plain)
+        self.assertNotIn(prep.BRIEF_LABEL, plain)
+        self.assertNotIn('완성분봉', plain)
 
     def test_statement_offer_keeps_a_continuation_proposed_with_acceptance_buttons(self):
         """#755: a statement needs no setup question; a continuation still waits for acceptance."""
