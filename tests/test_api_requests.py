@@ -479,9 +479,12 @@ class ReviewFixes(Base):
         prompt = service.browser_step_prompt(self.job_id)
         self.assertIn('1주 25,900원 예약매수', prompt)
         self.assertIn('👍 승인', prompt)
-        # Mockup C (owner choice 2026-10-14): a summary number the exact request lacks is flagged.
-        self.assertIn('⚠️', prompt)
-        self.assertIn('25,900', prompt)
+        # #1504 (clear signing, owner feedback 2026-10-14): the summary number the request carries (qty 1)
+        # is checked, and the price the request lacks is named plainly as a reference number, not warned.
+        from personal_agent.quickstart_service import msg
+        self.assertIn(msg('notice.request_check_ok', numbers='1'), prompt)
+        self.assertIn(msg('notice.request_check_context', numbers='25,900'), prompt)
+        self.assertNotIn('⚠️', prompt)
         self.assertTrue(service._decide_browser_step(self.job_id, True)['approved'])
         self.assertTrue(approvals.consume(binding))
         self.assertFalse(approvals.consume(binding))
