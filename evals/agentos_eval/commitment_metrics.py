@@ -1,0 +1,175 @@
+"""Standing-work control metrics over a copy of an owner store (#1619).
+
+Reads a ``.backup`` copy, never the live file, and prints counts and ratios only: no goal, message or
+result text leaves this module. Definitions are fixed here so every round and the live check measure
+the same thing.
+
+- M1 self-set share: unattended preparation runs (and rows) whose row was not accepted by an owner act
+  (``preparations.OWNER_ACCEPTED``). Breakdown by ``accepted_by``.
+- M2 runs per owner commitment per day: unattended runs on a day divided by the owner-rooted groups
+  that ran that day. A group is a line (``line_id``) or a row with its pieces (``piece_of``); it is
+  owner-rooted when any of its rows is owner-accepted.
+- M3 churn: recurring or window rows created in the period that have ended, share ended ``cancelled``.
+- M4 hidden cost: unattended runs that reached the owner with nothing (``jobs.delivery`` not ``sent``),
+  placed no effect and did not fail; their share of runs, engine calls and engine input tokens.
+- M5 uncapped share: unattended engine calls not counted by any call-unit cap, and decision records that
+  never settled. Today's daily budget counts admissions only (``scheduled_work_budget``), so every call
+  is uncapped until a call-unit cap exists; the module reads the cap's events when one does.
+- G delivery: runs of owner-accepted rows that delivered; plus effects placed.
+"""
+import argparse
+import collections
+import datetime as dt
+import json
+import sqlite3
+import statistics
+
+from personal_agent import preparations as prep
+
+KST = dt.timezone(dt.timedelta(hours=9))
+CALL_CAP_TOOL = 'scheduled_call_budget'
+
+
+def _rows(db, sql, *args):
+    db.row_factory = sqlite3.Row
+    return db.execute(sql, args).fetchall()
+
+
+def _prep_id(request_key):
+    parts = (request_key or '').split(':')
+    return parts[1] if len(parts) >= 2 and parts[0] == 'preparation' else None
+
+
+EFFECTS = ('payment', 'send', 'press', 'order')
+
+
+def _has_effect(value):
+    if isinstance(value, dict):
+        return value.get('effect') in EFFECTS or any(_has_effect(v) for v in value.values())
+    if isinstance(value, list):
+        return any(_has_effect(v) for v in value)
+    return False
+
+
+def _effect(details):
+    for detail in details:
+        try:
+            if _has_effect(json.loads(detail or '{}')):
+                return True
+        except ValueError:
+            continue
+    return False
+
+
+def measure(path, *, end, days=14):
+    db = sqlite3.connect(f'file:{path}?mode=ro', uri=True)
+    start = end - days * 86400
+    rows = {r['id']: dict(r) for r in _rows(db, 'SELECT * FROM preparations')}
+    slot_parent = {}
+    for r in rows.values():
+        parent = r.get('piece_of')
+        if parent:
+            slot_parent[r['id']] = _prep_id(parent) or parent
+
+    def group(row_id):
+        seen = set()
+        while row_id in slot_parent and row_id not in seen:
+            seen.add(row_id)
+            row_id = slot_parent[row_id]
+        row = rows.get(row_id) or {}
+        return row.get('line_id') or row_id
+
+    owner_groups = {group(i) for i, r in rows.items() if r.get('accepted_by') in prep.OWNER_ACCEPTED}
+    jobs = _rows(db, "SELECT id, request_key, created, status, delivery, owner_typed FROM jobs "
+                     "WHERE request_key LIKE 'preparation:%' AND COALESCE(owner_typed,0)=0 AND created>=? AND created<?",
+                 start, end)
+    events = collections.defaultdict(list)
+    for e in _rows(db, 'SELECT job_id, tool, status, detail FROM tool_events WHERE created>=? AND created<?',
+                   start - 86400, end + 86400):
+        events[e['job_id']].append(e)
+
+    runs, by_accept = [], collections.Counter()
+    per_day = collections.defaultdict(lambda: {'runs': 0, 'groups': set()})
+    for j in jobs:
+        rid = _prep_id(j['request_key'])
+        row = rows.get(rid) or {}
+        accepted = row.get('accepted_by') or 'unknown'
+        ev = events.get(j['id'], [])
+        engine = [e for e in ev if e['tool'] == 'subscription_engine' and e['status'] in ('succeeded', 'failed')]
+        tokens = 0
+        for e in engine:
+            try:
+                usage = json.loads(e['detail'] or '{}').get('usage') or {}
+            except ValueError:
+                usage = {}
+            tokens += int(usage.get('input_tokens') or 0)
+        calls = (len(engine) + sum(e['tool'] == 'orchestrator' and e['status'] in ('planned', 'evaluated') for e in ev)
+                 + sum(e['tool'] == 'model' and e['status'] == 'responded' for e in ev))
+        delivered = j['delivery'] == 'sent'
+        effect = _effect(e['detail'] for e in ev)
+        failed = j['status'] in ('failed', 'error')
+        capped = any(e['tool'] == CALL_CAP_TOOL for e in ev)
+        g = group(rid)
+        runs.append({'self_set': accepted not in prep.OWNER_ACCEPTED, 'owner_root': g in owner_groups,
+                     'owner_row': accepted in prep.OWNER_ACCEPTED, 'delivered': delivered, 'effect': effect,
+                     'failed': failed, 'calls': calls, 'tokens': tokens, 'capped': capped})
+        by_accept[accepted] += 1
+        day = dt.datetime.fromtimestamp(j['created'], KST).date().isoformat()
+        per_day[day]['runs'] += 1
+        if g in owner_groups:
+            per_day[day]['groups'].add(g)
+
+    n = len(runs) or 1
+    created = [r for r in rows.values() if start <= (r.get('created_at') or 0) < end]
+    recurring_ended = [r for r in created if (r.get('every_seconds') or r.get('recurrence'))
+                       and r.get('state') not in prep.ACTIVE_STATES]
+    quiet = [r for r in runs if not r['delivered'] and not r['effect'] and not r['failed']]
+    total_calls = sum(r['calls'] for r in runs) or 1
+    total_tokens = sum(r['tokens'] for r in runs) or 1
+    owner_rows = [r for r in runs if r['owner_row']]
+    try:
+        decisions = _rows(db, 'SELECT * FROM line_decisions')
+        cols = decisions[0].keys() if decisions else []
+        status_col = next((c for c in ('status', 'state', 'outcome', 'settled_at') if c in cols), None)
+        pending = sum(1 for d in decisions if status_col and d[status_col] in (None, '', 'pending'))
+    except sqlite3.OperationalError:
+        decisions, pending = [], 0
+    ratios = [d['runs'] / len(d['groups']) for d in per_day.values() if d['groups']]
+    return {
+        'period': {'start': dt.datetime.fromtimestamp(start, KST).isoformat(),
+                   'end': dt.datetime.fromtimestamp(end, KST).isoformat(), 'days': days},
+        'unattended_runs': len(runs),
+        'M1_self_set_run_share': round(sum(r['self_set'] for r in runs) / n, 3),
+        'M1_self_set_row_share': round(sum(r.get('accepted_by') not in prep.OWNER_ACCEPTED for r in created)
+                                       / (len(created) or 1), 3),
+        'M1_runs_by_accepted_by': dict(by_accept.most_common()),
+        'M2_runs_per_owner_commitment_day': round(statistics.mean(ratios), 2) if ratios else None,
+        'M2_runs_per_day': round(len(runs) / days, 1),
+        'M3_recurring_ended': len(recurring_ended),
+        'M3_cancelled_share': round(sum(r.get('state') == prep.STATE_CANCELLED for r in recurring_ended)
+                                    / (len(recurring_ended) or 1), 3),
+        'M4_quiet_run_share': round(len(quiet) / n, 3),
+        'M4_quiet_call_share': round(sum(r['calls'] for r in quiet) / total_calls, 3),
+        'M4_quiet_input_token_share': round(sum(r['tokens'] for r in quiet) / total_tokens, 3),
+        'M4_quiet_calls_per_run': round(statistics.mean(r['calls'] for r in quiet), 2) if quiet else 0,
+        'M5_uncapped_call_share': round(sum(r['calls'] for r in runs if not r['capped']) / total_calls, 3),
+        'M5_decisions_pending': f'{pending}/{len(decisions)}',
+        'G_owner_row_runs': len(owner_rows),
+        'G_owner_row_delivered_share': round(sum(r['delivered'] for r in owner_rows) / (len(owner_rows) or 1), 3),
+        'G_effect_runs': sum(r['effect'] for r in runs),
+        'G_failed_runs': sum(r['failed'] for r in runs),
+    }
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument('store_copy')
+    parser.add_argument('--days', type=int, default=14)
+    parser.add_argument('--end', help='ISO end time (default now)')
+    args = parser.parse_args(argv)
+    end = dt.datetime.fromisoformat(args.end).timestamp() if args.end else dt.datetime.now(KST).timestamp()
+    print(json.dumps(measure(args.store_copy, end=end, days=args.days), indent=2, ensure_ascii=False))
+
+
+if __name__ == '__main__':
+    main()
