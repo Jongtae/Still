@@ -121,3 +121,22 @@ cells; a run that errored before scoring stays in the denominator. The bar is no
 Sandbox runs on the synthetic seed with the Claude Code worker, deterministic checks of the rows each run left. Not
 live (live Still's main AI is a Codex model): a preferred text predicts, but does not show, a change in live M3; that is
 measured on the live store after a restart.
+
+## Amendment (2026-12-08, before any result was read): Codex worker
+
+Owner direction: the Claude subscription is running low, so the arms run on Codex.
+
+- **Aborted stage.** A screen on the Claude Code worker had started (about half of its 30 runs) and was stopped. It
+  wrote no arm record; its partial output is set aside as `aborted-claude-screen.log` in the run folder and is not
+  used for anything.
+- **Worker:** `codex`, model `gpt-6.2-sol`, effort `medium`, over the sweep's default transport. Every arm, including
+  the redone screen, uses this route.
+- **Judge:** `subscription-cli:codex`, `--max-judge-calls 40` per arm (one call per run; an arm has at most 30 runs).
+  The target and guards stay the deterministic checks above; `passed` (now judged) is reported, not gated. A cell the
+  judge failed is replaced once by the loop's #1578 rule; a cell still ungraded makes the verdict `insufficient`.
+- **Proposer:** unchanged, `subscription-cli:codex`, at most 6 calls.
+- **Caps unchanged:** screen 30 worker runs (+ ≤ 30 judge calls); loop ≤ 120 worker runs (+ ≤ 120 judge calls,
+  ≤ 2 proposer calls a round); final ≤ 45 of its 60 cap (+ ≤ 45 judge calls). Any Codex usage-limit message stops the
+  stage.
+- The success bar, preferred rule, scenarios and tolerances are unchanged. The evidence-class note now reads: Codex
+  worker, the same model family as live Still's main AI, Codex judge of the same family.

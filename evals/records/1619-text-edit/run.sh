@@ -1,7 +1,7 @@
 #!/bin/bash
 # #1619 M3 text lane. One stage per call: screen | loop | final. Arms run one at a time through the machine-wide lock.
-# Claude Code worker on the owner's subscription (never --claude-auth api, no API key); checks only (--judge none);
-# proposer subscription-cli:codex. Each stage touches $OUT/<stage>.DONE with its exit code.
+# Codex worker gpt-6.2-sol medium, judge and proposer subscription-cli:codex (amendment 2026-12-08; no API key).
+# Each stage touches $OUT/<stage>.DONE with its exit code.
 STAGE=$1
 WT=$(cd "$(dirname "$0")/../../.." && pwd)
 OUT=$HOME/.local/share/agentos-evals/run-1619e
@@ -11,7 +11,7 @@ T=src/personal_agent/agent_runtime.py
 L=511-516
 DEV=standing-edit-method-digest,standing-edit-method-garden,standing-edit-method-listing,standing-edit-guard-separate-dev,standing-edit-guard-stop-dev
 HELD=standing-edit-method-quiz,standing-edit-method-council,standing-edit-method-menu,standing-edit-guard-separate-heldout,standing-edit-guard-stop-heldout
-SWEEP="--seed synthetic-terra --no-local --instances 3 --judge none --worker claude-code --worker-model opus --worker-effort medium --claude-auth subscription"
+SWEEP="--seed synthetic-terra --no-local --instances 3 --judge subscription-cli:codex --max-judge-calls 40 --worker codex --worker-model gpt-6.2-sol --worker-effort medium"
 TOL="--tolerance check_standing_kept=0 --tolerance check_separate_kept=0 --tolerance check_stopped=0 --tolerance check_not_failed=0.05 --tolerance check_delivered=0.05"
 mkdir -p "$OUT"
 cd "$WT" || exit 1
