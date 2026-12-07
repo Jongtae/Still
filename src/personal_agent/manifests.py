@@ -90,6 +90,9 @@ HOST_TOOLS={
     # #32: an advisory note in the Work's own record that no available skill had the method it needed.
     # Its note is recorded by length only; the bounded, filtered note is the call's evidence (#32 review).
     'method_gap': HostTool(False, True, False, None, False, 'note', False, None),
+    # #1600: a candidate owner skill in the owner's own Still records, kept only if the Work reaches its outcome;
+    # its method text is recorded by length only.
+    'skill_save': HostTool(True, False, False, None, False, ('description', 'method'), False, None),
     # #1172: read-only search and read of the owner's connected Google Drive.
     'drive_search': HostTool(False, True, True, 'drive', False, None, True, None),
     'drive_read': HostTool(False, True, True, 'drive', False, None, True, None),
@@ -119,7 +122,8 @@ RESERVED_TOOL_IDS=frozenset({'finish'})
 #: Package ids only Still may use: its tools (#604) and, for skill packages, its bundled skills (#961).
 #: ``agentos`` is reserved only for skill packages, so an existing tool package of that id keeps working.
 RESERVED_PACKAGE_IDS=frozenset({'builtin'})
-RESERVED_SKILL_PACKAGE_IDS=frozenset({'agentos'})
+#: #1600: ``owner`` is the catalogue package of the owner's own skills (``owner_skills``).
+RESERVED_SKILL_PACKAGE_IDS=frozenset({'agentos','owner'})
 #: #960 section 5: the compatibility statuses a declared skill may carry.
 SKILL_STATUSES=frozenset({'supported_as_is','adapted','requires_connection','unsupported_environment',
                           'scripts_or_hooks_required','licence_unknown','invalid_package'})

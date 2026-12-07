@@ -26,6 +26,10 @@ secret set can name it (set names never hold ``:``), so no ``code_run`` imports 
 
 #798: the reserved prefix ``LINE_PREFIX`` holds the brief versions of entrusted lines
 (``entrusted_lines``), saved through ``commit`` the same way and never proposed.
+
+#1600: the reserved prefix ``SKILL_PREFIX`` holds the versions of the owner's own skills
+(``owner_skills``): proposed by a Work (``propose(..., owner_skill=True)``) and saved by the
+same ``settle``, so a skill becomes current only when the Work that wrote it reached its outcome.
 """
 import hashlib
 import json
@@ -56,6 +60,8 @@ REF_PREFIX = 'procedure:'
 NOTES_SLOT = 'owner:working-notes'
 #: #798: the reserved prefix of an entrusted line's brief versions (``entrusted_lines.SLOT_PREFIX``).
 LINE_PREFIX = 'line:'
+#: #1600: the reserved prefix of an owner skill's versions (``owner_skills``); no secret set name holds ``:``.
+SKILL_PREFIX = 'skill:'
 IDENTIFIER = re.compile(r'^[A-Za-z][A-Za-z0-9_]{0,63}$')
 
 
@@ -161,9 +167,13 @@ class ProcedureLibrary:
             return None
         return self._row(row)
 
-    def propose(self, work_id, slot, source, functions):
-        """Keep ``source`` as this Work's candidate for ``slot`` (replacing an earlier one); returns its id."""
-        if slot == NOTES_SLOT or str(slot).startswith(LINE_PREFIX):
+    def propose(self, work_id, slot, source, functions, *, stats=None, owner_skill=False):
+        """Keep ``source`` as this Work's candidate for ``slot`` (replacing an earlier one); returns its id.
+
+        ``owner_skill`` (#1600): ``slot`` is an owner skill's (``SKILL_PREFIX``), and only then may it be;
+        ``stats`` is the candidate's small metadata (an owner skill's provenance).
+        """
+        if slot == NOTES_SLOT or str(slot).startswith(LINE_PREFIX) or str(slot).startswith(SKILL_PREFIX) != owner_skill:
             raise ValueError('reserved procedure slot')
         now = self.clock()
         row_id = str(uuid.uuid4())
@@ -172,9 +182,10 @@ class ProcedureLibrary:
             self.store.require_read_checkpoint_writer(db)
             db.execute("DELETE FROM procedure_versions WHERE state=? AND created<?", (CANDIDATE, now - CANDIDATE_SECONDS))
             db.execute("DELETE FROM procedure_versions WHERE state=? AND slot=? AND work_id=?", (CANDIDATE, slot, work_id))
-            db.execute('INSERT INTO procedure_versions(id,slot,version,state,source,digest,functions_json,work_id,created) '
-                       'VALUES (?,?,?,?,?,?,?,?,?)',
-                       (row_id, slot, None, CANDIDATE, source, digest(source), json.dumps(clean_functions(functions)), work_id, now))
+            db.execute('INSERT INTO procedure_versions(id,slot,version,state,source,digest,functions_json,stats_json,work_id,created) '
+                       'VALUES (?,?,?,?,?,?,?,?,?,?)',
+                       (row_id, slot, None, CANDIDATE, source, digest(source), json.dumps(clean_functions(functions)),
+                        json.dumps(stats or {}, sort_keys=True), work_id, now))
         return row_id
 
     def record_calls(self, row_id, calls):
@@ -228,6 +239,8 @@ class ProcedureLibrary:
                 if current is not None and current['digest'] == candidate['digest']:
                     stats = current['stats']
                     for name, counts in candidate['stats'].items():
+                        if not isinstance(counts, list):   # #1600: metadata, not call counts
+                            continue
                         stats[name] = add_counts(stats.get(name), counts[0], counts[1])
                     db.execute('UPDATE procedure_versions SET stats_json=? WHERE id=?', (json.dumps(stats, sort_keys=True), current['id']))
                     db.execute('DELETE FROM procedure_versions WHERE id=?', (candidate['id'],))

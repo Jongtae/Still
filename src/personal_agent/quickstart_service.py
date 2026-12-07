@@ -3437,7 +3437,9 @@ class AgentService:
             LOG.warning('procedure settle failed work=%s kind=%s', work_id, type(exc).__name__)
             return response
         # Live 2026-10-14 (owner): no internal connection or function names, and no promise beyond "faster".
-        lines = [msg('procedures.saved', count=len(row['functions'])) for row in saved]
+        # #1600: an owner skill saved by the same settle is named, so the owner can switch it off or forget it.
+        from .owner_skills import saved_line
+        lines = [saved_line(row) or msg('procedures.saved', count=len(row['functions'])) for row in saved]
         return response.rstrip() + '\n\n' + '\n'.join(lines) if lines else response
 
     def _with_disclosures(self, work_id, response):
@@ -4569,6 +4571,12 @@ class AgentService:
         library = self.skill_library()
         if setting == 'remove':
             return library.resolve(value)
+        if name := library.owner_skill(value):
+            # #1600: adding an owner skill back switches it on again (nothing is fetched).
+            from .owner_skills import OwnerSkills, skill_id
+            if name not in OwnerSkills(self.store).off():
+                raise SkillError(msg('quickstart_service.skill_already_installed', skill_id=skill_id(name)), 'already_installed')
+            return skill_id(name)
         source = library.candidate_source(value)
         if manifest := library.installed_at_source(source):
             raise SkillError(msg('quickstart_service.skill_already_installed', skill_id=manifest['id']), 'already_installed')
@@ -4584,6 +4592,13 @@ class AgentService:
         if setting == 'remove':
             library.remove(value)
             return {'response': msg('quickstart_service.skill_removed', skill=value)}
+        from .owner_skills import OWNER_PACKAGE, OwnerSkills
+        if value.startswith(OWNER_PACKAGE + '/'):
+            # #1600: the owner switches one of their own skills back on.
+            OwnerSkills(self.store).set_off(value.split('/', 1)[1], False)
+            if not library.enabled():
+                library.set_enabled(True)   # as for an added skill (#963): the draft said skills are switched on with it
+            return {'response': msg('owner_skills.switched_on', name=value.split('/', 1)[1])}
         manifest = library.install(value)
         skill, source = manifest['skills'][0], manifest['source']
         text = (msg('quickstart_service.skill_added', skill=skill['name'], repo=source['repo'], path=source['path'], revision=source['revision'][:7], licence=skill['licence']))
