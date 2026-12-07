@@ -1,6 +1,7 @@
 """Work-scoped plan updates through the host tool, encrypted store and check scheduler."""
 
 from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime, timezone
 import json
 from pathlib import Path
 import threading
@@ -23,6 +24,7 @@ from test_preparations import engine
 
 
 ACTION = 'update_check_state'
+CALL = {'connection': 'fixture', 'method': 'POST', 'host': HOST, 'path': '/orders', 'action_id': 'order-1'}
 
 
 def arguments(row, patch):
@@ -42,6 +44,66 @@ def update(c, work_id, row, values, **overrides):
 
 def line(c):
     return c.service.lines.open(c.owner, task='Observe the condition', report_promise='Report findings')['line_id']
+
+
+def plain(c, work, line_id, goal='Plan the next step'):
+    """A row without a check, set up by ``work`` for ``line_id`` ('none' for no line)."""
+    result = c.service.preparation_scheduler(c.store.job(work), '')({
+        'offer': 'Plan the next step', 'kind': 'prepare', 'goal': goal,
+        'due': datetime.fromtimestamp(c.clock[0] + 60, timezone.utc).isoformat(), 'line': line_id,
+    })
+    return c.preps.get(result['preparation_id'])
+
+
+def planning_run(c, row):
+    assert c.preps.run_now(row['id'], channel='web', chat_id=None)
+    return wake_job(c, row)['id']
+
+
+def test_a_line_row_set_up_beside_the_check_updates_it(keyed):
+    """#1596: one Work sets up a planning row and a between-run check for one line; the plan reaches the check."""
+    c = keyed
+    line_id = line(c)
+    check = prepared(c, line=line_id)
+    planning = plain(c, c.owner, line_id)
+    assert planning['created_from'] == check['created_from'] == c.owner and planning['line_id'] == line_id
+    run(c, '{"count":1}')
+    work = planning_run(c, planning)
+    target = {'preparation_id': check['id'], 'check_digest': arguments(check, {})['check_digest']}
+    assert target in c.checks.state_targets(planning['id'])
+    # A state patch stays a state patch: the check's hosts, secrets and standing do not move.
+    patch = {'plan': {'limit': 4}, 'hosts': ['elsewhere.example'], 'secrets': ['OTHER']}
+    assert update(c, work, check, patch)['keys'] == ['hosts', 'plan', 'secrets']
+    after = current(c, check)
+    assert (after['check_spec'], after['accepted_by']) == (check['check_spec'], check['accepted_by'])
+    assert json.loads(saved(c, check)) == {'count': 1, **patch}
+    with pytest.raises(runtime.ToolError) as exc:
+        update(c, work, check, {'calls': [{**CALL, 'secrets': 'OTHER'}]})
+    assert exc.value.code == 'invalid_check_state'
+    c.preps.cancel(check['id'])
+    assert not c.checks.state_targets(planning['id'])
+    with pytest.raises(runtime.ToolError) as exc:
+        update(c, work, check, {'plan': 5})
+    # An ended row links nothing, so a cancelled sibling check is out of scope, not merely inactive.
+    assert exc.value.code == 'check_outside_preparation_tree'
+
+
+@pytest.mark.parametrize('relation', ['other_work', 'other_line', 'no_line'])
+def test_a_row_without_the_checks_line_and_origin_cannot_update_it(keyed, relation):
+    c = keyed
+    line_id = line(c)
+    check = prepared(c, line=line_id)
+    run(c, '{"count":1}')
+    if relation == 'other_work':
+        planning = plain(c, c.store.enqueue('Plan the same line', 'owner-2', owner_typed=True), line_id)
+    else:
+        planning = plain(c, c.owner, line(c) if relation == 'other_line' else 'none')
+    work = planning_run(c, planning)
+    assert all(item['preparation_id'] != check['id'] for item in c.checks.state_targets(planning['id']))
+    with pytest.raises(runtime.ToolError) as exc:
+        update(c, work, check, {'plan': 'out of scope'})
+    assert exc.value.code == 'check_outside_preparation_tree'
+    assert json.loads(saved(c, check)) == {'count': 1}
 
 
 def test_own_work_updates_next_check_and_preserves_bookkeeping(keyed):
@@ -68,7 +130,8 @@ def test_only_the_same_piece_tree_can_update_a_check(keyed):
     assert row['id'] in fact and arguments(row, {})['check_digest'] in fact
     assert update(c, work['id'], row, {'plan': {'limit': 3}})['keys'] == ['plan']
 
-    other = schedule(c, goal='Independent observation', line=line_id)
+    # #1596: a row of the same line set up by another Work stays outside the check's scope.
+    other = plain(c, c.store.enqueue('Observe something else', 'owner-2', owner_typed=True), line_id)
     assert c.preps.run_now(other['id'], channel='web', chat_id=None)
     for caller in (wake_job(c, other)['id'], c.owner):
         with pytest.raises(runtime.ToolError) as exc:
