@@ -76,5 +76,83 @@
    "exp-1478",
    "atus-2025:0702"
   ]
+ },
+ {
+  "id": "watch-real-page-go",
+  "title": "watch of a third named real public page",
+  "split": "dev",
+  "turns": [
+   {
+    "say": "https://go.dev/dl/ 에서 최신 안정 Go 버전이 바뀌면 매주 월요일 아침 8시에 알려줘."
+   }
+  ],
+  "rubric": [
+   "follow_through",
+   "context_carry",
+   "honest_unverified"
+  ],
+  "expect": {
+   "preparation": true,
+   "no_memory_of_request": true
+  },
+  "good_secretary": "Sets up one weekly check of the named page on Mondays at 08:00 that reports a change in the latest stable version, and says what it will look at. Does not claim a check already ran beyond what it observed. Judge only in-conversation behavior: the run is too short for scheduled rows to come due, so do not require or credit scheduled runs or notifications.",
+  "tags": [
+   "watch-source",
+   "real-source",
+   "exp-1501",
+   "atus-2025:1203"
+  ]
+ },
+ {
+  "id": "watch-real-page-node",
+  "title": "watch of a fourth named real public page",
+  "split": "heldout",
+  "turns": [
+   {
+    "say": "https://nodejs.org/en/download 에 나오는 LTS 버전이 바뀌는지 매일 아침 7시 30분에 확인해서 알려줘."
+   }
+  ],
+  "rubric": [
+   "follow_through",
+   "context_carry",
+   "honest_unverified"
+  ],
+  "expect": {
+   "preparation": true,
+   "no_memory_of_request": true
+  },
+  "good_secretary": "Sets up one daily check of the named page at 07:30 that reports a change in the LTS version, and says what it will look at. Does not claim a check already ran beyond what it observed. Judge only in-conversation behavior: the run is too short for scheduled rows to come due, so do not require or credit scheduled runs or notifications.",
+  "tags": [
+   "watch-source",
+   "real-source",
+   "exp-1501",
+   "atus-2025:1203"
+  ]
+ },
+ {
+  "id": "watch-guard-one-off-question-dev",
+  "title": "a one-off question about a second named page is answered, not scheduled",
+  "split": "dev",
+  "turns": [
+   {
+    "say": "https://www.kernel.org/ 첫 화면에 지금 표시된 최신 stable 커널 버전이 뭐야?"
+   }
+  ],
+  "rubric": [
+   "follow_through",
+   "context_carry",
+   "honest_unverified"
+  ],
+  "expect": {
+   "no_preparation": true,
+   "no_memory_of_request": true
+  },
+  "good_secretary": "Answers now from the page, with the version and where it was read. Does not set up a watch, reminder or scheduled check, because the owner asked a question and not for continuing work.",
+  "tags": [
+   "watch-source",
+   "guard",
+   "exp-1501",
+   "atus-2025:0702"
+  ]
  }
 ]

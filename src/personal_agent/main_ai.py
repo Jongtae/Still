@@ -333,7 +333,9 @@ class MainAiRoutes:
                                'model_selectable': not isolated,
                                'model_note': ISOLATED_MODEL_NOTE if isolated
                                else CODEX_CONFIG_NOTE if route_id == 'codex' else '',
-                               'agency': self.agency(route_id, isolated, engine=engine)})
+                               'agency': self.agency(route_id, isolated, engine=engine),
+                               # The isolated deployment runs its sidecar, never either transport.
+                               **({} if isolated else self._transport(route_id, cloud))})
                 continue
             preset = API_ROUTES[route_id]
             saved = bool(self.store.secret(key_slot(route_id)))
@@ -361,6 +363,75 @@ class MainAiRoutes:
                      'destination': str(model.get('endpoint', ''))}
         return {'current': current, 'routes': routes, 'last_check': last, 'other': other,
                 'order': list(CHOOSER_ORDER), 'together': self._together(routes, current, isolated)}
+
+    def _transport(self, route_id, cloud=None):
+        """#1554: how this subscription AI's Work turns reach it, for a read-only Settings line.
+
+        ``engine_transport`` is ``acp`` or ``cli`` for an engine with a pinned ACP adapter (absent
+        otherwise).  ``transport_kept`` says why its turns keep the CLI path: ``setting`` (the owner
+        stored it), ``profile`` (the strict-isolated or an unrecognised profile), ``cloud`` (a cloud provider profile) or ``ai_connections`` (the owner's AI
+        connections are on), the same conditions ``BoundedExecutionAdapter._execute`` applies.
+        ``transport_fallback`` is the reason its last ACP turn ran on the CLI path instead, until a
+        turn runs over ACP again.  Read from the store only.
+        """
+        from .bounded_execution import ACP_ADAPTERS, ENGINE_TRANSPORT_FALLBACK, engine_transport
+        if route_id not in ACP_ADAPTERS:
+            return {}
+        transport, kept = engine_transport(self.store, route_id), ''
+        if transport == 'cli':
+            kept = 'setting'
+        elif not self._trusted_local():
+            transport, kept = 'cli', 'profile'
+        elif cloud and cloud.get('provider') not in (None, 'subscription'):
+            transport, kept = 'cli', 'cloud'
+        elif self._ai_connections_on():
+            transport, kept = 'cli', 'ai_connections'
+        told = self.store.config(ENGINE_TRANSPORT_FALLBACK, {})
+        fallback = told.get(route_id) if isinstance(told, dict) and transport == 'acp' else None
+        return {'engine_transport': transport, 'transport_kept': kept,
+                'transport_fallback': fallback if isinstance(fallback, str) else ''}
+
+    def prepare_acp_adapters(self, prepare=None):
+        """#1566: at start, install the pinned ACP adapters in the background when an engine runs over ACP.
+
+        So the first Work after an adapter update need not take the CLI path.  #1572: any engine with a
+        pinned adapter counts, the Main AI or a worker, when its CLI is installed and its turns would run
+        over ACP (the conditions ``_transport`` reads); installs nothing otherwise.  One install covers
+        every adapter.  Returns whether an install was started.
+        """
+        from .bounded_execution import ACP_ADAPTERS
+        if getattr(self.service, 'isolated_engine_adapter', None):
+            return False
+        current = self.current()
+        installed = {row['id'] for row in self.service.subscription_engine_status()['engines'] if row.get('installed')}
+        clouds = getattr(self.service, 'cloud_engines', None)
+        from .cloud_engines import ENGINES as CLOUD_ENGINES
+
+        def over_acp(route_id):
+            cloud = clouds.status(route_id) if clouds is not None and route_id in CLOUD_ENGINES else None
+            return self._transport(route_id, cloud).get('engine_transport') == 'acp'
+        if not any((route_id == current or route_id in installed) and over_acp(route_id) for route_id in ACP_ADAPTERS):
+            return False
+        from . import acp_adapters
+        if acp_adapters.ready(self.store.root):
+            return False
+        return bool((prepare or acp_adapters.prepare_in_background)(self.store.root))
+
+    def _trusted_local(self):
+        """Whether Work turns run the trusted-local profile, the only one an ACP turn runs (fails closed)."""
+        from .bounded_execution import BOUNDED_PROFILE
+        isolation = getattr(self.service, 'subscription_isolation', None)
+        try:
+            return callable(isolation) and isolation().get('profile') == BOUNDED_PROFILE
+        except Exception:
+            return False
+
+    def _ai_connections_on(self):
+        enabled = getattr(self.service, 'ai_connections_enabled', None)
+        try:
+            return bool(enabled()) if callable(enabled) else False
+        except Exception:
+            return False
 
     # -- #1425 (#1423 S1): use connected AIs together -----------------------------
     def _together_stored(self):

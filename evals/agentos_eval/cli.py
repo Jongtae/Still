@@ -283,6 +283,16 @@ def cmd_sweep(args, folder=None, inspect_eval=None, task_factory=None, key_loade
     if transport and (args.world or args.worker == 'both'):
         raise SystemExit('--engine-transport sets one worker: use --worker codex or claude-code, not --world')
     pinned = {**pinned, **({'engine_transport': transport} if transport else {})}
+    combined = getattr(args, 'combined_ai', '') or ''
+    if combined:
+        if args.world or args.worker == 'both':
+            raise SystemExit('--combined-ai sets one arm: use --worker codex or claude-code, not --world')
+        # The eval venv imports no runtime code; the product setter refuses an unknown route again in the sandbox.
+        known = ('codex', 'claude-code', 'grok')
+        unknown = [item for item in combined.split(',') if item not in known]
+        if unknown:
+            raise SystemExit(f'--combined-ai: unknown AI {unknown}; choose from {", ".join(known)}')
+        pinned = {**pinned, 'combined_ai': combined}
     if transport == 'acp':
         from .sandbox import warm_acp_tools
         # Installed once for every sandbox; its time is not part of any run's time (#1489).
@@ -300,11 +310,13 @@ def cmd_sweep(args, folder=None, inspect_eval=None, task_factory=None, key_loade
         os.environ['AGENTOS_EVAL_JUDGE_MAX_CALLS'] = str(args.max_judge_calls)
     key_source = judge_notice(judge, key_loader)
     seed = resolve_seed(args.seed)
+    judge_seed = resolve_seed(getattr(args, 'judge_seed', '') or '')
     run = {'id': run_id(), 'started': time.time(), 'git_head': git_head(), 'worker': args.worker,
            **({'claude_auth': getattr(args, 'claude_auth', 'api')} if args.worker != 'codex' else {}),
            'instances': args.instances, 'epochs': args.epochs, 'judge': judge, 'judge_key': key_source,
            'judgment_timeout': getattr(args, 'judgment_timeout', JUDGMENT_TIMEOUT),
-           'seed': seed.name if seed else 'fresh', **({'arm': args.arm} if getattr(args, 'arm', '') else {}),
+           'seed': seed.name if seed else 'fresh',
+           **({'judge_seed': judge_seed.name} if judge_seed else {}), **({'arm': args.arm} if getattr(args, 'arm', '') else {}),
            **pinned}
     if getattr(args, 'continuity', None):
         run['continuity'] = args.continuity
@@ -313,6 +325,7 @@ def cmd_sweep(args, folder=None, inspect_eval=None, task_factory=None, key_loade
                              instances=args.instances, seed=str(seed or ''), judge=judge,
                              turn_timeout=args.turn_timeout, judgment_timeout=run['judgment_timeout'],
                              **({'arm': args.arm} if getattr(args, 'arm', '') else {}), **pinned,
+                             **({'judge_seed': str(judge_seed)} if judge_seed else {}),
                              include_local=not args.no_local,
                              keep_sandboxes=args.keep_sandboxes, measures=getattr(args, 'measures', ''),
                              sample_limit=args.limit, judge_notice=False,
@@ -771,6 +784,10 @@ def main(argv=None):
     sweep.add_argument('--engine-transport', choices=('cli', 'acp'), default='',
                        help="set the worker's engine transport in each sandbox through Still's own setter (#1489); "
                             'default keeps the product default')
+    sweep.add_argument('--combined-ai', default='',
+                       help="turn the sandbox's 'use connected AIs together' setting on with these comma-separated "
+                            'CLIs combined with the Main AI, through the product setting row (#1506); '
+                            'default keeps it off; recorded as run metadata combined_ai')
     sweep.add_argument('--instances', type=int, default=3)
     sweep.add_argument('--epochs', type=int, default=1)
     sweep.add_argument('--seed', default=os.environ.get('AGENTOS_EVAL_SEED', ''),
@@ -780,6 +797,9 @@ def main(argv=None):
     sweep.add_argument('--no-local', action='store_true', help='bundled synthetic scenarios only')
     sweep.add_argument('--judge', default='', help="Inspect model name, e.g. openai/gpt-6.1-terra, or 'none'")
     sweep.add_argument('--arm', default='', help='candidate reporting form for progress-update scenarios (evals/progress-update-arms.json)')
+    sweep.add_argument('--judge-seed', default='',
+                       help='seed whose Judgment AI route runs the subscription-cli rubric judge, independent of '
+                            "the arm's --seed route (#1497; recorded as run metadata judge_seed)")
     sweep.add_argument('--max-judge-calls', type=int, default=None,
                        help='call cap for --judge subscription-cli:codex[:model] (default 400)')
     sweep.add_argument('--cap-usd', type=float, default=None,

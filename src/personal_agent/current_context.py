@@ -623,6 +623,24 @@ class CurrentContext:
                            'end': min(row['effective_until'], row['expires_at']), 'expires_at': row['expires_at']})
         return mark_conflicts(claims)
 
+    def _sent_changes(self, since, now):
+        """#1484: external changes Still observed sent between ``since`` and ``now`` (any Work), oldest first."""
+        try:
+            with self.store.db() as db:
+                rows = db.execute("SELECT created,detail FROM tool_events WHERE tool='api_dispatch' AND status='observed' "
+                                  'AND created>? AND created<=? ORDER BY id DESC LIMIT 20', (since, now)).fetchall()
+        except Exception:
+            return []
+        changes = []
+        for row in reversed(rows):
+            try:
+                evidence = json.loads(row['detail']).get('evidence') or {}
+            except (TypeError, ValueError, AttributeError):
+                continue
+            changes.append({'at': row['created'], 'service': str(evidence.get('identity') or ''),
+                            'operation': str(evidence.get('operation') or '')})
+        return changes
+
     def hypotheses(self, now=None):
         """Live hypotheses of the current owner and epoch (empty while paused)."""
         now = self.now() if now is None else now
@@ -871,7 +889,7 @@ class CurrentContext:
 
     def keep_place_resolution(self, ref, memory_id, location):
         """Keep the first valid geocode for this revision of a saved place."""
-        from .local_tools import _check_coordinates
+        from .local_tools import PLACE_RESOLVER_REVISION, _check_coordinates
 
         if not isinstance(ref, str) or not ref.startswith(PROFILE_PREFIX) or not isinstance(location, dict):
             return
@@ -888,9 +906,13 @@ class CurrentContext:
                   if isinstance(location.get(key), str) and location[key]}
         with self.store.db() as db:
             # A correction or deletion may have arrived since the anchor check.
-            db.execute("INSERT INTO place_resolutions SELECT id, memory_key, ?, ?, ?, ? FROM memories "
-                       "WHERE id=? AND memory_key=? AND state='current' ON CONFLICT(memory_id) DO NOTHING",
-                       (latitude, longitude, json.dumps(region, ensure_ascii=False), self.now(),
+            # #1514: a geocode kept by an older resolver revision is replaced; a current one is kept.
+            db.execute("INSERT INTO place_resolutions SELECT id, memory_key, ?, ?, ?, ?, ? FROM memories "
+                       "WHERE id=? AND memory_key=? AND state='current' ON CONFLICT(memory_id) DO UPDATE SET "
+                       "latitude=excluded.latitude, longitude=excluded.longitude, region_json=excluded.region_json, "
+                       "resolved_at=excluded.resolved_at, resolver=excluded.resolver "
+                       "WHERE place_resolutions.resolver IS NULL OR place_resolutions.resolver<excluded.resolver",
+                       (latitude, longitude, json.dumps(region, ensure_ascii=False), self.now(), PLACE_RESOLVER_REVISION,
                         memory_id, anchor['memory_key']))
 
     def resolve_location(self, job_id, ref, now=None):
@@ -910,9 +932,11 @@ class CurrentContext:
             anchor = self._place_anchor('profile.' + ref[len(PROFILE_PREFIX):])
             if anchor is None or not anchor['label'].strip() or anchor['label'] == '[redacted]':
                 raise refusal('location_ref_unknown')
+            from .local_tools import PLACE_RESOLVER_REVISION
             with self.store.db() as db:
-                kept = db.execute('SELECT latitude, longitude, region_json FROM place_resolutions WHERE memory_id=?',
-                                  (anchor['memory_id'],)).fetchone()
+                # #1514: one kept by an older resolver revision is resolved by name again.
+                kept = db.execute('SELECT latitude, longitude, region_json FROM place_resolutions WHERE memory_id=? '
+                                  'AND resolver>=?', (anchor['memory_id'], PLACE_RESOLVER_REVISION)).fetchone()
             source = {'ref': ref, 'kind': 'profile_place_anchor'}
             if kept is not None:
                 return {'label': anchor['label'], 'latitude': approx(kept['latitude']),
@@ -996,12 +1020,20 @@ class CurrentContext:
             snap['request_sent_at'] = iso(sent) if sent else 'unknown'
         hypotheses = []
         if enabled:
-            for claim in self.hypotheses(now):
+            claims = self.hypotheses(now)
+            sent = self._sent_changes(min((c['effective_from'] for c in claims), default=now), now) if claims else []
+            for claim in claims:
                 item = {'ref': STATE_PREFIX + claim['id'], 'predicate': claim['predicate'], 'value': claim['value'],
                         'kind': claim['kind'], 'state': claim['state'], 'since': iso(claim['effective_from']),
                         'until': iso(claim['end']), 'sources': [s['ref'] for s in claim['sources']]}
                 if claim.get('place_ref'):
                     item['place_ref'] = claim['place_ref']
+                # #1484: external changes Still sent after this hypothesis began, so a later run re-reads
+                # what they may have changed instead of repeating the hypothesis as current.
+                later = [change for change in sent if change['at'] > claim['effective_from']][-CHANGES_SHOWN:]
+                if later:
+                    item['changes_since'] = [{'sent_at': iso(change['at']), 'service': change['service'],
+                                              'operation': change['operation']} for change in later]
                 hypotheses.append(item)
         locations = []
         for entry in observations:
@@ -1116,12 +1148,16 @@ class CurrentContext:
         return status
 
 
+#: #1484: at most this many later external changes are listed on one hypothesis.
+CHANGES_SHOWN = 3
+
 LEGEND = ('Refs are opaque. Pass a location ref to weather(location_ref) instead of asking again; a profile: ref is '
           'a saved place. status fresh = a recent sender-reported position (not verified GPS); stale = last known, '
           'not current; reference = a place that was shared, not where the owner is. hypotheses are revisable '
           'interpretations for their interval, not Memory; record or correct today\'s situation with '
           'propose_current_state. A situation hypothesis is the assistant\'s own running note of the owner\'s day '
-          'so far, summarised from earlier messages: background, not the owner\'s words.')
+          'so far, summarised from earlier messages: background, not the owner\'s words. changes_since lists external '
+          'changes Still sent after a hypothesis began; read again what they may have changed before stating it as current.')
 
 
 #: #804: the legend and keys of a clock-only snapshot (context off: no refs to explain).

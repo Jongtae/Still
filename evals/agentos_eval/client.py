@@ -92,6 +92,20 @@ class AgentOSClient:
         """Make ``codex`` or ``claude-code`` the Work engine of this sandbox (owner route #571)."""
         return self.post('/api/subscription-engines/connect', {'engine': worker, 'officially_authenticated': True})
 
+    def combine(self, worker, routes):
+        """Turn "use connected AIs together" on with ``routes`` ticked, through the owner's own routes (#1506).
+
+        The product lists a CLI as joinable only after the owner's 확인하고 사용 recorded a passing check for it
+        (``main_ai._joinable``, ``Catalogue``: ``not_connected``), so each CLI is activated once (the check) and the
+        Main AI is activated again to restore it; the Judgment AI is explicit in the eval seeds, so neither
+        activation requalifies it. Then ``/api/main-ai/together`` stores the setting with the product's own check.
+        """
+        for route in routes:
+            if route != worker:
+                self.post('/api/main-ai/activate', {'route': route})
+        self.post('/api/main-ai/activate', {'route': worker})
+        return self.post('/api/main-ai/together', {'enabled': True, 'routes': list(routes)})
+
     # -- Judgment AI (the decision model) -------------------------------------
     def judgment(self):
         """``{'mode', 'available', 'engine', 'main', 'qualification'}`` of the decision route."""

@@ -443,6 +443,24 @@ class PreparationsService:
                                 # A replacement keeps a self-set row's standing unless the owner's own
                                 # words asked for this work, judged as a new schedule (#1259).
                                 accepted_by=target['accepted_by'] or prep.ACCEPTED_OWNER_WORK
+                        if (not current and not asked and line_id and accepted_by==prep.ACCEPTED_OWNER_WORK
+                                and service.owner_typed_work(job)):
+                            # #1568 (owner decision 2026-12-07, C17 amendment): work the owner's AI sets up in the
+                            # owner's own conversation for a line the owner entrusted inherits that line's
+                            # standing, as a line piece does (#973) and a replacement does (#1416): taken from a
+                            # current row the owner accepted, never past that row's end, and only while it stands.
+                            for parent in db.execute('SELECT * FROM preparations WHERE line_id=? AND state IN (?,?,?,?) '
+                                                     'ORDER BY updated_at DESC',(line_id,*prep.ACTIVE_STATES)).fetchall():
+                                parent=dict(parent)
+                                if (parent['accepted_by'] not in prep.PAYMENT_STANDING or parent['accepted_by']==prep.ACCEPTED_LINE_INHERIT
+                                        or service.row_standing_refusal(parent)):
+                                    continue
+                                known,cap=prep.replaced_standing_end(parent)
+                                if known and prep.standing_fits(cap,service.preparations.clock(),due_at,recurrence,window,
+                                                                fields['requested_until']):
+                                    accepted_by,accepted_from,standing_end=prep.ACCEPTED_LINE_INHERIT,parent['id'],cap
+                                    break
+                                # #1568 review P2: a row that cannot cover this schedule leaves the others to try.
                         if line_id and prep.line_refusal(db,line_id):
                             raise not_run(prep.PreparationRefusal('line_inactive'))
                     row=service.preparations.create(kind=kind,goal=goal,due_at=due_at,timezone=timezone,recurrence=recurrence,
@@ -628,7 +646,9 @@ class PreparationsService:
                                                 delivery_mode=parent.get('delivery_mode'),title=fields['title'],offer=fields['offer'],
                                                 origin=prep.ORIGIN_LINE_PIECE,line_id=parent['line_id'],
                                                 piece_of=prep.slot_key(job['request_key']),db=db,
-                                                standing_end=parent['standing_end'])
+                                                standing_end=parent['standing_end'],
+                                                **({'accepted_from':parent['accepted_from']}
+                                                   if accepted_by==prep.ACCEPTED_LINE_INHERIT else {}))
         except prep.PreparationRefusal as exc:
             raise ToolError(str(exc),exc.code,**ran_field(exc)) from None
         replaced=bool(row.get('piece_replaced'))
@@ -1456,8 +1476,9 @@ class PreparationsService:
             service.queue_notification(target,'preparation_proposed',fingerprint=prep.digest(prep.proposal_page(rows)[0]))
         with service.store.db() as db:
             scheduled=[row['id'] for row in db.execute("SELECT id FROM preparations WHERE created_from=? AND state='scheduled' "
-                                                      "AND accepted_by IN (?,?,?) ORDER BY created_at",
-                                                      (job['id'],prep.ACCEPTED_OWNER_REQUEST,prep.ACCEPTED_OWNER_WORK,prep.ACCEPTED_OWNER_STEER))]
+                                                      "AND accepted_by IN (?,?,?,?) ORDER BY created_at",
+                                                      (job['id'],prep.ACCEPTED_OWNER_REQUEST,prep.ACCEPTED_OWNER_WORK,prep.ACCEPTED_OWNER_STEER,
+                                                       prep.ACCEPTED_LINE_INHERIT))]
         if scheduled:service.queue_notification(job,'preparation_scheduled',fingerprint=PREPARED_IDS_PREFIX+','.join(scheduled))
 
     def suggest_preparations(self, anchor_id, items, judgments=None):
@@ -1624,7 +1645,14 @@ class PreparationsService:
             row['state'] in prep.ACTIVE_STATES or row.get('accepted_by')==prep.ACCEPTED_DREAM
             and row['state'] in (prep.STATE_DELIVERED,prep.STATE_FAILED,prep.STATE_UNKNOWN))]
         if not rows:return None
-        return (msg('notice.preparation_scheduled')+'\n'+'\n'.join(service._redact_known_secrets(prep.proposal_summary(row,service.home_zone(),brief=False)) for row in rows)
+        # #1570: the owner's own clock when no zone is set (the device's zone), the day's order, and plain terms.
+        home=service.home_zone()
+        if not home:
+            from .current_context import host_zone
+            try:home=host_zone()[0]
+            except LookupError:home=None  # an unset container UTC: the zone stays named, as before
+        rows=sorted(rows,key=lambda row:row['due_at'])
+        return (msg('notice.preparation_scheduled')+'\n'+'\n'.join(service._redact_known_secrets(prep.proposal_summary(row,home,brief=False,compact=True)) for row in rows)
                 +'\n'+msg('notice.preparation_cancel_hint'))
 
     def offered_proposals(self, notification):
@@ -2267,7 +2295,7 @@ class PreparationsService:
             rows=[dict(r) for r in db.execute('SELECT * FROM preparations WHERE line_id IS NOT NULL')]
             for row in rows:
                 if not self.held_row(row, db):
-                    if row['accepted_by'] in (*prep.OWNER_ACCEPTED,prep.ACCEPTED_OWNER_WORK) and row['channel']==prep.CHANNEL_WEB:
+                    if row['accepted_by'] in (*prep.OWNER_ACCEPTED,prep.ACCEPTED_OWNER_WORK,prep.ACCEPTED_LINE_INHERIT) and row['channel']==prep.CHANNEL_WEB:
                         held=db.execute("SELECT detail FROM tool_events WHERE tool='line_held' "
                                         "AND json_extract(detail,'$.preparation_id')=? ORDER BY id LIMIT 1",(row['id'],)).fetchone()
                         if held:
@@ -2479,8 +2507,14 @@ class PreparationsService:
             if now<slot+BUNDLE_SETTLE_SECONDS:
                 running=[dict(r) for r in db.execute('SELECT * FROM preparations WHERE state=? AND due_at<=?',(prep.STATE_RUNNING,slot))]
                 if any(self.held_row(r,db) for r in running):return None
+            # #1530: after a read that bundled nothing, the same inputs give the same answer. Skip the
+            # full parts read until a new event/Work/line revision, pairing, slot, day or schedule appears.
+            mark=self.bundle_idle_mark(db,day,at,times)
+            if getattr(self,'_bundle_idle',None)==mark:return None
             parts=self.line_bundle_parts(db,slot)
-            if not parts:return None
+            if not parts:
+                self._bundle_idle=mark
+                return None
             destinations={}
             for part in parts:
                 surface=next((s for s in service.surfaces if s.name==part['destination']),None)
@@ -2508,7 +2542,24 @@ class PreparationsService:
                 db.execute('INSERT INTO tool_events(job_id,tool,status,detail,created) VALUES (?,?,?,?,?)',
                            (work_id,'line_bundle','succeeded',json.dumps({'day':day,'slot':at,'report_times':times,'parts':len(group['parts'])}),now))
                 created.append(work_id)
+            if not created:self._bundle_idle=mark
             return created[0] if created else None
+
+    def bundle_idle_mark(self, db, day, at, times):
+        """Everything the parts read depends on, cheaply: a changed value forces a fresh read.
+
+        Parts depend on tool_events (settlement, line_held, line_bundled, pairing receipts), jobs
+        (status, response, delivery), line revisions/stops (procedure_versions) and the surfaces'
+        current pairing/config. Notification and forget rows only remove parts, never add them.
+        """
+        def top(table):return db.execute('SELECT MAX(rowid) FROM '+table).fetchone()[0]
+        surfaces=[]
+        for surface in self.service.surfaces:
+            pairing=surface.pairing()
+            config=surface.config() if hasattr(surface,'config') else None
+            surfaces.append((surface.name,repr(pairing),repr(surface.owner_generation()) if pairing else None,repr(config)))
+        return (day,at,json.dumps(times),top('tool_events'),top('jobs'),top('procedure_versions'),
+                db.execute('SELECT COUNT(*) FROM jobs').fetchone()[0],tuple(surfaces))
 
     # -- #798: entrusted lines ---------------------------------------------------------------------
 
@@ -3370,8 +3421,11 @@ class PreparationsService:
                     decisions=LineDecisions(service.store,service.preparations.clock)
                     # #1370: the result names its line, so the Work's record of it is a Still record
                     # (``record_fact``) that a continuation carries forward instead of stopping on.
-                    if action=='learn':return {**decisions.learn(line,job['id'],args),'line_id':line}
-                    return {**getattr(decisions,action)(line,job['id'],args,service._redact_known_secrets),'line_id':line}
+                    # #1564: the result names the bookkeeping kind, so a continuation can tell a decision record from a
+                    # change to what the line does.
+                    if action=='learn':return {**decisions.learn(line,job['id'],args),'line_id':line,'line_record':action}
+                    return {**getattr(decisions,action)(line,job['id'],args,service._redact_known_secrets),'line_id':line,
+                            'line_record':action}
                 if action not in ('open','revise','undo','stop','restart'):raise el.LineRefusal('line_invalid_action')
                 if service.owner_typed_work(job):return getattr(self,'_line_'+action)(job,args)
                 # #968: a scheduled run writes only its own line: as the owner's steer asks, or its open matters.
@@ -3643,6 +3697,10 @@ class PreparationsService:
             if not self.steer_asked(job,f"{change} on {el.line_name(current)!r}. Task: {current['task']}",
                                     self.line_owner_rules(current)):
                 raise el.LineRefusal('line_change_needs_owner')
+        # #1542: what this stop cancels, read before it runs, so the reply can name it and the worker can restore
+        # a run the owner did not mean to stop (a later day's run when the owner ended only today).
+        with service.store.db() as db:
+            pending=[row for row in self.line_rows(line_id,db) if row['state'] in prep.ACTIVE_STATES]
         after,changed=self.stop_line(line_id,job['id'],end_line=scope=='line')
         kind,next_key=(el.NOTICE_STOPPED,'lines.stopped_next') if scope=='line' else (
             el.NOTICE_WORK_STOPPED,'lines.work_stopped_next' if after['state']==el.STATE_ACTIVE else 'lines.refused_line_stopped')
@@ -3655,6 +3713,10 @@ class PreparationsService:
             next_step+=' '+msg('lines.stopped_unconfirmed',count=effects['unconfirmed'])
         day=service.preparations.budget_day(service.preparations.clock())
         result={**el.public_brief(after,day=day),'scope':scope,'changed':changed,'effects':effects}
+        if changed and pending and scope=='work':
+            result['cancelled']=[{'preparation_id':row['id'],'title':prep.owner_title(row),
+                                  'next_run':prep.local_text(row['due_at'],row['timezone'])} for row in pending][:12]
+            next_step+=' '+msg('lines.stop_cancelled_all')
         if scope=='line' and changed and not steered:
             # #1272: the line promised a report at its end; the owner's AI that ended it gives that report in this
             # reply, from what the periodic account reads (the brief, the line's outcomes, its recorded changes).

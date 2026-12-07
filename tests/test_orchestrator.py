@@ -975,6 +975,46 @@ class Fallback(Harness):
         self.assert_default_raw_run(job, 'judgment_unavailable')
         self.assertNotIn(NOTICE_ONCE, row['response'], 'nothing changed: orchestration never worked here')
 
+    def test_an_unavailable_plan_records_why_on_the_row_and_in_the_log(self):
+        # #1502 (live 2026-12-04): every owner-typed Work fell back for six hours and neither the
+        # fallback row nor the log said why.  The route's fixed failure label is now on both.
+        self.service.use_decision_engine(UnavailableDecisionEngine('follow-check-failed:strict-profile-unqualified'))
+        with self.assertLogs('personal_agent.orchestrator', 'WARNING') as logs:
+            job, _row = self.run_work('알려줘')
+        self.assert_default_raw_run(job, 'judgment_unavailable')
+        [(_status, detail)] = self.events(job)
+        self.assertEqual(detail['cause'], 'follow-check-failed:strict-profile-unqualified')
+        self.assertTrue(any('code=judgment_unavailable' in line
+                            and 'cause=follow-check-failed:strict-profile-unqualified' in line
+                            for line in logs.output), logs.output)
+
+    def test_an_engine_without_a_route_names_not_configured(self):
+        job, _row = self.run_work('알려줘')
+        [(_status, detail)] = self.events(job)
+        self.assertEqual(detail['cause'], 'not-configured')
+
+    def test_an_adapter_failure_label_reaches_the_fallback_row(self):
+        from personal_agent.decision import DecisionConfidence
+        self.script([StructuredDecision(OUTCOME_UNAVAILABLE, confidence=DecisionConfidence(failure='usage-limit'))])
+        job, _row = self.run_work('알려줘')
+        [(_status, detail)] = self.events(job)
+        self.assertEqual((detail['code'], detail['cause']), ('judgment_unavailable', 'usage-limit'))
+
+    def test_a_raising_engine_records_the_exception_class_only(self):
+        secret = 'sk-fixture-should-not-leak-1502'
+
+        def structured(context, question, schema):
+            if context.purpose != PURPOSE:
+                return None
+            raise RuntimeError(f'provider said {secret}')
+        self.service.use_decision_engine(FixtureDecisionEngine(structured=structured))
+        with self.assertLogs('personal_agent.orchestrator', 'WARNING') as logs:
+            job, _row = self.run_work('알려줘')
+        [(_status, detail)] = self.events(job)
+        self.assertEqual((detail['code'], detail['cause']), ('judgment_unavailable', 'exception:RuntimeError'))
+        self.assertNotIn(secret, json.dumps(detail))
+        self.assertNotIn(secret, '\n'.join(logs.output))
+
     def test_an_invalid_plan_runs_the_default_with_the_raw_request(self):
         # #1495: an unlisted model is no longer an invalid plan (it runs the worker's default).
         for bad, what in ((plan('not-a-worker', 'x'), 'worker'),):
@@ -3263,6 +3303,8 @@ class OwnerModelAlwaysOn(Harness):
 
     @mock.patch.dict('os.environ', {'TZ': 'Asia/Seoul'})  # #804: a host zone, not the CI's unset UTC
     def test_the_plan_call_reads_the_owner_model_and_selects_only_the_extra_sections(self):
+        from personal_agent.skills import SETTINGS_KEY
+        self.store.put(SETTINGS_KEY, {'enabled': False})  # #1503: pin the brief schema without a methods catalogue.
         self.script([plan('codex', 'Answer.')], goals=[True])
         self.run_work('오늘 점심 추천해줘')
         context, _question, schema = self.asked_plans[0]
@@ -4738,7 +4780,7 @@ class RecallShortCircuits883(Harness):
 
 
 class PlanSeesInstalledSkills(unittest.TestCase):
-    """#1469: the plan reads the Work's installed-skill catalogue, so its lens can name a fitting method."""
+    """#1503: the plan reads the Work's catalogue and names fitting methods in brief.skills."""
 
     def make(self, plans, **kwargs):
         pending = iter(plans)
@@ -4770,7 +4812,7 @@ class PlanSeesInstalledSkills(unittest.TestCase):
         self.assertEqual(len(self.plans[-1].facts['installed_skills']), len(SKILLS_NOTE) + 1 + SKILLS_FACT_CHARS)
 
     def test_the_lens_reaches_the_worker_brief_and_the_attempt_event(self):
-        lens = 'An investment adviser: lead with the decision and the risk; use methods/intraday.'
+        lens = 'An investment adviser: lead with the decision and the risk.'
         orchestration = self.make([{**plan('a', ''), 'brief': {'notes': '', 'lens': lens, 'needs': ''}}],
                                   sections={'skills': '- methods/intraday: A method.'})
         attempt = orchestration.first()
@@ -4791,7 +4833,7 @@ class PlanSeesInstalledSkills(unittest.TestCase):
     def test_the_planner_and_worker_texts_state_the_method_route(self):
         from personal_agent.agent_runtime import SKILLS_HEADING
         from personal_agent.orchestrator import SKILLS_NOTE
-        self.assertIn('end the lens by naming its exact id', SKILLS_NOTE)
+        self.assertIn('In brief.skills list the ids here', SKILLS_NOTE)
         self.assertIn('load it with skill_load before you work', SKILLS_HEADING)
 
 

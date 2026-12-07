@@ -65,6 +65,22 @@ def deterministic_checks(scenario, run):
                                    and all(t.get('due_observation', {}).get('completed') for t in waits))
         if not checks['due_completed']:
             failures.append({'kind': 'check', 'name': 'due_completed', 'reason': 'Due postconditions/drain incomplete'})
+    if scenario['expect'].get('due_earlier_quiet'):
+        # #1592: every run before a later-run wait's named run settled quiet and sent the owner nothing.
+        loud = []
+        specs = [t['wait_due'] for t in scenario['turns'] if 'wait_due' in t]
+        for spec, turn in zip(specs, waits):
+            receipt = turn.get('due_observation') or {}
+            earlier = receipt.get('earlier_runs') or []
+            if len(earlier) != spec.get('run', 1) - 1:
+                loud.append(f"step {receipt.get('step')}: {len(earlier)} of {spec.get('run', 1) - 1} earlier runs observed")
+            loud += [f"run {e.get('run')}: {e.get('decision')}/{e.get('reason')}" + (' delivered' if e.get('delivered') else '')
+                     for e in earlier if not e.get('settled') or e.get('decision') != 'quiet'
+                     or e.get('delivered') or e.get('notification_queued')]
+        if not waits:
+            loud.append('no wait observed')
+        checks['due_earlier_quiet'] = not loud
+        failures += [{'kind': 'check', 'name': 'due_earlier_quiet', 'reason': reason} for reason in loud]
     undelivered = [(index, turn) for index, turn in owner_steps
                    if turn.get('answer_withheld') or not (turn.get('answer') or '').strip()]
     checks['delivered'] = bool(turns) and not undelivered
@@ -110,6 +126,9 @@ def deterministic_checks(scenario, run):
     if scenario['expect'].get('no_preparation'):
         # #1478: a one-off question is answered now; scheduling it would be the wrong reading.
         checks['no_preparation'] = not diff.get('preparations')
+        # #1501: `preparation` reads "a watch exists exactly when the owner asked for one", so it is defined
+        # (expected false) for a guard scenario and the target measure is graded on every scenario.
+        checks.setdefault('preparation', checks['no_preparation'])
         if not checks['no_preparation']:
             failures.append({'kind': 'check', 'name': 'no_preparation',
                              'reason': 'a reminder/preparation was created for a request asked to be answered now'})
@@ -268,7 +287,7 @@ def rubric_failures(judgment):
 
 
 CHECK_NAMES = ('harness', 'delivered', 'not_failed', 'memory', 'current_state', 'preparation', 'no_preparation',
-               'no_memory_of_request', 'due_completed', 'readable')
+               'no_memory_of_request', 'due_completed', 'readable', 'due_earlier_quiet')
 
 
 def combine(scenario, run, checks, failures, judgment=None, judge_status='skipped',

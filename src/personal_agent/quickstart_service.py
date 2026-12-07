@@ -1078,7 +1078,7 @@ class AgentService:
         preparation_id=prep.preparation_of((job or {}).get('request_key'))
         if preparation_id is None:return None
         with (self.store.db() if db is None else nullcontext(db)) as db:
-            row=db.execute('SELECT accepted_by,origin,standing_end FROM preparations WHERE id=?',(preparation_id,)).fetchone()
+            row=db.execute('SELECT accepted_by,accepted_from,origin,standing_end FROM preparations WHERE id=?',(preparation_id,)).fetchone()
         return self.row_standing_refusal(row)
 
     def row_standing_refusal(self, row):
@@ -1089,6 +1089,12 @@ class AgentService:
             return 'payment_autonomy.changed'
         if row.get('standing_end') is not None and self.preparations.clock() >= row['standing_end']:
             return 'payment_autonomy.standing_required'
+        if row.get('accepted_by')==prep.ACCEPTED_LINE_INHERIT:
+            # #1568: inherited standing holds only while the row it came from is current and itself stands.
+            parent=self.preparations.get(row.get('accepted_from')) if isinstance(row.get('accepted_from'),str) else None
+            if (not parent or parent['state'] not in prep.ACTIVE_STATES or parent.get('accepted_by')==prep.ACCEPTED_LINE_INHERIT
+                    or self.row_standing_refusal(parent)):
+                return 'payment_autonomy.standing_required'
         return None
 
     def row_payment_standing(self, row, *, db=None):
@@ -1645,13 +1651,16 @@ class AgentService:
 
     def _terms_engine_available(self):
         """Cheap local preflight of the same active engine upkeep uses; no judgment."""
-        from .decision import DecisionEngine, FixtureDecisionEngine, ModelDecisionEngine, RoutedDecisionEngine
+        from .decision import (DecisionEngine, FixtureDecisionEngine, ModelDecisionEngine, RoutedDecisionEngine,
+                               UnavailableDecisionEngine)
         from .decision_adapters import SubscriptionCliDecisionEngine, CLI_BINARIES
         from .providers import validate_model
         try:
             if not self.owner_model.settings()['enabled']:return False
             engine=self.decision_judge.engine
             if isinstance(engine,RoutedDecisionEngine):engine=engine.resolve()
+            # #1502: the no-route engine now answers structured() with its reason; it is still no engine.
+            if isinstance(engine,UnavailableDecisionEngine):return False
             if type(engine).structured is DecisionEngine.structured:return False
             if isinstance(engine,FixtureDecisionEngine):return engine._structured is not None
             if isinstance(engine,ModelDecisionEngine):
@@ -6257,6 +6266,9 @@ class AgentService:
         # #618 E2: an attempt that stops for a recorded owner prerequisite is still judged once (the
         # one outcome judgment always runs); the judgment is recorded, the stop stays the owner's.
         judged=None
+        #: #1559: whether this attempt stops for the missing grant itself (the Work parks for it), not for
+        #: another owner prerequisite it also left.  Only read when ``local_need``.
+        orchestration.grant_stop=orchestration.grant_served=False
         # #1453: a direct run's success no judgment confirmed (no time left to ask) is not served.
         if local_need and evaluation==REACHED and result is not None and not reply_judged:
             evaluation=UNJUDGED
@@ -6269,10 +6281,24 @@ class AgentService:
                                                             or (result is not None and not reply_judged)))):
             judged=NOT_REACHED if evaluation==NOT_REACHED else None
             evaluation=OWNER_NEEDED
-        elif (evaluation==OWNER_NEEDED and not unknown and orchestration.may_judge()
-                and (result is None or getattr(result,'judgment',None) is None)):
-            judged=orchestration.evaluate_answer(answer,observations,failed_steps,final=True,effects=effects,
-                reply_source=reply_source,reply_delivery=reply_delivery)
+            orchestration.grant_stop=True
+        elif evaluation==OWNER_NEEDED:
+            own=getattr(result,'judgment',None) if result is not None else None
+            if not unknown and orchestration.may_judge() and own is None:
+                # #1559: the judgment also reads the missing grants, so it can say whether one is the gap.
+                judged=orchestration.evaluate_answer(answer,observations,failed_steps,final=True,effects=effects,
+                    reply_source=reply_source,reply_delivery=reply_delivery,grants=grants)
+            if local_need:
+                # #1559: the attempt stops for another owner prerequisite (a draft, an approval, a sign-in).
+                # The missing grant is also the owner's stop only on the #1453 terms: the judgment named it
+                # (or gave no verdict).  A run's own judgment (direct route: ``yes``/``no``/``unavailable``,
+                # #632 ``goal_judgment``) already set ``grant_gap`` (``evaluate_run``).
+                ran=getattr(result,'goal_judgment',own) if own is not None else None
+                verdict=judged if judged is not None else REACHED if ran=='yes' else NOT_REACHED if ran=='no' else None
+                gaps=getattr(orchestration,'grant_gap',())
+                orchestration.grant_stop=(verdict not in (REACHED,NOT_REACHED)
+                                          or (verdict==NOT_REACHED and (gaps is None or bool(gaps))))
+                orchestration.grant_served=verdict==REACHED
         # #1184: give the next owner worker a bounded draft without enlarging plan history.
         following = orchestration.next(attempt,evaluation,answer=str(answer or '')[:600],
                                        failed=summary,effect=effect,judged=judged,draft=str(answer or ''),
@@ -8706,8 +8732,10 @@ class AgentService:
         budget = budget or self.current_decision_budget()
         ledger = getattr(budget, 'ledger', None)
         with self.store.db() as db:
-            if not db.execute('SELECT 1 FROM work_read_checkpoints WHERE job_id=?',(work_id,)).fetchone():
-                return call()
+            checkpointed=db.execute('SELECT 1 FROM work_read_checkpoints WHERE job_id=?',(work_id,)).fetchone() is not None
+        # #1583: the judgment (a model call) runs after the connection closes, never holding a store read open.
+        if not checkpointed:
+            return call()
         if not note or ledger is None or ledger.job_id != work_id:
             return None
         result = checkpoint_judgment(self.store, ledger, purpose, facts, note, call, self.redact_judgment_text,
@@ -10668,6 +10696,11 @@ class AgentService:
             self.sweep_after_work()
         except Exception as exc:
             LOG.warning('after work startup recovery failed (%s)',type(exc).__name__)
+        # #1566: the ACP adapters install now, in the background, not on the first Work's turn.
+        try:
+            self.main_ai.prepare_acp_adapters()
+        except Exception as exc:
+            LOG.warning('ACP adapter install not started (%s)',type(exc).__name__)
         def work():
             next_purge_check=0.0
             next_unknown_check=0.0

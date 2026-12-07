@@ -39,6 +39,16 @@ def _eval_sandbox_root_may_be_temp(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def _subscription_works_keep_the_cli_path_unless_a_test_opts_in(monkeypatch):
+    """#1554: the shipped default runs Codex and Claude Code over their ACP adapters, which a Work installs
+    with Node.js on first use.  The suite's Works stand in for those CLIs with runners on the CLI path, so
+    no test downloads an adapter; a test of the ACP default sets ``DEFAULT_ENGINE_TRANSPORT`` back to the
+    value it imported (``test_acp_default_1554``)."""
+    from personal_agent import bounded_execution
+    monkeypatch.setattr(bounded_execution, 'DEFAULT_ENGINE_TRANSPORT', 'cli')
+
+
+@pytest.fixture(autouse=True)
 def _no_cloudflared_download(monkeypatch):
     """#523: no test downloads cloudflared (a test that wants it injects ``fetch``) or waits for DNS."""
     from personal_agent import quick_tunnel

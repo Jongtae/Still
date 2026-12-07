@@ -93,6 +93,37 @@ class Bundles(_LinesCase):
         self.service.run_due_preparation()
         self.assertEqual(self.store.job(job['id'])['response'],text)
 
+    # #1530: an empty flush is not repeated until an input changes.
+    def counted(self):
+        real=self.helper.line_bundle_parts
+        calls=[]
+        def spy(db,slot):
+            calls.append(slot);return real(db,slot)
+        return calls,patch.object(self.helper,'line_bundle_parts',side_effect=spy)
+
+    def test_empty_flush_is_not_repeated_until_a_part_settles(self):
+        self.at(10);brief,row=self.line();self.now+=86400;self.at(8)
+        calls,spy=self.counted()
+        with spy:
+            self.at(9);self.assertIsNone(self.flush())
+            self.assertEqual(len(calls),1)
+            for offset in (1,2,3):
+                self.now+=offset;self.assertIsNone(self.flush())
+            self.assertEqual(len(calls),1,'no change: no second read')
+            self.now-=6;self.report(row,'Late result')
+            self.assertIsNotNone(self.flush(),'a part settled after the empty flush is bundled next tick')
+            self.assertEqual(len(calls),2)
+
+    def test_new_day_and_new_slot_read_again(self):
+        self.at(10);brief,row=self.line();self.now+=86400
+        calls,spy=self.counted()
+        with spy:
+            self.at(9);self.flush();first=len(calls)
+            self.now+=60;self.flush();self.assertEqual(len(calls),first)
+            self.at(18);self.flush();self.assertGreater(len(calls),first)
+            second=len(calls);self.flush();self.assertEqual(len(calls),second)
+            self.now+=86400;self.at(9);self.flush();self.assertGreater(len(calls),second)
+
     def test_run_now_held_send_delivers_once_now_and_never_bundles(self):
         brief,row,job=self.request_held_run()
         self.finish_owner_run(job)

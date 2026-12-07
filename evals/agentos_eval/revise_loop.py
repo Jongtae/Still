@@ -18,7 +18,7 @@ import re
 from datetime import datetime, timezone
 from pathlib import Path
 
-from . import arm_run, revise
+from . import arm_run, merge_cells, revise
 from .arm_compare import DECISION_SPLITS, compare_versioned_text, mean, records_by_scenario, text_digest
 
 LOOP_SCHEMA = 'revision-loop/1'
@@ -193,11 +193,30 @@ def run_loop(*, target, sweep_args, dev_ids, scenarios, rounds, epochs, max_work
     allowed = set(dev_ids)
 
     def run(label, folder, row, **kwargs):
-        path = arm_runner(_scenario_args(sweep_args, dev_ids, kwargs.pop('epochs')), out=folder / f'{label}.json',
+        epochs = kwargs.pop('epochs')
+        path = arm_runner(_scenario_args(sweep_args, dev_ids, epochs), out=folder / f'{label}.json',
                           base_text=base_text, **kwargs)
         arm = _check_arm_scenarios(path, allowed, record)
         budget.charge(arm)
         row['cost'] = _cost_total([row.get('cost'), arm['cost']])
+        pending = merge_cells.ungraded_scenarios(arm)
+        if pending and budget.allows(len(pending)):
+            # An ungraded cell blocks every verdict: re-run each affected scenario once (#1501, #1578).
+            patch_path = arm_runner(_scenario_args(sweep_args, pending, 1), out=folder / f'{label}-regrade.json',
+                                    base_text=base_text, **kwargs)
+            patch = _check_arm_scenarios(patch_path, allowed, record)
+            budget.charge(patch)
+            row['cost'] = _cost_total([row.get('cost'), patch['cost']])
+            try:
+                merged, replaced, _ = merge_cells.merge_cells(arm, patch)
+            except ValueError:
+                merged, replaced = arm, []
+            if replaced:
+                path = folder / f'{label}-merged.json'  # the first run stays on disk as {label}.json
+                _write(path, merged)
+                arm = merged
+            row.setdefault('regrades', []).append({'arm': label, 'replaced': replaced,
+                                                   'still_ungraded': sum(map(merge_cells.is_ungraded, arm['records']))})
         return path, arm
 
     stop = None
@@ -224,6 +243,10 @@ def run_loop(*, target, sweep_args, dev_ids, scenarios, rounds, epochs, max_work
         try:
             revise.check_room(base_arm, view, meta=meta, measure=measure, min_trials=min_trials, splits=LOOP_SPLITS)
         except ValueError as exc:
+            if re.match(r'The baseline has incomplete ', str(exc)):
+                stop = f'ungraded base arm after one replacement: {exc}'
+                row.update(outcome='stopped', finished_at=clock())
+                break
             if not re.match(r'no_(room|detectable_gain)_on_', str(exc)):
                 raise
             stop = f'no room: {exc}'

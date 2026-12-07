@@ -21,6 +21,7 @@ import secrets
 import sqlite3
 import threading
 import time
+import traceback
 import unicodedata
 import uuid
 
@@ -110,6 +111,9 @@ _SECRET_STATE_LOCK = threading.RLock()
 REQUEST_APPROVAL_ACTIONS = frozenset({'api_request', 'connector_call', 'code_run', 'self_set_write'})
 
 
+#: #1526: a store connection open this long is logged with the code that held it.
+HOLD_WARN_SECONDS = 3.0
+
 #: #262: how often one statement is prepared again after a concurrent schema change hid it.
 VTABLE_RECONNECT_ATTEMPTS = 5
 
@@ -162,6 +166,7 @@ class QuickStore:
         self.secret_lock_path = self.private/'connections.lock'
         self.secret_lock = _SECRET_STATE_LOCK
         self.memory_search_available = False
+        self._adopt_wal()
         with self._schema_transaction() as db:
             #664: trigger mirrors ws.is_terminal and ws.is_resumable_continuation; keep SQL literal.
             db.executescript('''
@@ -332,6 +337,9 @@ class QuickStore:
             columns={row['name'] for row in db.execute('PRAGMA table_info(messages)')}
             if 'workspace_id' not in columns: db.execute('ALTER TABLE messages ADD COLUMN workspace_id TEXT')
             if 'job_id' not in columns: db.execute('ALTER TABLE messages ADD COLUMN job_id TEXT')
+            # #1523: the line-bundle flush checks each part's messages inside its transaction; without this
+            # index that check scanned every message per part and held the store for seconds on every tick.
+            db.execute('CREATE INDEX IF NOT EXISTS messages_job ON messages(job_id)')
             if 'delivery_projection' not in columns: db.execute('ALTER TABLE messages ADD COLUMN delivery_projection TEXT')
             columns={row['name'] for row in db.execute('PRAGMA table_info(jobs)')}
             if 'workspace_id' not in columns: db.execute('ALTER TABLE jobs ADD COLUMN workspace_id TEXT')
@@ -602,8 +610,32 @@ class QuickStore:
             from .agent_runtime import LedgerSuperseded
             raise LedgerSuperseded('superseded read checkpoint writer')
 
+    def _adopt_wal(self):
+        """#1526: WAL, so a reader never blocks the writer nor the writer a reader (https://sqlite.org/wal.html).
+
+        Persistent in the file once set.  Switching needs the file to itself for a moment; when another
+        connection holds it, the store keeps its current mode and the next open tries again.
+        """
+        conn = sqlite3.connect(self.path, timeout=10)
+        try:
+            mode = conn.execute('PRAGMA journal_mode=WAL').fetchone()[0]
+            if str(mode).lower() != 'wal':
+                LOG.warning('store journal mode stays %s; WAL not adopted', mode)
+        except sqlite3.OperationalError as exc:
+            LOG.warning('store journal mode unchanged (%s)', type(exc).__name__)
+        finally:
+            conn.close()
+
+    @staticmethod
+    def _holder():
+        """#1526: the code that held a long store connection, as file:line function (no SQL or data)."""
+        frames = [frame for frame in traceback.extract_stack()[:-3]
+                  if not frame.filename.endswith(('quickstart_store.py', 'contextlib.py'))]
+        return ' < '.join(f"{Path(frame.filename).name}:{frame.lineno} {frame.name}" for frame in reversed(frames[-3:]))
+
     @contextmanager
     def db(self):
+        started = time.monotonic()
         conn = sqlite3.connect(self.path, timeout=10, factory=_StoreConnection)
         conn.row_factory = sqlite3.Row
         conn.create_function(
@@ -618,7 +650,12 @@ class QuickStore:
             if 'locked' in str(exc):self.count_locked()
             raise
         finally:
+            wrote = conn.total_changes > 0
             conn.close()
+            held = time.monotonic() - started
+            if held >= HOLD_WARN_SECONDS:
+                # #1526: name the holder of a long connection, which a busy timeout elsewhere only shows as its victims.
+                LOG.warning('store connection held %.1fs wrote=%s by %s', held, wrote, self._holder())
 
     #: #970 D8: ``database is locked`` errors this process met, the evidence for adopting WAL.
     locked_errors = 0

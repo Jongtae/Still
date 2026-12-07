@@ -88,7 +88,7 @@ def agentos_blackbox(pool, turn_timeout=900, judgment_timeout=300):
 
 
 @scorer(metrics={'*': [mean()]})
-def secretary(judge='none', budget_path=None, seed=None, measures=''):
+def secretary(judge='none', budget_path=None, seed=None, measures='', judge_seed=None):
     cli_judge = None
     if judge.startswith('subscription-cli:'):
         # #1036: a subscription-CLI judge counts calls, not USD, and needs no provider key.
@@ -96,7 +96,8 @@ def secretary(judge='none', budget_path=None, seed=None, measures=''):
         from agentos_eval.cli_judge import CallBudget, CliJudge
         limit = int(os.environ.get('AGENTOS_EVAL_JUDGE_MAX_CALLS') or 400)
         budget, redact = CallBudget(limit), Redactor.for_seed(seed)
-        cli_judge = CliJudge(judge, seed, max_calls=limit)
+        # #1497: the rubric judge's route comes from its own seed when given, not the arm's Judgment AI route.
+        cli_judge = CliJudge(judge, judge_seed or seed, max_calls=limit)
     else:
         budget, redact = scorer_judge_resources(judge, budget_path, seed)
     if measures:
@@ -135,7 +136,7 @@ def claude_worker_api(worker, claude_auth='api', key_loader=None, budget_path=No
 def agentos_secretary(scenarios='', split='', worker='codex', instances=3, seed='', judge='',
                       turn_timeout=900, judgment_timeout=300, include_local=True, keep_sandboxes=False, measures='',
                       sample_limit=None, judge_notice=True, arm='', claude_auth='api', worker_model='',
-                      worker_effort='', engine_transport=''):
+                      worker_effort='', engine_transport='', judge_seed='', combined_ai=''):
     """Multi-turn owner scenarios against fresh Still sandboxes, on Codex and/or Claude Code."""
     seed = seed or os.environ.get('AGENTOS_EVAL_SEED', '')
     from agentos_eval.cli import judge_notice as announce_judge, task_judge_settings
@@ -143,7 +144,8 @@ def agentos_secretary(scenarios='', split='', worker='codex', instances=3, seed=
     if announce:
         announce_judge(judge)
     pin = worker_pin(worker, worker_model, worker_effort)
-    pool = SandboxPool(size=int(instances), worker_pin=pin, engine_transport=engine_transport, seed=Path(seed).expanduser() if seed else None,
+    pool = SandboxPool(size=int(instances), worker_pin=pin, engine_transport=engine_transport,
+                       combined_ai=tuple(item for item in str(combined_ai).split(',') if item), seed=Path(seed).expanduser() if seed else None,
                        keep=str(keep_sandboxes).lower() in ('1', 'true', 'yes'),
                        worker_api=claude_worker_api(worker, claude_auth))
     include_local = str(include_local).lower() not in ('0', 'false', 'no')
@@ -154,11 +156,14 @@ def agentos_secretary(scenarios='', split='', worker='codex', instances=3, seed=
     return Task(dataset=selected,
                 solver=agentos_blackbox(pool, int(turn_timeout), int(judgment_timeout)),
                 scorer=secretary(scorer_judge, seed=Path(seed).expanduser() if seed else None,
-                                 measures=measures),
+                                 measures=measures,
+                                 judge_seed=Path(judge_seed).expanduser() if judge_seed else None),
                 model='none/none',
                 early_stopping=StopOnUsageLimit(EarlyStop),
                 model_roles=model_roles,
                 metadata={'worker': worker, 'instances': int(instances), 'seed': bool(seed), 'judge': judge,
                           'scenario_ids': scenario_ids, 'arm': arm,
+                          **({'judge_seed': Path(judge_seed).name} if judge_seed else {}),
                           **({'engine_transport': engine_transport} if engine_transport else {}),
+                          **({'combined_ai': combined_ai} if combined_ai else {}),
                           **({'worker_model': worker_model, 'worker_effort': worker_effort} if pin else {})})

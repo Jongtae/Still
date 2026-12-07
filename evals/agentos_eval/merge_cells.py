@@ -1,0 +1,59 @@
+"""Replace an arm's ungraded cells with fresh 1-epoch runs of the same scenario (method from #1501, used by #1578).
+
+The comparator nulls a run whose judge failed, so such a cell is re-run once under identical arm settings and
+relabelled to the epoch it replaces. The first run stays on disk; the merged record is a new file.
+"""
+import json
+import sys
+
+_NOT_A_FAILURE = ('judged', 'skipped')  # `skipped` is a checks-only arm: nothing was meant to be judged.
+
+
+def is_ungraded(record):
+    return record.get('judge_status') not in _NOT_A_FAILURE
+
+
+def ungraded_scenarios(arm):
+    """Scenario ids with an ungraded cell, in first-seen order."""
+    return list(dict.fromkeys(r['scenario'] for r in arm['records'] if is_ungraded(r)))
+
+
+def merge_cells(base, patch):
+    """Return ``(merged, replaced, left)``; ``base`` is not modified.
+
+    ``patch`` is an arm record (same text digest and settings) run with one epoch on the affected scenarios.
+    """
+    if base['text_digest'] != patch['text_digest'] or base['settings'] != patch['settings']:
+        raise ValueError('patch is not from the same text digest and settings')
+    merged = json.loads(json.dumps(base))
+    spare = {}
+    for record in patch['records']:
+        if not is_ungraded(record):
+            spare.setdefault(record['scenario'], []).append(record)
+    replaced = []
+    for index, record in enumerate(merged['records']):
+        if not is_ungraded(record) or not spare.get(record['scenario']):
+            continue
+        merged['records'][index] = dict(spare[record['scenario']].pop(0), epoch=record['epoch'])
+        replaced.append(f"{record['scenario']}#{record['epoch']}")
+    if isinstance(merged.get('cost'), dict) and isinstance(patch.get('cost'), dict):
+        for key in ('worker_runs', 'judge_calls'):
+            merged['cost'][key] = merged['cost'].get(key, 0) + patch['cost'].get(key, 0)
+    merged['merged_cells'] = replaced
+    return merged, replaced, sum(is_ungraded(r) for r in merged['records'])
+
+
+def main(base_path, patch_path, out_path):
+    with open(base_path) as base_file, open(patch_path) as patch_file:
+        base, patch = json.load(base_file), json.load(patch_file)
+    try:
+        merged, replaced, left = merge_cells(base, patch)
+    except ValueError as exc:
+        raise SystemExit(str(exc))
+    with open(out_path, 'w') as out:
+        json.dump(merged, out, indent=1)
+    print(f'replaced {len(replaced)}: {replaced}; still ungraded: {left}')
+
+
+if __name__ == '__main__':
+    main(*sys.argv[1:4])

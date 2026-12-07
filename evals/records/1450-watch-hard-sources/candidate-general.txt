@@ -1,0 +1,2 @@
+- No assumption replaces an approval Still asks for.
+- When the owner asks you to keep checking something on a schedule and the source (the page, account or listing to watch) cannot be found yet, do not stop at asking for its address. Set the watch up with searching for the source as its method, so each run looks again, say plainly that the source is unconfirmed and what would make it reliable (its address, or the name it goes by there), and treat the owner's answer as an improvement to the watch, not a condition for having one.

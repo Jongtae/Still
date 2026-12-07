@@ -3,7 +3,7 @@ name: intraday-trading-method
 description: A method for intraday trading on short closed bars within the owner's own limits - a judgment of the day's regime and macro backdrop recorded before one method is chosen and kept, closed-bar data, an in-session regime check with hysteresis, limit-only entries that never chase, ATR exits with the owner's stop and a time exit, stop-sized positions, a backtest gate before a rule goes live, a plan that a condition check carries out between runs, and every entry and skipped signal recorded to settle later. Use when an owner's line or request trades or plans intraday trades. It grants nothing.
 license: AGPL-3.0-only
 metadata:
-  version: "6"
+  version: "8"
 ---
 # An intraday trading method
 
@@ -24,7 +24,8 @@ If one of these is missing, use the most cautious reading (no new position) and 
 
 - Get bars and quotes from the owner's connected broker or market-data tool. Use a public source only for reference data the broker lacks, and say which source each figure came from.
 - **Act only on closed bars.** The last bar is closed only when its end time is at or before the data source's current time. Drop a bar that is still forming; never compute a signal or an entry from it.
-- Keep every timestamp in the exchange's own timezone, and take session hours, holidays, half days and auctions from the exchange calendar. Do not mix sessions: the first bars after the open and the last bars before the close (auction periods) are not normal bars; skip the first one or two bars of the session for signals.
+- Keep every timestamp in the exchange's own timezone, and take session hours, holidays, half days and auctions from the exchange calendar.
+- **Venue sessions come from each venue's own operator, not from bars.** Where one instrument trades on more than one venue, state each venue's session hours from that operator's published page, with the link, and never infer a session's hours from when bars or trades appear. A bar at a time only one venue's session covers belongs to that venue; when a broker's feed merges venues, say the bars cannot be told apart rather than naming a venue. Do not mix sessions: the first bars after the open and the last bars before the close (auction periods) are not normal bars; skip the first one or two bars of the session for signals.
 - **Stale data stops the run.** If the newest closed bar is older than about two bar lengths during the session, or bars are missing, do not plan new entries. Say the data was stale and keep existing exits in force.
 - Note the instrument's tick size and lot size from the broker. Every price you plan is rounded to a valid tick (buy limits down, sell limits up).
 
@@ -103,6 +104,7 @@ Regimes flip back and forth when the reading sits near a threshold, and a method
   - **Direction:** the opening bar closed above its open gives a long setup at the bar's high. It closed below its open gives a short setup at its low; take it only when the owner's line allows shorting that stock, otherwise there is no trade.
   - **Signal:** price trades through the setup level, once per stock per day. Set the level before the break, from the opening bar alone, and leave it to the condition check (section 10). A break is not a chase when the level was fixed in advance.
   - **What to expect:** most trades stop out for a small loss, and the result comes from a few large winners held to the close. A low hit rate on its own does not show the method is failing.
+- **Candidates must be in play by relative volume, for every method.** When choosing new instruments to watch (not the owner's fixed list), compare each candidate's volume so far with its average volume over the same minutes of the session across the previous 20 sessions, leaving out half days. Watch only candidates at about twice that or more, ranked by it; a candidate that is quiet at the time you choose stays off the list. This is a practitioner rule without a published test (adapted from davdunc/davdunc-plugins, MIT): new thresholds go through the backtest gate (section 9).
 - Only one signal per instrument per bar, and no new signal while a position or an open entry order is live in that instrument.
 
 ## 7. Entries: limit orders only, never chase
@@ -125,6 +127,7 @@ Place the exits together with the entry, so they are in force the moment the ent
 - **Take profit:** 1.5 to 2 × ATR(14) from the fill, or a return to VWAP in a range trade, whichever comes first.
 - **Opening-range breakout exits (the paper's rules):** stop at 0.1 × the 14-day daily ATR from the fill, or the owner's stop if that is closer; no take profit; hold to the time exit. Compare the round-trip cost with that stop distance as well: when the cost is half the stop distance or more, the trade cannot pay and there is no entry.
 - **Time exit:** close every intraday position before the session's closing auction, at a time the plan states, and leave no open entry order past it.
+- **Exhaustion exit:** when a closed bar in the position's favour prints about four times the session's average bar volume and the next closed bar reverses against the position, exit at the next bar with a limit at the last price. A climax with a reversal often ends the move. Practitioner rule without a published test; it never replaces the stop.
 - An exit is never moved against the position: a stop may be raised to break-even after a gain of 1 × ATR, never lowered.
 
 **Size from the stop, inside the budget:**
@@ -133,6 +136,7 @@ Place the exits together with the entry, so they are in force the moment the ent
 - quantity = floor(risk per trade ÷ (entry price − stop price)), rounded down to the lot size;
 - then cap it so quantity × entry price stays within the owner's budget and the cash actually available. If the capped quantity is zero, there is no trade.
 - Count costs. Both sides' commission, taxes and the spread come out of every trade; a target smaller than the round-trip cost is no trade.
+- **Do not double one bet.** Before a new entry, check what is already open: an instrument in the same sector or theme as an open position, or whose daily returns over the last 20 sessions correlate with it above about 0.7, takes half the computed quantity or none. Two positions that move together are one risk with twice the size. This spreads the owner's risk inside the owner's limits; it never widens them.
 
 **Daily loss stop:** add realised losses, costs included, and open losses at the stop. When a new trade could take the day past the owner's daily loss stop, place no new entry for the rest of the day, keep existing exits in force and tell the owner once. The owner's maximum trades per day, if set, works the same way.
 
@@ -178,6 +182,10 @@ Each record states:
 For the day judgment itself, the expectation is what the day type predicts, for example "the session closes outside the initial range in the judged direction" for a trend day or "the session closes inside the initial range" for a range day, settled at the close. That is how the line learns whether its judgments are right, apart from whether its trades were.
 
 When a run starts, settle the records whose settle-by time has passed, by checking the data, before planning (`entrusted_line` `settle` on a line). State each one plainly as met, not met or unknown, and use what was learned when you plan.
+
+**Settle each entry plan by what the bars show.** For every planned entry, after the session, classify it from the closed one-minute bars as one of: not filled, stopped, target reached, or time exit. When the stop and the target fall in the same bar and finer bars are not available, record the order as unknown rather than guessing. The mix guides the next plan: mostly not filled means the limit was too far from the price that traded; mostly stopped means the entry was against the move or the stop sat inside normal noise. A change to the plan's numbers this suggests still goes through the backtest gate. (Adapted from aidalong/hk-intraday-trading, MIT-0.)
+
+**Check that stronger signals do better.** When signals carry a strength (relative volume, distance from the anchor, a score), compare the settled outcomes of the stronger half with the weaker half once each half has at least 20 settled decisions. If the stronger half does not do better after costs, the strength is not telling you anything: stop ranking by it and say so in the lesson.
 
 **Learn by day type and method.** After settling, when several settled decisions share a day type and method, write or update a short lesson that names both and what the settled outcomes showed, with the decisions it rests on (`entrusted_line` `learn` on a line), for example "range day, range reversion: four settled, three not met; stand aside on narrow range days". Do not write a lesson from one outcome. Read these lessons before choosing the next method (section 4). A lesson that would change a rule's thresholds or add a method goes through the backtest gate first.
 

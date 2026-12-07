@@ -268,3 +268,70 @@ def provide(store_root, engine_id, *, provide_node=node_runtime.ensure, install=
     if not path.is_file():
         raise AdapterUnavailable('The ACP adapter entry is missing. Nothing ran.', 'integrity_mismatch')
     return str(node), (str(path),)
+
+
+#: #1554: a Work never waits for a first install.  One background install at a time; after it fails,
+#: the next is started no sooner than ``PREPARE_RETRY_SECONDS`` later (per data folder).
+PREPARE_RETRY_SECONDS = 1800
+_PREPARING = threading.Lock()
+_PREPARE_FAILED = {}
+
+
+def _target(tools, source=SOURCE):
+    return Path(tools) / f'acp-adapters-{runtime_digest(source)[:16]}'
+
+
+def ready(store_root, source=SOURCE):
+    """Whether Still's Node.js and the verified adapters are already in ``store_root``; installs nothing."""
+    tools = Path(store_root) / 'tools'
+    target = _target(tools, source)
+    return (not _PREPARING.locked() and node_runtime.installed(tools) is not None and target.is_dir()
+            and verify_installed(target, source))
+
+
+def prepare_in_background(store_root, *, install=None, clock=time.monotonic):
+    """#1554: start installing the adapters off the Work, unless one runs or the last failed recently.
+
+    The install is ``provide`` with its own caps (``_INSTALL_SECONDS``), not a Work's time.  Returns
+    whether an install was started.
+    """
+    key = str(Path(store_root))
+    failed = _PREPARE_FAILED.get(key)
+    if failed is not None and clock() - failed < PREPARE_RETRY_SECONDS:
+        return False
+    if not _PREPARING.acquire(blocking=False):
+        return False
+
+    def run():
+        try:
+            (install or provide)(store_root, next(iter(ADAPTERS)))
+            _PREPARE_FAILED.pop(key, None)
+        except Exception:
+            _PREPARE_FAILED[key] = clock()
+        finally:
+            _PREPARING.release()
+    try:
+        threading.Thread(target=run, name='agentos-acp-prepare', daemon=True).start()
+    except Exception:
+        _PREPARING.release()
+        raise
+    return True
+
+
+def provide_prepared(store_root, engine_id, *, deadline=None, interrupted=None, prepare=None):
+    """#1554: the Work-time provider: the installed adapter, or ``preparing`` with an install started.
+
+    A turn whose adapter is not installed yet runs no install itself: it raises ``AdapterUnavailable``
+    (nothing ran) so the turn takes the CLI path, and the install runs in the background.  #1566: the
+    code is ``install_failed`` when the last background install for this data folder failed (a cause
+    the owner is told), else ``preparing`` (a first install under way, which has no consequence).
+    """
+    if engine_id not in ADAPTERS:
+        raise AdapterUnavailable('No ACP adapter is pinned for this AI.', 'unsupported_engine')
+    if not ready(store_root):
+        failed = str(Path(store_root)) in _PREPARE_FAILED
+        (prepare or prepare_in_background)(store_root)
+        if failed:
+            raise AdapterUnavailable('The last ACP adapter install failed. Nothing ran.', 'install_failed')
+        raise AdapterUnavailable('The ACP adapter is being installed. Nothing ran.', 'preparing')
+    return provide(store_root, engine_id, deadline=deadline, interrupted=interrupted)

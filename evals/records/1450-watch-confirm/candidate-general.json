@@ -1,0 +1,16 @@
+{
+  "label": "general",
+  "scope": "general",
+  "candidate_digest": "sha256:96515b22a9fe6f8ab78ee7e68a55b0adda0208088bafa304a67ffebf95ab054d",
+  "summary": "A scheduled check whose source is not yet found is set up with searching as its method and an honest unconfirmed-source note, instead of only asking for the address.",
+  "target_path": "src/personal_agent/prompts/ask_or_assume.md",
+  "lines": [
+    6,
+    6
+  ],
+  "base_digest": "sha256:671dedadc1daa6e53e88030a97f68df4e88fe2f12438b5e0497a4de27ea4111f",
+  "cause": "#1450 cause 3: the worker found no page for the named source and asked for the address instead of setting the watch.",
+  "proposer": "hand-written (Claude Code), grounded in the #1450 classification",
+  "schema": "revision-candidate/1",
+  "parents": []
+}

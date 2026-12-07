@@ -407,12 +407,12 @@ class ServiceReplan(Harness):
         self.assertTrue(self.transport.bodies, 'the re-plan moved the Work to the combined AI')
         self.assertEqual(self.events(job, 'evaluated')[0][1]['outcome'], 'stalled')
 
-    def test_a_shortfall_replan_is_unchanged_by_the_setting(self):
-        """Only a stall widens the offer; a judged shortfall keeps today's ``available()``."""
+    def test_a_shortfall_replan_with_the_setting_off_is_the_main_ai_only(self):
+        """With the setting off a judged shortfall keeps ``available()``; #1505 widens it when on
+        (tests/test_replan_combined_ai_1505.py)."""
         self.engine.stalls = [None, None]
-        with mock.patch.object(self.service.main_ai, 'together_members', return_value=('openai',)):
-            self.script([plan('codex', 'Look it up.'), plan('codex', 'Again.', model='gpt-5.6-luna')], goals=[False, True])
-            self.run_work('알려줘')
+        self.script([plan('codex', 'Look it up.'), plan('codex', 'Again.', model='gpt-5.6-luna')], goals=[False, True])
+        self.run_work('알려줘')
         self.assertEqual(self.offered(1), {'codex'})
 
     def test_no_observed_timing_arms_no_watch(self):

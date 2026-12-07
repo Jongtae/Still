@@ -155,6 +155,12 @@
   "ja": "3回連続で失敗しました。",
   "zh": "已连续失败三次。"
  },
+ "checks.failures_resume": {
+  "ko": "{time}에 다시 검사해요. 계속 실패하면 간격을 늘려 가며 다시 시도해요.",
+  "en": "It runs again at {time}, then at growing intervals while it keeps failing.",
+  "ja": "{time}に再びチェックします。失敗が続く場合は間隔を広げながら再試行します。",
+  "zh": "将于 {time} 再次检查；如果继续失败，会逐渐拉长间隔再试。"
+ },
  "checks.update_inactive": {
   "ko": "변경할 수 있는 검사 상태가 없어요. 준비가 예약 또는 실행 중이고 조건 검사가 있어야 해요.",
   "en": "The preparation must be scheduled or running and have a condition check.",
@@ -11860,6 +11866,30 @@
   "ja": "まだ残っている作業があります。以前に送信したリクエストの記録はそのまま残しています。",
   "zh": "还有未完成的工作。之前发送请求的记录会保留。"
  },
+ "lines.stop_cancelled_all": {
+  "ko": "이 멈춤은 오늘 것만이 아니라 이 일의 남은 실행을 모두 취소했어요(cancelled 목록). 소유자가 오늘 것만 멈추라고 했다면, 나중 날짜의 실행은 settings_change preparations restore로 되살리세요. 되살린 예약은 원래 권한을 그대로 가져요. 답에서 무엇을 멈췄고 무엇을 되살렸는지 이름으로 말하세요.",
+  "en": "This stop cancelled every remaining run of this work, not only today's (the cancelled list). If the owner meant only today, restore the later runs with settings_change preparations restore; a restored reservation keeps its standing. Say in the reply, by name, what was stopped and what was restored.",
+  "ja": "この停止は今日の分だけでなく、この作業の残りの実行をすべて取り消しました（cancelled の一覧）。オーナーが今日の分だけ止めるよう言ったなら、後日の実行は settings_change preparations restore で戻してください。戻した予約は元の権限をそのまま持ちます。返答で何を止め、何を戻したかを名前で伝えてください。",
+  "zh": "这次停止取消了这项工作剩余的全部运行，而不只是今天的（见 cancelled 列表）。如果主人只要求停止今天的，请用 settings_change preparations restore 恢复之后日期的运行；恢复的预约保留原有权限。请在回复中按名称说明停止了什么、恢复了什么。"
+ },
+ "checks.setup_compact": {
+  "ko": "{start}부터 {until} {interval}마다 조건을 확인해요",
+  "en": "Checks the conditions every {interval} from {start}, {until}",
+  "ja": "{start}から{until} {interval}ごとに条件を確認します",
+  "zh": "从{start}起至{until}，每{interval}检查一次条件"
+ },
+ "preparations.schedule_window_compact": {
+  "ko": "{preparation_start_time}부터 {preparation_deadline} {interval}마다",
+  "en": "every {interval} from {preparation_start_time}, {preparation_deadline}",
+  "ja": "{preparation_start_time}から{preparation_deadline} {interval}ごと",
+  "zh": "从{preparation_start_time}起至{preparation_deadline}，每{interval}"
+ },
+ "preparations.schedule_seconds": {
+  "ko": "{seconds}초",
+  "en": "{seconds} seconds",
+  "ja": "{seconds}秒",
+  "zh": "{seconds}秒"
+ },
  "preparations.day_plan_scheduled": {
   "ko": "{when}에 예약했어요. 소유자에게 따로 알리지 않으며, 설정에서 보고 취소할 수 있어요.",
   "en": "Scheduled for {when}. The owner is not told separately; it is listed in Settings, where it can be cancelled.",
@@ -13241,13 +13271,13 @@
   "zh": "保存报告时间"
  },
  "decision_routes.qualified_fallback_used": {
-  "ko": "이번 요청은 {main}의 판단 AI가 적격성 검사를 통과하지 못해, 이 컴퓨터에서 확인된 {label} · {model}을(를) 판단 AI로 사용했어요.",
+  "ko": "이번 요청은 {main}의 판단 AI가 적격성 검사를 통과하지 못해, 이 컴퓨터에서 확인된 판단 AI({label} · {model})로 대신 판단했어요.",
   "en": "For this request, judgments used {label} · {model}, qualified on this machine, because the judgment AI for {main} did not qualify.",
   "ja": "今回のリクエストでは、{main}の判断AIが適格性検査に通らなかったため、このコンピューターで確認済みの{label} · {model}を判断AIとして使いました。",
   "zh": "本次请求中，由于{main}的判断AI未通过资格检查，使用了本机已通过检查的{label} · {model}进行判断。"
  },
  "decision_routes.qualified_fallback": {
-  "ko": "{main}의 판단 AI가 적격성 검사를 통과하지 못해, 이 컴퓨터에서 확인된 {label} · {model}을(를) 판단 AI로 사용해요. 기본 AI의 판단 경로가 다시 통과하면 돌아가요.",
+  "ko": "{main}의 판단 AI가 적격성 검사를 통과하지 못해, 이 컴퓨터에서 확인된 판단 AI({label} · {model})로 대신 판단해요. 기본 AI의 판단 경로가 다시 통과하면 돌아가요.",
   "en": "The judgment AI for {main} did not qualify, so judgments use {label} · {model}, qualified on this machine. They switch back when the main AI's judgment route qualifies again.",
   "ja": "{main}の判断AIが適格性検査に通らなかったため、このコンピューターで確認済みの{label} · {model}を判断AIとして使います。基本AIの判断経路が再び合格すると戻ります。",
   "zh": "{main}的判断AI未通过资格检查，因此使用本机已通过检查的{label} · {model}进行判断。默认AI的判断路径再次通过后会切换回来。"
@@ -13456,10 +13486,64 @@
   "ja": "{main} のサブスクリプションが使用量の上限で休んでいるため、この作業は {worker} が行いました。",
   "zh": "{main} 订阅已达用量上限正在休息，这项工作由 {worker} 完成。"
  },
+ "work_executor.transport_fallback.acp-adapter-unavailable": {
+  "ko": "{engine}의 ACP 연결 프로그램을 준비하지 못해서, 이 작업은 예전처럼 CLI로 실행했어요. 준비될 때까지 CLI로 실행하고, 이 안내는 한 번만 드려요.",
+  "en": "The ACP connector for {engine} could not be set up, so this work ran over the CLI as before. It keeps using the CLI until the connector is ready; this is the only notice.",
+  "ja": "{engine} の ACP 接続プログラムを準備できなかったため、この作業は以前と同じく CLI で実行しました。準備できるまで CLI で実行します。このお知らせは一度だけです。",
+  "zh": "{engine} 的 ACP 连接程序未能准备好，所以这项工作像以前一样通过 CLI 运行。在准备好之前会继续使用 CLI，此提示只显示一次。"
+ },
+ "work_executor.transport_fallback.acp-adapter-identity": {
+  "ko": "{engine}의 ACP 연결 프로그램이 Still이 고정한 버전과 달라서, 이 작업은 예전처럼 CLI로 실행했어요. 해결될 때까지 CLI로 실행하고, 이 안내는 한 번만 드려요.",
+  "en": "The ACP connector for {engine} is not the version Still pinned, so this work ran over the CLI as before. It keeps using the CLI until that is resolved; this is the only notice.",
+  "ja": "{engine} の ACP 接続プログラムが Still の固定したバージョンと異なるため、この作業は以前と同じく CLI で実行しました。解決するまで CLI で実行します。このお知らせは一度だけです。",
+  "zh": "{engine} 的 ACP 连接程序与 Still 固定的版本不同，所以这项工作像以前一样通过 CLI 运行。在解决之前会继续使用 CLI，此提示只显示一次。"
+ },
+ "work_executor.transport_fallback.acp-mode-unconfirmed": {
+  "ko": "{engine}의 ACP 연결에서 실행 권한 모드를 확인하지 못해서, 이 작업은 예전처럼 CLI로 실행했어요. 해결될 때까지 CLI로 실행하고, 이 안내는 한 번만 드려요.",
+  "en": "The ACP connection for {engine} did not confirm its permission mode, so this work ran over the CLI as before. It keeps using the CLI until that is resolved; this is the only notice.",
+  "ja": "{engine} の ACP 接続で実行権限モードを確認できなかったため、この作業は以前と同じく CLI で実行しました。解決するまで CLI で実行します。このお知らせは一度だけです。",
+  "zh": "{engine} 的 ACP 连接未能确认执行权限模式，所以这项工作像以前一样通过 CLI 运行。在解决之前会继续使用 CLI，此提示只显示一次。"
+ },
  "information_use.recipients_unknown": {
   "ko": "- 전달됐는지 기록으로 알 수 없는 AI 제공자: {recipients}",
   "en": "- AI providers the records cannot show received content: {recipients}",
   "ja": "- 内容が届いたか記録から分からない AI 提供元: {recipients}",
   "zh": "- 记录无法确认是否收到内容的 AI 提供方：{recipients}"
+ },
+ "work_executor.host_store_busy": {
+  "ko": "Still이 그 순간 자기 기록을 읽지 못해서 요청이 실행되지 않았어요.",
+  "en": "Still could not read its own records at that moment, so the request did not run.",
+  "ja": "Stillがその時点で自分の記録を読み取れなかったため、依頼は実行されませんでした。",
+  "zh": "Still 当时无法读取自己的记录，所以这个请求没有运行。"
+ },
+ "work_executor.host_store_busy_after_start": {
+  "ko": "Still이 그 순간 자기 기록을 읽지 못해서 요청을 마무리하지 못했어요.",
+  "en": "Still could not read its own records at that moment, so it could not finish the request.",
+  "ja": "Stillがその時点で自分の記録を読み取れなかったため、依頼を締めくくれませんでした。",
+  "zh": "Still 当时无法读取自己的记录，所以没能完成这个请求的收尾。"
+ },
+ "work_executor.host_store_busy_retry": {
+  "ko": "다음 예정 시각({due})에 다시 시도해요. 그 전에 다시 요청하셔도 돼요.",
+  "en": "It will try again at the next scheduled time ({due}). You can also ask again before then.",
+  "ja": "次の予定時刻（{due}）にもう一度試します。その前にもう一度ご依頼いただくこともできます。",
+  "zh": "会在下一个预定时间（{due}）再试一次。在此之前你也可以再次提出请求。"
+ },
+ "work_executor.host_store_busy_ask_again": {
+  "ko": "다시 요청해 주세요.",
+  "en": "Please ask again.",
+  "ja": "もう一度ご依頼ください。",
+  "zh": "请再次提出请求。"
+ },
+ "work_executor.host_error": {
+  "ko": "Still 안에서 예상하지 못한 오류가 나서 시작하기 전에 멈췄어요. 한 일은 없어요.",
+  "en": "Still hit an unexpected internal error before starting the work, so nothing was done.",
+  "ja": "Still内部で予期しないエラーが起き、作業を始める前に止まりました。行ったことはありません。",
+  "zh": "Still 内部出现意外错误，在开始之前就停止了，没有做任何事。"
+ },
+ "work_executor.host_error_after_start": {
+  "ko": "Still 안에서 예상하지 못한 오류가 나서 요청을 마무리하지 못했어요.",
+  "en": "Still hit an unexpected internal error and could not finish the request.",
+  "ja": "Still内部で予期しないエラーが起き、依頼を締めくくれませんでした。",
+  "zh": "Still 内部出现意外错误，没能完成这个请求的收尾。"
  }
 }

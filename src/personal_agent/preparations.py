@@ -160,20 +160,23 @@ ACCEPTED_DAY_PLAN = 'day-plan'
 #: accepted (it follows the owner's payment autonomy, as that row does; owner decision 2026-11-18,
 #: #973), ``ACCEPTED_LINE_PIECE`` when the root was set up by the owner's AI on its own (self-set).
 ACCEPTED_LINE_PIECE, ACCEPTED_LINE_PIECE_OWNER = 'line-piece', 'line-piece-owner'
+#: #1568 (owner decision 2026-12-07): set up by the owner's AI in the owner's own conversation for a line the owner
+#: entrusted, inheriting the standing of a current row of that line the owner accepted (``accepted_from`` names it).
+ACCEPTED_LINE_INHERIT = 'line-inherit'
 #: #717: set up without the owner asking; such a run never uses the owner's payment autonomy.
 SELF_SET = (ACCEPTED_OWNER_WORK, ACCEPTED_DREAM, ACCEPTED_DAY_PLAN, ACCEPTED_LINE_PIECE)
 #: #821: the owner asked for or accepted it; such a run may ask the owner to sign in.  An allowlist:
 #: a missing, NULL or unknown ``accepted_by`` is never read as the owner's acceptance.
 OWNER_ACCEPTED = (ACCEPTED_OWNER_REQUEST, ACCEPTED_OWNER_BUTTON, ACCEPTED_OWNER_SETTINGS, ACCEPTED_OWNER_ANSWER, ACCEPTED_OWNER_STEER)
-PAYMENT_STANDING = (*OWNER_ACCEPTED, ACCEPTED_LINE_PIECE_OWNER)
+PAYMENT_STANDING = (*OWNER_ACCEPTED, ACCEPTED_LINE_PIECE_OWNER, ACCEPTED_LINE_INHERIT)
 #: #968 (#938 D1): rows of an owner-set-up line whose own run may revise its own plan: the owner
 #: accepted the row, or it was set up in a Work the owner typed.  Look-back and daily-plan rows do not.
-LINE_RUN_ACCEPTED = OWNER_ACCEPTED + (ACCEPTED_OWNER_WORK,)
+LINE_RUN_ACCEPTED = OWNER_ACCEPTED + (ACCEPTED_OWNER_WORK, ACCEPTED_LINE_INHERIT)
 #: #1236: origins of rows Still sets up on its own initiative; a line mandate never stands behind them.
 STILL_SET_ORIGINS = (ORIGIN_DREAM, ORIGIN_DAY_PLAN, ORIGIN_LINE_ACCOUNT)
 #: #938: rows whose run may schedule the next piece of its line (D1); the look back's and the daily
 #: plan's rows are not among them.
-LINE_PIECE_PARENTS = (*OWNER_ACCEPTED, ACCEPTED_OWNER_WORK, ACCEPTED_LINE_PIECE, ACCEPTED_LINE_PIECE_OWNER)
+LINE_PIECE_PARENTS = (*OWNER_ACCEPTED, ACCEPTED_OWNER_WORK, ACCEPTED_LINE_PIECE, ACCEPTED_LINE_PIECE_OWNER, ACCEPTED_LINE_INHERIT)
 #: #938 (D3, owner decision 2026-11-18): pieces scheduled per line per owner-local day, the pending
 #: pieces of the whole store, and how far ahead a piece is due at least.  They hold with the shared
 #: daily budget off, so a chain shows up as a count and never as silent spend.
@@ -1140,6 +1143,10 @@ def piece_standing(parent_accepted_by):
     one, gives the self-set ``ACCEPTED_LINE_PIECE``.  Anything else (the look back, the daily plan, an
     unknown or missing value) gives None: no piece.
     """
+    if parent_accepted_by == ACCEPTED_LINE_INHERIT:
+        # #1568 review P1: a piece of an inherited row keeps the inherited dependency (the caller copies
+        # ``accepted_from``), so it ends with the owner-accepted row its parent's standing came from.
+        return ACCEPTED_LINE_INHERIT
     if parent_accepted_by in (*OWNER_ACCEPTED, ACCEPTED_LINE_PIECE_OWNER):
         return ACCEPTED_LINE_PIECE_OWNER
     if parent_accepted_by in (ACCEPTED_OWNER_WORK, ACCEPTED_LINE_PIECE):
@@ -1247,6 +1254,14 @@ def _minutes_text(minutes, lang='ko'):
     return msg('preparations.schedule_hours', lang, hours=hours)
 
 
+def _seconds_text(seconds, lang='ko'):
+    """#1570: a check interval in the owner's words: minutes when whole, else seconds."""
+    seconds = int(seconds)
+    if seconds >= 60 and seconds % 60 == 0:
+        return _minutes_text(seconds // 60, lang)
+    return msg('preparations.schedule_seconds', lang, seconds=seconds)
+
+
 def last_slot(row):
     """#404: a watch's last scheduled slot (``max_runs`` never exceeds the slots before its deadline).
 
@@ -1323,7 +1338,7 @@ def rule_text(recurrence, lang='ko', *, timezone_name=None, home_zone=None):
     return text
 
 
-def schedule_text(row, home_zone=None, lang='ko'):
+def schedule_text(row, home_zone=None, lang='ko', compact=False):
     """#393: one owner-readable line - when it runs and how the owner hears of it.
 
     A date in the owner's words (``10월 28일(수) 18:35``), the end time alone
@@ -1362,12 +1377,19 @@ def schedule_text(row, home_zone=None, lang='ko'):
         end = msg('preparations.schedule_until_zone' if zone_note else 'preparations.rule_until', lang,
                   until=end, zone=row['timezone'])
         start = f'{day} {at}'
-        if row.get('check_spec'):
+        if row.get('check_spec') and compact:
+            # #1570: an accepted schedule's notice says what the owner gets; hosts, secret sets and wake
+            # counts stay in Settings and in the proposal the owner approves.
+            when = msg('checks.setup_compact', lang, start=start, until=end, interval=_seconds_text(every, lang))
+        elif row.get('check_spec'):
             args = json.loads(row['check_spec'])['arguments']
             when = msg('checks.setup', lang, seconds=every, until=end, start=start, runs=runs,
                        hosts=', '.join(args['hosts']) or '-', secrets=', '.join(args['secrets']) or '-')
         elif runs == 1:
             when = msg('preparations.schedule_window_once', lang, preparation_start_time=start, preparation_deadline=end)
+        elif compact:
+            when = msg('preparations.schedule_window_compact', lang, preparation_start_time=start, preparation_deadline=end,
+                       interval=_minutes_text(every // 60, lang))
         else:
             when = msg('preparations.schedule_window_many', lang, preparation_start_time=start, preparation_deadline=end,
                        interval=_minutes_text(every // 60, lang), runs=runs)
@@ -1487,7 +1509,12 @@ def accepted_offer(row):
     return '\n'.join(part for part in (row.get('title_text'), row.get('offer_text')) if part)
 
 
-def proposal_summary(row, home_zone=None, brief=True, lang='ko'):
+def _when(row, home_zone, lang, compact):
+    # The compact form only when asked, so a caller of the full line keeps its exact call.
+    return schedule_text(row, home_zone, lang, compact=True) if compact else schedule_text(row, home_zone, lang)
+
+
+def proposal_summary(row, home_zone=None, brief=True, lang='ko', compact=False):
     """What the owner reads for one proposal (Telegram, web, judgment context).
 
     #393: with an offer, its title, the schedule line and the offer come
@@ -1498,8 +1525,8 @@ def proposal_summary(row, home_zone=None, brief=True, lang='ko'):
         # #689: fixed kind labels must translate with the schedule on cards.
         kind = 'reminder' if row['kind'] == KIND_REMINDER else 'prepare'
         return msg('preparations.summary_' + kind, lang,
-                   owner_preparation_schedule_with_delivery=schedule_text(row, home_zone, lang), goal_text=brief_preview(row))
-    lines = [row.get('title_text') or owner_title(row), schedule_text(row, home_zone, lang)]
+                   owner_preparation_schedule_with_delivery=_when(row, home_zone, lang, compact), goal_text=brief_preview(row))
+    lines = [row.get('title_text') or owner_title(row), _when(row, home_zone, lang, compact)]
     if row.get('offer_text'):
         lines.append(row['offer_text'])
     if brief:
@@ -1817,7 +1844,7 @@ class Preparations:
                                  and isinstance(line_id, str) and line_id and created_from and offer
                                  and offer.count('\n') < 2 and not (window or recurrence or max_runs or replaces)):
             raise not_run(PreparationRefusal('invalid_line_resume_offer'))
-        if piece_of is not None and not (origin == ORIGIN_LINE_PIECE and accepted_by in (ACCEPTED_LINE_PIECE, ACCEPTED_LINE_PIECE_OWNER)
+        if piece_of is not None and not (origin == ORIGIN_LINE_PIECE and accepted_by in (ACCEPTED_LINE_PIECE, ACCEPTED_LINE_PIECE_OWNER, ACCEPTED_LINE_INHERIT)
                                          and kind == KIND_PREPARE and window is None and recurrence is None and max_runs is None
                                          and line_id and state == STATE_SCHEDULED):
             raise ValueError('a piece is one scheduled prepare of its line')
@@ -2359,7 +2386,7 @@ class Preparations:
 
     @staticmethod
     def _reset_check_result(status):
-        for key in ('failures', 'pending', 'paused', 'last_result'):
+        for key in ('failures', 'pending', 'paused', 'last_result', 'resume_at', 'pause_streak'):
             status.pop(key, None)
         return json.dumps(status)
 
@@ -2469,6 +2496,9 @@ class Preparations:
                 revision = max(self.clock(), math.nextafter(row['updated_at'], math.inf)) if row.get('check_spec') else self.clock()
                 db.execute('UPDATE preparations SET state=?,updated_at=? WHERE id=?',
                            (STATE_PAUSED, revision, row['id']))
+            # #1597: a requested pause holds; a check paused for failures no longer resumes on its own.
+            db.execute("UPDATE preparations SET check_status=json_remove(check_status,'$.resume_at') "
+                       "WHERE id=? AND json_extract(check_status,'$.resume_at') IS NOT NULL", (preparation_id,))
         return self.get(preparation_id)
 
     @staticmethod
@@ -2779,7 +2809,7 @@ class Preparations:
         """#1482: the owner's other active preparations (newest first): id, owner title and standing fields."""
         exclude = tuple(item for item in exclude if item)
         with self.store.db() as db:
-            rows = db.execute('SELECT id,title_text,goal_text,accepted_by,origin,standing_end FROM preparations '
+            rows = db.execute('SELECT id,title_text,goal_text,accepted_by,accepted_from,origin,standing_end FROM preparations '
                               'WHERE state IN (?,?,?,?) AND id NOT IN (' + ','.join('?' * len(exclude)) + ') '
                               'ORDER BY created_at DESC LIMIT ?', (*ACTIVE_STATES, *exclude, int(limit))).fetchall()
         return [dict(row) for row in rows]
@@ -3005,7 +3035,10 @@ class Preparations:
                 'SELECT p.*, j.status AS last_status, j.delivery AS last_delivery, j.response AS last_response '
                 'FROM preparations p LEFT JOIN jobs j ON j.id=p.last_run_job_id ' + where +
                 "ORDER BY CASE p.state WHEN 'proposed' THEN 0 WHEN 'running' THEN 1 WHEN 'scheduled' THEN 2 WHEN 'paused' THEN 3 ELSE 4 END, "
-                'p.due_at LIMIT ?', (*values, int(limit)))]
+                # #1542: active rows by their next run; finished ones newest first, so the limit keeps a row
+                # cancelled a moment ago (restorable) instead of the oldest history.
+                "CASE WHEN p.state IN ('proposed','running','scheduled','paused') THEN p.due_at END, "
+                'p.updated_at DESC LIMIT ?', (*values, int(limit)))]
 
     def finished_pieces_by_line(self, shown=FINISHED_PIECES_SHOWN):
         """#1005: each line's pieces that no longer run, as counts by state and the newest ``shown`` rows.

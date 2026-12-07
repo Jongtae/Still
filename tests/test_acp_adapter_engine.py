@@ -4,12 +4,14 @@ The adapters are stood in for by a scripted agent that speaks ACP over stdio thr
 (``fixtures/acp_adapter_agent.py``); no model, no network, no credential file of the owner.
 """
 import json
+import fcntl
+import os
 import sys
 import tempfile
 import threading
 import time
 import unittest
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from unittest.mock import patch
 
@@ -19,14 +21,18 @@ except ImportError:
     acp = None
 
 from personal_agent import acp_adapters
+from personal_agent import bounded_execution
 from personal_agent.bounded_execution import (ACP_ADAPTERS, AgentOSMcpTools, BoundedExecutionAdapter, ExecutionError,
-                                              STALLED, StallWatch, engine_transport, set_engine_transport)
+                                              PEER_AUTH_REFRESH_REASON, STALLED, StallWatch, engine_transport, set_engine_transport)
 from personal_agent.browser_session import BrowserProfile
 from personal_agent.main_ai import MAIN_AI_CHOICES, SUBSCRIPTION_MODELS
 from personal_agent.providers import ModelAdapter
 from personal_agent.quickstart_service import AgentService
 from personal_agent.quickstart_store import QuickStore
 from personal_agent.subscription_engines import SubscriptionEngines
+
+sys.path.insert(0, str(Path(__file__).parent / 'fixtures'))
+import fake_codex_login  # noqa: E402
 
 AGENT = str(Path(__file__).parent / 'fixtures' / 'acp_adapter_agent.py')
 #: The value handed to Claude Code as its token in these tests; not a credential.
@@ -56,9 +62,12 @@ class AcpAdapterWork(unittest.TestCase):
         self.codex_home = self.root / 'owner-codex'
         self.codex_home.mkdir(mode=0o700)
         self.login = self.codex_home / 'auth.json'
-        self.login.write_text(json.dumps({'auth_mode': 'chatgpt', 'tokens': {'fixture': 'not a credential'},
-                                          'last_refresh': datetime.now(timezone.utc).isoformat()}), encoding='utf-8')
+        self.login.write_text(fake_codex_login.login('fixture-refresh-token-0', datetime.now(timezone.utc).isoformat()),
+                              encoding='utf-8')
         self.login.chmod(0o600)
+        # #1518: the fake authority that issues and spends those fixture refresh tokens (no network).
+        self.authority = fake_codex_login.Authority(self.root / 'authority.json')
+        self.authority.start('fixture-refresh-token-0')
         self.store = QuickStore(self.root / 'state')
         self.store.put('decision_route', {'transport': 'off'})
         self.adapter = BoundedExecutionAdapter(finder=self.find, runtime_root=self.root / 'turns', codex_home=self.codex_home,
@@ -220,23 +229,41 @@ class ClaudeCodeOverAcp(SharedChecks, AcpAdapterWork):
         self.assertIn({'type': 'mcp_tool_call', 'server': 'agentos', 'name': 'save_note', 'status': 'completed'},
                       provenance['tool_calls'])
 
-    def test_a_mode_the_agent_does_not_confirm_refuses_the_turn_before_any_prompt(self):
+    def test_its_built_in_tools_are_the_cli_paths_so_an_effect_bridge_tool_is_offered_and_reaches_still(self):
+        """#1521: the adapter's default preset carries ToolSearch, which defers every bridge tool; the
+        session gets the CLI path's ``--tools`` set instead, and a schedule_preparation call goes through
+        the permission request, the bridge and the service's own preparation path."""
+        job = self.run_work('remind-me at nine', 'claude-remind')
+        self.assertEqual(self.engine_events(job, 'failed'), [])
+        [session] = self.events('new_session')
+        self.assertIsNotNone(session['tools'], 'the built-in tool list is given, not left to the preset')
+        self.assertLessEqual(set(session['tools']), {'WebSearch'})
+        self.assertEqual(self.events('schedule'), [{'event': 'schedule', 'called': True, 'done': True}])
+        self.assertEqual([(item['title'], item['option']) for item in self.events('permission')],
+                         [('agentos: schedule_preparation', 'allow-once')])
+        with self.store.db() as db:
+            rows = db.execute('SELECT state, created_from FROM preparations').fetchall()
+        # Still's own path: a proposal the owner's acceptance decides (no judgment AI here to read the request).
+        self.assertEqual([(row['state'], row['created_from']) for row in rows], [('proposed', job)])
+        self.assertIn({'type': 'mcp_tool_call', 'server': 'agentos', 'name': 'schedule_preparation', 'status': 'completed'},
+                      self.store.turn_provenance(job)['tool_calls'])
+
+    def test_a_mode_the_agent_does_not_confirm_sends_no_prompt_and_the_turn_runs_on_the_cli_path(self):
+        # #1554: refused before any prompt, so the turn falls back (here to a CLI stand-in with no answer).
         for self.mode in ('mode-not-confirmed', 'mode-refused'):
             with self.subTest(mode=self.mode):
                 self.log.unlink(missing_ok=True)
                 job = self.run_work('save a note', 'claude-mode-' + self.mode)
-                failed = self.engine_events(job, 'failed')
-                self.assertTrue(failed, self.store.job(job))
-                self.assertEqual({(row['failure_class'], row.get('reason')) for row in failed},
-                                 {('isolation-unqualified', 'acp-mode-unconfirmed')})
+                self.assertEqual(self.store.turn_provenance(job).get('transport_fallback'), 'acp-mode-unconfirmed')
+                self.assertNotIn('isolation-unqualified', {row['failure_class'] for row in self.engine_events(job, 'failed')})
                 self.assertEqual(self.events('prompt'), [], 'no prompt was sent')
                 self.assertEqual(self.events('permission'), [])
-                self.assertNotEqual(self.store.job(job)['status'], 'succeeded')
+                self.assertEqual(self.store.notes(), [], 'nothing the adapter was asked ran')
 
-    def test_an_adapter_that_is_not_the_pinned_one_runs_nothing(self):
+    def test_an_adapter_that_is_not_the_pinned_one_runs_nothing_and_the_turn_runs_on_the_cli_path(self):
         self.mode = 'wrong-identity'
         job = self.run_work('save a note', 'claude-identity')
-        self.assertEqual({row.get('reason') for row in self.engine_events(job, 'failed')}, {'acp-adapter-identity'})
+        self.assertEqual(self.store.turn_provenance(job).get('transport_fallback'), 'acp-adapter-identity')
         self.assertEqual((self.events('new_session'), self.events('prompt')), ([], []))
 
     def test_a_session_that_leaves_its_mode_ends_and_its_requests_are_refused(self):
@@ -254,20 +281,46 @@ class ClaudeCodeOverAcp(SharedChecks, AcpAdapterWork):
         job = self.run_work('auth-required', 'claude-auth')
         self.assertEqual({row['failure_class'] for row in self.engine_events(job, 'failed')}, {'auth'})
 
+    def test_a_usage_limit_the_adapter_reports_without_an_error_kind_is_a_usage_limit(self):
+        # #1574: the adapter sends no error kind when Claude Code's message carries none; the message itself
+        # is one the Claude Agent SDK publishes as a usage limit.
+        job = self.run_work('published-limit', 'claude-published-limit')
+        [failed] = self.engine_events(job, 'failed')[:1]
+        self.assertEqual(failed['failure_class'], 'usage-limit')
+        self.assertIn('Mon 9am', failed['error'])
+
+    def test_claude_error_kinds_map_from_the_sdks_published_list(self):
+        # #1577: the Claude Agent SDK's ``SDKAssistantMessageError`` values the adapter sends as ``errorKind``.
+        # One that names no class Still has (an access failure sign-in does not repair, an output cap, an
+        # unknown error) stays `engine-failed`, never a usage limit or a sign-in failure.
+        expected = {'overloaded': 'provider-error', 'server_error': 'provider-error',
+                    'invalid_request': 'request-rejected', 'model_not_found': 'request-rejected',
+                    'verification_required': 'engine-failed', 'cloud_credential_error': 'engine-failed',
+                    'max_output_tokens': 'engine-failed', 'unknown': 'engine-failed'}
+        for kind, failure_class in expected.items():
+            with self.subTest(kind=kind):
+                job = self.run_work('claude-error-kind=' + kind, 'claude-kind-' + kind)
+                [failed] = self.engine_events(job, 'failed')[:1]
+                self.assertEqual(failed['failure_class'], failure_class, failed)
+        # Claude Code is sent no client capabilities, as before.
+        self.assertEqual({row['client_meta'] for row in self.events('start')}, {None})
+
     def test_its_web_search_is_recognised_by_its_tool_name_and_recorded_with_its_query(self):
         job = self.run_work('search-the-web', 'claude-search')
         self.assertEqual(self.store.job(job)['status'], 'succeeded', self.engine_events(job, 'failed'))
         searches = self.store.turn_provenance(job).get('native_searches') or []
         self.assertEqual([(row['id'], row['queries']) for row in searches], [('ws-1', ['seoul weather'])])
+        # #1521: a turn that may search keeps the engine's own search among its built-in tools, as `--tools` does.
+        self.assertEqual([row['tools'] for row in self.events('new_session')], [['WebSearch']])
 
-    def test_the_cli_path_stays_the_default_and_an_unsupported_turn_keeps_it(self):
-        self.assertEqual(engine_transport(self.store, 'claude-code'), 'cli')
+    def test_a_stored_choice_is_kept_and_an_unsupported_engine_keeps_the_cli_path(self):
+        # #1554: the default itself is held in test_acp_default_1554 (this suite keeps the CLI default).
         set_engine_transport(self.store, 'claude-code', 'acp')
         self.assertEqual(engine_transport(self.store, 'claude-code'), 'acp')
         self.assertEqual(engine_transport(self.store, 'grok'), 'cli')
         set_engine_transport(self.store, 'claude-code', 'cli')
         self.assertEqual(engine_transport(self.store, 'claude-code'), 'cli')
-        self.assertEqual(self.store.config('engine_transport'), {})
+        self.assertEqual(self.store.config('engine_transport'), {'claude-code': 'cli'})
         with self.assertRaises(ValueError):
             set_engine_transport(self.store, 'grok', 'acp')
         with self.assertRaises(ValueError):
@@ -292,12 +345,13 @@ class CodexOverAcp(SharedChecks, AcpAdapterWork):
                          [('Execute `touch escaped`', 'reject-once'), ('Write note.txt', 'reject-once'),
                           ('agentos: save_note', 'reject-once')])
         self.assertEqual([note['content'] for note in self.store.notes()], ['acp note'])
-        # Only a copy of the login file in the turn's own CODEX_HOME, and the bridge as the CLI path passes it.
+        # Only the owner's login file and its lock (links, #1518) in the turn's own CODEX_HOME, and the
+        # bridge as the CLI path passes it.
         [started] = self.events('start')
         turn_dir = Path(started['cwd'])
         self.assertEqual(started['env']['CODEX_HOME'], str(turn_dir / 'codex-auth'))
         self.assertEqual(started['env']['CLAUDE_CODE_OAUTH_TOKEN'], None)
-        self.assertEqual(started['codex_home'], ['auth.json', 'config.toml'])
+        self.assertEqual(started['codex_home'], ['auth.json', 'auth.lock', 'config.toml'])
         self.assertEqual(started['login'], before)
         config = started['config']
         # This Work may use Codex's own web search (the service's choice), so the config switches it on as `-c` does.
@@ -310,6 +364,243 @@ class CodexOverAcp(SharedChecks, AcpAdapterWork):
         self.assertEqual(self.login.read_text(encoding='utf-8'), before, 'the owner login file is unchanged')
         provenance = self.store.turn_provenance(job)
         self.assertEqual((provenance['transport'], provenance['reported_model']), ('acp', 'gpt-fixture'))
+
+    def age_login(self, days):
+        """The owner's login file as Codex left it ``days`` ago: a fixture, not a credential."""
+        self.login.write_text(fake_codex_login.login(
+            'fixture-refresh-token-0', (datetime.now(timezone.utc) - timedelta(days=days)).isoformat()), encoding='utf-8')
+        return self.login.read_text(encoding='utf-8')
+
+    def test_an_owner_work_runs_on_a_login_older_than_the_peer_gate_as_the_cli_path_does(self):
+        # #1515: the CLI path lets Codex refresh the owner's login itself; the peer gate is not the owner's rule.
+        before = self.age_login(8)
+        job = self.run_work('save a note', 'codex-old-login')
+        self.assertEqual(self.store.job(job)['status'], 'succeeded', self.engine_events(job, 'failed'))
+        [started] = self.events('start')
+        self.assertEqual(started['login'], before, 'the turn reads the owner login itself')
+        self.assertEqual(self.login.read_text(encoding='utf-8'), before, 'an unrefreshed login is left as it was')
+        self.assertEqual([row for row in self.engine_events(job, 'failed')], [])
+
+    def assert_owner_login_is_current(self):
+        """The owner's own file holds the refresh token the authority accepts next, as Codex wrote it."""
+        self.assertFalse(self.login.is_symlink())
+        self.assertEqual(self.login.stat().st_mode & 0o777, 0o600)
+        self.assertEqual(json.loads(self.login.read_text(encoding='utf-8'))['tokens']['refresh_token'],
+                         self.authority.state()['current'])
+        self.assertEqual([path.name for path in self.codex_home.iterdir() if path.name.startswith('.auth-')], [])
+
+    def test_a_login_codex_refreshes_in_the_turn_lands_in_the_owner_profile(self):
+        self.age_login(8)
+        job = self.run_work('refresh-login save a note', 'codex-refresh')
+        self.assertEqual(self.store.job(job)['status'], 'succeeded', self.engine_events(job, 'failed'))
+        self.assertEqual([(row['who'], row['outcome']) for row in self.events('refreshed')], [('turn', 'refreshed')])
+        self.assertEqual(self.authority.state()['issued'], 1)
+        self.assert_owner_login_is_current()
+        self.assertEqual(json.loads(self.login.read_text(encoding='utf-8'))['last_refresh'], '2026-12-05T00:00:00+00:00')
+        self.assertEqual([event for event in self.store.task_events(job) if event['tool'] == 'subscription_auth'], [])
+        self.assertEqual(list((self.root / 'turns').glob('turn-*/codex-auth')), [], 'nothing outlives the turn')
+
+    def test_a_refresh_on_the_owner_profile_during_the_turn_spends_no_token_twice(self):
+        # #1518: another Codex process on the owner's profile (a CLI-path Work, a judgment call, the owner's
+        # terminal) refreshes first; the turn sees it, as Codex's guarded reload does, and spends nothing.
+        self.age_login(8)
+        job = self.run_work('outside-refresh-first refresh-login save a note', 'codex-outside-first')
+        self.assertEqual(self.store.job(job)['status'], 'succeeded', self.engine_events(job, 'failed'))
+        self.assertEqual([(row['who'], row['outcome']) for row in self.events('refreshed')],
+                         [('outside', 'refreshed'), ('turn', 'reloaded')])
+        self.assertEqual(self.authority.state()['issued'], 1)
+        self.assert_owner_login_is_current()
+
+    def test_a_refresh_in_the_turn_is_seen_by_a_codex_process_already_running_on_the_owner_profile(self):
+        # The other order: the turn refreshes while a Codex process that read the login earlier runs on
+        # the owner's profile; that process reloads the turn's refresh instead of spending the old token.
+        self.age_login(8)
+        job = self.run_work('outside-refresh-after refresh-login save a note', 'codex-outside-after')
+        self.assertEqual(self.store.job(job)['status'], 'succeeded', self.engine_events(job, 'failed'))
+        self.assertEqual([(row['who'], row['outcome']) for row in self.events('refreshed')],
+                         [('turn', 'refreshed'), ('outside', 'reloaded')])
+        self.assertEqual(self.authority.state()['issued'], 1)
+        self.assert_owner_login_is_current()
+
+    def test_the_turn_home_links_the_owner_login_and_its_lock(self):
+        run = self.root / 'owner-turn'
+        run.mkdir(mode=0o700)
+        with self.adapter.owner_codex_environment_scope('codex', str(self.bin / 'codex'), run) as env:
+            self.assertFalse(bounded_execution._PEER_CODEX_AUTH_LOCK.acquire(False, timeout=0),
+                             'the owner turn holds the #673 lock against peer copies for its duration')
+        home = Path(env['CODEX_HOME'])
+        self.assertEqual(home, run / 'codex-auth')
+        self.assertEqual(home.stat().st_mode & 0o777, 0o700)
+        self.assertEqual(sorted(path.name for path in home.iterdir()), ['auth.json', 'auth.lock'])
+        for name in ('auth.json', 'auth.lock'):
+            self.assertTrue((home / name).is_symlink())
+            self.assertEqual(Path(os.readlink(home / name)), self.codex_home / name)
+        self.assertFalse((self.codex_home / 'auth.lock').exists(), 'Still writes nothing in the owner profile')
+
+    def test_a_host_killed_after_the_turns_refresh_keeps_the_new_login(self):
+        # #1518: Codex saves the refresh onto the owner's file at once; stale-turn cleanup later removes the
+        # turn's folder and only the links go with it.
+        self.age_login(8)
+        run = self.root / 'turns' / 'turn-killed'
+        run.mkdir(parents=True, mode=0o700)
+        env = self.adapter.owner_codex_environment('codex', str(self.bin / 'codex'), run)
+        self.assertEqual(fake_codex_login.CodexProcess(env['CODEX_HOME'], self.authority).refresh(), 'refreshed')
+        # The host was killed here: nothing of the turn ran after the refresh.  Later stale-turn cleanup.
+        os.utime(run, (0, 0))
+        self.adapter.cleanup_stale_turns()
+        self.assertFalse(run.exists())
+        self.assertTrue(self.login.is_file())
+        self.assert_owner_login_is_current()
+        # The owner's own Codex then refreshes from the file without signing in again.
+        self.assertEqual(fake_codex_login.CodexProcess(self.codex_home, self.authority).refresh(), 'refreshed')
+
+    def test_a_refresh_in_the_turn_waits_for_codexs_lock_on_the_owner_profile(self):
+        # A Codex process on the owner's profile holds auth.lock (mid refresh): the turn's refresh, through
+        # its link, waits for it as Codex's lock_for_write does, then sees that refresh instead of spending.
+        run = self.root / 'owner-turn'
+        run.mkdir(mode=0o700)
+        env = self.adapter.owner_codex_environment('codex', str(self.bin / 'codex'), run)
+        turn = fake_codex_login.CodexProcess(env['CODEX_HOME'], self.authority)
+        outside = fake_codex_login.CodexProcess(self.codex_home, self.authority)
+        outcome = []
+        with open(self.codex_home / 'auth.lock', 'a+') as held:
+            fcntl.flock(held.fileno(), fcntl.LOCK_EX)
+            waiting = threading.Thread(target=lambda: outcome.append(turn.refresh()))
+            waiting.start()
+            waiting.join(0.5)
+            self.assertTrue(waiting.is_alive(), 'the turn refreshed while the owner profile was locked')
+            # The holder finishes its refresh under its lock, as Codex would.
+            data = json.loads(outside.memory)
+            data['tokens'] = {'refresh_token': self.authority.refresh(data['tokens']['refresh_token'])}
+            self.login.write_text(json.dumps(data), encoding='utf-8')
+            fcntl.flock(held.fileno(), fcntl.LOCK_UN)
+        waiting.join(5)
+        self.assertEqual(outcome, ['reloaded'])
+        self.assertEqual(self.authority.state()['issued'], 1)
+
+    def test_an_owner_turn_waits_for_a_peer_copy_so_no_refresh_token_is_spent_twice(self):
+        # Codex review on #1528: a peer copy has its own auth.lock and publishes its refresh only when its
+        # scope ends.  The owner turn waits for that scope (the #673 lock), then refreshes what it published.
+        self.age_login(3)
+        peer_run, owner_run = self.root / 'peer-turn', self.root / 'owner-turn'
+        peer_run.mkdir(mode=0o700)
+        owner_run.mkdir(mode=0o700)
+        outcomes, started = [], threading.Event()
+
+        def owner_turn():
+            with self.adapter.owner_codex_environment_scope('codex', str(self.bin / 'codex'), owner_run) as env:
+                started.set()
+                try:
+                    outcomes.append(('owner', fake_codex_login.CodexProcess(env['CODEX_HOME'], self.authority).refresh()))
+                except fake_codex_login.RefreshTokenReused:
+                    outcomes.append(('owner', 'refresh_token_reused'))
+        with self.adapter.peer_environment_scope('codex', str(self.bin / 'codex'), peer_run) as peer_env:
+            peer = fake_codex_login.CodexProcess(peer_env['CODEX_HOME'], self.authority)
+            owner = threading.Thread(target=owner_turn)
+            owner.start()
+            self.assertFalse(started.wait(0.5), 'the owner turn ran beside a peer copy')
+            outcomes.append(('peer', peer.refresh()))
+        owner.join(5)
+        self.assertEqual(outcomes, [('peer', 'refreshed'), ('owner', 'refreshed')])
+        self.assertEqual(self.authority.state()['issued'], 2)
+        self.assert_owner_login_is_current()
+
+    def test_two_owner_turns_run_beside_each_other(self):
+        # #1589: owner turns share the owner's own login and Codex's auth.lock, so a second Work's turn
+        # does not wait for the first one to end (live 2026-12-07: a scheduled turn waited 2.5 min).
+        first_run, second_run = self.root / 'owner-turn-1', self.root / 'owner-turn-2'
+        first_run.mkdir(mode=0o700)
+        second_run.mkdir(mode=0o700)
+        entered, release = threading.Event(), threading.Event()
+
+        def second_turn():
+            with self.adapter.owner_codex_environment_scope('codex', str(self.bin / 'codex'), second_run):
+                entered.set()
+                release.wait(5)
+        with self.adapter.owner_codex_environment_scope('codex', str(self.bin / 'codex'), first_run):
+            second = threading.Thread(target=second_turn)
+            second.start()
+            self.assertTrue(entered.wait(2), 'the second owner turn waited for the first one')
+            release.set()
+        second.join(5)
+        self.assertFalse(bounded_execution._PEER_CODEX_AUTH_LOCK.held())
+
+    def test_a_peer_copy_waits_for_an_owner_turn(self):
+        # The other direction of the Codex review on #1528: a copy taken mid-turn could hold a token the
+        # turn is about to spend, so the copy is made only after the owner turn ends.
+        owner_run, peer_run = self.root / 'owner-turn', self.root / 'peer-turn'
+        owner_run.mkdir(mode=0o700)
+        peer_run.mkdir(mode=0o700)
+        copied = threading.Event()
+
+        def peer_copy():
+            with self.adapter.peer_environment_scope('codex', str(self.bin / 'codex'), peer_run):
+                copied.set()
+        with self.adapter.owner_codex_environment_scope('codex', str(self.bin / 'codex'), owner_run):
+            peer = threading.Thread(target=peer_copy)
+            peer.start()
+            self.assertFalse(copied.wait(0.5), 'a peer copy was made during an owner turn')
+        peer.join(5)
+        self.assertTrue(copied.is_set())
+
+    def test_a_waiting_peer_copy_is_not_starved_by_later_owner_turns(self):
+        lock = bounded_execution._SharedExclusiveLock()
+        self.assertTrue(lock.acquire(True, timeout=1))
+        exclusive = []
+        waiter = threading.Thread(target=lambda: exclusive.append(lock.acquire(False, timeout=5)))
+        waiter.start()
+        deadline = time.monotonic() + 2
+        while not lock._exclusive_waiting and time.monotonic() < deadline:
+            time.sleep(0.01)
+        self.assertFalse(lock.acquire(True, timeout=0.2), 'a new shared holder overtook the waiting exclusive one')
+        lock.release(True)
+        waiter.join(5)
+        self.assertEqual(exclusive, [True])
+        lock.release(False)
+        # A timed-out exclusive waiter no longer holds shared ones back.
+        self.assertTrue(lock.acquire(True, timeout=0))
+        self.assertFalse(lock.acquire(False, timeout=0.1))
+        self.assertTrue(lock.acquire(True, timeout=0))
+        lock.release(True)
+        lock.release(True)
+        self.assertFalse(lock.held())
+
+    def test_a_stop_ends_an_owner_turn_waiting_for_a_peer_copy_with_nothing_launched(self):
+        run = self.root / 'owner-turn'
+        run.mkdir(mode=0o700)
+        self.assertTrue(bounded_execution._PEER_CODEX_AUTH_LOCK.acquire(False, timeout=1))
+        try:
+            with self.assertRaises(ExecutionError):
+                with self.adapter.owner_codex_environment_scope('codex', str(self.bin / 'codex'), run,
+                                                                interrupted=lambda: 'stopped'):
+                    self.fail('the owner turn ran beside a peer copy')
+        finally:
+            bounded_execution._PEER_CODEX_AUTH_LOCK.release(False)
+        self.assertFalse((run / 'codex-auth').exists())
+
+    def test_without_the_owner_login_file_nothing_is_launched(self):
+        self.login.unlink()
+        run = self.root / 'owner-turn'
+        run.mkdir(mode=0o700)
+        with self.assertRaises(ExecutionError) as refused:
+            self.adapter.owner_codex_environment('codex', str(self.bin / 'codex'), run)
+        self.assertEqual((refused.exception.failure_class, refused.exception.reason), ('auth', 'codex-login-file-missing'))
+        self.assertFalse((run / 'codex-auth').exists())
+        job = self.run_work('save a note', 'codex-no-login')
+        self.assertEqual(self.store.job(job)['status'], 'failed')
+        self.assertEqual(self.events('start'), [], 'no adapter was started')
+
+    def test_a_peer_run_with_the_same_login_is_still_refused_with_the_peer_reason(self):
+        before = self.age_login(8)
+        run = self.root / 'peer-turn'
+        run.mkdir(mode=0o700)
+        with self.assertRaises(ExecutionError) as refused:
+            with self.adapter.peer_environment_scope('codex', str(self.bin / 'codex'), run):
+                self.fail('a peer run admitted a login due for refresh')
+        self.assertTrue(refused.exception.reason.startswith('peer-auth-refresh-due:'))
+        self.assertEqual(str(refused.exception), PEER_AUTH_REFRESH_REASON)
+        self.assertFalse((run / 'codex-auth').exists())
+        self.assertEqual(self.login.read_text(encoding='utf-8'), before)
 
     def test_only_the_engines_own_web_search_is_recorded_with_its_query_not_a_local_search_command(self):
         job = self.run_work('search-the-web', 'codex-search')
@@ -327,6 +618,95 @@ class CodexOverAcp(SharedChecks, AcpAdapterWork):
         self.assertEqual(failed['failure_class'], 'usage-limit')
         job = self.run_work('auth-required', 'codex-auth')
         self.assertEqual({row['failure_class'] for row in self.engine_events(job, 'failed')}, {'auth'})
+
+    def test_it_declares_the_typed_session_failure_so_a_failed_turn_is_reported_as_one(self):
+        # #1577: without it codex-acp sends a failed turn's service message as the turn's text and ends it as a
+        # plain end_turn; with it, the prompt result carries the failure.
+        self.run_work('search-the-web', 'codex-declared')
+        [started] = self.events('start')
+        self.assertEqual(started['client_meta'],
+                         {'jetbrains': {'air': {'version': 1, 'capabilities': ['sessionFailure']}}})
+        # #1577 review: the capability would also turn on the adapter's prompt suggestions, an extra model request
+        # after every turn; they are switched off.
+        self.assertEqual(started['env']['CODEX_ACP_PROMPT_SUGGESTIONS'], 'false')
+
+    def test_a_failed_codex_turn_ends_failed_with_its_class_and_its_message_is_not_the_answer(self):
+        # #1577: each failed-turn kind of codex-acp 2.13.0, mapped to Still's existing classes.  A rate limit is
+        # a usage limit, as `rateLimitExceeded` already was; a turn the adapter could not attribute stays
+        # `engine-failed` with the adapter's own text as its reason.
+        expected = {'rate_limited': 'usage-limit', 'overloaded': 'provider-error', 'provider_error': 'provider-error',
+                    'internal_error': 'provider-error', 'bad_request': 'request-rejected',
+                    'context_exhausted': 'engine-failed', 'transport_lost': 'engine-failed'}
+        # The fixture's service messages (``acp_adapter_agent.FAILURES``).
+        messages = {'rate_limited': 'Rate limit reached for gpt-fixture', 'overloaded': 'Selected model is at capacity',
+                    'provider_error': 'unexpected status 502', 'internal_error': 'Internal server error',
+                    'bad_request': 'unsupported parameter', 'context_exhausted': 'exceeds the context window',
+                    'transport_lost': 'stream disconnected'}
+        for kind, failure_class in expected.items():
+            with self.subTest(kind=kind):
+                self.store.put('route_usage_cooldowns', {})
+                job = self.run_work('codex-turn-fails=' + kind, 'codex-fails-' + kind)
+                row = self.store.job(job)
+                message = messages[kind]
+                self.assertNotEqual(row['status'], 'succeeded')
+                self.assertNotIn(message, row.get('response') or '')
+                [failed] = self.engine_events(job, 'failed')[:1]
+                self.assertEqual(failed['failure_class'], failure_class, failed)
+                self.assertIn(message, failed['error'], 'the reason is the adapter\'s own text')
+                self.assertNotIn('subscription_engine', [event['tool'] for event in self.store.task_events(job)
+                                                         if event['status'] == 'succeeded'])
+
+    def test_a_typed_usage_limit_rests_the_subscription_until_its_stated_reset(self):
+        # #1577: with the typed session failure the adapter reports a usage limit in the prompt result, not as a
+        # JSON-RPC error; the #1426 cooldown still follows from it.
+        from personal_agent.orchestrator import usage_cooldowns
+        job = self.run_work('usage-limit', 'codex-typed-limit')
+        [failed] = self.engine_events(job, 'failed')[:1]
+        self.assertEqual(failed['failure_class'], 'usage-limit')
+        self.assertIn('3:05 PM', failed['error'])
+        self.assertIn('codex', usage_cooldowns(self.store))
+
+    def test_a_retry_the_service_recovered_from_is_not_a_failure(self):
+        # #1577: a warning still attached when the turn ends is a retry that recovered, not a failed turn.
+        job = self.run_work('retried-then-answered', 'codex-retried')
+        row = self.store.job(job)
+        self.assertEqual(row['status'], 'succeeded', self.engine_events(job, 'failed'))
+        self.assertIn('13C', row['response'])
+
+
+class CodexTypedFailureReading(unittest.TestCase):
+    """#1577: what Still reads from codex-acp's AIR reports, in the adapter's own shapes."""
+
+    def test_a_web_search_is_identified_from_its_first_report_and_nothing_else_is(self):
+        rules = ACP_ADAPTERS['codex']['search_tool']
+        # WebSearchReporter: started before its query and action are known, then with them.
+        self.assertTrue(bounded_execution.acp_identified(rules, {'kind': 'search', 'input': {'query': '', 'action': None}}))
+        self.assertTrue(bounded_execution.acp_identified(
+            rules, {'kind': 'search', 'input': {'query': 'q', 'action': {'type': 'openPage', 'url': 'https://a.example'}}}))
+        # A command's search (no input), a fuzzy file search (no action), a guardian review (kind think), an MCP call.
+        for call in ({'kind': 'search'}, {'kind': 'search', 'input': {'query': 'TODO'}},
+                     {'kind': 'think', 'input': {'action': {'type': 'exec'}}},
+                     {'kind': 'execute', 'input': {'server': 'agentos', 'tool': 'save_note', 'arguments': {}}}):
+            with self.subTest(call=call):
+                self.assertFalse(bounded_execution.acp_identified(rules, call))
+
+    def test_only_an_error_severity_failure_ends_the_turn_and_its_category_gives_the_status(self):
+        spec = ACP_ADAPTERS['codex']
+
+        def failure(category, actions, severity='error'):
+            return {'quota': {}, 'jetbrains': {'air': {'version': 1, 'sessionFailure': {
+                'id': 't:error', 'revision': 1, 'category': category, 'severity': severity, 'title': 'Service said no.',
+                'details': 'More.', 'actions': actions}}}}
+        self.assertEqual(bounded_execution.acp_turn_failure(spec, failure('limit', [])), (429, 'Service said no. More.'))
+        self.assertEqual(bounded_execution.acp_turn_failure(spec, failure('limit', ['retry']))[0], 429)
+        self.assertIsNone(bounded_execution.acp_turn_failure(spec, failure('limit', ['new_session']))[0])
+        self.assertEqual(bounded_execution.acp_turn_failure(spec, failure('access', ['login']))[0], 401)
+        self.assertEqual(bounded_execution.acp_turn_failure(spec, failure('service', ['retry', 'new_session']))[0], 503)
+        self.assertEqual(bounded_execution.acp_turn_failure(spec, failure('request', []))[0], 400)
+        self.assertIsNone(bounded_execution.acp_turn_failure(spec, failure('connection', ['retry']))[0])
+        self.assertIsNone(bounded_execution.acp_turn_failure(spec, failure('limit', [], severity='warning')))
+        self.assertIsNone(bounded_execution.acp_turn_failure(spec, {'quota': {}}))
+        self.assertIsNone(bounded_execution.acp_turn_failure(ACP_ADAPTERS['claude-code'], failure('limit', [])))
 
 
 class _Capabilities:
@@ -415,9 +795,11 @@ class AcpAdapterTurn(unittest.TestCase):
                          ('invalid-output', 'received'))
         adapter = self.adapter()
         adapter.acp_adapter = lambda _root, engine_id, **_k: (sys.executable, (AGENT, str(self.log), engine_id, 'mode-refused'))
-        with self.assertRaises(ExecutionError) as failed:
-            adapter.execute('claude-code', 'save a note', self.tools('acp'))
-        self.assertEqual(failed.exception.meta, {'launched': False})
+        # #1554: refused before the prompt, so not an ExecutionError of the Work but the turn's CLI fallback.
+        with self.assertRaises(bounded_execution.AcpFallback) as fallback:
+            adapter._execute('claude-code', 'save a note', self.tools('acp'), {'started': False})
+        self.assertEqual((fallback.exception.reason, fallback.exception.detail),
+                         ('acp-mode-unconfirmed', ''))
 
     def test_without_the_setting_the_cli_path_runs_exactly_as_before(self):
         seen = []
@@ -431,6 +813,12 @@ class AcpAdapterTurn(unittest.TestCase):
             return Done()
         profile = self.root / 'owner-codex'
         profile.mkdir()
+        # #1515: a login older than the peer gate changes nothing on the CLI path, which never reads it.
+        login = profile / 'auth.json'
+        login.write_text(json.dumps({'tokens': {'fixture': 'x'}, 'last_refresh':
+                                     (datetime.now(timezone.utc) - timedelta(days=8)).isoformat()}), encoding='utf-8')
+        login.chmod(0o600)
+        before = login.read_bytes()
         for transport in (None, 'cli', 'acp-but-images', 'acp-but-connections'):
             adapter = BoundedExecutionAdapter(finder=lambda name: '/opt/fixture/bin/' + name, runtime_root=self.root / 'turns',
                                               codex_home=profile, runner=runner)
@@ -453,6 +841,8 @@ class AcpAdapterTurn(unittest.TestCase):
         self.assertEqual(env_none['CODEX_HOME'], str(profile), 'the CLI path keeps the owner\'s own Codex profile')
         self.assertEqual(seen[2][0][1:3], ['exec', '--json'], 'a photo turn keeps the CLI path')
         self.assertEqual(seen[3][0][1:3], ['exec', '--json'], 'a turn with the owner\'s AI connections keeps the CLI path')
+        self.assertEqual(login.read_bytes(), before)
+        self.assertEqual(list(self.root.glob('turns/turn-*/codex-auth')), [], 'the CLI path copies no login')
 
 
 class Provisioning(unittest.TestCase):

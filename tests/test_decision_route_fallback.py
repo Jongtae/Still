@@ -105,6 +105,21 @@ class QualifiedFallback(ServiceFixture):
             rows = db.execute("SELECT status FROM tool_events WHERE job_id=? AND tool='orchestrator'", (job,)).fetchall()
         self.assertIn('planned', [row['status'] for row in rows])
 
+    def test_the_fallback_is_told_once_and_every_work_still_records_its_recipient(self):
+        # #1533 (live 2026-12-05): the same fallback line ended every answer.
+        previous = self.qualify_cli('claude-code')
+        self.failed_follow(previous)
+        service = self.service_under_test
+        first = self.store.enqueue('Explain this.', 'told-first')
+        self.assertTrue(service.run_one())
+        second = self.store.enqueue('Explain that.', 'told-second')
+        self.assertTrue(service.run_one())
+        self.assertIn('haiku', self.store.job(first)['response'])
+        self.assertNotIn('haiku', self.store.job(second)['response'])
+        for job in (first, second):
+            audit = work_information_use(self.store, job, compare_held_values=False)
+            self.assertIn('fallback-observed-model', audit['sent_to']['judgment_ai']['models'])
+
     def test_notice_and_information_use_survive_switchback_before_delivery(self):
         previous = self.qualify_cli('claude-code')
         self.failed_follow(previous)
@@ -143,6 +158,21 @@ class QualifiedFallback(ServiceFixture):
             row = db.execute("SELECT detail FROM tool_events WHERE job_id=? AND tool='orchestrator' AND status='fallback'",
                              (job,)).fetchone()
         self.assertEqual(json.loads(row['detail'])['code'], 'judgment_unavailable')
+        # #1502: the row names why no route answered, with the failed check's fixed label.
+        self.assertEqual(json.loads(row['detail'])['cause'], 'follow-check-failed:no-qualified-candidate')
+
+    def test_a_route_resolved_for_an_earlier_main_ai_names_that(self):
+        # #1502: a follow route for the previous Main AI is refused while the new one has no check yet.
+        previous = self.qualify_cli('claude-code')
+        self.store.put('decision_route', {**previous, 'mode': MODE_FOLLOW, 'main': previous['engine']})
+        service = self.service_under_test
+        service.save_main_ai_key({'provider': 'openai', 'key': 'sk-fixture-fallback-key'})
+        with mock.patch.object(self.routes, 'follow_main_switched', return_value={'state': 'skipped'}):
+            service.activate_main_ai({'route': 'openai'})
+        engine = self.routes.engine()
+        self.assertIsInstance(engine, UnavailableDecisionEngine)
+        decision = engine.structured(DecisionContext('work-orchestration', facts={}), 'q', {'type': 'object'})
+        self.assertEqual(decision.confidence.failure, 'follow-route-stale')
 
     def test_newest_qualification_wins_and_unavailable_routes_are_skipped(self):
         older = self.qualify_cli('claude-code')

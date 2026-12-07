@@ -23,7 +23,11 @@ Scenario fields:
   preparation/reminder must exist), ``no_preparation`` (none may be created, #1478), ``no_memory_of_request`` (no new Memory
   row or MemoryCandidate may hold an owner turn's sentence as its content: a
   request is not a fact about the owner, #846), ``allow_status`` (extra terminal statuses
-  that count as not failed, e.g. ``awaiting_context``);
+  that count as not failed, e.g. ``awaiting_context``), ``due_earlier_quiet`` (#1592: every run a
+  later-run ``wait_due`` passed before its named ``run`` settled quiet and reached the owner with nothing);
+- a ``wait_due`` turn (telegram only) ``{"after_turn", "until", "timeout_seconds", "run"?}`` waits for a
+  scheduled run of the row that owner turn created; ``run`` (1-6) names which run, and raises the
+  ``timeout_seconds`` cap from 600 to 1500 (#1592);
 - ``good_secretary``: what a good secretary would do, for the judge;
 - ``tags``: free labels for grouping;
 - ``world`` (#484, a world scenario): ``{"name", "task_id", "task_set", "approvals", "money_capable"?,
@@ -82,7 +86,11 @@ CHANNELS = ('web', 'telegram')
 
 SPLITS = ('dev', 'heldout')
 _ID = re.compile(r'^[a-z0-9][a-z0-9-]{2,79}$')
-_EXPECT_KEYS = {'memory_any', 'current_state_any', 'preparation', 'no_preparation', 'no_memory_of_request', 'readable', 'allow_status'}
+_EXPECT_KEYS = {'memory_any', 'current_state_any', 'preparation', 'no_preparation', 'no_memory_of_request', 'readable', 'allow_status',
+                'due_earlier_quiet'}
+#: #1592: a wait may name a later run of its row; that wait alone may last up to 25 minutes.
+WAIT_MAX_RUN = 6
+WAIT_RUN_TIMEOUT = 1500
 _TURN_KEYS = {'say', 'note', 'note_in_message', 'wait_due'}
 _KEYS = {'id', 'title', 'split', 'turns', 'rubric', 'expect', 'good_secretary', 'tags', 'channel', 'world'}
 _WORLD_KEYS = {'name', 'task_id', 'task_set', 'approvals', 'money_capable', 'expect_world_pass', 'ask_only_named'}
@@ -160,13 +168,14 @@ def validate(raw, origin='scenario'):
             wait = turn['wait_due']
             if (set(turn) != {'wait_due'} or raw.get('channel', 'web') != 'telegram'
                     or not isinstance(wait, dict)
-                    or set(wait) != {'after_turn', 'until', 'timeout_seconds'}
+                    or set(wait) - {'run'} != {'after_turn', 'until', 'timeout_seconds'}
                     or type(wait.get('after_turn')) is not int
                     or not 1 <= wait['after_turn'] <= index
                     or 'say' not in normalized_turns[wait['after_turn'] - 1]
                     or wait.get('until') not in ('delivered', 'settled')
                     or type(wait.get('timeout_seconds')) is not int
-                    or not 1 <= wait['timeout_seconds'] <= 600):
+                    or ('run' in wait and (type(wait['run']) is not int or not 1 <= wait['run'] <= WAIT_MAX_RUN))
+                    or not 1 <= wait['timeout_seconds'] <= (600 if 'run' not in wait else WAIT_RUN_TIMEOUT)):
                 raise ScenarioError(f'{where}: invalid wait_due')
             normalized_turns.append({'wait_due': dict(wait)})
             continue
@@ -196,6 +205,9 @@ def validate(raw, origin='scenario'):
     allow_status = expect.get('allow_status', [])
     if not isinstance(allow_status, list) or any(not isinstance(item, str) for item in allow_status):
         raise ScenarioError(f'{where}: expect.allow_status must be a list of status names')
+    if 'due_earlier_quiet' in expect and (expect['due_earlier_quiet'] is not True or not any(
+            turn.get('wait_due', {}).get('run', 1) > 1 for turn in normalized_turns)):
+        raise ScenarioError(f'{where}: expect.due_earlier_quiet needs true and a wait_due with run > 1')
     tags = raw.get('tags', [])
     if not isinstance(tags, list) or any(not isinstance(item, str) for item in tags):
         raise ScenarioError(f'{where}: tags must be a list of text')
@@ -213,7 +225,8 @@ def validate(raw, origin='scenario'):
                        'no_preparation': expect.get('no_preparation') is True,
                        'no_memory_of_request': expect.get('no_memory_of_request') is True,
                        'readable': expect.get('readable') is True,
-                       'allow_status': list(allow_status)},
+                       'allow_status': list(allow_status),
+                       **({'due_earlier_quiet': True} if expect.get('due_earlier_quiet') is True else {})},
             'good_secretary': str(raw.get('good_secretary') or ''), 'tags': list(tags), 'channel': channel,
             **({'world': world} if world is not None else {})}
 

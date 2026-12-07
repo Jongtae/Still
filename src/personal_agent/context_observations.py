@@ -76,7 +76,7 @@ CLAIMS_DDL = '''
               created REAL NOT NULL, PRIMARY KEY(job_id, source_ref));
             CREATE TABLE IF NOT EXISTS place_resolutions(
               memory_id TEXT PRIMARY KEY, memory_key TEXT NOT NULL, latitude REAL NOT NULL, longitude REAL NOT NULL,
-              region_json TEXT NOT NULL, resolved_at REAL NOT NULL);
+              region_json TEXT NOT NULL, resolved_at REAL NOT NULL, resolver INTEGER);
             CREATE TRIGGER IF NOT EXISTS place_resolutions_memory_delete AFTER DELETE ON memories BEGIN
               DELETE FROM place_resolutions WHERE memory_id=OLD.id;
             END;
@@ -212,6 +212,9 @@ class ContextObservations:
               id TEXT PRIMARY KEY, job_id TEXT NOT NULL, chat_id INTEGER NOT NULL, generation TEXT NOT NULL,
               context_epoch INTEGER NOT NULL, created REAL NOT NULL, expires REAL NOT NULL, state TEXT NOT NULL);
             ''' + CLAIMS_DDL)
+            # #1514: a store made before the resolver revision was recorded.
+            if 'resolver' not in {row[1] for row in db.execute('PRAGMA table_info(place_resolutions)')}:
+                db.execute('ALTER TABLE place_resolutions ADD COLUMN resolver INTEGER')
 
     # --- settings ---------------------------------------------------------
 

@@ -83,6 +83,7 @@ from . import work_status as ws
 import contextlib
 import hashlib
 import json
+import logging
 import re
 import time
 import uuid
@@ -94,6 +95,8 @@ from .owner_forget import FORGOTTEN, MEMORY_PREFIX, MIGRATE, OwnerForget
 from .prompt_files import prompt
 from .messages import msg
 from . import preparations as prep
+
+LOG = logging.getLogger(__name__)
 
 #: The source Work's tool-event name of every upkeep run (#794 shows it).
 EVENT_TOOL = 'owner_model'
@@ -454,6 +457,15 @@ def _one_line(value):
 
 def _lesson_drop(op, reason):
     return {'note': 'lesson', 'op': op, 'reason': reason}
+
+
+#: #1599: Works that carried a lesson and drew harm, with none that went well, before the look back may remove it on that record alone.
+LESSON_HARMFUL_REMOVAL_MIN = 2
+
+
+def lesson_outcome_poor(seen):
+    """Whether a lesson's observed record is repeated harm and no help (``WorkingLessons.outcome_counts``)."""
+    return bool(seen) and seen['harmful'] >= LESSON_HARMFUL_REMOVAL_MIN and not seen['helpful']
 
 
 def _lesson_op_refusal(item, current, texts, seen_ids, seen_adds, known, request):
@@ -1880,8 +1892,13 @@ class Upkeep:
         return STATE_DONE, calls, EVENT_RECORDED, detail
 
     @staticmethod
-    def _lesson_input(current):
-        return '\n'.join(f"[{ident}] {item['text']}" for ident, item in current.items())
+    def _lesson_input(current, counts=None):
+        """One lesson per line; with ``counts`` (#1599) each carries its observed helpful/harmful Works."""
+        def line(ident, item):
+            seen = (counts or {}).get(ident)
+            suffix = f" (outcomes: {seen['helpful']} helpful, {seen['harmful']} harmful)" if counts is not None else ''
+            return f"[{ident}] {item['text']}{suffix}"
+        return '\n'.join(line(ident, item) for ident, item in current.items())
 
     @staticmethod
     def _lesson_evidence_drops(dropped):
@@ -2012,7 +2029,14 @@ class Upkeep:
                                                   terms_confidence=gather.confidence)
             first.update(proposed=len(found.get('proposals') or []), applied=gathered, dropped=refused)
         current = {lesson['id']: lesson for lesson in lessons.current()}
+        # #1599: observed outcomes of the Works that carried each lesson, beside it, for the look back only.
+        try:
+            outcomes = lessons.outcome_counts(list(current.values()))
+        except Exception as exc:  # noqa: BLE001 - optional evidence must not stop the look back
+            LOG.warning('lesson outcome counts unavailable kind=%s', type(exc).__name__)
+            outcomes = None
         current_text = self._lesson_input(current)
+        dream_lessons = self._lesson_input(current, outcomes)
         previous = self.diary_previous(MEMORY_OWNER)
         if stopped == STOPPED_PAUSED or (cancelled and cancelled()):
             return STATE_DONE, calls, EVENT_RECORDED, {'gather': first, 'sent': bool(calls), 'applied': gathered,
@@ -2020,7 +2044,7 @@ class Upkeep:
                                                        'stopped': stopped or STOPPED_DEADLINE,
                                                        'inputs': {'turns': len(lines), 'earlier_successes': 0}}
         with scope([*shown_works, *shown_earlier_works, *(line_refs or {}).values()]):
-            data, decision = judgments.owner_model_dream('\n'.join(lines), snapshot(), current_text,
+            data, decision = judgments.owner_model_dream('\n'.join(lines), snapshot(), dream_lessons,
                                                          previous['content'] if previous else '', clock,
                                                          work_id=job['id'], cancelled=cancelled, preparations=preparations,
                                                          earlier='\n'.join(line for _ref, _day, line in misses),
@@ -2092,7 +2116,13 @@ class Upkeep:
                                               'earlier_successes': len(earlier_success_refs.intersection(cited)),
                                               'rule': None}
                 refused = None
-                if not cited:
+                # #1599: a removal of a lesson whose Works only drew harm needs no new occasion: the
+                # observed outcome is the evidence, and the removal still carries its reason.
+                outcome_ops = [item for item in ops if item['op'] == 'remove' and lesson_outcome_poor((outcomes or {}).get(item['id']))]
+                others = [item for item in ops if item not in outcome_ops]
+                if not others:
+                    pass
+                elif not cited:
                     refused = 'sources'
                 elif len(occasion_days) < 2:
                     refused = 'one-occasion'
@@ -2103,8 +2133,9 @@ class Upkeep:
                 elif self._notice_taken(job['id'], NOTICE_KIND):
                     refused = 'notice-taken'
                 if refused:
-                    dropped.extend(_lesson_drop(item['op'], refused) for item in ops)
-                else:
+                    dropped.extend(_lesson_drop(item['op'], refused) for item in others)
+                    ops = outcome_ops
+                if ops:
                     checked = []
                     checks_exhausted = False
                     lesson_works = list(dict.fromkeys(cited_works[ref] for ref in cited if ref in cited_works))
@@ -2145,7 +2176,7 @@ class Upkeep:
                         self._save_lessons(lessons, current, checked, change, job['id'], judgments, dropped, detail,
                                            origin=ORIGIN_DREAM, sources=lesson_works)
                         if detail.get('lessons'):
-                            detail['lessons_evidence']['rule'] = 'occasions'
+                            detail['lessons_evidence']['rule'] = 'occasions' if others and not refused else 'outcomes'
             stopped = detail.get('stopped') or stopped
         if stopped != STOPPED_PAUSED:
             calls, stopped = self._lines(job, data.get('lines'), refs, line_refs or {}, source_works or {},
@@ -2544,6 +2575,62 @@ class WorkingLessons:
                              {'change': redact_known_secrets(self.store, change), 'items': applied})
         return {'applied': applied, 'dropped': [dropped[index] for index in sorted(dropped)]}
 
+    def outcome_counts(self, current=None):
+        """``{lesson id: {'helpful': n, 'harmful': n}}`` from observed Work outcomes only (#1599).
+
+        A Work carried a lesson when its recorded brief (``owner_information.profile_keys``, the same record
+        the information-use view reads) listed the lesson's key, and only Works created since the lesson's
+        current wording was saved count, so a revised lesson starts fresh. Harmful: the Work failed or drew a
+        typed correction, retry or cancel. Helpful: it succeeded with none of those, was not itself a
+        correction/retry/cancel and was not reviewed (the ``earlier_successes`` rule). A Work still running,
+        or not settled, counts for neither. The window is the Works whose provenance is retained.
+        """
+        from .conversation_handoff import FOLLOWUP_CANCEL, FOLLOWUP_CORRECTION, FOLLOWUP_RETRY
+        current = self.current() if current is None else current
+        counts = {lesson['id']: {'helpful': 0, 'harmful': 0} for lesson in current}
+        if not counts:
+            return counts
+        kinds = (FOLLOWUP_CORRECTION, FOLLOWUP_RETRY, FOLLOWUP_CANCEL)
+        with self.store.db() as db:
+            carried = {}
+            for row in db.execute('SELECT job_id,record FROM turn_provenance'):
+                try:
+                    keys = (json.loads(row['record']).get('owner_information') or {}).get('profile_keys') or ()
+                except (TypeError, ValueError, AttributeError):
+                    continue
+                keys = {key for key in keys if isinstance(key, str) and key.startswith(LESSONS_PREFIX)}
+                if keys:
+                    carried[row['job_id']] = keys
+            if not carried:
+                return counts
+            ids = json.dumps(list(carried))
+            works = {row['id']: row for row in db.execute(
+                'SELECT id,status,created,relation_kind FROM jobs WHERE id IN (SELECT value FROM json_each(?))', (ids,))}
+            linked = {}
+            for row in db.execute(
+                    'SELECT related_job_id,relation_kind FROM jobs WHERE related_job_id IN (SELECT value FROM json_each(?)) '
+                    'AND id<>related_job_id AND relation_kind IN (?,?,?)', (ids, *kinds)):
+                linked.setdefault(row['related_job_id'], set()).add(row['relation_kind'])
+            reviewed = {row['job_id'] for row in db.execute(
+                'SELECT job_id FROM owner_model_upkeep WHERE kind=? AND job_id IN (SELECT value FROM json_each(?))',
+                (KIND_SELF_REVIEW, ids))}
+        for job_id, keys in carried.items():
+            work = works.get(job_id)
+            if work is None:
+                continue
+            outcome = turn_outcome(work['status'], linked.get(job_id, set()))
+            if outcome in MISS_OUTCOMES or FOLLOWUP_CANCEL in linked.get(job_id, ()):
+                verdict = 'harmful'
+            elif (outcome == 'done' and work['status'] == 'succeeded' and job_id not in reviewed
+                  and work['relation_kind'] not in kinds):
+                verdict = 'helpful'
+            else:
+                continue
+            for lesson in current:
+                if lesson['key'] in keys and float(work['created'] or 0) >= float(lesson['saved'] or 0):
+                    counts[lesson['id']][verdict] += 1
+        return counts
+
     def block(self, query=''):
         """Render relevant lessons first, with exact refs and a bounded text budget."""
         from .agent_runtime import MEMORY_OWNER
@@ -2551,6 +2638,11 @@ class WorkingLessons:
         if not current:
             return ''
         by_id = {lesson['memory_id']: lesson for lesson in current}
+        try:
+            counts = self.outcome_counts(current)
+        except Exception as exc:  # noqa: BLE001 - optional evidence must not stop the brief
+            LOG.warning('lesson outcome counts unavailable kind=%s', type(exc).__name__)
+            counts = {}
         terms = MemoryService.search_terms((query or '')[:500])
         matches = self.store.search_memories(MEMORY_OWNER, terms, limit=LESSONS_MAX, key_prefix=LESSONS_PREFIX)
         ranked = {row['id']: by_id[row['id']] for row in matches if row['id'] in by_id}
@@ -2561,7 +2653,10 @@ class WorkingLessons:
         rendered = []
         used = omitted = 0
         for lesson in ranked.values():
-            line = f"- {lesson['text']} ({lesson['ref']})"
+            seen = counts.get(lesson['id'])
+            tally = f" [observed outcomes: {seen['helpful']} helpful, {seen['harmful']} harmful]" \
+                if seen and (seen['helpful'] or seen['harmful']) else ''
+            line = f"- {lesson['text']}{tally} ({lesson['ref']})"
             size = len(line) + 1  # Include the newline separating this line from the preceding one.
             if used + size > LESSONS_BRIEF_CHARS:
                 omitted += 1

@@ -10,6 +10,7 @@ the service imports this collaborator lazily to avoid a module import cycle.
 
 from . import work_status as ws
 import json
+import sqlite3
 import time
 import traceback
 from urllib.parse import urlsplit
@@ -25,6 +26,7 @@ from .providers import DELIVERY_NOT_SENT, DELIVERY_RECEIVED, NOT_REPORTED, Provi
 from .cloud_engines import BUDGET_EXCEEDED as CLOUD_BUDGET_EXCEEDED, NOT_CONFIGURED as CLOUD_NOT_CONFIGURED, CloudLaunchError
 from .conversation_projection import BLOCKER_CLOUD_PROFILE, BLOCKER_MODEL_UNVERIFIED, BLOCKER_NO_AI_ROUTE, TERMINAL_FAILED_HEADER, BlockedTurn, context_message, answer_note, owner_cause, report_statement, verified_portion
 from .bounded_execution import reported_usage, BRIDGE_UNAVAILABLE, NO_FINAL_TEXT, ACP_ENGINES, STALLED, StallWatch, engine_transport
+from .bounded_execution import ACP_FALLBACK_REASONS, ENGINE_NAMES, ENGINE_TRANSPORT_FALLBACK
 from .bounded_execution import ReadOnlyAgentOSMcpTools, ExecutionError, ExecutionResult, MAX_PROMPT_BYTES, BOUNDED_PROFILE, profile_actions, profile_status, route_unavailable
 from .orchestrator import (GAP_CHARS, MIN_ATTEMPT_SECONDS, clear_usage_limit, model_refused, remember_model_refusal, remember_usage_limit, usage_cooldowns,
                            cut_profile_fact, read_text_block)
@@ -61,6 +63,8 @@ from .quickstart_service import (
     subscription_public_lookup_query,
     workspace_summary_command
 )
+#: #1533: the judgment-fallback notice the owner was last told, so it is not repeated on every answer.
+FALLBACK_TOLD_KEY='decision_fallback_told'
 
 #: #970: claims one dispatcher pass may make per lane; a settled candidate counts as one.
 DISPATCH_CLAIMS=8
@@ -323,14 +327,15 @@ class WorkExecutor:
         try:
             outcome='unknown' if service._work_has_unknown_effect(job['id']) else 'failed'
             reason=msg('projection.i_couldn_t_complete_this_request')
+            host_cause=run.host_cause
             with service.store.db() as db:
                 db.execute('BEGIN IMMEDIATE')
                 if not self._read_checkpoint_can_settle(run, db=db):return
-                changed=db.execute("UPDATE jobs SET status=?,error=?,delivery=? WHERE id=? AND status='running'",
-                                   (outcome,reason,service.reply_delivery(job),job['id'])).rowcount
+                changed=db.execute("UPDATE jobs SET status=?,error=?,delivery=?,owner_cause=COALESCE(?,owner_cause) WHERE id=? AND status='running'",
+                                   (outcome,host_cause or reason,service.reply_delivery(job),host_cause,job['id'])).rowcount
                 if changed:
                     transcript=run.reply_notice+(msg('compose.i_couldn_t_complete_this_request', reason=run.response or reason)
-                                                 if outcome=='unknown' else reason)
+                                                 if outcome=='unknown' or host_cause else reason)
                     if prep.preparation_of(job.get('request_key')):
                         transcript=service.scrub_work_text(job['id'],transcript)
                     db.execute('INSERT INTO messages(role,content,channel,created,workspace_id,job_id,delivery_projection) VALUES (?,?,?,?,?,?,?)',
@@ -1162,10 +1167,14 @@ class WorkExecutor:
                 # the answer is delivered with one line offering the grant.  Short for another reason:
                 # the normal path (re-planned above, or delivered short) with no folder line; the
                 # missing folder stays a fact either way (the tool's own setup-required record).
+                # #1559: an attempt that stops for another owner prerequisite (a draft, an approval)
+                # parks for the folder only when the judgment named it too (``grant_stop``); a served
+                # answer is delivered with its own owner step and the one folder line.
                 terminal=getattr(run.orchestration,'terminal',None)
-                if terminal==OWNER_NEEDED:
+                if terminal==OWNER_NEEDED and getattr(run.orchestration,'grant_stop',True):
                     return self._park_local_need(run,run.local_need)
-                if terminal==REACHED:run.local_skipped=run.local_need
+                if terminal==REACHED or getattr(run.orchestration,'grant_served',False):
+                    run.local_skipped=run.local_need
             if following is not None:run.attempt=following
             elif not service._continue_for_steers(run):break
             run.refusals.clear();run.owner_steps.clear();run.verified_parts.clear();run.agency_report=None;run.unknown_statement=None
@@ -1593,7 +1602,7 @@ class WorkExecutor:
                 served=facade(run.capabilities,**facade_options)
                 # #1430: this turn's progress clock, armed only while a re-plan could follow.
                 served.stall_watch=self._stall_watch(run)
-                # #1475: the owner's transport for this CLI (its CLI path unless the ACP adapter was chosen).
+                # #1475, #1554: this CLI's transport (its pinned ACP adapter unless the owner stored the CLI path).
                 served.engine_transport=engine_transport(service.store,run.subscription['id'])
                 # #211: the profile this Work resolved, not a later Settings change; already admitted above.
                 served.cloud_profile=cloud
@@ -1654,6 +1663,7 @@ class WorkExecutor:
                     self._commit_profile_shown(run,engine_context)
                     dispatched=True
                     run.result=service.execution_adapter.execute(run.subscription['id'],engine_prompt,served,**execution_options)
+                    run.reply_notice+=self._transport_fallback_notice(run.subscription['id'],getattr(run.result,'meta',None))
                     if run.image_inputs:
                         service.record_photo_attempt(job['id'],attempt_id=photo_attempt_id,status='included-in-request',
                                                   count=len(run.image_inputs),route='subscription',engine=run.subscription['id'])
@@ -1679,6 +1689,8 @@ class WorkExecutor:
                 reply_evidence={'final_text':'absent','reply':'recorded-effects'}
                 if saved_content:reply_evidence['reply_content']='saved-record'
         except (ExecutionError,EngineGatewayError) as exc:
+            # #1554: a turn that fell back to the CLI path and then failed still tells the owner once.
+            if not isolated:run.reply_notice+=self._transport_fallback_notice(run.subscription['id'],getattr(exc,'meta',None))
             # #825: an attempt whose CLI never launched was a failed preflight, not sent input.
             # #1475: an ACP prompt result that arrived shows the input was received, whatever the answer was.
             service.record_attempt_input(job['id'],input_ref,'not-sent' if not dispatched or (getattr(exc,'meta',None) or {}).get('launched') is False
@@ -2110,8 +2122,16 @@ class WorkExecutor:
         # Work, even if follow re-qualification finished before delivery.
         notices=dict.fromkeys(record['route_fallback'] for record in service.store.work_decisions(job['id'])
                               if record.get('route_fallback'))
+        # #1533: told once per fallback, not on every answer; each Work's information-use record still
+        # names the judgment AI that actually received it. A Work judged without a fallback resets it.
+        told=service.store.config(FALLBACK_TOLD_KEY,None)
         for notice in notices:
-            run.response=run.response.rstrip()+'\n\n'+notice
+            if notice!=told:
+                run.response=run.response.rstrip()+'\n\n'+notice
+        if notices:
+            service.store.put(FALLBACK_TOLD_KEY,next(reversed(notices)))
+        elif told is not None and service.store.work_decisions(job['id']):
+            service.store.put(FALLBACK_TOLD_KEY,None)
         if run.workspace_request:
             FileWorkspace(service.store).save(job['id'],run.workspace_request['title'],run.response,run.workspace_request['sources'])
         # #182: a result file this Work saved, whether by the explicit command or the worker's
@@ -2150,6 +2170,37 @@ class WorkExecutor:
         epoch = self._read_checkpoint_epoch(run)
         with self.service.store.read_checkpoint_writer(run.job['id'], epoch):
             return self._finish_work_fenced(run)
+
+    def _transport_fallback_notice(self, engine_id, meta):
+        """#1554: once, the line telling the owner this AI ran over its CLI path and why, else ''.
+
+        A turn that fell back (``transport_fallback``) is told when its engine's recorded reason
+        differs from the one already told, except a first adapter install under way (#1566); a turn that ran over ACP clears the record, so the next
+        fallback is told again.  The record never fails the Work: when it cannot be written the
+        fallback is told anyway, so the owner may hear it again rather than not at all.
+        """
+        meta=meta if isinstance(meta,dict) else {}
+        reason=meta.get('transport_fallback')
+        ran_acp=meta.get('transport')=='acp' and reason is None
+        if reason not in ACP_FALLBACK_REASONS and not ran_acp:return ''
+        # #1566: a first install under way ran the turn exactly as before; nothing to tell or record.
+        if meta.get('transport_fallback_detail')=='preparing':return ''
+        store=self.service.store
+        try:
+            told=store.config(ENGINE_TRANSPORT_FALLBACK,{})
+            told=dict(told) if isinstance(told,dict) else {}
+            if ran_acp:
+                if engine_id in told:
+                    told.pop(engine_id)
+                    store.put(ENGINE_TRANSPORT_FALLBACK,told)
+                return ''
+            if told.get(engine_id)==reason:return ''
+            told[engine_id]=reason
+            store.put(ENGINE_TRANSPORT_FALLBACK,told)
+        except Exception as exc:
+            LOG.warning('transport fallback record not kept engine=%s (%s)',engine_id,type(exc).__name__)
+            if ran_acp:return ''
+        return msg('work_executor.transport_fallback.'+reason,engine=ENGINE_NAMES.get(engine_id,engine_id))+'\n\n'
 
     def _usage_cooldown_notice(self, run):
         """#1426: one line naming the AI that did this Work while the Main AI's subscription rests, or ''.
@@ -2256,6 +2307,34 @@ class WorkExecutor:
             service.owner_model.arm_terms(db,available=terms_available)
             self._record_after_work(run,db)
 
+    def _host_failure_cause(self, run, exc):
+        """#1531: what the owner reads when Still's own code failed outside the worker turn, or None for a typed failure.
+
+        Owner terms only: no class name, text of the exception, path or SQL. A retry is named only
+        when it is true: the scheduler's own next slot (``run_following``) for a preparation;
+        otherwise the owner can ask again.
+        """
+        # ValueError (SettingsError, MainAiError, ...) is Still's own owner-worded refusal: its text stays the cause.
+        if isinstance(exc,(ExecutionError,ToolError,ProviderError,BlockedTurn,ValueError)):return None
+        try:
+            started=run.attempt_started_at is not None or bool(run.handled) or run.result is not None
+            if isinstance(exc,sqlite3.OperationalError) and any(word in str(exc).lower() for word in ('locked','busy')):
+                text=msg('work_executor.host_store_busy_after_start' if started else 'work_executor.host_store_busy')
+                due=None
+                try:
+                    service=self.service
+                    row=service.preparations.get(prep.preparation_of(run.job.get('request_key')) or '')
+                    if row and not row.get('check_spec'):
+                        following=service.preparations_service.run_following(row,service.preparations.clock())
+                        if following is not None:due=prep.local_text(following,row['timezone'])
+                except Exception:due=None
+                return text+' '+(msg('work_executor.host_store_busy_retry',due=due) if due else msg('work_executor.host_store_busy_ask_again'))
+            # A failed file operation (disk full, permission) keeps its own reason, as before.
+            if isinstance(exc,OSError) and not isinstance(exc,sqlite3.Error):return None
+            return msg('work_executor.host_error_after_start' if started else 'work_executor.host_error')
+        except Exception:
+            return msg('work_executor.host_error_after_start')
+
     def _fail_work(self, run, exc):
         epoch = self._read_checkpoint_epoch(run)
         with self.service.store.read_checkpoint_writer(run.job['id'], epoch):
@@ -2268,6 +2347,9 @@ class WorkExecutor:
         job=run.job
         run.resolved_blocker=False
         run.response=str(exc)
+        # #1531: an exception from Still's own code is never the owner's sentence; say the cause in owner terms.
+        run.host_cause=self._host_failure_cause(run,exc)
+        if run.host_cause:run.response=run.host_cause
         # Render first, then apply the existing stored-secret/credential pass.
         # exc_info would let logging format the original, unredacted exception.
         diagnostic=' '.join(f'{k}={v}' for k,v in exc.diagnostics().items() if k!='reason') if isinstance(exc,ExecutionError) else ''
@@ -2295,6 +2377,7 @@ class WorkExecutor:
             except Exception:
                 LOG.warning('failed-attempt report could not be built job=%s',job['id'])
             if report:transcript=run.reply_notice+TERMINAL_FAILED_HEADER+'\n\n'+report
+            elif run.host_cause:report=run.host_cause
         # #782: see the success path; the line reads only this Work's own records.
         transcript=service._with_payment_autonomy_closing(job['id'],transcript)
         if prep.preparation_of(job.get('request_key')):

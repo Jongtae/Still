@@ -141,7 +141,7 @@ def chat_turn(client, telegram, text, turn_timeout, poll_interval, wall=time.tim
     return task_id, detail, before, delivered
 
 
-def due_evidence(data, source_id, since, *, timeout, clock=time.monotonic):
+def due_evidence(data, source_id, since, *, timeout, clock=time.monotonic, history=False):
     """Fresh read-only transaction; explicit projections of genuine store schemas.
 
     No runtime imports, writes, unbounded response/brief dumps, or compact-event
@@ -178,6 +178,11 @@ def due_evidence(data, source_id, since, *, timeout, clock=time.monotonic):
             event['facts'] = {k: raw[k] for k in ('preparation_id', 'slot', 'outcome', 'delivery',
                              'decision', 'reason', 'notification_queued', 'slot_at', 'next_due', 'kind') if k in raw}
         ids = [r['last_run_job_id'] for r in preparations if r['last_run_job_id']]
+        if history:
+            # #1592: a later-run wait also reads the earlier runs' own Work receipts.
+            mine = {r['id'] for r in preparations}
+            ids = list(dict.fromkeys([*ids, *(e['job_id'] for e in events if e['tool'] == 'preparation'
+                                              and e['job_id'] and e['facts'].get('preparation_id') in mine)]))
         jobs, replies, notifications = [], [], []
         if ids:
             marks = ','.join('?' for _ in ids)
@@ -239,11 +244,49 @@ def _sqlite_locked(error):
                                          'database table is locked', 'database schema is locked'))
 
 
+def _row_runs(row, evidence):
+    """Distinct scheduled starts of one row, oldest first: ``[(work_id, start_event)]``.
+
+    A prepare run counts only with its scheduled admission, so a run-now Work
+    never shifts which run a later-run wait observes.
+    """
+    events = [e for e in evidence['events'] if e['facts'].get('preparation_id') == row['id'] and e['job_id']]
+    admitted = {e['job_id'] for e in events if e['tool'] == 'scheduled_work_budget' and e['status'] == 'admitted'}
+    runs = {}
+    for event in events:
+        if (event['tool'] == 'preparation' and event['status'] == 'succeeded' and 'slot' in event['facts']
+                and 'outcome' not in event['facts'] and (row['kind'] != 'prepare' or event['job_id'] in admitted)):
+            runs.setdefault(event['job_id'], event)
+    return sorted(runs.items(), key=lambda item: (item[1]['created'], item[1]['id']))
+
+
+def _earlier_run(number, work, start, evidence):
+    """What one earlier run decided and whether it reached the owner, from typed receipts only."""
+    settled = next((e for e in evidence['events'] if e['tool'] == 'preparation' and e['job_id'] == work
+                    and 'outcome' in e['facts']), None)
+    facts = (settled or {}).get('facts') or {}
+    job = next((j for j in evidence['jobs'] if j['id'] == work), {})
+    notices = [n for n in evidence['notifications'] if n['job_id'] == work]
+    replied = any(r['job_id'] == work and r['reply_message_id'] is not None for r in evidence['replies'])
+    return {'run': number, 'work_id': work, 'slot': start['facts'].get('slot'), 'settled': settled is not None,
+            'outcome': facts.get('outcome'), 'decision': facts.get('decision'), 'reason': facts.get('reason'),
+            'delivery': job.get('delivery', facts.get('delivery')),
+            'notification_queued': facts.get('notification_queued'),
+            'notifications': [n['state'] for n in notices],
+            'delivered': bool((job.get('delivery') == 'sent' and replied) or any(n['state'] == 'sent' for n in notices))}
+
+
 def wait_due(client, telegram, spec, source, owner_ids, before, data, *, step=2,
              sample_start=None, clock=time.monotonic, wall=time.time, sleep=time.sleep,
              reader=due_evidence, poll_interval=2.0, capture_sequence=None):
-    """Observe one scheduled slot; never send, repair, run-now, or advance Still's clock."""
+    """Observe one scheduled slot; never send, repair, run-now, or advance Still's clock.
+
+    ``spec['run']`` (#1592) names which scheduled run of the row to observe;
+    absent, the row's first slot in the horizon is observed exactly as before.
+    Earlier runs are recorded in ``earlier_runs`` and never complete the wait.
+    """
     entered, started = wall(), clock()
+    target = spec.get('run')
     deadline = started + spec['timeout_seconds']
     since = sample_start if sample_start is not None else source['sent_epoch']
     # Freeze the wall horizon once. Clock adjustments cannot widen it or the budget.
@@ -253,6 +296,8 @@ def wait_due(client, telegram, spec, source, owner_ids, before, data, *, step=2,
               'start_epoch': entered, 'sample_start_epoch': since, 'end_epoch': None, 'due_slot': None,
               'elapsed': 0, 'timed_out': False, 'completed': False, 'stage': 'no_preparation',
               'status': 'waiting', 'events': [], 'messages': [], 'deliveries': [], 'coverage': 'unsupported'}
+    if target is not None:
+        result.update(run=target, earlier_runs=[])
     drain = None
     pending_lock = False
     try:
@@ -261,7 +306,8 @@ def wait_due(client, telegram, spec, source, owner_ids, before, data, *, step=2,
             if clock() >= deadline:
                 break
             try:
-                evidence = reader(data, source['task_id'], since, timeout=deadline - clock(), clock=clock)
+                evidence = reader(data, source['task_id'], since, timeout=deadline - clock(), clock=clock,
+                                  **({'history': True} if target is not None else {}))
                 pending_lock = False
             except sqlite3.OperationalError as exc:
                 if not _sqlite_locked(exc):
@@ -300,6 +346,28 @@ def wait_due(client, telegram, spec, source, owner_ids, before, data, *, step=2,
             else:
                 row, slot = candidates[0]
                 work = row['last_run_job_id']
+                if target is not None:
+                    runs = _row_runs(row, evidence)
+                    ids = [w for w, _ in runs]
+                    position = ids.index(work) + 1 if work in ids else (len(ids) + 1 if work else 0)
+                    result['earlier_runs'] = [_earlier_run(n, w, e, evidence)
+                                              for n, (w, e) in enumerate(runs[:target - 1], 1)]
+                    result['observed_runs'] = len(ids)
+                    if position > target:
+                        # The named run settled and the row moved on between polls.
+                        result.update(status='unsupported', preparation_id=row['id'], reason='run_passed')
+                        break
+                    if position < target:
+                        result.update(preparation_id=row['id'], preparation_kind=row['kind'],
+                                      stage='run_not_reached', reason='run_not_reached')
+                        if any(e['tool'] == 'scheduled_work_budget' and e['status'] in ('skipped', 'refused')
+                               and e['facts'].get('preparation_id') == row['id'] for e in evidence['events']):
+                            result.update(status='failed', reason='budget_refusal')
+                            break
+                        if clock() >= deadline:
+                            break
+                        sleep(min(poll_interval, deadline - clock()))
+                        continue
                 result['preparation_kind'] = row['kind']
                 result.update(preparation_id=row['id'], created_epoch=row['created_at'], work_id=work, due_epoch=slot, row_due_epoch=row['due_at'],
                               last_decision=row['last_decision'], last_decision_reason=row['last_decision_reason'])
@@ -644,6 +712,8 @@ def run_scenario(scenario, worker, pool, client_factory=AgentOSClient, turn_time
             client.login()
             client.select_worker(worker)
             record['judgment'] = prepare_judgment(client, pool, box, worker, judgment_timeout)
+            if getattr(box, 'combined_ai', ()):
+                client.combine(worker, box.combined_ai)
             before = client.snapshot()
             record['turns'] = run_turns(client, scenario, turn_timeout, poll_interval, zone=sandbox_zone(before, box),
                                         telegram=telegram, data=box.data, before=before)

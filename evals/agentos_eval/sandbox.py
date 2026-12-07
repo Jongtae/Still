@@ -563,7 +563,7 @@ class Sandbox:
 
     def __init__(self, root, seed=None, port=None, slot=None, python=None, src=SRC, keep=False, start_timeout=60,
                  telegram=None, world=None, worker_api=None, worker_pin=None, engine_transport='',
-                 engine_worker=''):
+                 engine_worker='', combined_ai=()):
         self.root = Path(root)
         self.seed = Path(seed).expanduser() if seed else None
         self.port = port
@@ -588,6 +588,8 @@ class Sandbox:
         #: #1489: ``'acp'`` sets the worker's engine transport in the sandbox store; empty keeps the product default.
         self.engine_transport = engine_transport
         self.engine_worker = engine_worker
+        #: #1506: the CLIs the runner ticks in "use connected AIs together" through the owner's routes once the server runs.
+        self.combined_ai = tuple(combined_ai)
         self.worker_folder = None
         #: ``worker_key.usage_totals`` of the last run, read when the sandbox stops.
         self.worker_usage = None
@@ -752,7 +754,7 @@ class SandboxPool:
     MAX_SLOTS = 16
 
     def __init__(self, size=3, seed=None, root=None, keep=False, sandbox_factory=Sandbox, worker_api=None,
-                 worker_pin=None, engine_transport=''):
+                 worker_pin=None, engine_transport='', combined_ai=()):
         if not 1 <= size <= self.MAX_SLOTS:
             raise ValueError(f'instances must be between 1 and {self.MAX_SLOTS}')
         self.size = size
@@ -766,6 +768,8 @@ class SandboxPool:
         self.worker_pin = worker_pin
         #: #1489: the engine transport every sandbox of the arm runs on ('' = product default).
         self.engine_transport = engine_transport
+        #: #1506: the CLIs combined with the Main AI in every sandbox of the arm (empty = setting off).
+        self.combined_ai = tuple(combined_ai)
         self.slots = threading.BoundedSemaphore(size)
         self.lock = threading.Lock()
         self.ports = set()
@@ -834,7 +838,8 @@ class SandboxPool:
                                    **({'worker_api': api} if api is not None else {}),
                                    **({'worker_pin': pin} if pin is not None else {}),
                                    **({'engine_transport': self.engine_transport, 'engine_worker': worker}
-                                      if self.engine_transport and worker else {}))
+                                      if self.engine_transport and worker else {}),
+                                   **({'combined_ai': self.combined_ai} if self.combined_ai else {}))
                 box._port_reservation = reservation
                 box.cached = self.cached_judgment(slot, worker) if worker else None
                 box.start(config=box.cached)

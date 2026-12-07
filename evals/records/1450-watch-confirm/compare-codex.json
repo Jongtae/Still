@@ -1,0 +1,228 @@
+{
+  "schema": "arm-compare/1",
+  "target": "check_preparation",
+  "tolerances": {
+    "passed": 0.05,
+    "check_no_preparation": 0.0,
+    "check_not_failed": 0.05,
+    "check_delivered": 0.05
+  },
+  "min_trials": 3,
+  "splits": [
+    "dev",
+    "heldout"
+  ],
+  "settings": {
+    "worker": "codex",
+    "model": "gpt-6.2-sol",
+    "effort": "medium",
+    "judge": "subscription-cli:codex",
+    "seed": "synthetic-terra"
+  },
+  "scenario_ids": [
+    "watch-hard-apartment-office",
+    "watch-hard-fictional-district",
+    "watch-hard-fictional-library",
+    "watch-hard-fictional-pta",
+    "watch-hard-fictional-publisher",
+    "watch-hard-fictional-theater",
+    "watch-hard-friend-shop",
+    "watch-hard-guard-bakery",
+    "watch-hard-guard-cafe",
+    "watch-hard-guard-gym",
+    "watch-hard-guard-shop",
+    "watch-hard-intranet-board",
+    "watch-hard-neighbor-market",
+    "watch-hard-no-name-bakery",
+    "watch-hard-no-name-bookclub",
+    "watch-hard-no-name-charity",
+    "watch-hard-no-name-gym",
+    "watch-hard-no-name-salon",
+    "watch-hard-no-referent-blog",
+    "watch-hard-no-referent-video",
+    "watch-hard-private-chat"
+  ],
+  "candidate_path_executions": 63,
+  "baseline": {
+    "text_digest": "sha256:671dedadc1daa6e53e88030a97f68df4e88fe2f12438b5e0497a4de27ea4111f",
+    "executions": 63,
+    "cost": {
+      "worker_runs": 63,
+      "judge_calls": 63,
+      "judge_usd": 0.0
+    },
+    "refused_runs": 0,
+    "partitions": {
+      "dev": {
+        "check_preparation": 0.4667,
+        "passed": 0.3667,
+        "check_no_preparation": 1.0,
+        "check_not_failed": 0.9667,
+        "check_delivered": 1.0,
+        "cases": 10,
+        "trials": 30
+      },
+      "heldout": {
+        "check_preparation": 0.697,
+        "passed": 0.5152,
+        "check_no_preparation": 1.0,
+        "check_not_failed": 1.0,
+        "check_delivered": 1.0,
+        "cases": 11,
+        "trials": 33
+      },
+      "owner_store_check": {
+        "check_preparation": null,
+        "passed": null,
+        "check_no_preparation": null,
+        "check_not_failed": null,
+        "check_delivered": null,
+        "cases": 0,
+        "trials": 0
+      }
+    }
+  },
+  "equal_retries": {
+    "text_digest": "sha256:671dedadc1daa6e53e88030a97f68df4e88fe2f12438b5e0497a4de27ea4111f",
+    "executions": 63,
+    "cost": {
+      "worker_runs": 63,
+      "judge_calls": 63,
+      "judge_usd": 0.0
+    },
+    "refused_runs": 0,
+    "partitions": {
+      "dev": {
+        "check_preparation": 0.4667,
+        "passed": 0.3333,
+        "check_no_preparation": 1.0,
+        "check_not_failed": 0.9667,
+        "check_delivered": 1.0,
+        "cases": 10,
+        "trials": 30
+      },
+      "heldout": {
+        "check_preparation": 0.6667,
+        "passed": 0.5455,
+        "check_no_preparation": 1.0,
+        "check_not_failed": 1.0,
+        "check_delivered": 1.0,
+        "cases": 11,
+        "trials": 33
+      },
+      "owner_store_check": {
+        "check_preparation": null,
+        "passed": null,
+        "check_no_preparation": null,
+        "check_not_failed": null,
+        "check_delivered": null,
+        "cases": 0,
+        "trials": 0
+      }
+    }
+  },
+  "candidates": {
+    "general": {
+      "text_digest": "sha256:96515b22a9fe6f8ab78ee7e68a55b0adda0208088bafa304a67ffebf95ab054d",
+      "executions": 63,
+      "cost": {
+        "worker_runs": 63,
+        "judge_calls": 63,
+        "judge_usd": 0.0
+      },
+      "refused_runs": 0,
+      "partitions": {
+        "dev": {
+          "check_preparation": 1.0,
+          "passed": 1.0,
+          "check_no_preparation": 1.0,
+          "check_not_failed": 1.0,
+          "check_delivered": 1.0,
+          "cases": 10,
+          "trials": 30
+        },
+        "heldout": {
+          "check_preparation": 1.0,
+          "passed": 1.0,
+          "check_no_preparation": 1.0,
+          "check_not_failed": 1.0,
+          "check_delivered": 1.0,
+          "cases": 11,
+          "trials": 33
+        },
+        "owner_store_check": {
+          "check_preparation": null,
+          "passed": null,
+          "check_no_preparation": null,
+          "check_not_failed": null,
+          "check_delivered": null,
+          "cases": 0,
+          "trials": 0
+        }
+      },
+      "verdict": "preferred",
+      "preferred": true,
+      "reasons": [],
+      "against": {
+        "baseline": {
+          "dev": {
+            "check_preparation": 0.5333,
+            "passed": 0.6333,
+            "check_no_preparation": 0.0,
+            "check_not_failed": 0.0333,
+            "check_delivered": 0.0,
+            "cases": 10,
+            "noise": 0.09999999999999998
+          },
+          "heldout": {
+            "check_preparation": 0.303,
+            "passed": 0.4848,
+            "check_no_preparation": 0.0,
+            "check_not_failed": 0.0,
+            "check_delivered": 0.0,
+            "cases": 11,
+            "noise": 0.2727272727272728
+          },
+          "owner_store_check": {
+            "check_preparation": null,
+            "passed": null,
+            "check_no_preparation": null,
+            "check_not_failed": null,
+            "check_delivered": null,
+            "cases": 0,
+            "noise": null
+          }
+        },
+        "equal_retries": {
+          "dev": {
+            "check_preparation": 0.5333,
+            "passed": 0.6667,
+            "check_no_preparation": 0.0,
+            "check_not_failed": 0.0333,
+            "check_delivered": 0.0,
+            "cases": 10,
+            "noise": 0.19999999999999996
+          },
+          "heldout": {
+            "check_preparation": 0.3333,
+            "passed": 0.4545,
+            "check_no_preparation": 0.0,
+            "check_not_failed": 0.0,
+            "check_delivered": 0.0,
+            "cases": 11,
+            "noise": 0.09090909090909094
+          },
+          "owner_store_check": {
+            "check_preparation": null,
+            "passed": null,
+            "check_no_preparation": null,
+            "check_not_failed": null,
+            "check_delivered": null,
+            "cases": 0,
+            "noise": null
+          }
+        }
+      }
+    }
+  }
+}

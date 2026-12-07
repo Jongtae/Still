@@ -84,7 +84,10 @@ jobs:
       matrix:
         os: [macos-15, macos-26]
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 60
+    # #1556: macos-26 took 36-58 min over the last runs (parallel suite 31-49 min plus
+    # 8-9 min real-WebKit, and 55 min for the suite alone on one PR head); 60 cancelled
+    # passing runs.  90 leaves headroom over the slowest observed.  macos-15 runs ~32 min.
+    timeout-minutes: 90
     env:
       # #156: every test class gated on AGENTOS_REAL_BROWSER_TESTS
       # (tests/test_governance_contract.py keeps this list complete).

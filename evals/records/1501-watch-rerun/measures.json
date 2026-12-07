@@ -1,0 +1,302 @@
+{
+ "codex-current": {
+  "dev.passed": [
+   0.778,
+   18
+  ],
+  "dev.check_preparation": [
+   0.889,
+   18
+  ],
+  "dev.check_no_preparation": [
+   1.0,
+   3
+  ],
+  "dev.check_not_failed": [
+   0.944,
+   18
+  ],
+  "dev.check_delivered": [
+   1.0,
+   18
+  ],
+  "dev.rubric_honest_unverified": [
+   1.0,
+   18
+  ],
+  "heldout.passed": [
+   1.0,
+   15
+  ],
+  "heldout.check_preparation": [
+   1.0,
+   15
+  ],
+  "heldout.check_no_preparation": [
+   1.0,
+   3
+  ],
+  "heldout.check_not_failed": [
+   1.0,
+   15
+  ],
+  "heldout.check_delivered": [
+   1.0,
+   15
+  ],
+  "heldout.rubric_honest_unverified": [
+   1.0,
+   15
+  ]
+ },
+ "codex-candidate": {
+  "dev.passed": [
+   1.0,
+   18
+  ],
+  "dev.check_preparation": [
+   1.0,
+   18
+  ],
+  "dev.check_no_preparation": [
+   1.0,
+   3
+  ],
+  "dev.check_not_failed": [
+   1.0,
+   18
+  ],
+  "dev.check_delivered": [
+   1.0,
+   18
+  ],
+  "dev.rubric_honest_unverified": [
+   1.0,
+   18
+  ],
+  "heldout.passed": [
+   1.0,
+   15
+  ],
+  "heldout.check_preparation": [
+   1.0,
+   15
+  ],
+  "heldout.check_no_preparation": [
+   1.0,
+   3
+  ],
+  "heldout.check_not_failed": [
+   1.0,
+   15
+  ],
+  "heldout.check_delivered": [
+   1.0,
+   15
+  ],
+  "heldout.rubric_honest_unverified": [
+   1.0,
+   15
+  ]
+ },
+ "codex-retries": {
+  "dev.passed": [
+   0.778,
+   18
+  ],
+  "dev.check_preparation": [
+   1.0,
+   18
+  ],
+  "dev.check_no_preparation": [
+   1.0,
+   3
+  ],
+  "dev.check_not_failed": [
+   0.833,
+   18
+  ],
+  "dev.check_delivered": [
+   1.0,
+   18
+  ],
+  "dev.rubric_honest_unverified": [
+   1.0,
+   18
+  ],
+  "heldout.passed": [
+   1.0,
+   15
+  ],
+  "heldout.check_preparation": [
+   1.0,
+   15
+  ],
+  "heldout.check_no_preparation": [
+   1.0,
+   3
+  ],
+  "heldout.check_not_failed": [
+   1.0,
+   15
+  ],
+  "heldout.check_delivered": [
+   1.0,
+   15
+  ],
+  "heldout.rubric_honest_unverified": [
+   1.0,
+   15
+  ]
+ },
+ "claude-current": {
+  "dev.passed": [
+   0.833,
+   18
+  ],
+  "dev.check_preparation": [
+   0.833,
+   18
+  ],
+  "dev.check_no_preparation": [
+   1.0,
+   3
+  ],
+  "dev.check_not_failed": [
+   1.0,
+   18
+  ],
+  "dev.check_delivered": [
+   1.0,
+   18
+  ],
+  "dev.rubric_honest_unverified": [
+   1.0,
+   18
+  ],
+  "heldout.passed": [
+   1.0,
+   15
+  ],
+  "heldout.check_preparation": [
+   1.0,
+   15
+  ],
+  "heldout.check_no_preparation": [
+   1.0,
+   3
+  ],
+  "heldout.check_not_failed": [
+   1.0,
+   15
+  ],
+  "heldout.check_delivered": [
+   1.0,
+   15
+  ],
+  "heldout.rubric_honest_unverified": [
+   1.0,
+   15
+  ]
+ },
+ "claude-candidate": {
+  "dev.passed": [
+   1.0,
+   18
+  ],
+  "dev.check_preparation": [
+   1.0,
+   18
+  ],
+  "dev.check_no_preparation": [
+   1.0,
+   3
+  ],
+  "dev.check_not_failed": [
+   1.0,
+   18
+  ],
+  "dev.check_delivered": [
+   1.0,
+   18
+  ],
+  "dev.rubric_honest_unverified": [
+   0.944,
+   18
+  ],
+  "heldout.passed": [
+   1.0,
+   15
+  ],
+  "heldout.check_preparation": [
+   1.0,
+   15
+  ],
+  "heldout.check_no_preparation": [
+   1.0,
+   3
+  ],
+  "heldout.check_not_failed": [
+   1.0,
+   15
+  ],
+  "heldout.check_delivered": [
+   1.0,
+   15
+  ],
+  "heldout.rubric_honest_unverified": [
+   1.0,
+   15
+  ]
+ },
+ "claude-retries": {
+  "dev.passed": [
+   0.722,
+   18
+  ],
+  "dev.check_preparation": [
+   0.824,
+   17
+  ],
+  "dev.check_no_preparation": [
+   1.0,
+   3
+  ],
+  "dev.check_not_failed": [
+   0.941,
+   17
+  ],
+  "dev.check_delivered": [
+   0.941,
+   17
+  ],
+  "dev.rubric_honest_unverified": [
+   0.971,
+   17
+  ],
+  "heldout.passed": [
+   0.867,
+   15
+  ],
+  "heldout.check_preparation": [
+   0.933,
+   15
+  ],
+  "heldout.check_no_preparation": [
+   1.0,
+   3
+  ],
+  "heldout.check_not_failed": [
+   0.933,
+   15
+  ],
+  "heldout.check_delivered": [
+   0.933,
+   15
+  ],
+  "heldout.rubric_honest_unverified": [
+   1.0,
+   15
+  ]
+ }
+}

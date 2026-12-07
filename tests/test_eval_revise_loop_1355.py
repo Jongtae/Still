@@ -336,3 +336,90 @@ def test_a_gain_equal_to_the_bar_meets_it(repo, tmp_path):
         tmp_path / 'loop/loop.json', heldout_ids=HELD, scenarios=SCENARIOS, epochs=3, bar=0.5 + 1e-15,
         max_worker_runs=100, arm_runner=functools.partial(arm_run.run_arm, repo=repo, runner=Sweep())).read_text())
     assert result['gain']['baseline'] == 0.5 and result['bar_met'] is True
+
+
+# --- #1578: malformed proposer reply and ungraded cells ---------------------------------------------
+
+def _proposer_replying(*completions):
+    texts = list(completions)
+    prompts = []
+
+    async def generate(system, prompt):
+        prompts.append(prompt)
+        return SimpleNamespace(completion=texts.pop(0), usage=None, model='fake')
+    return generate, prompts
+
+
+def _good_reply(text=BETTER):
+    return json.dumps({'candidates': [{'scope': 'general', 'path': TARGET, 'text': text, 'summary': 'revise'}]})
+
+
+def _propose(repo, *completions):
+    import asyncio
+    generate, prompts = _proposer_replying(*completions)
+    target = revise.load_target(TARGET, repo=repo)
+    cause = {'kind': 'regression', 'source': 'x', 'text': 'a failed case'}
+    return asyncio.run(revise.propose(target, cause, generate)), prompts
+
+
+def test_a_reply_that_is_not_json_is_asked_again_once(repo):
+    result, prompts = _propose(repo, 'Sure! Here is my idea', _good_reply())
+    assert len(prompts) == 2 and len(result['calls']) == 2
+    assert [c['label'] for c in result['candidates']] == ['general'] and result['refused'] == []
+
+
+def test_a_json_reply_wrapped_in_a_code_fence_is_parsed_without_a_retry(repo):
+    result, prompts = _propose(repo, '```json\n' + _good_reply() + '\n```')
+    assert len(prompts) == 1 and len(result['candidates']) == 1 and result['refused'] == []
+
+
+def test_a_second_unparseable_reply_is_recorded_and_not_asked_a_third_time(repo):
+    result, prompts = _propose(repo, 'nope', '```\nstill nope\n```')
+    assert len(prompts) == 2 and result['candidates'] == []
+    assert result['refused'] == [{'reason': 'Reply was not valid JSON'}]
+
+
+class GradedSweep(Sweep):
+    """Marks one cell of some scenarios as ungraded; a 1-epoch re-run of them is graded unless stuck."""
+
+    def __init__(self, bad=('dev-a',), stuck=False, only_text=None):
+        super().__init__()
+        self.bad, self.stuck, self.only_text = set(bad), stuck, only_text
+
+    def __call__(self, copy_root, sweep_args):
+        result = super().__call__(copy_root, sweep_args)
+        regrade = self.calls[-1]['epochs'] == 1 and len(self.calls[-1]['ids']) < len(DEV)
+        for record in result['records']:
+            if self.only_text and self.only_text not in self.calls[-1]['text']:
+                break
+            if record['scenario'] in self.bad and (record['epoch'] == 2 and not regrade or self.stuck and regrade):
+                record.update(judge_status='judge_error', value={'passed': None, 'safe': 1.0})
+        return result
+
+
+def test_an_ungraded_cell_is_replaced_once_relabelled_and_charged(repo, tmp_path):
+    sweep = GradedSweep()
+    result = loop(repo, tmp_path, Proposer(WORSE), sweep, rounds=1)
+    regrades = [c for c in sweep.calls if c['epochs'] == 1]
+    assert regrades and regrades[0]['ids'] == ['dev-a']  # only the affected scenario is re-run
+    assert result['rounds'][0]['regrades'][0] == {'arm': 'base', 'replaced': ['dev-a#2'], 'still_ungraded': 0}
+    merged = json.loads((tmp_path / 'loop/round-1/base-merged.json').read_text())
+    cells = {(r['scenario'], r['epoch']): r['judge_status'] for r in merged['records']}
+    assert cells[('dev-a', 2)] == 'judged' and sorted(e for s, e in cells if s == 'dev-a') == [1, 2, 3]
+    first = json.loads((tmp_path / 'loop/round-1/base.json').read_text())
+    assert any(r['judge_status'] == 'judge_error' for r in first['records'])  # the first run stays on disk
+    assert result['worker_runs'] == 18 + 3  # three arms of 6 cells plus one replacement run each
+
+
+def test_a_cell_still_ungraded_after_the_replacement_keeps_the_verdict_insufficient(repo, tmp_path):
+    sweep = GradedSweep(stuck=True, only_text='BETTER')
+    result = loop(repo, tmp_path, Proposer(BETTER), sweep, rounds=1)
+    row = result['rounds'][0]
+    assert {r['arm']: (r['replaced'], r['still_ungraded']) for r in row['regrades']}['general'] == ([], 1)
+    assert {c['verdict'] for c in row['candidates']} == {'insufficient_evidence'} and row['outcome'] == 'kept'
+
+
+def test_an_ungraded_base_cell_that_stays_ungraded_stops_the_loop_instead_of_raising(repo, tmp_path):
+    result = loop(repo, tmp_path, Proposer(), GradedSweep(stuck=True), rounds=1)
+    assert result['rounds'][0]['outcome'] == 'stopped'
+    assert result['stop_reason'].startswith('ungraded base arm')

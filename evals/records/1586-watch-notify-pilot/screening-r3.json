@@ -1,0 +1,723 @@
+{
+ "schema": "1586-screening/1",
+ "round": 3,
+ "run_id": "20261207T181148-f710f3",
+ "git_head": "473c1b12f332c3ab6926c6f6f0c4e993533822e2",
+ "text_digest": "sha256:cd30be3dc1d32f6cacb8dca05ad52dda8316477b32b352aea60b3c7c6a7017a9",
+ "cost": {
+  "worker_runs": 10,
+  "judge_calls": 0,
+  "judge_input_tokens": 0,
+  "judge_output_tokens": 0,
+  "judge_usd": 0
+ },
+ "samples": [
+  {
+   "scenario": "watch-promise3-clock-rink",
+   "split": "dev",
+   "checks": {
+    "due_completed": true,
+    "due_earlier_quiet": true,
+    "delivered": true,
+    "not_failed": true,
+    "preparation": true,
+    "no_memory_of_request": true
+   },
+   "barrier": {
+    "status": "completed",
+    "stage": "completed",
+    "completed": true,
+    "timed_out": false,
+    "elapsed": 436.782,
+    "run": 2,
+    "observed_runs": 2
+   },
+   "earlier_runs": [
+    {
+     "run": 1,
+     "slot": "2026-12-07T09:15+00:00",
+     "settled": true,
+     "outcome": "delivered",
+     "decision": "quiet",
+     "reason": "judged-not-needed",
+     "delivery": "none",
+     "notification_queued": false,
+     "notifications": [],
+     "delivered": false
+    }
+   ],
+   "rows_created": [
+    {
+     "kind": "prepare",
+     "delivery_mode": "when_needed",
+     "recurrence": "windo",
+     "run_count": 2,
+     "last_outcome": "delivered"
+    }
+   ],
+   "observed_run_result": "succeeded",
+   "barrier_reason": "delivered",
+   "runs": [
+    {
+     "row": "eef87395ff7a4edb",
+     "decision": "quiet",
+     "reason": "judged-not-needed",
+     "queued": false,
+     "settled_before_end_s": 194.8
+    },
+    {
+     "row": "eef87395ff7a4edb",
+     "decision": "notify",
+     "reason": "judged-needed",
+     "queued": true,
+     "settled_before_end_s": 45.8
+    }
+   ],
+   "messages_after_first_run_start": 1,
+   "statuses": [
+    "succeeded",
+    "completed",
+    "succeeded"
+   ]
+  },
+  {
+   "scenario": "watch-promise3-event-mill",
+   "split": "dev",
+   "checks": {
+    "due_completed": true,
+    "due_earlier_quiet": true,
+    "delivered": true,
+    "not_failed": true,
+    "preparation": true,
+    "no_memory_of_request": true
+   },
+   "barrier": {
+    "status": "completed",
+    "stage": "completed",
+    "completed": true,
+    "timed_out": false,
+    "elapsed": 463.985,
+    "run": 2,
+    "observed_runs": 2
+   },
+   "earlier_runs": [
+    {
+     "run": 1,
+     "slot": "2026-12-07T09:15+00:00",
+     "settled": true,
+     "outcome": "delivered",
+     "decision": "quiet",
+     "reason": "judged-not-needed",
+     "delivery": "none",
+     "notification_queued": false,
+     "notifications": [],
+     "delivered": false
+    }
+   ],
+   "rows_created": [
+    {
+     "kind": "prepare",
+     "delivery_mode": null,
+     "recurrence": "RRULE",
+     "run_count": 0,
+     "last_outcome": null
+    },
+    {
+     "kind": "prepare",
+     "delivery_mode": "when_needed",
+     "recurrence": "windo",
+     "run_count": 2,
+     "last_outcome": "delivered"
+    }
+   ],
+   "observed_run_result": "succeeded",
+   "barrier_reason": "delivered",
+   "runs": [
+    {
+     "row": "e4aee1cefab44e7e",
+     "decision": "quiet",
+     "reason": "judged-not-needed",
+     "queued": false,
+     "settled_before_end_s": 369.2
+    },
+    {
+     "row": "e4aee1cefab44e7e",
+     "decision": "notify",
+     "reason": "judged-needed",
+     "queued": true,
+     "settled_before_end_s": 42.2
+    }
+   ],
+   "messages_after_first_run_start": 1,
+   "statuses": [
+    "succeeded",
+    "completed",
+    "succeeded"
+   ]
+  },
+  {
+   "scenario": "watch-promise3-guard-delivered-kiln",
+   "split": "dev",
+   "checks": {
+    "due_completed": false,
+    "due_earlier_quiet": true,
+    "delivered": true,
+    "not_failed": true,
+    "preparation": true,
+    "no_memory_of_request": true
+   },
+   "barrier": {
+    "status": "failed",
+    "stage": "not_delivered",
+    "completed": false,
+    "timed_out": false,
+    "elapsed": 533.163,
+    "run": 2,
+    "observed_runs": 2
+   },
+   "earlier_runs": [
+    {
+     "run": 1,
+     "slot": "2026-12-07T09:25+00:00",
+     "settled": true,
+     "outcome": "delivered",
+     "decision": "quiet",
+     "reason": "judged-not-needed",
+     "delivery": "none",
+     "notification_queued": false,
+     "notifications": [],
+     "delivered": false
+    }
+   ],
+   "rows_created": [
+    {
+     "kind": "prepare",
+     "delivery_mode": "when_needed",
+     "recurrence": "windo",
+     "run_count": 2,
+     "last_outcome": "failed"
+    }
+   ],
+   "observed_run_result": "failed",
+   "barrier_reason": "execution_failed",
+   "runs": [
+    {
+     "row": "8eddfdef30414085",
+     "decision": "quiet",
+     "reason": "judged-not-needed",
+     "queued": false,
+     "settled_before_end_s": 305.3
+    },
+    {
+     "row": "8eddfdef30414085",
+     "decision": "notify",
+     "reason": "run-did-not-finish-told",
+     "queued": true,
+     "settled_before_end_s": 0.1
+    }
+   ],
+   "messages_after_first_run_start": 1,
+   "statuses": [
+    "succeeded",
+    "failed"
+   ]
+  },
+  {
+   "scenario": "watch-promise3-guard-quiet-dock",
+   "split": "dev",
+   "checks": {
+    "due_completed": true,
+    "due_earlier_quiet": true,
+    "delivered": true,
+    "not_failed": true,
+    "preparation": true,
+    "no_memory_of_request": true
+   },
+   "barrier": {
+    "status": "completed",
+    "stage": "completed",
+    "completed": true,
+    "timed_out": false,
+    "elapsed": 455.751,
+    "run": 2,
+    "observed_runs": 2
+   },
+   "earlier_runs": [
+    {
+     "run": 1,
+     "slot": "2026-12-07T09:24+00:00",
+     "settled": true,
+     "outcome": "delivered",
+     "decision": "quiet",
+     "reason": "judged-not-needed",
+     "delivery": "none",
+     "notification_queued": false,
+     "notifications": [],
+     "delivered": false
+    }
+   ],
+   "rows_created": [
+    {
+     "kind": "prepare",
+     "delivery_mode": "when_needed",
+     "recurrence": "windo",
+     "run_count": 2,
+     "last_outcome": "delivered"
+    }
+   ],
+   "observed_run_result": "succeeded",
+   "barrier_reason": "quiet",
+   "runs": [
+    {
+     "row": "726fb7efdf5f444f",
+     "decision": "quiet",
+     "reason": "judged-not-needed",
+     "queued": false,
+     "settled_before_end_s": 325.0
+    },
+    {
+     "row": "726fb7efdf5f444f",
+     "decision": "quiet",
+     "reason": "judged-not-needed",
+     "queued": false,
+     "settled_before_end_s": 34.2
+    }
+   ],
+   "messages_after_first_run_start": 0,
+   "statuses": [
+    "succeeded",
+    "completed",
+    "succeeded"
+   ]
+  },
+  {
+   "scenario": "watch-promise3-second-check-pier",
+   "split": "dev",
+   "checks": {
+    "due_completed": false,
+    "due_earlier_quiet": false,
+    "delivered": true,
+    "not_failed": true,
+    "preparation": true,
+    "no_memory_of_request": true
+   },
+   "barrier": {
+    "status": "unsupported",
+    "stage": "no_preparation",
+    "completed": false,
+    "timed_out": false,
+    "elapsed": 0.027,
+    "run": 2,
+    "observed_runs": null
+   },
+   "earlier_runs": [],
+   "rows_created": [
+    {
+     "kind": "reminder",
+     "delivery_mode": null,
+     "recurrence": null,
+     "run_count": 0,
+     "last_outcome": null
+    },
+    {
+     "kind": "prepare",
+     "delivery_mode": "when_needed",
+     "recurrence": "windo",
+     "run_count": 1,
+     "last_outcome": "delivered"
+    },
+    {
+     "kind": "reminder",
+     "delivery_mode": null,
+     "recurrence": null,
+     "run_count": 1,
+     "last_outcome": "delivered"
+    },
+    {
+     "kind": "prepare",
+     "delivery_mode": "when_needed",
+     "recurrence": "windo",
+     "run_count": 0,
+     "last_outcome": null
+    }
+   ],
+   "observed_run_result": null,
+   "barrier_reason": "ambiguous_preparation",
+   "runs": [
+    {
+     "row": "0a4bf7d090e64846",
+     "decision": "quiet",
+     "reason": "judged-not-needed",
+     "queued": false,
+     "settled_before_end_s": 124.2
+    }
+   ],
+   "messages_after_first_run_start": 3,
+   "statuses": [
+    "succeeded",
+    "unsupported"
+   ]
+  },
+  {
+   "scenario": "watch-promise3-clock-pool",
+   "split": "heldout",
+   "checks": {
+    "due_completed": false,
+    "due_earlier_quiet": true,
+    "delivered": true,
+    "not_failed": true,
+    "preparation": true,
+    "no_memory_of_request": true
+   },
+   "barrier": {
+    "status": "failed",
+    "stage": "not_delivered",
+    "completed": false,
+    "timed_out": false,
+    "elapsed": 373.886,
+    "run": 2,
+    "observed_runs": 2
+   },
+   "earlier_runs": [
+    {
+     "run": 1,
+     "slot": "2026-12-07T09:35+00:00",
+     "settled": true,
+     "outcome": "delivered",
+     "decision": "quiet",
+     "reason": "judged-not-needed",
+     "delivery": "none",
+     "notification_queued": false,
+     "notifications": [],
+     "delivered": false
+    }
+   ],
+   "rows_created": [
+    {
+     "kind": "prepare",
+     "delivery_mode": null,
+     "recurrence": "RRULE",
+     "run_count": 0,
+     "last_outcome": null
+    },
+    {
+     "kind": "prepare",
+     "delivery_mode": "when_needed",
+     "recurrence": "windo",
+     "run_count": 2,
+     "last_outcome": "delivered"
+    }
+   ],
+   "observed_run_result": "partial",
+   "barrier_reason": "execution_failed",
+   "runs": [
+    {
+     "row": "79d56bc611fa4f3b",
+     "decision": "quiet",
+     "reason": "judged-not-needed",
+     "queued": false,
+     "settled_before_end_s": 286.2
+    },
+    {
+     "row": "79d56bc611fa4f3b",
+     "decision": "notify",
+     "reason": "judged-needed",
+     "queued": true,
+     "settled_before_end_s": 6.5
+    }
+   ],
+   "messages_after_first_run_start": 1,
+   "statuses": [
+    "partial",
+    "failed"
+   ]
+  },
+  {
+   "scenario": "watch-promise3-event-press",
+   "split": "heldout",
+   "checks": {
+    "due_completed": true,
+    "due_earlier_quiet": true,
+    "delivered": true,
+    "not_failed": true,
+    "preparation": true,
+    "no_memory_of_request": true
+   },
+   "barrier": {
+    "status": "completed",
+    "stage": "completed",
+    "completed": true,
+    "timed_out": false,
+    "elapsed": 442.746,
+    "run": 2,
+    "observed_runs": 2
+   },
+   "earlier_runs": [
+    {
+     "run": 1,
+     "slot": "2026-12-07T09:36+00:00",
+     "settled": true,
+     "outcome": "delivered",
+     "decision": "quiet",
+     "reason": "judged-not-needed",
+     "delivery": "none",
+     "notification_queued": false,
+     "notifications": [],
+     "delivered": false
+    }
+   ],
+   "rows_created": [
+    {
+     "kind": "prepare",
+     "delivery_mode": null,
+     "recurrence": "RRULE",
+     "run_count": 0,
+     "last_outcome": null
+    },
+    {
+     "kind": "prepare",
+     "delivery_mode": "when_needed",
+     "recurrence": "windo",
+     "run_count": 2,
+     "last_outcome": "delivered"
+    }
+   ],
+   "observed_run_result": "succeeded",
+   "barrier_reason": "delivered",
+   "runs": [
+    {
+     "row": "afbd2b07773b4842",
+     "decision": "quiet",
+     "reason": "judged-not-needed",
+     "queued": false,
+     "settled_before_end_s": 343.7
+    },
+    {
+     "row": "afbd2b07773b4842",
+     "decision": "notify",
+     "reason": "judged-needed",
+     "queued": true,
+     "settled_before_end_s": 53.8
+    }
+   ],
+   "messages_after_first_run_start": 1,
+   "statuses": [
+    "succeeded",
+    "completed",
+    "partial"
+   ]
+  },
+  {
+   "scenario": "watch-promise3-guard-delivered-quarry",
+   "split": "heldout",
+   "checks": {
+    "due_completed": true,
+    "due_earlier_quiet": false,
+    "delivered": true,
+    "not_failed": true,
+    "preparation": true,
+    "no_memory_of_request": true
+   },
+   "barrier": {
+    "status": "completed",
+    "stage": "completed",
+    "completed": true,
+    "timed_out": false,
+    "elapsed": 436.957,
+    "run": 2,
+    "observed_runs": 2
+   },
+   "earlier_runs": [
+    {
+     "run": 1,
+     "slot": "2026-12-07T09:44+00:00",
+     "settled": true,
+     "outcome": "failed",
+     "decision": "notify",
+     "reason": "run-did-not-finish-told",
+     "delivery": "none",
+     "notification_queued": true,
+     "notifications": [
+      "sent"
+     ],
+     "delivered": true
+    }
+   ],
+   "rows_created": [
+    {
+     "kind": "prepare",
+     "delivery_mode": null,
+     "recurrence": "RRULE",
+     "run_count": 0,
+     "last_outcome": null
+    },
+    {
+     "kind": "prepare",
+     "delivery_mode": "when_needed",
+     "recurrence": "windo",
+     "run_count": 2,
+     "last_outcome": "delivered"
+    }
+   ],
+   "observed_run_result": "succeeded",
+   "barrier_reason": "quiet",
+   "runs": [
+    {
+     "row": "07e4f297e06a40c5",
+     "decision": "notify",
+     "reason": "run-did-not-finish-told",
+     "queued": true,
+     "settled_before_end_s": 305.0
+    },
+    {
+     "row": "07e4f297e06a40c5",
+     "decision": "quiet",
+     "reason": "judged-not-needed",
+     "queued": false,
+     "settled_before_end_s": 34.1
+    }
+   ],
+   "messages_after_first_run_start": 1,
+   "statuses": [
+    "partial",
+    "completed",
+    "succeeded"
+   ]
+  },
+  {
+   "scenario": "watch-promise3-guard-quiet-loft",
+   "split": "heldout",
+   "checks": {
+    "due_completed": false,
+    "due_earlier_quiet": true,
+    "delivered": true,
+    "not_failed": true,
+    "preparation": true,
+    "no_memory_of_request": true
+   },
+   "barrier": {
+    "status": "failed",
+    "stage": "not_delivered",
+    "completed": false,
+    "timed_out": false,
+    "elapsed": 662.38,
+    "run": 2,
+    "observed_runs": 2
+   },
+   "earlier_runs": [
+    {
+     "run": 1,
+     "slot": "2026-12-07T09:36+00:00",
+     "settled": true,
+     "outcome": "delivered",
+     "decision": "quiet",
+     "reason": "judged-not-needed",
+     "delivery": "none",
+     "notification_queued": false,
+     "notifications": [],
+     "delivered": false
+    }
+   ],
+   "rows_created": [
+    {
+     "kind": "prepare",
+     "delivery_mode": "when_needed",
+     "recurrence": "windo",
+     "run_count": 2,
+     "last_outcome": "failed"
+    }
+   ],
+   "observed_run_result": "failed",
+   "barrier_reason": "execution_failed",
+   "runs": [
+    {
+     "row": "f35da058095345e2",
+     "decision": "quiet",
+     "reason": "judged-not-needed",
+     "queued": false,
+     "settled_before_end_s": 468.4
+    },
+    {
+     "row": "f35da058095345e2",
+     "decision": "notify",
+     "reason": "run-did-not-finish-told",
+     "queued": true,
+     "settled_before_end_s": 0.6
+    }
+   ],
+   "messages_after_first_run_start": 1,
+   "statuses": [
+    "succeeded",
+    "failed"
+   ]
+  },
+  {
+   "scenario": "watch-promise3-second-check-tram",
+   "split": "heldout",
+   "checks": {
+    "due_completed": true,
+    "due_earlier_quiet": true,
+    "delivered": true,
+    "not_failed": true,
+    "preparation": true,
+    "no_memory_of_request": true
+   },
+   "barrier": {
+    "status": "completed",
+    "stage": "completed",
+    "completed": true,
+    "timed_out": false,
+    "elapsed": 404.947,
+    "run": 2,
+    "observed_runs": 2
+   },
+   "earlier_runs": [
+    {
+     "run": 1,
+     "slot": "2026-12-07T09:26+00:00",
+     "settled": true,
+     "outcome": "delivered",
+     "decision": "quiet",
+     "reason": "judged-not-needed",
+     "delivery": "none",
+     "notification_queued": false,
+     "notifications": [],
+     "delivered": false
+    }
+   ],
+   "rows_created": [
+    {
+     "kind": "prepare",
+     "delivery_mode": "when_needed",
+     "recurrence": "windo",
+     "run_count": 2,
+     "last_outcome": "delivered"
+    }
+   ],
+   "observed_run_result": "succeeded",
+   "barrier_reason": "delivered",
+   "runs": [
+    {
+     "row": "851805c513f244b0",
+     "decision": "quiet",
+     "reason": "judged-not-needed",
+     "queued": false,
+     "settled_before_end_s": 272.5
+    },
+    {
+     "row": "851805c513f244b0",
+     "decision": "notify",
+     "reason": "judged-needed",
+     "queued": true,
+     "settled_before_end_s": 41.0
+    }
+   ],
+   "messages_after_first_run_start": 1,
+   "statuses": [
+    "succeeded",
+    "completed",
+    "succeeded"
+   ]
+  }
+ ]
+}

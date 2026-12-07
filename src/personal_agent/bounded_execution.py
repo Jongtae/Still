@@ -7,7 +7,7 @@ This module is deliberately independent of the API-key provider path.  An
 engine gets a fresh, empty working directory and a small MCP tool catalogue;
 it never receives the owner store, a host path, or arbitrary shell access.
 """
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from contextlib import contextmanager, ExitStack
 from datetime import datetime, timezone
 import json
@@ -82,10 +82,83 @@ _STRICT_QUALIFICATION_LOCK = threading.Lock()
 _STRICT_FAILURES = {}
 _STRICT_FAILURE_BACKOFF_SECONDS = 60
 
+class _SharedExclusiveLock:
+    """#1589: a writer-preferring shared/exclusive lock whose acquire takes a timeout.
+
+    ``threading`` has none, and the maintained ones (fasteners, readerwriterlock) take no timeout,
+    which the Work's Stop/deadline polling below needs.  A waiting exclusive holder blocks new
+    shared holders, so it is not starved by overlapping shared ones.
+    """
+
+    def __init__(self):
+        self._condition = threading.Condition(threading.Lock())
+        self._shared = 0
+        self._exclusive = False
+        self._exclusive_waiting = 0
+
+    def acquire(self, shared, timeout):
+        end = time.monotonic() + timeout
+        with self._condition:
+            if shared:
+                ready = lambda: not self._exclusive and not self._exclusive_waiting
+            else:
+                ready = lambda: not self._exclusive and not self._shared
+                self._exclusive_waiting += 1
+            try:
+                if not self._condition.wait_for(ready, max(0.0, end - time.monotonic())):
+                    return False
+                if shared:
+                    self._shared += 1
+                else:
+                    self._exclusive = True
+                return True
+            finally:
+                if not shared:
+                    self._exclusive_waiting -= 1
+                    # A timed-out exclusive waiter may have been the only thing holding shared ones back.
+                    self._condition.notify_all()
+
+    def release(self, shared):
+        with self._condition:
+            if shared:
+                self._shared -= 1
+            else:
+                self._exclusive = False
+            self._condition.notify_all()
+
+    def held(self):
+        with self._condition:
+            return self._exclusive or self._shared > 0
+
+
 # #673 pass 2, owner decision: serialize the entire auth-copy lifetime, not
 # just the file operations. Ordinary owner CLI processes do not take this lock.
-_PEER_CODEX_AUTH_LOCK = threading.Lock()
+# #1589: peer copies hold it exclusively; owner ACP turns (#1518) hold it shared, so they wait for
+# a peer copy and a peer copy waits for them, while owner turns run beside each other: they share
+# the owner's own auth.json and auth.lock, so Codex's own lock coordinates their refreshes.
+_PEER_CODEX_AUTH_LOCK = _SharedExclusiveLock()
 PEER_AUTH_MAX_AGE_SECONDS = 7 * 24 * 60 * 60
+
+
+@contextmanager
+def _peer_codex_auth_lock(interrupted=None, deadline=None, shared=False):
+    """#673: hold ``_PEER_CODEX_AUTH_LOCK``; the Work's existing Stop/deadline also bounds acquisition."""
+    def stop_reason():
+        reason = interrupted() if interrupted else None
+        return reason or ('deadline_exceeded' if deadline is not None and time.monotonic() >= deadline else None)
+    while not _PEER_CODEX_AUTH_LOCK.acquire(shared, timeout=STOP_POLL_SECONDS):
+        reason = stop_reason()
+        if reason:
+            raise interruption_error(reason)
+    try:
+        reason = stop_reason()
+        if reason:
+            raise interruption_error(reason)
+        yield
+    finally:
+        _PEER_CODEX_AUTH_LOCK.release(shared)
+
+
 PEER_AUTH_REFRESH_REASON = ('Peer Codex is waiting for the owner login cache to refresh. '
     'Still can use this CLI again after normal owner Codex use refreshes the cache; '
     'Still has not started a refresh or asked you to change anything.')
@@ -118,6 +191,8 @@ ACP_ENGINES = {
         'search_off': ('config.toml', 'disable_web_search = true\n'),
     },
 }
+#: #1577: an ``acp_identified`` template that matches when the key is reported at all, whatever its value.
+ACP_PRESENT = object()
 #: #1475: CLIs that can also run over the Agent Client Protocol through their pinned official adapter
 #: (``acp_adapters``), next to their CLI path.  Data per engine, from the adapters' own sources and the
 #: #1473 spike (codex-acp 2.13.0, claude-agent-acp 0.114.0, observed 2026-12-04):
@@ -134,16 +209,47 @@ ACP_ENGINES = {
 #: * ``home_variable``: where the turn's own home is; ``withheld``: variables the bridge must not get;
 #: * ``instructions``: where Still's standing instructions go (``config`` or the session ``_meta`` key);
 #: * ``model_meta``: the ``usage_update`` ``_meta`` key that names the model that answered;
+#: * ``builtin_tools``: the session ``_meta`` path of the agent's own built-in tool list, or None (#1521).
+#:   Set to what the CLI path gives with ``--tools``: the engine's own web search on a turn that may use
+#:   it, else none.  The adapter's default (the whole ``claude_code`` preset) includes ToolSearch, and with
+#:   it Claude Code defers every MCP tool: the bridge tools were not in the prompt, and the ToolSearch call
+#:   that loads some of them runs unasked, so Still read it as an unaccounted host action and stopped
+#:   the Work instead of re-delegating.  The other built-ins are ones Still refuses or never decides;
 #: * ``errors``: structured fields of the agent's JSON-RPC error ``data`` and the HTTP status each
-#:   value means (the adapters' own failure categories), for ``classify_failure`` (#1421).
+#:   value means (the adapters' own failure categories), for ``classify_failure`` (#1421).  Claude Code's
+#:   are the Claude Agent SDK's ``SDKAssistantMessageError`` values (0.3.333, bundled by claude-agent-acp
+#:   0.114.0) that mean one of those statuses; ``verification_required``, ``cloud_credential_error``,
+#:   ``max_output_tokens`` and ``unknown`` mean none (an access failure sign-in does not repair, an output
+#:   cap, no cause), so they stay ``engine-failed`` (#1577);
+#: * ``client_meta``: the ``_meta`` of the client capabilities sent in ``initialize``, or None.  #1577: codex-acp
+#:   2.13.0 on ACP v1 reports a failed turn other than a usage limit or a 401 as the service's message in the
+#:   turn's text and a plain ``end_turn``, so the error text became the Work's answer.  The adapter's typed
+#:   session failure (``_meta.jetbrains.air.sessionFailure``) is its only other channel this SDK can speak (its
+#:   standard one, ``getTurnFailure``, needs ACP v2, which the Python SDK does not implement).  Declaring it also
+#:   gives the client AIR's tool call reports, so ``search_tool`` reads a web search in that form;
+#: * ``environment``: variables the adapter process gets on top of the turn's own (#1577: switches off what the
+#:   ``client_meta`` capability would otherwise also turn on);
+#: * ``turn_failure``: where the prompt result's ``_meta`` carries that failure, and ``((category, actions,
+#:   status), ...)``: the HTTP status each of the adapter's failure categories means (``SESSION_FAILURE_POLICY``:
+#:   ``limit`` with no action is ``quota_exhausted``, with ``retry`` ``rate_limited``; ``actions`` None matches
+#:   any).  A category not listed (a lost connection, an exhausted context) has no status.
 ACP_ADAPTERS = {
     'codex': {
         'mode': ('mode', 'read-only'), 'model_option': 'model', 'effort_option': 'reasoning_effort',
         'bridge': 'config', 'home_variable': 'CODEX_HOME', 'withheld': (), 'instructions': 'config',
         'bridge_tool': ((('input', 'server'), '{server}'), (('input', 'tool'), '{tool}')),
-        'search_tool': ((('input', 'type'), 'webSearch'),), 'bridge_arguments': ('input', 'arguments'),
-        'model_meta': None,
+        # #1577: AIR's report of a web search (``WebSearchReporter``): kind ``search`` with ``{query, action}`` as its
+        # input, ``action`` null until it is known.  A command's search has no input; a file search no ``action``.
+        'search_tool': ((('kind',), 'search'), (('input', 'action'), ACP_PRESENT)), 'bridge_arguments': ('input', 'arguments'),
+        'model_meta': None, 'builtin_tools': None,
         'errors': {'codexErrorInfo': {'usageLimitExceeded': 429, 'rateLimitExceeded': 429, 'unauthorized': 401}},
+        'client_meta': {'jetbrains': {'air': {'version': 1, 'capabilities': ['sessionFailure']}}},
+        # #1577 review: an AIR client also gets codex-acp's prompt suggestions, an extra high-effort model request
+        # after every completed turn to guess the next message (``PromptSuggestionGenerator``); the CLI path makes none.
+        'environment': {'CODEX_ACP_PROMPT_SUGGESTIONS': 'false'},
+        'turn_failure': (('jetbrains', 'air', 'sessionFailure'),
+                         (('access', None, 401), ('limit', (), 429), ('limit', ('retry',), 429), ('request', None, 400),
+                          ('service', None, 503))),
     },
     'claude-code': {
         'mode': ('mode', 'default'), 'model_option': 'model', 'effort_option': 'effort',
@@ -151,37 +257,83 @@ ACP_ADAPTERS = {
         'instructions': 'systemPrompt',
         'bridge_tool': ((('meta', 'claudeCode', 'toolName'), 'mcp__{server}__{tool}'),),
         'search_tool': ((('meta', 'claudeCode', 'toolName'), 'WebSearch'),), 'bridge_arguments': ('input',),
-        'model_meta': '_claude/model',
+        'model_meta': '_claude/model', 'builtin_tools': ('claudeCode', 'options', 'tools'),
         'errors': {'errorKind': {'rate_limit': 429, 'billing_error': 402, 'account_on_hold': 402,
-                                 'authentication_failed': 401, 'oauth_org_not_allowed': 403}},
+                                 'authentication_failed': 401, 'oauth_org_not_allowed': 403,
+                                 'overloaded': 529, 'server_error': 500, 'invalid_request': 400, 'model_not_found': 404}},
+        'client_meta': None, 'environment': {}, 'turn_failure': None,
     },
 }
-#: #1475: the store row of the owner's transport per engine (``{'codex': 'acp'}``); absent means the CLI.
+#: #1475: the store row of the owner's transport per engine (``{'codex': 'cli'}``).  #1554: an engine with
+#: no stored choice uses ``DEFAULT_ENGINE_TRANSPORT``; a stored ``cli`` keeps the CLI path.
 ENGINE_TRANSPORT = 'engine_transport'
 ENGINE_TRANSPORTS = ('cli', 'acp')
+#: #1554: Codex and Claude Code run over their pinned ACP adapters unless the owner stored ``cli``.
+DEFAULT_ENGINE_TRANSPORT = 'acp'
+#: #1554: the store row of the ACP fallbacks the owner was told about (``{'codex': reason}``).  A turn
+#: that ran over ACP clears its engine's entry, so a later fallback is told again.
+ENGINE_TRANSPORT_FALLBACK = 'engine_transport_fallback'
+#: #1554: why an ACP turn ran on the CLI path instead, each found before any prompt was sent.
+ACP_FALLBACK_UNAVAILABLE = 'acp-adapter-unavailable'
+ACP_FALLBACK_IDENTITY = 'acp-adapter-identity'
+ACP_FALLBACK_MODE = 'acp-mode-unconfirmed'
+ACP_FALLBACK_REASONS = (ACP_FALLBACK_UNAVAILABLE, ACP_FALLBACK_IDENTITY, ACP_FALLBACK_MODE)
 #: The JSON-RPC error code the protocol gives "authentication required".
 ACP_AUTH_REQUIRED = -32000
 ACP_MODE_UNCONFIRMED = '실행 권한 모드를 확인할 수 없어 이 AI에서 작업을 시작하지 않았습니다.'
 
 
 def engine_transport(store, engine_id):
-    """``'acp'`` when the owner chose the ACP adapter for this engine, else ``'cli'`` (the default) (#1475)."""
+    """This engine's transport (#1475, #1554).
+
+    ``'cli'`` for an engine with no pinned ACP adapter, a stored ``cli`` or a store that cannot be
+    read (the choice is unknown, so the path that always existed); else ``'acp'``, stored or the default.
+    """
+    if engine_id not in ACP_ADAPTERS:
+        return 'cli'
     try:
         chosen = (store.config(ENGINE_TRANSPORT, {}) or {}).get(engine_id)
     except Exception:
         return 'cli'
-    return 'acp' if chosen == 'acp' and engine_id in ACP_ADAPTERS else 'cli'
+    return chosen if chosen in ENGINE_TRANSPORTS else DEFAULT_ENGINE_TRANSPORT
 
 
 def set_engine_transport(store, engine_id, transport):
-    """Record the owner's transport for one engine; ``'cli'`` removes the choice."""
+    """Record the owner's transport for one engine; each choice is kept, ``cli`` included (#1554)."""
     if engine_id not in ACP_ADAPTERS or transport not in ENGINE_TRANSPORTS:
         raise ValueError('transport')
     chosen = {key: value for key, value in (store.config(ENGINE_TRANSPORT, {}) or {}).items()
-              if key in ACP_ADAPTERS and value == 'acp' and key != engine_id}
-    if transport == 'acp':
-        chosen[engine_id] = 'acp'
+              if key in ACP_ADAPTERS and value in ENGINE_TRANSPORTS and key != engine_id}
+    chosen[engine_id] = transport
     store.put(ENGINE_TRANSPORT, chosen)
+
+
+class AcpFallback(Exception):
+    """#1554: an ACP adapter turn refused before any prompt was sent, for a cause of the adapter itself.
+
+    Not an ``ExecutionError``, so it never ends a Work: ``execute`` runs the same turn on the CLI path.
+    """
+
+    def __init__(self, reason, detail=''):
+        super().__init__(reason)
+        self.reason, self.detail = reason, detail
+
+
+def acp_fallback_reason(exc):
+    """#1554: why an ACP adapter turn's failure falls back to the CLI path, or None when it stands.
+
+    Only a failure with nothing sent toward the model (``NOT_LAUNCHED``) whose cause is the adapter:
+    it could not be provided or started, ended its connection before the prompt (``closed``), or its
+    identity or permission mode was not confirmed.  A stop, a spent time, a sign-in or usage failure,
+    and anything after the prompt or after a call it asked for keep their own failure (C8).
+    """
+    if (exc.meta or {}) != NOT_LAUNCHED:
+        return None
+    if exc.failure_class == 'isolation-unqualified' and exc.reason in (ACP_FALLBACK_IDENTITY, ACP_FALLBACK_MODE):
+        return exc.reason
+    if exc.failure_class == 'start-failed' or (exc.failure_class == 'engine-failed' and exc.reason == 'closed'):
+        return ACP_FALLBACK_UNAVAILABLE
+    return None
 
 
 def _reported(call, path):
@@ -195,9 +347,24 @@ def _reported(call, path):
     return None
 
 
+def _reported_key(call, path):
+    """Whether the agent reported ``path`` about a call at all, with any value (null included)."""
+    for source in (call, call.get('reported') if isinstance(call.get('reported'), dict) else {}):
+        value = source
+        for key in path[:-1]:
+            value = value.get(key) if isinstance(value, dict) else None
+        if isinstance(value, dict) and path[-1] in value:
+            return True
+    return False
+
+
 def acp_identified(rules, call, **names):
-    """Whether every ``(path, template)`` of ``rules`` matches what the agent reported about ``call``."""
-    return bool(rules) and all(_reported(call, path) == template.format(**names) for path, template in rules)
+    """Whether every ``(path, template)`` of ``rules`` matches what the agent reported about ``call``.
+
+    ``ACP_PRESENT`` as the template matches a reported key whatever its value.
+    """
+    return bool(rules) and all(_reported_key(call, path) if template is ACP_PRESENT
+                               else _reported(call, path) == template.format(**names) for path, template in rules)
 
 
 def acp_bridge_action(spec, call, offered):
@@ -219,6 +386,30 @@ def acp_error_status(spec, data):
                 if isinstance(status, int) and not isinstance(status, bool) and 100 <= status <= 599:
                     return status
     return None
+
+
+def acp_turn_failure(spec, meta):
+    """#1577: ``(status, text)`` of the failed turn an ACP adapter reported in its prompt result's ``_meta``, or None.
+
+    Only a failure of severity ``error`` ends the turn: a ``warning`` still attached is a retry the service
+    recovered from.  ``status`` is the HTTP status its category means (``turn_failure``), or None; ``text`` is the
+    adapter's own title and details.
+    """
+    if not spec.get('turn_failure'):
+        return None
+    path, statuses = spec['turn_failure']
+    failure = meta
+    for key in path:
+        failure = failure.get(key) if isinstance(failure, dict) else None
+    if not isinstance(failure, dict) or failure.get('severity') != 'error':
+        return None
+    category = failure.get('category')
+    actions = tuple(item for item in failure.get('actions') or () if isinstance(item, str)) if isinstance(
+        failure.get('actions'), list) else None
+    status = next((code for name, wanted, code in statuses
+                   if name == category and (wanted is None or wanted == actions)), None)
+    text = ' '.join(str(failure.get(key)) for key in ('title', 'details') if isinstance(failure.get(key), str) and failure[key])
+    return status, text
 
 
 def acp_adapter_identity(engine_id):
@@ -939,8 +1130,29 @@ _LIMIT_RESET = re.compile(r'(?:(?:try again|available again)\s+(?P<prep>at|in|on
                           r'\s+(?P<when>[^.\n]{1,80}?)(?:\.(?=\s|$)|\s*$)', re.I)
 
 
-def is_usage_limited(text):
-    return bool(_USAGE_LIMIT.search(text or ''))
+#: #1574: how Claude Code's own usage-limit messages begin, as the Claude Agent SDK publishes them
+#: (``USAGE_LIMIT_ERROR_PREFIXES``, sdk.d.ts of @anthropic-ai/claude-agent-sdk 0.3.333, the SDK the pinned
+#: claude-agent-acp 0.114.0 bundles and itself recognises a usage limit by, ``isSyntheticUsageLimitMessage``).
+#: Such a message may arrive with no error kind or status ("You've hit your weekly limit · resets Mon 9am",
+#: "You're out of usage credits"), so the CLI path's text and the adapter's error message (after the
+#: JSON-RPC "Internal error: " prefix) are read against the vendor's own list.
+CLAUDE_USAGE_LIMIT_PREFIXES = (
+    "You've hit your", "You've reached your", "You're out of usage credits",
+    'Your org is out of usage · add funds to continue', 'Your org is out of usage · contact your admin',
+    "Your seat type doesn't include usage credits", "Your seat type doesn't include usage",
+    'Your usage allocation has been disabled by your admin', "Your group's usage limit is set to $0",
+    'Fable 5 requires usage credits', "You're out of extra usage", "Your seat type doesn't include extra usage",
+)
+#: A prefix at the start of the text, of a line, or after a ``: `` label (the JSON-RPC error message's).
+_CLAUDE_USAGE_LIMIT = re.compile(r'(?:^|\n|: )(?:' + '|'.join(re.escape(prefix) for prefix in CLAUDE_USAGE_LIMIT_PREFIXES) + ')')
+#: The engines whose own published usage-limit messages are read beside ``_USAGE_LIMIT``.
+ENGINE_USAGE_LIMIT_MESSAGES = {'claude-code': _CLAUDE_USAGE_LIMIT}
+
+
+def is_usage_limited(text, engine_id=None):
+    text = text or ''
+    published = ENGINE_USAGE_LIMIT_MESSAGES.get(engine_id)
+    return bool(_USAGE_LIMIT.search(text) or (published is not None and published.search(text)))
 
 
 def limit_reset(text):
@@ -1041,7 +1253,7 @@ def classify_failure(engine_id, status, evidence):
             break
     if failure_class == 'engine-failed' and is_not_signed_in(evidence):
         failure_class, hint = 'auth', AUTH_HINT
-    elif failure_class == 'engine-failed' and is_usage_limited(evidence):
+    elif failure_class == 'engine-failed' and is_usage_limited(evidence, engine_id):
         # #873: the CLI reports its usage limit without a status.
         failure_class = 'usage-limit'
     if failure_class == 'usage-limit':
@@ -2801,9 +3013,9 @@ class BoundedExecutionAdapter:
         self.cloud = cloud
         self._stream_input = {}  # capability observations, never shared across binary identities
         # #1475: ``(store root, engine id) -> (command, args)`` of the engine's pinned ACP adapter
-        # (replaceable in tests).
-        from .acp_adapters import provide
-        self.acp_adapter = provide
+        # (replaceable in tests).  #1554: a Work never installs it; the first use starts a background install.
+        from .acp_adapters import provide_prepared
+        self.acp_adapter = provide_prepared
 
     def cloud_profile(self, engine_id, tools=None):
         """#211: the engine's cloud profile for one launch, or None on the subscription.
@@ -3253,6 +3465,7 @@ class BoundedExecutionAdapter:
 
         Production callers use peer_environment_scope so refreshes are persisted
         before temporary cleanup, including failures, cancellation and judgments.
+        The owner's own Work does not use a copy (``owner_codex_environment``, #1518).
         """
         env = self.environment(engine_id, binary, run_dir)
         if engine_id != 'codex':
@@ -3274,6 +3487,33 @@ class BoundedExecutionAdapter:
         except (OSError, ValueError):
             raise ExecutionError('Peer Work needs an owner-only Codex file login cache; no safe auth-only launch is available.',
                                  failure_class='isolation-unqualified', reason='peer-auth-only-home-unavailable') from None
+
+    def owner_codex_environment(self, engine_id, binary, run_dir):
+        """#1518: the owner's own Work on the Codex ACP adapter uses the owner's login itself, not a copy.
+
+        The turn keeps its own CODEX_HOME (its ``config.toml`` carries the bridge, #1485), where
+        ``auth.json`` and ``auth.lock`` are links to the owner's profile.  Codex's own login code
+        (codex-rs/login/src/auth, 0.172.0 as bundled by the pinned adapter) then treats the turn as
+        one more Codex process on that profile: it saves a refreshed login onto the link's target
+        (``resolve_auth_file``, atomic rename in the target's directory), serialises every
+        read-modify-write across processes with an exclusive lock on ``CODEX_HOME/auth.lock``
+        (``lock_for_write``), and before refreshing reloads the file and skips the refresh when
+        another process already refreshed it (guarded reload, ``compare_and_save``).  So a refresh
+        in the turn cannot spend the single-use refresh token another Codex process on the
+        profile holds, and the new login is in the owner's file the moment Codex saves it: a host
+        killed afterwards loses nothing.  As on the CLI path, Still reads no login bytes; the links go
+        when the turn's folder does.  Production uses ``owner_codex_environment_scope``.
+        """
+        env = self.environment(engine_id, binary, run_dir)
+        profile = Path(os.path.abspath(self._login_profile()))
+        if not (profile / 'auth.json').is_file():
+            raise ExecutionError(AUTH_HINT, failure_class='auth', reason='codex-login-file-missing')
+        home = Path(run_dir) / 'codex-auth'
+        home.mkdir(mode=0o700)
+        for name in ('auth.json', 'auth.lock'):
+            os.symlink(profile / name, home / name)
+        env['CODEX_HOME'] = str(home)
+        return env
 
     @staticmethod
     def _peer_auth_event(store_root, work_id, code):
@@ -3350,22 +3590,15 @@ class BoundedExecutionAdapter:
 
     @contextmanager
     def peer_environment_scope(self, engine_id, binary, run_dir, *, store_root=None, work_id=None, interrupted=None, deadline=None):
-        """#673 owner decision: serialize copy/run/write-back across peer workers and judgments."""
+        """#673 owner decision: serialize copy/run/write-back across peer workers and judgments.
+
+        The lock covers every copy's whole lifetime: a copy cannot see another copy's refresh,
+        so two copies used at once could both spend the same rotating refresh token.
+        """
         if engine_id != 'codex':
             yield self.peer_environment(engine_id, binary, run_dir)
             return
-        def stop_reason():
-            """#673: the Work's existing Stop/deadline also bounds lock acquisition."""
-            reason = interrupted() if interrupted else None
-            return reason or ('deadline_exceeded' if deadline is not None and time.monotonic() >= deadline else None)
-        while not _PEER_CODEX_AUTH_LOCK.acquire(timeout=STOP_POLL_SECONDS):
-            reason = stop_reason()
-            if reason:
-                raise interruption_error(reason)
-        try:
-            reason = stop_reason()
-            if reason:
-                raise interruption_error(reason)
+        with _peer_codex_auth_lock(interrupted, deadline):
             original = self._login_profile() / 'auth.json'
             try:
                 snapshot = self._read_peer_auth(original)
@@ -3377,8 +3610,19 @@ class BoundedExecutionAdapter:
                 yield env
             finally:
                 self._persist_peer_auth(original, Path(env['CODEX_HOME']) / 'auth.json', snapshot, store_root, work_id)
-        finally:
-            _PEER_CODEX_AUTH_LOCK.release()
+
+    @contextmanager
+    def owner_codex_environment_scope(self, engine_id, binary, run_dir, *, interrupted=None, deadline=None):
+        """#1518: ``owner_codex_environment`` held under the #673 lock for the whole turn.
+
+        Codex's own ``auth.lock`` coordinates the turn with every Codex process on the owner's
+        profile, but not with a peer copy: that has its own ``auth.lock`` and publishes a refresh
+        only when its scope ends.  So owner ACP turns and peer copies still run one at a time.
+        #1589: owner turns hold the lock shared, so they run beside each other (all on the owner's
+        own files, coordinated by Codex's ``auth.lock``) and only a peer copy excludes them.
+        """
+        with _peer_codex_auth_lock(interrupted, deadline, shared=True):
+            yield self.owner_codex_environment(engine_id, binary, run_dir)
 
     def cleanup_stale_turns(self):
         """Reuse bounded turn cleanup for #673 auth-only judgment directories too.
@@ -3864,14 +4108,34 @@ class BoundedExecutionAdapter:
         return content[:24_000]
 
     def execute(self, engine_id, prompt, tools, *, context=None, model=None, images=None, effort=None):
-        """Run one CLI turn; a failure before the CLI was launched carries ``NOT_LAUNCHED`` (#808)."""
+        """Run one CLI turn; a failure before the CLI was launched carries ``NOT_LAUNCHED`` (#808).
+
+        #1554: an ACP adapter turn refused before any prompt was sent, for a cause of the adapter itself
+        (``AcpFallback``), runs once more on the CLI path.  Its result, or its failure, carries
+        ``transport: 'cli'`` and the reason as ``transport_fallback``.
+        """
         launch = {'started': False}
+        fallback = None
         try:
-            return self._execute(engine_id, prompt, tools, launch, context=context, model=model, images=images,
-                                 effort=effort)
+            try:
+                return self._execute(engine_id, prompt, tools, launch, context=context, model=model, images=images,
+                                     effort=effort)
+            except AcpFallback as exc:
+                fallback = {'transport': 'cli', 'transport_fallback': exc.reason,
+                            **({'transport_fallback_detail': exc.detail} if exc.detail else {})}
+            LOG.warning('engine turn falls back engine=%s transport=cli reason=%s', engine_id, fallback['transport_fallback'])
+            watch = getattr(tools, 'stall_watch', None)
+            if isinstance(watch, StallWatch):
+                watch.acp_calls = None  # the CLI path's own stream is this turn's account
+            launch = {'started': False}
+            result = self._execute(engine_id, prompt, tools, launch, context=context, model=model, images=images,
+                                   effort=effort, transport='cli')
+            return replace(result, meta={**(result.meta or {}), **fallback})
         except ExecutionError as exc:
             if not launch['started'] and not exc.meta:
                 exc.meta = dict(NOT_LAUNCHED)
+            if fallback:
+                exc.meta = {**(exc.meta or {}), **fallback}
             raise
         finally:
             # #308 S2: a steer no result of this turn followed goes back to the finish guard (S1).
@@ -4049,8 +4313,17 @@ class BoundedExecutionAdapter:
         if adapter is not None:
             session_config = tuple((option, value) for option, value in ((adapter['model_option'], model),
                                                                          (adapter['effort_option'], effort)) if value)
+            session_meta = {}
             if adapter['instructions'] != 'config' and instructions:
-                session_meta = {adapter['instructions']: {'append': instructions}}
+                session_meta[adapter['instructions']] = {'append': instructions}
+            if adapter.get('builtin_tools'):
+                # #1521: the built-in tools the CLI path's ``--tools`` gives, nothing more.
+                *outer, last = adapter['builtin_tools']
+                place = session_meta
+                for key in outer:
+                    place = place.setdefault(key, {})
+                place[last] = [CLAUDE_NATIVE_SEARCH_TOOL] if native_search else []
+            session_meta = session_meta or None
             if adapter['bridge'] == 'config':
                 # The turn's own CODEX_HOME carries exactly the keys the CLI path passes as `-c`.
                 servers = ()
@@ -4132,7 +4405,11 @@ class BoundedExecutionAdapter:
             # turn that may use it; never a shell command, a file change or anything else.
             return bridge_action(call) is not None or (native_search and acp_identified(adapter['search_tool'], call))
 
+        #: #1554: whether the agent asked for any call; one asked before the prompt still means it acted.
+        asked = []
+
         def decide(call):
+            asked.append(True)
             allowed = allowed_call(call)
             if allowed is not True and call.get('id') is not None:
                 refused.add(call.get('id'))  # live, for the stall watch; the turn's own decisions settle it below
@@ -4140,14 +4417,16 @@ class BoundedExecutionAdapter:
         LOG.info('engine turn started engine=%s profile=%s transport=acp', engine_id, BOUNDED_PROFILE)
         launch['started'] = True
         try:
-            turn = acp_client.run_turn(binary, args, cwd=run_dir, env=env, prompt=prompt, servers=servers,
+            turn = acp_client.run_turn(binary, args, cwd=run_dir,
+                                       env={**env, **((adapter or {}).get('environment') or {})}, prompt=prompt, servers=servers,
                                        decide=decide,
                                        auth_method=spec['auth_method'] if adapter is None else None,
                                        timeout=max(1, turn_end - time.monotonic()),
                                        # #927: silence is bounded as on the other engines, whatever the Work's whole time.
                                        stopped=stopped, idle_timeout=MAX_TIMEOUT_SECONDS, on_tool=on_tool,
                                        **({'session_meta': session_meta, 'session_config': session_config,
-                                           'mode': adapter['mode'], 'agent': acp_adapter_identity(engine_id)}
+                                           'mode': adapter['mode'], 'agent': acp_adapter_identity(engine_id),
+                                           'client_meta': adapter.get('client_meta')}
                                           if adapter is not None else {}))
         except acp_client.AcpError as exc:
             LOG.warning('engine turn failed engine=%s class=%s', engine_id, exc.code)
@@ -4159,10 +4438,11 @@ class BoundedExecutionAdapter:
                 raise interruption_error(reason[0] if reason else 'stopped', {**elapsed(), **stalled}) from None
             if adapter is not None and exc.code in ('mode', 'identity'):
                 # #1475: a session whose permission mode was not confirmed (or that left it), or an
-                # adapter that is not the pinned one, runs no Work.
+                # adapter that is not the pinned one, runs no Work.  #1554: only a session that was sent no
+                # prompt and asked for no call counts as not launched, so only it may run on the CLI path.
                 raise ExecutionError(ACP_MODE_UNCONFIRMED, failure_class='isolation-unqualified',
                                      reason='acp-mode-unconfirmed' if exc.code == 'mode' else 'acp-adapter-identity',
-                                     meta=elapsed() if getattr(exc, 'prompted', False) else dict(NOT_LAUNCHED)) from None
+                                     meta=elapsed() if getattr(exc, 'prompted', False) or asked else dict(NOT_LAUNCHED)) from None
             if exc.code == 'idle':
                 raise ExecutionError(f'구독 엔진에서 {MAX_TIMEOUT_SECONDS}초 동안 진행 출력이 없어 실행과 그 하위 프로세스를 종료했습니다.',
                                      failure_class='timeout', meta=elapsed()) from None
@@ -4180,7 +4460,7 @@ class BoundedExecutionAdapter:
                 # #1475: the protocol's "authentication required", or an agent that reported itself
                 # signed out before it failed: the existing sign-in signal.
                 raise ExecutionError(AUTH_HINT, failure_class='auth', reason=exc.code,
-                                     meta=elapsed() if getattr(exc, 'prompted', False) else dict(NOT_LAUNCHED)) from None
+                                     meta=elapsed() if getattr(exc, 'prompted', False) or asked else dict(NOT_LAUNCHED)) from None
             # #1421: the agent's own error (its reported HTTP status and text) is classified as a CLI's is,
             # so a spent usage balance reaches the owner as a usage limit with the route to switch AI.
             reason = redact_reason(exc.detail) if exc.code == 'agent_error' else ''
@@ -4193,7 +4473,7 @@ class BoundedExecutionAdapter:
             if reason:
                 message += f' 엔진 응답: {reason}'
             raise ExecutionError(message, failure_class=failure_class, reason=reason or exc.code,
-                                 meta={**(elapsed() if adapter is None or getattr(exc, 'prompted', False) else dict(NOT_LAUNCHED)),
+                                 meta={**(elapsed() if adapter is None or getattr(exc, 'prompted', False) or asked else dict(NOT_LAUNCHED)),
                                        **({'http_status': status} if status is not None else {}),
                                        **({'limit_reset': limit_reset_phrase(reason)}
                                           if failure_class == 'usage-limit' and limit_reset_phrase(reason) else {})}) from None
@@ -4231,6 +4511,19 @@ class BoundedExecutionAdapter:
             if meta['native_searches']:
                 # #621: what the answer itself cites, kept apart from the reported results.
                 meta['cited_urls'] = cited_urls(turn.answer)
+        failed = acp_turn_failure(adapter, turn.meta) if adapter is not None else None
+        if failed is not None:
+            # #1577: the adapter reported the turn failed; whatever text it wrote is not an answer.  Classified as
+            # its JSON-RPC errors are (#1421), so a usage limit reaches the owner as one and rests the subscription.
+            status, text = failed
+            reason = redact_reason(text)
+            failure_class, hint = classify_failure(engine_id, status, reason)
+            LOG.warning('engine turn failed engine=%s class=%s', engine_id, failure_class)
+            raise ExecutionError((hint or '구독 엔진 실행이 실패했습니다.') + (f' 엔진 응답: {reason}' if reason else ''),
+                                 failure_class=failure_class, reason=reason or 'turn-failed',
+                                 meta={**meta, **({'http_status': status} if status is not None else {}),
+                                       **({'limit_reset': limit_reset_phrase(reason)}
+                                          if failure_class == 'usage-limit' and limit_reset_phrase(reason) else {})})
         # The answer is what the engine wrote after its last tool activity (all of its text when it
         # used no tool).  Narration from before a tool call is never presented as the result.
         content = turn.answer.strip()[:24_000]
@@ -4247,8 +4540,10 @@ class BoundedExecutionAdapter:
 
         The same isolated home and login as the CLI path, through the same code: Claude Code gets the
         stored token as ``CLAUDE_CODE_OAUTH_TOKEN`` in the turn's own HOME (``environment``); Codex
-        gets only a copy of its login file in a temporary CODEX_HOME, written back under the lock
-        (``peer_environment_scope``, #673).  Nothing else is read.  The same bridge, offered tools,
+        gets links to the owner's own login file and its lock in a temporary CODEX_HOME, under the
+        #673 lock that peer copies take (``owner_codex_environment_scope``, #1518).  Nothing else is
+        read.  As on the CLI path, Codex refreshes a login that is due itself, on the owner's profile
+        (#1515).  The same bridge, offered tools,
         stop, work-mode stop and stall watch (#1430) as the CLI path.
         """
         from .acp_adapters import AdapterUnavailable
@@ -4259,7 +4554,8 @@ class BoundedExecutionAdapter:
             # #208: work mode turned on mid-turn ends a turn that may search, as on the other engines.
             interrupted = work_mode_interrupt(getattr(tools.capabilities, 'store', None), interrupted)
         try:
-            # A first install runs inside this Work: its Stop and its time end it, with every install process.
+            # #1554: the default provider installs nothing here (a first install runs in the background and
+            # this turn takes the CLI path); a provider that does install is bounded by this Work's Stop and time.
             command = self.acp_adapter(tools.capabilities.store.root, engine_id, deadline=turn_end,
                                        interrupted=interrupted if callable(interrupted) else None)
         except AdapterUnavailable as exc:
@@ -4267,31 +4563,43 @@ class BoundedExecutionAdapter:
             if exc.code == 'stopped':
                 found = interrupted() if callable(interrupted) else None
                 raise interruption_error(found or 'stopped', dict(NOT_LAUNCHED)) from None
-            raise ExecutionError('구독 엔진의 ACP 어댑터를 준비하지 못해 실행하지 않았습니다.', failure_class='start-failed',
-                                 reason=exc.code, meta=dict(NOT_LAUNCHED)) from None
+            if exc.code == 'deadline_exceeded':
+                # The Work's time is spent: the CLI path would have none either.
+                raise ExecutionError('구독 엔진의 ACP 어댑터를 준비하지 못해 실행하지 않았습니다.', failure_class='start-failed',
+                                     reason=exc.code, meta=dict(NOT_LAUNCHED)) from None
+            # #1554: nothing ran; the turn runs on the CLI path instead.
+            raise AcpFallback(ACP_FALLBACK_UNAVAILABLE, exc.code) from None
         if engine_id == 'codex':
             deadline = time.monotonic() + budget.remaining() if work_bounded else None
             try:
-                env = auth_scope.enter_context(self.peer_environment_scope(
-                    engine_id, binary, run_dir, store_root=tools.capabilities.store.root, work_id=tools.capabilities.job_id,
-                    interrupted=interrupted, deadline=deadline))
+                env = auth_scope.enter_context(self.owner_codex_environment_scope(
+                    engine_id, binary, run_dir, interrupted=interrupted, deadline=deadline))
             except ExecutionError as exc:
                 # Refused before anything was launched: no input was sent.
                 raise ExecutionError(str(exc), failure_class=exc.failure_class, reason=exc.reason,
                                      meta={**(exc.meta or {}), **NOT_LAUNCHED}) from None
         env = {**env, 'PATH': str(Path(command[0]).parent) + ':' + env['PATH']}
         watch = getattr(tools, 'stall_watch', None)
-        return self._acp_turn(engine_id, binary, prompt, run_dir, env, config, offered, turn_end, work_bounded,
-                              interrupted, model, effort, launch, native_search=native_search,
-                              observed=getattr(tools, 'native_search_observed', None),
-                              progress=getattr(tools, 'progress', None), adapter=ACP_ADAPTERS[engine_id],
-                              command=command, instructions=instructions,
-                              watch=watch if isinstance(watch, StallWatch) else None,
-                              tool_timeout=bridge_tool_timeout(offered, timeout),
-                              barrier=getattr(tools, 'native_intake_barrier', None),
-                              digest=getattr(tools, 'connector_input_digest', None))
+        try:
+            return self._acp_turn(engine_id, binary, prompt, run_dir, env, config, offered, turn_end, work_bounded,
+                                  interrupted, model, effort, launch, native_search=native_search,
+                                  observed=getattr(tools, 'native_search_observed', None),
+                                  progress=getattr(tools, 'progress', None), adapter=ACP_ADAPTERS[engine_id],
+                                  command=command, instructions=instructions,
+                                  watch=watch if isinstance(watch, StallWatch) else None,
+                                  tool_timeout=bridge_tool_timeout(offered, timeout),
+                                  barrier=getattr(tools, 'native_intake_barrier', None),
+                                  digest=getattr(tools, 'connector_input_digest', None))
+        except ExecutionError as exc:
+            # #1554: an adapter that did not start, or whose identity or permission mode was not confirmed,
+            # before any prompt: the turn runs on the CLI path instead.  Anything else stands (C8).
+            reason = acp_fallback_reason(exc)
+            if reason is None:
+                raise
+            raise AcpFallback(reason, '' if exc.reason == reason else str(exc.reason or '')) from None
 
-    def _execute(self, engine_id, prompt, tools, launch, *, context=None, model=None, images=None, effort=None):
+    def _execute(self, engine_id, prompt, tools, launch, *, context=None, model=None, images=None, effort=None,
+                 transport=None):
         instructions = ''
         if context and engine_id in ('claude-code', 'codex'):
             # Standing instructions use each CLI's supported instruction channel;
@@ -4368,9 +4676,10 @@ class BoundedExecutionAdapter:
             cloud = self.cloud_profile(engine_id, tools)
             # #308 S2: a Claude Code turn outside the strict profile is a stream-json session; the
             # owner's steers reach it on stdin, so its bridge leaves them off tool results.
-            # #1475: the owner chose this CLI's pinned ACP adapter.  It runs a trusted-local subscription turn
-            # with text input and no owner AI connections; any other turn of this CLI keeps its CLI path.
-            acp = (engine_id in ACP_ADAPTERS and getattr(tools, 'engine_transport', None) == 'acp'
+            # #1475: this CLI's pinned ACP adapter (#1554: the default).  It runs a trusted-local subscription turn
+            # with text input and no owner AI connections; any other turn of this CLI keeps its CLI path, and
+            # so does a turn that fell back (``transport='cli'``).
+            acp = (engine_id in ACP_ADAPTERS and transport != 'cli' and getattr(tools, 'engine_transport', None) == 'acp'
                    and profile == BOUNDED_PROFILE and not peer_work and cloud is None and not image_paths
                    and not getattr(tools, 'ai_connections', False))
             session_route = engine_id == 'claude-code' and profile != STRICT_PROFILE and not acp
