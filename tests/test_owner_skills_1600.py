@@ -176,14 +176,50 @@ def test_outside_text_copied_into_a_method_is_refused_and_a_restatement_is_kept(
         'the owner sees that the skill came from a Work that read outside content'
 
 
-def test_text_the_work_read_in_this_process_counts_too(store):
+def test_a_peer_agents_reply_cannot_be_saved_verbatim(store):
+    """The real a2a_message path: a peer reply keeps no read row, yet its text is compared too."""
     save(store, 'w0')
     work = job(store)
-    tools = caps(store, work)
-    tools.evidence.append({'tool': 'a2a_message', 'result': {'reply': OUTSIDE}})
+    tools = caps(store, work, a2a=lambda args: {'reply': OUTSIDE, 'peer_id': args['peer_id']})
+    tools.execute('a2a_message', {'peer_id': 'peer-1', 'message': 'How should I compare offers?'})
+    assert store.outside_content_sources(work), 'Still marked the reply as outside content'
     with pytest.raises(runtime.ToolError) as raised:
-        tools.execute('skill_save', {'name': 'x', 'description': 'd', 'method': OUTSIDE})
+        tools.execute('skill_save', {'name': 'x', 'description': 'd', 'method': 'Do this. ' + OUTSIDE})
     assert raised.value.code == 'copied_outside_text'
+
+
+def test_a_later_work_that_loads_an_owner_skill_is_marked_as_having_read_outside_content(store):
+    save(store, 'w0')
+    work = job(store)
+    caps(store, work).execute('skill_load', {'skill': f'{OWNER_PACKAGE}/compare-offers'})
+    assert store.outside_content_sources(work), 'skill text is never the owner typing (#744 default marking)'
+
+
+def test_a_continuation_that_reaches_the_outcome_never_saves_the_failed_works_skill(store):
+    """#764 inheritance is for code-run libraries the continuation imports, not for owner skills."""
+    library = ProcedureLibrary(store)
+    OwnerSkills(store).propose('w-origin', 'compare-offers', 'Compare offers.', METHOD)
+    library.propose('w-origin', 'set-a', 'def f():\n    return 1\n', [{'name': 'f', 'signature': '()', 'doc': ''}])
+    with patch('personal_agent.procedures.continued_work', return_value='w-origin'):
+        saved = library.settle('w-run', True)
+    assert [row['slot'] for row in saved] == ['set-a']
+    assert OwnerSkills(store).version('compare-offers') is None
+
+
+def test_adding_a_bare_name_never_targets_an_owner_skill(tmp_path):
+    from personal_agent.quickstart_service import AgentService
+    store = QuickStore(tmp_path / 'state')
+    service = AgentService(store)
+    with patch('personal_agent.skills.reference_skills', return_value=[]):
+        save(store, 'w0', name='pdf')
+        OwnerSkills(store).set_off('pdf', True)
+        with patch.object(SkillLibrary, 'candidate_source', side_effect=SkillError('fetched', 'source_unavailable')) as fetch:
+            with pytest.raises(SkillError):
+                service.skill_setting_value('add', 'pdf')
+        fetch.assert_called_once()
+        assert service.skill_setting_value('add', 'owner/pdf') == f'{OWNER_PACKAGE}/pdf'
+        service.apply_skill_setting('add', 'owner/pdf')
+    assert 'pdf' not in OwnerSkills(store).off()
 
 
 def test_copied_run_needs_the_whole_run():

@@ -2221,6 +2221,28 @@ def outside_result_source(action,name,args,*,dispatched_error=False):
  source.update({key:args[key] for key in ('url','slot','root_id','path','agent_id','peer_id') if isinstance(args,dict) and key in args})
  return source
 
+#: #1600: characters of this process's outside results kept for the owner-skill copy check.
+OUTSIDE_TEXT_CHARS=2_000_000
+
+def result_strings(value):
+ """Every string inside a tool result (dicts, lists and tuples walked)."""
+ if isinstance(value,str):yield value
+ elif isinstance(value,dict):
+  for item in value.values():yield from result_strings(item)
+ elif isinstance(value,(list,tuple)):
+  for item in value:yield from result_strings(item)
+
+def keep_outside_text(capabilities,result):
+ """#1600: the text of a result Still marked as outside content, kept in this process (bounded, oldest first out).
+
+ Whatever the tool (a page, a mail, a package tool, a peer agent or specialist reply), so
+ ``skill_save`` can refuse a method that copies it (C17 case 3).
+ """
+ kept=getattr(capabilities,'_outside_texts',None)
+ if not isinstance(kept,list):return
+ kept.extend(text for text in result_strings(result) if text)
+ while len(kept)>1 and sum(map(len,kept))>OUTSIDE_TEXT_CHARS:kept.pop(0)
+
 def record_outside_result(execute):
  """Persist intake before results OR dispatched errors leave either worker route."""
  def recorded(self,name,args):
@@ -2230,9 +2252,11 @@ def record_outside_result(execute):
    # Still's pre-dispatch refusals carry no outside content.
    if not ran_field(exc):
     self.store.mark_outside_content(self.job_id,outside_result_source(action,name,args,dispatched_error=True))
+    keep_outside_text(self,str(exc))
    raise
   if not isinstance(result,_HostOnlyResult) and (source:=outside_result_source(action,name,args)):
    self.store.mark_outside_content(self.job_id,source)
+   keep_outside_text(self,result)
   # The CLI facade forwards relay calls before execute, so only the service
   # enters this wrapper for them.
   # A stand-in Capabilities (tests, the peer facade) without the read-result channel keeps nothing.
@@ -4406,6 +4430,8 @@ class Capabilities:
   # #1184: each cached view carries its own durable row id, if any.
   self._browser_pages={}
   self._read_results_lock=threading.RLock()
+  # #1600: this process's outside result texts (``keep_outside_text``), compared by ``skill_save``.
+  self._outside_texts=[]
   # The start-of-attempt snapshot may include rows in this same Work ledger epoch.
   earlier_read_rows=() if delegated else earlier_read_rows
   self._read_result_watermark=earlier_read_rows[0]['id'] if earlier_read_rows else 0
@@ -4772,14 +4798,10 @@ class Capabilities:
   try:texts+=[str(row.get('excerpt') or '') for row in self.store.read_results(self.job_id)]
   except Exception:pass
   with self._read_results_lock:texts+=[text for _created,_title,text,_rows in self._browser_pages.values()]
-  def strings(value):
-   if isinstance(value,str):yield value
-   elif isinstance(value,dict):
-    for item in value.values():yield from strings(item)
-   elif isinstance(value,(list,tuple)):
-    for item in value:yield from strings(item)
   texts+=[text for item in list(self.evidence) if isinstance(item,dict) and item.get('tool') not in SKILL_ACTIONS
-          for text in strings(item.get('result'))]
+          for text in result_strings(item.get('result'))]
+  # Every result Still marked as outside content in this process (peer replies, package tools, specialists).
+  texts+=list(self._outside_texts)
   try:outside=self.store.outside_content_sources(self.job_id)
   except Exception:outside=[]
   return OwnerSkills(self.store).propose(self.job_id,args.get('name'),self.secret_masked(args.get('description')),

@@ -4571,8 +4571,9 @@ class AgentService:
         library = self.skill_library()
         if setting == 'remove':
             return library.resolve(value)
-        if name := library.owner_skill(value):
-            # #1600: adding an owner skill back switches it on again (nothing is fetched).
+        if str(value or '').strip().lower().startswith('owner/') and (name := library.owner_skill(value)):
+            # #1600: adding an owner skill back switches it on again (nothing is fetched); only its full
+            # id names it, so a reference skill added by its bare name (#963) is never mistaken for it.
             from .owner_skills import OwnerSkills, skill_id
             if name not in OwnerSkills(self.store).off():
                 raise SkillError(msg('quickstart_service.skill_already_installed', skill_id=skill_id(name)), 'already_installed')

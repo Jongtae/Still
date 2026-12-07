@@ -231,7 +231,9 @@ class ProcedureLibrary:
                 own = {row['slot'] for row in candidates}
                 for slot in [row['slot'] for row in db.execute("SELECT DISTINCT slot FROM procedure_versions "
                                                                "WHERE state=? AND work_id=?", (CANDIDATE, origin))]:
-                    inherited = None if slot in own else self._inherited(db, slot, work_id, self.current(slot, db))
+                    # #1600: an owner skill is never used by the continuation (only current versions are
+                    # offered), so its candidate is saved only by the outcome of the Work that wrote it.
+                    inherited = None if slot in own or slot.startswith(SKILL_PREFIX) else self._inherited(db, slot, work_id, self.current(slot, db))
                     if inherited:
                         candidates.append(inherited)
             for candidate in candidates:
