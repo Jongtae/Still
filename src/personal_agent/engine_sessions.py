@@ -127,18 +127,24 @@ def for_work(store, job, preparations):
 
 
 def resume_prompt(context):
-    """The prompt of a resumed wake: only what is new since the session's last turn.
+    """Render the per-turn sections of a resumed wake in turn-prompt order.
 
-    The session already holds the standing instructions, the conversation it started from and its own earlier
-    turns; the wake brings the current context (time) and the current request (this run's goal, run facts,
-    line input and any owner correction), nothing rebuilt.
+    The session already holds the standing instructions, conversation, profile, and skills.
     """
-    from .agent_runtime import current_context_section
+    from .agent_runtime import (
+        attachments_section,
+        brief_section,
+        current_context_section,
+        prepared_section,
+        surface_section,
+    )
     parts = ['# New wake of the same standing work\nThis is a new scheduled run of the work you set up earlier in '
              'this session. Use the facts below; earlier turns of this session are your own history. Authority, '
              'payment and budgets for this run are decided by Still for this run only.']
-    if context.get('current_context'):
-        parts.append(current_context_section(context))
+    for section in (current_context_section, prepared_section, brief_section, attachments_section, surface_section):
+        rendered = section(context)
+        if rendered:
+            parts.append(rendered)
     parts.append('# Current request\n' + context['request'])
     return '\n\n'.join(parts)
 

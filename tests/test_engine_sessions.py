@@ -88,10 +88,27 @@ class RecordTests(Base):
             es.claude_session_argv([*argv, '--no-session-persistence'], sid, resume=True)
 
     def test_resume_prompt_carries_only_new_facts(self):
-        text = es.resume_prompt({'request': 'run 3 of the watch', 'conversation': [{'role': 'user', 'content': 'OLD'}],
-                                 'profile': 'PROFILE', 'instructions': 'INSTR'})
-        self.assertIn('run 3 of the watch', text)
-        for old in ('OLD', 'PROFILE', 'INSTR'):
+        context = {
+            'request': 'run 3 of the watch',
+            'conversation': [{'role': 'user', 'content': 'OLD'}],
+            'profile': 'PROFILE',
+            'instructions': 'INSTR',
+            'skills': 'SKILLS',
+            'current_context': 'Local time is 09:00.',
+            'prepared': 'The previous report is ready.',
+            'brief': 'Include the timestamp of the latest update.',
+            'attachments': '1 document.',
+            'surface': 'slack',
+        }
+        text = es.resume_prompt(context)
+        self.assertTrue(text.startswith('# New wake of the same standing work\n'))
+        expected = (context['current_context'], context['prepared'], context['brief'], context['attachments'],
+                    'In their paired Slack direct message.', '# Current request\n' + context['request'])
+        for section in expected:
+            self.assertIn(section, text)
+        positions = [text.index(section) for section in expected]
+        self.assertEqual(positions, sorted(positions))
+        for old in ('OLD', 'PROFILE', 'INSTR', 'SKILLS'):
             self.assertNotIn(old, text)
 
 

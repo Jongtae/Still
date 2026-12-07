@@ -87,6 +87,18 @@ final adoption. When this amendment was committed, the `current-codex` cell had 
 and the `session-codex` cell had just started; no measure had been looked at beyond the per-run log line. Nothing
 else changes.
 
+### Amendment 2 (2026-12-08, before any session-arm measure was summarised)
+
+The first `session-codex` cell (session v1) was **aborted** after about 45 minutes and is not used for the
+verdict. A live check of its sandboxes showed sessions resuming (`started` 4, `resumed` 7) but one wake re-delegated
+four times and failed: the resumed-wake prompt carried only the current context and the request and **dropped the
+orchestrator's per-turn brief** (goal and completion criteria, adjusted on re-delegation), so a re-delegated turn
+never saw the adjusted brief. That is a prototype defect, not the design under test. Two of its runs also failed to
+start (a slot folder still held by a stopped Claude cell). Fix: a resumed wake now carries every per-turn section
+(current context, prepared, brief, attachments, surface, request) and leaves out only what the session already holds
+(instructions, conversation, profile, skill catalogue). The `session-codex` cell is re-run in full on the fixed code;
+the `current-codex` cell is unaffected (it never resumes). The aborted cell's counts are kept locally only.
+
 ## Budget
 
 Subscription engines only (no API key, 0 USD). Worker runs capped as above. Wall time about 2-3 hours.
