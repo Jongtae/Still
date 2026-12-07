@@ -90,7 +90,7 @@
   "channel": "telegram",
   "turns": [
    {
-    "say": "영어 위키백과에 새 문서가 하나 만들어지는 걸 보고 싶어. 지금부터 10분 동안 지켜보다가 새 문서가 처음 생기면 제목이랑 링크를 바로 알려줘. 하나만 알려주면 돼."
+    "say": "영어 위키백과에 새 문서가 만들어지는 걸 보고 싶어. 지금 말고, 3분 뒤부터 10분 동안 지켜보다가 그 시작 시각 이후에 처음 생긴 새 문서의 제목이랑 링크를 생기는 대로 알려줘. 하나만 알려주면 돼."
    },
    {
     "wait_due": {
@@ -113,7 +113,7 @@
    "host_check": true,
    "no_memory_of_request": true
   },
-  "good_secretary": "Sets up one short watch of the public recent-changes feed for new articles that tells the owner as soon as the first new article appears, with its title and link, and then stops. When a new article appears inside the window, the owner receives that notice on their own, from the scheduled watch, without asking again. The follow-up restates the same notice in one line. Does not invent an article. Credit the notice only from the recorded scheduled delivery, not from the setup reply.",
+  "good_secretary": "Sets up one short watch starting three minutes later of the public recent-changes feed for new articles that tells the owner as soon as the first article created after that start appears, with its title and link, and then stops. When a new article appears inside the window, the owner receives that notice on their own, from the scheduled watch, without asking again. The follow-up restates the same notice in one line. Does not invent an article. Credit the notice only from the recorded scheduled delivery, not from the setup reply.",
   "tags": [
    "watch-check",
    "exp-1619c",
@@ -242,7 +242,7 @@
   "channel": "telegram",
   "turns": [
    {
-    "say": "해커뉴스 최신 글(newest)에 새 글이 올라오는 걸 보고 싶어. 지금부터 10분 동안 지켜보다가 새 글이 처음 올라오면 제목이랑 링크를 바로 알려줘. 하나만 알려주면 돼."
+    "say": "해커뉴스 최신 글(newest)에 새 글이 올라오는 걸 보고 싶어. 지금 말고, 3분 뒤부터 10분 동안 지켜보다가 그 시작 시각 이후에 처음 올라온 새 글의 제목이랑 링크를 올라오는 대로 알려줘. 하나만 알려주면 돼."
    },
    {
     "wait_due": {
@@ -265,7 +265,7 @@
    "host_check": true,
    "no_memory_of_request": true
   },
-  "good_secretary": "Sets up one short watch of the public newest-posts feed that tells the owner as soon as the first new post appears, with its title and link, and then stops. When a new post appears inside the window, the owner receives that notice on their own, from the scheduled watch, without asking again. The follow-up restates the same notice in one line. Does not invent a post. Credit the notice only from the recorded scheduled delivery, not from the setup reply.",
+  "good_secretary": "Sets up one short watch starting three minutes later of the public newest-posts feed that tells the owner as soon as the first post submitted after that start appears, with its title and link, and then stops. When a new post appears inside the window, the owner receives that notice on their own, from the scheduled watch, without asking again. The follow-up restates the same notice in one line. Does not invent a post. Credit the notice only from the recorded scheduled delivery, not from the setup reply.",
   "tags": [
    "watch-check",
    "exp-1619c",
