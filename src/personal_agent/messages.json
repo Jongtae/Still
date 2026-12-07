@@ -12149,10 +12149,10 @@
   "zh": "此事已没有待运行的工作。这是最后一次汇报，之后不再有定期汇报。请先说明受托事项如何结束（最后的结果以及已送达主人的内容），并说明不再汇报；不要提下一次定期汇报的时间。"
  },
  "lines.account_pieces": {
-  "ko": "지난 보고 이후 이 일의 조각이 {count}번 실행됐어요: 전달 {delivered}, 보관 {kept}, 실패 {failed}, 진행 중 {open}. 이 숫자를 보고에 포함하세요.",
-  "en": "Since the last account, {count} pieces of this work ran: {delivered} delivered, {kept} kept, {failed} failed, {open} still open. Include these counts in the account.",
-  "ja": "前回の報告以降、この仕事の回が{count}回実行されました: 伝達 {delivered}、保管 {kept}、失敗 {failed}、進行中 {open}。この数を報告に含めてください。",
-  "zh": "自上次汇报以来，此事的分步运行了{count}次：已送达 {delivered}，已保存 {kept}，失败 {failed}，仍在进行 {open}。请在汇报中写明这些数字。"
+  "ko": "지난 보고 이후 이 일의 조각이 {count}번 실행됐어요: 전달 {delivered}, 보관 {kept}, 실패 {failed}, 진행 중 {open}. 이 숫자는 조각 실행만 센 것이고 이 일의 다른 정기 실행은 들어 있지 않아요. 보고에서는 숫자를 옮기지 말고 조각들이 무엇을 냈는지 소유자가 쓰는 말로 전하세요.",
+  "en": "Since the last account, {count} pieces of this work ran: {delivered} delivered, {kept} kept, {failed} failed, {open} still open. These counts cover the line's pieces only, not its other scheduled runs. In the account, tell what came of the pieces in the owner's terms instead of quoting the counts.",
+  "ja": "前回の報告以降、この仕事の回が{count}回実行されました: 伝達 {delivered}、保管 {kept}、失敗 {failed}、進行中 {open}。この数は回の実行だけを数えたもので、この仕事のほかの定期実行は含みません。報告では数をそのまま書かず、各回が何を生んだかをオーナーの言葉で伝えてください。",
+  "zh": "自上次汇报以来，此事的分步运行了{count}次：已送达 {delivered}，已保存 {kept}，失败 {failed}，仍在进行 {open}。这些数字只统计分步运行，不包括此事的其他定期运行。汇报中不要照抄这些数字，而是用主人的话说明各分步带来了什么。"
  },
  "lines.account_next_piece": {
   "ko": "다음 조각은 {at}에 예정돼 있어요.",

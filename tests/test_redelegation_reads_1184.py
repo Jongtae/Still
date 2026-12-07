@@ -93,6 +93,11 @@ class ReplacementBriefTests(Harness):
         brief = following['context']['brief']
         self.assertIn('Still host note: Records from earlier attempts', brief)
         self.assertIn("The owner's message takes precedence.", brief)
+        # #1544: the earlier reads are this Work's own and may be reported as checked now; the draft was never shown.
+        self.assertIn('These attempts are this same Work', brief)
+        self.assertIn('report it as checked now', brief)
+        self.assertIn('Previous draft (model-stated, not yet shown to the owner)', brief)
+        self.assertNotIn('unsent', brief)
         self.assertIn(gap, brief)
         self.assertIn(f'{draft_detail} [redacted]', brief)
         self.assertNotIn(OPENAI_KEY, brief)
