@@ -36,6 +36,8 @@ CHANNEL = 'replay'
 #: The code of a call a replay refused; the tool event status is ``withheld``.
 WITHHELD_CODE = 'replay_withheld'
 WITHHELD_STATUS = 'withheld'
+#: A recorded effect that changed something outside Still (a connector or API call), so the Work is not replayed.
+CHANGED_EFFECTS = frozenset({'mutate', 'payment'})
 EVENT_TOOL = 'replay'
 
 #: Host reads that still reach the owner or leave a file: refused in a replay.
@@ -312,6 +314,11 @@ class OwnerReplay:
             detail = _loads(event['detail'], {})
             action = detail.get('host_action') or event['tool']
             if detail.get('declared_effect') in ('mutate', 'payment'):
+                return None
+            # #1601 review: a change recorded outside the write tools: a code run's sent requests
+            # (``effects``) and a connector call's effect (on the record or its evidence).
+            evidence = detail.get('evidence') if isinstance(detail.get('evidence'), dict) else {}
+            if evidence.get('effects') or CHANGED_EFFECTS & {detail.get('effect'), evidence.get('effect')}:
                 return None
             if event['tool'] == 'forget_record':
                 return None   # the owner managing what Still keeps (#380)

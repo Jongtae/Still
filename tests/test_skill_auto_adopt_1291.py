@@ -189,6 +189,8 @@ class AutoAdopt(_Case):
         library = SkillLibrary(self.store, transport=self.github, work_id=replayed)
         self.assertEqual(library.adoptable(), [])
         self.assertIsNone(library.binding())
+        # The never-switched default still lets it read the owner's existing skills.
+        self.assertTrue(library.adoption_open())
         offered = self.library.adoptable()[0]
         with self.assertRaises(Exception):
             library.adopt(offered)

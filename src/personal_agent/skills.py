@@ -567,12 +567,8 @@ class SkillLibrary:
     def adoption_open(self):
         """Whether a Work may add a reference skill on its own: skills on, or never switched (the default).
 
-        An owner who switched skills off is never overridden (C16 #974).  #1601 review: a replay
-        Work never adds one: adding installs a package and may switch skills on, an owner-state
-        change a replay must not make, and both arms must compare against the same catalogue.
+        An owner who switched skills off is never overridden (C16 #974).
         """
-        if self._serves_replay():
-            return False
         settings = self._settings()
         return settings is not None and settings.get('enabled', True) is True
 
@@ -589,6 +585,11 @@ class SkillLibrary:
     def adoptable(self):
         """Pinned reference skills not installed, not declined and not shadowing a bundled one (#1291)."""
         if not self.adoption_open():
+            return []
+        if self._serves_replay():
+            # #1601 review: a replay Work never adds one: adding installs a package and may switch skills
+            # on, an owner-state change a replay must not make, and both arms must see the same catalogue.
+            # The owner's existing skills stay loadable as for any Work.
             return []
         taken = {manifest['id'] for manifest in self.installed()} | {entry['name'] for entry in self.bundled()} | self.declined()
         return [{'skill': f"{row['name']}/{row['name']}", 'package': row['name'], 'name': row['name'],

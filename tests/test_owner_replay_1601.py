@@ -299,6 +299,22 @@ def test_a_skill_whose_own_work_wrote_still_gets_a_done_guard(store):
     assert [item['id'] for item in sources['kept']] == [k1]
 
 
+def test_a_work_whose_code_run_or_connector_changed_something_is_never_selected(store):
+    # #1601 review: changes recorded outside the write tools also make a Work ineligible.
+    m1, m2, k1 = world(store)
+    sent = past(store, 'update my sheet', 'c', correction='wrong row',
+                events=[('code_run', 'succeeded', {'host_action': 'code_run',
+                                                    'evidence': {'effects': [{'method': 'POST', 'host': 'h', 'path': '/p'}]}})])
+    changed = past(store, 'move the card', 'k', correction='other card',
+                   events=[('connector_read', 'succeeded', {'host_action': 'connector_read', 'effect': 'mutate'})])
+    allowed = past(store, 'archive it', 'a', correction='not that',
+                   events=[('connector_permission', 'authorized', {'evidence': {'decision': 'allow', 'effect': 'mutate'}})])
+    read = past(store, 'read the card', 'r', correction='the other one',
+                events=[('connector_read', 'succeeded', {'host_action': 'connector_read', 'effect': 'none'})])
+    rp, candidate = lesson_candidate(store, [sent, changed, allowed, read, m1])
+    assert [item['id'] for item in rp.sources(candidate)['misses']] == [read, m1]
+
+
 def test_a_forgotten_or_not_owner_typed_work_is_never_selected(store):
     m1, m2, k1 = world(store)
     bare = store.enqueue('compare offers', 'bare-api')
@@ -469,6 +485,9 @@ def test_only_the_candidate_arm_reads_the_held_lesson_and_skill_from_its_first_s
     assert OwnerSkills(store, work_id=rb).entries() == [] and OwnerSkills(store).entries() == []
     entry = OwnerSkills(store, work_id=rc).entries()[0]
     assert OwnerSkills(store, work_id=rc).read(entry).endswith(METHOD + '\n')
+    # #1601 review: with skills never switched (the default) the replay's library still lists it.
+    from personal_agent.skills import SkillLibrary
+    assert [item['name'] for item in SkillLibrary(store, work_id=rc).loadable() if item['package'] == 'owner'] == ['compare-offers']
 
 
 def test_a_replay_brief_reads_the_conversation_as_it_stood_before_the_repeated_request(store):
