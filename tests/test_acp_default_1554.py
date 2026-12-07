@@ -304,21 +304,33 @@ class WorkNotice(AcpAdapterWork):
         self.assertEqual(self.store.config(ENGINE_TRANSPORT_FALLBACK), {'codex': ACP_FALLBACK_UNAVAILABLE})
         self.assertEqual(self.store.job(self.work('once more', 'preparing-3'))['response'], CLI_ANSWER, 'told once')
 
-    def test_start_installs_the_adapters_in_the_background_only_for_a_main_ai_over_acp(self):
-        """#1566: the install starts when Still starts, not on the first Work's turn."""
+    def test_start_installs_the_adapters_in_the_background_only_for_an_engine_over_acp(self):
+        """#1566: the install starts when Still starts, not on the first Work's turn; #1572: workers count."""
         started = []
+        main_ai = self.service.main_ai
+
+        def prepare():
+            return main_ai.prepare_acp_adapters(prepare=lambda root: started.append(root) or True)
+        engines = self.service.subscription_engines
         with patch.object(acp_adapters, 'ready', return_value=False):
-            self.assertTrue(self.service.main_ai.prepare_acp_adapters(prepare=lambda root: started.append(root) or True))
-            self.assertEqual(started, [self.store.root])
-            set_engine_transport(self.store, 'codex', 'cli')
-            self.assertFalse(self.service.main_ai.prepare_acp_adapters(prepare=lambda root: started.append(root) or True))
-            set_engine_transport(self.store, 'codex', 'acp')
-            self.store.put('subscription_engine', {'id': 'grok'})
-            self.assertFalse(self.service.main_ai.prepare_acp_adapters(prepare=lambda root: started.append(root) or True))
+            with patch.object(engines, 'available', return_value=[]):
+                self.assertTrue(prepare(), 'the Main AI over ACP')
+                self.assertEqual(started, [self.store.root])
+                set_engine_transport(self.store, 'codex', 'cli')
+                self.assertFalse(prepare(), 'a stored cli')
+                set_engine_transport(self.store, 'codex', 'acp')
+                self.store.put('subscription_engine', {'id': 'grok'})
+                self.assertFalse(prepare(), 'a Main AI with no adapter and no installed worker')
+            workers = [{'id': 'claude-code', 'installed': True}, {'id': 'grok', 'installed': True},
+                       {'id': 'codex', 'installed': False}]
+            with patch.object(engines, 'available', return_value=workers):
+                self.assertTrue(prepare(), 'an installed worker over ACP')
+                set_engine_transport(self.store, 'claude-code', 'cli')
+                self.assertFalse(prepare(), 'the installed worker keeps its CLI path')
         self.store.put('subscription_engine', {'id': 'codex'})
         with patch.object(acp_adapters, 'ready', return_value=True):
-            self.assertFalse(self.service.main_ai.prepare_acp_adapters(prepare=lambda root: started.append(root) or True))
-        self.assertEqual(len(started), 1)
+            self.assertFalse(prepare(), 'already installed')
+        self.assertEqual(len(started), 2)
 
     def test_a_stored_cli_shows_in_settings_and_runs_no_adapter(self):
         set_engine_transport(self.store, 'codex', 'cli')
