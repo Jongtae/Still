@@ -182,6 +182,22 @@ class AutoAdopt(_Case):
         self.assertEqual(self.manifests(), ['internal-comms.json'])
         self.assertEqual(self.library.declined(), set())
 
+    def test_a_replay_work_never_adds_a_reference_skill(self):
+        # #1601 review: a replay must not install a package or switch skills on, and both arms
+        # must compare against the same catalogue.
+        replayed = self.store.enqueue('Write the project update.', 'replay:c:0', 'replay', None)
+        library = SkillLibrary(self.store, transport=self.github, work_id=replayed)
+        self.assertEqual(library.adoptable(), [])
+        self.assertIsNone(library.binding())
+        offered = self.library.adoptable()[0]
+        with self.assertRaises(Exception):
+            library.adopt(offered)
+        stale = SkillBinding.from_refs(library, self.library.binding().refs())
+        with self.assertRaises(Exception):
+            stale.load(SKILL)
+        self.assertEqual((self.manifests(), self.github.urls), ([], []))
+        self.assertNotIn('enabled', library._settings() or {})
+
     def test_adding_a_skill_grants_no_tool(self):
         before = set(self.caps().offered_tools())
         self.caps().execute('skill_load', {'skill': SKILL})

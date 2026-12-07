@@ -554,11 +554,25 @@ class SkillLibrary:
             return None
         return value if isinstance(value, dict) else {}
 
+    def _serves_replay(self):
+        """#1601: whether the Work this library serves is a replay of a past request."""
+        if not isinstance(self.work_id, str) or not hasattr(self.store, 'job'):
+            return False
+        from .owner_replay import is_replay
+        try:
+            return is_replay(self.store.job(self.work_id))
+        except Exception:
+            return False
+
     def adoption_open(self):
         """Whether a Work may add a reference skill on its own: skills on, or never switched (the default).
 
-        An owner who switched skills off is never overridden (C16 #974).
+        An owner who switched skills off is never overridden (C16 #974).  #1601 review: a replay
+        Work never adds one: adding installs a package and may switch skills on, an owner-state
+        change a replay must not make, and both arms must compare against the same catalogue.
         """
+        if self._serves_replay():
+            return False
         settings = self._settings()
         return settings is not None and settings.get('enabled', True) is True
 
