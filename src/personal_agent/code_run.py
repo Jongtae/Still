@@ -878,7 +878,9 @@ class CodeRunner:
             report = self._library_report(workdir, item['report'])
             calls = report['calls'] if report else {}
             if not item['proposed']:
-                store.record_calls(item['row']['id'], calls)
+                # #1601 review: a scratch runner (a replay) leaves the saved library's call counts as they were.
+                if self.persist_states:
+                    store.record_calls(item['row']['id'], calls)
                 kept[name] = {'module': item['module'], 'state': 'used', 'version': item['row']['version']}
                 # #770 (live 2026-11-10): a saved function failed and the worker told the owner it needed
                 # fixing.  It is the AI's own earlier code, so the run says so where the failure is seen.
@@ -893,7 +895,8 @@ class CodeRunner:
                 continue
             row_id = store.propose(self.work_id, name, item['source'], report['functions'])
             item['row'] = {'id': row_id, 'digest': digest(item['source'])}
-            store.record_calls(row_id, calls)
+            if self.persist_states:
+                store.record_calls(row_id, calls)
             functions = clean_functions(report['functions'])
             kept[name] = {'module': item['module'], 'state': 'saved_if_fulfilled',
                           'functions': [row['name'] for row in functions],

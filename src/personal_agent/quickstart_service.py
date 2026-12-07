@@ -9169,6 +9169,12 @@ class AgentService:
         if effect in ('reversible','irreversible') or self.self_set_run(job) and effect is None:
             effect='mutate'
         if reversibility=='payment' and decided!='refused':effect='payment'
+        from .owner_replay import is_replay
+        if is_replay(job) and not allow:
+            # #1601 review: a replay admits only reviewed connector reads; any other call is withheld, never sent.
+            from .owner_replay import record_withheld
+            record_withheld(self.store,job['id'],'connector_permission','write')
+            return {'behavior':'deny','message':msg('agent_runtime.replay_withheld')}
         values=arguments.get('input')
         write_ticket=None
         binding=None
