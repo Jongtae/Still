@@ -2162,11 +2162,11 @@ class QuickStore:
                             (self._memory_binding(owner_id),memory_id)).fetchall()
             return [self._memory_row(row) for row in rows]
 
-    def owner_words(self, text, *, skip_recent=16, limit=3):
+    def owner_words(self, text, *, skip_recent=16, limit=3, reader=None):
         """Compatibility entry point; earlier exchanges replace owner-only fragments (#205)."""
-        return self.search_conversation(text, skip_recent=skip_recent, limit=min(limit,3))
+        return self.search_conversation(text, skip_recent=skip_recent, limit=min(limit,3), reader=reader)
 
-    def search_conversation(self, query='', *, work_id=None, before=None, after=None, limit=3, skip_recent=16, message_ids=None):
+    def search_conversation(self, query='', *, work_id=None, before=None, after=None, limit=3, skip_recent=16, message_ids=None, reader=None):
         """Bounded source history, never Memory. One owner-typed Work per exchange.
 
         Adopt FTS5 unicode61/BM25 prefix queries. At most 12 tokens, with at
@@ -2199,6 +2199,9 @@ class QuickStore:
         documents=set(self.config('file_workspace_document_jobs',[]) or [])
         with self.db() as db:
             columns="m.id,m.job_id,m.role,m.content,m.created,j.created AS work_created,j.source_at,j.delivery,j.channel,j.owner_typed"
+            # #1601 review: a replay reads the conversation as it stood before the request it repeats.
+            upto=self._replay_source_bound(db,reader) if reader is not None else None
+            before_row=f"(? IS NULL OR m.id<?) AND COALESCE(m.channel,'')<>'{REPLAY_CHANNEL}'"
             if work_id is not None:
                 if not db.execute(f'SELECT 1 FROM jobs j WHERE j.id=? AND {OWNER_WORDS_SQL}',(work_id,)).fetchone():
                     return {'outcome':'not_found','exchanges':[]}
@@ -2208,6 +2211,7 @@ class QuickStore:
                 if not owner_turns:return {'outcome':'not_found','exchanges':[]}
                 if all(row['forgotten'] for row in owner_turns):return {'outcome':'forgotten','exchanges':[]}
                 matched_id=next(row['id'] for row in owner_turns if not row['forgotten'])
+                if upto is not None and matched_id>=upto:return {'outcome':'not_found','exchanges':[]}
                 hits=db.execute(f'SELECT {columns} FROM messages m JOIN jobs j ON j.id=m.job_id WHERE m.id=?',(matched_id,)).fetchall()
             elif message_ids is None:
                 # The recent window every reader already sees (#367: without forgotten rows).
@@ -2218,25 +2222,25 @@ class QuickStore:
                 hits=db.execute(f"""SELECT {columns} FROM messages_search
                     JOIN messages m ON m.id=messages_search.rowid JOIN jobs j ON j.id=m.job_id
                     WHERE messages_search MATCH ? AND m.role IN ('user','assistant') AND {OWNER_WORDS_SQL} AND m.id<?
-                    AND m.id NOT IN ({FORGOTTEN_MESSAGE_IDS})
+                    AND m.id NOT IN ({FORGOTTEN_MESSAGE_IDS}) AND {before_row}
                     AND (? IS NULL OR COALESCE(j.source_at,j.created)<?)
                     AND (? IS NULL OR COALESCE(j.source_at,j.created)>=?)
                     ORDER BY bm25(messages_search),m.id LIMIT 30""",
-                    (expression,cutoff,before,before,after,after)).fetchall()
+                    (expression,cutoff,upto,upto,before,before,after,after)).fetchall()
             elif work_id is None:
                 ids=[v for v in message_ids[:9] if isinstance(v,int) and not isinstance(v,bool)]
                 if not ids:return []
-                hits=db.execute(f"SELECT {columns} FROM messages m JOIN jobs j ON j.id=m.job_id WHERE m.id IN ({','.join('?' for _ in ids)}) AND {OWNER_WORDS_SQL} AND m.id NOT IN ({FORGOTTEN_MESSAGE_IDS}) ORDER BY m.id",ids).fetchall()
+                hits=db.execute(f"SELECT {columns} FROM messages m JOIN jobs j ON j.id=m.job_id WHERE m.id IN ({','.join('?' for _ in ids)}) AND {OWNER_WORDS_SQL} AND m.id NOT IN ({FORGOTTEN_MESSAGE_IDS}) AND {before_row} ORDER BY m.id",(*ids,upto,upto)).fetchall()
             result=[];seen=set();used=0
             for hit in hits:
                 if hit['job_id'] in seen or hit['job_id'] in documents:continue
                 seen.add(hit['job_id'])
                 if work_id is not None:
-                    rows=db.execute(f"SELECT {columns} FROM messages m JOIN jobs j ON j.id=m.job_id WHERE m.job_id=? AND m.role IN ('user','assistant') AND m.id NOT IN ({FORGOTTEN_MESSAGE_IDS}) ORDER BY ABS(m.id-?),m.id LIMIT 3",(hit['job_id'],hit['id'])).fetchall()
+                    rows=db.execute(f"SELECT {columns} FROM messages m JOIN jobs j ON j.id=m.job_id WHERE m.job_id=? AND m.role IN ('user','assistant') AND m.id NOT IN ({FORGOTTEN_MESSAGE_IDS}) AND {before_row} ORDER BY ABS(m.id-?),m.id LIMIT 3",(hit['job_id'],upto,upto,hit['id'])).fetchall()
                 elif message_ids is not None:
-                    rows=db.execute(f"SELECT {columns} FROM messages m JOIN jobs j ON j.id=m.job_id WHERE m.job_id=? AND m.id IN ({','.join('?' for _ in ids)}) AND m.role IN ('user','assistant') AND m.id NOT IN ({FORGOTTEN_MESSAGE_IDS}) ORDER BY m.id",(hit['job_id'],*ids)).fetchall()
+                    rows=db.execute(f"SELECT {columns} FROM messages m JOIN jobs j ON j.id=m.job_id WHERE m.job_id=? AND m.id IN ({','.join('?' for _ in ids)}) AND m.role IN ('user','assistant') AND m.id NOT IN ({FORGOTTEN_MESSAGE_IDS}) AND {before_row} ORDER BY m.id",(hit['job_id'],*ids,upto,upto)).fetchall()
                 else:
-                    rows=db.execute(f"SELECT {columns} FROM messages m JOIN jobs j ON j.id=m.job_id WHERE m.job_id=? AND m.id<? AND m.role IN ('user','assistant') AND m.id NOT IN ({FORGOTTEN_MESSAGE_IDS}) ORDER BY ABS(m.id-?),m.id LIMIT 3",(hit['job_id'],cutoff,hit['id'])).fetchall()
+                    rows=db.execute(f"SELECT {columns} FROM messages m JOIN jobs j ON j.id=m.job_id WHERE m.job_id=? AND m.id<? AND m.role IN ('user','assistant') AND m.id NOT IN ({FORGOTTEN_MESSAGE_IDS}) AND {before_row} ORDER BY ABS(m.id-?),m.id LIMIT 3",(hit['job_id'],cutoff,upto,upto,hit['id'])).fetchall()
                 rows=sorted(rows,key=lambda row:row['id'])
                 if not rows:continue
                 if any(len(row['content'] or '')>16000 for row in rows):continue

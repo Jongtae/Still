@@ -2507,7 +2507,7 @@ class AgentService:
         """The earlier-exchange block for ``request`` ('' when none), within the existing profile budget."""
         if not request:return ''
         try:
-            rows=self.store.owner_words(request)
+            rows=self.store.owner_words(request,reader=self.current_work_id)
         except Exception as exc:  # a recall that fails leaves the brief as it was
             LOG.warning('owner words unavailable for the brief (%s)',type(exc).__name__)
             return ''

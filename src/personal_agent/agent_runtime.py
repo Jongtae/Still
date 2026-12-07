@@ -5904,7 +5904,7 @@ class Capabilities:
      if isinstance(limit,bool) or not isinstance(limit,int) or not 1<=limit<=3:raise not_run(ValueError('Invalid conversation limit'))
      if args.get('work_id') is None and not str(args.get('query','')).strip():raise not_run(ValueError('Invalid conversation query'))
      # Validate even when the Work's result budget is exhausted.
-     lookup=self.store.search_conversation(args.get('query',''),work_id=args.get('work_id'),before=args.get('before'),after=args.get('after'),limit=min(limit,remaining) if remaining else 1)
+     lookup=self.store.search_conversation(args.get('query',''),work_id=args.get('work_id'),before=args.get('before'),after=args.get('after'),limit=min(limit,remaining) if remaining else 1,reader=self.job_id)
      rows=lookup['exchanges'] if args.get('work_id') is not None else lookup
     except ValueError as exc:raise ToolError(str(exc),'invalid_arguments',**ran_field(exc)) from None
     result={'exchanges':rows if remaining else [],'budget_exhausted':not remaining,

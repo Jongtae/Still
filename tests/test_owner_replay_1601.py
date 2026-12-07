@@ -485,6 +485,43 @@ def test_a_replay_brief_reads_the_conversation_as_it_stood_before_the_repeated_r
     assert work not in {row['job_id'] for row in owner_view}, 'never in the owner\'s conversation'
 
 
+def test_a_replays_recall_and_conversation_search_stop_before_the_repeated_request(store):
+    """#1601 review: the 16-row window is not the boundary; recall and the search tool read none of the
+    owner's later correction, however old, through any branch (words, an addressed Work, exact rows)."""
+    def turn(job, role, text):
+        with store.db() as db:
+            return db.execute('INSERT INTO messages(role,content,channel,created,job_id) VALUES (?,?,?,?,?)',
+                              (role, text, 'http', time.time(), job)).lastrowid
+    earlier = past(store, 'which laptops fit my budget', 'h', correction='only under a million won')
+    turn(earlier, 'user', 'which laptops fit my budget')
+    turn(earlier, 'assistant', 'three laptops fit')
+    source = past(store, 'compare these two offers', 'm1', correction='no, cheapest offers first please')
+    turn(source, 'user', 'compare these two offers')
+    turn(source, 'assistant', 'the first one')
+    with store.db() as db:
+        later = db.execute('SELECT id FROM jobs WHERE related_job_id=?', (source,)).fetchone()['id']
+    correction = turn(later, 'user', 'no, cheapest offers first please')
+    turn(later, 'assistant', 'cheapest offers first, noted')
+    for n in range(20):
+        filler = past(store, f'weather today {n}', f'f{n}')
+        turn(filler, 'user', f'weather today {n}')
+    rp, candidate = lesson_candidate(store, [source])
+    comparison = rp._comparison(candidate, 'anchor', {})
+    rp._register(comparison, 'replay:b:0', source, 'base', 1, 'misses')
+    work = store.enqueue('compare these two offers', 'replay:b:0', replay.CHANNEL, None)
+
+    def said(rows):
+        return {turn['content'] for row in rows for turn in row['turns']}
+    assert 'no, cheapest offers first please' in said(store.owner_words('cheapest offers')), 'the owner still recalls it'
+    assert 'no, cheapest offers first please' not in said(store.owner_words('cheapest offers', reader=work))
+    assert 'which laptops fit my budget' in said(store.owner_words('laptops budget', reader=work)), 'earlier turns stay'
+    assert store.search_conversation(work_id=later, reader=work) == {'outcome': 'not_found', 'exchanges': []}
+    assert store.search_conversation(work_id=source, reader=work)['outcome'] == 'not_found', 'nor its own old answer'
+    assert store.search_conversation(work_id=earlier, reader=work)['outcome'] == 'found'
+    assert store.search_conversation('', message_ids=[correction], reader=work) == []
+    assert store.search_conversation('', message_ids=[correction]) != []
+
+
 def test_a_stopped_or_parked_replay_is_still_recorded_and_cancelled(tmp_path):
     from personal_agent.quickstart_service import AgentService
     store = QuickStore(tmp_path / 'state')
