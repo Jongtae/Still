@@ -426,6 +426,31 @@ def owner_today(store, now=None):
                                   ZoneInfo(resolve_local_timezone(store))).date().isoformat()
 
 
+def job_written_at(job):
+    """When the owner wrote a Work's message: its source time when known (#626), else when it was stored."""
+    if not job:
+        return None
+    return job.get('source_at') or job.get('created')
+
+
+def written_local_time(written_at, tz, now):
+    """#1647: ``written_at``'s local date, time and weekday when its local date is before ``now``'s, else ''.
+
+    A relative day word (today, tomorrow) means that day as of when its message was written (#1640);
+    on the same local date the turn's own clock already says so, so nothing is added.
+    """
+    if tz is None or written_at is None:
+        return ''
+    try:
+        written = datetime.fromtimestamp(float(written_at), tz)
+        today = datetime.fromtimestamp(float(now), tz).date()
+    except (TypeError, ValueError, OverflowError, OSError):
+        return ''
+    if written.date() >= today:
+        return ''
+    return written.isoformat(timespec='minutes') + ' ' + written.strftime('%a')
+
+
 def host_zone(store=None, environ=None):
     """``(name, tzinfo)`` of the host's local zone, for the turn's clock only (#804).
 
@@ -759,6 +784,17 @@ class CurrentContext:
                              'end': min(until, expires_at), 'sources': [source]},
                             superseded=[STATE_PREFIX + item for item in superseded])
 
+    def local_zone(self, settings=None):
+        """The zone the turn's clock is read in: the owner's setting, else the host's (#804), else None."""
+        settings = self.observations.settings() if settings is None else settings
+        tz = zone(settings['timezone'])
+        if tz is None:
+            try:
+                _name, tz = host_zone(self.store)
+            except Exception:
+                tz = None
+        return tz
+
     # --- the running situation note (SITUATION-01, #1004) ------------------
 
     def situation(self, now=None):
@@ -796,17 +832,14 @@ class CurrentContext:
                 "AND request_key NOT LIKE 'preparation:%' ORDER BY created DESC LIMIT ?",
                 (start, job['created'], job_id, SITUATION_TURNS + len(noted)))]
             settings = self.observations.settings(db)
-        tz = zone(settings['timezone'])
-        if tz is None:
-            try:
-                _name, tz = host_zone(self.store)
-            except Exception:
-                tz = None
+        tz = self.local_zone(settings)
         turns = []
         for row in reversed(rows):
             if REQUEST_PREFIX + row['id'] in noted:
                 continue
-            local = datetime.fromtimestamp(row['created'], tz).strftime('%H:%M') if tz else ''
+            # #1647: the date too - the note's window can cross local midnight, where a bare time
+            # leaves which day a "tomorrow" in that turn meant unknown.
+            local = datetime.fromtimestamp(row['created'], tz).strftime('%Y-%m-%d %H:%M %a') if tz else ''
             turns.append({'id': row['id'], 'local': local, 'message': str(row['message'] or '')[:SITUATION_TURN_CHARS],
                           'response': str(row['response'] or '')[:SITUATION_TURN_CHARS]})
         return turns[-SITUATION_TURNS:]
@@ -1008,12 +1041,17 @@ class CurrentContext:
                 snap['timezone_source'] = 'host'
             except Exception:
                 tz = None
+        job = self.store.job(job_id) if job_id else None
         if tz is not None:
             local = datetime.fromtimestamp(now, tz)
             snap['local_time'] = local.isoformat(timespec='minutes') + ' ' + local.strftime('%a')
+            # #1647: a message written before local midnight and read after it; its relative days
+            # (today, tomorrow) keep that date, so the turn is told when it was written.
+            written = written_local_time(job_written_at(job), tz, now) if job else ''
+            if written:
+                snap['request_local_time'] = written
         if not enabled and not observations:
             return snap
-        job = self.store.job(job_id) if job_id else None
         if job:
             telegram = str(job.get('channel') or '').startswith('telegram:')
             sent = job.get('source_at') if telegram else (job.get('source_at') or job.get('created'))
@@ -1162,12 +1200,17 @@ LEGEND = ('Refs are opaque. Pass a location ref to weather(location_ref) instead
 
 #: #804: the legend and keys of a clock-only snapshot (context off: no refs to explain).
 CLOCK_LEGEND = 'The clock at this turn: local_time is the local date, time and weekday in timezone.'
-CLOCK_KEYS = frozenset({'version', 'as_of', 'timezone', 'timezone_source', 'local_time'})
+CLOCK_KEYS = frozenset({'version', 'as_of', 'timezone', 'timezone_source', 'local_time', 'request_local_time'})
+#: #1647: said only when the snapshot carries ``request_local_time``.
+WRITTEN_LEGEND = ('request_local_time is when the owner wrote this message, on an earlier local date than '
+                  'local_time: a relative day in it (today, tomorrow, tonight) means that day as of request_local_time.')
 
 
 def render(body):
     """The section text: one legend line and the compact JSON snapshot."""
     legend = CLOCK_LEGEND if set(body) <= CLOCK_KEYS else LEGEND
+    if 'request_local_time' in body:
+        legend += ' ' + WRITTEN_LEGEND
     return legend + '\n' + json.dumps(body, ensure_ascii=False, separators=(',', ':'))
 
 
