@@ -1010,8 +1010,29 @@ _LIMIT_RESET = re.compile(r'(?:(?:try again|available again)\s+(?P<prep>at|in|on
                           r'\s+(?P<when>[^.\n]{1,80}?)(?:\.(?=\s|$)|\s*$)', re.I)
 
 
-def is_usage_limited(text):
-    return bool(_USAGE_LIMIT.search(text or ''))
+#: #1574: how Claude Code's own usage-limit messages begin, as the Claude Agent SDK publishes them
+#: (``USAGE_LIMIT_ERROR_PREFIXES``, sdk.d.ts of @anthropic-ai/claude-agent-sdk 0.3.333, the SDK the pinned
+#: claude-agent-acp 0.114.0 bundles and itself recognises a usage limit by, ``isSyntheticUsageLimitMessage``).
+#: Such a message may arrive with no error kind or status ("You've hit your weekly limit · resets Mon 9am",
+#: "You're out of usage credits"), so the CLI path's text and the adapter's error message (after the
+#: JSON-RPC "Internal error: " prefix) are read against the vendor's own list.
+CLAUDE_USAGE_LIMIT_PREFIXES = (
+    "You've hit your", "You've reached your", "You're out of usage credits",
+    'Your org is out of usage · add funds to continue', 'Your org is out of usage · contact your admin',
+    "Your seat type doesn't include usage credits", "Your seat type doesn't include usage",
+    'Your usage allocation has been disabled by your admin', "Your group's usage limit is set to $0",
+    'Fable 5 requires usage credits', "You're out of extra usage", "Your seat type doesn't include extra usage",
+)
+#: A prefix at the start of the text, of a line, or after a ``: `` label (the JSON-RPC error message's).
+_CLAUDE_USAGE_LIMIT = re.compile(r'(?:^|\n|: )(?:' + '|'.join(re.escape(prefix) for prefix in CLAUDE_USAGE_LIMIT_PREFIXES) + ')')
+#: The engines whose own published usage-limit messages are read beside ``_USAGE_LIMIT``.
+ENGINE_USAGE_LIMIT_MESSAGES = {'claude-code': _CLAUDE_USAGE_LIMIT}
+
+
+def is_usage_limited(text, engine_id=None):
+    text = text or ''
+    published = ENGINE_USAGE_LIMIT_MESSAGES.get(engine_id)
+    return bool(_USAGE_LIMIT.search(text) or (published is not None and published.search(text)))
 
 
 def limit_reset(text):
@@ -1112,7 +1133,7 @@ def classify_failure(engine_id, status, evidence):
             break
     if failure_class == 'engine-failed' and is_not_signed_in(evidence):
         failure_class, hint = 'auth', AUTH_HINT
-    elif failure_class == 'engine-failed' and is_usage_limited(evidence):
+    elif failure_class == 'engine-failed' and is_usage_limited(evidence, engine_id):
         # #873: the CLI reports its usage limit without a status.
         failure_class = 'usage-limit'
     if failure_class == 'usage-limit':

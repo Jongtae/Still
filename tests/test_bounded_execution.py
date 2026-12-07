@@ -501,6 +501,17 @@ class EngineFailureDiagnosticsTests(unittest.TestCase):
         self.assertEqual(bounded_execution.limit_reset('try again later'), '')
         self.assertFalse(bounded_execution.is_usage_limited('the limit of this tool is 5 files'))
 
+    def test_claude_codes_published_usage_limit_messages_are_usage_limits(self):
+        # #1574: the Claude Agent SDK's USAGE_LIMIT_ERROR_PREFIXES, on the CLI path's text as on the adapter's.
+        for text in ("You've hit your weekly limit \u00b7 resets Mon 9am", "You're out of usage credits",
+                     'Internal error: Your org is out of usage \u00b7 contact your admin'):
+            with self.subTest(text=text):
+                self.assertEqual(bounded_execution.classify_failure('claude-code', None, text)[0], 'usage-limit')
+        self.assertEqual(bounded_execution.classify_failure('claude-code', None, 'Error: something else')[0],
+                         'engine-failed')
+        # A prefix in the middle of other text is not the engine's message.
+        self.assertFalse(bounded_execution.is_usage_limited("the page said You've hit your stride", 'claude-code'))
+
     def test_a_status_hint_leads_the_message(self):
         out = json.dumps({'type': 'error', 'message': json.dumps({'status': 401, 'error': {'message': 'nope'}})})
         error, _ = self._run(out)

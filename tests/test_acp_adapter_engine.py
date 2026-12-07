@@ -281,6 +281,14 @@ class ClaudeCodeOverAcp(SharedChecks, AcpAdapterWork):
         job = self.run_work('auth-required', 'claude-auth')
         self.assertEqual({row['failure_class'] for row in self.engine_events(job, 'failed')}, {'auth'})
 
+    def test_a_usage_limit_the_adapter_reports_without_an_error_kind_is_a_usage_limit(self):
+        # #1574: the adapter sends no error kind when Claude Code's message carries none; the message itself
+        # is one the Claude Agent SDK publishes as a usage limit.
+        job = self.run_work('published-limit', 'claude-published-limit')
+        [failed] = self.engine_events(job, 'failed')[:1]
+        self.assertEqual(failed['failure_class'], 'usage-limit')
+        self.assertIn('Mon 9am', failed['error'])
+
     def test_its_web_search_is_recognised_by_its_tool_name_and_recorded_with_its_query(self):
         job = self.run_work('search-the-web', 'claude-search')
         self.assertEqual(self.store.job(job)['status'], 'succeeded', self.engine_events(job, 'failed'))
