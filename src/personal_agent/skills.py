@@ -100,6 +100,9 @@ REFERENCES_FILE = Path(__file__).with_name('skill_references.json')
 SETTINGS_KEY = 'skills'
 #: #1291: the catalogue line of a reference skill not added yet; ``skill_load`` adds it from its pin.
 REFERENCE_MARK = ' (Still reference skill, added from its pinned revision on first load)'
+#: #1649: the mark of a catalogue entry the plan chose for this message.  Those entries lead the
+#: catalogue, so a prompt cut to its limit keeps them (``agent_runtime.cut_to_fit``'s ``keep``).
+CHOSEN_MARK = ' (chosen for this message: load it with skill_load before you work)'
 #: The one supported acquisition source (#960 section 6): a GitHub folder at one commit.
 GITHUB_TREE = re.compile(r'^(?:https://)?github\.com/([A-Za-z0-9][A-Za-z0-9_.-]*)/([A-Za-z0-9_.-]+)/tree/([A-Za-z0-9_.-]+)/'
                          r'([A-Za-z0-9_./-]+?)/?$')
@@ -961,9 +964,17 @@ class SkillBinding:
                                      'digest': digest, 'revision': '', 'licence': '', 'source': '', 'status': []})
         return cls(library, entries) if entries else None
 
-    def catalogue_text(self):
-        return '\n'.join(f"- {skill}: {' '.join(str(entry['description']).split())}{REFERENCE_MARK if entry.get('reference') else ''}"
-                         for skill, entry in sorted(self.entries.items()))
+    def chosen(self, skills=()):
+        """#1649: the listed ids among ``skills`` (the plan's choice), in their order, once each."""
+        return tuple(dict.fromkeys(skill for skill in skills or () if skill in self.entries))
+
+    def catalogue_text(self, chosen=()):
+        """One line per listed skill; #1649: the ``chosen`` ones lead, marked, then the rest by id."""
+        first = self.chosen(chosen)
+        line = lambda skill, entry, mark: (f"- {skill}: {' '.join(str(entry['description']).split())}"
+                                           f"{REFERENCE_MARK if entry.get('reference') else ''}{mark}")
+        return '\n'.join([line(skill, self.entries[skill], CHOSEN_MARK) for skill in first]
+                         + [line(skill, entry, '') for skill, entry in sorted(self.entries.items()) if skill not in first])
 
     def _entry(self, skill):
         entry = self.entries.get(skill if isinstance(skill, str) else '')
