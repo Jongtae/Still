@@ -1878,6 +1878,9 @@ class AgentService:
         settings=self.owner_model.settings()
         if not (settings['enabled'] and settings['replay']):return True
         if self._owner_local_hour(self.owner_model.clock()) not in om.DREAM_NIGHT_HOURS:return True
+        # #1601 review: every judgment checks this before it is sent (``WorkBudget.interrupted``), and each
+        # one is charged as it is recorded (``record_decision``), so a replay never passes the daily cap.
+        if self.owner_model.allowance(self.owner_model.clock())[0]<1:return True
         with self.store.db() as db:
             # Only while its night is in flight: a replay left over from a stopped runner never runs on its own.
             if not db.execute('SELECT 1 FROM owner_model_upkeep WHERE kind=? AND state=? LIMIT 1',
@@ -1971,15 +1974,13 @@ class AgentService:
                                                         kept=split=='kept',work_id=anchor,cancelled=cancelled)
             sent=om.call_sent(decision)
             if sent:
-                calls[0]+=1
-                upkeep.count(anchor,calls[0],kind)
+                calls[0]=upkeep.add_calls(anchor,1,kind)
             return ({JUDGMENT_YES:True,JUDGMENT_NO:False}.get(verdict.outcome),sent)
         def run_work(message,key,split,arm):
+            # The replay Work's own routing and outcome judgments were charged to this night as each was
+            # recorded (``_charge_replay_judgment``); read the total back.
             work=self._replay_run_work(message,key,cancelled)
-            if work.get('judgment_calls'):
-                # The replay Work's own routing and outcome judgments count in the daily calls too.
-                calls[0]+=work['judgment_calls']
-                upkeep.count(anchor,calls[0],kind)
+            calls[0]=upkeep.add_calls(anchor,0,kind)
             return work
         # The whole round is checked against what is left before the first run (``OwnerReplay.fit``).
         left=upkeep.allowance(upkeep.clock())[0]
@@ -1987,6 +1988,7 @@ class AgentService:
             anchor,runs_left=settings['replay_runs'],judgments_left=left,
             run_work=run_work,
             judge=judge,cancelled=cancelled)
+        calls[0]=upkeep.add_calls(anchor,0,kind)   # a stopped replay Work may have recorded one more
         upkeep.finish(anchor,om.STATE_DONE,calls[0],om.EVENT_RECORDED,{'replay':summary},upkeep.clock(),kind=kind)
         LOG.info('owner-model replay anchor=%s verdict=%s runs=%s judgments=%s',anchor,summary.get('verdict'),
                  summary.get('runs'),summary.get('judgments'))
@@ -3243,6 +3245,7 @@ class AgentService:
                     self.store.add_work_decision(other,{**record,'work_id':other,'read_for':record.get('work_id')})
             if record.get('work_id'):
                 self.store.add_work_decision(record['work_id'],record)
+                self._charge_replay_judgment(record)
                 if record.get('earlier_exchanges'):
                     current=self.store.turn_provenance(record['work_id']) or {}
                     readers=list(current.get('conversation_readers') or [])
@@ -3250,6 +3253,20 @@ class AgentService:
                     self.record_turn_provenance(record['work_id'],conversation_readers=readers[-20:])
                 if record.get('purpose')==ORCHESTRATION_PURPOSE and isinstance(record.get('context_messages'),int):
                     self.record_turn_provenance(record['work_id'],plan_context_messages=record['context_messages'])
+
+    def _charge_replay_judgment(self, record):
+        """#1601 review: a replay Work's judgment counts in the owner's daily calls as it is recorded.
+
+        Counted as the information-use record counts it (route receipts are not calls), so the night's
+        total equals what the owner sees for the replay Works.
+        """
+        if record.get('kind')=='route':return
+        from .owner_replay import is_replay
+        try:
+            if is_replay(self.store.job(record['work_id'])):
+                self.owner_model.charge_claimed(1,om.KIND_REPLAY)
+        except Exception:
+            LOG.exception('replay judgment charge failed work=%s',record.get('work_id'))
 
     def use_decision_engine(self, engine):
         """Replace the engine behind both consumers (tests, later providers)."""

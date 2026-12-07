@@ -1575,6 +1575,25 @@ class Upkeep:
         with self.store.db() as db:
             db.execute('UPDATE owner_model_upkeep SET calls=? WHERE job_id=? AND kind=?', (int(calls), job_id, kind))
 
+    def add_calls(self, job_id, calls, kind=KIND_UPKEEP):
+        """Add calls to a claimed run as they are made and return its total (the cap sees them at once).
+
+        #1601 review: a replay night is charged from several places (its grades, and each judgment its
+        replay Works record), so it adds rather than overwrites.
+        """
+        with self.store.db() as db:
+            db.execute('UPDATE owner_model_upkeep SET calls=COALESCE(calls,0)+? WHERE job_id=? AND kind=? AND state=?',
+                       (int(calls), job_id, kind, STATE_CLAIMED))
+            row = db.execute('SELECT calls FROM owner_model_upkeep WHERE job_id=? AND kind=?', (job_id, kind)).fetchone()
+        return int(row[0] or 0) if row else 0
+
+    def charge_claimed(self, calls, kind):
+        """Add calls to the one claimed run of ``kind`` (a replay night), if any; True when one was charged."""
+        with self.store.db() as db:
+            cursor = db.execute('UPDATE owner_model_upkeep SET calls=COALESCE(calls,0)+? WHERE kind=? AND state=?',
+                                (int(calls), kind, STATE_CLAIMED))
+        return cursor.rowcount > 0
+
     def finish(self, job_id, state, calls, event_status, detail, now, kind=KIND_UPKEEP):
         """Settle a claim: a manifest for terms, otherwise one tool event on the source Work."""
         tool = {KIND_SELF_REVIEW: REVIEW_EVENT_TOOL, KIND_DREAM: DREAM_EVENT_TOOL,

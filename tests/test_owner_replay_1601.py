@@ -672,6 +672,36 @@ def test_a_replay_work_stops_when_the_owner_starts_a_work_or_switches_replay_off
     assert service.work_stopped(work)
 
 
+def test_a_replay_works_judgments_count_as_they_run_and_stop_it_at_the_daily_cap(tmp_path, monkeypatch):
+    """#1601 review: each judgment a replay Work records is charged to the night at once, and the next
+    judgment's admission (``work_stopped``) sees the cap, so one replay never runs past it."""
+    from personal_agent.quickstart_service import AgentService
+    store = QuickStore(tmp_path / 'state')
+    service = AgentService(store)
+    monkeypatch.setattr(service, '_owner_local_hour', lambda now: 2)
+    service.owner_model.set_controls({'replay': True, 'daily_calls': 3})
+    work = store.enqueue('compare offers', replay.replay_key('c1', 0), replay.CHANNEL, None)
+    other = store.enqueue('hello', 'not-a-replay', None, None)
+    with store.db() as db:
+        db.execute("UPDATE jobs SET status='running' WHERE id=?", (work,))
+        db.execute("INSERT INTO owner_model_upkeep(job_id,kind,state,created,claimed,calls) VALUES ('a',?,?,?,?,1)",
+                   (om.KIND_REPLAY, om.STATE_CLAIMED, time.time(), time.time()))
+
+    def night_calls():
+        with store.db() as db:
+            return db.execute('SELECT calls FROM owner_model_upkeep WHERE kind=?', (om.KIND_REPLAY,)).fetchone()[0]
+
+    service.record_decision({'work_id': work, 'purpose': 'goal_reached'})
+    assert night_calls() == 2, 'charged when recorded, not after the replay Work ends'
+    service.record_decision({'work_id': work, 'kind': 'route', 'purpose': 'route'})
+    service.record_decision({'work_id': other, 'purpose': 'goal_reached'})
+    assert night_calls() == 2, 'route receipts and other Works are not replay judgments'
+    assert not service.work_stopped(work)
+    service.record_decision({'work_id': work, 'purpose': 'orchestration_plan'})
+    assert night_calls() == 3
+    assert service.work_stopped(work), 'the cap is spent: the next judgment is refused before it is sent'
+
+
 def test_a_restart_cancels_queued_replays_and_replay_code_runs_keep_no_state(store):
     queued = store.enqueue('compare offers', replay.replay_key('c1', 0), replay.CHANNEL, None)
     owner = store.enqueue('compare offers', 'owner-queued', owner_typed=True)
