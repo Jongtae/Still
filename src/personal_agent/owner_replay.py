@@ -308,7 +308,7 @@ class OwnerReplay:
             return None
         if not (row['message'] or '').strip():
             return None
-        if self._published_result(db, row):
+        if self._published_result(db, row) or self._attached_inputs(db, work_id):
             return None
         for event in db.execute('SELECT tool,status,detail FROM tool_events WHERE job_id=?', (work_id,)):
             detail = _loads(event['detail'], {})
@@ -325,6 +325,19 @@ class OwnerReplay:
             if action in WRITE_ACTIONS and event['status'] not in ('running', 'failed'):
                 return None
         return dict(row)
+
+    @staticmethod
+    def _attached_inputs(db, work_id):
+        """#1601 review: a Work whose request carried a photo or attached context, which a replay (text only)
+        cannot supply, as a retry refuses it (``quickstart_service`` retry: ``retry_photo``/``retry_private_context``)."""
+        row = db.execute('SELECT record FROM turn_provenance WHERE job_id=?', (work_id,)).fetchone()
+        record = _loads(row['record'], {}) if row else {}
+        if isinstance(record, dict) and (record.get('telegram_photo_attached') or record.get('photo_inputs')
+                                         or record.get('photo_input')):
+            return True
+        if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='context_job_attachments'").fetchone():
+            return db.execute('SELECT 1 FROM context_job_attachments WHERE job_id=? LIMIT 1', (work_id,)).fetchone() is not None
+        return False
 
     @staticmethod
     def _published_result(db, row):
@@ -497,6 +510,9 @@ class OwnerReplay:
             work = run_work(item['message'], key, split, arm)
             self._link(key)
             counts['judgments'] += int((work or {}).get('judgment_calls') or 0)
+            if work and work.get('stopped'):
+                # #1601 review: a stopped run is never graded, but the usage it incurred is still the owner's to see.
+                costs.append(work.get('cost_usd'))
             if not work or work.get('stopped'):
                 return False
             counts['runs'] += 1

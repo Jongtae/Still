@@ -421,6 +421,31 @@ def test_an_owner_work_mid_night_stops_it_with_no_verdict(store):
     assert rp.held() and rp.held()[0]['attempts'] == 0 and om.WorkingLessons(store).current() == []
 
 
+def test_a_stopped_run_still_counts_its_cost(store):
+    # #1601 review: the stopped run is not graded, but its usage reaches the night's receipt.
+    m1, m2, k1 = world(store)
+    rp, _ = lesson_candidate(store, [m1, m2, k1])
+
+    def run_work(message, key, split, arm):
+        work = store.enqueue(message, key, replay.CHANNEL, None)
+        return {'work_id': work, 'status': 'cancelled', 'response': '', 'cost_usd': 0.45, 'judgment_calls': 2,
+                'stopped': True}
+    summary = night(rp, run_work)
+    assert (summary['verdict'], summary['cost_usd'], summary['cost_unreported'], summary['judgments']) == \
+        ('cancelled', 0.45, 0, 2)
+
+
+def test_a_work_with_a_photo_or_attached_context_is_never_selected(store):
+    # #1601 review: a replay sends only the text, so inputs it cannot supply make the Work ineligible.
+    m1, m2, k1 = world(store)
+    photo = past(store, 'compare the prices in these pictures', 'ph', correction='the second photo')
+    with store.db() as db:
+        db.execute('INSERT INTO turn_provenance VALUES (?,?,?)',
+                   (photo, json.dumps({'telegram_photo_attached': True}), time.time()))
+    rp, candidate = lesson_candidate(store, [photo, m1])
+    assert [item['id'] for item in rp.sources(candidate)['misses']] == [m1]
+
+
 def test_a_candidate_with_no_replayable_miss_goes_through_as_today(store):
     k1 = past(store, 'what is on my list', 'k1')
     rp, _ = lesson_candidate(store, [k1])
