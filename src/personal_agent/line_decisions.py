@@ -154,9 +154,12 @@ class LineDecisions:
                  check, json.dumps(applied), PENDING))
             excess = db.execute('SELECT COUNT(*) FROM line_decisions WHERE line_id=?', (line_id,)).fetchone()[0]
             if excess > MAX_LINE_DECISIONS:
+                # #1618: only a decision still waiting for its check time is kept out of rotation. An
+                # overdue one rotates by age like a closed one; keeping every pending row let the
+                # unsettled ones fill the line and push out the settled outcomes learning cites.
                 db.execute('DELETE FROM line_decisions WHERE id IN (SELECT id FROM line_decisions '
-                           'WHERE line_id=? AND state!=? ORDER BY made_at,rowid LIMIT ?)',
-                           (line_id, PENDING, excess - MAX_LINE_DECISIONS))
+                           'WHERE line_id=? AND NOT (state=? AND settle_after>?) ORDER BY made_at,rowid LIMIT ?)',
+                           (line_id, PENDING, now, excess - MAX_LINE_DECISIONS))
             self._record(db, work_id, 'line_decision', now, line_id=line_id,
                          decision=decision, lessons_applied=applied)
         return {'decision': decision, 'state': PENDING,
@@ -359,7 +362,10 @@ class LineDecisions:
                 line_lessons = own if row['line_id'] == line_id else cross
                 line_lessons.append(msg('lines.decisions_lesson', strength=row['strength'], **lessons[key]))
 
-        due = [row for row in pending if row['settle_after'] <= as_of]
+        # #1618: the most recently due first. Oldest-first showed the same few stale decisions to
+        # every run while the ones a run could still check never surfaced, so none settled.
+        due = sorted((row for row in pending if row['settle_after'] <= as_of),
+                     key=lambda row: row['settle_after'], reverse=True)
         waiting = len(pending) - len(due)
         how = msg('lines.decisions_how')
         if not (has_records or own or cross):

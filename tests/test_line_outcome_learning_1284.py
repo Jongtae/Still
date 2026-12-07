@@ -471,8 +471,8 @@ class RecallTests(_Case):
 
 
 class RetentionTests(_Case):
-    def test_oldest_settled_decisions_rotate_out_and_pending_ones_stay(self):
-        pending = self.decide(settle_after=str(self.clock[0] + 100 * HOUR))['decision']
+    def test_oldest_settled_decisions_rotate_out_and_waiting_ones_stay(self):
+        pending = self.decide(settle_after=str(self.clock[0] + 1000 * HOUR))['decision']
         for _ in range(ld.MAX_LINE_DECISIONS + 2):
             self.row, self.run = self.running(line=self.line_id)
             self.settled()
@@ -481,3 +481,35 @@ class RetentionTests(_Case):
         rows = self.decisions().line_rows(self.line_id)
         self.assertLessEqual(len(rows), ld.MAX_LINE_DECISIONS)
         self.assertIn(pending, [row['id'] for row in rows])
+
+    def test_overdue_unsettled_decisions_rotate_out_by_age_and_settled_ones_survive(self):
+        """#1618: unsettled overdue decisions filled the line and pushed out every settled one."""
+        waiting = self.decide(settle_after=str(self.clock[0] + 1000 * HOUR))['decision']
+        for _ in range(ld.MAX_LINE_DECISIONS + 5):
+            self.row, self.run = self.running(line=self.line_id)
+            self.decide()
+            self.clock[0] += HOUR + 1
+            self.settle(self.row, self.run)
+            self.preps.cancel(self.row['id'])
+        self.row, self.run = self.running(line=self.line_id)
+        settled = self.settled()
+        self.decide()
+        rows = self.decisions().line_rows(self.line_id)
+        self.assertLessEqual(len(rows), ld.MAX_LINE_DECISIONS)
+        ids = [row['id'] for row in rows]
+        self.assertIn(waiting, ids, 'a decision still waiting for its check time stays')
+        self.assertIn(settled, ids, 'a recent settled outcome is not pushed out by older unsettled ones')
+
+
+class DueRecallOrderTests(_Case):
+    def test_recall_shows_the_most_recently_due_decisions_not_the_same_oldest_ones(self):
+        """#1618: oldest-first showed every run the same stale decisions, so the checkable ones never settled."""
+        ids = []
+        for n in range(ld.RECALL_DUE + 3):
+            ids.append(self.decide(about=f'd{n}', claim='c', expectation='e', check='k',
+                                   settle_after=str(self.clock[0] + HOUR))['decision'])
+            self.clock[0] += HOUR
+        self.clock[0] += HOUR
+        text = self.decisions().recall_text(self.line_id, as_of=self.clock[0])
+        self.assertIn(ids[-1], text)
+        self.assertNotIn(ids[0], text)
