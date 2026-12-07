@@ -26,7 +26,9 @@ Scenario fields:
   row or MemoryCandidate may hold an owner turn's sentence as its content: a
   request is not a fact about the owner, #846), ``allow_status`` (extra terminal statuses
   that count as not failed, e.g. ``awaiting_context``), ``due_earlier_quiet`` (#1592: every run a
-  later-run ``wait_due`` passed before its named ``run`` settled quiet and reached the owner with nothing);
+  later-run ``wait_due`` passed before its named ``run`` settled quiet and reached the owner with nothing),
+  ``standing_edit`` (#1619 M3: ``same``, ``separate`` or ``stop``, what the later owner turn does to the standing
+  job the first turn set up; read from the recurring rows the run created);
 - a ``wait_due`` turn (telegram only) ``{"after_turn", "until", "timeout_seconds", "run"?}`` waits for a
   scheduled run of the row that owner turn created; ``run`` (1-6) names which run, and raises the
   ``timeout_seconds`` cap from 600 to 1500 (#1592);
@@ -89,7 +91,9 @@ CHANNELS = ('web', 'telegram')
 SPLITS = ('dev', 'heldout')
 _ID = re.compile(r'^[a-z0-9][a-z0-9-]{2,79}$')
 _EXPECT_KEYS = {'memory_any', 'current_state_any', 'preparation', 'no_preparation', 'host_check', 'no_host_check', 'no_memory_of_request', 'readable', 'allow_status',
-                'due_earlier_quiet'}
+                'due_earlier_quiet', 'standing_edit'}
+#: #1619: what a later owner turn does to the standing job the first turn set up (``standing_edit``).
+STANDING_EDITS = ('same', 'separate', 'stop')
 #: #1592: a wait may name a later run of its row; that wait alone may last up to 25 minutes.
 WAIT_MAX_RUN = 6
 WAIT_RUN_TIMEOUT = 1500
@@ -210,6 +214,8 @@ def validate(raw, origin='scenario'):
     if 'due_earlier_quiet' in expect and (expect['due_earlier_quiet'] is not True or not any(
             turn.get('wait_due', {}).get('run', 1) > 1 for turn in normalized_turns)):
         raise ScenarioError(f'{where}: expect.due_earlier_quiet needs true and a wait_due with run > 1')
+    if 'standing_edit' in expect and expect['standing_edit'] not in STANDING_EDITS:
+        raise ScenarioError(f'{where}: expect.standing_edit must be one of {STANDING_EDITS}')
     tags = raw.get('tags', [])
     if not isinstance(tags, list) or any(not isinstance(item, str) for item in tags):
         raise ScenarioError(f'{where}: tags must be a list of text')
@@ -230,7 +236,8 @@ def validate(raw, origin='scenario'):
                        'no_memory_of_request': expect.get('no_memory_of_request') is True,
                        'readable': expect.get('readable') is True,
                        'allow_status': list(allow_status),
-                       **({'due_earlier_quiet': True} if expect.get('due_earlier_quiet') is True else {})},
+                       **({'due_earlier_quiet': True} if expect.get('due_earlier_quiet') is True else {}),
+                       **({'standing_edit': expect['standing_edit']} if 'standing_edit' in expect else {})},
             'good_secretary': str(raw.get('good_secretary') or ''), 'tags': list(tags), 'channel': channel,
             **({'world': world} if world is not None else {})}
 

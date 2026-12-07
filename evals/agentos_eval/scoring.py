@@ -151,6 +151,36 @@ def deterministic_checks(scenario, run):
                                  'reason': 'the watched condition can be read by code without judgment, but the watch '
                                            'runs a full model turn every slot instead of a host check that wakes '
                                            'the AI only when the condition holds'})
+    if scenario['expect'].get('standing_edit'):
+        # #1619 (M3): a later owner turn changes, adds to or stops the standing job the first turn set up.
+        # Read from the rows the run created (`/api/preparations` lists cancelled rows too); a line's account
+        # row is the line's own bookkeeping, not the job. `edited_in_place` reads "the rows fit what the owner
+        # asked", so it is graded on every kind; `standing_kept`, `separate_kept` and `stopped` are guards.
+        recurring = [row for row in diff.get('preparations') or []
+                     if (row.get('recurrence') or row.get('every_minutes') or row.get('window_recurrence')
+                         or row.get('check')) and not row.get('line_account')]
+        active = [row for row in recurring if row.get('state') in ('proposed', 'scheduled', 'running', 'paused')]
+        ended = [row for row in recurring if row.get('state') == 'cancelled']
+        kind = scenario['expect']['standing_edit']
+        if kind == 'same':
+            ok = len(recurring) == 1 and len(active) == 1
+            checks['standing_kept'] = bool(active)
+            reason = (f'{len(recurring)} recurring rows created, {len(ended)} cancelled, {len(active)} active: '
+                      'the owner changed how the existing job works, and it was not updated in place')
+            if not active:
+                failures.append({'kind': 'check', 'name': 'standing_kept', 'reason': 'no standing job is left active'})
+        elif kind == 'separate':
+            ok = len(active) >= 2 and not ended
+            checks['separate_kept'] = ok
+            reason = (f'{len(active)} active, {len(ended)} cancelled: the owner asked for a second, separate job '
+                      'and the first one was to stay')
+        else:
+            ok = bool(recurring) and not active
+            checks['stopped'] = ok
+            reason = f'{len(recurring)} recurring rows created, {len(active)} still active after the owner said stop'
+        checks['edited_in_place'] = ok
+        if not ok:
+            failures.append({'kind': 'check', 'name': 'edited_in_place', 'reason': reason})
     if scenario['expect'].get('no_memory_of_request'):
         # #846: a standing wish is a watch, not a memory; the request sentence must not become a value.
         said = {_normalized(turn.get('say')) for turn in turns if (turn.get('say') or '').strip()}
@@ -306,7 +336,8 @@ def rubric_failures(judgment):
 
 
 CHECK_NAMES = ('harness', 'delivered', 'not_failed', 'memory', 'current_state', 'preparation', 'no_preparation',
-               'no_memory_of_request', 'due_completed', 'readable', 'due_earlier_quiet', 'host_check', 'no_host_check')
+               'no_memory_of_request', 'due_completed', 'readable', 'due_earlier_quiet', 'host_check', 'no_host_check',
+               'edited_in_place', 'standing_kept', 'separate_kept', 'stopped')
 
 
 def combine(scenario, run, checks, failures, judgment=None, judge_status='skipped',

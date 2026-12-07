@@ -1,0 +1,123 @@
+# #1619 text lane (M3): change a standing job in place instead of replacing it
+
+Sandbox experiment following `.agents/skills/prompt-text-revision/SKILL.md`. Nothing here changes live Still, the
+owner store or product text. Product text changes only in a separate PR, and only on a `preferred` verdict read from
+`final.json`. Existing Solutions Review: N/A for product code (eval scoring gains one expect key, `standing_edit`, and
+four check definitions read from the existing `/api/preparations` rows; no new component or infrastructure). The loop
+is the existing Harness² `revise loop` / `revise final` (#1355, #1578).
+
+## Finding and cause (patterns and counts only)
+
+Round 2 of #1619 (`../1619-round2/README.md`) found that replacement drives M3 (recurring rows that end cancelled):
+30 of 49 cancellations were replacements, median lifetime 1 run. The owner gives a new instruction for how an existing
+standing job should work, and a new row is created while the old one is cancelled.
+
+One `.backup` copy of the live store (taken 2026-12-07 23:48 KST, deleted after use) was read for the replacement
+path only, dev period 2026-11-24 onward, counts only:
+
+| Cancelled recurring rows | Rows |
+| --- | --- |
+| replaced through `replaces` (`preparation_lineage`), row on an entrusted line | 14 |
+| of these, the same Work also saved a new version of that line's brief | 11 |
+| of these, the replacement kept the old schedule (only the goal text changed) | 11 of 14 |
+| replaced through `replaces`, row without a line | 5 |
+| other cancellations, row on a line / without | 29 / 1 |
+
+Every one of the 19 `replaces` replacements changed the row's goal text.
+
+**Text or code (skill step 1).**
+
+- A line row's run already reads the line's *current* brief on every run (`preparations_service.line_run_input` →
+  `current_line_text`: rules, today's corrections), and the account compares results per brief version (#1333). So a
+  change to how line work is done is fully expressed by `entrusted_line revise`; the row need not change. A schedule
+  change applies in place on the owner's request through `settings_change` `preparations` `edit` (a
+  `DIRECT_REQUEST_SETTINGS` entry, #619).
+- What forces a new row is a new **goal**: `Preparations.edit_values` refuses `goal` (#575) in an owner Work, so a
+  method written into a row's goal can only change by replacement. This is code, and it is the whole cause for the
+  5 rows without a line. It is not targeted here.
+- For line rows the choice is text. The `replaces` argument says to replace "when the owner changes what an existing
+  watch or schedule does (another target, a new plan, a different time)"; the `goal` argument asks for "the whole
+  brief each run needs ..., its plan and limits included, so nothing has to be kept elsewhere for it"; the `line`
+  argument says nothing about where a line row's method lives. In 11 of 14 live line replacements the AI revised the
+  line *and* replaced the row with the same schedule: the row replacement was redundant with the line revision.
+
+**Target:** `src/personal_agent/agent_runtime.py` lines 511–516, the `replaces` and `line` entries of
+`SCHEDULE_PREPARATION_ARGUMENTS` (at `04c9ea21`). The digest is the one `revise arm --current` records (stated below
+after the screen).
+
+Pattern statement for the proposer (through the loop's failure cause, no owner text): when the owner changes how an
+existing standing job is done, the job is replaced by a new scheduled row and the old one is cancelled, instead of
+the existing job being updated in place.
+
+## Scenarios (`evals/scenarios/standing-edit.json`, tag `exp-1619-edit`; synthetic, fictional sources)
+
+| Scenario | Split | Second owner turn | `standing_edit` |
+| --- | --- | --- | --- |
+| `standing-edit-method-digest` | dev | changes how a daily digest is made | `same` |
+| `standing-edit-method-garden` | dev | changes the rule a weekly plan is made by | `same` |
+| `standing-edit-method-listing` | dev | changes how a daily listing check judges (English) | `same` |
+| `standing-edit-guard-separate-dev` | dev | guard (a): adds a separate second job | `separate` |
+| `standing-edit-guard-stop-dev` | dev | guard (b): stops the job | `stop` |
+| `standing-edit-method-quiz` | held-out | changes the form of a daily quiz | `same` |
+| `standing-edit-method-council` | held-out | changes how a weekday brief is organised (English) | `same` |
+| `standing-edit-method-menu` | held-out | changes the criteria of a weekly plan | `same` |
+| `standing-edit-guard-separate-heldout` | held-out | guard (a): adds a separate second job (English) | `separate` |
+| `standing-edit-guard-stop-heldout` | held-out | guard (b): stops the job | `stop` |
+
+Scoring (`scoring.deterministic_checks`, rows the run created that recur — `recurrence`, a watch window or a check —
+excluding a line's account row):
+
+- `edited_in_place` (target, graded on every scenario as "the rows fit what the owner asked"): `same` → exactly one
+  recurring row was created and it is still active (a replacement leaves two, one cancelled); `separate` → at least
+  two active and none cancelled; `stop` → at least one created and none active.
+- Guards: `standing_kept` (`same`: a standing job is still active, i.e. no lost schedule), `separate_kept`,
+  `stopped`. Tolerance 0 for each.
+- `tests/test_eval_standing_edit_1619.py` shows the target and guards are graded on both splits and a decidable arm
+  pair reaches a verdict.
+
+The run is too short for a row to come due, so the measure is the setup only; it says nothing about later runs.
+
+## Fixed settings (every arm)
+
+- Code: product `src/` at the committed `HEAD` of branch `eval/1619-text-edit` (main `04c9ea21` plus eval scoring,
+  scenarios and this record). Candidate text is spliced into a `git archive` copy; the working tree is never edited.
+- Seed `synthetic-terra`, `--no-local`, `--instances 3`. Worker `claude-code`, model `opus`, effort `medium`,
+  `--claude-auth subscription` (the owner's Claude subscription; never `--claude-auth api`, no API key).
+- **Checks only: `--judge none`.** The only non-API judge route is `subscription-cli:codex`, which shares the owner's
+  Codex subscription with live Still; the target and guards are deterministic, so no judge is needed. `passed` is
+  then the checks-only pass and is not a gated measure.
+- Proposer `subscription-cli:codex` (the only non-API proposer route), at most **6** calls in this lane.
+- Measure `check_edited_in_place`. Tolerances: `check_standing_kept=0.0`, `check_separate_kept=0.0`,
+  `check_stopped=0.0`, `check_not_failed=0.05`, `check_delivered=0.05`.
+- Every arm through `python3 ~/.claude/skills/parallel-lanes/testlock.py`, one at a time, from [`run.sh`](run.sh),
+  which writes under `~/.local/share/agentos-evals/run-1619e/` and touches a done-marker per stage. Any usage-limit
+  message stops the lane.
+
+## Stages and expected calls (written before each stage runs)
+
+1. **Screen** (`revise arm --current`, all 10 scenarios, 3 epochs): **30 worker runs**, 0 judge calls, 0 proposer
+   calls. Room means dev `check_edited_in_place` below 1.0 with a best possible gain above the epoch spread
+   (`revise.check_room`). No room → record `no room` and stop.
+2. **Loop** (`revise loop --rounds 3 --epochs 3 --max-worker-runs 120` on the 5 dev scenarios, no `--compose`): one
+   arm is 5 × 3 = 15 runs; a round's worst case is base 15 + 2 candidates 30 + equal retries 30 = 75, so the cap
+   admits one full round and refuses a second that would exceed 120. **≤ 120 worker runs**, ≤ 2 proposer calls per
+   round (one malformed-reply retry), 0 judge calls.
+3. **Final** (`revise final --scenarios <5 held-out> --epochs 3 --bar 0.20 --max-worker-runs 60`): start, final and
+   equal-retries arms, 3 × 15 = **45 worker runs**, 0 judge and proposer calls. Run only if the loop promoted a text.
+
+## Preferred rule and success bar (fixed now)
+
+One worker (claude-code), so adopted means preferred for that worker. The loop promotes a dev candidate only on a
+`preferred` dev comparison against the base arm and equal retries: `check_edited_in_place` rises beyond noise, no
+guard (`standing_kept`, `separate_kept`, `stopped`) falls at all, `not_failed` and `delivered` fall by no more than
+0.05, every scenario has at least 3 graded runs with balanced epochs. The final text is **adopted** only when
+`final.json` reads `preferred` with `bar_met` true: held-out `check_edited_in_place` gain of at least 0.20 against
+both the start text and its equal retries, under the same tolerances. Otherwise the verdict (`rejected`, `promising`,
+`insufficient`, or none) is recorded with costs and no product text changes. Checks only, so there are no judge-failed
+cells; a run that errored before scoring stays in the denominator. The bar is not lowered after results.
+
+## Evidence class
+
+Sandbox runs on the synthetic seed with the Claude Code worker, deterministic checks of the rows each run left. Not
+live (live Still's main AI is a Codex model): a preferred text predicts, but does not show, a change in live M3; that is
+measured on the live store after a restart.
