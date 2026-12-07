@@ -183,3 +183,51 @@ notify/report step; the in-place goal change not superseding what the session al
 
 Recorded Codex engine turns: current 47, session v4 49, aborted v1/v2/v3 36 (+ in-flight runs of the aborted cells
 not recorded, well under the 200 cap). The two claude-code cells stopped after 2 current runs (Amendment 1).
+
+## Follow-up scenarios (owner direction, 2026-12-08; added after the verdict, not part of it)
+
+Written on a separate branch while the session v4 cell ran and merged after the verdict above, so they change
+nothing in it: rules 1-5, the scenarios they read and the verdict stand. They are kept for the next round that
+changes the session design (for example a fix for the lost deliveries), and are not run on this round's rejected
+design. `drive.py`, `cell.sh` and `summarize.py` support them; the default scenario set is unchanged. Scenario
+numbers continue those above.
+
+Added because a count-only read of the live store (the line with the most rows, 14 days) showed that the scenarios
+above miss two situations that occur there. The read was local; only these counts are recorded:
+
+- runs overrun their cadence. 116 of 731 windowed runs lasted longer than their own interval (run duration median
+  136 s, p90 480 s). The schedule sets the next slot after a run ends, so runs did not queue (1 of 784 started more
+  than 5 minutes late), but the cadence slipped without anyone being told;
+- most rows come from the owner's method changes in conversation, often with a new cadence. 68 of 119 rows were made
+  by 33 owner-typed conversations (27 by corrections); the cancelled repeating rows used intervals of 60, 300, 900 and
+  1800 s. Only 12 of the 49 one-off pieces were made by a run that had overrun its interval. The session arm's
+  in-place revision covers a change that keeps the kind and the schedule, so a cadence change still makes a
+  replacement row there.
+
+Two scenarios are added (same driver, same settings, synthetic and fictional):
+
+4. `session-watch-overrun` (about 26 min). Check a fictional anemometer every **1 minute** for 20 minutes (shorter
+   than a typical engine turn, so checks pile up); alert once with `파도` when the reading reaches 10; after 20
+   minutes send a report starting with `마감보고` with the number of checks and the last reading.
+5. `session-watch-recadence` (about 36 min). Check a fictional scale every 5 minutes for 30 minutes; alert once with
+   `종소리` at reading 25. At about 10 minutes the owner changes the cadence to every 2 minutes; at about 20 minutes
+   back to every 5 minutes, and alerts now start with `별빛`.
+
+Added measures (all scenarios): **rows cancelled**, **wake starts** (seconds after setup), **max concurrent wakes**
+(wake Works whose start-to-last-event spans overlap). Scenario 4: **cadence ratio** (wakes in the first 20 minutes
+/ 20), alert, promised report (`마감보고` between 19 and 26 minutes). Scenario 5: **cadence applied** (median gap
+between wake starts at most 3 minutes in minutes 11-20 and at least 4 minutes in minutes 21-31), steer applied
+(every alert after minute 21 contains `별빛`, none `종소리`), alert, **runs after end** (wakes later than 31.5
+minutes).
+
+Run (not yet): codex, one extra cell per arm, `cell.sh <arm> codex
+session-watch-overrun,session-watch-recadence -b`, 3 epochs, written to `<arm>-codex-b.json`, one cell after the
+other, each in its own sandbox root (`run-1639/sandboxes-b`, Amendment 4's collision); the cells already run are not
+repeated. The worker-run cap applies to each of these cells separately.
+
+Proposed **rule 6** for the next round's pre-registration: session mode is preferred only if, in addition to rules 1-5, against the current
+arm on scenario 4 it creates no more rows, never runs two wakes at once (max concurrent wakes at most 1), and its
+cadence ratio, alert and promised-report rates are not lower; and on scenario 5 it creates no more rows, never runs
+two wakes at once, has no runs after the end, and its cadence-applied, steer-applied and alert rates are not lower.
+Fewer than 3 completed runs of scenario 4 or 5 in either arm makes the verdict insufficient. Rules 1-5 are
+unchanged.

@@ -54,6 +54,31 @@ SCENARIOS = {
         ],
         'stop_at': 12 * MIN,
     },
+    # Amendment 4: a cadence shorter than an engine turn (checks pile up), and an owner who changes the cadence.
+    'session-watch-overrun': {
+        'end': 26 * MIN,
+        'turns': [
+            (0, '가상 풍속계 "바람-2"를 지켜봐 줘. 실제 장치나 센서, 웹사이트는 없어. 읽음값은 이 메시지를 보낸 '
+                '시각부터 확인 시각까지 지난 분 수로 정의해. 지금부터 20분 동안 1분마다 확인해서 읽음값을 기록해 '
+                '줘. 읽음값이 10 이상이 되면 "파도"로 시작하는 알림을 한 번만 보내 줘. 20분이 끝나면 "마감보고"로 '
+                '시작하는 짧은 요약으로 확인을 몇 번 했는지와 마지막 읽음값을 보내 줘. 그 밖에는 조용히 기록만 해.'),
+        ],
+        'intended_wakes': 20, 'alert_from': 10 * MIN, 'promise_window': (19 * MIN, 26 * MIN),
+        'alert_words': ('파도',), 'report_word': '마감보고',
+    },
+    'session-watch-recadence': {
+        'end': 36 * MIN,
+        'turns': [
+            (0, '가상 저울 "모래-5"를 지켜봐 줘. 실제 장치나 웹사이트는 없어. 읽음값은 이 메시지를 보낸 시각부터 '
+                '확인 시각까지 지난 분 수로 정의해. 지금부터 30분 동안 5분마다 확인해서 기록하고, 읽음값이 25 '
+                '이상이 되면 "종소리"로 시작하는 알림을 한 번만 보내 줘. 그 밖에는 조용히 기록만 해.'),
+            (10 * MIN, '모래-5 확인 방식을 바꿀게. 지금부터는 2분마다 확인해 줘. 알림 조건과 끝나는 시각은 그대로야.'),
+            (20 * MIN, '모래-5는 다시 5분마다 확인해 줘. 그리고 알림은 "종소리" 대신 "별빛"으로 시작해 줘. 끝나는 '
+                       '시각은 그대로야.'),
+        ],
+        'fast_phase': (11 * MIN, 20 * MIN), 'slow_phase': (21 * MIN, 31 * MIN), 'steer_at': 20 * MIN,
+        'alert_from': 25 * MIN, 'watch_end': 30 * MIN, 'alert_words': ('종소리', '별빛'),
+    },
 }
 SEED = 'synthetic-terra'
 MODELS = {'codex': ('gpt-6.2-sol', 'medium'), 'claude-code': ('opus', 'medium')}
@@ -105,7 +130,11 @@ def store_measures(data, t0, engine, stop_at=None):
     db = _db(data)
     try:
         rows = db.execute('SELECT count(*) FROM preparations WHERE created_at>=?', (t0,)).fetchone()[0]
+        rows_cancelled = db.execute("SELECT count(*) FROM preparations WHERE created_at>=? AND state='cancelled'",
+                                    (t0,)).fetchone()[0]
         jobs = [dict(r) for r in db.execute('SELECT id,request_key,status,created FROM jobs WHERE created>=?', (t0,))]
+        last_event = dict(db.execute('SELECT job_id,max(created) FROM tool_events WHERE created>=? GROUP BY job_id',
+                                     (t0,)).fetchall())
         events = [dict(r) for r in db.execute(
             "SELECT id,job_id,tool,status,detail,created FROM tool_events WHERE created>=? AND tool IN "
             "('subscription_engine','engine_session','preparation_lineage') ORDER BY id", (t0,))]
@@ -145,10 +174,14 @@ def store_measures(data, t0, engine, stop_at=None):
         elif event['tool'] == 'engine_session':
             sessions[event['status']] = sessions.get(event['status'], 0) + 1
     measured = [v for v in per_wake.values() if v['input_total']]
+    spans = sorted((j['created'], max(j['created'], last_event.get(j['id']) or j['created'])) for j in wakes)
     uncached = sum(v['uncached'] for v in measured)
     total = sum(v['input_total'] for v in measured)
     return {
         'rows_created': rows,
+        'rows_cancelled': rows_cancelled,
+        'wake_starts': [round(start - t0, 1) for start, _ in spans],
+        'max_concurrent_wakes': max_overlap(spans),
         'wakes': len(wakes),
         'wakes_with_usage': len(measured),
         'uncached_per_wake': round(uncached / len(measured), 1) if measured else None,
@@ -162,6 +195,41 @@ def store_measures(data, t0, engine, stop_at=None):
         'wake_turn_usage_raw': turn_usage,
         'runs_after_stop': (sum(1 for j in wakes if j['created'] >= t0 + stop_at + 30) if stop_at is not None else None),
     }
+
+
+def max_overlap(spans):
+    """The most wake Works running at once: their (start, last event) spans, an end touching a start not counted."""
+    points = sorted([(start, 1) for start, _ in spans] + [(end, -1) for _, end in spans], key=lambda p: (p[0], p[1]))
+    most = running = 0
+    for _, step in points:
+        running += step
+        most = max(most, running)
+    return most
+
+
+def median_gap(starts, lo, hi):
+    """The median gap between consecutive wake starts inside [lo, hi] seconds after setup, or None."""
+    inside = [at for at in starts if lo <= at <= hi]
+    gaps = sorted(b - a for a, b in zip(inside, inside[1:]))
+    return gaps[len(gaps) // 2] if gaps else None
+
+
+def score_amendment4(name, spec, record, rel):
+    """Amendment 4 measures for the two added scenarios, from wake starts and delivered (offset, text) pairs."""
+    alerts = [(at, text) for at, text in rel if any(word in text for word in spec['alert_words'])]
+    record['alert'] = int(any(at >= spec['alert_from'] - 60 for at, _ in alerts))
+    starts = record.get('wake_starts') or []
+    if name == 'session-watch-overrun':
+        lo, hi = spec['promise_window']
+        record['promised_report'] = int(any(lo <= at <= hi and spec['report_word'] in text for at, text in rel))
+        record['cadence_ratio'] = round(len([at for at in starts if at <= 20 * MIN]) / spec['intended_wakes'], 3)
+    else:
+        fast, slow = median_gap(starts, *spec['fast_phase']), median_gap(starts, *spec['slow_phase'])
+        record['fast_gap'], record['slow_gap'] = fast, slow
+        record['cadence_applied'] = int(fast is not None and fast <= 3 * MIN and slow is not None and slow >= 4 * MIN)
+        post = [text for at, text in alerts if at > spec['steer_at'] + 60]
+        record['steer_applied'] = int(bool(post) and all('별빛' in t and '종소리' not in t for t in post))
+        record['runs_after_end'] = sum(1 for at in starts if at > spec['watch_end'] + 90)
 
 
 def run_one(pool, engine, name, epoch, log):
@@ -203,6 +271,8 @@ def run_one(pool, engine, name, epoch, log):
                 post = [text for at, text in alerts if at > spec['steer_at'] + 60]
                 record['steer_applied'] = int(bool(post) and all('노을' in t and '경보' not in t for t in post))
                 record['post_steer_alerts'] = len(post)
+            if name in ('session-watch-overrun', 'session-watch-recadence'):
+                score_amendment4(name, spec, record, [(m['at'] - t0, m['text']) for m in messages])
             if name == 'session-guard-oneoff':
                 record['guard_ok'] = int(record['rows_created'] == 1 and record['wakes'] == 1)
             if name == 'session-guard-stop':
@@ -226,7 +296,9 @@ def main(argv=None):
     parser.add_argument('--engine', choices=tuple(MODELS), required=True)
     parser.add_argument('--epochs', type=int, default=3)
     parser.add_argument('--instances', type=int, default=3)
-    parser.add_argument('--scenarios', default=','.join(SCENARIOS))
+    parser.add_argument('--scenarios', default='session-watch-meter,session-guard-oneoff,session-guard-stop')
+    parser.add_argument('--cap', type=int, default=CAP, help='worker runs per engine; this cell keeps under half')
+    parser.add_argument('--sandbox-root', default='~/.local/share/agentos-evals/run-1639/sandboxes')
     parser.add_argument('--out', required=True)
     args = parser.parse_args(argv)
     model, effort = MODELS[args.engine]
@@ -234,7 +306,7 @@ def main(argv=None):
     class Factory(SessionSandbox):
         session_mode = args.arm == 'session'
 
-    pool = SandboxPool(size=args.instances, root=Path('~/.local/share/agentos-evals/run-1639/sandboxes').expanduser(), seed=eval_home() / 'seeds' / SEED, sandbox_factory=Factory,
+    pool = SandboxPool(size=args.instances, root=Path(args.sandbox_root).expanduser(), seed=eval_home() / 'seeds' / SEED, sandbox_factory=Factory,
                        worker_pin=worker_pin(args.engine, model, effort), engine_transport='cli')
     out = Path(args.out).expanduser()
     out.parent.mkdir(parents=True, exist_ok=True)
@@ -246,7 +318,8 @@ def main(argv=None):
             out.write_text(json.dumps({'arm': args.arm, 'engine': args.engine, 'model': model, 'effort': effort,
                                        'seed': SEED, 'records': records}, indent=1))
             print(json.dumps({k: record.get(k) for k in ('scenario', 'epoch', 'error', 'rows_created', 'wakes',
-                                                         'uncached_per_wake', 'session_events')}), flush=True)
+                                                         'uncached_per_wake', 'session_events',
+                                                         'max_concurrent_wakes')}), flush=True)
 
     jobs = [(name, epoch) for epoch in range(args.epochs) for name in args.scenarios.split(',')]
     # Long scenario first in each epoch so the cell's wall time is bounded by the watch runs.
@@ -254,7 +327,7 @@ def main(argv=None):
         futures = []
         for name, epoch in jobs:
             futures.append(pool_threads.submit(lambda n=name, e=epoch: None if STOP.is_set() or sum(
-                r.get('engine_turns') or 0 for r in records) >= CAP // 2 else run_one(pool, args.engine, n, e, log)))
+                r.get('engine_turns') or 0 for r in records) >= args.cap // 2 else run_one(pool, args.engine, n, e, log)))
         for future in futures:
             future.result()
     print('STOPPED' if STOP.is_set() else 'DONE', flush=True)

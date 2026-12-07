@@ -8,6 +8,7 @@ import sys
 from pathlib import Path
 
 WATCH, ONEOFF, STOP = 'session-watch-meter', 'session-guard-oneoff', 'session-guard-stop'
+OVERRUN, RECADENCE = 'session-watch-overrun', 'session-watch-recadence'  # Amendment 4, cells named <arm>-<engine>-b
 # The first cells' driver crashed only on reading the server log after every measure was taken; the measures stand.
 BENIGN = ('TypeError: argument should be a str or an os.PathLike object',)
 
@@ -51,6 +52,13 @@ def cell(records):
         if name == WATCH:
             for key in ('promised_report', 'alert', 'steer_applied'):
                 summary[key] = mean([r.get(key) for r in good])
+        elif name in (OVERRUN, RECADENCE):
+            for key in ('alert', 'promised_report', 'cadence_ratio', 'cadence_applied', 'steer_applied',
+                        'rows_cancelled', 'fast_gap', 'slow_gap'):
+                if any(key in r for r in good):
+                    summary[key] = mean([r.get(key) for r in good])
+            summary['max_concurrent_wakes'] = max([r.get('max_concurrent_wakes') or 0 for r in good], default=None)
+            summary['runs_after_end'] = sum(r.get('runs_after_end') or 0 for r in good)
         else:
             summary['guard_ok'] = mean([r.get('guard_ok') for r in good])
         out[name] = summary
@@ -75,6 +83,20 @@ def verdict(current, session):
         'steer_at_least': (s.get('steer_applied') or 0) >= (c.get('steer_applied') or 0),
         'guards': all(session.get(n, {}).get('guard_ok') == 1 for n in (ONEOFF, STOP)),
     }
+    # Follow-up rule 6 (README): on the two added scenarios the session arm is no worse than the current arm.
+    # Applied only when a -b cell exists, so this round's recorded verdict reproduces unchanged.
+    o_c, o_s, r_c, r_s = current.get(OVERRUN, {}), session.get(OVERRUN, {}), current.get(RECADENCE, {}), session.get(RECADENCE, {})
+    if not any((o_c, o_s, r_c, r_s)):
+        result = 'preferred' if all(passed.values()) and complete else 'insufficient' if not complete else 'rejected'
+        return {'complete': complete, **checks, 'passed': passed, 'verdict': result}
+    complete = complete and all(x.get('complete', 0) >= 3 for x in (o_c, o_s, r_c, r_s))
+    at_least = lambda s_, c_, key: (s_.get(key) or 0) >= (c_.get(key) or 0)
+    passed['rule6_overrun'] = (
+        (o_s.get('rows_created') or 0) <= (o_c.get('rows_created') or 0) and (o_s.get('max_concurrent_wakes') or 0) <= 1
+        and all(at_least(o_s, o_c, k) for k in ('cadence_ratio', 'alert', 'promised_report')))
+    passed['rule6_recadence'] = (
+        (r_s.get('rows_created') or 0) <= (r_c.get('rows_created') or 0) and (r_s.get('max_concurrent_wakes') or 0) <= 1
+        and r_s.get('runs_after_end') == 0 and all(at_least(r_s, r_c, k) for k in ('cadence_applied', 'steer_applied', 'alert')))
     result = 'preferred' if all(passed.values()) and complete else 'insufficient' if not complete else 'rejected'
     return {'complete': complete, **checks, 'passed': passed, 'verdict': result}
 
@@ -86,6 +108,9 @@ def main(folder, out):
         for arm in ('current', 'session'):
             path = folder / f'{arm}-{engine}.json'
             data = json.loads(path.read_text()) if path.is_file() else {'records': []}
+            extra = folder / f'{arm}-{engine}-b.json'  # Amendment 4 cell: the two added scenarios only
+            if extra.is_file():
+                data = {**data, 'records': [*data['records'], *json.loads(extra.read_text())['records']]}
             cells[f'{arm}-{engine}'] = {'model': data.get('model'), 'effort': data.get('effort'),
                                         'scenarios': cell(data['records'])}
         decisions[engine] = verdict(cells[f'current-{engine}']['scenarios'], cells[f'session-{engine}']['scenarios'])
