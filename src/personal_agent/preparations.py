@@ -1548,6 +1548,8 @@ def proposal_html(shown, remaining, home_zone=None):
         if row.get('offer_text'):
             block.append(escape(row['offer_text']))
         # #689: keep the folded brief as one translatable catalog block.
+        # #1614: folded (collapsed) is the only place the owner sees a proposal's brief, and only on a tap:
+        # it lets the owner check what a run is told before accepting (C17 case 3: text read from outside).
         block.append(msg('preparations.proposal_brief_html', goal=escape(brief_preview(row))))
         parts.append('\n'.join(block))
     if remaining:
@@ -1586,7 +1588,7 @@ def proposal_page(rows):
 def proposal_text(shown, remaining, home_zone=None):
     """The plain proposal; #393: a single offered proposal needs no generic header."""
     single = len(shown) == 1
-    parts = ([] if single else [PROPOSAL_HEADER]) + [proposal_summary(row, home_zone) for row in shown]
+    parts = ([] if single else [PROPOSAL_HEADER]) + [proposal_summary(row, home_zone, brief=False) for row in shown]
     text = ('\n\n' if any(carded(row) for row in shown) else '\n').join(parts)
     if remaining:
         text += '\n' + msg('preparations.more_proposals', remaining=remaining)

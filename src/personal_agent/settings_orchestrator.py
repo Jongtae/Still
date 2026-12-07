@@ -621,12 +621,16 @@ class SettingsOrchestrator:
         from . import preparations as prep
         return {prep.STATE_PROPOSED: msg('settings_orchestrator.awaiting_acceptance'), prep.STATE_SCHEDULED: msg('settings_orchestrator.scheduled'), prep.STATE_RUNNING: msg('settings_orchestrator.running'), prep.STATE_PAUSED: msg('settings_orchestrator.paused'), prep.STATE_CANCELLED: msg('state.cancelled')}
 
-    def _preparation_label(self, row, full=True, home_zone=...):
-        """One reservation as the owner reads it: the full summary, or (#904) its title and schedule."""
+    def _preparation_label(self, row, full=True, home_zone=..., brief=True):
+        """One reservation as the owner reads it: the full summary, or (#904) its title and schedule.
+
+        #1614: ``brief`` False leaves out the run's brief (the AI's instruction) for text the owner reads;
+        the model-facing listing keeps it so the owner's AI can answer what a reservation does.
+        """
         from . import preparations as prep
         from .current_context import redact_known_secrets
         home_zone = self.service.home_zone() if home_zone is ... else home_zone  # None is a valid zone
-        text = (prep.proposal_summary(row, home_zone) if full
+        text = (prep.proposal_summary(row, home_zone, brief=brief) if full
                 else ' · '.join((prep.owner_title(row), prep.schedule_text(row, home_zone))))
         label = f"{redact_known_secrets(self.store, text)} ({self._preparation_states().get(row['state'], row['state'])})"
         if full and row.get('state') in prep.ACTIVE_STATES and row.get('kind') == prep.KIND_PREPARE:
@@ -1112,10 +1116,11 @@ class SettingsOrchestrator:
             from .current_context import redact_known_secrets
             current = self.service.preparations.get(value)
             # #904: the draft the owner confirms names the reservation in full, not its short option label.
-            # #1612: a cancel or pause only has to identify it (title and schedule); what will run is
-            # shown in full where the owner approves it running (accept, resume, run_now, restore).
+            # #1612: a cancel or pause only has to identify it (title and schedule); accept, resume, run_now
+            # and restore add its offer and payment standing.  #1614: never the run's brief (the AI's
+            # instruction): the owner read it folded in the proposal, and the draft still binds it.
             if current and value in options:
-                return self._preparation_label(current, full=setting not in ('cancel', 'pause'))
+                return self._preparation_label(current, full=setting not in ('cancel', 'pause'), brief=False)
             return options.get(value) or (redact_known_secrets(self.store, prep.owner_title(current))
                                           if current else msg('settings_orchestrator.value_not_set'))
         if category == 'scheduled_work':

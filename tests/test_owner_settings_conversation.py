@@ -21,6 +21,7 @@ from pathlib import Path
 from unittest import mock
 from urllib.request import HTTPCookieProcessor, Request, build_opener
 
+from personal_agent.messages import msg
 from personal_agent.agent_runtime import SETTINGS_ACTIONS, Capabilities, recorded_arguments
 from personal_agent.bounded_execution import (BOUNDED_PROFILE, ISOLATED_PROFILE, STRICT_PROFILE, profile_actions,
                                               route_unavailable)
@@ -136,7 +137,7 @@ class OrchestratorCategories(_Case):
         terminals = [row['terminal'] for row in self.store.config('settings_audit')]
         self.assertEqual(terminals, ['drafted', 'applied'])
 
-    def test_cancel_names_the_reservation_and_accept_shows_what_runs(self):
+    def test_owner_previews_name_reservations_without_the_run_brief(self):
         """#1612: a cancel or pause preview names the reservation; an accept preview still shows its run brief."""
         brief = 'Run brief: read the calendar, compare the candidates and keep the result for the owner.'
         make = lambda state: self.service.preparations.create(
@@ -150,8 +151,15 @@ class OrchestratorCategories(_Case):
             self.assertIn(prep.schedule_text(scheduled, self.service.home_zone()), draft['summary'])
             self.assertNotIn(brief, draft['summary'])
             self.assertNotIn(scheduled['offer_text'], draft['summary'])
+        # #1614: an accept names it with its offer; the brief (the AI's instruction) is never shown to the owner.
         accept = self.settings.propose('owner', 'http', 'preparations', 'accept', proposed['id'])
-        self.assertIn(brief, accept['summary'])
+        self.assertIn('아침 준비', accept['summary'])
+        self.assertIn(proposed['offer_text'], accept['summary'])
+        self.assertNotIn(brief, accept['summary'])
+        self.assertNotIn(msg('preparations.brief_label'), accept['summary'])
+        # The owner's AI still reads the brief in the settings listing, so it can say what the reservation does.
+        listing = self.settings.read('preparations')['settings']['preparations']['cancel']['value_label']
+        self.assertIn(brief, listing)
 
     def test_reservations_are_listed_cancelled_and_accepted_in_the_conversation(self):
         """#1455: the owner sees and manages reservations in chat; each change waits for the owner's confirm."""
