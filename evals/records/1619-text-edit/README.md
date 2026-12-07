@@ -156,3 +156,37 @@ Target digest `sha256:fcd0c21a902edc5e7ac462e77d2d9cce1ee3833a078c0e1d0c339380d2
 - 5 held-out runs ended turn 1 `awaiting_connection` (`not_failed` 0); 2 judge errors (guards, held-out). Neither
   changes the target reading; both are reported.
 - Next stage: loop, as registered (≤ 120 worker runs, ≤ 120 judge calls, ≤ 2 proposer calls a round).
+
+## Loop result (round 1, dev): `insufficient_evidence`; no final, no product change
+
+- Round 1 ran the base arm (15 runs), one proposer call (1 of 6; a `general` candidate only,
+  [`round-1/candidate-general.txt`](round-1/candidate-general.txt), digest `sha256:ac7834e5…`), the candidate arm
+  (15 runs + 1 judge-error replacement under #1578) and equal retries of the current text (15 runs).
+- **The loop stopped before comparing.** One equal-retries cell ended in a harness error (the sandbox slot folder was
+  not empty, likely a concurrent sweep on the same slots) and was recorded `skipped` in a judged arm. #1578 replaces
+  only `judge_error`/`budget_refused` cells, so the comparator refused the mix ("Cannot compare judged and
+  checks-only runs") and `revise loop` exited 1. As registered (one replacement per ungraded cell), that cell was
+  re-run once (1 run), merged with [`merge_harness.py`](merge_harness.py) (the #1501 method), and `revise compare
+  --splits dev` was run by hand: [`round-1/compare-dev.json`](round-1/compare-dev.json).
+
+| Dev arm (5 scenarios × 3) | Method changes edited in place | `check_edited_in_place` mean |
+| --- | --- | --- |
+| current text (base) | 1 of 9 | 0.267 |
+| candidate `general` | 4 of 9 | 0.667 |
+| current text (equal retries) | 4 of 9 | 0.533 |
+
+- Candidate gain **+0.40 against the base and +0.133 against equal retries**, noise 0.20 on both: verdict
+  **`insufficient_evidence` (within noise against equal retries).** Guards did not fall (candidate: separate 3/3,
+  stop 3/3; equal retries after the replacement: separate 3/3, stop 2/3). No run lost its schedule.
+- Nothing was promoted, so by the registration the held-out final was **not run** and no product text changes. No
+  second round: the registration admits one full round under the 120-run cap.
+- **Reading.** The current text's own replacement rate varies between arms (1/9 and 4/9 edited in place), so a gain of
+  this size cannot be separated from noise with 3 epochs on 3 method scenarios. Across the screen and both
+  current-text dev arms, the current text edited in place in 5 of 27 dev method-change runs and replaced the job in
+  the rest; the live replacement pattern reproduces.
+- **Costs (Codex subscription, 0 USD):** screen 30 worker runs + 30 judge calls; loop 46 worker runs + 46 judge calls
+  + 1 proposer call; cell replacement 1 worker run + 1 judge call. Total 77 worker runs, 77 judge calls, 1 proposer
+  call. The aborted Claude-worker screen (about 15 runs) is not used.
+- **Tooling gap:** `revise loop` does not replace a harness-error (`skipped`) cell in a judged arm, and the comparator
+  then stops the round. `merge_cells.is_ungraded` treats `skipped` as "checks-only, nothing to judge" even when the
+  arm's settings name a judge.
