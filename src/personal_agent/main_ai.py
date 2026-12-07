@@ -391,6 +391,27 @@ class MainAiRoutes:
         return {'engine_transport': transport, 'transport_kept': kept,
                 'transport_fallback': fallback if isinstance(fallback, str) else ''}
 
+    def prepare_acp_adapters(self, prepare=None):
+        """#1566: at start, install the pinned ACP adapters in the background when the Main AI runs over ACP.
+
+        So the first Work after an adapter update need not take the CLI path.  Only for a Main AI
+        with a pinned adapter whose turns would run over ACP (the conditions ``_transport`` reads);
+        installs nothing otherwise.  Returns whether an install was started.
+        """
+        from .bounded_execution import ACP_ADAPTERS
+        route_id = self.current()
+        if route_id not in ACP_ADAPTERS or getattr(self.service, 'isolated_engine_adapter', None):
+            return False
+        clouds = getattr(self.service, 'cloud_engines', None)
+        from .cloud_engines import ENGINES as CLOUD_ENGINES
+        cloud = clouds.status(route_id) if clouds is not None and route_id in CLOUD_ENGINES else None
+        if self._transport(route_id, cloud).get('engine_transport') != 'acp':
+            return False
+        from . import acp_adapters
+        if acp_adapters.ready(self.store.root):
+            return False
+        return bool((prepare or acp_adapters.prepare_in_background)(self.store.root))
+
     def _trusted_local(self):
         """Whether Work turns run the trusted-local profile, the only one an ACP turn runs (fails closed)."""
         from .bounded_execution import BOUNDED_PROFILE

@@ -2175,7 +2175,7 @@ class WorkExecutor:
         """#1554: once, the line telling the owner this AI ran over its CLI path and why, else ''.
 
         A turn that fell back (``transport_fallback``) is told when its engine's recorded reason
-        differs from the one already told; a turn that ran over ACP clears the record, so the next
+        differs from the one already told, except a first adapter install under way (#1566); a turn that ran over ACP clears the record, so the next
         fallback is told again.  The record never fails the Work: when it cannot be written the
         fallback is told anyway, so the owner may hear it again rather than not at all.
         """
@@ -2183,6 +2183,8 @@ class WorkExecutor:
         reason=meta.get('transport_fallback')
         ran_acp=meta.get('transport')=='acp' and reason is None
         if reason not in ACP_FALLBACK_REASONS and not ran_acp:return ''
+        # #1566: a first install under way ran the turn exactly as before; nothing to tell or record.
+        if meta.get('transport_fallback_detail')=='preparing':return ''
         store=self.service.store
         try:
             told=store.config(ENGINE_TRANSPORT_FALLBACK,{})
