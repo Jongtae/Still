@@ -5,8 +5,8 @@ WT=$(cd "$(dirname "$0")/../../.." && pwd)
 OUT=$HOME/.local/share/agentos-evals/run-1619c
 PY=$HOME/.local/share/agentos-evals/venv/bin/python
 LOCK=$HOME/.claude/skills/parallel-lanes/testlock.py
-DEV=watch-check-threshold-coin,watch-check-new-release-page,watch-check-forecast-threshold,watch-check-hit-new-article,watch-check-guard-trade-call
-HELD=watch-check-threshold-fx,watch-check-new-release-repo,watch-check-status-incident,watch-check-hit-new-story,watch-check-guard-reading-picks
+DEV=watch-check-threshold-coin,watch-check-new-release-page,watch-check-forecast-threshold,watch-check-guard-trade-call
+HELD=watch-check-threshold-fx,watch-check-new-release-repo,watch-check-status-incident,watch-check-guard-reading-picks
 mkdir -p "$OUT"
 cd "$WT" || exit 1
 export PYTHONPATH=$WT/src:$WT/evals

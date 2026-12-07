@@ -133,7 +133,8 @@ condition-check refusal messages in code. The target lines 503–510 are byte-id
 | --- | --- | --- | --- | --- | --- |
 | screen (`screen.sh current 3 subscription-cli:codex`, 10 scenarios × 3 epochs), attempt 1 | 2026-12-07 23:2x | 30 | ≤ 30 (cap 80) | 0 | killed at 13 of 30 samples by the session's background time limit (not a usage limit); no arm record; 13 worker runs and their judge calls lost |
 | screen, attempt 2 (detached) | 2026-12-07 23:5x | 30 | ≤ 30 | 0 | 30 worker runs, 30 judge calls, 0 USD; exit 0, no usage limit |
-| screen, hit scenarios re-worded (2 scenarios × 3 epochs) | 2026-12-08 01:2x | 6 | ≤ 6 | 0 | pending |
+| screen, hit scenarios re-worded (2 scenarios × 3 epochs) | 2026-12-08 01:11 | 6 | ≤ 6 | 0 | 6 worker runs, 4 judge calls (2 cells harness `OSError`); 0 USD; no usage limit |
+| loop (`run.sh loop`, 4 dev scenarios, 12 runs per arm) | 2026-12-08 | ≤ 150 (round worst case 12 + 2×12 + 24 = 60) | ≤ worker runs (cap 80 per arm) | ≤ 3 rounds × 2 (one retry on a malformed reply) | pending |
 
 ### Screen result and one deviation (before any loop arm)
 
@@ -164,3 +165,24 @@ first item created after a start three minutes later. The condition then cannot 
 watch's own run, or the run a check wakes, has to tell the owner. Only those two scenarios' wording changed, and they
 are re-screened (6 runs). No other scenario, measure, tolerance, cap or bar changed. The reason is that the old
 wording could not measure G, not that the text failed or passed.
+
+### G is not observable in the sandbox; second deviation (before any loop arm)
+
+The re-worded G scenarios ("from three minutes from now, the first item after that start") behaved the same as the
+original wording. All 4 graded runs answered inside the setup Work with an item and created no watch (0/4
+`preparation`), and 2 cells failed in the harness (`OSError: Directory not empty`). Across both wordings, 0 of 10
+graded G runs set up a watch, so the notification path of a watch or a check is never reached and `due_completed`
+cannot measure G here. Keeping them would (a) make the G guard vacuous (0 in every arm, so it can never fall), and
+(b) feed the proposer a "no watch was created" failure that pushes toward scheduling when an immediate answer already
+served the owner.
+
+So the two G scenarios are dropped from the loop and the final. The loop runs on 4 dev scenarios (3 checkable and the
+judgment guard), the final on the 4 held-out ones, at 12 runs per arm. The caps, measure, tolerances, rule and bar
+are unchanged. **G moves to the post-adoption live check:** after a restart, a check row's woken runs must reach the
+owner, measured as check wakes followed by a sent delivery or notification in the live store. No `preferred` verdict
+here claims G.
+
+Room (`check_host_check`, current text, per-epoch means over the 4 scenarios): dev 0.5 / 0.5 / 0.5 (mean 0.5,
+spread 0.0, best possible gain 0.5): **room on dev**. Held-out 0.25 / 0.5 / 0.75 (mean 0.5, spread 0.5): the
+held-out epoch noise equals the best possible gain in this screen. The final's noise comes from its own arms, so this
+is a warning, not a stop.
