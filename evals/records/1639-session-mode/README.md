@@ -77,6 +77,16 @@ If an engine misses 1-5 with complete data, session mode is **rejected** for tha
 (a stopped cell, fewer than 3 completed runs of a scenario) the verdict is **insufficient**. The overall verdict
 is preferred only if both engines are preferred.
 
+### Amendment 1 (owner direction, 2026-12-08, before any result was read)
+
+Claude subscription usage is low. **The decision for now is on codex only**: the codex verdict (preferred /
+rejected / insufficient by rules 1-5 above, codex cells only) is reported as the current result. The two
+claude-code cells were stopped (the running `current` cell after two runs, the `session` cell before it started);
+they run later when Claude quota allows and are reported separately. The "both engines" rule stays the rule for
+final adoption. When this amendment was committed, the `current-codex` cell had finished two runs (guards only)
+and the `session-codex` cell had just started; no measure had been looked at beyond the per-run log line. Nothing
+else changes.
+
 ## Budget
 
 Subscription engines only (no API key, 0 USD). Worker runs capped as above. Wall time about 2-3 hours.
