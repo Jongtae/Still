@@ -651,6 +651,18 @@ be proactive output. The drain establishes only bounded silence. Each epoch
 retains created/started/settled/delivery states, observed times, shortfall reason
 and message references; wait duration is separate from owner response latency.
 
+A barrier may name a later run of the same row with `"run": N` (1–6, #1592), for a
+promise that falls due after the watch has already run quietly; its
+`timeout_seconds` cap is then 1500 instead of 600. Runs count only scheduled
+starts (admitted for preparation work), so a run-now Work never shifts the count.
+The Nth run is observed with exactly the start, settlement and delivery evidence
+above; earlier runs never complete the wait, and if the cap ends first the barrier
+times out at stage `run_not_reached`. Each earlier run is recorded in
+`earlier_runs` (decision, reason, delivery, notification states, delivered or
+not), and the scenario check `expect.due_earlier_quiet` requires every one of
+them to have settled quiet with nothing delivered. Without `run` the barrier,
+its reads and its records are unchanged; two rows remain `ambiguous_preparation`.
+
 The added wait component is estimated at 3–5 minutes per sample (at most seven),
 9–15 wall minutes for nine added samples at three balanced slots, at most 21 for
 three all-timeout waves. Aggregate occupied-slot time can reach 63 minutes;
