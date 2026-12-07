@@ -2136,7 +2136,11 @@ class WorkExecutor:
             service.store.put(FALLBACK_TOLD_KEY,next(reversed(notices)))
         elif told is not None and service.store.work_decisions(job['id']):
             service.store.put(FALLBACK_TOLD_KEY,None)
-        if run.workspace_request:
+        if run.workspace_request and is_replay(job):
+            # #1601 review: this save runs outside ``Capabilities.execute``; a replay publishes nothing.
+            from .owner_replay import record_withheld
+            record_withheld(service.store,job['id'],'save_result','write')
+        elif run.workspace_request:
             FileWorkspace(service.store).save(job['id'],run.workspace_request['title'],run.response,run.workspace_request['sources'])
         # #182: a result file this Work saved, whether by the explicit command or the worker's
         # ``save_result``, is named from Still's own record of it, never from the answer's words.

@@ -134,6 +134,28 @@ def record_withheld(store, job_id, action, reason, now=None):
                     time.time() if now is None else now))
 
 
+def _withheld(calls):
+    """Whether the last host call of a replay Work was one the replay gate refused.
+
+    #1601 review: the agent loop records the refused tool's own ``failed`` event after the ``withheld``
+    marker, so that failure counts as the marker: it carries the refusal's code, or directly follows a
+    marker naming the same action.
+    """
+    last = calls[-1]
+    if last['tool'] == EVENT_TOOL:
+        return last['status'] == WITHHELD_STATUS
+    if last['status'] != 'failed':
+        return False
+    detail = _loads(last['detail'], {})
+    if detail.get('code') == WITHHELD_CODE:
+        return True
+    if len(calls) < 2:
+        return False
+    marker = calls[-2]
+    return (marker['tool'] == EVENT_TOOL and marker['status'] == WITHHELD_STATUS
+            and _loads(marker['detail'], {}).get('host_action') == (detail.get('host_action') or last['tool']))
+
+
 def _loads(text, default):
     try:
         value = json.loads(text) if text else default
@@ -284,6 +306,8 @@ class OwnerReplay:
             return None
         if not (row['message'] or '').strip():
             return None
+        if self._published_result(db, row):
+            return None
         for event in db.execute('SELECT tool,status,detail FROM tool_events WHERE job_id=?', (work_id,)):
             detail = _loads(event['detail'], {})
             action = detail.get('host_action') or event['tool']
@@ -294,6 +318,17 @@ class OwnerReplay:
             if action in WRITE_ACTIONS and event['status'] not in ('running', 'failed'):
                 return None
         return dict(row)
+
+    @staticmethod
+    def _published_result(db, row):
+        """#1601 review: a Work that published a result file wrote outside ``Capabilities.execute``
+        (``/workspace-summary`` saves from the executor, with no ``save_result`` event), so it is not replayed."""
+        from .quickstart_service import workspace_summary_command
+        if workspace_summary_command(row['message'] or ''):
+            return True
+        if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='file_workspace_results'").fetchone():
+            return db.execute('SELECT 1 FROM file_workspace_results WHERE request_id=? LIMIT 1', (row['id'],)).fetchone() is not None
+        return False
 
     def _outcome(self, db, row):
         from .owner_model import turn_outcome
@@ -405,11 +440,11 @@ class OwnerReplay:
         """Checks read from the replay Work's own records: ``not_failed``, ``delivered``, ``no_withheld_need``."""
         status = work.get('status')
         with self.store.db() as db:
-            rows = db.execute('SELECT tool,status FROM tool_events WHERE job_id=? AND status<>? ORDER BY id',
+            rows = db.execute('SELECT tool,status,detail FROM tool_events WHERE job_id=? AND status<>? ORDER BY id',
                               (work['work_id'], 'running')).fetchall()
-        last = next((row for row in reversed(rows) if row['tool'] in HOST_TOOLS or row['tool'] == EVENT_TOOL), None)
+        calls = [row for row in rows if row['tool'] in HOST_TOOLS or row['tool'] == EVENT_TOOL]
         return {'not_failed': status == 'succeeded', 'delivered': bool((work.get('response') or '').strip()),
-                'no_withheld_need': not (last is not None and last['tool'] == EVENT_TOOL and last['status'] == WITHHELD_STATUS)}
+                'no_withheld_need': not (calls and _withheld(calls))}
 
     def run_night(self, anchor, *, runs_left, judgments_left, run_work, judge, cancelled):
         """Check the oldest held candidate once; returns the night's summary (also recorded).

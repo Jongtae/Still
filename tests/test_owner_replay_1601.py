@@ -406,6 +406,27 @@ def test_a_run_ending_on_a_refused_effect_fails_without_a_judgment(store):
     assert checks == {'not_failed': True, 'delivered': True, 'no_withheld_need': False}
 
 
+def test_the_refused_tools_own_failure_after_the_withheld_marker_still_fails_the_check(store):
+    """#1601 review: the agent loop records the refused tool's ``failed`` event after the marker."""
+    made = []
+
+    def events(*rows):
+        made.append(rows)
+        work = store.enqueue('save it', replay.replay_key('c', len(made)), replay.CHANNEL, None)
+        with store.db() as db:
+            for tool, status, detail in rows:
+                db.execute('INSERT INTO tool_events(job_id,tool,status,detail,created) VALUES (?,?,?,?,?)',
+                           (work, tool, status, json.dumps(detail), time.time()))
+        return OwnerReplay(store).observed({'work_id': work, 'status': 'succeeded', 'response': 'saved'})['no_withheld_need']
+    withheld = (replay.EVENT_TOOL, replay.WITHHELD_STATUS, {'host_action': 'save_note', 'code': replay.WITHHELD_CODE})
+    running = ('save_note', 'running', {})
+    assert not events(running, withheld, ('save_note', 'failed', {'error': 'refused'}))
+    assert not events(running, withheld, ('save_note', 'failed', {'code': replay.WITHHELD_CODE}))
+    assert events(running, withheld, ('save_note', 'failed', {}), ('web_search', 'succeeded', {})), \
+        'a later read after the refusal is the last call'
+    assert events(('web_search', 'failed', {'error': 'timeout'})), 'an ordinary failure is not a withheld need'
+
+
 # -- overlays: what the candidate arm reads ------------------------------------------------------
 
 def test_only_the_candidate_arm_reads_the_held_lesson_and_skill_from_its_first_step(store):
@@ -590,6 +611,66 @@ def test_a_replay_work_through_the_executor_reads_refuses_writes_and_delivers_no
     assert ('list_notes', 'succeeded') in {(e['tool'], e['status']) for e in events}
     assert work not in {job['id'] for job in store.jobs()}
     assert store.notes() == [], 'the refused save_note was never sent'
+
+
+def test_a_replayed_workspace_summary_publishes_no_result_file(tmp_path):
+    """#1601 review: ``/workspace-summary`` saves from the executor, outside the replay gate."""
+    from test_agency_loop import Network, Script, finish_observed
+    from personal_agent.file_workspace import FileWorkspace
+    from personal_agent.providers import ModelAdapter
+    from personal_agent.quickstart_service import AgentService
+    store = QuickStore(Path(tmp_path) / 'data')
+    ready = [False]
+    script = Script(finish_observed('f', summary='Aurora launch summary.'))
+
+    def transport(url, body, headers=None, timeout=60):
+        if not isinstance(body, dict) or 'messages' not in body:
+            return {'ok': True, 'result': {'message_id': 1}}
+        names = [tool.get('function', {}).get('name') for tool in body.get('tools', [])]
+        if 'agentos_connection_probe' in names:
+            return {'message': {'content': '', 'tool_calls': [{'function': {'name': 'agentos_connection_probe', 'arguments': {}}}]}}
+        if not ready[0]:
+            return {'message': {'content': 'ok'}}
+        answer = script(url, body)['choices'][0]['message']
+        if answer.get('tool_calls'):
+            answer = {**answer, 'tool_calls': [{'id': item['id'], 'function': {
+                'name': item['function']['name'], 'arguments': json.loads(item['function']['arguments'])}}
+                for item in answer['tool_calls']]}
+        return {'message': answer}
+    service = AgentService(store, ModelAdapter(transport), transport)
+    service.local_tools = Network()
+    service.save_model({'provider': 'ollama', 'endpoint': 'http://127.0.0.1:11434', 'model': 'test-model', 'api_key': ''})
+    assert service.test_model()['ok']
+    ready[0] = True
+    reference, workspace = Path(tmp_path) / 'reference', Path(tmp_path) / 'workspace'
+    reference.mkdir()
+    workspace.mkdir()
+    (reference / 'aurora.md').write_text('Aurora launches in March.', encoding='utf-8')
+    service.configure_file_workspace({'references': [str(reference)], 'workspace': str(workspace)})
+    service.owner_model.set_controls({'replay': True})
+    service._owner_local_hour = lambda now: 2
+    with store.db() as db:
+        db.execute("INSERT INTO owner_model_upkeep(job_id,kind,state,created,claimed) VALUES ('a',?,?,?,?)",
+                   (om.KIND_REPLAY, om.STATE_CLAIMED, time.time(), time.time()))
+    work = store.enqueue('/workspace-summary Aurora :: Launch notes', replay.replay_key('c1', 0), replay.CHANNEL, None)
+    assert service.run_one()
+    assert FileWorkspace(store).result_for(work) is None
+    assert list(workspace.iterdir()) == [], 'nothing reaches the owner\'s result folder'
+    with store.db() as db:
+        events = {(r['tool'], r['status']) for r in db.execute('SELECT tool,status FROM tool_events WHERE job_id=?', (work,))}
+    assert (replay.EVENT_TOOL, replay.WITHHELD_STATUS) in events
+
+
+def test_a_work_that_published_a_result_file_is_never_selected(store):
+    m1, m2, k1 = world(store)
+    command = past(store, '/workspace-summary Aurora :: Launch notes', 'ws', correction='shorter please')
+    saved = past(store, 'summarise the folder', 'saved', correction='not that file')
+    with store.db() as db:
+        db.execute('CREATE TABLE IF NOT EXISTS file_workspace_results(id TEXT PRIMARY KEY, request_id TEXT UNIQUE, '
+                   'path TEXT UNIQUE, content_hash TEXT, sources TEXT, created REAL, workspace_id TEXT, state TEXT)')
+        db.execute("INSERT INTO file_workspace_results(id,request_id,path,state) VALUES ('r1',?,'/w/a.md','current')", (saved,))
+    rp, candidate = lesson_candidate(store, [command, saved, m1, m2, k1])
+    assert [item['id'] for item in rp.sources(candidate)['misses']] == [m1, m2]
 
 
 # -- the service's night: queued after the look back, claimed, run, recorded (tasks 4, 7) ----------
