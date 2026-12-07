@@ -392,20 +392,25 @@ class MainAiRoutes:
                 'transport_fallback': fallback if isinstance(fallback, str) else ''}
 
     def prepare_acp_adapters(self, prepare=None):
-        """#1566: at start, install the pinned ACP adapters in the background when the Main AI runs over ACP.
+        """#1566: at start, install the pinned ACP adapters in the background when an engine runs over ACP.
 
-        So the first Work after an adapter update need not take the CLI path.  Only for a Main AI
-        with a pinned adapter whose turns would run over ACP (the conditions ``_transport`` reads);
-        installs nothing otherwise.  Returns whether an install was started.
+        So the first Work after an adapter update need not take the CLI path.  #1572: any engine with a
+        pinned adapter counts, the Main AI or a worker, when its CLI is installed and its turns would run
+        over ACP (the conditions ``_transport`` reads); installs nothing otherwise.  One install covers
+        every adapter.  Returns whether an install was started.
         """
         from .bounded_execution import ACP_ADAPTERS
-        route_id = self.current()
-        if route_id not in ACP_ADAPTERS or getattr(self.service, 'isolated_engine_adapter', None):
+        if getattr(self.service, 'isolated_engine_adapter', None):
             return False
+        current = self.current()
+        installed = {row['id'] for row in self.service.subscription_engine_status()['engines'] if row.get('installed')}
         clouds = getattr(self.service, 'cloud_engines', None)
         from .cloud_engines import ENGINES as CLOUD_ENGINES
-        cloud = clouds.status(route_id) if clouds is not None and route_id in CLOUD_ENGINES else None
-        if self._transport(route_id, cloud).get('engine_transport') != 'acp':
+
+        def over_acp(route_id):
+            cloud = clouds.status(route_id) if clouds is not None and route_id in CLOUD_ENGINES else None
+            return self._transport(route_id, cloud).get('engine_transport') == 'acp'
+        if not any((route_id == current or route_id in installed) and over_acp(route_id) for route_id in ACP_ADAPTERS):
             return False
         from . import acp_adapters
         if acp_adapters.ready(self.store.root):
