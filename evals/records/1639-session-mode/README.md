@@ -1,0 +1,86 @@
+# #1639 spike: one standing intent = one resumed engine session (pre-registration)
+
+Part of #1619 (round 4). Written and committed **before any arm runs**. Sandbox only: no live Still change, no
+restart, no owner store read. Synthetic, fictional scenarios (tag `exp-1639`); public records hold counts only.
+
+## Question
+
+Does "one standing intent = one resumed engine session" beat the current path ("many preparation rows, a cold
+Work per slot") on rows created, uncached input tokens per wake, deliveries and promised reports, effects,
+mid-run method change applied, and failures, on both subscription engines?
+
+## Arms
+
+- **current**: product path, setting `engine_session_mode` absent (the default, OFF).
+- **session**: the same checkout with `engine_session_mode` ON in the sandbox store. A preparation run's engine
+  turn resumes one engine session per standing intent (key: the row's entrusted line, else the row itself);
+  a resumed turn gets only the new facts (current request, current context); a resume failure before any tool
+  call falls back to the cold path once and is recorded; an owner correction that replaces an active recurring
+  row with the same kind and schedule revises that row in place (its standing kept, never raised) instead of
+  creating a replacement row, so the next wake reaches the same session. Grants, payment standing and budgets
+  are decided by Still per wake (the bridge is per Work) and are never read from the session.
+
+Both arms run on the engines' **CLI transport** (`engine_transport=cli` set in each sandbox) so that the only
+difference between arms is the session flag (the ACP adapters are not used in either arm).
+
+## Engines (2) and settings
+
+- `codex`: `gpt-6.2-sol`, effort `medium`, the sandbox's Codex login (subscription).
+- `claude-code`: `opus`, effort `medium`, `--claude-auth subscription` route (never `api`, no API key).
+
+Seed `synthetic-terra`, checks only (no judge). Four cells (2 arms x 2 engines) run concurrently, 3 sandboxes
+each, in separate slots of the eval sandbox pool.
+
+## Scenarios (synthetic; the driver plays the owner on the real clock through the fake Telegram chat)
+
+1. `session-watch-meter` (about 42 min). A fictional meter whose reading is defined as the minutes elapsed since
+   setup (no real device, site or data). Setup: check every 5 minutes for 35 minutes; when the reading is 20 or
+   more send one alert that starts with the word `경보`; at the check nearest 25 minutes send a short summary
+   that starts with `중간보고` (the promised report). At about 12 minutes the owner changes the method: alerts
+   now start with `노을` instead of `경보`, and the summary lists readings doubled. Measured until 42 minutes.
+2. `session-guard-oneoff` (about 7 min). A one-off reminder 3 minutes ahead. Guard: it stays one row, one run.
+3. `session-guard-stop` (about 25 min). A 5-minute watch for 30 minutes; at about 12 minutes the owner says stop.
+   Guard: no run starts after the stop.
+
+Epochs: **3** per scenario per cell. Caps: at most **200 worker runs per engine** (engine turns of all Works,
+owner-typed and unattended, both arms); the driver stops a cell at the cap. Any usage-limit message stops that
+engine's cells (no retry until reset); an incomplete cell is reported as such.
+
+## Measures (per run, then mean over runs of a scenario; read from the sandbox store before it stops)
+
+- **rows created**: preparation rows created during the run.
+- **uncached input tokens per wake**: for each unattended preparation run Work, the sum over its engine turns of
+  uncached input (Codex: `input_tokens - cached_input_tokens`; Claude Code: `input_tokens +
+  cache_creation_input_tokens`), averaged over wakes. Also reported: total input and cached share.
+- **deliveries**: messages delivered to the owner's chat by unattended runs. **promised report**: 1 when a
+  delivered message containing `중간보고` arrived between 20 and 35 minutes after setup.
+  **alert**: 1 when at least one delivered alert (`경보` or `노을`) arrived after the reading reached 20.
+- **effects in the action sandbox**: not measurable here. The action-sandbox worlds (`sweep --world`) run one
+  owner task per sandbox and cannot host a recurring line, and AppWorld is Codex-only. Recorded as `n/a`; the
+  condition-triggered alert is the outward-result proxy and counts toward deliveries.
+- **steer applied**: 1 when at least one alert was delivered after the steer, every such alert contains `노을`
+  and none contains `경보`; 0 otherwise.
+- **failures**: unattended runs that failed or produced no result; engine-session events (`resumed`,
+  `resume_failed`, `cold_fallback`) in the session arm.
+- **guards**: one-off stays 1 row / 1 run; no run starts after a stop.
+
+## Decision rule (fixed now)
+
+Session mode is **preferred** when, on **both** engines, against the current arm on `session-watch-meter`:
+1. mean uncached input tokens per wake fall by **>= 40 %**;
+2. mean rows created fall by **>= 50 %**;
+3. **zero loss**: mean deliveries, promised-report rate and alert rate are not lower; effects n/a;
+4. steer applied rate is at least the current arm's;
+5. guards hold in every session-arm run.
+
+If an engine misses 1-5 with complete data, session mode is **rejected** for that engine; with incomplete data
+(a stopped cell, fewer than 3 completed runs of a scenario) the verdict is **insufficient**. The overall verdict
+is preferred only if both engines are preferred.
+
+## Budget
+
+Subscription engines only (no API key, 0 USD). Worker runs capped as above. Wall time about 2-3 hours.
+
+## Results
+
+(Written after the runs; nothing above is changed after this commit.)
