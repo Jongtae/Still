@@ -2386,7 +2386,7 @@ class Preparations:
 
     @staticmethod
     def _reset_check_result(status):
-        for key in ('failures', 'pending', 'paused', 'last_result'):
+        for key in ('failures', 'pending', 'paused', 'last_result', 'resume_at', 'pause_streak'):
             status.pop(key, None)
         return json.dumps(status)
 
@@ -2496,6 +2496,9 @@ class Preparations:
                 revision = max(self.clock(), math.nextafter(row['updated_at'], math.inf)) if row.get('check_spec') else self.clock()
                 db.execute('UPDATE preparations SET state=?,updated_at=? WHERE id=?',
                            (STATE_PAUSED, revision, row['id']))
+            # #1597: a requested pause holds; a check paused for failures no longer resumes on its own.
+            db.execute("UPDATE preparations SET check_status=json_remove(check_status,'$.resume_at') "
+                       "WHERE id=? AND json_extract(check_status,'$.resume_at') IS NOT NULL", (preparation_id,))
         return self.get(preparation_id)
 
     @staticmethod
