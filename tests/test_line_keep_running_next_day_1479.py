@@ -38,6 +38,10 @@ def test_an_evening_ask_for_next_morning_work_gets_that_days_standing(case):  # 
     assert row['accepted_by'] == prep.ACCEPTED_OWNER_REQUEST
     assert row['standing_end'] == row['until_at'] <= next_end
     assert "next day" in seen[-1]
+    # #1617: the judged ask sets the day's bound; payment within it waits for the owner's act on the row.
+    assert c.service.row_standing_refusal(row) == 'payment_autonomy.changed'
+    row, _ = c.preps.entrust_payment(row['id'], prep.ACCEPTED_OWNER_BUTTON)
+    assert row['standing_end'] == row['until_at']
     assert c.service.row_standing_refusal(row) is None
 
 

@@ -338,7 +338,7 @@ class PreparationsService:
             replaced=(service.preparations.get(args['replaces']) if owner_work and not planning
                       and isinstance(args.get('replaces'),str) else None)
             judged=summary
-            if replaced and replaced['state'] in prep.ACTIVE_STATES and replaced.get('accepted_by') in prep.PAYMENT_STANDING:
+            if replaced and replaced['state'] in prep.ACTIVE_STATES and replaced.get('accepted_by') in prep.OWNER_STOOD:
                 judged=('Change scheduled work the owner already accepted.\nAccepted work: '
                          +prep.proposal_summary(replaced,service.home_zone())+'\nReplacement: '+summary
                          +'\nIts instruction changed at these places:\n'
@@ -434,11 +434,12 @@ class PreparationsService:
                                 if asked and line_id:
                                     accepted_by=target['accepted_by']
                                     accepted_from=target['accepted_from']
-                                elif not asked and service.owner_typed_work(job) and service.row_standing_refusal(target) is None:
+                                elif (asked or service.owner_typed_work(job)) and service.row_standing_refusal(target) is None:
                                     # #1416: the owner's own typed Work changing work the owner entrusted keeps
                                     # the standing the owner gave it (the #1262 rule, read on the replaced row),
                                     # never past that row's end.  A replacement that would outlive it stays
-                                    # the owner's AI's own (owner-work), as before.
+                                    # the owner's AI's own (owner-work), as before.  #1617: a judged request
+                                    # keeps it the same way and never more; the judgment itself gives none.
                                     known,cap=prep.replaced_standing_end(target)
                                     if known and prep.standing_fits(cap,service.preparations.clock(),due_at,recurrence,window,
                                                           fields['requested_until']):
@@ -1611,10 +1612,40 @@ class PreparationsService:
         if service._owner_local_hour(now) not in prep.SUGGESTION_OFFER_HOURS:return None
         return service.queue_preparation_suggestion(None)
 
-    def preparation_cancel_markup(self, notification_id):
-        """#1455: the one button that cancels exactly the reservations a message confirmed."""
+    def preparation_cancel_markup(self, notification_id, ids=()):
+        """#1455: the one button that cancels exactly the reservations a message confirmed.
+
+        #1617: with payment autonomy on, a second button entrusts exactly those of ``ids`` that may be
+        (``prep.payment_entrustable``) with payment: the owner act that gives a typed request's row standing.
+        """
+        buttons=[{'text':msg('button.cancel_reservation'),'callback_data':f"p7p:{notification_id}:cancel"}]
+        if self.payment_entrust_offered(ids):
+            buttons.append({'text':msg('button.entrust_payment'),'callback_data':f"p7p:{notification_id}:pay"})
+        return {'inline_keyboard':[buttons]}
+
+    def payment_entrust_offered(self, ids):
+        """#1617: whether a scheduled message for ``ids`` offers to entrust them with payment."""
         service=self.service
-        return {'inline_keyboard':[[{'text':msg('button.cancel_reservation'),'callback_data':f"p7p:{notification_id}:cancel"}]]}
+        if not ids or not service.payment_autonomy_settings()['enabled']:return False
+        return any(prep.payment_entrustable(service.preparations.get(item)) for item in ids)
+
+    def entrust_payment(self, notification):
+        """#1617: the scheduled message's button: entrust exactly the rows it confirmed; how many changed.
+
+        Bound to the message as the cancel button is (the caller checks chat, message and state), and to
+        each row as the owner was shown it (``shown_at``): a row its own run rewrote since is left as it is.
+        """
+        service=self.service
+        changed=0
+        for preparation_id in prepared_ids(notification):
+            try:
+                _,done=service.preparations.entrust_payment(preparation_id,prep.ACCEPTED_OWNER_BUTTON,
+                                                            shown_at=notification['created'])
+            except prep.PreparationRefusal:
+                continue
+            changed+=bool(done)
+        LOG.info('payment entrusted by owner button work=%s count=%s',notification['job_id'],changed)
+        return changed
 
     def preparation_restore_markup(self, notification_id):
         """Undo only the cancellations recorded on this message."""
@@ -1682,6 +1713,9 @@ class PreparationsService:
                                                   when=prep.schedule_text(item,home,compact=True))) for item in steps]))
         hint=(msg('notice.preparation_cancel_hint_all',count=len(rows)) if len(rows)>1
               else msg('notice.preparation_cancel_hint'))
+        if self.payment_entrust_offered([row['id'] for row in rows]):
+            # #1617: the button that entrusts payment is offered, so the owner learns these do not pay until then.
+            hint+='\n'+msg('notice.preparation_payment_hint')
         return msg('notice.preparation_scheduled')+'\n'+'\n'.join(parts)+'\n'+hint
 
     def offered_proposals(self, notification):
@@ -1826,7 +1860,9 @@ class PreparationsService:
                          'last_decision':row.get('last_decision'),'last_decision_reason':row.get('last_decision_reason'),
                          # #798: the short name of the line this row works for.
                          'line_id':row.get('line_id'),'line_task':lines.get(row.get('line_id')),
-                         'line_account':row.get('origin')==prep.ORIGIN_LINE_ACCOUNT})
+                         'line_account':row.get('origin')==prep.ORIGIN_LINE_ACCOUNT,
+                         # #1617: the owner may entrust this row with payment from its Settings entry.
+                         'payment_entrustable':prep.payment_entrustable(row)})
             if row['state']==prep.STATE_PROPOSED and row.get('origin')==prep.ORIGIN_LINE_RESUME:
                 rows[-1]['resume_offer_fingerprint']=prep.digest([row])
             # #1636: a quiet row checks less often; the owner sees it with the time of the next check.
@@ -1853,6 +1889,7 @@ class PreparationsService:
                    'result_hit','result_failure','result_none','failures','state_unsaved','setup_missing','library',
                    'credential','requested_pause')},
                 **{'budget_'+key:'scheduled_budget.'+key for key in ('label','help')}, 'save':'label.save', 'accept':'button.preparation_accept','decline':'button.preparation_decline',
+                'entrust_payment':'button.entrust_payment','payment_entrusted':'notice.preparation_payment_entrusted',
                 **{'delivery_'+mode:'preparations.delivery_'+mode for mode in ('send','keep','when_needed')},
                 **{operation:'settings_orchestrator.label_preparations_'+operation for operation in ('pause','resume','edit','run_now')},
                 **{field:'preparations.field_'+field for field in ('due','recurrence','every_minutes','until','max_runs',
@@ -1922,6 +1959,9 @@ class PreparationsService:
                 service.preparations.accept(preparation_id,prep.ACCEPTED_OWNER_SETTINGS)
             else:
                 service.cancel_preparation(preparation_id)
+        elif operation=='entrust_payment':
+            # #1617: the owner's Settings act on exactly this row; never reached from a conversation draft.
+            service.preparations.entrust_payment(preparation_id,prep.ACCEPTED_OWNER_SETTINGS)
         elif operation=='delete':service.preparations.delete(preparation_id)
         elif operation=='pause':service.preparations.pause(preparation_id)
         elif operation=='resume':service.preparations.resume(preparation_id)

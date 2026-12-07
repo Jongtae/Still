@@ -603,6 +603,7 @@ def test_wake_limit_and_owner_payment_autonomy(case):
     c.clock[0] = datetime(2026, 11, 19, 14, 53, tzinfo=timezone.utc).timestamp()
     c.preps.set_budget(0)
     row = prepared(c)
+    row, _ = c.preps.entrust_payment(row['id'], prep.ACCEPTED_OWNER_BUTTON)  # #1617: the owner's button
     assert row['max_runs'] == 48
     for i in range(24):
         tick(c, {'stdout': 'same hit'})

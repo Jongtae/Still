@@ -1103,8 +1103,9 @@ class AgentService:
         if refusal=='payment_autonomy.changed':
             # #1480: a row the owner's AI set up in the owner's conversation is not one Still set up on its own;
             # its runs are told why they cannot pay and how the owner entrusts them (the rule is unchanged).
-            return ('payment_autonomy.run_not_entrusted' if row is not None and dict(row).get('accepted_by')==prep.ACCEPTED_OWNER_WORK
-                    and dict(row).get('origin') not in prep.STILL_SET_ORIGINS else 'payment_autonomy.run_self_set')
+            # #1617: so is a row the owner asked for that the owner has not entrusted with payment.
+            entrustable=row is not None and prep.payment_entrustable({**dict(row),'state':prep.STATE_SCHEDULED})
+            return 'payment_autonomy.run_not_entrusted' if entrustable else 'payment_autonomy.run_self_set'
         if refusal:return 'payment_autonomy.run_standing_ended'
         return ('payment_autonomy.run_allowed' if self.payment_autonomy_settings(db=db)['enabled']
                 else 'payment_autonomy.run_approval')
@@ -2052,9 +2053,13 @@ class AgentService:
         """Tell untold dream rows on the tick, including standing rows, within waking hours."""
         return self.preparations_service.offer_one_off_suggestion(now)
 
-    def preparation_cancel_markup(self, notification_id):
-        """#1455: the one button that cancels exactly the reservations a message confirmed."""
-        return self.preparations_service.preparation_cancel_markup(notification_id)
+    def preparation_cancel_markup(self, notification_id, ids=()):
+        """#1455: the one button that cancels exactly the reservations a message confirmed (#1617: and entrusts payment)."""
+        return self.preparations_service.preparation_cancel_markup(notification_id, ids)
+
+    def entrust_payment(self, notification):
+        """#1617: the scheduled message's button that entrusts exactly its rows with payment."""
+        return self.preparations_service.entrust_payment(notification)
 
     def preparation_restore_markup(self, notification_id):
         return self.preparations_service.preparation_restore_markup(notification_id)

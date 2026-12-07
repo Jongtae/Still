@@ -811,7 +811,9 @@ class ListAndStopTests(_LineCase):
             self.assertTrue(scheduled['scheduled'], scheduled)
             replacement = self.service.preparations.get(scheduled['preparation_id'])
             self.assertEqual((replacement['line_id'], replacement['accepted_by']), (line_id, accepted_by))
-        # A subsequent run the owner accepted may continue its mission in pieces.
+        # A subsequent run the owner accepted may continue its mission in pieces (#1617: payment standing once
+        # the owner's button entrusts the row).
+        replacement, _ = self.service.preparations.entrust_payment(replacement['id'], prep.ACCEPTED_OWNER_BUTTON)
         run_id = self.service.preparations.start(replacement, channel='web', chat_id=None, now=replacement['due_at'])
         self.assertIsNotNone(run_id)
         piece = self.service.preparation_scheduler(self.store.job(run_id), '')(
@@ -966,7 +968,7 @@ class AuthorityTests(_LineCase):
                     db.execute("UPDATE jobs SET status='succeeded' WHERE id=?", (job['id'],))
             return result and result['authorized_by']
 
-        for accepted_by in (prep.ACCEPTED_OWNER_WORK, prep.ACCEPTED_OWNER_REQUEST):
+        for accepted_by in (prep.ACCEPTED_OWNER_WORK, prep.ACCEPTED_OWNER_REQUEST, prep.ACCEPTED_OWNER_BUTTON):
             with self.subTest(accepted_by=accepted_by):
                 rows = [self.service.preparations.create(kind='prepare', goal='pay ' + accepted_by, due_at=self.now + 60 + index,
                                                          timezone='Asia/Seoul', recurrence=None, channel='web',
@@ -975,7 +977,9 @@ class AuthorityTests(_LineCase):
                         for index, line in enumerate((brief['line_id'], None))]
                 with_line, without = (authorized(run_of(row)) for row in rows)
                 self.assertEqual(with_line, without)
-                self.assertEqual(with_line, None if accepted_by == prep.ACCEPTED_OWNER_WORK else 'payment-autonomy')
+                self.assertEqual(with_line, 'payment-autonomy' if accepted_by == prep.ACCEPTED_OWNER_BUTTON else None)
+                for row in rows:  # probes only: the line's own rows below decide what later work inherits
+                    self.service.preparations.cancel(row['id'])
 
         # A row the owner's AI adds to the line later keeps its own kind and who set it up.
         def reminder(body):
@@ -984,11 +988,14 @@ class AuthorityTests(_LineCase):
         self.judge = FixtureDecisionEngine(judge=lambda context, proposition: BinaryDecision(
             OUTCOME_DECIDED, context.purpose == 'goal-reached', fixture_confidence()))
         self.service.use_decision_engine(self.judge)
+        # #1617: the owner's button on the first row's notice entrusts it; only then does line work inherit.
+        [first] = [row for row in self.work_rows(brief['line_id']) if row['created_from'] == _work]
+        self.service.preparations.entrust_payment(first['id'], prep.ACCEPTED_OWNER_BUTTON)
         self.script = [reminder, {'content': '알림도 걸었어요.'}]
         self.receive('관심 목록 확인할 때 알림도 줘')
         [added] = [row for row in self.work_rows(brief['line_id']) if row['kind'] == prep.KIND_REMINDER]
         [first] = [row for row in self.work_rows(brief['line_id']) if row['created_from'] == _work]
-        self.assertEqual((first['accepted_by'], first['kind']), (prep.ACCEPTED_OWNER_REQUEST, prep.KIND_PREPARE))
+        self.assertEqual((first['accepted_by'], first['kind']), (prep.ACCEPTED_OWNER_BUTTON, prep.KIND_PREPARE))
         # #1568 (owner decision 2026-12-07, C17 amendment): it keeps its own kind and inherits the standing of the
         # row the owner accepted on this line, naming that row; it does not become owner-accepted itself.
         self.assertEqual((added['accepted_by'], added['kind'], added['accepted_from']),

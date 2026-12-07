@@ -23,7 +23,7 @@ class Mode:
         draft = settings.propose('owner', 'http', 'payment_autonomy', 'enabled', 'on' if enabled else 'off')
         return settings.confirm('owner', 'http', draft['draft_id'], draft['digest'])
 
-    def scheduled_job(self, key='scheduled', accepted_by=prep.ACCEPTED_OWNER_REQUEST, origin=None):
+    def scheduled_job(self, key='scheduled', accepted_by=prep.ACCEPTED_OWNER_BUTTON, origin=None):
         row = self.service.preparations.create(kind='prepare', goal='pay', due_at=1000, timezone='UTC',
                                               recurrence='daily', channel='web', created_from=None,
                                               state=prep.STATE_SCHEDULED, accepted_by=accepted_by, origin=origin)
@@ -293,8 +293,11 @@ class Settings(Mode, _Case):
 class SelfSetRuns(Mode, _Case):
     """#717: a scheduled run of what the owner's AI or the look back set up on its own never pays, even in the mode."""
 
-    SELF_SET = ((prep.ACCEPTED_OWNER_WORK, None), (prep.ACCEPTED_DREAM, prep.ORIGIN_DREAM))
-    ASKED = (prep.ACCEPTED_OWNER_REQUEST, prep.ACCEPTED_OWNER_BUTTON, prep.ACCEPTED_OWNER_SETTINGS)
+    # #1617: a typed request or a steer schedules what the owner asked for, but only the owner's act on the
+    # row itself (its button, Settings or a reply to its message) gives it payment standing.
+    SELF_SET = ((prep.ACCEPTED_OWNER_WORK, None), (prep.ACCEPTED_DREAM, prep.ORIGIN_DREAM),
+                (prep.ACCEPTED_OWNER_REQUEST, None), (prep.ACCEPTED_OWNER_STEER, None))
+    ASKED = (prep.ACCEPTED_OWNER_BUTTON, prep.ACCEPTED_OWNER_SETTINGS, prep.ACCEPTED_OWNER_ANSWER)
 
     def binding(self, job):
         return bs.step_binding(job['id'], 'api_request', 'https://pay.test/', 'pay 10', argument='', state='s')
@@ -358,7 +361,7 @@ class SelfSetRuns(Mode, _Case):
         self.switch(True)
         save_slot(self.store, 'money', ['pay.test'], 'secret-key-value-123456789', money=True)
         args = {'slot': 'money', 'url': 'https://pay.test/pay', 'method': 'POST', 'body': '{"amount":"10"}', 'effect': 'payment'}
-        for accepted_by, sends in ((prep.ACCEPTED_DREAM, 0), (prep.ACCEPTED_OWNER_REQUEST, 1)):
+        for accepted_by, sends in ((prep.ACCEPTED_DREAM, 0), (prep.ACCEPTED_OWNER_REQUEST, 0), (prep.ACCEPTED_OWNER_BUTTON, 1)):
             with self.subTest(accepted_by=accepted_by):
                 job = self.scheduled_job(accepted_by=accepted_by)
                 sent = []

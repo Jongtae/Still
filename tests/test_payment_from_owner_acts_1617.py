@@ -1,0 +1,160 @@
+"""#1617 (owner decision 2026-12-07): payment standing comes only from the owner's act on the exact row.
+
+A typed request or a steer still schedules the work the owner asked for, but whether the owner's words asked for
+that row is a model's reading of AI-written text, so it gives no payment standing.  The owner entrusts a row with
+payment by the button on the message that showed it, or by its Settings entry.  Real SQLite, scheduler, Telegram
+callback path and payment gate; the Telegram API is a fake and no model is asked.
+"""
+import json
+
+from personal_agent import preparations as prep
+from personal_agent.messages import msg
+from personal_agent.quickstart_service import PREPARED_IDS_PREFIX
+
+from test_preparations import CHAT, GENERATION, _Case
+
+
+class EntrustPaymentTests(_Case):
+    def switch(self, enabled):
+        revision = self.service.payment_autonomy_settings()['revision']
+        self.service.set_payment_autonomy({'enabled': enabled, 'revision': revision})
+
+    def row(self, work, goal, accepted_by=prep.ACCEPTED_OWNER_REQUEST, **extra):
+        return self.service.preparations.create(kind='prepare', goal=goal, due_at=self.now + 600, timezone='Asia/Seoul',
+                                                recurrence=None, channel='telegram', created_from=work,
+                                                state=prep.STATE_SCHEDULED, accepted_by=accepted_by, **extra)
+
+    def notice(self, accepted_by=prep.ACCEPTED_OWNER_REQUEST, goals=('첫 자료', '둘째 자료')):
+        work = self.store.enqueue('자료 확인', f'entrust-{len(goals)}-{accepted_by}', f'telegram:{GENERATION}', CHAT)
+        rows = [self.row(work, goal, accepted_by) for goal in goals]
+        self.service.queue_notification(self.store.job(work), 'preparation_scheduled',
+                                        fingerprint=PREPARED_IDS_PREFIX + ','.join(row['id'] for row in rows))
+        self.service.deliver_notification()
+        notice = self.store.notification_of(work, 'preparation_scheduled')
+        sent = [body for method, body in self.telegram if method == 'sendMessage'][-1]
+        return rows, notice, sent
+
+    def buttons(self, body):
+        return [button['callback_data'] for line in body['reply_markup']['inline_keyboard'] for button in line]
+
+    def accepted(self, row):
+        return self.service.preparations.get(row['id'])['accepted_by']
+
+    def test_a_typed_requests_row_cannot_pay_until_the_owner_entrusts_it(self):
+        self.switch(True)
+        work = self.store.enqueue('매일 주문해 줘', 'asked', owner_typed=True)
+        for accepted_by in (prep.ACCEPTED_OWNER_REQUEST, prep.ACCEPTED_OWNER_STEER, prep.ACCEPTED_OWNER_WORK):
+            with self.subTest(accepted_by=accepted_by):
+                row = self.row(work, 'order ' + accepted_by, accepted_by)
+                self.assertEqual(self.service.row_standing_refusal(row), 'payment_autonomy.changed')
+                self.assertEqual(self.service.row_payment_standing(row), 'payment_autonomy.run_not_entrusted')
+                kept, changed = self.service.preparations.entrust_payment(row['id'], prep.ACCEPTED_OWNER_BUTTON)
+                self.assertTrue(changed)
+                self.assertIsNone(self.service.row_standing_refusal(kept))
+
+    def test_the_notice_offers_the_button_only_while_payment_autonomy_is_on(self):
+        _rows, notice, sent = self.notice()
+        self.assertEqual(self.buttons(sent), [f"p7p:{notice['id']}:cancel"])
+        self.assertNotIn(msg('notice.preparation_payment_hint'), sent['text'])
+        self.switch(True)
+        _rows, notice, sent = self.notice(goals=('셋째 자료',))
+        self.assertEqual(self.buttons(sent), [f"p7p:{notice['id']}:cancel", f"p7p:{notice['id']}:pay"])
+        self.assertIn(msg('notice.preparation_payment_hint'), sent['text'])
+
+    def test_rows_with_standing_of_their_own_get_no_button(self):
+        self.switch(True)
+        _rows, notice, sent = self.notice(accepted_by=prep.ACCEPTED_OWNER_BUTTON)
+        self.assertEqual(self.buttons(sent), [f"p7p:{notice['id']}:cancel"])
+
+    def test_the_button_entrusts_exactly_the_rows_its_message_showed(self):
+        self.switch(True)
+        other_work = self.store.enqueue('다른 일', 'other', owner_typed=True)
+        outside = self.row(other_work, '다른 주문')
+        rows, notice, _sent = self.notice()
+        self.tap(f"p7p:{notice['id']}:pay", notice['message_id'])
+        self.assertEqual([self.accepted(row) for row in rows], [prep.ACCEPTED_OWNER_BUTTON] * 2)
+        self.assertEqual(self.accepted(outside), prep.ACCEPTED_OWNER_REQUEST)
+        with self.store.db() as db:
+            events = [json.loads(row['detail']) for row in db.execute(
+                'SELECT detail FROM tool_events WHERE tool=? ORDER BY id', (prep.PAYMENT_ENTRUSTED_EVENT,))]
+        self.assertEqual([(event['preparation_id'], event['before'], event['by']) for event in events],
+                         [(row['id'], prep.ACCEPTED_OWNER_REQUEST, prep.ACCEPTED_OWNER_BUTTON) for row in rows])
+        edit = [body for method, body in self.telegram if method == 'editMessageText'][-1]
+        self.assertIn(msg('notice.preparation_payment_entrusted'), edit['text'])
+        self.assertEqual(self.buttons(edit), [f"p7p:{notice['id']}:cancel"])
+        # A second tap changes nothing and records nothing more.
+        self.tap(f"p7p:{notice['id']}:pay", notice['message_id'])
+        with self.store.db() as db:
+            self.assertEqual(db.execute('SELECT COUNT(*) FROM tool_events WHERE tool=?',
+                                        (prep.PAYMENT_ENTRUSTED_EVENT,)).fetchone()[0], 2)
+
+    def test_a_tap_on_another_message_or_from_another_chat_entrusts_nothing(self):
+        self.switch(True)
+        rows, notice, _sent = self.notice()
+        self.tap(f"p7p:{notice['id']}:pay", notice['message_id'] + 1)
+        self.service.ingest_callback({'id': 'cb', 'from': {'id': CHAT + 1}, 'data': f"p7p:{notice['id']}:pay",
+                                      'message': {'message_id': notice['message_id'],
+                                                  'chat': {'id': CHAT + 1, 'type': 'private'}}}, GENERATION)
+        self.assertEqual([self.accepted(row) for row in rows], [prep.ACCEPTED_OWNER_REQUEST] * 2)
+
+    def test_a_cancelled_message_cannot_entrust(self):
+        self.switch(True)
+        rows, notice, _sent = self.notice()
+        self.tap(f"p7p:{notice['id']}:cancel", notice['message_id'])
+        self.tap(f"p7p:{notice['id']}:pay", notice['message_id'])
+        self.assertEqual([self.accepted(row) for row in rows], [prep.ACCEPTED_OWNER_REQUEST] * 2)
+
+    def test_a_row_its_own_run_rewrote_after_the_notice_is_not_entrusted(self):
+        self.switch(True)
+        rows, notice, _sent = self.notice()
+        with self.store.db() as db:
+            db.execute('UPDATE preparations SET own_run_revision=? WHERE id=?', (notice['created'] + 1, rows[0]['id']))
+        self.tap(f"p7p:{notice['id']}:pay", notice['message_id'])
+        self.assertEqual([self.accepted(row) for row in rows], [prep.ACCEPTED_OWNER_REQUEST, prep.ACCEPTED_OWNER_BUTTON])
+
+    def test_still_set_rows_and_non_bound_acts_never_gain_standing(self):
+        work = self.store.enqueue('돌아보기', 'dream', owner_typed=True)
+        cases = [self.row(work, 'dream', prep.ACCEPTED_DREAM, origin=prep.ORIGIN_DREAM),
+                 self.row(work, 'plan', prep.ACCEPTED_DAY_PLAN, origin=prep.ORIGIN_DAY_PLAN),
+                 self.row(work, 'self piece', prep.ACCEPTED_LINE_PIECE)]
+        for row in cases:
+            with self.subTest(accepted_by=row['accepted_by']):
+                self.assertFalse(prep.payment_entrustable(row))
+                with self.assertRaises(prep.PreparationRefusal):
+                    self.service.preparations.entrust_payment(row['id'], prep.ACCEPTED_OWNER_BUTTON)
+                self.assertEqual(self.accepted(row), row['accepted_by'])
+        asked = self.row(work, 'asked')
+        for act in (prep.ACCEPTED_OWNER_REQUEST, prep.ACCEPTED_OWNER_STEER, prep.ACCEPTED_LINE_PIECE_OWNER, None):
+            with self.subTest(act=act), self.assertRaises(prep.PreparationRefusal):
+                self.service.preparations.entrust_payment(asked['id'], act)
+        self.assertEqual(self.accepted(asked), prep.ACCEPTED_OWNER_REQUEST)
+
+    def test_entrusting_adds_standing_never_time(self):
+        work = self.store.enqueue('오늘만', 'today', owner_typed=True)
+        end = self.now + 3600
+        row = self.row(work, 'today', standing_end=end)
+        kept, _ = self.service.preparations.entrust_payment(row['id'], prep.ACCEPTED_OWNER_BUTTON)
+        self.assertEqual((kept['standing_end'], kept['due_at'], kept['until_at']), (end, row['due_at'], row['until_at']))
+        self.now = end
+        self.assertEqual(self.service.row_standing_refusal(kept), 'payment_autonomy.standing_required')
+
+    def test_settings_entrusts_one_row_and_lists_which_may_be(self):
+        work = self.store.enqueue('설정', 'settings', owner_typed=True)
+        row = self.row(work, 'settings row')
+        bound = self.row(work, 'button row', prep.ACCEPTED_OWNER_BUTTON)
+        listed = {item['id']: item['payment_entrustable'] for item in self.service.preparations_status()['preparations']}
+        self.assertEqual((listed[row['id']], listed[bound['id']]), (True, False))
+        self.service.preparation_request({'operation': 'entrust_payment', 'id': row['id']})
+        self.assertEqual(self.accepted(row), prep.ACCEPTED_OWNER_SETTINGS)
+        listed = {item['id']: item['payment_entrustable'] for item in self.service.preparations_status()['preparations']}
+        self.assertFalse(listed[row['id']])
+
+    def test_a_settings_draft_from_the_conversation_cannot_entrust(self):
+        """The owner's AI cannot draft the entrusting act for a confirmation the owner gives in conversation."""
+        from personal_agent.settings_orchestrator import SettingsError
+        work = self.store.enqueue('설정', 'draft', owner_typed=True)
+        row = self.row(work, 'draft row')
+        with self.assertRaises(SettingsError):
+            self.service.settings_orchestrator.propose('local-owner', 'web', 'preparations', 'entrust_payment',
+                                                       row['id'], work_id=work)
+        self.assertEqual(self.accepted(row), prep.ACCEPTED_OWNER_REQUEST)

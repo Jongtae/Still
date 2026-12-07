@@ -326,7 +326,7 @@ class TelegramSurface(ConversationSurface):
                                        # #939: the same login window, driven from the phone through a one-time link.
                                        [{'text':BROWSER_LOGIN_PHONE_LABEL,'callback_data':f"p7l:{nid}:phone"}]]}
         if kind=='preparation_scheduled':
-            return service.preparation_cancel_markup(nid)
+            return service.preparation_cancel_markup(nid,prepared_ids(notification))
         if kind=='preparation_proposed':
             return {'inline_keyboard':[[{'text':msg('button.preparation_accept'),'callback_data':f"p7p:{nid}:accept"},
                                         {'text':msg('button.preparation_decline'),'callback_data':f"p7p:{nid}:deny"}]]}
@@ -878,6 +878,25 @@ class TelegramSurface(ConversationSurface):
                         try:service.telegram.edit_message_text(sender,notification['message_id'],service.notification_text(result_kind),markup)
                         except ProviderError:pass
                         changed=True
+                elif len(parts)==3 and parts[2]=='pay':
+                    # #1617: entrust exactly the reservations this scheduled message confirmed with payment; this
+                    # chat and message only, while the message still stands (a cancelled one has no such button).
+                    notification=service.store.notification(parts[1])
+                    exact=(notification and notification['generation']==generation and notification['chat_id']==sender
+                           and notification['message_id']==message.get('message_id')
+                           and (notification['kind'],notification['state'])==('preparation_scheduled','sent'))
+                    if exact:
+                        entrusted=service.entrust_payment(notification)
+                        ids=prepared_ids(notification)
+                        text=service.scheduled_notice_text(ids)
+                        if text is not None:
+                            if entrusted:text+='\n'+msg('notice.preparation_payment_entrusted')
+                            try:service.telegram.edit_message_text(sender,notification['message_id'],text,
+                                                                  service.preparation_cancel_markup(notification['id'],ids))
+                            except ProviderError:pass
+                        alert=(msg('notice.preparation_payment_entrusted') if entrusted
+                               else msg('preparations.payment_entrust_stale'),not entrusted)
+                        changed=bool(entrusted)
                 elif len(parts)==3 and parts[2]=='restore':
                     notification=service.store.notification(parts[1])
                     exact=(notification and notification['generation']==generation and notification['chat_id']==sender
@@ -900,7 +919,7 @@ class TelegramSurface(ConversationSurface):
                                 fingerprint=PREPARED_IDS_PREFIX+','.join(restored))
                             text=service.scheduled_notice_text(restored)
                             try:service.telegram.edit_message_text(sender,notification['message_id'],text,
-                                                                  service.preparation_cancel_markup(notification['id']))
+                                                                  service.preparation_cancel_markup(notification['id'],restored))
                             except ProviderError:pass
                             changed=True
                 elif len(parts)==3 and parts[2] in ('accept','deny'):

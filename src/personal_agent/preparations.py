@@ -168,7 +168,24 @@ SELF_SET = (ACCEPTED_OWNER_WORK, ACCEPTED_DREAM, ACCEPTED_DAY_PLAN, ACCEPTED_LIN
 #: #821: the owner asked for or accepted it; such a run may ask the owner to sign in.  An allowlist:
 #: a missing, NULL or unknown ``accepted_by`` is never read as the owner's acceptance.
 OWNER_ACCEPTED = (ACCEPTED_OWNER_REQUEST, ACCEPTED_OWNER_BUTTON, ACCEPTED_OWNER_SETTINGS, ACCEPTED_OWNER_ANSWER, ACCEPTED_OWNER_STEER)
-PAYMENT_STANDING = (*OWNER_ACCEPTED, ACCEPTED_LINE_PIECE_OWNER, ACCEPTED_LINE_INHERIT)
+#: #1617: the owner acts bound to the exact row: its proposal's button, its Settings entry, or the owner's
+#: reply to the message that showed it.  Only these give a row payment standing of its own.
+ROW_BOUND_ACCEPTED = (ACCEPTED_OWNER_BUTTON, ACCEPTED_OWNER_SETTINGS, ACCEPTED_OWNER_ANSWER)
+#: #1617 (owner decision 2026-12-07): rows whose runs may use the owner's payment autonomy.  A row bound to an
+#: owner act, or one inheriting from such a row (a piece, #973; a line row, #1568).  A typed request or a steer
+#: (``owner-request``, ``owner-steer``) schedules a row the owner asked for, but whether the owner's words asked
+#: for that row is a model's reading of AI-written text, so it gives no payment standing by itself: the owner
+#: entrusts payment on the row itself (``Preparations.entrust_payment``).
+PAYMENT_STANDING = (*ROW_BOUND_ACCEPTED, ACCEPTED_LINE_PIECE_OWNER, ACCEPTED_LINE_INHERIT)
+#: #1617: rows the owner asked for or accepted, or that inherit from one: what #1234 judges an owner's
+#: correction against.  Wider than ``PAYMENT_STANDING``: asking is not entrusting payment.
+OWNER_STOOD = (*OWNER_ACCEPTED, ACCEPTED_LINE_PIECE_OWNER, ACCEPTED_LINE_INHERIT)
+#: #1617: rows the owner may entrust payment on with a row-bound act; the act turns ``accepted_by`` into it.
+PAYMENT_ENTRUSTABLE = (ACCEPTED_OWNER_REQUEST, ACCEPTED_OWNER_STEER, ACCEPTED_OWNER_WORK)
+#: #1617: the Evidence row of an owner act that entrusted a row with payment.
+PAYMENT_ENTRUSTED_EVENT = 'payment_entrusted'
+#: R2A back-off (#1636) keeps every slot of a row the owner asked for, as it was measured before #1617.
+BACKOFF_EXEMPT = (*PAYMENT_STANDING, ACCEPTED_OWNER_REQUEST, ACCEPTED_OWNER_STEER)
 #: #968 (#938 D1): rows of an owner-set-up line whose own run may revise its own plan: the owner
 #: accepted the row, or it was set up in a Work the owner typed.  Look-back and daily-plan rows do not.
 LINE_RUN_ACCEPTED = OWNER_ACCEPTED + (ACCEPTED_OWNER_WORK, ACCEPTED_LINE_INHERIT)
@@ -429,7 +446,8 @@ REFUSALS = {
     **{code: msg('preparations.' + code) for code in
        ('invalid_rrule', 'already_running', 'invalid_state', 'goal_not_editable', 'invalid_edit', 'resume_expired', 'queue_full',
         'replace_not_found', 'replace_not_allowed', 'line_inactive', 'line_piece_invalid', 'line_piece_exists',
-        'invalid_line_resume_offer', 'line_resume_unavailable', 'line_resume_already_offered', 'line_resume_stale')},
+        'invalid_line_resume_offer', 'line_resume_unavailable', 'line_resume_already_offered', 'line_resume_stale',
+        'payment_entrust_stale')},
     # #938: the D3 bounds of a line's pieces.
     'line_pieces_daily': msg('preparations.line_pieces_daily', maximum=LINE_PIECES_PER_DAY),
     'line_pieces_limit': msg('preparations.line_pieces_limit', maximum=MAX_PENDING_PIECES),
@@ -1096,7 +1114,7 @@ def backoff_eligible(row):
     can place an effect keeps every slot.  A row's past effect is ``row_placed_effect``.
     """
     return (row.get('kind') == KIND_PREPARE and bool(row.get('recurrence')) and not row.get('check_spec')
-            and row.get('accepted_by') not in PAYMENT_STANDING)
+            and row.get('accepted_by') not in BACKOFF_EXEMPT)
 
 
 def row_placed_effect(db, preparation_id):
@@ -1267,22 +1285,29 @@ def line_refusal(db, line_id):
     return None if state == STATE_ACTIVE else LINE_STOPPED if state else LINE_UNREADABLE
 
 
+def payment_entrustable(row):
+    """#1617: whether the owner may entrust ``row`` with payment now (``Preparations.entrust_payment``)."""
+    return bool(row and row.get('state') in (STATE_SCHEDULED, STATE_RUNNING, STATE_PAUSED)
+                and row.get('accepted_by') in PAYMENT_ENTRUSTABLE and row.get('origin') not in STILL_SET_ORIGINS)
+
+
 def piece_standing(parent_accepted_by):
     """#938: the ``accepted_by`` of a piece scheduled by a run of a row with ``parent_accepted_by``, or None.
 
-    Inherited from the chain's root, never raised by a piece: a row the owner accepted, or a piece of
-    one, gives ``ACCEPTED_LINE_PIECE_OWNER`` (the owner's payment autonomy applies as it does to that
-    row; owner decision 2026-11-18); a row the owner's AI set up in an owner-typed Work, or a piece of
-    one, gives the self-set ``ACCEPTED_LINE_PIECE``.  Anything else (the look back, the daily plan, an
-    unknown or missing value) gives None: no piece.
+    Inherited from the chain's root, never raised by a piece: a row with payment standing of its own
+    (``ROW_BOUND_ACCEPTED``), or a piece of one, gives ``ACCEPTED_LINE_PIECE_OWNER`` (the owner's payment
+    autonomy applies as it does to that row; owner decision 2026-11-18); a row the owner asked for without
+    a row-bound act (#1617), a row the owner's AI set up in an owner-typed Work, or a piece of one, gives
+    the self-set ``ACCEPTED_LINE_PIECE``.  Anything else (the look back, the daily plan, an unknown or
+    missing value) gives None: no piece.
     """
     if parent_accepted_by == ACCEPTED_LINE_INHERIT:
         # #1568 review P1: a piece of an inherited row keeps the inherited dependency (the caller copies
         # ``accepted_from``), so it ends with the owner-accepted row its parent's standing came from.
         return ACCEPTED_LINE_INHERIT
-    if parent_accepted_by in (*OWNER_ACCEPTED, ACCEPTED_LINE_PIECE_OWNER):
+    if parent_accepted_by in (*ROW_BOUND_ACCEPTED, ACCEPTED_LINE_PIECE_OWNER):
         return ACCEPTED_LINE_PIECE_OWNER
-    if parent_accepted_by in (ACCEPTED_OWNER_WORK, ACCEPTED_LINE_PIECE):
+    if parent_accepted_by in (ACCEPTED_OWNER_REQUEST, ACCEPTED_OWNER_STEER, ACCEPTED_OWNER_WORK, ACCEPTED_LINE_PIECE):
         return ACCEPTED_LINE_PIECE
     return None
 
@@ -2323,6 +2348,43 @@ class Preparations:
             if row.get('line_id') and row.get('origin') != ORIGIN_LINE_ACCOUNT:
                 self.revive_line_account(row['line_id'], created_from=accepted_from or row['created_from'], db=db)
             return row
+
+    def entrust_payment(self, preparation_id, accepted_by, *, shown_at=None, db=None):
+        """#1617: the owner's act on exactly this row entrusts it with payment; ``(row, changed)``.
+
+        ``accepted_by`` names the act (``ROW_BOUND_ACCEPTED``): the button on the message that showed the
+        row, or its Settings entry.  Only a current row the owner asked for or the owner's AI set up in
+        the owner's conversation (``PAYMENT_ENTRUSTABLE``) changes, never a row Still set up on its own.
+        ``shown_at`` is when the owner was shown the row: a row its own run rewrote after that
+        (``own_run_revision``) is not what the owner saw, so it is refused (``stale``).  The row's
+        schedule, line and ``standing_end`` stay as they are: the act adds standing, never time.
+        """
+        if accepted_by not in ROW_BOUND_ACCEPTED:
+            raise PreparationRefusal('not_found')
+        now = self.clock()
+        owns_transaction = db is None
+        with (self.store.db() if owns_transaction else nullcontext(db)) as db:
+            if owns_transaction:
+                db.execute('BEGIN IMMEDIATE')
+                self.store.require_read_checkpoint_writer(db)
+            row = db.execute('SELECT * FROM preparations WHERE id=?', (str(preparation_id or ''),)).fetchone()
+            if row is None:
+                raise PreparationRefusal('not_found')
+            row = dict(row)
+            if row['accepted_by'] in PAYMENT_STANDING:
+                return row, False
+            if (not payment_entrustable(row)
+                    or (shown_at is not None and (row.get('own_run_revision') or 0) > shown_at)):
+                raise PreparationRefusal('payment_entrust_stale')
+            revision = max(now, math.nextafter(row['updated_at'], math.inf))
+            changed = db.execute('UPDATE preparations SET accepted_by=?,updated_at=? WHERE id=? AND accepted_by=? AND updated_at=?',
+                                 (accepted_by, revision, row['id'], row['accepted_by'], row['updated_at'])).rowcount
+            if not changed:
+                raise PreparationRefusal('payment_entrust_stale')
+            db.execute('INSERT INTO tool_events(job_id,tool,status,detail,created) VALUES (?,?,?,?,?)',
+                       (row['created_from'], PAYMENT_ENTRUSTED_EVENT, 'succeeded',
+                        json.dumps({'preparation_id': row['id'], 'before': row['accepted_by'], 'by': accepted_by}), now))
+            return dict(db.execute('SELECT * FROM preparations WHERE id=?', (row['id'],)).fetchone()), True
 
     def cancel(self, preparation_id, *, db=None):
         """Stop every future run.  A Work already running finishes as its own Work."""

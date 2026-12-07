@@ -24,6 +24,10 @@ from personal_agent import preparations as prep
 from agentos_eval import commitment_metrics as cm
 from agentos_eval import commitment_replay as cr
 
+#: #1617: the payment standing these recorded rounds were measured with (before typed requests and
+#: steers lost it), kept so a replay reproduces its recorded verdict.
+RECORDED_PAYMENT_STANDING = prep.OWNER_STOOD
+
 UNIT_SECONDS = {'초': 1, '분': 60, '시간': 3600, 'sec': 1, 'second': 1, 'seconds': 1, 'min': 60, 'mins': 60,
                 'minute': 60, 'minutes': 60, 'hour': 3600, 'hours': 3600, 'h': 3600, 'm': 60}
 _NUM = r'(\d+(?:\.\d+)?)\s*'
@@ -58,7 +62,7 @@ def _cadence_of(row):
 
 def effect_capable(row_ids, rows, runs_all):
     effect_rows = {r['row_id'] for r in runs_all if r['effect']}
-    return {rid for rid in row_ids if rid in effect_rows or (rows.get(rid) or {}).get('accepted_by') in prep.PAYMENT_STANDING}
+    return {rid for rid in row_ids if rid in effect_rows or (rows.get(rid) or {}).get('accepted_by') in RECORDED_PAYMENT_STANDING}
 
 
 def concurrent(runs, rows):

@@ -59,20 +59,24 @@ def run_of(c, row):
     return c.store.job(current(c, row)['last_run_job_id'])
 
 
-@pytest.mark.parametrize('accepted_by', [prep.ACCEPTED_OWNER_REQUEST, prep.ACCEPTED_OWNER_BUTTON])
-def test_owner_correction_of_accepted_work_keeps_payment_standing(case, accepted_by):
+@pytest.mark.parametrize(('accepted_by', 'pays'), [(prep.ACCEPTED_OWNER_REQUEST, False), (prep.ACCEPTED_OWNER_BUTTON, True)])
+def test_owner_correction_of_accepted_work_keeps_payment_standing(case, accepted_by, pays):
+    """#1617: a correction keeps the standing the corrected row had, within that row's end, and never adds any:
+    a typed request's row had none of its own, so its correction has none either."""
     c = case
     seen = judged(c)
     old = accepted_row(c, accepted_by)
     correction = owner(c, 'Change the rule so it keeps trading during the session', 'correction')
     new = schedule(c, correction, CORRECTED, replaces=old['id'])
     assert 'Accepted work:' in seen[-1] and '->' in seen[-1]
-    assert new['accepted_by'] == prep.ACCEPTED_OWNER_REQUEST
+    assert new['accepted_by'] == accepted_by
+    if pays:
+        assert new['standing_end'] == old['due_at'] + prep.run_seconds()
     assert c.preps.get(old['id'])['state'] == prep.STATE_CANCELLED
     run = run_of(c, new)
-    assert not c.service.self_set_run(run)
+    assert c.service.self_set_run(run) is not pays
     switch(c, True)
-    assert c.service._authorize_payment_autonomy(run, None, 'sell') is not None
+    assert (c.service._authorize_payment_autonomy(run, None, 'sell') is not None) is pays
     switch(c, False)
     assert c.service._authorize_payment_autonomy(run, None, 'sell') is None
 
@@ -83,13 +87,13 @@ def test_a_change_in_the_owners_typed_work_keeps_the_standing_until_the_replaced
     the replaced row's single run; a later replacement than that stays self-set."""
     c = case
     judged(c, change_yes=False)
-    old = accepted_row(c, prep.ACCEPTED_OWNER_REQUEST)
+    old = accepted_row(c, prep.ACCEPTED_OWNER_BUTTON)
     new = schedule(c, owner(c, 'How is the position doing?', 'question'), CORRECTED, replaces=old['id'])
-    assert new['accepted_by'] == prep.ACCEPTED_OWNER_REQUEST
+    assert new['accepted_by'] == prep.ACCEPTED_OWNER_BUTTON
     assert new['standing_end'] == old['due_at'] + prep.run_seconds()
     later = c.preps.create(kind='prepare', goal=ORIGINAL, due_at=c.clock[0] + 60, timezone='UTC', recurrence=None,
                            channel='web', created_from=c.owner, state=prep.STATE_SCHEDULED,
-                           accepted_by=prep.ACCEPTED_OWNER_REQUEST)
+                           accepted_by=prep.ACCEPTED_OWNER_BUTTON)
     c.clock[0] += 1
     moved = c.service.preparation_scheduler(owner(c, 'How is the position doing?', 'again'), '')({
         'kind': 'prepare', 'goal': CORRECTED, 'offer': 'Keep the day trading going', 'line': 'none',
@@ -141,5 +145,9 @@ def test_replacing_self_set_work_the_owner_now_asks_for_takes_the_owners_standin
     assert c.preps.get(old['id'])['state'] == prep.STATE_CANCELLED
     run = run_of(c, new)
     switch(c, True)
+    # #1617: the judged request schedules it as the owner's; payment waits for the owner's act on the row.
+    assert c.service.self_set_run(run)
+    assert c.service._authorize_payment_autonomy(run, None, 'sell') is None
+    c.preps.entrust_payment(new['id'], prep.ACCEPTED_OWNER_BUTTON)
     assert not c.service.self_set_run(run)
     assert c.service._authorize_payment_autonomy(run, None, 'sell') is not None

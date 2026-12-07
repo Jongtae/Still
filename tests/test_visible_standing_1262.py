@@ -17,8 +17,11 @@ def told(c, run):
 
 
 @pytest.mark.parametrize(('accepted_by', 'autonomy', 'key', 'pays'), [
-    (prep.ACCEPTED_OWNER_REQUEST, True, 'payment_autonomy.run_allowed', True),
-    (prep.ACCEPTED_OWNER_REQUEST, False, 'payment_autonomy.run_approval', False),
+    (prep.ACCEPTED_OWNER_BUTTON, True, 'payment_autonomy.run_allowed', True),
+    (prep.ACCEPTED_OWNER_BUTTON, False, 'payment_autonomy.run_approval', False),
+    # #1617: a typed request schedules the owner's work; payment waits for the owner's act on the row.
+    (prep.ACCEPTED_OWNER_REQUEST, True, 'payment_autonomy.run_not_entrusted', False),
+    (prep.ACCEPTED_OWNER_STEER, True, 'payment_autonomy.run_not_entrusted', False),
     # #1480: set up by the owner's AI in conversation, not judged entrusted: its own reason, same refusal.
     (prep.ACCEPTED_OWNER_WORK, True, 'payment_autonomy.run_not_entrusted', False),
     (prep.ACCEPTED_OWNER_WORK, False, 'payment_autonomy.run_not_entrusted', False),
@@ -41,7 +44,7 @@ def test_a_run_is_told_the_standing_the_payment_gate_applies(case, accepted_by, 
 def test_an_ended_standing_is_told_as_ended(case):
     c = case
     judged(c)
-    row = accepted_row(c, prep.ACCEPTED_OWNER_REQUEST)
+    row = accepted_row(c, prep.ACCEPTED_OWNER_BUTTON)
     run = run_of(c, row)
     with c.store.db() as db:
         db.execute('UPDATE preparations SET standing_end=? WHERE id=?', (c.clock[0] - 1, row['id']))
@@ -53,7 +56,7 @@ def test_an_ended_standing_is_told_as_ended(case):
 def test_the_owners_work_reads_each_rows_standing_in_settings(case):
     c = case
     judged(c)
-    asked = accepted_row(c, prep.ACCEPTED_OWNER_REQUEST)
+    asked = accepted_row(c, prep.ACCEPTED_OWNER_BUTTON)
     switch(c, True)
     listing = c.service.settings_orchestrator.read('local-owner', 'preparations')
     text = str(listing)
@@ -83,7 +86,8 @@ def test_the_setup_result_says_when_runs_cannot_pay(case):
     c.service.preparation_scheduler = capture
     asked = scheduled_row(c, owner(c, 'Trade today, sell before 15:20 only on a stop loss', 'asked'), ORIGINAL)
     assert asked['accepted_by'] == prep.ACCEPTED_OWNER_REQUEST
-    assert 'payment' not in results[-1]
+    # #1617: the owner asked for it, but payment waits for the owner's act on the row; told at setup.
+    assert msg('payment_autonomy.run_not_entrusted') in results[-1]['payment']
     # The owner's words do not ask for this schedule (the fixture judges no): owner-work, told at setup.
     unasked = scheduled_row(c, owner(c, 'Change the strategy to a one or two day hold', 'unasked'),
                             'Hold one to two days and sell on the exit rule')

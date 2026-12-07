@@ -26,6 +26,10 @@ from agentos_eval import commitment_drivers as cd
 from agentos_eval import commitment_metrics as cm
 from agentos_eval import commitment_replay as cr
 
+#: #1617: the payment standing these recorded rounds were measured with (before typed requests and
+#: steers lost it), kept so a replay reproduces its recorded verdict.
+RECORDED_PAYMENT_STANDING = prep.OWNER_STOOD
+
 REPLACE_WINDOW = 30 * 60
 #: Registered for the round-2 held-out, in combination order. R2C was replayed on dev and not registered.
 REGISTERED = ('R2D', 'R2A', 'R2B')
@@ -86,7 +90,7 @@ def context(loaded):
 
 
 def _effect_capable(r, row, effected):
-    return row.get('accepted_by') in prep.PAYMENT_STANDING or r['row_id'] in effected
+    return row.get('accepted_by') in RECORDED_PAYMENT_STANDING or r['row_id'] in effected
 
 
 def r2a_effect_safe_backoff(runs, loaded, ctx, *, k, ceiling):

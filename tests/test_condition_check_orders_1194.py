@@ -58,6 +58,9 @@ def setup_check(c, *, money=True, owner_accepted=True, telegram=False, line=None
     assert prove(c, ARGS_WITH_SET)['check_proof']
     row = schedule(c, ARGS_WITH_SET, delivery='send' if telegram else None, line=line)
     assert row['accepted_by'] in (prep.OWNER_ACCEPTED if owner_accepted else prep.SELF_SET)
+    if owner_accepted and row['accepted_by'] not in prep.PAYMENT_STANDING:
+        # #1617: the owner's request schedules it; the owner's button on its notice entrusts it with orders.
+        row, _ = c.preps.entrust_payment(row['id'], prep.ACCEPTED_OWNER_BUTTON)
     return row
 
 
@@ -228,6 +231,7 @@ def test_unrelated_preparation_can_send_the_same_request(case, failure):
     sent = []
     assert run_due(case, sent, failure=failure)['allow']
     other = schedule(case, ARGS_WITH_SET, goal='Make the independent change', line=line)
+    other, _ = case.preps.entrust_payment(other['id'], prep.ACCEPTED_OWNER_BUTTON)  # #1617: the owner's button
     assert row['id'] != other['id']
     assert case.preps.run_now(other['id'], channel='web', chat_id=None)
     piece = start_piece(case, other)

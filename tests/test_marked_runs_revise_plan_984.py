@@ -252,6 +252,9 @@ class SteerStartsWork(_RunCase):
         self.assertFalse(self.service.payment_autonomy_settings()['enabled'])
         self.assertIsNone(self.service._authorize_payment_autonomy(job, binding, 'pay 10'))
         Mode.switch(self, True)
+        # #1617: a steer's mere presence gives the new row no payment standing; the owner's button on it does.
+        self.assertIsNone(self.service._authorize_payment_autonomy(job, binding, 'pay 10'))
+        self.preps.entrust_payment(new['id'], prep.ACCEPTED_OWNER_BUTTON)
         ticket = self.service._authorize_payment_autonomy(job, binding, 'pay 10')
         self.assertEqual(ticket['authorized_by'], 'payment-autonomy')
         Mode.switch(self, False)

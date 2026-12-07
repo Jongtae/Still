@@ -38,7 +38,7 @@ def may_pay(c, row):
     return not c.service.self_set_run(run) and c.service._authorize_payment_autonomy(run, None, 'buy') is not None
 
 
-@pytest.mark.parametrize('accepted_by', [prep.ACCEPTED_OWNER_REQUEST, prep.ACCEPTED_OWNER_BUTTON])
+@pytest.mark.parametrize('accepted_by', [prep.ACCEPTED_OWNER_SETTINGS, prep.ACCEPTED_OWNER_BUTTON])
 def test_owner_typed_replacement_keeps_the_standing_and_its_end(case, accepted_by):
     c = case
     end = c.preps.owner_day_end(c.clock[0])

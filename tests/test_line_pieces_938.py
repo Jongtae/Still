@@ -25,8 +25,9 @@ from test_entrusted_lines_798 import PROMISE, TASK, _LineCase, tool_results
 from test_payment_autonomy_662 import Mode
 from test_preparations import call
 
-OWNER_ROOTS = (prep.ACCEPTED_OWNER_REQUEST, prep.ACCEPTED_OWNER_BUTTON, prep.ACCEPTED_OWNER_SETTINGS,
-               prep.ACCEPTED_OWNER_ANSWER, prep.ACCEPTED_OWNER_STEER)
+OWNER_ROOTS = (prep.ACCEPTED_OWNER_BUTTON, prep.ACCEPTED_OWNER_SETTINGS, prep.ACCEPTED_OWNER_ANSWER)
+#: #1617: rows the owner asked for without a row-bound act: their pieces inherit no payment standing.
+ASKED_ROOTS = (prep.ACCEPTED_OWNER_REQUEST, prep.ACCEPTED_OWNER_STEER)
 PAY = {'slot': 'money', 'url': 'https://pay.test/pay', 'method': 'POST', 'body': '{"amount":"10"}', 'effect': 'payment'}
 
 
@@ -35,7 +36,7 @@ class _PieceCase(Mode, _LineCase):
         super().setUp()
         self.line_id = self.service.lines.open('owner-work', task=TASK, report_promise=PROMISE)['line_id']
 
-    def line_row(self, accepted_by=prep.ACCEPTED_OWNER_REQUEST, *, line=True, origin=None, kind='prepare',
+    def line_row(self, accepted_by=prep.ACCEPTED_OWNER_BUTTON, *, line=True, origin=None, kind='prepare',
              recurrence=None, channel='web', delivery_mode=None, goal='root'):
         """A row of the line, as the owner's own Work (or Settings, or the look back) left it."""
         return self.service.preparations.create(
@@ -78,7 +79,7 @@ class _PieceCase(Mode, _LineCase):
 class WhoMaySchedule(_PieceCase):
     def test_a_qualifying_run_schedules_one_piece_that_inherits_its_line_channel_delivery_and_standing(self):
         for accepted_by, standing in ([(value, prep.ACCEPTED_LINE_PIECE_OWNER) for value in OWNER_ROOTS]
-                                      + [(prep.ACCEPTED_OWNER_WORK, prep.ACCEPTED_LINE_PIECE)]):
+                                      + [(value, prep.ACCEPTED_LINE_PIECE) for value in (*ASKED_ROOTS, prep.ACCEPTED_OWNER_WORK)]):
             with self.subTest(accepted_by=accepted_by):
                 root = self.line_row(accepted_by, channel='telegram', delivery_mode=prep.DELIVERY_WHEN_NEEDED, goal='root ' + accepted_by)
                 job = self.running(root)
@@ -212,25 +213,26 @@ class Payment(_PieceCase):
     def test_a_piece_of_an_owner_accepted_line_follows_payment_autonomy(self):
         save_slot(self.store, 'money', ['pay.test'], 'secret-key-value-123456789', money=True)
         self.switch(True)
-        job = self.piece_job(prep.ACCEPTED_OWNER_REQUEST)
+        job = self.piece_job(prep.ACCEPTED_OWNER_BUTTON)
         self.assertFalse(self.service.self_set_run(job))
         self.assertEqual(self.paid(job), (1, None))
         self.assert_receipt(job['id'], 'api_request')
 
-    def test_a_piece_of_an_owner_steer_row_follows_payment_autonomy_like_other_owner_accepted_roots(self):
-        # #984: work a steered run started is owner-accepted (``owner-steer``); its pieces are too.
-        self.assertEqual(prep.piece_standing(prep.ACCEPTED_OWNER_STEER), prep.ACCEPTED_LINE_PIECE_OWNER)
+    def test_a_piece_of_an_asked_row_not_entrusted_with_payment_never_pays(self):
+        # #1617: a typed request or a steer schedules the owner's work, but its pieces stand no higher than it.
         save_slot(self.store, 'money', ['pay.test'], 'secret-key-value-123456789', money=True)
-        job = self.piece_job(prep.ACCEPTED_OWNER_STEER)
-        self.assertFalse(self.service.self_set_run(job))
-        self.assertEqual(self.paid(job), (0, 'unattended_run'))  # autonomy off by default
         self.switch(True)
-        self.assertEqual(self.paid(job), (1, None))
+        for accepted_by in ASKED_ROOTS:
+            with self.subTest(accepted_by=accepted_by):
+                self.assertEqual(prep.piece_standing(accepted_by), prep.ACCEPTED_LINE_PIECE)
+                job = self.piece_job(accepted_by)
+                self.assertTrue(self.service.self_set_run(job))
+                self.assertEqual(self.paid(job), (0, 'unattended_run'))
 
     def test_with_autonomy_off_an_owner_accepted_lines_piece_cannot_pay_and_asks_no_approval(self):
         save_slot(self.store, 'money', ['pay.test'], 'secret-key-value-123456789', money=True)
         # Payment autonomy is off until the owner turns it on.
-        job = self.piece_job(prep.ACCEPTED_OWNER_REQUEST)
+        job = self.piece_job(prep.ACCEPTED_OWNER_BUTTON)
         self.assertEqual(self.paid(job), (0, 'unattended_run'))
         self.assertEqual(self.receipts(job['id']), [])
         self.assertIsNone(self.service._browser_request(job['id']))

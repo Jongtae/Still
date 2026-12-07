@@ -351,6 +351,7 @@ def test_unrelated_check_keeps_its_own_dispatch_scope_after_correction(case, sam
     assert not run_due(c, sent)['allow']
     unrelated_line = line if same_line else open_line(c, 'Other reports')
     unrelated = schedule_check(c, ARGS_WITH_SET, line=unrelated_line, goal='Independent observation')
+    unrelated, _ = c.preps.entrust_payment(unrelated['id'], prep.ACCEPTED_OWNER_BUTTON)  # #1617: the owner's button
     c.preps.pause(replacement['id'])
     assert run_due(c, sent)['allow']
     assert sent == [POST, POST]
@@ -364,7 +365,9 @@ def today_row(case, request):
         return accept_resume(case, line_id)
     case.service.use_decision_engine(engine(preparation=True))
     job = owner(case, 'Keep Incoming reports running today', 'keep-today')
-    return schedule(case, job, line_id)
+    row = schedule(case, job, line_id)
+    # #1617: the owner's button on the scheduled notice entrusts today's row with payment, within its day.
+    return case.preps.entrust_payment(row['id'], prep.ACCEPTED_OWNER_BUTTON)[0]
 
 
 def test_today_piece_cannot_be_moved_to_tomorrow(case, today_row):

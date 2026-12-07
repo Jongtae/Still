@@ -11861,10 +11861,10 @@
   "zh": "每日计划"
  },
  "preparations.payment_not_entrusted": {
-  "ko": "{standing} 이 일이 주문이나 결제를 해야 한다면, 이 답에서 소유자에게 그 사실과 대화에서 주문까지 맡긴다고 하면 된다는 점을 알려 주세요.",
-  "en": "{standing} If this work is meant to place orders or payments, tell the owner so in this reply, and that saying in conversation that it may place them is enough.",
-  "ja": "{standing} この作業が注文や決済をするべきものなら、この返答でオーナーにそのことと、会話で注文まで任せると伝えればよいことを知らせてください。",
-  "zh": "{standing} 如果这项工作需要下单或付款，请在本次回复中告诉主人这一点，并说明在对话中说把下单也交给AI即可。"
+  "ko": "{standing} 이 일이 주문이나 결제를 해야 한다면, 이 답에서 소유자에게 그 사실과, 예약 알림의 '결제도 맡기기' 버튼이나 설정의 예약 목록에서 이 일에 결제를 맡기면 된다는 점을 알려 주세요.",
+  "en": "{standing} If this work is meant to place orders or payments, tell the owner so in this reply, and that they entrust it with payment with the 'Entrust payment too' button on the scheduled notice or on its entry in Settings.",
+  "ja": "{standing} この作業が注文や決済をするべきものなら、この返答でオーナーにそのことと、予約通知の「決済も任せる」ボタンか設定の予約一覧でこの作業に決済を任せればよいことを知らせてください。",
+  "zh": "{standing} 如果这项工作需要下单或付款，请在本次回复中告诉主人这一点，并说明在预约通知的“也交给它付款”按钮或设置的预约列表中把付款交给这项工作即可。"
  },
  "preparations.replaced_stops": {
   "ko": "이 준비가 대신하는 {id}({title})는 더 실행되지 않아요. 답에서 무엇을 멈추고 무엇으로 바꿨는지 그 이름으로 한 줄로 말하세요.",
@@ -13367,10 +13367,10 @@
   "zh": "本次运行在阅读外部内容后更改了计划。"
  },
  "lines.entrusted": {
-  "ko": "「{title}」을 {end}까지 맡을게요. 결제가 필요한 작업은 현재 자율 결제 설정을 따라요. 오늘 작업을 멈추려면 “{title} 멈춰”라고 해 주세요.",
-  "en": "I’ll handle “{title}” until {end}. Payments follow your current payment autonomy setting. To stop today’s work, say “stop {title}”.",
-  "ja": "「{title}」を {end} までお預かりします。支払いは現在の自律決済設定に従います。今日の作業を止めるには「{title}を止めて」と言ってください。",
-  "zh": "我会负责“{title}”直到 {end}。付款会遵循当前的自主付款设置。要停止今天的工作，请说“停止{title}”。"
+  "ko": "「{title}」을 {end}까지 맡을게요. 결제는 결제를 맡긴 예약만 현재 자율 결제 설정을 따라요. 오늘 작업을 멈추려면 “{title} 멈춰”라고 해 주세요.",
+  "en": "I’ll handle “{title}” until {end}. Only reservations you entrusted with payment follow your current payment autonomy setting. To stop today’s work, say “stop {title}”.",
+  "ja": "「{title}」を {end} までお預かりします。支払いは、決済を任せた予約だけが現在の自律決済設定に従います。今日の作業を止めるには「{title}を止めて」と言ってください。",
+  "zh": "我会负责“{title}”直到 {end}。只有已交付付款的预约才会遵循当前的自主付款设置。要停止今天的工作，请说“停止{title}”。"
  },
  "payment_autonomy.run_allowed": {
   "ko": "결제: 사장님의 자율 결제 설정에 따라 이 일의 실행은 주문·결제를 바로 보낼 수 있어요.",
@@ -13385,16 +13385,16 @@
   "zh": "付款：自主付款已关闭，每笔订单或付款都需要主人批准，而定时运行无法请求批准。"
  },
  "payment_autonomy.run_not_entrusted": {
-  "ko": "결제: 대화 중에 AI가 잡은 예약이고, 이 예약의 주문까지 맡긴 것으로 판단되지 않아 실행이 주문·결제를 보낼 수 없어요. 대화에서 이 예약의 주문까지 맡기면 사장님 권한의 일로 다시 잡혀요.",
-  "en": "Payments: the owner's AI set this work up in conversation, and the owner's words were not judged to entrust its orders, so its runs cannot send orders or payments. When the owner entrusts its orders in conversation, it is set up again under the owner's standing.",
-  "ja": "決済: 会話中にAIが設定した予約で、オーナーの言葉がこの予約の注文まで任せたとは判断されなかったため、実行は注文・決済を送れません。会話でこの予約の注文まで任せると伝えると、オーナーの権限の作業として設定し直されます。",
-  "zh": "付款：这是对话中由AI设置的预约，主人的话未被判断为把它的下单也交给AI，因此运行无法发送订单或付款。主人在对话中说把这个预约的下单也交给AI后，会按主人的权限重新设置。"
+  "ko": "결제: 사장님이 이 예약에 결제를 맡기지 않아 실행이 주문·결제를 보낼 수 없어요. 예약 알림의 '결제도 맡기기' 버튼이나 설정의 예약 목록에서 맡기면 자율 결제 설정을 따라요.",
+  "en": "Payments: the owner has not entrusted this work with payment, so its runs cannot send orders or payments. Once the owner entrusts it with the 'Entrust payment too' button on its scheduled notice or in Settings, it follows the payment autonomy setting.",
+  "ja": "決済: オーナーがこの予約に決済を任せていないため、実行は注文・決済を送れません。予約通知の「決済も任せる」ボタンか設定の予約一覧で任せると、自律決済設定に従います。",
+  "zh": "付款：主人尚未把付款交给这个预约，因此运行无法发送订单或付款。主人在预约通知的“也交给它付款”按钮或设置的预约列表中交付后，就会遵循自主付款设置。"
  },
  "payment_autonomy.run_self_set": {
-  "ko": "결제: Still이 스스로 잡은 일이라 실행은 주문·결제를 보낼 수 없어요. 사장님이 대화에서 이 일을 직접 맡기면 사장님 권한의 일로 다시 잡혀요.",
-  "en": "Payments: Still set this work up on its own, so its runs cannot send orders or payments. When the owner asks for this work in conversation, it is set up again under the owner's standing.",
-  "ja": "決済: Still が自ら設定した作業のため、実行は注文・決済を送れません。オーナーが会話でこの作業を直接任せると、オーナーの権限の作業として設定し直されます。",
-  "zh": "付款：这是 Still 自行安排的工作，运行无法发送订单或付款。主人在对话中直接委托这项工作后，会以主人的权限重新安排。"
+  "ko": "결제: Still이 스스로 잡은 일이라 실행은 주문·결제를 보낼 수 없어요. 사장님이 대화에서 이 일을 직접 맡기고 그 예약에 결제도 맡기면 자율 결제 설정을 따라요.",
+  "en": "Payments: Still set this work up on its own, so its runs cannot send orders or payments. When the owner asks for this work in conversation and entrusts that reservation with payment, it follows the payment autonomy setting.",
+  "ja": "決済: Still が自ら設定した作業のため、実行は注文・決済を送れません。オーナーが会話でこの作業を直接任せ、その予約に決済も任せると、自律決済設定に従います。",
+  "zh": "付款：这是 Still 自行安排的工作，运行无法发送订单或付款。主人在对话中直接委托这项工作并把付款也交给该预约后，就会遵循自主付款设置。"
  },
  "payment_autonomy.run_standing_ended": {
   "ko": "결제: 사장님이 맡긴 기간이 끝나 실행은 주문·결제를 보낼 수 없어요. 사장님이 다시 맡기면 이어져요.",
@@ -13403,10 +13403,10 @@
   "zh": "付款：主人委托的期限已结束，运行无法发送订单或付款，主人再次委托后即可继续。"
  },
  "payment_autonomy.standing_required": {
-  "ko": "자율 결제는 켜져 있어요. 이 예약 작업에서 사용하려면 직접 맡겨 주셔야 해요. 이 일을 오늘 맡아 달라고 말해 주세요.",
-  "en": "Payment autonomy is on. This scheduled run needs your authorization to use it. You can ask me to take over this line for today.",
-  "ja": "自律決済はオンです。この予約実行で使うには、あなたからの依頼が必要です。この作業を今日の分だけ任せるよう伝えてください。",
-  "zh": "自主付款已开启。这次定时运行需要您授权才能使用。您可以让我接手这项工作直到今天的运行结束。"
+  "ko": "자율 결제는 켜져 있어요. 이 예약 작업은 지금 결제를 맡은 상태가 아니에요. 필요하면 대화로 이 일을 맡기고, 예약 알림의 '결제도 맡기기' 버튼이나 설정의 예약 목록에서 결제를 맡겨 주세요.",
+  "en": "Payment autonomy is on, but this scheduled run is not entrusted with payment now. If needed, ask me for this work and entrust the reservation with 'Entrust payment too' on its scheduled notice or in Settings.",
+  "ja": "自律決済はオンですが、この予約実行は今は決済を任されていません。必要なら会話でこの作業を任せ、予約通知の「決済も任せる」ボタンか設定の予約一覧で決済を任せてください。",
+  "zh": "自主付款已开启，但这次定时运行目前没有被交付付款。如有需要，请在对话中委托这项工作，并通过预约通知上的“也交给它付款”或设置的预约列表交付付款。"
  },
  "checks.plan_held": {
   "ko": "이 검사에는 현재 적용할 실행 계획이 없어서 변경을 보류했어요.",
@@ -13707,5 +13707,29 @@
   "en": "Not saved: the skill name contains a stored secret value or a credential-shaped string. Save it again under another name that describes the method.",
   "ja": "スキル名に保存済みの秘密の値やキーの形をした文字列が含まれているため、保存しませんでした。方法を表す別の名前で保存し直してください。",
   "zh": "没有保存：技能名称中含有已保存的机密值或类似密钥的字符串。请换一个描述该方法的名称重新保存。"
+ },
+ "preparations.payment_entrust_stale": {
+  "ko": "이 예약은 알림을 보낸 뒤 바뀌었거나 결제를 맡길 수 있는 예약이 아니에요.",
+  "en": "This reservation changed after the notice was sent, or it is not one that can be entrusted with payment.",
+  "ja": "この予約は通知の送信後に変わったか、決済を任せられる予約ではありません。",
+  "zh": "这个预约在通知发出后已更改，或不是可以交付付款的预约。"
+ },
+ "button.entrust_payment": {
+  "ko": "결제도 맡기기",
+  "en": "Entrust payment too",
+  "ja": "決済も任せる",
+  "zh": "也交给它付款"
+ },
+ "notice.preparation_payment_hint": {
+  "ko": "자율 결제가 켜져 있어도 이 예약은 아직 주문·결제를 보내지 않아요. 맡기려면 '결제도 맡기기'를 눌러 주세요.",
+  "en": "Even with payment autonomy on, this reservation will not send orders or payments yet. To entrust it, tap 'Entrust payment too'.",
+  "ja": "自律決済がオンでも、この予約はまだ注文・決済を送りません。任せるには「決済も任せる」を押してください。",
+  "zh": "即使开启了自主付款，这个预约目前也不会发送订单或付款。要交付，请点“也交给它付款”。"
+ },
+ "notice.preparation_payment_entrusted": {
+  "ko": "결제도 맡겼어요. 이 예약은 자율 결제 설정을 따라요.",
+  "en": "Payment entrusted. This reservation follows your payment autonomy setting.",
+  "ja": "決済も任せました。この予約は自律決済設定に従います。",
+  "zh": "已交付付款。这个预约会遵循自主付款设置。"
  }
 }

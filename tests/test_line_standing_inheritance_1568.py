@@ -21,7 +21,7 @@ def test_a_line_addition_inherits_the_owner_accepted_rows_standing(case):
     c = case
     judged(c)
     line = open_line(c)
-    parent = accepted_row(c, prep.ACCEPTED_OWNER_REQUEST, line=line)
+    parent = accepted_row(c, prep.ACCEPTED_OWNER_BUTTON, line=line)
     child = watch(c, line)
     assert (child['accepted_by'], child['accepted_from']) == (prep.ACCEPTED_LINE_INHERIT, parent['id'])
     switch(c, True)
@@ -36,7 +36,7 @@ def test_the_inherited_standing_ends_with_its_parent(case):
     c = case
     judged(c)
     line = open_line(c)
-    parent = accepted_row(c, prep.ACCEPTED_OWNER_REQUEST, line=line)
+    parent = accepted_row(c, prep.ACCEPTED_OWNER_BUTTON, line=line)
     child = watch(c, line)
     c.service.cancel_preparation(parent['id'])
     assert c.service.row_standing_refusal(c.preps.get(child['id'])) == 'payment_autonomy.standing_required'
@@ -58,7 +58,7 @@ def test_an_inherited_row_does_not_pass_its_standing_on(case):
     c = case
     judged(c)
     line = open_line(c)
-    parent = accepted_row(c, prep.ACCEPTED_OWNER_REQUEST, line=line)
+    parent = accepted_row(c, prep.ACCEPTED_OWNER_BUTTON, line=line)
     child = watch(c, line)
     c.service.cancel_preparation(parent['id'])  # only the inherited row is left on the line
     grandchild = watch(c, line, goal='Report the line every ten minutes.', key='another')
@@ -73,7 +73,7 @@ def test_a_piece_of_an_inherited_row_ends_with_the_owner_accepted_row(case):
     c = case
     judged(c)
     line = open_line(c)
-    parent = accepted_row(c, prep.ACCEPTED_OWNER_REQUEST, line=line)
+    parent = accepted_row(c, prep.ACCEPTED_OWNER_BUTTON, line=line)
     child = watch(c, line)
     c.clock[0] = child['due_at']
     assert c.preps.start(child, channel='web', chat_id=None, now=c.clock[0])
@@ -89,12 +89,29 @@ def test_a_parent_that_cannot_cover_the_schedule_leaves_an_older_one_to_try(case
     c = case
     judged(c)
     line = open_line(c)
-    wide = accepted_row(c, prep.ACCEPTED_OWNER_REQUEST, line=line)
+    wide = accepted_row(c, prep.ACCEPTED_OWNER_BUTTON, line=line)
     narrow = schedule(c, owner(c, 'Trade today, sell before 15:20 only on a stop loss', 'second'),
                       'Also check the position at noon and sell before 15:20 only on a stop loss.', line=line)
     assert narrow['id'] != wide['id'] and narrow['accepted_by'] == prep.ACCEPTED_OWNER_REQUEST
+    c.preps.entrust_payment(narrow['id'], prep.ACCEPTED_OWNER_BUTTON)
     with c.store.db() as db:  # the newer row's standing ends before the new work would run
         db.execute('UPDATE preparations SET standing_end=?, updated_at=updated_at+10 WHERE id=?', (c.clock[0] + 30, narrow['id']))
         db.execute('UPDATE preparations SET standing_end=NULL WHERE id=?', (wide['id'],))
     child = watch(c, line)
     assert (child['accepted_by'], child['accepted_from']) == (prep.ACCEPTED_LINE_INHERIT, wide['id'])
+
+
+def test_a_row_the_owner_only_asked_for_passes_no_standing_on(case):
+    """#1617: a typed request's row has no payment standing of its own until the owner entrusts it, so line work
+    the owner's AI adds beside it inherits none either; once the owner's button entrusts it, it does."""
+    c = case
+    judged(c)
+    line = open_line(c)
+    parent = accepted_row(c, prep.ACCEPTED_OWNER_REQUEST, line=line)
+    child = watch(c, line)
+    assert (child['accepted_by'], child['accepted_from']) == (prep.ACCEPTED_OWNER_WORK, None)
+    switch(c, True)
+    assert c.service.row_standing_refusal(child) == 'payment_autonomy.changed'
+    c.preps.entrust_payment(parent['id'], prep.ACCEPTED_OWNER_BUTTON)
+    later = watch(c, line, goal=WATCH + ' Also at noon.', key='later')
+    assert (later['accepted_by'], later['accepted_from']) == (prep.ACCEPTED_LINE_INHERIT, parent['id'])
