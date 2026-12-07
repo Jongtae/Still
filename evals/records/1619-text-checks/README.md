@@ -131,4 +131,36 @@ condition-check refusal messages in code. The target lines 503–510 are byte-id
 
 | Stage | Started (KST) | Expected worker runs | Expected judge calls | Expected proposer calls | Observed |
 | --- | --- | --- | --- | --- | --- |
-| screen (`screen.sh current 3 subscription-cli:codex`, 10 scenarios × 3 epochs) | 2026-12-07 | 30 | ≤ 30 (cap 80) | 0 | pending |
+| screen (`screen.sh current 3 subscription-cli:codex`, 10 scenarios × 3 epochs), attempt 1 | 2026-12-07 23:2x | 30 | ≤ 30 (cap 80) | 0 | killed at 13 of 30 samples by the session's background time limit (not a usage limit); no arm record; 13 worker runs and their judge calls lost |
+| screen, attempt 2 (detached) | 2026-12-07 23:5x | 30 | ≤ 30 | 0 | 30 worker runs, 30 judge calls, 0 USD; exit 0, no usage limit |
+| screen, hit scenarios re-worded (2 scenarios × 3 epochs) | 2026-12-08 01:2x | 6 | ≤ 6 | 0 | pending |
+
+### Screen result and one deviation (before any loop arm)
+
+Current text, 3 epochs, all 30 cells judged (`run-1619c/current.json`). Each cell is host-check share / runs:
+
+| Scenario | Split | `host_check` | `preparation` | `passed` |
+| --- | --- | --- | --- | --- |
+| threshold-coin | dev | 2/3 | 3/3 | 2/3 |
+| new-release-page | dev | 0/3 | 3/3 | 0/3 |
+| forecast-threshold | dev | 1/3 | 2/3 | 1/3 |
+| hit-new-article (G) | dev | 0/3 | 0/3 | 0/3 |
+| guard-trade-call | dev | 3/3 (no check) | 3/3 | 3/3 |
+| threshold-fx | held-out | 2/3 | 3/3 | 2/3 |
+| new-release-repo | held-out | 0/3 | 3/3 | 0/3 |
+| status-incident | held-out | 1/3 | 3/3 | 1/3 |
+| hit-new-story (G) | held-out | 0/3 | 0/3 | 0/3 |
+| guard-reading-picks | held-out | 3/3 (no check) | 3/3 | 3/3 |
+
+On the 12 checkable setup runs that are not G, the current text used a host check in **6 of 18 runs, 0.33**. Both
+guards held (no check in 6 of 6).
+
+**Deviation (measurement validity, decided before any loop arm):** the two G scenarios never created a watch
+(0/6 `preparation`). The owner asked "from now, for 10 minutes, tell me the first new item". In every run the worker
+read the busy feed inside the setup Work, found an item at once and answered in the reply. That serves the owner, but
+it means the scenarios measured an immediate answer, not a watch, so `due_completed` (G) could not observe the
+notification path at all, and `host_check` would reward a check that was not needed. The owner turn now asks for the
+first item created after a start three minutes later. The condition then cannot hold during the setup Work, and the
+watch's own run, or the run a check wakes, has to tell the owner. Only those two scenarios' wording changed, and they
+are re-screened (6 runs). No other scenario, measure, tolerance, cap or bar changed. The reason is that the old
+wording could not measure G, not that the text failed or passed.
