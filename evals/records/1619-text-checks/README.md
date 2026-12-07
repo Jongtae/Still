@@ -134,7 +134,8 @@ condition-check refusal messages in code. The target lines 503–510 are byte-id
 | screen (`screen.sh current 3 subscription-cli:codex`, 10 scenarios × 3 epochs), attempt 1 | 2026-12-07 23:2x | 30 | ≤ 30 (cap 80) | 0 | killed at 13 of 30 samples by the session's background time limit (not a usage limit); no arm record; 13 worker runs and their judge calls lost |
 | screen, attempt 2 (detached) | 2026-12-07 23:5x | 30 | ≤ 30 | 0 | 30 worker runs, 30 judge calls, 0 USD; exit 0, no usage limit |
 | screen, hit scenarios re-worded (2 scenarios × 3 epochs) | 2026-12-08 01:11 | 6 | ≤ 6 | 0 | 6 worker runs, 4 judge calls (2 cells harness `OSError`); 0 USD; no usage limit |
-| loop (`run.sh loop`, 4 dev scenarios, 12 runs per arm) | 2026-12-08 | ≤ 150 (round worst case 12 + 2×12 + 24 = 60) | ≤ worker runs (cap 80 per arm) | ≤ 3 rounds × 2 (one retry on a malformed reply) | pending |
+| loop attempt 1 (`run.sh loop`, 4 dev scenarios, 12 runs per arm) | 2026-12-08 07:05 | ≤ 150 (round worst case 12 + 2×12 + 24 = 60) | ≤ worker runs | ≤ 6 | base arm ran (12 worker runs, 12 judge calls), then the proposer refused to start: the loop had no `--seed`, so its subscription-CLI proposer looked at a seed whose Judgment route is not Codex. 0 proposer calls, no usage limit |
+| loop attempt 2 (`--seed synthetic-terra` added to the loop itself; cap 138 so attempts 1+2 stay ≤ 150) | 2026-12-08 | ≤ 138 | ≤ worker runs | ≤ 6 | pending |
 
 ### Screen result and one deviation (before any loop arm)
 

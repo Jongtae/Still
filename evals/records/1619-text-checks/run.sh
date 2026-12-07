@@ -14,7 +14,7 @@ echo "=== $1 start $(date)"
 case "$1" in
   loop)
     python3 "$LOCK" -- "$PY" -m agentos_eval revise loop --target src/personal_agent/agent_runtime.py --lines 503-510 \
-      --scenarios "$DEV" --rounds 3 --epochs 3 --max-worker-runs 150 --proposer subscription-cli:codex \
+      --scenarios "$DEV" --rounds 3 --epochs 3 --max-worker-runs 138 --proposer subscription-cli:codex --seed synthetic-terra \
       --measure check_host_check --tolerance passed=0.05 --tolerance check_no_host_check=0.0 \
       --tolerance check_due_completed=0.0 --tolerance check_not_failed=0.05 --tolerance check_delivered=0.05 \
       --out "$OUT/loop" -- --seed synthetic-terra --no-local --instances 3 --judge subscription-cli:codex \
