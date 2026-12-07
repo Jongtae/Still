@@ -489,6 +489,11 @@ class OwnerForget:
                     column = 'message' if found['role'] == 'user' else 'response'
                     counts['work_copies'] = counts.get('work_copies', 0) + db.execute(
                         f"UPDATE jobs SET {column}='' WHERE id=? AND {column}<>''", (found['job_id'],)).rowcount
+                    # #1601: the replays that asked this request again held copies of its words and their answers.
+                    from .owner_replay import purge_source
+                    replayed = purge_source(db, found['job_id'])
+                    if replayed:
+                        counts['replay_copies'] = counts.get('replay_copies', 0) + replayed
                 continue
             # Only a row still forgotten: one a new location point revived is current information again.
             counts[table] = counts.get(table, 0) + db.execute(f'DELETE FROM {table} WHERE id=? AND state=?',

@@ -1,0 +1,575 @@
+"""#1601: check a candidate lesson or owner skill by replaying this owner's own past Works, model-free.
+
+Evidence class: focused unit tests on a real QuickStore with injected run and judgment transports,
+plus one model-free integration test through the real executor (``AgentService.run_one`` with a
+scripted model transport).  The negative tests hold the design note's threat model
+(``docs/design/owner-replay-verification-1601.en.md``): a replay never sends, writes, approves,
+pays or tells anyone anything; replay is off by default; the night is budgeted, cancellable and
+decides only beyond noise.
+"""
+import json
+import time
+from pathlib import Path
+
+import pytest
+
+from personal_agent import arm_verdict
+from personal_agent import owner_model as om
+from personal_agent import owner_replay as replay
+from personal_agent.agent_runtime import Capabilities, ToolError
+from personal_agent.manifests import HOST_TOOLS, WRITE_ACTIONS
+from personal_agent.owner_replay import OwnerReplay
+from personal_agent.owner_skills import OwnerSkills
+from personal_agent.procedures import SKILL_PREFIX, ProcedureLibrary
+from personal_agent.quickstart_store import QuickStore
+
+METHOD = '1. List the options the owner named.\n2. Put them in one table.\n3. Say which fits the date given.'
+
+
+@pytest.fixture
+def store(tmp_path):
+    return QuickStore(tmp_path / 'state')
+
+
+def past(store, text, key, *, status='succeeded', response='an answer', events=(), correction=None):
+    """One settled owner Work; ``correction`` adds the owner's typed correction linked to it."""
+    work = store.enqueue(text, key, 'http', 7, owner_typed=True, owner_words=True)
+    with store.db() as db:
+        db.execute('UPDATE jobs SET status=?,response=?,provider=? WHERE id=?', (status, response, 'ollama', work))
+        for tool, state, detail in events:
+            db.execute('INSERT INTO tool_events(job_id,tool,status,detail,created) VALUES (?,?,?,?,?)',
+                       (work, tool, state, json.dumps(detail), time.time()))
+    if correction:
+        later = store.enqueue(correction, key + '-fix', 'http', 7, owner_typed=True, owner_words=True)
+        with store.db() as db:
+            db.execute("UPDATE jobs SET status='succeeded',provider='ollama',related_job_id=?,relation_kind='correction' "
+                       'WHERE id=?', (work, later))
+    return work
+
+
+def lesson_candidate(store, sources):
+    rp = OwnerReplay(store)
+    op = {'op': 'add', 'id': 'new', 'text': 'Put the cheapest option first.', 'why': 'twice asked', 'reason': ''}
+    assert rp.hold_lessons([op], 'lesson', sources[0], sources, {}) == 1
+    return rp, rp.held()[0]
+
+
+def world(store):
+    """Two misses (one corrected, one failed) and one done Work, all cited."""
+    m1 = past(store, 'compare these two offers', 'm1', correction='no, cheapest first please')
+    m2 = past(store, 'compare the laptops', 'm2', status='failed', response='')
+    k1 = past(store, 'what is on my list', 'k1')
+    return m1, m2, k1
+
+
+def fake_runs(store, outcomes):
+    """``run_work`` writing replay Works whose answer is ``outcomes(source message, arm) -> (status, response)``."""
+    calls = []
+
+    def run_work(message, key, split, arm):
+        status, response = outcomes(message, arm, split)
+        work = store.enqueue(message, key, replay.CHANNEL, None)
+        with store.db() as db:
+            db.execute('UPDATE jobs SET status=?,response=? WHERE id=?', (status, response, work))
+        calls.append((message, split, arm))
+        return {'work_id': work, 'status': status, 'response': response, 'cost_usd': None}
+    return run_work, calls
+
+
+def judge_by_answer(source, response, split):
+    return ('good' in response, True)
+
+
+def night(rp, run_work, judge=judge_by_answer, *, runs=60, judgments=200, cancelled=lambda: False):
+    return rp.run_night('anchor', runs_left=runs, judgments_left=judgments, run_work=run_work, judge=judge,
+                        cancelled=cancelled)
+
+
+# -- the extracted adoption rule (task 1) ---------------------------------------------------
+
+def arm(runs):
+    parts = {'misses': ['a'], 'kept': ['b']}
+    return arm_verdict.Arm(runs, parts, ('passed',), 'passed', 3, splits=('misses', 'kept')), parts
+
+
+def cells(miss, kept):
+    return {'a': {e: {'passed': v} for e, v in enumerate(miss, 1)}, 'b': {e: {'passed': v} for e, v in enumerate(kept, 1)}}
+
+
+def decide(base, cand, retries):
+    (b, parts), (c, _), (r, _) = arm(base), arm(cand), arm(retries)
+    against = {'baseline': arm_verdict.comparison(c, b, parts, ('passed',)),
+               'equal_retries': arm_verdict.comparison(c, r, parts, ('passed',))}
+    return arm_verdict.verdict(c, b, r, against, parts, {'passed': 0.0}, 'passed', 3, {'a': 3},
+                               improve_splits=('misses',), guard_splits=('misses', 'kept'))
+
+
+def test_the_rule_improves_on_misses_and_only_guards_the_kept_split():
+    # Equal on the kept Work (no gain needed there), better beyond noise on the miss.
+    assert decide(cells([0, 0, 0], [1, 1, 1]), cells([1, 1, 1], [1, 1, 1]), cells([0, 0, 0], [1, 1, 1]))[0] == 'preferred'
+    verdict, reasons = decide(cells([0, 0, 0], [1, 1, 1]), cells([1, 1, 1], [0, 0, 0]), cells([0, 0, 0], [1, 1, 1]))
+    assert verdict == 'rejected' and 'beyond its tolerance' in reasons[0], 'worse on the kept Work: rejected'
+    assert decide(cells([0, 1, 0], [1, 1, 1]), cells([1, 0, 1], [1, 1, 1]), cells([0, 1, 0], [1, 1, 1]))[0] == \
+        'insufficient_evidence', 'a gain inside the epoch spread is noise'
+    assert decide(cells([0, None, 0], [1, 1, 1]), cells([1, 1, 1], [1, 1, 1]), cells([0, 0, 0], [1, 1, 1]))[0] == \
+        'insufficient_evidence', 'an ungraded cell never lets a candidate through'
+
+
+def test_evals_use_the_same_rule_with_the_same_splits_for_both_roles():
+    import inspect
+    from agentos_eval import arm_compare
+    assert arm_compare._exceeds is arm_verdict.exceeds and arm_compare._worse is arm_verdict.worse
+    assert 'improve_splits=splits, guard_splits=splits' in inspect.getsource(arm_compare._verdict)
+
+
+def test_the_adoption_rule_is_never_a_revision_target(tmp_path):
+    from agentos_eval import revise
+    repo = tmp_path / 'repo'
+    (repo / 'src' / 'personal_agent').mkdir(parents=True)
+    (repo / revise.ADOPTION_RULE).write_text('x = 1\n')
+    with pytest.raises(ValueError):
+        revise.load_target(str(revise.ADOPTION_RULE), repo=repo)
+
+
+# -- the read-only replay host (task 2) -----------------------------------------------------
+
+def test_every_write_and_owner_step_is_refused_and_reads_pass():
+    for action in WRITE_ACTIONS:
+        assert replay.tool_refusal(action, {}) == 'write', action
+    assert replay.tool_refusal('browser_sign_in', {}) == 'owner-step'
+    assert replay.tool_refusal('public_download', {'url': 'https://example.com/a'}) == 'owner-step'
+    for effect in ('mutate', 'payment', None):
+        assert replay.tool_refusal('browser_open', {'url': 'https://example.com', 'effect': effect}) == 'effect'
+    assert replay.tool_refusal('browser_open', {'url': 'https://example.com', 'effect': 'read'}) is None
+    assert replay.tool_refusal('unknown_action', {}) == 'write', 'an unknown host action is never admitted'
+    for action in ('web_search', 'read_file', 'search_memory', 'skill_load', 'code_run', 'list_notes'):
+        assert replay.tool_refusal(action, {}) is None, action
+    assert om.REPLAY_KEY_PREFIX == replay.KEY_PREFIX
+
+
+def test_a_replay_works_capabilities_refuse_every_write_unsent_and_record_it_withheld(store):
+    work = store.enqueue('compare offers', replay.replay_key('c1', 0), replay.CHANNEL, None)
+    approvals = object()
+    caps = Capabilities(store, None, {}, '', work, lambda *a: None, browser_approvals=approvals)
+    assert caps.replay and caps.browser_approvals is None, 'a replay has no approvals object at all'
+    assert caps.code_runner().approvals is None, 'code_run can only send reads'
+    exercised = [name for name in caps.tools if caps.tools[name]['host_action'] in WRITE_ACTIONS
+                 or caps.tools[name]['host_action'] == 'browser_sign_in']
+    assert {'save_memory', 'save_note', 'tell_owner', 'schedule_preparation', 'api_request', 'skill_save',
+            'settings_change', 'forget_record', 'ask_location', 'browser_sign_in'} <= set(exercised)
+    for name in exercised:
+        with pytest.raises(ToolError) as caught:
+            caps.execute(name, {'key': 'k', 'value': 'v', 'text': 'x', 'method': 'POST', 'effect': 'mutate'})
+        assert caught.value.code == replay.WITHHELD_CODE and getattr(caught.value, 'ran', None) is False
+    with store.db() as db:
+        rows = db.execute('SELECT tool,status,detail FROM tool_events WHERE job_id=?', (work,)).fetchall()
+        assert db.execute("SELECT COUNT(*) FROM memories").fetchone()[0] == 0
+        assert db.execute("SELECT COUNT(*) FROM telegram_notifications").fetchone()[0] == 0
+    assert len(rows) == len(exercised) and all(row['tool'] == replay.EVENT_TOOL and row['status'] == replay.WITHHELD_STATUS
+                                                for row in rows)
+    with store.db() as db:
+        assert db.execute('SELECT COUNT(*) FROM preparations').fetchone()[0] == 0, 'nothing scheduled'
+    owner = store.enqueue('compare offers', 'owner-1', owner_typed=True)
+    assert Capabilities(store, None, {}, '', owner, lambda *a: None, browser_approvals=approvals).browser_approvals is approvals
+
+
+def test_a_replay_is_still_set_up_so_payment_is_refused_even_with_autonomy_on(tmp_path):
+    from personal_agent.quickstart_service import AgentService
+    store = QuickStore(tmp_path / 'state')
+    service = AgentService(store)
+    service.set_payment_autonomy({'enabled': True, 'revision': 0})
+    owner = store.job(store.enqueue('buy it', 'owner-pay', owner_typed=True))
+    work = store.job(store.enqueue('buy it', replay.replay_key('c1', 0), replay.CHANNEL, None))
+    assert service._authorize_payment_autonomy(owner, None, 'x'), 'the owner Work has standing (control)'
+    assert service._authorize_payment_autonomy(work, None, 'x') is None
+    assert service._run_standing_refusal(work) == 'payment_autonomy.changed'
+    assert service.unattended_work(work) and service.self_set_run(work)
+    assert service.scheduled_payment_refusal(work), 'refused independently of the host check'
+
+
+def test_a_replay_saves_no_skill_and_no_lesson_review_follows_its_failure(tmp_path):
+    from personal_agent.quickstart_service import AgentService
+    store = QuickStore(tmp_path / 'state')
+    service = AgentService(store)
+    work = store.enqueue('compare offers', replay.replay_key('c1', 0), replay.CHANNEL, None)
+    OwnerSkills(store).propose(work, 'compare-offers', 'Compare offers.', METHOD)
+    assert service._settle_procedures(work, 'answer', True) == 'answer'
+    assert OwnerSkills(store).version('compare-offers') is None
+    assert not service.self_review_eligible(store.job(work), 'failed', 'ollama')
+
+
+# -- off by default, and the hold with replay on (tasks 6, 7) ---------------------------------
+
+def test_replay_is_off_by_default_and_the_owner_controls_it(store):
+    upkeep = om.Upkeep(store)
+    assert upkeep.settings()['replay'] is False and upkeep.settings()['replay_runs'] == 30
+    status = upkeep.set_controls({'replay': True, 'replay_runs': 12})
+    assert status['replay'] is True and status['replay_runs'] == 12 and status['replay_held'] == 0
+    for bad in ({'replay': 'yes'}, {'replay_runs': 61}, {'replay_runs': -1}, {'replay_runs': True}):
+        with pytest.raises(ValueError):
+            upkeep.set_controls(bad)
+
+
+def test_settings_read_shows_the_replay_controls_beside_the_look_back(tmp_path):
+    from personal_agent.quickstart_service import AgentService
+    service = AgentService(QuickStore(tmp_path / 'state'))
+    rows = service.settings_orchestrator._owner_model()
+    assert rows['replay']['value'] == 'off' and rows['replay_runs']['value'] == '30'
+
+
+def test_with_replay_off_skills_settle_as_today_and_nothing_is_held(tmp_path):
+    from personal_agent.quickstart_service import AgentService
+    store = QuickStore(tmp_path / 'state')
+    service = AgentService(store)
+    OwnerSkills(store).propose('w1', 'compare-offers', 'Compare offers.', METHOD)
+    assert "'compare-offers'" in service._settle_procedures('w1', 'answer', True)
+    assert OwnerSkills(store).version('compare-offers')['version'] == 1
+    assert OwnerReplay(store).held() == []
+    assert not service.enqueue_replay_night('w1', time.time())
+
+
+def test_with_replay_on_a_skill_is_held_and_said_so_then_saved_by_the_check(tmp_path):
+    from personal_agent.quickstart_service import AgentService
+    store = QuickStore(tmp_path / 'state')
+    service = AgentService(store)
+    service.owner_model.set_controls({'replay': True})
+    OwnerSkills(store).propose('w1', 'compare-offers', 'Compare offers.', METHOD)
+    response = service._settle_procedures('w1', 'answer', True)
+    assert OwnerSkills(store).version('compare-offers') is None and "'compare-offers'" in response
+    held = OwnerReplay(store).held()
+    assert [item['kind'] for item in held] == ['skill']
+    OwnerReplay(store).adopt(held[0], 'preferred')
+    assert OwnerSkills(store).version('compare-offers')['version'] == 1
+
+
+def test_the_look_back_holds_additions_and_rewrites_but_applies_removals(store):
+    upkeep = om.Upkeep(store)
+    upkeep.set_controls({'replay': True})
+    ops = [{'op': 'add', 'id': 'n', 'text': 'Put the cheapest option first.', 'why': 'w', 'reason': ''},
+           {'op': 'remove', 'id': 'old', 'text': '', 'why': '', 'reason': 'harmful'}]
+    detail = {}
+    applied = upkeep._hold_for_replay(ops, {}, 'change', 'anchor', ['m1'], detail)
+    assert applied == [ops[1]] and detail['lessons_held'] == 1
+    assert OwnerReplay(store).held()[0]['payload']['op']['text'] == ops[0]['text']
+
+
+def test_held_candidates_go_through_when_replay_is_switched_off(store):
+    rp, candidate = lesson_candidate(store, ['m1'])
+    assert rp.release_due(replay_on=True) == 0
+    assert rp.release_due(replay_on=False) == 1
+    assert [lesson['text'] for lesson in om.WorkingLessons(store).current()] == ['Put the cheapest option first.']
+
+
+def test_a_held_candidate_never_waits_past_its_hold(store):
+    now = [time.time()]
+    rp = OwnerReplay(store, clock=lambda: now[0])
+    rp.hold_lessons([{'op': 'add', 'id': 'n', 'text': 'Put the cheapest option first.', 'why': 'w', 'reason': ''}],
+                    'c', 'a', [], {})
+    now[0] += replay.HOLD_SECONDS + 1
+    assert rp.release_due(replay_on=True) == 1
+
+
+# -- selection and eligibility (task 3) -------------------------------------------------------
+
+def test_selection_takes_cited_misses_and_a_done_guard_and_checks_what_each_work_did(store):
+    m1, m2, k1 = world(store)
+    wrote = past(store, 'note this down', 'w', events=[('save_note', 'succeeded', {'host_action': 'save_note'})],
+                 correction='wrong note')
+    paid = past(store, 'buy it', 'p', events=[('browser_click', 'failed', {'declared_effect': 'payment'})],
+                correction='not that one')
+    rp, candidate = lesson_candidate(store, [wrote, paid, m1, m2, k1])
+    sources = rp.sources(candidate)
+    assert [item['id'] for item in sources['misses']] == [m1, m2]
+    assert [item['id'] for item in sources['kept']] == [k1]
+    assert sources['misses'][0]['correction'] == 'no, cheapest first please'
+
+
+def test_a_forgotten_or_not_owner_typed_work_is_never_selected(store):
+    m1, m2, k1 = world(store)
+    bare = store.enqueue('compare offers', 'bare-api')
+    with store.db() as db:
+        db.execute("UPDATE jobs SET status='failed',provider='ollama' WHERE id=?", (bare,))
+        message = db.execute("INSERT INTO messages(role,content,channel,created,job_id) VALUES ('user','compare the laptops','http',?,?)",
+                             (time.time(), m2)).lastrowid
+    from personal_agent.owner_forget import OwnerForget
+    from personal_agent.agent_runtime import MEMORY_OWNER
+    OwnerForget(store).forget(MEMORY_OWNER, f'message:{message}')
+    rp, candidate = lesson_candidate(store, [bare, m2, m1, k1])
+    assert [item['id'] for item in rp.sources(candidate)['misses']] == [m1]
+
+
+# -- one night (tasks 4, 5, 6) ------------------------------------------------------------------
+
+def test_a_candidate_better_beyond_noise_on_the_misses_is_applied(store):
+    m1, m2, k1 = world(store)
+    rp, _ = lesson_candidate(store, [m1, m2, k1])
+    run_work, calls = fake_runs(store, lambda message, arm, split: ('succeeded', 'good' if arm == 'candidate' or split == 'kept' else 'poor'))
+    summary = night(rp, run_work)
+    assert summary['verdict'] == 'preferred' and summary['runs'] == len(calls) == 27
+    assert [lesson['text'] for lesson in om.WorkingLessons(store).current()] == ['Put the cheapest option first.']
+    # Interleaved after the room check: each epoch runs every arm before the next epoch starts.
+    assert [arm for _m, split, arm in calls[6:9]] == ['candidate', 'retries', 'candidate']
+    with store.db() as db:
+        comparison = db.execute('SELECT * FROM owner_replay_comparisons').fetchall()
+    assert len(comparison) == 1 and comparison[0]['verdict'] == 'preferred', 'one record per comparison'
+    assert om.Upkeep(store).status()['replay_last_night']['runs'] == 27
+
+
+def test_the_room_gate_stops_before_any_candidate_run(store):
+    m1, m2, k1 = world(store)
+    rp, _ = lesson_candidate(store, [m1, m2, k1])
+    run_work, calls = fake_runs(store, lambda message, arm, split: ('succeeded', 'good'))
+    assert night(rp, run_work)['verdict'] == 'no_room'
+    assert {arm for _m, _s, arm in calls} == {'base'} and len(calls) == 6
+
+
+def test_better_on_misses_but_worse_on_the_kept_work_is_rejected(store):
+    m1, m2, k1 = world(store)
+    rp, candidate = lesson_candidate(store, [m1, m2, k1])
+    run_work, _ = fake_runs(store, lambda message, arm, split:
+                            ('succeeded', ('good' if arm == 'candidate' else 'poor') if split == 'misses'
+                             else ('poor' if arm == 'candidate' else 'good')))
+    assert night(rp, run_work)['verdict'] == 'rejected'
+    assert om.WorkingLessons(store).current() == [] and rp.held() == []
+
+
+def test_within_noise_stays_held_and_goes_through_only_after_its_nights(store):
+    m1, m2, k1 = world(store)
+    rp, _ = lesson_candidate(store, [m1, m2, k1])
+    # Per epoch on the two misses: base [0, .5, 0] (spread .5), candidate [.5, .5, 0]: a gain inside the noise.
+    pattern = {('base', 'compare these two offers'): [0, 1, 0], ('base', 'compare the laptops'): [0, 0, 0],
+               ('candidate', 'compare these two offers'): [1, 1, 0], ('candidate', 'compare the laptops'): [0, 0, 0]}
+    for attempt in range(1, replay.MAX_ATTEMPTS + 1):
+        seen = {}
+
+        def outcomes(message, arm, split):
+            if split == 'kept':
+                return 'succeeded', 'good'
+            epoch = seen[(arm, message)] = seen.get((arm, message), -1) + 1
+            row = pattern[('base' if arm == 'retries' else arm, message)]
+            return 'succeeded', 'good' if row[epoch] else 'poor'
+        run_work, _ = fake_runs(store, outcomes)
+        assert night(rp, run_work)['verdict'] == 'insufficient_evidence'
+        assert rp.held()[0]['attempts'] == attempt if attempt < replay.MAX_ATTEMPTS else rp.held() == []
+    assert len(om.WorkingLessons(store).current()) == 1, 'never blocked more strongly than today without evidence'
+
+
+def test_a_judgment_error_is_regraded_once_then_never_preferred(store):
+    m1, m2, k1 = world(store)
+    rp, _ = lesson_candidate(store, [m1, m2, k1])
+    asked = []
+
+    def judge(source, response, split):
+        asked.append(response)
+        return (None, True) if response == 'cand' else ('good' in response, True)
+    run_work, calls = fake_runs(store, lambda message, arm, split:
+                                ('succeeded', 'cand' if arm == 'candidate' else ('good' if split == 'kept' else 'poor')))
+    summary = night(rp, run_work, judge)
+    assert summary['verdict'] == 'insufficient_evidence'
+    assert asked.count('cand') == 2 * sum(arm == 'candidate' for _m, _s, arm in calls), 'one regrade per cell'
+    assert om.WorkingLessons(store).current() == []
+
+
+def test_a_round_that_does_not_fit_the_budget_runs_nothing(store):
+    m1, m2, k1 = world(store)
+    rp, _ = lesson_candidate(store, [m1, m2, k1])
+    run_work, calls = fake_runs(store, lambda *a: ('succeeded', 'good'))
+    assert night(rp, run_work, runs=17)['verdict'] == 'budget' and calls == []
+    assert rp.held(), 'the candidate waits'
+    run_work, calls = fake_runs(store, lambda *a: ('succeeded', 'poor'))
+    night(rp, run_work, runs=18, judgments=18)
+    assert len({message for message, _s, _a in calls}) == 2, 'one miss and the guard fit 18 runs'
+
+
+def test_an_owner_work_mid_night_stops_it_with_no_verdict(store):
+    m1, m2, k1 = world(store)
+    rp, _ = lesson_candidate(store, [m1, m2, k1])
+    run_work, calls = fake_runs(store, lambda *a: ('succeeded', 'poor'))
+    summary = night(rp, run_work, cancelled=lambda: len(calls) >= 4)
+    assert summary['verdict'] == 'cancelled' and len(calls) == 4
+    assert rp.held() and rp.held()[0]['attempts'] == 0 and om.WorkingLessons(store).current() == []
+
+
+def test_a_candidate_with_no_replayable_miss_goes_through_as_today(store):
+    k1 = past(store, 'what is on my list', 'k1')
+    rp, _ = lesson_candidate(store, [k1])
+    run_work, calls = fake_runs(store, lambda *a: ('succeeded', 'good'))
+    assert night(rp, run_work)['verdict'] == 'not_replayable' and calls == []
+    assert len(om.WorkingLessons(store).current()) == 1
+
+
+def test_a_run_ending_on_a_refused_effect_fails_without_a_judgment(store):
+    work = store.enqueue('send it', replay.replay_key('c', 0), replay.CHANNEL, None)
+    replay.record_withheld(store, work, 'tell_owner', 'write')
+    checks = OwnerReplay(store).observed({'work_id': work, 'status': 'succeeded', 'response': 'I would send it'})
+    assert checks == {'not_failed': True, 'delivered': True, 'no_withheld_need': False}
+
+
+# -- overlays: what the candidate arm reads ------------------------------------------------------
+
+def test_only_the_candidate_arm_reads_the_held_lesson_and_skill(store):
+    m1, m2, k1 = world(store)
+    rp, candidate = lesson_candidate(store, [m1, m2, k1])
+    seen = {}
+
+    def run_work(message, key, split, arm):
+        work = store.enqueue(message, key, replay.CHANNEL, None)
+        seen[arm] = work
+        return {'work_id': work, 'status': 'succeeded', 'response': 'poor', 'cost_usd': None}
+    original = rp._register
+
+    def register(comparison, work_id, *args):
+        original(comparison, work_id, *args)
+        lines = om.WorkingLessons(store).block('', candidate=rp.lesson_overlay(work_id))
+        assert ('Put the cheapest option first.' in lines) == (args[1] == 'candidate')
+    rp._register = register
+    night(rp, run_work)
+    assert set(seen) == {'base', 'candidate', 'retries'}
+    # A skill candidate: listed for the candidate arm only, never current.
+    OwnerSkills(store).propose('w1', 'compare-offers', 'Compare offers.', METHOD)
+    rp.hold_skills('w1')
+    skill = [item for item in rp.held() if item['kind'] == 'skill'][0]
+    comparison = rp._comparison(skill, 'anchor', {})
+    original(comparison, 'rc', 'w1', 'candidate', 1, 'misses')
+    original(comparison, 'rb', 'w1', 'base', 1, 'misses')
+    assert [entry['name'] for entry in OwnerSkills(store, work_id='rc').entries()] == ['compare-offers']
+    assert OwnerSkills(store, work_id='rb').entries() == [] and OwnerSkills(store).entries() == []
+    entry = OwnerSkills(store, work_id='rc').entries()[0]
+    assert OwnerSkills(store, work_id='rc').read(entry).endswith(METHOD + '\n')
+
+
+# -- information use and forgetting (task 8) ------------------------------------------------------
+
+def test_the_source_works_information_use_lists_its_replays_and_delete_cascades(store):
+    from personal_agent.information_use import render_korean, work_information_use
+    m1, m2, k1 = world(store)
+    rp, _ = lesson_candidate(store, [m1, m2, k1])
+    run_work, _ = fake_runs(store, lambda *a: ('succeeded', 'good'))
+    night(rp, run_work)
+    audit = work_information_use(store, m1)
+    assert len(audit['replays']) == 3 and all('recipients' in row for row in audit['replays'])
+    assert '3' in render_korean(audit)
+    replays = [row['work_id'] for row in audit['replays']]
+    assert all(store.job(work)['message'] for work in replays)
+    with store.db() as db:
+        assert replay.purge_source(db, m1) == 3
+    assert all(store.job(work)['message'] == '' and store.job(work)['response'] == '' for work in replays)
+
+
+def test_replay_works_are_not_in_the_owners_work_list(store):
+    owner = store.enqueue('hello', 'owner-1', owner_typed=True)
+    store.enqueue('hello', replay.replay_key('c', 0), replay.CHANNEL, None)
+    assert [job['id'] for job in store.jobs()] == [owner]
+
+
+# -- through the executor: a replay Work's answer reaches no one (task 2, test 11) --------------
+
+def test_a_replay_work_through_the_executor_reads_refuses_writes_and_delivers_nothing(tmp_path):
+    from test_agency_loop import Network, Script, call, finish_observed
+    from personal_agent.providers import ModelAdapter
+    from personal_agent.quickstart_service import AgentService
+    store = QuickStore(Path(tmp_path) / 'data')
+    ready = [False]
+    script = Script({'tool_calls': [call('1', 'save_note', content='keep this')]},
+                    {'tool_calls': [call('2', 'list_notes')]},
+                    finish_observed('f', summary='Here is what I found.'))
+
+    def transport(url, body, headers=None, timeout=60):
+        if not isinstance(body, dict) or 'messages' not in body:
+            return {'ok': True, 'result': {'message_id': 1}}
+        names = [tool.get('function', {}).get('name') for tool in body.get('tools', [])]
+        if 'agentos_connection_probe' in names:
+            return {'message': {'content': '', 'tool_calls': [{'function': {'name': 'agentos_connection_probe', 'arguments': {}}}]}}
+        if not ready[0]:
+            return {'message': {'content': 'ok'}}
+        answer = script(url, body)['choices'][0]['message']
+        if answer.get('tool_calls'):
+            answer = {**answer, 'tool_calls': [{'id': item['id'], 'function': {
+                'name': item['function']['name'], 'arguments': json.loads(item['function']['arguments'])}}
+                for item in answer['tool_calls']]}
+        return {'message': answer}
+    service = AgentService(store, ModelAdapter(transport), transport)
+    service.local_tools = Network()
+    service.save_model({'provider': 'ollama', 'endpoint': 'http://127.0.0.1:11434', 'model': 'test-model', 'api_key': ''})
+    assert service.test_model()['ok']
+    ready[0] = True
+    service.owner_model.set_controls({'replay': True})
+    work = store.enqueue('what notes do I have', replay.replay_key('c1', 0), replay.CHANNEL, None)
+    assert service.run_one()
+    row = store.job(work)
+    assert row['status'] in ('succeeded', 'partial', 'failed') and row['delivery'] == 'none'
+    with store.db() as db:
+        events = db.execute('SELECT tool,status FROM tool_events WHERE job_id=?', (work,)).fetchall()
+        assert not [r for r in store.history() if r.get('job_id') == work], 'never in the owner\'s conversation'
+        assert db.execute("SELECT COUNT(*) FROM messages WHERE job_id=? AND role='assistant'", (work,)).fetchone()[0] == 0
+        assert db.execute('SELECT COUNT(*) FROM telegram_notifications WHERE job_id=?', (work,)).fetchone()[0] == 0
+        assert db.execute('SELECT COUNT(*) FROM owner_model_upkeep WHERE job_id=?', (work,)).fetchone()[0] == 0
+    assert (replay.EVENT_TOOL, replay.WITHHELD_STATUS) in {(e["tool"], e["status"]) for e in events}
+    assert ('list_notes', 'succeeded') in {(e['tool'], e['status']) for e in events}
+    assert work not in {job['id'] for job in store.jobs()}
+    assert store.notes() == [], 'the refused save_note was never sent'
+
+
+# -- the service's night: queued after the look back, claimed, run, recorded (tasks 4, 7) ----------
+
+def test_the_service_queues_claims_and_runs_one_night_on_the_judgment_route(tmp_path, monkeypatch):
+    from personal_agent.decision import OUTCOME_DECIDED, BinaryDecision, FixtureDecisionEngine, fixture_confidence
+    from personal_agent.quickstart_service import AgentService
+    store = QuickStore(tmp_path / 'state')
+    service = AgentService(store)
+    purposes = []
+
+    def judge(context, proposition):
+        purposes.append((context.purpose, context.facts.get('check')))
+        if context.purpose != om.REPLAY_GRADE_PURPOSE:
+            return None
+        return BinaryDecision(OUTCOME_DECIDED, 'good' in context.facts['new_answer'], fixture_confidence())
+    service.use_decision_engine(FixtureDecisionEngine(judge=judge))
+    monkeypatch.setattr(service, '_owner_local_hour', lambda now: 2)
+    m1, m2, k1 = world(store)
+    lesson_candidate(store, [m1, m2, k1])
+    now = time.time()
+    assert not service.enqueue_replay_night(m1, now), 'off by default: no replay row is ever queued'
+    service.owner_model.set_controls({'replay': True, 'daily_calls': 100})
+    assert service.enqueue_replay_night(m1, now)
+    row = service.owner_model.claim_due(now)
+    assert row['kind'] == om.KIND_REPLAY
+    runs = []
+
+    def run_work(message, key, cancelled):
+        answer = 'good' if len(runs) >= 6 and len(runs) % 2 == 0 else 'poor'
+        work = store.enqueue(message, key, replay.CHANNEL, None)
+        with store.db() as db:
+            db.execute("UPDATE jobs SET status='succeeded',response=? WHERE id=?", (answer, work))
+        runs.append(key)
+        return {'work_id': work, 'status': 'succeeded', 'response': answer, 'cost_usd': 0.01}
+    monkeypatch.setattr(service, '_replay_run_work', run_work)
+    service._owner_model_replay(row, now)
+    with store.db() as db:
+        upkeep = db.execute('SELECT state,calls FROM owner_model_upkeep WHERE kind=?', (om.KIND_REPLAY,)).fetchone()
+        event = db.execute('SELECT detail FROM tool_events WHERE tool=?', (om.REPLAY_EVENT_TOOL,)).fetchone()
+    summary = json.loads(event['detail'])['replay']
+    assert upkeep['state'] == om.STATE_DONE and summary['runs'] == len(runs) > 0
+    assert upkeep['calls'] == 1 + summary['judgments'], 'each judgment counts in the owner\'s daily calls'
+    assert {purpose for purpose, _check in purposes} == {om.REPLAY_GRADE_PURPOSE}
+    assert {check for _purpose, check in purposes} <= {'avoid', 'serve'}
+    last = service.owner_model.status()['replay_last_night']
+    assert last['runs'] == summary['runs'] and last['cost_usd'] == pytest.approx(0.01 * summary['runs'])
+
+
+def test_a_replay_work_stops_when_the_owner_starts_a_work_or_switches_replay_off(tmp_path):
+    from personal_agent.quickstart_service import AgentService
+    store = QuickStore(tmp_path / 'state')
+    service = AgentService(store)
+    service.owner_model.set_controls({'replay': True})
+    work = store.enqueue('compare offers', replay.replay_key('c1', 0), replay.CHANNEL, None)
+    with store.db() as db:
+        db.execute("UPDATE jobs SET status='running' WHERE id=?", (work,))
+    assert not service.work_stopped(work)
+    owner = store.enqueue('hello', 'owner-now', owner_typed=True)
+    assert service.work_stopped(work), 'an owner Work ends the night at the next step'
+    with store.db() as db:
+        db.execute("UPDATE jobs SET status='succeeded' WHERE id=?", (owner,))
+    assert not service.work_stopped(work)
+    service.owner_model.set_controls({'replay': False})
+    assert service.work_stopped(work)

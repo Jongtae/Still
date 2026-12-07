@@ -39,6 +39,7 @@ from . import owner_mcp
 from .context_observations import continuation_request
 from . import preparations as prep
 from . import owner_model as om
+from .owner_replay import is_replay
 from . import information_use
 from . import attempt_identity
 from .cli_browser_relay import BrowserRelay
@@ -1203,6 +1204,7 @@ class WorkExecutor:
         Adopt MemoryRaise.shown; cuts and the bare-request fallback cannot consume
         rows the worker never received. No substring matching over owner text.
         """
+        if is_replay(run.job):return   # #1601: a replay marks nothing as shown to the owner
         text=context.get('profile','') if context and context.get('mode')!='bare-request' else ''
         shown=[item['id'] for item in getattr(run,'profile_items',()) if item['annotated']
                and text[item['start']:item['start']+len(item['line'])]==item['line']]
@@ -2250,9 +2252,11 @@ class WorkExecutor:
             db.execute('BEGIN IMMEDIATE')
             if not self._read_checkpoint_can_settle(run, db=db):return False
             service.record_work_sources(job['id'],run.work_sources|set(getattr(run.work_capabilities[0],'private_provenance',()) or ()),db=db)
-            db.execute('INSERT INTO messages(role,content,channel,created,workspace_id,job_id,delivery_projection) VALUES (?,?,?,?,?,?,?)',
-                       ('assistant',run.response,job['channel'],time.time(),job.get('workspace_id'),job['id'],
-                        'system' if run.system_response else None))
+            # #1601: a replay's answer stays in its own Work row only; it never joins the conversation transcript.
+            if not is_replay(job):
+                db.execute('INSERT INTO messages(role,content,channel,created,workspace_id,job_id,delivery_projection) VALUES (?,?,?,?,?,?,?)',
+                           ('assistant',run.response,job['channel'],time.time(),job.get('workspace_id'),job['id'],
+                            'system' if run.system_response else None))
             # #709: a run that reached a login page did not finish its request -
             # unless (#752) the goal judgment saw it met another way.  #690: a recorded sign-in wait
             # already keeps either route partial (``withheld_partial``); this is the floor for a login
@@ -2442,6 +2446,7 @@ class WorkExecutor:
         """After the run: the task card, browser login offer, photo cleanup and owner-decision notifications."""
         service=self.service
         job=run.job
+        if is_replay(job):return True   # #1601: nothing follows a replay
         if run.outcome=='cancelled':
             try:
                 forget=getattr(service.browser_profile,'forget_work',None)
@@ -2481,6 +2486,8 @@ class WorkExecutor:
 
     def _record_after_work(self, run, db):
         # In the terminal-status transaction: no legacy Work is enrolled.
+        # #1601: a replay has no after-work tail: no card, offer, notice or proposal follows it.
+        if is_replay(run.job):return
         db.execute('INSERT INTO tool_events(job_id,tool,status,detail,created) VALUES (?,?,?,?,?)',
                    (run.job['id'],'after_work','pending',json.dumps({
                        'context_approval_needed':bool(run.context_approval_needed[0]),

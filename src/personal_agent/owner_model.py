@@ -108,7 +108,15 @@ KIND_UPKEEP, KIND_SELF_REVIEW = 'upkeep', 'self-review'
 #: request it covers (the anchor: its Evidence, notice and Memory provenance).
 KIND_DREAM = 'dream'
 KIND_TERMS = 'terms'
-RUN_KINDS = (KIND_UPKEEP, KIND_SELF_REVIEW, KIND_DREAM, KIND_TERMS)
+#: #1601: the optional night of replays after the look back (``owner_replay``); its row's Work is the look back's anchor.
+KIND_REPLAY = 'replay'
+RUN_KINDS = (KIND_UPKEEP, KIND_SELF_REVIEW, KIND_DREAM, KIND_TERMS, KIND_REPLAY)
+REPLAY_EVENT_TOOL = 'owner_model_replay'
+#: #1601: replay is off until the owner turns it on; worker runs per night (0 disables).
+DEFAULT_REPLAY_RUNS = 30
+MAX_REPLAY_RUNS = 60
+#: #1601: the longest one replay night runs (the night hours bound it too).
+REPLAY_NIGHT_SECONDS = 3 * 3600
 # Adapt to observed answers on any transport, without route-specific limits.
 TERMS_MAX_ROWS = 25
 TERMS_START_ROWS = 8
@@ -197,6 +205,10 @@ MIGRATION_ATTEMPTS = 3
 #: The change line of the version the move creates (the brief reads it; the owner is not sent a notice for it).
 MIGRATION_CHANGE = 'collected the earlier saved working lessons into these notes'
 LESSONS_PREFIX = 'lesson.'
+#: #1601: the id a replay's candidate-arm brief gives a held lesson ``add`` (never saved under it).
+REPLAY_CANDIDATE_ID = 'candidate'
+#: #1601: ``owner_replay.KEY_PREFIX`` (a replay Work's request key), here without the import cycle.
+REPLAY_KEY_PREFIX = 'replay:'
 LESSONS_MAX = 40
 MAX_LESSON_OPS = 5
 LESSONS_BRIEF_CHARS = 3000
@@ -595,6 +607,10 @@ DREAM_QUESTION += ('\n\nThe shared Voice instructions below apply to diary and c
 DREAM_GATHER_QUESTION = prompt('owner_model_dream_gather').format(categories=', '.join(CATEGORIES),
                                                                   gather_limit=DREAM_GATHER_LIMIT)
 LESSON_CHECK_QUESTION = prompt('owner_model_lesson_check')
+#: #1601: one judgment per replay run, on the owner's judgment route.
+REPLAY_GRADE_PURPOSE = 'owner-replay-grade'
+REPLAY_GRADE_QUESTION = prompt('owner_replay_grade')
+REPLAY_GRADE_CHARS = 4000
 
 #: #424: why a dream ends a line.  ``restates``: the proposal says the same thing as that line (a tidy-up).
 #: ``replaced``: an owner turn the proposal cites (``turn``) replaced or ended it.  ``unsure``: the judgment
@@ -1090,9 +1106,14 @@ class Upkeep:
             cap = DEFAULT_DAILY_CALLS
         try: times = Upkeep.report_times(value.get('report_times', ['09:00', '18:00']))
         except ValueError: times = ['09:00', '18:00']
+        runs = value.get('replay_runs', DEFAULT_REPLAY_RUNS)
+        if isinstance(runs, bool) or not isinstance(runs, int):
+            runs = DEFAULT_REPLAY_RUNS
         return {'report_times': times, 'enabled': value.get('enabled', True) is not False, 'daily_calls': max(0, min(MAX_DAILY_CALLS, cap)),
                 # #402: the once-a-day look back has its own switch; the pause above stops it too.
-                'dream': value.get('dream', True) is not False}
+                'dream': value.get('dream', True) is not False,
+                # #1601: replaying past requests to check a candidate lesson or skill is off by default.
+                'replay': value.get('replay', False) is True, 'replay_runs': max(0, min(MAX_REPLAY_RUNS, runs))}
 
     def settings(self, db=None):
         """Normalised owner-model switches, call cap and local report times; enabled by default (#805)."""
@@ -1103,6 +1124,11 @@ class Upkeep:
             return self._controls(json.loads(row['value']) if row else None)
         except (TypeError, ValueError):
             return self._controls(None)
+
+    def replay_on(self, db=None):
+        """#1601: whether candidates wait for a night's replay check (upkeep on, replay on, runs left)."""
+        settings = self.settings(db)
+        return settings['enabled'] and settings['replay'] and settings['replay_runs'] > 0
 
     def set_controls(self, body):
         """The owner's pause/look-back switches, call cap and report times."""
@@ -1121,6 +1147,15 @@ class Upkeep:
             if isinstance(cap, bool) or not isinstance(cap, int) or not 0 <= cap <= MAX_DAILY_CALLS:
                 raise ValueError(f'하루 판단 횟수는 0~{MAX_DAILY_CALLS} 사이로 입력하세요.')
             current['daily_calls'] = cap
+        if 'replay' in body:
+            if not isinstance(body['replay'], bool):
+                raise ValueError('지난 요청 다시 해 보기 사용 여부를 확인하세요.')
+            current['replay'] = body['replay']
+        if 'replay_runs' in body:
+            runs = body['replay_runs']
+            if isinstance(runs, bool) or not isinstance(runs, int) or not 0 <= runs <= MAX_REPLAY_RUNS:
+                raise ValueError(f'하룻밤 다시 해 보기 횟수는 0~{MAX_REPLAY_RUNS} 사이로 입력하세요.')
+            current['replay_runs'] = runs
         if 'report_times' in body:
             current['report_times'] = self.report_times(body['report_times'])
         self.store.put(CONFIG_KEY, current)
@@ -1155,7 +1190,16 @@ class Upkeep:
             # #832: a claimed row is an upkeep run in flight; read-only, so a caller can tell the queue is idle.
             running = db.execute('SELECT COUNT(*) FROM owner_model_upkeep WHERE state=?', (STATE_CLAIMED,)).fetchone()[0]
             used = self.calls_used(now, db)
-        return {**self.settings(), 'pending': int(pending), 'running': int(running), 'calls_last_24h': used}
+        result = {**self.settings(), 'pending': int(pending), 'running': int(running), 'calls_last_24h': used}
+        try:
+            # #1601: what the owner sees of replay: candidates waiting and the last night's runs, calls and cost.
+            from .owner_replay import OwnerReplay
+            replay = OwnerReplay(self.store, self.clock)
+            result['replay_held'] = len(replay.held())
+            result['replay_last_night'] = replay.last_night()
+        except Exception:
+            result['replay_held'], result['replay_last_night'] = None, None
+        return result
 
     # -- the queue ----------------------------------------------------------
     def enqueue(self, db, job_id, now=None, *, kind=KIND_UPKEEP, reason=None, observation=None):
@@ -1533,7 +1577,8 @@ class Upkeep:
 
     def finish(self, job_id, state, calls, event_status, detail, now, kind=KIND_UPKEEP):
         """Settle a claim: a manifest for terms, otherwise one tool event on the source Work."""
-        tool = {KIND_SELF_REVIEW: REVIEW_EVENT_TOOL, KIND_DREAM: DREAM_EVENT_TOOL}.get(kind, EVENT_TOOL)
+        tool = {KIND_SELF_REVIEW: REVIEW_EVENT_TOOL, KIND_DREAM: DREAM_EVENT_TOOL,
+                KIND_REPLAY: REPLAY_EVENT_TOOL}.get(kind, EVENT_TOOL)
         with self.store.db() as db:
             if calls is None:
                 db.execute('UPDATE owner_model_upkeep SET state=? WHERE job_id=? AND kind=?', (state, job_id, kind))
@@ -1928,6 +1973,16 @@ class Upkeep:
                                  'removed': sum(item['op'] == 'remove' for item in applied),
                                  'auto_saved': True}
 
+    def _hold_for_replay(self, ops, current, change, work_id, sources, detail):
+        """#1601: hold ``add``/``update`` ops as replay candidates; returns the ops still applied now (removals)."""
+        from .owner_replay import OwnerReplay
+        held = [item for item in ops if item['op'] in ('add', 'update')]
+        if held:
+            # Applied later through ``WorkingLessons.apply`` with these row ids, which rechecks every op.
+            detail['lessons_held'] = OwnerReplay(self.store, self.clock).hold_lessons(
+                held, change, work_id, sources, {ident: item['memory_id'] for ident, item in current.items()})
+        return [item for item in ops if item not in held]
+
     # -- one dream (#402) ---------------------------------------------------
     def run_dream(self, job, row, judgments, *, turns, profile, clock, diary_date, ends_after, cancelled=None, source_works=None,
                   preparations='', suggest=None, earlier=(), earlier_works=None, way_notes=None, read_scope=None, lines='',
@@ -2172,6 +2227,10 @@ class Upkeep:
                         stopped = STOPPED_DEADLINE
                         dropped.extend(_lesson_drop(item['op'], stopped) for item in checked)
                         checked = []
+                    if checked and self.replay_on():
+                        # #1601: with replay on, an addition or rewrite waits for the night's check on
+                        # this owner's own past requests; a removal needs none.
+                        checked = self._hold_for_replay(checked, current, change, job['id'], lesson_works, detail)
                     if checked:
                         self._save_lessons(lessons, current, checked, change, job['id'], judgments, dropped, detail,
                                            origin=ORIGIN_DREAM, sources=lesson_works)
@@ -2604,8 +2663,10 @@ class WorkingLessons:
             if not carried:
                 return counts
             ids = json.dumps(list(carried))
+            # #1601: a replay of a past request is not an owner outcome; it never counts.
             works = {row['id']: row for row in db.execute(
-                'SELECT id,status,created,relation_kind FROM jobs WHERE id IN (SELECT value FROM json_each(?))', (ids,))}
+                'SELECT id,status,created,relation_kind FROM jobs WHERE id IN (SELECT value FROM json_each(?)) '
+                "AND substr(COALESCE(request_key,''),1,?)<>?", (ids, len(REPLAY_KEY_PREFIX), REPLAY_KEY_PREFIX))}
             linked = {}
             for row in db.execute(
                     'SELECT related_job_id,relation_kind FROM jobs WHERE related_job_id IN (SELECT value FROM json_each(?)) '
@@ -2631,10 +2692,28 @@ class WorkingLessons:
                     counts[lesson['id']][verdict] += 1
         return counts
 
-    def block(self, query=''):
-        """Render relevant lessons first, with exact refs and a bounded text budget."""
+    @staticmethod
+    def with_candidate(current, op):
+        """#1601: ``current`` as it would read with one held ``add``/``update`` op applied, in memory only.
+
+        For a replay's candidate arm: nothing is saved, and the op's text is carried, never read.
+        """
+        if not op or op.get('op') not in ('add', 'update') or not isinstance(op.get('text'), str):
+            return current
+        if op['op'] == 'update':
+            return [dict(lesson, text=op['text'], why=op.get('why') or lesson['why'])
+                    if lesson['id'] == op.get('id') else lesson for lesson in current]
+        ident = REPLAY_CANDIDATE_ID
+        return [*current, {'id': ident, 'key': LESSONS_PREFIX + ident, 'memory_id': ident, 'ref': MEMORY_PREFIX + ident,
+                           'text': op['text'], 'why': op.get('why') or '', 'saved': None, 'work_id': None, 'origin': ORIGIN_DREAM}]
+
+    def block(self, query='', *, candidate=None):
+        """Render relevant lessons first, with exact refs and a bounded text budget.
+
+        ``candidate`` (#1601): a replay's held lesson op, shown in place for its candidate arm.
+        """
         from .agent_runtime import MEMORY_OWNER
-        current = self.current()
+        current = self.with_candidate(self.current(), candidate)
         if not current:
             return ''
         by_id = {lesson['memory_id']: lesson for lesson in current}

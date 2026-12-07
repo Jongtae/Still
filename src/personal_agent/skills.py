@@ -515,8 +515,10 @@ class SkillLibrary:
     never rewritten, so a Work pinned to a digest reads exactly those bytes.
     """
 
-    def __init__(self, store, bundled_root=BUNDLED_ROOT, transport=http_get):
+    def __init__(self, store, bundled_root=BUNDLED_ROOT, transport=http_get, work_id=None):
         self.store = store
+        #: #1601: the Work this library serves; a replay's candidate arm lists its held owner skill.
+        self.work_id = work_id
         self.root = Path(store.root) / 'plugins'
         self.content = self.root / 'skills'
         self.bundled_root = Path(bundled_root)
@@ -646,7 +648,7 @@ class SkillLibrary:
             return []
         from .owner_skills import OwnerSkills
         try:
-            return OwnerSkills(self.store).entries()
+            return OwnerSkills(self.store, work_id=self.work_id).entries()
         except Exception:
             return []
 
@@ -704,7 +706,7 @@ class SkillLibrary:
         from .owner_skills import OWNER_PACKAGE, OwnerSkills
         if entry['package'] == OWNER_PACKAGE:
             # #1600: an owner skill is one SKILL.md kept by digest in the version store.
-            data = OwnerSkills(self.store).read(entry).encode()
+            data = OwnerSkills(self.store, work_id=self.work_id).read(entry).encode()
             if rel != 'SKILL.md':
                 raise SkillError(msg('skills.file_missing'), 'skill_unavailable')
             return data[:limit].decode('utf-8', 'replace'), len(data) > limit, ['SKILL.md']

@@ -81,6 +81,8 @@ def fts_prefix_expression(query):
 #: owner words may learn from (``j`` is the jobs alias): typed by the owner on a conversation surface, or an
 #: API request whose caller declared it the owner's words.  A bare API request (``channel`` 'web', e.g. a
 #: developer's verification call) is still answered, with its owner authority, but never learned from.
+#: #1601: ``owner_replay.CHANNEL``, the channel of a replay Work (kept out of every transcript reader).
+REPLAY_CHANNEL='replay'
 OWNER_WORDS_SQL="(j.owner_typed=1 AND (j.channel<>'web' OR j.owner_words=1))"
 
 # #744: current request plus recent owner turns. Sixteen owner turns cover at
@@ -1147,12 +1149,15 @@ class QuickStore:
         with self.db() as db:
             bound=(db.execute("SELECT MAX(id) AS id FROM messages WHERE job_id=? AND role='user'",(through,)).fetchone()['id']
                    if through is not None else None)
-            where=[*(['id<=?'] if bound is not None else []),*([] if include_forgotten else [f'id NOT IN ({FORGOTTEN_MESSAGE_IDS})'])]
+            # #1601: a replay of a past request is never part of the owner's conversation.
+            where=[*(['id<=?'] if bound is not None else []),*([] if include_forgotten else [f'id NOT IN ({FORGOTTEN_MESSAGE_IDS})']),
+                   # its own Work reads its own request
+                   f"(COALESCE(channel,'')<>'{REPLAY_CHANNEL}' OR job_id IS ?)"]
             marked=(f', (m.id IN ({FORGOTTEN_MESSAGE_IDS})) AS forgotten' if include_forgotten else '')
             rows=qualify_transcript(db.execute(
                 f'SELECT {self.TRANSCRIPT_COLUMNS}{marked} '
                 f'FROM (SELECT * FROM messages {"WHERE "+" AND ".join(where)+" " if where else ""}ORDER BY id DESC LIMIT 100) m '
-                'LEFT JOIN jobs j ON j.id=m.job_id ORDER BY m.id',(bound,) if bound is not None else ()))
+                'LEFT JOIN jobs j ON j.id=m.job_id ORDER BY m.id',((bound,) if bound is not None else ())+(through,)))
             if include_forgotten:
                 for row in rows:row['forgotten']=bool(row.get('forgotten'))
             return rows
@@ -1231,8 +1236,10 @@ class QuickStore:
     JOBS_WINDOW = 40
 
     def jobs(self):
+        # #1601: a replay of a past request is not one of the owner's Works; its record is in information use.
         with self.db() as db:
-            return [dict(r) for r in db.execute('SELECT * FROM jobs ORDER BY created DESC LIMIT ?', (self.JOBS_WINDOW,))]
+            return [dict(r) for r in db.execute("SELECT * FROM jobs WHERE substr(COALESCE(request_key,''),1,7)<>'replay:' "
+                                                'ORDER BY created DESC LIMIT ?', (self.JOBS_WINDOW,))]
 
     def job(self, job_id):
         with self.db() as db:
@@ -2260,6 +2267,7 @@ class QuickStore:
         with self.db() as db:
             rows=db.execute(f"""SELECT m.id,m.job_id,m.role,m.content,m.created FROM messages_search JOIN messages m ON m.id=messages_search.rowid
                 WHERE messages_search MATCH ? AND m.role IN ('user','assistant') AND m.content<>''
+                AND COALESCE(m.channel,'')<>'{REPLAY_CHANNEL}'
                 AND m.id NOT IN ({FORGOTTEN_MESSAGE_IDS}) {withheld}ORDER BY m.id DESC LIMIT ?""",(expression,*documents,limit)).fetchall()
         # A row holding a retired secret is left out, as ``search_conversation`` does; current secrets are
         # redacted before clipping.

@@ -913,13 +913,34 @@ def _work_information_use(store, job_id, redact=None, *, compare_held_values=Tru
         for key in ('num_turns', 'cost_usd', 'cli_tool_calls'):
             if row[key] is not None:totals[key] = (totals[key] or 0) + row[key]
         if row.get('cli_tool_calls_partial'):totals['cli_tool_calls_partial'] = True
+    replays = _replays(store, job_id, redact, clock, readers)
     return {'work_id': job_id, 'usage': {'attempts': attempts, 'totals': totals}, 'recorded': bool(record), 'evidence_class': EVIDENCE_CLASS,
             'used': used,
+            # #1601: each time this request was asked again to check a candidate lesson or skill, and who received it.
+            **({'replays': replays} if replays else {}),
             # #275: a plan call's window counts too, so a Work parked before its worker shows it.
             'conversation_turns': max(int(record.get('context_messages') or 0), int(record.get('plan_context_messages') or 0),
                                       max((row['context_messages'] for row in judgment_contexts),default=0)),
             'sent_to': sent_to,
             'results': results[-MAX_ITEMS:]}
+
+
+def _replays(store, job_id, redact, clock, readers):
+    """#1601: ``[{work_id, created, recipients}]`` of the replays of ``job_id``, newest ``MAX_ITEMS``."""
+    try:
+        from .owner_replay import replays_of
+        rows = replays_of(store, job_id)[-MAX_ITEMS:]
+    except Exception:
+        return []
+    out = []
+    for row in rows:
+        try:
+            audit = _work_information_use(store, row['work_id'], redact, compare_held_values=False, clock=clock, readers=readers)
+        except Exception:
+            audit = None
+        names = [item['recipient'] for item in ((audit or {}).get('sent_to') or {}).get('recipients') or ()]
+        out.append({'work_id': row['work_id'], 'created': row['created'], 'recipients': names})
+    return out
 
 
 def recipient(row):
@@ -1112,6 +1133,10 @@ def render_korean(audit):
             lines.append(msg(f"information_use.comparison_cut_{cut['kind']}", limit=f"{int(cut.get('limit') or 0):,}"))
     if _cli_search(workers):
         lines.append(msg('information_use.cli_search_is_not_compared'))
+    replays = audit.get('replays') or ()
+    if replays:
+        names = list(dict.fromkeys(name for row in replays for name in row.get('recipients') or ()))
+        lines.append(msg('information_use.replayed', count=len(replays), recipients=', '.join(names) or '기록 없음'))
     results = [row for row in audit.get('results') or () if row.get('status') == 'succeeded']
     if results:
         lines.append(msg('information_use.results_returned'))

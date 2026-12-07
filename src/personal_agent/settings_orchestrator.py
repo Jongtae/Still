@@ -111,7 +111,8 @@ SETTINGS = {"scheduled_work": ("daily_calls",), "write_allowances": ("allow", "r
             "main_ai": ("route", "model", "together"),
             # #805 owner-model upkeep: its pause switch and rolling 24-hour call cap.
             # #402: the once-a-day look back over recent requests has its own switch.
-            "owner_model": ("enabled", "daily_calls", "dream"),
+            # #1601: re-asking past requests at night to check a candidate lesson or skill, and its run budget.
+            "owner_model": ("enabled", "daily_calls", "dream", "replay", "replay_runs"),
             # #961: optional skill know-how: the switch, adding one pinned GitHub skill, removing one.
             "skills": ("enabled", "add", "remove"),
             # #1213: a one-time phone link for an input only a page can take (own Google client, Google consent).
@@ -131,6 +132,7 @@ SETTINGS = {"scheduled_work": ("daily_calls",), "write_allowances": ("allow", "r
             "connections": ("disconnect", "connect_chat")}
 SETTING_LABELS = {"allow": msg("write_allowances.enable"), "revoke": msg("write_allowances.disable"), "enabled": msg('label.use'), "timezone": msg('label.time_zone'), "mode": msg('settings_orchestrator.mode_label'), "model": msg('label.model'), "route": msg('settings_orchestrator.route_label'), "together": msg('main_ai.together_label'),
                   "daily_calls": msg('settings_orchestrator.daily_calls_label'), "dream": msg('settings_orchestrator.dream_label'), "add": msg('settings_orchestrator.add_label'),
+                  "replay": msg('settings_orchestrator.replay_label'), "replay_runs": msg('settings_orchestrator.replay_runs_label'),
                   "remove": msg('label.remove'), "send": msg('settings_orchestrator.send_label'), "servers": msg('settings_orchestrator.servers_label'), "review": msg('settings_orchestrator.review_label'), "money": msg('settings_orchestrator.money_label'),
                   "connect": msg('settings_orchestrator.connect_label'), "rung": msg('settings_orchestrator.rung_label'), "undo": msg('settings_orchestrator.undo_label'), "forget": msg('settings_orchestrator.forget_label'), "restore": msg('settings_orchestrator.restore_label'),
                   "cancel": msg('label.cancel'), "accept": msg('button.accept'), "disconnect": msg('settings_orchestrator.disconnect_label'), "close_login": msg('settings_orchestrator.close_login_label'),
@@ -198,6 +200,8 @@ _CHANGE_LABELS = {('scheduled_work', 'daily_calls'): msg('scheduled_budget.label
     ('owner_model', 'enabled'): msg('settings_orchestrator.label_owner_model_enabled'),
     ('owner_model', 'daily_calls'): msg('settings_orchestrator.label_owner_model_daily_calls'),
     ('owner_model', 'dream'): msg('settings_orchestrator.label_owner_model_dream'),
+    ('owner_model', 'replay'): msg('settings_orchestrator.label_owner_model_replay'),
+    ('owner_model', 'replay_runs'): msg('settings_orchestrator.label_owner_model_replay_runs'),
     ('skills', 'enabled'): msg('settings_orchestrator.label_skills_enabled'),
     ('skills', 'add'): msg('settings_orchestrator.label_skills_add'),
     ('skills', 'remove'): msg('settings_orchestrator.label_skills_remove'),
@@ -283,6 +287,8 @@ DIRECT_REQUEST_SETTINGS = frozenset({
     ('scheduled_work', 'daily_calls'),
     ('current_context', 'enabled'), ('current_context', 'timezone'),
     ('owner_model', 'enabled'), ('owner_model', 'daily_calls'), ('owner_model', 'dream'),
+    # #1601: turning replay off or lowering its runs only removes background calls; turning it on keeps the preview.
+    ('owner_model', 'replay', 'off'), ('owner_model', 'replay_runs'),
     ('main_ai', 'model'), ('skills', 'remove'), ('write_allowances', 'revoke'), ('payment_autonomy', 'enabled', 'off'),
     # #1425: turning "use together" off only removes recipients; turning it on keeps the confirmation.
     ('main_ai', 'together', 'off'),
@@ -296,6 +302,7 @@ DIRECT_REQUEST_SETTINGS = frozenset({
 UNDOABLE_SETTINGS = frozenset({
     ('scheduled_work', 'daily_calls'), ('current_context', 'enabled'), ('current_context', 'timezone'),
     ('owner_model', 'enabled'), ('owner_model', 'daily_calls'), ('owner_model', 'dream'),
+    ('owner_model', 'replay'), ('owner_model', 'replay_runs'),
     ('main_ai', 'model'), ('judgment_ai', 'model'), ('developer_mode', 'enabled'),
     ('payment_autonomy', 'enabled'), ('skills', 'enabled'), ('browser', 'provider_sign_in')})
 #: #717: what a scheduled run may do to its own preparation: cancel, pause, or narrow its schedule.
@@ -550,8 +557,14 @@ class SettingsOrchestrator:
         enabled = "on" if settings.get("enabled") else "off"
         cap = str(settings.get("daily_calls"))
         dream = "on" if settings.get("dream") else "off"
+        replay = "on" if settings.get("replay") else "off"
+        runs = str(settings.get("replay_runs"))
+        from .owner_model import MAX_REPLAY_RUNS
         return {"enabled": self._row("enabled", enabled, VALUE_LABELS[enabled], self._options(("on", "off"))),
                 "dream": self._row("dream", dream, VALUE_LABELS[dream], self._options(("on", "off"))),
+                "replay": self._row("replay", replay, VALUE_LABELS[replay], self._options(("on", "off"))),
+                "replay_runs": self._row("replay_runs", runs, msg('settings_orchestrator.replay_runs_value', value=runs), None,
+                                         format=msg('settings_orchestrator.replay_runs_format', limit=MAX_REPLAY_RUNS)),
                 "daily_calls": self._row("daily_calls", cap, msg('settings_orchestrator.call_count', value=cap), None,
                                          format=msg('settings_orchestrator.daily_calls_format', limit=MAX_DAILY_CALLS))}
 
@@ -849,7 +862,7 @@ class SettingsOrchestrator:
             raise SettingsError(UNKNOWN_SETTING_MESSAGE)
         if isinstance(value, bool) and setting == "enabled":
             value = "on" if value else "off"
-        if isinstance(value, int) and not isinstance(value, bool) and setting == "daily_calls":
+        if isinstance(value, int) and not isinstance(value, bool) and setting in ("daily_calls", "replay_runs"):
             value = str(value)
         if not isinstance(value, str) or len(value) > (4000 if setting == 'connect' and category in ('ai_connections','api_connections') or (category, setting) == ('preparations', 'edit') else MAX_VALUE_CHARS):
             raise SettingsError(msg('settings_orchestrator.invalid_value'))
@@ -919,6 +932,11 @@ class SettingsOrchestrator:
                 return self.service.skill_setting_value(setting, value), row
             except SkillError as exc:
                 raise SettingsError(msg('settings_orchestrator.error_unchanged', exc=exc)) from None
+        if setting == "replay_runs":
+            from .owner_model import MAX_REPLAY_RUNS
+            if not value.isascii() or not value.isdigit() or not 0 <= int(value) <= MAX_REPLAY_RUNS:
+                raise SettingsError(msg('settings_orchestrator.invalid_replay_runs', limit=MAX_REPLAY_RUNS))
+            return str(int(value)), row
         if setting == "daily_calls":
             from .owner_model import MAX_DAILY_CALLS
             if category == 'scheduled_work':
@@ -1124,6 +1142,8 @@ class SettingsOrchestrator:
             return msg('main_ai.together_on', names=', '.join(names.get(item, item) for item in value.split(',')))
         if setting == "daily_calls":
             return msg('settings_orchestrator.call_count', value=value)
+        if setting == "replay_runs":
+            return msg('settings_orchestrator.replay_runs_value', value=value)
         return options.get(value) or VALUE_LABELS.get(value) or value or msg('settings_orchestrator.value_not_set')
 
     def _edit_summary(self, after):
@@ -1444,8 +1464,8 @@ class SettingsOrchestrator:
         elif category == 'scheduled_work':
             self.service.preparations.set_budget(int(after))
         elif category == "owner_model":
-            self.service.owner_model_request({"operation": "set", **({setting: after == "on"} if setting in ("enabled", "dream")
-                                                                      else {"daily_calls": int(after)})})
+            self.service.owner_model_request({"operation": "set", **({setting: after == "on"} if setting in ("enabled", "dream", "replay")
+                                                                      else {setting: int(after)})})
         elif (category, setting) == ("judgment_ai", "mode"):
             self.service.activate_decision_route({"transport": after})
             # #814 review P2-1: following the Main AI queues a background qualification
