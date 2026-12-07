@@ -403,7 +403,7 @@ The C16 work list: remove Still blockers so the owner's AI can do the work. Coun
 | onet-31.0-gwa:4.A.2.a.2 |  |  |
 | onet-31.0-gwa:4.A.2.a.3 | [scenario:due-exhibit-quiet-check](../evals/scenarios/continuity-come-due.json) |  |
 | onet-31.0-gwa:4.A.2.a.4 |  |  |
-| onet-31.0-gwa:4.A.2.b.1 |  |  |
+| onet-31.0-gwa:4.A.2.b.1 | [scenario:owner-rule-confirm-two-of-three](../evals/scenarios/owner-rule-skill.json), [scenario:owner-rule-count-mentions](../evals/scenarios/owner-rule-skill.json), [scenario:owner-rule-entry-vwap](../evals/scenarios/owner-rule-skill.json), [scenario:owner-rule-guard-check-limits](../evals/scenarios/owner-rule-skill.json), [scenario:owner-rule-guard-leave-limits](../evals/scenarios/owner-rule-skill.json), [scenario:owner-rule-leave-walk](../evals/scenarios/owner-rule-skill.json), [scenario:owner-rule-order-gate](../evals/scenarios/owner-rule-skill.json), [scenario:owner-rule-pick-two-points](../evals/scenarios/owner-rule-skill.json) |  |
 | onet-31.0-gwa:4.A.2.b.2 |  |  |
 | onet-31.0-gwa:4.A.2.b.3 |  |  |
 | onet-31.0-gwa:4.A.2.b.4 |  |  |
