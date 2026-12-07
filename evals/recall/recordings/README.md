@@ -6,7 +6,7 @@ inputs since #919. Claude recorded them under the sweep lock after the owner's
 decision and setup ([#921 comment](https://github.com/Jongtae/Still/issues/921#issuecomment-6977447172)).
 
 **What is recorded.**
-- The planner prompt with #919's `recall_query` line, #1172's line on briefing a target-type request to reach it, #1183's `acknowledgement` field, and #1269's lines on a scheduled run's time.
+- The planner prompt with #919's `recall_query` line, #1172's line on briefing a target-type request to reach it, #1183's `acknowledgement` field, #1269's lines on a scheduled run's time, and #1544's line that a request to report on work is not itself a target to reach.
 - The store is the composed synthetic fixture:
   - v4's 1,078 rows;
   - 28 dev-addition rows;
@@ -17,10 +17,10 @@ decision and setup ([#921 comment](https://github.com/Jongtae/Still/issues/921#i
 **Route and calls.**
 - Route: the Codex subscription CLI (`live-route:subscription_cli`), with `gpt-5.6-terra` requested. The observed model is **not reported**.
 - Tokens are **not observable**. There was no judge or embedding call.
-- #1269 re-recorded the plans at code head `639878dd` after its planner prompt change, in one session with `--splits all` and a cap of 118 (`--max-calls 118`).
-- Calls: 112 plan calls in all.
-  - 112 plans were admitted and the recording is complete (no cap reached, no failure).
-  - 0 qualification calls (cached) and 0 terms calls in these sessions.
+- #1544 re-recorded the plans at code head `bf8d8e59` after its planner prompt change, in one session with `--splits all` and a cap of 150 (`--max-calls 150`), under the sweep lock.
+- Calls: 124 admitted calls in all.
+  - 112 plan calls; the recording is complete (no cap reached, no failure).
+  - 12 qualification calls (the Codex CLI had moved to `codex-cli 0.172.0`, so `--requalify` re-qualified the route) and 0 terms calls.
 - Terms: the committed `terms.json.gz` was reused unchanged (`--terms`). It was made for #919: the earlier composition's recording (`3af70b56…`, PR-8's) supplies the terms of the 1,106 rows both compositions share, and the product's terms pass keyed only the 24 new rows, in 2 ok batches (`--terms-base`).
 - Result rows: 1,105 keyed, 4 cleared, 21 never eligible (superseded or expired traps).
 - The measured results, including the old-prompt baseline on the same fresh cases, are on [#921](https://github.com/Jongtae/Still/issues/921).
@@ -48,11 +48,11 @@ Do not copy seed databases, credentials, owner state, raw plan-input text or mod
 | Reused terms object SHA-256 (`terms.terms_base`) | `3af70b562107789501ef3280d6d909c7989a290ab14ce0c224c692d565150e9d` |
 | Terms filter source SHA-256 | `56bed506c794562a81328d5441459f2a7117fb25ed12978959e2aac9f7275a04` |
 | Terms prompt/schema SHA-256 | `a01ca10a442aecab73c007bdc9b45aedf4957ed3a506296fe79c7282c1372ed1` |
-| Plan prompt/schema binding | `0f09728110b1b5fc` |
+| Plan prompt/schema binding | `6692bc2b7fb77815` |
 | Held-out layer file SHA-256 | `8566ba9b8c7dde4c41ef576d81faf522d5f362078ab74fed10efbdbbda97fe63` |
 | V4 fixture file SHA-256 | `06c7df08c4c9e97714c9d33c024e0464657f0173aed7ceda3a3e28f0881ea9fa` |
 | `terms.json.gz` file SHA-256 | `0dfb6bf5181b66838133fd2839e69d93738eaff8e1ab19abd0d56ffbbc7acf15` |
-| `plans.json.gz` file SHA-256 | `e9c02029d06f92e806d33f69ddf6d0178647e11b5804f9c04d213cc22d23b530` |
+| `plans.json.gz` file SHA-256 | `9369c76d729c9484bdfa3383998d65249dd78c98293e31575fdbc69246ddfc27` |
 
 Object digests use the harness's canonical JSON digest, not a hash of the pretty-printed JSON bytes. The plan prompt/schema binding uses the existing short digest from `recall_arms`.
 
@@ -85,4 +85,4 @@ It then replays only the first three recorded cases through `replay_case` with t
 - the v4 composition, with v4's own held-out cases;
 - results in [this #921 comment](https://github.com/Jongtae/Still/issues/921#issuecomment-6960844558).
 
-#919's prompt change makes those plans fail the plan prompt/schema binding. They stay in git history as evidence for that head. #919's own recording (114 plan calls at `305c8bff`, binding `abfebe76cba19942`), #1172's (112 plan calls at `8923cd31`, binding `2bdad1366ea76714`) and #1183's (112 plan calls at `884c2f9b`, binding `f8622073b284be5d`) likewise stay in git history; #1172's, #1183's and then #1269's prompt changes replaced them.
+#919's prompt change makes those plans fail the plan prompt/schema binding. They stay in git history as evidence for that head. #919's own recording (114 plan calls at `305c8bff`, binding `abfebe76cba19942`), #1172's (112 plan calls at `8923cd31`, binding `2bdad1366ea76714`), #1183's (112 plan calls at `884c2f9b`, binding `f8622073b284be5d`) and #1269's (112 plan calls at `639878dd`, binding `0f09728110b1b5fc`) likewise stay in git history; #1172's, #1183's, #1269's and then #1544's prompt changes replaced them.
