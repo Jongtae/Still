@@ -80,10 +80,7 @@ MIGRATED_MODULES = {
         '[가림]',  # Stored redaction marker; not a UI sentence.
         # Model-only tool description (#629: argument guidance is its argument's text); Korean examples describe input.
         (
-            'Propose one change to an owner setting that the owner asked for. '
-            'This does NOT change anything: Still creates a draft and Still asks the owner to confirm it in this conversation (an 적용 button, or a plain yes typed in reply); never tell the owner a command to send, and nothing applies without that confirmation. '
-            'Never pass API keys, tokens, passwords or credential-bearing endpoints: credentials are entered only in Settings. '
-            'After calling it, tell the owner what is waiting for their confirmation, in one sentence.'
+            "Propose one change to an owner setting that the owner asked for. When the owner's own latest message asked for exactly this change and the setting allows it (for example cancelling, pausing or editing a reservation, or removing a skill), Still applies it at once (applied true); a request for a set, such as all reservations, asks for each item in it, so call it once per item. Otherwise Still creates a draft and Still asks the owner to confirm it in this conversation (an 적용 button, or a plain yes typed in reply); never tell the owner a command to send, and such a draft applies only after that confirmation. A draft still waiting from an earlier request does not stop a new one: when the owner asks for the change again, call settings_change again instead of pointing the owner to the earlier 적용 buttons. Never pass API keys, tokens, passwords or credential-bearing endpoints: credentials are entered only in Settings. After calling it, tell the owner in one sentence what changed or what is waiting for their confirmation."
         ),
         # Model-only tool description; Korean examples describe input.
         (
