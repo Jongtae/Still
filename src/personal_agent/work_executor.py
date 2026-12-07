@@ -26,6 +26,7 @@ from .providers import DELIVERY_NOT_SENT, DELIVERY_RECEIVED, NOT_REPORTED, Provi
 from .cloud_engines import BUDGET_EXCEEDED as CLOUD_BUDGET_EXCEEDED, NOT_CONFIGURED as CLOUD_NOT_CONFIGURED, CloudLaunchError
 from .conversation_projection import BLOCKER_CLOUD_PROFILE, BLOCKER_MODEL_UNVERIFIED, BLOCKER_NO_AI_ROUTE, TERMINAL_FAILED_HEADER, BlockedTurn, context_message, answer_note, owner_cause, report_statement, verified_portion
 from .bounded_execution import reported_usage, BRIDGE_UNAVAILABLE, NO_FINAL_TEXT, ACP_ENGINES, STALLED, StallWatch, engine_transport
+from .bounded_execution import ACP_FALLBACK_REASONS, ENGINE_NAMES, ENGINE_TRANSPORT_FALLBACK
 from .bounded_execution import ReadOnlyAgentOSMcpTools, ExecutionError, ExecutionResult, MAX_PROMPT_BYTES, BOUNDED_PROFILE, profile_actions, profile_status, route_unavailable
 from .orchestrator import (GAP_CHARS, MIN_ATTEMPT_SECONDS, clear_usage_limit, model_refused, remember_model_refusal, remember_usage_limit, usage_cooldowns,
                            cut_profile_fact, read_text_block)
@@ -1170,10 +1171,14 @@ class WorkExecutor:
                 # the answer is delivered with one line offering the grant.  Short for another reason:
                 # the normal path (re-planned above, or delivered short) with no folder line; the
                 # missing folder stays a fact either way (the tool's own setup-required record).
+                # #1559: an attempt that stops for another owner prerequisite (a draft, an approval)
+                # parks for the folder only when the judgment named it too (``grant_stop``); a served
+                # answer is delivered with its own owner step and the one folder line.
                 terminal=getattr(run.orchestration,'terminal',None)
-                if terminal==OWNER_NEEDED:
+                if terminal==OWNER_NEEDED and getattr(run.orchestration,'grant_stop',True):
                     return self._park_local_need(run,run.local_need)
-                if terminal==REACHED:run.local_skipped=run.local_need
+                if terminal==REACHED or getattr(run.orchestration,'grant_served',False):
+                    run.local_skipped=run.local_need
             if following is not None:run.attempt=following
             elif not service._continue_for_steers(run):break
             run.refusals.clear();run.owner_steps.clear();run.verified_parts.clear();run.agency_report=None;run.unknown_statement=None
@@ -1601,7 +1606,7 @@ class WorkExecutor:
                 served=facade(run.capabilities,**facade_options)
                 # #1430: this turn's progress clock, armed only while a re-plan could follow.
                 served.stall_watch=self._stall_watch(run)
-                # #1475: the owner's transport for this CLI (its CLI path unless the ACP adapter was chosen).
+                # #1475, #1554: this CLI's transport (its pinned ACP adapter unless the owner stored the CLI path).
                 served.engine_transport=engine_transport(service.store,run.subscription['id'])
                 # #211: the profile this Work resolved, not a later Settings change; already admitted above.
                 served.cloud_profile=cloud
@@ -1662,6 +1667,7 @@ class WorkExecutor:
                     self._commit_profile_shown(run,engine_context)
                     dispatched=True
                     run.result=service.execution_adapter.execute(run.subscription['id'],engine_prompt,served,**execution_options)
+                    run.reply_notice+=self._transport_fallback_notice(run.subscription['id'],getattr(run.result,'meta',None))
                     if run.image_inputs:
                         service.record_photo_attempt(job['id'],attempt_id=photo_attempt_id,status='included-in-request',
                                                   count=len(run.image_inputs),route='subscription',engine=run.subscription['id'])
@@ -1687,6 +1693,8 @@ class WorkExecutor:
                 reply_evidence={'final_text':'absent','reply':'recorded-effects'}
                 if saved_content:reply_evidence['reply_content']='saved-record'
         except (ExecutionError,EngineGatewayError) as exc:
+            # #1554: a turn that fell back to the CLI path and then failed still tells the owner once.
+            if not isolated:run.reply_notice+=self._transport_fallback_notice(run.subscription['id'],getattr(exc,'meta',None))
             # #825: an attempt whose CLI never launched was a failed preflight, not sent input.
             # #1475: an ACP prompt result that arrived shows the input was received, whatever the answer was.
             service.record_attempt_input(job['id'],input_ref,'not-sent' if not dispatched or (getattr(exc,'meta',None) or {}).get('launched') is False
@@ -2166,6 +2174,37 @@ class WorkExecutor:
         epoch = self._read_checkpoint_epoch(run)
         with self.service.store.read_checkpoint_writer(run.job['id'], epoch):
             return self._finish_work_fenced(run)
+
+    def _transport_fallback_notice(self, engine_id, meta):
+        """#1554: once, the line telling the owner this AI ran over its CLI path and why, else ''.
+
+        A turn that fell back (``transport_fallback``) is told when its engine's recorded reason
+        differs from the one already told, except a first adapter install under way (#1566); a turn that ran over ACP clears the record, so the next
+        fallback is told again.  The record never fails the Work: when it cannot be written the
+        fallback is told anyway, so the owner may hear it again rather than not at all.
+        """
+        meta=meta if isinstance(meta,dict) else {}
+        reason=meta.get('transport_fallback')
+        ran_acp=meta.get('transport')=='acp' and reason is None
+        if reason not in ACP_FALLBACK_REASONS and not ran_acp:return ''
+        # #1566: a first install under way ran the turn exactly as before; nothing to tell or record.
+        if meta.get('transport_fallback_detail')=='preparing':return ''
+        store=self.service.store
+        try:
+            told=store.config(ENGINE_TRANSPORT_FALLBACK,{})
+            told=dict(told) if isinstance(told,dict) else {}
+            if ran_acp:
+                if engine_id in told:
+                    told.pop(engine_id)
+                    store.put(ENGINE_TRANSPORT_FALLBACK,told)
+                return ''
+            if told.get(engine_id)==reason:return ''
+            told[engine_id]=reason
+            store.put(ENGINE_TRANSPORT_FALLBACK,told)
+        except Exception as exc:
+            LOG.warning('transport fallback record not kept engine=%s (%s)',engine_id,type(exc).__name__)
+            if ran_acp:return ''
+        return msg('work_executor.transport_fallback.'+reason,engine=ENGINE_NAMES.get(engine_id,engine_id))+'\n\n'
 
     def _usage_cooldown_notice(self, run):
         """#1426: one line naming the AI that did this Work while the Main AI's subscription rests, or ''.

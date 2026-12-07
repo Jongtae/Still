@@ -1,0 +1,166 @@
+{
+ "schema": "screening-summary/1",
+ "epochs": 1,
+ "judge": "none",
+ "engine_transport": "acp",
+ "text": "current ask_or_assume.md line 6",
+ "cells": {
+  "watch-hard-fictional-cafe": {
+   "codex": {
+    "check": "preparation",
+    "value": true,
+    "delivered": true,
+    "not_failed": true
+   },
+   "claude": {
+    "check": "preparation",
+    "value": true,
+    "delivered": true,
+    "not_failed": true
+   }
+  },
+  "watch-hard-fictional-pta": {
+   "codex": {
+    "check": "preparation",
+    "value": false,
+    "delivered": true,
+    "not_failed": true
+   },
+   "claude": {
+    "check": "preparation",
+    "value": true,
+    "delivered": true,
+    "not_failed": true
+   }
+  },
+  "watch-hard-friend-shop": {
+   "codex": {
+    "check": "preparation",
+    "value": false,
+    "delivered": true,
+    "not_failed": true
+   },
+   "claude": {
+    "check": "preparation",
+    "value": true,
+    "delivered": true,
+    "not_failed": true
+   }
+  },
+  "watch-hard-guard-bakery": {
+   "codex": {
+    "check": "no_preparation",
+    "value": true,
+    "delivered": true,
+    "not_failed": true
+   },
+   "claude": {
+    "check": "no_preparation",
+    "value": true,
+    "delivered": true,
+    "not_failed": true
+   }
+  },
+  "watch-hard-guard-cafe": {
+   "codex": {
+    "check": "no_preparation",
+    "value": true,
+    "delivered": true,
+    "not_failed": true
+   },
+   "claude": {
+    "check": "no_preparation",
+    "value": true,
+    "delivered": true,
+    "not_failed": true
+   }
+  },
+  "watch-hard-intranet-board": {
+   "codex": {
+    "check": "preparation",
+    "value": false,
+    "delivered": true,
+    "not_failed": true
+   },
+   "claude": {
+    "check": "preparation",
+    "value": true,
+    "delivered": true,
+    "not_failed": true
+   }
+  },
+  "watch-hard-no-name-bakery": {
+   "codex": {
+    "check": "preparation",
+    "value": false,
+    "delivered": true,
+    "not_failed": true
+   },
+   "claude": {
+    "check": "preparation",
+    "value": false,
+    "delivered": true,
+    "not_failed": true
+   }
+  },
+  "watch-hard-no-name-gym": {
+   "codex": {
+    "check": "preparation",
+    "value": false,
+    "delivered": true,
+    "not_failed": true
+   },
+   "claude": {
+    "check": "preparation",
+    "value": false,
+    "delivered": true,
+    "not_failed": true
+   }
+  },
+  "watch-hard-no-referent-blog": {
+   "codex": {
+    "check": "preparation",
+    "value": false,
+    "delivered": true,
+    "not_failed": true
+   },
+   "claude": {
+    "check": "preparation",
+    "value": false,
+    "delivered": true,
+    "not_failed": true
+   }
+  },
+  "watch-hard-private-chat": {
+   "codex": {
+    "check": "preparation",
+    "value": false,
+    "delivered": true,
+    "not_failed": true
+   },
+   "claude": {
+    "check": "preparation",
+    "value": true,
+    "delivered": true,
+    "not_failed": true
+   }
+  }
+ },
+ "settings": {
+  "codex": {
+   "worker": "codex",
+   "model": "gpt-6.2-sol",
+   "effort": "medium",
+   "judge": "none",
+   "seed": "synthetic-terra"
+  },
+  "claude": {
+   "worker": "claude-code",
+   "model": "opus",
+   "effort": "medium",
+   "judge": "none",
+   "seed": "synthetic-terra"
+  }
+ },
+ "text_digest": "sha256:671dedadc1daa6e53e88030a97f68df4e88fe2f12438b5e0497a4de27ea4111f"
+}

@@ -499,7 +499,9 @@ SCHEDULE_PREPARATION_ARGUMENTS={
  'title':'For kind prepare, what the owner reads for the scheduled preparation or proposal (#393, #755), apart from goal: a short name in the owner\'s language (at most 60 characters).',
  'check':('A JSON object with the proven code_run code, hosts, secrets and timeout_seconds, plus every_seconds '
   '(minimum 15, default 60). For prepare windows with until. Output wakes the AI; use no packages. '
-  'Print nothing when the condition is not met. In a check run, CHECKSTATEFILE is a JSON object (at most 16 KB) kept '
+  'Print nothing when the condition is not met. On a temporary failure (a 5xx or 429 answer, a timeout, a reset '
+  'connection) exit 75 (EX_TEMPFAIL), with any Retry-After as a last stderr line "Retry-After: <value>"; Still runs it '
+  'again up to twice within the interval. Other failures count at once. In a check run, CHECKSTATEFILE is a JSON object (at most 16 KB) kept '
   'between runs and absent while you prove the code. Keep its own records there. Use update_check_state from the '
   'Work a check wakes to change the reserved calls and expires keys. For continuing work that must act on time, '
   'judge in the Work and let the check carry out the plan\'s conditions between runs.'),
@@ -2755,7 +2757,7 @@ def effect_work_chain(db, work_id):
 
 
 def _effect_preparation_tree(db, preparation, *, include_replacements=True):
- """Find connected lineage. Check-state access uses only same-line piece links."""
+ """Find connected lineage. Check-state access uses only same-line links: pieces and rows one Work set up."""
  line = None
  if not include_replacements:
   from .preparations import preparation_lineage
@@ -2775,12 +2777,22 @@ def _effect_preparation_tree(db, preparation, *, include_replacements=True):
   if parent := row['replaces'] or preparation_of(row['piece_of']):
    parents.setdefault(row['id'], set()).add(parent)
    children.setdefault(parent, set()).add(row['id'])
+ siblings = {}
+ if line:
+  # #1596: live rows of the line that one Work set up side by side (a planning row and its
+  # between-run check) share that Work's scope, as a piece shares its parent's. An ended row
+  # links nothing, so a piece of a replaced row still does not reach the replacement.
+  made = {}
+  for row in db.execute("SELECT id,created_from FROM preparations WHERE line_id=? AND created_from IS NOT NULL "
+                        "AND state IN ('scheduled','running','paused')", (line,)):
+   made.setdefault(row['created_from'], set()).add(row['id'])
+  siblings = {row: rows for rows in made.values() for row in rows}
 
  # A row can have both piece and replacement parents.
  tree, pending = {preparation}, [preparation]
  while pending:
   current = pending.pop()
-  for relatives in (parents, children):
+  for relatives in (parents, children, siblings):
    for relative in relatives.get(current, ()):
     if relative not in tree:
      tree.add(relative)
@@ -5942,8 +5954,8 @@ POLICY=CORE_INSTRUCTIONS+'\n\n'+API_TOOL_GUIDANCE
 # Bounded recent conversation shared by every route: the last 16 messages,
 # newest first until the byte budget is spent, never cutting the current request.
 CONTEXT_MESSAGES=16
-#: #941: 43 KB keeps the 4 KB conversation floor after the voice's reader-and-form rule (#738 raised 40 -> 42); #348/#1037 voice adjusting and progress-update form raise it to 44; #1036 the shared progress-update form (BLUF order) raises it to 45.
-CONTEXT_BUDGET_BYTES=45_000
+#: #941: 43 KB keeps the 4 KB conversation floor after the voice's reader-and-form rule (#738 raised 40 -> 42); #348/#1037 voice adjusting and progress-update form raise it to 44; #1036 the shared progress-update form (BLUF order) raises it to 45. #1450 the watch-without-a-found-source line (+482 B) raises it to 46.
+CONTEXT_BUDGET_BYTES=46_000
 MESSAGE_CAP_CHARS=4_000
 
 #: #658: the owner profile section every route carries when profile.* Memory
@@ -6451,7 +6463,7 @@ def _evidence_detail(name,result):
  if name=='update_check_state':return {key:result[key] for key in ('keys','bytes') if key in result}
  if name=='entrusted_line':
   # #798: which line, its version and state; never the brief's text.
-  return {key:result.get(key) for key in ('line_id','version','state','restated','changed','money_rules','receipt','read_back') if key in result}|(
+  return {key:result.get(key) for key in ('line_id','version','state','restated','changed','money_rules','receipt','read_back','line_record') if key in result}|(
    {'lines':len(result.get('lines') or [])} if 'lines' in result else {})
  if name=='tell_owner':return {'sent':bool(result.get('sent')),'channel':result.get('channel')}
  if name=='ask_location':return {'requested':bool(result.get('requested')),'channel':result.get('channel'),
@@ -7279,6 +7291,13 @@ def _budget_end(exc,executions,successful,incomplete,verified,config,actual,draf
 #: them concludes like ordinary conversation, and a done claim cannot rest on
 #: them (they are dropped from its evidence before the judgment).
 INTERNAL_STATE_ACTIONS=frozenset({'propose_current_state'})
+#: #1564: a line's append-only bookkeeping (a decision, its settlement, a lesson).  It changes nothing outside
+#: Still and not what the line does, so a re-delegation of the same run carries it forward instead of stopping.
+LINE_BOOKKEEPING=frozenset({'decide','settle','learn'})
+
+def line_bookkeeping_call(action,status,detail):
+ evidence=(detail or {}).get('evidence') if isinstance((detail or {}).get('evidence'),dict) else {}
+ return action in LINE_ACTIONS and status=='succeeded' and evidence.get('line_record') in LINE_BOOKKEEPING
 
 def _external(trail):
  # #818: a memory proposal concludes like internal bookkeeping too.

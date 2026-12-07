@@ -147,15 +147,29 @@ def _candidate_refusal(candidate, target, forbidden, available):
     return None
 
 
+def _parse_reply(text):
+    """Parse a proposer reply as JSON, also when a markdown code fence wraps it."""
+    stripped = text.strip() if isinstance(text, str) else ''
+    if stripped.startswith('```'):
+        body = stripped.split('\n', 1)[1] if '\n' in stripped else ''
+        stripped = body.rsplit('```', 1)[0].strip()
+    return json.loads(stripped)
+
+
 async def _generate_candidates(generate, prompt, target, forbidden, scopes, result, *, parents=()):
-    response = await generate(PROPOSER_SYSTEM, json.dumps(prompt))
-    usage = response.usage
-    result['calls'].append({'model': response.model,
-                            'input_tokens': usage.input_tokens if usage is not None else None,
-                            'output_tokens': usage.output_tokens if usage is not None else None})
-    try:
-        reply = json.loads(response.completion)
-    except (ValueError, RecursionError):
+    reply = None
+    for attempt in range(2):  # one bounded re-ask when the reply is not JSON
+        response = await generate(PROPOSER_SYSTEM, json.dumps(prompt))
+        usage = response.usage
+        result['calls'].append({'model': response.model,
+                                'input_tokens': usage.input_tokens if usage is not None else None,
+                                'output_tokens': usage.output_tokens if usage is not None else None})
+        try:
+            reply = _parse_reply(response.completion)
+            break
+        except (ValueError, RecursionError):
+            continue
+    if reply is None:
         result['refused'].append({'reason': 'Reply was not valid JSON'})
         return
     if not isinstance(reply, dict) or reply.keys() != {'candidates'} or not isinstance(reply['candidates'], list):

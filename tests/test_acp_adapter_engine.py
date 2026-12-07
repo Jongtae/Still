@@ -248,23 +248,22 @@ class ClaudeCodeOverAcp(SharedChecks, AcpAdapterWork):
         self.assertIn({'type': 'mcp_tool_call', 'server': 'agentos', 'name': 'schedule_preparation', 'status': 'completed'},
                       self.store.turn_provenance(job)['tool_calls'])
 
-    def test_a_mode_the_agent_does_not_confirm_refuses_the_turn_before_any_prompt(self):
+    def test_a_mode_the_agent_does_not_confirm_sends_no_prompt_and_the_turn_runs_on_the_cli_path(self):
+        # #1554: refused before any prompt, so the turn falls back (here to a CLI stand-in with no answer).
         for self.mode in ('mode-not-confirmed', 'mode-refused'):
             with self.subTest(mode=self.mode):
                 self.log.unlink(missing_ok=True)
                 job = self.run_work('save a note', 'claude-mode-' + self.mode)
-                failed = self.engine_events(job, 'failed')
-                self.assertTrue(failed, self.store.job(job))
-                self.assertEqual({(row['failure_class'], row.get('reason')) for row in failed},
-                                 {('isolation-unqualified', 'acp-mode-unconfirmed')})
+                self.assertEqual(self.store.turn_provenance(job).get('transport_fallback'), 'acp-mode-unconfirmed')
+                self.assertNotIn('isolation-unqualified', {row['failure_class'] for row in self.engine_events(job, 'failed')})
                 self.assertEqual(self.events('prompt'), [], 'no prompt was sent')
                 self.assertEqual(self.events('permission'), [])
-                self.assertNotEqual(self.store.job(job)['status'], 'succeeded')
+                self.assertEqual(self.store.notes(), [], 'nothing the adapter was asked ran')
 
-    def test_an_adapter_that_is_not_the_pinned_one_runs_nothing(self):
+    def test_an_adapter_that_is_not_the_pinned_one_runs_nothing_and_the_turn_runs_on_the_cli_path(self):
         self.mode = 'wrong-identity'
         job = self.run_work('save a note', 'claude-identity')
-        self.assertEqual({row.get('reason') for row in self.engine_events(job, 'failed')}, {'acp-adapter-identity'})
+        self.assertEqual(self.store.turn_provenance(job).get('transport_fallback'), 'acp-adapter-identity')
         self.assertEqual((self.events('new_session'), self.events('prompt')), ([], []))
 
     def test_a_session_that_leaves_its_mode_ends_and_its_requests_are_refused(self):
@@ -282,6 +281,30 @@ class ClaudeCodeOverAcp(SharedChecks, AcpAdapterWork):
         job = self.run_work('auth-required', 'claude-auth')
         self.assertEqual({row['failure_class'] for row in self.engine_events(job, 'failed')}, {'auth'})
 
+    def test_a_usage_limit_the_adapter_reports_without_an_error_kind_is_a_usage_limit(self):
+        # #1574: the adapter sends no error kind when Claude Code's message carries none; the message itself
+        # is one the Claude Agent SDK publishes as a usage limit.
+        job = self.run_work('published-limit', 'claude-published-limit')
+        [failed] = self.engine_events(job, 'failed')[:1]
+        self.assertEqual(failed['failure_class'], 'usage-limit')
+        self.assertIn('Mon 9am', failed['error'])
+
+    def test_claude_error_kinds_map_from_the_sdks_published_list(self):
+        # #1577: the Claude Agent SDK's ``SDKAssistantMessageError`` values the adapter sends as ``errorKind``.
+        # One that names no class Still has (an access failure sign-in does not repair, an output cap, an
+        # unknown error) stays `engine-failed`, never a usage limit or a sign-in failure.
+        expected = {'overloaded': 'provider-error', 'server_error': 'provider-error',
+                    'invalid_request': 'request-rejected', 'model_not_found': 'request-rejected',
+                    'verification_required': 'engine-failed', 'cloud_credential_error': 'engine-failed',
+                    'max_output_tokens': 'engine-failed', 'unknown': 'engine-failed'}
+        for kind, failure_class in expected.items():
+            with self.subTest(kind=kind):
+                job = self.run_work('claude-error-kind=' + kind, 'claude-kind-' + kind)
+                [failed] = self.engine_events(job, 'failed')[:1]
+                self.assertEqual(failed['failure_class'], failure_class, failed)
+        # Claude Code is sent no client capabilities, as before.
+        self.assertEqual({row['client_meta'] for row in self.events('start')}, {None})
+
     def test_its_web_search_is_recognised_by_its_tool_name_and_recorded_with_its_query(self):
         job = self.run_work('search-the-web', 'claude-search')
         self.assertEqual(self.store.job(job)['status'], 'succeeded', self.engine_events(job, 'failed'))
@@ -290,14 +313,14 @@ class ClaudeCodeOverAcp(SharedChecks, AcpAdapterWork):
         # #1521: a turn that may search keeps the engine's own search among its built-in tools, as `--tools` does.
         self.assertEqual([row['tools'] for row in self.events('new_session')], [['WebSearch']])
 
-    def test_the_cli_path_stays_the_default_and_an_unsupported_turn_keeps_it(self):
-        self.assertEqual(engine_transport(self.store, 'claude-code'), 'cli')
+    def test_a_stored_choice_is_kept_and_an_unsupported_engine_keeps_the_cli_path(self):
+        # #1554: the default itself is held in test_acp_default_1554 (this suite keeps the CLI default).
         set_engine_transport(self.store, 'claude-code', 'acp')
         self.assertEqual(engine_transport(self.store, 'claude-code'), 'acp')
         self.assertEqual(engine_transport(self.store, 'grok'), 'cli')
         set_engine_transport(self.store, 'claude-code', 'cli')
         self.assertEqual(engine_transport(self.store, 'claude-code'), 'cli')
-        self.assertEqual(self.store.config('engine_transport'), {})
+        self.assertEqual(self.store.config('engine_transport'), {'claude-code': 'cli'})
         with self.assertRaises(ValueError):
             set_engine_transport(self.store, 'grok', 'acp')
         with self.assertRaises(ValueError):
@@ -403,8 +426,8 @@ class CodexOverAcp(SharedChecks, AcpAdapterWork):
         run = self.root / 'owner-turn'
         run.mkdir(mode=0o700)
         with self.adapter.owner_codex_environment_scope('codex', str(self.bin / 'codex'), run) as env:
-            self.assertFalse(bounded_execution._PEER_CODEX_AUTH_LOCK.acquire(blocking=False),
-                             'the owner turn holds the #673 lock for its duration')
+            self.assertFalse(bounded_execution._PEER_CODEX_AUTH_LOCK.acquire(False, timeout=0),
+                             'the owner turn holds the #673 lock against peer copies for its duration')
         home = Path(env['CODEX_HOME'])
         self.assertEqual(home, run / 'codex-auth')
         self.assertEqual(home.stat().st_mode & 0o777, 0o700)
@@ -482,17 +505,77 @@ class CodexOverAcp(SharedChecks, AcpAdapterWork):
         self.assertEqual(self.authority.state()['issued'], 2)
         self.assert_owner_login_is_current()
 
+    def test_two_owner_turns_run_beside_each_other(self):
+        # #1589: owner turns share the owner's own login and Codex's auth.lock, so a second Work's turn
+        # does not wait for the first one to end (live 2026-12-07: a scheduled turn waited 2.5 min).
+        first_run, second_run = self.root / 'owner-turn-1', self.root / 'owner-turn-2'
+        first_run.mkdir(mode=0o700)
+        second_run.mkdir(mode=0o700)
+        entered, release = threading.Event(), threading.Event()
+
+        def second_turn():
+            with self.adapter.owner_codex_environment_scope('codex', str(self.bin / 'codex'), second_run):
+                entered.set()
+                release.wait(5)
+        with self.adapter.owner_codex_environment_scope('codex', str(self.bin / 'codex'), first_run):
+            second = threading.Thread(target=second_turn)
+            second.start()
+            self.assertTrue(entered.wait(2), 'the second owner turn waited for the first one')
+            release.set()
+        second.join(5)
+        self.assertFalse(bounded_execution._PEER_CODEX_AUTH_LOCK.held())
+
+    def test_a_peer_copy_waits_for_an_owner_turn(self):
+        # The other direction of the Codex review on #1528: a copy taken mid-turn could hold a token the
+        # turn is about to spend, so the copy is made only after the owner turn ends.
+        owner_run, peer_run = self.root / 'owner-turn', self.root / 'peer-turn'
+        owner_run.mkdir(mode=0o700)
+        peer_run.mkdir(mode=0o700)
+        copied = threading.Event()
+
+        def peer_copy():
+            with self.adapter.peer_environment_scope('codex', str(self.bin / 'codex'), peer_run):
+                copied.set()
+        with self.adapter.owner_codex_environment_scope('codex', str(self.bin / 'codex'), owner_run):
+            peer = threading.Thread(target=peer_copy)
+            peer.start()
+            self.assertFalse(copied.wait(0.5), 'a peer copy was made during an owner turn')
+        peer.join(5)
+        self.assertTrue(copied.is_set())
+
+    def test_a_waiting_peer_copy_is_not_starved_by_later_owner_turns(self):
+        lock = bounded_execution._SharedExclusiveLock()
+        self.assertTrue(lock.acquire(True, timeout=1))
+        exclusive = []
+        waiter = threading.Thread(target=lambda: exclusive.append(lock.acquire(False, timeout=5)))
+        waiter.start()
+        deadline = time.monotonic() + 2
+        while not lock._exclusive_waiting and time.monotonic() < deadline:
+            time.sleep(0.01)
+        self.assertFalse(lock.acquire(True, timeout=0.2), 'a new shared holder overtook the waiting exclusive one')
+        lock.release(True)
+        waiter.join(5)
+        self.assertEqual(exclusive, [True])
+        lock.release(False)
+        # A timed-out exclusive waiter no longer holds shared ones back.
+        self.assertTrue(lock.acquire(True, timeout=0))
+        self.assertFalse(lock.acquire(False, timeout=0.1))
+        self.assertTrue(lock.acquire(True, timeout=0))
+        lock.release(True)
+        lock.release(True)
+        self.assertFalse(lock.held())
+
     def test_a_stop_ends_an_owner_turn_waiting_for_a_peer_copy_with_nothing_launched(self):
         run = self.root / 'owner-turn'
         run.mkdir(mode=0o700)
-        self.assertTrue(bounded_execution._PEER_CODEX_AUTH_LOCK.acquire(timeout=1))
+        self.assertTrue(bounded_execution._PEER_CODEX_AUTH_LOCK.acquire(False, timeout=1))
         try:
             with self.assertRaises(ExecutionError):
                 with self.adapter.owner_codex_environment_scope('codex', str(self.bin / 'codex'), run,
                                                                 interrupted=lambda: 'stopped'):
                     self.fail('the owner turn ran beside a peer copy')
         finally:
-            bounded_execution._PEER_CODEX_AUTH_LOCK.release()
+            bounded_execution._PEER_CODEX_AUTH_LOCK.release(False)
         self.assertFalse((run / 'codex-auth').exists())
 
     def test_without_the_owner_login_file_nothing_is_launched(self):
@@ -535,6 +618,95 @@ class CodexOverAcp(SharedChecks, AcpAdapterWork):
         self.assertEqual(failed['failure_class'], 'usage-limit')
         job = self.run_work('auth-required', 'codex-auth')
         self.assertEqual({row['failure_class'] for row in self.engine_events(job, 'failed')}, {'auth'})
+
+    def test_it_declares_the_typed_session_failure_so_a_failed_turn_is_reported_as_one(self):
+        # #1577: without it codex-acp sends a failed turn's service message as the turn's text and ends it as a
+        # plain end_turn; with it, the prompt result carries the failure.
+        self.run_work('search-the-web', 'codex-declared')
+        [started] = self.events('start')
+        self.assertEqual(started['client_meta'],
+                         {'jetbrains': {'air': {'version': 1, 'capabilities': ['sessionFailure']}}})
+        # #1577 review: the capability would also turn on the adapter's prompt suggestions, an extra model request
+        # after every turn; they are switched off.
+        self.assertEqual(started['env']['CODEX_ACP_PROMPT_SUGGESTIONS'], 'false')
+
+    def test_a_failed_codex_turn_ends_failed_with_its_class_and_its_message_is_not_the_answer(self):
+        # #1577: each failed-turn kind of codex-acp 2.13.0, mapped to Still's existing classes.  A rate limit is
+        # a usage limit, as `rateLimitExceeded` already was; a turn the adapter could not attribute stays
+        # `engine-failed` with the adapter's own text as its reason.
+        expected = {'rate_limited': 'usage-limit', 'overloaded': 'provider-error', 'provider_error': 'provider-error',
+                    'internal_error': 'provider-error', 'bad_request': 'request-rejected',
+                    'context_exhausted': 'engine-failed', 'transport_lost': 'engine-failed'}
+        # The fixture's service messages (``acp_adapter_agent.FAILURES``).
+        messages = {'rate_limited': 'Rate limit reached for gpt-fixture', 'overloaded': 'Selected model is at capacity',
+                    'provider_error': 'unexpected status 502', 'internal_error': 'Internal server error',
+                    'bad_request': 'unsupported parameter', 'context_exhausted': 'exceeds the context window',
+                    'transport_lost': 'stream disconnected'}
+        for kind, failure_class in expected.items():
+            with self.subTest(kind=kind):
+                self.store.put('route_usage_cooldowns', {})
+                job = self.run_work('codex-turn-fails=' + kind, 'codex-fails-' + kind)
+                row = self.store.job(job)
+                message = messages[kind]
+                self.assertNotEqual(row['status'], 'succeeded')
+                self.assertNotIn(message, row.get('response') or '')
+                [failed] = self.engine_events(job, 'failed')[:1]
+                self.assertEqual(failed['failure_class'], failure_class, failed)
+                self.assertIn(message, failed['error'], 'the reason is the adapter\'s own text')
+                self.assertNotIn('subscription_engine', [event['tool'] for event in self.store.task_events(job)
+                                                         if event['status'] == 'succeeded'])
+
+    def test_a_typed_usage_limit_rests_the_subscription_until_its_stated_reset(self):
+        # #1577: with the typed session failure the adapter reports a usage limit in the prompt result, not as a
+        # JSON-RPC error; the #1426 cooldown still follows from it.
+        from personal_agent.orchestrator import usage_cooldowns
+        job = self.run_work('usage-limit', 'codex-typed-limit')
+        [failed] = self.engine_events(job, 'failed')[:1]
+        self.assertEqual(failed['failure_class'], 'usage-limit')
+        self.assertIn('3:05 PM', failed['error'])
+        self.assertIn('codex', usage_cooldowns(self.store))
+
+    def test_a_retry_the_service_recovered_from_is_not_a_failure(self):
+        # #1577: a warning still attached when the turn ends is a retry that recovered, not a failed turn.
+        job = self.run_work('retried-then-answered', 'codex-retried')
+        row = self.store.job(job)
+        self.assertEqual(row['status'], 'succeeded', self.engine_events(job, 'failed'))
+        self.assertIn('13C', row['response'])
+
+
+class CodexTypedFailureReading(unittest.TestCase):
+    """#1577: what Still reads from codex-acp's AIR reports, in the adapter's own shapes."""
+
+    def test_a_web_search_is_identified_from_its_first_report_and_nothing_else_is(self):
+        rules = ACP_ADAPTERS['codex']['search_tool']
+        # WebSearchReporter: started before its query and action are known, then with them.
+        self.assertTrue(bounded_execution.acp_identified(rules, {'kind': 'search', 'input': {'query': '', 'action': None}}))
+        self.assertTrue(bounded_execution.acp_identified(
+            rules, {'kind': 'search', 'input': {'query': 'q', 'action': {'type': 'openPage', 'url': 'https://a.example'}}}))
+        # A command's search (no input), a fuzzy file search (no action), a guardian review (kind think), an MCP call.
+        for call in ({'kind': 'search'}, {'kind': 'search', 'input': {'query': 'TODO'}},
+                     {'kind': 'think', 'input': {'action': {'type': 'exec'}}},
+                     {'kind': 'execute', 'input': {'server': 'agentos', 'tool': 'save_note', 'arguments': {}}}):
+            with self.subTest(call=call):
+                self.assertFalse(bounded_execution.acp_identified(rules, call))
+
+    def test_only_an_error_severity_failure_ends_the_turn_and_its_category_gives_the_status(self):
+        spec = ACP_ADAPTERS['codex']
+
+        def failure(category, actions, severity='error'):
+            return {'quota': {}, 'jetbrains': {'air': {'version': 1, 'sessionFailure': {
+                'id': 't:error', 'revision': 1, 'category': category, 'severity': severity, 'title': 'Service said no.',
+                'details': 'More.', 'actions': actions}}}}
+        self.assertEqual(bounded_execution.acp_turn_failure(spec, failure('limit', [])), (429, 'Service said no. More.'))
+        self.assertEqual(bounded_execution.acp_turn_failure(spec, failure('limit', ['retry']))[0], 429)
+        self.assertIsNone(bounded_execution.acp_turn_failure(spec, failure('limit', ['new_session']))[0])
+        self.assertEqual(bounded_execution.acp_turn_failure(spec, failure('access', ['login']))[0], 401)
+        self.assertEqual(bounded_execution.acp_turn_failure(spec, failure('service', ['retry', 'new_session']))[0], 503)
+        self.assertEqual(bounded_execution.acp_turn_failure(spec, failure('request', []))[0], 400)
+        self.assertIsNone(bounded_execution.acp_turn_failure(spec, failure('connection', ['retry']))[0])
+        self.assertIsNone(bounded_execution.acp_turn_failure(spec, failure('limit', [], severity='warning')))
+        self.assertIsNone(bounded_execution.acp_turn_failure(spec, {'quota': {}}))
+        self.assertIsNone(bounded_execution.acp_turn_failure(ACP_ADAPTERS['claude-code'], failure('limit', [])))
 
 
 class _Capabilities:
@@ -623,9 +795,11 @@ class AcpAdapterTurn(unittest.TestCase):
                          ('invalid-output', 'received'))
         adapter = self.adapter()
         adapter.acp_adapter = lambda _root, engine_id, **_k: (sys.executable, (AGENT, str(self.log), engine_id, 'mode-refused'))
-        with self.assertRaises(ExecutionError) as failed:
-            adapter.execute('claude-code', 'save a note', self.tools('acp'))
-        self.assertEqual(failed.exception.meta, {'launched': False})
+        # #1554: refused before the prompt, so not an ExecutionError of the Work but the turn's CLI fallback.
+        with self.assertRaises(bounded_execution.AcpFallback) as fallback:
+            adapter._execute('claude-code', 'save a note', self.tools('acp'), {'started': False})
+        self.assertEqual((fallback.exception.reason, fallback.exception.detail),
+                         ('acp-mode-unconfirmed', ''))
 
     def test_without_the_setting_the_cli_path_runs_exactly_as_before(self):
         seen = []

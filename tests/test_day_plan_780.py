@@ -168,6 +168,12 @@ class SetUpTests(_Plan):
             self.assertNotIn(word, lowered)
 
 
+    def test_existing_work_counts_only_when_the_owner_can_foresee_it(self):
+        # Live 2026-12-07: the plan saw scheduled work and added nothing, but none of it told the owner what the day held.
+        self.assertIn("let the owner foresee, in time, what today's entrusted work will do", ' '.join(DAY_PLAN_GOAL.split()))
+        self.assertIn('gathers them into today\'s expectation', DAY_PLAN_GOAL)
+
+
 class SchedulingTests(_Plan):
     def test_the_plan_run_schedules_at_once_quietly(self):
         plan = self.start_plan_run()

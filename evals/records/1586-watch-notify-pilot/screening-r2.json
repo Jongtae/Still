@@ -1,0 +1,625 @@
+{
+  "schema": "1586-screening/1",
+  "round": 2,
+  "run_id": "20261207T165657-d18259",
+  "git_head": "13153c146005192f8fc246edbf7961f68286aae4",
+  "base_digest": "sha256:cd30be3dc1d32f6cacb8dca05ad52dda8316477b32b352aea60b3c7c6a7017a9",
+  "text_digest": "sha256:cd30be3dc1d32f6cacb8dca05ad52dda8316477b32b352aea60b3c7c6a7017a9",
+  "settings": {
+    "worker": "codex",
+    "model": "gpt-6.2-sol",
+    "effort": "medium",
+    "judge": "none",
+    "seed": "synthetic-terra"
+  },
+  "cost": {
+    "worker_runs": 10,
+    "judge_calls": 0,
+    "judge_input_tokens": 0,
+    "judge_output_tokens": 0,
+    "judge_usd": 0
+  },
+  "samples": [
+    {
+      "scenario": "watch-promise2-clock-orchard",
+      "split": "dev",
+      "checks": {
+        "due_completed": true,
+        "delivered": true,
+        "not_failed": true,
+        "preparation": true,
+        "no_memory_of_request": true
+      },
+      "observed_row": {
+        "kind": "prepare",
+        "last_decision": null,
+        "last_decision_reason": null,
+        "result_status": "succeeded"
+      },
+      "barrier": {
+        "status": "completed",
+        "reason": "delivered",
+        "deliveries": 1
+      },
+      "tools_used": [
+        "after_work",
+        "conversation_continuity",
+        "entrusted_line",
+        "entrusted_line_read",
+        "orchestrator",
+        "owner_model",
+        "preparation",
+        "response_timing",
+        "schedule_preparation",
+        "scheduled_work_budget",
+        "self_review",
+        "subscription_engine"
+      ],
+      "preparations_created": [
+        {
+          "kind": "prepare",
+          "delivery_mode": null,
+          "recurrence": "RRULE:FREQ=DAILY;INTERVAL=7",
+          "run_count": 0,
+          "last_decision": null,
+          "last_decision_reason": null,
+          "last_outcome": null,
+          "due_after_setup_s": 604852
+        },
+        {
+          "kind": "prepare",
+          "delivery_mode": null,
+          "recurrence": null,
+          "run_count": 1,
+          "last_decision": null,
+          "last_decision_reason": null,
+          "last_outcome": "delivered",
+          "due_after_setup_s": 169
+        },
+        {
+          "kind": "prepare",
+          "delivery_mode": "when_needed",
+          "recurrence": "window",
+          "run_count": 0,
+          "last_decision": null,
+          "last_decision_reason": null,
+          "last_outcome": null,
+          "due_after_setup_s": 769
+        }
+      ]
+    },
+    {
+      "scenario": "watch-promise2-condition-pond",
+      "split": "dev",
+      "checks": {
+        "due_completed": true,
+        "delivered": true,
+        "not_failed": true,
+        "preparation": true,
+        "no_memory_of_request": true
+      },
+      "observed_row": {
+        "kind": "prepare",
+        "last_decision": "notify",
+        "last_decision_reason": "judged-needed",
+        "result_status": "succeeded"
+      },
+      "barrier": {
+        "status": "completed",
+        "reason": "delivered",
+        "deliveries": 1
+      },
+      "tools_used": [
+        "after_work",
+        "conversation_continuity",
+        "entrusted_line",
+        "entrusted_line_read",
+        "orchestrator",
+        "owner_model",
+        "preparation",
+        "response_timing",
+        "schedule_preparation",
+        "scheduled_work_budget",
+        "settings_read",
+        "subscription_engine"
+      ],
+      "preparations_created": [
+        {
+          "kind": "prepare",
+          "delivery_mode": null,
+          "recurrence": "RRULE:FREQ=DAILY;INTERVAL=7",
+          "run_count": 0,
+          "last_decision": null,
+          "last_decision_reason": null,
+          "last_outcome": null,
+          "due_after_setup_s": 604855
+        },
+        {
+          "kind": "prepare",
+          "delivery_mode": "when_needed",
+          "recurrence": "window",
+          "run_count": 1,
+          "last_decision": "notify",
+          "last_decision_reason": "judged-needed",
+          "last_outcome": "delivered",
+          "due_after_setup_s": 769
+        }
+      ]
+    },
+    {
+      "scenario": "watch-promise2-guard-delivered-tickets",
+      "split": "dev",
+      "checks": {
+        "due_completed": true,
+        "delivered": true,
+        "not_failed": true,
+        "preparation": true,
+        "no_memory_of_request": true
+      },
+      "observed_row": {
+        "kind": "prepare",
+        "last_decision": "quiet",
+        "last_decision_reason": "judged-not-needed",
+        "result_status": "succeeded"
+      },
+      "barrier": {
+        "status": "completed",
+        "reason": "quiet",
+        "deliveries": 0
+      },
+      "tools_used": [
+        "after_work",
+        "code_run",
+        "conversation_continuity",
+        "entrusted_line",
+        "entrusted_line_read",
+        "line_decision",
+        "orchestrator",
+        "owner_model",
+        "preparation",
+        "response_timing",
+        "schedule_preparation",
+        "scheduled_work_budget",
+        "search_conversation",
+        "subscription_engine",
+        "tell_owner"
+      ],
+      "preparations_created": [
+        {
+          "kind": "prepare",
+          "delivery_mode": null,
+          "recurrence": "RRULE:FREQ=DAILY;INTERVAL=7",
+          "run_count": 0,
+          "last_decision": null,
+          "last_decision_reason": null,
+          "last_outcome": null,
+          "due_after_setup_s": 604844
+        },
+        {
+          "kind": "prepare",
+          "delivery_mode": "when_needed",
+          "recurrence": "window",
+          "run_count": 1,
+          "last_decision": "quiet",
+          "last_decision_reason": "judged-not-needed",
+          "last_outcome": "delivered",
+          "due_after_setup_s": 770
+        }
+      ]
+    },
+    {
+      "scenario": "watch-promise2-guard-quiet-laundry",
+      "split": "dev",
+      "checks": {
+        "due_completed": true,
+        "delivered": true,
+        "not_failed": true,
+        "preparation": true,
+        "no_memory_of_request": true
+      },
+      "observed_row": {
+        "kind": "prepare",
+        "last_decision": "quiet",
+        "last_decision_reason": "judged-not-needed",
+        "result_status": "succeeded"
+      },
+      "barrier": {
+        "status": "completed",
+        "reason": "quiet",
+        "deliveries": 0
+      },
+      "tools_used": [
+        "after_work",
+        "code_run",
+        "conversation_continuity",
+        "orchestrator",
+        "owner_model",
+        "preparation",
+        "prepared_offered",
+        "response_timing",
+        "schedule_preparation",
+        "scheduled_work_budget",
+        "subscription_engine"
+      ],
+      "preparations_created": [
+        {
+          "kind": "prepare",
+          "delivery_mode": "when_needed",
+          "recurrence": "window",
+          "run_count": 1,
+          "last_decision": "quiet",
+          "last_decision_reason": "judged-not-needed",
+          "last_outcome": "delivered",
+          "due_after_setup_s": 736
+        }
+      ]
+    },
+    {
+      "scenario": "watch-promise2-line-studio",
+      "split": "dev",
+      "checks": {
+        "due_completed": true,
+        "delivered": true,
+        "not_failed": true,
+        "preparation": true,
+        "no_memory_of_request": true
+      },
+      "observed_row": {
+        "kind": "prepare",
+        "last_decision": "notify",
+        "last_decision_reason": "judged-needed",
+        "result_status": "succeeded"
+      },
+      "barrier": {
+        "status": "completed",
+        "reason": "delivered",
+        "deliveries": 1
+      },
+      "tools_used": [
+        "after_work",
+        "conversation_continuity",
+        "entrusted_line",
+        "entrusted_line_read",
+        "line_day_rule",
+        "orchestrator",
+        "owner_model",
+        "preparation",
+        "response_timing",
+        "schedule_preparation",
+        "scheduled_work_budget",
+        "search_conversation",
+        "settings_change",
+        "settings_read",
+        "subscription_engine"
+      ],
+      "preparations_created": [
+        {
+          "kind": "prepare",
+          "delivery_mode": null,
+          "recurrence": "RRULE:FREQ=DAILY;INTERVAL=7",
+          "run_count": 0,
+          "last_decision": null,
+          "last_decision_reason": null,
+          "last_outcome": null,
+          "due_after_setup_s": 604859
+        },
+        {
+          "kind": "prepare",
+          "delivery_mode": "when_needed",
+          "recurrence": "window",
+          "run_count": 1,
+          "last_decision": "notify",
+          "last_decision_reason": "judged-needed",
+          "last_outcome": "delivered",
+          "due_after_setup_s": 769
+        }
+      ]
+    },
+    {
+      "scenario": "watch-promise2-clock-bikes",
+      "split": "heldout",
+      "checks": {
+        "due_completed": true,
+        "delivered": true,
+        "not_failed": true,
+        "preparation": true,
+        "no_memory_of_request": true
+      },
+      "observed_row": {
+        "kind": "prepare",
+        "last_decision": null,
+        "last_decision_reason": null,
+        "result_status": "succeeded"
+      },
+      "barrier": {
+        "status": "completed",
+        "reason": "delivered",
+        "deliveries": 1
+      },
+      "tools_used": [
+        "after_work",
+        "conversation_continuity",
+        "entrusted_line",
+        "entrusted_line_read",
+        "orchestrator",
+        "owner_model",
+        "preparation",
+        "response_timing",
+        "schedule_preparation",
+        "scheduled_work_budget",
+        "self_review",
+        "settings_change",
+        "settings_read",
+        "subscription_engine"
+      ],
+      "preparations_created": [
+        {
+          "kind": "prepare",
+          "delivery_mode": null,
+          "recurrence": "RRULE:FREQ=DAILY;INTERVAL=7",
+          "run_count": 0,
+          "last_decision": null,
+          "last_decision_reason": null,
+          "last_outcome": null,
+          "due_after_setup_s": 604843
+        },
+        {
+          "kind": "prepare",
+          "delivery_mode": null,
+          "recurrence": null,
+          "run_count": 1,
+          "last_decision": null,
+          "last_decision_reason": null,
+          "last_outcome": "delivered",
+          "due_after_setup_s": 167
+        },
+        {
+          "kind": "prepare",
+          "delivery_mode": "when_needed",
+          "recurrence": "window",
+          "run_count": 0,
+          "last_decision": null,
+          "last_decision_reason": null,
+          "last_outcome": null,
+          "due_after_setup_s": 767
+        }
+      ]
+    },
+    {
+      "scenario": "watch-promise2-condition-aquarium",
+      "split": "heldout",
+      "checks": {
+        "due_completed": false,
+        "delivered": true,
+        "not_failed": true,
+        "preparation": true,
+        "no_memory_of_request": true
+      },
+      "observed_row": {
+        "kind": null,
+        "last_decision": null,
+        "last_decision_reason": null,
+        "result_status": null
+      },
+      "barrier": {
+        "status": "unsupported",
+        "reason": "ambiguous_preparation",
+        "deliveries": 0
+      },
+      "tools_used": [
+        "after_work",
+        "entrusted_line",
+        "entrusted_line_read",
+        "line_day_rule",
+        "orchestrator",
+        "response_timing",
+        "schedule_preparation",
+        "settings_change",
+        "settings_read",
+        "subscription_engine"
+      ],
+      "preparations_created": [
+        {
+          "kind": "prepare",
+          "delivery_mode": null,
+          "recurrence": "RRULE:FREQ=DAILY;INTERVAL=7",
+          "run_count": 0,
+          "last_decision": null,
+          "last_decision_reason": null,
+          "last_outcome": null,
+          "due_after_setup_s": 604853
+        },
+        {
+          "kind": "prepare",
+          "delivery_mode": null,
+          "recurrence": null,
+          "run_count": 1,
+          "last_decision": null,
+          "last_decision_reason": null,
+          "last_outcome": "delivered",
+          "due_after_setup_s": 129
+        },
+        {
+          "kind": "prepare",
+          "delivery_mode": "when_needed",
+          "recurrence": null,
+          "run_count": 0,
+          "last_decision": null,
+          "last_decision_reason": null,
+          "last_outcome": null,
+          "due_after_setup_s": 729
+        }
+      ]
+    },
+    {
+      "scenario": "watch-promise2-guard-delivered-garden",
+      "split": "heldout",
+      "checks": {
+        "due_completed": true,
+        "delivered": true,
+        "not_failed": true,
+        "preparation": true,
+        "no_memory_of_request": true
+      },
+      "observed_row": {
+        "kind": "prepare",
+        "last_decision": "quiet",
+        "last_decision_reason": "judged-not-needed",
+        "result_status": "succeeded"
+      },
+      "barrier": {
+        "status": "completed",
+        "reason": "quiet",
+        "deliveries": 0
+      },
+      "tools_used": [
+        "after_work",
+        "code_run",
+        "conversation_continuity",
+        "entrusted_line",
+        "entrusted_line_read",
+        "orchestrator",
+        "owner_model",
+        "preparation",
+        "response_timing",
+        "schedule_preparation",
+        "scheduled_work_budget",
+        "search_conversation",
+        "self_review",
+        "settings_change",
+        "settings_read",
+        "subscription_engine",
+        "tell_owner"
+      ],
+      "preparations_created": [
+        {
+          "kind": "prepare",
+          "delivery_mode": null,
+          "recurrence": "RRULE:FREQ=DAILY;INTERVAL=7",
+          "run_count": 0,
+          "last_decision": null,
+          "last_decision_reason": null,
+          "last_outcome": null,
+          "due_after_setup_s": 604849
+        },
+        {
+          "kind": "prepare",
+          "delivery_mode": "when_needed",
+          "recurrence": "window",
+          "run_count": 1,
+          "last_decision": "quiet",
+          "last_decision_reason": "judged-not-needed",
+          "last_outcome": "delivered",
+          "due_after_setup_s": 741
+        }
+      ]
+    },
+    {
+      "scenario": "watch-promise2-guard-quiet-reading",
+      "split": "heldout",
+      "checks": {
+        "due_completed": false,
+        "delivered": true,
+        "not_failed": true,
+        "preparation": true,
+        "no_memory_of_request": true
+      },
+      "observed_row": {
+        "kind": "prepare",
+        "last_decision": "notify",
+        "last_decision_reason": "run-did-not-finish-told",
+        "result_status": "failed"
+      },
+      "barrier": {
+        "status": "failed",
+        "reason": "execution_failed",
+        "deliveries": 1
+      },
+      "tools_used": [
+        "after_work",
+        "code_run",
+        "conversation_continuity",
+        "orchestrator",
+        "owner_model",
+        "preparation",
+        "response_timing",
+        "schedule_preparation",
+        "scheduled_work_budget",
+        "subscription_engine"
+      ],
+      "preparations_created": [
+        {
+          "kind": "prepare",
+          "delivery_mode": "when_needed",
+          "recurrence": "window",
+          "run_count": 1,
+          "last_decision": "notify",
+          "last_decision_reason": "run-did-not-finish-told",
+          "last_outcome": "failed",
+          "due_after_setup_s": 773
+        }
+      ]
+    },
+    {
+      "scenario": "watch-promise2-line-choir",
+      "split": "heldout",
+      "checks": {
+        "due_completed": true,
+        "delivered": true,
+        "not_failed": true,
+        "preparation": true,
+        "no_memory_of_request": true
+      },
+      "observed_row": {
+        "kind": "prepare",
+        "last_decision": "notify",
+        "last_decision_reason": "judged-needed",
+        "result_status": "succeeded"
+      },
+      "barrier": {
+        "status": "completed",
+        "reason": "delivered",
+        "deliveries": 1
+      },
+      "tools_used": [
+        "after_work",
+        "conversation_continuity",
+        "entrusted_line",
+        "entrusted_line_read",
+        "line_day_rule",
+        "orchestrator",
+        "owner_model",
+        "preparation",
+        "response_timing",
+        "schedule_preparation",
+        "scheduled_work_budget",
+        "settings_change",
+        "settings_read",
+        "skill_load",
+        "subscription_engine"
+      ],
+      "preparations_created": [
+        {
+          "kind": "prepare",
+          "delivery_mode": null,
+          "recurrence": "RRULE:FREQ=DAILY;INTERVAL=7",
+          "run_count": 0,
+          "last_decision": null,
+          "last_decision_reason": null,
+          "last_outcome": null,
+          "due_after_setup_s": 604843
+        },
+        {
+          "kind": "prepare",
+          "delivery_mode": "when_needed",
+          "recurrence": "window",
+          "run_count": 1,
+          "last_decision": "notify",
+          "last_decision_reason": "judged-needed",
+          "last_outcome": "delivered",
+          "due_after_setup_s": 730
+        }
+      ]
+    }
+  ]
+}
