@@ -209,17 +209,28 @@ def _redact_arguments(store, value):
 
 
 def parse(value, declared):
+    allowed = {'code', 'hosts', 'secrets', 'timeout_seconds', 'every_seconds'}
     try:
         args = json.loads(value) if isinstance(value, str) else value
-        if not isinstance(args, dict) or set(args) - {'code', 'hosts', 'secrets', 'timeout_seconds', 'every_seconds'}:
-            raise ValueError
+    except (ValueError, TypeError):
+        args = None
+    # #1634: each refusal names what to change.
+    if not isinstance(args, dict):
+        raise prep.PreparationRefusal('invalid_check', msg('preparations.check_json'))
+    if set(args) - allowed:
+        raise prep.PreparationRefusal('invalid_check', msg('preparations.check_keys', keys=', '.join(sorted(set(args) - allowed)),
+                                                          allowed=', '.join(sorted(allowed))))
+    try:
         code, _, hosts, names, timeout = _arguments(args, declared)
-        interval = args.get('every_seconds')
-        interval = DEFAULT_INTERVAL if interval in (None, '') else prep._whole_number(interval)
-        if interval is None or not MIN_INTERVAL <= interval <= prep.MAX_EVERY_MINUTES * 60:
-            raise ValueError
-    except (CodeRunError, ValueError, TypeError, OverflowError):
-        raise prep.PreparationRefusal('invalid_check') from None
+    except CodeRunError as exc:
+        raise prep.PreparationRefusal('invalid_check', str(exc)) from None
+    except (ValueError, TypeError, OverflowError):
+        raise prep.PreparationRefusal('invalid_check', msg('preparations.check_json')) from None
+    interval = args.get('every_seconds')
+    interval = DEFAULT_INTERVAL if interval in (None, '') else prep._whole_number(interval)
+    if interval is None or not MIN_INTERVAL <= interval <= prep.MAX_EVERY_MINUTES * 60:
+        raise prep.PreparationRefusal('invalid_check', msg('preparations.check_interval', low=MIN_INTERVAL,
+                                                          high=prep.MAX_EVERY_MINUTES * 60))
     return dict(code=code, hosts=hosts, secrets=names, timeout_seconds=timeout), interval
 
 

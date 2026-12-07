@@ -198,13 +198,17 @@ class PreparationsService:
         requested_until=None
         check_args=None
         if has_check:
-            if (kind!=prep.KIND_PREPARE or recurrence is not None or
-                    any(args.get(key) not in (None,'') for key in ('every_minutes','report_every_minutes','report_times'))):
-                raise prep.PreparationRefusal('invalid_check')
+            # #1634: each refusal names what to change, so the owner's AI does not retry the same call blind.
+            if kind!=prep.KIND_PREPARE or recurrence is not None:
+                raise prep.PreparationRefusal('invalid_check',msg('preparations.check_kind'))
+            extra=[key for key in ('every_minutes','report_every_minutes','report_times') if args.get(key) not in (None,'')]
+            if extra:
+                raise prep.PreparationRefusal('invalid_check',msg('preparations.check_extra',keys=', '.join(extra)))
             check_args,interval=checks.parse_for_store(service.store,args['check'])
             until_at=prep.parse_due(args.get('until'),timezone,timezone,now)[0]
             if not due_at<until_at<=due_at+prep.MAX_WINDOW_SECONDS:
-                raise prep.PreparationRefusal('invalid_check')
+                raise prep.PreparationRefusal('invalid_check',msg('preparations.check_until',
+                                                                   hours=prep.MAX_WINDOW_SECONDS//3600))
             budget_zone=service.preparations._owner_zone()
             max_wakes=checks.DAILY_WAKES*((datetime.fromtimestamp(until_at,budget_zone).date()-
                                          datetime.fromtimestamp(due_at,budget_zone).date()).days+1)

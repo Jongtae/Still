@@ -11902,6 +11902,42 @@
   "ja": "{schedule} · {times}に結果を送ります",
   "zh": "{schedule} · 在{times}发送结果"
  },
+ "preparations.check_kind": {
+  "ko": "조건 점검은 kind prepare이고 recurrence 없이 due와 until 사이 한 구간으로 잡아요.",
+  "en": "A check is kind prepare, with no recurrence, over one span from due to until.",
+  "ja": "条件チェックは kind prepare で、recurrence なしに due から until までの一区間で設定します。",
+  "zh": "条件检查为 kind prepare，不带 recurrence，从 due 到 until 为一个区间。"
+ },
+ "preparations.check_extra": {
+  "ko": "조건 점검에는 {keys}를 주지 마세요. 간격은 check 안의 every_seconds로 정해요.",
+  "en": "Leave out {keys} on a check; its interval is every_seconds inside check.",
+  "ja": "条件チェックでは {keys} を指定しないでください。間隔は check 内の every_seconds で決めます。",
+  "zh": "条件检查不要传 {keys}；间隔由 check 内的 every_seconds 决定。"
+ },
+ "preparations.check_until": {
+  "ko": "until은 due보다 뒤이고 {hours}시간 이내여야 해요.",
+  "en": "until must be after due and within {hours} hours of it.",
+  "ja": "until は due より後で、{hours}時間以内にしてください。",
+  "zh": "until 必须晚于 due，且在其后 {hours} 小时以内。"
+ },
+ "preparations.check_json": {
+  "ko": "check는 성공한 code_run과 같은 code·hosts·secrets를 담은 JSON 객체로 주세요.",
+  "en": "Give check as a JSON object with the code, hosts and secrets of a successful code_run.",
+  "ja": "check は、成功した code_run と同じ code・hosts・secrets を含む JSON オブジェクトで指定してください。",
+  "zh": "请把 check 写成 JSON 对象，包含成功的 code_run 相同的 code、hosts 和 secrets。"
+ },
+ "preparations.check_keys": {
+  "ko": "check에 쓸 수 없는 항목이 있어요: {keys}. 쓸 수 있는 항목은 {allowed}예요.",
+  "en": "check has keys it cannot take: {keys}. It takes {allowed}.",
+  "ja": "check に使えない項目があります: {keys}。使える項目は {allowed} です。",
+  "zh": "check 中有不能使用的项：{keys}。可用的项是 {allowed}。"
+ },
+ "preparations.check_interval": {
+  "ko": "every_seconds는 {low}초에서 {high}초 사이의 정수로 주세요.",
+  "en": "every_seconds must be a whole number from {low} to {high}.",
+  "ja": "every_seconds は {low}〜{high} 秒の整数で指定してください。",
+  "zh": "every_seconds 必须是 {low} 到 {high} 之间的整数。"
+ },
  "preparations.day_plan_scheduled": {
   "ko": "{when}에 예약했어요. 소유자에게 따로 알리지 않으며, 설정에서 보고 취소할 수 있어요.",
   "en": "Scheduled for {when}. The owner is not told separately; it is listed in Settings, where it can be cancelled.",
