@@ -277,10 +277,10 @@ def replay(loaded, ctx, policies, *, days):
     """Apply ``policies`` (list of (name, params)) in order; measure kept runs and the guard events."""
     runs = [dict(r) for r in loaded['runs']]
     links, root, ended_rows = {}, {}, None
-    versioners = [VERSIONERS[name] for name, _ in policies if name in VERSIONERS]
+    versioners = [(VERSIONERS[name], params) for name, params in policies if name in VERSIONERS]
     if versioners:
-        for versioner in versioners:
-            links.update(versioner(loaded, ctx))
+        for versioner, params in versioners:
+            links.update(versioner(loaded, ctx, **params))
         root = chain_roots(links)
         ended_rows, merged = c3_versions(loaded, links, root)
         for r in runs:
