@@ -6683,6 +6683,12 @@
   "ja": "⚠️ 要約の数字のうち、実際のリクエストにないものがあります: {numbers}。下の原文を確認してください。",
   "zh": "⚠️ 摘要中有些数字不在实际请求中：{numbers}。请查看下面的原文。"
  },
+ "notice.request_check_context": {
+  "ko": "요청에는 없는 참고 숫자: {numbers}",
+  "en": "Reference numbers the request does not carry: {numbers}",
+  "ja": "リクエストにない参考の数字: {numbers}",
+  "zh": "请求中没有的参考数字：{numbers}"
+ },
  "notice.exact_values": {
   "ko": "정확한 값",
   "en": "Exact values",
