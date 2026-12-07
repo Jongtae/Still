@@ -234,7 +234,7 @@ def main(argv=None):
     class Factory(SessionSandbox):
         session_mode = args.arm == 'session'
 
-    pool = SandboxPool(size=args.instances, seed=eval_home() / 'seeds' / SEED, sandbox_factory=Factory,
+    pool = SandboxPool(size=args.instances, root=Path('~/.local/share/agentos-evals/run-1639/sandboxes').expanduser(), seed=eval_home() / 'seeds' / SEED, sandbox_factory=Factory,
                        worker_pin=worker_pin(args.engine, model, effort), engine_transport='cli')
     out = Path(args.out).expanduser()
     out.parent.mkdir(parents=True, exist_ok=True)

@@ -111,6 +111,14 @@ server never started on a resumed turn; with a kept folder, or with `codex exec 
 a session's turns run in one stable per-intent folder, and a resume passes `-C` to it. The `session-codex` cell is
 re-run in full (session v3). Prototype defects found by v1 and v2 are reported with the results.
 
+### Amendment 4 (infrastructure, 2026-12-08)
+
+The third `session-codex` cell (session v3) was stopped after 4 runs: two of them ended with `Directory not empty`
+in a shared sandbox slot while another lane's eval loop used the same slot folders. That is an infrastructure
+collision, not a result; no v3 count is used. The driver now keeps its own sandbox root
+(`~/.local/share/agentos-evals/run-1639/sandboxes`) and the session cell is re-run in full (session v4). The
+`current-codex` cell finished all 9 runs without an infrastructure error and is kept.
+
 ## Budget
 
 Subscription engines only (no API key, 0 USD). Worker runs capped as above. Wall time about 2-3 hours.
