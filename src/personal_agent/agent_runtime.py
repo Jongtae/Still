@@ -2753,7 +2753,7 @@ def effect_work_chain(db, work_id):
 
 
 def _effect_preparation_tree(db, preparation, *, include_replacements=True):
- """Find connected lineage. Check-state access uses only same-line piece links."""
+ """Find connected lineage. Check-state access uses only same-line links: pieces and rows one Work set up."""
  line = None
  if not include_replacements:
   from .preparations import preparation_lineage
@@ -2773,12 +2773,22 @@ def _effect_preparation_tree(db, preparation, *, include_replacements=True):
   if parent := row['replaces'] or preparation_of(row['piece_of']):
    parents.setdefault(row['id'], set()).add(parent)
    children.setdefault(parent, set()).add(row['id'])
+ siblings = {}
+ if line:
+  # #1596: live rows of the line that one Work set up side by side (a planning row and its
+  # between-run check) share that Work's scope, as a piece shares its parent's. An ended row
+  # links nothing, so a piece of a replaced row still does not reach the replacement.
+  made = {}
+  for row in db.execute("SELECT id,created_from FROM preparations WHERE line_id=? AND created_from IS NOT NULL "
+                        "AND state IN ('scheduled','running','paused')", (line,)):
+   made.setdefault(row['created_from'], set()).add(row['id'])
+  siblings = {row: rows for rows in made.values() for row in rows}
 
  # A row can have both piece and replacement parents.
  tree, pending = {preparation}, [preparation]
  while pending:
   current = pending.pop()
-  for relatives in (parents, children):
+  for relatives in (parents, children, siblings):
    for relative in relatives.get(current, ()):
     if relative not in tree:
      tree.add(relative)
