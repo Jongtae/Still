@@ -215,15 +215,45 @@ def run_dev(path, start, end):
     return out
 
 
+def run_heldout(path, start, end, frozen):
+    """The registered verdict on a held-out window, with ``frozen`` parameters (``dev.json``'s choices)."""
+    params = {name: frozen['candidates'][name]['params'] for name in REGISTERED}
+    out = {'frozen_params': params}
+    for label, notified in (('corrected_delivery', True), ('round1_delivery', False)):
+        loaded, ctx, days = period(path, start, end, count_notified=notified)
+        base = cm.summarize(loaded, days=days)
+        result = {'baseline': cr._short(base), 'candidates': {}}
+        for name in REGISTERED:
+            metrics, guard = cr.replay(loaded, ctx, [(name, params[name])], days=days)
+            result['candidates'][name] = {'metrics': cr._short(metrics), 'guard': guard,
+                                          'check': cr.verdict(base, metrics, guard)}
+        adopted = [n for n in REGISTERED if result['candidates'][n]['check']['verdict'] == 'adopted']
+        for label2, names in (('registered', REGISTERED), ('adopted', adopted)):
+            if not names:
+                result[f'combination_{label2}'] = {'order': []}
+                continue
+            metrics, guard = cr.replay(loaded, ctx, [(n, params[n]) for n in names], days=days)
+            result[f'combination_{label2}'] = {'order': list(names), 'metrics': cr._short(metrics), 'guard': guard,
+                                               'check': cr.verdict(base, metrics, guard)}
+        out[label] = result
+    return out
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument('store_copy')
     parser.add_argument('--start', required=True)
     parser.add_argument('--end', required=True)
     parser.add_argument('--out')
+    parser.add_argument('--frozen', help="dev.json of the registered round; judge this window as held-out")
     args = parser.parse_args(argv)
     start, end = (dt.datetime.fromisoformat(v).timestamp() for v in (args.start, args.end))
-    text = json.dumps(run_dev(args.store_copy, start, end), indent=2, ensure_ascii=False, default=str)
+    if args.frozen:
+        with open(args.frozen, encoding='utf-8') as fh:
+            result = run_heldout(args.store_copy, start, end, json.load(fh))
+    else:
+        result = run_dev(args.store_copy, start, end)
+    text = json.dumps(result, indent=2, ensure_ascii=False, default=str)
     if args.out:
         with open(args.out, 'w', encoding='utf-8') as fh:
             fh.write(text + '\n')

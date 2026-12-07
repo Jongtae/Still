@@ -162,3 +162,47 @@ Owner decision: judge round 2 now on earlier, unseen history instead of waiting 
   pieces, the trading watches), so it may under-represent today's load.
 - The verdict here decides adoption for implementation. The 3-day live measurement after restart (goal step 3)
   is the confirmation; the 2026-12-08 → 12-15 window is then read as a further check, not re-tuned on.
+
+## Results (earlier held-out)
+One new `.backup` copy, taken 2026-12-07 22:54 KST and deleted after use. Window: 2026-10-27 00:00 →
+2026-11-24 00:00 KST (28 days). Parameters were frozen from `dev.json`: R2A k=1, ceiling 16; R2B floor
+3600 s, u=2; R2D none. The verdict uses the corrected delivered definition. The round-1 definition is in
+`heldout-earlier.json` and gives the same verdicts. Code: `commitment_round2.py --frozen dev.json`.
+
+The copy had been taken in WAL mode, so it was switched to `journal_mode=delete` before being read; this
+changes nothing in its content.
+
+**Held-out baseline.** 538 unattended runs (19.2 a day).
+
+| | Corrected definition (decides) | Round-1 definition |
+|---|---|---|
+| M1 self-set share | 0.623 | 0.623 |
+| M2 runs per owner commitment per day | 17.66 | 17.66 |
+| M3 cancelled share | 0.732 (41 ended) | 0.732 (41 ended) |
+| M4 quiet-call share | 0.462 | 0.556 |
+| Owner-row delivered share | 0.586 (119 of 203) | 0.512 |
+| Effect runs | 2 | 2 |
+| Failed runs | 20 | 20 |
+| Results the owner acted on | 27 | — |
+
+| | Change M1 / M2 / M3 / M4 | Skipped (calls) | Guard events | Verdict |
+|---|---|---|---|---|
+| R2A effect-safe back-off | **−33 % / −48 %** / 0 / **−32 %** | 189 (676) | 0 effects lost; 0 owner-row deliveries lost or delayed; 1 acted-on result delayed, 0 lost; 0 promises skipped; 8 AI-set deliveries lost, 3 delayed | **adopted** |
+| R2B engagement-gated floor | −28 % / −44 % / 0 / −6 % | 169 (933) | **5 of 27 acted-on results lost (19 %)**; 1 effect delayed, 0 lost; 34 AI-set deliveries lost | **rejected** (acted-on guard) |
+| R2D replacement as version | 0 / 0 / −15 % / 0 | 0 (12 rows versioned, 179 runs) | none | **rejected** (M3 −15 % < 20 %) |
+| Registered combination R2D+R2A+R2B | −44 % / −53 % / −15 % / −21 % | 226 | 4 acted-on results lost; 1 effect delayed | **rejected** (acted-on guard) |
+| Adopted combination (R2A alone) | −33 % / −48 % / 0 / −32 % | 189 | as R2A | **adopted** |
+
+R2A projected on this window, against the targets:
+
+| | Projected | Target | Met |
+|---|---|---|---|
+| M1 | 0.418 | ≤ 0.30 | no |
+| M2 | 9.19 | ≤ 12 | **yes** |
+| M3 | 0.732 | ≤ 0.40 | no (unchanged) |
+| M4 calls | 0.314 | ≤ 0.20 | no |
+| Owner-row delivered share | 0.586 | ≥ 0.524 | **yes** (unchanged) |
+
+As the amendment stated, this window predates much of the current load: 538 runs in 28 days, against 888
+in the 14 days of dev. The 3-day live check after the change is the confirmation, and 2026-12-08 → 12-15
+is the further check.
