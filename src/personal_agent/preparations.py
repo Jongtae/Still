@@ -160,20 +160,23 @@ ACCEPTED_DAY_PLAN = 'day-plan'
 #: accepted (it follows the owner's payment autonomy, as that row does; owner decision 2026-11-18,
 #: #973), ``ACCEPTED_LINE_PIECE`` when the root was set up by the owner's AI on its own (self-set).
 ACCEPTED_LINE_PIECE, ACCEPTED_LINE_PIECE_OWNER = 'line-piece', 'line-piece-owner'
+#: #1568 (owner decision 2026-12-07): set up by the owner's AI in the owner's own conversation for a line the owner
+#: entrusted, inheriting the standing of a current row of that line the owner accepted (``accepted_from`` names it).
+ACCEPTED_LINE_INHERIT = 'line-inherit'
 #: #717: set up without the owner asking; such a run never uses the owner's payment autonomy.
 SELF_SET = (ACCEPTED_OWNER_WORK, ACCEPTED_DREAM, ACCEPTED_DAY_PLAN, ACCEPTED_LINE_PIECE)
 #: #821: the owner asked for or accepted it; such a run may ask the owner to sign in.  An allowlist:
 #: a missing, NULL or unknown ``accepted_by`` is never read as the owner's acceptance.
 OWNER_ACCEPTED = (ACCEPTED_OWNER_REQUEST, ACCEPTED_OWNER_BUTTON, ACCEPTED_OWNER_SETTINGS, ACCEPTED_OWNER_ANSWER, ACCEPTED_OWNER_STEER)
-PAYMENT_STANDING = (*OWNER_ACCEPTED, ACCEPTED_LINE_PIECE_OWNER)
+PAYMENT_STANDING = (*OWNER_ACCEPTED, ACCEPTED_LINE_PIECE_OWNER, ACCEPTED_LINE_INHERIT)
 #: #968 (#938 D1): rows of an owner-set-up line whose own run may revise its own plan: the owner
 #: accepted the row, or it was set up in a Work the owner typed.  Look-back and daily-plan rows do not.
-LINE_RUN_ACCEPTED = OWNER_ACCEPTED + (ACCEPTED_OWNER_WORK,)
+LINE_RUN_ACCEPTED = OWNER_ACCEPTED + (ACCEPTED_OWNER_WORK, ACCEPTED_LINE_INHERIT)
 #: #1236: origins of rows Still sets up on its own initiative; a line mandate never stands behind them.
 STILL_SET_ORIGINS = (ORIGIN_DREAM, ORIGIN_DAY_PLAN, ORIGIN_LINE_ACCOUNT)
 #: #938: rows whose run may schedule the next piece of its line (D1); the look back's and the daily
 #: plan's rows are not among them.
-LINE_PIECE_PARENTS = (*OWNER_ACCEPTED, ACCEPTED_OWNER_WORK, ACCEPTED_LINE_PIECE, ACCEPTED_LINE_PIECE_OWNER)
+LINE_PIECE_PARENTS = (*OWNER_ACCEPTED, ACCEPTED_OWNER_WORK, ACCEPTED_LINE_PIECE, ACCEPTED_LINE_PIECE_OWNER, ACCEPTED_LINE_INHERIT)
 #: #938 (D3, owner decision 2026-11-18): pieces scheduled per line per owner-local day, the pending
 #: pieces of the whole store, and how far ahead a piece is due at least.  They hold with the shared
 #: daily budget off, so a chain shows up as a count and never as silent spend.
@@ -1140,6 +1143,10 @@ def piece_standing(parent_accepted_by):
     one, gives the self-set ``ACCEPTED_LINE_PIECE``.  Anything else (the look back, the daily plan, an
     unknown or missing value) gives None: no piece.
     """
+    if parent_accepted_by == ACCEPTED_LINE_INHERIT:
+        # #1568 review P1: a piece of an inherited row keeps the inherited dependency (the caller copies
+        # ``accepted_from``), so it ends with the owner-accepted row its parent's standing came from.
+        return ACCEPTED_LINE_INHERIT
     if parent_accepted_by in (*OWNER_ACCEPTED, ACCEPTED_LINE_PIECE_OWNER):
         return ACCEPTED_LINE_PIECE_OWNER
     if parent_accepted_by in (ACCEPTED_OWNER_WORK, ACCEPTED_LINE_PIECE):
@@ -1817,7 +1824,7 @@ class Preparations:
                                  and isinstance(line_id, str) and line_id and created_from and offer
                                  and offer.count('\n') < 2 and not (window or recurrence or max_runs or replaces)):
             raise not_run(PreparationRefusal('invalid_line_resume_offer'))
-        if piece_of is not None and not (origin == ORIGIN_LINE_PIECE and accepted_by in (ACCEPTED_LINE_PIECE, ACCEPTED_LINE_PIECE_OWNER)
+        if piece_of is not None and not (origin == ORIGIN_LINE_PIECE and accepted_by in (ACCEPTED_LINE_PIECE, ACCEPTED_LINE_PIECE_OWNER, ACCEPTED_LINE_INHERIT)
                                          and kind == KIND_PREPARE and window is None and recurrence is None and max_runs is None
                                          and line_id and state == STATE_SCHEDULED):
             raise ValueError('a piece is one scheduled prepare of its line')
@@ -2779,7 +2786,7 @@ class Preparations:
         """#1482: the owner's other active preparations (newest first): id, owner title and standing fields."""
         exclude = tuple(item for item in exclude if item)
         with self.store.db() as db:
-            rows = db.execute('SELECT id,title_text,goal_text,accepted_by,origin,standing_end FROM preparations '
+            rows = db.execute('SELECT id,title_text,goal_text,accepted_by,accepted_from,origin,standing_end FROM preparations '
                               'WHERE state IN (?,?,?,?) AND id NOT IN (' + ','.join('?' * len(exclude)) + ') '
                               'ORDER BY created_at DESC LIMIT ?', (*ACTIVE_STATES, *exclude, int(limit))).fetchall()
         return [dict(row) for row in rows]

@@ -987,9 +987,12 @@ class AuthorityTests(_LineCase):
         self.script = [reminder, {'content': '알림도 걸었어요.'}]
         self.receive('관심 목록 확인할 때 알림도 줘')
         [added] = [row for row in self.work_rows(brief['line_id']) if row['kind'] == prep.KIND_REMINDER]
-        self.assertEqual((added['accepted_by'], added['kind']), (prep.ACCEPTED_OWNER_WORK, prep.KIND_REMINDER))
         [first] = [row for row in self.work_rows(brief['line_id']) if row['created_from'] == _work]
         self.assertEqual((first['accepted_by'], first['kind']), (prep.ACCEPTED_OWNER_REQUEST, prep.KIND_PREPARE))
+        # #1568 (owner decision 2026-12-07, C17 amendment): it keeps its own kind and inherits the standing of the
+        # row the owner accepted on this line, naming that row; it does not become owner-accepted itself.
+        self.assertEqual((added['accepted_by'], added['kind'], added['accepted_from']),
+                         (prep.ACCEPTED_LINE_INHERIT, prep.KIND_REMINDER, first['id']))
 
 
 class MoneyTests(_LineCase):

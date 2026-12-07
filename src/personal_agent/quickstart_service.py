@@ -1060,7 +1060,7 @@ class AgentService:
         preparation_id=prep.preparation_of((job or {}).get('request_key'))
         if preparation_id is None:return None
         with (self.store.db() if db is None else nullcontext(db)) as db:
-            row=db.execute('SELECT accepted_by,origin,standing_end FROM preparations WHERE id=?',(preparation_id,)).fetchone()
+            row=db.execute('SELECT accepted_by,accepted_from,origin,standing_end FROM preparations WHERE id=?',(preparation_id,)).fetchone()
         return self.row_standing_refusal(row)
 
     def row_standing_refusal(self, row):
@@ -1071,6 +1071,12 @@ class AgentService:
             return 'payment_autonomy.changed'
         if row.get('standing_end') is not None and self.preparations.clock() >= row['standing_end']:
             return 'payment_autonomy.standing_required'
+        if row.get('accepted_by')==prep.ACCEPTED_LINE_INHERIT:
+            # #1568: inherited standing holds only while the row it came from is current and itself stands.
+            parent=self.preparations.get(row.get('accepted_from')) if isinstance(row.get('accepted_from'),str) else None
+            if (not parent or parent['state'] not in prep.ACTIVE_STATES or parent.get('accepted_by')==prep.ACCEPTED_LINE_INHERIT
+                    or self.row_standing_refusal(parent)):
+                return 'payment_autonomy.standing_required'
         return None
 
     def row_payment_standing(self, row, *, db=None):
