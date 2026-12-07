@@ -11890,6 +11890,18 @@
   "ja": "{seconds}秒",
   "zh": "{seconds}秒"
  },
+ "preparations.report_times": {
+  "ko": "report_times는 알릴 일이 있을 때만 알리는(when_needed) 반복 점검에서, HH:MM 시각을 쉼표로 8개까지 주세요.",
+  "en": "report_times takes up to 8 HH:MM times, comma-separated, on a when_needed repeating check.",
+  "ja": "report_times は、知らせることがある時だけ知らせる(when_needed)繰り返し確認で、HH:MM の時刻をカンマ区切りで8個まで指定してください。",
+  "zh": "report_times 仅用于有事才通知（when_needed）的重复检查，请用逗号分隔最多 8 个 HH:MM 时间。"
+ },
+ "preparations.promised_times": {
+  "ko": "{schedule} · {times}에 결과를 보내요",
+  "en": "{schedule} · results sent at {times}",
+  "ja": "{schedule} · {times}に結果を送ります",
+  "zh": "{schedule} · 在{times}发送结果"
+ },
  "preparations.day_plan_scheduled": {
   "ko": "{when}에 예약했어요. 소유자에게 따로 알리지 않으며, 설정에서 보고 취소할 수 있어요.",
   "en": "Scheduled for {when}. The owner is not told separately; it is listed in Settings, where it can be cancelled.",

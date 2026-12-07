@@ -50,7 +50,7 @@ from dateutil.rrule import rrulestr
 import time
 import uuid
 from contextlib import nullcontext
-from datetime import datetime, timedelta, timezone as dt_timezone
+from datetime import datetime, time as dt_time, timedelta, timezone as dt_timezone
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 LOG = logging.getLogger(__name__)
@@ -336,7 +336,8 @@ def migrate(db):
                     until = last_slot({**row, 'until_at': until})
                 window = every, until, runs
                 updated_terms = window_terms(window, rhythm, start, row['timezone'],
-                                             terms.get('report_seconds', 0) // 60 or None, row.get('delivery_mode'), requested)
+                                             terms.get('report_seconds', 0) // 60 or None, row.get('delivery_mode'), requested,
+                                             report_times=terms.get('report_times'))
             except (ValueError, TypeError, KeyError, ArithmeticError):
                 # One invalid legacy window must not prevent this store from opening.
                 continue
@@ -865,10 +866,11 @@ def normalize_window(every_minutes, until, max_runs, due_at, timezone_name, now,
     return every, until_at, runs
 
 
-def window_terms(window, recurrence, due_at, timezone_name, report_every_minutes, delivery_mode, requested_until=None):
+def window_terms(window, recurrence, due_at, timezone_name, report_every_minutes, delivery_mode, requested_until=None,
+                 report_times=None):
     """Validate the schedule facts the owner's AI supplied and preserve the local closing time."""
     if not window:
-        if report_every_minutes not in (None, ''):
+        if report_every_minutes not in (None, '') or report_times not in (None, '', []):
             raise PreparationRefusal('invalid_window', msg('preparations.report_interval'))
         return None
     every, until, runs = window
@@ -884,6 +886,13 @@ def window_terms(window, recurrence, due_at, timezone_name, report_every_minutes
         if delivery_mode != DELIVERY_WHEN_NEEDED or seconds < every or seconds % every:
             raise PreparationRefusal('invalid_window', msg('preparations.report_interval'))
         terms['report_seconds'] = seconds
+    times = parse_report_times(report_times)
+    if times:
+        # #1627: the times of day the owner was promised this work's result, sent at the first settled run at or
+        # after each one (``window_report_reason``), without the notify judgment.
+        if delivery_mode != DELIVERY_WHEN_NEEDED:
+            raise PreparationRefusal('invalid_window', msg('preparations.report_times'))
+        terms['report_times'] = times
     if requested_until is not None and requested_until >= until + every:
         # A daily budget shortfall (or a retained legacy bound) shortens the end.
         terms['requested_until'] = requested_until
@@ -893,6 +902,26 @@ def window_terms(window, recurrence, due_at, timezone_name, report_every_minutes
                 terms['covering_every_minutes'] = minutes
                 break
     return json.dumps(terms, sort_keys=True) if terms else None
+
+
+#: #1627: at most this many promised report times a day.
+MAX_REPORT_TIMES = 8
+
+
+def parse_report_times(value):
+    """``['HH:MM', ...]`` (sorted, unique) from a comma-separated string or a list; [] for none; a refusal otherwise."""
+    if value in (None, '', []):
+        return []
+    items = value.split(',') if isinstance(value, str) else value if isinstance(value, list) else None
+    times = set()
+    for item in items or [None]:
+        match = re.fullmatch(r'\s*([01]?\d|2[0-3]):([0-5]\d)\s*', item) if isinstance(item, str) else None
+        if not match:
+            raise PreparationRefusal('invalid_window', msg('preparations.report_times'))
+        times.add(f'{int(match.group(1)):02d}:{match.group(2)}')
+    if len(times) > MAX_REPORT_TIMES:
+        raise PreparationRefusal('invalid_window', msg('preparations.report_times'))
+    return sorted(times)
 
 
 def stored_window_terms(row):
@@ -950,6 +979,15 @@ def window_report_reason(row, now):
         sent_index = max(0, math.floor(elapsed_sent / seconds))
         if due_index >= 1 and due_index > sent_index:
             return REASON_PROMISED_REPORT
+    if terms.get('report_times'):
+        tz = zone(row['timezone'])
+        day = datetime.fromtimestamp(now, tz).date()
+        last_report = row.get('last_report_at')
+        for text in terms['report_times']:
+            hour, minute = (int(part) for part in text.split(':'))
+            promised = datetime.combine(day, dt_time(hour, minute), tzinfo=tz).timestamp()
+            if promised <= now and (last_report is None or last_report < promised) and (row.get('created_at') or 0) <= promised:
+                return REASON_PROMISED_REPORT
     return None
 
 
@@ -1402,6 +1440,8 @@ def schedule_text(row, home_zone=None, lang='ko', compact=False):
     if terms.get('report_seconds'):
         when = msg('preparations.promised_interval', lang, schedule=when,
                    interval=_minutes_text(terms['report_seconds'] // 60, lang))
+    if terms.get('report_times'):
+        when = msg('preparations.promised_times', lang, schedule=when, times=', '.join(terms['report_times']))
     if row['kind'] == KIND_REMINDER:
         return when
     if row.get('bundle_report_times'):
@@ -1813,6 +1853,7 @@ class Preparations:
     def create(self, *, kind, goal, due_at, timezone, recurrence, channel, created_from, state,
                accepted_by=None, owner=OWNER, window=None, delivery_mode=None, title=None, offer=None, origin=None,
                report_every_minutes=None, line_id=None, max_runs=None, requested_until=None, bundle_channel=None, accepted_from=None,
+               report_times=None,
                piece_of=None, db=None, check=None, replaces=None, standing_end=None):
         """One new row (idempotent for the same Work, kind, goal and slot).
 
@@ -1877,7 +1918,8 @@ class Preparations:
             raise not_run(PreparationRefusal('standing_window'))
         every_seconds = until_at = window_end = None
         try:
-            terms = window_terms(window, recurrence, due_at, timezone, report_every_minutes, delivery_mode, requested_until)
+            terms = window_terms(window, recurrence, due_at, timezone, report_every_minutes, delivery_mode, requested_until,
+                                 report_times=report_times)
         except PreparationRefusal as exc:
             raise not_run(exc)
         if window is not None:
@@ -2724,7 +2766,8 @@ class Preparations:
             updates.update(every_seconds=every, until_at=until_at, window_end=until_at + run_seconds(), max_runs=runs)
             report_every_minutes = terms['report_seconds'] // 60 if 'report_seconds' in terms else None
             updated_terms = window_terms((every, until_at, runs), rhythm, budget_start, timezone_name,
-                                         report_every_minutes, row['delivery_mode'], requested_until)
+                                         report_every_minutes, row['delivery_mode'], requested_until,
+                                         report_times=terms.get('report_times'))
             updates.update(window_terms=updated_terms, rule_start=anchor if anchor is not None else budget_start)
         else:
             if set(changes) & {'every_minutes', 'until', 'max_runs'}:
