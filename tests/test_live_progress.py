@@ -375,6 +375,13 @@ class LingeringDescendantTests(unittest.TestCase):
 
 class _TelegramCase(unittest.TestCase):
     def setUp(self):
+        # #1593: these tests exercise the draft surface, which Telegram itself no longer declares.
+        from personal_agent.conversation_surface import SurfaceCapabilities
+        from personal_agent.telegram_surface import TelegramSurface
+        drafts = mock.patch.object(TelegramSurface, 'capabilities', SurfaceCapabilities(
+            reactions=True, typing=True, live_drafts=True, buttons=True, native_stop=True, action_approvals=True))
+        drafts.start()
+        self.addCleanup(drafts.stop)
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
         self.store = QuickStore(Path(self.temp.name) / 'data')

@@ -96,8 +96,9 @@ class BoundaryShape(SurfaceCase):
         self.assertIsNone(self.service.slack_surface.pairing())
         self.assertIsNone(self.service.terminal_surface.pairing())
         self.assertEqual(self.service.terminal_surface.capabilities, SurfaceCapabilities(buttons=True))
-        self.assertEqual(surface.capabilities, SurfaceCapabilities(reactions=True, typing=True, live_drafts=True,
-                                                                   buttons=True, native_stop=True, action_approvals=True))
+        # #1593: no live draft on Telegram; a bot draft holds the owner's own sends.
+        self.assertEqual(surface.capabilities, SurfaceCapabilities(reactions=True, typing=True, buttons=True,
+                                                                   action_approvals=True))
         self.assertEqual(self.service.mattermost_surface.capabilities, SurfaceCapabilities(reactions=True, typing=True))
         self.assertEqual(self.service.slack_surface.capabilities,
                          SurfaceCapabilities(reactions=True, buttons=True, action_approvals=True, wait_status=True))
@@ -125,7 +126,8 @@ class BoundaryShape(SurfaceCase):
 
 class CapabilitiesDrivePresence(SurfaceCase):
     def test_all_declared_shows_reaction_draft_and_typing(self):
-        job = self.turn('오늘 저녁은 뭐해 먹을까?', waits=(2, 6))
+        with self.with_capabilities(reactions=True, typing=True, live_drafts=True, buttons=True, native_stop=True):
+            job = self.turn('오늘 저녁은 뭐해 먹을까?', waits=(2, 6))
         self.assertEqual(job['delivery'], 'sent')
         self.assertIn('setMessageReaction', self.methods())
         self.assertIn('sendChatAction', self.methods())
@@ -146,6 +148,14 @@ class CapabilitiesDrivePresence(SurfaceCase):
         self.assertEqual(job['delivery'], 'sent')
         self.assertFalse(any(method in DRAFT_METHODS for method in self.methods()))
         self.assertIn('sendChatAction', self.methods())
+
+    def test_telegram_waits_with_typing_only_so_the_owner_can_send_meanwhile(self):
+        # #1593 (owner, 2026-12-07): a bot draft holds the owner's own sends in Telegram clients, so a
+        # long Work on Telegram itself shows typing and never a draft.
+        job = self.turn('긴 요청', waits=(2, 6, 9, 30))
+        self.assertEqual(job['delivery'], 'sent')
+        self.assertFalse(any(method in DRAFT_METHODS for method in self.methods()))
+        self.assertGreaterEqual(self.methods().count('sendChatAction'), 2)
 
     def test_without_typing_or_drafts_nothing_but_the_reply_is_sent_while_waiting(self):
         with self.with_capabilities(reactions=True, buttons=True, native_stop=True):

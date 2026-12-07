@@ -36,6 +36,8 @@ from personal_agent.agent_runtime import WORK_STOPPED
 from personal_agent.providers import ModelAdapter, ProviderError, request_json
 from personal_agent.quickstart_service import AgentService
 from personal_agent.quickstart_store import QuickStore
+from personal_agent.conversation_surface import SurfaceCapabilities
+from personal_agent.telegram_surface import TelegramSurface
 from personal_agent.telegram_presence import (CLEAR_REACTION, CLOSING_CANDIDATES, DONE_REACTION, DOTS_FRAMES,
                                               PRESENCE_REACTIONS, RECEIVED_CANDIDATES, RECEIVED_REACTION,
                                               TELEGRAM_REACTION_EMOJI, WROTE_REACTION, WAIT_CHAT_ACTION, WAIT_DRAFT,
@@ -49,6 +51,22 @@ CHAT = 4242
 GENERATION = 'g1'
 PRESENCE_METHODS = ('setMessageReaction', 'sendChatAction', 'sendMessageDraft', 'sendRichMessageDraft')
 DRAFT_METHODS = ('sendMessageDraft', 'sendRichMessageDraft')
+
+
+
+#: #1593: Telegram itself waits with typing only now; this module still exercises the draft surface
+#: (kept for a surface that declares ``live_drafts``), so it declares it for Telegram.
+DRAFT_CAPABILITIES = SurfaceCapabilities(reactions=True, typing=True, live_drafts=True, buttons=True,
+                                       native_stop=True, action_approvals=True)
+_DRAFTS = mock.patch.object(TelegramSurface, 'capabilities', DRAFT_CAPABILITIES)
+
+
+def setUpModule():
+    _DRAFTS.start()
+
+
+def tearDownModule():
+    _DRAFTS.stop()
 
 
 class NativePresenceTestCase(unittest.TestCase):
