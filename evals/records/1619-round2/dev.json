@@ -1,0 +1,996 @@
+{
+  "dev_baseline_corrected_delivery": {
+    "unattended_runs": 888,
+    "M1_self_set_run_share": 0.596,
+    "M2_runs_per_owner_commitment_day": 31.9,
+    "M2_runs_per_day": 63.8,
+    "M3_recurring_ended": 58,
+    "M3_cancelled_share": 0.845,
+    "M4_quiet_run_share": 0.363,
+    "M4_quiet_call_share": 0.397,
+    "M4_quiet_input_token_share": 0.134,
+    "M4_quiet_calls_per_run": 4.12,
+    "G_owner_row_runs": 359,
+    "G_owner_row_delivered_share": 0.571,
+    "G_effect_runs": 15,
+    "G_failed_runs": 25
+  },
+  "candidates": {
+    "R2A": {
+      "params": {
+        "k": 1,
+        "ceiling": 16
+      },
+      "dev_metrics": {
+        "unattended_runs": 768,
+        "M1_self_set_run_share": 0.533,
+        "M2_runs_per_owner_commitment_day": 27.55,
+        "M2_runs_per_day": 55.1,
+        "M3_recurring_ended": 58,
+        "M3_cancelled_share": 0.845,
+        "M4_quiet_run_share": 0.279,
+        "M4_quiet_call_share": 0.323,
+        "M4_quiet_input_token_share": 0.105,
+        "M4_quiet_calls_per_run": 4.38,
+        "G_owner_row_runs": 359,
+        "G_owner_row_delivered_share": 0.571,
+        "G_effect_runs": 15,
+        "G_failed_runs": 23
+      },
+      "dev_guard": {
+        "skipped_runs": 120,
+        "skipped_calls": 440,
+        "other_row_deliveries_delayed": 3,
+        "other_row_deliveries_lost": 10,
+        "owner_rows_silenced": 0,
+        "owner_row_delivered_runs": 205,
+        "acted_on_delivered_runs": 46,
+        "affected_runs": 120
+      },
+      "dev_check": {
+        "verdict": "rejected",
+        "relative_change": {
+          "M1_self_set_run_share": -0.106,
+          "M2_runs_per_owner_commitment_day": -0.136,
+          "M3_cancelled_share": 0.0,
+          "M4_quiet_call_share": -0.186
+        },
+        "improved_ge_20pct": [],
+        "worse_gt_5pct": [],
+        "guard_checks": {
+          "no_effect_run_lost": true,
+          "owner_deliveries_lost_le_2pct": true,
+          "owner_deliveries_delayed_le_10pct": true,
+          "no_report_promise_skipped": true,
+          "acted_on_deliveries_lost_le_2pct": true
+        },
+        "owner_decisions_kept": true
+      },
+      "dev_grid": [
+        {
+          "params": {
+            "k": 1,
+            "ceiling": 2
+          },
+          "skipped_runs": 75,
+          "holds": true,
+          "relative_change": {
+            "M1_self_set_run_share": -0.064,
+            "M2_runs_per_owner_commitment_day": -0.086,
+            "M3_cancelled_share": 0.0,
+            "M4_quiet_call_share": -0.121
+          }
+        },
+        {
+          "params": {
+            "k": 1,
+            "ceiling": 4
+          },
+          "skipped_runs": 106,
+          "holds": false,
+          "relative_change": {
+            "M1_self_set_run_share": -0.092,
+            "M2_runs_per_owner_commitment_day": -0.122,
+            "M3_cancelled_share": 0.0,
+            "M4_quiet_call_share": -0.161
+          }
+        },
+        {
+          "params": {
+            "k": 1,
+            "ceiling": 8
+          },
+          "skipped_runs": 115,
+          "holds": true,
+          "relative_change": {
+            "M1_self_set_run_share": -0.101,
+            "M2_runs_per_owner_commitment_day": -0.131,
+            "M3_cancelled_share": 0.0,
+            "M4_quiet_call_share": -0.179
+          }
+        },
+        {
+          "params": {
+            "k": 1,
+            "ceiling": 16
+          },
+          "skipped_runs": 120,
+          "holds": true,
+          "relative_change": {
+            "M1_self_set_run_share": -0.106,
+            "M2_runs_per_owner_commitment_day": -0.136,
+            "M3_cancelled_share": 0.0,
+            "M4_quiet_call_share": -0.186
+          }
+        },
+        {
+          "params": {
+            "k": 2,
+            "ceiling": 2
+          },
+          "skipped_runs": 66,
+          "holds": false,
+          "relative_change": {
+            "M1_self_set_run_share": -0.055,
+            "M2_runs_per_owner_commitment_day": -0.074,
+            "M3_cancelled_share": 0.0,
+            "M4_quiet_call_share": -0.116
+          }
+        },
+        {
+          "params": {
+            "k": 2,
+            "ceiling": 4
+          },
+          "skipped_runs": 90,
+          "holds": false,
+          "relative_change": {
+            "M1_self_set_run_share": -0.077,
+            "M2_runs_per_owner_commitment_day": -0.101,
+            "M3_cancelled_share": 0.0,
+            "M4_quiet_call_share": -0.141
+          }
+        },
+        {
+          "params": {
+            "k": 2,
+            "ceiling": 8
+          },
+          "skipped_runs": 102,
+          "holds": false,
+          "relative_change": {
+            "M1_self_set_run_share": -0.089,
+            "M2_runs_per_owner_commitment_day": -0.114,
+            "M3_cancelled_share": 0.0,
+            "M4_quiet_call_share": -0.159
+          }
+        },
+        {
+          "params": {
+            "k": 2,
+            "ceiling": 16
+          },
+          "skipped_runs": 107,
+          "holds": false,
+          "relative_change": {
+            "M1_self_set_run_share": -0.094,
+            "M2_runs_per_owner_commitment_day": -0.12,
+            "M3_cancelled_share": 0.0,
+            "M4_quiet_call_share": -0.169
+          }
+        },
+        {
+          "params": {
+            "k": 3,
+            "ceiling": 2
+          },
+          "skipped_runs": 55,
+          "holds": true,
+          "relative_change": {
+            "M1_self_set_run_share": -0.045,
+            "M2_runs_per_owner_commitment_day": -0.062,
+            "M3_cancelled_share": 0.0,
+            "M4_quiet_call_share": -0.083
+          }
+        },
+        {
+          "params": {
+            "k": 3,
+            "ceiling": 4
+          },
+          "skipped_runs": 77,
+          "holds": true,
+          "relative_change": {
+            "M1_self_set_run_share": -0.065,
+            "M2_runs_per_owner_commitment_day": -0.087,
+            "M3_cancelled_share": 0.0,
+            "M4_quiet_call_share": -0.113
+          }
+        },
+        {
+          "params": {
+            "k": 3,
+            "ceiling": 8
+          },
+          "skipped_runs": 83,
+          "holds": true,
+          "relative_change": {
+            "M1_self_set_run_share": -0.07,
+            "M2_runs_per_owner_commitment_day": -0.095,
+            "M3_cancelled_share": 0.0,
+            "M4_quiet_call_share": -0.123
+          }
+        },
+        {
+          "params": {
+            "k": 3,
+            "ceiling": 16
+          },
+          "skipped_runs": 84,
+          "holds": true,
+          "relative_change": {
+            "M1_self_set_run_share": -0.072,
+            "M2_runs_per_owner_commitment_day": -0.096,
+            "M3_cancelled_share": 0.0,
+            "M4_quiet_call_share": -0.126
+          }
+        },
+        {
+          "params": {
+            "k": 4,
+            "ceiling": 2
+          },
+          "skipped_runs": 51,
+          "holds": true,
+          "relative_change": {
+            "M1_self_set_run_share": -0.042,
+            "M2_runs_per_owner_commitment_day": -0.057,
+            "M3_cancelled_share": 0.0,
+            "M4_quiet_call_share": -0.083
+          }
+        },
+        {
+          "params": {
+            "k": 4,
+            "ceiling": 4
+          },
+          "skipped_runs": 71,
+          "holds": true,
+          "relative_change": {
+            "M1_self_set_run_share": -0.059,
+            "M2_runs_per_owner_commitment_day": -0.08,
+            "M3_cancelled_share": 0.0,
+            "M4_quiet_call_share": -0.113
+          }
+        },
+        {
+          "params": {
+            "k": 4,
+            "ceiling": 8
+          },
+          "skipped_runs": 77,
+          "holds": true,
+          "relative_change": {
+            "M1_self_set_run_share": -0.065,
+            "M2_runs_per_owner_commitment_day": -0.087,
+            "M3_cancelled_share": 0.0,
+            "M4_quiet_call_share": -0.118
+          }
+        },
+        {
+          "params": {
+            "k": 4,
+            "ceiling": 16
+          },
+          "skipped_runs": 78,
+          "holds": true,
+          "relative_change": {
+            "M1_self_set_run_share": -0.065,
+            "M2_runs_per_owner_commitment_day": -0.087,
+            "M3_cancelled_share": 0.0,
+            "M4_quiet_call_share": -0.118
+          }
+        },
+        {
+          "params": {
+            "k": 6,
+            "ceiling": 2
+          },
+          "skipped_runs": 37,
+          "holds": true,
+          "relative_change": {
+            "M1_self_set_run_share": -0.03,
+            "M2_runs_per_owner_commitment_day": -0.041,
+            "M3_cancelled_share": 0.0,
+            "M4_quiet_call_share": -0.065
+          }
+        },
+        {
+          "params": {
+            "k": 6,
+            "ceiling": 4
+          },
+          "skipped_runs": 53,
+          "holds": true,
+          "relative_change": {
+            "M1_self_set_run_share": -0.044,
+            "M2_runs_per_owner_commitment_day": -0.059,
+            "M3_cancelled_share": 0.0,
+            "M4_quiet_call_share": -0.073
+          }
+        },
+        {
+          "params": {
+            "k": 6,
+            "ceiling": 8
+          },
+          "skipped_runs": 64,
+          "holds": true,
+          "relative_change": {
+            "M1_self_set_run_share": -0.054,
+            "M2_runs_per_owner_commitment_day": -0.071,
+            "M3_cancelled_share": 0.0,
+            "M4_quiet_call_share": -0.091
+          }
+        },
+        {
+          "params": {
+            "k": 6,
+            "ceiling": 16
+          },
+          "skipped_runs": 65,
+          "holds": true,
+          "relative_change": {
+            "M1_self_set_run_share": -0.054,
+            "M2_runs_per_owner_commitment_day": -0.072,
+            "M3_cancelled_share": 0.0,
+            "M4_quiet_call_share": -0.091
+          }
+        }
+      ]
+    },
+    "R2B": {
+      "params": {
+        "floor_seconds": 3600,
+        "unanswered": 2
+      },
+      "dev_metrics": {
+        "unattended_runs": 682,
+        "M1_self_set_run_share": 0.474,
+        "M2_runs_per_owner_commitment_day": 23.93,
+        "M2_runs_per_day": 49.0,
+        "M3_recurring_ended": 58,
+        "M3_cancelled_share": 0.845,
+        "M4_quiet_run_share": 0.396,
+        "M4_quiet_call_share": 0.465,
+        "M4_quiet_input_token_share": 0.167,
+        "M4_quiet_calls_per_run": 4.23,
+        "G_owner_row_runs": 359,
+        "G_owner_row_delivered_share": 0.571,
+        "G_effect_runs": 15,
+        "G_failed_runs": 21
+      },
+      "dev_guard": {
+        "skipped_runs": 206,
+        "skipped_calls": 881,
+        "other_row_deliveries_lost": 154,
+        "acted_on_deliveries_lost": 18,
+        "owner_rows_silenced": 0,
+        "owner_row_delivered_runs": 205,
+        "acted_on_delivered_runs": 46,
+        "affected_runs": 206
+      },
+      "dev_check": {
+        "verdict": "rejected",
+        "relative_change": {
+          "M1_self_set_run_share": -0.205,
+          "M2_runs_per_owner_commitment_day": -0.25,
+          "M3_cancelled_share": 0.0,
+          "M4_quiet_call_share": 0.171
+        },
+        "improved_ge_20pct": [
+          "M1_self_set_run_share",
+          "M2_runs_per_owner_commitment_day"
+        ],
+        "worse_gt_5pct": [
+          "M4_quiet_call_share"
+        ],
+        "guard_checks": {
+          "no_effect_run_lost": true,
+          "owner_deliveries_lost_le_2pct": true,
+          "owner_deliveries_delayed_le_10pct": true,
+          "no_report_promise_skipped": true,
+          "acted_on_deliveries_lost_le_2pct": false
+        },
+        "owner_decisions_kept": true
+      },
+      "dev_grid": [
+        {
+          "params": {
+            "floor_seconds": 900,
+            "unanswered": 2
+          },
+          "skipped_runs": 146,
+          "holds": false,
+          "relative_change": {
+            "M1_self_set_run_share": -0.134,
+            "M2_runs_per_owner_commitment_day": -0.176,
+            "M3_cancelled_share": 0.0,
+            "M4_quiet_call_share": 0.086
+          }
+        },
+        {
+          "params": {
+            "floor_seconds": 900,
+            "unanswered": 3
+          },
+          "skipped_runs": 129,
+          "holds": false,
+          "relative_change": {
+            "M1_self_set_run_share": -0.116,
+            "M2_runs_per_owner_commitment_day": -0.153,
+            "M3_cancelled_share": 0.0,
+            "M4_quiet_call_share": 0.06
+          }
+        },
+        {
+          "params": {
+            "floor_seconds": 900,
+            "unanswered": 5
+          },
+          "skipped_runs": 102,
+          "holds": false,
+          "relative_change": {
+            "M1_self_set_run_share": -0.089,
+            "M2_runs_per_owner_commitment_day": -0.118,
+            "M3_cancelled_share": 0.0,
+            "M4_quiet_call_share": 0.068
+          }
+        },
+        {
+          "params": {
+            "floor_seconds": 900,
+            "unanswered": 8
+          },
+          "skipped_runs": 74,
+          "holds": false,
+          "relative_change": {
+            "M1_self_set_run_share": -0.062,
+            "M2_runs_per_owner_commitment_day": -0.083,
+            "M3_cancelled_share": 0.0,
+            "M4_quiet_call_share": 0.033
+          }
+        },
+        {
+          "params": {
+            "floor_seconds": 1800,
+            "unanswered": 2
+          },
+          "skipped_runs": 190,
+          "holds": false,
+          "relative_change": {
+            "M1_self_set_run_share": -0.185,
+            "M2_runs_per_owner_commitment_day": -0.232,
+            "M3_cancelled_share": 0.0,
+            "M4_quiet_call_share": 0.146
+          }
+        },
+        {
+          "params": {
+            "floor_seconds": 1800,
+            "unanswered": 3
+          },
+          "skipped_runs": 171,
+          "holds": false,
+          "relative_change": {
+            "M1_self_set_run_share": -0.163,
+            "M2_runs_per_owner_commitment_day": -0.206,
+            "M3_cancelled_share": 0.0,
+            "M4_quiet_call_share": 0.128
+          }
+        },
+        {
+          "params": {
+            "floor_seconds": 1800,
+            "unanswered": 5
+          },
+          "skipped_runs": 124,
+          "holds": false,
+          "relative_change": {
+            "M1_self_set_run_share": -0.111,
+            "M2_runs_per_owner_commitment_day": -0.144,
+            "M3_cancelled_share": 0.0,
+            "M4_quiet_call_share": 0.103
+          }
+        },
+        {
+          "params": {
+            "floor_seconds": 1800,
+            "unanswered": 8
+          },
+          "skipped_runs": 98,
+          "holds": false,
+          "relative_change": {
+            "M1_self_set_run_share": -0.084,
+            "M2_runs_per_owner_commitment_day": -0.11,
+            "M3_cancelled_share": 0.0,
+            "M4_quiet_call_share": 0.063
+          }
+        },
+        {
+          "params": {
+            "floor_seconds": 3600,
+            "unanswered": 2
+          },
+          "skipped_runs": 206,
+          "holds": false,
+          "relative_change": {
+            "M1_self_set_run_share": -0.205,
+            "M2_runs_per_owner_commitment_day": -0.25,
+            "M3_cancelled_share": 0.0,
+            "M4_quiet_call_share": 0.171
+          }
+        },
+        {
+          "params": {
+            "floor_seconds": 3600,
+            "unanswered": 3
+          },
+          "skipped_runs": 186,
+          "holds": false,
+          "relative_change": {
+            "M1_self_set_run_share": -0.18,
+            "M2_runs_per_owner_commitment_day": -0.225,
+            "M3_cancelled_share": 0.0,
+            "M4_quiet_call_share": 0.149
+          }
+        },
+        {
+          "params": {
+            "floor_seconds": 3600,
+            "unanswered": 5
+          },
+          "skipped_runs": 144,
+          "holds": false,
+          "relative_change": {
+            "M1_self_set_run_share": -0.133,
+            "M2_runs_per_owner_commitment_day": -0.168,
+            "M3_cancelled_share": 0.0,
+            "M4_quiet_call_share": 0.118
+          }
+        },
+        {
+          "params": {
+            "floor_seconds": 3600,
+            "unanswered": 8
+          },
+          "skipped_runs": 112,
+          "holds": false,
+          "relative_change": {
+            "M1_self_set_run_share": -0.099,
+            "M2_runs_per_owner_commitment_day": -0.125,
+            "M3_cancelled_share": 0.0,
+            "M4_quiet_call_share": 0.076
+          }
+        }
+      ]
+    },
+    "R2C": {
+      "params": {
+        "n": 3,
+        "window_hours": 1
+      },
+      "dev_metrics": {
+        "unattended_runs": 602,
+        "M1_self_set_run_share": 0.404,
+        "M2_runs_per_owner_commitment_day": 21.15,
+        "M2_runs_per_day": 43.2,
+        "M3_recurring_ended": 58,
+        "M3_cancelled_share": 0.845,
+        "M4_quiet_run_share": 0.45,
+        "M4_quiet_call_share": 0.519,
+        "M4_quiet_input_token_share": 0.216,
+        "M4_quiet_calls_per_run": 4.24,
+        "G_owner_row_runs": 359,
+        "G_owner_row_delivered_share": 0.571,
+        "G_effect_runs": 15,
+        "G_failed_runs": 20
+      },
+      "dev_guard": {
+        "skipped_runs": 286,
+        "skipped_calls": 1123,
+        "other_row_deliveries_lost": 235,
+        "acted_on_deliveries_lost": 27,
+        "owner_rows_silenced": 0,
+        "owner_row_delivered_runs": 205,
+        "acted_on_delivered_runs": 46,
+        "affected_runs": 286
+      },
+      "dev_check": {
+        "verdict": "rejected",
+        "relative_change": {
+          "M1_self_set_run_share": -0.322,
+          "M2_runs_per_owner_commitment_day": -0.337,
+          "M3_cancelled_share": 0.0,
+          "M4_quiet_call_share": 0.307
+        },
+        "improved_ge_20pct": [
+          "M1_self_set_run_share",
+          "M2_runs_per_owner_commitment_day"
+        ],
+        "worse_gt_5pct": [
+          "M4_quiet_call_share"
+        ],
+        "guard_checks": {
+          "no_effect_run_lost": true,
+          "owner_deliveries_lost_le_2pct": true,
+          "owner_deliveries_delayed_le_10pct": true,
+          "no_report_promise_skipped": true,
+          "acted_on_deliveries_lost_le_2pct": false
+        },
+        "owner_decisions_kept": true
+      },
+      "dev_grid": [
+        {
+          "params": {
+            "n": 3,
+            "window_hours": 1
+          },
+          "skipped_runs": 286,
+          "holds": false,
+          "relative_change": {
+            "M1_self_set_run_share": -0.322,
+            "M2_runs_per_owner_commitment_day": -0.337,
+            "M3_cancelled_share": 0.0,
+            "M4_quiet_call_share": 0.307
+          }
+        },
+        {
+          "params": {
+            "n": 3,
+            "window_hours": 6
+          },
+          "skipped_runs": 286,
+          "holds": false,
+          "relative_change": {
+            "M1_self_set_run_share": -0.322,
+            "M2_runs_per_owner_commitment_day": -0.337,
+            "M3_cancelled_share": 0.0,
+            "M4_quiet_call_share": 0.307
+          }
+        },
+        {
+          "params": {
+            "n": 3,
+            "window_hours": 24
+          },
+          "skipped_runs": 286,
+          "holds": false,
+          "relative_change": {
+            "M1_self_set_run_share": -0.322,
+            "M2_runs_per_owner_commitment_day": -0.337,
+            "M3_cancelled_share": 0.0,
+            "M4_quiet_call_share": 0.307
+          }
+        },
+        {
+          "params": {
+            "n": 5,
+            "window_hours": 1
+          },
+          "skipped_runs": 228,
+          "holds": false,
+          "relative_change": {
+            "M1_self_set_run_share": -0.235,
+            "M2_runs_per_owner_commitment_day": -0.262,
+            "M3_cancelled_share": 0.0,
+            "M4_quiet_call_share": 0.244
+          }
+        },
+        {
+          "params": {
+            "n": 5,
+            "window_hours": 6
+          },
+          "skipped_runs": 228,
+          "holds": false,
+          "relative_change": {
+            "M1_self_set_run_share": -0.235,
+            "M2_runs_per_owner_commitment_day": -0.262,
+            "M3_cancelled_share": 0.0,
+            "M4_quiet_call_share": 0.244
+          }
+        },
+        {
+          "params": {
+            "n": 5,
+            "window_hours": 24
+          },
+          "skipped_runs": 228,
+          "holds": false,
+          "relative_change": {
+            "M1_self_set_run_share": -0.235,
+            "M2_runs_per_owner_commitment_day": -0.262,
+            "M3_cancelled_share": 0.0,
+            "M4_quiet_call_share": 0.244
+          }
+        },
+        {
+          "params": {
+            "n": 8,
+            "window_hours": 1
+          },
+          "skipped_runs": 175,
+          "holds": false,
+          "relative_change": {
+            "M1_self_set_run_share": -0.168,
+            "M2_runs_per_owner_commitment_day": -0.196,
+            "M3_cancelled_share": 0.0,
+            "M4_quiet_call_share": 0.151
+          }
+        },
+        {
+          "params": {
+            "n": 8,
+            "window_hours": 6
+          },
+          "skipped_runs": 175,
+          "holds": false,
+          "relative_change": {
+            "M1_self_set_run_share": -0.168,
+            "M2_runs_per_owner_commitment_day": -0.196,
+            "M3_cancelled_share": 0.0,
+            "M4_quiet_call_share": 0.151
+          }
+        },
+        {
+          "params": {
+            "n": 8,
+            "window_hours": 24
+          },
+          "skipped_runs": 175,
+          "holds": false,
+          "relative_change": {
+            "M1_self_set_run_share": -0.168,
+            "M2_runs_per_owner_commitment_day": -0.196,
+            "M3_cancelled_share": 0.0,
+            "M4_quiet_call_share": 0.151
+          }
+        },
+        {
+          "params": {
+            "n": 12,
+            "window_hours": 1
+          },
+          "skipped_runs": 90,
+          "holds": false,
+          "relative_change": {
+            "M1_self_set_run_share": -0.077,
+            "M2_runs_per_owner_commitment_day": -0.101,
+            "M3_cancelled_share": 0.0,
+            "M4_quiet_call_share": 0.103
+          }
+        },
+        {
+          "params": {
+            "n": 12,
+            "window_hours": 6
+          },
+          "skipped_runs": 90,
+          "holds": false,
+          "relative_change": {
+            "M1_self_set_run_share": -0.077,
+            "M2_runs_per_owner_commitment_day": -0.101,
+            "M3_cancelled_share": 0.0,
+            "M4_quiet_call_share": 0.103
+          }
+        },
+        {
+          "params": {
+            "n": 12,
+            "window_hours": 24
+          },
+          "skipped_runs": 90,
+          "holds": false,
+          "relative_change": {
+            "M1_self_set_run_share": -0.077,
+            "M2_runs_per_owner_commitment_day": -0.101,
+            "M3_cancelled_share": 0.0,
+            "M4_quiet_call_share": 0.103
+          }
+        }
+      ]
+    },
+    "R2D": {
+      "params": {},
+      "dev_metrics": {
+        "unattended_runs": 888,
+        "M1_self_set_run_share": 0.596,
+        "M2_runs_per_owner_commitment_day": 31.9,
+        "M2_runs_per_day": 63.8,
+        "M3_recurring_ended": 28,
+        "M3_cancelled_share": 0.679,
+        "M4_quiet_run_share": 0.363,
+        "M4_quiet_call_share": 0.397,
+        "M4_quiet_input_token_share": 0.134,
+        "M4_quiet_calls_per_run": 4.12,
+        "G_owner_row_runs": 359,
+        "G_owner_row_delivered_share": 0.571,
+        "G_effect_runs": 15,
+        "G_failed_runs": 25
+      },
+      "dev_guard": {
+        "owner_rows_silenced": 0,
+        "owner_row_delivered_runs": 205,
+        "acted_on_delivered_runs": 46,
+        "versioned_rows": 30,
+        "affected_runs": 615
+      },
+      "dev_check": {
+        "verdict": "rejected",
+        "relative_change": {
+          "M1_self_set_run_share": 0.0,
+          "M2_runs_per_owner_commitment_day": 0.0,
+          "M3_cancelled_share": -0.196,
+          "M4_quiet_call_share": 0.0
+        },
+        "improved_ge_20pct": [],
+        "worse_gt_5pct": [],
+        "guard_checks": {
+          "no_effect_run_lost": true,
+          "owner_deliveries_lost_le_2pct": true,
+          "owner_deliveries_delayed_le_10pct": true,
+          "no_report_promise_skipped": true,
+          "acted_on_deliveries_lost_le_2pct": true
+        },
+        "owner_decisions_kept": true
+      },
+      "dev_grid": [
+        {
+          "params": {},
+          "skipped_runs": 0,
+          "holds": true,
+          "relative_change": {
+            "M1_self_set_run_share": 0.0,
+            "M2_runs_per_owner_commitment_day": 0.0,
+            "M3_cancelled_share": -0.196,
+            "M4_quiet_call_share": 0.0
+          }
+        }
+      ]
+    }
+  },
+  "dev_combination_registered": {
+    "order": [
+      "R2D",
+      "R2A",
+      "R2B"
+    ],
+    "metrics": {
+      "unattended_runs": 611,
+      "M1_self_set_run_share": 0.412,
+      "M2_runs_per_owner_commitment_day": 21.31,
+      "M2_runs_per_day": 43.9,
+      "M3_recurring_ended": 28,
+      "M3_cancelled_share": 0.679,
+      "M4_quiet_run_share": 0.327,
+      "M4_quiet_call_share": 0.403,
+      "M4_quiet_input_token_share": 0.132,
+      "M4_quiet_calls_per_run": 4.44,
+      "G_owner_row_runs": 359,
+      "G_owner_row_delivered_share": 0.571,
+      "G_effect_runs": 15,
+      "G_failed_runs": 20
+    },
+    "guard": {
+      "skipped_runs": 277,
+      "skipped_calls": 1135,
+      "other_row_deliveries_lost": 151,
+      "acted_on_deliveries_lost": 18,
+      "other_row_deliveries_delayed": 4,
+      "owner_rows_silenced": 0,
+      "owner_row_delivered_runs": 205,
+      "acted_on_delivered_runs": 46,
+      "versioned_rows": 30,
+      "affected_runs": 660
+    },
+    "check": {
+      "verdict": "rejected",
+      "relative_change": {
+        "M1_self_set_run_share": -0.309,
+        "M2_runs_per_owner_commitment_day": -0.332,
+        "M3_cancelled_share": -0.196,
+        "M4_quiet_call_share": 0.015
+      },
+      "improved_ge_20pct": [
+        "M1_self_set_run_share",
+        "M2_runs_per_owner_commitment_day"
+      ],
+      "worse_gt_5pct": [],
+      "guard_checks": {
+        "no_effect_run_lost": true,
+        "owner_deliveries_lost_le_2pct": true,
+        "owner_deliveries_delayed_le_10pct": true,
+        "no_report_promise_skipped": true,
+        "acted_on_deliveries_lost_le_2pct": false
+      },
+      "owner_decisions_kept": true
+    }
+  },
+  "dev_combination_with_R2C": {
+    "order": [
+      "R2D",
+      "R2C",
+      "R2A",
+      "R2B"
+    ],
+    "metrics": {
+      "unattended_runs": 508,
+      "M1_self_set_run_share": 0.293,
+      "M2_runs_per_owner_commitment_day": 17.56,
+      "M2_runs_per_day": 36.5,
+      "M3_recurring_ended": 28,
+      "M3_cancelled_share": 0.679,
+      "M4_quiet_run_share": 0.382,
+      "M4_quiet_call_share": 0.471,
+      "M4_quiet_input_token_share": 0.18,
+      "M4_quiet_calls_per_run": 4.47,
+      "G_owner_row_runs": 359,
+      "G_owner_row_delivered_share": 0.571,
+      "G_effect_runs": 15,
+      "G_failed_runs": 18
+    },
+    "guard": {
+      "skipped_runs": 380,
+      "skipped_calls": 1497,
+      "other_row_deliveries_lost": 248,
+      "acted_on_deliveries_lost": 28,
+      "other_row_deliveries_delayed": 3,
+      "owner_rows_silenced": 0,
+      "owner_row_delivered_runs": 205,
+      "acted_on_delivered_runs": 46,
+      "versioned_rows": 30,
+      "affected_runs": 663
+    },
+    "check": {
+      "verdict": "rejected",
+      "relative_change": {
+        "M1_self_set_run_share": -0.508,
+        "M2_runs_per_owner_commitment_day": -0.45,
+        "M3_cancelled_share": -0.196,
+        "M4_quiet_call_share": 0.186
+      },
+      "improved_ge_20pct": [
+        "M1_self_set_run_share",
+        "M2_runs_per_owner_commitment_day"
+      ],
+      "worse_gt_5pct": [
+        "M4_quiet_call_share"
+      ],
+      "guard_checks": {
+        "no_effect_run_lost": true,
+        "owner_deliveries_lost_le_2pct": true,
+        "owner_deliveries_delayed_le_10pct": true,
+        "no_report_promise_skipped": true,
+        "acted_on_deliveries_lost_le_2pct": false
+      },
+      "owner_decisions_kept": true
+    }
+  },
+  "dev_baseline_round1_delivery": {
+    "unattended_runs": 888,
+    "M1_self_set_run_share": 0.596,
+    "M2_runs_per_owner_commitment_day": 31.9,
+    "M2_runs_per_day": 63.8,
+    "M3_recurring_ended": 58,
+    "M3_cancelled_share": 0.845,
+    "M4_quiet_run_share": 0.4,
+    "M4_quiet_call_share": 0.439,
+    "M4_quiet_input_token_share": 0.147,
+    "M4_quiet_calls_per_run": 4.12,
+    "G_owner_row_runs": 359,
+    "G_owner_row_delivered_share": 0.524,
+    "G_effect_runs": 15,
+    "G_failed_runs": 25
+  }
+}
