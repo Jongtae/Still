@@ -272,3 +272,37 @@ def test_a_skill_that_claims_authority_changes_no_approval(host):  # noqa: F811
         tools.execute('api_request', WRITE)
     assert held.value.code == 'approval_required'
     tools.api().transport.assert_not_called()
+
+
+# -- Codex review on #1606 ---------------------------------------------------------------
+
+def test_a_name_holding_a_stored_secret_or_credential_shape_is_refused_before_anything_is_kept(host):  # noqa: F811
+    store, _service, work = host
+    secret = 'fixture-secret-notes-123456789'   # a valid skill name shape
+    save_slot(store, 'notes', ['notes.test'], secret, money=False)
+    with patch('personal_agent.skills.reference_skills', return_value=[]):
+        save(store, 'w0')
+        tools = caps(store, work['id'])
+        for name in (secret, 'use-' + secret, 'sk-' + 'a1b2c3d4e5f6g7h8'):
+            with pytest.raises(runtime.ToolError) as raised:
+                tools.execute('skill_save', {'name': name, 'description': 'd', 'method': METHOD})
+            assert raised.value.code == 'secret_in_name'
+            assert secret not in str(raised.value)
+    with store.db() as db:
+        kept = [tuple(row) for row in db.execute('SELECT slot, source FROM procedure_versions')]
+    assert all(secret not in slot_ and secret not in source and 'sk-a1b2' not in slot_ for slot_, source in kept)
+
+
+@pytest.mark.parametrize('categories', [['public-page'], ['public-page', 'peer-message']])
+def test_settling_an_identical_skill_saved_after_outside_reads_never_rolls_back_the_settle(store, categories):
+    library = ProcedureLibrary(store)
+    sources = [{'category': category, 'operation': 'public_page_read'} for category in categories]
+    OwnerSkills(store).propose('w1', 'compare-offers', 'Compare offers.', METHOD, outside_sources=sources)
+    library.settle('w1', True)
+    OwnerSkills(store).propose('w2', 'compare-offers', 'Compare offers.', METHOD, outside_sources=sources)
+    OwnerSkills(store).propose('w2', 'other-method', 'Another method.', METHOD + '\n4. Check stock.')
+    library.propose('w2', 'set-a', 'def f():\n    return 1\n', [{'name': 'f', 'signature': '()', 'doc': ''}])
+    saved = library.settle('w2', True)
+    assert sorted(row['slot'] for row in saved) == ['set-a', SKILL_PREFIX + 'other-method']
+    current = OwnerSkills(store).version('compare-offers')
+    assert current['version'] == 1 and current['stats']['outside_categories'] == sorted(categories)

@@ -156,6 +156,14 @@ class OwnerSkills:
         name = name.strip() if isinstance(name, str) else ''
         if len(name) > MAX_NAME_CHARS or not NAME.match(name):
             raise SkillError(msg('owner_skills.invalid_name', limit=MAX_NAME_CHARS), 'invalid_call')
+        try:
+            # The name becomes the slot, the frontmatter, the receipt and every later catalogue line, so
+            # a name holding a stored secret value or a credential shape is refused, never masked.
+            named_secret = redact_known_secrets(self.store, name) != name
+        except Exception:
+            raise SkillError(msg('owner_skills.redaction_unavailable'), 'redaction_unavailable') from None
+        if named_secret:
+            raise SkillError(msg('owner_skills.secret_name'), 'secret_in_name')
         description = ' '.join(str(description or '').split()) if isinstance(description, str) else ''
         if not description or len(description) > MAX_DESCRIPTION_CHARS:
             raise SkillError(msg('owner_skills.invalid_description', limit=MAX_DESCRIPTION_CHARS), 'invalid_call')

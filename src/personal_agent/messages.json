@@ -13623,5 +13623,11 @@
   "en": "Switch your skill '{name}' back on.",
   "ja": "あなたのスキル「{name}」を再びオンにします。",
   "zh": "重新开启你的技能“{name}”。"
+ },
+ "owner_skills.secret_name": {
+  "ko": "스킬 이름에 저장된 비밀값이나 키 모양의 글자가 들어 있어 저장하지 않았어요. 방법을 설명하는 다른 이름으로 다시 저장하세요.",
+  "en": "Not saved: the skill name contains a stored secret value or a credential-shaped string. Save it again under another name that describes the method.",
+  "ja": "スキル名に保存済みの秘密の値やキーの形をした文字列が含まれているため、保存しませんでした。方法を表す別の名前で保存し直してください。",
+  "zh": "没有保存：技能名称中含有已保存的机密值或类似密钥的字符串。请换一个描述该方法的名称重新保存。"
  }
 }

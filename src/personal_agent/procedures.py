@@ -77,6 +77,12 @@ def add_counts(previous, done, failed):
     return [ok, bad, streak] if streak else [ok, bad]
 
 
+def is_counts(value):
+    """#1600: whether a stats value is a function's call counts (``[succeeded, failed]`` and an optional streak)."""
+    return (isinstance(value, list) and 2 <= len(value) <= 3
+            and all(isinstance(item, int) and not isinstance(item, bool) for item in value))
+
+
 def module_name(slot):
     """The importable module name of one secret set's library: ``lib_<set>``."""
     return 'lib_' + re.sub(r'[^a-z0-9]', '_', str(slot).lower())
@@ -241,7 +247,7 @@ class ProcedureLibrary:
                 if current is not None and current['digest'] == candidate['digest']:
                     stats = current['stats']
                     for name, counts in candidate['stats'].items():
-                        if not isinstance(counts, list):   # #1600: metadata, not call counts
+                        if not is_counts(counts):   # #1600: provenance metadata, not call counts
                             continue
                         stats[name] = add_counts(stats.get(name), counts[0], counts[1])
                     db.execute('UPDATE procedure_versions SET stats_json=? WHERE id=?', (json.dumps(stats, sort_keys=True), current['id']))
