@@ -564,6 +564,17 @@ class C_RetryContinuity(PresenceEval):
 # G. long research -> selective semantic progress, not scheduler narration
 # =============================================================================
 class G_LongResearch(PresenceEval):
+    def setUp(self):
+        # #1593: the draft surface, which Telegram itself no longer declares.
+        from personal_agent.conversation_surface import SurfaceCapabilities
+        from personal_agent.telegram_surface import TelegramSurface
+        from unittest import mock
+        drafts = mock.patch.object(TelegramSurface, 'capabilities', SurfaceCapabilities(
+            reactions=True, typing=True, live_drafts=True, buttons=True, native_stop=True, action_approvals=True))
+        drafts.start()
+        self.addCleanup(drafts.stop)
+        super().setUp()
+
     def research_turn(self, text, net, reply, think=None):
         self.connect_model()
         self.service.local_tools = net

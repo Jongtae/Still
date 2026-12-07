@@ -80,9 +80,11 @@ class TelegramSurface(ConversationSurface):
 
     name = 'telegram'
     channel_prefix = 'telegram:'
-    #: Telegram shows every optional presence: a reaction on the owner's message, ``typing…``, the
-    #: thinking draft (``sendRichMessageDraft`` / ``sendMessageDraft``) with its Stop, and inline buttons.
-    capabilities = SurfaceCapabilities(reactions=True, typing=True, live_drafts=True, buttons=True, native_stop=True,
+    #: Telegram shows a reaction on the owner's message, ``typing…`` and inline buttons.  #1593 (owner
+    #: decision 2026-12-07): no live draft while Work runs.  Telegram clients hold or block the owner's
+    #: own send while a bot draft is up (intended behavior, bugs.telegram.org/c/62189), so a long Work kept
+    #: the owner's messages on the clock icon.  The draft's Stop goes with it; a message still stops Work.
+    capabilities = SurfaceCapabilities(reactions=True, typing=True, live_drafts=False, buttons=True, native_stop=False,
                                        action_approvals=True)
 
     #: The Bot API client method behind each presence action.

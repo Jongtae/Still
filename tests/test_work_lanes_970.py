@@ -15,7 +15,7 @@ from personal_agent.messages import msg
 from personal_agent.providers import ModelAdapter
 from personal_agent.quickstart_service import AgentService, LANE_COMMAND, LANE_WORK
 from personal_agent.quickstart_store import QuickStore
-from test_telegram_native_presence import NativePresenceTestCase, WAIT_DRAFT, RECEIVED_REACTION
+from test_telegram_native_presence import NativePresenceTestCase, WAIT_CHAT_ACTION, WAIT_DRAFT, RECEIVED_REACTION
 from personal_agent.decision import SelectionDecision, fixture_confidence
 
 
@@ -249,6 +249,13 @@ class LaneHeldWorks(Lanes):
 
 
 class WaitingOwnerWork(NativePresenceTestCase):
+    def assert_waiting_shown_as_typing(self, job_id):
+        """#1593: Telegram shows a waiting owner Work as ``typing…`` only; no bot draft holds the owner's sends."""
+        self.assertIn(WAIT_CHAT_ACTION, self.service.presence[job_id].shown)
+        self.assertNotIn(WAIT_DRAFT, self.service.presence[job_id].shown)
+        self.assertIn('sendChatAction', self.methods(), 'the wait reached Telegram as typing')
+        self.assertEqual(self.draft_methods(), [], 'no live draft while the Work waits')
+
     def test_owner_work_judged_wait_shows_native_waiting_state_while_queued(self):
         self.service.steer_spawn = lambda target: target()
         self.service.use_decision_engine(FixtureDecisionEngine(choose=lambda context, candidates, question:
@@ -259,7 +266,7 @@ class WaitingOwnerWork(NativePresenceTestCase):
         self.assertIs(self.service._claim_queued_work(), False)
         self.assertIn(queued, self.service.acknowledge_long_work(now=self.store.job(queued)['created'] + 10))
         self.assertEqual(self.store.job(queued)['status'], 'queued')
-        self.assertIn(WAIT_DRAFT, self.service.presence[queued].shown)
+        self.assert_waiting_shown_as_typing(queued)
         self.assertTrue(any(body['message_id'] == source and body['reaction'][0]['emoji'] == RECEIVED_REACTION
                             for body in self.reactions()))
         self.assertEqual(self.sends(), [], 'waiting creates no durable reply')
@@ -274,7 +281,7 @@ class WaitingOwnerWork(NativePresenceTestCase):
         self.assertIs(self.service._claim_queued_work(), False)
         self.service.acknowledge_long_work(now=self.store.job(queued)['created'] + 10)
         self.assertEqual(self.store.job(queued)['status'], 'queued')
-        self.assertIn(WAIT_DRAFT, self.service.presence[queued].shown)
+        self.assert_waiting_shown_as_typing(queued)
 
 
 class StoreContention(unittest.TestCase):
