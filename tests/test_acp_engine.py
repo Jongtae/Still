@@ -92,6 +92,8 @@ class AcpEngineWork(unittest.TestCase):
         # The turn's own empty home; only the path of the login file is handed over.
         [started] = self.events('start')
         self.assertEqual(started['argv'], ['agent', '--no-leader', 'stdio'])
+        # #1577: Grok is sent no capability ``_meta``, as before (only an adapter that names its own is).
+        self.assertIsNone(started['client_meta'])
         env = started['env']
         turn_dir = Path(started['cwd'])
         self.assertEqual(turn_dir.parent, self.root / 'turns')

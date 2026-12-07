@@ -13,7 +13,8 @@ messages and the process lifecycle are the official SDK's
   ``reject_always``) is never selected, so no answer outlives the call.  When
   the agent offers no per-call option the request is cancelled, which denies;
 * the client declares no filesystem or terminal capability, so the agent can
-  ask this process for neither;
+  ask this process for neither.  A caller may add the agent's own capability
+  ``_meta`` (#1577: an adapter's typed turn failure), which grants nothing;
 * an agent that ends its turn as ``cancelled`` right after a refused call is
   told once per refusal, up to ``REFUSAL_FOLLOW_UPS`` times, that the call did
   not run, so one refused call does not cost the owner the whole answer;
@@ -372,7 +373,7 @@ async def _end_tree(process, graceful):
 
 
 async def _run(command, args, cwd, env, prompt, servers, decide, auth_method, timeout, stopped, session_meta,
-               idle_timeout, on_tool, session_config=(), mode=None, agent=None):
+               idle_timeout, on_tool, session_config=(), mode=None, agent=None, client_meta=None):
     import acp
     from acp import schema
     if stopped is not None and stopped():
@@ -415,7 +416,10 @@ async def _run(command, args, cwd, env, prompt, servers, decide, auth_method, ti
         client.mode = tuple(mode)
 
     async def converse():
-        initialized = await connection.initialize(protocol_version=PROTOCOL_VERSION)
+        # #1577: only the ``_meta`` the caller names; no filesystem or terminal capability either way.
+        capabilities = (schema.ClientCapabilities(fs=schema.FileSystemCapabilities(read_text_file=False, write_text_file=False),
+                                                  terminal=False, field_meta=dict(client_meta)) if client_meta else None)
+        initialized = await connection.initialize(protocol_version=PROTOCOL_VERSION, client_capabilities=capabilities)
         if agent is not None:
             info = getattr(initialized, 'agent_info', None)
             if (getattr(info, 'name', None), getattr(info, 'version', None)) != tuple(agent):
@@ -516,7 +520,8 @@ async def _run(command, args, cwd, env, prompt, servers, decide, auth_method, ti
 
 
 def run_turn(command, args=(), *, cwd, env, prompt, decide, servers=(), auth_method=None, timeout, stopped=None,
-             session_meta=None, idle_timeout=None, on_tool=None, session_config=(), mode=None, agent=None):
+             session_meta=None, idle_timeout=None, on_tool=None, session_config=(), mode=None, agent=None,
+             client_meta=None):
     """Run one prompt turn with the agent started by ``command`` and return its ``Turn``.
 
     ``decide(call)`` receives ``{'title', 'kind', 'input'}`` for each permission
@@ -533,7 +538,9 @@ def run_turn(command, args=(), *, cwd, env, prompt, decide, servers=(), auth_met
     ``AcpError('mode')`` before any prompt when it is not, and ends the turn
     the same way when the session reports leaving it); ``agent`` the
     ``(name, version)`` the agent must report in ``initialize``
-    (``AcpError('identity')`` otherwise).  Raises ``AcpError`` when no
+    (``AcpError('identity')`` otherwise); ``client_meta`` the ``_meta`` of the
+    client capabilities sent in ``initialize`` (none when not given), passed
+    through as given.  Raises ``AcpError`` when no
     result was produced.  Must not be called from a running event loop.
     """
     if not isinstance(prompt, str) or not prompt:
@@ -541,7 +548,7 @@ def run_turn(command, args=(), *, cwd, env, prompt, decide, servers=(), auth_met
     if not callable(decide):
         raise ValueError('decide')
     return asyncio.run(_run(command, tuple(args), cwd, env, prompt, tuple(servers), decide, auth_method, timeout, stopped,
-                            session_meta, idle_timeout, on_tool, tuple(session_config), mode, agent))
+                            session_meta, idle_timeout, on_tool, tuple(session_config), mode, agent, client_meta))
 
 
 async def _identify(command, args, cwd, env, timeout, stopped):

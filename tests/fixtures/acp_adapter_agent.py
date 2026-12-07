@@ -28,6 +28,31 @@ IDENTITY = {'codex': ('@agentclientprotocol/codex-acp', '2.13.0'),
             'claude-code': ('@agentclientprotocol/claude-agent-acp', '0.114.0')}[FLAVOR]
 EFFORT = 'reasoning_effort' if FLAVOR == 'codex' else 'effort'
 OPTIONS = (('always-allow', 'allow_always'), ('allow-once', 'allow_once'), ('reject-once', 'reject_once'))
+#: #1577: codex-acp 2.13.0's failed-turn kinds (``SESSION_FAILURE_POLICY``): the category and actions of the typed
+#: session failure, and the service message the fixture gives each.  ``usage-limit`` is ``quota_exhausted``.
+FAILURES = {
+    'rate_limited': ('limit', ['retry'], 'Rate limit reached for gpt-fixture. Please try again in 20s.'),
+    'quota_exhausted': ('limit', [], "You've hit your usage limit. Try again at 3:05 PM."),
+    'context_exhausted': ('limit', ['new_session'], 'Your input exceeds the context window of this model.'),
+    'overloaded': ('service', ['retry'], 'Selected model is at capacity. Please try a different model.'),
+    'provider_error': ('service', ['retry'], 'stream error: unexpected status 502 Bad Gateway'),
+    'internal_error': ('service', ['retry', 'new_session'], 'Internal server error.'),
+    'bad_request': ('request', [], 'Invalid request: unsupported parameter.'),
+    'transport_lost': ('connection', ['retry', 'new_session'], 'stream disconnected before completion'),
+}
+
+
+def air_meta(failure):
+    """``_meta.jetbrains.air.sessionFailure``, as codex-acp's ``createSessionFailureMeta`` writes it."""
+    return {'jetbrains': {'air': {'version': 1, 'sessionFailure': failure}}}
+
+
+def typed_failures(capabilities):
+    """Whether the client declared the typed session failure (codex-acp ``clientSupportsTypedSessionFailures``)."""
+    meta = getattr(capabilities, 'field_meta', None) if capabilities is not None else None
+    air = ((meta or {}).get('jetbrains') or {}).get('air') if isinstance(meta, dict) else None
+    return (isinstance(air, dict) and isinstance(air.get('version'), int) and air['version'] >= 1
+            and 'sessionFailure' in (air.get('capabilities') or ()))
 
 
 def log(**row):
@@ -43,6 +68,8 @@ def text(value):
 class Agent:
     def __init__(self):
         self.config = {'mode': 'agent-initial', 'model': 'default', EFFORT: 'default'}
+        #: #1577: the client declared the typed session failure (codex-acp then also uses AIR's tool call reports).
+        self.typed = False
 
     def on_connect(self, connection):
         self.connection = connection
@@ -55,9 +82,11 @@ class Agent:
     async def initialize(self, protocol_version, client_capabilities=None, **_kwargs):
         home = os.environ.get('CODEX_HOME') or ''
         config = os.path.join(home, 'config.toml')
+        self.typed = FLAVOR == 'codex' and typed_failures(client_capabilities)
         log(event='start', argv=sys.argv[3:], cwd=os.getcwd(),
+            client_meta=getattr(client_capabilities, 'field_meta', None) if client_capabilities is not None else None,
             env={name: os.environ.get(name) for name in ('HOME', 'CODEX_HOME', 'CLAUDE_CODE_OAUTH_TOKEN', 'PATH',
-                                                         'CLAUDE_CODE_DISABLE_BACKGROUND_TASKS')},
+                                                         'CLAUDE_CODE_DISABLE_BACKGROUND_TASKS', 'CODEX_ACP_PROMPT_SUGGESTIONS')},
             codex_home=sorted(os.listdir(home)) if home and os.path.isdir(home) else None,
             login=open(os.path.join(home, 'auth.json'), encoding='utf-8').read() if home and os.path.exists(
                 os.path.join(home, 'auth.json')) else None,
@@ -129,13 +158,44 @@ class Agent:
         return 'error' not in replies.get(2, {'error': 1}) and not (replies[2].get('result') or {}).get('isError')
 
     async def web_search(self, session_id):
-        """The engine's own web search, reported in the adapter's shape (Codex: its input; Claude Code: its tool name)."""
+        """The engine's own web search, reported in the adapter's shape (Codex: its input; Claude Code: its tool name).
+
+        #1577: codex-acp gives a client that declared the typed session failure (an AIR client) the AIR tool call
+        reports: a web search's input is ``{query, action}`` with no ``type`` (``WebSearchReporter``).  Here the
+        search is reported started before its query and action are known, then completed with them.
+        """
+        if FLAVOR == 'codex' and self.typed:
+            await self.connection.session_update(session_id, schema.ToolCallStart(
+                session_update='tool_call', tool_call_id='ws-1', title='Web search', kind='search', status='in_progress',
+                raw_input={'query': '', 'action': None}))
+            await self.connection.session_update(session_id, schema.ToolCallProgress(
+                session_update='tool_call_update', tool_call_id='ws-1', title='Web search: seoul weather',
+                status='completed', raw_input={'query': 'seoul weather',
+                                               'action': {'type': 'search', 'query': 'seoul weather'}}))
+            return
         web = ({'type': 'webSearch', 'id': 'ws-1', 'query': 'seoul weather',
                 'action': {'type': 'search', 'query': 'seoul weather'}} if FLAVOR == 'codex' else {'query': 'seoul weather'})
         await self.connection.session_update(session_id, schema.ToolCallStart(
             session_update='tool_call', tool_call_id='ws-1', title='Web search: seoul weather',
             kind='search' if FLAVOR == 'codex' else 'fetch', status='completed', raw_input=web,
             field_meta=None if FLAVOR == 'codex' else {'claudeCode': {'toolName': 'WebSearch'}}))
+
+    async def failed_turn(self, session_id, kind):
+        """#1577: a failed Codex turn as codex-acp 2.13.0 ends it (``createErrorEvent``, ``handleFailedTurn``).
+
+        With the typed session failure declared: no text, and the prompt result's ``_meta`` carries the failure
+        (``terminalFailurePromptResponse``).  Without it: the service's message as an agent text chunk and a plain
+        ``end_turn`` (a usage limit and a 401 are JSON-RPC errors there: the ``usage-limit`` and ``auth-required``
+        prompts).
+        """
+        category, actions, message = FAILURES[kind]
+        quota = {'quota': {'model_usage': [{'model': 'gpt-fixture'}]}}
+        if not self.typed:
+            await self.connection.session_update(session_id, text(message + '\n\n'))
+            return schema.PromptResponse(stop_reason='end_turn', field_meta=quota)
+        failure = {'id': 'turn-1:error', 'revision': 1, 'category': category, 'severity': 'error', 'title': message,
+                   'actions': actions}
+        return schema.PromptResponse(stop_reason='end_turn', field_meta={**quota, **air_meta(failure)})
 
     async def use_bridge(self, session_id, call_id, tool, arguments):
         """One bridge call as the adapter reports it: Codex runs it unasked, Claude Code asks first."""
@@ -181,6 +241,25 @@ class Agent:
                     log(event='refreshed', who=who, outcome='refresh_token_reused')
         if 'auth-required' in request:
             raise acp.RequestError(-32000, 'Authentication required')
+        if FLAVOR == 'codex' and 'codex-turn-fails=' in request:
+            await self.connection.session_update(session_id, text('Looking this up. '))
+            return await self.failed_turn(session_id, request.rsplit('codex-turn-fails=', 1)[1].split()[0])
+        if FLAVOR == 'codex' and 'retried-then-answered' in request:
+            # A retry the service recovered from: a warning while the turn runs, still the session's failure
+            # when the turn ends (``getTerminalSessionFailureMeta`` does not look at its severity).
+            warning = {'id': 'turn-1:error', 'revision': 1, 'category': 'connection', 'severity': 'warning',
+                       'title': 'Reconnecting... 1/5', 'actions': []}
+            if self.typed:
+                await self.connection.session_update(session_id, schema.SessionInfoUpdate(
+                    session_update='session_info_update', field_meta=air_meta(warning)))
+            await self.connection.session_update(session_id, text('It is 13C in Seoul.'))
+            return schema.PromptResponse(stop_reason='end_turn', field_meta=air_meta(warning) if self.typed else None)
+        if 'claude-error-kind=' in request:
+            # #1577: claude-agent-acp's other ``errorKind`` values (the Claude Agent SDK's ``SDKAssistantMessageError``).
+            kind = request.rsplit('claude-error-kind=', 1)[1].split()[0]
+            raise acp.RequestError(-32603, 'Internal error: API Error', {'errorKind': kind})
+        if 'usage-limit' in request and FLAVOR == 'codex' and self.typed:
+            return await self.failed_turn(session_id, 'quota_exhausted')
         if 'published-limit' in request:
             # #1574: claude-agent-acp's error for a usage limit Claude Code reported with no error kind: its own
             # message after the SDK's JSON-RPC prefix, and no data (``internalErrorForClient``, ``turnErrorData``).
