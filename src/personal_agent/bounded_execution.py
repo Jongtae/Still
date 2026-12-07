@@ -82,19 +82,71 @@ _STRICT_QUALIFICATION_LOCK = threading.Lock()
 _STRICT_FAILURES = {}
 _STRICT_FAILURE_BACKOFF_SECONDS = 60
 
+class _SharedExclusiveLock:
+    """#1589: a writer-preferring shared/exclusive lock whose acquire takes a timeout.
+
+    ``threading`` has none, and the maintained ones (fasteners, readerwriterlock) take no timeout,
+    which the Work's Stop/deadline polling below needs.  A waiting exclusive holder blocks new
+    shared holders, so it is not starved by overlapping shared ones.
+    """
+
+    def __init__(self):
+        self._condition = threading.Condition(threading.Lock())
+        self._shared = 0
+        self._exclusive = False
+        self._exclusive_waiting = 0
+
+    def acquire(self, shared, timeout):
+        end = time.monotonic() + timeout
+        with self._condition:
+            if shared:
+                ready = lambda: not self._exclusive and not self._exclusive_waiting
+            else:
+                ready = lambda: not self._exclusive and not self._shared
+                self._exclusive_waiting += 1
+            try:
+                if not self._condition.wait_for(ready, max(0.0, end - time.monotonic())):
+                    return False
+                if shared:
+                    self._shared += 1
+                else:
+                    self._exclusive = True
+                return True
+            finally:
+                if not shared:
+                    self._exclusive_waiting -= 1
+                    # A timed-out exclusive waiter may have been the only thing holding shared ones back.
+                    self._condition.notify_all()
+
+    def release(self, shared):
+        with self._condition:
+            if shared:
+                self._shared -= 1
+            else:
+                self._exclusive = False
+            self._condition.notify_all()
+
+    def held(self):
+        with self._condition:
+            return self._exclusive or self._shared > 0
+
+
 # #673 pass 2, owner decision: serialize the entire auth-copy lifetime, not
 # just the file operations. Ordinary owner CLI processes do not take this lock.
-_PEER_CODEX_AUTH_LOCK = threading.Lock()
+# #1589: peer copies hold it exclusively; owner ACP turns (#1518) hold it shared, so they wait for
+# a peer copy and a peer copy waits for them, while owner turns run beside each other: they share
+# the owner's own auth.json and auth.lock, so Codex's own lock coordinates their refreshes.
+_PEER_CODEX_AUTH_LOCK = _SharedExclusiveLock()
 PEER_AUTH_MAX_AGE_SECONDS = 7 * 24 * 60 * 60
 
 
 @contextmanager
-def _peer_codex_auth_lock(interrupted=None, deadline=None):
+def _peer_codex_auth_lock(interrupted=None, deadline=None, shared=False):
     """#673: hold ``_PEER_CODEX_AUTH_LOCK``; the Work's existing Stop/deadline also bounds acquisition."""
     def stop_reason():
         reason = interrupted() if interrupted else None
         return reason or ('deadline_exceeded' if deadline is not None and time.monotonic() >= deadline else None)
-    while not _PEER_CODEX_AUTH_LOCK.acquire(timeout=STOP_POLL_SECONDS):
+    while not _PEER_CODEX_AUTH_LOCK.acquire(shared, timeout=STOP_POLL_SECONDS):
         reason = stop_reason()
         if reason:
             raise interruption_error(reason)
@@ -104,7 +156,7 @@ def _peer_codex_auth_lock(interrupted=None, deadline=None):
             raise interruption_error(reason)
         yield
     finally:
-        _PEER_CODEX_AUTH_LOCK.release()
+        _PEER_CODEX_AUTH_LOCK.release(shared)
 
 
 PEER_AUTH_REFRESH_REASON = ('Peer Codex is waiting for the owner login cache to refresh. '
@@ -3566,8 +3618,10 @@ class BoundedExecutionAdapter:
         Codex's own ``auth.lock`` coordinates the turn with every Codex process on the owner's
         profile, but not with a peer copy: that has its own ``auth.lock`` and publishes a refresh
         only when its scope ends.  So owner ACP turns and peer copies still run one at a time.
+        #1589: owner turns hold the lock shared, so they run beside each other (all on the owner's
+        own files, coordinated by Codex's ``auth.lock``) and only a peer copy excludes them.
         """
-        with _peer_codex_auth_lock(interrupted, deadline):
+        with _peer_codex_auth_lock(interrupted, deadline, shared=True):
             yield self.owner_codex_environment(engine_id, binary, run_dir)
 
     def cleanup_stale_turns(self):
