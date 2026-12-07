@@ -283,6 +283,43 @@ class WorkNotice(AcpAdapterWork):
         self.assertNotEqual(self.store.job(again)['response'], CLI_ANSWER)
         self.assertEqual(self.store.config(ENGINE_TRANSPORT_FALLBACK), {'codex': ACP_FALLBACK_MODE})
 
+    def test_a_first_install_under_way_is_not_told_but_a_failed_install_is(self):
+        """#1566: ``preparing`` runs the turn as before and says nothing; ``install_failed`` is told once."""
+        def preparing(store_root, engine_id, **_kwargs):
+            return acp_adapters.provide_prepared(store_root, engine_id, prepare=lambda _root: False)
+        self.adapter.acp_adapter = preparing
+        self.addCleanup(acp_adapters._PREPARE_FAILED.clear)
+        first = self.work('hello', 'preparing-1')
+        provenance = self.store.turn_provenance(first)
+        self.assertEqual((provenance.get('transport'), provenance.get('transport_fallback')), ('cli', ACP_FALLBACK_UNAVAILABLE))
+        self.assertEqual(self.store.job(first)['response'], CLI_ANSWER, 'a first install is not told')
+        self.assertIn(self.store.config(ENGINE_TRANSPORT_FALLBACK), (None, {}))
+        self.assertEqual(self.route()['transport_fallback'], '')
+        # The background install failed: the next turn names it, once.
+        acp_adapters._PREPARE_FAILED[str(Path(self.store.root))] = time.monotonic()
+        failed = self.work('hello again', 'preparing-2')
+        told = self.store.job(failed)['response']
+        self.assertNotEqual(told, CLI_ANSWER)
+        self.assertIn('Codex', told)
+        self.assertEqual(self.store.config(ENGINE_TRANSPORT_FALLBACK), {'codex': ACP_FALLBACK_UNAVAILABLE})
+        self.assertEqual(self.store.job(self.work('once more', 'preparing-3'))['response'], CLI_ANSWER, 'told once')
+
+    def test_start_installs_the_adapters_in_the_background_only_for_a_main_ai_over_acp(self):
+        """#1566: the install starts when Still starts, not on the first Work's turn."""
+        started = []
+        with patch.object(acp_adapters, 'ready', return_value=False):
+            self.assertTrue(self.service.main_ai.prepare_acp_adapters(prepare=lambda root: started.append(root) or True))
+            self.assertEqual(started, [self.store.root])
+            set_engine_transport(self.store, 'codex', 'cli')
+            self.assertFalse(self.service.main_ai.prepare_acp_adapters(prepare=lambda root: started.append(root) or True))
+            set_engine_transport(self.store, 'codex', 'acp')
+            self.store.put('subscription_engine', {'id': 'grok'})
+            self.assertFalse(self.service.main_ai.prepare_acp_adapters(prepare=lambda root: started.append(root) or True))
+        self.store.put('subscription_engine', {'id': 'codex'})
+        with patch.object(acp_adapters, 'ready', return_value=True):
+            self.assertFalse(self.service.main_ai.prepare_acp_adapters(prepare=lambda root: started.append(root) or True))
+        self.assertEqual(len(started), 1)
+
     def test_a_stored_cli_shows_in_settings_and_runs_no_adapter(self):
         set_engine_transport(self.store, 'codex', 'cli')
         job = self.work('hello', 'stored-cli')
@@ -325,6 +362,14 @@ class BackgroundInstall(unittest.TestCase):
             self.assertEqual(acp_adapters.provide_prepared(self.root, 'codex', prepare=started.append), ('node', ('entry',)))
         provide.assert_called_once()
         self.assertEqual(len(started), 1, 'an installed adapter starts no install')
+
+    def test_after_a_failed_install_the_turn_is_told_install_failed(self):
+        """#1566: ``preparing`` only while no install failed; a failed one is a cause the owner hears."""
+        acp_adapters._PREPARE_FAILED[str(self.root)] = time.monotonic()
+        started = []
+        with self.assertRaises(acp_adapters.AdapterUnavailable) as failed:
+            acp_adapters.provide_prepared(self.root, 'codex', prepare=started.append)
+        self.assertEqual((failed.exception.code, started), ('install_failed', [self.root]))
 
     def test_one_install_at_a_time_and_a_failed_one_waits_before_the_next(self):
         import threading

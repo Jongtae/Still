@@ -322,11 +322,16 @@ def provide_prepared(store_root, engine_id, *, deadline=None, interrupted=None, 
     """#1554: the Work-time provider: the installed adapter, or ``preparing`` with an install started.
 
     A turn whose adapter is not installed yet runs no install itself: it raises ``AdapterUnavailable``
-    (``preparing``, nothing ran) so the turn takes the CLI path, and the install runs in the background.
+    (nothing ran) so the turn takes the CLI path, and the install runs in the background.  #1566: the
+    code is ``install_failed`` when the last background install for this data folder failed (a cause
+    the owner is told), else ``preparing`` (a first install under way, which has no consequence).
     """
     if engine_id not in ADAPTERS:
         raise AdapterUnavailable('No ACP adapter is pinned for this AI.', 'unsupported_engine')
     if not ready(store_root):
+        failed = str(Path(store_root)) in _PREPARE_FAILED
         (prepare or prepare_in_background)(store_root)
+        if failed:
+            raise AdapterUnavailable('The last ACP adapter install failed. Nothing ran.', 'install_failed')
         raise AdapterUnavailable('The ACP adapter is being installed. Nothing ran.', 'preparing')
     return provide(store_root, engine_id, deadline=deadline, interrupted=interrupted)

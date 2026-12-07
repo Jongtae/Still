@@ -10670,6 +10670,11 @@ class AgentService:
             self.sweep_after_work()
         except Exception as exc:
             LOG.warning('after work startup recovery failed (%s)',type(exc).__name__)
+        # #1566: the ACP adapters install now, in the background, not on the first Work's turn.
+        try:
+            self.main_ai.prepare_acp_adapters()
+        except Exception as exc:
+            LOG.warning('ACP adapter install not started (%s)',type(exc).__name__)
         def work():
             next_purge_check=0.0
             next_unknown_check=0.0
