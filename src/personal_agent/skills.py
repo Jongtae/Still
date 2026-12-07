@@ -627,14 +627,37 @@ class SkillLibrary:
                 if set(skill.get('status') or ()) <= ENABLE_STATUSES]
 
     def loadable(self):
-        """Every skill a Work may load now, unbounded: empty when the switch is off."""
+        """Every skill a Work may load now, unbounded: empty when the switch is off.
+
+        #1600: the owner's own skills (``owner_skills``) follow installed ones; like a reference
+        skill (#1291) they are offered while skills were never switched, and never once switched off.
+        """
         if not self.enabled():
-            return []
+            return self.owned() if self.adoption_open() else []
         entries = self.bundled()
         for manifest in self.installed():
             if manifest.get('enabled') is True:
                 entries += self._declared(manifest)
-        return entries
+        return entries + self.owned()
+
+    def owned(self):
+        """#1600: the owner's current skills not switched off, as catalogue entries ([] without a store)."""
+        if not hasattr(self.store, 'db'):
+            return []
+        from .owner_skills import OwnerSkills
+        try:
+            return OwnerSkills(self.store).entries()
+        except Exception:
+            return []
+
+    def owner_skill(self, value):
+        """#1600: the name of the owner skill ``value`` names (``owner/<name>`` or ``<name>``), or None."""
+        from .owner_skills import OWNER_PACKAGE, OwnerSkills
+        wanted = ' '.join(str(value or '').split()).lower()
+        name = wanted.removeprefix(OWNER_PACKAGE + '/')
+        if not hasattr(self.store, 'db') or not NAME.match(name):
+            return None
+        return name if OwnerSkills(self.store).version(name) is not None else None
 
     def catalogue(self):
         """What a new Work is offered: ``loadable``, then ``adoptable`` (#1291), bounded (#960 section 6)."""
@@ -678,6 +701,13 @@ class SkillLibrary:
 
     def read(self, entry, rel, limit):
         """Text of one file of a pinned skill: inside its folder, untampered, bounded."""
+        from .owner_skills import OWNER_PACKAGE, OwnerSkills
+        if entry['package'] == OWNER_PACKAGE:
+            # #1600: an owner skill is one SKILL.md kept by digest in the version store.
+            data = OwnerSkills(self.store).read(entry).encode()
+            if rel != 'SKILL.md':
+                raise SkillError(msg('skills.file_missing'), 'skill_unavailable')
+            return data[:limit].decode('utf-8', 'replace'), len(data) > limit, ['SKILL.md']
         folder = self.folder(entry)
         files = _walk(folder)  # links/escapes refused again on every read
         digests = {path: hashlib.sha256(data).hexdigest() for path, data in files.items()}
@@ -706,6 +736,10 @@ class SkillLibrary:
 
     def inspect_candidate(self, value=None):
         """Inspect public skill text in temporary staging, without installing it."""
+        from .owner_skills import OWNER_PACKAGE
+        if isinstance(value, str) and value.startswith(OWNER_PACKAGE + '/') and (name := self.owner_skill(value)):
+            # #1600: adding an owner skill back switches it on again; nothing is fetched.
+            return {'name': name, 'licence': '', 'supported': True, 'refused': [], 'installed': True, 'owner_skill': True}
         if value is None or not value.strip():
             installed = {manifest['id'] for manifest in self.installed()}
             adoptable = {entry['name'] for entry in self.adoptable()}
@@ -806,11 +840,17 @@ class SkillLibrary:
             shutil.rmtree(staging, ignore_errors=True)
 
     def resolve(self, value):
-        """The installed package id an owner's word names (its id or its skill name)."""
+        """The installed package id an owner's word names (its id or its skill name).
+
+        #1600: else the ``owner/<name>`` id of the owner skill it names.
+        """
         wanted = (value or '').strip().lower()
         for manifest in self.installed():
             if wanted == manifest['id'] or wanted in {skill.get('name') for skill in manifest['skills']}:
                 return manifest['id']
+        if name := self.owner_skill(wanted):
+            from .owner_skills import skill_id
+            return skill_id(name)
         raise SkillError(msg('skills.not_installed', value=value), 'skill_unavailable')
 
     def remove(self, package_id):
@@ -819,6 +859,11 @@ class SkillLibrary:
         #1291: the removed name is remembered as declined, so no later Work adds it again on its own.
         """
         package_id = self.resolve(package_id)
+        from .owner_skills import OWNER_PACKAGE, OwnerSkills
+        if package_id.startswith(OWNER_PACKAGE + '/'):
+            # #1600: removing an owner skill switches it off; its versions stay for the owner to switch on or forget.
+            OwnerSkills(self.store).set_off(package_id.split('/', 1)[1], True)
+            return
         self._manifest_path(package_id).unlink()
         self._set_declined(package_id, True)
 
@@ -867,6 +912,9 @@ class SkillLibrary:
             rows.append({'skill': f"{manifest['id']}/{manifest['skills'][0]['name']}", 'enabled': manifest.get('enabled') is True,
                          'source': f"{source.get('repo', '?')}@{str(source.get('revision', ''))[:7]}",
                          'digest': manifest['skills'][0]['digest']})
+        if hasattr(self.store, 'db'):
+            from .owner_skills import OwnerSkills
+            rows += OwnerSkills(self.store).summary()   # #1600
         return rows
 
 

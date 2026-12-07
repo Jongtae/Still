@@ -57,7 +57,7 @@ BOUNDED_NAMES = ['ask_location', 'browser_click', 'browser_find', 'browser_histo
                  # #1216: authenticated API calls by slot, relayed to the service.
                  'api_request']
 # #961: the skill tools join only when the Work has a skill binding (skills on, one installed).
-SKILL_NAMES = ['skill_load', 'skill_resource', 'method_gap']  # #32: the advisory method-gap note joins them
+SKILL_NAMES = ['skill_load', 'skill_resource', 'method_gap', 'skill_save']  # #32: the method-gap note; #1600: skill_save
 #: #1380: whether this host can start the code-run sandbox, which gates ``code_run``.
 NODE_AVAILABLE = find_node() is not None
 #: The ungated fixture below lists every declared profile action.
@@ -829,7 +829,7 @@ class SubscriptionServiceTests(unittest.TestCase):
             # private-read bridge tool (notes, Memory, calendar, connected-folder documents)
             # is offered beside it.  The browser tools stay (served through the relay).
             # #1291: a fresh store offers Still's pinned reference skills, so the skill tools are offered.
-            self.assertEqual(adapter.call[2], sorted(['method_gap', 'skill_load', 'skill_resource'] + [name for name in BOUNDED_NAMES if name not in
+            self.assertEqual(adapter.call[2], sorted(['method_gap', 'skill_load', 'skill_resource', 'skill_save'] + [name for name in BOUNDED_NAMES if name not in
                                                ('propose_current_state', 'web_search',
                                                 # #774: a non-Telegram Work could never be answered.
                                                 'ask_location',

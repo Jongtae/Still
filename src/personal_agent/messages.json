@@ -13545,5 +13545,95 @@
   "en": "Still hit an unexpected internal error and could not finish the request.",
   "ja": "Still内部で予期しないエラーが起き、依頼を締めくくれませんでした。",
   "zh": "Still 内部出现意外错误，没能完成这个请求的收尾。"
+ },
+ "owner_skills.saved": {
+  "ko": "이번에 된 방법을 내 스킬 '{name}'(으)로 저장해 뒀어요. 다음에 맞는 요청이면 이 방법으로 시작해요. 원하지 않으시면 끄거나 잊으라고 말해 주세요.",
+  "en": "I saved the way that worked this time as your skill '{name}'. A request it fits will start from this method next time. Tell me to switch it off or forget it if you don't want that.",
+  "ja": "今回うまくいった方法をあなたのスキル「{name}」として保存しました。次に合う依頼ではこの方法から始めます。不要ならオフにするか忘れるよう言ってください。",
+  "zh": "已把这次成功的方法保存为你的技能“{name}”。下次遇到合适的请求会从这个方法开始。如果不需要，请告诉我关闭或忘掉它。"
+ },
+ "owner_skills.source": {
+  "ko": "내 스킬 {version}, 잊기 {ref}",
+  "en": "your skill {version}, forget with {ref}",
+  "ja": "あなたのスキル {version}、忘れる場合は {ref}",
+  "zh": "你的技能 {version}，忘掉用 {ref}"
+ },
+ "owner_skills.source_outside": {
+  "ko": "내 스킬 {version}, 외부 내용을 읽은 작업에서 저장, 잊기 {ref}",
+  "en": "your skill {version}, saved from a Work that read outside content, forget with {ref}",
+  "ja": "あなたのスキル {version}、外部の内容を読んだ作業から保存、忘れる場合は {ref}",
+  "zh": "你的技能 {version}，保存自读过外部内容的任务，忘掉用 {ref}"
+ },
+ "owner_skills.not_found": {
+  "ko": "저장된 내 스킬 '{name}'이(가) 없어요.",
+  "en": "There is no saved skill of yours named '{name}'.",
+  "ja": "保存されたあなたのスキル「{name}」はありません。",
+  "zh": "没有名为“{name}”的已保存技能。"
+ },
+ "owner_skills.no_work": {
+  "ko": "이 작업에서는 방법을 스킬로 저장할 수 없어요. 저장 없이 계속 답하세요.",
+  "en": "This Work cannot save a method as a skill. Continue answering without saving it.",
+  "ja": "この作業では方法をスキルとして保存できません。保存せずに回答を続けてください。",
+  "zh": "此任务无法把方法保存为技能。请不保存，继续回答。"
+ },
+ "owner_skills.invalid_name": {
+  "ko": "스킬 이름은 소문자 영어 단어와 숫자를 하이픈으로 이은 {limit}자 이내여야 해요.",
+  "en": "A skill name is lowercase words and digits joined by hyphens, at most {limit} characters.",
+  "ja": "スキル名は小文字の英単語と数字をハイフンでつないだ {limit} 文字以内にしてください。",
+  "zh": "技能名称须为用连字符连接的小写英文单词和数字，不超过 {limit} 个字符。"
+ },
+ "owner_skills.invalid_description": {
+  "ko": "스킬 설명은 언제 맞는 방법인지 한 줄, {limit}자 이내로 써 주세요.",
+  "en": "Describe in one line, at most {limit} characters, when the method fits.",
+  "ja": "スキルの説明は、どんなときに合う方法かを {limit} 文字以内の1行で書いてください。",
+  "zh": "请用一行、不超过 {limit} 个字符说明这个方法适合什么时候用。"
+ },
+ "owner_skills.copied_outside": {
+  "ko": "읽은 페이지·메일·파일·다른 에이전트의 글을 {words}단어 넘게 그대로 옮긴 부분이 있어 저장하지 않았어요. 이번에 된 방법을 직접 쓴 단계로 다시 적어 저장하거나, 저장 없이 계속 답하세요.",
+  "en": "Not saved: it repeats a run of {words} or more words from a page, mail, file or another agent this Work read. Restate what worked as your own steps and save again, or continue answering without saving.",
+  "ja": "読んだページ・メール・ファイル・他のエージェントの文章を {words} 語以上そのまま写した部分があるため保存しませんでした。うまくいった方法を自分の言葉の手順で書き直して保存するか、保存せずに回答を続けてください。",
+  "zh": "没有保存：其中有连续 {words} 个以上的词照搬自本任务读过的网页、邮件、文件或其他代理的文字。请用你自己的话把有效的方法重写成步骤后再保存，或不保存继续回答。"
+ },
+ "owner_skills.redaction_unavailable": {
+  "ko": "비밀값을 가리는 단계가 실패해 스킬을 저장하지 않았어요. 저장 없이 계속 답하세요.",
+  "en": "The step that hides secrets failed, so the skill was not saved. Continue answering without saving it.",
+  "ja": "秘密の値を隠す処理が失敗したため、スキルを保存しませんでした。保存せずに回答を続けてください。",
+  "zh": "隐藏机密值的步骤失败，所以没有保存技能。请不保存，继续回答。"
+ },
+ "owner_skills.proposal_limit": {
+  "ko": "한 작업에서 스킬은 {count}개까지 저장할 수 있어요.",
+  "en": "One Work can save at most {count} skills.",
+  "ja": "1つの作業で保存できるスキルは {count} 個までです。",
+  "zh": "一个任务最多可保存 {count} 个技能。"
+ },
+ "owner_skills.skill_limit": {
+  "ko": "내 스킬은 {count}개까지 둘 수 있어요. 새로 저장하려면 소유자가 쓰지 않는 스킬을 잊어야 해요.",
+  "en": "At most {count} skills of your own can be kept. To save a new one, the owner forgets one they no longer use.",
+  "ja": "保存できるあなたのスキルは {count} 個までです。新しく保存するには、使わないスキルを所有者が忘れる必要があります。",
+  "zh": "最多可保留 {count} 个你自己的技能。要保存新的，需由所有者忘掉一个不再使用的技能。"
+ },
+ "owner_skills.proposed_note": {
+  "ko": "후보로 저장했어요. 이 작업이 요청을 이루면 내 스킬이 되고, 답 끝에 Still이 알려요. 요청에 계속 답하세요.",
+  "en": "Kept as a candidate. It becomes the owner's skill if this Work meets the request, and Still says so under the answer. Continue answering the request.",
+  "ja": "候補として保存しました。この作業が依頼を達成すると所有者のスキルになり、回答の末尾で Still が伝えます。依頼への回答を続けてください。",
+  "zh": "已作为候选保存。若此任务完成了请求，它会成为所有者的技能，Still 会在回答末尾说明。请继续回答请求。"
+ },
+ "owner_skills.switched_on": {
+  "ko": "내 스킬 '{name}' 사용을 다시 켰어요.",
+  "en": "Your skill '{name}' is switched on again.",
+  "ja": "あなたのスキル「{name}」を再びオンにしました。",
+  "zh": "已重新开启你的技能“{name}”。"
+ },
+ "owner_skills.switch_on_summary": {
+  "ko": "내 스킬 '{name}' 사용을 다시 켜요.",
+  "en": "Switch your skill '{name}' back on.",
+  "ja": "あなたのスキル「{name}」を再びオンにします。",
+  "zh": "重新开启你的技能“{name}”。"
+ },
+ "owner_skills.secret_name": {
+  "ko": "스킬 이름에 저장된 비밀값이나 키 모양의 글자가 들어 있어 저장하지 않았어요. 방법을 설명하는 다른 이름으로 다시 저장하세요.",
+  "en": "Not saved: the skill name contains a stored secret value or a credential-shaped string. Save it again under another name that describes the method.",
+  "ja": "スキル名に保存済みの秘密の値やキーの形をした文字列が含まれているため、保存しませんでした。方法を表す別の名前で保存し直してください。",
+  "zh": "没有保存：技能名称中含有已保存的机密值或类似密钥的字符串。请换一个描述该方法的名称重新保存。"
  }
 }

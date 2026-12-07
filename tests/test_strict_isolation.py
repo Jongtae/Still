@@ -92,7 +92,9 @@ class StrictProfileDeclaration(unittest.TestCase):
                        # #182: the file workspace's result file is written from the owner store's folders.
                        'save_result',
                        # #961: skills are read from the owner store, so strict never serves them either.
-                       'skill_load', 'skill_resource', 'method_gap'}
+                       'skill_load', 'skill_resource', 'method_gap',
+                       # #1600: and the owner-skill save, written to the owner store.
+                       'skill_save'}
         self.assertEqual(profile_actions(STRICT_PROFILE),
                          tuple(action for action in profile_actions(BOUNDED_PROFILE)
                                if action not in HOST_RELAYED_ACTIONS and action not in owner_files))
@@ -201,7 +203,9 @@ class StrictLaunchArguments(unittest.TestCase):
                        # #961: the Work's pinned skills, read in the bridge.
                        'mcp__agentos__skill_load,mcp__agentos__skill_resource,'
                        # #32: the advisory method-gap note, offered with the skill tools.
-                       'mcp__agentos__method_gap')
+                       'mcp__agentos__method_gap,'
+                       # #1600: the owner-skill save, offered with the skill tools.
+                       'mcp__agentos__skill_save')
         self.assertEqual(trusted[-2:], [allow[0], trusted_allow + browser + owner_state])
         self.assertEqual(strict[-2:], allow, 'the variadic --allowedTools stays last')
         # #308 S2: only the prompt slot differs; trusted-local reads it as stream-json input.

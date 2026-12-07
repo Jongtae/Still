@@ -101,6 +101,8 @@ TOOL_LABELS = {
     'skill_load': '스킬 읽기', 'skill_resource': '스킬 자료 읽기',
     # #32: an advisory note that no available skill had the method a request needed.
     'method_gap': '짐작한 방식 기록',
+    # #1600: a method the owner's AI saved as an owner skill, kept if the Work reaches its outcome.
+    'skill_save': '방법 저장',
 }
 #: A tool this catalogue does not name (for example an AgentPackage tool).
 TOOL_LABEL_FALLBACK = '도구 실행'

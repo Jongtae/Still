@@ -18,7 +18,7 @@ from test_capability_search import payload
 # An independently reviewed contract, not derived from the implementation's set.
 OWNER_ONLY = {
     'list_memory', 'search_memory', 'list_roots', 'search_conversation',
-    'save_note', 'save_result', 'save_memory', 'forget_record',
+    'save_note', 'save_result', 'save_memory', 'forget_record', 'skill_save',
     'tell_owner', 'ask_location', 'propose_current_state', 'schedule_preparation', 'update_check_state', 'finish',
 }
 

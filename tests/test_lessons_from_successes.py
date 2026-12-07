@@ -458,7 +458,7 @@ class ToolSurface(_Store):
     """The skill catalogue stays optional: with skills off nothing is offered; with skills on only the skill actions."""
 
     def test_with_skills_off_the_tool_surface_is_unchanged(self):
-        self.assertEqual(SKILL_ACTIONS, frozenset({'skill_load', 'skill_resource', 'method_gap'}))
+        self.assertEqual(SKILL_ACTIONS, frozenset({'skill_load', 'skill_resource', 'method_gap', 'skill_save'}))
         off = {d['function']['name'] for d in self.caps().definitions()}
         self.assertFalse(SKILL_ACTIONS & off)
         self.library.set_enabled(True)

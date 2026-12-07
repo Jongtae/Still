@@ -463,7 +463,9 @@ class SettingsProjection(_Store):
                                              'code_run',
                                              # #961: the Work's pinned skills, read in the bridge (only with a binding).
                                              # #32: and the advisory method-gap note, offered with them.
-                                             'skill_load', 'skill_resource', 'method_gap'],
+                                             'skill_load', 'skill_resource', 'method_gap',
+                                             # #1600: and the owner-skill save, offered with them.
+                                             'skill_save'],
                                    'unavailable': route_unavailable(BOUNDED_PROFILE),
                                    # #616: the owner can choose; nothing is qualified by default.
                                    'selectable': ['trusted-local', 'strict-isolated'], 'qualified': {}})

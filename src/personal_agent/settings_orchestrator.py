@@ -724,7 +724,9 @@ class SettingsOrchestrator:
         enabled = "on" if status.get("enabled") else "off"
         rows = status.get("skills") or []
         listed = ", ".join((f"{row['skill']} ({row['source']})" if row.get('enabled') else msg('settings_orchestrator.skill_disabled', skill=row['skill'], source=row['source'])) for row in rows) or msg('label.none')
-        removable = [row["skill"].split("/", 1)[1] for row in rows if not row["skill"].startswith("agentos/")]
+        # #1600: an owner skill is named by its full id, so it never reads as an installed skill of the same name.
+        removable = [row["skill"] if row.get("owner_skill") else row["skill"].split("/", 1)[1]
+                     for row in rows if not row["skill"].startswith("agentos/")]
         # #963: Still's published reference skills, listed even while skills are off, addable by name.
         available = [{key: row[key] for key in ("name", "description", "address", "installed")}
                      for row in status.get("available") or ()]
@@ -1219,7 +1221,7 @@ class SettingsOrchestrator:
             name = candidate['name']
             replacing = any(row["skill"].split("/", 1)[-1] == name and not row["skill"].startswith("agentos/")
                             for row in skills.get("skills") or ())
-            summary = (msg(
+            summary = (msg('owner_skills.switch_on_summary', name=name) if candidate.get('owner_skill') else msg(
                 'settings_orchestrator.skill_replace_summary' if replacing else 'settings_orchestrator.skill_add_summary',
                 name=name,
                 licence=self.service._redact_known_secrets(candidate['licence']),

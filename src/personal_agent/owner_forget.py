@@ -532,9 +532,13 @@ class OwnerForget:
                     if found:
                         entry['item'] = {'predicate': found['predicate'], 'value': json.loads(found['value_json']).get('value', '')}
                 elif receipt['kind'] == 'procedure':
-                    from .procedures import NOTES_SLOT
+                    from .procedures import NOTES_SLOT, SKILL_PREFIX
                     items = json.loads(receipt['items_json'])
-                    entry['item'] = ({'working_notes_version': items.get('version')} if items.get('slot') == NOTES_SLOT
+                    slot = str(items.get('slot') or '')
+                    entry['item'] = ({'working_notes_version': items.get('version')} if slot == NOTES_SLOT
+                                     # #1600: one version of an owner skill.
+                                     else {'owner_skill': slot[len(SKILL_PREFIX):], 'version': items.get('version')}
+                                     if slot.startswith(SKILL_PREFIX)
                                      else {'set': items.get('slot'), 'version': items.get('version')})
                 elif receipt['kind'] == 'trust' and head.get('id'):
                     items = json.loads(receipt['items_json'])
