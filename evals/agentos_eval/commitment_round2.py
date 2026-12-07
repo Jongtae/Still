@@ -140,7 +140,9 @@ def r2c_bound_engagement_pause(runs, loaded, ctx, *, n, window_hours):
     return skipped
 
 
-def r2d_broad_versions(loaded, ctx):
+def r2d_broad_versions(loaded, ctx, *, window=REPLACE_WINDOW, line_or_channel=False):
+    """``line_or_channel`` (round 3): the rows match when they share a line or share a channel, instead of
+    R2D's same line when either has one, else the same channel."""
     rows, db = loaded['rows'], loaded['db']
     db.row_factory = sqlite3.Row
     owner_typed = {j['id'] for j in db.execute('SELECT id FROM jobs WHERE COALESCE(owner_typed,0)=1')}
@@ -160,11 +162,15 @@ def r2d_broad_versions(loaded, ctx):
         t = row.get('updated_at') or row['created_at']
         for created, new in made:
             other = rows[new]
-            if new == old or new in taken or not t - 120 <= created <= t + REPLACE_WINDOW:
+            if new == old or new in taken or not t - 120 <= created <= t + window:
                 continue
-            if (row.get('line_id') or other.get('line_id')) and row.get('line_id') != other.get('line_id'):
+            same_line = bool(row.get('line_id')) and row.get('line_id') == other.get('line_id')
+            if line_or_channel:
+                if not (same_line or row.get('channel') == other.get('channel')):
+                    continue
+            elif (row.get('line_id') or other.get('line_id')) and not same_line:
                 continue
-            if not row.get('line_id') and row.get('channel') != other.get('channel'):
+            elif not row.get('line_id') and row.get('channel') != other.get('channel'):
                 continue
             links[old] = new
             taken.add(new)

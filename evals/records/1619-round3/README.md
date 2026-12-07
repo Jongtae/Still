@@ -80,3 +80,63 @@ variant against R2A alone; then the 3-day live check after implementation.
 
 ## Budget
 Local computation on one store copy, parallel processes, no model calls, 0 USD.
+
+## Preliminary results
+Computed after the pre-registration commit (`f7e7b3d4`). One `.backup` copy, taken 2026-12-07 23:50 KST,
+switched from WAL to `journal_mode=delete` (no content change) and deleted after use. Period: 2026-10-27
+00:00 → 2026-12-07 23:50 KST (41.99 days, 1426 unattended runs). Numbers: `preliminary.json`. Code:
+`python -m agentos_eval.commitment_round3 <copy> --start … --end …` (4 processes, about 2 s).
+
+**Reference points.**
+
+| | M1 | M2 | M3 | M4 calls | G delivered | Effects | Skipped |
+|---|---|---|---|---|---|---|---|
+| No policy | 0.606 | 23.89 | 0.798 (99 ended) | 0.426 | 0.577 | 17 | — |
+| **R2A alone (the base)** | 0.495 | 17.16 | 0.798 | 0.316 | 0.577 | 17 | 313 |
+| Target | ≤ 0.30 | ≤ 12 | ≤ 0.40 | ≤ 0.20 | ≥ 0.524 | | |
+
+R2A alone on all history loses 0 effects, 0 owner-row deliveries and 0 acted-on results (1 delayed).
+
+**Variants (R2A + variant against R2A alone).** Change is relative; "extra losses" counts effect runs,
+owner-row deliveries and acted-on results lost and promises skipped beyond R2A alone.
+
+| Variant | Target change | Other M worse > 5 % | Extra losses | Skipped (R2A: 313) | Shortlisted |
+|---|---|---|---|---|---|
+| M3-W30 | M3 −18.7 % (42 rows versioned) | — | 0 | 313 | no (< 30 %) |
+| M3-W60 | M3 −21.1 % (45) | — | 0 | 313 | no (< 30 %) |
+| M3-W120 | M3 −21.1 % (45) | — | 0 | 313 | no (< 30 %) |
+| M1-L1d | M1 −1.4 % | — | 0 | 328 | no |
+| M1-L2d | M1 −1.4 % | — | 0 | 328 | no |
+| M1-L3d | M1 −1.0 % | — | 0 | 324 | no |
+| M2-F15 | M1 −18.6 %, M2 −17.1 % | M4 +13.6 % | 17 acted-on lost | 485 | no |
+| M2-F30 | M1 −24.6 %, M2 −21.5 % | M4 +18.7 % | 21 acted-on lost | 530 | no |
+| M4-N1m0 | M4 −0.9 % | — | 1 owner-row delivery, 1 acted-on lost | 319 | no |
+| M4-N1m1 | M4 −1.3 % | — | 1 owner-row delivery, 1 acted-on lost | 318 | no |
+| M4-N2m0 | M4 −0.9 % | — | 0 | 317 | no |
+| M4-N2m1 | M4 −0.9 % | — | 0 | 316 | no |
+| M4-N3m0 | M4 −0.9 % | — | 0 | 316 | no |
+| M4-N3m1 | M4 −0.9 % | — | 0 | 315 | no |
+
+**Shortlist: none.** So there is no best combination, and nothing goes to the 2026-12-08 → 12-15 window
+from this round.
+
+For information only (not a shortlist), the largest-gain variant of each family together with R2A
+(M3-W60 + R2A + M1-L1d + M2-F30 + M4-N1m1): M1 0.364 · M2 13.24 · M3 0.630 · M4 0.363 · G 0.580; no target met
+except G; it loses 21 acted-on results and 1 owner-row delivery more than R2A alone.
+
+**Why the families fall short (counts from the same copy).**
+- **M1 lifetime:** 759 of 818 self-set runs (93 %) happen within a day of their row's creation; only 7
+  self-set rows run past a day (day plan, dream and a few owner-work rows), and most of those runs belong to
+  rows with an owner act. Self-set load is many short-lived rows, not long-lived ones, so a lifetime bound
+  cannot move M1.
+- **M4 off-hours:** almost no runs happen outside the day already (none between 22:00 and 05:59 KST;
+  quiet runs peak 13:00–18:00, inside the hours that also deliver). There is little off-hours load to skip.
+- **M2 cadence floor:** it is the only lever that moves M1 and M2 by about 20–25 %, but without the
+  engagement gate it drops results the owner acted on (17–21), as R2B did in round 2, and it raises M4
+  (it removes delivering runs, so the quiet share rises).
+- **M3 widened versions:** the wider window and match add versions (from 42 to 45 rows), but the gain
+  saturates at −21 % by 60 minutes; the remaining cancellations are not replacements by a later owner Work.
+
+What this points to (not decided here): M1 needs fewer short-lived self-set rows at creation, not a bound on
+how long they live; M4 still needs the structural check-first path (round 2: about two thirds of quiet
+watcher slots as host checks).
