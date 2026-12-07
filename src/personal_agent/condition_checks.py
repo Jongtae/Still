@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from contextlib import contextmanager, nullcontext
 from datetime import datetime
+import email.utils
 import fcntl
 import hashlib
 import json
@@ -25,6 +26,18 @@ LOG = logging.getLogger(__name__)
 
 MIN_INTERVAL, DEFAULT_INTERVAL = 15, 60
 DAILY_WAKES, FAILURE_LIMIT = 24, 3
+#: #1597: sysexits.h ``EX_TEMPFAIL`` (Python ``os.EX_TEMPFAIL``). The check's own code exits with it when
+#: its failure is temporary (a 5xx or 429 answer, a timeout, a reset connection): the sandbox proxy never
+#: shows Still a response, so only the code can tell. Still runs the check again in the same slot.
+TEMPFAIL_EXIT = 75
+#: Runs again after 2 s, then 4 s (the exponential shape of urllib3 ``Retry``'s backoff), or after the
+#: ``Retry-After`` the run reported, only while that wait is at most ``RETRY_WAIT_LIMIT`` seconds and
+#: the attempts stay within the check's interval.
+TRANSIENT_RETRIES, RETRY_BACKOFF, RETRY_WAIT_LIMIT = 2, 2, 30
+#: #1597: a check paused for failures runs again after a cool-down that doubles while it keeps failing
+#: and resets after a run that does not fail (Kubernetes CrashLoopBackOff), never past its window.
+FAILURE_COOLDOWN, FAILURE_COOLDOWN_LIMIT = 15 * 60, 4 * 3600
+_RETRY_AFTER = re.compile(r'^[ \t]*retry-after[ \t]*:[ \t]*(\S.*?)[ \t]*$', re.IGNORECASE | re.MULTILINE)
 #: How often states of checks that ended are discarded (D4: discarded when the check is replaced or ends).
 SWEEP_SECONDS = 60
 #: D4: the check's own state between its runs, for hold durations and edge triggering in the AI's code.
@@ -33,6 +46,29 @@ SWEEP_SECONDS = 60
 STATE_ENV = 'CHECKSTATEFILE'
 PLAN_KEYS = ('calls', 'expires')
 PAUSED_NOTICE = prep.BLOCKED_NOTICE_PREFIX + 'check:'
+
+
+def retry_after(text, now):
+    """Seconds until the last ``Retry-After:`` line of ``text`` (RFC 9110 10.2.3: delay-seconds or an HTTP-date)."""
+    found = _RETRY_AFTER.findall(text or '')
+    if not found:
+        return None
+    value = found[-1]
+    if value.isdigit():
+        return int(value)
+    try:
+        when = email.utils.parsedate_to_datetime(value)
+    except (TypeError, ValueError, IndexError, OverflowError):
+        return None
+    if when.tzinfo is None:
+        return None
+    return max(0.0, when.timestamp() - now)
+
+
+def failure_cooldown(streak, interval):
+    """The wait before a check paused for failures runs again: doubling per pause in a row, bounded."""
+    base = max(FAILURE_COOLDOWN, interval)
+    return min(base * 2 ** max(0, streak - 1), max(FAILURE_COOLDOWN_LIMIT, interval))
 
 
 def _state_acceptable(text):
@@ -484,6 +520,10 @@ class ConditionChecks:
         self.preparations = service.preparations
         self.runner = runner
 
+    def wait(self, seconds):
+        """Wait between attempts of one slot (#1597); True when Still is stopping."""
+        return self.service.stop.wait(seconds)
+
     def loop(self):
         stop = self.service.stop
         swept = None
@@ -638,6 +678,33 @@ class ConditionChecks:
                          'AND check_next_at<=? ORDER BY check_next_at,id LIMIT 1', (now,)).fetchone()
         return dict(row) if row else None
 
+    @staticmethod
+    def _cooled(db, now):
+        """#1597: checks paused for failures whose cool-down has passed, and no one paused since."""
+        return [dict(row) for row in db.execute(
+            "SELECT * FROM preparations WHERE state=? AND check_spec IS NOT NULL "
+            "AND json_extract(check_status,'$.paused')='failures' AND json_extract(check_status,'$.resume_at')<=? "
+            'AND until_at>? AND run_count<max_runs ORDER BY id', (prep.STATE_PAUSED, now, now))]
+
+    def _resume_cooled(self, db, now):
+        """Schedule each cooled check now, within its window and the active-check cap.
+
+        The pause stays in its status, so its next result clears the failure count as an owner resume does.
+        One that cannot run now (its line refuses, or the cap is full) waits another cool-down.
+        """
+        for row in self._cooled(db, now):
+            status = json.loads(row['check_status'])
+            full = db.execute("SELECT count(*) FROM preparations WHERE check_spec IS NOT NULL "
+                              "AND state IN ('scheduled','running')").fetchone()[0] >= prep.MAX_ACTIVE_CHECKS
+            if full or prep.line_refusal(db, row['line_id']):
+                status['resume_at'] = now + FAILURE_COOLDOWN
+                db.execute('UPDATE preparations SET check_status=? WHERE id=?', (json.dumps(status), row['id']))
+                continue
+            status.pop('resume_at')
+            db.execute('UPDATE preparations SET state=?,check_next_at=?,check_status=?,updated_at=? WHERE id=?',
+                       (prep.STATE_SCHEDULED, now, json.dumps(status),
+                        max(now, math.nextafter(row['updated_at'], math.inf)), row['id']))
+
     def _can_run_at_wake_cap(self, db, row):
         # Only a check with request authority has work it can do independently of the AI.
         return (row['accepted_by'] in prep.PAYMENT_STANDING
@@ -647,7 +714,7 @@ class ConditionChecks:
     def run_due(self):
         now = self.preparations.clock()
         with self.store.db() as db:
-            if self._due(db, now) is None:
+            if self._due(db, now) is None and not self._cooled(db, now):
                 return False
         with self._scheduler_lock() as acquired:
             return self._run_due() if acquired else False
@@ -656,6 +723,7 @@ class ConditionChecks:
         now = self.preparations.clock()
         with self.store.db() as db:
             db.execute('BEGIN IMMEDIATE')
+            self._resume_cooled(db, now)
             row = self._due(db, now)
             if row is None:
                 return False
@@ -774,12 +842,27 @@ class ConditionChecks:
             current = self.preparations.get(row['id'])
             if current and current.get('accepted_by') in prep.PAYMENT_STANDING:
                 approvals = CheckApprovals(self.service, row, record_id, spec['digest'])
-        runner = self.runner(self.store, record_id, pinned=pinned, interrupted=self.service.stop.is_set,
-                             check_state=(row['id'], spec['digest']), approvals=approvals)
+        def attempt():
+            return self.runner(self.store, record_id, pinned=pinned, interrupted=self.service.stop.is_set,
+                               check_state=(row['id'], spec['digest']), approvals=approvals)
+
+        runner = attempt()
         failure_reason = None
+        # #1597: what the attempts run again for a temporary failure let out, counted once each.
+        earlier_hosts, earlier_requests, started = set(), {}, self.preparations.clock()
         try:
-            result = runner.run(args, seconds=spec['every_seconds'])
-            self._record_rehearsed(record_id, result.get('refused_effects'))
+            for tried in range(TRANSIENT_RETRIES + 1):
+                result = runner.run(args, seconds=spec['every_seconds'])
+                self._record_rehearsed(record_id, result.get('refused_effects'))
+                wait = self._retry_wait(result, runner, approvals, tried, started, spec['every_seconds'])
+                if wait is None:
+                    break
+                earlier_hosts |= set(runner.allowed_hosts)
+                for host, count in getattr(runner, 'allowed_requests', {}).items():
+                    earlier_requests[host] = earlier_requests.get(host, 0) + count
+                if self.wait(wait):
+                    return None  # Stopping: the slot's durable floor stays, like an interrupted run.
+                runner = attempt()
             outside = outside_result_source('code_run', 'code_run', args)
             if result.get('output_withheld'):
                 kind, output = 'failure', result.get('stderr') or ''
@@ -789,6 +872,8 @@ class ConditionChecks:
             else:
                 kind = 'failure'
                 failure_reason = 'timeout' if result.get('timed_out') else f"exit {result.get('exit_status')}"
+                if tried:
+                    failure_reason += f' after {tried + 1} attempts'
                 output = result.get('stderr') or ''
             if getattr(runner, 'check_state_saved', None) is False:
                 # A state the next run would not see is the check's own defect, for its AI to fix (D4, D9):
@@ -822,12 +907,15 @@ class ConditionChecks:
         # The sandbox proxy records allow decisions before transport. Do not infer contact.
         handoff = _redact(self.store, {
             'kind': kind, 'check': spec['digest'], 'at': self.preparations.clock(),
-            'output': output, 'allowed_hosts': sorted(runner.allowed_hosts),
+            'output': output, 'allowed_hosts': sorted(earlier_hosts | set(getattr(runner, 'allowed_hosts', ()))),
             'allowed_secret_sets': args['secrets'], 'outside': outside,
         })
         if dispatched:
             handoff['dispatched'] = dispatched
-        handoff['host_requests'] = _host_counts(self.store, getattr(runner, 'allowed_requests', {}))
+        requests = dict(earlier_requests)
+        for host, count in getattr(runner, 'allowed_requests', {}).items():
+            requests[host] = requests.get(host, 0) + count
+        handoff['host_requests'] = _host_counts(self.store, requests)
         if kind == 'failure':
             tail = handoff['output'][-600:]
             handoff['output'] = '\n'.join(part for part in (failure_reason, tail) if part)
@@ -835,6 +923,24 @@ class ConditionChecks:
             # Never stored with the result (a pending hit is kept in SQLite); taken off before settling.
             handoff['state'] = runner.check_state_change
         return handoff
+
+    def _retry_wait(self, result, runner, approvals, tried, started, interval):
+        """#1597: seconds to wait before running a temporarily failed check again in its slot, or None.
+
+        Only a clean ``EX_TEMPFAIL`` exit that sent or asked for no state change is run again, so a retry
+        never repeats an effect; a permanent failure (any other exit) counts at once.
+        """
+        if (tried >= TRANSIENT_RETRIES or result.get('exit_status') != TEMPFAIL_EXIT or result.get('timed_out')
+                or result.get('failed_phase') or result.get('output_withheld')
+                or getattr(runner, '_claims', None) or getattr(runner, '_asked', None)
+                or getattr(runner, 'changed_state', False) or (approvals is not None and approvals.claimed)):
+            return None
+        now = self.preparations.clock()
+        reported = retry_after(result.get('stderr'), now)
+        wait = RETRY_BACKOFF * 2 ** tried if reported is None else reported
+        if wait > RETRY_WAIT_LIMIT or now - started + wait >= interval:
+            return None
+        return wait
 
     def _record_rehearsed(self, record_id, rows):
         """#1274: the requests a check of a line in rehearsal recorded instead of sending, on the check's record.
@@ -870,6 +976,8 @@ class ConditionChecks:
         pairing = surface.pairing() if can_wake and surface and row['delivery_mode'] != prep.DELIVERY_WHEN_NEEDED else None
         budget_destinations = self.service.preparations_service.budget_notice_destinations() if can_wake else ()
         expected_due = row['check_next_at'] if claimed_at is None else claimed_at
+        # Only a failure can pause for failures and name the time it runs again (#1597).
+        home_zone = self.service.home_zone() if result and result.get('kind', 'failure') == 'failure' else None
         if result:
             result = dict(result)
         host_requests = result.pop('host_requests', {}) if result else {}
@@ -900,6 +1008,7 @@ class ConditionChecks:
             pending = status.pop('pending', None)
             if status.pop('paused', None):
                 status['failures'] = 0
+            status.pop('resume_at', None)
             counts = totals(status)
             day = preparations.budget_day(now, db)
             if day != status.get('day'):
@@ -916,6 +1025,8 @@ class ConditionChecks:
                 counts['runs'] += 1
                 status.update(last_result=kind, last_run_at=now,
                               failures=status.get('failures', 0) + 1 if kind == 'failure' else 0)
+                if kind != 'failure':
+                    status.pop('pause_streak', None)
             failed = status['failures'] >= FAILURE_LIMIT
             # Whether this result is kept: counted, handed off, or held for a retry (``_commit_state``).
             accepted = True
@@ -930,7 +1041,7 @@ class ConditionChecks:
                     status['wakes'] += 1
                     counts['wakes'] += 1
                     if failed:
-                        status['paused'] = 'failures'
+                        self._pause_for_failures(row, status, now)
                 elif failed:
                     pause = 'failures'
                 elif wake.get('queue_refused'):
@@ -951,18 +1062,34 @@ class ConditionChecks:
                     accepted = False
             if pause:
                 status['paused'] = pause
+                if pause == 'failures':
+                    self._pause_for_failures(row, status, now)
                 scrubbed = result.get('scrubbed_spec')
                 spec = json.dumps(scrubbed, sort_keys=True) if scrubbed else row['check_spec']
                 db.execute('UPDATE preparations SET state=?,updated_at=?,check_spec=? WHERE id=?',
                            (prep.STATE_PAUSED, now, spec, row['id']))
-                self._notice(db, row, title, pause, now, status_destination)
+                if pause != 'failures' or status['pause_streak'] == 1:
+                    # A pause again after a cool-down is not news: the first notice said it keeps trying.
+                    self._notice(db, row, title, pause, now, status_destination,
+                                 resume_at=status.get('resume_at'), home_zone=home_zone)
             status.update({f'total_{key}': count for key, count in counts.items()})
             self._advance(db, row, next_at, status)
         return accepted
 
-    def _notice(self, db, row, title, pause, now, destination):
+    @staticmethod
+    def _pause_for_failures(row, status, now):
+        """#1597: pause after ``FAILURE_LIMIT`` failures in a row, to run again after a growing cool-down."""
+        status['paused'] = 'failures'
+        status['pause_streak'] = status.get('pause_streak', 0) + 1
+        status['resume_at'] = now + failure_cooldown(status['pause_streak'], row['every_seconds'])
+
+    def _notice(self, db, row, title, pause, now, destination, *, resume_at=None, home_zone=None):
         notice = f"check:{row['id']}:{row['check_next_at']}"
-        message = msg('checks.paused', title=title, reason=msg('checks.' + pause))
+        reason = msg('checks.' + pause)
+        if pause == 'failures' and resume_at is not None and resume_at < row['until_at']:
+            when = prep.local_text(resume_at, row['timezone'], home_zone)
+            reason = f"{reason} {msg('checks.failures_resume', time=when)}"
+        message = msg('checks.paused', title=title, reason=reason)
         db.execute('INSERT INTO messages(role,content,channel,created,job_id) VALUES (?,?,?,?,?)',
                    ('assistant', message, 'web', now, notice))
         self.preparations._queue_status_notice(db, row, notice, PAUSED_NOTICE + str(row['check_next_at']),

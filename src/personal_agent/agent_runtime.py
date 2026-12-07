@@ -499,7 +499,9 @@ SCHEDULE_PREPARATION_ARGUMENTS={
  'title':'For kind prepare, what the owner reads for the scheduled preparation or proposal (#393, #755), apart from goal: a short name in the owner\'s language (at most 60 characters).',
  'check':('A JSON object with the proven code_run code, hosts, secrets and timeout_seconds, plus every_seconds '
   '(minimum 15, default 60). For prepare windows with until. Output wakes the AI; use no packages. '
-  'Print nothing when the condition is not met. In a check run, CHECKSTATEFILE is a JSON object (at most 16 KB) kept '
+  'Print nothing when the condition is not met. On a temporary failure (a 5xx or 429 answer, a timeout, a reset '
+  'connection) exit 75 (EX_TEMPFAIL), with any Retry-After as a last stderr line "Retry-After: <value>"; Still runs it '
+  'again up to twice within the interval. Other failures count at once. In a check run, CHECKSTATEFILE is a JSON object (at most 16 KB) kept '
   'between runs and absent while you prove the code. Keep its own records there. Use update_check_state from the '
   'Work a check wakes to change the reserved calls and expires keys. For continuing work that must act on time, '
   'judge in the Work and let the check carry out the plan\'s conditions between runs.'),
