@@ -65,3 +65,36 @@ def test_an_inherited_row_does_not_pass_its_standing_on(case):
     assert grandchild['id'] != child['id']
     assert grandchild['accepted_by'] == prep.ACCEPTED_OWNER_WORK
     assert child['accepted_by'] == prep.ACCEPTED_LINE_INHERIT
+
+
+def test_a_piece_of_an_inherited_row_ends_with_the_owner_accepted_row(case):
+    """#1568 review P1: a piece keeps the inherited dependency, so cancelling the root revokes it too."""
+    from test_condition_check_orders_1194 import start_piece
+    c = case
+    judged(c)
+    line = open_line(c)
+    parent = accepted_row(c, prep.ACCEPTED_OWNER_REQUEST, line=line)
+    child = watch(c, line)
+    c.clock[0] = child['due_at']
+    assert c.preps.start(child, channel='web', chat_id=None, now=c.clock[0])
+    piece = start_piece(c, c.preps.get(child['id']))
+    assert (piece['accepted_by'], piece['accepted_from']) == (prep.ACCEPTED_LINE_INHERIT, parent['id'])
+    assert c.service.row_standing_refusal(c.preps.get(piece['id'])) is None
+    c.service.cancel_preparation(parent['id'])
+    assert c.service.row_standing_refusal(c.preps.get(piece['id'])) == 'payment_autonomy.standing_required'
+
+
+def test_a_parent_that_cannot_cover_the_schedule_leaves_an_older_one_to_try(case):
+    """#1568 review P2: the search continues past a row whose standing ends too early."""
+    c = case
+    judged(c)
+    line = open_line(c)
+    wide = accepted_row(c, prep.ACCEPTED_OWNER_REQUEST, line=line)
+    narrow = schedule(c, owner(c, 'Trade today, sell before 15:20 only on a stop loss', 'second'),
+                      'Also check the position at noon and sell before 15:20 only on a stop loss.', line=line)
+    assert narrow['id'] != wide['id'] and narrow['accepted_by'] == prep.ACCEPTED_OWNER_REQUEST
+    with c.store.db() as db:  # the newer row's standing ends before the new work would run
+        db.execute('UPDATE preparations SET standing_end=?, updated_at=updated_at+10 WHERE id=?', (c.clock[0] + 30, narrow['id']))
+        db.execute('UPDATE preparations SET standing_end=NULL WHERE id=?', (wide['id'],))
+    child = watch(c, line)
+    assert (child['accepted_by'], child['accepted_from']) == (prep.ACCEPTED_LINE_INHERIT, wide['id'])

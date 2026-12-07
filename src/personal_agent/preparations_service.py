@@ -459,7 +459,8 @@ class PreparationsService:
                                 if known and prep.standing_fits(cap,service.preparations.clock(),due_at,recurrence,window,
                                                                 fields['requested_until']):
                                     accepted_by,accepted_from,standing_end=prep.ACCEPTED_LINE_INHERIT,parent['id'],cap
-                                break
+                                    break
+                                # #1568 review P2: a row that cannot cover this schedule leaves the others to try.
                         if line_id and prep.line_refusal(db,line_id):
                             raise not_run(prep.PreparationRefusal('line_inactive'))
                     row=service.preparations.create(kind=kind,goal=goal,due_at=due_at,timezone=timezone,recurrence=recurrence,
@@ -645,7 +646,9 @@ class PreparationsService:
                                                 delivery_mode=parent.get('delivery_mode'),title=fields['title'],offer=fields['offer'],
                                                 origin=prep.ORIGIN_LINE_PIECE,line_id=parent['line_id'],
                                                 piece_of=prep.slot_key(job['request_key']),db=db,
-                                                standing_end=parent['standing_end'])
+                                                standing_end=parent['standing_end'],
+                                                **({'accepted_from':parent['accepted_from']}
+                                                   if accepted_by==prep.ACCEPTED_LINE_INHERIT else {}))
         except prep.PreparationRefusal as exc:
             raise ToolError(str(exc),exc.code,**ran_field(exc)) from None
         replaced=bool(row.get('piece_replaced'))

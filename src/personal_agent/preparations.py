@@ -1143,7 +1143,11 @@ def piece_standing(parent_accepted_by):
     one, gives the self-set ``ACCEPTED_LINE_PIECE``.  Anything else (the look back, the daily plan, an
     unknown or missing value) gives None: no piece.
     """
-    if parent_accepted_by in (*OWNER_ACCEPTED, ACCEPTED_LINE_PIECE_OWNER, ACCEPTED_LINE_INHERIT):
+    if parent_accepted_by == ACCEPTED_LINE_INHERIT:
+        # #1568 review P1: a piece of an inherited row keeps the inherited dependency (the caller copies
+        # ``accepted_from``), so it ends with the owner-accepted row its parent's standing came from.
+        return ACCEPTED_LINE_INHERIT
+    if parent_accepted_by in (*OWNER_ACCEPTED, ACCEPTED_LINE_PIECE_OWNER):
         return ACCEPTED_LINE_PIECE_OWNER
     if parent_accepted_by in (ACCEPTED_OWNER_WORK, ACCEPTED_LINE_PIECE):
         return ACCEPTED_LINE_PIECE
@@ -1820,7 +1824,7 @@ class Preparations:
                                  and isinstance(line_id, str) and line_id and created_from and offer
                                  and offer.count('\n') < 2 and not (window or recurrence or max_runs or replaces)):
             raise not_run(PreparationRefusal('invalid_line_resume_offer'))
-        if piece_of is not None and not (origin == ORIGIN_LINE_PIECE and accepted_by in (ACCEPTED_LINE_PIECE, ACCEPTED_LINE_PIECE_OWNER)
+        if piece_of is not None and not (origin == ORIGIN_LINE_PIECE and accepted_by in (ACCEPTED_LINE_PIECE, ACCEPTED_LINE_PIECE_OWNER, ACCEPTED_LINE_INHERIT)
                                          and kind == KIND_PREPARE and window is None and recurrence is None and max_runs is None
                                          and line_id and state == STATE_SCHEDULED):
             raise ValueError('a piece is one scheduled prepare of its line')
