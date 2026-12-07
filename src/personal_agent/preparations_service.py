@@ -443,6 +443,23 @@ class PreparationsService:
                                 # A replacement keeps a self-set row's standing unless the owner's own
                                 # words asked for this work, judged as a new schedule (#1259).
                                 accepted_by=target['accepted_by'] or prep.ACCEPTED_OWNER_WORK
+                        if (not current and not asked and line_id and accepted_by==prep.ACCEPTED_OWNER_WORK
+                                and service.owner_typed_work(job)):
+                            # #1568 (owner decision 2026-12-07, C17 amendment): work the owner's AI sets up in the
+                            # owner's own conversation for a line the owner entrusted inherits that line's
+                            # standing, as a line piece does (#973) and a replacement does (#1416): taken from a
+                            # current row the owner accepted, never past that row's end, and only while it stands.
+                            for parent in db.execute('SELECT * FROM preparations WHERE line_id=? AND state IN (?,?,?,?) '
+                                                     'ORDER BY updated_at DESC',(line_id,*prep.ACTIVE_STATES)).fetchall():
+                                parent=dict(parent)
+                                if (parent['accepted_by'] not in prep.PAYMENT_STANDING or parent['accepted_by']==prep.ACCEPTED_LINE_INHERIT
+                                        or service.row_standing_refusal(parent)):
+                                    continue
+                                known,cap=prep.replaced_standing_end(parent)
+                                if known and prep.standing_fits(cap,service.preparations.clock(),due_at,recurrence,window,
+                                                                fields['requested_until']):
+                                    accepted_by,accepted_from,standing_end=prep.ACCEPTED_LINE_INHERIT,parent['id'],cap
+                                break
                         if line_id and prep.line_refusal(db,line_id):
                             raise not_run(prep.PreparationRefusal('line_inactive'))
                     row=service.preparations.create(kind=kind,goal=goal,due_at=due_at,timezone=timezone,recurrence=recurrence,
@@ -1456,8 +1473,9 @@ class PreparationsService:
             service.queue_notification(target,'preparation_proposed',fingerprint=prep.digest(prep.proposal_page(rows)[0]))
         with service.store.db() as db:
             scheduled=[row['id'] for row in db.execute("SELECT id FROM preparations WHERE created_from=? AND state='scheduled' "
-                                                      "AND accepted_by IN (?,?,?) ORDER BY created_at",
-                                                      (job['id'],prep.ACCEPTED_OWNER_REQUEST,prep.ACCEPTED_OWNER_WORK,prep.ACCEPTED_OWNER_STEER))]
+                                                      "AND accepted_by IN (?,?,?,?) ORDER BY created_at",
+                                                      (job['id'],prep.ACCEPTED_OWNER_REQUEST,prep.ACCEPTED_OWNER_WORK,prep.ACCEPTED_OWNER_STEER,
+                                                       prep.ACCEPTED_LINE_INHERIT))]
         if scheduled:service.queue_notification(job,'preparation_scheduled',fingerprint=PREPARED_IDS_PREFIX+','.join(scheduled))
 
     def suggest_preparations(self, anchor_id, items, judgments=None):
@@ -2267,7 +2285,7 @@ class PreparationsService:
             rows=[dict(r) for r in db.execute('SELECT * FROM preparations WHERE line_id IS NOT NULL')]
             for row in rows:
                 if not self.held_row(row, db):
-                    if row['accepted_by'] in (*prep.OWNER_ACCEPTED,prep.ACCEPTED_OWNER_WORK) and row['channel']==prep.CHANNEL_WEB:
+                    if row['accepted_by'] in (*prep.OWNER_ACCEPTED,prep.ACCEPTED_OWNER_WORK,prep.ACCEPTED_LINE_INHERIT) and row['channel']==prep.CHANNEL_WEB:
                         held=db.execute("SELECT detail FROM tool_events WHERE tool='line_held' "
                                         "AND json_extract(detail,'$.preparation_id')=? ORDER BY id LIMIT 1",(row['id'],)).fetchone()
                         if held:
