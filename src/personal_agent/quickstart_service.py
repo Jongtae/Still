@@ -8714,8 +8714,10 @@ class AgentService:
         budget = budget or self.current_decision_budget()
         ledger = getattr(budget, 'ledger', None)
         with self.store.db() as db:
-            if not db.execute('SELECT 1 FROM work_read_checkpoints WHERE job_id=?',(work_id,)).fetchone():
-                return call()
+            checkpointed=db.execute('SELECT 1 FROM work_read_checkpoints WHERE job_id=?',(work_id,)).fetchone() is not None
+        # #1583: the judgment (a model call) runs after the connection closes, never holding a store read open.
+        if not checkpointed:
+            return call()
         if not note or ledger is None or ledger.job_id != work_id:
             return None
         result = checkpoint_judgment(self.store, ledger, purpose, facts, note, call, self.redact_judgment_text,
