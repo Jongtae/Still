@@ -107,27 +107,41 @@ def store_measures(data, t0, engine, stop_at=None):
         rows = db.execute('SELECT count(*) FROM preparations WHERE created_at>=?', (t0,)).fetchone()[0]
         jobs = [dict(r) for r in db.execute('SELECT id,request_key,status,created FROM jobs WHERE created>=?', (t0,))]
         events = [dict(r) for r in db.execute(
-            "SELECT job_id,tool,status,detail,created FROM tool_events WHERE created>=? AND tool IN "
-            "('subscription_engine','engine_session','preparation_lineage')", (t0,))]
+            "SELECT id,job_id,tool,status,detail,created FROM tool_events WHERE created>=? AND tool IN "
+            "('subscription_engine','engine_session','preparation_lineage') ORDER BY id", (t0,))]
     finally:
         db.close()
     wakes = [j for j in jobs if str(j['request_key'] or '').startswith('preparation:')]
     wake_ids = {j['id'] for j in wakes}
     per_wake, engine_turns, done_turns, sessions = {}, 0, 0, {}
+    # Codex `exec --json` reports the thread's running total on a resumed turn (smoke-checked): a resumed turn's
+    # own usage is its total minus the previous kept turn's total in the same session (intent).
+    last_session, last_total, turn_usage = {}, {}, []
     for event in events:
         try:
             detail = json.loads(event['detail'] or '{}')
         except ValueError:
             detail = {}
+        if event['tool'] == 'engine_session':
+            last_session[event['job_id']] = (event['status'], detail.get('intent'))
         if event['tool'] == 'subscription_engine':
             engine_turns += 1  # events: a 'running' one and a settled one per turn
             done_turns += event['status'] != 'running'
+            raw = detail.get('usage') if isinstance(detail.get('usage'), dict) else None
+            step, intent = last_session.pop(event['job_id'], (None, None))
+            if engine == 'codex' and raw and step in ('started', 'resumed'):
+                total = {k: v for k, v in raw.items() if isinstance(v, (int, float))}
+                if step == 'resumed' and intent in last_total:
+                    previous = last_total[intent]
+                    detail = {**detail, 'usage': {k: v - previous.get(k, 0) for k, v in total.items()}}
+                last_total[intent] = total
             if event['job_id'] in wake_ids:
                 usage = _usage(detail, engine)
                 slot = per_wake.setdefault(event['job_id'], {'uncached': 0, 'input_total': 0, 'turns': 0})
                 slot['uncached'] += usage['uncached']
                 slot['input_total'] += usage['input_total']
                 slot['turns'] += 1
+                turn_usage.append({'step': step, **{k: v for k, v in (raw or {}).items() if isinstance(v, (int, float))}})
         elif event['tool'] == 'engine_session':
             sessions[event['status']] = sessions.get(event['status'], 0) + 1
     measured = [v for v in per_wake.values() if v['input_total']]
@@ -145,6 +159,7 @@ def store_measures(data, t0, engine, stop_at=None):
         'engine_turns': engine_turns,
         'engine_turns_done': done_turns,
         'session_events': sessions,
+        'wake_turn_usage_raw': turn_usage,
         'runs_after_stop': (sum(1 for j in wakes if j['created'] >= t0 + stop_at + 30) if stop_at is not None else None),
     }
 
