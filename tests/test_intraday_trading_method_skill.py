@@ -49,7 +49,7 @@ class IntradayMethodContent(unittest.TestCase):
         self.assertEqual((record['status'], record['licence']), (['supported_as_is'], 'AGPL-3.0-only'))
         self.assertEqual(sorted(record['files']), ['SKILL.md', GATE], 'text only: no scripts Still would refuse')
         frontmatter, _body = parse_frontmatter(self.text)
-        self.assertEqual(frontmatter['metadata']['version'], '8')
+        self.assertEqual(frontmatter['metadata']['version'], '9')
         listed = {row['name']: row for row in reference_skills()}
         # #1291: pinned to one exact commit and its content digest.
         self.assertRegex(listed[NAME]['address'], rf'^github\.com/{REPO}/tree/[0-9a-f]{{40}}/skills/{NAME}$')
@@ -72,6 +72,21 @@ class IntradayMethodContent(unittest.TestCase):
                        '**Check that stronger signals do better.**', 'record the order as unknown rather than guessing',
                        'it never widens them', 'davdunc/davdunc-plugins, MIT', 'aidalong/hk-intraday-trading, MIT-0'):
             self.assertIn(phrase, self.text)
+
+    def test_an_entry_rule_the_owner_names_is_the_rule(self):
+        # #1623, live 2026-12-07: an owner-named three-condition rule lost to this skill's own filters in every run.
+        owner_rule = self.text.split('**An entry rule the owner names is the rule.**', 1)[1].split('## 2.', 1)[0]
+        for phrase in ('apply exactly those conditions', 'become reference only',
+                       'none of them may hold back an entry the owner\'s conditions allow',
+                       'not for the owner\'s own rule', 'read again from the latest closed bars at each decision',
+                       'unless the owner fixed the number', 'fill only that gap'):
+            self.assertIn(phrase, owner_rule)
+        # Execution hygiene and the owner's limits are not dropped by the owner's rule.
+        for phrase in ("the owner's limits", 'closed bars only', "the owner's stop", 'the daily loss stop'):
+            self.assertIn(phrase, owner_rule)
+        self.assertIn('When the owner names an entry rule, use it (section 1) instead of this table.', self.text)
+        self.assertIn('A rule you would bring in yourself from outside these methods', self.text)
+        self.assertIn('**A report is not a condition.**', self.text)
 
     def test_venue_sessions_come_from_their_operators_not_from_bars(self):
         # Live 2026-12-05: bars until 19:59 were read as one venue's after-hours session, which ends earlier.
@@ -98,7 +113,7 @@ class IntradayMethodContent(unittest.TestCase):
         for phrase in ('## 3. Judge the day before choosing a method', '**Use only what was public at the decision time.**',
                        '**Macro backdrop**', '**The initial range:**', '**High volatility:**', '**Unclear:**',
                        '## 4. Choose one method for the day, and keep it', '**Use this method; do not improvise another.**',
-                       'A rule outside these methods', 'is a rule change', '**Keep it for the session.**',
+                       'A rule you would bring in yourself from outside these methods', 'is a rule change', '**Keep it for the session.**',
                        '**Switch only on a clear change,**', 'never a switch just because the method has lost',
                        '**Read what the line learned first.**', '`entrusted_line` with `action` `decide`',
                        '`settle_after`', '`lessons_applied`', '**Learn by day type and method.**',

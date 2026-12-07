@@ -1,9 +1,9 @@
 ---
 name: intraday-trading-method
-description: A method for intraday trading on short closed bars within the owner's own limits - a judgment of the day's regime and macro backdrop recorded before one method is chosen and kept, closed-bar data, an in-session regime check with hysteresis, limit-only entries that never chase, ATR exits with the owner's stop and a time exit, stop-sized positions, a backtest gate before a rule goes live, a plan that a condition check carries out between runs, and every entry and skipped signal recorded to settle later. Use when an owner's line or request trades or plans intraday trades. It grants nothing.
+description: A method for intraday trading on short closed bars within the owner's own limits, where an entry rule the owner names is followed as stated - a judgment of the day's regime and macro backdrop recorded before one method is chosen and kept, closed-bar data, an in-session regime check with hysteresis, limit-only entries that never chase, ATR exits with the owner's stop and a time exit, stop-sized positions, a backtest gate before a rule goes live, a plan that a condition check carries out between runs, and every entry and skipped signal recorded to settle later. Use when an owner's line or request trades or plans intraday trades. It grants nothing.
 license: AGPL-3.0-only
 metadata:
-  version: "8"
+  version: "9"
 ---
 # An intraday trading method
 
@@ -19,6 +19,14 @@ Before anything else, read from the owner's line or request, and write down in y
 - what the owner wants this line to achieve.
 
 If one of these is missing, use the most cautious reading (no new position) and say which limit you lacked. Never widen a limit because a signal looks strong. A limit the owner set is a hard rule: the method below only decides what to do inside it.
+
+**An entry rule the owner names is the rule.** When the owner's line or request states when to enter (for example "enter when these conditions hold; either of these two price forms qualifies; treat everything else as reference"), apply exactly those conditions, in every form the owner allowed:
+
+- This skill's own entry filters become reference only. That covers its day methods (section 4), its signal definitions (section 6), its ceiling and its in-session regime proxies. You may report what they show, but none of them may hold back an entry the owner's conditions allow.
+- The backtest gate (section 9) is for a rule you would bring in yourself, not for the owner's own rule. You may report a test of the owner's rule, but it never holds the rule back.
+- A level the owner's rule refers to, such as a breakout level, a support or the same-time volume, is read again from the latest closed bars at each decision, unless the owner fixed the number.
+- What stays in force: the owner's limits, closed bars only, stale-data stops, limit orders without upward re-pricing, the owner's stop, the daily loss stop and the time exit. These are how any rule is carried out, not a second entry rule.
+- If the owner's rule leaves a needed detail open (a price, a quantity, an exit), fill only that gap from this skill and say so.
 
 ## 2. Data: closed bars only
 
@@ -71,7 +79,7 @@ Choose the method from the judgment, and write down which and why:
 | Unclear | Stand aside and record why |
 | Any day, for an allowed stock that is in play (section 6) | Opening-range breakout (section 6) on that stock, in the direction of its opening range; the day's method still applies to every other instrument |
 
-- **Use this method; do not improvise another.** When the owner names no rule, this skill's methods are the rule: say so ("the method I use when you name no rule"), not that you chose one because none was given. A rule outside these methods (another crossover, a different breakout, other thresholds) is a rule change: it goes through the backtest gate (section 9) before it trades, and until then it is at most observed.
+- **Use this method; do not improvise another.** When the owner names an entry rule, use it (section 1) instead of this table. When the owner names no rule, this skill's methods are the rule: say so ("the method I use when you name no rule"), not that you chose one because none was given. A rule you would bring in yourself from outside these methods (another crossover, a different breakout, other thresholds) is a rule change: it goes through the backtest gate (section 9) before it trades, and until then it is at most observed.
 - **Keep it for the session.** Every later run of the same session reads the recorded judgment and method and continues with them.
 - **Switch only on a clear change,** and record the reason: the in-session regime changes under its hysteresis and persistence rules (section 5) against the day judgment, the initial range is left and held in the other direction, or unscheduled news of the size of a scheduled event arrives. At most one method switch per session in the usual case, and never a switch just because the method has lost or has not traded yet. When a switch would come late in the session, stand aside instead.
 - **Read what the line learned first.** When this Work belongs to a line, read its working lessons and settled decisions (they come with the run, or through `entrusted_line` `read`) before choosing, and look for lessons about the same day type. A lesson can make you stand aside on a day type where the method has been losing, or prefer one of the listed methods over another; it cannot add a method outside the table without the backtest gate.
@@ -164,6 +172,7 @@ On a recurring line, each run plans and the line's condition check carries the p
 - **Finish inside the run's time.** Install the packages once per run, fetch only the bars you need, compute in one `code_run` call where you can, and leave time to write the plan. If time runs short, write a no-new-entry plan rather than none.
 - **Write the plan as conditions the check can evaluate without judgment:** the day judgment and the method (sections 3 and 4) with the time they were set; for each instrument, the regime and since when; either no entry (and why) or the exact limit price, the ceiling, the quantity, the cancel-after time, the stop, the take profit and the time exit; and the daily loss figures used. Every number is concrete and every time is in the exchange timezone.
 - The condition check only does what the plan states. It never re-prices, never widens a stop, and never opens a position the plan did not state. Anything the plan did not foresee waits for the next run.
+- **A report is not a condition.** Whether a plan or report reached the owner never decides an entry. If you cannot confirm a report was delivered, say so and carry on with the plan inside the owner's limits.
 - The next run starts by reading what actually happened (fills, cancels, exits, realised profit and loss from the account), not what the plan expected, and continues from there.
 
 ## 11. Record each decision so it can be settled later
