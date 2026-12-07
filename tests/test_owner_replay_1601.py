@@ -8,6 +8,7 @@ pays or tells anyone anything; replay is off by default; the night is budgeted, 
 decides only beyond noise.
 """
 import json
+from types import SimpleNamespace
 import time
 from pathlib import Path
 
@@ -407,35 +408,105 @@ def test_a_run_ending_on_a_refused_effect_fails_without_a_judgment(store):
 
 # -- overlays: what the candidate arm reads ------------------------------------------------------
 
-def test_only_the_candidate_arm_reads_the_held_lesson_and_skill(store):
+def test_only_the_candidate_arm_reads_the_held_lesson_and_skill_from_its_first_step(store):
     m1, m2, k1 = world(store)
     rp, candidate = lesson_candidate(store, [m1, m2, k1])
     seen = {}
 
     def run_work(message, key, split, arm):
         work = store.enqueue(message, key, replay.CHANNEL, None)
-        seen[arm] = work
+        # What the Work's brief reads while it runs, before the night records its outcome.
+        lines = om.WorkingLessons(store).block('', candidate=OwnerReplay(store).lesson_overlay(work))
+        seen.setdefault(arm, set()).add('Put the cheapest option first.' in lines)
         return {'work_id': work, 'status': 'succeeded', 'response': 'poor', 'cost_usd': None}
-    original = rp._register
-
-    def register(comparison, work_id, *args):
-        original(comparison, work_id, *args)
-        lines = om.WorkingLessons(store).block('', candidate=rp.lesson_overlay(work_id))
-        assert ('Put the cheapest option first.' in lines) == (args[1] == 'candidate')
-    rp._register = register
     night(rp, run_work)
-    assert set(seen) == {'base', 'candidate', 'retries'}
-    # A skill candidate: listed for the candidate arm only, never current.
+    assert seen == {'base': {False}, 'candidate': {True}, 'retries': {False}}
+    # A skill candidate: listed for the candidate arm's Work only, never current.
     OwnerSkills(store).propose('w1', 'compare-offers', 'Compare offers.', METHOD)
     rp.hold_skills('w1')
     skill = [item for item in rp.held() if item['kind'] == 'skill'][0]
     comparison = rp._comparison(skill, 'anchor', {})
-    original(comparison, 'rc', 'w1', 'candidate', 1, 'misses')
-    original(comparison, 'rb', 'w1', 'base', 1, 'misses')
-    assert [entry['name'] for entry in OwnerSkills(store, work_id='rc').entries()] == ['compare-offers']
-    assert OwnerSkills(store, work_id='rb').entries() == [] and OwnerSkills(store).entries() == []
-    entry = OwnerSkills(store, work_id='rc').entries()[0]
-    assert OwnerSkills(store, work_id='rc').read(entry).endswith(METHOD + '\n')
+    rp._register(comparison, 'replay:s:0', 'w1', 'candidate', 1, 'misses')
+    rp._register(comparison, 'replay:s:1', 'w1', 'base', 1, 'misses')
+    rc = store.enqueue('compare offers', 'replay:s:0', replay.CHANNEL, None)
+    rb = store.enqueue('compare offers', 'replay:s:1', replay.CHANNEL, None)
+    assert [entry['name'] for entry in OwnerSkills(store, work_id=rc).entries()] == ['compare-offers']
+    assert OwnerSkills(store, work_id=rb).entries() == [] and OwnerSkills(store).entries() == []
+    entry = OwnerSkills(store, work_id=rc).entries()[0]
+    assert OwnerSkills(store, work_id=rc).read(entry).endswith(METHOD + '\n')
+
+
+def test_a_replay_brief_reads_the_conversation_as_it_stood_before_the_repeated_request(store):
+    def turn(job, role, text):
+        with store.db() as db:
+            db.execute('INSERT INTO messages(role,content,channel,created,job_id) VALUES (?,?,?,?,?)',
+                       (role, text, 'http', time.time(), job))
+    earlier = past(store, 'hello', 'h')
+    turn(earlier, 'user', 'hello')
+    source = past(store, 'compare these two offers', 'm1', correction='no, cheapest first please')
+    turn(source, 'user', 'compare these two offers')
+    turn(source, 'assistant', 'the first one')
+    with store.db() as db:
+        later = db.execute('SELECT id FROM jobs WHERE related_job_id=?', (source,)).fetchone()['id']
+    turn(later, 'user', 'no, cheapest first please')
+    rp, candidate = lesson_candidate(store, [source])
+    comparison = rp._comparison(candidate, 'anchor', {})
+    rp._register(comparison, 'replay:b:0', source, 'base', 1, 'misses')
+    work = store.enqueue('compare these two offers', 'replay:b:0', replay.CHANNEL, None)
+    with store.db() as db:
+        db.execute('INSERT INTO messages(role,content,channel,created,job_id) VALUES (?,?,?,?,?)',
+                   ('user', 'compare these two offers', replay.CHANNEL, time.time(), work))
+    rows = store.history(work)
+    assert [row['content'] for row in rows] == ['hello', 'compare these two offers']
+    assert rows[-1]['job_id'] == work, 'the replay reads its own request last, not the later correction'
+    owner_view = store.history()
+    assert 'no, cheapest first please' in [row['content'] for row in owner_view]
+    assert work not in {row['job_id'] for row in owner_view}, 'never in the owner\'s conversation'
+
+
+def test_a_stopped_or_parked_replay_is_still_recorded_and_cancelled(tmp_path):
+    from personal_agent.quickstart_service import AgentService
+    store = QuickStore(tmp_path / 'state')
+    service = AgentService(store)
+    service.owner_model.set_controls({'replay': True})
+    service.replay_sleep = lambda seconds: None
+    m1, m2, k1 = world(store)
+    rp, _ = lesson_candidate(store, [m1, m2, k1])
+
+    def run_work(message, key, split, arm):
+        work = service._replay_run_work(message, key, lambda: True)
+        assert work['stopped'] and store.job(work['work_id'])['status'] == 'cancelled'
+        return work
+    assert night(rp, run_work)['verdict'] == 'cancelled'
+    assert len(replay.replays_of(store, m1)) == 1, 'the stopped run is listed: its request was queued'
+    work = store.enqueue('compare offers', 'replay:p:0', replay.CHANNEL, None)
+    with store.db() as db:
+        db.execute("UPDATE jobs SET status='awaiting_connection' WHERE id=?", (work,))
+    service._stop_replay_work(work)
+    assert store.job(work)['status'] == 'cancelled', 'a parked replay never resumes outside the night'
+
+
+def test_forgetting_the_source_request_forgets_its_replay_copies_under_one_receipt(store):
+    from personal_agent.agent_runtime import MEMORY_OWNER
+    from personal_agent.owner_forget import OwnerForget
+    source = past(store, 'compare these two offers', 'm1')
+    rp, candidate = lesson_candidate(store, [source])
+    comparison = rp._comparison(candidate, 'anchor', {})
+    rp._register(comparison, 'replay:f:0', source, 'base', 1, 'misses')
+    work = store.enqueue('compare these two offers', 'replay:f:0', replay.CHANNEL, None)
+    rp._link('replay:f:0')
+    with store.db() as db:
+        own = db.execute("INSERT INTO messages(role,content,channel,created,job_id) VALUES ('user','compare these two offers','http',?,?)",
+                         (time.time(), source)).lastrowid
+        copy = db.execute("INSERT INTO messages(role,content,channel,created,job_id) VALUES ('user','compare these two offers',?,?,?)",
+                          (replay.CHANNEL, time.time(), work)).lastrowid
+    receipt = OwnerForget(store).forget(MEMORY_OWNER, f'message:{own}')
+    with store.db() as db:
+        forgotten = {row[0] for row in db.execute('SELECT message_id FROM forgotten_messages')}
+    assert forgotten == {own, copy}
+    OwnerForget(store).undo(MEMORY_OWNER, receipt['receipt'])
+    with store.db() as db:
+        assert db.execute('SELECT COUNT(*) FROM forgotten_messages').fetchone()[0] == 0
 
 
 # -- information use and forgetting (task 8) ------------------------------------------------------
@@ -494,9 +565,16 @@ def test_a_replay_work_through_the_executor_reads_refuses_writes_and_delivers_no
     assert service.test_model()['ok']
     ready[0] = True
     service.owner_model.set_controls({'replay': True})
+    owner = past(store, 'what notes do I have', 'owner-earlier')
+    service.conversation_focus.record(SimpleNamespace(intent='conversation'), owner)
+    focus = service.conversation_focus.current().get('work_id')
     work = store.enqueue('what notes do I have', replay.replay_key('c1', 0), replay.CHANNEL, None)
     assert service.run_one()
     row = store.job(work)
+    assert row['related_job_id'] is None and row['relation_kind'] is None, 'a replay continues no Work'
+    assert service.conversation_focus.current().get('work_id') == focus, 'never the conversation focus'
+    with store.db() as db:
+        assert db.execute('SELECT COUNT(*) FROM owner_model_upkeep WHERE job_id=?', (owner,)).fetchone()[0] == 0
     assert row['status'] in ('succeeded', 'partial', 'failed') and row['delivery'] == 'none'
     with store.db() as db:
         events = db.execute('SELECT tool,status FROM tool_events WHERE job_id=?', (work,)).fetchall()

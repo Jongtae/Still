@@ -556,7 +556,8 @@ class WorkExecutor:
         # Replays, explicit commands and answered owner acts ask for no plan.
         run.early_plan=(None if replayed or owner_command or answered else
                         service.start_early_judgment(job['id'],service.early_work_plan,job,run.prompt,run.work_budget))
-        run.continuity=(None if replayed or answered
+        # #1601: a replay of a past request continues no Work: it is never linked as a retry or correction.
+        run.continuity=(None if replayed or answered or is_replay(job)
                         else service.continuity_relation(run.prompt,run.connector_owner,current_work_id=job['id']))
         if run.continuity:
             # Finish over the unlinked state before recording the relation: the
@@ -668,7 +669,8 @@ class WorkExecutor:
         # answer the same wait; unrelated turns still move focus normally.
         focus_work=run.act_focus or job['id']
         previous_focus=service.conversation_focus.current().get('work_id')
-        service.conversation_focus.record(run.decision,focus_work)
+        # #1601: a replay never becomes the owner's conversation focus.
+        if not is_replay(job):service.conversation_focus.record(run.decision,focus_work)
         service.record_stage(job['id'],'routed',run.claimed_at)
         service.present_turn(job)
         run.owner=service.settings_owner(job)

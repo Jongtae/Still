@@ -1149,18 +1149,36 @@ class QuickStore:
         with self.db() as db:
             bound=(db.execute("SELECT MAX(id) AS id FROM messages WHERE job_id=? AND role='user'",(through,)).fetchone()['id']
                    if through is not None else None)
-            # #1601: a replay of a past request is never part of the owner's conversation.
-            where=[*(['id<=?'] if bound is not None else []),*([] if include_forgotten else [f'id NOT IN ({FORGOTTEN_MESSAGE_IDS})']),
-                   # its own Work reads its own request
-                   f"(COALESCE(channel,'')<>'{REPLAY_CHANNEL}' OR job_id IS ?)"]
+            # #1601: a replay of a past request is never part of the owner's conversation; its own Work reads the
+            # conversation as it stood before the request it repeats (not the owner's later correction), then itself.
+            source=self._replay_source_bound(db,through) if through is not None else None
+            if source is not None:
+                window=[f"((id<? AND COALESCE(channel,'')<>'{REPLAY_CHANNEL}') OR job_id IS ?)"]
+                params=(source,through)
+            else:
+                window=[*(['id<=?'] if bound is not None else []),f"(COALESCE(channel,'')<>'{REPLAY_CHANNEL}' OR job_id IS ?)"]
+                params=((bound,) if bound is not None else ())+(through,)
+            where=[*window,*([] if include_forgotten else [f'id NOT IN ({FORGOTTEN_MESSAGE_IDS})'])]
             marked=(f', (m.id IN ({FORGOTTEN_MESSAGE_IDS})) AS forgotten' if include_forgotten else '')
             rows=qualify_transcript(db.execute(
                 f'SELECT {self.TRANSCRIPT_COLUMNS}{marked} '
-                f'FROM (SELECT * FROM messages {"WHERE "+" AND ".join(where)+" " if where else ""}ORDER BY id DESC LIMIT 100) m '
-                'LEFT JOIN jobs j ON j.id=m.job_id ORDER BY m.id',((bound,) if bound is not None else ())+(through,)))
+                f'FROM (SELECT * FROM messages WHERE {" AND ".join(where)} ORDER BY id DESC LIMIT 100) m '
+                'LEFT JOIN jobs j ON j.id=m.job_id ORDER BY m.id',params))
             if include_forgotten:
                 for row in rows:row['forgotten']=bool(row.get('forgotten'))
             return rows
+
+    @staticmethod
+    def _replay_source_bound(db, work_id):
+        """#1601: for a replay Work, the transcript row of the request it repeats (None for any other Work)."""
+        try:
+            row=db.execute("SELECT r.source_work FROM jobs j JOIN owner_replay_runs r ON r.request_key=j.request_key "
+                           "WHERE j.id=? AND j.channel=?",(work_id,REPLAY_CHANNEL)).fetchone()
+        except sqlite3.OperationalError:   # a store from before replay
+            return None
+        if row is None:return None
+        found=db.execute("SELECT MIN(id) AS id FROM messages WHERE job_id=? AND role='user'",(row['source_work'],)).fetchone()
+        return found['id'] if found and found['id'] is not None else None
 
     def last_reply(self, job_id, *, with_created=False):
         """#367: a Work's last assistant transcript row an AI reader may see (``None`` when absent or forgotten)."""

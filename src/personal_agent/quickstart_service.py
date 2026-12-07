@@ -1883,6 +1883,8 @@ class AgentService:
     def _replay_cancelled(self, deadline):
         upkeep=self.owner_model
         if self.stop.is_set() or upkeep.clock()>deadline:return True
+        # Every judgment a replay Work or its grading makes counts in the owner's daily calls.
+        if upkeep.allowance(upkeep.clock())[0]<1:return True
         settings=upkeep.settings()
         if not (settings['enabled'] and settings['replay']):return True
         if self._owner_local_hour(upkeep.clock()) not in om.DREAM_NIGHT_HOURS:return True
@@ -1890,33 +1892,53 @@ class AgentService:
             return db.execute(f"SELECT 1 FROM jobs WHERE owner_typed=1 AND status IN {ws.sql_in(ws.ACTIVE)} LIMIT 1").fetchone() is not None
 
     def _replay_run_work(self, message, key, cancelled):
-        """Create one replay Work and wait for it (the work loop runs it); None when the night stopped."""
+        """Create one replay Work and wait for it (the work loop runs it).
+
+        Returns its status, answer, observed cost and the judgment calls it made; ``stopped`` when the
+        night stopped it first.  A replay that parks (waiting for a connection, a sign-in or the owner)
+        is cancelled at once: nothing can resume it later, outside the night.
+        """
         from .owner_replay import CHANNEL, RUN_SECONDS
-        from .information_use import work_information_use
         work_id=self.store.enqueue(message,key,CHANNEL,None)
         until=self.owner_model.clock()+RUN_SECONDS
+        stopped=False
         while True:
             job=self.store.job(work_id) or {}
-            if ws.is_terminal(job.get('status')):break
+            status=job.get('status')
+            if ws.is_terminal(status):break
+            if not ws.is_active(status):
+                self._stop_replay_work(work_id)   # parked: it would otherwise resume outside the night
+                job=self.store.job(work_id) or {}
+                stopped=not ws.is_terminal(job.get('status'))
+                break
             if cancelled() or self.owner_model.clock()>until:
                 self._stop_replay_work(work_id)
-                return None
+                stopped=True
+                break
             self.replay_sleep(self.REPLAY_POLL_SECONDS)
+        usage=self._replay_usage(work_id)
+        return {'work_id':work_id,'status':job.get('status'),'response':job.get('response') or '','stopped':stopped,**usage}
+
+    def _replay_usage(self, work_id):
+        """The observed cost and the Judgment AI calls of one replay Work, from its information-use record."""
+        from .information_use import work_information_use
         try:
-            totals=((work_information_use(self.store,work_id,compare_held_values=False) or {}).get('usage') or {}).get('totals') or {}
-            cost=totals.get('cost_usd')
+            audit=work_information_use(self.store,work_id,compare_held_values=False) or {}
         except Exception:
-            cost=None
-        return {'work_id':work_id,'status':job.get('status'),'response':job.get('response') or '','cost_usd':cost}
+            return {'cost_usd':None,'judgment_calls':0}
+        totals=(audit.get('usage') or {}).get('totals') or {}
+        calls=((audit.get('sent_to') or {}).get('judgment_ai') or {}).get('calls') or 0
+        return {'cost_usd':totals.get('cost_usd'),'judgment_calls':int(calls)}
 
     def replay_sleep(self, seconds):
         self.stop.wait(seconds)
 
     def _stop_replay_work(self, work_id):
-        """A queued replay Work is cancelled; a running one stops at its next step (``work_stopped``)."""
+        """A replay Work that is not running (queued or parked) is cancelled; a running one stops at its next step."""
         from .agent_runtime import WORK_STOP_KEEP, WORK_STOP_KEY
         with self.store.db() as db:
-            db.execute("UPDATE jobs SET status='cancelled',delivery='none' WHERE id=? AND status='queued'",(work_id,))
+            db.execute(f"UPDATE jobs SET status='cancelled',delivery='none' WHERE id=? AND status<>'running' "
+                       f"AND status NOT IN {ws.sql_in(ws.TERMINAL)}",(work_id,))
         try:self.store.append_config_list(WORK_STOP_KEY,work_id,WORK_STOP_KEEP)
         except Exception:pass
 
@@ -1944,11 +1966,18 @@ class AgentService:
                 calls[0]+=1
                 upkeep.count(anchor,calls[0],kind)
             return ({JUDGMENT_YES:True,JUDGMENT_NO:False}.get(verdict.outcome),sent)
+        def run_work(message,key,split,arm):
+            work=self._replay_run_work(message,key,cancelled)
+            if work.get('judgment_calls'):
+                # The replay Work's own routing and outcome judgments count in the daily calls too.
+                calls[0]+=work['judgment_calls']
+                upkeep.count(anchor,calls[0],kind)
+            return work
         # The whole round is checked against what is left before the first run (``OwnerReplay.fit``).
         left=upkeep.allowance(upkeep.clock())[0]
         summary=OwnerReplay(self.store,upkeep.clock).run_night(
             anchor,runs_left=settings['replay_runs'],judgments_left=left,
-            run_work=lambda message,key,split,arm:self._replay_run_work(message,key,cancelled),
+            run_work=run_work,
             judge=judge,cancelled=cancelled)
         upkeep.finish(anchor,om.STATE_DONE,calls[0],om.EVENT_RECORDED,{'replay':summary},upkeep.clock(),kind=kind)
         LOG.info('owner-model replay anchor=%s verdict=%s runs=%s judgments=%s',anchor,summary.get('verdict'),
@@ -1971,6 +2000,11 @@ class AgentService:
                 upkeep.finish(work_id,state,calls,status,detail,upkeep.clock(),kind=kind)
                 return
             job=self.store.job(work_id)
+            from .owner_replay import is_replay
+            if is_replay(job):
+                # #1601: a replay is evidence for a comparison; no upkeep or review ever reads it.
+                upkeep.finish(work_id,om.STATE_GONE,0,om.EVENT_UNAVAILABLE,{'reason':'replay'},now,kind=kind)
+                return
             if row['expired']:
                 upkeep.finish(work_id,om.STATE_EXPIRED,0,om.EVENT_EXPIRED,{'reason':'expired'},now,kind=kind)
                 return

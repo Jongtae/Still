@@ -350,6 +350,13 @@ class OwnerForget:
                        (message_id, receipt_id, now))
             db.execute('DELETE FROM work_read_results WHERE job_id=?', (row['job_id'],))
             items.append({'table': 'messages', 'id': message_id, 'prior': 'current'})
+            # #1601: the replays that asked this request again carry its words and answers: forgotten with it,
+            # under the same receipt (one undo restores both).
+            from .owner_replay import replay_messages
+            for copy in replay_messages(db, row['job_id']):
+                db.execute('INSERT OR IGNORE INTO forgotten_messages(message_id,receipt_id,created) VALUES (?,?,?)',
+                           (copy, receipt_id, now))
+                items.append({'table': 'messages', 'id': copy, 'prior': 'current'})
         return {'rows': items}
 
     # -- undo ----------------------------------------------------------------

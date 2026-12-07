@@ -81,7 +81,7 @@ CREATE TABLE IF NOT EXISTS owner_replay_comparisons(
   judgments INTEGER NOT NULL DEFAULT 0, cost_usd REAL, cost_unreported INTEGER NOT NULL DEFAULT 0,
   source_works TEXT NOT NULL DEFAULT '{}');
 CREATE TABLE IF NOT EXISTS owner_replay_runs(
-  work_id TEXT PRIMARY KEY, comparison_id TEXT NOT NULL, source_work TEXT NOT NULL, arm TEXT NOT NULL,
+  request_key TEXT PRIMARY KEY, work_id TEXT, comparison_id TEXT NOT NULL, source_work TEXT NOT NULL, arm TEXT NOT NULL,
   epoch INTEGER NOT NULL, split TEXT NOT NULL, created REAL NOT NULL, checks TEXT, judged INTEGER,
   passed INTEGER);
 CREATE INDEX IF NOT EXISTS owner_replay_runs_source ON owner_replay_runs(source_work);
@@ -200,8 +200,15 @@ class OwnerReplay:
         """Make a candidate current through its existing path, as it would have gone without replay."""
         payload = candidate['payload']
         if candidate['kind'] == KIND_LESSON:
+            from .current_context import redact_known_secrets
             from .owner_model import ORIGIN_DREAM, WorkingLessons
-            result = WorkingLessons(self.store, self.clock).apply(
+            lessons = WorkingLessons(self.store, self.clock)
+            target = next((lesson for lesson in lessons.current() if lesson['id'] == payload['op'].get('id')), None)
+            if payload['op'].get('op') == 'update' and target and redact_known_secrets(self.store, target['text']) != target['text']:
+                # As the look back's own save (``_save_lessons``): a lesson holding a stored secret is not rewritten.
+                self._settle(candidate, DROPPED, 'lesson-withheld')
+                return {'applied': 0, 'dropped': ['lesson-withheld']}
+            result = lessons.apply(
                 [payload['op']], payload.get('change') or '', payload.get('work_id'), origin=ORIGIN_DREAM,
                 expected_rows=payload.get('expected'), sources=payload.get('sources'))
             outcome = {'applied': len(result['applied']), 'dropped': [item.get('reason') for item in result['dropped']]}
@@ -232,8 +239,10 @@ class OwnerReplay:
         if not isinstance(work_id, str) or not work_id:
             return None
         with self.store.db() as db:
-            row = db.execute('SELECT r.*,c.candidate_id FROM owner_replay_runs r JOIN owner_replay_comparisons c '
-                             'ON c.id=r.comparison_id WHERE r.work_id=?', (work_id,)).fetchone()
+            # By the Work's request key: the run is registered before its Work is queued, so the arm is
+            # known from the Work's first brief and skill catalogue on.
+            row = db.execute('SELECT r.*,c.candidate_id FROM jobs j JOIN owner_replay_runs r ON r.request_key=j.request_key '
+                             'JOIN owner_replay_comparisons c ON c.id=r.comparison_id WHERE j.id=?', (work_id,)).fetchone()
             if row is None:
                 return None
             candidate = db.execute('SELECT * FROM owner_replay_candidates WHERE id=?', (row['candidate_id'],)).fetchone()
@@ -377,10 +386,17 @@ class OwnerReplay:
                        (self.clock(), verdict, json.dumps(list(reasons)), runs, judgments,
                         sum(reported) if reported else None, len(costs) - len(reported), comparison_id))
 
-    def _register(self, comparison_id, work_id, source, arm, epoch, split):
+    def _register(self, comparison_id, key, source, arm, epoch, split):
+        """Record one run before its Work exists (its arm decides that Work's brief and skills)."""
         with self.store.db() as db:
-            db.execute('INSERT OR REPLACE INTO owner_replay_runs(work_id,comparison_id,source_work,arm,epoch,split,created) '
-                       'VALUES (?,?,?,?,?,?,?)', (work_id, comparison_id, source, arm, epoch, split, self.clock()))
+            db.execute('INSERT OR REPLACE INTO owner_replay_runs(request_key,comparison_id,source_work,arm,epoch,split,created) '
+                       'VALUES (?,?,?,?,?,?,?)', (key, comparison_id, source, arm, epoch, split, self.clock()))
+
+    def _link(self, key):
+        """Tie a run to the Work its key created, whether or not the night waited for it to finish."""
+        with self.store.db() as db:
+            db.execute('UPDATE owner_replay_runs SET work_id=(SELECT id FROM jobs WHERE request_key=?) WHERE request_key=?',
+                       (key, key))
 
     def observed(self, work):
         """Checks read from the replay Work's own records: ``not_failed``, ``delivered``, ``no_withheld_need``."""
@@ -396,7 +412,9 @@ class OwnerReplay:
         """Check the oldest held candidate once; returns the night's summary (also recorded).
 
         ``run_work(message, key, split, arm)`` creates and waits for one replay Work, returning
-        ``{'work_id', 'status', 'response', 'cost_usd'}`` or None when the night was stopped.
+        ``{'work_id', 'status', 'response', 'cost_usd', 'judgment_calls'}``; ``stopped`` set (or None)
+        when the night was stopped before the Work finished.  The Work's own judgment calls count in
+        the night's judgments.
         ``judge(source, response, split)`` returns ``(True|False|None, sent)``; None is ungraded.
         ``cancelled()`` is asked before every run: an owner Work or the owner's switch ends the night.
         """
@@ -428,12 +446,14 @@ class OwnerReplay:
                 return False
             key = replay_key(comparison, index[0])
             index[0] += 1
+            self._register(comparison, key, item['id'], arm, epoch, split)
             work = run_work(item['message'], key, split, arm)
-            if not work:
+            self._link(key)
+            counts['judgments'] += int((work or {}).get('judgment_calls') or 0)
+            if not work or work.get('stopped'):
                 return False
             counts['runs'] += 1
             costs.append(work.get('cost_usd'))
-            self._register(comparison, work['work_id'], item['id'], arm, epoch, split)
             checks = self.observed(work)
             verdict, sent = (None, False)
             if all(checks.values()):
@@ -443,9 +463,8 @@ class OwnerReplay:
                 verdict = False
             cells[arm][item['id']][epoch] = {'checks': checks, 'passed': verdict, 'work': work, 'item': item, 'split': split}
             with self.store.db() as db:
-                db.execute('UPDATE owner_replay_runs SET checks=?,judged=?,passed=? WHERE work_id=?',
-                           (json.dumps(checks), int(verdict is not None), None if verdict is None else int(verdict),
-                            work['work_id']))
+                db.execute('UPDATE owner_replay_runs SET checks=?,judged=?,passed=? WHERE request_key=?',
+                           (json.dumps(checks), int(verdict is not None), None if verdict is None else int(verdict), key))
             return True
 
         def stop(reason):
@@ -553,15 +572,29 @@ def replays_of(store, source_work):
     try:
         with store.db() as db:
             return [dict(row) for row in db.execute(
-                'SELECT work_id,created FROM owner_replay_runs WHERE source_work=? ORDER BY created,rowid', (source_work,))]
+                'SELECT work_id,created FROM owner_replay_runs WHERE source_work=? AND work_id IS NOT NULL '
+                'ORDER BY created,rowid', (source_work,))]
     except sqlite3.OperationalError:   # a store from before replay
+        return []
+
+
+def replay_messages(db, source_work):
+    """#1601: the transcript rows of the replays of ``source_work`` not yet forgotten ([] before any replay)."""
+    import sqlite3
+    try:
+        return [row[0] for row in db.execute(
+            'SELECT m.id FROM owner_replay_runs r JOIN messages m ON m.job_id=r.work_id WHERE r.source_work=? '
+            "AND m.role IN ('user','assistant') AND m.content<>'' "
+            'AND NOT EXISTS (SELECT 1 FROM forgotten_messages f WHERE f.message_id=m.id)', (source_work,))]
+    except sqlite3.OperationalError:
         return []
 
 
 def purge_source(db, source_work):
     """#1601: deleting a past request's words blanks every replay Work's copy of them and its answer."""
     try:
-        works = [row[0] for row in db.execute('SELECT work_id FROM owner_replay_runs WHERE source_work=?', (source_work,))]
+        works = [row[0] for row in db.execute('SELECT work_id FROM owner_replay_runs WHERE source_work=? AND work_id IS NOT NULL',
+                                              (source_work,))]
     except Exception:   # a store from before replay
         return 0
     count = 0
