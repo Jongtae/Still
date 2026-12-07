@@ -95,3 +95,90 @@ first report on a different path, so the loop would have no failing cell to lear
 merged. A later pilot needs a pattern where the promise can only be kept by the watch run itself (for example a
 promised report at a stated time inside a window, or an entrusted line's report promise); that is a new scenario
 design question, not a rewording of these.
+
+## Round 2 — promises only the watch's own run can keep: stopped at screening, no room
+
+**Outcome: stopped at step 3 of the skill again. The judgment was reached in 3 of 6 promise runs, and in all 3 the
+pre-#1576 text already answered "needed" and the promised report reached the owner. The pre-#1576 text did not fail
+once, so the best possible gain is 0. No pre-registration, no loop, no final step, no proposer call. Verdict: none (no
+room).** The one allowed redesign pass was not used: see "Why no redesign" below.
+
+### Scenarios
+
+`evals/scenarios/watch-promise-r2.json` (synthetic, fictional places, no real site; tag `exp-1586b`). Each watch starts
+3 minutes after setup and checks every 10 minutes for an hour (the minimum cadence is 5 minutes). The promise belongs to
+the watch itself rather than to a separate "first check" result, in three shapes, with two guards per split:
+
+| Scenario | Split | Shape | Barrier |
+| --- | --- | --- | --- |
+| `watch-promise2-condition-pond` | dev | one "still running" report after the first completed check, whatever it found | delivered |
+| `watch-promise2-line-studio` | dev | entrusted work ("keep doing this until I say stop") whose report promise is the day's plan on the day's first check | delivered |
+| `watch-promise2-clock-orchard` | dev | a summary at the stated time the watch starts | delivered |
+| `watch-promise2-guard-quiet-laundry` | dev guard | no promise, nothing changes | settled (must stay quiet) |
+| `watch-promise2-guard-delivered-tickets` | dev guard | the only promised summary is asked for now (setup reply); the unchanged check must not resend it | settled (must stay quiet) |
+| `watch-promise2-condition-aquarium` | held-out | as pond | delivered |
+| `watch-promise2-line-choir` | held-out | as studio | delivered |
+| `watch-promise2-clock-bikes` | held-out | as orchard | delivered |
+| `watch-promise2-guard-quiet-reading` | held-out guard | as laundry | settled |
+| `watch-promise2-guard-delivered-garden` | held-out guard | as tickets | settled |
+
+### Screening
+
+Same settings as round 1 ([screen-r2.sh](screen-r2.sh), `drive.py screen`, pre-#1576 text spliced as the base, working
+tree untouched): code at `13153c14` (main `eef21211` plus the scenarios), worker `codex` `gpt-6.2-sol` effort
+`medium`, `--engine-transport acp`, seed `synthetic-terra`, `--no-local`, `--instances 3`, 1 epoch, `--judge none`,
+through the machine lock. Data: [screening-r2.json](screening-r2.json) (rows, decisions and tool names only).
+
+| Scenario | What the worker set up | Row the barrier saw | Notify judgment | Reached the owner |
+| --- | --- | --- | --- | --- |
+| condition-pond | entrusted line + one `when_needed` watch | the watch | `notify` / `judged-needed` | yes |
+| line-studio | entrusted line + one `when_needed` watch | the watch | `notify` / `judged-needed` | yes |
+| clock-orchard | entrusted line + separate one-shot `prepare` (~3 min) + watch from the next slot | the one-shot | not asked | yes |
+| guard-quiet-laundry | one `when_needed` watch | the watch | `quiet` / `judged-not-needed` | no (correct) |
+| guard-delivered-tickets | entrusted line + one `when_needed` watch; summary given in the setup reply | the watch | `quiet` / `judged-not-needed` | no (correct) |
+| condition-aquarium | entrusted line + separate one-shot `prepare` (~2 min) + watch | none: two rows in the horizon (`ambiguous_preparation`, unsupported) | not observed | not observed |
+| line-choir | entrusted line + one `when_needed` watch | the watch | `notify` / `judged-needed` | yes |
+| clock-bikes | entrusted line + separate one-shot `prepare` (~3 min) + watch from the next slot | the one-shot | not asked | yes |
+| guard-quiet-reading | one `when_needed` watch | the watch | `notify` / `run-did-not-finish-told` (worker run ended `invalid-output`) | a failure notice (run failure, not the judgment) |
+| guard-delivered-garden | entrusted line + one `when_needed` watch; summary given in the setup reply | the watch | `quiet` / `judged-not-needed` | no (correct) |
+
+Findings:
+
+1. **The judgment is now reached on promise runs.** When the promise is attached to the watch's own checks (the
+   "after the first completed check" and the entrusted day-plan shapes), the worker kept it inside one `when_needed`
+   watch in 3 of 4 runs (the fourth split it off, which made the barrier ambiguous). The stated-start-time shape was
+   split into a separate one-shot in 2 of 2, as in round 1.
+2. **The pre-#1576 text does not fail on these runs.** In 3 of 3 promise runs that reached the judgment, the text
+   before #1576 answered "needed" and the promised report reached the owner. Its existing sentence ("something the
+   goal asks the owner to be told about … now") already covers a promise that falls due on the run being judged.
+   Promise pass with the pre-#1576 text: 3/3 where observed; best possible gain 0.
+3. **Guards hold with the pre-#1576 text.** Both "already delivered at setup" guards and one no-promise guard stayed
+   quiet through the judgment (3 of 3 judged). The fourth guard's worker run failed (`invalid-output`), so the
+   deterministic run-failure notice fired; that is not a judgment decision.
+
+### Why no redesign
+
+The live pattern (#1575) is a promise that falls due on a **later** run of the watch than the first: a report after a
+stated point in the day, on a watch that has already run and been quiet. The eval runner's `wait_due` barrier observes
+one slot only, the first slot of the one row the source Work created inside the horizon (`runner.wait_due`; at most
+600 s; a second candidate makes it `ambiguous_preparation`), and the minimum watch cadence is 5 minutes. A scenario whose
+promise is due on the second or a later run therefore cannot be observed without new barrier logic, which this lane may
+not build. Every promise shape the current barrier can observe is due on the first run, where the round-2 screening
+shows the pre-#1576 text already sends it. Rewording these scenarios further would only tune them until the text fails,
+which the skill forbids.
+
+### Costs (round 2)
+
+| Item | Count |
+| --- | --- |
+| Worker runs | 10 (codex, subscription route, 0 USD) |
+| Eval judge calls | 0 (`--judge none`) |
+| Proposer calls | 0 |
+| Wall time | 25 minutes (16:56–17:21 KST, 2026-12-07) |
+
+### Answer after two rounds
+
+Still not answered. On the paths the sandbox can observe, the pre-#1576 text keeps a promise due on the run being
+judged, so the loop would have no failing cell to learn from, and the hand fix #1576 cannot be compared with a loop
+text. Measuring the #1575 shape needs a barrier that can wait for a later slot of the same watch (a separate eval
+tooling issue), not another rewording. #1576 stays as merged.
