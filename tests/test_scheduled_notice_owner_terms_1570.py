@@ -13,8 +13,11 @@ def test_the_notice_names_no_hosts_secrets_caps_or_home_zone_and_follows_run_ord
     later = accepted_row(c, prep.ACCEPTED_OWNER_REQUEST)
     with c.store.db() as db:
         db.execute('UPDATE preparations SET due_at=? WHERE id=?', (check['due_at'] + 3600, later['id']))
-    text = c.service.scheduled_notice_text([later['id'], check['id']])
     row = c.preps.get(check['id'])
+    from unittest import mock
+    # The device's zone is the row's (CI runs in an unset UTC, which names the zone, as before).
+    with mock.patch('personal_agent.current_context.host_zone', return_value=(row['timezone'], None)):
+        text = c.service.scheduled_notice_text([later['id'], check['id']])
     hosts = row['check_spec']
     for internal in ('AI를 깨워요', '허용 호스트', '비밀값 묶음', '최대'):
         assert internal not in text

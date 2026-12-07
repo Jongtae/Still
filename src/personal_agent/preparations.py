@@ -1502,6 +1502,11 @@ def accepted_offer(row):
     return '\n'.join(part for part in (row.get('title_text'), row.get('offer_text')) if part)
 
 
+def _when(row, home_zone, lang, compact):
+    # The compact form only when asked, so a caller of the full line keeps its exact call.
+    return schedule_text(row, home_zone, lang, compact=True) if compact else schedule_text(row, home_zone, lang)
+
+
 def proposal_summary(row, home_zone=None, brief=True, lang='ko', compact=False):
     """What the owner reads for one proposal (Telegram, web, judgment context).
 
@@ -1513,8 +1518,8 @@ def proposal_summary(row, home_zone=None, brief=True, lang='ko', compact=False):
         # #689: fixed kind labels must translate with the schedule on cards.
         kind = 'reminder' if row['kind'] == KIND_REMINDER else 'prepare'
         return msg('preparations.summary_' + kind, lang,
-                   owner_preparation_schedule_with_delivery=schedule_text(row, home_zone, lang, compact), goal_text=brief_preview(row))
-    lines = [row.get('title_text') or owner_title(row), schedule_text(row, home_zone, lang, compact)]
+                   owner_preparation_schedule_with_delivery=_when(row, home_zone, lang, compact), goal_text=brief_preview(row))
+    lines = [row.get('title_text') or owner_title(row), _when(row, home_zone, lang, compact)]
     if row.get('offer_text'):
         lines.append(row['offer_text'])
     if brief:

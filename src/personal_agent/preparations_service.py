@@ -1628,7 +1628,8 @@ class PreparationsService:
         home=service.home_zone()
         if not home:
             from .current_context import host_zone
-            home=host_zone()[0]
+            try:home=host_zone()[0]
+            except LookupError:home=None  # an unset container UTC: the zone stays named, as before
         rows=sorted(rows,key=lambda row:row['due_at'])
         return (msg('notice.preparation_scheduled')+'\n'+'\n'.join(service._redact_known_secrets(prep.proposal_summary(row,home,brief=False,compact=True)) for row in rows)
                 +'\n'+msg('notice.preparation_cancel_hint'))
