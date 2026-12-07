@@ -237,6 +237,12 @@ PYTHONPATH=src:evals python -m agentos_eval revise compare --baseline <arm> --ca
   arm; otherwise the base is kept and the record says why. The loop stops after `--rounds`, when no room is left,
   or before a round whose worst case (base arm plus two or three candidates and their retries) would exceed
   `--max-worker-runs`.
+- **Malformed reply and ungraded cells** (#1578): a proposer reply that is not JSON (a code fence around JSON is
+  parsed) is asked for once more; a second failure is recorded as refused. An arm with an ungraded cell (judge error,
+  budget refusal, no judgment) gets one 1-epoch re-run of each affected scenario under identical settings
+  (`agentos_eval/merge_cells.py`, the #1501 method): the replacement is relabelled to the epoch it replaces, the first run
+  stays on disk, the merged arm is `<arm>-merged.json`, and the re-run counts against `--max-worker-runs`. A cell
+  still ungraded keeps the verdict `insufficient_evidence`; an ungraded base arm stops the loop.
 - **Held-out guard**: every `--scenarios` id must be a bundled dev scenario. The loop sets `--scenarios`, `--epochs`
   and refuses `--split` and `--world` in the sweep arguments, refuses an arm that ran any other scenario, builds the
   cause only from its own scenarios' records, and gives the proposer only experience whose comparison used no other

@@ -171,7 +171,8 @@ def test_repeated_scope_and_a_third_candidate_are_refused(target):
     assert len(result['refused']) == 2
 
 
-@pytest.mark.parametrize('reply', ['not json', '[1]', {'candidates': 'x'},
+# A reply that is not JSON is asked once more (#1578): tests/test_eval_revise_loop_1355.py covers it.
+@pytest.mark.parametrize('reply', ['[1]', {'candidates': 'x'},
                                    {'candidates': [cand('general', 'a\n')], 'scenarios': [{'id': 'x'}]},
                                    {'candidates': [cand('general', 'a\n')], 'adoption_rule': 'always'}])
 def test_a_reply_outside_the_shape_is_refused_whole(target, reply):
