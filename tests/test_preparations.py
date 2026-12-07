@@ -1692,8 +1692,9 @@ class SilentDeliveryTests(_WatchCase):
         # #1575 (live 2026-12-07): a run whose goal promised the owner its first-run plan was judged quiet,
         # so the plan never arrived and later runs held new entries waiting for it.
         from personal_agent.conversation_handoff import WATCH_NOTIFY_PROPOSITION
-        self.assertIn("promises the owner this run's result at this point", WATCH_NOTIFY_PROPOSITION)
-        self.assertIn('the owner has not received that result yet', WATCH_NOTIFY_PROPOSITION)
+        self.assertIn('promises the owner a result', WATCH_NOTIFY_PROPOSITION)
+        # A later run carrying the promised result sends it when an earlier run's was not sent.
+        self.assertIn("the owner has not received it yet, and this run's result carries it", WATCH_NOTIFY_PROPOSITION)
 
     def test_the_judgment_is_a_bounded_proposition_not_a_rule(self):
         from personal_agent.conversation_handoff import WATCH_NOTIFY_PROPOSITION
