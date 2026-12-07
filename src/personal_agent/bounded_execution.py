@@ -139,6 +139,8 @@ ACP_ENGINES = {
         'search_off': ('config.toml', 'disable_web_search = true\n'),
     },
 }
+#: #1577: an ``acp_identified`` template that matches when the key is reported at all, whatever its value.
+ACP_PRESENT = object()
 #: #1475: CLIs that can also run over the Agent Client Protocol through their pinned official adapter
 #: (``acp_adapters``), next to their CLI path.  Data per engine, from the adapters' own sources and the
 #: #1473 spike (codex-acp 2.13.0, claude-agent-acp 0.114.0, observed 2026-12-04):
@@ -162,15 +164,40 @@ ACP_ENGINES = {
 #:   that loads some of them runs unasked, so Still read it as an unaccounted host action and stopped
 #:   the Work instead of re-delegating.  The other built-ins are ones Still refuses or never decides;
 #: * ``errors``: structured fields of the agent's JSON-RPC error ``data`` and the HTTP status each
-#:   value means (the adapters' own failure categories), for ``classify_failure`` (#1421).
+#:   value means (the adapters' own failure categories), for ``classify_failure`` (#1421).  Claude Code's
+#:   are the Claude Agent SDK's ``SDKAssistantMessageError`` values (0.3.333, bundled by claude-agent-acp
+#:   0.114.0) that mean one of those statuses; ``verification_required``, ``cloud_credential_error``,
+#:   ``max_output_tokens`` and ``unknown`` mean none (an access failure sign-in does not repair, an output
+#:   cap, no cause), so they stay ``engine-failed`` (#1577);
+#: * ``client_meta``: the ``_meta`` of the client capabilities sent in ``initialize``, or None.  #1577: codex-acp
+#:   2.13.0 on ACP v1 reports a failed turn other than a usage limit or a 401 as the service's message in the
+#:   turn's text and a plain ``end_turn``, so the error text became the Work's answer.  The adapter's typed
+#:   session failure (``_meta.jetbrains.air.sessionFailure``) is its only other channel this SDK can speak (its
+#:   standard one, ``getTurnFailure``, needs ACP v2, which the Python SDK does not implement).  Declaring it also
+#:   gives the client AIR's tool call reports, so ``search_tool`` reads a web search in that form;
+#: * ``environment``: variables the adapter process gets on top of the turn's own (#1577: switches off what the
+#:   ``client_meta`` capability would otherwise also turn on);
+#: * ``turn_failure``: where the prompt result's ``_meta`` carries that failure, and ``((category, actions,
+#:   status), ...)``: the HTTP status each of the adapter's failure categories means (``SESSION_FAILURE_POLICY``:
+#:   ``limit`` with no action is ``quota_exhausted``, with ``retry`` ``rate_limited``; ``actions`` None matches
+#:   any).  A category not listed (a lost connection, an exhausted context) has no status.
 ACP_ADAPTERS = {
     'codex': {
         'mode': ('mode', 'read-only'), 'model_option': 'model', 'effort_option': 'reasoning_effort',
         'bridge': 'config', 'home_variable': 'CODEX_HOME', 'withheld': (), 'instructions': 'config',
         'bridge_tool': ((('input', 'server'), '{server}'), (('input', 'tool'), '{tool}')),
-        'search_tool': ((('input', 'type'), 'webSearch'),), 'bridge_arguments': ('input', 'arguments'),
+        # #1577: AIR's report of a web search (``WebSearchReporter``): kind ``search`` with ``{query, action}`` as its
+        # input, ``action`` null until it is known.  A command's search has no input; a file search no ``action``.
+        'search_tool': ((('kind',), 'search'), (('input', 'action'), ACP_PRESENT)), 'bridge_arguments': ('input', 'arguments'),
         'model_meta': None, 'builtin_tools': None,
         'errors': {'codexErrorInfo': {'usageLimitExceeded': 429, 'rateLimitExceeded': 429, 'unauthorized': 401}},
+        'client_meta': {'jetbrains': {'air': {'version': 1, 'capabilities': ['sessionFailure']}}},
+        # #1577 review: an AIR client also gets codex-acp's prompt suggestions, an extra high-effort model request
+        # after every completed turn to guess the next message (``PromptSuggestionGenerator``); the CLI path makes none.
+        'environment': {'CODEX_ACP_PROMPT_SUGGESTIONS': 'false'},
+        'turn_failure': (('jetbrains', 'air', 'sessionFailure'),
+                         (('access', None, 401), ('limit', (), 429), ('limit', ('retry',), 429), ('request', None, 400),
+                          ('service', None, 503))),
     },
     'claude-code': {
         'mode': ('mode', 'default'), 'model_option': 'model', 'effort_option': 'effort',
@@ -180,7 +207,9 @@ ACP_ADAPTERS = {
         'search_tool': ((('meta', 'claudeCode', 'toolName'), 'WebSearch'),), 'bridge_arguments': ('input',),
         'model_meta': '_claude/model', 'builtin_tools': ('claudeCode', 'options', 'tools'),
         'errors': {'errorKind': {'rate_limit': 429, 'billing_error': 402, 'account_on_hold': 402,
-                                 'authentication_failed': 401, 'oauth_org_not_allowed': 403}},
+                                 'authentication_failed': 401, 'oauth_org_not_allowed': 403,
+                                 'overloaded': 529, 'server_error': 500, 'invalid_request': 400, 'model_not_found': 404}},
+        'client_meta': None, 'environment': {}, 'turn_failure': None,
     },
 }
 #: #1475: the store row of the owner's transport per engine (``{'codex': 'cli'}``).  #1554: an engine with
@@ -266,9 +295,24 @@ def _reported(call, path):
     return None
 
 
+def _reported_key(call, path):
+    """Whether the agent reported ``path`` about a call at all, with any value (null included)."""
+    for source in (call, call.get('reported') if isinstance(call.get('reported'), dict) else {}):
+        value = source
+        for key in path[:-1]:
+            value = value.get(key) if isinstance(value, dict) else None
+        if isinstance(value, dict) and path[-1] in value:
+            return True
+    return False
+
+
 def acp_identified(rules, call, **names):
-    """Whether every ``(path, template)`` of ``rules`` matches what the agent reported about ``call``."""
-    return bool(rules) and all(_reported(call, path) == template.format(**names) for path, template in rules)
+    """Whether every ``(path, template)`` of ``rules`` matches what the agent reported about ``call``.
+
+    ``ACP_PRESENT`` as the template matches a reported key whatever its value.
+    """
+    return bool(rules) and all(_reported_key(call, path) if template is ACP_PRESENT
+                               else _reported(call, path) == template.format(**names) for path, template in rules)
 
 
 def acp_bridge_action(spec, call, offered):
@@ -290,6 +334,30 @@ def acp_error_status(spec, data):
                 if isinstance(status, int) and not isinstance(status, bool) and 100 <= status <= 599:
                     return status
     return None
+
+
+def acp_turn_failure(spec, meta):
+    """#1577: ``(status, text)`` of the failed turn an ACP adapter reported in its prompt result's ``_meta``, or None.
+
+    Only a failure of severity ``error`` ends the turn: a ``warning`` still attached is a retry the service
+    recovered from.  ``status`` is the HTTP status its category means (``turn_failure``), or None; ``text`` is the
+    adapter's own title and details.
+    """
+    if not spec.get('turn_failure'):
+        return None
+    path, statuses = spec['turn_failure']
+    failure = meta
+    for key in path:
+        failure = failure.get(key) if isinstance(failure, dict) else None
+    if not isinstance(failure, dict) or failure.get('severity') != 'error':
+        return None
+    category = failure.get('category')
+    actions = tuple(item for item in failure.get('actions') or () if isinstance(item, str)) if isinstance(
+        failure.get('actions'), list) else None
+    status = next((code for name, wanted, code in statuses
+                   if name == category and (wanted is None or wanted == actions)), None)
+    text = ' '.join(str(failure.get(key)) for key in ('title', 'details') if isinstance(failure.get(key), str) and failure[key])
+    return status, text
 
 
 def acp_adapter_identity(engine_id):
@@ -4295,14 +4363,16 @@ class BoundedExecutionAdapter:
         LOG.info('engine turn started engine=%s profile=%s transport=acp', engine_id, BOUNDED_PROFILE)
         launch['started'] = True
         try:
-            turn = acp_client.run_turn(binary, args, cwd=run_dir, env=env, prompt=prompt, servers=servers,
+            turn = acp_client.run_turn(binary, args, cwd=run_dir,
+                                       env={**env, **((adapter or {}).get('environment') or {})}, prompt=prompt, servers=servers,
                                        decide=decide,
                                        auth_method=spec['auth_method'] if adapter is None else None,
                                        timeout=max(1, turn_end - time.monotonic()),
                                        # #927: silence is bounded as on the other engines, whatever the Work's whole time.
                                        stopped=stopped, idle_timeout=MAX_TIMEOUT_SECONDS, on_tool=on_tool,
                                        **({'session_meta': session_meta, 'session_config': session_config,
-                                           'mode': adapter['mode'], 'agent': acp_adapter_identity(engine_id)}
+                                           'mode': adapter['mode'], 'agent': acp_adapter_identity(engine_id),
+                                           'client_meta': adapter.get('client_meta')}
                                           if adapter is not None else {}))
         except acp_client.AcpError as exc:
             LOG.warning('engine turn failed engine=%s class=%s', engine_id, exc.code)
@@ -4387,6 +4457,19 @@ class BoundedExecutionAdapter:
             if meta['native_searches']:
                 # #621: what the answer itself cites, kept apart from the reported results.
                 meta['cited_urls'] = cited_urls(turn.answer)
+        failed = acp_turn_failure(adapter, turn.meta) if adapter is not None else None
+        if failed is not None:
+            # #1577: the adapter reported the turn failed; whatever text it wrote is not an answer.  Classified as
+            # its JSON-RPC errors are (#1421), so a usage limit reaches the owner as one and rests the subscription.
+            status, text = failed
+            reason = redact_reason(text)
+            failure_class, hint = classify_failure(engine_id, status, reason)
+            LOG.warning('engine turn failed engine=%s class=%s', engine_id, failure_class)
+            raise ExecutionError((hint or '구독 엔진 실행이 실패했습니다.') + (f' 엔진 응답: {reason}' if reason else ''),
+                                 failure_class=failure_class, reason=reason or 'turn-failed',
+                                 meta={**meta, **({'http_status': status} if status is not None else {}),
+                                       **({'limit_reset': limit_reset_phrase(reason)}
+                                          if failure_class == 'usage-limit' and limit_reset_phrase(reason) else {})})
         # The answer is what the engine wrote after its last tool activity (all of its text when it
         # used no tool).  Narration from before a tool call is never presented as the result.
         content = turn.answer.strip()[:24_000]

@@ -32,7 +32,7 @@ class Agent:
         self.connection = connection
 
     async def initialize(self, protocol_version, client_capabilities=None, **_kwargs):
-        log(event='start', argv=sys.argv[2:], cwd=os.getcwd(),
+        log(event='start', argv=sys.argv[2:], cwd=os.getcwd(), client_meta=getattr(client_capabilities, 'field_meta', None),
             env={name: os.environ.get(name) for name in ('HOME', 'GROK_HOME', 'GROK_AUTH_PATH', 'GROK_DISABLE_AUTOUPDATER',
                                                          'CLAUDE_CODE_OAUTH_TOKEN', 'CODEX_HOME')})
         return schema.InitializeResponse(protocol_version=protocol_version,

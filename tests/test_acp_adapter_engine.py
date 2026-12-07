@@ -289,6 +289,22 @@ class ClaudeCodeOverAcp(SharedChecks, AcpAdapterWork):
         self.assertEqual(failed['failure_class'], 'usage-limit')
         self.assertIn('Mon 9am', failed['error'])
 
+    def test_claude_error_kinds_map_from_the_sdks_published_list(self):
+        # #1577: the Claude Agent SDK's ``SDKAssistantMessageError`` values the adapter sends as ``errorKind``.
+        # One that names no class Still has (an access failure sign-in does not repair, an output cap, an
+        # unknown error) stays `engine-failed`, never a usage limit or a sign-in failure.
+        expected = {'overloaded': 'provider-error', 'server_error': 'provider-error',
+                    'invalid_request': 'request-rejected', 'model_not_found': 'request-rejected',
+                    'verification_required': 'engine-failed', 'cloud_credential_error': 'engine-failed',
+                    'max_output_tokens': 'engine-failed', 'unknown': 'engine-failed'}
+        for kind, failure_class in expected.items():
+            with self.subTest(kind=kind):
+                job = self.run_work('claude-error-kind=' + kind, 'claude-kind-' + kind)
+                [failed] = self.engine_events(job, 'failed')[:1]
+                self.assertEqual(failed['failure_class'], failure_class, failed)
+        # Claude Code is sent no client capabilities, as before.
+        self.assertEqual({row['client_meta'] for row in self.events('start')}, {None})
+
     def test_its_web_search_is_recognised_by_its_tool_name_and_recorded_with_its_query(self):
         job = self.run_work('search-the-web', 'claude-search')
         self.assertEqual(self.store.job(job)['status'], 'succeeded', self.engine_events(job, 'failed'))
@@ -542,6 +558,95 @@ class CodexOverAcp(SharedChecks, AcpAdapterWork):
         self.assertEqual(failed['failure_class'], 'usage-limit')
         job = self.run_work('auth-required', 'codex-auth')
         self.assertEqual({row['failure_class'] for row in self.engine_events(job, 'failed')}, {'auth'})
+
+    def test_it_declares_the_typed_session_failure_so_a_failed_turn_is_reported_as_one(self):
+        # #1577: without it codex-acp sends a failed turn's service message as the turn's text and ends it as a
+        # plain end_turn; with it, the prompt result carries the failure.
+        self.run_work('search-the-web', 'codex-declared')
+        [started] = self.events('start')
+        self.assertEqual(started['client_meta'],
+                         {'jetbrains': {'air': {'version': 1, 'capabilities': ['sessionFailure']}}})
+        # #1577 review: the capability would also turn on the adapter's prompt suggestions, an extra model request
+        # after every turn; they are switched off.
+        self.assertEqual(started['env']['CODEX_ACP_PROMPT_SUGGESTIONS'], 'false')
+
+    def test_a_failed_codex_turn_ends_failed_with_its_class_and_its_message_is_not_the_answer(self):
+        # #1577: each failed-turn kind of codex-acp 2.13.0, mapped to Still's existing classes.  A rate limit is
+        # a usage limit, as `rateLimitExceeded` already was; a turn the adapter could not attribute stays
+        # `engine-failed` with the adapter's own text as its reason.
+        expected = {'rate_limited': 'usage-limit', 'overloaded': 'provider-error', 'provider_error': 'provider-error',
+                    'internal_error': 'provider-error', 'bad_request': 'request-rejected',
+                    'context_exhausted': 'engine-failed', 'transport_lost': 'engine-failed'}
+        # The fixture's service messages (``acp_adapter_agent.FAILURES``).
+        messages = {'rate_limited': 'Rate limit reached for gpt-fixture', 'overloaded': 'Selected model is at capacity',
+                    'provider_error': 'unexpected status 502', 'internal_error': 'Internal server error',
+                    'bad_request': 'unsupported parameter', 'context_exhausted': 'exceeds the context window',
+                    'transport_lost': 'stream disconnected'}
+        for kind, failure_class in expected.items():
+            with self.subTest(kind=kind):
+                self.store.put('route_usage_cooldowns', {})
+                job = self.run_work('codex-turn-fails=' + kind, 'codex-fails-' + kind)
+                row = self.store.job(job)
+                message = messages[kind]
+                self.assertNotEqual(row['status'], 'succeeded')
+                self.assertNotIn(message, row.get('response') or '')
+                [failed] = self.engine_events(job, 'failed')[:1]
+                self.assertEqual(failed['failure_class'], failure_class, failed)
+                self.assertIn(message, failed['error'], 'the reason is the adapter\'s own text')
+                self.assertNotIn('subscription_engine', [event['tool'] for event in self.store.task_events(job)
+                                                         if event['status'] == 'succeeded'])
+
+    def test_a_typed_usage_limit_rests_the_subscription_until_its_stated_reset(self):
+        # #1577: with the typed session failure the adapter reports a usage limit in the prompt result, not as a
+        # JSON-RPC error; the #1426 cooldown still follows from it.
+        from personal_agent.orchestrator import usage_cooldowns
+        job = self.run_work('usage-limit', 'codex-typed-limit')
+        [failed] = self.engine_events(job, 'failed')[:1]
+        self.assertEqual(failed['failure_class'], 'usage-limit')
+        self.assertIn('3:05 PM', failed['error'])
+        self.assertIn('codex', usage_cooldowns(self.store))
+
+    def test_a_retry_the_service_recovered_from_is_not_a_failure(self):
+        # #1577: a warning still attached when the turn ends is a retry that recovered, not a failed turn.
+        job = self.run_work('retried-then-answered', 'codex-retried')
+        row = self.store.job(job)
+        self.assertEqual(row['status'], 'succeeded', self.engine_events(job, 'failed'))
+        self.assertIn('13C', row['response'])
+
+
+class CodexTypedFailureReading(unittest.TestCase):
+    """#1577: what Still reads from codex-acp's AIR reports, in the adapter's own shapes."""
+
+    def test_a_web_search_is_identified_from_its_first_report_and_nothing_else_is(self):
+        rules = ACP_ADAPTERS['codex']['search_tool']
+        # WebSearchReporter: started before its query and action are known, then with them.
+        self.assertTrue(bounded_execution.acp_identified(rules, {'kind': 'search', 'input': {'query': '', 'action': None}}))
+        self.assertTrue(bounded_execution.acp_identified(
+            rules, {'kind': 'search', 'input': {'query': 'q', 'action': {'type': 'openPage', 'url': 'https://a.example'}}}))
+        # A command's search (no input), a fuzzy file search (no action), a guardian review (kind think), an MCP call.
+        for call in ({'kind': 'search'}, {'kind': 'search', 'input': {'query': 'TODO'}},
+                     {'kind': 'think', 'input': {'action': {'type': 'exec'}}},
+                     {'kind': 'execute', 'input': {'server': 'agentos', 'tool': 'save_note', 'arguments': {}}}):
+            with self.subTest(call=call):
+                self.assertFalse(bounded_execution.acp_identified(rules, call))
+
+    def test_only_an_error_severity_failure_ends_the_turn_and_its_category_gives_the_status(self):
+        spec = ACP_ADAPTERS['codex']
+
+        def failure(category, actions, severity='error'):
+            return {'quota': {}, 'jetbrains': {'air': {'version': 1, 'sessionFailure': {
+                'id': 't:error', 'revision': 1, 'category': category, 'severity': severity, 'title': 'Service said no.',
+                'details': 'More.', 'actions': actions}}}}
+        self.assertEqual(bounded_execution.acp_turn_failure(spec, failure('limit', [])), (429, 'Service said no. More.'))
+        self.assertEqual(bounded_execution.acp_turn_failure(spec, failure('limit', ['retry']))[0], 429)
+        self.assertIsNone(bounded_execution.acp_turn_failure(spec, failure('limit', ['new_session']))[0])
+        self.assertEqual(bounded_execution.acp_turn_failure(spec, failure('access', ['login']))[0], 401)
+        self.assertEqual(bounded_execution.acp_turn_failure(spec, failure('service', ['retry', 'new_session']))[0], 503)
+        self.assertEqual(bounded_execution.acp_turn_failure(spec, failure('request', []))[0], 400)
+        self.assertIsNone(bounded_execution.acp_turn_failure(spec, failure('connection', ['retry']))[0])
+        self.assertIsNone(bounded_execution.acp_turn_failure(spec, failure('limit', [], severity='warning')))
+        self.assertIsNone(bounded_execution.acp_turn_failure(spec, {'quota': {}}))
+        self.assertIsNone(bounded_execution.acp_turn_failure(ACP_ADAPTERS['claude-code'], failure('limit', [])))
 
 
 class _Capabilities:
