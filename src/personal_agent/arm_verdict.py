@@ -1,6 +1,6 @@
 """#1601: the one adoption rule for a revised text, shared by the evals comparator and owner replay.
 
-Adapt (C15): the Harness² adaptation (arXiv 2610.14224) that ``evals/agentos_eval/arm_compare.py``
+Adapt (C15): the Harness² adaptation (arXiv 2610.14224) that the evals comparator ``arm_compare``
 (#1278) built - repeated epochs per scenario, the epoch spread as noise, an equal-retries control -
 moved here unchanged so there is one rule.  ``arm_compare`` keeps record validation and reporting and
 calls this module; owner replay (``owner_replay``) calls it with its own splits.
@@ -21,6 +21,9 @@ import math
 import operator
 
 PREFERRED, REJECTED, INSUFFICIENT = 'preferred', 'rejected', 'insufficient_evidence'
+#: Reason and arm labels the rule writes (its own text, never matched against anything).
+NO_RETRIES = 'Equal retries are missing'
+BASELINE, CANDIDATE, RETRIES = 'Baseline', 'Candidate', 'Equal retries'
 
 
 def mean(values, *, digits=4):
@@ -148,7 +151,7 @@ def verdict(arm, base, retries, against, parts, tolerances, target, min_trials, 
     improve_splits, guard_splits = tuple(improve_splits), tuple(guard_splits)
     splits = _split_order(improve_splits, guard_splits)
     found = applicable((base, arm), parts, tolerances, splits)
-    gaps = evidence_gaps(base, found, min_trials, 'Baseline') + evidence_gaps(arm, found, min_trials, 'Candidate')
+    gaps = evidence_gaps(base, found, min_trials, BASELINE) + evidence_gaps(arm, found, min_trials, CANDIDATE)
     if gaps:
         return INSUFFICIENT, gaps
     baseline = against['baseline']
@@ -160,11 +163,11 @@ def verdict(arm, base, retries, against, parts, tolerances, target, min_trials, 
         return REJECTED, regressions
 
     if retries is None:
-        retry_gaps = ['Equal retries are missing']
+        retry_gaps = [NO_RETRIES]
     else:
         retry_found = applicable((base, arm, retries), parts, tolerances, splits)
-        retry_gaps = (evidence_gaps(retries, retry_found, min_trials, 'Equal retries') +
-                      evidence_gaps(arm, retry_found, min_trials, 'Candidate'))
+        retry_gaps = (evidence_gaps(retries, retry_found, min_trials, RETRIES) +
+                      evidence_gaps(arm, retry_found, min_trials, CANDIDATE))
     comparable = {'baseline': baseline}
     if not retry_gaps:
         comparable['equal_retries'] = against['equal_retries']
@@ -178,7 +181,7 @@ def verdict(arm, base, retries, against, parts, tolerances, target, min_trials, 
     if retries is not None and any(len(retries.runs.get(i) or {}) < count for i, count in candidate_runs.items()):
         gaps.append('Equal retries do not cover the candidate path executions per scenario')
     if cost_valid is not None:
-        for label, current in (('Baseline', base), ('Candidate', arm), ('Equal retries', retries)):
+        for label, current in zip((BASELINE, CANDIDATE, RETRIES), (base, arm, retries)):
             if current is not None and not cost_valid(current.cost):
                 gaps.append(f'{label} has no valid reported cost')
     return (INSUFFICIENT, gaps) if gaps else (PREFERRED, [])

@@ -4738,7 +4738,9 @@ class AgentService:
         """
         try:
             # #1601: bound to the running Work, so a replay's candidate arm finds its held skill.
-            return self.skill_library(self.current_work_id).binding()
+            library=self.skill_library()
+            library.work_id=self.current_work_id
+            return library.binding()
         except Exception:
             LOG.warning('skill library could not be read; the Work runs without skills')
             return None

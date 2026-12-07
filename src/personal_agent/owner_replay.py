@@ -69,6 +69,8 @@ NO_ROOM, NOT_REPLAYABLE, BUDGET, CANCELLED = 'no_room', 'not_replayable', 'budge
 RELEASED = 'released'
 #: A candidate with no evidence either way goes through as it would have without replay.
 NOT_SHOWN = 'not shown better or worse'
+NO_MISS_REASON = 'no earlier miss of this owner can be asked again'
+BUDGET_REASON = 'the whole round does not fit the night budget'
 
 DDL = '''
 CREATE TABLE IF NOT EXISTS owner_replay_candidates(
@@ -428,12 +430,12 @@ class OwnerReplay:
         if not sources[SPLIT_MISSES]:
             comparison = self._comparison(candidate, anchor, sources)
             self.adopt(candidate, NOT_REPLAYABLE)
-            self._finish(comparison, NOT_REPLAYABLE, ['no earlier miss of this owner can be asked again'], 0, 0, [])
+            self._finish(comparison, NOT_REPLAYABLE, [NO_MISS_REASON], 0, 0, [])
             return {**summary, 'verdict': NOT_REPLAYABLE}
         plan = self.fit(sources, runs_left, judgments_left)
         if plan is None:
             comparison = self._comparison(candidate, anchor, sources)
-            self._finish(comparison, BUDGET, ['the whole round does not fit the night budget'], 0, 0, [])
+            self._finish(comparison, BUDGET, [BUDGET_REASON], 0, 0, [])
             return {**summary, 'verdict': BUDGET}
         comparison = self._comparison(candidate, anchor, plan)
         guard = [split for split in (SPLIT_MISSES, SPLIT_KEPT) if plan[split]]

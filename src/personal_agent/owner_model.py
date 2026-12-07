@@ -609,7 +609,7 @@ DREAM_GATHER_QUESTION = prompt('owner_model_dream_gather').format(categories=', 
 LESSON_CHECK_QUESTION = prompt('owner_model_lesson_check')
 #: #1601: one judgment per replay run, on the owner's judgment route.
 REPLAY_GRADE_PURPOSE = 'owner-replay-grade'
-REPLAY_GRADE_QUESTION = prompt('owner_replay_grade')
+REPLAY_GRADE_QUESTION = prompt('owner_model_replay_grade')
 REPLAY_GRADE_CHARS = 4000
 
 #: #424: why a dream ends a line.  ``restates``: the proposal says the same thing as that line (a tidy-up).
