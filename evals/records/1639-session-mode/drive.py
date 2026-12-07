@@ -113,14 +113,15 @@ def store_measures(data, t0, engine, stop_at=None):
         db.close()
     wakes = [j for j in jobs if str(j['request_key'] or '').startswith('preparation:')]
     wake_ids = {j['id'] for j in wakes}
-    per_wake, engine_turns, sessions = {}, 0, {}
+    per_wake, engine_turns, done_turns, sessions = {}, 0, 0, {}
     for event in events:
         try:
             detail = json.loads(event['detail'] or '{}')
         except ValueError:
             detail = {}
         if event['tool'] == 'subscription_engine':
-            engine_turns += 1
+            engine_turns += 1  # events: a 'running' one and a settled one per turn
+            done_turns += event['status'] != 'running'
             if event['job_id'] in wake_ids:
                 usage = _usage(detail, engine)
                 slot = per_wake.setdefault(event['job_id'], {'uncached': 0, 'input_total': 0, 'turns': 0})
@@ -142,6 +143,7 @@ def store_measures(data, t0, engine, stop_at=None):
         'wake_failures': sum(1 for j in wakes if j['status'] not in ('succeeded', 'completed', 'done', 'partial')),
         'wake_status': {s: sum(1 for j in wakes if j['status'] == s) for s in sorted({j['status'] for j in wakes})},
         'engine_turns': engine_turns,
+        'engine_turns_done': done_turns,
         'session_events': sessions,
         'runs_after_stop': (sum(1 for j in wakes if j['created'] >= t0 + stop_at + 30) if stop_at is not None else None),
     }
@@ -190,8 +192,9 @@ def run_one(pool, engine, name, epoch, log):
                 record['guard_ok'] = int(record['rows_created'] == 1 and record['wakes'] == 1)
             if name == 'session-guard-stop':
                 record['guard_ok'] = int(record['runs_after_stop'] == 0)
-            log_text = Path(box.log).read_text(errors='replace') if getattr(box, 'log', None) else ''
-            if 'usage-limit' in log_text or 'usage limit' in log_text.lower():
+            log_path = getattr(getattr(box, 'log', None), 'name', None)
+            log_text = Path(log_path).read_text(errors='replace') if isinstance(log_path, str) else ''
+            if 'class=usage-limit' in log_text:
                 record['usage_limit_seen'] = True
                 STOP.set()
     except Exception as exc:  # recorded, the cell goes on unless a usage limit stopped it
