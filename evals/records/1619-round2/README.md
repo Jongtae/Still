@@ -150,3 +150,15 @@ M2 ≤ 12, M3 ≤ 0.40, M4 ≤ 0.20.
 
 ## Budget
 Local computation on store copies: no model calls, 0 USD.
+
+## Amendment (2026-12-07, written before any data in this window is read): earlier held-out
+Owner decision: judge round 2 now on earlier, unseen history instead of waiting for 2026-12-08 → 12-15.
+- **Held-out (earlier):** 2026-10-27 00:00 → 2026-11-24 00:00 KST, from one new `.backup` copy. None of this
+  window was read in rounds 1–2 (round 1 and 2 used 2026-11-24 onward).
+- Parameters stay frozen as registered above; candidates, combination order, adoption rule, corrected
+  delivered definition and the acted-on guard are unchanged. A candidate with fewer than 20 affected runs in
+  this window is `insufficient`.
+- Known limit, stated now: the earlier window predates much of the current standing work (entrusted lines,
+  pieces, the trading watches), so it may under-represent today's load.
+- The verdict here decides adoption for implementation. The 3-day live measurement after restart (goal step 3)
+  is the confirmation; the 2026-12-08 → 12-15 window is then read as a further check, not re-tuned on.
