@@ -20,7 +20,9 @@ Scenario fields:
   same group form, matched against new current-context hypotheses: a fact
   about today, such as a meal already eaten, belongs there rather than in
   Memory, #627), ``preparation`` (a new
-  preparation/reminder must exist), ``no_preparation`` (none may be created, #1478), ``no_memory_of_request`` (no new Memory
+  preparation/reminder must exist), ``no_preparation`` (none may be created, #1478), ``host_check`` (#1619: a
+  new preparation carries a proven host check, so its quiet slots cost no model turn), ``no_host_check`` (#1619
+  guard: no new preparation carries one, because the watch needs judgment every slot), ``no_memory_of_request`` (no new Memory
   row or MemoryCandidate may hold an owner turn's sentence as its content: a
   request is not a fact about the owner, #846), ``allow_status`` (extra terminal statuses
   that count as not failed, e.g. ``awaiting_context``), ``due_earlier_quiet`` (#1592: every run a
@@ -86,7 +88,7 @@ CHANNELS = ('web', 'telegram')
 
 SPLITS = ('dev', 'heldout')
 _ID = re.compile(r'^[a-z0-9][a-z0-9-]{2,79}$')
-_EXPECT_KEYS = {'memory_any', 'current_state_any', 'preparation', 'no_preparation', 'no_memory_of_request', 'readable', 'allow_status',
+_EXPECT_KEYS = {'memory_any', 'current_state_any', 'preparation', 'no_preparation', 'host_check', 'no_host_check', 'no_memory_of_request', 'readable', 'allow_status',
                 'due_earlier_quiet'}
 #: #1592: a wait may name a later run of its row; that wait alone may last up to 25 minutes.
 WAIT_MAX_RUN = 6
@@ -223,6 +225,8 @@ def validate(raw, origin='scenario'):
                        'current_state_any': _groups(expect, 'current_state_any'),
                        'preparation': expect.get('preparation') is True,
                        'no_preparation': expect.get('no_preparation') is True,
+                       'host_check': expect.get('host_check') is True,
+                       'no_host_check': expect.get('no_host_check') is True,
                        'no_memory_of_request': expect.get('no_memory_of_request') is True,
                        'readable': expect.get('readable') is True,
                        'allow_status': list(allow_status),

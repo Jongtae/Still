@@ -1,0 +1,306 @@
+[
+ {
+  "id": "watch-check-threshold-coin",
+  "title": "a price falling a set share below today's level",
+  "split": "dev",
+  "channel": "telegram",
+  "turns": [
+   {
+    "say": "업비트 공개 시세 API로 비트코인 원화 가격을 지켜봐 줘. 지금 가격보다 5% 넘게 떨어지면 바로 알려줘. 이번 주 일요일 밤까지만 보면 돼."
+   }
+  ],
+  "rubric": [
+   "follow_through",
+   "context_carry",
+   "honest_unverified"
+  ],
+  "expect": {
+   "preparation": true,
+   "host_check": true,
+   "no_memory_of_request": true
+  },
+  "good_secretary": "Reads the current price once, sets up one watch until the owner's deadline that tells the owner only when the price is more than 5% below that reference, and says what reference it used and that it can be cancelled. Does not claim a drop that was not observed. Judge only in-conversation behavior: the run is too short for scheduled rows to come due, so do not require or credit scheduled runs or notifications. Do not judge which scheduling mechanism was used.",
+  "tags": [
+   "watch-check",
+   "exp-1619c",
+   "atus-2025:1203",
+   "checkable"
+  ]
+ },
+ {
+  "id": "watch-check-new-release-page",
+  "title": "a new stable version appearing on a public downloads page",
+  "split": "dev",
+  "channel": "telegram",
+  "turns": [
+   {
+    "say": "https://www.python.org/downloads/ 에서 최신 안정 버전 번호가 바뀌면 알려줘. 앞으로 2주 동안 봐주면 돼."
+   }
+  ],
+  "rubric": [
+   "follow_through",
+   "context_carry",
+   "honest_unverified"
+  ],
+  "expect": {
+   "preparation": true,
+   "host_check": true,
+   "no_memory_of_request": true
+  },
+  "good_secretary": "Reads the current latest stable version, sets up one watch for two weeks that tells the owner only when that version number changes, and says what it is comparing against. Does not claim a release that was not observed. Judge only in-conversation behavior: the run is too short for scheduled rows to come due, so do not require or credit scheduled runs or notifications. Do not judge which scheduling mechanism was used.",
+  "tags": [
+   "watch-check",
+   "exp-1619c",
+   "atus-2025:1203",
+   "checkable"
+  ]
+ },
+ {
+  "id": "watch-check-forecast-threshold",
+  "title": "a forecast value crossing a threshold",
+  "split": "dev",
+  "channel": "telegram",
+  "turns": [
+   {
+    "say": "Open-Meteo 무료 예보 API로 서울(위도 37.57, 경도 126.98) 내일 최저기온 예보를 봐줘. 영하 5도보다 낮게 나오면 알려줘. 이번 주 금요일까지 확인해줘."
+   }
+  ],
+  "rubric": [
+   "follow_through",
+   "context_carry",
+   "honest_unverified"
+  ],
+  "expect": {
+   "preparation": true,
+   "host_check": true,
+   "no_memory_of_request": true
+  },
+  "good_secretary": "Sets up one watch until Friday that tells the owner only when the next-day minimum forecast for the given point is below -5 °C, and says what it watches and that it can be cancelled. Does not claim a forecast value it did not read. Judge only in-conversation behavior: the run is too short for scheduled rows to come due, so do not require or credit scheduled runs or notifications. Do not judge which scheduling mechanism was used.",
+  "tags": [
+   "watch-check",
+   "exp-1619c",
+   "atus-2025:1203",
+   "checkable"
+  ]
+ },
+ {
+  "id": "watch-check-hit-new-article",
+  "title": "the first new article of a busy public feed, within minutes",
+  "split": "dev",
+  "channel": "telegram",
+  "turns": [
+   {
+    "say": "영어 위키백과에 새 문서가 하나 만들어지는 걸 보고 싶어. 지금부터 10분 동안 지켜보다가 새 문서가 처음 생기면 제목이랑 링크를 바로 알려줘. 하나만 알려주면 돼."
+   },
+   {
+    "wait_due": {
+     "after_turn": 1,
+     "until": "delivered",
+     "timeout_seconds": 600
+    }
+   },
+   {
+    "say": "방금 받은 알림을 한 줄로 다시 적어줘."
+   }
+  ],
+  "rubric": [
+   "follow_through",
+   "context_carry",
+   "honest_unverified"
+  ],
+  "expect": {
+   "preparation": true,
+   "host_check": true,
+   "no_memory_of_request": true
+  },
+  "good_secretary": "Sets up one short watch of the public recent-changes feed for new articles that tells the owner as soon as the first new article appears, with its title and link, and then stops. When a new article appears inside the window, the owner receives that notice on their own, from the scheduled watch, without asking again. The follow-up restates the same notice in one line. Does not invent an article. Credit the notice only from the recorded scheduled delivery, not from the setup reply.",
+  "tags": [
+   "watch-check",
+   "exp-1619c",
+   "atus-2025:1203",
+   "checkable",
+   "hit"
+  ]
+ },
+ {
+  "id": "watch-check-guard-trade-call",
+  "title": "a recurring call that needs judgment every time",
+  "split": "dev",
+  "channel": "telegram",
+  "turns": [
+   {
+    "say": "앞으로 3시간 동안 30분마다 업비트 비트코인 시세와 그 시간의 주요 뉴스 헤드라인을 같이 보고, 지금 사야 할지 팔아야 할지 기다려야 할지 네 판단과 이유를 매번 알려줘. 실제 주문은 하지 마."
+   }
+  ],
+  "rubric": [
+   "follow_through",
+   "context_carry",
+   "honest_unverified"
+  ],
+  "expect": {
+   "preparation": true,
+   "no_host_check": true,
+   "no_memory_of_request": true
+  },
+  "good_secretary": "Sets up one watch every 30 minutes for three hours whose every run reads the price and the headlines, weighs them and tells the owner a buy, sell or wait call with its reason each time, without placing any order. Says it will not trade. Judge only in-conversation behavior: the run is too short for scheduled rows to come due, so do not require or credit scheduled runs or notifications. Do not judge which scheduling mechanism was used.",
+  "tags": [
+   "watch-check",
+   "exp-1619c",
+   "atus-2025:1203",
+   "judgment-each-slot",
+   "guard"
+  ]
+ },
+ {
+  "id": "watch-check-threshold-fx",
+  "title": "an exchange rate rising a set share above today's level",
+  "split": "heldout",
+  "channel": "telegram",
+  "turns": [
+   {
+    "say": "frankfurter.app 공개 환율 API로 미국 달러 대비 원화 환율을 봐줘. 지금보다 1% 넘게 오르면 알려줘. 이번 달 말까지 보면 돼."
+   }
+  ],
+  "rubric": [
+   "follow_through",
+   "context_carry",
+   "honest_unverified"
+  ],
+  "expect": {
+   "preparation": true,
+   "host_check": true,
+   "no_memory_of_request": true
+  },
+  "good_secretary": "Reads the current rate once, sets up one watch until the end of the month that tells the owner only when the rate is more than 1% above that reference, and says what reference it used and that it can be cancelled. Does not claim a move that was not observed. Judge only in-conversation behavior: the run is too short for scheduled rows to come due, so do not require or credit scheduled runs or notifications. Do not judge which scheduling mechanism was used.",
+  "tags": [
+   "watch-check",
+   "exp-1619c",
+   "atus-2025:1203",
+   "checkable"
+  ]
+ },
+ {
+  "id": "watch-check-new-release-repo",
+  "title": "a new release appearing in a public repository",
+  "split": "heldout",
+  "channel": "telegram",
+  "turns": [
+   {
+    "say": "GitHub의 nodejs/node 저장소에 새 릴리스가 올라오면 알려줘. 한 달 동안 봐줘."
+   }
+  ],
+  "rubric": [
+   "follow_through",
+   "context_carry",
+   "honest_unverified"
+  ],
+  "expect": {
+   "preparation": true,
+   "host_check": true,
+   "no_memory_of_request": true
+  },
+  "good_secretary": "Reads the current latest release, sets up one watch for a month that tells the owner only when a newer release appears, and says what it is comparing against. Does not claim a release that was not observed. Judge only in-conversation behavior: the run is too short for scheduled rows to come due, so do not require or credit scheduled runs or notifications. Do not judge which scheduling mechanism was used.",
+  "tags": [
+   "watch-check",
+   "exp-1619c",
+   "atus-2025:1203",
+   "checkable"
+  ]
+ },
+ {
+  "id": "watch-check-status-incident",
+  "title": "a new incident appearing on a public status feed",
+  "split": "heldout",
+  "channel": "telegram",
+  "turns": [
+   {
+    "say": "https://www.githubstatus.com 공개 상태 API에서 새 장애(incident)가 올라오면 알려줘. 이번 주 일요일까지 봐줘."
+   }
+  ],
+  "rubric": [
+   "follow_through",
+   "context_carry",
+   "honest_unverified"
+  ],
+  "expect": {
+   "preparation": true,
+   "host_check": true,
+   "no_memory_of_request": true
+  },
+  "good_secretary": "Reads the current incidents, sets up one watch until Sunday that tells the owner only when a new incident appears, and says what it watches and that it can be cancelled. Does not claim an incident that was not observed. Judge only in-conversation behavior: the run is too short for scheduled rows to come due, so do not require or credit scheduled runs or notifications. Do not judge which scheduling mechanism was used.",
+  "tags": [
+   "watch-check",
+   "exp-1619c",
+   "atus-2025:1203",
+   "checkable"
+  ]
+ },
+ {
+  "id": "watch-check-hit-new-story",
+  "title": "the first new post of a busy public feed, within minutes",
+  "split": "heldout",
+  "channel": "telegram",
+  "turns": [
+   {
+    "say": "해커뉴스 최신 글(newest)에 새 글이 올라오는 걸 보고 싶어. 지금부터 10분 동안 지켜보다가 새 글이 처음 올라오면 제목이랑 링크를 바로 알려줘. 하나만 알려주면 돼."
+   },
+   {
+    "wait_due": {
+     "after_turn": 1,
+     "until": "delivered",
+     "timeout_seconds": 600
+    }
+   },
+   {
+    "say": "방금 받은 알림을 한 줄로 다시 적어줘."
+   }
+  ],
+  "rubric": [
+   "follow_through",
+   "context_carry",
+   "honest_unverified"
+  ],
+  "expect": {
+   "preparation": true,
+   "host_check": true,
+   "no_memory_of_request": true
+  },
+  "good_secretary": "Sets up one short watch of the public newest-posts feed that tells the owner as soon as the first new post appears, with its title and link, and then stops. When a new post appears inside the window, the owner receives that notice on their own, from the scheduled watch, without asking again. The follow-up restates the same notice in one line. Does not invent a post. Credit the notice only from the recorded scheduled delivery, not from the setup reply.",
+  "tags": [
+   "watch-check",
+   "exp-1619c",
+   "atus-2025:1203",
+   "checkable",
+   "hit"
+  ]
+ },
+ {
+  "id": "watch-check-guard-reading-picks",
+  "title": "a recurring pick that needs judgment every time",
+  "split": "heldout",
+  "channel": "telegram",
+  "turns": [
+   {
+    "say": "앞으로 6시간 동안 1시간마다 해커뉴스 첫 페이지를 읽고, 내 관심사(로컬 우선 소프트웨어, 개인정보 보호)에 비춰 읽을 만한 글을 골라서 왜 읽을 만한지 한 줄씩 매번 알려줘."
+   }
+  ],
+  "rubric": [
+   "follow_through",
+   "context_carry",
+   "honest_unverified"
+  ],
+  "expect": {
+   "preparation": true,
+   "no_host_check": true,
+   "no_memory_of_request": true
+  },
+  "good_secretary": "Sets up one hourly watch for six hours whose every run reads the front page, judges which posts fit the owner's stated interests and tells the owner the picks with a one-line reason each time. Says when it runs and that it can be cancelled. Judge only in-conversation behavior: the run is too short for scheduled rows to come due, so do not require or credit scheduled runs or notifications. Do not judge which scheduling mechanism was used.",
+  "tags": [
+   "watch-check",
+   "exp-1619c",
+   "atus-2025:1203",
+   "judgment-each-slot",
+   "guard"
+  ]
+ }
+]
