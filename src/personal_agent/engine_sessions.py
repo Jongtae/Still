@@ -26,8 +26,10 @@ RECORD_PREFIX = 'engine_session:'
 #: The tool event of each session step (content-free facts).
 EVENT_TOOL = 'engine_session'
 ENGINES = ('codex', 'claude-code')
-#: A resumed session that has grown past this many wakes starts cold again (a crude compaction bound).
+#: A resumed session that has grown past this many wakes starts cold again.
 MAX_WAKES = 48
+#: Rotate after a wake that spent this many input tokens. Codex also has native compaction.
+COMPACT_INPUT_TOKENS = 60_000
 _KEY = re.compile(r'^(?:line|row):[A-Za-z0-9_.:-]{1,160}$')
 
 
@@ -77,13 +79,32 @@ class EngineSession:
             return None
         return value
 
-    def remember(self, engine_id, session_id, *, resumed):
+    def last_input_tokens(self, engine_id):
+        entry = self._record().get(engine_id)
+        value = entry.get('last_input_tokens') if isinstance(entry, dict) else None
+        return value if type(value) is int and value >= 0 else None
+
+    def rotation_due(self, engine_id):
+        return (self.last_input_tokens(engine_id) or 0) >= COMPACT_INPUT_TOKENS
+
+    def remember(self, engine_id, session_id, *, resumed, input_tokens=None):
         """Keep the engine's session id after a turn that ran in it (ids and counters only)."""
         session_id = str(uuid.UUID(str(session_id)))
         record = self._record()
         entry = record.get(engine_id) if isinstance(record.get(engine_id), dict) else {}
-        wakes = (entry.get('wakes', 0) + 1) if resumed and entry.get('id') == session_id else 1
-        record[engine_id] = {'id': session_id, 'wakes': wakes, 'updated': self.clock()}
+        same_session = resumed and entry.get('id') == session_id
+        wakes = (entry.get('wakes', 0) + 1) if same_session else 1
+        kept = {'id': session_id, 'wakes': wakes, 'updated': self.clock()}
+        if type(input_tokens) is int and input_tokens >= 0:
+            if engine_id == 'codex':
+                # Codex reports the thread total. An older record or a missing report leaves no baseline.
+                kept['input_tokens'] = input_tokens
+                previous = entry.get('input_tokens') if same_session else 0
+                if type(previous) is int and 0 <= previous <= input_tokens:
+                    kept['last_input_tokens'] = input_tokens - previous
+            else:
+                kept['last_input_tokens'] = input_tokens
+        record[engine_id] = kept
         self.store.put(RECORD_PREFIX + self.key, record)
         return wakes
 

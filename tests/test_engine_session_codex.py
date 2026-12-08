@@ -25,6 +25,8 @@ class SessionArgvTests(unittest.TestCase):
         original = self.argv.copy()
         expected = original.copy()
         expected.remove('--ephemeral')
+        at = expected.index(PROMPT)
+        expected[at:at] = ['-c', 'model_auto_compact_token_limit=60000']
         self.assertEqual(session_argv(self.argv, PROMPT), expected)
         self.assertEqual(self.argv, original)
 
@@ -35,14 +37,19 @@ class SessionArgvTests(unittest.TestCase):
             '--ignore-rules', '-c', 'web_search="disabled"', '--skip-git-repo-check',
             '--ignore-user-config', '-c', 'mcp_servers.agentos.args=["-m", "x"]',
             '--model', 'gpt-6.2-sol', '-c', 'model_reasoning_effort="medium"',
+            '-c', 'model_auto_compact_token_limit=60000',
             SESSION_ID, PROMPT, '--image', 'first photo.png', '--image', 'second photo.png',
         ])
 
     def test_option_like_prompt_is_preserved_as_the_prompt(self):
         argv = ['codex', 'exec', '--json', '--ephemeral', '--image', 'photo.png']
-        self.assertEqual(session_argv(argv, '--ephemeral'), argv)
+        self.assertEqual(session_argv(argv, '--ephemeral'), [
+            'codex', 'exec', '--json', '-c', 'model_auto_compact_token_limit=60000',
+            '--ephemeral', '--image', 'photo.png',
+        ])
         self.assertEqual(session_argv(argv, '--ephemeral', SESSION_ID), [
-            'codex', 'exec', 'resume', '--json', SESSION_ID, '--ephemeral', '--image', 'photo.png',
+            'codex', 'exec', 'resume', '--json', '-c', 'model_auto_compact_token_limit=60000',
+            SESSION_ID, '--ephemeral', '--image', 'photo.png',
         ])
 
     def test_prompt_must_match_exactly_one_element(self):
@@ -79,8 +86,9 @@ class SessionArgvTests(unittest.TestCase):
         self.assertNotIn('--sandbox', resumed)
         self.assertNotIn('--ephemeral', resumed)
         self.assertNotIn('developer_instructions="INSTR"', resumed)
-        self.assertEqual(resumed[-6:], [
-            '--model', 'gpt-6.2-sol', '-c', 'model_reasoning_effort="medium"', SESSION_ID, 'PROMPT',
+        self.assertEqual(resumed[-8:], [
+            '--model', 'gpt-6.2-sol', '-c', 'model_reasoning_effort="medium"',
+            '-c', 'model_auto_compact_token_limit=60000', SESSION_ID, 'PROMPT',
         ])
 
 

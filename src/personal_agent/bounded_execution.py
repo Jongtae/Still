@@ -4159,7 +4159,26 @@ class BoundedExecutionAdapter:
         if not kept_id:
             handle.event('not_kept', engine=engine_id)
             return
-        wakes = handle.remember(engine_id, kept_id, resumed=bool(resume_id))
+        input_tokens = None
+        for line in reversed(jsonl_lines(stdout)):
+            try:
+                event = json.loads(line)
+            except ValueError:
+                continue
+            if not isinstance(event, dict):
+                continue
+            usage = event.get('usage')
+            if engine_id == 'codex' and isinstance(usage, dict):
+                input_tokens = usage.get('input_tokens')
+                break
+            if engine_id == 'claude-code' and event.get('type') == 'result':
+                keys = ('input_tokens', 'cache_read_input_tokens', 'cache_creation_input_tokens')
+                if isinstance(usage, dict) and any(key in usage for key in keys):
+                    counts = [usage.get(key, 0) for key in keys]
+                    if all(type(count) is int and count >= 0 for count in counts):
+                        input_tokens = sum(counts)
+                break
+        wakes = handle.remember(engine_id, kept_id, resumed=bool(resume_id), input_tokens=input_tokens)
         handle.event('resumed' if resume_id else 'started', engine=engine_id, wakes=wakes)
 
     def execute(self, engine_id, prompt, tools, *, context=None, model=None, images=None, effort=None):
@@ -4685,6 +4704,11 @@ class BoundedExecutionAdapter:
         # #1639 spike: this wake's engine session (setting engine_session_mode; None leaves the product path).
         engine_session = self._engine_session(engine_id, tools, images)
         resume_id = engine_session.stored_id(engine_id) if engine_session is not None else None
+        if resume_id and engine_session.rotation_due(engine_id):
+            last_input_tokens = engine_session.last_input_tokens(engine_id)
+            engine_session.forget(engine_id)
+            engine_session.event('rotated', engine=engine_id, last_input_tokens=last_input_tokens)
+            resume_id = None
         if context and engine_id in ('claude-code', 'codex'):
             # Standing instructions use each CLI's supported instruction channel;
             # owner data and the request stay in the prompt.

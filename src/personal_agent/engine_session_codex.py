@@ -6,6 +6,8 @@ import os
 import uuid
 from pathlib import Path
 
+from .engine_sessions import COMPACT_INPUT_TOKENS
+
 
 def _canonical_uuid(value):
     if not isinstance(value, str):
@@ -50,6 +52,7 @@ def session_argv(argv, prompt, session_id=None, *, cwd=None):
         else:
             result.append(option)
 
+    result.extend(('-c', f'model_auto_compact_token_limit={COMPACT_INPUT_TOKENS}'))
     if session_id is not None:
         result.append(session_id)
     result.extend(argv[prompt_index:])
