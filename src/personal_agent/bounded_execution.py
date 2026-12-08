@@ -4114,6 +4114,20 @@ class BoundedExecutionAdapter:
                                      'run_superseded', 'budget_unavailable', STALLED, WORK_MODE_INTERRUPT})
 
     @staticmethod
+    @contextmanager
+    def _session_preparation():
+        """Convert only session setup failures into a request for a cold turn."""
+        from .agent_runtime import LedgerSuperseded, ToolError
+        from .engine_sessions import SessionPreparationError
+
+        try:
+            yield
+        except (EngineInterrupted, ExecutionError, LedgerSuperseded, ToolError):
+            raise
+        except Exception as exc:
+            raise SessionPreparationError(type(exc).__name__) from None
+
+    @staticmethod
     def _engine_session(engine_id, tools, images):
         """#1639 spike: the wake's ``EngineSession`` when this turn can keep one, else None (the product path).
 
@@ -4182,14 +4196,18 @@ class BoundedExecutionAdapter:
         handle.event('resumed' if resume_id else 'started', engine=engine_id, wakes=wakes)
 
     def execute(self, engine_id, prompt, tools, *, context=None, model=None, images=None, effort=None):
-        """#1639 spike: a resumed engine session that failed before any tool call runs once more cold.
+        """#1639: a session setup failure or a safe-to-retry resume failure runs once more cold.
 
         Without a session handle (the setting off, the product default) this is ``_execute_turn`` unchanged.
         """
+        from .engine_sessions import SessionPreparationError
+
         handle = getattr(tools, 'engine_session', None)
         try:
             return self._execute_turn(engine_id, prompt, tools, context=context, model=model, images=images,
                                       effort=effort)
+        except SessionPreparationError as exc:
+            handle.event('session_error', engine=engine_id, error=str(exc))
         except ExecutionError as exc:
             meta = exc.meta if isinstance(exc.meta, dict) else {}
             if (handle is None or getattr(handle, 'mode', None) != 'resumed'
@@ -4197,8 +4215,8 @@ class BoundedExecutionAdapter:
                 raise
             handle.event('resume_failed', engine=engine_id, failure=str(exc.failure_class or 'unknown')[:40])
             handle.forget(engine_id)
-            handle.mode = None
-            tools.engine_session_cold = True
+        handle.mode = None
+        tools.engine_session_cold = True
         try:
             result = self._execute_turn(engine_id, prompt, tools, context=context, model=model, images=images,
                                         effort=effort)
@@ -4703,12 +4721,15 @@ class BoundedExecutionAdapter:
         instructions = ''
         # #1639 spike: this wake's engine session (setting engine_session_mode; None leaves the product path).
         engine_session = self._engine_session(engine_id, tools, images)
-        resume_id = engine_session.stored_id(engine_id) if engine_session is not None else None
-        if resume_id and engine_session.rotation_due(engine_id):
-            last_input_tokens = engine_session.last_input_tokens(engine_id)
-            engine_session.forget(engine_id)
-            engine_session.event('rotated', engine=engine_id, last_input_tokens=last_input_tokens)
-            resume_id = None
+        resume_id = None
+        if engine_session is not None:
+            with self._session_preparation():
+                resume_id = engine_session.stored_id(engine_id)
+                if resume_id and engine_session.rotation_due(engine_id):
+                    last_input_tokens = engine_session.last_input_tokens(engine_id)
+                    engine_session.forget(engine_id)
+                    engine_session.event('rotated', engine=engine_id, last_input_tokens=last_input_tokens)
+                    resume_id = None
         if context and engine_id in ('claude-code', 'codex'):
             # Standing instructions use each CLI's supported instruction channel;
             # owner data and the request stay in the prompt.
@@ -4717,8 +4738,9 @@ class BoundedExecutionAdapter:
             prompt = render_turn_prompt(context, include_instructions=False)
             if resume_id:
                 # A resumed session already holds everything else; the wake brings only the new facts.
-                from .engine_sessions import resume_prompt
-                prompt = resume_prompt(context)
+                with self._session_preparation():
+                    from .engine_sessions import resume_prompt
+                    prompt = resume_prompt(context)
         elif resume_id:
             resume_id = None  # no context to cut down: a fresh session for this wake
         if not isinstance(prompt, str) or not prompt.strip() or len(prompt.encode()) > MAX_PROMPT_BYTES:
@@ -4940,7 +4962,8 @@ class BoundedExecutionAdapter:
                 argv = self._plain_claude_argv(argv, prompt)
             session_cwd = None
             if engine_session is not None:
-                argv, session_cwd, kept_id = self._session_launch(engine_session, engine_id, argv, prompt, env, resume_id)
+                with self._session_preparation():
+                    argv, session_cwd, kept_id = self._session_launch(engine_session, engine_id, argv, prompt, env, resume_id)
             run_meta = {'argv': display_argv(argv, prompt, instructions), 'requested_model': model or None,
                         'requested_effort': effort or None, **(cloud.record() if cloud else {})}
             # #211: the last check before launch; a spent daily cap launches nothing.  A Work turn the

@@ -8,8 +8,8 @@ context.  Adopted from the engines' own continuation: Codex ``codex exec resume 
 
 Still keeps everything an engine session must not own: each wake is its own Work with its own bridge, Grants,
 payment standing and budget, decided per wake by Still; the stored session record holds only the engine's
-session id and counters, never authority.  A resume that fails before any tool call falls back to the cold
-path once and is recorded (``engine_session`` tool events).
+session id and counters, never authority.  A session setup failure or a safe-to-retry resume failure falls
+back to the cold path once and is recorded (``engine_session`` tool events).
 """
 
 import hashlib
@@ -28,9 +28,23 @@ EVENT_TOOL = 'engine_session'
 ENGINES = ('codex', 'claude-code')
 #: A resumed session that has grown past this many wakes starts cold again.
 MAX_WAKES = 48
-#: Rotate after a wake that spent this many input tokens. Codex also has native compaction.
+#: Minimum input for rotation after a resumed wake. Codex also has native compaction.
 COMPACT_INPUT_TOKENS = 60_000
 _KEY = re.compile(r'^(?:line|row):[A-Za-z0-9_.:-]{1,160}$')
+
+
+class SessionPreparationError(Exception):
+    """A pre-launch session failure, identified only by its exception class."""
+
+
+def _record_event(store, job_id, status, detail, clock=time.time):
+    try:
+        with store.db() as db:
+            store.require_read_checkpoint_writer(db)
+            db.execute('INSERT INTO tool_events(job_id,tool,status,detail,created) VALUES (?,?,?,?,?)',
+                       (job_id, EVENT_TOOL, status, json.dumps(detail), clock()))
+    except Exception:
+        pass
 
 
 def enabled(store):
@@ -85,7 +99,18 @@ class EngineSession:
         return value if type(value) is int and value >= 0 else None
 
     def rotation_due(self, engine_id):
-        return (self.last_input_tokens(engine_id) or 0) >= COMPACT_INPUT_TOKENS
+        """Whether the last resumed wake reached the cold-start cost and the rotation floor."""
+        entry = self._record().get(engine_id)
+        if not isinstance(entry, dict):
+            return False
+        wakes = entry.get('wakes')
+        if type(wakes) is not int or wakes < 2:
+            return False
+        # Older records and unreported cold turns have only the rotation floor.
+        base_input = entry.get('base_input_tokens')
+        threshold = max(COMPACT_INPUT_TOKENS, base_input) if type(base_input) is int else COMPACT_INPUT_TOKENS
+        last_input = entry.get('last_input_tokens')
+        return type(last_input) is int and last_input >= threshold
 
     def remember(self, engine_id, session_id, *, resumed, input_tokens=None):
         """Keep the engine's session id after a turn that ran in it (ids and counters only)."""
@@ -95,6 +120,9 @@ class EngineSession:
         same_session = resumed and entry.get('id') == session_id
         wakes = (entry.get('wakes', 0) + 1) if same_session else 1
         kept = {'id': session_id, 'wakes': wakes, 'updated': self.clock()}
+        base_input = entry.get('base_input_tokens') if same_session else input_tokens
+        if type(base_input) is int and base_input >= 0:
+            kept['base_input_tokens'] = base_input
         if type(input_tokens) is int and input_tokens >= 0:
             if engine_id == 'codex':
                 # Codex reports the thread total. An older record or a missing report leaves no baseline.
@@ -125,13 +153,7 @@ class EngineSession:
     def event(self, status, **facts):
         """One content-free ``engine_session`` tool event on this wake's Work."""
         detail = {'intent': self.digest, **{k: v for k, v in facts.items() if isinstance(v, (str, int, float, bool))}}
-        try:
-            with self.store.db() as db:
-                self.store.require_read_checkpoint_writer(db)
-                db.execute('INSERT INTO tool_events(job_id,tool,status,detail,created) VALUES (?,?,?,?,?)',
-                           (self.job_id, EVENT_TOOL, status, json.dumps(detail), self.clock()))
-        except Exception:
-            pass
+        _record_event(self.store, self.job_id, status, detail, self.clock)
 
 
 def for_work(store, job, preparations):
@@ -140,11 +162,15 @@ def for_work(store, job, preparations):
         return None
     from . import preparations as prep
     preparation_id = prep.preparation_of(job.get('request_key'))
-    if not preparation_id:
+    job_id = job.get('id')
+    if not preparation_id or not job_id:
         return None
-    row = preparations.get(preparation_id)
-    key = intent_key(row)
-    return EngineSession(store, key, job['id']) if key else None
+    try:
+        key = intent_key(preparations.get(preparation_id))
+        return EngineSession(store, key, job_id) if key else None
+    except Exception as exc:
+        _record_event(store, job_id, 'session_error', {'error': type(exc).__name__})
+        return None
 
 
 def resume_prompt(context):

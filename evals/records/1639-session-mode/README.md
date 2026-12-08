@@ -266,3 +266,21 @@ Cells: `current-codex-4b` and `session-codex-4b` (meter, queue, garden, one-off,
 `session-codex-4b-b` (overrun, recadence), at most 3 at a time through the machine lock.
 
 **Caps.** At most 350 Codex worker runs for round 4b (all four cells). Any usage-limit message stops the round.
+
+### Round 4b diagnosis and fixes (recorded before the 4b cells run)
+
+- **Diagnostic runs were contaminated, so the round-4 cause is not isolated.** A first diagnostic run was stopped
+  while the code changed under it; stopping a driver with an interrupt left its sandbox servers running (orphans), and
+  the second diagnostic run reused the same slot folders, so two servers worked one store (the failing wakes were
+  handled by the orphan on the older code; `max concurrent wakes` 2-3). Orphans may also explain the earlier
+  `Directory not empty` slot errors. The round-4 `session-codex` v4 cell ran in its own root and was not stopped, so
+  its verdict stands; its lost deliveries remain unexplained. A fake-runner replay of a resumed UUIDv7 session did
+  not reproduce a crash.
+- **Fix 1 (general):** any unexpected exception while preparing a session turn before launch is recorded
+  (`session_error`, class name only) and that wake runs once on the cold product path, so a session defect can
+  never cost a wake.
+- **Fix 2 (compaction):** Codex sessions pass `-c model_auto_compact_token_limit=60000` (present in Codex 0.172.0's
+  own config); Still rotates a session (`rotated`, fresh session seeded by the cold prompt) when a resumed turn reads
+  at least as many input tokens as the session's cold first turn did (floor 60,000), i.e. once resuming no longer
+  costs less than a cold start.
+- **Protocol:** each 4b cell uses its own sandbox root; no cell is stopped mid-run; no code changes while cells run.

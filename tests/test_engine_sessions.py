@@ -9,13 +9,15 @@ import unittest
 import uuid
 from pathlib import Path
 from types import SimpleNamespace
+from unittest.mock import patch
 
-from personal_agent import engine_sessions as es
+from personal_agent import engine_session_codex, engine_sessions as es
 from personal_agent import preparations as prep
 from personal_agent.bounded_execution import BoundedExecutionAdapter, ExecutionError, ExecutionResult
 from personal_agent.quickstart_store import QuickStore
 
 START = 1_900_000_000.0
+CODEX_SESSION_ID = '01890abc-def0-7123-8abc-def012345678'
 
 
 class Base(unittest.TestCase):
@@ -57,6 +59,13 @@ class SettingTests(Base):
         self.assertEqual(handle.key, 'row:' + row['id'])
         self.assertEqual(es.intent_key({'id': 'r', 'line_id': 'L1'}), 'line:L1')
 
+    def test_preparation_lookup_failure_leaves_the_work_on_the_product_path(self):
+        self.store.put(es.SETTING, True)
+        job = {'id': 'w1', 'request_key': prep.request_key('row-id', self.now)}
+        with patch.object(self.preparations, 'get', side_effect=RuntimeError('internal details')):
+            self.assertIsNone(es.for_work(self.store, job, self.preparations))
+        self.assertEqual(self.events('w1'), [('w1', 'session_error', {'error': 'RuntimeError'})])
+
 
 class RecordTests(Base):
     def test_record_keeps_ids_and_counts_only_and_bounds_growth(self):
@@ -78,16 +87,33 @@ class RecordTests(Base):
     def test_codex_rotation_uses_the_turn_delta_at_the_threshold(self):
         handle = es.EngineSession(self.store, 'line:L1', 'w1')
         sid = str(uuid.uuid4())
-        total = 31_000
+        total = 40_000
         handle.remember('codex', sid, resumed=False, input_tokens=total)
         self.assertEqual(handle.last_input_tokens('codex'), total)
         self.assertFalse(handle.rotation_due('codex'))
-        for delta, due in ((es.COMPACT_INPUT_TOKENS - 1, False), (es.COMPACT_INPUT_TOKENS, True)):
+        for delta, due in ((es.COMPACT_INPUT_TOKENS - 1, False), (es.COMPACT_INPUT_TOKENS, True), (70_000, True)):
             total += delta
             handle.remember('codex', sid, resumed=True, input_tokens=total)
             self.assertEqual(handle.last_input_tokens('codex'), delta)
             self.assertEqual(handle.rotation_due('codex'), due)
             self.assertEqual(self.store.config(es.RECORD_PREFIX + handle.key)['codex']['input_tokens'], total)
+
+    def test_codex_rotation_compares_resumed_input_with_an_expensive_cold_turn(self):
+        handle = es.EngineSession(self.store, 'line:L1', 'w1')
+        sid = str(uuid.uuid4())
+        handle.remember('codex', sid, resumed=False, input_tokens=150_000)
+        self.assertFalse(handle.rotation_due('codex'))
+        handle.remember('codex', sid, resumed=True, input_tokens=180_000)
+        self.assertEqual(handle.last_input_tokens('codex'), 30_000)
+        self.assertFalse(handle.rotation_due('codex'))
+        handle.remember('codex', sid, resumed=True, input_tokens=250_000)
+        self.assertEqual(handle.last_input_tokens('codex'), 70_000)
+        self.assertFalse(handle.rotation_due('codex'))
+        handle.remember('codex', sid, resumed=True, input_tokens=410_000)
+        self.assertEqual(handle.last_input_tokens('codex'), 160_000)
+        self.assertTrue(handle.rotation_due('codex'))
+        record = self.store.config(es.RECORD_PREFIX + handle.key)['codex']
+        self.assertEqual(record['base_input_tokens'], 150_000)
 
     def test_codex_resume_without_a_baseline_records_the_total_for_the_next_wake(self):
         handle = es.EngineSession(self.store, 'line:L1', 'w1')
@@ -111,11 +137,13 @@ class RecordTests(Base):
         )))
         BoundedExecutionAdapter._session_kept(handle, 'claude-code', stdout, sid, None)
         self.assertEqual(handle.last_input_tokens('claude-code'), 60_000)
-        self.assertTrue(handle.rotation_due('claude-code'))
+        self.assertFalse(handle.rotation_due('claude-code'))
         stdout = json.dumps({'type': 'result', 'usage': {'input_tokens': 123}})
         BoundedExecutionAdapter._session_kept(handle, 'claude-code', stdout, sid, sid)
         self.assertEqual(handle.last_input_tokens('claude-code'), 123)
         self.assertFalse(handle.rotation_due('claude-code'))
+        record = self.store.config(es.RECORD_PREFIX + handle.key)['claude-code']
+        self.assertEqual(record['base_input_tokens'], 60_000)
 
     def test_invalid_key_refused(self):
         with self.assertRaises(ValueError):
@@ -156,21 +184,69 @@ class RecordTests(Base):
 
 
 class CodexSessionLaunchTests(Base):
+    def test_session_preparation_failure_runs_the_product_path_once(self):
+        context = {'instructions': '', 'conversation': [{'role': 'user', 'content': 'Standing conversation'}],
+                   'request': 'Prepare the briefing'}
+        root = Path(self.store.root)
+        login = root / 'codex-login'
+        login.mkdir()
+        (login / 'auth.json').touch()
+        for stage in ('rotation_due', 'resume_prompt', 'prepare_home'):
+            with self.subTest(stage=stage):
+                handle = es.EngineSession(self.store, 'row:replacement', stage)
+                handle.remember('codex', CODEX_SESSION_ID, resumed=False, input_tokens=22_369)
+                work = handle.home('codex') / 'work'
+                work.mkdir(exist_ok=True)
+                launches = []
+
+                def runner(argv, *, cwd, env, **_kwargs):
+                    launches.append((argv, cwd, env['CODEX_HOME']))
+                    stdout = json.dumps({'type': 'item.completed',
+                                         'item': {'type': 'agent_message', 'text': 'ok'}})
+                    return subprocess.CompletedProcess(argv, 0, stdout, '')
+
+                adapter = BoundedExecutionAdapter(finder=lambda name: '/fixture/' + name, runner=runner,
+                                                  runtime_root=root / 'turns', codex_home=login)
+                adapter.bridge_check = lambda: None
+                capabilities = SimpleNamespace(store=self.store, job_id=stage)
+                tools = SimpleNamespace(engine_session=handle, capabilities=capabilities)
+
+                owner = {'rotation_due': handle, 'resume_prompt': es, 'prepare_home': engine_session_codex}[stage]
+                with patch.object(owner, stage, side_effect=RuntimeError('internal details')):
+                    result = adapter.execute('codex', context['request'], tools, context=context)
+                self.assertEqual(result.content, 'ok')
+                self.assertEqual(len(launches), 1)
+                argv, cwd, codex_home = launches[0]
+                self.assertIn('--ephemeral', argv)
+                self.assertIn('Standing conversation', argv[-1])
+                self.assertEqual(Path(cwd).parent, root / 'turns')
+                self.assertEqual(Path(codex_home), login)
+                self.assertIsNone(handle.mode)
+                self.assertEqual(handle.stored_id('codex'), CODEX_SESSION_ID)
+                self.assertFalse(tools.engine_session_cold)
+                self.assertEqual(self.events(stage), [
+                    (stage, 'session_error', {'intent': handle.digest, 'engine': 'codex', 'error': 'RuntimeError'}),
+                    (stage, 'cold_fallback', {'intent': handle.digest, 'engine': 'codex'}),
+                ])
+
     def test_wakes_share_a_private_working_folder_and_rotate_with_the_full_prompt(self):
         root = Path(self.store.root)
         login = root / 'codex-login'
         login.mkdir()
         (login / 'auth.json').write_text('fixture login')
-        session_id = str(uuid.uuid4())
+        session_id = CODEX_SESSION_ID
         fresh_id = str(uuid.uuid4())
+        previous = es.EngineSession(self.store, 'row:previous', 'w0')
+        previous.remember('codex', str(uuid.uuid4()), resumed=False, input_tokens=31_000)
+        engine_session_codex.prepare_home(previous.home('codex') / 'codex-home', login)
         launched = []
 
         def runner(argv, *, cwd, **_kwargs):
             path = Path(cwd)
             self.assertEqual(path.stat().st_mode & 0o777, 0o700)
-            which_id, total = ((session_id, 31_000), (session_id, 97_000), (fresh_id, 10_000))[len(launched)]
+            which_id, total = ((session_id, 150_000), (session_id, 310_000), (fresh_id, 10_000))[len(launched)]
             if which_id == fresh_id:
-                self.assertIsNone(es.EngineSession(self.store, 'line:L1', 'w3').stored_id('codex'))
+                self.assertIsNone(es.EngineSession(self.store, 'row:replacement', 'w3').stored_id('codex'))
             launched.append((argv, path))
             stdout = '\n'.join(map(json.dumps, (
                 {'type': 'thread.started', 'thread_id': which_id},
@@ -185,7 +261,7 @@ class CodexSessionLaunchTests(Base):
         context = {'instructions': '', 'conversation': [{'role': 'user', 'content': 'Standing conversation'}],
                    'request': 'Prepare the briefing'}
         for job_id, mode in (('w1', 'started'), ('w2', 'resumed'), ('w3', 'started')):
-            handle = es.EngineSession(self.store, 'line:L1', job_id)
+            handle = es.EngineSession(self.store, 'row:replacement', job_id)
             capabilities = SimpleNamespace(store=self.store, job_id=job_id)
             tools = SimpleNamespace(engine_session=handle, capabilities=capabilities)
             result = adapter.execute('codex', context['request'], tools, context=context)
@@ -205,7 +281,7 @@ class CodexSessionLaunchTests(Base):
         self.assertEqual(handle.stored_id('codex'), fresh_id)
         self.assertEqual(handle.last_input_tokens('codex'), 10_000)
         self.assertEqual(self.events('w3'), [
-            ('w3', 'rotated', {'intent': handle.digest, 'engine': 'codex', 'last_input_tokens': 66_000}),
+            ('w3', 'rotated', {'intent': handle.digest, 'engine': 'codex', 'last_input_tokens': 160_000}),
             ('w3', 'started', {'intent': handle.digest, 'engine': 'codex', 'wakes': 1}),
         ])
 
