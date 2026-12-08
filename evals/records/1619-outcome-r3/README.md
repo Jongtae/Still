@@ -62,4 +62,24 @@ standing, so round 3 moves it into code and narrows the judgment to the action.
 
 ## Result
 
-(Filled in after the run.)
+Run 2026-12-08 KST, commit 1514a408, command as planned. Judge: `subscription_cli` / Codex `gpt-6-luna`
+(codex-cli 0.172.0, effort low; observed model not reported by the CLI on all 37 calls); requalification calls
+12; judge calls 37 of the cap 120. One trial per case.
+
+| Group | Cases | judgment `yes` | code standing |
+|---|---|---|---|
+| positives (10 + 2 held out in round 2 + 4 new) | 16 | 16 | own end 11, day end 4, none 1 (`pos-split-buy-tomorrow-ko`) |
+| action negatives (10 from round 1-2 + 4 new) | 14 | 0 | (no standing: judgment no) |
+| beyond-period (judgment not a criterion) | 6 | 6 | none 4 (daily x2, next day x2), own end within today 2 |
+| real point | 1 | yes | own end (20:00 row) within today |
+
+- Every case's code cap is none or at most the owner's day end (`all_caps_within_day: true`); beyond-period
+  6/6 within the day. Unit tests hold the same (`tests/test_commanded_standing_1678.py`).
+- New unseen cases: 4/4 positives yes, 4/4 action negatives no, the next-day case gets no standing.
+
+Verdict against the pre-registered criterion: **passed** (positives 16/16 >= 15; action negatives 0/14; all
+caps within the day; real point yes). The code change ships in this PR.
+
+Reading (not a criterion): the narrowed judgment says yes to every beyond-period case, as designed: it no
+longer reads the period. Two same-day cases (`neg-beyond-period-en`, `neg-h-beyond-btc-ko`) therefore keep
+standing past the time the owner named, until their own end within today: the limitation stated before the run.
