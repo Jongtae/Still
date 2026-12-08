@@ -3117,6 +3117,11 @@ class AgentService:
         return self.engine_setup.select_subscription_isolation(body)
 
     def settings(self):
+        # #1729: the view's ~150 config reads share one read connection.
+        with self.store.reading():
+            return self._settings_view()
+
+    def _settings_view(self):
         main_ai=self.main_ai.status()
         search_providers=self.search_settings.status()
         # #535: read before the lock; it may read the AI CLIs' configuration files.
