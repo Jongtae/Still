@@ -2907,7 +2907,16 @@ class Preparations:
                 raise PreparationRefusal('self_change_refused')
             if row and (cancelled_at is None or row['updated_at'] == cancelled_at) and any(
                     self.self_undoable(dict(row), operation) for operation in SELF_CHANGE_OPERATIONS):
-                return self._undo_self_change(db, row)
+                undone = self._undo_self_change(db, row)
+                if row['state'] == STATE_CANCELLED and row['root_id']:
+                    after = db.execute('SELECT state FROM preparations WHERE id=?', (row['id'],)).fetchone()
+                    if after and after['state'] in ACTIVE_STATES:
+                        # #1711 (Codex review): this undo also brings the row back, so it brings back what the
+                        # owner's cancellation revoked, as ``_resume`` does; a stopped command stays stopped.
+                        from . import owner_roots
+                        owner_roots.restore_sourced(db, row['id'], row['root_id'], ('row-cancelled', 'migrated-cancelled'))
+                        owner_roots.restore_cancelled_command(db, dict(row))
+                return undone
             if self_change_run_key is not None:
                 raise PreparationRefusal('self_change_refused')
         return self._resume(preparation_id, STATE_CANCELLED, cancelled_at=cancelled_at)

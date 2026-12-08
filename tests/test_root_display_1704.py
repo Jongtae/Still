@@ -366,3 +366,22 @@ def test_stopping_a_command_stops_its_running_work_even_with_a_standing_delegati
     c.service.stop_owner_root({'id': row['root_id']})
     assert c.service.work_stopped(run['id'])
     assert authorize(c, run, binding(run, argument='sell 2')) is None
+
+
+def test_undoing_through_the_self_change_path_brings_the_command_back(case):
+    """Codex review: a row whose run had narrowed it is restored by undoing that change; the command returns too."""
+    import json
+    c = case
+    _, row = commanded(c)
+    piece = derived(c, row)
+    with c.store.db() as db:
+        db.execute('UPDATE preparations SET max_runs=2, self_change=? WHERE id=?',
+                   (json.dumps({'operations': ['edit'], 'before': {'max_runs': 5}, 'after': {'max_runs': 2}}), row['id']))
+    c.service.cancel_preparation(row['id'])
+    cancelled = c.preps.get(row['id'])
+    assert any(prep.Preparations.self_undoable(cancelled, op) for op in prep.SELF_CHANGE_OPERATIONS)
+    assert c.service.row_root(c.preps.get(piece['id'])) is None
+    c.service.restore_preparation(row['id'])
+    restored = c.preps.get(row['id'])
+    assert restored['state'] in prep.ACTIVE_STATES and restored['self_change_undone']
+    assert c.service.row_root(c.preps.get(piece['id']))
