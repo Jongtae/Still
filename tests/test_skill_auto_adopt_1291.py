@@ -323,6 +323,26 @@ class AutoAdopt(_Case):
         self.assertFalse(json.loads((self.library.root / 'internal-comms.json').read_text())['enabled'])
         self.assertNotIn(SKILL, binding.loaded)
 
+    def test_a_withdrawn_update_keeps_the_package_switched_off_by_the_owner(self):
+        # #1696 review: skills switched off and the package disabled during the download; the
+        # rollback restores the earlier revision but not its earlier on/off state.
+        self.install_older()
+        install = self.library.install
+        def install_then_switch_both_off(*args, **kwargs):
+            manifest = install(*args, **kwargs)   # the owner's switches land as the download finishes
+            self.library.set_enabled(False)
+            path = self.library.root / 'internal-comms.json'
+            path.write_text(json.dumps({**json.loads(path.read_text()), 'enabled': False}))
+            return {**manifest, 'enabled': False}
+        binding = self.library.binding()
+        self.library.install = install_then_switch_both_off
+        with self.assertRaises(ToolError):
+            self.caps(binding).execute('skill_load', {'skill': SKILL})
+        manifest = json.loads((self.library.root / 'internal-comms.json').read_text())
+        self.assertEqual((manifest['source']['revision'], manifest['enabled']), (FORKED, False))
+        self.library.set_enabled(True)
+        self.assertNotIn(SKILL, [entry['skill'] for entry in self.library.loadable()])
+
     def test_adding_a_skill_grants_no_tool(self):
         before = set(self.caps().offered_tools())
         self.caps().execute('skill_load', {'skill': SKILL})

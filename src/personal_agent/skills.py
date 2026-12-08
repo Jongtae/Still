@@ -939,7 +939,13 @@ class SkillLibrary:
         settings = self._settings()
         if settings is None or settings.get('enabled', True) is not True or manifest['id'] in self.declined():
             if previous is not None and manifest['id'] not in self.declined():
-                self._manifest_path(manifest['id']).write_text(previous)
+                # #1696 review: the earlier revision comes back with the package's current on/off
+                # choice, so a package the owner switched off meanwhile stays off.
+                try:
+                    restored = {**json.loads(previous), 'enabled': manifest.get('enabled') is True}
+                    self._manifest_path(manifest['id']).write_text(json.dumps(restored, ensure_ascii=False))
+                except (TypeError, ValueError):
+                    self._manifest_path(manifest['id']).write_text(previous)
             else:
                 self._manifest_path(manifest['id']).unlink(missing_ok=True)
             raise SkillError(OUTDATED_TEXT.format(skill=entry.get('skill')), 'skill_unavailable')
