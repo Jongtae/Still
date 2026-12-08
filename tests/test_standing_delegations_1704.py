@@ -626,12 +626,14 @@ const fs=require('fs'),vm=require('vm'),assert=require('assert/strict');
 const source=fs.readFileSync(process.argv[1],'utf8'),nodes=new Map();
 function node(){const n={children:[],value:'',textContent:'',checked:false,disabled:false,hidden:false,open:false,
  append(...c){this.children.push(...c);},replaceChildren(...c){this.children=c;},remove(){},focus(){},
- querySelectorAll(){return [];}};return n;}
+ querySelectorAll(){return [];},querySelector(){return null;}};return n;}
 const $=id=>{if(!nodes.has(id))nodes.set(id,node());return nodes.get(id);};
 const form=$('standing-delegation-form');form.elements={amount_limit:node(),ends_at:node(),note:node()};
 const context={$,t:s=>s,element:()=>node(),document:{createTextNode:()=>node()},settingsLines:()=>node(),
- settingsRow:()=>node(),settingsAction:()=>node(),currentLanguage:'en',setFeedback(){},setError(_i,e){throw e;},
- busy:async(_b,fn)=>fn(),api:async()=>saved,Date};
+ settingsRow:(_h,_f,_s,_k,actions)=>({actions}),settingsAction:(label,fn,cls)=>({label,fn,cls,dataset:{}}),
+ currentLanguage:'en',setFeedback(){},setError(_i,e){throw e;},
+ busy:async(_b,fn)=>fn(),api:async(_path,body)=>{if(body)posted.push(body);return saved;},Date};
+const posted=[],action=label=>$('standing-delegations-list').children[0].actions.find(a=>a.label===label);
 let saved=null;
 vm.createContext(context);
 vm.runInContext(source.slice(source.indexOf('const standingEffects='),source.indexOf('standingForm.onsubmit=')),context);
@@ -659,6 +661,16 @@ context.editStandingDelegation(row);form.elements.note.value='x';form.oninput();
 saved=data;await context.saveStandingDelegation({narrow:'r1'});
 assert.equal(form.elements.note.value,'','a save resets the form');
 assert.equal($('standing-delegation-editor').open,false);
+// Codex P1: revoking asks first, names what stops, and cancel sends nothing.
+posted.length=0;
+action('철회').fn({currentTarget:{}});
+assert.equal(posted.length,0,'the first click only asks');
+assert.ok(action('철회 확인'),'the confirm step is shown');
+action('취소').fn();
+assert.ok(action('철회'),'cancel returns to the plain row');assert.equal(posted.length,0);
+action('철회').fn({currentTarget:{}});
+saved={...data,delegations:[]};await action('철회 확인').fn({currentTarget:{}});
+assert.equal(JSON.stringify(posted),JSON.stringify([{revoke:'r1'}]),'the confirm click revokes');
 '''
         wrapped = script.replace("vm.createContext(context);", "vm.createContext(context);(async()=>{", 1) + "})().catch(e=>{console.error(e);process.exitCode=1;});"
         result = subprocess.run([node, '-e', wrapped, str(app)], capture_output=True, text=True)

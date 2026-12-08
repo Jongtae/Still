@@ -128,9 +128,9 @@ Object.assign(I18N["ja"],{"AI 선택":"AI を選択","선택된 AI 없음":"AI �
 Object.assign(I18N["zh-CN"],{"AI 선택":"选择 AI","선택된 AI 없음":"未选择 AI","모델 확인 안 됨":"模型尚未确认","로그인":"登录","상태 확인":"检查状态","전송 대상":"发送至","사용 가능한 도구":"可用工具","따로 지정":"单独设置","기본 AI 따라가기":"跟随主要 AI","요청에 맞는 AI와 도구를 고르고 결과를 확인합니다.":"根据请求选择 AI 和工具并检查结果。","파일 접근 범위":"文件访问范围","검증 후 작업 폴더로 제한":"验证并限制到工作文件夹","작업 폴더 밖 접근 허용":"允许访问工作文件夹之外","작업 폴더 밖 접근을 허용했습니다. 다음 요청부터 적용됩니다.":"下一次请求起允许访问工作文件夹之外。","접근 범위 확인 필요":"需确认访问范围","격리 다시 확인 필요":"需重新验证隔离","작업 폴더로 제한":"限制到工作文件夹","작업 폴더 밖 접근 가능":"可访问工作文件夹之外","실행 환경이 달라져 다음 요청 전에 자동으로 격리를 확인합니다. 통과해야 실행합니다.":"执行环境已更改。将在下次请求前自动检查隔离，只有通过后才会执行。","AI는 검증된 환경에서 작업 폴더와 전달받은 도구 결과를 읽습니다.":"AI 在经过验证的环境中读取工作文件夹和提供的工具结果。","AI 도구가 작업 폴더 밖의 파일을 읽을 수 있습니다.":"AI 工具可能读取工作文件夹之外的文件。","실행 프로필: {profile}":"运行配置：{profile}","이 연결은 변경 목록에 없습니다. 상태를 확인하거나 다른 AI를 선택하세요.":"此连接不在选择列表中。请检查状态或选择其他 AI。","설치 확인 필요":"需检查安装","로그인 상태 확인 필요":"需检查登录状态","토큰 저장됨 · 로그인 확인 전":"令牌已保存 · 尚未检查登录","실행 환경에서 인증 관리":"由运行环境管理认证","변경에서 로그인 방법을 확인하세요.":"打开“更改”查看登录方法。","새 키 적용 전":"新密钥尚未应用","연결 확인됨":"连接已确认","키 저장됨 · 연결 확인 전":"密钥已保存 · 尚未检查连接","대체 AI 사용 설정":"已配置备用 AI"});
 Object.assign(I18N.en,{"판단 AI":"Judgment AI"});
 // #1709: standing delegations (Settings).
-Object.assign(I18N.en,{"상시 위임":"Standing delegations","자율 결제가 켜져 있을 때 Still이 이 범위 안에서 주문·결제를 할 수 있습니다.":"When payment autonomy is on, Still can send orders and payments within these limits.","상시 위임 추가":"Add standing delegation","상시 위임 범위 줄이기":"Narrow standing delegation","동작 종류":"Action types","모든 연결":"All connections","금액 상한 (선택)":"Amount limit (optional)","종료 시각":"End time","메모 (선택)":"Note (optional)","위임 저장":"Save delegation","API 요청":"API request","커넥터 호출":"Connector call","코드 실행":"Code run","연결 변경":"Connection write","연속 작업 동작":"Line action","브라우저 동작":"Browser action","연결 · {value}":"Connections · {value}","금액 상한 · {value}":"Amount limit · {value}","종료 · {value}":"Ends · {value}","범위 줄이기":"Narrow","철회":"Revoke","활성 상시 위임이 없습니다.":"No active standing delegations.","상시 위임을 철회했습니다.":"Standing delegation revoked.","상시 위임을 저장했습니다.":"Standing delegation saved.","동작과 연결 범위를 선택하세요.":"Choose the actions and connection scope."});
-Object.assign(I18N["zh-CN"],{"상시 위임":"常设委托","자율 결제가 켜져 있을 때 Still이 이 범위 안에서 주문·결제를 할 수 있습니다.":"自主付款开启时，Still 可以在此范围内下单和付款。","상시 위임 추가":"添加常设委托","상시 위임 범위 줄이기":"缩小常设委托范围","동작 종류":"操作类型","모든 연결":"所有连接","금액 상한 (선택)":"金额上限（可选）","종료 시각":"截止时间","메모 (선택)":"备注（可选）","위임 저장":"保存委托","API 요청":"API 请求","커넥터 호출":"连接器调用","코드 실행":"代码运行","연결 변경":"连接写入","연속 작업 동작":"线路操作","브라우저 동작":"浏览器操作","연결 · {value}":"连接 · {value}","금액 상한 · {value}":"金额上限 · {value}","종료 · {value}":"截止 · {value}","범위 줄이기":"缩小范围","철회":"撤销","활성 상시 위임이 없습니다.":"没有有效的常设委托。","상시 위임을 철회했습니다.":"已撤销常设委托。","상시 위임을 저장했습니다.":"已保存常设委托。","동작과 연결 범위를 선택하세요.":"请选择操作和连接范围。"});
-Object.assign(I18N.ja,{"상시 위임":"継続委任","자율 결제가 켜져 있을 때 Still이 이 범위 안에서 주문·결제를 할 수 있습니다.":"自律決済がオンのとき、Still はこの範囲内で注文・決済ができます。","상시 위임 추가":"継続委任を追加","상시 위임 범위 줄이기":"継続委任の範囲を縮小","동작 종류":"操作の種類","모든 연결":"すべての接続","금액 상한 (선택)":"金額上限（任意）","종료 시각":"終了時刻","메모 (선택)":"メモ（任意）","위임 저장":"委任を保存","API 요청":"API リクエスト","커넥터 호출":"コネクタ呼び出し","코드 실행":"コード実行","연결 변경":"接続への書き込み","연속 작업 동작":"ラインの操作","브라우저 동작":"ブラウザ操作","연결 · {value}":"接続 · {value}","금액 상한 · {value}":"金額上限 · {value}","종료 · {value}":"終了 · {value}","범위 줄이기":"範囲を縮小","철회":"取り消す","활성 상시 위임이 없습니다.":"有効な継続委任はありません。","상시 위임을 철회했습니다.":"継続委任を取り消しました。","상시 위임을 저장했습니다.":"継続委任を保存しました。","동작과 연결 범위를 선택하세요.":"操作と接続の範囲を選んでください。"});
+Object.assign(I18N.en,{"철회 확인":"Confirm revoke","이 위임을 철회하면 이 범위로 대기 중인 주문·결제도 멈춥니다. 되돌리려면 다시 추가해야 합니다.":"Revoking stops any order or payment waiting under this scope. To undo it, add the delegation again.","상시 위임":"Standing delegations","자율 결제가 켜져 있을 때 Still이 이 범위 안에서 주문·결제를 할 수 있습니다.":"When payment autonomy is on, Still can send orders and payments within these limits.","상시 위임 추가":"Add standing delegation","상시 위임 범위 줄이기":"Narrow standing delegation","동작 종류":"Action types","모든 연결":"All connections","금액 상한 (선택)":"Amount limit (optional)","종료 시각":"End time","메모 (선택)":"Note (optional)","위임 저장":"Save delegation","API 요청":"API request","커넥터 호출":"Connector call","코드 실행":"Code run","연결 변경":"Connection write","연속 작업 동작":"Line action","브라우저 동작":"Browser action","연결 · {value}":"Connections · {value}","금액 상한 · {value}":"Amount limit · {value}","종료 · {value}":"Ends · {value}","범위 줄이기":"Narrow","철회":"Revoke","활성 상시 위임이 없습니다.":"No active standing delegations.","상시 위임을 철회했습니다.":"Standing delegation revoked.","상시 위임을 저장했습니다.":"Standing delegation saved.","동작과 연결 범위를 선택하세요.":"Choose the actions and connection scope."});
+Object.assign(I18N["zh-CN"],{"철회 확인":"确认撤销","이 위임을 철회하면 이 범위로 대기 중인 주문·결제도 멈춥니다. 되돌리려면 다시 추가해야 합니다.":"撤销后，在此范围内等待中的订单和付款也会停止。要恢复，需要重新添加。","상시 위임":"常设委托","자율 결제가 켜져 있을 때 Still이 이 범위 안에서 주문·결제를 할 수 있습니다.":"自主付款开启时，Still 可以在此范围内下单和付款。","상시 위임 추가":"添加常设委托","상시 위임 범위 줄이기":"缩小常设委托范围","동작 종류":"操作类型","모든 연결":"所有连接","금액 상한 (선택)":"金额上限（可选）","종료 시각":"截止时间","메모 (선택)":"备注（可选）","위임 저장":"保存委托","API 요청":"API 请求","커넥터 호출":"连接器调用","코드 실행":"代码运行","연결 변경":"连接写入","연속 작업 동작":"线路操作","브라우저 동작":"浏览器操作","연결 · {value}":"连接 · {value}","금액 상한 · {value}":"金额上限 · {value}","종료 · {value}":"截止 · {value}","범위 줄이기":"缩小范围","철회":"撤销","활성 상시 위임이 없습니다.":"没有有效的常设委托。","상시 위임을 철회했습니다.":"已撤销常设委托。","상시 위임을 저장했습니다.":"已保存常设委托。","동작과 연결 범위를 선택하세요.":"请选择操作和连接范围。"});
+Object.assign(I18N.ja,{"철회 확인":"取り消しを確定","이 위임을 철회하면 이 범위로 대기 중인 주문·결제도 멈춥니다. 되돌리려면 다시 추가해야 합니다.":"取り消すと、この範囲で待機中の注文・支払いも止まります。元に戻すには、もう一度追加してください。","상시 위임":"継続委任","자율 결제가 켜져 있을 때 Still이 이 범위 안에서 주문·결제를 할 수 있습니다.":"自律決済がオンのとき、Still はこの範囲内で注文・決済ができます。","상시 위임 추가":"継続委任を追加","상시 위임 범위 줄이기":"継続委任の範囲を縮小","동작 종류":"操作の種類","모든 연결":"すべての接続","금액 상한 (선택)":"金額上限（任意）","종료 시각":"終了時刻","메모 (선택)":"メモ（任意）","위임 저장":"委任を保存","API 요청":"API リクエスト","커넥터 호출":"コネクタ呼び出し","코드 실행":"コード実行","연결 변경":"接続への書き込み","연속 작업 동작":"ラインの操作","브라우저 동작":"ブラウザ操作","연결 · {value}":"接続 · {value}","금액 상한 · {value}":"金額上限 · {value}","종료 · {value}":"終了 · {value}","범위 줄이기":"範囲を縮小","철회":"取り消す","활성 상시 위임이 없습니다.":"有効な継続委任はありません。","상시 위임을 철회했습니다.":"継続委任を取り消しました。","상시 위임을 저장했습니다.":"継続委任を保存しました。","동작과 연결 범위를 선택하세요.":"操作と接続の範囲を選んでください。"});
 Object.assign(I18N.ja,{"판단 AI":"判断 AI"});
 Object.assign(I18N["zh-CN"],{"판단 AI":"判断 AI"});
 // #784 retain unfinished Judgment settings during status polling.
@@ -2219,7 +2219,7 @@ const standingEffects={
  api_request:'API 요청',connector_call:'커넥터 호출',code_run:'코드 실행',
  self_set_write:'연결 변경',line_action:'연속 작업 동작',browser:'브라우저 동작',
 };
-let standingData={},standingEdit=null,standingLoad=0,standingDirty=false,standingReady=false;
+let standingData={},standingEdit=null,standingLoad=0,standingDirty=false,standingReady=false,standingRevokePending=null;
 const standingForm=$('standing-delegation-form');
 function standingChoice(name,value,label,checked=false,disabled=false){
  const input=element('input');
@@ -2266,10 +2266,17 @@ function renderStandingDelegations(data,reset=false){
    t('종료 · {value}',{value:new Date(row.ends_at*1000).toLocaleString(currentLanguage)}),
    row.note,
   ]);
-  return settingsRow(effects,facts,'','neutral',[
-   settingsAction(t('범위 줄이기'),()=>editStandingDelegation(row)),
-   settingsAction(t('철회'),event=>busy(event.currentTarget,()=>saveStandingDelegation({revoke:row.id})), 'destructive'),
-  ]);
+  // Revoking is two steps: the first click names what stops, the second sends it.
+  const pending=standingRevokePending===row.id,focusRevoke=()=>$('standing-delegations-list').querySelector('[data-focus-key="standing-revoke:'+row.id+'"]')?.focus();
+  const actions=pending?[element('span',t('이 위임을 철회하면 이 범위로 대기 중인 주문·결제도 멈춥니다. 되돌리려면 다시 추가해야 합니다.'),'confirm-text'),
+   settingsAction(t('취소'),()=>{standingRevokePending=null;renderStandingDelegations(standingData);focusRevoke();})]
+   :[settingsAction(t('범위 줄이기'),()=>editStandingDelegation(row))];
+  const revoke=settingsAction(pending?t('철회 확인'):t('철회'),event=>{
+   if(!pending){standingRevokePending=row.id;setFeedback('standing-delegations-feedback','');renderStandingDelegations(standingData);focusRevoke();return;}
+   standingRevokePending=null;return busy(event.currentTarget,()=>saveStandingDelegation({revoke:row.id}));
+  },'destructive'+(pending?' confirm':''));
+  revoke.dataset.focusKey='standing-revoke:'+row.id;actions.push(revoke);
+  return settingsRow(effects,facts,'','neutral',actions);
  });
  $('standing-delegations-list').replaceChildren(...(rows.length?rows:[element('p',t('활성 상시 위임이 없습니다.'))]));
  $('standing-delegation-editor').hidden=false;
