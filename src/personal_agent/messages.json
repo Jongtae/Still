@@ -185,6 +185,12 @@
   "ja": "この作業には更新できるチェックが一つではありません。次の一覧から preparation_id を指定してください: {targets}",
   "zh": "此任务可更新的检查不止一个。请从以下列表中指定 preparation_id：{targets}"
  },
+ "checks.update_none": {
+  "ko": "이 작업에서 변경할 수 있는 검사가 없어요. 먼저 settings_change(category=preparations, setting=edit)로 이 준비에 check를 추가해 주세요.",
+  "en": "This Work has no active check to update. Add one first with settings_change (category preparations, setting edit) giving the row a check.",
+  "ja": "この作業には更新できる有効なチェックがありません。先に settings_change（category=preparations, setting=edit）でこの準備にチェックを追加してください。",
+  "zh": "此任务没有可更新的有效检查。请先用 settings_change（category=preparations, setting=edit）为该准备添加检查。"
+ },
  "checks.update_stale": {
   "ko": "조건 검사 버전이 달라졌어요. 현재 검사 다이제스트를 사용해 주세요.",
   "en": "The check digest no longer matches the preparation. Use the current check digest.",

@@ -592,6 +592,16 @@ class ConditionChecks:
             return [{'preparation_id': row['id'], 'check_digest': json.loads(row['check_spec'])['digest']}
                     for row in rows if row['id'] in tree]
 
+    @staticmethod
+    def _targets_message(targets):
+        return msg('checks.update_target_needed', targets=json.dumps(targets)) if targets else msg('checks.update_none')
+
+    def _actionable(self, exc, preparation):
+        """#1693: an inactive or stale check refusal names what the Work can address now (its own tree only)."""
+        from .agent_runtime import ToolError, not_run
+
+        return not_run(ToolError(f'{exc} {self._targets_message(self.state_targets(preparation))}', exc.code))
+
     def update_state(self, work_id, args):
         """Merge a Work's data into an active check in its own preparation tree."""
         from .agent_runtime import EffectAncestryError, ToolError, _effect_preparation_tree, not_run
@@ -618,8 +628,7 @@ class ConditionChecks:
                 if check_id is None and preparation:
                     only = self.state_targets(preparation)
                     if len(only) != 1:
-                        raise not_run(ToolError(msg('checks.update_target_needed', targets=json.dumps(only)),
-                                                'check_target_required'))
+                        raise not_run(ToolError(self._targets_message(only), 'check_target_required'))
                     check_id = only[0]['preparation_id']
                 try:
                     allowed = preparation and isinstance(check_id, str) and (
@@ -631,7 +640,10 @@ class ConditionChecks:
                 if digest is None:
                     spec = db.execute('SELECT check_spec FROM preparations WHERE id=?', (check_id,)).fetchone()
                     digest = json.loads(spec['check_spec'])['digest'] if spec and spec['check_spec'] else digest
-                revision = self._state_target(db, check_id, digest)
+                try:
+                    revision = self._state_target(db, check_id, digest)
+                except ToolError as exc:
+                    raise self._actionable(exc, preparation) from None
 
             credentials = ApiCredentials(self.store)
             try:
@@ -661,7 +673,8 @@ class ConditionChecks:
                 self.store.require_read_checkpoint_writer(db)
                 if self._state_target(db, check_id, digest) != revision or db.execute(
                         'SELECT 1 FROM work_steers WHERE job_id=? AND delivered_at IS NULL', (work_id,)).fetchone():
-                    raise not_run(ToolError(msg('checks.update_stale'), 'check_digest_mismatch'))
+                    raise not_run(ToolError(f"{msg('checks.update_stale')} {self._targets_message(self.state_targets(preparation))}",
+                                            'check_digest_mismatch'))
                 if not credentials.store_sealed(sealed):
                     raise not_run(ToolError(msg('checks.update_unsaved'), 'check_state_unsaved'))
         return {'keys': keys, 'bytes': len(text.encode())}

@@ -2214,7 +2214,9 @@ class SettingsOrchestrator:
         if operation == 'check':
             from .api_credentials import CredentialError
             try:
-                after = {'check': checks.spec_summary(self.store, json.loads(after['check_spec']))}
+                # #1693: the digest stays internal; update_check_state defaults to the run's own current one.
+                after = {'check': {key: value for key, value in checks.spec_summary(
+                    self.store, json.loads(after['check_spec'])).items() if key != 'digest'}}
             except CredentialError:
                 after = {'check': '[redacted]'}
         return {"state": "applied", "draft_id": event['draft_ref'], "category": "preparations",

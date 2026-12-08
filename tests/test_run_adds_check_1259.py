@@ -43,7 +43,7 @@ def test_a_run_adds_its_first_check_and_the_row_becomes_a_check_until_undone(cas
     assert row['check_spec'] is None and row['every_seconds'] == 300
     assert proof_in(c, work, CHECK)['check_proof']
     applied = edit(c, row, work, CHECK)
-    assert applied['applied']
+    assert applied['applied'] and 'digest' not in applied['after']['check']
     added = current(c, row)
     spec = json.loads(added['check_spec'])
     assert spec['arguments'] == ARGS and added['every_seconds'] == spec['every_seconds'] == 20
