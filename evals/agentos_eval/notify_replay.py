@@ -4,7 +4,7 @@ The screen pre-registered in ``evals/records/1619-outcome-r4/README.md`` (R4a). 
 owner store (read-only) through ``commitment_metrics.load`` and ``commitment_outcome.classify`` and selects the
 runs that reached the owner from rows that deliver every run (``send``: not ``when_needed``, not kept on the web)
 and repeat every ``FREQUENT_SECONDS`` or less, in a group holding a row with payment standing
-(``preparations.PAYMENT_STANDING``). Groups:
+(``preparations.OWNER_STOOD``). Groups:
 
 - ``no_new``: the run placed no effect (``api_dispatch`` observed), recorded no line decision and did not fail;
   sampled up to ``SAMPLE`` runs with at most ``PER_ROW`` per row, seeded;
@@ -55,7 +55,7 @@ def population(path, *, end=END, days=DAYS, immutable=False):
     loaded = cm.load(path, start=end - days * 86400, end=end, count_notified=True, immutable=immutable)
     rows, db = loaded['rows'], loaded['db']
     events = cjr._events(db, loaded['start'], loaded['end'])
-    standing = lambda rid: (rows.get(rid) or {}).get('accepted_by') in prep.PAYMENT_STANDING
+    standing = lambda rid: (rows.get(rid) or {}).get('accepted_by') in prep.OWNER_STOOD  # #1617: commanded = owner-asked, not only payment-entrusted
     commanded = {r['group'] for r in loaded['runs'] if standing(r['row_id'])}
     no_new, effect, skipped = [], [], collections.Counter()
     for r in loaded['runs']:

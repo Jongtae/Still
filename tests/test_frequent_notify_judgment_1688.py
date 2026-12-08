@@ -107,6 +107,9 @@ class FrequentSendRuns(_WatchCase):
         self.assertTrue(prep.frequent_send_row(row))
         self.assertFalse(prep.frequent_send_row({**row, 'every_seconds': prep.PLAN_EXECUTE_SECONDS + 60}))
         self.assertFalse(prep.frequent_send_row({**row, 'accepted_by': prep.ACCEPTED_DREAM}))
+        # #1617: a row the owner asked for is commanded whether or not it was entrusted with payment.
+        for asked in (prep.ACCEPTED_OWNER_REQUEST, prep.ACCEPTED_OWNER_STEER, prep.ACCEPTED_LINE_PIECE_ASKED):
+            self.assertTrue(prep.frequent_send_row({**row, 'accepted_by': asked}))
         self.assertFalse(prep.frequent_send_row({**row, 'delivery_mode': prep.DELIVERY_WHEN_NEEDED}))
         self.assertFalse(prep.frequent_send_row({**row, 'channel': prep.CHANNEL_WEB}))
 
