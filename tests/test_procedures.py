@@ -89,6 +89,23 @@ class Store(unittest.TestCase):
         current = self.library.current('set-a')
         self.assertEqual((current['version'], current['stats']), (1, {'balance': [2, 1]}))
 
+    def test_a_scratch_runner_leaves_a_used_librarys_counts_as_they_were(self):
+        # #1601 review: a replay's code runs (persist_states False) never change the saved statistics.
+        self.library.propose('w1', 'set-a', SOURCE_V1, FUNCTIONS)
+        self.library.settle('w1', True)
+        row = self.library.current('set-a')
+        before = row['stats']
+        runner = CodeRunner(self.store, 'replayed')
+        runner.persist_states = False
+        item = {'proposed': False, 'row': row, 'module': 'lib_set_a', 'report': 'report.json'}
+        with mock.patch.object(CodeRunner, '_library_report', lambda self, workdir, name: {'calls': {'balance': [0, 2]}}):
+            kept = runner._keep_libraries({'set-a': item}, self.temp.name, None, None)
+            self.assertEqual(kept['set-a']['state'], 'used')
+            self.assertEqual(self.library.current('set-a')['stats'], before)
+            runner.persist_states = True
+            runner._keep_libraries({'set-a': item}, self.temp.name, None, None)
+        self.assertNotEqual(self.library.current('set-a')['stats'], before)
+
     def test_counts_are_bounded_and_typed(self):
         row_id = self.library.propose('w1', 'set-a', SOURCE_V1, FUNCTIONS)
         self.library.record_calls(row_id, {'balance': [1, 0], 'bad name': [5, 5], 'other': ['x', 1], 'third': [True, 0]})

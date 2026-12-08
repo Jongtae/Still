@@ -1023,8 +1023,12 @@ class AgentService:
 
     @staticmethod
     def unattended_work(job):
-        """#619: a Work no owner is present for: a scheduled preparation run (or its continuation)."""
-        return prep.preparation_of((job or {}).get('request_key')) is not None
+        """#619: a Work no owner is present for: a scheduled preparation run (or its continuation).
+
+        #1601: a replay of a past request too; no owner is there to ask or approve.
+        """
+        from .owner_replay import is_replay
+        return prep.preparation_of((job or {}).get('request_key')) is not None or is_replay(job)
 
     def owner_steer_words(self, job):
         """#968: the owner's own messages already handed to this scheduled run, oldest first, or [].
@@ -1075,6 +1079,9 @@ class AgentService:
 
     def _run_standing_refusal(self, job, *, db=None):
         """The payment ticket's refusal message key if the run has no standing."""
+        from .owner_replay import is_replay
+        # #1601: a replay is a run Still set up on its own (C17): it never has payment standing.
+        if is_replay(job):return 'payment_autonomy.changed'
         preparation_id=prep.preparation_of((job or {}).get('request_key'))
         if preparation_id is None:return None
         with (self.store.db() if db is None else nullcontext(db)) as db:
@@ -1645,8 +1652,10 @@ class AgentService:
         for upkeep.  The caller on the exception path checks separately that
         a worker attempt was recorded, since no provider is settled there.
         """
+        from .owner_replay import is_replay
         key=job.get('request_key')
-        return (ws.is_failed(outcome) and provider!='builtin'
+        # #1601: a replay's failure is evidence for a comparison, never a lesson of its own.
+        return (ws.is_failed(outcome) and provider!='builtin' and not is_replay(job)
                 and prep.preparation_of(key) is None and continuation_request(key) is None)
 
     def _terms_engine_available(self):
@@ -1693,6 +1702,10 @@ class AgentService:
             try:upkeep.enqueue_dream_if_due(now,self._owner_local_hour(now))
             except Exception as exc:  # noqa: BLE001 - never stop the upkeep tick
                 LOG.warning('owner-model dream check failed kind=%s',type(exc).__name__)
+            # #1601: with replay off, nothing stays held; with it on, nothing waits longer than its hold.
+            try:self.release_replay_candidates()
+            except Exception as exc:  # noqa: BLE001 - never stop the upkeep tick
+                LOG.warning('replay release failed kind=%s',type(exc).__name__)
             available=self._terms_engine_available()
             upkeep.arm_terms(now=now,available=available)
             row=upkeep.claim_due(now,terms_available=available,redact=self._owner_model_judgments(None).redact)
@@ -1827,6 +1840,10 @@ class AgentService:
             stand=lambda items,judgments:self.apply_line_actions(work_id,items,judgments,shown_proposals=shown_proposals))
         detail['period']=period
         upkeep.finish(work_id,state,calls,status,detail,upkeep.clock(),kind=kind)
+        # #1601: the night's replay check follows the look back, never on its late path.
+        try:self.enqueue_replay_night(work_id,now)
+        except Exception as exc:  # noqa: BLE001 - optional; the look back is done
+            LOG.warning('replay night not queued kind=%s',type(exc).__name__)
         LOG.info('owner-model dream work=%s state=%s calls=%s turns=%s applied=%s lessons=%s diary=%s',work_id,state,calls,
                  len(turns),len(detail.get('applied') or ()),len((detail.get('lessons') or {}).get('applied') or ()),bool(detail.get('diary')))
         # #425: a dream sends no saved-memory notice: what it changed that the owner relies on is raised at the
@@ -1835,6 +1852,146 @@ class AgentService:
     def _release_owner_model_flight(self):
         try:self.owner_model_flight.release()
         except RuntimeError:pass
+
+    # -- #1601: the optional night of replays -------------------------------------------
+    #: Seconds between the night runner's looks at a running replay Work.
+    REPLAY_POLL_SECONDS=2.0
+
+    def release_replay_candidates(self):
+        """Let held candidates through when replay is off or one waited too long (upkeep paused: they wait)."""
+        from .owner_replay import OwnerReplay
+        if not self.owner_model.settings()['enabled']:return 0
+        return OwnerReplay(self.store,self.owner_model.clock).release_due(replay_on=self.owner_model.replay_on())
+
+    def enqueue_replay_night(self, anchor, now):
+        """One replay row after tonight's look back: replay on, a candidate held, inside the night hours."""
+        from .owner_replay import OwnerReplay
+        if not self.owner_model.replay_on():return False
+        if self._owner_local_hour(now) not in om.DREAM_NIGHT_HOURS:return False
+        if not OwnerReplay(self.store,self.owner_model.clock).held():return False
+        return self.owner_model.enqueue(None,anchor,now,kind=om.KIND_REPLAY)
+
+    def replay_should_stop(self, job):
+        """A replay Work stops when the owner starts a Work, switches replay off, or the night ends."""
+        from .owner_replay import is_replay
+        if not is_replay(job):return False
+        settings=self.owner_model.settings()
+        if not (settings['enabled'] and settings['replay']):return True
+        if self._owner_local_hour(self.owner_model.clock()) not in om.DREAM_NIGHT_HOURS:return True
+        # #1601 review: every judgment checks this before it is sent (``WorkBudget.interrupted``), and each
+        # one is charged as it is recorded (``record_decision``), so a replay never passes the daily cap.
+        if self.owner_model.allowance(self.owner_model.clock())[0]<1:return True
+        with self.store.db() as db:
+            # Only while its night is in flight: a replay left over from a stopped runner never runs on its own.
+            if not db.execute('SELECT 1 FROM owner_model_upkeep WHERE kind=? AND state=? LIMIT 1',
+                              (om.KIND_REPLAY,om.STATE_CLAIMED)).fetchone():
+                return True
+            return db.execute(f"SELECT 1 FROM jobs WHERE owner_typed=1 AND status IN {ws.sql_in(ws.ACTIVE)} LIMIT 1").fetchone() is not None
+
+    def _replay_cancelled(self, deadline):
+        upkeep=self.owner_model
+        if self.stop.is_set() or upkeep.clock()>deadline:return True
+        # Every judgment a replay Work or its grading makes counts in the owner's daily calls.
+        if upkeep.allowance(upkeep.clock())[0]<1:return True
+        settings=upkeep.settings()
+        if not (settings['enabled'] and settings['replay']):return True
+        if self._owner_local_hour(upkeep.clock()) not in om.DREAM_NIGHT_HOURS:return True
+        with self.store.db() as db:
+            return db.execute(f"SELECT 1 FROM jobs WHERE owner_typed=1 AND status IN {ws.sql_in(ws.ACTIVE)} LIMIT 1").fetchone() is not None
+
+    def _replay_run_work(self, message, key, cancelled):
+        """Create one replay Work and wait for it (the work loop runs it).
+
+        Returns its status, answer, observed cost and the judgment calls it made; ``stopped`` when the
+        night stopped it first.  A replay that parks (waiting for a connection, a sign-in or the owner)
+        is cancelled at once: nothing can resume it later, outside the night.
+        """
+        from .owner_replay import CHANNEL, RUN_SECONDS
+        work_id=self.store.enqueue(message,key,CHANNEL,None)
+        until=self.owner_model.clock()+RUN_SECONDS
+        stopped=False
+        while True:
+            job=self.store.job(work_id) or {}
+            status=job.get('status')
+            if ws.is_terminal(status):break
+            if not ws.is_active(status):
+                self._stop_replay_work(work_id)   # parked: it would otherwise resume outside the night
+                job=self.store.job(work_id) or {}
+                stopped=not ws.is_terminal(job.get('status'))
+                break
+            if cancelled() or self.owner_model.clock()>until:
+                self._stop_replay_work(work_id)
+                stopped=True
+                break
+            self.replay_sleep(self.REPLAY_POLL_SECONDS)
+        usage=self._replay_usage(work_id)
+        return {'work_id':work_id,'status':job.get('status'),'response':job.get('response') or '','stopped':stopped,**usage}
+
+    def _replay_usage(self, work_id):
+        """The observed cost and the Judgment AI calls of one replay Work, from its information-use record."""
+        from .information_use import work_information_use
+        try:
+            audit=work_information_use(self.store,work_id,compare_held_values=False) or {}
+        except Exception:
+            return {'cost_usd':None,'judgment_calls':0}
+        totals=(audit.get('usage') or {}).get('totals') or {}
+        calls=((audit.get('sent_to') or {}).get('judgment_ai') or {}).get('calls') or 0
+        return {'cost_usd':totals.get('cost_usd'),'judgment_calls':int(calls)}
+
+    def replay_sleep(self, seconds):
+        self.stop.wait(seconds)
+
+    def _stop_replay_work(self, work_id):
+        """A replay Work that is not running (queued or parked) is cancelled; a running one stops at its next step."""
+        from .agent_runtime import WORK_STOP_KEEP, WORK_STOP_KEY
+        with self.store.db() as db:
+            db.execute(f"UPDATE jobs SET status='cancelled',delivery='none' WHERE id=? AND status<>'running' "
+                       f"AND status NOT IN {ws.sql_in(ws.TERMINAL)}",(work_id,))
+        try:self.store.append_config_list(WORK_STOP_KEY,work_id,WORK_STOP_KEEP)
+        except Exception:pass
+
+    def _owner_model_replay(self, row, now):
+        """One claimed replay night (#1601): check the oldest held candidate within the owner's budgets."""
+        from .owner_replay import OwnerReplay
+        upkeep=self.owner_model
+        anchor=row['job_id']
+        kind=om.KIND_REPLAY
+        settings=upkeep.settings()
+        if not (settings['replay'] and settings['replay_runs']>0) or self._owner_local_hour(now) not in om.DREAM_NIGHT_HOURS:
+            upkeep.finish(anchor,om.STATE_GONE,0,om.EVENT_UNAVAILABLE,{'reason':'replay-off'},now,kind=kind)
+            return
+        judgments=self._owner_model_judgments(anchor)
+        calls=[1]   # the claim counted one
+        deadline=upkeep.clock()+om.REPLAY_NIGHT_SECONDS
+        cancelled=lambda:self._replay_cancelled(deadline)
+        def judge(source,response,split):
+            if upkeep.allowance(upkeep.clock())[0]<1 or cancelled():return None,False
+            self.current_work_id=anchor
+            # The grade reads the source request, its answer and the owner's follow-up: each of those Works'
+            # information-use records names the call (#818), not only the anchor's.
+            with self.judgments_read([source['id'],source.get('correction_id')]):
+                verdict,decision=judgments.replay_grade(source['message'],source['response'],source['correction'],response,
+                                                        kept=split=='kept',work_id=anchor,cancelled=cancelled)
+            sent=om.call_sent(decision)
+            if sent:
+                calls[0]=upkeep.add_calls(anchor,1,kind)
+            return ({JUDGMENT_YES:True,JUDGMENT_NO:False}.get(verdict.outcome),sent)
+        def run_work(message,key,split,arm):
+            # The replay Work's own routing and outcome judgments were charged to this night as each was
+            # recorded (``_charge_replay_judgment``); read the total back.
+            work=self._replay_run_work(message,key,cancelled)
+            calls[0]=upkeep.add_calls(anchor,0,kind)
+            return work
+        # The whole round is checked against what is left before the first run (``OwnerReplay.fit``).
+        left=upkeep.allowance(upkeep.clock())[0]
+        summary=OwnerReplay(self.store,upkeep.clock).run_night(
+            anchor,runs_left=settings['replay_runs'],judgments_left=left,
+            run_work=run_work,
+            judge=judge,cancelled=cancelled)
+        calls[0]=upkeep.add_calls(anchor,0,kind)   # a stopped replay Work may have recorded one more
+        upkeep.finish(anchor,om.STATE_DONE,calls[0],om.EVENT_RECORDED,{'replay':summary},upkeep.clock(),kind=kind)
+        LOG.info('owner-model replay anchor=%s verdict=%s runs=%s judgments=%s',anchor,summary.get('verdict'),
+                 summary.get('runs'),summary.get('judgments'))
 
     def _owner_model_run(self, row, now):
         """One claimed upkeep, off the work thread; it releases the single-flight lock."""
@@ -1853,11 +2010,19 @@ class AgentService:
                 upkeep.finish(work_id,state,calls,status,detail,upkeep.clock(),kind=kind)
                 return
             job=self.store.job(work_id)
+            from .owner_replay import is_replay
+            if is_replay(job):
+                # #1601: a replay is evidence for a comparison; no upkeep or review ever reads it.
+                upkeep.finish(work_id,om.STATE_GONE,0,om.EVENT_UNAVAILABLE,{'reason':'replay'},now,kind=kind)
+                return
             if row['expired']:
                 upkeep.finish(work_id,om.STATE_EXPIRED,0,om.EVENT_EXPIRED,{'reason':'expired'},now,kind=kind)
                 return
             if kind==om.KIND_DREAM:
                 self._owner_model_dream(row,job,now)
+                return
+            if kind==om.KIND_REPLAY:
+                self._owner_model_replay(row,now)
                 return
             if not job or not (ws.has_reviewable_result(job.get('status')) if review else ws.has_delivered_result(job.get('status'))):
                 upkeep.finish(work_id,om.STATE_GONE,0,om.EVENT_UNAVAILABLE,{'reason':'work-not-finished'},now,kind=kind)
@@ -2279,7 +2444,10 @@ class AgentService:
             text += ('\n' if text else '') + f"{snapshot['omitted_count']} saved profile facts omitted by the context limit; use search_memory if relevant."
         if notes:
             try:
-                block=om.WorkingLessons(self.store).block(query)
+                # #1601: a replay's candidate arm reads the held lesson in place; every other Work, today's lessons.
+                from .owner_replay import OwnerReplay
+                candidate=OwnerReplay(self.store).lesson_overlay(self.current_work_id) if self.current_work_id else None
+                block=om.WorkingLessons(self.store).block(query,candidate=candidate)
             except Exception as exc:
                 LOG.warning('working lessons unavailable for the brief (%s)',type(exc).__name__)
                 block=''
@@ -2339,7 +2507,7 @@ class AgentService:
         """The earlier-exchange block for ``request`` ('' when none), within the existing profile budget."""
         if not request:return ''
         try:
-            rows=self.store.owner_words(request)
+            rows=self.store.owner_words(request,reader=self.current_work_id)
         except Exception as exc:  # a recall that fails leaves the brief as it was
             LOG.warning('owner words unavailable for the brief (%s)',type(exc).__name__)
             return ''
@@ -3077,6 +3245,7 @@ class AgentService:
                     self.store.add_work_decision(other,{**record,'work_id':other,'read_for':record.get('work_id')})
             if record.get('work_id'):
                 self.store.add_work_decision(record['work_id'],record)
+                self._charge_replay_judgment(record)
                 if record.get('earlier_exchanges'):
                     current=self.store.turn_provenance(record['work_id']) or {}
                     readers=list(current.get('conversation_readers') or [])
@@ -3084,6 +3253,20 @@ class AgentService:
                     self.record_turn_provenance(record['work_id'],conversation_readers=readers[-20:])
                 if record.get('purpose')==ORCHESTRATION_PURPOSE and isinstance(record.get('context_messages'),int):
                     self.record_turn_provenance(record['work_id'],plan_context_messages=record['context_messages'])
+
+    def _charge_replay_judgment(self, record):
+        """#1601 review: a replay Work's judgment counts in the owner's daily calls as it is recorded.
+
+        Counted as the information-use record counts it (route receipts are not calls), so the night's
+        total equals what the owner sees for the replay Works.
+        """
+        if record.get('kind')=='route':return
+        from .owner_replay import is_replay
+        try:
+            if is_replay(self.store.job(record['work_id'])):
+                self.owner_model.charge_claimed(1,om.KIND_REPLAY)
+        except Exception:
+            LOG.exception('replay judgment charge failed work=%s',record.get('work_id'))
 
     def use_decision_engine(self, engine):
         """Replace the engine behind both consumers (tests, later providers)."""
@@ -3446,18 +3629,27 @@ class AgentService:
         Act, then tell (#918): the owner reads what was saved under the reply and can have it
         forgotten (``forget_record`` ``procedure:<id>``).  A failure here never fails the Work.
         """
-        if not reached:
+        from .owner_replay import OwnerReplay, is_replay
+        if not reached or is_replay(self.store.job(work_id)):
+            # #1601: a replay saves nothing; its candidates are its own Work's and expire unsaved.
             return response
+        held = []
         try:
             from .procedures import ProcedureLibrary
-            saved = ProcedureLibrary(self.store).settle(work_id, True)
+            replay_on = self.owner_model.replay_on()
+            saved = ProcedureLibrary(self.store).settle(work_id, True, hold_skills=replay_on)
+            if replay_on:
+                # #1601: with replay on, an owner skill waits for the night's check on earlier requests.
+                held = OwnerReplay(self.store).hold_skills(work_id)
         except Exception as exc:
             LOG.warning('procedure settle failed work=%s kind=%s', work_id, type(exc).__name__)
             return response
         # Live 2026-10-14 (owner): no internal connection or function names, and no promise beyond "faster".
         # #1600: an owner skill saved by the same settle is named, so the owner can switch it off or forget it.
         from .owner_skills import saved_line
+        from .procedures import SKILL_PREFIX
         lines = [saved_line(row) or msg('procedures.saved', count=len(row['functions'])) for row in saved]
+        lines += [msg('owner_skills.held', name=slot[len(SKILL_PREFIX):]) for slot in held]
         return response.rstrip() + '\n\n' + '\n'.join(lines) if lines else response
 
     def _with_disclosures(self, work_id, response):
@@ -4560,9 +4752,9 @@ class AgentService:
     #: #961: the GitHub transport of skill acquisition; tests inject a fake one.
     skill_transport=None
 
-    def skill_library(self):
+    def skill_library(self, work_id=None):
         from .skills import SkillLibrary, http_get
-        return SkillLibrary(self.store, transport=self.skill_transport or http_get)
+        return SkillLibrary(self.store, transport=self.skill_transport or http_get, work_id=work_id)
 
     def skill_binding(self):
         """This Work's pinned skills, or None: skills off, none installed, or an unreadable library.
@@ -4570,7 +4762,10 @@ class AgentService:
         None is the pre-skill path: no catalogue, no skill tool, no extra call.
         """
         try:
-            return self.skill_library().binding()
+            # #1601: bound to the running Work, so a replay's candidate arm finds its held skill.
+            library=self.skill_library()
+            library.work_id=self.current_work_id
+            return library.binding()
         except Exception:
             LOG.warning('skill library could not be read; the Work runs without skills')
             return None
@@ -5376,6 +5571,7 @@ class AgentService:
             return True
         job=self.store.job(job_id) or {}
         if job.get('status')=='cancelled':return True
+        if self.replay_should_stop(job):return True
         with self.store.db() as db:
             refusal=self.preparations.run_refusal(db,job_id,self.preparations.clock())
         # Cancelling future slots leaves an already running Work alone, as
@@ -8973,6 +9169,12 @@ class AgentService:
         if effect in ('reversible','irreversible') or self.self_set_run(job) and effect is None:
             effect='mutate'
         if reversibility=='payment' and decided!='refused':effect='payment'
+        from .owner_replay import is_replay
+        if is_replay(job) and not allow:
+            # #1601 review: a replay admits only reviewed connector reads; any other call is withheld, never sent.
+            from .owner_replay import record_withheld
+            record_withheld(self.store,job['id'],'connector_permission','write')
+            return {'behavior':'deny','message':msg('agent_runtime.replay_withheld')}
         values=arguments.get('input')
         write_ticket=None
         binding=None

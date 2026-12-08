@@ -11,6 +11,8 @@ from tempfile import NamedTemporaryFile, TemporaryDirectory
 from .arm_compare import DECISION_SPLITS, _exceeds, _TextArm, mean, partition_ids, text_digest
 from .paths import REPO, eval_home
 
+#: #1601: the shared adoption rule (``personal_agent.arm_verdict``), never a revision target.
+ADOPTION_RULE = Path('src/personal_agent/arm_verdict.py')
 PROPOSER_KEYS = ('target_path', 'lines', 'base_digest', 'text', 'cause', 'prior')
 PROPOSER_SYSTEM = (
     'Revise the supplied versioned text to address the cause. Return only a JSON object with '
@@ -47,6 +49,9 @@ def load_target(path, lines=None, *, repo=REPO):
     path = (root / Path(path)).resolve()
     if not path.is_relative_to(root / 'src') or not path.is_file():
         raise ValueError('Target must be a regular file under src/ in the repository')
+    if path == root / ADOPTION_RULE:
+        # #1601: the adoption rule moved under src/; like the evals rule files, it is never a target.
+        raise ValueError('The adoption rule is never a revision target')
     with path.open(encoding='utf-8', newline='') as source:
         text = source.read()
     if lines is not None:
