@@ -166,8 +166,9 @@ class RefusalNamesFieldTests(_Case):
 
     def test_settle_names_a_closed_decision(self):
         decision = self.settled()
-        self.refused('line_decision_settled',
-                     lambda: self.settle_decision(decision, outcome='o', matched='yes'), 'decision:')
+        result = self.settle_decision(decision, outcome='o', matched='yes')
+        self.assertTrue(result['already_settled'])
+        self.assertIn(decision, result['note'])
 
     def test_settle_says_when_a_decision_becomes_due(self):
         from datetime import datetime, timezone
@@ -188,11 +189,16 @@ class RefusalNamesFieldTests(_Case):
                      lambda: self.settle_decision(decision, outcome='o', matched='maybe'),
                      'matched:', 'yes, no, unclear')
 
-    def test_settle_names_the_fields_that_cannot_go_with_unsettleable(self):
+    def test_unsettleable_with_outcome_records_the_outcome_text_as_reason(self):
         decision = self.due()
-        self.refused('line_decision_invalid',
-                     lambda: self.settle_decision(decision, unsettleable='gone', outcome='o', matched='yes'),
-                     'unsettleable:', 'outcome, matched')
+        result = self.settle_decision(decision, unsettleable='gone', outcome='page 404', matched='yes')
+        self.assertEqual(result['state'], ld.PENDING)
+        row = self.decisions().get(decision)
+        self.assertEqual((row['reason'], row['outcome'], row['matched']), ('gone (page 404)', None, None))
+
+    def test_a_pending_decision_still_settles_normally(self):
+        decision = self.due()
+        self.assertEqual(self.settle_decision(decision, outcome='o', matched='yes')['state'], ld.SETTLED)
 
     def test_settle_names_an_unreadable_observed_at(self):
         decision = self.due()
@@ -248,9 +254,11 @@ class SettlementTests(_Case):
 
     def test_a_settled_decision_is_not_settled_again(self):
         decision = self.settled()
-        with self.assertRaises(ToolError) as refused:
-            self.settle_decision(decision, outcome='other', matched='no')
-        self.assertEqual(refused.exception.code, 'line_decision_settled')
+        before = dict(self.decisions().get(decision))
+        result = self.settle_decision(decision, outcome='other', matched='no')
+        self.assertEqual((result['state'], result['already_settled']), (ld.SETTLED, True))
+        self.assertEqual(result['recorded_outcome'], before['outcome'])
+        self.assertEqual(dict(self.decisions().get(decision)), before, 'a re-send writes nothing')
 
     def test_outcome_observed_in_the_future_or_before_the_decision_is_refused(self):
         decision = self.decide()['decision']
