@@ -300,3 +300,25 @@ def test_cancelling_the_commanded_row_refuses_work_the_ai_added_for_the_line(cas
         assert c.service.row_payment_standing(c.preps.get(other['id'])) != 'payment_autonomy.run_allowed'
         run = run_of(c, c.preps.get(other['id']))
         assert authorize(c, run, binding(run, argument='sell ' + other['id'])) is None
+
+
+def test_information_use_names_the_delegation_a_rootless_run_paid_under(case):
+    """Codex review: the record names the authority the run's receipts used, not only the schedule's link."""
+    c = case
+    switch(c, True)
+    delegation = c.service.set_standing_delegation({'effects': ['api_request'], 'ends_at': c.clock[0] + 86400,
+                                                    'note': 'Weekly groceries'})['delegations'][-1]['id']
+    run = run_of(c, still_row(c))
+    assert authorize(c, run, binding(run))['root'] == delegation
+    audit = work_information_use(c.store, run['id'])
+    assert audit['root'] is None  # the schedule has no root of its own
+    assert [root['id'] for root in audit['acted_under']] == [delegation]
+    assert audit['acted_under'][0]['name'] == 'Weekly groceries'
+    assert 'Weekly groceries' in render_korean(audit)
+
+
+def test_information_use_of_a_run_that_did_not_pay_names_no_acting_root(case):
+    c = case
+    _, row = commanded(c)
+    audit = work_information_use(c.store, run_of(c, row)['id'])
+    assert audit['root']['id'] == row['root_id'] and 'acted_under' not in audit

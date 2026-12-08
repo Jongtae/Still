@@ -635,6 +635,23 @@ def _work_information_use(store, job_id, redact=None, *, compare_held_values=Tru
                     root_info['root'] = {'id': root['id'], 'kind': root['kind'], 'via': root['via'],
                                          'name': label(name) if name else None,
                                          'stands': owner_roots.stands(root, time.time())}
+    # #1711 (Codex review): the roots the Work's orders and payments were actually authorized under, from its
+    # own authorization receipts.  A run with no root of its own may act under a standing delegation, and a
+    # run whose root ended may fall back to one; the schedule's linked root above does not say that.
+    with store.db() as db:
+        acted = [record[0] for record in db.execute(
+            "SELECT json_extract(detail,'$.evidence.root') AS root FROM tool_events WHERE job_id=? "
+            "AND tool='payment_autonomy' AND status='authorized' AND root IS NOT NULL GROUP BY root ORDER BY MIN(id)",
+            (job_id,))]
+        acted_under = []
+        for root_id in acted[:MAX_ITEMS]:
+            root = owner_roots.get(db, root_id)
+            if root:
+                name = owner_roots.label(db, root, redact=lambda value: label(value, max(LABEL_CHARS, len(value)*2)))
+                acted_under.append({'id': root['id'], 'kind': root['kind'], 'via': root['via'],
+                                    'name': label(name) if name else None})
+    if acted_under:
+        root_info['acted_under'] = acted_under
     record = store.turn_provenance(job_id) if callable(getattr(store, 'turn_provenance', None)) else None
     record = record if isinstance(record, dict) else {}
     sections = record.get('owner_information') if isinstance(record.get('owner_information'), dict) else {}
@@ -1081,6 +1098,9 @@ def render_korean(audit):
             lines.append(msg('owner_roots.display_information_use', name=name))
         else:
             lines.append(msg('owner_roots.display_information_use_none'))
+    for root in audit.get('acted_under') or ():
+        name = root.get('name') or msg('preparations.root_unnamed_' + root['kind'])
+        lines.append(msg('owner_roots.display_information_use_acted', name=name))
     if not audit.get('recorded'):
         lines.append('- 이 작업에는 보낸 내용 기록이 없습니다(기록 기능 이전 작업일 수 있습니다).')
     for row in audit.get('used') or ():

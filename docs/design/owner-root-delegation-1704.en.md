@@ -290,7 +290,9 @@ the payment gate are unchanged.
   successor as before.
 - **Naming the root.** The row label in conversation Settings names the root a row is listed under. The
   information-use record of a scheduled run names the root the run acts under (the gate's `has_owner_root`), not
-  the group it is listed in, so a line account's run says it has none. The name is an accepted row's own title, an
+  the group it is listed in, so a line account's run says it has none. It also lists the roots the run's orders and payments were actually authorized under, read from its
+  authorization receipts. A run with no root of its own may pay under a standing delegation, and the record says
+  so. The name is an accepted row's own title, an
   excerpt of the owner's typed command, or a standing delegation's note.
 
 Evidence class: model-free unit tests (`tests/test_root_display_1704.py`) with the real store, service, payment
