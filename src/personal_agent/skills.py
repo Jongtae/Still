@@ -1083,7 +1083,18 @@ class SkillBinding:
         if installed is not None:   # another process or attempt of this Work added it already
             self.entries[entry['skill']] = installed
             return installed, None
-        manifest, switched = self.library.adopt(entry)
+        try:
+            manifest, switched = self.library.adopt(entry)
+        except SkillError:
+            # #1696 review: an install behind its pin is offered as the pin, but an update that
+            # cannot be fetched now (source outage, work mode) never takes away the installed
+            # revision; that one loads as before, and the update waits for a later load.
+            earlier = next((item for item in self.library.loadable()
+                            if item['skill'] == entry['skill'] and not item.get('reference')), None)
+            if earlier is None:
+                raise
+            self.entries[entry['skill']] = earlier
+            return earlier, None
         installed = self.library._declared(manifest)[0]
         self.entries[entry['skill']] = installed
         return installed, {'adopted': True, 'skills_switched_on': switched, 'reference': entry['reference']}

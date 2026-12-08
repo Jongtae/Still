@@ -245,6 +245,35 @@ class AutoAdopt(_Case):
         manifest = json.loads((self.library.root / 'internal-comms.json').read_text())
         self.assertEqual((manifest['source']['revision'], manifest['enabled']), (FORKED, True))
 
+    def test_an_update_that_cannot_be_fetched_keeps_the_installed_revision_loadable(self):
+        # #1696 review: a source outage never breaks an installed skill, even one behind its pin.
+        self.install_older()
+        binding = self.library.binding()
+        self.github.offline = True
+        loaded = self.caps(binding).execute('skill_load', {'skill': SKILL})
+        self.assertNotIn('adopted', loaded)
+        self.assertIn('An older revision.', loaded['instructions'])
+        self.assertNotEqual(loaded['digest'], tree_digest(PINNED))
+        manifest = json.loads((self.library.root / 'internal-comms.json').read_text())
+        self.assertEqual((manifest['source']['revision'], manifest['enabled']), (FORKED, True))
+        self.github.offline = False
+        self.assertEqual([entry['digest'] for entry in self.library.catalogue() if entry['skill'] == SKILL],
+                         [tree_digest(PINNED)], 'the update is offered again to a later Work')
+
+    def test_work_mode_keeps_the_installed_revision_of_an_install_behind_its_pin(self):
+        self.install_older()
+        binding = self.library.binding()
+        with mock.patch('personal_agent.work_mode.refusal', return_value='work mode'):
+            loaded = self.caps(binding).execute('skill_load', {'skill': SKILL})
+        self.assertIn('An older revision.', loaded['instructions'])
+
+    def test_a_reference_never_installed_still_fails_when_it_cannot_be_fetched(self):
+        binding = self.library.binding()
+        self.github.offline = True
+        with self.assertRaises(ToolError):
+            self.caps(binding).execute('skill_load', {'skill': SKILL})
+        self.assertEqual(self.manifests(), [])
+
     def test_adding_a_skill_grants_no_tool(self):
         before = set(self.caps().offered_tools())
         self.caps().execute('skill_load', {'skill': SKILL})
