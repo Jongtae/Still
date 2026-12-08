@@ -905,7 +905,13 @@ class WorkExecutor:
         run.document_history=any(message.get('job_id') in run.document_jobs for message in run.stored_history)
         # Earlier replies of failed/partial/interrupted Work carry
         # their outcome into the model's context (#494).
-        run.history=[context_message(m,current=index==len(run.stored_history)-1)
+        # #1647: owner turns written before local midnight carry their written time.
+        # The same zone and clock the turn's current_context snapshot reads.
+        try:
+            clock_zone,clock_now=service.current_state.local_zone(),service.current_state.now()
+        except Exception:
+            clock_zone,clock_now=None,None
+        run.history=[context_message(m,current=index==len(run.stored_history)-1,tz=clock_zone,now=clock_now)
                      for index,m in enumerate(run.stored_history)]
         # The stored rows behind `history`, index for index, so the
         # sources of exactly the messages a worker is shown can be

@@ -609,7 +609,11 @@ def earlier_turns_in(turns, window):
     return count
 
 
-def context_message(row, *, current=False):
+#: #1647: leads an owner turn written on an earlier local date than the turn that reads it.
+WRITTEN_NOTE = '[The owner wrote this at {written} local time; the local date has changed since.]'
+
+
+def context_message(row, *, current=False, tz=None, now=None):
     """One stored turn as a later model turn may read it.
 
     A qualified assistant reply keeps its full text - the owner may refer to
@@ -625,6 +629,9 @@ def context_message(row, *, current=False):
     utterance. Attribute it on the assistant side of the model transcript,
     using the existing slot key and enqueue time. The current scheduled
     request still executes its accepted goal verbatim. Storage is unchanged.
+
+    With ``tz`` (the turn's clock zone), an owner turn written on an earlier local date than
+    ``now`` is preceded by when it was written (#1647).
     """
     content = str(row.get('content') or '')
     if row.get('role') == 'user' and not current:
@@ -643,6 +650,13 @@ def context_message(row, *, current=False):
     shown = shown_note(row)
     if shown:
         content = shown + '\n' + content
+    if row.get('role') == 'user' and tz is not None:
+        # #1647: "tomorrow" said at 23:53 still means that date when read after midnight (#1640); the
+        # worker's history otherwise carries no times, so it would re-anchor the word to its own clock.
+        from .current_context import job_written_at, written_local_time
+        written = written_local_time(job_written_at(row), tz, time.time() if now is None else now)
+        if written:
+            content = WRITTEN_NOTE.format(written=written) + '\n' + content
     qualifier = row.get('qualifier')
     if (row.get('role') == 'assistant' and isinstance(qualifier, dict)
             and ws.has_unverified_result(qualifier.get('outcome'))):
