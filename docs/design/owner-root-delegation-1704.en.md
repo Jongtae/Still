@@ -283,8 +283,9 @@ the payment gate are unchanged.
   the owner cancelled the commanded row, work derived from it (a line piece) kept the command's authority, unlike
   work under a cancelled owner-accepted row. Now, when the last active row that carries the command is cancelled or
   deleted (while it still runs), `owner_roots.revoke_cancelled_command` ends the root (`command-rows-cancelled`). A
-  row carries the command unless it is derived work (a line piece or a resume follow-up). An owner's replacement of
-  a commanded row, made in a later Work, still carries it. Cancelling a derived row leaves the command standing. The owner's undo of that cancellation brings the root back
+  row carries the command when it is labelled as the owner's (`OWNER_ACCEPTED`) and is not derived work. Derived
+  work is a line piece, a resume follow-up, or work the owner's AI added for the line (#1568, `owner-work`). An
+  owner's replacement keeps the replaced row's label, so one made in a later Work still carries the command. Cancelling a derived row leaves the command standing. The owner's undo of that cancellation brings the root back
   (`restore_cancelled_command`); a root the owner stopped stays stopped. A replacement passes the root to its
   successor as before.
 - **Naming the root.** The row label in conversation Settings names the root a row is listed under. The

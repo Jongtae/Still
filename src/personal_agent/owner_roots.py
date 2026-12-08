@@ -248,11 +248,13 @@ COMMAND_ROWS_CANCELLED = 'command-rows-cancelled'
 def _carries(row):
     """Whether ``row`` carries a command itself rather than being work derived from it.
 
-    Derived work (a line piece, a resume follow-up) points at the same root but is not the command.  A
-    replacement the owner made of a commanded row carries it, whichever Work set the replacement up.
+    The command's own rows are labelled as the owner's (``OWNER_ACCEPTED``), and a replacement keeps the
+    replaced row's label, whichever Work set it up.  Derived work points at the same root but is not the
+    command: a line piece, a resume follow-up, or work the owner's AI added for the line (#1568, ``owner-work``).
     """
-    from .preparations import ORIGIN_LINE_PIECE, ORIGIN_LINE_RESUME
-    return not row.get('piece_of') and row.get('origin') not in (ORIGIN_LINE_PIECE, ORIGIN_LINE_RESUME)
+    from .preparations import ORIGIN_LINE_PIECE, ORIGIN_LINE_RESUME, OWNER_ACCEPTED
+    return (row.get('accepted_by') in OWNER_ACCEPTED and not row.get('piece_of')
+            and row.get('origin') not in (ORIGIN_LINE_PIECE, ORIGIN_LINE_RESUME))
 
 
 def _carried_command(db, row):
@@ -275,7 +277,7 @@ def revoke_cancelled_command(db, now, row):
         return
     marks = ','.join('?' * len(ACTIVE_STATES))
     if any(_carries(dict(other)) for other in db.execute(
-            f'SELECT origin,piece_of FROM preparations WHERE root_id=? AND id<>? AND state IN ({marks})',
+            f'SELECT accepted_by,origin,piece_of FROM preparations WHERE root_id=? AND id<>? AND state IN ({marks})',
             (root['id'], row['id'], *ACTIVE_STATES))):
         return
     db.execute('UPDATE owner_roots SET revoked_at=?,revoked_reason=? WHERE id=? AND revoked_at IS NULL',

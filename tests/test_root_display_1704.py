@@ -282,3 +282,21 @@ def test_information_use_of_a_listed_rootless_run_does_not_claim_a_root(case):
     assert rows[account['id']]['root_id']  # listed under the command
     audit = work_information_use(c.store, run_of(c, account)['id'])
     assert audit['root'] is None  # but it does not act under it
+
+
+def test_cancelling_the_commanded_row_refuses_work_the_ai_added_for_the_line(case):
+    """#1568 rows (``owner-work``) take the line's command root; they are derived work, not the command."""
+    c = case
+    _, row = commanded(c)
+    added = c.preps.create(kind=prep.KIND_PREPARE, goal='Added check', due_at=c.clock[0] + 300, timezone='UTC',
+                           recurrence=None, channel='web', created_from=c.store.enqueue('Add a check', 'added-' + row['id']),
+                           state=prep.STATE_SCHEDULED, accepted_by=prep.ACCEPTED_OWNER_WORK,
+                           line_id=row['line_id'], root_id=row['root_id'])
+    piece = derived(c, row)
+    switch(c, True)
+    assert c.service.row_payment_standing(c.preps.get(added['id'])) == 'payment_autonomy.run_allowed'
+    c.service.cancel_preparation(row['id'])
+    for other in (added, piece):
+        assert c.service.row_payment_standing(c.preps.get(other['id'])) != 'payment_autonomy.run_allowed'
+        run = run_of(c, c.preps.get(other['id']))
+        assert authorize(c, run, binding(run, argument='sell ' + other['id'])) is None

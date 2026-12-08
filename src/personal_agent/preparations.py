@@ -3128,7 +3128,7 @@ class Preparations:
         with self.store.db() as db:
             db.execute('BEGIN IMMEDIATE')
             self.store.require_read_checkpoint_writer(db)
-            row = db.execute('SELECT id,root_id,state,line_id,origin,created_from,piece_of,check_spec,check_status FROM preparations WHERE id=?',
+            row = db.execute('SELECT id,root_id,accepted_by,state,line_id,origin,created_from,piece_of,check_spec,check_status FROM preparations WHERE id=?',
                              (preparation_id,)).fetchone()
             if row is None:
                 raise PreparationRefusal('not_found')
