@@ -4517,8 +4517,9 @@ class Capabilities:
    function=definition['function']
    if self.tools[function['name']]['host_action']!='code_run':continue
    if names is None:names=self._code_run_set_names()
+   if not names:continue
    note=('Existing code-run secret sets (use exactly these names; any other name is refused): '+', '.join(names[:50])
-         +(f' and {len(names)-50} more' if len(names)>50 else '')+'.') if names else 'No code-run secret set exists yet; leave secrets empty.'
+         +(f' and {len(names)-50} more' if len(names)>50 else '')+'.')
    properties=function['parameters']['properties']
    if 'secrets' in properties:
     properties={**properties,'secrets':{**properties['secrets'],'description':properties['secrets'].get('description','')+' '+note}}

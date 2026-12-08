@@ -795,7 +795,7 @@ class SecretSetNamesInSchema1669(Storage):
         return tool['function']['parameters']['properties']['secrets']['description']
 
     def test_the_served_schema_names_existing_sets_and_no_value(self):
-        self.assertIn('No code-run secret set exists yet', self.secrets_text())
+        self.assertNotIn('Existing code-run secret sets', self.secrets_text())
         self.save()
         text = self.secrets_text()
         self.assertIn('example-broker', text)
