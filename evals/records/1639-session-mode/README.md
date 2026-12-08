@@ -257,4 +257,12 @@ promised-report rate and alert rate are not lower, steer applied is at least the
 holds; any miss with complete data is **rejected**; fewer than 3 completed runs of a scenario is **insufficient**.
 Final adoption still needs both engines.
 
-**Caps.** At most 250 Codex worker runs for round 4b (both arms). Any usage-limit message stops the round.
+**Follow-up scenarios included.** The two follow-up scenarios above (`session-watch-overrun`,
+`session-watch-recadence`) also run in 4b, in separate `-b` cells per arm (3 epochs, own sandbox root), and the
+proposed **rule 6** is part of the 4b rule: session mode is preferred on codex only if rules 1-5 (pooled watch
+runs above) and rule 6 both hold.
+
+Cells: `current-codex-4b` and `session-codex-4b` (meter, queue, garden, one-off, stop) and `current-codex-4b-b` and
+`session-codex-4b-b` (overrun, recadence), at most 3 at a time through the machine lock.
+
+**Caps.** At most 350 Codex worker runs for round 4b (all four cells). Any usage-limit message stops the round.
