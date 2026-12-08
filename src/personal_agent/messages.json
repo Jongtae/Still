@@ -179,6 +179,12 @@
   "ja": "この作業は、自分の準備または同じ実行ツリー内のチェックだけを更新できます。",
   "zh": "此任务只能更新自身的准备事项或同一执行树中的检查。"
  },
+ "checks.update_target_needed": {
+  "ko": "이 작업에는 변경할 수 있는 검사가 하나가 아니에요. preparation_id를 아래 목록에서 골라 주세요: {targets}",
+  "en": "This Work does not have exactly one check to update. Give a preparation_id from this list: {targets}",
+  "ja": "この作業には更新できるチェックが一つではありません。次の一覧から preparation_id を指定してください: {targets}",
+  "zh": "此任务可更新的检查不止一个。请从以下列表中指定 preparation_id：{targets}"
+ },
  "checks.update_stale": {
   "ko": "조건 검사 버전이 달라졌어요. 현재 검사 다이제스트를 사용해 주세요.",
   "en": "The check digest no longer matches the preparation. Use the current check digest.",

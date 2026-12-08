@@ -746,15 +746,18 @@ DEFINITIONS=[
  schema('propose_current_state',PROPOSE_CURRENT_STATE_DESCRIPTION,described({'predicate':{'type':'string','enum':['current_place','work_mode','availability_hint']},'value':STRING,'place_ref':STRING,'source':STRING,'until':STRING,'supersedes':STRING},PROPOSE_CURRENT_STATE_ARGUMENTS),['predicate']),
  schema('schedule_preparation',SCHEDULE_PREPARATION_DESCRIPTION,described({'kind':{'type':'string','enum':['reminder','prepare']},'goal':STRING,'due':STRING,'timezone':STRING,'recurrence':{'type':'string','enum':['daily','weekdays','weekly']},'rrule':STRING,'every_minutes':STRING,'until':STRING,'max_runs':STRING,'report_every_minutes':STRING,'report_times':STRING,'delivery':{'type':'string','enum':['send','keep','when_needed']},'every_result':{'type':'boolean'},'title':STRING,'offer':STRING,'replaces':STRING,'line':STRING,'resume_line':{'type':'boolean'},'check':STRING},SCHEDULE_PREPARATION_ARGUMENTS),['kind','goal','due']),
  schema('update_check_state',
-        'Patch CHECKSTATEFILE for the next check in this Work’s preparation or piece tree. Use its listed '
-        'preparation_id and check_digest. Each top-level key replaces its old value, and null removes it. '
+        'Patch CHECKSTATEFILE for the next check in this Work’s preparation or piece tree. When the run fact '
+        'lists exactly one check, leave preparation_id and check_digest out and that check is used; with several, '
+        'give the listed preparation_id. Each top-level key replaces its old value, and null removes it. '
         'An optional calls list limits state-changing requests; an empty list holds them. Optional expires is an '
         'ISO datetime with offset; after it the list holds all changes.',
         described({'preparation_id':STRING,'check_digest':STRING,'patch':STRING},
-                  {'patch':'JSON object, up to 16 KiB. Each calls entry has connection (secret set), method, '
+                  {'preparation_id':'Optional with one listed check; required with several. A check outside this Work\'s tree is refused.',
+                   'check_digest':'Optional: the check\'s current digest is used when left out.',
+                   'patch':'JSON object, up to 16 KiB. Each calls entry has connection (secret set), method, '
                            'host, path (exact or ending in /*) and action_id. If the API documents an '
                            'idempotency_header, name it and send action_id as its value. Keep action_id for the same action.'}),
-        ['preparation_id','check_digest','patch']),
+        ['patch']),
  schema('entrusted_line',ENTRUSTED_LINE_DESCRIPTION,described({
         'action':{'type':'string','enum':['list','read','open','revise','undo','stop','restart','decide','settle','learn','read_back']},
         'line':STRING,'scope':{'type':'string','enum':['work','line']},'title':STRING,'task':STRING,
