@@ -314,3 +314,47 @@ payment gate and migration. No live store was changed.
   and lifts the refusal.
 - Check rows set up by Still's own work have no root, so a condition check cannot act under a standing delegation
   until slice 2.
+
+## Slice 4 result
+
+Issue [#1711](https://github.com/Jongtae/Still/issues/1711). Display and the owner's stop; root assignment and
+the payment gate are unchanged.
+
+- **Grouping.** `Preparations.display_roots` gives the root each listed row is shown under: its own `root_id`, or,
+  for a row with none but a line (the line account, a daily-plan or resume row for the line, a root-less piece),
+  the root of the line's active work. When two or more roots have active work on the line, such a row serves all
+  of them and is listed on its own. When none does, it is listed under the newest root the line had. The Kubernetes
+  `ownerReferences` shape: a dependent names one owner, and the list is drawn from it. The grouping only places
+  a row in the list. It gives a root-less row no authority: the gate still reads the row's own `root_id`.
+- **Scheduled-work list.** `preparations_status` adds each row's display `root_id` and a `roots` list (name,
+  kind, whether it stands, whether the owner can stop it, its rows). Settings draws one group per root with its
+  rows beneath it. A row with no root is drawn on its own, as before. So one recurring command with its periodic
+  account is one group, not two look-alike items.
+- **Root stop.** `POST /api/owner-roots/stop` calls `stop_owner_root`. In one transaction it revokes the command
+  root first (`owner_roots.revoke_command`, reason `owner-stopped`), then cancels the active rows shown under it.
+  A running Work of those rows is stopped at its next step, as stopping a line does, so it cannot go on paying under
+  a standing delegation once its command is stopped. Rows and Evidence are kept: the rows are cancelled, not
+  deleted, and no event is removed. The next action under
+  the root is refused at the gate. A root-less row of a line that another standing root still has active work on
+  (the line's account, for example) is left running. `Preparations.restore` restores only roots revoked as `row-cancelled` or
+  `migrated-cancelled`, so the owner's undo of one cancelled row brings the schedule back without the stopped
+  root's authority. A standing delegation is not stopped here; it is revoked in Settings (slice 2). Stopping
+  narrows authority only, so the route takes the same owner session as the other scheduled-work operations.
+- **A command ends with its rows** (slice-1 review). Before, an owner-typed command root was never revoked: when
+  the owner cancelled the commanded row, work derived from it (a line piece) kept the command's authority, unlike
+  work under a cancelled owner-accepted row. Now, when the last active row that carries the command is cancelled or
+  deleted (while it still runs), `owner_roots.revoke_cancelled_command` ends the root (`command-rows-cancelled`). A
+  row carries the command when it is labelled as the owner's (`OWNER_ACCEPTED`) and is not derived work. Derived
+  work is a line piece, a resume follow-up, or work the owner's AI added for the line (#1568, `owner-work`). An
+  owner's replacement keeps the replaced row's label, so one made in a later Work still carries the command. Cancelling a derived row leaves the command standing. The owner's undo of that cancellation brings the root back
+  (`restore_cancelled_command`); a root the owner stopped stays stopped. A replacement passes the root to its
+  successor as before.
+- **Naming the root.** The row label in conversation Settings names the root a row is listed under. The
+  information-use record of a scheduled run names the root the run acts under (the gate's `has_owner_root`), not
+  the group it is listed in, so a line account's run says it has none. It also lists the roots the run's orders and payments were actually authorized under, read from its
+  authorization receipts. A run with no root of its own may pay under a standing delegation, and the record says
+  so. The name is an accepted row's own title, an
+  excerpt of the owner's typed command, or a standing delegation's note.
+
+Evidence class: model-free unit tests (`tests/test_root_display_1704.py`) with the real store, service, payment
+gate and information-use view. No live run is claimed.

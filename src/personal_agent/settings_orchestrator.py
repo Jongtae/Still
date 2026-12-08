@@ -649,6 +649,15 @@ class SettingsOrchestrator:
         if full and row.get('state') in prep.ACTIVE_STATES and row.get('kind') == prep.KIND_PREPARE:
             # #1262: whether its runs may pay, by the same rule the payment gate applies.
             label += ' ' + msg(self.service.row_payment_standing(row))
+        if full and (row.get('root_id') or row.get('line_id')):
+            from . import owner_roots
+            with self.store.db() as db:
+                root_id = self.service.preparations.display_roots([row], db=db).get(row['id'])
+                root = owner_roots.get(db, root_id)
+                if root:
+                    name = owner_roots.label(db, root, redact=lambda value: redact_known_secrets(self.store, value))
+                    name = name or msg('preparations.root_unnamed_' + root['kind'])
+                    label += ' ' + msg('owner_roots.display_under', name=name)
         return label
 
     def _preparation_named(self, value, allowed):

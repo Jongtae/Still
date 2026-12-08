@@ -2192,6 +2192,40 @@ class Preparations:
             row = db.execute('SELECT * FROM preparations WHERE id=?', (str(preparation_id or ''),)).fetchone()
             return self._schedule_row(row, db)
 
+    def display_roots(self, rows, *, db=None):
+        """Map listed row IDs to roots for display and management."""
+        rows = list(rows)
+        roots = {row['id']: row['root_id'] for row in rows if row.get('root_id')}
+        rootless = [row for row in rows if not row.get('root_id') and row.get('line_id')]
+        line_ids = {row['line_id'] for row in rootless}
+        if line_ids:
+            # A line's root-less rows (its account, rows the AI set up) are listed under the one root that has
+            # active work on the line.  With two or more, they belong to none of them and are listed on their own,
+            # so stopping one command never names, or cancels, work the line's other command still uses.  With
+            # none active, the newest root the line had.
+            by_line, active = {}, {}
+            with (self.store.db() if db is None else nullcontext(db)) as db:
+                for candidate in db.execute(
+                    f"SELECT line_id,root_id,state IN ({','.join('?' * len(ACTIVE_STATES))}) AS live FROM preparations "
+                    f"WHERE line_id IN ({','.join('?' * len(line_ids))}) AND root_id IS NOT NULL "
+                    'ORDER BY live DESC, updated_at DESC,id DESC', (*ACTIVE_STATES, *line_ids),
+                ):
+                    by_line.setdefault(candidate['line_id'], candidate['root_id'])
+                    if candidate['live']:
+                        active.setdefault(candidate['line_id'], set()).add(candidate['root_id'])
+            by_line = {line: root for line, root in by_line.items() if len(active.get(line, ())) <= 1}
+            roots.update((row['id'], by_line[row['line_id']]) for row in rootless if row['line_id'] in by_line)
+        return roots
+
+    def owner_root_records(self, root_ids, *, db=None):
+        """Read the owner root records for a batch of display IDs."""
+        ids = set(root_ids)
+        if not ids:
+            return {}
+        with (self.store.db() if db is None else nullcontext(db)) as db:
+            return {root['id']: dict(root) for root in db.execute(
+                f"SELECT * FROM owner_roots WHERE id IN ({','.join('?' * len(ids))})", tuple(ids))}
+
     def create(self, *, kind, goal, due_at, timezone, recurrence, channel, created_from, state,
                accepted_by=None, owner=OWNER, window=None, delivery_mode=None, title=None, offer=None, origin=None,
                report_every_minutes=None, line_id=None, max_runs=None, requested_until=None, bundle_channel=None, accepted_from=None,
@@ -2683,8 +2717,11 @@ class Preparations:
             # #1704: the owner's acceptance of this row ends with it, unless a replacement takes it over.
             from . import owner_roots
             owner_roots.revoke_sourced(db, now, preparation_id, 'row-cancelled', successor=successor)
-            self._clear_closed_budget_skips(db)
             row = db.execute('SELECT * FROM preparations WHERE id=?', (preparation_id,)).fetchone()
+            if changed and successor is None and row is not None:
+                # #1711: an owner-typed command ends with the last row that carried it.
+                owner_roots.revoke_cancelled_command(db, now, dict(row))
+            self._clear_closed_budget_skips(db)
         if row is None:
             raise PreparationRefusal('not_found')
         return {**row, 'changed': bool(changed)}
@@ -3023,7 +3060,16 @@ class Preparations:
                 raise PreparationRefusal('self_change_refused')
             if row and (cancelled_at is None or row['updated_at'] == cancelled_at) and any(
                     self.self_undoable(dict(row), operation) for operation in SELF_CHANGE_OPERATIONS):
-                return self._undo_self_change(db, row)
+                undone = self._undo_self_change(db, row)
+                if row['state'] == STATE_CANCELLED and row['root_id']:
+                    after = db.execute('SELECT state FROM preparations WHERE id=?', (row['id'],)).fetchone()
+                    if after and after['state'] in ACTIVE_STATES:
+                        # #1711 (Codex review): this undo also brings the row back, so it brings back what the
+                        # owner's cancellation revoked, as ``_resume`` does; a stopped command stays stopped.
+                        from . import owner_roots
+                        owner_roots.restore_sourced(db, row['id'], row['root_id'], ('row-cancelled', 'migrated-cancelled'))
+                        owner_roots.restore_cancelled_command(db, dict(row))
+                return undone
             if self_change_run_key is not None:
                 raise PreparationRefusal('self_change_refused')
         return self._resume(preparation_id, STATE_CANCELLED, cancelled_at=cancelled_at)
@@ -3089,6 +3135,7 @@ class Preparations:
                 # revoked, with its own end unchanged; a root revoked for any other reason stays revoked.
                 from . import owner_roots
                 owner_roots.restore_sourced(db, row['id'], row['root_id'], ('row-cancelled', 'migrated-cancelled'))
+                owner_roots.restore_cancelled_command(db, row)
             if row.get('line_id') and row.get('origin') != ORIGIN_LINE_ACCOUNT:
                 # #1299: restored line work brings back an account that ended with the line's work.
                 self.revive_line_account(row['line_id'], created_from=row['created_from'], db=db)
@@ -3254,7 +3301,7 @@ class Preparations:
         with self.store.db() as db:
             db.execute('BEGIN IMMEDIATE')
             self.store.require_read_checkpoint_writer(db)
-            row = db.execute('SELECT state,line_id,origin,created_from,piece_of,check_spec,check_status FROM preparations WHERE id=?',
+            row = db.execute('SELECT id,root_id,accepted_by,state,line_id,origin,created_from,piece_of,check_spec,check_status FROM preparations WHERE id=?',
                              (preparation_id,)).fetchone()
             if row is None:
                 raise PreparationRefusal('not_found')
@@ -3279,6 +3326,7 @@ class Preparations:
                 # row's record leaves derived work (a later piece of its line) under the root, as finishing did.
                 from . import owner_roots
                 owner_roots.revoke_sourced(db, self.clock(), preparation_id, 'row-deleted')
+                owner_roots.revoke_cancelled_command(db, self.clock(), dict(row))
             self._clear_closed_budget_skips(db)
         return {'deleted': True, 'id': preparation_id}
 
