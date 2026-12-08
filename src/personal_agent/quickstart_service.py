@@ -1041,7 +1041,9 @@ class AgentService:
             raise ValueError(msg('settings_orchestrator.check_request'))
         operation=body.get('operation', 'text')
         if operation == 'read':
-            return self.settings_orchestrator.read(owner_id, body.get('category'))
+            # #1732: the view's ~150 config reads share one read connection (as in settings(), #1729).
+            with self.store.reading():
+                return self.settings_orchestrator.read(owner_id, body.get('category'))
         if operation == 'draft':
             return self.settings_orchestrator.draft(owner_id, channel, body.get('intent'))
         if operation == 'confirm':

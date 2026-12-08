@@ -99,6 +99,30 @@ class SettingsViewReads(unittest.TestCase):
         # Before #1729 this view opened ~150 connections, one per config key.
         self.assertLess(len(opened), 20)
 
+    def test_the_conversation_settings_read_shares_one_connection_too(self):
+        """#1732: GET /api/settings (the conversation-settings read) had the same per-key connections."""
+        from test_pa1_memory_candidate_owner_path import _OwnerSurface
+
+        class Surface(_OwnerSurface):
+            def runTest(self):
+                pass
+
+        surface = Surface()
+        surface.setUp()
+        self.addCleanup(surface.doCleanups)
+        real = sqlite3.connect
+        opened = []
+
+        def counting(*args, **kwargs):
+            opened.append(1)
+            return real(*args, **kwargs)
+
+        with patch.object(quickstart_store.sqlite3, 'connect', counting):
+            view = surface.service.conversation_settings_request({'operation': 'read'})
+        self.assertEqual(view['state'], 'read')
+        # Before #1732 this read opened ~140 connections, one per config key.
+        self.assertLess(len(opened), 30)
+
 
 if __name__ == '__main__':
     unittest.main()
