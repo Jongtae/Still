@@ -993,14 +993,16 @@ class SkillBinding:
     @classmethod
     def from_refs(cls, library, refs):
         """The binding a host handed to a bridge; refs no longer current stay listed and refuse on load."""
-        known = {entry['skill']: entry for entry in library.loadable() + library.adoptable()}
+        # #1696 review: keyed by skill and digest, since an install behind its pin is listed beside
+        # the pinned reference; each ref keeps the provenance of the revision it names.
+        known = {(entry['skill'], entry['digest']): entry for entry in library.loadable() + library.adoptable()}
         entries = []
         for ref in refs or ():
             skill, _sep, digest = str(ref).partition('@')
             package, _sep, name = skill.partition('/')
             if not DIGEST.match(digest) or not NAME.match(name) or not package:
                 continue
-            entry = known.get(skill) if (known.get(skill) or {}).get('digest') == digest else None
+            entry = known.get((skill, digest))
             entries.append(entry or {'skill': skill, 'package': package, 'name': name, 'description': '',
                                      'digest': digest, 'revision': '', 'licence': '', 'source': '', 'status': []})
         return cls(library, entries) if entries else None

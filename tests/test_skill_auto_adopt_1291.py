@@ -260,6 +260,19 @@ class AutoAdopt(_Case):
         self.assertEqual([entry['digest'] for entry in self.library.catalogue() if entry['skill'] == SKILL],
                          [tree_digest(PINNED)], 'the update is offered again to a later Work')
 
+    def test_a_bridge_keeps_the_provenance_of_the_installed_revision_behind_its_pin(self):
+        # #1696 review: the installed revision and the pinned reference are both listed; a ref
+        # to the installed one is rebuilt with its own revision and source, not as a placeholder.
+        self.install_older()
+        installed = next(entry for entry in self.library.loadable() if entry['skill'] == SKILL)
+        bridge = SkillBinding.from_refs(self.library, [f"{SKILL}@{installed['digest']}"])
+        self.assertEqual(bridge.entries[SKILL], installed)
+        self.assertEqual(bridge.entries[SKILL]['revision'], FORKED)
+        loaded = self.caps(bridge).execute('skill_load', {'skill': SKILL})
+        self.assertEqual((loaded['revision'], loaded['source']), (FORKED, installed['source']))
+        pinned = SkillBinding.from_refs(self.library, [f"{SKILL}@{tree_digest(PINNED)}"])
+        self.assertTrue(pinned.entries[SKILL].get('reference'))
+
     def test_work_mode_keeps_the_installed_revision_of_an_install_behind_its_pin(self):
         self.install_older()
         binding = self.library.binding()
