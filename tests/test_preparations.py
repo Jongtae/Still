@@ -1000,7 +1000,30 @@ class AcceptanceTests(_Case):
         status = self.service.preparation_request({'operation': 'delete_finished'})
         self.assertEqual(status['deleted'], 1)
         self.assertEqual([row['id'] for row in status['preparations']], [upcoming['id']])
+        self.assertEqual(status['finished_total'], 0)
         self.assertEqual(self.service.preparation_request({'operation': 'delete_finished'})['deleted'], 0)
+
+    def test_delete_finished_counts_past_the_listing_cap_and_spares_a_restored_row(self):
+        """#1697: the confirmation count is uncapped; a row active again by its delete is kept."""
+        rows = [self.scheduled(goal=f'지난 일 {i}', channel='web') for i in range(3)]
+        for row in rows:
+            self.service.preparation_request({'operation': 'cancel', 'id': row['id']})
+        status = self.service.preparation_request({'operation': 'list'})
+        self.assertEqual(status['finished_total'], 3)
+        listed = self.service.preparations.rows(limit=1)
+        self.assertEqual(len(listed), 1)
+        original = self.service.preparations.delete
+        def restore_first(preparation_id, finished_only=False):
+            if preparation_id == rows[0]['id']:
+                with self.service.store.db() as db:
+                    db.execute("UPDATE preparations SET state='scheduled' WHERE id=?", (preparation_id,))
+            return original(preparation_id, finished_only=finished_only)
+        self.service.preparations.delete = restore_first
+        try:
+            self.assertEqual(self.service.preparations.delete_finished()['deleted'], 2)
+        finally:
+            self.service.preparations.delete = original
+        self.assertEqual([row['id'] for row in self.service.preparation_request({'operation': 'list'})['preparations']], [rows[0]['id']])
 
     def test_a_preparation_run_cannot_accept_a_new_preparation_itself(self):
         row = self.scheduled(goal='내일도 점심 후보 준비해 둬', channel='web')
@@ -2674,7 +2697,7 @@ const part=(start,end)=>app.slice(app.indexOf(start),app.indexOf(end));
 const source=part('const LANGUAGES=','function normalizeEndpoint(')+part('function element(','function setError(')+part('let preparationRows=','// end of #659 preparations');
 const calls=[];
 const ctx={document,$,console,calls,
- api:async(path,body)=>{calls.push({path,body});if(body&&body.operation==='accept')ctx.rows=[{...ctx.rows[0],state:'scheduled',accepted_by:'owner-settings'}];if(body&&body.operation==='delete')ctx.rows=[];let deleted;if(body&&body.operation==='delete_finished'){deleted=ctx.rows.filter(r=>!['proposed','scheduled','running','paused'].includes(r.state)).length;ctx.rows=ctx.rows.filter(r=>['proposed','scheduled','running','paused'].includes(r.state));}return {deleted,preparations:ctx.rows,management:{...JSON.parse(process.argv[2]),pause:'일시 정지',resume:'다시 시작',edit:'일정 변경',run_now:'지금 실행',paused:'일시 정지됨',saved:'준비 일정을 변경했습니다.'}};},
+ api:async(path,body)=>{calls.push({path,body});if(body&&body.operation==='accept')ctx.rows=[{...ctx.rows[0],state:'scheduled',accepted_by:'owner-settings'}];if(body&&body.operation==='delete')ctx.rows=[];let deleted;if(body&&body.operation==='delete_finished'){deleted=ctx.rows.filter(r=>!['proposed','scheduled','running','paused'].includes(r.state)).length;ctx.rows=ctx.rows.filter(r=>['proposed','scheduled','running','paused'].includes(r.state));}return {deleted,finished_total:ctx.finishedTotal,preparations:ctx.rows,management:{...JSON.parse(process.argv[2]),pause:'일시 정지',resume:'다시 시작',edit:'일정 변경',run_now:'지금 실행',paused:'일시 정지됨',saved:'준비 일정을 변경했습니다.'}};},
  busy:async(button,fn)=>fn(),setError:(id,error)=>{$(id).textContent=error?.message||String(error||'');},setFeedback:(id,text)=>{$(id).textContent=text||'';}};
 vm.createContext(ctx);vm.runInContext(source,ctx);vm.runInContext("setLanguage('ko')",ctx);
 const rows=()=>descendants($('preparations-list')).filter(node=>node.tag==='div'&&node.className.split(' ')[0]==='settings-row');
@@ -2729,20 +2752,21 @@ const press=async(label)=>{const button=descendants(rows()[0]).find(n=>n.tag==='
  assert.ok(texts(rows()[0],'settings-row-description')[0].startsWith('미리 준비 · '));
  assert.deepEqual(texts(rows()[0],'settings-technical-line'),['예산 10만 원','주문은 하지 않아요']);
  // #1697: finished rows fold into one section; one confirmed action clears them, upcoming rows stay.
+ ctx.finishedTotal=5;
  ctx.rows=[{id:'a1',kind:'reminder',goal:'치과',state:'scheduled',due_local:'D',recurrence:null,delivery:'send',last_result:''},
   {id:'f1',kind:'prepare',goal:'지난 일',state:'cancelled',due_local:'D',recurrence:null,delivery:'send',last_result:'긴 결과'},
   {id:'f2',kind:'prepare',goal:'끝난 일',state:'delivered',due_local:'D',recurrence:null,delivery:'send',last_result:''}];
  await ctx.loadPreparations();
  const list=$('preparations-list'),finishedSection=list.children.find(n=>n.className==='preparations-finished');
  assert.equal(list.children[0].className.split(' ')[0],'settings-row','upcoming rows come first');
- assert.equal(texts(finishedSection,'preparations-finished-title')[0],'끝난 일 2개');
+ assert.equal(texts(finishedSection,'preparations-finished-title')[0],'끝난 일 5개','the uncapped service total, not the listed rows');
  assert.deepEqual(descendants(finishedSection).filter(n=>n.className.split(' ')[0]==='settings-row').map(n=>texts(n,'settings-row-title')[0]),['지난 일','끝난 일']);
  const pressIn=async(node,label)=>{const button=descendants(node).find(n=>n.tag==='button'&&n.textContent===label);assert.ok(button,label);await button.onclick({currentTarget:button});};
  const before=calls.length;
  await pressIn(finishedSection,'끝난 일 모두 지우기');
  assert.equal(calls.length,before,'the first press clears nothing');
  const confirmSection=list.children.find(n=>n.className==='preparations-finished');
- assert(texts(confirmSection,'confirm-text')[0].includes('끝난 일 2개를 지웁니다'));
+ assert(texts(confirmSection,'confirm-text')[0].includes('끝난 일 5개를 지웁니다'));ctx.finishedTotal=undefined;
  await pressIn(confirmSection,'모두 지우기 확인');
  assert.equal(JSON.stringify(calls.at(-1).body),JSON.stringify({operation:'delete_finished'}));
  assert.equal($('preparations-feedback').textContent,'끝난 일 2개를 지웠습니다.');

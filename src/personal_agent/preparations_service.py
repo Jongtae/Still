@@ -1943,7 +1943,7 @@ class PreparationsService:
                                       'last_decision_reason':piece.get('last_decision_reason'),
                                       'last_result':self.short_result(piece.get('last_response'))}
                                      for piece in group['rows']]})
-        return {'preparations':rows,'piece_groups':groups,'budget':budget,'management':{key:{lang:msg(message_id,lang) for lang in LANGUAGES} for key,message_id in labels.items()}}
+        return {'preparations':rows,'piece_groups':groups,'finished_total':service.preparations.finished_total(),'budget':budget,'management':{key:{lang:msg(message_id,lang) for lang in LANGUAGES} for key,message_id in labels.items()}}
 
     def cancel_preparation(self, preparation_id):
         """``Preparations.cancel`` plus withdrawing its run's pending location request (#774).
