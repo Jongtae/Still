@@ -107,6 +107,11 @@ def last_attempt(events):
 
 def line_task(db, line_id, at):
     """The task of ``line_id``'s brief version current at ``at`` (the current one when none is older), or ''."""
+    return line_brief(db, line_id, at).get('task') or ''
+
+
+def line_brief(db, line_id, at):
+    """``line_id``'s brief version current at ``at`` (the current one when none is older), or {}."""
     db.row_factory = sqlite3.Row
     slot = el.slot(line_id)
     row = db.execute('SELECT * FROM procedure_versions WHERE slot=? AND state IN (?,?) AND saved<=? '
@@ -114,7 +119,7 @@ def line_task(db, line_id, at):
     if row is None:
         row = db.execute('SELECT * FROM procedure_versions WHERE slot=? AND state=?', (slot, CURRENT)).fetchone()
     brief = el.decode(ProcedureLibrary._row(row)) if row is not None else None
-    return (brief or {}).get('task') or ''
+    return brief or {}
 
 
 def _observer():
