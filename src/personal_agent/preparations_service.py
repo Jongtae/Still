@@ -891,69 +891,77 @@ class PreparationsService:
         return destination
 
     def self_change_text(self, event):
-        """One readable receipt, shared by messenger notices and the existing Settings result."""
+        """One readable receipt, shared by messenger notices and the existing Settings result.
+
+        #1681: one plain sentence in the owner's terms - what now happens differently and the
+        run's own reason - then the undo.  No check digest, host, secret-set name or full
+        before-schedule: a check change reads from the spec's own cadence and whether its
+        method changed.  The outside-content marker is the undo line itself, worded as what
+        to look at, so it never stands apart from the change it qualifies (C17 case 3).
+        """
         lang = owner_language(self.service.store) or 'ko'
         row = {**(self.service.preparations.get(event['preparation_id']) or {'goal_text': ''}),
                **event.get('snapshot', {})}
         operation = event['target'].split('.')[-1]
-        # #1259: a first check has no before spec; that side reads as the row's timed runs.
-        check_specs = ({side: json.loads(event[side]['check_spec']) if event[side].get('check_spec') else None
-                        for side in ('before', 'after')} if operation == 'check' else {})
+        after = {**row, **event['after']}
         # #968: a rewritten goal is shown at every place it changed, before and after (none left out:
         # past a bound the receipt counts the rest and points to the whole goal in Settings).
         hunks = (prep.changed_hunks(event['before']['goal_text'], event['after']['goal_text'])
                  if 'goal_text' in event.get('after', {}) and 'goal_text' in event.get('before', {}) else [])
         # Display only: keep the complete hunks in the authorization judgment and stored receipt.
-        # 1000 characters of numbered hunks + two 400-character summaries + a 400-character
-        # reason leave room for the localized receipt, Settings pointer and undo below 3500.
         def excerpt(text):
             return text[:399] + '…' if len(text) > 400 else text
 
         shown, used, shortened = [], 0, False
         for hunk in hunks:
             displayed = tuple(excerpt(side) for side in hunk)
-            # Include numbering and separators on both sides, including the first hunk.
             size = sum(map(len, displayed)) + 2 * (len(str(len(shown) + 1)) + 6)
             if used + size > prep.BRIEF_PREVIEW_CHARS:break
             shown.append(displayed)
             used += size
             shortened = shortened or displayed != hunk
-        def summary(side):
-            if operation == 'check' and check_specs[side]:
-                spec = check_specs[side]
-                return msg('checks.change_spec', lang, seconds=spec['every_seconds'], digest=spec['digest'][:12],
-                           hosts=', '.join(spec['arguments']['hosts']) or '-',
-                           secrets=', '.join(spec['arguments']['secrets']) or '-')
-            schedule = {**row, **event[side]}
-            text = prep.proposal_summary(schedule, self.service.home_zone(), brief=False, lang=lang)
-            if shown:
-                text = excerpt(text)
-                pieces = ' / '.join(f'[{number}] {hunk[0 if side == "before" else 1]}' for number, hunk in enumerate(shown, 1))
-                text += '\n' + msg('preparations.proposal_brief', lang, goal=pieces)
-                if len(hunks) > len(shown):
-                    text += '\n' + msg('preparations.self_change_more', lang, count=len(hunks) - len(shown))
-            if schedule.get('state') == prep.STATE_CANCELLED:
-                text += '\n' + msg('preparations.self_change_cancel', lang)
-            elif schedule.get('run_return_state') == prep.STATE_PAUSED or schedule.get('state') == prep.STATE_PAUSED:
-                text += '\n' + msg('preparations.self_change_pause', lang)
-            return text
+        # What now happens differently, read from what the change set (one run's changes are merged
+        # into one receipt, so each changed part is named once), never from the row's later state.
+        changed, parts = event['after'], []
+        if changed.get('state') == prep.STATE_CANCELLED:
+            parts.append(msg('preparations.self_change_cancel', lang))
+        if changed.get('run_return_state') == prep.STATE_PAUSED:
+            parts.append(msg('preparations.self_change_pause', lang))
+        if 'check_spec' in changed:
+            # #1259: a first check has no before spec; the row ran on its timed runs only.
+            before_spec, after_spec = (json.loads(event[side]['check_spec']) if event[side].get('check_spec') else None
+                                       for side in ('before', 'after'))
+            every = lambda spec: prep._seconds_text(spec['every_seconds'], lang)
+            if before_spec is None:
+                parts.append(msg('preparations.self_change_check_started', lang, interval=every(after_spec)))
+            elif before_spec['every_seconds'] != after_spec['every_seconds']:
+                parts.append(msg('preparations.self_change_check_both' if before_spec['arguments'] != after_spec['arguments']
+                                 else 'preparations.self_change_check_interval', lang,
+                                 before=every(before_spec), after=every(after_spec)))
+            else:
+                parts.append(msg('preparations.self_change_check', lang))
+        elif set(changed) & {'every_seconds', 'until_at', 'max_runs', 'window_terms', 'window_end'}:
+            parts.append(msg('preparations.self_change_edit_now', lang,
+                             schedule=prep.schedule_text(after, self.service.home_zone(), lang, compact=True)))
+        if 'goal_text' in changed:
+            parts.append(msg('preparations.self_change_goal', lang))
+        change = ' / '.join(parts) or msg('preparations.self_change_' + operation, lang)
         # #1097: named by its title (its schedule added when another row shares it), the same
         # name the owner may say back to undo; the id stays out of the owner's text.
         name = prep.owner_name({**row, 'id': event['preparation_id']},
                                self.service.preparations.rows(finished_pieces=False),
                                self.service.home_zone(), lang)
-        text = msg('preparations.self_change_notice', lang, name=name,
-                   change=msg('preparations.self_change_' + operation, lang), before=summary('before'),
-                   after=summary('after'), reason=excerpt(event['reason']) if hunks else event['reason'],
-                   undo=msg('button.undo', lang))
-        if event.get('outside_content'):
-            text += '\n' + msg('preparations.self_change_outside', lang)
-        if (check_specs and all(check_specs.values())
-                and check_specs['before']['arguments']['code'] != check_specs['after']['arguments']['code']):
-            text += '\n' + msg('checks.code_changed', lang)
-        if shortened:
-            text += '\n' + msg('preparations.self_change_excerpt', lang)
-        return self.service._redact_known_secrets(text)
+        lines = [msg('preparations.self_change_notice', lang, name=name, change=change,
+                     reason=excerpt(event['reason']) if hunks else event['reason'])]
+        if shown:
+            lines.append(prep.hunks_text(shown))
+            if len(hunks) > len(shown):
+                lines.append(msg('preparations.self_change_more', lang, count=len(hunks) - len(shown)))
+            if shortened:
+                lines.append(msg('preparations.self_change_excerpt', lang))
+        lines.append(msg('preparations.self_change_outside' if event.get('outside_content')
+                         else 'preparations.self_change_undo_hint', lang, name=name, undo=msg('button.undo', lang)))
+        return self.service._redact_known_secrets('\n'.join(lines))
 
     def budget_notice_destinations(self):
         """The same current owner pairings used by watches, across all conversation surfaces."""
@@ -1207,9 +1215,14 @@ class PreparationsService:
                                        job.get('owner_cause') or job.get('error'),job.get('status'),
                                        verified=job.get('owner_verified'),note=job.get('owner_note'))
         # #1034: the result leads, so a notification preview shows it; the footer names the watch as
-        # the owner accepted it (#393), not by its run's brief, with the stop hint.
-        return (body+'\n\n'+msg('quickstart_service.watch_notification', title=prep.owner_title(row))+'\n'+
-                msg('quickstart_service.stop_watching_hint'))
+        # the owner accepted it (#393), not by its run's brief.
+        text=body+'\n\n'+msg('quickstart_service.watch_notification', title=prep.owner_title(row))
+        # #1681: a run that brought a result carries something the owner may act on; the Stop
+        # watching button stays on it, but the stop sentence is said only when the run brought
+        # nothing (the same empty-answer signal ``prep.watch_decision`` tells once).
+        if not str(job.get('response') or '').strip():
+            text+='\n'+msg('quickstart_service.stop_watching_hint')
+        return text
 
     def scrub_prepared_answer(self, job):
         """A prepared answer with stored secrets removed before reuse in later turns."""

@@ -251,12 +251,6 @@
   "ja": "新しいチェック間隔は残りの期間を超えています。",
   "zh": "新的检查间隔超过了剩余检查时段。"
  },
- "checks.change_spec": {
-  "ko": "{seconds}초마다 · 검사 버전 {digest} · 호스트 {hosts} · 비밀값 묶음 {secrets}",
-  "en": "Every {seconds} seconds · check revision {digest} · hosts {hosts} · secret sets {secrets}",
-  "ja": "{seconds}秒ごと · チェックの版 {digest} · ホスト {hosts} · シークレットセット {secrets}",
-  "zh": "每 {seconds} 秒 · 检查版本 {digest} · 主机 {hosts} · 密钥组 {secrets}"
- },
  "checks.today": {
   "ko": "오늘 검사 {runs}회 · AI 깨움 {wakes}/{cap}회",
   "en": "Today · {runs} checks · {wakes}/{cap} AI wakes",
@@ -304,12 +298,6 @@
   "en": "Condition check code",
   "ja": "条件チェックのコード",
   "zh": "条件检查代码"
- },
- "checks.code_changed": {
-  "ko": "검사 코드가 바뀌었어요.",
-  "en": "The check code changed.",
-  "ja": "チェックのコードが変わりました。",
-  "zh": "检查代码已更改。"
  },
  "checks.requested_pause": {
   "ko": "요청에 따라 검사를 일시 중지했어요.",
@@ -13055,10 +13043,10 @@
   "zh": "Still 已在设置中记录更改和撤销方法，并在有配对会话时排队发送通知。请在运行答复中说明更改。"
  },
  "preparations.self_change_notice": {
-  "en": "Preparation “{name}”: its scheduled run {change}. Before: {before}. After: {after}. Reason stated by the run: {reason}. To undo, ask Still to undo this change to “{name}”, or use {undo}. This reverses all changes made by this run. The run will not change this preparation again after you undo it.",
-  "ko": "준비 “{name}”: 예약 실행이 {change}. 변경 전: {before}. 변경 후: {after}. 실행이 밝힌 이유: {reason}. 되돌리려면 “{name}”의 이 변경을 되돌려 달라고 하거나 {undo}를 누르세요. 이 실행이 바꾼 내용을 모두 처음 상태로 되돌려요. 되돌린 뒤에는 예약 실행이 이 준비를 다시 변경하지 못해요.",
-  "ja": "準備「{name}」: 予約実行が{change}。変更前: {before}。変更後: {after}。実行が述べた理由: {reason}。元に戻すには、「{name}」のこの変更を元に戻すよう頼むか、{undo}を押してください。この実行が行った変更をすべて元に戻します。元に戻した後は予約実行がこの準備を再変更することはありません。",
-  "zh": "准备事项“{name}”：定时运行已{change}。更改前：{before}。更改后：{after}。运行所述理由：{reason}。要撤销，请让 Still 撤销“{name}”的这次更改，或点击{undo}。这会撤销本次运行所做的所有更改。撤销后，定时运行将不能再次更改此准备事项。"
+  "ko": "“{name}”: 예약 실행이 {change}. 실행이 밝힌 이유: {reason}",
+  "en": "“{name}”: its scheduled run {change}. Reason the run gave: {reason}",
+  "ja": "「{name}」: 予約実行が{change}。実行が述べた理由: {reason}",
+  "zh": "“{name}”：定时运行已{change}。运行所述理由：{reason}"
  },
  "preparations.self_change_undone": {
   "ko": "이 실행이 바꾼 내용을 되돌렸어요.",
@@ -13097,10 +13085,40 @@
   "zh": "改写了此后运行使用的自身指令"
  },
  "preparations.self_change_check": {
-  "ko": "자기 조건 검사를 교체했어요",
-  "en": "replaced its own condition check",
-  "ja": "自分の条件チェックを置き換えました",
-  "zh": "替换了自身的条件检查"
+  "ko": "실행 사이에 확인하는 방법을 바꿨어요",
+  "en": "changed how it checks between runs",
+  "ja": "実行の合間の確認方法を変えました",
+  "zh": "更改了两次运行之间的检查方法"
+ },
+ "preparations.self_change_check_started": {
+  "ko": "실행 사이에 {interval}마다 직접 확인하기 시작했어요",
+  "en": "started checking on its own every {interval} between runs",
+  "ja": "実行の合間に{interval}ごとに自分で確認し始めました",
+  "zh": "开始在两次运行之间每{interval}自行检查"
+ },
+ "preparations.self_change_check_interval": {
+  "ko": "실행 사이 확인 간격을 {before}마다에서 {after}마다로 바꿨어요",
+  "en": "changed how often it checks between runs from every {before} to every {after}",
+  "ja": "実行の合間の確認間隔を{before}から{after}に変えました",
+  "zh": "把两次运行之间的检查间隔从每{before}改为每{after}"
+ },
+ "preparations.self_change_check_both": {
+  "ko": "실행 사이에 확인하는 방법을 바꾸고, 간격을 {before}마다에서 {after}마다로 바꿨어요",
+  "en": "changed how it checks between runs, and how often, from every {before} to every {after}",
+  "ja": "実行の合間の確認方法を変え、間隔を{before}から{after}に変えました",
+  "zh": "更改了两次运行之间的检查方法，并把间隔从每{before}改为每{after}"
+ },
+ "preparations.self_change_edit_now": {
+  "ko": "앞으로의 실행을 줄였어요. 이제 {schedule}",
+  "en": "narrowed future runs; now {schedule}",
+  "ja": "今後の実行を縮小しました。今後は{schedule}",
+  "zh": "缩减了后续运行；现在为{schedule}"
+ },
+ "preparations.self_change_undo_hint": {
+  "ko": "원하지 않으면 {undo}를 누르거나 “{name}”의 이 변경을 되돌려 달라고 하세요.",
+  "en": "If you did not want this, use {undo} or ask Still to undo this change to “{name}”.",
+  "ja": "望まない場合は{undo}を押すか、「{name}」のこの変更を元に戻すよう頼んでください。",
+  "zh": "如果不想要这次更改，请点击{undo}，或让 Still 撤销“{name}”的这次更改。"
  },
  "preparations.self_change_more": {
   "en": "and {count} more changed places; the whole goal is in Settings under this preparation.",
@@ -13373,10 +13391,10 @@
    "zh": "其余 {remaining} 项提议不会通过这条消息接受。可以在对话中说“看看我的预约”来查看并接受。"
  },
  "preparations.self_change_outside": {
-  "en": "This run read outside content before changing its plan.",
-  "ko": "이 실행은 외부 내용을 읽은 뒤 계획을 바꿨어요.",
-  "ja": "この実行は外部の内容を読んでから計画を変更しました。",
-  "zh": "本次运行在阅读外部内容后更改了计划。"
+  "ko": "이 변경은 실행이 외부 내용을 읽은 뒤 한 거예요. 원하지 않았다면 {undo}를 누르거나 “{name}”의 이 변경을 되돌려 달라고 하세요.",
+  "en": "The run made this change after reading outside content. If you did not want it, use {undo} or ask Still to undo this change to “{name}”.",
+  "ja": "この変更は、実行が外部の内容を読んだ後に行ったものです。望まない場合は{undo}を押すか、「{name}」のこの変更を元に戻すよう頼んでください。",
+  "zh": "此更改是运行在阅读外部内容后做出的。如果不想要，请点击{undo}，或让 Still 撤销“{name}”的这次更改。"
  },
  "lines.entrusted": {
   "ko": "「{title}」을 {end}까지 맡을게요. 결제가 필요한 작업은 현재 자율 결제 설정을 따라요. 오늘 작업을 멈추려면 “{title} 멈춰”라고 해 주세요.",
