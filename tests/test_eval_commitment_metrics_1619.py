@@ -63,3 +63,10 @@ def test_a_call_unit_cap_event_marks_its_run_capped(tmp_path):
     db.execute("INSERT INTO tool_events VALUES ('j2', ?, 'admitted', '{}', ?)", (cm.CALL_CAP_TOOL, END - DAY))
     db.commit()
     assert cm.measure(path, end=END, days=2)['M5_uncapped_call_share'] == 0.5
+
+
+def test_uncached_input_is_one_convention_across_engines():
+    assert cm.uncached_input({'input_tokens': 1000, 'cached_input_tokens': 900}) == 100   # Codex CLI: includes cached
+    assert cm.uncached_input({'input_tokens': 4, 'cache_read_input_tokens': 900}) == 4    # Claude Code / ACP: net of cache
+    assert cm.uncached_input({'input_tokens': 5, 'cached_input_tokens': 9}) == 0
+    assert cm.uncached_input({}) == 0
