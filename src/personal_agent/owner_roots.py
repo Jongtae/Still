@@ -206,14 +206,19 @@ def acceptance_root(db, now, *, source_row, source_work, ends_at):
 
 
 def command_root(db, now, *, work_id, ends_at):
-    """The root of one owner-typed Work's command, one per Work: an existing one is returned unchanged.
+    """The root of one owner-typed Work's command, one per Work.
 
     The caller has established that the Work is the owner's own typed message and that the owner's own
-    words commanded the action (C17 case 3); this function decides nothing.
+    words commanded the action (C17 case 3), and ``ends_at`` is the end those words asked for (#1727,
+    ``Preparations.commanded_end``; None stands until the owner stops it).  An existing root is returned
+    with its end only ever narrowed to ``ends_at``, never widened: a later row of the same Work never
+    lengthens the command.
     """
-    found = db.execute('SELECT id FROM owner_roots WHERE kind=? AND via=? AND source_work=? AND source_row IS NULL '
+    found = db.execute('SELECT id,ends_at FROM owner_roots WHERE kind=? AND via=? AND source_work=? AND source_row IS NULL '
                        'ORDER BY created_at LIMIT 1', (KIND_COMMAND, VIA_TYPED, work_id)).fetchone()
     if found:
+        if ends_at is not None and (found['ends_at'] is None or ends_at < found['ends_at']):
+            db.execute('UPDATE owner_roots SET ends_at=? WHERE id=?', (ends_at, found['id']))
         return found['id']
     return _insert(db, now, kind=KIND_COMMAND, via=VIA_TYPED, source_work=work_id, ends_at=ends_at)
 
