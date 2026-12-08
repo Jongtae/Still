@@ -167,6 +167,8 @@ class QuickStore:
         self.secret_path = self.private/'connections.json'
         self.secret_lock_path = self.private/'connections.lock'
         self.secret_lock = _SECRET_STATE_LOCK
+        #: #1729: the current thread's shared read connection while a ``reading()`` scope is open.
+        self._reads = threading.local()
         self.memory_search_available = False
         self._adopt_wal()
         with self._schema_transaction() as db:
@@ -635,16 +637,41 @@ class QuickStore:
                   if not frame.filename.endswith(('quickstart_store.py', 'contextlib.py'))]
         return ' < '.join(f"{Path(frame.filename).name}:{frame.lineno} {frame.name}" for frame in reversed(frames[-3:]))
 
-    @contextmanager
-    def db(self):
-        started = time.monotonic()
-        conn = sqlite3.connect(self.path, timeout=10, factory=_StoreConnection)
+    def _connect(self, **options):
+        conn = sqlite3.connect(self.path, timeout=10, factory=_StoreConnection, **options)
         conn.row_factory = sqlite3.Row
         conn.create_function(
             'unicode_search_key', 1,
             lambda value: unicodedata.normalize('NFKC', str(value or '')).casefold(),
             deterministic=True,
         )
+        return conn
+
+    @contextmanager
+    def reading(self):
+        """#1729: one read connection for the ``config()`` reads of one view, on this thread.
+
+        A view such as the settings page reads ~150 config keys; a connection
+        each parses the schema again every time.  This is the per-request
+        connection pattern.  The connection is autocommit, so it holds no read
+        transaction between statements: each read sees the latest committed
+        value and no writer waits on it.  Writes keep their own connections.
+        """
+        if getattr(self._reads, 'conn', None) is not None:
+            yield
+            return
+        conn = self._connect(isolation_level=None)
+        self._reads.conn = conn
+        try:
+            yield
+        finally:
+            self._reads.conn = None
+            conn.close()
+
+    @contextmanager
+    def db(self):
+        started = time.monotonic()
+        conn = self._connect()
         try:
             with conn:
                 yield conn
@@ -730,6 +757,9 @@ class QuickStore:
 
     def config(self, key, default=None, *, db=None):
         if db is None:
+            shared = getattr(getattr(self, '_reads', None), 'conn', None)
+            if shared is not None:
+                return self.config(key, default, db=shared)
             with self.db() as connection:
                 return self.config(key, default, db=connection)
         row = db.execute('SELECT value FROM config WHERE key=?',(key,)).fetchone()
