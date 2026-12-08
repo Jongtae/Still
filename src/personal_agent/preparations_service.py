@@ -41,14 +41,29 @@ LINE_TASK_JUDGMENT = 'STILL_LINE_TASK_JUDGMENT'
 LINE_TASK_JUDGMENT_ZONE = timezone(timedelta(hours=9))
 
 
-def line_task_judgment_on(now, environ=None):
-    """Whether ``line_task_fact`` adds the line's task at ``now`` under the ``LINE_TASK_JUDGMENT`` switch."""
-    mode = str((os.environ if environ is None else environ).get(LINE_TASK_JUDGMENT) or 'off').strip().lower()
+#: #1688 (#1619 R6a): the live switch, with the same values, for routing a frequent commanded ``send`` row's runs
+#: through the ``when_needed`` notify judgment (``prep.frequent_send_row``).
+FREQUENT_NOTIFY_JUDGMENT = 'STILL_FREQUENT_NOTIFY_JUDGMENT'
+
+
+def switch_on(name, now, environ=None):
+    """Whether the live switch ``name`` is on at ``now``: ``on``, or ``alternate`` on an even KST date."""
+    mode = str((os.environ if environ is None else environ).get(name) or 'off').strip().lower()
     if mode == 'on':
         return True
     if mode == 'alternate':
         return datetime.fromtimestamp(now, LINE_TASK_JUDGMENT_ZONE).day % 2 == 0
     return False
+
+
+def line_task_judgment_on(now, environ=None):
+    """Whether ``line_task_fact`` adds the line's task at ``now`` under the ``LINE_TASK_JUDGMENT`` switch."""
+    return switch_on(LINE_TASK_JUDGMENT, now, environ)
+
+
+def frequent_notify_judgment_on(now, environ=None):
+    """Whether a frequent ``send`` row's run started at ``now`` goes through the notify judgment (#1688)."""
+    return switch_on(FREQUENT_NOTIFY_JUDGMENT, now, environ)
 
 
 #: #780: the daily plan's brief: a method for reading the day, never a topic.
@@ -870,7 +885,12 @@ class PreparationsService:
             return job
         channel = service.preparations.notice_channel(row)
         if channel == row['channel']:
-            return job  # An ordinary quiet/unpaired run was never held for a bundle.
+            # An ordinary quiet/unpaired run was never held for a bundle.  #1688: a run kept in Still for the notify
+            # judgment still asks the owner on its row's own surface.
+            with service.store.db() as db:
+                judged = prep.run_notify_judged(db, job.get('request_key'))
+            if not judged:
+                return job
         destination = self.notice_destination(channel)
         if not destination:
             return job
@@ -1144,19 +1164,26 @@ class PreparationsService:
                                 service.preparations.refuse_run(db,work_id,now,refusal)
                         if waiting:continue
                     # #719 and #797: settle a watch and queue any report in one transaction.
+                    judged=False
+                    if not when_needed and work_id:
+                        with service.store.db() as db:
+                            job=db.execute('SELECT request_key FROM jobs WHERE id=?',(work_id,)).fetchone()
+                            judged=bool(job) and prep.run_notify_judged(db,job['request_key'])
                     settled=service.preparations.settle(row,now,scrub=service.scrub_prepared_answer,decide=service.watch_judgment,
                                                      notify_to=(pairing.owner,surface.owner_generation(),surface.name) if paired else None,
                                                      waiting=lambda work:service.work_has_pending_resume(work,now),
-                                                     close=self.watch_window_closed)
+                                                     close=self.watch_window_closed,judged=judged)
                     if settled and when_needed and bundle_to is not None:
                         self.record_held_pairing(row,work_id,bundle_to,'settled',now)
                     if settled:LOG.info('preparation settled id=%s outcome=%s next=%s decision=%s',row['id'],settled['last_outcome'],
                                         settled['state'],settled.get('last_decision') if when_needed else '-')
                     continue
                 # #719: a when_needed run is kept in Still; only its notify decision reaches Telegram.
-                send=paired and not when_needed
+                # #1688: so is a frequent commanded send run while its switch is on (decided at start).
+                judged=not when_needed and prep.frequent_send_row(row) and frequent_notify_judgment_on(now)
+                send=paired and not when_needed and not judged
                 work_id=service.preparations.start(row,channel=pairing.channel if send else 'web',
-                                                chat_id=pairing.owner if send else None,now=now)
+                                                chat_id=pairing.owner if send else None,now=now,notify_judged=judged)
                 if work_id and bundle_to is not None:
                     self.record_held_pairing(row,work_id,bundle_to,'started',now)
                 if work_id:LOG.info('preparation started id=%s work=%s kind=%s',row['id'],work_id,row['kind'])

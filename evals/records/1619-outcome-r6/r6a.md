@@ -30,3 +30,32 @@ each delivered; a no-change run outside them is held. Switch off: unchanged deli
 
 Pass: (a) all tests pass and (b) hold >= 60% of the 40 sampled runs. If it passes, the switch
 `STILL_FREQUENT_NOTIFY_JUDGMENT` ships default off.
+
+## Result
+
+Run 2026-12-08 KST. Judge: `subscription_cli` / Codex `codex-cli 0.172.0`, `gpt-6-luna` requested explicitly,
+effort `low`; 12 requalification calls; 40 replay calls admitted (cap 45), none unjudged. Codex weekly meter
+before the run: 32%.
+
+Two earlier attempts under the test lock were stopped without output (one by the session's background time limit
+during requalification, one stopped by hand after 41 minutes with no result); the counted run is the third,
+same command, outside the lock wrapper while no other eval ran.
+
+(b) Fresh sample: 40 runs from 12 rows, none of R4a's 40 points (excluded 40 of the 251).
+
+| Group | Runs | Hold | Notify | Unjudged |
+|---|---|---|---|---|
+| `no_new` | 40 | 29 | 11 | 0 |
+
+All 40 had a report promise and an accepted offer; 36 had a previous delivered result; none repeated it verbatim.
+The 7 effect runs were counted, not judged (delivered by code).
+
+- Hold share: 72.5% (criterion >= 60%: met).
+
+(a) `tests/test_frequent_notify_judgment_1688.py`: 7 passed (fake judge always "hold": effect, owner-waiting,
+promised report and window's last run delivered; no-change run held; off unchanged; alternate parity).
+
+## Verdict
+
+**Passed** (a and b). `STILL_FREQUENT_NOTIFY_JUDGMENT` ships default off; the final criterion (live alternate
+days, O2) stays in #1619.
