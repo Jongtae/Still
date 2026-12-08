@@ -19,6 +19,8 @@ import time
 import uuid
 from pathlib import Path
 
+from .prompt_files import prompt
+
 #: The setting (a store config key).  Absent or false: off, the product path.
 SETTING = 'engine_session_mode'
 #: Store config prefix of one intent's session record.
@@ -185,9 +187,7 @@ def resume_prompt(context):
         prepared_section,
         surface_section,
     )
-    parts = ['# New wake of the same standing work\nThis is a new scheduled run of the work you set up earlier in '
-             'this session. Use the facts below; earlier turns of this session are your own history. Authority, '
-             'payment and budgets for this run are decided by Still for this run only.']
+    parts = [prompt('engine_session_resume')]
     for section in (current_context_section, prepared_section, brief_section, attachments_section, surface_section):
         rendered = section(context)
         if rendered:
