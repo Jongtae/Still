@@ -256,3 +256,75 @@ owned by another lane says so to the parent session instead of editing it.
   and lifts the refusal.
 - Check rows set up by Still's own work have no root, so a condition check cannot act under a standing delegation
   until slice 2.
+
+## Slice 2 result (#1709)
+
+**Setting a delegation.** A standing delegation names:
+
+- effect kinds;
+- optionally, capabilities (connected account or capability names);
+- optionally, a per-action amount limit;
+- an end.
+
+The owner creates one in one of two ways:
+
+- **Settings on this computer.** The local `/api/standing-delegations` endpoint, refused through a tunnel. Its
+  GET is the Settings read model: the delegations that stand now, the effect kinds, and the capability names
+  of the owner's connections.
+- **Exact confirmation of a Settings draft.** This is the `standing_delegations` category of the settings
+  orchestrator (`add`, `narrow`, `revoke`). It works as payment autonomy does (#662). An `add` or `narrow`
+  drafted in a Work must come from a Work the owner's own typed message started, and the owner-request judgment
+  must find that message asked for exactly this change. The owner then confirms the draft's digest. The draft is
+  bound to the delegation state the owner saw (`standing_revision`), so a delegation added, narrowed, revoked or
+  expired since then makes it stale. A `revoke` only removes authority, so it is a direct-request setting, like
+  turning payment autonomy off.
+
+No other code path writes a delegation. A static test checks that the only caller of the writers is the
+service setter.
+
+**Narrowing and revoking.**
+
+- Narrowing revokes the old root (`owner-narrowed`) and inserts the narrower scope as a new root in the same
+  transaction.
+- Effects and capabilities may only become a subset, the amount limit only lower, and the end only earlier and
+  still in the future. Anything else is `standing_widen`.
+- A ticket issued under the old root fails its dispatch recheck, because the ticket names its root.
+- Revoking applies at the next gate check in the same way.
+
+**What each gate caller passes.** The same capability and amount are passed at authorization, at dispatch and
+at the recheck, and the ticket records them (`scope`), so a dispatch with a different scope is refused.
+
+| Caller | Capability | Amount |
+|---|---|---|
+| `api_requests.py` | the API slot name | top-level numeric `amount` of the JSON body sent |
+| `code_run.py` (also condition checks) | the set name when exactly one set owns the host, else none | the same, from the request body |
+| `CheckApprovals` | the planned call's `connection` when the check has a plan | as `code_run` passes it |
+| connector call | `connector:<engine>\|<kind>\|<identity>` | top-level numeric `amount` of the call input |
+| browser steps | the page's site origin (scheme and host) | none |
+
+Amounts come only from what is actually sent (`owner_roots.action_amount`). An amount the AI declares, in a
+check plan, a label or a note, is never read. A delegation with an amount limit therefore covers no browser
+step and no request without a top-level `amount`. A delegation that names capabilities covers no action whose
+caller passes none. Both fail closed in `owner_roots.refusal`.
+
+**Still-initiated runs and checks.**
+
+- A look-back, daily-plan or line-account run, and any run with no row root, reaches the gate.
+- `scheduled_payment_refusal` reports `standing_required` only when no standing delegation covers the action.
+- A rootless proven condition check now gets `CheckApprovals`. This resolves Codex's answered finding on #1717 at
+  `condition_checks.py:880`. Its requests act only under a delegation that covers the effect kind (`code_run`),
+  the set name and any amount limit.
+- A rootless check's non-payment mutation still needs a row root.
+- The wake cap lets a rootless check keep running only while some delegation could cover a code run.
+- With payment autonomy off, nothing changes: every action needs per-action approval, and an unattended run
+  cannot ask for it.
+
+**Known limits.**
+
+- **Amount meaning.** The amount limit is compared with the action's own top-level `amount` field. An API that
+  carries money elsewhere, such as price times quantity, is not covered by an amount-limited delegation. An
+  API whose `amount` means a quantity is compared as written. The Settings help text says which field is
+  read.
+- **Capability names.** Capability names are the names Settings lists. A delegation naming a capability that is
+  later renamed or removed covers nothing.
+- **Browser amounts.** Browser steps carry no amount, so an amount-limited delegation never covers them.

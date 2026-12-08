@@ -15,6 +15,7 @@ The scope is generic over effect kinds (the payment gate's action names); code n
 provider or task (C16).  No model, no network.
 """
 import json
+import math
 import uuid
 
 KIND_COMMAND, KIND_STANDING = 'command', 'standing'
@@ -46,6 +47,40 @@ def effect_kind(action):
     """The effect kind of one payment-gate action name."""
     action = str(action or '')
     return 'browser' if action.startswith('browser_') else action
+
+
+def capability_name(value):
+    return (value.strip().casefold() or None) if isinstance(value, str) else None
+
+
+def finite_number(value):
+    if type(value) not in (int, float):
+        return False
+    try:
+        return math.isfinite(value)
+    except OverflowError:
+        return False
+
+
+def checkable_amount(value):
+    return finite_number(value) and value >= 0
+
+
+def action_amount(values):
+    """The amount one action carries, read from what is actually sent, or None (#1709).
+
+    Only a top-level numeric ``amount`` of the sent values (a connector call's input, or a JSON object request
+    body) counts.  Nothing an AI declares about the action (a plan, a label, a note) is read: an amount limit
+    is checked against the action itself or not at all, and an action without one is not covered by a
+    delegation that names a limit (``refusal`` fails closed).  Generic over actions (C16).
+    """
+    if isinstance(values, (str, bytes)):
+        try:
+            values = json.loads(values)
+        except (ValueError, RecursionError):
+            return None
+    amount = values.get('amount') if isinstance(values, dict) else None
+    return amount if checkable_amount(amount) else None
 
 
 def action_key(store, binding):
@@ -90,10 +125,10 @@ def refusal(root, now, kind, capability=None, amount=None):
         return 'root_ended'
     if root.get('effects') is not None and kind not in root['effects']:
         return 'effect_outside_root'
-    if root.get('capabilities') is not None and capability not in root['capabilities']:
+    if root.get('capabilities') is not None and capability_name(capability) not in root['capabilities']:
         return 'capability_outside_root'
     if root.get('amount_limit') is not None and (
-            not isinstance(amount, (int, float)) or isinstance(amount, bool) or amount > root['amount_limit']):
+            not checkable_amount(amount) or amount > root['amount_limit']):
         return 'amount_outside_root'
     return None
 
@@ -147,36 +182,34 @@ def restore_sourced(db, source_row, root_id, reasons):
 
 def validated_scope(body):
     """The scope of a new standing delegation from the Settings body, or RootRefusal."""
+    body = body if isinstance(body, dict) else {}
     effects = body.get('effects')
     if (not isinstance(effects, list) or not effects or len(effects) > len(EFFECT_KINDS)
             or any(item not in EFFECT_KINDS for item in effects)):
         raise RootRefusal('standing_effects')
     capabilities = body.get('capabilities')
-    if capabilities is not None and (not isinstance(capabilities, list) or not capabilities or len(capabilities) > 20
-                                     or any(not isinstance(item, str) or not item.strip() or len(item) > 200
-                                            for item in capabilities)):
-        raise RootRefusal('standing_capabilities')
+    if capabilities is not None:
+        if (not isinstance(capabilities, list) or not capabilities or len(capabilities) > 20
+                or any(not capability_name(item) or len(capability_name(item)) > 200 for item in capabilities)):
+            raise RootRefusal('standing_capabilities')
+        capabilities = sorted({capability_name(item) for item in capabilities})
     amount = body.get('amount_limit')
-    if amount is not None and (not isinstance(amount, (int, float)) or isinstance(amount, bool) or amount <= 0):
+    if amount is not None and (not checkable_amount(amount) or float(amount) > amount):
         raise RootRefusal('standing_amount')
-    if capabilities is not None or amount is not None:
-        # Slice 1: no gate caller passes an account or an amount yet, so such a delegation could never act.
-        # It is refused when set rather than listed as standing (slice 2 passes them and lifts this).
-        raise RootRefusal('standing_scope_unchecked')
     ends_at = body.get('ends_at')
-    if not isinstance(ends_at, (int, float)) or isinstance(ends_at, bool):
+    if not finite_number(ends_at) or float(ends_at) > ends_at:
         # No open-ended delegation: the owner says until when.
         raise RootRefusal('standing_end')
     note = body.get('note')
     if note is not None and (not isinstance(note, str) or len(note) > NOTE_MAX_CHARS):
         raise RootRefusal('standing_note')
-    return {'effects': effects, 'capabilities': capabilities, 'amount_limit': amount, 'ends_at': float(ends_at),
-            'note': note}
+    return {'effects': sorted(set(effects)), 'capabilities': capabilities,
+            'amount_limit': float(amount) if amount is not None else None, 'ends_at': float(ends_at), 'note': note}
 
 
 def set_standing(db, now, body):
     """A new owner standing delegation.  Only the local Settings path on this computer calls this."""
-    scope = validated_scope(body if isinstance(body, dict) else {})
+    scope = validated_scope(body)
     if scope['ends_at'] <= now:
         raise RootRefusal('standing_end')
     if db.execute('SELECT count(*) FROM owner_roots WHERE kind=? AND revoked_at IS NULL AND ends_at>?',
@@ -186,10 +219,43 @@ def set_standing(db, now, body):
 
 
 def revoke_standing(db, now, root_id):
+    if not isinstance(root_id, str):
+        raise RootRefusal('standing_not_found')
     changed = db.execute('UPDATE owner_roots SET revoked_at=?,revoked_reason=? WHERE id=? AND kind=? AND revoked_at IS NULL',
                          (now, 'owner-revoked', root_id, KIND_STANDING)).rowcount
     if not changed:
         raise RootRefusal('standing_not_found')
+
+
+def narrower_scope(root, now, body):
+    """Validate a partial edit against the currently active standing root."""
+    if not stands(root, now) or root['kind'] != KIND_STANDING:
+        raise RootRefusal('standing_not_found')
+    scope = validated_scope({**root, **body})
+    for key in ('effects', 'capabilities'):
+        if root[key] is not None and (scope[key] is None or not set(scope[key]) <= set(root[key])):
+            raise RootRefusal('standing_widen')
+    for key in ('amount_limit', 'ends_at'):
+        if root[key] is not None and (scope[key] is None or scope[key] > root[key]):
+            raise RootRefusal('standing_widen')
+    if scope['ends_at'] <= now:
+        raise RootRefusal('standing_end')
+    return scope
+
+
+def narrow_standing(db, now, root_id, body):
+    """Replace the active root in the caller's write transaction, invalidating its dispatch tickets."""
+    scope = narrower_scope(get(db, root_id), now, body)
+    db.execute('UPDATE owner_roots SET revoked_at=?, revoked_reason=? WHERE id=?', (now, 'owner-narrowed', root_id))
+    return _insert(db, now, kind=KIND_STANDING, via=VIA_SETTINGS, **scope)
+
+
+def standing_revision(db, now):
+    """Bind drafts across adds, revocations, replacements and expiry."""
+    counts = db.execute(
+        'SELECT count(*), count(revoked_at), count(CASE WHEN revoked_at IS NULL AND ends_at>? THEN 1 END) '
+        'FROM owner_roots WHERE kind=?', (now, KIND_STANDING)).fetchone()
+    return ':'.join(str(count) for count in counts)
 
 
 def standing(db, now):

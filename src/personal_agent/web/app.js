@@ -797,7 +797,7 @@ function routeFromLocation(){const item=itemRoute(location.hash);if(item)return 
  return {view,settings:SETTINGS_PANES.includes(parts[1])?parts[1]:'ai',taskTab:view==='tasks'&&parts[1]==='scheduled'?'scheduled':'recent'};}
 function navigate(view,settings,{replace=false,taskTab=''}={}){if(view==='item')return;const changed=view!==activeView||(view==='settings'&&settings&&settings!==activeSettings)||(view==='tasks'&&taskTab&&taskTab!==activeTaskTab);activeView=view;activeSettings=settings||activeSettings;if(view==='tasks'&&taskTab)activeTaskTab=taskTab;activeItem=null;const hash=viewHash();if(location.hash!==hash)history[replace?'replaceState':'pushState'](null,'',hash);renderNavigation();if(changed)window.scrollTo(0,0);viewShown();}
 function viewHash(){return '#'+activeView+(activeView==='settings'?'/'+activeSettings:activeTaskTab==='scheduled'?'/scheduled':'');}
-function viewShown(){if(activeView==='settings'&&activeSettings==='files')void loadFolderRequests();if(activeView==='settings'&&activeSettings==='privacy'){void loadOwnerProfile();void loadSavedMemory();}if(activeView==='tasks'&&activeTaskTab==='scheduled')void loadPreparations();if(activeView==='settings'&&activeSettings==='external')void loadGoogleRevocations();}
+function viewShown(){if(activeView==='settings'&&activeSettings==='files')void loadFolderRequests();if(activeView==='settings'&&activeSettings==='privacy'){void loadOwnerProfile();void loadSavedMemory();void loadStandingDelegations();}if(activeView==='tasks'&&activeTaskTab==='scheduled')void loadPreparations();if(activeView==='settings'&&activeSettings==='external')void loadGoogleRevocations();}
 // Opening one item is page state only: it reads that item and calls nothing else.
 function openItem(kind,id,{replace=false,from=null}={}){if(!ITEM_KINDS.includes(kind)||!id)return;if(from)itemReturn=from;activeView='item';if(activeItem?.kind!==kind||activeItem?.id!==id){itemState=null;itemDeletePending=false;memoryCandidateReview=null;setFeedback('item-feedback','');}activeItem={kind,id};const hash=itemHref(kind,id);if(location.hash!==hash)history[replace?'replaceState':'pushState'](null,'',hash);renderNavigation();renderItem();void loadItem();}
 function itemLink(kind,id,text,className='link-button'){const link=element('a',text,className);link.href=itemHref(kind,id);link.dataset.focusKey='item:'+kind+':'+id;link.onclick=event=>{if(event.metaKey||event.ctrlKey||event.shiftKey||event.altKey||event.button)return;event.preventDefault();openItem(kind,id,{from:{view:activeView,settings:activeSettings,scroll:window.scrollY}});};return link;}
@@ -2186,6 +2186,118 @@ async function savePaymentAutonomy(enabled){try{await api('/api/payment-autonomy
 $('payment-autonomy-enabled').onchange=event=>{const toggle=event.currentTarget;if(!toggle.checked){$('payment-autonomy-preview').hidden=true;return busy(toggle,()=>savePaymentAutonomy(false));}toggle.checked=false;$('payment-autonomy-summary').textContent=t(PAYMENT_AUTONOMY_RISK);$('payment-autonomy-preview').hidden=false;$('payment-autonomy-confirm').focus();};
 $('payment-autonomy-confirm').onclick=event=>busy(event.currentTarget,()=>savePaymentAutonomy(true));
 $('payment-autonomy-cancel').onclick=()=>{$('payment-autonomy-preview').hidden=true;$('payment-autonomy-enabled').focus();};
+
+Object.assign(I18N.en,{
+ '상시 위임':'Standing delegations',
+ '자율 결제가 켜져 있을 때 Still이 이 범위 안에서 주문·결제를 할 수 있습니다.':'When payment autonomy is on, Still can send orders and payments within these limits.',
+ '상시 위임 추가':'Add standing delegation','상시 위임 범위 줄이기':'Narrow standing delegation',
+ '동작 종류':'Action types','모든 연결':'All connections','금액 상한 (선택)':'Amount limit (optional)',
+ '종료 시각':'End time','메모 (선택)':'Note (optional)','위임 저장':'Save delegation',
+ 'API 요청':'API request','커넥터 호출':'Connector call','코드 실행':'Code run',
+ '연결 변경':'Connection write','연속 작업 동작':'Line action','브라우저 동작':'Browser action',
+ '연결 · {value}':'Connections · {value}','금액 상한 · {value}':'Amount limit · {value}',
+ '종료 · {value}':'Ends · {value}','범위 줄이기':'Narrow','철회':'Revoke',
+ '활성 상시 위임이 없습니다.':'No active standing delegations.',
+ '상시 위임을 철회했습니다.':'Standing delegation revoked.','상시 위임을 저장했습니다.':'Standing delegation saved.',
+ '동작과 연결 범위를 선택하세요.':'Choose the actions and connection scope.',
+});
+const standingEffects={
+ api_request:'API 요청',connector_call:'커넥터 호출',code_run:'코드 실행',
+ self_set_write:'연결 변경',line_action:'연속 작업 동작',browser:'브라우저 동작',
+};
+let standingData={},standingEdit=null,standingLoad=0;
+const standingForm=$('standing-delegation-form');
+function standingChoice(name,value,label,checked=false,disabled=false){
+ const input=element('input');
+ Object.assign(input,{type:'checkbox',name,value,checked,disabled});
+ const choice=element('label');
+ choice.append(input,document.createTextNode(label));
+ return choice;
+}
+function editStandingDelegation(row=null){
+ standingEdit=row;
+ const effectGroup=$('standing-effects');
+ effectGroup.querySelectorAll('label').forEach(label=>label.remove());
+ for(const kind of standingData.effect_kinds){
+  const selected=row?.effects.includes(kind)||false;
+  effectGroup.append(standingChoice('effects',kind,t(standingEffects[kind]||kind),selected,!!row&&!selected));
+ }
+ const any=$('standing-any-capability');
+ any.checked=!!row&&!row.capabilities;
+ any.disabled=!!row?.capabilities;
+ const names=row?.capabilities||standingData.capabilities||[];
+ $('standing-capabilities').replaceChildren(...names.map(name=>standingChoice('capabilities',name,name,!!row?.capabilities)));
+ $('standing-capabilities').hidden=any.checked;
+ const {amount_limit:amount,ends_at:end,note}=standingForm.elements;
+ amount.value=row?.amount_limit??'';
+ amount.required=row?.amount_limit!=null;
+ amount.max=row?.amount_limit??'';
+ note.value=row?.note||'';
+ const date=row?new Date(row.ends_at*1000):null;
+ const localEnd=date&&!Number.isNaN(date.valueOf())?new Date(date-date.getTimezoneOffset()*60000).toISOString().slice(0,19):'';
+ end.value=localEnd;
+ end.max=localEnd;
+ $('standing-delegation-summary').textContent=t(row?'상시 위임 범위 줄이기':'상시 위임 추가');
+ $('standing-delegation-editor').open=!!row;
+ if(row)$('standing-delegation-summary').focus();
+}
+function renderStandingDelegations(data){
+ standingData={effect_kinds:standingData.effect_kinds,capabilities:[],...data};
+ const rows=(data.delegations||[]).map(row=>{
+  const effects=row.effects.map(kind=>t(standingEffects[kind]||kind)).join(', ');
+  const facts=settingsLines([
+   t('연결 · {value}',{value:row.capabilities?.join(', ')||t('모든 연결')}),
+   t('금액 상한 · {value}',{value:row.amount_limit??t('제한 없음')}),
+   t('종료 · {value}',{value:new Date(row.ends_at*1000).toLocaleString(currentLanguage)}),
+   row.note,
+  ]);
+  return settingsRow(effects,facts,'','neutral',[
+   settingsAction(t('범위 줄이기'),()=>editStandingDelegation(row)),
+   settingsAction(t('철회'),event=>busy(event.currentTarget,()=>saveStandingDelegation({revoke:row.id})), 'destructive'),
+  ]);
+ });
+ $('standing-delegations-list').replaceChildren(...(rows.length?rows:[element('p',t('활성 상시 위임이 없습니다.'))]));
+ $('standing-delegation-editor').hidden=false;
+ editStandingDelegation();
+}
+async function loadStandingDelegations(){
+ const loading=++standingLoad;
+ try{
+  const data=await api('/api/standing-delegations');
+  if(loading!==standingLoad)return;
+  renderStandingDelegations(data);
+  setFeedback('standing-delegations-feedback','');
+ }catch(error){
+  if(loading!==standingLoad)return;
+  $('standing-delegations-list').replaceChildren();
+  $('standing-delegation-editor').hidden=true;
+  setError('standing-delegations-feedback',error);
+ }
+}
+async function saveStandingDelegation(body){
+ ++standingLoad;
+ try{
+  renderStandingDelegations(await api('/api/standing-delegations',body));
+  setFeedback('standing-delegations-feedback',t(body.revoke?'상시 위임을 철회했습니다.':'상시 위임을 저장했습니다.'));
+ }catch(error){setError('standing-delegations-feedback',error);}
+}
+$('standing-any-capability').onchange=event=>{$('standing-capabilities').hidden=event.currentTarget.checked;};
+$('standing-cancel').onclick=()=>{editStandingDelegation();$('standing-delegation-summary').focus();};
+standingForm.onsubmit=event=>{
+ event.preventDefault();
+ const fields=new FormData(standingForm);
+ const effects=fields.getAll('effects');
+ const capabilities=$('standing-any-capability').checked?null:fields.getAll('capabilities');
+ if(!effects.length||capabilities?.length===0){
+  setFeedback('standing-delegations-feedback',t('동작과 연결 범위를 선택하세요.'));
+  return;
+ }
+ const amount=fields.get('amount_limit');
+ const body={effects,capabilities,amount_limit:amount===''?null:Number(amount),
+             ends_at:new Date(fields.get('ends_at')).getTime()/1000,note:fields.get('note')};
+ if(standingEdit)body.narrow=standingEdit.id;
+ return busy($('standing-save'),()=>saveStandingDelegation(body));
+};
 // #799: the existing owner-model controls, alongside the report-time setting.
 let reportTimesDirty=false;
 function renderReportControls(status){

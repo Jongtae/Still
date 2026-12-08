@@ -544,7 +544,7 @@ SETTINGS_WEB_CHANGES={
     # #662: the read model shows on/off.
     '/api/write-allowances':(msg('write_allowances.label'),None),
     '/api/payment-autonomy':(msg('payment_autonomy.label'),None),
-    '/api/standing-delegations':(msg('payment_autonomy.label'),msg('quickstart_service.changed_verb')),
+    '/api/standing-delegations':(msg('owner_roots.standing_label'),msg('quickstart_service.changed_verb')),
     # #209: the read model does not list the hosts; the notice states the action only.
     '/api/intranet-destinations':(msg('quickstart.intranet_addresses'),msg('quickstart_service.changed_verb')),
     # #213: the read model does not show the token; the notice states the action only.
@@ -1000,6 +1000,9 @@ def make_handler(service, public_hosts=(), public_access_token=''):
                 if self.tunneled():return self.reply(403,{'error':msg('quickstart.local_device_required')})
                 return self.reply(200,service.google_revocations())
             if path=='/api/settings':return self.reply(200,service.conversation_settings_request({'operation':'read'}))
+            if path=='/api/standing-delegations':
+                if self.tunneled():return self.reply(400,{'error':msg('owner_roots.standing_local_only')})
+                return self.reply(200,service.standing_delegations(settings_view=True))
             if path=='/api/personal-knowledge':return self.reply(200,service.personal_knowledge_request({'query':parse_qs(parts.query).get('query',[''])[0]}, channel='local-companion'))
             if path=='/api/personal-space/memory-candidates':
                 return self.reply(200,service.memory_candidate_request({'operation':'list'}))
@@ -1257,9 +1260,8 @@ def make_handler(service, public_hosts=(), public_access_token=''):
                 if path=='/api/payment-autonomy':
                     if self.tunneled():return self.reply(400,{'error':msg('payment_autonomy.local_only')})
                     return self.reply(200,service.set_payment_autonomy(body))
-                # #1704: a standing delegation is set or revoked in Settings on this computer only.
                 if path=='/api/standing-delegations':
-                    if self.tunneled():return self.reply(400,{'error':msg('payment_autonomy.local_only')})
+                    if self.tunneled():return self.reply(400,{'error':msg('owner_roots.standing_local_only')})
                     try:return self.reply(200,service.set_standing_delegation(body))
                     except ValueError as exc:return self.reply(400,{'error':str(exc)})
                 # #208: work mode is switched in Settings on this computer only, never through a tunnel.

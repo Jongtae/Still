@@ -836,3 +836,8 @@ html:lang(ko){word-break:keep-all;overflow-wrap:break-word}
 .turn-compact-answer{font-size:var(--fs-2);color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .turn-fold{font-size:var(--fs-1)}
 @media(max-width:620px){.turn-compact{grid-template-columns:auto minmax(0,1fr)}.turn-compact-request{max-width:none}.turn-compact-answer{grid-column:1/-1}}
+
+#standing-delegation-form fieldset{min-width:0;border:1px solid var(--line);border-radius:var(--r-1);padding:8px 12px}
+#standing-effects,#standing-capabilities{display:flex;flex-wrap:wrap;gap:8px 16px}
+#standing-delegation-form fieldset label{display:inline-flex;align-items:center;gap:6px}
+#standing-delegation-form input[type=checkbox]{width:auto;margin:0}
