@@ -66,6 +66,22 @@ def test_a_run_woken_while_the_plan_holds_calls_is_told_to_act_when_switched_on(
     assert content.index(msg('checks.hit_act')) > content.index('condition met')
 
 
+def test_the_woken_runs_plan_reads_the_same_sentence_and_no_other_work_does(keyed):
+    c = keyed
+    row = prepared(c)
+    plan(c, row, {'calls': [CALL], 'expires': LATER})
+    run(c, stdout='condition met')
+    job = wake_job(c, row)
+    service = c.service.preparations_service
+    with patch.dict(os.environ, {SWITCH: 'on'}):
+        assert service.check_hit_fact(job) == msg('checks.hit_act')
+        # The owner's own Work and a run no check woke carry none.
+        assert service.check_hit_fact(c.store.job(current(c, row)['created_from'])) == ''
+        assert service.check_hit_fact({**job, 'request_key': prep.request_key(row['id'], 1.0)}) == ''
+    with patch.dict(os.environ, {SWITCH: 'off'}):
+        assert service.check_hit_fact(job) == ''
+
+
 def test_off_by_default_and_without_a_current_plan_the_woken_run_is_unchanged(keyed):
     c = keyed
     row = prepared(c)
@@ -140,6 +156,18 @@ class CheckCountsTests(_LineCase):
             note = service.plan_execute_note(row)
         self.assertIn(msg('lines.plan_execute_checks', targets=json.dumps([{**target, 'requests_sent': 1}])), note)
         self.assertNotIn(idle, note)
+
+    def test_the_plan_request_of_a_run_ends_with_the_check_hit_fact(self):
+        brief, _ = self.open_line()
+        [row] = self.work_rows(brief['line_id'])
+        self.run_line(row)
+        [run_job] = self.runs(row['id'])
+        run_job = self.store.job(run_job['id'])
+        with patch.object(self.service.preparations_service, 'check_hit_fact', lambda job: 'HIT'):
+            planned = self.service.work_orchestration(run_job, run_job['message'], [], {}, None)
+        self.assertTrue(planned.request.endswith(self.service.preparation_run_fact(run_job) + '\nHIT'))
+        planned = self.service.work_orchestration(run_job, run_job['message'], [], {}, None)
+        self.assertNotIn('HIT', planned.request)
 
     def test_off_the_check_list_is_as_before(self):
         row = self.line_check()

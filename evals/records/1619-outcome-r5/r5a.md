@@ -36,6 +36,14 @@ Pass: B directs acting on >= 60% of points and >= 30 pp over A.
 Final (live, after merge): alternate days, O1/O5 on on-days: woken runs with a current plan that make an effect
 attempt, compared with off-days. Engine: Claude.
 
+## Amendment before any model call (same day)
+
+A model-free rebuild of 2 points showed the plan call never reads the woken run's handoff: its request is the
+run's message plus the run fact (`work_orchestration`), and the handoff and the new sentence reach only the
+worker's own envelope (`preparation_history`). So the sentence is also added to the plan's request of a woken run
+(`check_hit_fact`, the way #1667's `line_task_fact` adds the line's task), under the same switch. Screen, points,
+arms, calls and pass criteria are unchanged; arm B's input is "input + the new sentence" for the plan as well.
+
 ## Result
 
 (to be filled after measurement)

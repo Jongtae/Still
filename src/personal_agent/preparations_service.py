@@ -3971,6 +3971,23 @@ class PreparationsService:
             return ''
         return msg('checks.hit_act')
 
+    def check_hit_fact(self, job):
+        """#1692: ``check_hit_note`` for the plan of a run its check woke ('' for any other Work).
+
+        The plan reads the run's request, not the check's handoff the worker reads, so a woken run's plan is
+        told the same sentence, as ``line_task_fact`` tells it the line's task.
+        """
+        preparation_id=prep.preparation_of(job.get('request_key'))
+        if not preparation_id or job.get('model')=='preparation':return ''
+        try:
+            if not check_hit_act_on(self.service.preparations.clock()):return ''
+            if checks.handoff_event(self.service.store,job) is None:return ''
+            row=self.service.preparations.get(preparation_id)
+        except Exception:
+            LOG.info('check hit fact unavailable job=%s',job.get('id'))
+            return ''
+        return self.check_hit_note(row)
+
     def current_line_text(self, brief):
         service=self.service
         day=service.preparations.budget_day(service.preparations.clock())
