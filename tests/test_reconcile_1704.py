@@ -57,6 +57,10 @@ def test_repeated_works_about_one_command_do_not_grow_parallel_active_rows(case)
         result, row = follow(c, owner(c, 'How is it going? Keep watching it', f'again-{turn}'), line,
                              goal=f'Check the held position (turn {turn}); sell on the stop-loss rule')
         assert row['root_id'] == first['root_id']  # derived work of the same command
+        # Preflight P1: the revision keeps the target's provenance (#821 sign-in, owner-accepted), never a later end.
+        assert (row['accepted_by'], row['accepted_from']) == (first['accepted_by'], first['accepted_from'])
+        assert first['standing_end'] is None or (row['standing_end'] is not None
+                                                 and row['standing_end'] <= first['standing_end'])
         assert result['revised']['preparation_id'] == kept['id']
         assert c.preps.get(kept['id'])['state'] == prep.STATE_CANCELLED
         assert kept['id'] not in {other['preparation_id'] for other in result.get('still_active', [])}
@@ -301,3 +305,58 @@ def test_a_store_migrated_by_slice_1_gets_the_replaced_tops_pieces_back(case):
     assert c.preps.get(piece)['root_id'] == new_root
     assert c.service.row_standing_refusal(c.preps.get(piece)) is None
     assert c.preps.get(plain)['root_id'] == old_root  # only the chain's pieces follow; nothing else gains a root
+
+
+def test_with_several_rows_of_one_shape_the_worker_names_the_one_it_changes(case):
+    """Preflight P1: a later Work about the stop-loss never cancels the take-profit watch by guess."""
+    c = case
+    judges(c, request=False, commanded=True)
+    line = open_line(c)
+    job = owner(c, COMMAND, 'two-rules')
+    _r, stop = follow(c, job, line, goal='Stop-loss: sell if down 3%')
+    _r, take = follow(c, job, line, goal='Take-profit: sell if up 5%')
+    judges(c, request=False, commanded=False)
+    later = owner(c, 'Tighten the stop-loss to 2%', 'tighten')
+    with pytest.raises(ToolError) as refused:
+        follow(c, later, line, goal='Stop-loss: sell if down 2%')
+    assert refused.value.code == 'reconcile_ambiguous'
+    assert stop['id'] in str(refused.value) and take['id'] in str(refused.value)
+    assert {row['id'] for row in active(c, line)} == {stop['id'], take['id']}  # nothing changed
+    result, tightened = follow(c, later, line, goal='Stop-loss: sell if down 2%', replaces=stop['id'])
+    assert result['replaced']['preparation_id'] == stop['id']
+    assert {row['id'] for row in active(c, line)} == {take['id'], tightened['id']}
+    result, trailing = follow(c, owner(c, 'Add a trailing stop as well', 'trail'), line,
+                              goal='Trailing stop: sell 2% under the high', replaces='none')
+    assert 'revised' not in result and 'replaced' not in result
+    assert {row['id'] for row in active(c, line)} == {take['id'], tightened['id'], trailing['id']}
+
+
+def test_migration_follows_a_replacement_chain_to_the_row_that_stands(case):
+    """Preflight P2: A replaced by B, B by C: A's pieces stand under C's root, as at runtime."""
+    import json
+    c = case
+    line = open_line(c)
+
+    def legacy(key, accepted_by, state=prep.STATE_SCHEDULED, **extra):
+        row = c.preps.create(kind=prep.KIND_PREPARE, goal=f'Goal {key}', due_at=c.clock[0] + 120, timezone='UTC',
+                             recurrence=None, channel='web', created_from=c.owner, state=prep.STATE_PROPOSED,
+                             line_id=line)
+        values = {'accepted_by': accepted_by, 'state': state, 'root_id': None, **extra}
+        with c.store.db() as db:
+            db.execute(f"UPDATE preparations SET {','.join(k + '=?' for k in values)} WHERE id=?",
+                       (*values.values(), row['id']))
+        return row['id']
+
+    a = legacy('a', prep.ACCEPTED_OWNER_BUTTON, state=prep.STATE_CANCELLED)
+    b = legacy('b', prep.ACCEPTED_OWNER_BUTTON, state=prep.STATE_CANCELLED)
+    last = legacy('c', prep.ACCEPTED_OWNER_BUTTON)
+    piece = legacy('piece', prep.ACCEPTED_LINE_PIECE_OWNER, piece_of=prep.request_key(a, 1))
+    with c.store.db() as db:
+        for old, new in ((a, b), (b, last)):
+            db.execute('INSERT INTO tool_events(job_id,tool,status,detail,created) VALUES (?,?,?,?,?)',
+                       (new, 'preparation_lineage', 'replaced', json.dumps({'replaces': old}), c.clock[0]))
+        db.execute('DELETE FROM owner_roots')
+        db.execute('DELETE FROM config WHERE key=?', (prep.ROOTS_MIGRATION,))
+        prep.migrate_roots(db, now=c.clock[0])
+    assert c.preps.get(piece)['root_id'] == c.preps.get(last)['root_id']
+    assert c.service.row_standing_refusal(c.preps.get(piece)) is None

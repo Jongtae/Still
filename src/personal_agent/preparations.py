@@ -374,10 +374,14 @@ def _migrate_replaced_tops(db):
         return
     for revoked in db.execute("SELECT id,source_row FROM owner_roots WHERE revoked_reason='migrated-cancelled' "
                               'AND source_row IS NOT NULL').fetchall():
-        found = db.execute("SELECT job_id FROM tool_events WHERE tool='preparation_lineage' AND status='replaced' "
-                           "AND json_extract(detail,'$.replaces')=? ORDER BY created DESC, id DESC LIMIT 1",
-                           (revoked['source_row'],)).fetchone()
-        after = db.execute('SELECT * FROM preparations WHERE id=?', (found['job_id'],)).fetchone() if found else None
+        # Follow the replacement chain (A replaced by B, B by C) to the row that stands now.
+        after, seen = {'id': revoked['source_row'], 'state': STATE_CANCELLED}, set()
+        while after and after['state'] == STATE_CANCELLED and after['id'] not in seen:
+            seen.add(after['id'])
+            found = db.execute("SELECT job_id FROM tool_events WHERE tool='preparation_lineage' AND status='replaced' "
+                               "AND json_extract(detail,'$.replaces')=? ORDER BY created DESC, id DESC LIMIT 1",
+                               (after['id'],)).fetchone()
+            after = db.execute('SELECT * FROM preparations WHERE id=?', (found['job_id'],)).fetchone() if found else None
         if not (after and after['root_id'] and after['state'] in ACTIVE_STATES and after['accepted_by'] in OWNER_ACCEPTED
                 and after['origin'] not in STILL_SET_ORIGINS):
             continue
@@ -441,14 +445,18 @@ def migrate_roots(db, now=None):
     def successor(row):
         # #1710: a replacement moved the replaced row's acceptance to the row that took its place
         # (``cancel(..., successor=)``), so the pieces of a replaced chain top keep standing at runtime.
-        # Migration does the same: the replaced row shares its successor's root while that successor stands.
-        if row['state'] != STATE_CANCELLED:
-            return None
-        found = db.execute("SELECT job_id FROM tool_events WHERE tool='preparation_lineage' AND status='replaced' "
-                           "AND json_extract(detail,'$.replaces')=? ORDER BY created DESC, id DESC LIMIT 1",
-                           (row['id'],)).fetchone()
-        after = rows.get(found['job_id']) if found else None
-        return after if accepted(after) and after['state'] in ACTIVE_STATES else None
+        # Migration does the same: the replaced row shares the root of the active row at the end of its
+        # replacement chain (A replaced by B, B by C), while that row stands.
+        seen = set()
+        while row and row['state'] == STATE_CANCELLED and row['id'] not in seen:
+            seen.add(row['id'])
+            found = db.execute("SELECT job_id FROM tool_events WHERE tool='preparation_lineage' AND status='replaced' "
+                               "AND json_extract(detail,'$.replaces')=? ORDER BY created DESC, id DESC LIMIT 1",
+                               (row['id'],)).fetchone()
+            row = rows.get(found['job_id']) if found else None
+            if accepted(row) and row['state'] in ACTIVE_STATES:
+                return row
+        return None
 
     def root_of(row):
         if row['id'] not in roots and successor(row) is not None:
@@ -610,6 +618,7 @@ REFUSALS = {
     'standing_window': msg('preparations.resume_followup_today'),
     # #1710: one active periodic account per line.
     'reconcile_account_exists': msg('preparations.reconcile_account_exists'),
+    'reconcile_ambiguous': msg('preparations.reconcile_ambiguous'),
 }
 
 
@@ -2338,16 +2347,29 @@ class Preparations:
                 # recurrence rule (a window by its cadence) and check shape (a check by its hosts).  The same
                 # Work can set up several rows, a running row cannot replace itself by scheduling, and the row
                 # the owner accepted (the root's source) is the command itself, never derived work.
-                revision = db.execute(
-                    'SELECT id FROM preparations WHERE root_id=? AND line_id=? AND kind=? AND origin IS NULL '
+                candidates = db.execute(
+                    'SELECT * FROM preparations WHERE root_id=? AND line_id=? AND kind=? AND origin IS NULL '
                     'AND state IN (?,?,?) AND recurrence IS ? AND every_seconds IS ? AND (check_spec IS NULL)=? '
                     "AND json_extract(check_spec,'$.arguments.hosts') IS json_extract(?,'$.arguments.hosts') "
                     'AND created_from IS NOT ? AND (state!=? OR last_run_job_id IS NOT ?) '
                     'AND id IS NOT (SELECT source_row FROM owner_roots WHERE id=?) '
-                    'ORDER BY updated_at DESC, rowid DESC LIMIT 1',
+                    'ORDER BY created_at, rowid',
                     (row['root_id'], line_id, kind, STATE_SCHEDULED, STATE_PAUSED, STATE_RUNNING, recurrence,
                      every_seconds, check_spec is None, check_spec, created_from, STATE_RUNNING, created_from,
-                     row['root_id'])).fetchone()
+                     row['root_id'])).fetchall()
+                if len(candidates) > 1:
+                    # Several rows of this shape (say a stop-loss and a take-profit watch): which one this work
+                    # changes is not guessed.  The worker names it with ``replaces``, or ``replaces: none`` adds.
+                    raise not_run(PreparationRefusal('reconcile_ambiguous', ', '.join(
+                        f"{other['id']} ({owner_title(dict(other))!r})" for other in candidates)))
+                revision = dict(candidates[0]) if candidates else None
+                if revision is not None:
+                    # The revision is the same derived work: it keeps the provenance the target had (as an
+                    # explicit replacement does, #1416) and never a later standing end than the target's.
+                    row.update(accepted_by=revision['accepted_by'], accepted_from=revision['accepted_from'])
+                    if revision['standing_end'] is not None:
+                        row['standing_end'] = (revision['standing_end'] if standing_end is None
+                                               else min(standing_end, revision['standing_end']))
             if revision is None:
                 active = db.execute('SELECT count(*) FROM preparations WHERE state IN (?,?,?,?)', ACTIVE_STATES).fetchone()[0]
                 if origin == ORIGIN_DREAM or accepted_by == ACCEPTED_DREAM:

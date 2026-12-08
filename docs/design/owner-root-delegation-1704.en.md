@@ -239,6 +239,12 @@ owner object. It runs in `Preparations.create`, inside the transaction that woul
   follow-ups do not reconcile. The old row is cancelled with the new one as its successor, which moves an acceptance source the same way
   an explicit `replaces` does. A `preparation_lineage` record keeps the link. The tool result names the old row
   under `revised`, and it is left out of `still_active`.
+- **The revision is the same work.** It keeps the target's `accepted_by` and `accepted_from`, as an explicit
+  replacement does (#1416), and never a later standing end than the target's.
+- **Several candidates are not guessed.** When more than one active row of that root, line and shape could be
+  meant (a stop-loss and a take-profit watch, say), the schedule is refused with `reconcile_ambiguous`, which lists
+  the candidates. The worker names the one it changes with `replaces`, or passes `replaces: none` to add new
+  work alongside.
 - **One Work may set up several rows.** Rows set up by the same Work stand side by side, as before. An explicit
   `replaces` keeps its own path.
 - **A dependent never replaces the owner's accepted row.** The row an acceptance root is sourced at is the command
@@ -260,8 +266,8 @@ owner object. It runs in `Preparations.create`, inside the transaction that woul
   guard refuses the same action again under the same root.
 
 - **Migration follows replacements.** At runtime a replacement moves the acceptance to the row that took its
-  place. `migrate_roots` now does the same: a cancelled row whose `preparation_lineage` record shows an active
-  owner-accepted successor shares that successor's root, so the pieces of a replaced chain top keep standing. This
+  place. `migrate_roots` now does the same: a cancelled row whose `preparation_lineage` records lead, through any
+  number of replacements, to an active owner-accepted row shares that row's root, so the pieces of a replaced chain top keep standing. This
   was a finding of the slice-1 review. A store that already ran the slice-1 migration is repaired once
   (`preparations_replaced_tops_1710`). The active pieces under a root that migration revoked as
   `migrated-cancelled` move to the root of the active owner-accepted row that replaced their top.

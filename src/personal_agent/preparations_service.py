@@ -301,6 +301,9 @@ class PreparationsService:
         service=self.service
         def schedule(args):
             if args.get('line'):args={**args,'line':el.line_id_of(args['line'])}
+            # #1710: ``replaces: none`` adds work alongside the command's rows instead of revising one of them.
+            alongside=args.get('replaces')=='none'
+            if alongside:args={**args,'replaces':None}
             # #780: the daily plan's own run sets up reading-and-reporting work; what it sets up never
             # pays (``SELF_SET``) and cannot schedule in turn, so one misled plan run stays bounded.
             planning=self.day_plan_run(job) and self.day_plan_on()
@@ -534,7 +537,7 @@ class PreparationsService:
                                                  requested_until=fields['requested_until'],check=spec,db=db,replaces=replaces,
                                                  standing_end=standing_end,root_id=root,
                                                  # #1710: a later owner-typed Work about the same command revises its rows.
-                                                 reconcile=bool(service.owner_typed_work(job) and not planning))
+                                                 reconcile=bool(service.owner_typed_work(job) and not planning and not alongside))
                     # #574: another Work's identical proposal is this one; the owner's own Work accepts it.
                     already=bool(row.get('already_proposed'))
                     if already and accepted:

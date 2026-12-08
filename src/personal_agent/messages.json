@@ -11230,6 +11230,12 @@
   "ja": "同じ指示で任された仕事の、まだ始まっていない回を更新しました。",
   "zh": "已更新同一指令下此受托事项中尚未开始的步骤。"
  },
+ "preparations.reconcile_ambiguous": {
+  "ko": "이 명령과 맡은 일에는 같은 모양의 일정이 여럿 있어 어느 것을 바꾸는지 정하지 않았어요. 바꿀 일정을 replaces로 지정하거나, 따로 추가하려면 replaces: none으로 다시 호출하세요. 후보:",
+  "en": "This command and line have several rows of this shape, so which one this work changes was not guessed. Call again with replaces naming the row it changes, or replaces: none to add it alongside. Candidates:",
+  "ja": "この指示と仕事には同じ形の予定が複数あるため、どれを変えるかは決めていません。変える予定を replaces で指定するか、別に追加するなら replaces: none で呼び直してください。候補:",
+  "zh": "此指令和受托事项下有多个同类安排，因此没有猜测要更改哪一个。请用 replaces 指定要更改的安排，或用 replaces: none 另行添加后重新调用。候选:"
+ },
  "preparations.reconcile_account_exists": {
   "ko": "이 맡은 일에는 이미 진행 중인 정기 보고가 있어요.",
   "en": "This line already has an active periodic account.",
