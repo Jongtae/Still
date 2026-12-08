@@ -576,7 +576,10 @@ class TestLineHandoff(_PieceCase):
             assert self.service.run_one()
         expected = '\n\n'.join((mandate, *corrections))
         assert judged_goals == [expected]
-        assert planned.request == expected + '\n\n' + self.service.preparation_run_fact(parent)
+        # #1667: a run of a line's row is also judged against the line's task.
+        task = self.service.preparations_service.line_task_fact(parent)
+        assert planned.request == (expected + '\n\n' + self.service.preparation_run_fact(parent)
+                                   + ('\n' + task if task else ''))
         assert wire.sent == ['open', 'close', 'state']
 
     def test_line_worker_schedules_the_remaining_piece(self):

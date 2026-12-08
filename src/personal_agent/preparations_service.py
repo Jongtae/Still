@@ -1256,6 +1256,24 @@ class PreparationsService:
             LOG.info('preparation run fact unavailable job=%s',job.get('id'))
             return msg('preparations.run_fact')+'\n'+msg('preparations.own_limits')
 
+    def line_task_fact(self, job):
+        """#1667: the task the owner gave a line, for the judgment of a run of one of the line's rows.
+
+        The worker reads the line's whole brief (``line_run_input``); the judgment read only the row's own
+        goal, so a run that left the line's task unpursued was judged by its check alone. '' for a Work no
+        line row started, for the line's account (#1544) and when the brief cannot be read.
+        """
+        preparation_id=prep.preparation_of(job.get('request_key'))
+        if not preparation_id or job.get('model')=='preparation':return ''
+        try:
+            row=self.service.preparations.get(preparation_id)
+            if not row or not row.get('line_id') or row.get('origin')==prep.ORIGIN_LINE_ACCOUNT:return ''
+            brief=self.service.lines.current(row['line_id'])
+        except Exception:
+            LOG.info('line task fact unavailable job=%s',job.get('id'))
+            return ''
+        return msg('lines.judged_task',task=brief['task']) if brief and brief.get('task') else ''
+
     @staticmethod
     def run_following(row, now=None):
         """The slot after the run at ``row['due_at']``, by the scheduler's own slot functions, or None.
