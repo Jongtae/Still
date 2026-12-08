@@ -861,9 +861,11 @@ class ConditionChecks:
         failure_reason = None
         # #1597: what the attempts run again for a temporary failure let out, counted once each.
         earlier_hosts, earlier_requests, started = set(), {}, self.preparations.clock()
+        held = None
         try:
             for tried in range(TRANSIENT_RETRIES + 1):
                 result = runner.run(args, seconds=spec['every_seconds'])
+                held = result.get('refused_effects')
                 self._record_rehearsed(record_id, result.get('refused_effects'))
                 wait = self._retry_wait(result, runner, approvals, tried, started, spec['every_seconds'])
                 if wait is None:
@@ -909,7 +911,10 @@ class ConditionChecks:
         finally:
             dispatched = approvals.publish_dispatch_notices(runner) if approvals else []
 
-        if plan_needs_update(getattr(runner, 'plan', {}), self.preparations.clock()):
+        # #1663: an expired plan holds every call (``check_plan_held``), so it is renewed when the check has
+        # something to act on - output, a failure or a call the plan held - not on its own: a quiet run stays
+        # quiet, and the note goes with the next real wake instead of spending the day's wakes on it.
+        if plan_needs_update(getattr(runner, 'plan', {}), self.preparations.clock()) and (kind != 'quiet' or held):
             output = '\n'.join(part for part in (output, msg('checks.plan_refresh')) if part)
             if kind == 'quiet':
                 kind = 'hit'
