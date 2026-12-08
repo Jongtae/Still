@@ -8,9 +8,10 @@ The existing preparations.Preparations store retains persistence ownership.
 """
 
 import json
+import os
 import uuid
 from contextlib import contextmanager, nullcontext
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
 
 from . import entrusted_lines as el
 from . import condition_checks as checks
@@ -31,6 +32,23 @@ from .procedures import digest as source_digest
 from .quickstart_service import (LOG, PREPARATION_CONVERSATION_CHARS,
                                  PREPARATION_CONVERSATION_TURNS, PREPARED_IDS_PREFIX,
                                  UNATTENDED_APPROVAL_TEXT, prepared_ids)
+
+
+#: #1667 (#1619 round 1, R1a): the live switch for ``line_task_fact``, read at call time from this environment
+#: variable: ``off`` (default, and any other value), ``on``, or ``alternate`` (on when the KST date of the
+#: run's clock, the preparations clock, is even), so on-days and off-days can be compared live.
+LINE_TASK_JUDGMENT = 'STILL_LINE_TASK_JUDGMENT'
+LINE_TASK_JUDGMENT_ZONE = timezone(timedelta(hours=9))
+
+
+def line_task_judgment_on(now, environ=None):
+    """Whether ``line_task_fact`` adds the line's task at ``now`` under the ``LINE_TASK_JUDGMENT`` switch."""
+    mode = str((os.environ if environ is None else environ).get(LINE_TASK_JUDGMENT) or 'off').strip().lower()
+    if mode == 'on':
+        return True
+    if mode == 'alternate':
+        return datetime.fromtimestamp(now, LINE_TASK_JUDGMENT_ZONE).day % 2 == 0
+    return False
 
 
 #: #780: the daily plan's brief: a method for reading the day, never a topic.
@@ -1261,11 +1279,14 @@ class PreparationsService:
 
         The worker reads the line's whole brief (``line_run_input``); the judgment read only the row's own
         goal, so a run that left the line's task unpursued was judged by its check alone. '' for a Work no
-        line row started, for the line's account (#1544) and when the brief cannot be read.
+        line row started, for the line's account (#1544), when the brief cannot be read and while the
+        ``LINE_TASK_JUDGMENT`` switch is off at the preparations clock's time.
         """
         preparation_id=prep.preparation_of(job.get('request_key'))
         if not preparation_id or job.get('model')=='preparation':return ''
         try:
+            # Off by default: only the ``LINE_TASK_JUDGMENT`` switch turns this fact on (#1619 R1a).
+            if not line_task_judgment_on(self.service.preparations.clock()):return ''
             row=self.service.preparations.get(preparation_id)
             if not row or not row.get('line_id') or row.get('origin')==prep.ORIGIN_LINE_ACCOUNT:return ''
             brief=self.service.lines.current(row['line_id'])
