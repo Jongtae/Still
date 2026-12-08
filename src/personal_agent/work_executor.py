@@ -1446,9 +1446,11 @@ class WorkExecutor:
         def cli_context(native):
             # #804, #820: every attempt carries the conversation, the profile, the current
             # context and the prepared answers; the plan's notes (``brief``) only add to them.
+            # #1649: the methods the plan chose lead the catalogue, marked, and a cut keeps them.
+            chosen=cli_skills.chosen(getattr(run.attempt,'skills',())) if cli_skills is not None else ()
             sections={'current_context':run.section_values['current_context'],'profile':run.section_values['profile'],
                       'prepared':run.section_values['prepared'],'brief':run.brief,
-                      'skills':cli_skills.catalogue_text() if cli_skills is not None else None}
+                      'skills':cli_skills.catalogue_text(chosen) if cli_skills is not None else None}
             def build(sections):
                 context=turn_context([*run.history[:-1],{'role':'user','content':current_request}],'cli',
                                      native_search=native,work_budget=run.work_budget,**sections,
@@ -1463,7 +1465,7 @@ class WorkExecutor:
             if len(sent_text.encode())>MAX_PROMPT_BYTES:
                 # #217 review: the fixed sections alone can pass the limit; cut the least needed
                 # tails first (the profile last) rather than drop them all below.
-                sections,cut=cut_to_fit(sections,len(sent_text.encode())-MAX_PROMPT_BYTES)
+                sections,cut=cut_to_fit(sections,len(sent_text.encode())-MAX_PROMPT_BYTES,keep={'skills':len(chosen)})
                 context,sent_text=build(sections)
                 context['cut_to_fit']=cut
             prompt_text=sent_text if run.subscription['id']=='codex' and not isolated else render_turn_prompt(context)
@@ -1900,7 +1902,8 @@ class WorkExecutor:
                                  current_context=run.section_values['current_context'],
                                  profile=run.section_values['profile'],
                                  prepared=run.section_values['prepared'],brief=run.brief,
-                                 skills=run.skill_binding.catalogue_text() if run.skill_binding is not None else None,
+                                 skills=(run.skill_binding.catalogue_text(getattr(run.attempt,'skills',()))
+                                         if run.skill_binding is not None else None),
                                  # #997: what this request carries besides its words, as a fact.
                                  attachments=attachment_facts(images=len(run.image_inputs)),
                                  # #1380, #375: where the owner is writing from, as a fact of the Work's channel.

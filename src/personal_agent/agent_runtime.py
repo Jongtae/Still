@@ -6267,7 +6267,7 @@ def utf8_prefix(text,limit):
  """Return the longest prefix fitting within the UTF-8 byte limit."""
  return text.encode()[:max(0,limit)].decode(errors='ignore')
 
-def cut_to_fit(sections,overflow):
+def cut_to_fit(sections,overflow,keep=None):
  """``(sections, cut)``: ``sections`` with at least ``overflow`` UTF-8 bytes removed from the optional sections.
 
  Sections are cut in ``CUT_TO_FIT_ORDER``, whole lines from the end, each
@@ -6275,15 +6275,21 @@ def cut_to_fit(sections,overflow):
  fits), so a long fixed brief loses its least needed tail instead of every
  section at once (the bare-request fallback).  ``cut`` names the sections
  cut, for the turn record.
+
+ ``keep`` (#1649) maps a section to how many of its leading lines are never
+ cut: the catalogue entries the plan chose for this message lead the skills
+ section, so a cut removes the rest of the catalogue and keeps them.  What a
+ kept prefix cannot give up is cut from the next sections instead.
  """
- sections=dict(sections);cut=[]
+ sections=dict(sections);cut=[];keep=keep or {}
  for name in CUT_TO_FIT_ORDER:
   if overflow<=0:break
   text=str(sections.get(name) or '')
   if not text:continue
-  size=len(text.encode());keep=size-overflow-len(CUT_TO_FIT_MARKER.encode())-1
-  lines=text.split('\n')
-  while lines and len('\n'.join(lines).encode())>keep:lines.pop()
+  size=len(text.encode());room=size-overflow-len(CUT_TO_FIT_MARKER.encode())-1
+  lines=text.split('\n');floor=max(0,int(keep.get(name) or 0))
+  if len(lines)<=floor:continue
+  while len(lines)>floor and len('\n'.join(lines).encode())>room:lines.pop()
   shorter='\n'.join(lines+[CUT_TO_FIT_MARKER]) if lines else ''
   overflow-=size-len(shorter.encode());sections[name]=shorter;cut.append(name)
  return sections,cut
