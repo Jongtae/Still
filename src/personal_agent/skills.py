@@ -1059,6 +1059,15 @@ class SkillBinding:
             elif evidence.get('skill'):
                 loads.add(evidence.get('skill'))
             entry = self.entries.get(evidence.get('skill'))
+            if entry is not None and entry.get('reference') and entry['digest'] != evidence.get('digest'):
+                # #1696 review: this Work fell back to the installed revision when the pinned update
+                # could not be fetched; a rebuilt binding (host, restarted bridge, another route)
+                # keeps that revision while it is installed, so the Work never switches methods midway.
+                earlier = next((item for item in self.library.loadable()
+                                if (item['skill'], item['digest']) == (entry['skill'], evidence.get('digest'))
+                                and not item.get('reference')), None)
+                if earlier is not None:
+                    self.entries[entry['skill']] = entry = earlier
             if entry is not None and entry['digest'] == evidence.get('digest'):
                 # #32: a header read is remembered as screened; it never unlocks resources.
                 if evidence.get('part') == 'header':

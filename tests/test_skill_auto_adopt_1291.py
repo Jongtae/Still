@@ -273,6 +273,27 @@ class AutoAdopt(_Case):
         pinned = SkillBinding.from_refs(self.library, [f"{SKILL}@{tree_digest(PINNED)}"])
         self.assertTrue(pinned.entries[SKILL].get('reference'))
 
+    def test_a_fallback_load_survives_a_rebuilt_binding_of_the_same_work(self):
+        # #1696 review: the host and a restarted bridge rebuild the pinned ref; the Work's recorded
+        # fallback load restores the installed revision, so its resources stay open and a reload
+        # after the source is back never switches the running Work to the newer method.
+        self.install_older()
+        refs = self.library.binding().refs()
+        self.github.offline = True
+        bridge = SkillBinding.from_refs(self.library, refs)
+        loaded = self.caps(bridge).execute('skill_load', {'skill': SKILL})
+        with self.store.db() as db:
+            db.execute('INSERT INTO tool_events(job_id,tool,status,detail,created) VALUES (?,?,?,?,0)',
+                       (self.job['id'], 'skill_load', 'succeeded',
+                        json.dumps({'evidence': {'skill': SKILL, 'digest': loaded['digest']}})))
+        self.github.offline = False
+        host = self.caps(SkillBinding.from_refs(self.library, refs))
+        self.assertIn('content', host.execute('skill_resource', {'skill': SKILL, 'path': 'examples/faq-answers.md'}))
+        again = host.execute('skill_load', {'skill': SKILL})
+        self.assertNotIn('adopted', again)
+        self.assertEqual((again['digest'], again['revision']), (loaded['digest'], FORKED))
+        self.assertIn('An older revision.', again['instructions'])
+
     def test_work_mode_keeps_the_installed_revision_of_an_install_behind_its_pin(self):
         self.install_older()
         binding = self.library.binding()
