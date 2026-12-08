@@ -136,7 +136,7 @@ class Rebuilder:
         recall = s.profile_recall_enabled(job)
         query, _ = s.recall_selector(job.get('message'), recall=recall)
         profile, items = s.profile_section(query, recall=recall, consume=False)
-        memory = MemoryService(s.store)
+        memory = MemoryService(s.store, private_read_sink=MemoryService.NO_EGRESS_GUARD)
         relevant = {row['id'] for row in memory._profile_rows(MEMORY_OWNER, holding_on=memory._today())
                     if PREFERENCE_KEY.search(str(row.get('memory_key') or ''))}
         _, kept = cut_profile_fact(profile, items)
