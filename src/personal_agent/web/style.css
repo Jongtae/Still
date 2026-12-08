@@ -807,3 +807,19 @@ html:lang(ko){word-break:keep-all;overflow-wrap:break-word}
 .settings-pane #telegram-status{margin:4px 0 0}
 .channel-manage-body>.button-row{margin:0;padding:0}
 .browser-visited-list .settings-row-title{font-weight:600;color:var(--ink)}
+/* #1697 예약된 일: what still runs is a row; what no longer runs folds into one section with one clear action. */
+#preparations-list .settings-technical-line{white-space:pre-wrap;color:var(--ink-2,inherit);line-height:1.5}
+.preparations-finished{margin-top:var(--sp-4);border:1px solid var(--line);border-radius:var(--r-2,10px);background:var(--surface-2,var(--surface));padding:4px 14px}
+.preparations-finished-head{display:flex;align-items:center;justify-content:space-between;gap:var(--sp-3);flex-wrap:wrap;padding:10px 0}
+.preparations-finished-title{font-weight:600}
+.preparations-finished-head .settings-row-actions{flex:1 1 auto}
+.preparations-finished-list{border-top:1px solid var(--line)}
+.preparations-finished-list>summary{padding:10px 0;font-size:var(--fs-2);color:var(--muted);cursor:pointer}
+.preparations-finished-list[open]>summary{border-bottom:1px solid var(--line)}
+.preparations-finished-list .settings-row:last-child{border-bottom:0}
+.preparations-finished-list .settings-row-title{font-weight:500;color:var(--ink-2,inherit)}
+.scheduled-budget-more{margin-top:var(--sp-4)}
+.scheduled-budget-more>summary{font-size:var(--fs-2);cursor:pointer}
+.scheduled-budget-more .settings-form{margin-top:var(--sp-2)}
+/* #1697: on a narrow screen a scheduled row's actions take their own line instead of squeezing the title. */
+@media(max-width:620px){#preparations-list .settings-row-actions{grid-column:1/-1;grid-row:3;justify-content:flex-start}#preparations-list .settings-row>.settings-disclosure{grid-row:4}#preparations-list .settings-row{grid-template-columns:minmax(0,1fr)}}

@@ -1943,7 +1943,7 @@ class PreparationsService:
                                       'last_decision_reason':piece.get('last_decision_reason'),
                                       'last_result':self.short_result(piece.get('last_response'))}
                                      for piece in group['rows']]})
-        return {'preparations':rows,'piece_groups':groups,'budget':budget,'management':{key:{lang:msg(message_id,lang) for lang in LANGUAGES} for key,message_id in labels.items()}}
+        return {'preparations':rows,'piece_groups':groups,'finished_total':service.preparations.finished_total(),'budget':budget,'management':{key:{lang:msg(message_id,lang) for lang in LANGUAGES} for key,message_id in labels.items()}}
 
     def cancel_preparation(self, preparation_id):
         """``Preparations.cancel`` plus withdrawing its run's pending location request (#774).
@@ -1970,6 +1970,10 @@ class PreparationsService:
         if operation=='set_budget':
             service.preparations.set_budget(body.get('daily_calls'))
             return service.preparations_status()
+        if operation=='delete_finished':
+            result=service.preparations.delete_finished()
+            LOG.info('preparation delete_finished count=%s by owner settings',result['deleted'])
+            return {**service.preparations_status(),'deleted':result['deleted']}
         preparation_id=body.get('id')
         if not isinstance(preparation_id,str) or not preparation_id:raise ValueError(msg('quickstart_service.select_preparation'))
         if operation in ('accept','cancel'):

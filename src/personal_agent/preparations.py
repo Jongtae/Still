@@ -2926,8 +2926,11 @@ class Preparations:
         now = self.clock() if now is None else now
         return self.start({'id': preparation_id}, channel=channel, chat_id=chat_id, now=now, immediate=True)
 
-    def delete(self, preparation_id):
-        """Remove the row.  Its past Works and their Evidence stay."""
+    def delete(self, preparation_id, finished_only=False):
+        """Remove the row.  Its past Works and their Evidence stay.
+
+        ``finished_only`` (#1697) refuses a row that runs again, checked in the deleting transaction.
+        """
         with self.store.db() as db:
             db.execute('BEGIN IMMEDIATE')
             self.store.require_read_checkpoint_writer(db)
@@ -2937,6 +2940,8 @@ class Preparations:
                 raise PreparationRefusal('not_found')
             if row['state'] == STATE_RUNNING:
                 raise PreparationRefusal('running')
+            if finished_only and row['state'] in ACTIVE_STATES:
+                raise PreparationRefusal('not_found')
             if row['line_id']:
                 # A later piece can still carry dispatch receipts from the deleted row's Works.
                 # Keep only the host linkage, with no goal or result text.
@@ -2951,6 +2956,30 @@ class Preparations:
             db.execute('DELETE FROM preparations WHERE id=?', (preparation_id,))
             self._clear_closed_budget_skips(db)
         return {'deleted': True, 'id': preparation_id}
+
+    def delete_finished(self):
+        """#1697: remove every row that no longer runs, each through ``delete``.
+
+        Rows that are upcoming, paused or running stay.  A row that started running
+        between the listing and its delete is refused by ``delete`` and kept.
+        """
+        marks = ','.join('?' * len(ACTIVE_STATES))
+        with self.store.db() as db:
+            ids = [row['id'] for row in db.execute(f'SELECT id FROM preparations WHERE state NOT IN ({marks})', ACTIVE_STATES)]
+        deleted = 0
+        for preparation_id in ids:
+            try:
+                self.delete(preparation_id, finished_only=True)
+            except PreparationRefusal:
+                continue
+            deleted += 1
+        return {'deleted': deleted}
+
+    def finished_total(self):
+        """#1697: every row that no longer runs, uncapped, as ``delete_finished`` would remove."""
+        marks = ','.join('?' * len(ACTIVE_STATES))
+        with self.store.db() as db:
+            return db.execute(f'SELECT COUNT(*) FROM preparations WHERE state NOT IN ({marks})', ACTIVE_STATES).fetchone()[0]
 
     def declined_goals(self, now, limit=DECLINED_GOALS_LIMIT):
         """Goals of proposals the owner declined or let lapse in the last ``DECLINED_SECONDS`` (#582).
