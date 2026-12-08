@@ -2669,66 +2669,17 @@ class AgentService:
         # secrets' values, then the credential shapes (``redact_known_secrets`` ends with them).
         return self._redact_known_secrets(str(text or ''))[:60000]
 
-    def _reported_url(self, value):
-        """A URL a worker reported, as a record may keep it, or ''.
+    @cached_property
+    def turn_records(self):
+        """Per-turn Work records over this service's existing state (#21, #1646)."""
+        from .turn_records import TurnRecords
+        return TurnRecords(self)
 
-        Kept only when it is a public http(s) URL that carries no stored secret or credential
-        shape: an address the redactor would change is dropped whole, never stored in part.
-        """
-        if not isinstance(value,str) or not public_http_url(value):return ''
-        return value if self._redact_provenance(value)==value else ''
+    def _reported_url(self, value):
+        return self.turn_records._reported_url(value)
 
     def record_turn_provenance(self, job_id, *, db=None, terminal=False, **fields):
-        """Keep what this Work actually sent and what the worker reported.
-
-        Redacted before persistence, bounded, local only; shown in developer
-        mode. Source intake is enforced first; the optional audit below is best-effort.
-        """
-        for search in fields.get('native_searches') or ():
-            if isinstance(search,dict):
-                self.store.mark_outside_content(job_id,{'category':'native-search','operation':'web_search'})
-        # #1236 review: a connector read the CLI's own stream shows completing is the read that happened.
-        reads=fields.pop('connector_reads',None)
-        if isinstance(reads,list) and reads:
-            try:self.record_connector_calls(job_id,reads)
-            except Exception:
-                LOG.warning('connector reads not recorded job=%s',job_id)
-        try:
-            for key in ('prompt_envelope','instructions'):
-                if key in fields:fields[key]=self._redact_provenance(fields[key])
-            if isinstance(fields.get('argv'),list):fields['argv']=[self._redact_provenance(part)[:300] for part in fields['argv']]
-            if isinstance(fields.get('reported_model'),str):fields['reported_model']=self._redact_provenance(fields['reported_model'])[:120]
-            for key in ('tool_calls','agentos_tool_calls'):
-                if isinstance(fields.get(key),list):
-                    fields[key]=[{k:self._redact_provenance(v)[:80] for k,v in call.items() if isinstance(v,str)} for call in fields[key] if isinstance(call,dict)]
-            # #1404: an ACP engine's permission requests: the title can quote a command, so it is redacted like
-            # every other recorded string, for refused requests too; only the title and the decision are kept.
-            if isinstance(fields.get('acp_decisions'),list):
-                fields['acp_decisions']=[{'title':self._redact_provenance(str(row.get('title') or ''))[:80],'allowed':row.get('allowed') is True}
-                                         for row in fields['acp_decisions'] if isinstance(row,dict)][:50]
-            # #621: the CLI's own searches as the turn record keeps them: queries, reasons and titles
-            # redacted; their result text only in the redacted web_search events, never here.
-            if isinstance(fields.get('native_searches'),list):
-                fields['native_searches']=[{**{k:v for k,v in search.items() if k not in ('excerpt','queries','reason','results')},
-                                            'queries':[self._redact_provenance(str(query))[:200] for query in search.get('queries') or []][:5],
-                                            'reason':self._redact_provenance(str(search.get('reason') or ''))[:200],
-                                            'results':[{'title':self._redact_provenance(str(row.get('title') or ''))[:300],'url':url}
-                                                       for row in search.get('results') or [] if isinstance(row,dict)
-                                                       for url in [self._reported_url(row.get('url'))] if url][:10]}
-                                           for search in fields['native_searches'] if isinstance(search,dict)]
-            if isinstance(fields.get('cited_urls'),list):
-                fields['cited_urls']=[url for url in (self._redact_provenance(str(url))[:300] for url in fields['cited_urls'])
-                                      if public_http_url(url)][:8]
-            if isinstance(fields.get('stream_errors'),list):
-                # Keep useful CLI errors; remove stored credentials and apply existing bounds.
-                from .bounded_execution import redact_reason
-                fields['stream_errors']=[self.scrub_work_text(job_id,self._redact_provenance(redact_reason(str(text))))[:300]
-                                         for text in fields['stream_errors'][:3]]
-            # One transaction merges the fields into the stored record, so concurrent writers keep each other's.
-            self.store.merge_turn_provenance(job_id,{**{k:v for k,v in fields.items() if v is not None},'recorded_at':time.time()},
-                                             combine=self._combine_turn_record,db=db,terminal=terminal)
-        except Exception:
-            LOG.warning('turn provenance could not be recorded job=%s',job_id)
+        return self.turn_records.record_turn_provenance(job_id, db=db, terminal=terminal, **fields)
 
     @staticmethod
     def _combine_turn_record(current, fields):
@@ -2755,58 +2706,16 @@ class AgentService:
         return merged
 
     def record_photo_attempt(self, job_id, *, status, count=1, route=None, engine=None, provider=None, attempt_id=None):
-        """Accumulate one Work's image destination evidence without storing image bytes."""
-        try:
-            current=self.store.turn_provenance(job_id) or {}
-            rows=current.get('photo_inputs') if isinstance(current.get('photo_inputs'),list) else []
-            if attempt_id is None:
-                attempt_id=max((row.get('attempt',0) for row in rows if isinstance(row,dict)
-                                and isinstance(row.get('attempt'),int)),default=0)+1
-            row={'attempt':attempt_id,'source':'Telegram photo','count':count,'status':status}
-            if route:row['route']=route
-            if engine:row['engine']=engine
-            if provider:row['provider']=provider
-            updated=[{**item} for item in rows if isinstance(item,dict)]
-            for index,item in enumerate(updated):
-                if item.get('attempt')==attempt_id:
-                    updated[index]=row
-                    break
-            else:
-                updated.append(row)
-            self.record_turn_provenance(job_id,photo_inputs=updated,photo_input=row)
-            return attempt_id
-        except Exception:
-            LOG.warning('photo provenance could not be recorded job=%s',job_id)
-            return attempt_id
+        return self.turn_records.record_photo_attempt(job_id, status=status, count=count, route=route, engine=engine, provider=provider, attempt_id=attempt_id)
 
     def photo_work_has_pending_resume(self, work_id):
-        """Keep the Telegram photo available while an owner-approved continuation can requeue this Work."""
-        # #471: also while the budget boundary this run hit is still being turned into a Continue offer.
-        return self.work_has_pending_resume(work_id) or self.budget_continue_offer(work_id).get('state')=='pending'
+        return self.turn_records.photo_work_has_pending_resume(work_id)
 
     def work_has_pending_resume(self, work_id, now=None):
-        """Existing owner-input waits shared by photo retention and scheduled settlement."""
-        if (self.store.job(work_id) or {}).get('status')=='awaiting_connection':
-            return True
-        login=self._browser_login(work_id) or {}
-        if login.get('state') in ('requested','opening','offered','closing','resuming'):
-            return True
-        browser=self._browser_request(work_id) or {}
-        if browser.get('state') in ('requested','issued'):
-            return True
-        attachment=self.store.context_attachment(work_id)
-        if attachment and not attachment.get('approved'):
-            return True
-        if self.context_observations.awaiting_answer(work_id,now):
-            return True
-        offer=self.budget_continue_offer(work_id)
-        return offer.get('state')=='offered' and self.budget_continue_current(self.store.job(work_id),offer)
+        return self.turn_records.work_has_pending_resume(work_id, now)
 
     def photo_attempt_received_model_response(self, work_id, since_event_id):
-        """Whether a direct model turn responded after this photo-backed attempt began."""
-        with self.store.db() as db:
-            return db.execute("SELECT 1 FROM tool_events WHERE job_id=? AND tool='model' AND status='responded' AND id>? LIMIT 1",
-                              (work_id,since_event_id or 0)).fetchone() is not None
+        return self.turn_records.photo_attempt_received_model_response(work_id, since_event_id)
 
     # Private sources whose content existing guards keep out of durable
     # records (Drive excerpts, the expiring context inbox, notes, documents,
@@ -2825,122 +2734,19 @@ class AgentService:
                                            'conversation-history','unattributed-tool-evidence','owner-browser-session',chrome_history.PROVENANCE})
 
     def record_turn_sent(self, job_id, *, sent, instructions, instructions_channel, private_sources=(), **fields):
-        """Enforce source intake, then keep a best-effort record of what a turn sent.
-
-        ``attempt_input`` (#825), when given, is this attempt's entry (``attempt``, ``route``, the
-        ``offered`` / ``served`` / ``native`` tool identities): it is appended to ``attempt_inputs``
-        with the instructions and prompt digests, as ``prepared`` until ``record_attempt_input``
-        says whether the input was sent.  Returns the entry's ``ref`` (None without one).
-        """
-        private_sources=tuple(private_sources)
-        for label in private_sources:
-            # The worker flattens history labels, which include write receipts.
-            # A generic private-store label is not evidence of outside intake.
-            if base_label(label)=='outside-content':
-                self.store.mark_outside_content(job_id,{'category':label,'operation':'prompt-context'})
-        # Both worker routes supply host-recorded references for material read
-        # into this prompt. Unlike audit labels, these identify actual intake.
-        for source in (fields.get('owner_information') or {}).get('spliced') or ():
-            self.store.mark_outside_content(job_id,{'category':'spliced-content',
-                                                  'operation':'prompt-context','source':source})
-        self.store.inherit_outside_content(job_id,
-            (row['work_id'] for row in (fields.get('owner_information') or {}).get('earlier_exchanges') or ()),
-            'earlier-exchanges')
-        try:
-            entry=fields.pop('attempt_input',None)
-            withheld=sorted(set(private_sources)&self.PROVENANCE_WITHHELD_SOURCES)
-            size=len(sent.encode())
-            if withheld:
-                envelope=(f'[not stored: this turn included {", ".join(withheld)}; '
-                          f'{size} bytes, sha256 {hashlib.sha256(sent.encode()).hexdigest()[:16]}]')
-            else:
-                # #819: ``record_turn_provenance`` redacts the envelope, once.
-                envelope=sent
-            fields.update(prompt_envelope=envelope,prompt_bytes=size,prompt_withheld=withheld or None,instructions_channel=instructions_channel)
-            if instructions:
-                fields.update(instructions=instructions,instructions_digest=hashlib.sha256(instructions.encode()).hexdigest()[:16])
-            else:
-                fields.update(instructions_version=None)
-            ref=None
-            if isinstance(entry,dict):
-                # #825: per attempt, so a later attempt never overwrites an earlier one's identity
-                # (the top-level fields above stay last-writer, as historical readers expect).
-                ref=uuid.uuid4().hex[:12]
-                fields['attempt_input_append']={**{key:value for key,value in entry.items() if value is not None},'ref':ref,'input':'prepared',
-                                                'instructions_digest':attempt_identity.instructions_digest(instructions),
-                                                'instructions_channel':instructions_channel,
-                                                'prompt_digest':attempt_identity.short_digest(sent)}
-            self.record_turn_provenance(job_id,**fields)
-            return ref
-        except Exception:
-            LOG.warning('turn provenance could not be recorded job=%s',job_id)
+        return self.turn_records.record_turn_sent(job_id, sent=sent, instructions=instructions, instructions_channel=instructions_channel, private_sources=private_sources, **fields)
 
     def record_attempt_input(self, job_id, ref, state):
-        """Whether attempt ``ref``'s recorded input reached its worker (#825).
-
-        ``sent``: the provider responded, or the launched CLI completed its turn; ``not-sent``: a
-        preflight failed before dispatch (or the run ended before any model turn); ``unknown``:
-        the dispatch failed and Still cannot tell whether the input reached the worker.
-        """
-        if not ref or state not in attempt_identity.INPUT_STATES:return
-        self.record_turn_provenance(job_id,attempt_input_update={'ref':ref,'input':state})
+        return self.turn_records.record_attempt_input(job_id, ref, state)
 
     def owner_information_refs(self, sections, spliced=()):
-        """References of the owner-model sections and splices one turn carries (#826).
-
-        Keys, refs and short labels only, each through the stored-secret
-        redaction; recorded on the Work's turn record at send time.
-        """
-        try:
-            def lesson_key(memory_id):
-                row=self.store.memory(memory_id,MEMORY_OWNER,current_only=False)
-                return row['memory_key'] if row and row['memory_key'].startswith(om.LESSONS_PREFIX) else None
-            refs=information_use.section_references(sections.get('profile'),sections.get('current_context'),
-                                                    sections.get('prepared'),spliced,lesson_key=lesson_key)
-            def clean(value):
-                if isinstance(value,str):return self._redact_known_secrets(value)
-                if isinstance(value,list):return [clean(item) for item in value]
-                if isinstance(value,dict):return {key:clean(item) for key,item in value.items()}
-                return value
-            return clean(refs)
-        except Exception:
-            # A real splice must retain its intake carrier before model use.
-            # Only the optional section audit can fail without stopping a turn.
-            if spliced:raise
-            LOG.warning('owner information references unavailable')
-            return None
+        return self.turn_records.owner_information_refs(sections, spliced)
 
     def record_turn_worker(self, job_id, entry, effort=''):
-        """Append one attempt's worker (route, engine or provider, model, own web search) to the turn record (#826).
-
-        It is also what the waiting bubble shows while this attempt runs (owner direction 2026-10-31):
-        the worker and the model it was launched with, never a guessed one.
-        """
-        self.live_workers[job_id]=worker_line(entry,effort)
-        if (entry or {}).get('attempt',1)!=1:
-            # #1183: only the first plan writes a wait line; a re-delegated attempt shows the bare wait.
-            self.live_acknowledgements.pop(job_id,None)
-        try:
-            # #825: appended inside the merge transaction (two writers keep each other's rows);
-            # ``workers_dropped`` counts the rows the bound of six removed.
-            self.record_turn_provenance(job_id,worker_append={key:value for key,value in entry.items() if value is not None})
-        except Exception:
-            LOG.warning('turn provenance could not be recorded job=%s',job_id)
+        return self.turn_records.record_turn_worker(job_id, entry, effort)
 
     def record_observed_tools(self, job_id):
-        """Tool calls Still itself executed for this Work (its own events)."""
-        try:
-            rows=[{'name':str(row.get('tool') or '')[:80],'status':str(row.get('status') or '')[:20]}
-                  for row in self.store.task_events(job_id)
-                  if row.get('tool') not in ('model','subscription_engine') and row.get('status') in ('succeeded','failed','denied','withheld')][:30]
-            recalled=[]
-            for event in self.store.task_events(job_id):
-                trace=event.get('trace') or {}
-                if event.get('status')=='succeeded' and (trace.get('host_action') or event.get('tool'))=='search_conversation':
-                    recalled.extend((trace.get('evidence') or {}).get('exchange_refs') or [])
-            self.record_turn_provenance(job_id,agentos_tool_calls=rows,conversation_tool_reads=list({tuple(ref['message_ids']):ref for ref in recalled}.values())[:3])
-        except Exception:
-            LOG.warning('turn provenance could not be recorded job=%s',job_id)
+        return self.turn_records.record_observed_tools(job_id)
 
     # The Work a DecisionEngine call belongs to; per thread, so a concurrent
     # caller can never link or unlink another thread's decisions.
@@ -6666,40 +6472,14 @@ class AgentService:
                 return f'http://{LOCAL_ADDRESS_HOST}:{parts.port}/'
         return ''
 
+    @cached_property
+    def work_presence(self):
+        """Owner-facing presence of running Work over this service's existing state (#21, #1646)."""
+        from .work_presence import WorkPresence
+        return WorkPresence(self)
+
     def acknowledge_long_work(self, now=None):
-        """Acknowledge Work the owner is waiting on, with the smallest native surface.
-
-        Short Work answers in a single bubble. Running Work and queued owner
-        Work get the surface's standard waiting state (`present_waiting_work`,
-        #581, #970 D6), never a processing card. The owner
-        withdraws a queued Work in words (`cancel_focused_work`) or with
-        Telegram's native Stop (`ingest_stop`).  Runs on its own thread, so
-        a blocking model call cannot suppress it.  Returns the ids of queued
-        Work that got its 👀 on this call.
-
-        #212: per paired conversation surface; what is shown follows the
-        surface's declared capabilities (``conversation_surface``).
-        """
-        paired=[(surface,surface.pairing()) for surface in self.surfaces]
-        paired=[(surface,pairing) for surface,pairing in paired if pairing is not None]
-        if not paired:return []
-        acknowledged=[]
-        for surface,pairing in paired:
-            with self.store.db() as db:
-                rows=db.execute("SELECT id,message FROM jobs WHERE channel=? AND chat_id=? AND status='queued' ORDER BY created",
-                                (pairing.channel,pairing.owner)).fetchall()
-            for row in rows:
-                if not self.is_natural_language(row['message']):continue
-                # Under the lock terminal delivery holds while sending, so the
-                # reaction can never land after a concurrent worker's answer.
-                with self.lock:
-                    job=self.store.job(row['id'])
-                    if not job or job['status']!='queued' or not surface.owns(job):continue
-                    state=self.presence.setdefault(job['id'],WaitState())
-                    if self._react_received(job,state):
-                        acknowledged.append(job['id'])
-        self.present_waiting_work(now=now)
-        return acknowledged
+        return self.work_presence.acknowledge_long_work(now)
 
     # --- PRESENCE-TG-01 / #581: native conversation presence --------------------
     #
@@ -6716,319 +6496,49 @@ class AgentService:
         return tuple(getattr(self, name+'_surface') for name in SURFACE_NAMES)
 
     def surface_of(self, job):
-        """The conversation surface whose current paired conversation ``job`` came from, or None."""
-        return next((surface for surface in self.surfaces if surface.owns(job)),None)
+        return self.work_presence.surface_of(job)
 
     def _presence_anchor(self, job):
-        """``(surface, message)``: the surface holding the owner's message this Work answers, or ``(None, None)``."""
-        for surface in self.surfaces:
-            source=surface.source_message(job['id'])
-            if source is not None:return surface,source
-        return None,None
+        return self.work_presence._presence_anchor(job)
 
     def _surface_work(self, job):
-        """Whether ``job`` came from a conversation surface's current paired conversation (#213: any surface)."""
-        return self.surface_of(job) is not None
+        return self.work_presence._surface_work(job)
 
     def _presence_call(self, surface, action, *args):
-        """One best-effort presence call through ``surface`` (``conversation_surface.PRESENCE_*``); True when shown."""
-        return surface.present(action,*args)[0]
+        return self.work_presence._presence_call(surface, action, *args)
 
     def present_turn(self, job):
-        """React to the owner's message when its Work starts (#835, #858).
-
-        Every natural-language owner turn gets 👀 at once, with nothing read
-        from its words.  Then, once per run and off the worker thread (#969:
-        the Work never waits for it), the owner's Judgment AI chooses the
-        emoji that fits the message (`ConversationJudgments.turn_reaction`,
-        `RECEIVED_CANDIDATES`) and it replaces the 👀; an unavailable or
-        unconfident judgment keeps 👀.  At delivery, the outcome truth gate
-        decides whether a closing judgment is allowed; other terminal
-        outcomes clear the reaction, and parked work keeps it.
-        `present_waiting_work` usually shows the 👀 first, as soon as the
-        Work runs; this call is idempotent with that.
-        """
-        surface=self.surface_of(job)
-        if surface is None or not surface.capabilities.reactions or not self.is_natural_language(job.get('message')):return
-        state=self.presence.setdefault(job['id'],WaitState())
-        self._react_received(job,state)
-        if state.reaction is None or state.reaction_asked:return
-        state.reaction_asked=True
-        self._spawn_turn_reaction(job,state)
+        return self.work_presence.present_turn(job)
 
     def _spawn_turn_reaction(self, job, state):
-        """Judge the chosen start emoji off the worker, so the Work never waits for it (#969).
-
-        The judgment is linked to this Work on its own thread (#826 audit);
-        `_react_chosen` keeps every guard, so a late choice is dropped once
-        the Work has ended or shown a progress stage.  A seam that cannot
-        start a thread judges in line, as before.
-        """
-        work_id=job['id']
-        budget=self.inherited_work_budget(work_id,presentation=True)
-
-        def judge_and_apply():
-            with self.work_decision_scope(work_id,budget):
-                try:self._react_chosen(job,state)
-                except Exception as exc:  # presentation only
-                    LOG.info('telegram turn reaction skipped: %s',type(exc).__name__)
-
-        context=copy_read_checkpoint_context()
-        target=lambda:context.run(judge_and_apply)
-        try:self.turn_reaction_spawn(target)
-        except Exception as exc:
-            LOG.info('telegram turn reaction dispatch runs in line: %s',type(exc).__name__)
-            target()
+        return self.work_presence._spawn_turn_reaction(job, state)
 
     def _react_chosen(self, job, state):
-        """Replace the 👀 by the Judgment AI's choice for this message (#858, #969).
-
-        The judgment runs on its own thread, outside the lock (it may take a
-        model round trip); the send is under `self.lock` and only while the
-        Work is still running with its presence state, so it can never
-        follow the outcome reaction of a Work that finished meanwhile.
-        Best-effort like every presence call.
-        """
-        try:
-            emoji=self.decision_judge.turn_reaction(job.get('message'),RECEIVED_CANDIDATES)
-        except Exception as exc:  # presentation only
-            LOG.info('telegram turn reaction judgment skipped: %s',type(exc).__name__)
-            return
-        if not emoji or emoji==state.reaction or emoji not in RECEIVED_CANDIDATES:return
-        with self.lock:
-            current=self.store.job(job['id'])
-            if not current or current['status']!='running' or self.presence.get(job['id']) is not state:return
-            surface,source=self._presence_anchor(job)
-            if surface is None or not surface.capabilities.reactions:return
-            with self.store.db() as db:
-                self.store.require_read_checkpoint_writer(db)
-            if self._presence_call(surface,PRESENCE_REACT,job['chat_id'],source,emoji):
-                state.reaction=emoji
+        return self.work_presence._react_chosen(job, state)
 
     def _react_received(self, job, state):
-        """Set 👀 once per Work run; True when a surface call was made.
-
-        A resumed Work (it already answered once, for example with parked
-        connection guidance) keeps the 👀 it still has.  A surface without
-        reactions shows none (#212).
-        """
-        if state.reacted:return False
-        state.reacted=True
-        if self._answered_before(job['id']):return False
-        surface,source=self._presence_anchor(job)
-        if surface is None or not surface.capabilities.reactions:return False
-        if self._presence_call(surface,PRESENCE_REACT,job['chat_id'],source,RECEIVED_REACTION):
-            state.reaction=RECEIVED_REACTION
-        return True
+        return self.work_presence._react_received(job, state)
 
     def _clear_queued_presence(self, job):
-        """A queued Work was cancelled: take its 👀 off the owner's message and forget its state (#958).
-
-        Queued Work has no delivery turn, so the outcome path that clears the
-        reaction for a cancelled Work (`_present_outcome`) never runs for it.
-        Best-effort like every presence call; the cancellation is already
-        durable.
-        """
-        if not job:return
-        state=self.presence.pop(job['id'],None)
-        if state is None or state.reaction is None:return
-        surface,source=self._presence_anchor(job)
-        if surface is not None and surface.capabilities.reactions:
-            self._presence_call(surface,PRESENCE_REACT,job['chat_id'],source,CLEAR_REACTION)
+        return self.work_presence._clear_queued_presence(job)
 
     def _present_outcome(self, job, *, delivered, blocked, awaiting_owner=False):
-        """Replace 👀 by the outcome reaction, after the answer was sent (#835).
-
-        Called by `deliver_one` under `self.lock` once the Work's outcome is
-        decided and its one reply was sent (or its delivery became unknown).
-        The deterministic truth gate (`outcome_reaction`) allows the Judgment AI
-        to choose a closing emoji only for `succeeded` with a delivered,
-        non-blocked reply and nothing left for the owner to approve
-        (``awaiting_owner``: pending memory candidates; a pending approval
-        prompt; a draft awaiting approval in the events). Otherwise the
-        reaction is removed. A non-terminal (parked) Work keeps its reaction.
-        The closing decision is attributed to this Work for the #826
-        information-use audit.
-        Best-effort like every presence call: a failure here never changes
-        Work or its delivery.
-        """
-        try:
-            if not self.is_natural_language(job.get('message')):return
-            surface,source=self._presence_anchor(job)
-            if surface is None or not surface.capabilities.reactions:return
-            awaiting_owner=awaiting_owner or any(
-                row['kind'] in self.APPROVAL_NOTIFICATIONS and row['state'] in ('queued','sent')
-                for row in self.store.task_notifications(job['id']))
-            emoji=outcome_reaction(job.get('status'),self.store.task_events(job['id']),delivered=delivered,
-                                   blocked=blocked,awaiting_owner=awaiting_owner)
-            state=self.presence.get(job['id'])
-            if emoji in DONE_REACTIONS:
-                # #858: only when the truth rule already allows a closing emoji,
-                # the Judgment AI chooses which; unavailable keeps 👌 / ✍.
-                # #826: delivery happens outside run_one's Work context, so
-                # attribute this decision audit row to the source Work here.
-                with self.work_decision_scope(job['id'],self.inherited_work_budget(job['id'],presentation=True)):
-                    try:
-                        chosen=self.decision_judge.closing_reaction(job.get('message'),CLOSING_CANDIDATES,
-                                                                  wrote=emoji==WROTE_REACTION)
-                    except Exception as exc:
-                        # A failed optional judgment keeps the truth-gated,
-                        # deterministic completion reaction.
-                        LOG.info('telegram closing reaction judgment skipped: %s',type(exc).__name__)
-                        chosen=None
-                if chosen in CLOSING_CANDIDATES:emoji=chosen
-            if state is not None and emoji==state.reaction:
-                emoji=None
-        except Exception as exc:  # presentation only
-            LOG.info('telegram presence outcome reaction skipped: %s',type(exc).__name__)
-            return
-        if emoji is not None:
-            if self._presence_call(surface,PRESENCE_REACT,job['chat_id'],source,emoji) and state is not None:
-                state.reaction=emoji
+        return self.work_presence._present_outcome(job, delivered=delivered, blocked=blocked, awaiting_owner=awaiting_owner)
 
     def present_waiting_work(self, now=None):
-        """Show 👀, `typing…` and a Stop-able draft; /dev adds the worker (#477).
-
-        #212: each part only where the surface declares it (``reactions``,
-        ``typing``, ``live_drafts``, ``wait_status``); a one-line status uses
-        the same lock and observed step redaction, independently of drafts. Without drafts the wait shows `typing…`.
-
-        The surface is chosen from elapsed time only (`PresenceTiming`); no
-        sleep is ever added.  `typing…` is refreshed every
-        `chat_action_refresh` for as long as the Work runs, a draft shown or
-        not (#835).  The draft advances its dots every `dots_refresh`.  The
-        re-check and the send happen under `self.lock`, the lock terminal
-        delivery holds while sending, so a stale `typing…` or draft can never
-        follow the final answer.  That is deliberate: releasing the lock for
-        the call would let a draft land after the answer and show the dots for
-        up to 30 s.  The cost is bounded by TELEGRAM_PRESENCE_TIMEOUT (4 s)
-        per call, and at most one presence call is made per Work per tick: a
-        due draft edit first, a due `typing…` on the next tick (a tick is
-        0.25 s, a draft edit at most one per 1.5 s).
-
-        No explicit draft clear is needed: per the Bot API `sendMessageDraft`
-        docs the draft disappears when the bot sends a message (and after a
-        short time), and the final answer is that message.
-        """
-        now=time.time() if now is None else now
-        shown=[]
-        timing=self.presence_timing
-        for conversation in self.surfaces:
-            pairing=conversation.pairing()
-            if pairing is None:continue
-            capabilities=conversation.capabilities
-            with self.store.db() as db:
-                rows=db.execute("SELECT id,message FROM jobs WHERE channel=? AND chat_id=? "
-                                "AND (status='running' OR (status='queued' AND owner_typed=1)) ORDER BY created",
-                                (pairing.channel,pairing.owner)).fetchall()
-            for row in rows:
-                if not self.is_natural_language(row['message']):continue
-                with self.lock:
-                    job=self.store.job(row['id'])
-                    if not job or not ws.is_active(job['status']) or not conversation.owns(job):continue
-                    state=self.presence.setdefault(job['id'],WaitState())
-                    if state.stopped:continue
-                    # #835: 👀 as soon as the Work runs, before its first decision.
-                    if self._react_received(job,state):continue
-                with self.lock:
-                    job=self.store.job(row['id'])
-                    if not job or not ws.is_active(job['status']) or not conversation.owns(job):continue
-                    state=self.presence.get(job['id'])
-                    if state is None or state.stopped:continue
-                    if capabilities.wait_status:
-                        # #477: no words of Still's own; '' is the surface's standard loading state.
-                        if conversation.show_wait_status(job,state,self._draft_step_text(job,state),now):
-                            shown.append((job['id'],'wait_status'))
-                        continue
-                    surface=timing.wait_surface(now-job['created'],
-                                                draft_available=capabilities.live_drafts and not state.draft_failed)
-                    if surface not in (WAIT_CHAT_ACTION,WAIT_DRAFT):continue
-                    if surface==WAIT_DRAFT:
-                        # #477: approval waits suppress the draft; /dev gates the worker line.
-                        line=self._draft_step_text(job,state)
-                        if line is None:
-                            continue  # a payment/approval step: the approval prompt is the only surface
-                        if state.draft_at is None or now-state.draft_at>=timing.dots_refresh:
-                            text=draft_frame(line,state.dots_frame)
-                            # #978: the same text again only to outlive the draft preview; a re-send
-                            # restarts the client's reveal of the text.  #518: a message the Work sent
-                            # ended the draft; it comes back at once, below that message.
-                            said=self.store.interim_count(job['id'])
-                            if text!=state.draft_text or now-state.draft_at>=timing.draft_keepalive or said!=state.said:
-                                state.said=said
-                                if conversation.show_draft(job,state,text):
-                                    state.draft_at=now
-                                    state.draft_text=None if state.rich_draft_retry else text
-                                    state.dots_frame+=1
-                                    state.shown.add(WAIT_DRAFT)
-                                    shown.append((job['id'],WAIT_DRAFT))
-                                    continue
-                                # Unsupported/rejected draft: fall back to typing for this Work.
-                                state.draft_failed=True
-                    if not capabilities.typing:continue
-                    if state.chat_action_at is None or now-state.chat_action_at>=timing.chat_action_refresh:
-                        state.chat_action_at=now
-                        if self._presence_call(conversation,PRESENCE_TYPING,job['chat_id']):
-                            state.shown.add(WAIT_CHAT_ACTION)
-                            shown.append((job['id'],WAIT_CHAT_ACTION))
-        return shown
+        return self.work_presence.present_waiting_work(now)
 
     #: Notification kinds whose prompt is the Work's only surface while pending (#718).
     APPROVAL_NOTIFICATIONS=('context_approval_needed','browser_approval_needed')
 
     def _draft_step_text(self, job, state):
-        """The launched worker in /dev mode, otherwise the first plan's wait line if present.
-
-        None during approval/payment waits: the prompt is the only surface.
-        Worker Evidence is recorded independently of this presentation gate.
-        """
-        if any(row['kind'] in self.APPROVAL_NOTIFICATIONS and row['state'] in ('queued','sent')
-               for row in self.store.task_notifications(job['id'])):
-            return None
-        _text,approval=draft_step(self.store.task_events(job['id']),self.live_steps.get(job['id']))
-        if approval:return None
-        if not self.developer_mode():
-            line=self.live_acknowledgements.get(job['id'])
-            return ai_text(line) if line else NO_STEP_LINE
-        # #458/#477: with /dev on, the bubble names the launched worker, never a per-tool step.
-        line=self.live_workers.get(job['id']) or NO_STEP_LINE
-        # #460: the worker's sub-agents at work, by the description it gave them.
-        agents=list((self.live_agents.get(job['id']) or {}).values())
-        return f"{line} › {', '.join(agents[:2])}" if line and agents else line
+        return self.work_presence._draft_step_text(job, state)
 
     def _observe_cli_step(self, job_id, step):
-        """Keep the CLI's own streamed step for Work status (#445); presentation only.
-
-        The query is redacted exactly as the durable event later records it
-        (`record_cli_native_searches`) and bounded like any step target.  A
-        completion closes only the step it names.
-        """
-        if not isinstance(step,dict):return
-        if step.get('state') in ('agent_running','agent_done'):
-            self._observe_sub_agent(job_id,step)
-            return
-        if step.get('state')=='running':
-            # #819: redacted once, by ``progress_step`` (which also bounds it).
-            query=str(step.get('query') or '')[:2000]
-            self.live_steps[job_id]={'at':time.time(),'running':True,'id':step.get('id'),
-                                     'step':progress_step('web_search',{'query':query} if query.strip() else {},None,self._redact_provenance)}
-        else:
-            live=self.live_steps.get(job_id)
-            if live and live.get('running') and live.get('id')==step.get('id'):
-                self.live_steps[job_id]={**live,'at':time.time(),'running':False}
+        return self.work_presence._observe_cli_step(job_id, step)
 
     def _observe_sub_agent(self, job_id, step):
-        """The worker's sub-agents running now, by the description it gave each (#460); presentation only.
-
-        Redacted like any Work text; a description that would keep a masking mark is not shown.
-        """
-        agents=self.live_agents.setdefault(job_id,{})
-        if step.get('state')=='agent_done':
-            agents.pop(step.get('id'),None)
-            return
-        try:text=' '.join(self.scrub_work_text(job_id,str(step.get('description') or '')).split())
-        except Exception:return  # never show a line that could not be redacted
-        if text and not masked_step(text):agents[step.get('id')]=text[:60]
+        return self.work_presence._observe_sub_agent(job_id, step)
 
     STOP_CANCELLED_TEXT=msg('service.stopped_this_request_didn_t_run')
     # #606 T1: a running Work checks Stop before its next model turn or tool
@@ -7039,35 +6549,10 @@ class AgentService:
         return self.telegram_surface.ingest_stop(stopped, generation)
 
     def reply_anchor(self, job):
-        """The owner message to anchor this reply to, when it clarifies anything.
-
-        A reply that directly follows its request needs no quote.  It is
-        anchored when the turn did not simply succeed (failure/recovery),
-        when a card or draft sat in between, or when the owner has already
-        sent a newer message.
-        """
-        source=self.telegram_turns.source(job['id'])
-        if not isinstance(source,int):return None
-        state=self.presence.get(job['id'])
-        retried_from_control=str(job.get('request_key') or '').startswith('tgr:')
-        if (job.get('status')!='succeeded' or retried_from_control or self.store.task_card(job['id'])
-                or (state and WAIT_DRAFT in state.shown)):
-            return source
-        with self.store.db() as db:
-            newer=db.execute('SELECT 1 FROM jobs WHERE channel=? AND chat_id=? AND created>? AND id!=? LIMIT 1',
-                             (job['channel'],job['chat_id'],job['created'],job['id'])).fetchone()
-        return source if newer else None
+        return self.work_presence.reply_anchor(job)
 
     def reply_controls(self, job, blocked):
-        """Bounded recovery controls for a reply that did not simply succeed."""
-        status=job.get('status')
-        # Owner direction 2026-09-30: no 상세 button.  It read an in-memory turn
-        # record, so after a restart it did nothing; the reply itself says what happened.
-        if ws.ended_abnormally(status,self.unresumed_owner_wait(job.get('id'))) and not blocked:
-            allowed,_reason=self.safe_retry(job)
-            return (CONTROL_RETRY,) if allowed else ()
-        # Never a retry for an unknown effect: the owner checks first.
-        return ()
+        return self.work_presence.reply_controls(job, blocked)
 
     def _consume_control(self, chat_id, message_id, markup):
         return self.telegram_surface.consume_control(chat_id, message_id, markup)

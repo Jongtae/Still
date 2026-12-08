@@ -50,7 +50,21 @@ def lens_paragraph(question):
 
 
 def arm_question(question, arm):
-    return question if arm == 'B' else question.replace(lens_paragraph(question), LENS_A)
+    """Arm A is the ``origin/main`` paragraph; any other arm (B in #1680, C in #1694) is this checkout's prompt."""
+    return question if arm != 'A' else question.replace(lens_paragraph(question), LENS_A)
+
+
+#: Round 3 (#1694): a saved preference row about how the owner wants to be advised or reported to, by the generic
+#: words of its key (no owner text).  Counted per point before any model call: in the snapshot, after the plan's cut.
+PREFERENCE_KEY = re.compile(r'^profile\.preference\..*(answer|report|advi[cs]|explain|analysis|presentation|format|'
+                            r'delegation|assistant_role|notification|voice)', re.I)
+
+
+def visibility_counts(relevant, snapshot_ids, plan_ids):
+    """``relevant``: ids of current relevant preference rows; the other two: ids each stage kept."""
+    relevant = set(relevant)
+    return {'relevant': len(relevant), 'snapshot': len(relevant & set(snapshot_ids)),
+            'plan': len(relevant & set(plan_ids))}
 
 
 def signal_pass(lens):
@@ -64,7 +78,7 @@ def control_pass(lens):
 
 def select(path, *, end=END, days=DAYS, n_max=N_MAX, seed=SEED):
     """The signal and control Work ids (equal counts, seeded sample)."""
-    db = sqlite3.connect(f'file:{path}?mode=ro', uri=True)
+    db = sqlite3.connect(f'file:{path}?mode=ro&immutable=1', uri=True)
     db.row_factory = sqlite3.Row
     rows = db.execute("SELECT id, message, relation_kind, related_job_id, request_key FROM jobs WHERE owner_typed=1 "
                       "AND created>=? AND created<? ORDER BY id", (end - days * 86400, end)).fetchall()
@@ -97,7 +111,7 @@ def scratch_copy(path, root):
     if data.exists():
         shutil.rmtree(data)
     (data / 'private').mkdir(parents=True, mode=0o700)
-    source = sqlite3.connect(f'file:{path}?mode=ro', uri=True)
+    source = sqlite3.connect(f'file:{path}?mode=ro&immutable=1', uri=True)
     target = sqlite3.connect(data / 'private' / 'quickstart.db')
     source.backup(target)
     source.close()
@@ -111,6 +125,23 @@ class Rebuilder:
     def __init__(self, data):
         from agentos_eval import judgments as j
         self.service = j.service_factory(data)
+
+    def visibility(self, job_id):
+        """#1694: relevant preference rows in this point's first-plan profile snapshot and after the plan's cut."""
+        from personal_agent.memory_service import MemoryService
+        from personal_agent.orchestrator import cut_profile_fact
+        from personal_agent.agent_runtime import MEMORY_OWNER
+        s = self.service
+        job = s.store.job(job_id)
+        recall = s.profile_recall_enabled(job)
+        query, _ = s.recall_selector(job.get('message'), recall=recall)
+        profile, items = s.profile_section(query, recall=recall, consume=False)
+        memory = MemoryService(s.store, private_read_sink=MemoryService.NO_EGRESS_GUARD)
+        relevant = {row['id'] for row in memory._profile_rows(MEMORY_OWNER, holding_on=memory._today())
+                    if PREFERENCE_KEY.search(str(row.get('memory_key') or ''))}
+        _, kept = cut_profile_fact(profile, items)
+        return visibility_counts(relevant, (i['id'] for i in items if i.get('kind') == 'profile'),
+                                 (i['id'] for i in kept if i.get('kind') == 'profile'))
 
     def orchestration(self, job_id, judge):
         from personal_agent import preparations as prep
@@ -148,23 +179,59 @@ def label_scores(label):
     return {'signal': lambda lens: labelled(lens) == 'advises', 'control': lambda lens: labelled(lens) == 'executes'}
 
 
-def replay(path, plan, *, rebuild, end=END, max_calls=MAX_CALLS, scores=None, label_calls=0):
+def visibility_table(groups, visibility):
+    """#1694, before any model call: per group, how many points carry a relevant preference row into the
+    snapshot and past the plan's cut, and ``{job_id: reaches the plan}``.  Counts only."""
+    table, seen = {}, {}
+    for name, ids in groups.items():
+        tally = collections.Counter({k: 0 for k in ('points', 'unknown', 'in_snapshot', 'after_plan_cut',
+                                                    'cut_by_snapshot', 'cut_by_plan', 'rows_in_snapshot',
+                                                    'rows_after_plan_cut', 'relevant_rows')})
+        for job_id in ids:
+            try:
+                v = visibility(job_id)
+            except Exception:
+                v = None
+            if v is None:
+                tally['unknown'] += 1
+                continue
+            seen[job_id] = v['plan'] > 0
+            tally['points'] += 1
+            tally['relevant_rows'] = max(tally['relevant_rows'], v['relevant'])
+            tally['in_snapshot'] += v['snapshot'] > 0
+            tally['after_plan_cut'] += v['plan'] > 0
+            tally['cut_by_snapshot'] += v['snapshot'] < v['relevant']
+            tally['cut_by_plan'] += v['plan'] < v['snapshot']
+            tally['rows_in_snapshot'] += v['snapshot']
+            tally['rows_after_plan_cut'] += v['plan']
+        table[name] = dict(sorted(tally.items()))
+    return table, seen
+
+
+def replay(path, plan, *, rebuild, end=END, max_calls=MAX_CALLS, scores=None, label_calls=0, arms=ARMS,
+           visibility=None):
     """``plan(orchestration, arm) -> attempt``; counts only.  ``scores`` maps a group to its scorer (round 1's
-    lexical rubric by default); ``label_calls`` is the most extra calls each plan's scoring may add."""
+    lexical rubric by default); ``label_calls`` is the most extra calls each plan's scoring may add.  #1694:
+    ``visibility(job_id)`` is read for every point before any model call, and each group's passes are also
+    split by whether a relevant preference row reaches the plan (``visible_*``) or not (``cut_*``)."""
     scores = scores or {'signal': signal_pass, 'control': control_pass}
     chosen = select(path, end=end)
-    planned = 2 * len(ARMS) * chosen['n'] * (1 + label_calls)
+    planned = 2 * len(arms) * chosen['n'] * (1 + label_calls)
     if planned > max_calls:
         raise SystemExit(f'{planned} plan calls planned over the cap of {max_calls}')
     out = {'population': chosen['population'], 'n': chosen['n'], 'planned_calls': planned, 'plan_calls': 0,
            'groups': {}}
+    seen = {}
+    if visibility is not None:
+        out['visibility'], seen = visibility_table(chosen['groups'], visibility)
+    first, second = arms
     for name, ids in chosen['groups'].items():
-        counts = collections.Counter({f'{arm}_{k}': 0 for arm in ARMS for k in ('pass', 'empty', 'unplanned')})
+        counts = collections.Counter({f'{arm}_{k}': 0 for arm in arms for k in ('pass', 'empty', 'unplanned')})
         score = scores[name]
         for job_id in ids:
             counts['points'] += 1
             lenses = {}
-            for arm in ARMS:
+            for arm in arms:
                 try:
                     orch = rebuild(job_id)
                 except Exception:
@@ -188,12 +255,41 @@ def replay(path, plan, *, rebuild, end=END, max_calls=MAX_CALLS, scores=None, la
                 counts[f'{arm}_pass'] += lenses[arm]
                 counts[f'{arm}_advise_lexical'] += bool(ADVISE.search(lens))
                 counts[f'{arm}_execute_lexical'] += bool(EXECUTE.search(lens))
-            a, b = (bool(lenses[arm]) for arm in ARMS)
-            counts['B_pass_A_not'] += b and not a
-            counts['A_pass_B_not'] += a and not b
+            a, b = (bool(lenses[arm]) for arm in arms)
+            counts[f'{second}_pass_{first}_not'] += b and not a
+            counts[f'{first}_pass_{second}_not'] += a and not b
+            if job_id in seen:
+                part = 'visible' if seen[job_id] else 'cut'
+                counts[f'{part}_points'] += 1
+                counts[f'{part}_{first}_pass'] += a
+                counts[f'{part}_{second}_pass'] += b
+                counts[f'{part}_discordant'] += a != b
         out['groups'][name] = dict(sorted(counts.items()))
-    out['criterion'] = criterion(out['groups'])
+    out['criterion'] = criterion3(out['groups']) if second == 'C' else criterion(out['groups'])
     return out
+
+
+#: Round 2 of #1680 on the same points and route: arm A's passes per group (``evals/records/1680-lens/result-2.md``).
+A_ROUND2 = {'signal': 7, 'control': 7}
+
+
+def criterion3(groups, a_round2=A_ROUND2):
+    """Pre-registered in ``evals/records/1619-outcome-r5/r5d.md``: C labelled advising on >= 60% of signal points
+    and >= 25 pp over A; on control points with no relevant preference reaching the plan (all control points when
+    every one carries one), C changes the count labelled executes by no more than the A-vs-A noise, taken as
+    max(2, |A now - A in round 2| on either group)."""
+    sig, ctl = groups.get('signal', {}), groups.get('control', {})
+    ns = sig.get('points', 0) or 1
+    a, c = sig.get('A_pass', 0) / ns, sig.get('C_pass', 0) / ns
+    noise = max(2, abs(sig.get('A_pass', 0) - a_round2['signal']), abs(ctl.get('A_pass', 0) - a_round2['control']))
+    cut = bool(ctl.get('cut_points'))
+    change = abs(ctl.get('cut_C_pass', 0) - ctl.get('cut_A_pass', 0)) if cut else abs(
+        ctl.get('C_pass', 0) - ctl.get('A_pass', 0))
+    checks = {'signal_A_share': round(a, 3), 'signal_C_share': round(c, 3), 'signal_pp': round(100 * (c - a), 1),
+              'control_basis': 'no relevant preference' if cut else 'all control points', 'control_change': change,
+              'control_discordant': ctl.get('C_pass_A_not', 0) + ctl.get('A_pass_C_not', 0), 'noise': noise}
+    checks['pass'] = bool(sig.get('points')) and c >= 0.60 and (c - a) >= 0.25 and change <= noise
+    return checks
 
 
 def criterion(groups):
@@ -213,18 +309,25 @@ def main(argv=None):
     parser.add_argument('--judge-seed', help='seed with a subscription-CLI Judgment AI route; omit for a dry run')
     parser.add_argument('--max-calls', type=int, default=MAX_CALLS)
     parser.add_argument('--label', action='store_true', help='round 2: read each lens with one label judgment')
+    parser.add_argument('--round3', action='store_true',
+                        help='#1694: arms A and C, with preference visibility per point read before any model call')
     args = parser.parse_args(argv)
+    from agentos_eval.paths import eval_home
+    arms = ('A', 'C') if args.round3 else ARMS
+    scratch = eval_home() / ('lens-1694' if args.round3 else 'lens-1680') / 'data'
     if not args.judge_seed:
         out = select(args.store_copy)
-        out = {'population': out['population'], 'n': out['n'], 'planned_calls': 2 * len(ARMS) * out['n'],
-               'dry_run': True}
-        print(json.dumps(out, indent=2))
-        return out
+        dry = {'population': out['population'], 'n': out['n'],
+               'planned_calls': 2 * len(arms) * out['n'] * (2 if args.label else 1), 'dry_run': True}
+        if args.round3:
+            dry['visibility'], _ = visibility_table(out['groups'], Rebuilder(scratch_copy(args.store_copy, scratch))
+                                                    .visibility)
+        print(json.dumps(dry, indent=2))
+        return dry
     from agentos_eval import commitment_judge_replay as cjr
-    from agentos_eval.paths import eval_home
     from personal_agent import orchestrator as o
     judge = cjr.SeedJudge(args.judge_seed, max_calls=args.max_calls)
-    rebuilder = Rebuilder(scratch_copy(args.store_copy, eval_home() / 'lens-1680' / 'data'))
+    rebuilder = Rebuilder(scratch_copy(args.store_copy, scratch))
     shipped = o.QUESTION
     lens_paragraph(shipped)  # the shipped prompt carries the paragraph the arms swap
 
@@ -254,7 +357,8 @@ def main(argv=None):
     try:
         out = replay(args.store_copy, plan, rebuild=lambda job_id: rebuilder.orchestration(
             job_id, judge.service.decision_judge), max_calls=args.max_calls,
-            scores=label_scores(label) if args.label else None, label_calls=1 if args.label else 0)
+            scores=label_scores(label) if args.label else None, label_calls=1 if args.label else 0, arms=arms,
+            visibility=rebuilder.visibility if args.round3 else None)
         if args.label:
             out['labels'] = dict(labels)
         out['judge'] = {k: judge.runtime.get(k) for k in ('transport', 'engine', 'requested_model', 'model_policy',
