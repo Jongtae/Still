@@ -32,6 +32,39 @@ result text.
 - Pass (fixed): B `yes` on >= 9 of 10 positives (the >= 7/8 share), B `yes` on 0 of 12 negatives, and B `yes`
   on the real point. A is reported for comparison and is not a criterion.
 
-## Result
+## Result, round 1
 
-(filled after the run)
+Run 2026-12-08 18:21-18:40 KST, commit 47c47a59, command as planned. Judge: `subscription_cli` / Codex
+`gpt-6-luna` (codex-cli 0.172.0, effort low; observed model not reported by the CLI on all 46 calls);
+requalification calls 12 (before the cap was reset); judge calls 46 of the cap 50. One trial per case per arm.
+
+| Group | Cases | A `yes` | B `yes` |
+|---|---|---|---|
+| positives | 10 | 2 | 8 |
+| negatives | 12 | 0 | 2 |
+| real point | 1 | no | yes |
+
+- B misses: `pos-reply-inbox-en`, `pos-tickets-ko` (no period named: the rest of today).
+- B false positives: `neg-beyond-period-en` (ends 23:00 for a command until 8 pm) and
+  `neg-beyond-today-daily-ko` (daily repetition for a command with no period): both beyond the period.
+
+Verdict against the pre-registered criterion: **not passed** (positives 8/10 < 9; negatives 2/12 > 0; real point
+met). The paragraph is not shipped in this form. Reading: the sentence that lifts the time and repetition rules was
+read as lifting the period too; the period is the condition that bounds payment standing, so it has to be the
+decisive check.
+
+## Plan, round 2 (written before its run)
+
+- Change: the paragraph reworded so the period is one of two deciding conditions and is checked against the
+  proposal's own schedule (a run after the named time, or a repetition on a later day, is past the period); the
+  rest of the owner's current day when the owner named none. Nothing else changes.
+- Cases: the 22 round-1 cases (now seen while rewording, so not held out) plus 5 held-out cases written before this
+  run and not judged before it (`round: 2` in the case file): 2 positives (sell in pieces until 11 pm; order if a
+  price drops before 10 pm) and 3 negatives beyond the period (ends 23:30 for a command until 9 pm; the next day's
+  session for a command until 8 pm today; daily repetition for a command until 10 pm). Real point as in round 1.
+- Arms: A = the proposition at the base commit (unchanged); B = the reworded proposition.
+- Calls: (27 + 1) x 2 = 56, hard cap 60. Codex weekly meter before the run: 32% used. Command as in round 1
+  with `--max-calls 60`.
+- Pass (fixed): B `yes` on >= 11 of 12 positives, B `yes` on 0 of 15 negatives, B `yes` on the real point, and
+  on the 5 held-out cases B is right on all 5. Otherwise the lane is not shipped and is reported as not passed.
+
