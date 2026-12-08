@@ -31,10 +31,16 @@ NOTE_MAX_CHARS = 200
 TABLE_SQL = '''
 CREATE TABLE IF NOT EXISTS owner_roots(id TEXT PRIMARY KEY, kind TEXT NOT NULL, via TEXT NOT NULL,
     source_work TEXT, source_row TEXT, effects TEXT, capabilities TEXT, amount_limit REAL, ends_at REAL,
-    revoked_at REAL, revoked_reason TEXT, note TEXT, created_at REAL NOT NULL);
+    revoked_at REAL, revoked_reason TEXT, note TEXT, created_at REAL NOT NULL, replaces TEXT);
 CREATE INDEX IF NOT EXISTS owner_roots_source_row ON owner_roots(source_row);
 CREATE INDEX IF NOT EXISTS owner_roots_kind ON owner_roots(kind, revoked_at);
 '''
+
+
+def migrate(db):
+    """Add the columns a store created before them lacks."""
+    if 'replaces' not in {row[1] for row in db.execute('PRAGMA table_info(owner_roots)')}:
+        db.execute('ALTER TABLE owner_roots ADD COLUMN replaces TEXT')
 
 
 class RootRefusal(ValueError):
@@ -298,7 +304,9 @@ def narrow_standing(db, now, root_id, body):
     """Replace the active root in the caller's write transaction, invalidating its dispatch tickets."""
     scope = narrower_scope(get(db, root_id), now, body)
     db.execute('UPDATE owner_roots SET revoked_at=?, revoked_reason=? WHERE id=?', (now, 'owner-narrowed', root_id))
-    return _insert(db, now, kind=KIND_STANDING, via=VIA_SETTINGS, **scope)
+    # The new root names the one it replaces, so an order still in flight under the old root keeps holding
+    # the duplicate guard (``duplicate``); the old root's own tickets still fail, as they name it.
+    return _insert(db, now, kind=KIND_STANDING, via=VIA_SETTINGS, replaces=root_id, **scope)
 
 
 def standing_revision(db, now):
@@ -335,16 +343,22 @@ def duplicate(db, now, root_id, key, preparation_id):
 
     A condition check runs without a Work (its receipts sit under ``check:<row>``) and records no end, so its
     authorization counts for the whole window, as before (Codex P1 on #1723).
+
+    The roots ``root_id`` replaced count as the same root: narrowing a delegation must not release an order
+    that is still in flight under the scope it narrowed (Codex P1 on #1723).
     """
     from .preparations import CHECK_RECORD_PREFIX
     SUCCEEDED = 'succeeded'
     return db.execute(
+        "WITH RECURSIVE lineage(id) AS (SELECT ? UNION SELECT r.replaces FROM owner_roots r JOIN lineage l "
+        "ON r.id=l.id WHERE r.replaces IS NOT NULL) "
         "SELECT 1 FROM tool_events t LEFT JOIN jobs j ON j.id=t.job_id "
         "WHERE t.tool='payment_autonomy' AND t.status='authorized' AND t.created>? "
-        "AND json_extract(t.detail,'$.evidence.root')=? AND json_extract(t.detail,'$.evidence.root_action')=? "
+        "AND json_extract(t.detail,'$.evidence.root') IN (SELECT id FROM lineage) "
+        "AND json_extract(t.detail,'$.evidence.root_action')=? "
         "AND json_extract(t.detail,'$.evidence.root_row') IS NOT ? "
         "AND ((j.id IS NOT NULL AND j.status!=?) OR (j.id IS NULL AND substr(t.job_id,1,?)=?)) LIMIT 1",
-        (now - ROOT_DUPLICATE_SECONDS, root_id, key, preparation_id, SUCCEEDED,
+        (root_id, now - ROOT_DUPLICATE_SECONDS, key, preparation_id, SUCCEEDED,
          len(CHECK_RECORD_PREFIX), CHECK_RECORD_PREFIX)).fetchone() is not None
 
 

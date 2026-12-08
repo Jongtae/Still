@@ -439,6 +439,42 @@ def test_a_condition_checks_authorization_counts_as_in_flight_for_the_duplicate_
     assert refused.value.code == 'payment_replayed'
 
 
+def test_narrowing_keeps_an_in_flight_order_under_the_duplicate_guard(case):
+    """Codex P1 on #1723: narrowing replaces the root's id; an order in flight under the old root still holds."""
+    c = case
+    old = delegate(c, effects=['api_request', 'code_run'])
+    switch(c, True)
+    run = run_of(c, still_row(c))
+    bound = binding(run)
+    key = owner_roots.action_key(c.store, bound)
+    now = __import__('time').time()
+    with c.store.db() as db:
+        db.execute("INSERT INTO tool_events(job_id,tool,status,detail,created) VALUES (?,?,?,?,?)",
+                   (prep.CHECK_RECORD_PREFIX + 'other-row', 'payment_autonomy', 'authorized',
+                    json.dumps({'evidence': {'root': old, 'root_action': key, 'root_row': 'other-row'}}), now))
+    c.service.set_standing_delegation({'narrow': old, 'effects': ['api_request']})
+    new = c.service.standing_delegations()['delegations'][-1]['id']
+    assert new != old
+    with c.store.db() as db:
+        assert owner_roots.duplicate(db, now, new, key, 'this-row')
+        # The lineage only runs backwards: the old root does not inherit the new root's orders.
+        assert not owner_roots.duplicate(db, now, old, 'another-action', 'this-row')
+    with pytest.raises(ToolError) as refused:
+        authorize(c, run, bound)
+    assert refused.value.code == 'payment_replayed'
+
+
+def test_an_older_store_gains_the_replaces_column(tmp_path):
+    import sqlite3
+    db = sqlite3.connect(tmp_path / 'old.db')
+    db.execute('CREATE TABLE owner_roots(id TEXT PRIMARY KEY, kind TEXT NOT NULL, via TEXT NOT NULL, '
+               'source_work TEXT, source_row TEXT, effects TEXT, capabilities TEXT, amount_limit REAL, ends_at REAL, '
+               'revoked_at REAL, revoked_reason TEXT, note TEXT, created_at REAL NOT NULL)')
+    owner_roots.migrate(db)
+    owner_roots.migrate(db)  # idempotent
+    assert 'replaces' in {row[1] for row in db.execute('PRAGMA table_info(owner_roots)')}
+
+
 # --- what the real gate callers pass (preflight review of #1723) -------------------------------------------------
 
 import time as _time

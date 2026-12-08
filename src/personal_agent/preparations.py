@@ -304,6 +304,7 @@ def migrate(db):
     db.execute('CREATE INDEX IF NOT EXISTS preparations_line ON preparations(line_id)')
     from . import owner_roots
     db.executescript(owner_roots.TABLE_SQL)
+    owner_roots.migrate(db)
     migrate_roots(db)
     _migrate_replaced_tops(db)
     _migrate_line_accounts(db)

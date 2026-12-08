@@ -348,6 +348,8 @@ service setter.
 - Effects and capabilities may only become a subset, the amount limit only lower, and the end only earlier and
   still in the future. Anything else is `standing_widen`.
 - A ticket issued under the old root fails its dispatch recheck, because the ticket names its root.
+- The new root records the one it replaces (`replaces`). The C8 duplicate guard treats that chain as one root,
+  so an order still in flight under the old scope keeps holding the guard after narrowing.
 - Revoking applies at the next gate check in the same way.
 
 **What each gate caller passes.** The same capability and amount are passed at authorization, at dispatch and
