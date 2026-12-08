@@ -1,7 +1,7 @@
 # Owner roots: one command, delegated authority, reconcile (#1704)
 
-Status: design for issue [#1704](https://github.com/Jongtae/Still/issues/1704). It depends on the C17 amendment
-[#1703](https://github.com/Jongtae/Still/issues/1703): order and payment authority comes only from an owner root,
+Status: design for issue [#1704](https://github.com/Jongtae/Still/issues/1704). It implements the C17 amendment
+[#1703](https://github.com/Jongtae/Still/issues/1703) (merged in #1706): order and payment authority comes only from an owner root,
 which is either an owner command or an owner standing delegation. Derived work acts with its root's authority,
 never more and never past the root's end. Still-initiated work pays only under a standing delegation that covers
 the action. With payment autonomy off, every action still needs per-action approval. Outside text never creates,
@@ -80,8 +80,11 @@ argument of `schedule_preparation` is read as a root.
   `standing_end`.
 - **Typed command.** A schedule the owner's AI sets up in an owner-typed Work gets one when the existing
   `commanded-action-run` judgment says that the owner's own words commanded the action the schedule carries out
-  (C17 case 3: the judgment reads the owner's words, never outside text). There is one per Work, and
-  `ends_at` is the owner's day end at command time (#1678's period).
+  (C17 case 3: the judgment reads the owner's words, never outside text). There is one per Work. It has no
+  `ends_at` of its own. C17 says that a command asking for scheduled, recurring or conditional work (a watch or a
+  stop condition on a position) stands as long as that work stands. The row's own schedule bounds its runs. The
+  owner stops it by cancelling the row or stopping the line, and slice 4 adds a stop for the root itself. #1678's
+  day-end cap is gone.
 - **Standing delegation.** Created only from Settings on this computer: the local endpoint, as payment autonomy is
   set (#662). Slice 2 adds creation from the owner's exact confirmation of a Settings draft. There is no default
   delegation.
@@ -93,7 +96,7 @@ Every new row has `root_id` set to exactly one root, or NULL ("no owner root"). 
 | Row | `root_id` | Row narrowing (`standing_end`) |
 |---|---|---|
 | owner-accepted (any `OWNER_ACCEPTED`) | its own acceptance root | as before |
-| commanded schedule in an owner-typed Work (#1678, now including recurring rows) | the Work's command root | the earlier of the schedule's end and the owner's day end |
+| commanded schedule in an owner-typed Work (#1678, now with any schedule shape) | the Work's command root | none (the schedule's own bounds) |
 | replacement in an owner-typed Work (#1234/#1259/#1416) | the replaced row's root, if it has one | the replaced row's end (`replaced_standing_end`) |
 | owner-work row for a line (#1568) | the root of a current standing row of the line | that row's end |
 | line piece (#938/#973) | the parent's root | the parent's `standing_end` |
@@ -101,9 +104,9 @@ Every new row has `root_id` set to exactly one root, or NULL ("no owner root"). 
 | dream, day-plan, line account and planner rows, and anything else | NULL | – |
 
 A row may outlive its authority: its schedule keeps running, and its payment authority ends. #1416, #1568 and
-#1678 refused any standing to a schedule that outlived the cap. Now the schedule gets the cap. The authority
-granted is never longer than before. It is only no longer all-or-nothing. This is what fixes the observed
-failure.
+#1479 refused any standing to a schedule that outlived the cap. Now the schedule gets the cap, and the authority
+is never longer than the cap. A commanded schedule (#1678) has no cap beyond its own schedule, as the amended
+C17 says. This is what fixes the observed failure.
 
 `accepted_by` keeps its provenance meaning. A piece of a root-bearing parent is labelled
 `ACCEPTED_LINE_PIECE_OWNER`, and one of a root-less parent `ACCEPTED_LINE_PIECE`. New rows are no longer labelled
@@ -165,9 +168,10 @@ The migration test checks that every row standing after migration also stood bef
 
 1. **Root chain and gate (this PR).** The `owner_roots` table, `root_id`, root assignment, the gate, revocation,
    migration, standing-delegation records with the local Settings endpoint, the receipt naming the root, and the
-   duplicate guard. It removes the #1416, #1568 and #1678 standing branches, the
-   `ACCEPTED_LINE_INHERIT`/`piece_standing` authority role and the `run_not_entrusted` split. It also covers the
-   regression and the negative matrix.
+   duplicate guard. It removes the #1416, #1568 and #1678 standing branches, `PAYMENT_STANDING`,
+   `standing_fits`, `commanded_standing_end` and the `ACCEPTED_LINE_INHERIT`/`piece_standing` authority role. It
+   also covers the regression and the negative matrix. The `run_not_entrusted` and `run_self_set` texts stay as
+   they are: they now describe a row with no owner root. Slice 2 adds the standing delegation to them.
 2. **Standing delegations in Settings.** A Settings page and orchestrator draft (exact owner confirmation),
    listing, revoke and narrow, amounts checked where the action carries one, and capability names passed from
    every gate caller.
@@ -179,10 +183,26 @@ The migration test checks that every row standing after migration also stood bef
 
 ## Intentional differences from earlier tests
 
-- #1678: a commanded schedule that outlives today now gets authority until the owner's day end, instead of none.
+- #1678: a commanded schedule stands under the command root for as long as its own schedule runs. It is no
+  longer capped at the owner's day end, and one that outlives today or starts on a later day keeps the
+  authority instead of getting none.
 - #1416 and #1568: a replacement or inherited row whose schedule outlives the cap keeps authority until the cap,
   instead of none.
 - #1568: an inherited row follows the line row's **root**. Cancelling the owner-accepted row revokes its root, as
   before. When that row finishes on its own, the inherited row keeps authority until its cap.
-- `create(..., standing_end=...)` no longer refuses a schedule that outlives the standing (`standing_window`). A
-  retry that changes the standing of a row it already scheduled is still refused.
+- #1479 and #1218: a piece or replacement of "keep it going today" work may be scheduled past today. Its authority
+  still ends at today's end. `create(..., standing_end=...)` no longer refuses a schedule that outlives the
+  standing (`standing_window`). A retry that changes the standing or root of a row it already scheduled is still
+  refused.
+- #1568 review P2 is kept: choosing the line row's root skips a row whose authority ends before the new work's first run.
+
+## Known limits of slice 1
+
+- How long a command's work runs is the schedule the owner's AI set up. The `commanded-action-run` judgment does not
+  judge cadence or end, and its prompt is unchanged, so no model change is claimed. A one-off command carried out
+  by an unbounded recurring row would keep authority until the owner stops the row or line. Slice 3 (reconcile)
+  and slice 4 (a per-root stop) close this.
+- Account and amount scope is checked only where the gate caller passes them. Every slice-1 caller passes
+  neither, so a delegation that names accounts or an amount covers no action yet. It fails closed.
+- Check rows set up by Still's own work have no root, so a condition check cannot act under a standing delegation
+  until slice 2.

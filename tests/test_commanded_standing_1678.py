@@ -1,9 +1,12 @@
-"""#1678: a schedule that carries out the owner's commanded action stands for the owner until today ends.
+"""#1678: a schedule that carries out the owner's commanded action is the owner's command's work.
 
 Owner decision 2026-12-08: a schedule the owner's AI sets up to carry out an action the owner commanded
-inherits the command's standing within that action and period; payment still follows the owner's payment
-autonomy setting.  The judgment answers only the action (``commanded-action-run``); code ends the standing
-at the earlier of the schedule's end and the owner's day end, and a schedule that outlives today gets none.
+inherits the command's authority; payment still follows the owner's payment autonomy setting.  The judgment
+answers only the action (``commanded-action-run``), over the owner's own words.
+
+#1704 (C17 as amended by #1703, intentional change): the schedule points at the Work's command root, which
+stands as long as the commanded work stands.  It is no longer capped at the owner's day end, and a schedule
+that outlives today or starts on a later day is no longer left without authority.
 
 Evidence class: model-free unit tests with the real QuickStore, ``AgentService``, preparations and standing
 rule, a FixtureDecisionEngine and a fake clock.
@@ -40,71 +43,37 @@ def trade(c, job, **overrides):
                                      'goal': 'Check the price and place the limit order the rules allow', **overrides})
 
 
-def test_a_commanded_window_stands_until_its_own_end(case):  # noqa: F811
+def test_a_commanded_window_stands_under_the_command_root(case):  # noqa: F811
     c = case
     asked = judges(c)
-    day_end = c.preps.owner_day_end(c.clock[0])
-    until = min(c.clock[0] + 2 * 3600, day_end - prep.run_seconds() - 600)
-    row = trade(c, owner(c, COMMAND, 'cmd'), every_minutes='5', until=at(until))
+    job = owner(c, COMMAND, 'cmd')
+    row = trade(c, job, every_minutes='5', until=at(c.clock[0] + 2 * 3600))
     assert row['accepted_by'] == prep.ACCEPTED_OWNER_REQUEST
-    assert row['standing_end'] == row['until_at'] + prep.run_seconds() <= day_end
+    root = c.service.row_root(row)
+    assert root['kind'] == 'command' and root['source_work'] == job['id'] and root['ends_at'] is None
+    assert row['standing_end'] is None
     assert c.service.row_standing_refusal(row) is None
     assert [purpose for purpose, _ in asked] == ['explicit-preparation-request', 'commanded-action-run']
     assert asked[-1][1]['owner_message'] == COMMAND
 
 
-def test_a_commanded_window_near_the_day_end_stands_until_the_day_end(case):  # noqa: F811
-    c = case
-    judges(c)
-    day_end = c.preps.owner_day_end(c.clock[0])
-    c.clock[0] = day_end - 1800
-    row = trade(c, owner(c, COMMAND, 'late'), due=at(c.clock[0] + 120), every_minutes='5', until=at(day_end))
-    assert row['accepted_by'] == prep.ACCEPTED_OWNER_REQUEST
-    assert row['standing_end'] == day_end
-
-
-def test_a_run_after_the_cap_has_no_standing(case):  # noqa: F811
-    c = case
-    judges(c)
-    row = trade(c, owner(c, COMMAND, 'cap'), every_minutes='5', until=at(c.clock[0] + 1800))
-    assert c.service.row_standing_refusal(row) is None
-    c.clock[0] = row['standing_end']
-    assert c.service.row_standing_refusal(row) == 'payment_autonomy.standing_required'
-    assert c.service.row_payment_standing(row) == 'payment_autonomy.run_standing_ended'
-
-
-@pytest.mark.parametrize('shape', ['past-today', 'daily'])
-def test_a_schedule_that_outlives_today_stands_until_the_day_end(case, shape):  # noqa: F811
-    """#1704 (intentional change): the schedule keeps running; its authority ends with the command root.
-
-    Before #1704 a commanded schedule that outlived today got no standing at all, which left the
-    2026-12-08 stop-loss follow-up unable to sell (``test_owner_root_delegation_1704``).
-    """
+@pytest.mark.parametrize('shape', ['past-today', 'tomorrow', 'daily'])
+def test_a_commanded_schedule_that_outlives_today_keeps_the_commands_authority(case, shape):  # noqa: F811
+    """#1704: before, such a schedule got no standing at all (the 2026-12-08 stop-loss failure)."""
     c = case
     asked = judges(c)
     day_end = c.preps.owner_day_end(c.clock[0])
     job = owner(c, COMMAND, shape)
     if shape == 'past-today':
         row = trade(c, job, every_minutes='30', until=at(day_end + 3600))
+    elif shape == 'tomorrow':
+        row = trade(c, job, due=at(day_end + 3600))
     else:
         row = trade(c, job, recurrence='daily')
-    assert row['accepted_by'] == prep.ACCEPTED_OWNER_REQUEST
-    assert row['standing_end'] == day_end and row['root_id']
-    assert c.service.row_standing_refusal(row) is None
+    assert row['accepted_by'] == prep.ACCEPTED_OWNER_REQUEST and row['root_id']
     assert 'commanded-action-run' in [purpose for purpose, _ in asked]
-    c.clock[0] = day_end
-    assert c.service.row_standing_refusal(row) == 'payment_autonomy.standing_required'
-
-
-def test_a_schedule_that_starts_on_a_later_day_gets_no_standing_and_no_judgment(case):  # noqa: F811
-    c = case
-    asked = judges(c)
-    day_end = c.preps.owner_day_end(c.clock[0])
-    row = trade(c, owner(c, COMMAND, 'tomorrow'), due=at(day_end + 3600))
-    assert row['accepted_by'] == prep.ACCEPTED_OWNER_WORK
-    assert row['standing_end'] is None and row['root_id'] is None
-    assert c.service.row_standing_refusal(row) == 'payment_autonomy.changed'
-    assert 'commanded-action-run' not in [purpose for purpose, _ in asked]
+    c.clock[0] = day_end + 1800
+    assert c.service.row_standing_refusal(row) is None
 
 
 def test_the_judgments_no_leaves_it_the_owner_ais_own(case):  # noqa: F811
@@ -144,23 +113,6 @@ def test_a_work_not_in_the_owners_words_is_not_judged(case):  # noqa: F811
     row = trade(c, c.store.job(work_id), every_minutes='5', until=at(c.clock[0] + 1800))
     assert row['accepted_by'] != prep.ACCEPTED_OWNER_REQUEST
     assert 'commanded-action-run' not in [purpose for purpose, _ in asked]
-
-
-END = 100000
-
-
-@pytest.mark.parametrize('now,due,recurrence,window,expect', [
-    (0, 10, None, None, 10 + prep.run_seconds()),
-    (0, 10, None, (300, 600, 2), 600 + prep.run_seconds()),
-    (0, 10, None, (300, END, 4), END),
-    (0, END - 5, None, None, END),
-    (0, 10, None, (300, END + 1, 4), END),  # #1704: runs on past the day end; its authority does not
-    (0, END, None, None, None),
-    (20, 10, None, None, None),
-    (0, 10, 'daily', None, END),  # #1704: as above
-])
-def test_the_cap_is_code(now, due, recurrence, window, expect):
-    assert prep.commanded_standing_end(now, due, recurrence, window, END) == expect
 
 
 class OutsideContentSteerTest(_RunCase):

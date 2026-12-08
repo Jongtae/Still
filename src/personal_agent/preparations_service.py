@@ -419,7 +419,7 @@ class PreparationsService:
             standing_end=None
             # #1704: the owner root the new row points at; by default an owner-accepted row gets its own.
             root=resume['root_id'] if resume and resume.get('root_id') else prep.AUTO_ROOT
-            command_end=None
+            commanded=False
             if (line_id and not current and not recurrence and not resume and not planning
                     and not steered and owner_work and owner_words_work(job)):
                 # #1479: the owner's current day, or the owner's next day when the work starts then (an
@@ -440,31 +440,29 @@ class PreparationsService:
                             standing_end=window[1] if window else end
             if (not asked and not current and not resume and not planning and not steered
                     and owner_work and owner_words_work(job)):
-                # #1678 (owner decision 2026-12-08, C17), #1704: a schedule the owner's AI sets up to carry out the
-                # action the owner's own message commanded is derived work of that command: it points at the
-                # Work's command root, which ends with the owner's day.  The judgment answers only the action,
-                # from the owner's own words (C17 case 3); code sets the end.  A schedule that outlives today
-                # keeps running, and its authority ends with the root (no longer all-or-nothing).
-                day_end=service.preparations.owner_day_end(now)
-                cap=prep.commanded_standing_end(now,due_at,recurrence,window,day_end)
-                if cap is not None and service.decision_judge.commanded_action_run(
+                # #1678, #1704 (C17 as amended by #1703): a schedule the owner's AI sets up to carry out the action
+                # the owner's own message commanded is derived work of that command: it points at the Work's
+                # command root.  The judgment answers only the action, from the owner's own words (C17 case 3).
+                # A command that asks for scheduled, recurring or conditional work stands as long as that work
+                # stands: the root has no end of its own, the row's schedule bounds its runs, and the owner stops
+                # it by cancelling the work or the line.
+                if service.decision_judge.commanded_action_run(
                         service.owner_request_words(job),summary,service.preparation_conversation(job)).outcome==JUDGMENT_YES:
                     asked=True
                     accepted_by=prep.ACCEPTED_OWNER_REQUEST
-                    standing_end=cap
-                    command_end=day_end
+                    commanded=True
             stopped=None
             try:
                 # #582: a goal the owner declined is not set up again unless they ask for it again.
                 if not asked and service.declined_before(job['id'],goal,now):
                     raise not_run(prep.PreparationRefusal('declined_before'))
-                with (service.store.db() if current or line_id or command_end is not None else nullcontext()) as db:
+                with (service.store.db() if current or line_id or commanded else nullcontext()) as db:
                     if db is not None:
                         db.execute('BEGIN IMMEDIATE')
                         service.store.require_read_checkpoint_writer(db)
-                        if command_end is not None:
+                        if commanded:
                             from . import owner_roots
-                            root=owner_roots.command_root(db,now,work_id=job['id'],ends_at=command_end)
+                            root=owner_roots.command_root(db,now,work_id=job['id'],ends_at=None)
                         if resume:
                             live=db.execute('SELECT * FROM preparations WHERE id=?',(resume['id'],)).fetchone()
                             active=db.execute('SELECT status FROM jobs WHERE id=?',(job['id'],)).fetchone()

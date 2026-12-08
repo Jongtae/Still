@@ -64,13 +64,13 @@ def test_a_follow_up_the_ai_set_up_for_a_commanded_line_sends_the_stop_loss(case
     c = case
     judges(c, request=False, commanded=True)  # not asked for as a schedule; the owner's words commanded the orders
     line = open_line(c, 'Held position')
-    day_end = c.preps.owner_day_end(c.clock[0])
     job = owner(c, COMMAND, 'trade')
     row = follow_up(c, job, line)
     assert row['accepted_by'] == prep.ACCEPTED_OWNER_REQUEST and row['root_id']
     root = c.service.row_root(row)
     assert root['kind'] == owner_roots.KIND_COMMAND and root['source_work'] == job['id']
-    assert row['standing_end'] == day_end == root['ends_at']
+    # C17 (#1703): a command asking for a watch or stop condition stands as long as that work stands.
+    assert row['standing_end'] is None and root['ends_at'] is None
     switch(c, True)
     assert c.service.row_payment_standing(row) == 'payment_autonomy.run_allowed'
     run = run_of(c, row)
@@ -81,15 +81,20 @@ def test_a_follow_up_the_ai_set_up_for_a_commanded_line_sends_the_stop_loss(case
     assert json.loads(stored['detail'])['evidence']['root'] == root['id']  # the receipt names the root
 
 
-def test_the_command_root_ends_with_the_owners_day(case):
+def test_the_stop_loss_still_sells_the_next_day_and_stops_when_the_line_stops(case):
     c = case
     judges(c, request=False, commanded=True)
-    row = follow_up(c, owner(c, COMMAND, 'day'), open_line(c))
+    line = open_line(c)
+    row = follow_up(c, owner(c, COMMAND, 'day'), line)
     switch(c, True)
-    c.clock[0] = row['standing_end']
-    assert c.service.row_standing_refusal(row) == 'payment_autonomy.standing_required'
+    c.clock[0] = c.preps.owner_day_end(c.clock[0]) + 3600
+    assert c.service.row_standing_refusal(row) is None
     run = run_of(c, row)
-    assert authorize(c, run, binding(run)) is None
+    assert authorize(c, run, binding(run))
+    # The owner stops the line: its rows no longer run (``line_refusal``), so nothing more is sent.
+    c.service.lines.write(line, c.owner, None, 'stopped', lambda brief: {**brief, 'state': 'stopped'})
+    with c.store.db() as db:
+        assert prep.line_refusal(db, line) == prep.LINE_STOPPED
 
 
 def test_payment_autonomy_off_still_means_per_action_approval(case):

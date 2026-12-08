@@ -686,7 +686,7 @@ OWNER_STATED_MEMORY_PROPOSITION = prompt('owner_stated_memory')
 SETTINGS_REQUEST_PROPOSITION = prompt('settings_request')
 PREPARATION_REQUEST_PROPOSITION = prompt('preparation_request')
 #: #1678: do the proposed runs carry out the action the owner's latest message commanded?  The period is
-#: bounded by Still's code (``preparations.commanded_standing_end``), never by this judgment.
+#: the schedule's own bounds and the owner's stop (#1704, the command root), never this judgment.
 COMMANDED_ACTION_PROPOSITION = prompt('commanded_action')
 #: SEC-ATTN-02 (#719): does one run of an owner-accepted watch need to reach the owner now?
 WATCH_NOTIFY_PROPOSITION = prompt('watch_notify')

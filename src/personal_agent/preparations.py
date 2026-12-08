@@ -748,21 +748,6 @@ def schedule_end(row):
     return last_rule_slot(row['due_at'], row['timezone'], row.get('recurrence'), row.get('rule_start'))
 
 
-def commanded_standing_end(now, due_at, recurrence, window, day_end):
-    """#1678, #1704: where the authority of a schedule carrying out an owner's command ends, or None.
-
-    Set by code, never by a judgment: the earlier of the schedule's own end (its last run, or its single
-    run, plus the time one run is given) and ``day_end``, the end of the owner's current day, which is
-    where the command root ends.  A schedule that repeats, or runs past ``day_end``, keeps running after
-    that; its authority does not.  One that starts on a later day gets none.
-    """
-    if not now <= due_at < day_end:
-        return None
-    if recurrence is not None:
-        return day_end
-    return min((window[1] if window is not None else due_at) + run_seconds(), day_end)
-
-
 def _unbounded_rule(recurrence):
     """Whether ``recurrence`` repeats with no COUNT or UNTIL at all (not merely an end too far to find)."""
     if recurrence in ('daily', 'weekdays', 'weekly'):
