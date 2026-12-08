@@ -156,18 +156,20 @@ class LineDecisions:
                 'check_plan,lessons_applied,state) VALUES (?,?,?,?,?,?,?,?,?,?,?)',
                 (decision, line_id, work_id, now, subject, claim, expectation, settle_after,
                  check, json.dumps(applied), PENDING))
-            excess = db.execute('SELECT COUNT(*) FROM line_decisions WHERE line_id=?', (line_id,)).fetchone()[0]
+            # #1618: only a decision still waiting for its check time is kept out of rotation. An
+            # overdue one rotates by age like a closed one; keeping every pending row let the
+            # unsettled ones fill the line and push out the settled outcomes learning cites.
+            # #1696: nor is a decision whose Work placed an order Still observed sent: its row is that
+            # order's basis. The link is the shared Work id (``api_dispatch`` evidence ``work_id``).
+            # The cap counts only the rows that can rotate, so kept rows never shrink the room left
+            # for the settled outcomes learning cites.
+            rotatable = ('FROM line_decisions WHERE line_id=? AND NOT (state=? AND settle_after>?) AND work_id NOT IN ('
+                         "SELECT json_extract(detail,'$.evidence.work_id') FROM tool_events "
+                         "WHERE tool='api_dispatch' AND status='observed' "
+                         "AND json_extract(detail,'$.evidence.work_id') IS NOT NULL)")
+            excess = db.execute(f'SELECT COUNT(*) {rotatable}', (line_id, PENDING, now)).fetchone()[0]
             if excess > MAX_LINE_DECISIONS:
-                # #1618: only a decision still waiting for its check time is kept out of rotation. An
-                # overdue one rotates by age like a closed one; keeping every pending row let the
-                # unsettled ones fill the line and push out the settled outcomes learning cites.
-                # #1696: nor is a decision whose Work placed an order Still observed sent: its row is that
-                # order's basis. The link is the shared Work id (``api_dispatch`` evidence ``work_id``).
-                db.execute('DELETE FROM line_decisions WHERE id IN (SELECT id FROM line_decisions '
-                           'WHERE line_id=? AND NOT (state=? AND settle_after>?) AND work_id NOT IN ('
-                           "SELECT json_extract(detail,'$.evidence.work_id') FROM tool_events "
-                           "WHERE tool='api_dispatch' AND status='observed' "
-                           "AND json_extract(detail,'$.evidence.work_id') IS NOT NULL) ORDER BY made_at,rowid LIMIT ?)",
+                db.execute(f'DELETE FROM line_decisions WHERE id IN (SELECT id {rotatable} ORDER BY made_at,rowid LIMIT ?)',
                            (line_id, PENDING, now, excess - MAX_LINE_DECISIONS))
             self._record(db, work_id, 'line_decision', now, line_id=line_id,
                          decision=decision, lessons_applied=applied)

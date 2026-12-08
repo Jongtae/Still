@@ -510,7 +510,7 @@ class RetentionTests(_Case):
             self.settle(self.row, self.run)
             self.preps.cancel(self.row['id'])  # Retire the fixture schedule before creating the next one.
         rows = self.decisions().line_rows(self.line_id)
-        self.assertLessEqual(len(rows), ld.MAX_LINE_DECISIONS)
+        self.assertLessEqual(len(rows), ld.MAX_LINE_DECISIONS + 2, 'the cap counts rotatable rows only')
         self.assertIn(pending, [row['id'] for row in rows])
 
     def test_overdue_unsettled_decisions_rotate_out_by_age_and_settled_ones_survive(self):
@@ -526,7 +526,7 @@ class RetentionTests(_Case):
         settled = self.settled()
         self.decide()
         rows = self.decisions().line_rows(self.line_id)
-        self.assertLessEqual(len(rows), ld.MAX_LINE_DECISIONS)
+        self.assertLessEqual(len(rows), ld.MAX_LINE_DECISIONS + 2, 'waiting rows sit outside the cap')
         ids = [row['id'] for row in rows]
         self.assertIn(waiting, ids, 'a decision still waiting for its check time stays')
         self.assertIn(settled, ids, 'a recent settled outcome is not pushed out by older unsettled ones')
@@ -553,7 +553,31 @@ class RetentionTests(_Case):
         ids = [row['id'] for row in decisions.line_rows(self.line_id)]
         self.assertIn(placed, ids)
         self.assertNotIn(unsent, ids)
-        self.assertEqual(len(ids), ld.MAX_LINE_DECISIONS)
+        # the placed order and the newest, still-waiting decision sit outside the cap
+        self.assertEqual(len(ids), ld.MAX_LINE_DECISIONS + 2)
+
+    def test_more_kept_order_rows_than_the_cap_do_not_push_out_a_fresh_settled_decision(self):
+        """#1700 review: kept order rows counted in the cap, so past 100 of them every decide()
+        deleted all rotatable rows, including an outcome settled moments ago that learn() cites."""
+        decisions = self.decisions()
+        same = lambda text: text
+        args = lambda: {'claim': 'c', 'expectation': 'e', 'settle_after': str(self.clock[0] + 1), 'check': 'k'}
+        for n in range(ld.MAX_LINE_DECISIONS + 3):
+            work = f'work-order-{n}'
+            decisions.decide(self.line_id, work, args(), same)
+            with self.store.db() as db:
+                db.execute('INSERT INTO tool_events(job_id,tool,status,detail,created) VALUES (?,?,?,?,?)',
+                           (f'receipt-{n}', 'api_dispatch', 'observed',
+                            json.dumps({'evidence': {'kind': 'api-slot', 'work_id': work}}), self.clock[0]))
+            self.clock[0] += 10
+        hold = decisions.decide(self.line_id, 'work-hold', args(), same)['decision']
+        self.clock[0] += 2
+        decisions.settle(self.line_id, 'work-hold', {'decision': hold, 'outcome': 'o', 'matched': 'yes'}, same)
+        decisions.decide(self.line_id, 'work-next', args(), same)
+        ids = [row['id'] for row in decisions.line_rows(self.line_id)]
+        self.assertIn(hold, ids, 'a settled non-order decision survives the next decide()')
+        decisions.learn(self.line_id, 'work-learn', {'lessons': json.dumps(
+            [{'op': 'add', 'text': 'Hold lesson.', 'why': 'w', 'decisions': [hold]}])})
 
 
 class DueRecallOrderTests(_Case):
