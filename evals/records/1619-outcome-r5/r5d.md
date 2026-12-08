@@ -48,7 +48,7 @@ record and the replay tooling ship.
 
 ## Result (2026-12-08)
 
-Run as pre-registered above (committed first, c87f623f). Counts only.
+Run as pre-registered above (committed and pushed first as c87f623f, rebased onto main as 39209a51). Counts only.
 
 - Command as planned, under the test lock. Route: subscription CLI Codex `gpt-6-luna`, effort low, codex-cli 0.172.0
   (observed model not reported by the CLI). 12 qualification calls, then 157 admitted calls (cap 160): 80 plan calls
