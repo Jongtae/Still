@@ -51,11 +51,12 @@ def effect_kind(action):
 def action_key(store, binding):
     """The exact action, without the Work it came from: two rows' runs doing the same thing share it.
 
-    Installation-keyed (``keyed_step_binding``), never a plain hash: the argument digest it covers is a
-    hash of typed text, guessable when short, so only an HMAC under the installation secret is stored.
+    The state digest stays: a browser form submit carries its submitted values there, so two different
+    amounts through one form are two actions.  Installation-keyed (``keyed_step_binding``), never a plain
+    hash: the digests it covers are hashes of typed text, guessable when short.
     """
     from .browser_session import keyed_step_binding
-    return keyed_step_binding(store, {**binding, 'work_id': '', 'state_digest': ''})['digest']
+    return keyed_step_binding(store, {**binding, 'work_id': ''})['digest']
 
 
 def _row(record):
@@ -133,6 +134,15 @@ def revoke_sourced(db, now, source_row, reason, successor=None):
         return
     db.execute('UPDATE owner_roots SET revoked_at=?,revoked_reason=? WHERE source_row=? AND revoked_at IS NULL',
                (now, reason, source_row))
+
+
+def restore_sourced(db, source_row, root_id, reasons):
+    """The owner undid the cancellation of ``source_row``: its root, revoked for one of ``reasons``, stands again.
+
+    The root's own end is unchanged, so an undo never extends it.
+    """
+    db.execute(f"UPDATE owner_roots SET revoked_at=NULL,revoked_reason=NULL WHERE id=? AND source_row=? "
+               f"AND revoked_reason IN ({','.join('?' * len(reasons))})", (root_id, source_row, *reasons))
 
 
 def validated_scope(body):

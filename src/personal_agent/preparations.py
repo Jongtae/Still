@@ -2898,6 +2898,11 @@ class Preparations:
                 # #1636: the owner's resume starts at the row's own interval.
                 db.execute('UPDATE preparations SET state=?,due_at=?,updated_at=?,quiet_backoff=NULL WHERE id=?',
                            (STATE_SCHEDULED, following, revision, row['id']))
+            if state == STATE_CANCELLED and row.get('root_id'):
+                # #1704: the owner's undo of a cancellation brings back the acceptance root the cancellation
+                # revoked, with its own end unchanged; a root revoked for any other reason stays revoked.
+                from . import owner_roots
+                owner_roots.restore_sourced(db, row['id'], row['root_id'], ('row-cancelled', 'migrated-cancelled'))
             if row.get('line_id') and row.get('origin') != ORIGIN_LINE_ACCOUNT:
                 # #1299: restored line work brings back an account that ended with the line's work.
                 self.revive_line_account(row['line_id'], created_from=row['created_from'], db=db)

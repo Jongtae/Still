@@ -165,7 +165,7 @@ def test_an_action_inside_the_delegation_is_allowed_and_ends_with_it(case):
     # The action key is an HMAC under the installation secret, never the guessable plain digest of the action.
     from personal_agent.browser_session import binding_digest
     import hashlib, hmac
-    plain = binding_digest({**bound, 'work_id': '', 'state_digest': ''})
+    plain = binding_digest({**bound, 'work_id': ''})
     secret = c.store.secret('browser_step_secret').encode()
     assert receipt['root_action'] == hmac.new(secret, plain.encode(), hashlib.sha256).hexdigest() != plain
     c.clock[0] += 3600
@@ -221,6 +221,26 @@ def test_cancelling_the_accepted_row_revokes_its_root_for_derived_work(case):
     assert c.service.row_standing_refusal(c.preps.get(child['id'])) == 'payment_autonomy.standing_required'
 
 
+def test_the_owners_undo_of_a_cancellation_brings_back_the_root_and_never_extends_it(case):
+    from test_correction_keeps_standing_1234 import accepted_row, judged
+    c = case
+    judged(c)
+    row = accepted_row(c, prep.ACCEPTED_OWNER_REQUEST)
+    c.service.cancel_preparation(row["id"])
+    assert c.service.row_standing_refusal(c.preps.get(row['id'])) == 'payment_autonomy.standing_required'
+    c.service.restore_preparation(row['id'], cancelled_at=c.preps.get(row['id'])['updated_at'])
+    restored = c.preps.get(row['id'])
+    assert restored['state'] == prep.STATE_SCHEDULED and restored['root_id'] == row['root_id']
+    assert c.service.row_standing_refusal(restored) is None
+    with c.store.db() as db:
+        before = owner_roots.get(db, row['root_id'])['ends_at']
+        # A root the owner's deletion or a different revocation ended is not brought back by an undo.
+        owner_roots.revoke_sourced(db, c.clock[0], row['id'], 'row-deleted')
+        owner_roots.restore_sourced(db, row['id'], row['root_id'], ('row-cancelled',))
+        root = owner_roots.get(db, row['root_id'])
+    assert root['ends_at'] == before and not owner_roots.stands(root, c.clock[0])
+
+
 def test_a_replacement_takes_over_the_root_instead_of_revoking_it(case):
     from test_correction_keeps_standing_1234 import ORIGINAL, accepted_row, judged
     c = case
@@ -249,6 +269,13 @@ def test_two_rows_under_one_root_do_not_place_the_same_effect_twice(case):
         authorize(c, two, binding(two))
     assert refused.value.code == 'payment_replayed'
     assert authorize(c, two, binding(two, argument='sell 2'))  # a different action is not a duplicate
+    # A form submit carries its submitted values in its state: another amount through the same form is
+    # another action, and the same values again are the duplicate.
+    form = lambda job, values: step_binding(job['id'], 'browser_submit', 'order page', 'order form', '', values)
+    assert authorize(c, one, form(one, 'quantity=1'))
+    assert authorize(c, two, form(two, 'quantity=3'))
+    with pytest.raises(ToolError):
+        authorize(c, two, form(two, 'quantity=1'))
 
 
 def test_a_root_comes_only_from_owner_acts_never_from_tool_arguments_or_relayed_words(case):
