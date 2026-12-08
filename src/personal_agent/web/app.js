@@ -1993,8 +1993,8 @@ function preparationDeliveryLabel(value){return preparationLabel('delivery_'+val
 function preparationDecisionLabel(row){const reasons={'judged-needed':t('알려야 한다고 판단'),'judged-not-needed':t('알릴 일이 없다고 판단'),'same-as-last-notification':t('지난 알림과 같음'),'run-did-not-finish':t('결과를 얻지 못함'),'run-did-not-finish-told':t('결과를 얻지 못해 알림'),'run-stopped':t('실행을 멈춤'),'judgment-unavailable':t('판단 AI를 쓸 수 없어 결과를 보냄'),'judgment-unavailable-already-notified':t('판단 AI를 쓸 수 없음, 이미 한 번 보냄')};
  return t(row.last_decision==='notify'?'마지막 실행: 알림 ({reason})':'마지막 실행: 조용히 넘어감 ({reason})',{reason:reasons[row.last_decision_reason]||row.last_decision_reason||''});}
 async function loadPreparations(){const request=++preparationLoadSequence;
- try{const data=await api('/api/preparations');if(request!==preparationLoadSequence)return;preparationRows=data.preparations||[];preparationFinishedTotal=data.finished_total??null;preparationGroups=data.piece_groups||[];preparationLabels=data.management||{};scheduledBudget=data.budget;renderScheduledBudget();renderPreparations();}
- catch(error){if(request===preparationLoadSequence)setError('preparations-feedback',error);}}
+ try{const data=await api('/api/preparations');if(request!==preparationLoadSequence)return;preparationRows=data.preparations||[];preparationFinishedTotal=data.finished_total??null;preparationGroups=data.piece_groups||[];preparationLabels=data.management||{};scheduledBudget=data.budget;renderScheduledBudget();renderPreparations();return true;}
+ catch(error){if(request===preparationLoadSequence)setError('preparations-feedback',error);return false;}}
 async function preparationAction(operation,id,done,changes={}){try{const data=await api('/api/preparations/request',{operation,id,...changes});preparationRows=data.preparations||[];preparationFinishedTotal=data.finished_total??null;preparationGroups=data.piece_groups||[];preparationLabels=data.management||{};scheduledBudget=data.budget;renderScheduledBudget();preparationEditPending=null;setFeedback('preparations-feedback',done);renderPreparations();}catch(error){setError('preparations-feedback',error);await loadPreparations();}}
 // #867: the owner-wide budget uses the same settings endpoint and locale catalog.
 function renderScheduledBudget(){
@@ -2059,7 +2059,8 @@ function preparationRow(row,host){const actions=[],pending=preparationDeletePend
 // #1697: what still runs comes first with its actions; what no longer runs folds into one
 // section that is cleared with one confirmed action instead of a delete per row.
 // The listing is capped; the count the confirmation names is the service's uncapped total.
-function preparationFinishedSection(rows,groups){const count=preparationFinishedTotal??rows.length+groups.reduce((sum,group)=>sum+group.count,0);
+function preparationFinishedCount(){const rows=(preparationRows||[]).filter(row=>!PREPARATION_ACTIVE.includes(row.state));return preparationFinishedTotal??rows.length+preparationGroups.reduce((sum,group)=>sum+group.count,0);}
+function preparationFinishedSection(rows,groups){const count=preparationFinishedCount();
  const section=element('section',undefined,'preparations-finished'),head=element('div',undefined,'preparations-finished-head'),actions=element('div',undefined,'settings-row-actions');
  head.append(element('strong',t('끝난 일 {count}개',{count}),'preparations-finished-title'));
  if(preparationClearPending){
@@ -2067,7 +2068,11 @@ function preparationFinishedSection(rows,groups){const count=preparationFinished
   const keep=settingsAction(t('취소'),()=>{preparationClearPending=false;renderPreparations();$('preparations-list').querySelector('[data-focus-key="preparation-clear"]')?.focus();});keep.dataset.focusKey='preparation-clear-keep';
   const confirm=settingsAction(t('모두 지우기 확인'),event=>{preparationClearPending=false;return busy(event.currentTarget,async()=>{try{const data=await api('/api/preparations/request',{operation:'delete_finished'});preparationRows=data.preparations||[];preparationFinishedTotal=data.finished_total??null;preparationGroups=data.piece_groups||[];preparationLabels=data.management||preparationLabels;scheduledBudget=data.budget||scheduledBudget;setFeedback('preparations-feedback',t('끝난 일 {count}개를 지웠습니다.',{count:data.deleted??count}));renderPreparations();}catch(error){setError('preparations-feedback',error);await loadPreparations();}});},'destructive confirm');confirm.dataset.focusKey='preparation-clear-confirm';
   actions.append(keep,confirm);
- }else{const clear=settingsAction(t('끝난 일 모두 지우기'),()=>{preparationClearPending=true;preparationDeletePending=null;setFeedback('preparations-feedback','');renderPreparations();$('preparations-list').querySelector('[data-focus-key="preparation-clear-confirm"]')?.focus();},'destructive');clear.dataset.focusKey='preparation-clear';actions.append(clear);}
+ }else{
+  // #1707: the confirmation names the count as it is now, not as of the page's last load.
+  const clear=settingsAction(t('끝난 일 모두 지우기'),event=>busy(event.currentTarget,async()=>{setFeedback('preparations-feedback','');if(!await loadPreparations())return;
+   if(!preparationFinishedCount()){setFeedback('preparations-feedback',t('지울 끝난 일이 없습니다.'));return;}
+   preparationClearPending=true;preparationDeletePending=null;renderPreparations();$('preparations-list').querySelector('[data-focus-key="preparation-clear-confirm"]')?.focus();}),'destructive');clear.dataset.focusKey='preparation-clear';actions.append(clear);}
  head.append(actions);
  const list=element('details',undefined,'preparations-finished-list');list.open=preparationFinishedOpen||preparationDeletePending!==null&&rows.some(row=>row.id===preparationDeletePending);list.ontoggle=()=>{preparationFinishedOpen=list.open;};
  list.append(element('summary',t('목록 보기')));
@@ -2760,8 +2765,8 @@ Object.assign(I18N["zh-CN"],{"브라우저를 처음 쓰기 위해 Chromium(약 
 Object.assign(I18N["ja"],{"브라우저를 처음 쓰기 위해 Chromium(약 200MB)을 내려받아 확인하고 있습니다. 끝나면 브라우저가 필요한 요청을 다시 해 주세요.":"初めてブラウザーを使うため、Chromium（約 200MB）をダウンロードして確認しています。終わったら、ブラウザーが必要な依頼をもう一度してください。"});
 
 // #1697 scheduled page
-Object.assign(I18N["en"],{"자세히": "Details", "끝난 일 {count}개": "{count} finished", "끝난 일 모두 지우기": "Clear all finished", "끝난 일 {count}개를 지웁니다. 진행 중이거나 예정된 일은 남고, 지난 실행 기록도 남습니다.": "This removes {count} finished items. Upcoming and running ones stay, and past runs stay in your records.", "모두 지우기 확인": "Confirm clear all", "끝난 일 {count}개를 지웠습니다.": "Cleared {count} finished items.", "지금 예정된 일은 없습니다. 대화에서 시간 알림이나 미리 준비할 일을 요청하세요.": "Nothing is scheduled right now. Ask in conversation for a reminder or advance preparation.", "하루 실행 한도": "Daily run limit", "제한 없음": "No limit"});
+Object.assign(I18N["en"],{"자세히": "Details", "끝난 일 {count}개": "{count} finished", "끝난 일 모두 지우기": "Clear all finished", "끝난 일 {count}개를 지웁니다. 진행 중이거나 예정된 일은 남고, 지난 실행 기록도 남습니다.": "This removes {count} finished items. Upcoming and running ones stay, and past runs stay in your records.", "모두 지우기 확인": "Confirm clear all", "끝난 일 {count}개를 지웠습니다.": "Cleared {count} finished items.", "지금 예정된 일은 없습니다. 대화에서 시간 알림이나 미리 준비할 일을 요청하세요.": "Nothing is scheduled right now. Ask in conversation for a reminder or advance preparation.", "하루 실행 한도": "Daily run limit", "지울 끝난 일이 없습니다.": "There are no finished items to clear.", "제한 없음": "No limit"});
 // #1697 scheduled page
-Object.assign(I18N["zh-CN"],{"자세히": "详情", "끝난 일 {count}개": "已结束 {count} 项", "끝난 일 모두 지우기": "清除全部已结束", "끝난 일 {count}개를 지웁니다. 진행 중이거나 예정된 일은 남고, 지난 실행 기록도 남습니다.": "将删除 {count} 项已结束的事项。进行中和已安排的事项会保留，过去的运行记录也会保留。", "모두 지우기 확인": "确认全部清除", "끝난 일 {count}개를 지웠습니다.": "已清除 {count} 项已结束的事项。", "지금 예정된 일은 없습니다. 대화에서 시간 알림이나 미리 준비할 일을 요청하세요.": "目前没有已安排的事项。可以在对话中请求定时提醒或预先准备。", "하루 실행 한도": "每日运行上限", "제한 없음": "不限"});
+Object.assign(I18N["zh-CN"],{"자세히": "详情", "끝난 일 {count}개": "已结束 {count} 项", "끝난 일 모두 지우기": "清除全部已结束", "끝난 일 {count}개를 지웁니다. 진행 중이거나 예정된 일은 남고, 지난 실행 기록도 남습니다.": "将删除 {count} 项已结束的事项。进行中和已安排的事项会保留，过去的运行记录也会保留。", "모두 지우기 확인": "确认全部清除", "끝난 일 {count}개를 지웠습니다.": "已清除 {count} 项已结束的事项。", "지금 예정된 일은 없습니다. 대화에서 시간 알림이나 미리 준비할 일을 요청하세요.": "目前没有已安排的事项。可以在对话中请求定时提醒或预先准备。", "하루 실행 한도": "每日运行上限", "지울 끝난 일이 없습니다.": "没有可清除的已结束事项。", "제한 없음": "不限"});
 // #1697 scheduled page
-Object.assign(I18N["ja"],{"자세히": "詳細", "끝난 일 {count}개": "終了 {count} 件", "끝난 일 모두 지우기": "終了したものをすべて削除", "끝난 일 {count}개를 지웁니다. 진행 중이거나 예정된 일은 남고, 지난 실행 기록도 남습니다.": "終了した {count} 件を削除します。実行中・予定中のものは残り、過去の実行記録も残ります。", "모두 지우기 확인": "すべて削除を確認", "끝난 일 {count}개를 지웠습니다.": "終了した {count} 件を削除しました。", "지금 예정된 일은 없습니다. 대화에서 시간 알림이나 미리 준비할 일을 요청하세요.": "いま予定されているものはありません。会話でリマインダーや事前準備を頼めます。", "하루 실행 한도": "1日の実行上限", "제한 없음": "上限なし"});
+Object.assign(I18N["ja"],{"자세히": "詳細", "끝난 일 {count}개": "終了 {count} 件", "끝난 일 모두 지우기": "終了したものをすべて削除", "끝난 일 {count}개를 지웁니다. 진행 중이거나 예정된 일은 남고, 지난 실행 기록도 남습니다.": "終了した {count} 件を削除します。実行中・予定中のものは残り、過去の実行記録も残ります。", "모두 지우기 확인": "すべて削除を確認", "끝난 일 {count}개를 지웠습니다.": "終了した {count} 件を削除しました。", "지금 예정된 일은 없습니다. 대화에서 시간 알림이나 미리 준비할 일을 요청하세요.": "いま予定されているものはありません。会話でリマインダーや事前準備を頼めます。", "하루 실행 한도": "1日の実行上限", "지울 끝난 일이 없습니다.": "削除する終了済みの項目はありません。", "제한 없음": "上限なし"});

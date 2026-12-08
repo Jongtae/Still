@@ -2767,15 +2767,23 @@ const press=async(label)=>{const button=descendants(rows()[0]).find(n=>n.tag==='
  assert.deepEqual(descendants(finishedSection).filter(n=>n.className.split(' ')[0]==='settings-row').map(n=>texts(n,'settings-row-title')[0]),['지난 일','끝난 일']);
  const pressIn=async(node,label)=>{const button=descendants(node).find(n=>n.tag==='button'&&n.textContent===label);assert.ok(button,label);await button.onclick({currentTarget:button});};
  const before=calls.length;
+ ctx.finishedTotal=7; // #1707: changed since the page loaded
  await pressIn(finishedSection,'끝난 일 모두 지우기');
- assert.equal(calls.length,before,'the first press clears nothing');
+ assert.deepEqual(calls.slice(before).map(c=>c.body?.operation??c.path),['/api/preparations'],'the first press only reloads the list');
  const confirmSection=list.children.find(n=>n.className==='preparations-finished');
- assert(texts(confirmSection,'confirm-text')[0].includes('끝난 일 5개를 지웁니다'));ctx.finishedTotal=undefined;
+ assert(texts(confirmSection,'confirm-text')[0].includes('끝난 일 7개를 지웁니다'),'the confirmation names the reloaded count');ctx.finishedTotal=undefined;
  await pressIn(confirmSection,'모두 지우기 확인');
  assert.equal(JSON.stringify(calls.at(-1).body),JSON.stringify({operation:'delete_finished'}));
  assert.equal($('preparations-feedback').textContent,'끝난 일 2개를 지웠습니다.');
  assert.deepEqual(rows().map(n=>texts(n,'settings-row-title')[0]),['치과']);
  assert.ok(!list.children.some(n=>n.className==='preparations-finished'));
+ // #1707: cleared elsewhere since the page loaded: the press finds nothing and asks nothing.
+ ctx.rows=[{id:'f9',kind:'prepare',goal:'지난 일',state:'cancelled',due_local:'D',recurrence:null,delivery:'send',last_result:''}];
+ await ctx.loadPreparations();ctx.rows=[];
+ await pressIn(list.children.find(n=>n.className==='preparations-finished'),'끝난 일 모두 지우기');
+ assert.equal($('preparations-feedback').textContent,'지울 끝난 일이 없습니다.');
+ assert.ok(!list.children.some(n=>n.className==='preparations-finished'));
+ assert.equal(calls.filter(c=>c.body?.operation==='delete_finished').length,1,'no second clear is sent');
  // Nothing upcoming: a short note, then the finished section.
  ctx.rows=[{id:'f3',kind:'prepare',goal:'지난 일',state:'expired',due_local:'D',recurrence:null,delivery:'send',last_result:''}];
  await ctx.loadPreparations();
