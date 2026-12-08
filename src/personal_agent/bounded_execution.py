@@ -4200,6 +4200,40 @@ class BoundedExecutionAdapter:
 
         Without a session handle (the setting off, the product default) this is ``_execute_turn`` unchanged.
         """
+        from .engine_sessions import ENGINES, SessionPreparationError
+
+        handle = getattr(tools, 'engine_session', None)
+        if handle is None or getattr(tools, 'engine_session_cold', False) or engine_id not in ENGINES:
+            return self._session_turn(engine_id, prompt, tools, context=context, model=model, images=images,
+                                      effort=effort)
+        # Round 5: one turn at a time per intent's session.  A wake that finds the session busy (another wake of the
+        # same line or replacement chain still running) runs cold on the product path instead of waiting or
+        # resuming the same session concurrently.
+        try:
+            lock = handle.try_lock(engine_id)
+        except Exception as exc:
+            handle.event('session_error', engine=engine_id, error=type(exc).__name__)
+            lock = None
+            busy = False
+        else:
+            busy = lock is None
+        if lock is None:
+            if busy:
+                handle.event('busy', engine=engine_id)
+            tools.engine_session_cold = True
+            try:
+                return self._execute_turn(engine_id, prompt, tools, context=context, model=model, images=images,
+                                          effort=effort)
+            finally:
+                tools.engine_session_cold = False
+        try:
+            return self._session_turn(engine_id, prompt, tools, context=context, model=model, images=images,
+                                      effort=effort)
+        finally:
+            handle.unlock(lock)
+
+    def _session_turn(self, engine_id, prompt, tools, *, context=None, model=None, images=None, effort=None):
+        """#1639: one turn with the cold fallback (below) for a session setup or safe resume failure."""
         from .engine_sessions import SessionPreparationError
 
         handle = getattr(tools, 'engine_session', None)

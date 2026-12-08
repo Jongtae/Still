@@ -2,7 +2,7 @@
 
 With the setting off nothing here is used and every turn takes the product path unchanged.  With it on, the
 engine turn of an unattended preparation run resumes one engine session kept per standing intent (the row's
-entrusted line, else the row itself) with only the new facts, instead of a cold turn that rebuilds the whole
+entrusted line, else the first row of its replacement chain) with only the new facts, instead of a cold turn that rebuilds the whole
 context.  Adopted from the engines' own continuation: Codex ``codex exec resume <id>`` and Claude Code
 ``--session-id`` / ``--resume <id>`` (each CLI's ``--help`` is authoritative).
 
@@ -57,11 +57,36 @@ def enabled(store):
         return False
 
 
-def intent_key(row):
-    """The standing intent a preparation row serves: its entrusted line, else the row itself."""
+#: How many replacements an intent key follows back to the chain's first row (a bound on the walk).
+MAX_LINEAGE = 64
+
+
+def intent_key(row, db=None):
+    """The standing intent a preparation row serves: its entrusted line, else the first row of its replacement chain.
+
+    Round 5: when the owner's AI answers a method change with a replacement row (``replaces``; the host records a
+    ``preparation_lineage`` ``replaced`` event on the new row), the replacement serves the same intent, so its wakes
+    resume the same session.  Without ``db`` only the row itself is read (its line, else its own id).
+    """
     if not isinstance(row, dict) or not row.get('id'):
         return None
-    return f"line:{row['line_id']}" if row.get('line_id') else f"row:{row['id']}"
+    if row.get('line_id'):
+        return f"line:{row['line_id']}"
+    root, seen = row['id'], {row['id']}
+    if db is not None:
+        for _ in range(MAX_LINEAGE):
+            found = db.execute("SELECT json_extract(detail,'$.replaces') FROM tool_events WHERE job_id=? "
+                               "AND tool='preparation_lineage' AND status='replaced' ORDER BY id LIMIT 1",
+                               (root,)).fetchone()
+            parent = found[0] if found else None
+            if not isinstance(parent, str) or not parent or parent in seen:
+                break
+            line = db.execute('SELECT line_id FROM preparations WHERE id=?', (parent,)).fetchone()
+            if line and line[0]:
+                return f"line:{line[0]}"
+            seen.add(parent)
+            root = parent
+    return f"row:{root}"
 
 
 class EngineSession:
@@ -152,6 +177,33 @@ class EngineSession:
         folder.mkdir(parents=True, exist_ok=True, mode=0o700)
         return folder
 
+    def try_lock(self, engine_id):
+        """Hold this intent's session for one turn: an open locked descriptor, or None while another wake holds it.
+
+        An advisory ``flock`` on a file in the session folder (per open file description, so two wakes in one
+        process also exclude each other); closing the descriptor, or the process ending, releases it.
+        """
+        import fcntl
+        import os
+        fd = os.open(self.home(engine_id) / '.turn.lock', os.O_RDWR | os.O_CREAT, 0o600)
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            os.close(fd)
+            return None
+        except BaseException:
+            os.close(fd)
+            raise
+        return fd
+
+    @staticmethod
+    def unlock(fd):
+        import os
+        try:
+            os.close(fd)
+        except OSError:
+            pass
+
     def event(self, status, **facts):
         """One content-free ``engine_session`` tool event on this wake's Work."""
         detail = {'intent': self.digest, **{k: v for k, v in facts.items() if isinstance(v, (str, int, float, bool))}}
@@ -168,7 +220,9 @@ def for_work(store, job, preparations):
     if not preparation_id or not job_id:
         return None
     try:
-        key = intent_key(preparations.get(preparation_id))
+        row = preparations.get(preparation_id)
+        with store.db() as db:
+            key = intent_key(row, db)
         return EngineSession(store, key, job_id) if key else None
     except Exception as exc:
         _record_event(store, job_id, 'session_error', {'error': type(exc).__name__})
@@ -239,7 +293,7 @@ def steer_in_place(store, db, target, *, kind, goal, title, offer, recurrence, w
     if row is None:
         return None
     row = dict(row)
-    digest = hashlib.sha256(intent_key(row).encode()).hexdigest()[:24]
+    digest = hashlib.sha256(intent_key(row, db).encode()).hexdigest()[:24]
     db.execute('INSERT INTO tool_events(job_id,tool,status,detail,created) VALUES (?,?,?,?,?)',
                (job_id, EVENT_TOOL, 'steered', json.dumps({'intent': digest, 'preparation_id': row['id']}), now))
     return row

@@ -33,8 +33,8 @@ class Base(unittest.TestCase):
             rows = db.execute("SELECT job_id,status,detail FROM tool_events WHERE tool='engine_session' ORDER BY id").fetchall()
         return [(r['job_id'], r['status'], json.loads(r['detail'])) for r in rows if job_id in (None, r['job_id'])]
 
-    def window_row(self, every=300, accepted_by=prep.ACCEPTED_OWNER_WORK, line_id=None):
-        return self.preparations.create(kind='prepare', goal='확인 방법 A', due_at=self.now + every, timezone='Asia/Seoul',
+    def window_row(self, every=300, accepted_by=prep.ACCEPTED_OWNER_WORK, line_id=None, goal='확인 방법 A'):
+        return self.preparations.create(kind='prepare', goal=goal, due_at=self.now + every, timezone='Asia/Seoul',
                                         recurrence=None, channel='web', created_from='w-setup',
                                         state=prep.STATE_SCHEDULED, accepted_by=accepted_by,
                                         window=(every, self.now + 2100, 8), line_id=line_id)
@@ -65,6 +65,80 @@ class SettingTests(Base):
         with patch.object(self.preparations, 'get', side_effect=RuntimeError('internal details')):
             self.assertIsNone(es.for_work(self.store, job, self.preparations))
         self.assertEqual(self.events('w1'), [('w1', 'session_error', {'error': 'RuntimeError'})])
+
+
+class LineageKeyTests(Base):
+    """Round 5: a replacement row serves the same intent as the row it replaced."""
+
+    def replace(self, new_id, old_id):
+        with self.store.db() as db:
+            db.execute('INSERT INTO tool_events(job_id,tool,status,detail,created) VALUES (?,?,?,?,?)',
+                       (new_id, 'preparation_lineage', 'replaced', json.dumps({'replaces': old_id}), self.now))
+
+    def key_of(self, row):
+        self.store.put(es.SETTING, True)
+        job = {'id': 'w-' + row['id'], 'request_key': prep.request_key(row['id'], row['due_at'])}
+        return es.for_work(self.store, job, self.preparations).key
+
+    def test_a_replacement_chain_keeps_its_first_rows_session(self):
+        first, second, third = self.window_row(goal='방법 1'), self.window_row(every=120, goal='방법 2'), self.window_row(every=300, goal='방법 3')
+        self.replace(second['id'], first['id'])
+        self.replace(third['id'], second['id'])
+        self.assertEqual(self.key_of(third), 'row:' + first['id'])
+        self.assertEqual(self.key_of(second), 'row:' + first['id'])
+        self.assertEqual(self.key_of(first), 'row:' + first['id'])
+
+    def test_a_line_anywhere_up_the_chain_keys_the_line_and_a_cycle_ends_the_walk(self):
+        lined, plain = self.window_row(line_id='L7', goal='방법 4'), self.window_row(goal='방법 5')
+        self.replace(plain['id'], lined['id'])
+        self.assertEqual(self.key_of(plain), 'line:L7')
+        a, b = self.window_row(goal='방법 6'), self.window_row(goal='방법 7')
+        self.replace(a['id'], b['id'])
+        self.replace(b['id'], a['id'])
+        self.assertIn(self.key_of(a), {'row:' + a['id'], 'row:' + b['id']})
+
+    def test_an_unrelated_row_keeps_its_own_session(self):
+        first, other = self.window_row(goal='방법 8'), self.window_row(goal='방법 9')
+        self.assertEqual(self.key_of(other), 'row:' + other['id'])
+        self.assertNotEqual(self.key_of(other), self.key_of(first))
+
+
+class TurnLockTests(Base):
+    """Round 5: one turn at a time per intent's session; a busy session sends the wake to the cold path."""
+
+    def test_the_lock_excludes_a_second_holder_until_released(self):
+        one = es.EngineSession(self.store, 'row:r1', 'w1')
+        two = es.EngineSession(self.store, 'row:r1', 'w2')
+        other = es.EngineSession(self.store, 'row:r2', 'w3')
+        held = one.try_lock('codex')
+        self.assertIsNotNone(held)
+        self.assertIsNone(two.try_lock('codex'))
+        free = other.try_lock('codex')
+        self.assertIsNotNone(free)
+        one.unlock(held)
+        again = two.try_lock('codex')
+        self.assertIsNotNone(again)
+        two.unlock(again)
+        other.unlock(free)
+
+    def test_a_busy_session_runs_the_wake_cold_and_leaves_the_session_alone(self):
+        holder = es.EngineSession(self.store, 'row:r1', 'w-run', clock=lambda: self.now)
+        session_id = str(uuid.uuid4())
+        holder.remember('codex', session_id, resumed=False)
+        held = holder.try_lock('codex')
+        handle = es.EngineSession(self.store, 'row:r1', 'w-busy', clock=lambda: self.now)
+        adapter = FallbackAdapter(['ok'])
+        tools = SimpleNamespace(engine_session=handle, PROFILE='trusted-local')
+        self.assertEqual(adapter.execute('codex', 'p', tools).content, 'ok')
+        self.assertEqual(adapter.seen, [None])  # cold: no session handle reached the turn
+        self.assertFalse(tools.engine_session_cold)
+        self.assertEqual([s for _j, s, _d in self.events('w-busy')], ['busy'])
+        self.assertEqual(handle.stored_id('codex'), session_id)
+        holder.unlock(held)
+        adapter = FallbackAdapter(['ok'])
+        adapter.execute('codex', 'p', tools)
+        self.assertIsNotNone(adapter.seen[0])  # free again: the session is used
+        self.assertIsNotNone(handle.try_lock('codex'))  # released after the turn
 
 
 class RecordTests(Base):

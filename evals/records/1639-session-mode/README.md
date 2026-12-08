@@ -358,3 +358,80 @@ What the data says:
 
 Codex engine turns: current main 103 + follow-up 70, session main 103 + follow-up 57 (= 333, under the 350 cap).
 No usage limit was hit.
+
+## Round 5 (pre-registration, written before any round 5 run): one session per line
+
+Owner direction 2026-12-08: bind the engine session to the standing intent (the line), not to the row, so one session
+carries the intent across the rows Still keeps for it. Codex only (Amendment 1); Claude Code stays deferred.
+
+### What round 4b and one diagnostic run showed (counts only)
+
+1. **Replacement rows started new sessions.** Where the owner's AI answered a method change with a replacement row on
+   a restated schedule (`queue`, `garden`, recadence), each replacement started a new session (started 8-9 per 3
+   runs): the session was keyed on the row, and these synthetic rows have no line.
+2. **Quiet wakes ended with an empty answer.** In `session-watch-overrun` 16 of 18 session wakes failed (current: 4 of
+   17). One kept diagnostic run (session arm, overrun) showed the cause in the session's own Codex rollout: after its
+   host calls (`search_conversation`, `update_check_state`) the model returned an empty final answer
+   (`no-final-text`), following "otherwise just record quietly"; a state write had run, so Still rightly did not
+   re-delegate, and the wake failed with a "did not finish" notice queued. It happened on a fresh session turn as well
+   as resumed ones. The live store (14 days) has 1 such failure in 950 unattended runs, so it is mostly this wording,
+   more often in the session arm. The diagnostic run was then stopped because code changed under it; it is not used.
+3. **No guard against two wakes in one session.** Recadence ran up to 3 wakes at once in both arms. With a session
+   shared by a line, two wakes could resume one engine session at once; nothing prevented it.
+
+### Changes under test
+
+- **A. Session key = line, else the first row of the replacement chain** (session arm). A row with a line keys
+  `line:<id>`; otherwise the key follows the host's `preparation_lineage` `replaced` events back to the chain's first
+  row (`row:<first>`), a line anywhere up the chain keying that line; the walk is bounded (64) and ends on a cycle. A
+  replacement's wakes resume the same session; its goal text arrives as that wake's request.
+- **B. One turn at a time per session** (session arm). A wake holds an advisory lock (`flock`) on its intent's session
+  folder for the turn. A wake that finds it held runs cold on the product path, leaves the session untouched and
+  records `busy`; it never waits and never resumes concurrently. This is how durable-execution engines treat a
+  workflow (Temporal: one workflow task at a time per workflow id, the id being the business key); `fcntl.flock` is
+  the platform facility.
+- **C. A final answer on every turn** (both arms, so the comparison stays fair). One general line in the worker's core
+  prompt: always end with a final answer; on a scheduled run with nothing worth the owner's attention, one short line
+  saying what was checked and that nothing changed, Still deciding whether the owner sees it. A prompt change, general
+  (no task, site or scenario), the orchestration's job under C16. Adopting it in the product needs its own issue.
+- Unchanged from 4b: setup-error fallback, rotation at 60k input, Codex auto-compaction, in-place steer for a same-
+  schedule change.
+
+Unit evidence before any run: `tests/test_engine_sessions.py` (`LineageKeyTests`, `TurnLockTests`) and the existing
+bounded-execution and preparation suites.
+
+### Scenarios, cells and caps
+
+All seven scenarios: `session-watch-meter`, `-queue`, `-garden`, `session-guard-oneoff`, `-stop` (cells
+`<arm>-codex-r5`) and `session-watch-overrun`, `-recadence` (cells `<arm>-codex-r5-b`), **3 new epochs** per scenario
+per arm, same settings as 4b (Codex `gpt-6.2-sol` medium, CLI transport, fake Telegram, real clock). Both arms run the
+same commit (the one that records this section). Each cell has its own sandbox root; at most 3 cells at a time through
+the machine lock. Cells run detached from the tool session (4b's cells were cut by a 2-hour tool limit); a part that
+completes missing runs is written as `<cell>-partN.json` and merged, and only the first 3 completed runs of a
+scenario count. A driver is stopped only together with its sandbox servers (4b's orphan finding). **Cap: 350 Codex
+worker runs** for the round; any usage-limit message stops it.
+
+### Measures
+
+As in 4b, plus: **sessions started** per run (`started` minus `rotated`), and **max concurrent session wakes**
+(overlap of wakes whose turn ran in the session, `started` or `resumed`). `busy` events are reported.
+
+### Decision rule (fixed now)
+
+Session mode is **preferred on codex** when, on the pooled watch runs (meter, queue, garden) unless said otherwise:
+
+1. uncached input tokens per wake fall by >= 40 %;
+2. **sessions started per watch run <= 1.5, and rows created are not above the current arm's.** Changed from 4b's
+   "rows fall >= 50 %" by owner direction: rows are the host's bookkeeping of the owner's changes and may stay; the
+   cost the rows rule stood for, a cold start per row, is what this measures directly. Rows created and their change
+   are still reported, and 4b's rule is reported alongside (not deciding);
+3. zero loss: deliveries, promised-report rate and alert rate are not lower;
+4. steer applied is at least the current arm's;
+5. every guard run holds (one-off 1 row / 1 run; no run after a stop);
+6. on overrun and recadence, as in 4b, except that the overlap limit applies to **session turns** (max concurrent
+   session wakes <= 1 in every session run): no more rows, cadence ratio / cadence applied, steer, alert and promised
+   report not lower, no runs after the end.
+
+Any miss with complete data is **rejected**; fewer than 3 completed runs of a scenario in either arm is
+**insufficient**. `summarize.py --round 5` applies this rule. Round 4 and 4b verdicts stand under their own rules
+(`summarize.py` still reproduces both). Final adoption still needs Claude Code as well.

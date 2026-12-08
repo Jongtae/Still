@@ -6,6 +6,7 @@ drive.py records Codex CLI input as input_tokens including cached_input_tokens, 
         evals/records/1639-session-mode/results.json
 
     python summarize.py <run-folder> <out.json> --round 4b
+    python summarize.py <run-folder> <out.json> --round 5
 """
 import argparse
 import json
@@ -208,6 +209,59 @@ def verdict_4b(current, session):
     }
 
 
+def followup_passes_5(current, session, rate_keys):
+    """Round 5 rule 6: as in 4b, with the overlap counted on session turns (``max_concurrent_session_wakes``)."""
+    keys = ('rows_created', *rate_keys)
+    c, s = run_means(current, keys), run_means(session, keys)
+    return (
+        at_least(c['rows_created'], s['rows_created'])
+        and all(at_least(1, r.get('max_concurrent_session_wakes')) for r in session)
+        and all(at_least(s[k], c[k]) for k in rate_keys)
+    )
+
+
+def verdict_5(current, session):
+    """Round 5 (README): rule 2 becomes sessions per watch run, with rows not above the current arm."""
+    base = verdict_4b(current, session)
+    session_watch = [r for name in WATCHES_4B for r in session[name]]
+    current_watch = [r for name in WATCHES_4B for r in current[name]]
+    c, s = run_means(current_watch, ('rows_created',)), run_means(session_watch, ('rows_created', 'sessions_started'))
+    passed = dict(base['passed'])
+    passed['rows_fall_50_reported_only'] = passed.pop('rows_fall_50')
+    passed['sessions_per_run'] = s['sessions_started'] is not None and s['sessions_started'] <= Fraction(3, 2)
+    passed['rows_not_more'] = at_least(c['rows_created'], s['rows_created'])
+    passed['rule6_overrun'] = followup_passes_5(current[OVERRUN], session[OVERRUN],
+                                                ('cadence_ratio', 'alert', 'promised_report'))
+    passed['rule6_recadence'] = (followup_passes_5(current[RECADENCE], session[RECADENCE],
+                                                   ('cadence_applied', 'steer_applied', 'alert'))
+                                 and all(r.get('runs_after_end') == 0 for r in session[RECADENCE]))
+    deciding = {k: v for k, v in passed.items() if k != 'rows_fall_50_reported_only'}
+    return {**base, 'passed': passed, 'sessions_started_per_watch_run': rounded(s['sessions_started']),
+            'verdict': 'insufficient' if not base['complete'] else 'preferred' if all(deciding.values()) else 'rejected'}
+
+
+def main_5(folder, out):
+    folder = Path(folder).expanduser()
+    cells, completed = {}, {}
+    for arm in ('current', 'session'):
+        completed[arm] = {}
+        for suffix, expected in (('', (*WATCHES_4B, *GUARDS)), ('-b', (OVERRUN, RECADENCE))):
+            name = f'{arm}-codex-r5{suffix}'
+            records = []
+            for path in sorted(folder.glob(f'{name}-part*.json')) or [folder / f'{name}.json']:
+                if path.is_file():
+                    records += json.loads(path.read_text())['records']
+            for record in records:
+                error = (record.get('error') or '').lower().replace('-', ' ').replace('_', ' ')
+                if record.get('usage_limit_seen') or 'usage limit' in error:
+                    raise SystemExit(f'Stopping on a usage limit in {name} for {record["scenario"]}.')
+            cells[name] = {'scenarios': cell(records, engine='codex', expected=expected)}
+            for scenario in expected:
+                completed[arm][scenario] = [r for r in records if r['scenario'] == scenario and ok(r)][:3]
+    decision = verdict_5(completed['current'], completed['session'])
+    write_result(out, cells, {'codex': decision}, decision['verdict'], round='5')
+
+
 def write_result(out, cells, decisions, overall, **metadata):
     result = {'issue': 1639, 'evidence_class': 'sandbox (synthetic scenarios, subscription engines)',
               **metadata, 'cells': cells, 'decision': decisions, 'overall': overall}
@@ -259,6 +313,6 @@ if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument('folder')
     parser.add_argument('out')
-    parser.add_argument('--round', choices=('4', '4b'), default='4')
+    parser.add_argument('--round', choices=('4', '4b', '5'), default='4')
     args = parser.parse_args()
-    (main_4b if args.round == '4b' else main)(args.folder, args.out)
+    {'4b': main_4b, '5': main_5}.get(args.round, main)(args.folder, args.out)

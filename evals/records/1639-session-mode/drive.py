@@ -205,6 +205,11 @@ def store_measures(data, t0, engine, stop_at=None):
             sessions[event['status']] = sessions.get(event['status'], 0) + 1
     measured = [v for v in per_wake.values() if v['input_total']]
     spans = sorted((j['created'], max(j['created'], last_event.get(j['id']) or j['created'])) for j in wakes)
+    # Round 5: wakes whose turn ran in the intent's session (a started or resumed step), and their overlap.
+    in_session = {e['job_id'] for e in events if e['tool'] == 'engine_session' and e['status'] in ('started', 'resumed')}
+    session_spans = sorted(span for span, j in zip(
+        ((j['created'], max(j['created'], last_event.get(j['id']) or j['created'])) for j in wakes), wakes)
+        if j['id'] in in_session)
     uncached = sum(v['uncached'] for v in measured)
     total = sum(v['input_total'] for v in measured)
     return {
@@ -212,6 +217,8 @@ def store_measures(data, t0, engine, stop_at=None):
         'rows_cancelled': rows_cancelled,
         'wake_starts': [round(start - t0, 1) for start, _ in spans],
         'max_concurrent_wakes': max_overlap(spans),
+        'max_concurrent_session_wakes': max_overlap(session_spans),
+        'sessions_started': sessions.get('started', 0) - sessions.get('rotated', 0),
         'wakes': len(wakes),
         'wakes_with_usage': len(measured),
         'uncached_per_wake': round(uncached / len(measured), 1) if measured else None,
