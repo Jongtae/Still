@@ -148,6 +148,16 @@ class SnapshotAcrossMidnight(unittest.TestCase):
         message = context_message(row, current=True, tz=self.context.local_zone(), now=AFTER)
         self.assertTrue(message['content'].startswith(WRITTEN_NOTE.format(written='2026-12-07T23:53+09:00 Mon')))
 
+    def test_a_message_queued_before_midnight_and_started_after_it_keeps_its_queue_date(self):
+        # The transcript row is written when the Work starts (00:07); the Work was queued at 23:53.
+        with self.store.db() as db:
+            db.execute('BEGIN IMMEDIATE')
+            db.execute('INSERT INTO messages(role,content,channel,created,workspace_id,job_id) VALUES (?,?,?,?,?,?)',
+                       ('user', '내일 아침 장 시작 전에 알려줘', 'web', AFTER, None, self.job))
+        [row] = self.store.history(through=self.job)
+        message = context_message(row, current=True, tz=self.context.local_zone(), now=AFTER)
+        self.assertIn('2026-12-07T23:53', message['content'])
+
     def test_situation_turns_carry_their_date(self):
         self.obs.set_controls({'enabled': True, 'timezone': 'Asia/Seoul'})
         self.now = AFTER

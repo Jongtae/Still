@@ -1136,7 +1136,9 @@ class QuickStore:
                         'j.delivery AS work_delivery,'
                         # #626: the owner turn's source time, if known.
                         "CASE WHEN m.role='user' THEN j.source_at END AS source_at,"
-                        "CASE WHEN m.role='user' THEN j.source_edited_at END AS source_edited_at")
+                        "CASE WHEN m.role='user' THEN j.source_edited_at END AS source_edited_at,"
+                        # #1647: when the owner turn was queued; its message row is written when the Work starts.
+                        "CASE WHEN m.role='user' THEN j.created END AS work_created")
 
     def history(self, through=None, *, include_forgotten=False):
         """The newest transcript rows; with ``through`` (a Work id), ending at that Work's latest owner row.

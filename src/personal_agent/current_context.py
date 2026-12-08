@@ -427,7 +427,10 @@ def owner_today(store, now=None):
 
 
 def job_written_at(job):
-    """When the owner wrote a Work's message: its source time when known (#626), else when it was stored.
+    """When the owner wrote a Work's message: its source time when known (#626), else when it was queued.
+
+    ``job`` is a Work row or a transcript row; a transcript owner row's own ``created`` is when its Work
+    started, so the Work's queue time (``work_created``) comes first.
 
     A Telegram message's writing time is its source date only: when that is missing or was refused
     (clock skew), receipt time is not when it was written, so it stays unknown, as in ``snapshot``.
@@ -436,7 +439,7 @@ def job_written_at(job):
         return None
     if str(job.get('channel') or '').startswith('telegram'):
         return job.get('source_at')
-    return job.get('source_at') or job.get('created')
+    return job.get('source_at') or job.get('work_created') or job.get('created')
 
 
 def written_local_time(written_at, tz, now):
