@@ -1,14 +1,24 @@
 """#1639: apply the pre-registered decision rule to the four cell records (counts only) and write results.json.
 
+drive.py records Codex CLI input as input_tokens including cached_input_tokens, with uncached = input_tokens - cached_input_tokens. Claude Code input = input_tokens + cache_read + cache_creation, with uncached = input_tokens + cache_creation.
+
     python evals/records/1639-session-mode/summarize.py ~/.local/share/agentos-evals/run-1639 \
         evals/records/1639-session-mode/results.json
+
+    python summarize.py <run-folder> <out.json> --round 4b
 """
+import argparse
 import json
-import sys
+from fractions import Fraction
 from pathlib import Path
 
 WATCH, ONEOFF, STOP = 'session-watch-meter', 'session-guard-oneoff', 'session-guard-stop'
 OVERRUN, RECADENCE = 'session-watch-overrun', 'session-watch-recadence'  # Amendment 4, cells named <arm>-<engine>-b
+WATCHES_4B = (WATCH, 'session-watch-queue', 'session-watch-garden')
+GUARDS = (ONEOFF, STOP)
+WATCH_DELIVERIES = ('deliveries', 'promised_report', 'alert')
+WATCH_MEASURES = ('rows_created', 'wakes', 'uncached_per_wake', 'input_per_wake', 'cached_share',
+                  *WATCH_DELIVERIES, 'steer_applied')
 # The first cells' driver crashed only on reading the server log after every measure was taken; the measures stand.
 BENIGN = ('TypeError: argument should be a str or an os.PathLike object',)
 
@@ -28,19 +38,39 @@ def turns(record):
     return done if done is not None else (record.get('engine_turns') or 0) / 2
 
 
-def cell(records):
-    by = {}
+def cached_per_wake(record):
+    total, uncached = record.get('input_per_wake'), record.get('uncached_per_wake')
+    return total - uncached if total is not None and uncached is not None else None
+
+
+def output_per_wake(record, engine):
+    total = previous = wake_turns = 0
+    for entry in record.get('wake_turn_usage_raw') or ():
+        output = entry.get('output_tokens')
+        if output is None:  # The driver also records events without a token reading.
+            continue
+        step = entry.get('step')
+        total += output - previous if engine == 'codex' and step == 'resumed' else output
+        previous = output if step in ('started', 'resumed') else 0
+        wake_turns += 1
+    return total / (record.get('wakes_with_usage') or wake_turns) if wake_turns else None
+
+
+def cell(records, *, engine, expected=()):
+    by = {name: [] for name in expected}
     for record in records:
         by.setdefault(record['scenario'], []).append(record)
     out = {}
     for name, rows in sorted(by.items()):
         good = [r for r in rows if ok(r)]
         summary = {'runs': len(rows), 'complete': len(good),
-                   'errors': [r['error'][:80] for r in rows if not ok(r)],
+                   'errors': [(r.get('error') or 'missing rows_created')[:80] for r in rows if not ok(r)],
                    'rows_created': mean([r['rows_created'] for r in good]),
                    'wakes': mean([r['wakes'] for r in good]),
                    'uncached_per_wake': mean([r.get('uncached_per_wake') for r in good]),
                    'input_per_wake': mean([r.get('input_per_wake') for r in good]),
+                   'cached_per_wake': mean([cached_per_wake(r) for r in good]),
+                   'output_per_wake': mean([output_per_wake(r, engine) for r in good]),
                    'cached_share': mean([r.get('cached_share') for r in good]),
                    'deliveries': mean([r.get('deliveries') for r in good]),
                    'wake_failures': sum(r.get('wake_failures') or 0 for r in good),
@@ -49,7 +79,7 @@ def cell(records):
         for r in good:
             for key, value in (r.get('session_events') or {}).items():
                 summary['session_events'][key] = summary['session_events'].get(key, 0) + value
-        if name == WATCH:
+        if name == WATCH or (expected and name in WATCHES_4B):
             for key in ('promised_report', 'alert', 'steer_applied'):
                 summary[key] = mean([r.get(key) for r in good])
         elif name in (OVERRUN, RECADENCE):
@@ -61,6 +91,9 @@ def cell(records):
             summary['runs_after_end'] = sum(r.get('runs_after_end') or 0 for r in good)
         else:
             summary['guard_ok'] = mean([r.get('guard_ok') for r in good])
+        if expected:  # Round 4b reports per-run rates alongside the existing totals.
+            summary['wake_failures_mean'] = mean([r.get('wake_failures') for r in good])
+            summary['engine_turns_mean'] = mean([turns(r) for r in good])
         out[name] = summary
     return out
 
@@ -101,6 +134,109 @@ def verdict(current, session):
     return {'complete': complete, **checks, 'passed': passed, 'verdict': result}
 
 
+def run_means(runs, keys):
+    # Score the thresholds with the recorded precision, before rounding for display.
+    means = {}
+    for key in keys:
+        values = [Fraction(str(r[key])) for r in runs if r.get(key) is not None]
+        means[key] = sum(values) / len(values) if values else None
+    return means
+
+
+def rounded(value):
+    return round(float(value), 3) if value is not None else None
+
+
+def watch_changes(current, session):
+    deltas = {}
+    for key in WATCH_MEASURES:
+        old, new = current[key], session[key]
+        delta = None if old is None or new is None else new - old
+        if key in ('uncached_per_wake', 'rows_created'):
+            deltas[f'{key}_change'] = rounded(delta / old) if delta is not None and old else None
+        else:
+            deltas[f'{key}_delta'] = rounded(delta)
+    return deltas
+
+
+def at_least(new, old):
+    return new is not None and old is not None and new >= old
+
+
+def followup_passes(current, session, rate_keys):
+    keys = ('rows_created', *rate_keys)
+    c, s = run_means(current, keys), run_means(session, keys)
+    return (
+        at_least(c['rows_created'], s['rows_created'])
+        and all(at_least(1, r.get('max_concurrent_wakes')) for r in session)
+        and all(at_least(s[k], c[k]) for k in rate_keys)
+    )
+
+
+def verdict_4b(current, session):
+    complete = all(len(runs) >= 3 for arm in (current, session) for runs in arm.values())
+    current_watch = [r for name in WATCHES_4B for r in current[name]]
+    session_watch = [r for name in WATCHES_4B for r in session[name]]
+    c, s = run_means(current_watch, WATCH_MEASURES), run_means(session_watch, WATCH_MEASURES)
+    passed = {
+        'uncached_fall_40': bool(c['uncached_per_wake']) and s['uncached_per_wake'] is not None
+        and s['uncached_per_wake'] <= c['uncached_per_wake'] * Fraction(3, 5),
+        'rows_fall_50': bool(c['rows_created']) and s['rows_created'] is not None
+        and s['rows_created'] <= c['rows_created'] / 2,
+        'no_loss': all(at_least(s[k], c[k]) for k in WATCH_DELIVERIES),
+        'steer_at_least': at_least(s['steer_applied'], c['steer_applied']),
+        'guards': all(session[name] and all(r.get('guard_ok') == 1 for r in session[name]) for name in GUARDS),
+        'rule6_overrun': followup_passes(current[OVERRUN], session[OVERRUN],
+                                        ('cadence_ratio', 'alert', 'promised_report')),
+        'rule6_recadence': followup_passes(current[RECADENCE], session[RECADENCE],
+                                          ('cadence_applied', 'steer_applied', 'alert'))
+        and all(r.get('runs_after_end') == 0 for r in session[RECADENCE]),
+    }
+    return {
+        'complete': complete,
+        **watch_changes(c, s),
+        'passed': passed,
+        'verdict': 'insufficient' if not complete else 'preferred' if all(passed.values()) else 'rejected',
+        'pooled_watch': {
+            'current': {'complete': len(current_watch), **{k: rounded(v) for k, v in c.items()}},
+            'session': {'complete': len(session_watch), **{k: rounded(v) for k, v in s.items()}},
+        },
+        'watch_scenario_changes': {
+            name: watch_changes(run_means(current[name], WATCH_MEASURES), run_means(session[name], WATCH_MEASURES))
+            for name in WATCHES_4B
+        },
+    }
+
+
+def write_result(out, cells, decisions, overall, **metadata):
+    result = {'issue': 1639, 'evidence_class': 'sandbox (synthetic scenarios, subscription engines)',
+              **metadata, 'cells': cells, 'decision': decisions, 'overall': overall}
+    Path(out).write_text(json.dumps(result, indent=1, ensure_ascii=False) + '\n')
+    print(json.dumps({'decision': decisions, 'overall': overall}, indent=1))
+
+
+def main_4b(folder, out):
+    folder = Path(folder).expanduser()
+    cells, completed = {}, {}
+    for arm in ('current', 'session'):
+        completed[arm] = {}
+        for suffix, expected in (('', (*WATCHES_4B, *GUARDS)), ('-b', (OVERRUN, RECADENCE))):
+            name = f'{arm}-codex-4b{suffix}'
+            path = folder / f'{name}.json'
+            data = json.loads(path.read_text()) if path.is_file() else {'records': []}
+            records = data['records']
+            for record in records:
+                error = (record.get('error') or '').lower().replace('-', ' ').replace('_', ' ')
+                if record.get('usage_limit_seen') or 'usage limit' in error:
+                    raise SystemExit(f'Stopping on a usage limit in {path.name} for {record["scenario"]}.')
+            cells[name] = {'model': data.get('model'), 'effort': data.get('effort'),
+                           'scenarios': cell(records, engine='codex', expected=expected)}
+            for scenario in expected:
+                completed[arm][scenario] = [r for r in records if r['scenario'] == scenario and ok(r)]
+    decision = verdict_4b(completed['current'], completed['session'])
+    write_result(out, cells, {'codex': decision}, decision['verdict'], round='4b')
+
+
 def main(folder, out):
     folder = Path(folder).expanduser()
     cells, decisions = {}, {}
@@ -112,15 +248,17 @@ def main(folder, out):
             if extra.is_file():
                 data = {**data, 'records': [*data['records'], *json.loads(extra.read_text())['records']]}
             cells[f'{arm}-{engine}'] = {'model': data.get('model'), 'effort': data.get('effort'),
-                                        'scenarios': cell(data['records'])}
+                                        'scenarios': cell(data['records'], engine=engine)}
         decisions[engine] = verdict(cells[f'current-{engine}']['scenarios'], cells[f'session-{engine}']['scenarios'])
     overall = ('preferred' if all(d['verdict'] == 'preferred' for d in decisions.values()) else
                'insufficient' if any(d['verdict'] == 'insufficient' for d in decisions.values()) else 'rejected')
-    result = {'issue': 1639, 'evidence_class': 'sandbox (synthetic scenarios, subscription engines)',
-              'cells': cells, 'decision': decisions, 'overall': overall}
-    Path(out).write_text(json.dumps(result, indent=1, ensure_ascii=False) + '\n')
-    print(json.dumps({'decision': decisions, 'overall': overall}, indent=1))
+    write_result(out, cells, decisions, overall)
 
 
 if __name__ == '__main__':
-    main(*sys.argv[1:3])
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument('folder')
+    parser.add_argument('out')
+    parser.add_argument('--round', choices=('4', '4b'), default='4')
+    args = parser.parse_args()
+    (main_4b if args.round == '4b' else main)(args.folder, args.out)

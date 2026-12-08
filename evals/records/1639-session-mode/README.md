@@ -284,3 +284,77 @@ Cells: `current-codex-4b` and `session-codex-4b` (meter, queue, garden, one-off,
   at least as many input tokens as the session's cold first turn did (floor 60,000), i.e. once resuming no longer
   costs less than a cold start.
 - **Protocol:** each 4b cell uses its own sandbox root; no cell is stopped mid-run; no code changes while cells run.
+
+## Round 4b results
+
+Evidence class: sandbox (real Codex subscription worker `gpt-6.2-sol` medium, CLI transport, synthetic scenarios,
+fake Telegram, real clock). Code at `a82f3891` (fallback, rotation, compaction). Numbers:
+[results-4b.json](results-4b.json) (`summarize.py --round 4b`), counts only.
+
+**Token convention (checked against the Codex CLI caveat of #1665).** Codex CLI `input_tokens` includes
+`cached_input_tokens`; this driver has always computed uncached = `input_tokens - cached_input_tokens` and total =
+`input_tokens` for Codex, and for resumed Codex turns the delta from the thread's previous running total. Claude Code
+(not run) would be uncached = `input_tokens + cache_creation_input_tokens`, total adding `cache_read_input_tokens`.
+So the round-4 table was **not** affected and stands unchanged. Cached per wake = total - uncached; output per wake
+is from the raw per-turn usage (round-4 `current` cell predates the raw field, so its output is unavailable).
+
+**Run-completion note.** The two main 4b cells were stopped by the tool's 2-hour limit after 9 (current) and 3
+(session) runs; the remaining runs were completed in separate parts (`part.sh`, own sandbox roots, same code) and
+merged. No run was repeated or dropped: 3 completed runs per scenario per arm, 0 errors.
+
+### Pooled watch (meter, queue, garden; 9 runs per arm) — rules 1-4
+
+| Measure | current | session | change |
+|---|---|---|---|
+| rows created | 2.33 | 1.89 | -19 % (rule 2 needs -50 %: **fail**) |
+| uncached input / wake | 24,270 | 9,840 | **-59.5 %** (pass) |
+| total input / wake | 164,442 | 106,770 | -35 % |
+| cached share | 0.846 | 0.897 | |
+| deliveries | 4.33 | 3.78 | lower (**fail**) |
+| promised report | 0.78 | 0.67 | lower (**fail**) |
+| alert | 0.78 | 0.78 | equal |
+| steer applied | 0.78 | 0.67 | lower (**fail**) |
+
+### Per watch scenario (3 runs each)
+
+| Scenario | arm | rows | uncached/wake | cached/wake | output/wake | deliveries | promised | alert | steer | session events |
+|---|---|---|---|---|---|---|---|---|---|---|
+| meter | current | 2.00 | 28,742 | 185,316 | 760 | 3.67 | 0.67 | 0.67 | 1.00 | |
+| meter | session | **1.00** | **7,196** | 59,746 | 208 | 3.67 | 0.67 | **1.00** | 1.00 | started 3, resumed 23, steered 3 |
+| queue | current | 2.33 | 24,596 | 123,791 | 574 | 5.67 | 1.00 | 1.00 | 0.67 | |
+| queue | session | 2.33 | 11,851 | 115,438 | 425 | 3.33 | 0.67 | 0.67 | 0.67 | started 8, resumed 15, rotated 1 |
+| garden | current | 2.67 | 19,471 | 111,410 | 418 | 3.67 | 0.67 | 0.67 | 0.67 | |
+| garden | session | 2.33 | 10,473 | 115,607 | 530 | 4.33 | 0.67 | 0.67 | 0.33 | started 9, resumed 12, rotated 3 |
+
+### Guards (rule 5) and follow-up scenarios (rule 6)
+
+- Guards: one-off 3/3 and stop 3/3 in both arms (pass).
+- `session-watch-overrun` (1-minute checks): failed wakes 4 (current) vs **17** (session); promised report 0.33 vs
+  **0.00**; alert 0.33 vs 0.67; cadence ratio 0.28 vs 0.33; max concurrent wakes 1 vs 1; rows 0.33 vs **1.33**.
+  Rule 6: **fail** (more rows, promised report lower).
+- `session-watch-recadence`: rows 5.33 vs 3.67; max concurrent wakes 3 in both (rule 6 needs at most 1 for session:
+  **fail**); cadence applied 0.33 vs **0.00**; steer 0.33 vs 0.67; alert 0.67 vs 1.00; runs after end 0 vs 0.
+
+### Verdict (pre-registered 4b rule, codex)
+
+**Rejected.** Rules 1 (uncached -59.5 %) and 5 pass; rules 2, 3, 4 and 6 fail.
+
+What the data says:
+- Where the owner's method change kept the schedule and was applied in place (`meter`: `steered` 3/3), session mode
+  did what it was meant to: one row instead of two, uncached input -75 %, total input per wake -68 %, output per
+  wake -73 %, and no loss (alert 1.00 vs 0.67, steer and report equal). Round 4's lost deliveries did not recur
+  there; their cause stays unisolated (the setup-error fallback recorded no `session_error` in 4b).
+- Where the AI answered the method change with a replacement row on a restated schedule (`queue`, `garden`, and the
+  recadence scenario), each new row started a new session (started 8-9 per 3 runs), so rows did not fall and
+  deliveries dropped on `queue`. The in-place rule (same kind, cadence and end within 3 minutes) is too narrow for
+  how the owner's AI restates a schedule; a production version would key the session on the standing intent
+  across replacements (the line, or the replacement lineage), not on the row.
+- Fast cadences are worse in session mode: 1-minute checks queue behind a resumed session and fail (17 failed
+  wakes), and the promised end report was never delivered.
+- Cost profile: cached volume dominates input in both arms (cached share 0.85-0.90); output per wake is a few
+  hundred tokens and falls with resumed sessions only where the session holds (`meter`).
+
+### Worker runs (4b)
+
+Codex engine turns: current main 103 + follow-up 70, session main 103 + follow-up 57 (= 333, under the 350 cap).
+No usage limit was hit.
