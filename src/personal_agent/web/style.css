@@ -823,3 +823,16 @@ html:lang(ko){word-break:keep-all;overflow-wrap:break-word}
 .scheduled-budget-more .settings-form{margin-top:var(--sp-2)}
 /* #1697: on a narrow screen a scheduled row's actions take their own line instead of squeezing the title. */
 @media(max-width:620px){#preparations-list .settings-row-actions{grid-column:1/-1;grid-row:3;justify-content:flex-start}#preparations-list .settings-row>.settings-disclosure{grid-row:4}#preparations-list .settings-row{grid-template-columns:minmax(0,1fr)}}
+/* #1713 최근 기록: a finished exchange that needs nothing is one line on the same rail until opened. */
+.turn-pair.compact{position:relative;padding:0 0 6px 30px}
+.turn-pair.compact::before{content:"";position:absolute;left:6px;top:13px;width:8px;height:8px;border-radius:50%;background:var(--faint)}
+.turn-pair.compact::after{content:"";position:absolute;left:9px;top:25px;bottom:0;width:2px;background:var(--line)}
+.turn-pair.compact:last-child::after{display:none}
+.turn-compact{display:grid;grid-template-columns:auto minmax(0,max-content) minmax(0,1fr);align-items:baseline;gap:10px;width:100%;min-height:34px;padding:6px 10px;margin:0;border:1px solid transparent;border-radius:var(--r-1);background:transparent;color:inherit;font:inherit;text-align:left;cursor:pointer}
+.turn-compact:hover{background:var(--surface-2);border-color:var(--line)}
+.turn-compact:focus-visible{outline:2px solid var(--focus);outline-offset:2px}
+.turn-compact time{font-size:var(--fs-1);color:var(--faint);font-variant-numeric:tabular-nums}
+.turn-compact-request{font-weight:600;font-size:var(--fs-2);max-width:32ch;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.turn-compact-answer{font-size:var(--fs-2);color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.turn-fold{font-size:var(--fs-1)}
+@media(max-width:620px){.turn-compact{grid-template-columns:auto minmax(0,1fr)}.turn-compact-request{max-width:none}.turn-compact-answer{grid-column:1/-1}}

@@ -340,6 +340,32 @@ console.log(JSON.stringify({ok:true}));
 """)
         self.assertEqual(json.loads(out.strip().splitlines()[-1]), {"ok": True})
 
+    def test_finished_exchanges_fold_to_one_line_and_the_rest_stay_open(self):
+        """#1713: only a finished exchange that needs nothing from the owner is a one-line card."""
+        out = node_run(r"""
+const assert=require('node:assert/strict');const ui=require(process.argv[1]);ui.setLanguage('ko');
+const ok={id:'a',status:'succeeded',status_kind:'finished',result_available:true,response:'**답** 입니다\n둘째 줄',events:[],started_at:1};
+const newest={...ok,id:'n'},none=new Set(),later=new Map();
+assert.equal(ui.compactTurn(ok,newest,later,none),true,'a finished plain answer folds');
+assert.equal(ui.compactTurn(newest,newest,later,none),false,'the newest exchange stays open');
+assert.equal(ui.compactTurn({...ok,status:'failed'},newest,later,none),false,'a failure stays open');
+assert.equal(ui.compactTurn({...ok,status_kind:'active',status:'running'},newest,later,none),false,'running work stays open');
+assert.equal(ui.compactTurn({...ok,settings_drafts:[{}]},newest,later,none),false,'a draft that needs the owner stays open');
+assert.equal(ui.compactTurn({...ok,artifacts:[{path:'/x'}]},newest,later,none),false,'a result file stays open');
+assert.equal(ui.compactTurn(ok,newest,new Map([['a',[{}]]]),none),false,'a turn a later one points to stays open');
+assert.equal(ui.compactTurn(ok,newest,later,new Set(['a'])),false,'an exchange the owner opened stays open');
+assert.equal(ui.compactPreview('**답** 입니다\n둘째'),'답 입니다','the card previews the first line, without markup');
+console.log(JSON.stringify({ok:true}));
+""")
+        self.assertEqual(json.loads(out.strip().splitlines()[-1]), {"ok": True})
+
+    def test_earlier_days_start_folded_and_jumps_open_their_target(self):
+        render = APP[APP.index("function renderTasks(){"):APP.index("let traceObserver=null;")]
+        self.assertIn("if(key!==today&&!openedDays.has(key))collapsedDays.add(key);", render)
+        focus = APP[APP.index("function focusTurn(id){"):APP.index("function focusTurn(id){")+1200]
+        self.assertIn("openTurns.add(id)", focus)
+        self.assertIn("openedDays.add(", focus)
+
     def test_render_puts_older_at_the_end_and_keeps_the_reading_position(self):
         render = APP[APP.index("function renderTasks(){"):APP.index("let traceObserver=null;")]
         self.assertIn("traceWindow(ordered,traceLimit,collapsedDays)", render)
