@@ -2230,9 +2230,9 @@ class AgentService:
         """#1455: the one button that cancels exactly the reservations a message confirmed (#1617: and entrusts payment)."""
         return self.preparations_service.preparation_cancel_markup(notification_id, ids)
 
-    def entrust_payment(self, notification):
-        """#1617: the scheduled message's button that entrusts exactly its rows with payment."""
-        return self.preparations_service.entrust_payment(notification)
+    def entrust_payment(self, notification, shown):
+        """#1617: the scheduled message's button that entrusts exactly its rows, as shown, with payment."""
+        return self.preparations_service.entrust_payment(notification, shown)
 
     def preparation_restore_markup(self, notification_id):
         return self.preparations_service.preparation_restore_markup(notification_id)

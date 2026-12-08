@@ -37,6 +37,10 @@ class EntrustPaymentTests(_Case):
     def buttons(self, body):
         return [button['callback_data'] for line in body['reply_markup']['inline_keyboard'] for button in line]
 
+    def pay_button(self, body):
+        [data] = [data for data in self.buttons(body) if ':pay:' in data]
+        return data
+
     def accepted(self, row):
         return self.service.preparations.get(row['id'])['accepted_by']
 
@@ -58,7 +62,8 @@ class EntrustPaymentTests(_Case):
         self.assertNotIn(msg('notice.preparation_payment_hint'), sent['text'])
         self.switch(True)
         _rows, notice, sent = self.notice(goals=('셋째 자료',))
-        self.assertEqual(self.buttons(sent), [f"p7p:{notice['id']}:cancel", f"p7p:{notice['id']}:pay"])
+        self.assertEqual(self.buttons(sent)[0], f"p7p:{notice['id']}:cancel")
+        self.assertTrue(self.pay_button(sent).startswith(f"p7p:{notice['id']}:pay:"))
         self.assertIn(msg('notice.preparation_payment_hint'), sent['text'])
 
     def test_rows_with_standing_of_their_own_get_no_button(self):
@@ -70,8 +75,8 @@ class EntrustPaymentTests(_Case):
         self.switch(True)
         other_work = self.store.enqueue('다른 일', 'other', owner_typed=True)
         outside = self.row(other_work, '다른 주문')
-        rows, notice, _sent = self.notice()
-        self.tap(f"p7p:{notice['id']}:pay", notice['message_id'])
+        rows, notice, sent = self.notice()
+        self.tap(self.pay_button(sent), notice['message_id'])
         self.assertEqual([self.accepted(row) for row in rows], [prep.ACCEPTED_OWNER_BUTTON] * 2)
         self.assertEqual(self.accepted(outside), prep.ACCEPTED_OWNER_REQUEST)
         with self.store.db() as db:
@@ -83,34 +88,51 @@ class EntrustPaymentTests(_Case):
         self.assertIn(msg('notice.preparation_payment_entrusted'), edit['text'])
         self.assertEqual(self.buttons(edit), [f"p7p:{notice['id']}:cancel"])
         # A second tap changes nothing and records nothing more.
-        self.tap(f"p7p:{notice['id']}:pay", notice['message_id'])
+        self.tap(self.pay_button(sent), notice['message_id'])
         with self.store.db() as db:
             self.assertEqual(db.execute('SELECT COUNT(*) FROM tool_events WHERE tool=?',
                                         (prep.PAYMENT_ENTRUSTED_EVENT,)).fetchone()[0], 2)
 
     def test_a_tap_on_another_message_or_from_another_chat_entrusts_nothing(self):
         self.switch(True)
-        rows, notice, _sent = self.notice()
-        self.tap(f"p7p:{notice['id']}:pay", notice['message_id'] + 1)
-        self.service.ingest_callback({'id': 'cb', 'from': {'id': CHAT + 1}, 'data': f"p7p:{notice['id']}:pay",
+        rows, notice, sent = self.notice()
+        self.tap(self.pay_button(sent), notice['message_id'] + 1)
+        self.service.ingest_callback({'id': 'cb', 'from': {'id': CHAT + 1}, 'data': self.pay_button(sent),
                                       'message': {'message_id': notice['message_id'],
                                                   'chat': {'id': CHAT + 1, 'type': 'private'}}}, GENERATION)
         self.assertEqual([self.accepted(row) for row in rows], [prep.ACCEPTED_OWNER_REQUEST] * 2)
 
     def test_a_cancelled_message_cannot_entrust(self):
         self.switch(True)
-        rows, notice, _sent = self.notice()
+        rows, notice, sent = self.notice()
         self.tap(f"p7p:{notice['id']}:cancel", notice['message_id'])
-        self.tap(f"p7p:{notice['id']}:pay", notice['message_id'])
+        self.tap(self.pay_button(sent), notice['message_id'])
         self.assertEqual([self.accepted(row) for row in rows], [prep.ACCEPTED_OWNER_REQUEST] * 2)
 
-    def test_a_row_its_own_run_rewrote_after_the_notice_is_not_entrusted(self):
+    def test_a_row_changed_after_the_notice_is_not_entrusted_and_the_message_shows_it_now(self):
+        """Codex P1 on #1662: the button binds the rows as the message showed them."""
         self.switch(True)
-        rows, notice, _sent = self.notice()
+        rows, notice, sent = self.notice()
+        with self.store.db() as db:  # e.g. the row's own run rewrote its instruction (``change_own``)
+            db.execute('UPDATE preparations SET goal_text=? WHERE id=?', ('주문까지 진행', rows[0]['id']))
+        self.tap(self.pay_button(sent), notice['message_id'])
+        self.assertEqual([self.accepted(row) for row in rows], [prep.ACCEPTED_OWNER_REQUEST] * 2)
+        edit = [body for method, body in self.telegram if method == 'editMessageText'][-1]
+        self.assertNotIn(msg('notice.preparation_payment_entrusted'), edit['text'])
+        # The re-shown message binds the rows as they are now; tapping it entrusts them.
+        self.assertNotEqual(self.pay_button(edit), self.pay_button(sent))
+        self.tap(self.pay_button(edit), notice['message_id'])
+        self.assertEqual([self.accepted(row) for row in rows], [prep.ACCEPTED_OWNER_BUTTON] * 2)
+
+    def test_a_run_starting_after_the_notice_does_not_make_the_button_stale(self):
+        """Codex P2 on #1662: run bookkeeping (next slot, run count, run revision) is not what the owner saw."""
+        self.switch(True)
+        rows, notice, sent = self.notice()
         with self.store.db() as db:
-            db.execute('UPDATE preparations SET own_run_revision=? WHERE id=?', (notice['created'] + 1, rows[0]['id']))
-        self.tap(f"p7p:{notice['id']}:pay", notice['message_id'])
-        self.assertEqual([self.accepted(row) for row in rows], [prep.ACCEPTED_OWNER_REQUEST, prep.ACCEPTED_OWNER_BUTTON])
+            db.execute('UPDATE preparations SET own_run_revision=?, run_count=run_count+1, due_at=due_at+86400 WHERE id=?',
+                       (notice['created'] + 1, rows[0]['id']))
+        self.tap(self.pay_button(sent), notice['message_id'])
+        self.assertEqual([self.accepted(row) for row in rows], [prep.ACCEPTED_OWNER_BUTTON] * 2)
 
     def test_still_set_rows_and_non_bound_acts_never_gain_standing(self):
         work = self.store.enqueue('돌아보기', 'dream', owner_typed=True)
@@ -142,9 +164,19 @@ class EntrustPaymentTests(_Case):
         work = self.store.enqueue('설정', 'settings', owner_typed=True)
         row = self.row(work, 'settings row')
         bound = self.row(work, 'button row', prep.ACCEPTED_OWNER_BUTTON)
-        listed = {item['id']: item['payment_entrustable'] for item in self.service.preparations_status()['preparations']}
-        self.assertEqual((listed[row['id']], listed[bound['id']]), (True, False))
-        self.service.preparation_request({'operation': 'entrust_payment', 'id': row['id']})
+        listing = {item['id']: item for item in self.service.preparations_status()['preparations']}
+        self.assertEqual((listing[row['id']]['payment_entrustable'], listing[bound['id']]['payment_entrustable']), (True, False))
+        shown = listing[row['id']]['payment_fingerprint']
+        # Codex P1 on #1662: the Settings act binds the row as the list showed it.
+        with self.assertRaises(ValueError):
+            self.service.preparation_request({'operation': 'entrust_payment', 'id': row['id']})
+        with self.store.db() as db:
+            db.execute('UPDATE preparations SET goal_text=? WHERE id=?', ('바뀐 지시', row['id']))
+        with self.assertRaises(prep.PreparationRefusal):
+            self.service.preparation_request({'operation': 'entrust_payment', 'id': row['id'], 'fingerprint': shown})
+        self.assertEqual(self.accepted(row), prep.ACCEPTED_OWNER_REQUEST)
+        shown = {item['id']: item for item in self.service.preparations_status()['preparations']}[row['id']]['payment_fingerprint']
+        self.service.preparation_request({'operation': 'entrust_payment', 'id': row['id'], 'fingerprint': shown})
         self.assertEqual(self.accepted(row), prep.ACCEPTED_OWNER_SETTINGS)
         listed = {item['id']: item['payment_entrustable'] for item in self.service.preparations_status()['preparations']}
         self.assertFalse(listed[row['id']])

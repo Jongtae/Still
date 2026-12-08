@@ -1289,6 +1289,16 @@ def line_refusal(db, line_id):
     return None if state == STATE_ACTIVE else LINE_STOPPED if state else LINE_UNREADABLE
 
 
+def payment_content_digest(rows):
+    """#1617: what the owner saw when entrusting ``rows`` with payment: each row's instruction, check, line,
+    schedule bounds and standing, not its run bookkeeping (``due_at``, run counts, ``own_run_revision``)."""
+    material = json.dumps(sorted((row['id'], row['kind'], row.get('goal_text'), row.get('check_spec'), row.get('line_id'),
+                                  row.get('recurrence'), row.get('every_seconds'), row.get('until_at'), row.get('max_runs'),
+                                  row.get('delivery_mode'), row.get('standing_end'), row.get('accepted_by'))
+                                 for row in rows), ensure_ascii=False, default=str)
+    return hashlib.sha256(material.encode()).hexdigest()[:16]
+
+
 def payment_entrustable(row):
     """#1617: whether the owner may entrust ``row`` with payment now (``Preparations.entrust_payment``)."""
     return bool(row and row.get('state') in (STATE_SCHEDULED, STATE_RUNNING, STATE_PAUSED)
@@ -2356,14 +2366,14 @@ class Preparations:
                 self.revive_line_account(row['line_id'], created_from=accepted_from or row['created_from'], db=db)
             return row
 
-    def entrust_payment(self, preparation_id, accepted_by, *, shown_at=None, db=None):
+    def entrust_payment(self, preparation_id, accepted_by, *, expected=None, db=None):
         """#1617: the owner's act on exactly this row entrusts it with payment; ``(row, changed)``.
 
         ``accepted_by`` names the act (``ROW_BOUND_ACCEPTED``): the button on the message that showed the
         row, or its Settings entry.  Only a current row the owner asked for or the owner's AI set up in
         the owner's conversation (``PAYMENT_ENTRUSTABLE``) changes, never a row Still set up on its own.
-        ``shown_at`` is when the owner was shown the row: a row its own run rewrote after that
-        (``own_run_revision``) is not what the owner saw, so it is refused (``stale``).  The row's
+        ``expected`` is ``payment_content_digest`` of the row as the owner was shown it: a row changed since
+        (its instruction, check, schedule bounds or standing) is not what the owner saw, so it is refused.  The row's
         schedule, line and ``standing_end`` stay as they are: the act adds standing, never time.
         """
         if accepted_by not in ROW_BOUND_ACCEPTED:
@@ -2381,7 +2391,7 @@ class Preparations:
             if row['accepted_by'] in PAYMENT_STANDING:
                 return row, False
             if (not payment_entrustable(row)
-                    or (shown_at is not None and (row.get('own_run_revision') or 0) > shown_at)):
+                    or (expected is not None and payment_content_digest([row]) != expected)):
                 raise PreparationRefusal('payment_entrust_stale')
             revision = max(now, math.nextafter(row['updated_at'], math.inf))
             changed = db.execute('UPDATE preparations SET accepted_by=?,updated_at=? WHERE id=? AND accepted_by=? AND updated_at=?',

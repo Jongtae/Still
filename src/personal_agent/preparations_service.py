@@ -1620,8 +1620,17 @@ class PreparationsService:
         """
         buttons=[{'text':msg('button.cancel_reservation'),'callback_data':f"p7p:{notification_id}:cancel"}]
         if self.payment_entrust_offered(ids):
-            buttons.append({'text':msg('button.entrust_payment'),'callback_data':f"p7p:{notification_id}:pay"})
+            # Bound to the rows as this message shows them now (``prep.payment_content_digest``).
+            shown=self.payment_shown_digest(ids)
+            buttons.append({'text':msg('button.entrust_payment'),'callback_data':f"p7p:{notification_id}:pay:{shown}"})
         return {'inline_keyboard':[buttons]}
+
+    def payment_shown_digest(self, ids, db=None):
+        """#1617: the digest of the rows a scheduled message shows, as the entrust button binds it."""
+        service=self.service
+        with (service.store.db() if db is None else nullcontext(db)) as db:
+            rows=[dict(row) for row in (db.execute('SELECT * FROM preparations WHERE id=?',(item,)).fetchone() for item in ids) if row]
+        return prep.payment_content_digest(rows)
 
     def payment_entrust_offered(self, ids):
         """#1617: whether a scheduled message for ``ids`` offers to entrust them with payment."""
@@ -1629,21 +1638,28 @@ class PreparationsService:
         if not ids or not service.payment_autonomy_settings()['enabled']:return False
         return any(prep.payment_entrustable(service.preparations.get(item)) for item in ids)
 
-    def entrust_payment(self, notification):
-        """#1617: the scheduled message's button: entrust exactly the rows it confirmed; how many changed.
+    def entrust_payment(self, notification, shown):
+        """#1617: the scheduled message's button: entrust exactly the rows it confirmed; how many changed, or None.
 
-        Bound to the message as the cancel button is (the caller checks chat, message and state), and to
-        each row as the owner was shown it (``shown_at``): a row its own run rewrote since is left as it is.
+        Bound to the message as the cancel button is (the caller checks chat, message and state), and to the
+        rows as the message showed them (``shown``, the button's ``payment_shown_digest``): when any of them
+        changed since (an instruction rewritten by its own run, a check replaced, an owner edit), nothing is
+        entrusted and None is returned, so the caller shows the rows as they are now.  One transaction.
         """
         service=self.service
+        ids=prepared_ids(notification)
         changed=0
-        for preparation_id in prepared_ids(notification):
-            try:
-                _,done=service.preparations.entrust_payment(preparation_id,prep.ACCEPTED_OWNER_BUTTON,
-                                                            shown_at=notification['created'])
-            except prep.PreparationRefusal:
-                continue
-            changed+=bool(done)
+        with service.store.db() as db:
+            db.execute('BEGIN IMMEDIATE')
+            service.store.require_read_checkpoint_writer(db)
+            if not isinstance(shown,str) or self.payment_shown_digest(ids,db)!=shown:
+                return None
+            for preparation_id in ids:
+                try:
+                    _,done=service.preparations.entrust_payment(preparation_id,prep.ACCEPTED_OWNER_BUTTON,db=db)
+                except prep.PreparationRefusal:
+                    continue
+                changed+=bool(done)
         LOG.info('payment entrusted by owner button work=%s count=%s',notification['job_id'],changed)
         return changed
 
@@ -1862,7 +1878,8 @@ class PreparationsService:
                          'line_id':row.get('line_id'),'line_task':lines.get(row.get('line_id')),
                          'line_account':row.get('origin')==prep.ORIGIN_LINE_ACCOUNT,
                          # #1617: the owner may entrust this row with payment from its Settings entry.
-                         'payment_entrustable':prep.payment_entrustable(row)})
+                         'payment_entrustable':prep.payment_entrustable(row),
+                         'payment_fingerprint':prep.payment_content_digest([row]) if prep.payment_entrustable(row) else None})
             if row['state']==prep.STATE_PROPOSED and row.get('origin')==prep.ORIGIN_LINE_RESUME:
                 rows[-1]['resume_offer_fingerprint']=prep.digest([row])
             # #1636: a quiet row checks less often; the owner sees it with the time of the next check.
@@ -1960,8 +1977,11 @@ class PreparationsService:
             else:
                 service.cancel_preparation(preparation_id)
         elif operation=='entrust_payment':
-            # #1617: the owner's Settings act on exactly this row; never reached from a conversation draft.
-            service.preparations.entrust_payment(preparation_id,prep.ACCEPTED_OWNER_SETTINGS)
+            # #1617: the owner's Settings act on exactly this row as the list showed it; never reached from a
+            # conversation draft.
+            fingerprint=body.get('fingerprint')
+            if not isinstance(fingerprint,str) or not fingerprint:raise ValueError(msg('preparations.payment_entrust_stale'))
+            service.preparations.entrust_payment(preparation_id,prep.ACCEPTED_OWNER_SETTINGS,expected=fingerprint)
         elif operation=='delete':service.preparations.delete(preparation_id)
         elif operation=='pause':service.preparations.pause(preparation_id)
         elif operation=='resume':service.preparations.resume(preparation_id)

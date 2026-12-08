@@ -878,7 +878,7 @@ class TelegramSurface(ConversationSurface):
                         try:service.telegram.edit_message_text(sender,notification['message_id'],service.notification_text(result_kind),markup)
                         except ProviderError:pass
                         changed=True
-                elif len(parts)==3 and parts[2]=='pay':
+                elif len(parts)==4 and parts[2]=='pay':
                     # #1617: entrust exactly the reservations this scheduled message confirmed with payment; this
                     # chat and message only, while the message still stands (a cancelled one has no such button).
                     notification=service.store.notification(parts[1])
@@ -886,8 +886,9 @@ class TelegramSurface(ConversationSurface):
                            and notification['message_id']==message.get('message_id')
                            and (notification['kind'],notification['state'])==('preparation_scheduled','sent'))
                     if exact:
-                        entrusted=service.entrust_payment(notification)
+                        entrusted=service.entrust_payment(notification,parts[3])
                         ids=prepared_ids(notification)
+                        # The rows as they are now: entrusted, or changed since the message showed them.
                         text=service.scheduled_notice_text(ids)
                         if text is not None:
                             if entrusted:text+='\n'+msg('notice.preparation_payment_entrusted')
