@@ -4504,8 +4504,25 @@ class Capabilities:
   peer_job=self.store.job(self.job_id) or {}
   if str(peer_job.get('channel','')).startswith('a2a-peer:'):
    self.store.mark_outside_content(self.job_id,{'category':'peer-message','operation':peer_job['channel']})
+ def _code_run_set_names(self):
+  """#1669: the existing code-run secret-set names (names only), so the first call names a real set."""
+  try:
+   from .api_requests import CODE_KIND,slots
+   return sorted(key for key,value in slots(self.store).items() if value.get('kind')==CODE_KIND)
+  except Exception:return []
  def definitions(self):
   definitions=action_definitions(self.tools,self.offered_tools(),self.readonly,search_providers=getattr(self.network,'providers',None))
+  names=None
+  for index,definition in enumerate(definitions):
+   function=definition['function']
+   if self.tools[function['name']]['host_action']!='code_run':continue
+   if names is None:names=self._code_run_set_names()
+   note=('Existing code-run secret sets (use exactly these names; any other name is refused): '+', '.join(names[:50])
+         +(f' and {len(names)-50} more' if len(names)>50 else '')+'.') if names else 'No code-run secret set exists yet; leave secrets empty.'
+   properties=function['parameters']['properties']
+   if 'secrets' in properties:
+    properties={**properties,'secrets':{**properties['secrets'],'description':properties['secrets'].get('description','')+' '+note}}
+    definitions[index]={**definition,'function':{**function,'parameters':{**function['parameters'],'properties':properties}}}
   options=getattr(self.a2a,'options',None)
   if not callable(options):return definitions
   peers=options();bound=[]

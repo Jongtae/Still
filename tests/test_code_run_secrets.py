@@ -783,3 +783,28 @@ class ClearSigning(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+class SecretSetNamesInSchema1669(Storage):
+    """#1669: the code_run tool lists the existing set names up front; an unknown name is still refused."""
+
+    def secrets_text(self):
+        from personal_agent import agent_runtime as runtime
+        caps = runtime.Capabilities(self.store, None, {}, '', 'work', lambda *args: None)
+        tool = next(d for d in caps.definitions() if d['function']['name'] == 'code_run')
+        return tool['function']['parameters']['properties']['secrets']['description']
+
+    def test_the_served_schema_names_existing_sets_and_no_value(self):
+        self.assertIn('No code-run secret set exists yet', self.secrets_text())
+        self.save()
+        text = self.secrets_text()
+        self.assertIn('example-broker', text)
+        for value in VALUES.values():
+            self.assertNotIn(str(value), text)
+
+    def test_an_unknown_name_is_still_refused(self):
+        self.save()
+        runner = CodeRunner(self.store, 'work', node='/usr/bin/node', install=lambda store, node: store.root)
+        with self.assertRaises(CodeRunError) as caught:
+            runner.secret_sets(['guessed-name'], [])
+        self.assertEqual(caught.exception.code, 'needs_setup')
