@@ -116,6 +116,22 @@ def test_expired_plan_holds_and_replans_on_the_same_row(case):
     assert sent == [request]
 
 
+def test_an_expired_plan_alone_does_not_spend_a_wake(case):
+    """#1663: a quiet run with an expired plan stays quiet; the note goes with the next real wake."""
+    row = setup_check(case)
+    switch(case, True)
+    install_plan(case, row, expires=at(case.clock[0] + 15))
+    before = status(case, row)['wakes']
+    tick(case, {'stdout': ''})
+    assert status(case, row)['wakes'] == before
+    assert status(case, row)['last_result'] == 'quiet'
+    case.clock[0] = current(case, row)['check_next_at']
+    tick(case, {'stdout': 'Price reached the level'})
+    assert status(case, row)['wakes'] == before + 1
+    output = checks.handoff_event(case.store, wake_job(case, row))['trace']['output']
+    assert 'Price reached the level' in output and msg('checks.plan_refresh') in output
+
+
 @pytest.mark.parametrize('scheduled', [True, False])
 def test_authenticated_steer_clears_plan_before_dispatch_reservation(case, monkeypatch, scheduled):
     c = case

@@ -121,9 +121,11 @@ class DecisionRefusalTests(_Case):
     def test_a_closed_or_unknown_id_is_named_with_the_ids_still_pending(self):
         closed = self.settled()
         pending = self.decide(settle_after=str(self.clock[0] + HOUR))['decision']
-        for decision, code in ((closed, 'line_decision_settled'), ('no-such-id', 'line_decision_unknown')):
-            with self.subTest(code=code), self.assertRaises(ToolError) as refused:
-                self.settle_decision(decision, outcome='o', matched='yes')
-            self.assertEqual(refused.exception.code, code)
-            self.assertIn(decision, str(refused.exception))
-            self.assertIn(pending, str(refused.exception))
+        with self.assertRaises(ToolError) as refused:
+            self.settle_decision('no-such-id', outcome='o', matched='yes')
+        self.assertEqual(refused.exception.code, 'line_decision_unknown')
+        self.assertIn('no-such-id', str(refused.exception))
+        self.assertIn(pending, str(refused.exception))
+        again = self.settle_decision(closed, outcome='o', matched='yes')  # idempotent, not a refusal (#1671)
+        self.assertTrue(again['already_settled'])
+        self.assertIn(pending, again['note'])

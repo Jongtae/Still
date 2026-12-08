@@ -1055,6 +1055,12 @@ class MoneyTests(_LineCase):
             refused = self.line_call('시장 뉴스 요약해줘', action='revise', line=brief['line_id'], expected_version='1',
                                      drop_rule='1', rule='하루 100만원까지')
         self.assertEqual(refused['code'], 'line_change_needs_owner')
+        # #1660: only the owner's words lift it, so the attempt stops for the owner, never re-delegated.
+        self.assertEqual(refused['retry'], 'owner')
+        with self.store.db() as db:
+            work = db.execute("SELECT job_id FROM tool_events WHERE tool='entrusted_line' AND status='failed' "
+                              "ORDER BY id DESC LIMIT 1").fetchone()['job_id']
+        self.assertIn('owner', self.service.continuation_reasons(work, 'redelegate'))
         [asked] = self.asked
         self.assertEqual((asked['purpose'], asked['proposition']), ('line-change-direction', LINE_DIRECTION_PROPOSITION))
         self.assertIn('하루 100만원까지', asked['proposed_change'])

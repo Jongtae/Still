@@ -536,6 +536,12 @@ function decisionFacts(row,task){const observed=row.observed_model&&row.observed
  if(row.failure)facts.push([t('실패'),row.failure]);
  if(Number.isFinite(row.elapsed_seconds))facts.push([t('소요 시간'),`${row.elapsed_seconds.toFixed(2)}s`]);
  return facts;}
+// #1713: a finished exchange that needs nothing from the owner is one line until opened.
+// The newest exchange, running ones, ones that need attention or failed, and ones another
+// turn points back to stay open.
+function compactTurn(task,newest,later,opened){if(opened.has(task.id)||task.id===newest?.id||task.status_kind==='active'||typingBubble(task))return false;
+ if(taskTone(task)!=='ok'||taskOutcome(task).kind==='attention'||task.settings_drafts?.length||task.artifacts?.length||later?.has(task.id))return false;return true;}
+function compactPreview(text){return String(text||'').replace(/[*_`#>\[\]]/g,'').split('\n').map(line=>line.trim()).find(Boolean)||'';}
 function traceWindow(ordered,limit,collapsed,now=Date.now()){const hidden=Math.max(0,ordered.length-limit),shown=ordered.slice(hidden).reverse(),today=dayKey(now/1000),groups=[];for(const task of shown){const key=dayKey(task.started_at);let group=groups[groups.length-1];if(!group||group.key!==key){group={key,label:dayLabel(task.started_at,now),tasks:[],collapsed:key!==today&&collapsed.has(key)};groups.push(group);}group.tasks.push(task);}return {hidden,groups};}
 function isDiagnosticTask(task){return /^\s*\/(?:start|help)(?:\s|$)/i.test(task?.title||'')||String(task?.request_key||'').startsWith('telegram-verify:');}
 // #845: the response-wait state of one owner request. Ephemeral UI state only -
@@ -709,7 +715,7 @@ Object.assign(I18N["ja"],{"{sites} 로그인 세션을 저장했습니다. AI가
 Object.assign(I18N["en"],{"Still에서 쓸 별도의 Apple ID를 만드세요.": "Create a separate Apple ID for Still.", "iMessage 시작 중…": "Starting iMessage…", "iMessage 연결 설정": "Set up iMessage", "iMessage 연결을 해제할까요? 다시 연결하려면 새 코드가 필요해요.": "Disconnect iMessage? You will need a new code to reconnect.", "iPhone에서 이 Mac의 메시지 앱에 로그인한 별도의 Apple ID로 이 코드를 보내세요.": "Text this code from your iPhone to the separate Apple ID signed in to Messages on this Mac.", "다시 시도": "Try again", "만료 시각 {time}": "Expires at {time}", "시스템 설정 → 개인정보 보호 및 보안 → 전체 디스크 접근 권한에서 Still을 실행한 앱을 허용하세요. 권한이 필요하면 위에 앱 이름이 표시돼요.": "In System Settings → Privacy & Security → Full Disk Access, allow the app that launched Still. Its name appears above when permission is needed.", "시스템 설정 → 개인정보 보호 및 보안 → 전체 디스크 접근 권한에서 {app}을(를) 허용한 뒤 다시 시도하세요.": "Allow {app} in System Settings → Privacy & Security → Full Disk Access, then try again.", "연결 코드 대기 중": "Waiting for pairing code", "연결 코드 받기": "Get pairing code", "이 Mac의 메시지 앱에 그 Apple ID로 로그인하세요.": "Sign in to Messages on this Mac with that Apple ID.", "코드 취소": "Cancel code", "회사에서 이 iMessage 연결을 승인했을 때만 켜세요. 끄면 회사 모드에서 iMessage를 멈춰요.": "Turn this on only if your company approved this iMessage connection. When off, iMessage pauses in work mode."});
 Object.assign(I18N["zh-CN"],{"Still에서 쓸 별도의 Apple ID를 만드세요.": "为 Still 创建单独的 Apple ID。", "iMessage 시작 중…": "正在启动 iMessage…", "iMessage 연결 설정": "设置 iMessage 连接", "iMessage 연결을 해제할까요? 다시 연결하려면 새 코드가 필요해요.": "要断开 iMessage 吗？重新连接需要新的配对码。", "iPhone에서 이 Mac의 메시지 앱에 로그인한 별도의 Apple ID로 이 코드를 보내세요.": "用你的 iPhone 把此代码发给这台 Mac 上“信息”所登录的独立 Apple ID。", "다시 시도": "重试", "만료 시각 {time}": "{time} 到期", "시스템 설정 → 개인정보 보호 및 보안 → 전체 디스크 접근 권한에서 Still을 실행한 앱을 허용하세요. 권한이 필요하면 위에 앱 이름이 표시돼요.": "在系统设置 → 隐私与安全性 → 完全磁盘访问权限中，允许启动 Still 的应用。需要授权时，上方会显示应用名称。", "시스템 설정 → 개인정보 보호 및 보안 → 전체 디스크 접근 권한에서 {app}을(를) 허용한 뒤 다시 시도하세요.": "在系统设置 → 隐私与安全性 → 完全磁盘访问权限中允许 {app}，然后重试。", "연결 코드 대기 중": "正在等待配对码", "연결 코드 받기": "获取配对码", "이 Mac의 메시지 앱에 그 Apple ID로 로그인하세요.": "用该 Apple ID 登录这台 Mac 上的“信息”。", "코드 취소": "取消配对码", "회사에서 이 iMessage 연결을 승인했을 때만 켜세요. 끄면 회사 모드에서 iMessage를 멈춰요.": "仅在公司批准此 iMessage 连接时开启。关闭后，iMessage 会在工作模式下暂停。"});
 Object.assign(I18N["ja"],{"Still에서 쓸 별도의 Apple ID를 만드세요.": "Still 用の Apple ID を別に作成してください。", "iMessage 시작 중…": "iMessage を起動中…", "iMessage 연결 설정": "iMessage の接続設定", "iMessage 연결을 해제할까요? 다시 연결하려면 새 코드가 필요해요.": "iMessage の接続を解除しますか？再接続には新しいコードが必要です。", "iPhone에서 이 Mac의 메시지 앱에 로그인한 별도의 Apple ID로 이 코드를 보내세요.": "iPhone から、この Mac のメッセージにサインインしている別の Apple ID 宛てに、このコードを送信してください。", "다시 시도": "再試行", "만료 시각 {time}": "有効期限 {time}", "시스템 설정 → 개인정보 보호 및 보안 → 전체 디스크 접근 권한에서 Still을 실행한 앱을 허용하세요. 권한이 필요하면 위에 앱 이름이 표시돼요.": "システム設定 → プライバシーとセキュリティ → フルディスクアクセスで、Still を起動したアプリを許可してください。許可が必要なときは上にアプリ名が表示されます。", "시스템 설정 → 개인정보 보호 및 보안 → 전체 디스크 접근 권한에서 {app}을(를) 허용한 뒤 다시 시도하세요.": "システム設定 → プライバシーとセキュリティ → フルディスクアクセスで {app} を許可してから、もう一度お試しください。", "연결 코드 대기 중": "接続コードを待機中", "연결 코드 받기": "接続コードを取得", "이 Mac의 메시지 앱에 그 Apple ID로 로그인하세요.": "この Mac のメッセージにその Apple ID でサインインしてください。", "코드 취소": "コードを取り消す", "회사에서 이 iMessage 연결을 승인했을 때만 켜세요. 끄면 회사 모드에서 iMessage를 멈춰요.": "会社がこの iMessage 接続を承認した場合だけオンにしてください。オフにすると、会社モード中は iMessage が停止します。"});
-if(typeof module!=='undefined'&&module.exports)module.exports={mergeMessageCatalog,profileKeyFromLabel,profileTitle,developerMode,typingBubble,provenanceView,informationUseView,dayKey,dayLabel,traceWindow,t,setLanguage,LANGUAGES,I18N,relationText,laterRelationText,continuityStep,decisionStep,decisionFacts,semanticTrace,formatTimeParts,parseInline,parseRichText,toolName,eventStatusText,eventTone,taskTone,outcomeTone,routeText,normalizeEndpoint,modelDraftFingerprint,createModelDraftGuard,isDiagnosticTask,statusText,taskOutcome,unverifiedAnswer,requestSource,workspaceSaveCandidates,modelPresetDraft,clearMobileDetailWhenEmpty,contextSharingWarning,settingsFeedbackId,rememberTaskDisclosures,restoreTaskDisclosures,isOpenRouterCompletion,parseOpenRouterFlow,shouldRenderWorkspaceDetail,shouldInvalidateWorkspaceDetailForDeletion,workspaceResultSummary,shouldRefreshSelectedTask,refreshSelectedTaskDetail,mergeTaskProgress,itemRoute,itemHref,itemLabel,retainedLinks,memoryCandidateApprovalMatches,memoryCandidateStep,memoryCandidateDecisionBody,memoryCandidateReloadNeeded,memoryCandidateSource};
+if(typeof module!=='undefined'&&module.exports)module.exports={compactTurn,compactPreview,mergeMessageCatalog,profileKeyFromLabel,profileTitle,developerMode,typingBubble,provenanceView,informationUseView,dayKey,dayLabel,traceWindow,t,setLanguage,LANGUAGES,I18N,relationText,laterRelationText,continuityStep,decisionStep,decisionFacts,semanticTrace,formatTimeParts,parseInline,parseRichText,toolName,eventStatusText,eventTone,taskTone,outcomeTone,routeText,normalizeEndpoint,modelDraftFingerprint,createModelDraftGuard,isDiagnosticTask,statusText,taskOutcome,unverifiedAnswer,requestSource,workspaceSaveCandidates,modelPresetDraft,clearMobileDetailWhenEmpty,contextSharingWarning,settingsFeedbackId,rememberTaskDisclosures,restoreTaskDisclosures,isOpenRouterCompletion,parseOpenRouterFlow,shouldRenderWorkspaceDetail,shouldInvalidateWorkspaceDetailForDeletion,workspaceResultSummary,shouldRefreshSelectedTask,refreshSelectedTaskDetail,mergeTaskProgress,itemRoute,itemHref,itemLabel,retainedLinks,memoryCandidateApprovalMatches,memoryCandidateStep,memoryCandidateDecisionBody,memoryCandidateReloadNeeded,memoryCandidateSource};
 
 if(typeof document!=='undefined'){
 const $=id=>document.getElementById(id);
@@ -1696,10 +1702,10 @@ function openMobileDetail(node){if(!matchMedia('(max-width: 620px)').matches)ret
 function closeMobileDetail(node){if(!node||!node.classList.contains('mobile-detail'))return false;node.classList.remove('mobile-detail');node.parentElement?.querySelector('.item-row.selected')?.focus({preventScroll:true});return true;}
 function mobileBack(node){const button=element('button',t('목록으로'),'mobile-back text-button');button.type='button';button.onclick=()=>closeMobileDetail(node);return button;}
 document.addEventListener('keydown',event=>{if(event.key!=='Escape')return;for(const open of document.querySelectorAll('.detail.mobile-detail'))if(closeMobileDetail(open))event.preventDefault();});
-let traceLimit=TRACE_WINDOW,traceNearTop=true,traceUnseen=0,traceLastNewest=null;const collapsedDays=new Set(),taskDetailFailures=new Set(),taskDetailSequences=new Map(),openTraces=new Set(),openTechnical=new Set(),openInformation=new Set(),openOriginals=new Set(),openUnverified=new Set(),expandedAnswers=new Set();
+let traceLimit=TRACE_WINDOW,traceNearTop=true,traceUnseen=0,traceLastNewest=null;let traceToday=null;const collapsedDays=new Set(),openedDays=new Set(),openTurns=new Set(),taskDetailFailures=new Set(),taskDetailSequences=new Map(),openTraces=new Set(),openTechnical=new Set(),openInformation=new Set(),openOriginals=new Set(),openUnverified=new Set(),expandedAnswers=new Set();
 async function loadTaskDetail(id){if(taskDetailInflight.has(id))return taskDetailInflight.get(id);const request=(taskDetailSequences.get(id)||0)+1;taskDetailSequences.set(id,request);const pending=api('/api/tasks/'+encodeURIComponent(id));taskDetailInflight.set(id,pending);try{const response=await pending;taskDetailFailures.delete(id);if(response.selected&&request===taskDetailSequences.get(id)){const summary={...(taskProgress||{}),tasks:(taskProgress?.tasks||[]).map(item=>item.id===id?{...item,...response.selected}:item)};taskProgress=mergeTaskProgress(summary,taskProgress,lastState?.jobs);taskRenderFingerprint='';renderTasks();}}catch(error){setError('global-error',error);if(request===taskDetailSequences.get(id)){taskDetailFailures.add(id);taskRenderFingerprint='';renderTasks();}}finally{if(taskDetailInflight.get(id)===pending)taskDetailInflight.delete(id);}}
 const selectTask=id=>loadTaskDetail(id);
-function focusTurn(id){let turn=[...document.querySelectorAll('#task-list .turn-pair')].find(node=>node.dataset.workId===id);if(!turn){const ordered=[...(taskProgress?.tasks||[])].filter(task=>!isDiagnosticTask(task)).sort((a,b)=>(a.started_at||0)-(b.started_at||0)),position=ordered.findIndex(task=>task.id===id);if(position<0)return;traceLimit=Math.max(traceLimit,ordered.length-position);collapsedDays.delete(dayKey(ordered[position].started_at));taskRenderFingerprint='';renderTasks();turn=[...document.querySelectorAll('#task-list .turn-pair')].find(node=>node.dataset.workId===id);if(!turn)return;}turn.scrollIntoView({behavior:matchMedia('(prefers-reduced-motion: reduce)').matches?'auto':'smooth',block:'center'});turn.querySelector('.turn.user')?.focus({preventScroll:true});}
+function focusTurn(id){let turn=[...document.querySelectorAll('#task-list .turn-pair')].find(node=>node.dataset.workId===id);if(turn?.classList.contains('compact')){openTurns.add(id);taskRenderFingerprint='';renderTasks();turn=[...document.querySelectorAll('#task-list .turn-pair')].find(node=>node.dataset.workId===id);}if(!turn){const ordered=[...(taskProgress?.tasks||[])].filter(task=>!isDiagnosticTask(task)).sort((a,b)=>(a.started_at||0)-(b.started_at||0)),position=ordered.findIndex(task=>task.id===id);if(position<0)return;traceLimit=Math.max(traceLimit,ordered.length-position);openedDays.add(dayKey(ordered[position].started_at));openTurns.add(id);taskRenderFingerprint='';renderTasks();turn=[...document.querySelectorAll('#task-list .turn-pair')].find(node=>node.dataset.workId===id);if(!turn)return;}turn.scrollIntoView({behavior:matchMedia('(prefers-reduced-motion: reduce)').matches?'auto':'smooth',block:'center'});turn.querySelector('.turn.user')?.focus({preventScroll:true});}
 function minuteNode(value){const parts=formatTimeParts(value),node=element('time',value?TIME_MINUTE.format(new Date(value*1000)):t('시각 없음'));if(parts.iso){node.dateTime=parts.iso;node.title=parts.absolute;}return node;}
 // #571: a not-signed-in CLI failure explains the next step and offers an
 // explicit switch to another usable route; nothing switches on its own.
@@ -1766,14 +1772,22 @@ function renderTasks(){
  // Chronological order drives windowing, relations and repeat detection;
  // the page shows it newest first (#578).
  const ordered=[...tasks].sort((a,b)=>(a.started_at||0)-(b.started_at||0)),known=new Map(ordered.map(task=>[task.id,task]));
+ // #1713: days before today start folded; the owner's open choice is kept for the session.
+ const today=dayKey(Date.now()/1000);
+ // When midnight passes, the day that was today stays as the owner was seeing it, not folded under them.
+ if(traceToday&&traceToday!==today)openedDays.add(traceToday);traceToday=today;collapsedDays.clear();for(const task of ordered){const key=dayKey(task.started_at);if(key!==today&&!openedDays.has(key))collapsedDays.add(key);}
  const view=traceWindow(ordered,traceLimit,collapsedDays);
- const fingerprint=JSON.stringify([ordered,traceLimit,[...collapsedDays]]);if(taskRenderFingerprint===fingerprint)return;taskRenderFingerprint=fingerprint;const focusKey=rememberFocus(list),anchor=traceNearTop?null:traceAnchor(list),newest=ordered[ordered.length-1],previousNewest=traceLastNewest,grew=Boolean(previousNewest)&&newest.id!==previousNewest.id,arrived=grew?ordered.filter(task=>(task.started_at||0)>(previousNewest.started_at||0)).length||1:0;traceLastNewest={id:newest.id,started_at:newest.started_at};list.replaceChildren();
+ const fingerprint=JSON.stringify([ordered,traceLimit,[...collapsedDays],[...openTurns]]);if(taskRenderFingerprint===fingerprint)return;taskRenderFingerprint=fingerprint;const focusKey=rememberFocus(list),anchor=traceNearTop?null:traceAnchor(list),newest=ordered[ordered.length-1],previousNewest=traceLastNewest,grew=Boolean(previousNewest)&&newest.id!==previousNewest.id,arrived=grew?ordered.filter(task=>(task.started_at||0)>(previousNewest.started_at||0)).length||1:0;traceLastNewest={id:newest.id,started_at:newest.started_at};list.replaceChildren();
  const position=new Map(ordered.map((task,index)=>[task.id,index]));
+ // #1713: anything the owner opened in a turn (answer, original, trace, information, technical) keeps it open,
+ // so a newer request arriving never folds what is being read.
+ const keptOpen={has:id=>[openTurns,expandedAnswers,openOriginals,openTraces,openInformation,openTechnical,openUnverified].some(set=>set.has(id))};
  // #559: a recorded relation is also shown on the turn it points to.
  const later=new Map();for(const item of ordered)if(item.relation?.work_id){if(!later.has(item.relation.work_id))later.set(item.relation.work_id,[]);later.get(item.relation.work_id).push(item);}
  const top=element('li',undefined,'trace-top');top.setAttribute('aria-hidden','true');list.append(top);
- for(const group of view.groups){const separator=element('li',undefined,'trace-day'),toggle=element('button',undefined,'trace-day-toggle');toggle.type='button';toggle.dataset.focusKey='day:'+group.key;toggle.setAttribute('aria-expanded',String(!group.collapsed));toggle.append(element('span',group.label,'trace-day-label'));if(group.collapsed)toggle.append(element('span',t('{count}개 대화 접힘',{count:group.tasks.length}),'trace-day-count'));if(group.key===dayKey(Date.now()/1000))toggle.disabled=true;toggle.onclick=()=>{if(collapsedDays.has(group.key))collapsedDays.delete(group.key);else collapsedDays.add(group.key);taskRenderFingerprint='';renderTasks();};separator.append(toggle);list.append(separator);if(group.collapsed)continue;
+ for(const group of view.groups){const separator=element('li',undefined,'trace-day'),toggle=element('button',undefined,'trace-day-toggle');toggle.type='button';toggle.dataset.focusKey='day:'+group.key;toggle.setAttribute('aria-expanded',String(!group.collapsed));toggle.append(element('span',group.label,'trace-day-label'));if(group.collapsed)toggle.append(element('span',t('{count}개 대화 접힘',{count:group.tasks.length}),'trace-day-count'));if(group.key===dayKey(Date.now()/1000))toggle.disabled=true;toggle.onclick=()=>{if(openedDays.has(group.key))openedDays.delete(group.key);else openedDays.add(group.key);taskRenderFingerprint='';renderTasks();};separator.append(toggle);list.append(separator);if(group.collapsed)continue;
  group.tasks.forEach(task=>{const index=position.get(task.id);
+  if(compactTurn(task,newest,later,keptOpen))return list.append(compactTurnCard(task));
   const pair=element('li',undefined,'turn-pair');pair.dataset.workId=task.id;
   const summary=String(task.title||'').trim(),previous=ordered[index-1],sameText=item=>String(item.request||item.title||'').split(/\s+/).join(' ').trim(),sameAsPrevious=!task.relation&&previous&&sameText(previous)===sameText(task);
   const user=element('div',undefined,'turn user'+(sameAsPrevious?' repeat':''));user.tabIndex=-1;user.dataset.focusKey='user:'+task.id;user.append(turnHead(t('나'),task.started_at,'',''));
@@ -1808,7 +1822,9 @@ function renderTasks(){
    for(const link of retainedLinks(task)){const row=element('div',undefined,'artifact-row retained-row'),text=element('div');text.append(element('strong',link.label?`${itemLabel(link.kind)} · ${link.label}`:itemLabel(link.kind)));if(link.kind==='candidate')text.append(element('br'),element('span',t('승인하기 전에는 기억으로 저장되지 않습니다.'),'muted'));row.append(text);if(link.available)row.append(itemLink(link.kind,link.id,link.kind==='candidate'?t('검토하기'):t('열기'),'button-link small'));else row.append(element('span',t('지금은 저장돼 있지 않음'),'muted'));agent.append(row);}
   const more=element('div',undefined,'turn-more');more.append(traceDisclosure(task,'trace',t('어떻게 처리했는지'),openTraces,box=>{const rows=semanticTrace(task);if(!task.events.length)box.append(element('p',t(taskProgress?.unknown_detail_message||'관찰된 실행 이벤트가 없습니다.'),'empty'));const steps=element('ol',undefined,'trace-steps');for(const row of rows){const item=element('li',undefined,'trace-step '+row.tone);item.append(clockNode(row.time),element('span',row.text));if(row.note)item.append(element('span',row.note,'trace-note'));steps.append(item);}box.append(steps);}));
   more.append(traceDisclosure(task,'information',t('이 답변에 쓴 정보'),openInformation,box=>informationUseView(task,box)));
-  more.append(traceDisclosure(task,'technical',t('기술 정보'),openTechnical,box=>{technicalView(task,box);if(developerMode())box.append(provenanceView(task));}));agent.append(more);
+  more.append(traceDisclosure(task,'technical',t('기술 정보'),openTechnical,box=>{technicalView(task,box);if(developerMode())box.append(provenanceView(task));}));
+  if(openTurns.has(task.id)){const fold=element('button',t('한 줄로 접기'),'link-button turn-fold');fold.type='button';fold.dataset.focusKey='compact:'+task.id;fold.onclick=()=>{for(const set of [openTurns,expandedAnswers,openOriginals,openTraces,openInformation,openTechnical,openUnverified])set.delete(task.id);taskRenderFingerprint='';renderTasks();};more.append(fold);}
+  agent.append(more);
   pair.append(user,agent);list.append(pair);});}
  if(view.hidden){const row=element('li',undefined,'trace-earlier'),more=element('button',t('이전 대화 {count}개 더 보기',{count:Math.min(view.hidden,TRACE_WINDOW)}),'link-button');more.type='button';more.dataset.focusKey='trace-earlier';more.onclick=()=>{traceLimit+=TRACE_WINDOW;taskRenderFingerprint='';renderTasks();};row.append(more);list.append(row);}
  observeTraceTop(top);
@@ -1818,6 +1834,12 @@ function renderTasks(){
  if(anchor&&!traceNearTop)keepTraceAnchor(list,anchor);
  if(grew&&!traceNearTop){traceUnseen+=arrived;paintJumpLatest();}
 }
+function compactTurnCard(task){const pair=element('li',undefined,'turn-pair compact');pair.dataset.workId=task.id;
+ const open=element('button',undefined,'turn-compact');open.type='button';open.dataset.focusKey='compact:'+task.id;open.setAttribute('aria-expanded','false');
+ const request=element('span',String(task.title||'').trim()||t('요청 내용 없음'),'turn-compact-request'),answer=element('span',compactPreview(taskOutcome(task).text),'turn-compact-answer');
+ open.append(minuteNode(task.started_at),request,answer);
+ open.onclick=()=>{openTurns.add(task.id);taskRenderFingerprint='';renderTasks();$('task-list').querySelector('[data-focus-key="compact:'+task.id+'"]')?.focus();};
+ pair.append(open);return pair;}
 // The first exchange visible in the viewport, so a re-render can keep it still.
 // Measured only when the owner is away from the top, and it stops at the first
 // visible exchange.
@@ -1981,7 +2003,7 @@ $('owner-profile-form').onsubmit=event=>{event.preventDefault();const memoryKey=
 // #659 owner-accepted preparations: reminders and prepared answers the
 // service loop runs when due. 수락 turns a proposal into a schedule, 취소
 // stops every future run, 삭제 removes the row (its past Works stay).
-let preparationRows=null,preparationGroups=[],preparationGroupsOpen=new Set(),preparationLoadSequence=0,preparationDeletePending=null,preparationEditPending=null,preparationLabels={},scheduledBudget=null;
+let preparationRows=null,preparationGroups=[],preparationFinishedTotal=null,preparationDetailsOpen=new Set(),preparationGroupsOpen=new Set(),preparationClearPending=false,preparationFinishedOpen=false,preparationLoadSequence=0,preparationDeletePending=null,preparationEditPending=null,preparationLabels={},scheduledBudget=null;
 function preparationLabel(key){const value=preparationLabels[key],lang=currentLanguage==='zh-CN'?'zh':currentLanguage;return typeof value==='string'?value:value?.[lang]||value?.ko||'';}
 const PREPARATION_ACTIVE=['proposed','scheduled','running','paused'];
 function preparationStateLabel(state){const labels={proposed:t('수락 대기'),scheduled:t('예약됨'),running:t('실행 중'),paused:preparationLabel('paused'),delivered:t('완료'),unknown:t('전달 확인 안 됨'),failed:t('실패'),cancelled:t('취소됨'),expired:t('기한 지남')};return labels[state]||state;}
@@ -1993,9 +2015,9 @@ function preparationDeliveryLabel(value){return preparationLabel('delivery_'+val
 function preparationDecisionLabel(row){const reasons={'judged-needed':t('알려야 한다고 판단'),'judged-not-needed':t('알릴 일이 없다고 판단'),'same-as-last-notification':t('지난 알림과 같음'),'run-did-not-finish':t('결과를 얻지 못함'),'run-did-not-finish-told':t('결과를 얻지 못해 알림'),'run-stopped':t('실행을 멈춤'),'judgment-unavailable':t('판단 AI를 쓸 수 없어 결과를 보냄'),'judgment-unavailable-already-notified':t('판단 AI를 쓸 수 없음, 이미 한 번 보냄')};
  return t(row.last_decision==='notify'?'마지막 실행: 알림 ({reason})':'마지막 실행: 조용히 넘어감 ({reason})',{reason:reasons[row.last_decision_reason]||row.last_decision_reason||''});}
 async function loadPreparations(){const request=++preparationLoadSequence;
- try{const data=await api('/api/preparations');if(request!==preparationLoadSequence)return;preparationRows=data.preparations||[];preparationGroups=data.piece_groups||[];preparationLabels=data.management||{};scheduledBudget=data.budget;renderScheduledBudget();renderPreparations();}
- catch(error){if(request===preparationLoadSequence)setError('preparations-feedback',error);}}
-async function preparationAction(operation,id,done,changes={}){try{const data=await api('/api/preparations/request',{operation,id,...changes});preparationRows=data.preparations||[];preparationGroups=data.piece_groups||[];preparationLabels=data.management||{};scheduledBudget=data.budget;renderScheduledBudget();preparationEditPending=null;setFeedback('preparations-feedback',done);renderPreparations();}catch(error){setError('preparations-feedback',error);await loadPreparations();}}
+ try{const data=await api('/api/preparations');if(request!==preparationLoadSequence)return;preparationRows=data.preparations||[];preparationFinishedTotal=data.finished_total??null;preparationGroups=data.piece_groups||[];preparationLabels=data.management||{};scheduledBudget=data.budget;renderScheduledBudget();renderPreparations();return true;}
+ catch(error){if(request===preparationLoadSequence)setError('preparations-feedback',error);return false;}}
+async function preparationAction(operation,id,done,changes={}){try{const data=await api('/api/preparations/request',{operation,id,...changes});preparationRows=data.preparations||[];preparationFinishedTotal=data.finished_total??null;preparationGroups=data.piece_groups||[];preparationLabels=data.management||{};scheduledBudget=data.budget;renderScheduledBudget();preparationEditPending=null;setFeedback('preparations-feedback',done);renderPreparations();}catch(error){setError('preparations-feedback',error);await loadPreparations();}}
 // #867: the owner-wide budget uses the same settings endpoint and locale catalog.
 function renderScheduledBudget(){
  const host=$('scheduled-budget');if(!host||!scheduledBudget)return;
@@ -2011,7 +2033,7 @@ function renderScheduledBudget(){
  }
  const input=$('scheduled-budget-input');if(!input.dataset.dirty&&document.activeElement!==input)input.value=String(scheduledBudget.daily_calls);
  const notice=$('scheduled-budget-notice');notice.textContent=scheduledBudget.notice?.[currentLanguage==='zh-CN'?'zh':currentLanguage]||scheduledBudget.notice?.ko||'';notice.hidden=!notice.textContent;
- input.max=String(scheduledBudget.max);$('scheduled-budget-label').textContent=preparationLabel('budget_label');$('scheduled-budget-help').textContent=preparationLabel('budget_help');$('scheduled-budget-save').textContent=preparationLabel('save');
+ input.max=String(scheduledBudget.max);$('scheduled-budget-label').textContent=preparationLabel('budget_label');const summary=$('scheduled-budget-summary');if(summary)summary.textContent=preparationLabel('budget_label')+' · '+(scheduledBudget.daily_calls?String(scheduledBudget.daily_calls):t('제한 없음'));$('scheduled-budget-help').textContent=preparationLabel('budget_help');$('scheduled-budget-save').textContent=preparationLabel('save');
 }
 function preparationDescription(row){
  const recurrence=row.recurrence_labels?.[currentLanguage==='zh-CN'?'zh':currentLanguage];
@@ -2025,15 +2047,17 @@ function preparationDescription(row){
    const hosts=Object.entries(status.host_requests||{}).map(([host,count])=>host+' ('+count+')').join(', ');
    if(hosts)parts.push(preparationLabel('check_allowed_requests').replace('{hosts}',()=>hosts));
   }
-  if(row.last_result)parts.push(row.last_result.trim());
   return parts.join(' · ');
  }
  const active=PREPARATION_ACTIVE.includes(row.state),parts=[row.kind==='reminder'?t('알림'):t('미리 준비'),row.recurrence==='window'?preparationWindowLabel(row):recurrence||preparationRepeatLabel(row.recurrence),active?t('{time} 예정',{time:row.due_local}):row.due_local,preparationDeliveryLabel(row.delivery)];
  if(row.backed_off)parts.push(row.backed_off[currentLanguage==='zh-CN'?'zh':currentLanguage]||row.backed_off.ko);
- if(row.last_decision)parts.push(preparationDecisionLabel(row));
- if(row.last_result)parts.push(t('마지막 결과: {text}',{text:row.last_result}));return parts.join(' · ');}
-function renderPreparations(){renderScheduledBudget();const list=$('preparations-list');if(!list||!preparationRows)return;const fingerprint=JSON.stringify([preparationRows,preparationGroups,preparationDeletePending,preparationEditPending,preparationLabels,currentLanguage]);if(list.dataset.state===fingerprint)return;list.dataset.state=fingerprint;const focusKey=rememberFocus(list);list.replaceChildren();
- for(const row of preparationRows){const actions=[],pending=preparationDeletePending===row.id;
+ if(row.last_decision)parts.push(preparationDecisionLabel(row));return parts.join(' · ');}
+// #1697: the offer and the last result are long; they open from 자세히 instead of filling the row.
+function preparationDetails(row){const lines=[...(row.offer?row.offer.split('\n'):[]),row.last_result?t('마지막 결과: {text}',{text:row.last_result.trim()}):''].filter(Boolean);
+ if(!lines.length)return null;const details=settingsDisclosure(t('자세히'),lines);
+ // A rerender for another row's action keeps the details the owner opened.
+ details.open=preparationDetailsOpen.has(row.id);details.ontoggle=()=>{if(details.open)preparationDetailsOpen.add(row.id);else preparationDetailsOpen.delete(row.id);};return details;}
+function preparationRow(row,host){const actions=[],pending=preparationDeletePending===row.id;
   const offerBinding=row.resume_offer_fingerprint?{fingerprint:row.resume_offer_fingerprint}:{};
   if(row.state==='proposed'){const accept=settingsAction(preparationLabel('accept'),event=>busy(event.currentTarget,()=>preparationAction('accept',row.id,t('준비를 수락했습니다.'),offerBinding)));accept.dataset.focusKey='preparation-accept:'+row.id;actions.push(accept);}
   if(PREPARATION_ACTIVE.includes(row.state)&&!pending){const cancel=settingsAction(row.state==='proposed'?preparationLabel('decline'):t('취소'),event=>busy(event.currentTarget,()=>preparationAction('cancel',row.id,t('준비를 취소했습니다.'),offerBinding)));cancel.dataset.focusKey='preparation-cancel:'+row.id;actions.push(cancel);}
@@ -2049,27 +2073,52 @@ function renderPreparations(){renderScheduledBudget();const list=$('preparations
    if(pending){actions.push(element('span',t('이 준비를 지웁니다. 지난 실행 기록은 남습니다.'),'confirm-text'));const keep=settingsAction(t('취소'),()=>{preparationDeletePending=null;renderPreparations();$('preparations-list').querySelector('[data-focus-key="preparation-delete:'+row.id+'"]')?.focus();});keep.dataset.focusKey='preparation-keep:'+row.id;actions.push(keep);}
    const remove=settingsAction(pending?t('삭제 확인'):t('삭제'),event=>{if(!pending){preparationDeletePending=row.id;setFeedback('preparations-feedback','');renderPreparations();$('preparations-list').querySelector('[data-focus-key="preparation-delete:'+row.id+'"]')?.focus();return;}
     preparationDeletePending=null;return busy(event.currentTarget,()=>preparationAction('delete',row.id,t('지웠습니다.')));},'destructive'+(pending?' confirm':''));remove.dataset.focusKey='preparation-delete:'+row.id;actions.push(remove);}
-  list.append(settingsRow(row.title||row.goal,(row.offer?row.offer.split('\n').join(' · ')+' · ':'')+preparationDescription(row),preparationStateLabel(row.state),preparationStateKind(row.state),actions));
+  host.append(settingsRow(row.title||row.goal,preparationDescription(row),preparationStateLabel(row.state),preparationStateKind(row.state),actions,preparationDetails(row)));
   if(row.check){
    const code=element('details',null,'settings-details');
    code.append(element('summary',preparationLabel('check_code')),element('pre',row.check.code));
-   list.append(code);
+   host.append(code);
   }
-  if(preparationEditPending===row.id&&!pending)list.append(preparationEditForm(row));
-  // #1005: a line's finished pieces follow that line's last listed row as one entry.
-  if(row.line_id&&preparationRows.findLastIndex(item=>item.line_id===row.line_id)===preparationRows.indexOf(row)){const group=preparationGroups.find(item=>item.line_id===row.line_id);if(group)list.append(preparationGroupRow(group));}}
- for(const group of preparationGroups)if(!preparationRows.some(row=>row.line_id===group.line_id))list.append(preparationGroupRow(group));
- if(!preparationRows.length&&!preparationGroups.length)list.append(element('p',t('아직 등록한 알림이나 준비가 없습니다. 대화에서 시간 알림이나 미리 준비할 일을 요청하세요.'),'settings-empty'));
+  if(preparationEditPending===row.id&&!pending)host.append(preparationEditForm(row));}
+// #1697: what still runs comes first with its actions; what no longer runs folds into one
+// section that is cleared with one confirmed action instead of a delete per row.
+// The listing is capped; the count the confirmation names is the service's uncapped total.
+function preparationFinishedCount(){const rows=(preparationRows||[]).filter(row=>!PREPARATION_ACTIVE.includes(row.state));return preparationFinishedTotal??rows.length+preparationGroups.reduce((sum,group)=>sum+group.count,0);}
+function preparationFinishedSection(rows,groups){const count=preparationFinishedCount();
+ const section=element('section',undefined,'preparations-finished'),head=element('div',undefined,'preparations-finished-head'),actions=element('div',undefined,'settings-row-actions');
+ head.append(element('strong',t('끝난 일 {count}개',{count}),'preparations-finished-title'));
+ if(preparationClearPending){
+  actions.append(element('span',t('끝난 일 {count}개를 지웁니다. 진행 중이거나 예정된 일은 남고, 지난 실행 기록도 남습니다.',{count}),'confirm-text'));
+  const keep=settingsAction(t('취소'),()=>{preparationClearPending=false;renderPreparations();$('preparations-list').querySelector('[data-focus-key="preparation-clear"]')?.focus();});keep.dataset.focusKey='preparation-clear-keep';
+  const confirm=settingsAction(t('모두 지우기 확인'),event=>{preparationClearPending=false;return busy(event.currentTarget,async()=>{try{const data=await api('/api/preparations/request',{operation:'delete_finished'});preparationRows=data.preparations||[];preparationFinishedTotal=data.finished_total??null;preparationGroups=data.piece_groups||[];preparationLabels=data.management||preparationLabels;scheduledBudget=data.budget||scheduledBudget;setFeedback('preparations-feedback',t('끝난 일 {count}개를 지웠습니다.',{count:data.deleted??count}));renderPreparations();}catch(error){setError('preparations-feedback',error);await loadPreparations();}});},'destructive confirm');confirm.dataset.focusKey='preparation-clear-confirm';
+  actions.append(keep,confirm);
+ }else{
+  // #1707: the confirmation names the count as it is now, not as of the page's last load.
+  const clear=settingsAction(t('끝난 일 모두 지우기'),event=>busy(event.currentTarget,async()=>{setFeedback('preparations-feedback','');if(!await loadPreparations())return;
+   if(!preparationFinishedCount()){setFeedback('preparations-feedback',t('지울 끝난 일이 없습니다.'));return;}
+   preparationClearPending=true;preparationDeletePending=null;renderPreparations();$('preparations-list').querySelector('[data-focus-key="preparation-clear-confirm"]')?.focus();}),'destructive');clear.dataset.focusKey='preparation-clear';actions.append(clear);}
+ head.append(actions);
+ const list=element('details',undefined,'preparations-finished-list');list.open=preparationFinishedOpen||preparationDeletePending!==null&&rows.some(row=>row.id===preparationDeletePending);list.ontoggle=()=>{preparationFinishedOpen=list.open;};
+ list.append(element('summary',t('목록 보기')));
+ for(const row of rows)preparationRow(row,list);
+ for(const group of groups)list.append(preparationGroupRow(group));
+ section.append(head,list);return section;}
+function renderPreparations(){renderScheduledBudget();const list=$('preparations-list');if(!list||!preparationRows)return;const fingerprint=JSON.stringify([preparationRows,preparationGroups,preparationFinishedTotal,preparationDeletePending,preparationEditPending,preparationClearPending,preparationLabels,currentLanguage]);if(list.dataset.state===fingerprint)return;list.dataset.state=fingerprint;const focusKey=rememberFocus(list);list.replaceChildren();
+ const active=preparationRows.filter(row=>PREPARATION_ACTIVE.includes(row.state)),finished=preparationRows.filter(row=>!PREPARATION_ACTIVE.includes(row.state));
+ if(!preparationRows.length&&!preparationGroups.length){list.append(element('p',t('아직 등록한 알림이나 준비가 없습니다. 대화에서 시간 알림이나 미리 준비할 일을 요청하세요.'),'settings-empty'));restoreFocus(list,focusKey);return;}
+ if(!active.length)list.append(element('p',t('지금 예정된 일은 없습니다. 대화에서 시간 알림이나 미리 준비할 일을 요청하세요.'),'settings-empty'));
+ for(const row of active)preparationRow(row,list);
+ if(finished.length||preparationGroups.length)list.append(preparationFinishedSection(finished,preparationGroups));
  restoreFocus(list,focusKey);}
-// #575: edit only schedule fields; saving is an explicit owner action.
-// #581: native inputs carry wall times; the service resolves them in the row's zone.
 // #1005: one entry for a line's finished pieces: counts by state, the newest one, the newest few on request.
 function preparationGroupRow(group){const newest=group.pieces[0],counts=Object.entries(group.states).map(([state,count])=>preparationStateLabel(state)+' '+count),
   parts=[preparationLabel('pieces_finished').replace('{count}',group.count),counts.join(', ')];
- if(newest){parts.push(newest.due_local);if(newest.last_decision)parts.push(preparationDecisionLabel(newest));if(newest.last_result)parts.push(t('마지막 결과: {text}',{text:newest.last_result}));}
+ if(newest){parts.push(newest.due_local);if(newest.last_decision)parts.push(preparationDecisionLabel(newest));}
  const disclosure=settingsDisclosure(preparationLabel('pieces_newest').replace('{count}',group.pieces.length),group.pieces.map(piece=>[preparationStateLabel(piece.state),piece.due_local,piece.last_decision?preparationDecisionLabel(piece):'',piece.last_result].filter(Boolean).join(' · ')));
  disclosure.open=preparationGroupsOpen.has(group.line_id);disclosure.ontoggle=()=>{if(disclosure.open)preparationGroupsOpen.add(group.line_id);else preparationGroupsOpen.delete(group.line_id);};
  return settingsRow(group.line_task||newest?.goal||'',parts.join(' · '),newest?preparationStateLabel(newest.state):'',newest?preparationStateKind(newest.state):'neutral',null,disclosure);}
+// #575: edit only schedule fields; saving is an explicit owner action.
+// #581: native inputs carry wall times; the service resolves them in the row's zone.
 function preparationEditForm(row){const form=element('form',undefined,'settings-form'),inputs={},days={};
  const windowed=row.recurrence==='window',rule=row.recurrence?.startsWith('RRULE:')?Object.fromEntries(row.recurrence.slice(6).split(';').map(part=>part.split('='))):null;
  const fields=windowed?['due','timezone','every_minutes','until','max_runs']:['due','timezone','recurrence'];
@@ -2738,3 +2787,16 @@ Object.assign(I18N["ja"],{"이 Linux 데스크톱에는 Chromium이 쓰는 시�
 Object.assign(I18N["en"],{"브라우저를 처음 쓰기 위해 Chromium(약 200MB)을 내려받아 확인하고 있습니다. 끝나면 브라우저가 필요한 요청을 다시 해 주세요.":"Downloading and checking Chromium (about 200 MB) for the first browser use. When it is done, ask again for what needed the browser."});
 Object.assign(I18N["zh-CN"],{"브라우저를 처음 쓰기 위해 Chromium(약 200MB)을 내려받아 확인하고 있습니다. 끝나면 브라우저가 필요한 요청을 다시 해 주세요.":"正在为首次使用浏览器下载并验证 Chromium（约 200MB）。完成后，请重新提出需要浏览器的请求。"});
 Object.assign(I18N["ja"],{"브라우저를 처음 쓰기 위해 Chromium(약 200MB)을 내려받아 확인하고 있습니다. 끝나면 브라우저가 필요한 요청을 다시 해 주세요.":"初めてブラウザーを使うため、Chromium（約 200MB）をダウンロードして確認しています。終わったら、ブラウザーが必要な依頼をもう一度してください。"});
+
+// #1697 scheduled page
+Object.assign(I18N["en"],{"자세히": "Details", "끝난 일 {count}개": "{count} finished", "끝난 일 모두 지우기": "Clear all finished", "끝난 일 {count}개를 지웁니다. 진행 중이거나 예정된 일은 남고, 지난 실행 기록도 남습니다.": "This removes {count} finished items. Upcoming and running ones stay, and past runs stay in your records.", "모두 지우기 확인": "Confirm clear all", "끝난 일 {count}개를 지웠습니다.": "Cleared {count} finished items.", "지금 예정된 일은 없습니다. 대화에서 시간 알림이나 미리 준비할 일을 요청하세요.": "Nothing is scheduled right now. Ask in conversation for a reminder or advance preparation.", "하루 실행 한도": "Daily run limit", "지울 끝난 일이 없습니다.": "There are no finished items to clear.", "제한 없음": "No limit"});
+// #1697 scheduled page
+Object.assign(I18N["zh-CN"],{"자세히": "详情", "끝난 일 {count}개": "已结束 {count} 项", "끝난 일 모두 지우기": "清除全部已结束", "끝난 일 {count}개를 지웁니다. 진행 중이거나 예정된 일은 남고, 지난 실행 기록도 남습니다.": "将删除 {count} 项已结束的事项。进行中和已安排的事项会保留，过去的运行记录也会保留。", "모두 지우기 확인": "确认全部清除", "끝난 일 {count}개를 지웠습니다.": "已清除 {count} 项已结束的事项。", "지금 예정된 일은 없습니다. 대화에서 시간 알림이나 미리 준비할 일을 요청하세요.": "目前没有已安排的事项。可以在对话中请求定时提醒或预先准备。", "하루 실행 한도": "每日运行上限", "지울 끝난 일이 없습니다.": "没有可清除的已结束事项。", "제한 없음": "不限"});
+// #1697 scheduled page
+Object.assign(I18N["ja"],{"자세히": "詳細", "끝난 일 {count}개": "終了 {count} 件", "끝난 일 모두 지우기": "終了したものをすべて削除", "끝난 일 {count}개를 지웁니다. 진행 중이거나 예정된 일은 남고, 지난 실행 기록도 남습니다.": "終了した {count} 件を削除します。実行中・予定中のものは残り、過去の実行記録も残ります。", "모두 지우기 확인": "すべて削除を確認", "끝난 일 {count}개를 지웠습니다.": "終了した {count} 件を削除しました。", "지금 예정된 일은 없습니다. 대화에서 시간 알림이나 미리 준비할 일을 요청하세요.": "いま予定されているものはありません。会話でリマインダーや事前準備を頼めます。", "하루 실행 한도": "1日の実行上限", "지울 끝난 일이 없습니다.": "削除する終了済みの項目はありません。", "제한 없음": "上限なし"});
+// #1713 recent cards
+Object.assign(I18N["en"],{"한 줄로 접기": "Fold to one line"});
+// #1713 recent cards
+Object.assign(I18N["zh-CN"],{"한 줄로 접기": "折叠为一行"});
+// #1713 recent cards
+Object.assign(I18N["ja"],{"한 줄로 접기": "1行に折りたたむ"});

@@ -449,14 +449,16 @@ class EarlyPlanContinuity(Harness):
         self.assertEqual(self.events(job, 'planned'), [])
         self.assertNotIn('Speculative notes.', row['response'])
 
-    def test_a_relation_changes_continues_and_the_digest_guard_asks_again(self):
+    def test_a_relation_changes_continues_and_the_plan_is_asked_again_over_the_link(self):
+        # #1658: the plan asked over the unlinked state is spent, not used; the one asked again
+        # as soon as the link is recorded (beside routing) carries ``continues`` and is used.
         job, row = self.followup('reference')
         self.assertEqual(row['status'], 'succeeded')
         self.assertEqual(len(self.asked_plans), 2)
         self.assertIn('[owner] Earlier request', self.asked_plans[1][0].facts['continues'])
         [(_status, detail)] = self.events(job, 'planned')
-        self.assertIn('continues', detail['early_missed'])
-        self.assertNotIn('early', detail)
+        self.assertNotIn('early_missed', detail)
+        self.assertTrue(detail['early'])
         self.assertEqual(self.turns, 4, 'two plans, one worker turn and one goal judgment')
         self.assertNotIn('Speculative notes.', self.engine.turns[0]['prompt'])
         self.assertIn('Fresh notes.', self.engine.turns[0]['prompt'])

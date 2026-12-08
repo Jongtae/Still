@@ -108,7 +108,10 @@ class SelfChanges(sn._Case):
         for raw in ('until_at', 'max_runs', str(self.clock[0] + 1200), 'restore', 'resume'):
             self.assertNotIn(raw, text)
         self.assertIn(msg('button.undo'), text)
-        self.assertIn(prep.proposal_summary(row, self.service.home_zone(), brief=False), text)
+        # #1681: the schedule as it now runs, not the full before-schedule.
+        now = self.preps.get(row['id'])
+        self.assertIn(prep.schedule_text(now, self.service.home_zone()).rstrip('.'), text)
+        self.assertNotIn(prep.proposal_summary(row, self.service.home_zone(), brief=False), text)
 
     def test_english_owner_gets_english_schedule_and_undo(self):
         cfg = self.store.config('telegram', {})
@@ -116,7 +119,11 @@ class SelfChanges(sn._Case):
         row, run = self.running()
         self.change(row, run, changes={'max_runs': 3})
         text = self.service.preparations_service.status_notice_text(self.notices()[0])
-        self.assertIn(prep.schedule_text(row, self.service.home_zone(), lang='en'), text)
+        # #1681: the schedule as it now runs (up to 3 runs), not the before side.
+        now = self.preps.get(row['id'])
+        self.assertIn(prep.schedule_text(now, self.service.home_zone(), lang='en').rstrip('.'), text)
+        self.assertNotIn(prep.schedule_text(row, self.service.home_zone(), lang='en').rstrip('.'), text)
+        self.assertNotIn('..', text)
         self.assertIn(msg('button.undo', 'en'), text)
         self.assertNotIn('max_runs', text)
 

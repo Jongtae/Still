@@ -49,7 +49,7 @@ class IntradayMethodContent(unittest.TestCase):
         self.assertEqual((record['status'], record['licence']), (['supported_as_is'], 'AGPL-3.0-only'))
         self.assertEqual(sorted(record['files']), ['SKILL.md', GATE], 'text only: no scripts Still would refuse')
         frontmatter, _body = parse_frontmatter(self.text)
-        self.assertEqual(frontmatter['metadata']['version'], '9')
+        self.assertEqual(frontmatter['metadata']['version'], '10')
         listed = {row['name']: row for row in reference_skills()}
         # #1291: pinned to one exact commit and its content digest.
         self.assertRegex(listed[NAME]['address'], rf'^github\.com/{REPO}/tree/[0-9a-f]{{40}}/skills/{NAME}$')
@@ -87,6 +87,14 @@ class IntradayMethodContent(unittest.TestCase):
         self.assertIn('When the owner names an entry rule, use it (section 1) instead of this table.', self.text)
         self.assertIn('A rule you would bring in yourself from outside these methods', self.text)
         self.assertIn('**A report is not a condition.**', self.text)
+
+    def test_exits_are_set_where_they_can_fill_in_the_session_left(self):
+        # #1682: a take profit was placed mechanically in a thin after-market session with no fill basis.
+        part = self.text.split('- **Exits come from the session that is trading.**', 1)[1].split('## 9.', 1)[0]
+        for phrase in ('never the regular session\'s ATR', 'sqrt(bars left)', 'resting depth', 'Avellaneda and Stoikov',
+                       'nearest reachable level that still clears the round-trip cost', 'session-end exit',
+                       'there is no trade', 'the bars left and the depth seen', 'in one line', 'never moves a stop wider'):
+            self.assertIn(phrase, part)
 
     def test_venue_sessions_come_from_their_operators_not_from_bars(self):
         # Live 2026-12-05: bars until 19:59 were read as one venue's after-hours session, which ends earlier.

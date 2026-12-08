@@ -332,6 +332,41 @@ def request_prompt_parts(label):
     return title,summary,rest,check,exact
 
 
+def _autonomy_request_text(label):
+    """The request half of the after-the-fact autonomy notice, in the owner's words (#1695).
+
+    The clear-signing split of ``request_prompt_parts``: when every value the description names checks
+    out against the exact request, the notice says so and the request's own text stays in the receipt
+    (never JSON or broker field names in the owner's conversation).  When a described value does not
+    check out, or nothing in the description could be checked, the exact request stays in the notice
+    under a line that says plainly which.  The receipt and its evidence are unchanged.
+    """
+    from .code_run import APPROVAL_FIELDS_LABEL, APPROVAL_FIELDS_UNLABELED, APPROVAL_MONEY_LINE
+    unlabeled_head=APPROVAL_FIELDS_UNLABELED.split('{')[0]
+    _title,summary,rest,check,exact=request_prompt_parts(label)
+    note,exact_all=split_approval_preview(label)
+    exact=exact or exact_all
+    fields_block=note.partition(f'\n\n{APPROVAL_FIELDS_LABEL}\n')[2]
+    if fields_block:
+        lines=[line for line in fields_block.split('\n') if line.strip()]
+        differs=any(line.startswith('⚠️') for line in lines)
+        # ``rest`` already carries the labelled value lines; the check lines are replaced by the verdict.
+        body=[summary,*[line for line in rest if line!=APPROVAL_MONEY_LINE and not line.startswith(('✅','⚠️',unlabeled_head))]]
+        verdict=msg('payment_autonomy.values_differ' if differs else 'payment_autonomy.values_ok')
+        # Items the description did not name are said plainly (a count); the receipt keeps them.
+        others=next((re.search(r'\d+',line) for line in lines if line.startswith(unlabeled_head)),None)
+        if others and not differs:verdict+='\n'+msg('payment_autonomy.values_others',count=others.group())
+    else:
+        # Numbers alone never tie a description to a side, symbol or recipient, so without labelled
+        # fields (each checked against a named request field) the exact request always stays.
+        differs=True
+        body=[summary,*rest]
+        verdict=check or msg('payment_autonomy.values_unchecked')
+    parts=['\n'.join(line for line in body if line).strip(),verdict]
+    if differs and exact:parts.append(f"{msg('notice.request_raw')}\n{exact}")
+    return '\n\n'.join(part for part in parts if part)
+
+
 def payment_autonomy_notice(authorization, count=1):
     """The owner's notice for one action the payment mode allowed (#777).
 
@@ -344,10 +379,7 @@ def payment_autonomy_notice(authorization, count=1):
     from .quickstart_store import REQUEST_APPROVAL_ACTIONS
     label=authorization['label']
     if authorization.get('action') in REQUEST_APPROVAL_ACTIONS:
-        _title,summary,rest,check,exact=request_prompt_parts(label)
-        parts=[part for part in ('\n'.join([summary,*rest]).strip(),check) if part]
-        if exact:parts.append(f"{msg('notice.request_raw')}\n{exact}")
-        label='\n\n'.join(parts) or label
+        label=_autonomy_request_text(label) or label
     if count>1:return msg('payment_autonomy.status',count=count,label=label)
     return msg('payment_autonomy.notice',label=label)
 
@@ -383,6 +415,26 @@ def awaiting_owner_rows(rows):
     """
     return any(om.owner_decision_record(detail) is not None for _tool,status,detail in rows
                if status in ('succeeded','failed') and isinstance(detail,dict))
+
+
+def owner_word_refusal(rows):
+    """Whether an attempt's recorded ``(tool, status, detail)`` rows end on a refusal only the owner's words lift (#1660).
+
+    A failed call whose recorded retry class is ``owner`` (``classify_failure``), unless a later call of
+    the same tool in these rows succeeded with a change: the attempt got past it.  A declared read or a
+    line's bookkeeping record (``line_bookkeeping_call``: decide, settle, learn; Codex review) changes
+    nothing the refusal was about, so neither clears it.  Another worker meets the same refusal, so the
+    attempt stops for the owner, as for a connection only the owner can make (#366).  Typed fields
+    only; never the error's wording.
+    """
+    from .agent_runtime import line_bookkeeping_call
+    waiting=set()
+    for tool,status,detail in rows:
+        if not isinstance(detail,dict):continue
+        if status=='failed' and detail.get('retry')=='owner':waiting.add(tool)
+        elif (status=='succeeded' and tool in waiting and detail.get('declared_effect')!='read'
+              and not line_bookkeeping_call(tool,status,detail)):waiting.discard(tool)
+    return bool(waiting)
 
 
 # Subscription CLIs do not receive Still credentials, local paths, or an
@@ -1667,66 +1719,17 @@ class AgentService:
         return (ws.is_failed(outcome) and provider!='builtin' and not is_replay(job)
                 and prep.preparation_of(key) is None and continuation_request(key) is None)
 
+    @cached_property
+    def owner_model_upkeep(self):
+        """Owner-model upkeep and replay runs over this service's existing state (#21, #1646)."""
+        from .owner_model_upkeep import OwnerModelUpkeep
+        return OwnerModelUpkeep(self)
+
     def _terms_engine_available(self):
-        """Cheap local preflight of the same active engine upkeep uses; no judgment."""
-        from .decision import (DecisionEngine, FixtureDecisionEngine, ModelDecisionEngine, RoutedDecisionEngine,
-                               UnavailableDecisionEngine)
-        from .decision_adapters import SubscriptionCliDecisionEngine, CLI_BINARIES
-        from .providers import validate_model
-        try:
-            if not self.owner_model.settings()['enabled']:return False
-            engine=self.decision_judge.engine
-            if isinstance(engine,RoutedDecisionEngine):engine=engine.resolve()
-            # #1502: the no-route engine now answers structured() with its reason; it is still no engine.
-            if isinstance(engine,UnavailableDecisionEngine):return False
-            if type(engine).structured is DecisionEngine.structured:return False
-            if isinstance(engine,FixtureDecisionEngine):return engine._structured is not None
-            if isinstance(engine,ModelDecisionEngine):
-                resolved=engine.route() if engine.route else None
-                if not resolved:return False
-                validate_model(resolved[0])
-            if isinstance(engine,SubscriptionCliDecisionEngine):
-                if engine.guard and engine.guard():return False
-                if not engine.execution.finder(CLI_BINARIES[engine.engine_id]):return False
-                if engine.engine_id=='codex' and engine.codex_disabled_features is None:return False
-            return True
-        except Exception:
-            return False
+        return self.owner_model_upkeep._terms_engine_available()
 
     def run_owner_model_upkeep(self, now=None):
-        """One idle tick: arm eligible terms, claim at most one run and execute it off-thread.
-
-        With nothing eligible, no model is called. Paused, over
-        the rolling cap, or with a Work queued or running, it waits.  The run
-        is single-flight: while one is in flight nothing else is claimed, and
-        the work thread never waits on its judgment calls (#805 review).
-        """
-        if not self.owner_model_flight.acquire(blocking=False):return False
-        try:
-            upkeep=self.owner_model
-            now=upkeep.clock() if now is None else now
-            # Only with no run in flight can a still-claimed row be a crash's leftover.
-            upkeep.expire_interrupted(now)
-            # #402: once a day, when it is due, a look back over the day's requests joins the queue.
-            try:upkeep.enqueue_dream_if_due(now,self._owner_local_hour(now))
-            except Exception as exc:  # noqa: BLE001 - never stop the upkeep tick
-                LOG.warning('owner-model dream check failed kind=%s',type(exc).__name__)
-            # #1601: with replay off, nothing stays held; with it on, nothing waits longer than its hold.
-            try:self.release_replay_candidates()
-            except Exception as exc:  # noqa: BLE001 - never stop the upkeep tick
-                LOG.warning('replay release failed kind=%s',type(exc).__name__)
-            available=self._terms_engine_available()
-            upkeep.arm_terms(now=now,available=available)
-            row=upkeep.claim_due(now,terms_available=available,redact=self._owner_model_judgments(None).redact)
-            if row is None:
-                self.owner_model_flight.release()
-                return False
-            self.owner_model_spawn(lambda:self._owner_model_run(row,now))
-        except Exception as exc:  # noqa: BLE001 - never stop the work loop
-            LOG.warning('owner-model upkeep failed kind=%s',type(exc).__name__)
-            self._release_owner_model_flight()
-            return False
-        return True
+        return self.owner_model_upkeep.run_owner_model_upkeep(now)
 
     def _owner_local_hour(self, now):
         """The owner's local hour (0-23) in ``resolve_local_timezone``, for the #402 night hours."""
@@ -1744,263 +1747,49 @@ class AgentService:
             return ''
 
     def _owner_model_clock(self):
-        """The clock part of the current context, rendered for an owner-model judgment ('' when unavailable)."""
-        try:
-            return current_context_render({key:value for key,value in (self.current_state.snapshot() or {}).items()
-                                           if key in CLOCK_KEYS})
-        except Exception:
-            return ''
+        return self.owner_model_upkeep._owner_model_clock()
 
     def _owner_model_judgments(self, work_id):
-        """Owner-model judgments with the stored-secret pass on every fact."""
-        return ConversationJudgments(self.decision_judge.engine,policy=self.decision_judge.policy,
-                                     redactor=self._redact_known_secrets)
+        return self.owner_model_upkeep._owner_model_judgments(work_id)
 
     def _owner_model_dream(self, row, job, now):
-        """One claimed dream (#402): read the requests since the last one, then ``Upkeep.run_dream``.
-
-        The turns are the settled requests a worker AI answered in the period, each scrubbed with its
-        stored-secret pass; what upkeep never reads is left out by the same typed markers
-        (rule/command replies, preparation runs, location continuations, Works where the owner managed
-        what Still keeps, forgotten requests).  What is kept is attributed to the anchor Work and its
-        one saved-memory notice tells the owner, with an undo.
-        """
-        upkeep=self.owner_model
-        work_id=row['job_id']
-        kind=om.KIND_DREAM
-        if not job:
-            upkeep.finish(work_id,om.STATE_GONE,0,om.EVENT_UNAVAILABLE,{'reason':'work-not-finished'},now,kind=kind)
-            return
-        try:since=float(row.get('reason'))
-        except (TypeError,ValueError):since=now-om.DREAM_WINDOW_SECONDS
-        candidates=upkeep.dream_works(since-om.DREAM_EARLIER_DAYS*86400,now,limit=None)
-        works=[work for work in candidates if work['created']>since][-om.DREAM_TURNS:]
-        tonight={work['id'] for work in works}
-        turns=[]
-        misses=[]
-        successes=[]
-        source_works={}
-        way_notes={}
-        for work in candidates:
-            ident=work['id']
-            current=ident in tonight
-            if work['created']>since and not current:continue
-            outcome=om.turn_outcome(work['status'],work['linked_kinds'])
-            if not current and outcome not in om.MISS_OUTCOMES:
-                if (outcome!='done' or work['status']!='succeeded' or FOLLOWUP_CANCEL in work['linked_kinds']
-                        or work['reviewed']
-                        or work['relation_kind'] in (FOLLOWUP_CORRECTION,FOLLOWUP_RETRY,FOLLOWUP_CANCEL)):
-                    continue
-            key=work.get('request_key')
-            if (work.get('provider') in (None,'builtin') or prep.preparation_of(key) is not None
-                    or continuation_request(key) is not None or self.store.managed_owner_state(ident)):
-                continue
-            owner=self.scrub_work_text(ident,work.get('message') or '')
-            if not owner.strip():continue
-            answer=self.scrub_work_text(ident,work.get('response') or '')
-            when=self._owner_local_time(work.get('created'))
-            notes=[self.scrub_work_text(ident,note) for note in work['way_notes']]
-            if current:
-                ref=f"t{len(turns)+1}"
-                source_works[ref]=ident
-                turns.append((ref,owner,answer,when,outcome))
-                if notes:way_notes[ref]=notes
-            elif outcome in om.MISS_OUTCOMES:
-                correction=work['correction']
-                words=(self.scrub_work_text(correction['id'],correction['message'] or '') if correction else '')
-                misses.append(((owner,answer,when,outcome,words[:om.DREAM_CORRECTION_CHARS]),
-                               (ident,correction['id'] if correction else None),notes))
-            else:
-                successes.append(((owner,answer,when,outcome,''),(ident,None),notes))
-        # Prefer noted successes, then restore chronological order for the refs.
-        ranked=sorted(range(len(successes)),key=lambda index:(bool(successes[index][2]),index),reverse=True)
-        successes=[successes[index] for index in sorted(ranked[:om.DREAM_EARLIER_SUCCESSES])]
-        earlier=[]
-        earlier_works={}
-        for prefix, block, cap in (('m',misses,om.DREAM_EARLIER_MISSES),('s',successes,om.DREAM_EARLIER_SUCCESSES)):
-            for index,(turn,pair,notes) in enumerate(block[-cap:],1):
-                ref=f'{prefix}{index}'
-                earlier.append((ref,*turn))
-                earlier_works[ref]=pair
-                if notes:way_notes[ref]=notes
-        period={'works':len(works),'turns':len(turns)}
-        if not turns:
-            upkeep.finish(work_id,om.STATE_GONE,0,om.EVENT_UNAVAILABLE,{'reason':'nothing-to-review','period':period},now,kind=kind)
-            return
-        from .current_context import owner_today
-        try:
-            line_input,line_refs=self.preparations_service.line_judgment_input(now,refs=True,exclude=tonight)
-            shown_proposals=tuple(item['id'] for item in json.loads(line_input)['proposals'])
-        except Exception as exc:  # noqa: BLE001 - optional context must not stop the look back
-            LOG.warning('look-back lines input unavailable kind=%s',type(exc).__name__)
-            line_input,line_refs,shown_proposals='',{},()
-        deadline=upkeep.clock()+om.DREAM_RUN_SECONDS
-        state,calls,status,detail=upkeep.run_dream(
-            job,row,self._owner_model_judgments(work_id),turns=turns,earlier=earlier,source_works=source_works,
-            earlier_works=earlier_works,way_notes=way_notes,read_scope=self.judgments_read,
-            profile=lambda:self.owner_profile_snapshot(None,notes=False,ids=True),clock=self._owner_model_clock(),
-            diary_date=owner_today(self.store,works[-1]['created']),ends_after=now,
-            cancelled=lambda:self.stop.is_set() or upkeep.clock()>deadline,
-            # #583: the active preparations by name, so the look back does not suggest one again.
-            preparations='\n'.join('- '+title for title in self.preparations.active_titles(om.DREAM_PREPARATIONS_SHOWN)),
-            suggest=lambda items,judgments:self.suggest_preparations(work_id,items,judgments),
-            lines=line_input,line_refs=line_refs,
-            line_read=lambda text:self.preparations_service.record_line_judgment_reads(work_id,text),
-            stand=lambda items,judgments:self.apply_line_actions(work_id,items,judgments,shown_proposals=shown_proposals))
-        detail['period']=period
-        upkeep.finish(work_id,state,calls,status,detail,upkeep.clock(),kind=kind)
-        # #1601: the night's replay check follows the look back, never on its late path.
-        try:self.enqueue_replay_night(work_id,now)
-        except Exception as exc:  # noqa: BLE001 - optional; the look back is done
-            LOG.warning('replay night not queued kind=%s',type(exc).__name__)
-        LOG.info('owner-model dream work=%s state=%s calls=%s turns=%s applied=%s lessons=%s diary=%s',work_id,state,calls,
-                 len(turns),len(detail.get('applied') or ()),len((detail.get('lessons') or {}).get('applied') or ()),bool(detail.get('diary')))
+        return self.owner_model_upkeep._owner_model_dream(row, job, now)
         # #425: a dream sends no saved-memory notice: what it changed that the owner relies on is raised at the
         # next request it matters to (``om.MemoryRaise``, in ``owner_profile_snapshot``); the rest is in 내 기록.
 
     def _release_owner_model_flight(self):
-        try:self.owner_model_flight.release()
-        except RuntimeError:pass
+        return self.owner_model_upkeep._release_owner_model_flight()
 
     # -- #1601: the optional night of replays -------------------------------------------
     #: Seconds between the night runner's looks at a running replay Work.
     REPLAY_POLL_SECONDS=2.0
 
     def release_replay_candidates(self):
-        """Let held candidates through when replay is off or one waited too long (upkeep paused: they wait)."""
-        from .owner_replay import OwnerReplay
-        if not self.owner_model.settings()['enabled']:return 0
-        return OwnerReplay(self.store,self.owner_model.clock).release_due(replay_on=self.owner_model.replay_on())
+        return self.owner_model_upkeep.release_replay_candidates()
 
     def enqueue_replay_night(self, anchor, now):
-        """One replay row after tonight's look back: replay on, a candidate held, inside the night hours."""
-        from .owner_replay import OwnerReplay
-        if not self.owner_model.replay_on():return False
-        if self._owner_local_hour(now) not in om.DREAM_NIGHT_HOURS:return False
-        if not OwnerReplay(self.store,self.owner_model.clock).held():return False
-        return self.owner_model.enqueue(None,anchor,now,kind=om.KIND_REPLAY)
+        return self.owner_model_upkeep.enqueue_replay_night(anchor, now)
 
     def replay_should_stop(self, job):
-        """A replay Work stops when the owner starts a Work, switches replay off, or the night ends."""
-        from .owner_replay import is_replay
-        if not is_replay(job):return False
-        settings=self.owner_model.settings()
-        if not (settings['enabled'] and settings['replay']):return True
-        if self._owner_local_hour(self.owner_model.clock()) not in om.DREAM_NIGHT_HOURS:return True
-        # #1601 review: every judgment checks this before it is sent (``WorkBudget.interrupted``), and each
-        # one is charged as it is recorded (``record_decision``), so a replay never passes the daily cap.
-        if self.owner_model.allowance(self.owner_model.clock())[0]<1:return True
-        with self.store.db() as db:
-            # Only while its night is in flight: a replay left over from a stopped runner never runs on its own.
-            if not db.execute('SELECT 1 FROM owner_model_upkeep WHERE kind=? AND state=? LIMIT 1',
-                              (om.KIND_REPLAY,om.STATE_CLAIMED)).fetchone():
-                return True
-            return db.execute(f"SELECT 1 FROM jobs WHERE owner_typed=1 AND status IN {ws.sql_in(ws.ACTIVE)} LIMIT 1").fetchone() is not None
+        return self.owner_model_upkeep.replay_should_stop(job)
 
     def _replay_cancelled(self, deadline):
-        upkeep=self.owner_model
-        if self.stop.is_set() or upkeep.clock()>deadline:return True
-        # Every judgment a replay Work or its grading makes counts in the owner's daily calls.
-        if upkeep.allowance(upkeep.clock())[0]<1:return True
-        settings=upkeep.settings()
-        if not (settings['enabled'] and settings['replay']):return True
-        if self._owner_local_hour(upkeep.clock()) not in om.DREAM_NIGHT_HOURS:return True
-        with self.store.db() as db:
-            return db.execute(f"SELECT 1 FROM jobs WHERE owner_typed=1 AND status IN {ws.sql_in(ws.ACTIVE)} LIMIT 1").fetchone() is not None
+        return self.owner_model_upkeep._replay_cancelled(deadline)
 
     def _replay_run_work(self, message, key, cancelled):
-        """Create one replay Work and wait for it (the work loop runs it).
-
-        Returns its status, answer, observed cost and the judgment calls it made; ``stopped`` when the
-        night stopped it first.  A replay that parks (waiting for a connection, a sign-in or the owner)
-        is cancelled at once: nothing can resume it later, outside the night.
-        """
-        from .owner_replay import CHANNEL, RUN_SECONDS
-        work_id=self.store.enqueue(message,key,CHANNEL,None)
-        until=self.owner_model.clock()+RUN_SECONDS
-        stopped=False
-        while True:
-            job=self.store.job(work_id) or {}
-            status=job.get('status')
-            if ws.is_terminal(status):break
-            if not ws.is_active(status):
-                self._stop_replay_work(work_id)   # parked: it would otherwise resume outside the night
-                job=self.store.job(work_id) or {}
-                stopped=not ws.is_terminal(job.get('status'))
-                break
-            if cancelled() or self.owner_model.clock()>until:
-                self._stop_replay_work(work_id)
-                stopped=True
-                break
-            self.replay_sleep(self.REPLAY_POLL_SECONDS)
-        usage=self._replay_usage(work_id)
-        return {'work_id':work_id,'status':job.get('status'),'response':job.get('response') or '','stopped':stopped,**usage}
+        return self.owner_model_upkeep._replay_run_work(message, key, cancelled)
 
     def _replay_usage(self, work_id):
-        """The observed cost and the Judgment AI calls of one replay Work, from its information-use record."""
-        from .information_use import work_information_use
-        try:
-            audit=work_information_use(self.store,work_id,compare_held_values=False) or {}
-        except Exception:
-            return {'cost_usd':None,'judgment_calls':0}
-        totals=(audit.get('usage') or {}).get('totals') or {}
-        calls=((audit.get('sent_to') or {}).get('judgment_ai') or {}).get('calls') or 0
-        return {'cost_usd':totals.get('cost_usd'),'judgment_calls':int(calls)}
+        return self.owner_model_upkeep._replay_usage(work_id)
 
     def replay_sleep(self, seconds):
-        self.stop.wait(seconds)
+        return self.owner_model_upkeep.replay_sleep(seconds)
 
     def _stop_replay_work(self, work_id):
-        """A replay Work that is not running (queued or parked) is cancelled; a running one stops at its next step."""
-        from .agent_runtime import WORK_STOP_KEEP, WORK_STOP_KEY
-        with self.store.db() as db:
-            db.execute(f"UPDATE jobs SET status='cancelled',delivery='none' WHERE id=? AND status<>'running' "
-                       f"AND status NOT IN {ws.sql_in(ws.TERMINAL)}",(work_id,))
-        try:self.store.append_config_list(WORK_STOP_KEY,work_id,WORK_STOP_KEEP)
-        except Exception:pass
+        return self.owner_model_upkeep._stop_replay_work(work_id)
 
     def _owner_model_replay(self, row, now):
-        """One claimed replay night (#1601): check the oldest held candidate within the owner's budgets."""
-        from .owner_replay import OwnerReplay
-        upkeep=self.owner_model
-        anchor=row['job_id']
-        kind=om.KIND_REPLAY
-        settings=upkeep.settings()
-        if not (settings['replay'] and settings['replay_runs']>0) or self._owner_local_hour(now) not in om.DREAM_NIGHT_HOURS:
-            upkeep.finish(anchor,om.STATE_GONE,0,om.EVENT_UNAVAILABLE,{'reason':'replay-off'},now,kind=kind)
-            return
-        judgments=self._owner_model_judgments(anchor)
-        calls=[1]   # the claim counted one
-        deadline=upkeep.clock()+om.REPLAY_NIGHT_SECONDS
-        cancelled=lambda:self._replay_cancelled(deadline)
-        def judge(source,response,split):
-            if upkeep.allowance(upkeep.clock())[0]<1 or cancelled():return None,False
-            self.current_work_id=anchor
-            # The grade reads the source request, its answer and the owner's follow-up: each of those Works'
-            # information-use records names the call (#818), not only the anchor's.
-            with self.judgments_read([source['id'],source.get('correction_id')]):
-                verdict,decision=judgments.replay_grade(source['message'],source['response'],source['correction'],response,
-                                                        kept=split=='kept',work_id=anchor,cancelled=cancelled)
-            sent=om.call_sent(decision)
-            if sent:
-                calls[0]=upkeep.add_calls(anchor,1,kind)
-            return ({JUDGMENT_YES:True,JUDGMENT_NO:False}.get(verdict.outcome),sent)
-        def run_work(message,key,split,arm):
-            # The replay Work's own routing and outcome judgments were charged to this night as each was
-            # recorded (``_charge_replay_judgment``); read the total back.
-            work=self._replay_run_work(message,key,cancelled)
-            calls[0]=upkeep.add_calls(anchor,0,kind)
-            return work
-        # The whole round is checked against what is left before the first run (``OwnerReplay.fit``).
-        left=upkeep.allowance(upkeep.clock())[0]
-        summary=OwnerReplay(self.store,upkeep.clock).run_night(
-            anchor,runs_left=settings['replay_runs'],judgments_left=left,
-            run_work=run_work,
-            judge=judge,cancelled=cancelled)
-        calls[0]=upkeep.add_calls(anchor,0,kind)   # a stopped replay Work may have recorded one more
-        upkeep.finish(anchor,om.STATE_DONE,calls[0],om.EVENT_RECORDED,{'replay':summary},upkeep.clock(),kind=kind)
-        LOG.info('owner-model replay anchor=%s verdict=%s runs=%s judgments=%s',anchor,summary.get('verdict'),
-                 summary.get('runs'),summary.get('judgments'))
+        return self.owner_model_upkeep._owner_model_replay(row, now)
 
     def _owner_model_run(self, row, now):
         """One claimed upkeep, off the work thread; it releases the single-flight lock."""
@@ -2885,66 +2674,17 @@ class AgentService:
         # secrets' values, then the credential shapes (``redact_known_secrets`` ends with them).
         return self._redact_known_secrets(str(text or ''))[:60000]
 
-    def _reported_url(self, value):
-        """A URL a worker reported, as a record may keep it, or ''.
+    @cached_property
+    def turn_records(self):
+        """Per-turn Work records over this service's existing state (#21, #1646)."""
+        from .turn_records import TurnRecords
+        return TurnRecords(self)
 
-        Kept only when it is a public http(s) URL that carries no stored secret or credential
-        shape: an address the redactor would change is dropped whole, never stored in part.
-        """
-        if not isinstance(value,str) or not public_http_url(value):return ''
-        return value if self._redact_provenance(value)==value else ''
+    def _reported_url(self, value):
+        return self.turn_records._reported_url(value)
 
     def record_turn_provenance(self, job_id, *, db=None, terminal=False, **fields):
-        """Keep what this Work actually sent and what the worker reported.
-
-        Redacted before persistence, bounded, local only; shown in developer
-        mode. Source intake is enforced first; the optional audit below is best-effort.
-        """
-        for search in fields.get('native_searches') or ():
-            if isinstance(search,dict):
-                self.store.mark_outside_content(job_id,{'category':'native-search','operation':'web_search'})
-        # #1236 review: a connector read the CLI's own stream shows completing is the read that happened.
-        reads=fields.pop('connector_reads',None)
-        if isinstance(reads,list) and reads:
-            try:self.record_connector_calls(job_id,reads)
-            except Exception:
-                LOG.warning('connector reads not recorded job=%s',job_id)
-        try:
-            for key in ('prompt_envelope','instructions'):
-                if key in fields:fields[key]=self._redact_provenance(fields[key])
-            if isinstance(fields.get('argv'),list):fields['argv']=[self._redact_provenance(part)[:300] for part in fields['argv']]
-            if isinstance(fields.get('reported_model'),str):fields['reported_model']=self._redact_provenance(fields['reported_model'])[:120]
-            for key in ('tool_calls','agentos_tool_calls'):
-                if isinstance(fields.get(key),list):
-                    fields[key]=[{k:self._redact_provenance(v)[:80] for k,v in call.items() if isinstance(v,str)} for call in fields[key] if isinstance(call,dict)]
-            # #1404: an ACP engine's permission requests: the title can quote a command, so it is redacted like
-            # every other recorded string, for refused requests too; only the title and the decision are kept.
-            if isinstance(fields.get('acp_decisions'),list):
-                fields['acp_decisions']=[{'title':self._redact_provenance(str(row.get('title') or ''))[:80],'allowed':row.get('allowed') is True}
-                                         for row in fields['acp_decisions'] if isinstance(row,dict)][:50]
-            # #621: the CLI's own searches as the turn record keeps them: queries, reasons and titles
-            # redacted; their result text only in the redacted web_search events, never here.
-            if isinstance(fields.get('native_searches'),list):
-                fields['native_searches']=[{**{k:v for k,v in search.items() if k not in ('excerpt','queries','reason','results')},
-                                            'queries':[self._redact_provenance(str(query))[:200] for query in search.get('queries') or []][:5],
-                                            'reason':self._redact_provenance(str(search.get('reason') or ''))[:200],
-                                            'results':[{'title':self._redact_provenance(str(row.get('title') or ''))[:300],'url':url}
-                                                       for row in search.get('results') or [] if isinstance(row,dict)
-                                                       for url in [self._reported_url(row.get('url'))] if url][:10]}
-                                           for search in fields['native_searches'] if isinstance(search,dict)]
-            if isinstance(fields.get('cited_urls'),list):
-                fields['cited_urls']=[url for url in (self._redact_provenance(str(url))[:300] for url in fields['cited_urls'])
-                                      if public_http_url(url)][:8]
-            if isinstance(fields.get('stream_errors'),list):
-                # Keep useful CLI errors; remove stored credentials and apply existing bounds.
-                from .bounded_execution import redact_reason
-                fields['stream_errors']=[self.scrub_work_text(job_id,self._redact_provenance(redact_reason(str(text))))[:300]
-                                         for text in fields['stream_errors'][:3]]
-            # One transaction merges the fields into the stored record, so concurrent writers keep each other's.
-            self.store.merge_turn_provenance(job_id,{**{k:v for k,v in fields.items() if v is not None},'recorded_at':time.time()},
-                                             combine=self._combine_turn_record,db=db,terminal=terminal)
-        except Exception:
-            LOG.warning('turn provenance could not be recorded job=%s',job_id)
+        return self.turn_records.record_turn_provenance(job_id, db=db, terminal=terminal, **fields)
 
     @staticmethod
     def _combine_turn_record(current, fields):
@@ -2971,58 +2711,16 @@ class AgentService:
         return merged
 
     def record_photo_attempt(self, job_id, *, status, count=1, route=None, engine=None, provider=None, attempt_id=None):
-        """Accumulate one Work's image destination evidence without storing image bytes."""
-        try:
-            current=self.store.turn_provenance(job_id) or {}
-            rows=current.get('photo_inputs') if isinstance(current.get('photo_inputs'),list) else []
-            if attempt_id is None:
-                attempt_id=max((row.get('attempt',0) for row in rows if isinstance(row,dict)
-                                and isinstance(row.get('attempt'),int)),default=0)+1
-            row={'attempt':attempt_id,'source':'Telegram photo','count':count,'status':status}
-            if route:row['route']=route
-            if engine:row['engine']=engine
-            if provider:row['provider']=provider
-            updated=[{**item} for item in rows if isinstance(item,dict)]
-            for index,item in enumerate(updated):
-                if item.get('attempt')==attempt_id:
-                    updated[index]=row
-                    break
-            else:
-                updated.append(row)
-            self.record_turn_provenance(job_id,photo_inputs=updated,photo_input=row)
-            return attempt_id
-        except Exception:
-            LOG.warning('photo provenance could not be recorded job=%s',job_id)
-            return attempt_id
+        return self.turn_records.record_photo_attempt(job_id, status=status, count=count, route=route, engine=engine, provider=provider, attempt_id=attempt_id)
 
     def photo_work_has_pending_resume(self, work_id):
-        """Keep the Telegram photo available while an owner-approved continuation can requeue this Work."""
-        # #471: also while the budget boundary this run hit is still being turned into a Continue offer.
-        return self.work_has_pending_resume(work_id) or self.budget_continue_offer(work_id).get('state')=='pending'
+        return self.turn_records.photo_work_has_pending_resume(work_id)
 
     def work_has_pending_resume(self, work_id, now=None):
-        """Existing owner-input waits shared by photo retention and scheduled settlement."""
-        if (self.store.job(work_id) or {}).get('status')=='awaiting_connection':
-            return True
-        login=self._browser_login(work_id) or {}
-        if login.get('state') in ('requested','opening','offered','closing','resuming'):
-            return True
-        browser=self._browser_request(work_id) or {}
-        if browser.get('state') in ('requested','issued'):
-            return True
-        attachment=self.store.context_attachment(work_id)
-        if attachment and not attachment.get('approved'):
-            return True
-        if self.context_observations.awaiting_answer(work_id,now):
-            return True
-        offer=self.budget_continue_offer(work_id)
-        return offer.get('state')=='offered' and self.budget_continue_current(self.store.job(work_id),offer)
+        return self.turn_records.work_has_pending_resume(work_id, now)
 
     def photo_attempt_received_model_response(self, work_id, since_event_id):
-        """Whether a direct model turn responded after this photo-backed attempt began."""
-        with self.store.db() as db:
-            return db.execute("SELECT 1 FROM tool_events WHERE job_id=? AND tool='model' AND status='responded' AND id>? LIMIT 1",
-                              (work_id,since_event_id or 0)).fetchone() is not None
+        return self.turn_records.photo_attempt_received_model_response(work_id, since_event_id)
 
     # Private sources whose content existing guards keep out of durable
     # records (Drive excerpts, the expiring context inbox, notes, documents,
@@ -3041,122 +2739,19 @@ class AgentService:
                                            'conversation-history','unattributed-tool-evidence','owner-browser-session',chrome_history.PROVENANCE})
 
     def record_turn_sent(self, job_id, *, sent, instructions, instructions_channel, private_sources=(), **fields):
-        """Enforce source intake, then keep a best-effort record of what a turn sent.
-
-        ``attempt_input`` (#825), when given, is this attempt's entry (``attempt``, ``route``, the
-        ``offered`` / ``served`` / ``native`` tool identities): it is appended to ``attempt_inputs``
-        with the instructions and prompt digests, as ``prepared`` until ``record_attempt_input``
-        says whether the input was sent.  Returns the entry's ``ref`` (None without one).
-        """
-        private_sources=tuple(private_sources)
-        for label in private_sources:
-            # The worker flattens history labels, which include write receipts.
-            # A generic private-store label is not evidence of outside intake.
-            if base_label(label)=='outside-content':
-                self.store.mark_outside_content(job_id,{'category':label,'operation':'prompt-context'})
-        # Both worker routes supply host-recorded references for material read
-        # into this prompt. Unlike audit labels, these identify actual intake.
-        for source in (fields.get('owner_information') or {}).get('spliced') or ():
-            self.store.mark_outside_content(job_id,{'category':'spliced-content',
-                                                  'operation':'prompt-context','source':source})
-        self.store.inherit_outside_content(job_id,
-            (row['work_id'] for row in (fields.get('owner_information') or {}).get('earlier_exchanges') or ()),
-            'earlier-exchanges')
-        try:
-            entry=fields.pop('attempt_input',None)
-            withheld=sorted(set(private_sources)&self.PROVENANCE_WITHHELD_SOURCES)
-            size=len(sent.encode())
-            if withheld:
-                envelope=(f'[not stored: this turn included {", ".join(withheld)}; '
-                          f'{size} bytes, sha256 {hashlib.sha256(sent.encode()).hexdigest()[:16]}]')
-            else:
-                # #819: ``record_turn_provenance`` redacts the envelope, once.
-                envelope=sent
-            fields.update(prompt_envelope=envelope,prompt_bytes=size,prompt_withheld=withheld or None,instructions_channel=instructions_channel)
-            if instructions:
-                fields.update(instructions=instructions,instructions_digest=hashlib.sha256(instructions.encode()).hexdigest()[:16])
-            else:
-                fields.update(instructions_version=None)
-            ref=None
-            if isinstance(entry,dict):
-                # #825: per attempt, so a later attempt never overwrites an earlier one's identity
-                # (the top-level fields above stay last-writer, as historical readers expect).
-                ref=uuid.uuid4().hex[:12]
-                fields['attempt_input_append']={**{key:value for key,value in entry.items() if value is not None},'ref':ref,'input':'prepared',
-                                                'instructions_digest':attempt_identity.instructions_digest(instructions),
-                                                'instructions_channel':instructions_channel,
-                                                'prompt_digest':attempt_identity.short_digest(sent)}
-            self.record_turn_provenance(job_id,**fields)
-            return ref
-        except Exception:
-            LOG.warning('turn provenance could not be recorded job=%s',job_id)
+        return self.turn_records.record_turn_sent(job_id, sent=sent, instructions=instructions, instructions_channel=instructions_channel, private_sources=private_sources, **fields)
 
     def record_attempt_input(self, job_id, ref, state):
-        """Whether attempt ``ref``'s recorded input reached its worker (#825).
-
-        ``sent``: the provider responded, or the launched CLI completed its turn; ``not-sent``: a
-        preflight failed before dispatch (or the run ended before any model turn); ``unknown``:
-        the dispatch failed and Still cannot tell whether the input reached the worker.
-        """
-        if not ref or state not in attempt_identity.INPUT_STATES:return
-        self.record_turn_provenance(job_id,attempt_input_update={'ref':ref,'input':state})
+        return self.turn_records.record_attempt_input(job_id, ref, state)
 
     def owner_information_refs(self, sections, spliced=()):
-        """References of the owner-model sections and splices one turn carries (#826).
-
-        Keys, refs and short labels only, each through the stored-secret
-        redaction; recorded on the Work's turn record at send time.
-        """
-        try:
-            def lesson_key(memory_id):
-                row=self.store.memory(memory_id,MEMORY_OWNER,current_only=False)
-                return row['memory_key'] if row and row['memory_key'].startswith(om.LESSONS_PREFIX) else None
-            refs=information_use.section_references(sections.get('profile'),sections.get('current_context'),
-                                                    sections.get('prepared'),spliced,lesson_key=lesson_key)
-            def clean(value):
-                if isinstance(value,str):return self._redact_known_secrets(value)
-                if isinstance(value,list):return [clean(item) for item in value]
-                if isinstance(value,dict):return {key:clean(item) for key,item in value.items()}
-                return value
-            return clean(refs)
-        except Exception:
-            # A real splice must retain its intake carrier before model use.
-            # Only the optional section audit can fail without stopping a turn.
-            if spliced:raise
-            LOG.warning('owner information references unavailable')
-            return None
+        return self.turn_records.owner_information_refs(sections, spliced)
 
     def record_turn_worker(self, job_id, entry, effort=''):
-        """Append one attempt's worker (route, engine or provider, model, own web search) to the turn record (#826).
-
-        It is also what the waiting bubble shows while this attempt runs (owner direction 2026-10-31):
-        the worker and the model it was launched with, never a guessed one.
-        """
-        self.live_workers[job_id]=worker_line(entry,effort)
-        if (entry or {}).get('attempt',1)!=1:
-            # #1183: only the first plan writes a wait line; a re-delegated attempt shows the bare wait.
-            self.live_acknowledgements.pop(job_id,None)
-        try:
-            # #825: appended inside the merge transaction (two writers keep each other's rows);
-            # ``workers_dropped`` counts the rows the bound of six removed.
-            self.record_turn_provenance(job_id,worker_append={key:value for key,value in entry.items() if value is not None})
-        except Exception:
-            LOG.warning('turn provenance could not be recorded job=%s',job_id)
+        return self.turn_records.record_turn_worker(job_id, entry, effort)
 
     def record_observed_tools(self, job_id):
-        """Tool calls Still itself executed for this Work (its own events)."""
-        try:
-            rows=[{'name':str(row.get('tool') or '')[:80],'status':str(row.get('status') or '')[:20]}
-                  for row in self.store.task_events(job_id)
-                  if row.get('tool') not in ('model','subscription_engine') and row.get('status') in ('succeeded','failed','denied','withheld')][:30]
-            recalled=[]
-            for event in self.store.task_events(job_id):
-                trace=event.get('trace') or {}
-                if event.get('status')=='succeeded' and (trace.get('host_action') or event.get('tool'))=='search_conversation':
-                    recalled.extend((trace.get('evidence') or {}).get('exchange_refs') or [])
-            self.record_turn_provenance(job_id,agentos_tool_calls=rows,conversation_tool_reads=list({tuple(ref['message_ids']):ref for ref in recalled}.values())[:3])
-        except Exception:
-            LOG.warning('turn provenance could not be recorded job=%s',job_id)
+        return self.turn_records.record_observed_tools(job_id)
 
     # The Work a DecisionEngine call belongs to; per thread, so a concurrent
     # caller can never link or unlink another thread's decisions.
@@ -3310,83 +2905,20 @@ class AgentService:
         except Exception as exc:
             LOG.info('response timing not recorded: %s',type(exc).__name__)
 
+    @cached_property
+    def continuity(self):
+        """Follow-up, retry and plan-preview operations over this service's existing state (#21, #1646)."""
+        from .continuity import Continuity
+        return Continuity(self)
+
     def classify_intent(self, prompt, model_suggestion=None):
-        """Decide where one owner utterance goes, before anything is invoked.
-
-        The decision is Still's.  Since PRESENCE-DEC-01 / #417 bounded
-        semantic questions are asked of the configured DecisionEngine
-        (unsupported capability boundary, parked-request withdrawal, and
-        short follow-up relation), and a
-        provider's answer can only select among candidates Still declared,
-        under Still thresholds; it never mints an intent, argument or
-        authority.  ``model_suggestion`` remains the one constrained way a
-        free-form model opinion could narrow an ambiguity Still already
-        found.  No call site in this service supplies one.
-
-        An owner's answer to an open item is settled before this (``owner_acts``
-        in ``_route_work``, #172), so no pending-item state reaches the classifier.
-        """
-        return self.intent_classifier.classify(prompt, model_suggestion=model_suggestion,
-                                               focus=self.conversation_focus.current())
+        return self.continuity.classify_intent(prompt, model_suggestion)
 
     def continuity_relation(self, prompt, connector_owner=None, current_work_id=None):
-        """Resolve a short follow-up against the recent Works of this chat, if any (#1087).
-
-        RULES-OUT-01 (#173 slice B): no lexical skip decides whether a message
-        is a follow-up; the follow-up judgment reads it with each candidate's
-        request and reply, their times and what still waits for the owner
-        (``followup_context``).  #1087: the candidates are the last few Works of
-        the same chat plus the focused Work, and the judgment chooses the Work
-        and the relation together, so a message about a topic two turns back
-        in an interleaved chat can link to it (this replaces the #1519
-        open-question special case).  Explicit commands keep their own state machines.
-        """
-        if not eligible_for_followup_judgment(prompt):
-            return None
-        if self.intent_classifier.has_local_candidate(prompt):
-            return None
-        candidates=self.followup_candidates(current_work_id)
-        if not candidates:
-            return None
-        works,awaiting=self.followup_context(candidates,current_work_id)
-        judged=self.decision_judge.followup_relation(prompt,works,awaiting_owner=awaiting)
-        if judged.outcome!=JUDGMENT_YES or judged.value not in {
-            FOLLOWUP_RETRY,FOLLOWUP_REFERENCE,FOLLOWUP_CANCEL,FOLLOWUP_CORRECTION,
-        } or not isinstance(judged.work,int) or not 0<=judged.work<len(candidates):
-            return None
-        return {'relation':judged.value,'previous':candidates[judged.work],'source':judged.source}
+        return self.continuity.continuity_relation(prompt, connector_owner, current_work_id)
 
     def followup_candidates(self, current_work_id):
-        """The Works a short follow-up may continue, most recent first (#1087).
-
-        The last ``FOLLOWUP_RECENT_WORKS`` Works of the current Work's chat made
-        within ``ConversationFocus.TTL_SECONDS`` before it, and the focused Work
-        when it is not among them.  The current Work is never its own candidate.
-        A failure leaves the chat's Works out; the focused Work is still offered.
-        """
-        focus=self.conversation_focus.current()
-        found={}
-        focused=focus.get('work_id')
-        if isinstance(focused,str) and focused!=current_work_id:
-            work=self.store.job(focused)
-            if work:
-                found[work['id']]=dict(work,intent=focus.get('intent'))
-        current=self.store.job(current_work_id) if isinstance(current_work_id,str) else None
-        if current and current.get('channel') and current.get('created') is not None:
-            try:
-                with self.store.db() as db:
-                    rows=db.execute('SELECT id FROM jobs WHERE channel=? AND chat_id IS ? AND id!=? AND created<=? '
-                                    'AND created>=? ORDER BY created DESC LIMIT ?',
-                                    (current['channel'],current.get('chat_id'),current['id'],current['created'],
-                                     float(current['created'])-ConversationFocus.TTL_SECONDS,
-                                     FOLLOWUP_RECENT_WORKS)).fetchall()
-                for row in rows:
-                    if row['id'] not in found:
-                        work=self.store.job(row['id'])
-                        if work:found[work['id']]=work
-            except Exception:
-                LOG.info('follow-up candidates unavailable job=%s',current_work_id)
-        return sorted(found.values(),key=lambda work:float(work.get('created') or 0),reverse=True)
+        return self.continuity.followup_candidates(current_work_id)
 
     @staticmethod
     def _minutes_ago(now, moment):
@@ -3398,40 +2930,7 @@ class AgentService:
         return 'just now' if minutes<1 else f'{minutes} minutes ago'
 
     def followup_context(self, candidates, current_work_id):
-        """What the follow-up judgment reads besides the message (#173 slice B, #1087).
-
-        For each candidate Work: its request and last reply (the judgment bounds
-        and redacts both), when each was made, its status, and which candidate it
-        was linked to; and the kinds of the items still waiting for the owner in
-        this conversation (``owner_acts.open_items``; kinds only, no content).
-        Read from stores; a failure leaves a fact out.
-        """
-        now=time.time()
-        labels={work['id']:f'w{number}' for number,work in enumerate(candidates,1)}
-        works=[]
-        for work in candidates:
-            # #367: a request or reply the owner forgot is not read back to the judgment.
-            entry={'request':'' if self.store.work_request_forgotten(work['id']) else work.get('message') or '',
-                   'request_at':self._minutes_ago(now,work.get('created')),
-                   'status':work.get('status') or '','intent':work.get('intent') or '',
-                   'linked_to':labels.get(work.get('related_job_id')),
-                   # #1261: a run Still started for a scheduled preparation is not the owner's own request.
-                   'started_by':'a scheduled preparation' if prep.preparation_of(work.get('request_key')) else 'owner'}
-            try:
-                reply=self.store.last_reply(work['id'],with_created=True)
-                if reply:
-                    entry.update(reply=reply['content'] or '',reply_at=self._minutes_ago(now,reply['created']))
-            except Exception:
-                LOG.info('follow-up reply unavailable job=%s',work.get('id'))
-            works.append(entry)
-        awaiting=()
-        current=self.store.job(current_work_id) if isinstance(current_work_id,str) else None
-        if current:
-            try:
-                awaiting=tuple(item['kind'] for item in self.owner_acts.open_items(current))
-            except Exception:
-                LOG.info('open items unavailable job=%s',current_work_id)
-        return works,awaiting
+        return self.continuity.followup_context(candidates, current_work_id)
 
     @staticmethod
     def _unknown_effect(value):
@@ -3439,45 +2938,13 @@ class AgentService:
         return unknown_effect(value)
 
     def _work_has_unknown_effect(self, work_id):
-        """True when a call of this Work has no definite answer (#618 E1), as the one rule reads it.
-
-        The Work's outcome is ``unknown`` exactly when its continuation is held for ``unknown``
-        (``continuation_reasons``): an unresolved dispatch claim, or a call ``record_effect``
-        classifies ``unknown``.  A call Still refused before hand-off, one the service did not
-        execute and a navigate step Still observed changing nothing are not unknown.
-        """
-        return 'unknown' in self.continuation_reasons(work_id,'retry')
+        return self.continuity._work_has_unknown_effect(work_id)
 
     def _already_retried(self, work_id, current_work_id=None):
-        """True when another Work already replayed this failed Work.
-
-        One failed Work is retried at most once, whichever path asks (the
-        #581 다시 시도 control or a conversational "다시 해줘", #511); a
-        refused retry does not count.  A second retry is still possible
-        from the retry's own failure, which is a different Work.
-        """
-        with self.store.db() as db:
-            rows=db.execute("SELECT j.id,e.detail FROM jobs j JOIN tool_events e ON e.job_id=j.id "
-                            "WHERE j.related_job_id=? AND j.relation_kind IN ('retry','reference') AND j.id!=? "
-                            "AND e.tool='conversation_continuity'",
-                            (work_id,current_work_id or '')).fetchall()
-        for row in rows:
-            try:detail=json.loads(row['detail'])
-            except (TypeError,ValueError):continue
-            if not isinstance(detail,dict) or detail.get('related_work_id')!=work_id:continue
-            # #730 review: a refused retry that ran the owner's current message
-            # instead is this Work's retry attempt too (same once-only guard).
-            if (detail.get('relation')=='retry' and detail.get('executed')) or detail.get('relation')==RETRY_REFUSED_RAN_CURRENT:
-                return True
-        return False
+        return self.continuity._already_retried(work_id, current_work_id)
 
     def _refused_retry_parent(self, work_id):
-        """The earlier Work id when ``work_id`` ran as a refused retry (``retry-refused-ran-current``), else None."""
-        for event in self.store.task_events(work_id):
-            trace=event.get('trace') or {}
-            if event.get('tool')=='conversation_continuity' and trace.get('relation')==RETRY_REFUSED_RAN_CURRENT:
-                return trace.get('related_work_id')
-        return None
+        return self.continuity._refused_retry_parent(work_id)
 
     @staticmethod
     def _event_host(trace):
@@ -3499,186 +2966,19 @@ class AgentService:
         return CANCEL_NOT_DONE_NOTE.format(why=CANCEL_NOT_DONE_WHY[why])
 
     def retry_effect_note(self, previous, head=RETRY_EFFECT_NOTE_HEAD, ignore=()):
-        """The factual note for a refused retry whose earlier Work called effect tools (#730 review).
-
-        Lists the effect tools the earlier Work called - names and hosts only,
-        never arguments or results - and whether each outcome was observed
-        (succeeded or failed) or is unknown, from its recorded tool events.
-        None when that Work called none.  Generic: no task, site or category.
-        #774: a location continuation passes its own ``head`` and ignores the
-        ``ask_location`` call its answer already resolved.
-        """
-        calls={}
-        events=self.store.task_events(previous['id'])
-        changed=self.effect_call_names(events)
-        for event in events:
-            trace=event.get('trace') if isinstance(event.get('trace'),dict) else {}
-            name=trace.get('host_action') or event.get('tool')
-            if name in ignore or name in OWNER_LOCAL_ACTIONS:continue
-            unknown=self._unknown_effect(trace)
-            if name not in changed and not unknown:continue
-            key=(str(name),self._event_host(trace))
-            state=calls.setdefault(key,set())
-            state.add('unknown' if unknown else event.get('status'))
-        if not calls:return None
-        lines=[]
-        for (name,host),states in calls.items():
-            outcome=('unknown' if 'unknown' in states or not states&{'succeeded','failed'}
-                     else 'observed: succeeded' if 'succeeded' in states else 'observed: failed')
-            lines.append(f'- {name}'+(f' (host: {host})' if host else '')+f': outcome {outcome}')
-        return '\n'.join([head,*lines,RETRY_EFFECT_NOTE_TAIL])
+        return self.continuity.retry_effect_note(previous, head, ignore)
 
     def failed_attempt_report(self, job, failure):
-        """The owner report of a Work whose last worker attempt failed and nothing followed (#787), or None.
-
-        Built only from this Work's own recorded events, never model prose:
-        the failed steps and the worker failure in owner words
-        (``owner_cause``), the ledger's sent changes and unconfirmed claims
-        (counts, effect classes and hosts only), the steps its workers tried
-        and whether each was observed to complete (``tried_statement``), why
-        Still handed the request to no other worker (the orchestrator's last recorded
-        evaluation text), and a next step (``report_statement``): a typed
-        setup/approval need, else what ``safe_retry`` allows.  None when no
-        worker attempt was recorded.  Generic: no request, site or category.
-        """
-        from .agent_runtime import agency_report, external_effect_events
-        events=self.store.task_events(job['id'])
-        with self.store.db() as db:
-            ran=db.execute("SELECT 1 FROM tool_events WHERE job_id=? AND tool IN ('subscription_engine','model') LIMIT 1",
-                           (job['id'],)).fetchone() is not None
-        if not ran:return None
-        failures,tried,stopped,setup=[],[],None,False
-        for index,event in enumerate(events):
-            trace=event.get('trace') if isinstance(event.get('trace'),dict) else {}
-            tool,status=event.get('tool'),event.get('status')
-            if tool==ORCHESTRATION_EVENT:
-                if status=='evaluated' and isinstance(trace.get('text'),str):stopped=trace['text']
-                continue
-            # Still's own bookkeeping, not a step a worker tried.
-            if tool in ('local_authority','conversation_continuity'):continue
-            if status=='failed':
-                # #769: a refusal meant only for the worker never brings its text; a later success of
-                # the same tool means the worker corrected its call, so it is not named at all.
-                if worker_directed_refusal(trace):
-                    if not any(later.get('tool')==tool and later.get('status')=='succeeded' for later in events[index+1:]):
-                        failures.append((tool,''))
-                else:failures.append((tool,self._redact_reason(trace.get('error') or trace.get('code')) or ''))
-                if trace.get('requires'):setup=True
-            if tool!='subscription_engine' and status in ('succeeded','failed'):
-                host=self._event_host(trace) or ''
-                tried.append((tool,host[:80],status))
-        if not any(tool=='subscription_engine' for tool,_reason in failures):
-            failures.append(('model',self._redact_reason(failure) or ''))
-        allowed,_reason=self.safe_retry({**job,'status':'failed'})
-        step=FAILED_NEXT_SETUP if setup else FAILED_NEXT_RETRY if allowed else FAILED_NEXT_REVIEW
-        # Keep consequential dispatches out of the capped tried-step list. Only
-        # the ledger's effect class, host and count belong in this summary.
-        effects={}
-        labels={'payment':msg('quickstart_service.failed_effect_payment'),
-                'mutate':msg('quickstart_service.failed_effect_mutate')}
-        last_effect=0
-        for state,records in enumerate(external_effect_events(self.store,job['id'],attributed_to=job['id'])):
-            for event_id,evidence in records:
-                effect=evidence.get('effect')
-                if effect not in labels:continue
-                counts=effects.setdefault((effect,evidence.get('host') or ''),[0,0])
-                counts[state]+=1
-                last_effect=max(last_effect,event_id)
-        sent=[]
-        for (effect,host),counts in effects.items():
-            for state,count in enumerate(counts):
-                if count:
-                    key='quickstart_service.failed_effect_unconfirmed' if state else 'quickstart_service.failed_effect_sent'
-                    sent.append(msg(key,effect=labels[effect],host=f' ({host})' if host else '',count=count))
-        # #928: a message the worker sent the owner after the last of those changes is named, by its
-        # time only (never its text), so the line does not read as if the owner had been told nothing.
-        told=[event for event in events if event.get('tool')=='tell_owner' and event.get('status')=='succeeded'
-              and (event['trace'].get('evidence') or {}).get('sent') is True and event['id']>last_effect]
-        when=self._owner_local_time(told[-1].get('created'))[-5:] if sent and told else ''
-        effect_line=(msg('quickstart_service.failed_effects_told',effects=' · '.join(sent),time=when) if when else
-                     msg('quickstart_service.failed_effects',effects=' · '.join(sent)) if sent else None)
-        parts=(owner_cause(failures),effect_line,tried_statement(tried),stopped,
-               report_statement(agency_report(job.get('message') or '',[],[],[],step)))
-        return '\n'.join(part for part in parts if part) or None
+        return self.continuity.failed_attempt_report(job, failure)
 
     def safe_retry(self, previous, current_work_id=None):
-        """Whether replaying this Work's original request is demonstrably safe."""
-        # #618 E2: the one continuation rule decides the effects.  Unknown external effect is the
-        # strongest reason to refuse, and the one the owner must act on (check the real result), so
-        # it is named before any weaker reason such as the Work's status (#598 I1).
-        _ok,blocker=self.may_continue(previous['id'],'retry')
-        if blocker in ('unknown','unaccounted'):
-            return False,UNKNOWN_EFFECT_RETRY_REFUSAL
-        if not ws.ended_abnormally(previous.get('status'),self.unresumed_owner_wait(previous['id'])):
-            return False,msg('quickstart_service.retry_not_failed')
-        # #730 review: a Work that itself ran as a refused retry is part of a retry
-        # chain; its retry attempt was already spent, so it is not retried again.
-        if self._already_retried(previous['id'],current_work_id) or self._refused_retry_parent(previous['id']):
-            return False,ALREADY_RETRIED_REFUSAL
-        if previous.get('delivery')=='unknown':
-            return False,msg('quickstart_service.retry_delivery_unknown')
-        photo_record=self.store.turn_provenance(previous['id']) or {}
-        if (photo_record.get('telegram_photo_attached') or photo_record.get('photo_inputs')
-                or photo_record.get('photo_input')):
-            return False,msg('quickstart_service.retry_photo')
-        if self.store.context_attachment(previous['id']):
-            return False,msg('quickstart_service.retry_private_context')
-        if previous['id'] in set(self.store.config('file_workspace_document_jobs',[])):
-            return False,msg('quickstart_service.retry_private_document')
-        if self.store.task_artifacts(previous['id']):
-            return False,msg('quickstart_service.retry_saved_result')
-        # #594 item 1 (#607): a settings change, or a trusted-local CLI turn
-        # that could act outside Still's mediated tools, may have changed
-        # state that no tool event records; it is never replayed blindly.
-        sources=work_source_records(self.store).get(previous['id'])
-        if isinstance(sources,list) and ({'owner-settings',ENGINE_UNMEDIATED}&set(sources)):
-            return False,msg('quickstart_service.retry_unmediated_action')
-        # AgentPackage tool ids may alias an Still write through trace.host_action; the one rule
-        # classifies each call by its host action (``record_effect``), never the public tool id.
-        if blocker=='effect':
-            return False,EFFECT_RETRY_REFUSAL
-        return True,None
+        return self.continuity.safe_retry(previous, current_work_id)
 
     def _settle_procedures(self, work_id, response, reached):
-        """#1486: commit the function libraries this Work proposed once it reached its outcome, and say so.
-
-        Act, then tell (#918): the owner reads what was saved under the reply and can have it
-        forgotten (``forget_record`` ``procedure:<id>``).  A failure here never fails the Work.
-        """
-        from .owner_replay import OwnerReplay, is_replay
-        if not reached or is_replay(self.store.job(work_id)):
-            # #1601: a replay saves nothing; its candidates are its own Work's and expire unsaved.
-            return response
-        held = []
-        try:
-            from .procedures import ProcedureLibrary
-            replay_on = self.owner_model.replay_on()
-            saved = ProcedureLibrary(self.store).settle(work_id, True, hold_skills=replay_on)
-            if replay_on:
-                # #1601: with replay on, an owner skill waits for the night's check on earlier requests.
-                held = OwnerReplay(self.store).hold_skills(work_id)
-        except Exception as exc:
-            LOG.warning('procedure settle failed work=%s kind=%s', work_id, type(exc).__name__)
-            return response
-        # Live 2026-10-14 (owner): no internal connection or function names, and no promise beyond "faster".
-        # #1600: an owner skill saved by the same settle is named, so the owner can switch it off or forget it.
-        from .owner_skills import saved_line
-        from .procedures import SKILL_PREFIX
-        lines = [saved_line(row) or msg('procedures.saved', count=len(row['functions'])) for row in saved]
-        lines += [msg('owner_skills.held', name=slot[len(SKILL_PREFIX):]) for slot in held]
-        return response.rstrip() + '\n\n' + '\n'.join(lines) if lines else response
+        return self.continuity._settle_procedures(work_id, response, reached)
 
     def _with_disclosures(self, work_id, response):
-        """``response`` followed by the Work's response-truth disclosures (``agent_runtime.work_disclosures``)."""
-        from .agent_runtime import work_disclosures
-        try:
-            with self.store.db() as db:
-                rows=[(row['tool'],row['status'],row['detail']) for row in
-                      db.execute('SELECT tool,status,detail FROM tool_events WHERE job_id=? ORDER BY id',(work_id,))]
-        except Exception:
-            return response
-        lines=[line for line in work_disclosures(rows) if line not in str(response or '')]
-        return '\n\n'.join(part for part in (str(response or '').strip(),'\n'.join(lines)) if part) if lines else response
+        return self.continuity._with_disclosures(work_id, response)
 
     def effect_call_names(self, events):
         """Names of the tool calls in recorded ``events`` that were not ``none`` (#1445 part 2).
@@ -3757,228 +3057,33 @@ class AgentService:
         return tuple(host)
 
     def canonical_retry_source(self, previous):
-        """Return the original Work request behind a retry chain.
-
-        The semantic DecisionEngine decides *that* the latest owner turn is a
-        retry. From there, following already-recorded Work relations is a
-        deterministic integrity operation, not another semantic judgment.
-        Each retry still links to the immediately previous Work for
-        attribution, while execution reuses the oldest canonical request so a
-        second "retry that" can never replay the first follow-up phrase.
-        """
-        current=previous
-        seen=set()
-        for _ in range(32):
-            work_id=current.get('id')
-            if not isinstance(work_id,str) or work_id in seen:
-                return None
-            seen.add(work_id)
-            if current.get('relation_kind')!='retry':
-                # #367: a request the owner forgot is never replayed by a retry.
-                return None if self.store.work_request_forgotten(work_id) else current
-            parent_id=current.get('related_job_id')
-            if not isinstance(parent_id,str):
-                return None
-            parent=self.store.job(parent_id)
-            if not parent:
-                return None
-            current=parent
-        return None
+        return self.continuity.canonical_retry_source(previous)
 
     def record_continuity(self, job_id, previous_id, relation, *, executed=False, reason=None, source_work_id=None, db=None,
                           link_kind=None):
-        """Link this Work to the previous one and record the continuity Evidence.
-
-        ``link_kind`` is the stored Work relation when it differs from the
-        recorded ``relation`` (#730: ``retry-refused-ran-current`` is stored
-        as a ``reference``, since the new message ran and nothing replayed).
-        """
-        detail={'relation':relation,'related_work_id':previous_id,'executed':bool(executed)}
-        if source_work_id and source_work_id!=previous_id:
-            detail['source_work_id']=source_work_id
-        if reason:detail['reason']=reason
-        if db is None:
-            with self.store.db() as conn:
-                conn.execute('BEGIN IMMEDIATE')
-                return self.record_continuity(job_id,previous_id,relation,executed=executed,reason=reason,
-                                              source_work_id=source_work_id,db=conn,link_kind=link_kind)
-        self.store.require_read_checkpoint_writer(db)
-        stored=link_kind or relation
-        self.store.link_work_relation(job_id,previous_id,stored,db=db)
-        db.execute('INSERT INTO tool_events(job_id,tool,status,detail,created) VALUES (?,?,?,?,?)',
-                   (job_id,'conversation_continuity','succeeded',json.dumps(detail,ensure_ascii=False),time.time()))
-        # #998: a correction or retry the continuity judgment linked is a typed miss of the earlier Work;
-        # one self-review of it joins this transaction (idempotent per Work, under the same pause switch).
-        if stored in (FOLLOWUP_CORRECTION,FOLLOWUP_RETRY):
-            om.enqueue_self_review(self.store,previous_id,stored,db=db)
+        return self.continuity.record_continuity(job_id, previous_id, relation, executed=executed, reason=reason, source_work_id=source_work_id, db=db, link_kind=link_kind)
 
     def cancel_focused_work(self, previous, connector_owner):
-        """Cancel only the focused Work through an existing safe boundary."""
-        work_id=previous['id']
-        if previous.get('status')=='awaiting_connection' and self.issuer_owner_id(previous)==connector_owner:
-            orchestrator=self.settings_orchestrator
-            with orchestrator._confirming:
-                drafts=[row for row in orchestrator._drafts().values() if isinstance(row,dict)
-                        and row.get('work_id')==work_id and row.get('continuation')
-                        and row.get('owner')==self.settings_owner(previous)]
-                if drafts:
-                    with self.store.db() as db:
-                        self.store.require_read_checkpoint_writer(db)
-                        changed=db.execute("UPDATE jobs SET status='cancelled',error=?,delivery='cancelled' "
-                                           f"WHERE id=? AND status IN {ws.sql_in(ws.QUEUED_CONNECTION)}",
-                                           (msg('quickstart_service.cancelled_followup'),work_id)).rowcount
-                    if changed:
-                        for row in drafts:
-                            if row['state']=='awaiting-confirmation':orchestrator.cancel(row['owner'],row['channel'],row['id'])
-                        self.update_task_card(self.store.job(work_id),'cancelled')
-                        return True,msg('quickstart_service.cancelled_settings')
-        if previous.get('status')=='awaiting_connection' and self.resume_index:
-            dropped=self.resume_index.supersede(owner_id=connector_owner,work_id=work_id)
-            if dropped:
-                cancelled=self.cancel_superseded_work(dropped,notify=False)
-                return bool(cancelled),msg('quickstart_service.cancelled_connection')
-        if previous.get('status')=='queued':
-            with self.store.db() as db:
-                self.store.require_read_checkpoint_writer(db)
-                changed=db.execute("UPDATE jobs SET status='cancelled',error=?,delivery='cancelled' WHERE id=? AND status='queued'",
-                                   (msg('quickstart_service.cancelled_followup'),work_id)).rowcount
-            if changed:
-                if self.context_observations.cancel_work_requests(work_id):self.store.remove_telegram_photo(work_id)
-                self.update_task_card(self.store.job(work_id),'cancelled')
-                self._clear_queued_presence(self.store.job(work_id))
-                return True,msg('quickstart_service.cancelled_request')
-        if not ws.is_active(previous.get('status')) and self.context_observations.cancel_work_requests(work_id):
-            # #774: a finished Work that asked for a location continues only on its
-            # answer; cancelling it withdraws the request, so the answer continues nothing.
-            self.store.remove_telegram_photo(work_id)
-            return True,msg('quickstart_service.cancelled_location')
-        return False,msg('service.the_previous_request_is_already_running')
+        return self.continuity.cancel_focused_work(previous, connector_owner)
 
     def can_preview(self, job):
-        """#407: whether this Work's first plan may write a preview the owner reads before it runs.
-
-        Only a Work from the paired Telegram chat the owner is reading; a
-        scheduled preparation run speaks only through its own notice.
-        """
-        return answerable_work(job) and not prep.preparation_of(job.get('request_key'))
+        return self.continuity.can_preview(job)
 
     def show_plan_preview(self, job, orchestration, attempt):
-        """Send the first plan's preview once, before the worker starts (#407).
-
-        The owner reads what was understood, how it will be handled and the
-        steps, as one durable message they can answer to correct it.  Best
-        effort: a failed send never fails or delays the Work, and the worker
-        is then not told a preview was shown.  The row is the transcript's
-        (``delivery_projection='preview'``), never the Work's reply.
-        """
-        preview=getattr(attempt,'preview',None)
-        if not preview or attempt.number!=1 or orchestration is None:return False
-        cfg=self.store.config('telegram',{})
-        if (not cfg.get('enabled') or not self.can_preview(job) or job.get('chat_id')!=cfg.get('user_id')):return False
-        # Pilot boundary 1: a stored secret never reaches the chat or the transcript.
-        text=self._redact_known_secrets(preview_text(preview))
-        try:
-            reply_to=self.telegram_turns.source(job['id'])
-            with self.store.db() as db:
-                self.store.require_read_checkpoint_writer(db)
-            self.telegram.send_message(job['chat_id'],ai_text(text),reply_to=reply_to)
-            with self.store.db() as db:
-                self.store.require_read_checkpoint_writer(db)
-                db.execute('INSERT INTO messages(role,content,channel,created,workspace_id,job_id,delivery_projection) VALUES (?,?,?,?,?,?,?)',
-                           ('assistant',text,job['channel'],time.time(),job.get('workspace_id'),job['id'],PREVIEW_PROJECTION))
-        except LedgerSuperseded:
-            return False
-        except Exception as exc:  # presentation never fails or delays the Work
-            LOG.info('plan preview not sent job=%s kind=%s',job['id'],type(exc).__name__)
-            return False
-        orchestration.preview_shown(attempt,text)
-        return True
+        return self.continuity.show_plan_preview(job, orchestration, attempt)
 
     #: #407: the most interim messages one Work may send the owner before its reply.
     OWNER_UPDATES_PER_WORK=3
 
     def owner_updater(self, job):
-        """The ``tell_owner`` handler bound to one Work (#407), or None (the tool is not offered).
-
-        Only a Work that showed the owner a plan preview: the owner was told
-        it would take a while, so the worker may speak up while it works, as a
-        message in the conversation rather than a changing status line.  At
-        most ``OWNER_UPDATES_PER_WORK``; a failed send is a typed refusal the
-        worker reads, and the Work goes on.
-        """
-        if not self.can_preview(job) or not self.store.shown_preview(job['id']):
-            return None
-        def tell(text):
-            with self.store.db() as db:
-                self.store.require_read_checkpoint_writer(db)
-                sent=db.execute("SELECT COUNT(*) AS n FROM messages WHERE job_id=? AND delivery_projection=?",
-                                (job['id'],UPDATE_PROJECTION)).fetchone()['n']
-                if sent>=self.OWNER_UPDATES_PER_WORK:
-                    raise ToolError('이번 요청에서는 이미 충분히 알렸어요. 남은 내용은 답에 담아 주세요.','owner_update_limit')
-                cfg=self.store.config('telegram',{},db=db)
-                if not cfg.get('enabled') or job.get('chat_id')!=cfg.get('user_id'):
-                    raise ToolError('지금은 대화로 메시지를 보낼 수 없어요. 답에 담아 주세요.','owner_update_unavailable')
-            # Pilot boundary 1: a stored secret never reaches the chat or the transcript.
-            text=self._redact_known_secrets(text)
-            try:
-                self.telegram.send_message(job['chat_id'],ai_text(text))
-            except ProviderError:
-                raise ToolError('메시지를 보내지 못했어요. 답에 담아 주세요.','owner_update_not_sent') from None
-            with self.store.db() as db:
-                self.store.require_read_checkpoint_writer(db)
-                db.execute('INSERT INTO messages(role,content,channel,created,workspace_id,job_id,delivery_projection) VALUES (?,?,?,?,?,?,?)',
-                           ('assistant',text,job['channel'],time.time(),job.get('workspace_id'),job['id'],UPDATE_PROJECTION))
-            return True
-        return tell
+        return self.continuity.owner_updater(job)
 
     def plan_asked_location(self, job, attempt, claimed_at, route=None):
-        """Ask for the owner's current position the plan judged missing, and end this Work (#1293).
-
-        The same ``ask_location`` the worker has (#774), sent before any worker
-        starts: the owner's answer queues the continuation that runs the request
-        with the position (``continue_located_work``), so a worker run now could
-        only ask the same question.  The question is this Work's reply, already
-        in the chat, so nothing more is delivered.  False when it could not be
-        asked; the planned worker then runs as before and keeps the tool.
-        """
-        ask=self.location_requester(job,route)
-        if ask is None:
-            return False
-        try:
-            ask(attempt.ask_location,attempt.location_button or None)
-        except ToolError as exc:
-            LOG.info('plan location request not sent job=%s code=%s',job['id'],getattr(exc,'code',None))
-            return False
-        question=self._redact_known_secrets(attempt.ask_location)
-        with self.store.db() as db:
-            self.store.require_read_checkpoint_writer(db)
-            db.execute('INSERT INTO tool_events(job_id,tool,status,detail,created) VALUES (?,?,?,?,?)',
-                       (job['id'],'ask_location','succeeded',
-                        json.dumps({'scope':'orchestrator','evidence':{'requested':True,'channel':'telegram'}}),time.time()))
-            db.execute('INSERT INTO messages(role,content,channel,created,workspace_id,job_id) VALUES (?,?,?,?,?,?)',
-                       ('assistant',question,job['channel'],time.time(),job.get('workspace_id'),job['id']))
-            db.execute("UPDATE jobs SET status='succeeded',response=?,error=NULL,provider='builtin',model='orchestration',"
-                       "delivery='none' WHERE id=?",(question,job['id']))
-            self.record_stage(job['id'],'finished',claimed_at,db=db,terminal=True,
-                              total_ms=int((time.time()-(job.get('created') or claimed_at))*1000))
-        self.update_task_card(job,'succeeded')
-        # The owner's answer is awaited: 👀 is cleared as for any reply awaiting the owner (#835).
-        with self.lock:
-            self._present_outcome(self.store.job(job['id']) or job,delivered=True,blocked=False,awaiting_owner=True)
-            self.presence.pop(job['id'],None)
-        return True
+        return self.continuity.plan_asked_location(job, attempt, claimed_at, route)
 
     def complete_continuity_turn(self, job, response):
         # Still-authored continuity text read from no private store (#605).
-        self.record_work_sources(job['id'],{OWNER_CONVERSATION})
-        with self.store.db() as db:
-            self.store.require_read_checkpoint_writer(db)
-            db.execute('INSERT INTO messages(role,content,channel,created,workspace_id,job_id,delivery_projection) VALUES (?,?,?,?,?,?,?)',
-                       ('assistant',response,job['channel'],time.time(),job.get('workspace_id'),job['id'],'system'))
-            db.execute("UPDATE jobs SET status='succeeded',response=?,error=NULL,provider='builtin',model='continuity',delivery=? WHERE id=?",
-                       (response,'pending' if job['chat_id'] else 'none',job['id']))
-        self.update_task_card(job,'succeeded')
-        return True
+        return self.continuity.complete_continuity_turn(job, response)
 
     @staticmethod
     def settings_response(result):
@@ -6064,6 +5169,9 @@ class AgentService:
         # #671: a preparation's run is judged as this run, not as the schedule Still itself keeps.
         if prep.preparation_of(job.get('request_key')) and job.get('model')!='preparation':
             request=str(self.effect_mandate(job,request) or '')+'\n\n'+self.preparation_run_fact(job)
+            # #1667: a line row's run is judged against the task the owner gave the line, not its check alone.
+            task=self.preparations_service.line_task_fact(job)
+            if task:request+='\n'+task
         read_snapshot = self.read_checkpoint_snapshot(job['id'])
         # #1469: the plan reads the skill catalogue the worker is offered (ids and descriptions only), so its
         # lens can name a fitting method; the early plan and the Work's own plan read the same one.
@@ -6879,40 +5987,14 @@ class AgentService:
                 return f'http://{LOCAL_ADDRESS_HOST}:{parts.port}/'
         return ''
 
+    @cached_property
+    def work_presence(self):
+        """Owner-facing presence of running Work over this service's existing state (#21, #1646)."""
+        from .work_presence import WorkPresence
+        return WorkPresence(self)
+
     def acknowledge_long_work(self, now=None):
-        """Acknowledge Work the owner is waiting on, with the smallest native surface.
-
-        Short Work answers in a single bubble. Running Work and queued owner
-        Work get the surface's standard waiting state (`present_waiting_work`,
-        #581, #970 D6), never a processing card. The owner
-        withdraws a queued Work in words (`cancel_focused_work`) or with
-        Telegram's native Stop (`ingest_stop`).  Runs on its own thread, so
-        a blocking model call cannot suppress it.  Returns the ids of queued
-        Work that got its 👀 on this call.
-
-        #212: per paired conversation surface; what is shown follows the
-        surface's declared capabilities (``conversation_surface``).
-        """
-        paired=[(surface,surface.pairing()) for surface in self.surfaces]
-        paired=[(surface,pairing) for surface,pairing in paired if pairing is not None]
-        if not paired:return []
-        acknowledged=[]
-        for surface,pairing in paired:
-            with self.store.db() as db:
-                rows=db.execute("SELECT id,message FROM jobs WHERE channel=? AND chat_id=? AND status='queued' ORDER BY created",
-                                (pairing.channel,pairing.owner)).fetchall()
-            for row in rows:
-                if not self.is_natural_language(row['message']):continue
-                # Under the lock terminal delivery holds while sending, so the
-                # reaction can never land after a concurrent worker's answer.
-                with self.lock:
-                    job=self.store.job(row['id'])
-                    if not job or job['status']!='queued' or not surface.owns(job):continue
-                    state=self.presence.setdefault(job['id'],WaitState())
-                    if self._react_received(job,state):
-                        acknowledged.append(job['id'])
-        self.present_waiting_work(now=now)
-        return acknowledged
+        return self.work_presence.acknowledge_long_work(now)
 
     # --- PRESENCE-TG-01 / #581: native conversation presence --------------------
     #
@@ -6929,319 +6011,49 @@ class AgentService:
         return tuple(getattr(self, name+'_surface') for name in SURFACE_NAMES)
 
     def surface_of(self, job):
-        """The conversation surface whose current paired conversation ``job`` came from, or None."""
-        return next((surface for surface in self.surfaces if surface.owns(job)),None)
+        return self.work_presence.surface_of(job)
 
     def _presence_anchor(self, job):
-        """``(surface, message)``: the surface holding the owner's message this Work answers, or ``(None, None)``."""
-        for surface in self.surfaces:
-            source=surface.source_message(job['id'])
-            if source is not None:return surface,source
-        return None,None
+        return self.work_presence._presence_anchor(job)
 
     def _surface_work(self, job):
-        """Whether ``job`` came from a conversation surface's current paired conversation (#213: any surface)."""
-        return self.surface_of(job) is not None
+        return self.work_presence._surface_work(job)
 
     def _presence_call(self, surface, action, *args):
-        """One best-effort presence call through ``surface`` (``conversation_surface.PRESENCE_*``); True when shown."""
-        return surface.present(action,*args)[0]
+        return self.work_presence._presence_call(surface, action, *args)
 
     def present_turn(self, job):
-        """React to the owner's message when its Work starts (#835, #858).
-
-        Every natural-language owner turn gets 👀 at once, with nothing read
-        from its words.  Then, once per run and off the worker thread (#969:
-        the Work never waits for it), the owner's Judgment AI chooses the
-        emoji that fits the message (`ConversationJudgments.turn_reaction`,
-        `RECEIVED_CANDIDATES`) and it replaces the 👀; an unavailable or
-        unconfident judgment keeps 👀.  At delivery, the outcome truth gate
-        decides whether a closing judgment is allowed; other terminal
-        outcomes clear the reaction, and parked work keeps it.
-        `present_waiting_work` usually shows the 👀 first, as soon as the
-        Work runs; this call is idempotent with that.
-        """
-        surface=self.surface_of(job)
-        if surface is None or not surface.capabilities.reactions or not self.is_natural_language(job.get('message')):return
-        state=self.presence.setdefault(job['id'],WaitState())
-        self._react_received(job,state)
-        if state.reaction is None or state.reaction_asked:return
-        state.reaction_asked=True
-        self._spawn_turn_reaction(job,state)
+        return self.work_presence.present_turn(job)
 
     def _spawn_turn_reaction(self, job, state):
-        """Judge the chosen start emoji off the worker, so the Work never waits for it (#969).
-
-        The judgment is linked to this Work on its own thread (#826 audit);
-        `_react_chosen` keeps every guard, so a late choice is dropped once
-        the Work has ended or shown a progress stage.  A seam that cannot
-        start a thread judges in line, as before.
-        """
-        work_id=job['id']
-        budget=self.inherited_work_budget(work_id,presentation=True)
-
-        def judge_and_apply():
-            with self.work_decision_scope(work_id,budget):
-                try:self._react_chosen(job,state)
-                except Exception as exc:  # presentation only
-                    LOG.info('telegram turn reaction skipped: %s',type(exc).__name__)
-
-        context=copy_read_checkpoint_context()
-        target=lambda:context.run(judge_and_apply)
-        try:self.turn_reaction_spawn(target)
-        except Exception as exc:
-            LOG.info('telegram turn reaction dispatch runs in line: %s',type(exc).__name__)
-            target()
+        return self.work_presence._spawn_turn_reaction(job, state)
 
     def _react_chosen(self, job, state):
-        """Replace the 👀 by the Judgment AI's choice for this message (#858, #969).
-
-        The judgment runs on its own thread, outside the lock (it may take a
-        model round trip); the send is under `self.lock` and only while the
-        Work is still running with its presence state, so it can never
-        follow the outcome reaction of a Work that finished meanwhile.
-        Best-effort like every presence call.
-        """
-        try:
-            emoji=self.decision_judge.turn_reaction(job.get('message'),RECEIVED_CANDIDATES)
-        except Exception as exc:  # presentation only
-            LOG.info('telegram turn reaction judgment skipped: %s',type(exc).__name__)
-            return
-        if not emoji or emoji==state.reaction or emoji not in RECEIVED_CANDIDATES:return
-        with self.lock:
-            current=self.store.job(job['id'])
-            if not current or current['status']!='running' or self.presence.get(job['id']) is not state:return
-            surface,source=self._presence_anchor(job)
-            if surface is None or not surface.capabilities.reactions:return
-            with self.store.db() as db:
-                self.store.require_read_checkpoint_writer(db)
-            if self._presence_call(surface,PRESENCE_REACT,job['chat_id'],source,emoji):
-                state.reaction=emoji
+        return self.work_presence._react_chosen(job, state)
 
     def _react_received(self, job, state):
-        """Set 👀 once per Work run; True when a surface call was made.
-
-        A resumed Work (it already answered once, for example with parked
-        connection guidance) keeps the 👀 it still has.  A surface without
-        reactions shows none (#212).
-        """
-        if state.reacted:return False
-        state.reacted=True
-        if self._answered_before(job['id']):return False
-        surface,source=self._presence_anchor(job)
-        if surface is None or not surface.capabilities.reactions:return False
-        if self._presence_call(surface,PRESENCE_REACT,job['chat_id'],source,RECEIVED_REACTION):
-            state.reaction=RECEIVED_REACTION
-        return True
+        return self.work_presence._react_received(job, state)
 
     def _clear_queued_presence(self, job):
-        """A queued Work was cancelled: take its 👀 off the owner's message and forget its state (#958).
-
-        Queued Work has no delivery turn, so the outcome path that clears the
-        reaction for a cancelled Work (`_present_outcome`) never runs for it.
-        Best-effort like every presence call; the cancellation is already
-        durable.
-        """
-        if not job:return
-        state=self.presence.pop(job['id'],None)
-        if state is None or state.reaction is None:return
-        surface,source=self._presence_anchor(job)
-        if surface is not None and surface.capabilities.reactions:
-            self._presence_call(surface,PRESENCE_REACT,job['chat_id'],source,CLEAR_REACTION)
+        return self.work_presence._clear_queued_presence(job)
 
     def _present_outcome(self, job, *, delivered, blocked, awaiting_owner=False):
-        """Replace 👀 by the outcome reaction, after the answer was sent (#835).
-
-        Called by `deliver_one` under `self.lock` once the Work's outcome is
-        decided and its one reply was sent (or its delivery became unknown).
-        The deterministic truth gate (`outcome_reaction`) allows the Judgment AI
-        to choose a closing emoji only for `succeeded` with a delivered,
-        non-blocked reply and nothing left for the owner to approve
-        (``awaiting_owner``: pending memory candidates; a pending approval
-        prompt; a draft awaiting approval in the events). Otherwise the
-        reaction is removed. A non-terminal (parked) Work keeps its reaction.
-        The closing decision is attributed to this Work for the #826
-        information-use audit.
-        Best-effort like every presence call: a failure here never changes
-        Work or its delivery.
-        """
-        try:
-            if not self.is_natural_language(job.get('message')):return
-            surface,source=self._presence_anchor(job)
-            if surface is None or not surface.capabilities.reactions:return
-            awaiting_owner=awaiting_owner or any(
-                row['kind'] in self.APPROVAL_NOTIFICATIONS and row['state'] in ('queued','sent')
-                for row in self.store.task_notifications(job['id']))
-            emoji=outcome_reaction(job.get('status'),self.store.task_events(job['id']),delivered=delivered,
-                                   blocked=blocked,awaiting_owner=awaiting_owner)
-            state=self.presence.get(job['id'])
-            if emoji in DONE_REACTIONS:
-                # #858: only when the truth rule already allows a closing emoji,
-                # the Judgment AI chooses which; unavailable keeps 👌 / ✍.
-                # #826: delivery happens outside run_one's Work context, so
-                # attribute this decision audit row to the source Work here.
-                with self.work_decision_scope(job['id'],self.inherited_work_budget(job['id'],presentation=True)):
-                    try:
-                        chosen=self.decision_judge.closing_reaction(job.get('message'),CLOSING_CANDIDATES,
-                                                                  wrote=emoji==WROTE_REACTION)
-                    except Exception as exc:
-                        # A failed optional judgment keeps the truth-gated,
-                        # deterministic completion reaction.
-                        LOG.info('telegram closing reaction judgment skipped: %s',type(exc).__name__)
-                        chosen=None
-                if chosen in CLOSING_CANDIDATES:emoji=chosen
-            if state is not None and emoji==state.reaction:
-                emoji=None
-        except Exception as exc:  # presentation only
-            LOG.info('telegram presence outcome reaction skipped: %s',type(exc).__name__)
-            return
-        if emoji is not None:
-            if self._presence_call(surface,PRESENCE_REACT,job['chat_id'],source,emoji) and state is not None:
-                state.reaction=emoji
+        return self.work_presence._present_outcome(job, delivered=delivered, blocked=blocked, awaiting_owner=awaiting_owner)
 
     def present_waiting_work(self, now=None):
-        """Show 👀, `typing…` and a Stop-able draft; /dev adds the worker (#477).
-
-        #212: each part only where the surface declares it (``reactions``,
-        ``typing``, ``live_drafts``, ``wait_status``); a one-line status uses
-        the same lock and observed step redaction, independently of drafts. Without drafts the wait shows `typing…`.
-
-        The surface is chosen from elapsed time only (`PresenceTiming`); no
-        sleep is ever added.  `typing…` is refreshed every
-        `chat_action_refresh` for as long as the Work runs, a draft shown or
-        not (#835).  The draft advances its dots every `dots_refresh`.  The
-        re-check and the send happen under `self.lock`, the lock terminal
-        delivery holds while sending, so a stale `typing…` or draft can never
-        follow the final answer.  That is deliberate: releasing the lock for
-        the call would let a draft land after the answer and show the dots for
-        up to 30 s.  The cost is bounded by TELEGRAM_PRESENCE_TIMEOUT (4 s)
-        per call, and at most one presence call is made per Work per tick: a
-        due draft edit first, a due `typing…` on the next tick (a tick is
-        0.25 s, a draft edit at most one per 1.5 s).
-
-        No explicit draft clear is needed: per the Bot API `sendMessageDraft`
-        docs the draft disappears when the bot sends a message (and after a
-        short time), and the final answer is that message.
-        """
-        now=time.time() if now is None else now
-        shown=[]
-        timing=self.presence_timing
-        for conversation in self.surfaces:
-            pairing=conversation.pairing()
-            if pairing is None:continue
-            capabilities=conversation.capabilities
-            with self.store.db() as db:
-                rows=db.execute("SELECT id,message FROM jobs WHERE channel=? AND chat_id=? "
-                                "AND (status='running' OR (status='queued' AND owner_typed=1)) ORDER BY created",
-                                (pairing.channel,pairing.owner)).fetchall()
-            for row in rows:
-                if not self.is_natural_language(row['message']):continue
-                with self.lock:
-                    job=self.store.job(row['id'])
-                    if not job or not ws.is_active(job['status']) or not conversation.owns(job):continue
-                    state=self.presence.setdefault(job['id'],WaitState())
-                    if state.stopped:continue
-                    # #835: 👀 as soon as the Work runs, before its first decision.
-                    if self._react_received(job,state):continue
-                with self.lock:
-                    job=self.store.job(row['id'])
-                    if not job or not ws.is_active(job['status']) or not conversation.owns(job):continue
-                    state=self.presence.get(job['id'])
-                    if state is None or state.stopped:continue
-                    if capabilities.wait_status:
-                        # #477: no words of Still's own; '' is the surface's standard loading state.
-                        if conversation.show_wait_status(job,state,self._draft_step_text(job,state),now):
-                            shown.append((job['id'],'wait_status'))
-                        continue
-                    surface=timing.wait_surface(now-job['created'],
-                                                draft_available=capabilities.live_drafts and not state.draft_failed)
-                    if surface not in (WAIT_CHAT_ACTION,WAIT_DRAFT):continue
-                    if surface==WAIT_DRAFT:
-                        # #477: approval waits suppress the draft; /dev gates the worker line.
-                        line=self._draft_step_text(job,state)
-                        if line is None:
-                            continue  # a payment/approval step: the approval prompt is the only surface
-                        if state.draft_at is None or now-state.draft_at>=timing.dots_refresh:
-                            text=draft_frame(line,state.dots_frame)
-                            # #978: the same text again only to outlive the draft preview; a re-send
-                            # restarts the client's reveal of the text.  #518: a message the Work sent
-                            # ended the draft; it comes back at once, below that message.
-                            said=self.store.interim_count(job['id'])
-                            if text!=state.draft_text or now-state.draft_at>=timing.draft_keepalive or said!=state.said:
-                                state.said=said
-                                if conversation.show_draft(job,state,text):
-                                    state.draft_at=now
-                                    state.draft_text=None if state.rich_draft_retry else text
-                                    state.dots_frame+=1
-                                    state.shown.add(WAIT_DRAFT)
-                                    shown.append((job['id'],WAIT_DRAFT))
-                                    continue
-                                # Unsupported/rejected draft: fall back to typing for this Work.
-                                state.draft_failed=True
-                    if not capabilities.typing:continue
-                    if state.chat_action_at is None or now-state.chat_action_at>=timing.chat_action_refresh:
-                        state.chat_action_at=now
-                        if self._presence_call(conversation,PRESENCE_TYPING,job['chat_id']):
-                            state.shown.add(WAIT_CHAT_ACTION)
-                            shown.append((job['id'],WAIT_CHAT_ACTION))
-        return shown
+        return self.work_presence.present_waiting_work(now)
 
     #: Notification kinds whose prompt is the Work's only surface while pending (#718).
     APPROVAL_NOTIFICATIONS=('context_approval_needed','browser_approval_needed')
 
     def _draft_step_text(self, job, state):
-        """The launched worker in /dev mode, otherwise the first plan's wait line if present.
-
-        None during approval/payment waits: the prompt is the only surface.
-        Worker Evidence is recorded independently of this presentation gate.
-        """
-        if any(row['kind'] in self.APPROVAL_NOTIFICATIONS and row['state'] in ('queued','sent')
-               for row in self.store.task_notifications(job['id'])):
-            return None
-        _text,approval=draft_step(self.store.task_events(job['id']),self.live_steps.get(job['id']))
-        if approval:return None
-        if not self.developer_mode():
-            line=self.live_acknowledgements.get(job['id'])
-            return ai_text(line) if line else NO_STEP_LINE
-        # #458/#477: with /dev on, the bubble names the launched worker, never a per-tool step.
-        line=self.live_workers.get(job['id']) or NO_STEP_LINE
-        # #460: the worker's sub-agents at work, by the description it gave them.
-        agents=list((self.live_agents.get(job['id']) or {}).values())
-        return f"{line} › {', '.join(agents[:2])}" if line and agents else line
+        return self.work_presence._draft_step_text(job, state)
 
     def _observe_cli_step(self, job_id, step):
-        """Keep the CLI's own streamed step for Work status (#445); presentation only.
-
-        The query is redacted exactly as the durable event later records it
-        (`record_cli_native_searches`) and bounded like any step target.  A
-        completion closes only the step it names.
-        """
-        if not isinstance(step,dict):return
-        if step.get('state') in ('agent_running','agent_done'):
-            self._observe_sub_agent(job_id,step)
-            return
-        if step.get('state')=='running':
-            # #819: redacted once, by ``progress_step`` (which also bounds it).
-            query=str(step.get('query') or '')[:2000]
-            self.live_steps[job_id]={'at':time.time(),'running':True,'id':step.get('id'),
-                                     'step':progress_step('web_search',{'query':query} if query.strip() else {},None,self._redact_provenance)}
-        else:
-            live=self.live_steps.get(job_id)
-            if live and live.get('running') and live.get('id')==step.get('id'):
-                self.live_steps[job_id]={**live,'at':time.time(),'running':False}
+        return self.work_presence._observe_cli_step(job_id, step)
 
     def _observe_sub_agent(self, job_id, step):
-        """The worker's sub-agents running now, by the description it gave each (#460); presentation only.
-
-        Redacted like any Work text; a description that would keep a masking mark is not shown.
-        """
-        agents=self.live_agents.setdefault(job_id,{})
-        if step.get('state')=='agent_done':
-            agents.pop(step.get('id'),None)
-            return
-        try:text=' '.join(self.scrub_work_text(job_id,str(step.get('description') or '')).split())
-        except Exception:return  # never show a line that could not be redacted
-        if text and not masked_step(text):agents[step.get('id')]=text[:60]
+        return self.work_presence._observe_sub_agent(job_id, step)
 
     STOP_CANCELLED_TEXT=msg('service.stopped_this_request_didn_t_run')
     # #606 T1: a running Work checks Stop before its next model turn or tool
@@ -7252,35 +6064,10 @@ class AgentService:
         return self.telegram_surface.ingest_stop(stopped, generation)
 
     def reply_anchor(self, job):
-        """The owner message to anchor this reply to, when it clarifies anything.
-
-        A reply that directly follows its request needs no quote.  It is
-        anchored when the turn did not simply succeed (failure/recovery),
-        when a card or draft sat in between, or when the owner has already
-        sent a newer message.
-        """
-        source=self.telegram_turns.source(job['id'])
-        if not isinstance(source,int):return None
-        state=self.presence.get(job['id'])
-        retried_from_control=str(job.get('request_key') or '').startswith('tgr:')
-        if (job.get('status')!='succeeded' or retried_from_control or self.store.task_card(job['id'])
-                or (state and WAIT_DRAFT in state.shown)):
-            return source
-        with self.store.db() as db:
-            newer=db.execute('SELECT 1 FROM jobs WHERE channel=? AND chat_id=? AND created>? AND id!=? LIMIT 1',
-                             (job['channel'],job['chat_id'],job['created'],job['id'])).fetchone()
-        return source if newer else None
+        return self.work_presence.reply_anchor(job)
 
     def reply_controls(self, job, blocked):
-        """Bounded recovery controls for a reply that did not simply succeed."""
-        status=job.get('status')
-        # Owner direction 2026-09-30: no 상세 button.  It read an in-memory turn
-        # record, so after a restart it did nothing; the reply itself says what happened.
-        if ws.ended_abnormally(status,self.unresumed_owner_wait(job.get('id'))) and not blocked:
-            allowed,_reason=self.safe_retry(job)
-            return (CONTROL_RETRY,) if allowed else ()
-        # Never a retry for an unknown effect: the owner checks first.
-        return ()
+        return self.work_presence.reply_controls(job, blocked)
 
     def _consume_control(self, chat_id, message_id, markup):
         return self.telegram_surface.consume_control(chat_id, message_id, markup)
@@ -9956,333 +8743,41 @@ class AgentService:
     def ingest_reaction(self, reaction, generation):
         return self.telegram_surface.ingest_reaction(reaction, generation)
 
+    @cached_property
+    def steer_service(self):
+        """Steer judgments and side answers over this service's existing state (#21, #1646)."""
+        from .steer_service import SteerService
+        return SteerService(self)
+
     def consider_steer(self, task_id, text):
-        """Judge steer/beside/wait off the poll thread, reserving the message (#970 D6)."""
-        # ``current_work_id`` is per thread (#826) and this runs on the poll thread, so the
-        # running Work is read from the store.  #970: several Works may run, each in its own
-        # lane; a command Still answers itself is never steered, nor steered into (D2a).
-        job=self.store.job(task_id)
-        if not job or job.get('owner_typed')!=1:return False
-        if self.intent_classifier.has_local_candidate(job.get('message')):return False
-        commands=self.lane_work_ids(LANE_COMMAND)
-        with self.store.db() as db:
-            db.execute('BEGIN IMMEDIATE')
-            current=db.execute("SELECT status FROM jobs WHERE id=?",(task_id,)).fetchone()
-            if not current or current['status']!='queued':return False
-            rows=db.execute("SELECT id FROM jobs WHERE status='running' AND chat_id IS ? AND channel=? AND id!=? ORDER BY created DESC",
-                            (job.get('chat_id'),job.get('channel'),task_id)).fetchall()
-            running=[row['id'] for row in rows if row['id'] not in commands][:self.work_lanes]
-            if not running:return False
-            with self.side_answer_lock:
-                if task_id in self.steer_messages:return False
-                self.steer_messages.add(task_id)
-            # #308 S1: each running Work's finish guard waits (bounded) for this judgment.
-            with self.steer_judged:
-                for work_id in running:self.steer_judging[work_id]+=1
-        def judge():
-            try:self.judge_steer(running if self.work_lanes>1 else running[0],task_id,text)
-            finally:
-                with self.side_answer_lock:self.steer_messages.discard(task_id)
-                for work_id in running:self._steer_judgment_done(work_id)
-        try:self.steer_spawn(judge)
-        except Exception:
-            with self.side_answer_lock:self.steer_messages.discard(task_id)
-            for work_id in running:self._steer_judgment_done(work_id)
-            raise
-        return True
+        return self.steer_service.consider_steer(task_id, text)
 
     def _steer_judgment_done(self, running_id):
-        with self.steer_judged:
-            self.steer_judging[running_id]-=1
-            if self.steer_judging[running_id]<=0:del self.steer_judging[running_id]
-            self.steer_judged.notify_all()
+        return self.steer_service._steer_judgment_done(running_id)
 
     def judge_steer(self, running_id, task_id, text):
-        try:
-            if isinstance(running_id,list):
-                running=[job for work_id in running_id if (job:=self.store.job(work_id)) and job['status']=='running']
-                if not running:return False
-                judged=self.decision_judge.steers_running_work([
-                    {'id':job['id'],'message':job['message'],'shown_plan':self.store.shown_preview(job['id'])}
-                    for job in running],text)
-                if judged.outcome=='beside':
-                    with self.store.db() as db:
-                        db.execute('BEGIN IMMEDIATE')
-                        source=db.execute('SELECT status,owner_typed FROM jobs WHERE id=?',(task_id,)).fetchone()
-                        if not source or source['status']!='queued' or source['owner_typed']!=1:return False
-                        db.execute('INSERT INTO tool_events(job_id,tool,status,detail,created) VALUES (?,?,?,?,?)',
-                                   (task_id,STEER_EVENT,'beside','{}',time.time()))
-                    return True
-                if judged.outcome!='steer' or judged.value not in {job['id'] for job in running}:return False
-                running_id=judged.value
-            else:
-                job=self.store.job(running_id)
-                if not job or job.get('status')!='running':return False
-                judged=self.decision_judge.steers_running_work(job.get('message') or '',text,
-                                                               shown_plan=self.store.shown_preview(running_id))
-                if judged.outcome==JUDGMENT_NO:
-                    return self.start_side_answer(job,task_id)
-                if judged.outcome!=JUDGMENT_YES:return False
-            with self.store.db() as db:
-                db.execute('BEGIN IMMEDIATE')
-                # #308 S1: read under the write lock the finish guard closes with, so a steer is
-                # either seen by the guard or refused and run as its own Work, never lost.
-                if running_id in self.steer_closed:
-                    # #308 S4: judged to steer it, but its reply was already decided.
-                    db.execute('INSERT INTO tool_events(job_id,tool,status,detail,created) VALUES (?,?,?,?,?)',
-                               (task_id,STEER_EVENT,STEER_NOT_APPLIED,json.dumps({'reason':'finished'}),time.time()))
-                    return False
-                if not self.store.add_steer(running_id,task_id,text,db=db):return False
-                db.execute('INSERT INTO tool_events(job_id,tool,status,detail,created) VALUES (?,?,?,?,?)',
-                           (running_id,STEER_EVENT,'received',json.dumps({'source_work_id':task_id}),time.time()))
-            LOG.info('owner steer recorded work=%s source=%s',running_id,task_id)
-            return True
-        except Exception as exc:
-            LOG.warning('owner steer judgment failed (%s)',type(exc).__name__)
-            return False
+        return self.steer_service.judge_steer(running_id, task_id, text)
 
     def start_side_answer(self, running, task_id):
-        """Reserve one queued, independent owner turn on the single-lane rollback path."""
-        if self.work_lanes!=1:return False
-        # Lock order matches claim: SQLite first, then the in-memory reservation.
-        with self.store.db() as db:
-            db.execute('BEGIN IMMEDIATE')
-            row=db.execute('SELECT * FROM jobs WHERE id=?',(task_id,)).fetchone()
-            job=dict(row) if row else None
-            if (not job or job['status']!='queued' or job.get('owner_typed')!=1
-                    or self.store.telegram_photo_file_ids(task_id)
-                    or self.intent_classifier.explicit(job['message']) is not None
-                    or continuation_request(job.get('request_key')) is not None):return False
-            try:
-                if len(WorkLedger.request_chain(db,task_id))!=1:return False
-            except ValueError:return False
-            photo_record=self.store.turn_provenance(task_id) or {}
-            if photo_record.get('telegram_photo_attached') or photo_record.get('photo_inputs') or photo_record.get('photo_input'):return False
-            if self.owner_acts.open_items(job):return False
-            with self.side_answer_lock:
-                if self.side_answer_flight:return False
-                self.side_answer_flight.add(task_id)
-        try:
-            # A separate spawn lets the running Work's finish guard stop waiting
-            # for the steer judgment as soon as it has answered no.
-            self.steer_spawn(lambda:self._side_answer(running,job))
-        except Exception:
-            with self.side_answer_lock:self.side_answer_flight.discard(task_id)
-            raise
-        return True
+        return self.steer_service.start_side_answer(running, task_id)
 
     def _document_history_rows(self, rows, config, subscription, document_jobs):
-        """The earlier rows the side lane is shown, as a worker is: all of them, on every route (#820).
-
-        Earlier document Works stay in the history: the configured model reads the
-        owner's documents without a separate sharing consent.  Only the Judgment AI's
-        plan call leaves their excerpts out (``planner_history``, #826).
-        """
-        return list(rows)
+        return self.steer_service._document_history_rows(rows, config, subscription, document_jobs)
 
     def _side_answer_event(self, task_id, status, db=None):
-        if db is None:
-            with self.store.db() as conn:return self._side_answer_event(task_id,status,conn)
-        db.execute('INSERT INTO tool_events(job_id,tool,status,detail,created) VALUES (?,?,?,?,?)',
-                   (task_id,'side_answer',status,'{}',time.time()))
+        return self.steer_service._side_answer_event(task_id, status, db)
 
     def _side_answer(self, running, job):
-        """One tool-less Main AI call and a queued-only atomic reply commit (#17).
-
-        No owner-item settlement, capabilities, upkeep or worker phases.
-        Only the voice preference from Memory accompanies the conversation.
-        A declined attempt pauses the same ledger the eventual worker resumes.
-        """
-        task_id=job['id'];budget=None
-        try:
-            with self.store.db() as db:
-                current=db.execute('SELECT status FROM jobs WHERE id=?',(task_id,)).fetchone()
-            if not current or current['status']!='queued':
-                self._side_answer_event(task_id,'discarded');return
-            if self.owner_acts.open_items(job):
-                self._side_answer_event(task_id,'declined');return
-            with self.lock:
-                engine=self.side_answer_engine_factory()
-                config=dict(self.store.config('model',{}) or {})
-                subscription=dict(self.store.config('subscription_engine',{}) or {})
-                model=self.main_ai.subscription_model(subscription.get('id')) if subscription.get('id') else config.get('model')
-            if engine is None:
-                self._side_answer_event(task_id,'unavailable');return
-            # The worker's 16-row window includes its newly claimed owner row.
-            rows=self.history_for_models(self.store.history()[-15:])
-            document_jobs=set(self.store.config('file_workspace_document_jobs',[]))
-            rows=self._document_history_rows(rows,config,subscription,document_jobs)
-            # Each text is redacted before serialization: JSON escaping would hide a stored secret's literal value.
-            history=[{**message,'content':self._redact_known_secrets(message['content'])} if isinstance(message.get('content'),str)
-                     else message for message in map(context_message,rows)]
-            memory=MemoryService(self.store,private_read_sink=MemoryService.NO_EGRESS_GUARD)
-            snapshot=memory.profile_snapshot(MEMORY_OWNER)
-            voice=(self._redact_known_secrets(snapshot['text'].split('\n',1)[0])
-                   if snapshot['entries'] and snapshot['entries'][0]['memory_key']==VOICE_PREFERENCE_KEY else '')
-            context=self.decision_judge._context('side-answer',
-                {'owner_message':job['message'], 'another_task_in_progress':running.get('message') or '',
-                 'conversation':json.dumps(history,ensure_ascii=False),
-                 **({'owner_voice_preference':voice} if voice else {})},
-                uncut=('owner_message','another_task_in_progress','conversation')+(('owner_voice_preference',) if voice else ()),work_id=task_id)
-            budget=self.work_budget(task_id)
-            context.admission=budget.spend_turn
-            context.cancelled=lambda:bool(budget.interrupted())
-            schema={'type':'object','properties':{'answered':{'type':'boolean'},'reply':{'type':'string'}},
-                    'required':['answered','reply'],'additionalProperties':False}
-            def valid(data):
-                return (isinstance(data,dict) and set(data)=={'answered','reply'}
-                        and type(data['answered']) is bool and isinstance(data['reply'],str))
-            # #211: a CLI on a cloud provider profile sends the conversation there, so the
-            # information-use record names that provider and destination (no values).
-            cloud=None
-            if subscription.get('id'):
-                resolve=getattr(self.execution_adapter,'cloud_profile',None)
-                try:cloud=resolve(subscription['id']) if callable(resolve) else None
-                except ExecutionError:
-                    self._side_answer_event(task_id,'unavailable');return
-            provider=cloud.provider if cloud is not None else subscription.get('id') or config.get('provider')
-            destination=(cloud.destination() if cloud is not None else subscription['id'] if subscription.get('id')
-                         else config.get('endpoint'))
-            audit={'route':'subscription_cli' if subscription.get('id') else 'direct_api',
-                   'engine':subscription.get('id'), 'provider':provider,
-                   'requested_model':model,'context_messages':len(history),
-                   'owner_information':information_use.section_references(profile=voice,spliced=[
-                       {'kind':msg('quickstart_service.conversation_label'),'ref':running['id'],'label':msg('quickstart_service.other_running_request')}]),
-                   'workers':[{'route':'subscription_cli' if subscription.get('id') else 'direct_api',
-                               'engine':subscription.get('id'),'provider':provider,
-                               'model':model,'destination':destination,'own_web_search':False}],
-                   **(cloud.record() if cloud is not None else {})}
-            # Also retain attempted egress when the AI declines or fails. The
-            # successful reply merges this same record inside its CAS transaction.
-            with self.store.db() as db:
-                db.execute('BEGIN IMMEDIATE')
-                current=db.execute('SELECT status FROM jobs WHERE id=?',(task_id,)).fetchone()
-                if not current or current['status']!='queued':
-                    self._side_answer_event(task_id,'discarded',db);return
-                self.store.merge_turn_provenance(task_id,audit,combine=self._combine_turn_record,db=db)
-            decision=engine.structured(context,
-                'Answer the owner message as the Main AI. Another task is in progress; do not answer that task. '
-                'You have no tools in this turn. Set answered=false unless you can fully answer from the '
-                'conversation and general knowledge. Anything needing lookup, current information, files, '
-                'accounts or any action must have answered=false. If answered=true, put the full answer in reply.\n\n'
-                + prompt('voice'),
-                schema,valid)
-            data=getattr(decision,'data',None)
-            # The dispatch resolved the cloud profile again; its reported recipient is the one recorded.
-            sent=getattr(decision,'confidence',None)
-            if subscription.get('id') and getattr(sent,'destination',''):
-                audit['provider']=audit['workers'][0]['provider']=sent.provider or provider
-                audit['workers'][0]['destination']=sent.destination
-            if decision.outcome!=OUTCOME_DECIDED:
-                self._side_answer_event(task_id,'unavailable');return
-            if not valid(data):
-                self._side_answer_event(task_id,'malformed');return
-            if not data['answered'] or not data['reply'].strip():
-                self._side_answer_event(task_id,'declined');return
-            if budget.interrupted():
-                self._side_answer_event(task_id,'discarded');return
-            reply=self._redact_known_secrets(data['reply'].strip())
-            with self.store.db() as db:
-                db.execute('BEGIN IMMEDIATE')
-                if self.owner_acts.open_items(job):
-                    self._side_answer_event(task_id,'declined',db);return
-                changed=db.execute("UPDATE jobs SET status='succeeded',response=?,provider=?,model=?,delivery=? WHERE id=? AND status='queued'",
-                    (reply,'subscription' if subscription.get('id') else audit['provider'],
-                     subscription.get('id') or model,'pending' if job['chat_id'] else 'none',task_id)).rowcount
-                if not changed:
-                    self._side_answer_event(task_id,'discarded',db);return
-                for role,content in (('user',job['message']),('assistant',reply)):
-                    db.execute('INSERT INTO messages(role,content,channel,created,workspace_id,job_id) VALUES (?,?,?,?,?,?)',
-                               (role,content,job['channel'],time.time(),job.get('workspace_id'),task_id))
-                self.store.merge_turn_provenance(task_id,audit,combine=self._combine_turn_record,db=db)
-                # An answer exposed to document history keeps that boundary on
-                # later turns too, just as a worker that read private material.
-                if any(row.get('job_id') in document_jobs for row in rows):
-                    self.record_file_workspace_document_job(task_id,db=db)
-                self._side_answer_event(task_id,'answered',db)
-            self.presence.pop(task_id,None)
-            surface,source=self._presence_anchor(job)
-            if job.get('chat_id') and surface is not None and surface.capabilities.reactions:
-                self._presence_call(surface,PRESENCE_REACT,job['chat_id'],source,DONE_REACTION)
-            self.update_task_card(job,'succeeded')
-            # The side reply is delivered here at once (#970: the work loop's dispatcher delivers too);
-            # each surface claims a pending reply atomically, so the loop's own delivery never sends
-            # it twice.  An older pending reply on the same surface goes first.
-            for _ in range(SIDE_ANSWER_DELIVERY_PASSES):
-                if (self.store.job(task_id) or {}).get('delivery')!='pending':break
-                self.deliver_one()
-        except Exception as exc:
-            self._side_answer_event(task_id,'exception')
-            LOG.warning('side answer unavailable work=%s kind=%s',task_id,type(exc).__name__)
-        finally:
-            if budget is not None:budget.ledger.pause()
-            with self.side_answer_lock:self.side_answer_flight.discard(task_id)
+        return self.steer_service._side_answer(running, job)
 
     def fold_delivered_steer(self, job):
-        """Settle a queued message its running Work already received (#999); True when folded.
-
-        The owner's words stay in the conversation (the caller already stored
-        them); no second answer is made, and the 👀 on the owner's message
-        becomes 👌.
-        """
-        # #308 S1: only a steer a delivered reply answered; one handed to a worker whose reply
-        # was dropped or never made runs as its own Work.
-        if not self.store.steer_answered(job['id']):return False
-        # A steered Work that then failed or ended unknown may never have read the steer
-        # (claimed, then the process or provider failed): the message runs as its own Work.
-        steered=self.store.job(job.get('related_job_id')) if job.get('relation_kind')=='steer' else None
-        if not steered or not ws.has_delivered_result(steered.get('status')):return False
-        # #1170: the outcome judgment read this message with the request (``evaluate_answer``) and found
-        # the reply did not serve them, so nothing shows it was handled: it runs as its own Work, which
-        # says why first (``steer_disposition_notice``), instead of being settled as applied.
-        if steered.get('goal_outcome')==ws.GOAL_NOT_REACHED:return False
-        # #308 S4: applied in the reply being written, or by the one second pass (S1).
-        events=self._steer_events(steered['id'])
-        text=STEER_SECOND_PASS_TEXT if 'continued' in events and 'continuation_failed' not in events else STEER_FOLDED_TEXT
-        with self.store.db() as db:
-            self.store.require_read_checkpoint_writer(db)
-            db.execute("UPDATE jobs SET status='succeeded',response=?,delivery='none' WHERE id=?",(text,job['id']))
-        self.presence.pop(job['id'],None)
-        surface,source=self._presence_anchor(job)
-        if job.get('chat_id') and surface is not None and surface.capabilities.reactions:
-            self._presence_call(surface,PRESENCE_REACT,job['chat_id'],source,DONE_REACTION)
-        self.update_task_card(job,'succeeded')
-        return True
+        return self.steer_service.fold_delivered_steer(job)
 
     def _steer_events(self, work_id):
-        """``{status: detail}`` of the content-free ``owner_steer`` events recorded on ``work_id`` (latest wins)."""
-        with self.store.db() as db:
-            rows=db.execute('SELECT status,detail FROM tool_events WHERE job_id=? AND tool=? ORDER BY id',(work_id,STEER_EVENT)).fetchall()
-        events={}
-        for row in rows:
-            try:detail=json.loads(row['detail'] or '{}')
-            except (TypeError,ValueError):detail={}
-            events[row['status']]=detail if isinstance(detail,dict) else {}
-        return events
+        return self.steer_service._steer_events(work_id)
 
     def steer_disposition_notice(self, job):
-        """#308 S4: why a message judged to steer a running Work runs as its own Work, as an owner line, or ''.
-
-        Read from the recorded steer state, never guessed: this message's own
-        refusal (judged after that Work's reply was decided), the reason that
-        Work's finish guard recorded, a failed second pass, or how that Work
-        ended.  A message judged to be a new request gets no line: its own
-        reply is its disposition.  No engine, site or task is consulted.
-        """
-        reason=(self._steer_events(job['id']).get(STEER_NOT_APPLIED) or {}).get('reason')
-        steered=self.store.job(job.get('related_job_id')) if not reason and job.get('relation_kind')=='steer' else None
-        if steered:
-            events=self._steer_events(steered['id'])
-            reason=(events.get(STEER_NOT_APPLIED) or {}).get('reason')
-            if not reason and 'continuation_failed' in events:reason='failed'
-            # #1170: its reply, which had this message, was judged not to serve the request (``fold_delivered_steer``).
-            if not reason and steered.get('goal_outcome')==ws.GOAL_NOT_REACHED:reason='short'
-            if not reason:
-                status=str(steered.get('status') or '')
-                reason=('unknown' if ws.is_effect_unknown(status) else 'owner' if status.startswith('awaiting_')
-                        else 'failed' if ws.has_failed_steer(status) else 'new_request')
-        if reason in STEER_ROUTING_ONLY_REASONS:return ''
-        return msg(STEER_NOT_APPLIED_REASONS[reason]) if reason in STEER_NOT_APPLIED_REASONS else ''
+        return self.steer_service.steer_disposition_notice(job)
 
     @staticmethod
     def _log_receiving_failure(exc, previous):

@@ -3,7 +3,7 @@ name: intraday-trading-method
 description: A method for intraday trading on short closed bars within the owner's own limits, where an entry rule the owner names is followed as stated - a judgment of the day's regime and macro backdrop recorded before one method is chosen and kept, closed-bar data, an in-session regime check with hysteresis, limit-only entries that never chase, ATR exits with the owner's stop and a time exit, stop-sized positions, a backtest gate before a rule goes live, a plan that a condition check carries out between runs, and every entry and skipped signal recorded to settle later. Use when an owner's line or request trades or plans intraday trades. It grants nothing.
 license: AGPL-3.0-only
 metadata:
-  version: "9"
+  version: "10"
 ---
 # An intraday trading method
 
@@ -133,6 +133,12 @@ Place the exits together with the entry, so they are in force the moment the ent
 
 - **Stop:** the owner's stop from the fill (section 1). If a tighter technical stop (for example below the signal bar's low or 1.5 × ATR) is closer, use the closer one; never use a wider stop than the owner's.
 - **Take profit:** 1.5 to 2 × ATR(14) from the fill, or a return to VWAP in a range trade, whichever comes first.
+- **Exits come from the session that is trading.** Compute ATR, VWAP, volume and range from the closed bars of the session in which the order will actually fill. A thin or extended session (pre-market, after-market, an alternative venue) uses its own bars, volume and range, never the regular session's ATR.
+- **Reachability before the take profit.** Estimate the expected move over the time left in that session: sigma per bar (the standard deviation of that session's bar returns, or its ATR) × sqrt(bars left), the random-walk scaling of volatility over time. Compare it with the target distance, and where the broker shows resting orders, check the resting depth on the exit side. The chance that a resting limit fills falls quickly as its distance grows relative to volatility (the form used by Avellaneda and Stoikov, 2008, on quoting limit orders), so a target beyond the expected reach is not a plan.
+  - Target within reach: place it.
+  - Target beyond reach: set it at the nearest reachable level that still clears the round-trip cost (below), or state a session-end exit (sell in the last minutes or the closing auction, at the time the plan states).
+  - If neither clears the round-trip cost, there is no trade. Never leave an exit that cannot fill before the session ends: it becomes an unintended carry.
+  - Record the reach estimate, the bars left and the depth seen with the decision (section 11), and say in one line in the report why the exit sits where it does. This never moves a stop wider and never lifts a no-chase or cost rule.
 - **Opening-range breakout exits (the paper's rules):** stop at 0.1 × the 14-day daily ATR from the fill, or the owner's stop if that is closer; no take profit; hold to the time exit. Compare the round-trip cost with that stop distance as well: when the cost is half the stop distance or more, the trade cannot pay and there is no entry.
 - **Time exit:** close every intraday position before the session's closing auction, at a time the plan states, and leave no open entry order past it.
 - **Exhaustion exit:** when a closed bar in the position's favour prints about four times the session's average bar volume and the next closed bar reverses against the position, exit at the next bar with a limit at the last price. A climax with a reversal often ends the move. Practitioner rule without a published test; it never replaces the stop.

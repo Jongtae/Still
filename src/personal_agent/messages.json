@@ -179,6 +179,18 @@
   "ja": "この作業は、自分の準備または同じ実行ツリー内のチェックだけを更新できます。",
   "zh": "此任务只能更新自身的准备事项或同一执行树中的检查。"
  },
+ "checks.update_target_needed": {
+  "ko": "이 작업에는 변경할 수 있는 검사가 하나가 아니에요. preparation_id를 아래 목록에서 골라 주세요: {targets}",
+  "en": "This Work does not have exactly one check to update. Give a preparation_id from this list: {targets}",
+  "ja": "この作業には更新できるチェックが一つではありません。次の一覧から preparation_id を指定してください: {targets}",
+  "zh": "此任务可更新的检查不止一个。请从以下列表中指定 preparation_id：{targets}"
+ },
+ "checks.update_none": {
+  "ko": "이 작업에서 변경할 수 있는 검사가 없어요. 먼저 settings_change(category=preparations, setting=edit)로 이 준비에 check를 추가해 주세요.",
+  "en": "This Work has no active check to update. Add one first with settings_change (category preparations, setting edit) giving the row a check.",
+  "ja": "この作業には更新できる有効なチェックがありません。先に settings_change（category=preparations, setting=edit）でこの準備にチェックを追加してください。",
+  "zh": "此任务没有可更新的有效检查。请先用 settings_change（category=preparations, setting=edit）为该准备添加检查。"
+ },
  "checks.update_stale": {
   "ko": "조건 검사 버전이 달라졌어요. 현재 검사 다이제스트를 사용해 주세요.",
   "en": "The check digest no longer matches the preparation. Use the current check digest.",
@@ -245,12 +257,6 @@
   "ja": "新しいチェック間隔は残りの期間を超えています。",
   "zh": "新的检查间隔超过了剩余检查时段。"
  },
- "checks.change_spec": {
-  "ko": "{seconds}초마다 · 검사 버전 {digest} · 호스트 {hosts} · 비밀값 묶음 {secrets}",
-  "en": "Every {seconds} seconds · check revision {digest} · hosts {hosts} · secret sets {secrets}",
-  "ja": "{seconds}秒ごと · チェックの版 {digest} · ホスト {hosts} · シークレットセット {secrets}",
-  "zh": "每 {seconds} 秒 · 检查版本 {digest} · 主机 {hosts} · 密钥组 {secrets}"
- },
  "checks.today": {
   "ko": "오늘 검사 {runs}회 · AI 깨움 {wakes}/{cap}회",
   "en": "Today · {runs} checks · {wakes}/{cap} AI wakes",
@@ -298,12 +304,6 @@
   "en": "Condition check code",
   "ja": "条件チェックのコード",
   "zh": "条件检查代码"
- },
- "checks.code_changed": {
-  "ko": "검사 코드가 바뀌었어요.",
-  "en": "The check code changed.",
-  "ja": "チェックのコードが変わりました。",
-  "zh": "检查代码已更改。"
  },
  "checks.requested_pause": {
   "ko": "요청에 따라 검사를 일시 중지했어요.",
@@ -1972,6 +1972,24 @@
   "en": "What the owner read and accepted (stay within it; a limit it names as your own choice is your plan, not the owner's rule):",
   "ja": "オーナーが読んで承諾した内容（この範囲内で行ってください。ここで自分で決めたと示した上限はオーナーのルールではなく自分の計画です）:",
   "zh": "主人阅读并接受的内容（请在此范围内进行；其中注明由你自行选择的限制是你的计划，不是主人的规则）："
+ },
+ "lines.judged_task": {
+  "ko": "이 실행은 소유자가 맡긴 일의 한 번이에요. 소유자가 맡긴 일: {task}\n이 실행은 그 일을 향한 자기 몫으로 판단해요. 그 일이 요구하는 행동을 했거나, 소유자의 규칙이나 관측된 사실을 근거로 하지 않은 이유를 남겼다면 자기 몫을 한 거예요. 행동 없이 점검만 하고 끝났는데 그 근거가 스스로 정한 한도뿐이라면 자기 몫을 하지 못한 거예요.",
+  "en": "This run is one run of work the owner entrusted. The owner's task for it: {task}\nJudge this run by its own part toward that task. It did its part when it took the action the task calls for, or recorded why it did not on the basis of the owner's rules or observed facts. It fell short when it only checked and ended without acting and its only basis was a limit it set itself.",
+  "ja": "この実行はオーナーが任せた仕事の一回です。オーナーが任せた仕事: {task}\nこの実行はその仕事に向けた自分の役割で判断します。仕事が求める行動をしたか、オーナーのルールや観測した事実を根拠にしなかった理由を残したなら役割を果たしています。行動せず確認だけで終わり、その根拠が自分で決めた上限だけなら役割を果たしていません。",
+  "zh": "这次运行是主人委托的工作的一次。主人交给它的任务：{task}\n按这次运行朝该任务应尽的部分来判断。它执行了任务要求的行动，或以主人的规则或观察到的事实为依据记录了未执行的原因，就算尽了本分。若未行动只做检查就结束，而依据只是自己设定的限制，则未尽本分。"
+ },
+ "lines.sent_today": {
+  "ko": "이 라인이 오늘 이 실행 전에 바깥으로 보낸 변경: {count}건. 마지막으로 보낸 때: {last}.",
+  "en": "Changes this line sent out today before this run: {count}. Its last sent change: {last}.",
+  "ja": "このラインが今日この実行より前に外へ送った変更: {count}件。最後に送った時刻: {last}。",
+  "zh": "这条线今天在本次运行之前向外发送的变更：{count} 项。最近一次发送：{last}。"
+ },
+ "lines.sent_never": {
+  "ko": "이 라인은 이 실행 전까지 바깥으로 보낸 변경이 없어요.",
+  "en": "This line has sent out no change before this run.",
+  "ja": "このラインはこの実行まで外へ変更を送ったことがありません。",
+  "zh": "在本次运行之前，这条线从未向外发送过变更。"
  },
  "preparations.own_limits": {
   "ko": "기준은 소유자가 말한 목표와 소유자가 받아들인 위험이에요. 소유자의 규칙 밖에서 스스로 정한 한도는 소유자의 규칙이 아니라 계획이에요. 그 한도 때문에 목표에 닿지 못하면 고치고 무엇을 바꿨는지 말하세요.",
@@ -6718,6 +6736,30 @@
   "en": "The exact request to send",
   "ja": "実際に送るリクエスト",
   "zh": "实际要发送的请求"
+ },
+ "payment_autonomy.values_ok": {
+  "ko": "✅ 위 값은 실제 요청과 같은 것을 확인했어요. 요청 전체는 이 작업의 기록에 남아 있어요.",
+  "en": "✅ The values above match the actual request. The full request is kept in this Work's record.",
+  "ja": "✅ 上の値は実際のリクエストと同じことを確認しました。リクエスト全体はこの作業の記録に残っています。",
+  "zh": "✅ 已确认以上数值与实际请求一致。完整请求保存在这项工作的记录中。"
+ },
+ "payment_autonomy.values_others": {
+  "ko": "설명에 없던 항목 {count}개는 이 작업의 기록에서 볼 수 있어요.",
+  "en": "{count} items the description did not mention are in this Work's record.",
+  "ja": "説明になかった項目{count}件は、この作業の記録で確認できます。",
+  "zh": "描述中未提及的 {count} 个项目可在这项工作的记录中查看。"
+ },
+ "payment_autonomy.values_differ": {
+  "ko": "⚠️ 설명한 값 중 실제 요청에서 찾지 못한 것이 있어요. 실제로 나간 요청은 아래와 같아요.",
+  "en": "⚠️ Some described values are not in the actual request. The request that went out is below.",
+  "ja": "⚠️ 説明した値のうち、実際のリクエストに見つからないものがあります。実際に送られたリクエストは下のとおりです。",
+  "zh": "⚠️ 描述的数值中有些在实际请求中找不到。实际发出的请求如下。"
+ },
+ "payment_autonomy.values_unchecked": {
+  "ko": "설명한 값을 실제 요청과 맞춰 볼 수는 없었어요. 실제로 나간 요청은 아래와 같아요.",
+  "en": "The described values could not be matched against the actual request. The request that went out is below.",
+  "ja": "説明した値を実際のリクエストと照合できませんでした。実際に送られたリクエストは下のとおりです。",
+  "zh": "无法将描述的数值与实际请求核对。实际发出的请求如下。"
  },
  "first_run.access_prompt": {
   "ko": "비밀번호를 정할까요? [y/N]",
@@ -12514,12 +12556,6 @@
   "ja": "settle_after: 現在（{now}）より後の時刻にしてください。",
   "zh": "settle_after：必须晚于当前时间（{now}）。"
  },
- "lines.refused_decision_unsettleable_alone": {
-  "ko": "unsettleable: 단독으로만 써요. {fields}를 빼거나, 결과를 확인했다면 unsettleable을 빼세요.",
-  "en": "unsettleable: use it alone. Drop {fields}, or drop unsettleable if you checked the outcome.",
-  "ja": "unsettleable: 単独で使ってください。{fields} を外すか、結果を確認した場合は unsettleable を外してください。",
-  "zh": "unsettleable：只能单独使用。请去掉 {fields}；若已核查结果，请去掉 unsettleable。"
- },
  "lines.refused_decision_matched": {
   "ko": "matched: yes, no, unclear 중 하나여야 해요.",
   "en": "matched: must be yes, no or unclear.",
@@ -12544,11 +12580,11 @@
   "ja": "decision: まだ確認時期ではありません。{due} 以降に settle できます。",
   "zh": "decision：尚未到核查时间。{due} 起才能 settle。"
  },
- "lines.refused_line_decision_settled": {
-  "ko": "decision: {sent}은 이미 닫힌 결정이에요({state}, {at}). 다시 보내지 마세요. 아직 남은 결정(확인 가능 시각): {pending}.",
-  "en": "decision: {sent} is already closed ({state}, {at}). Do not send it again. Still pending (check time): {pending}.",
-  "ja": "decision: {sent} はすでに閉じています（{state}、{at}）。再送しないでください。保留中（確認できる時刻）: {pending}。",
-  "zh": "decision：{sent} 已关闭（{state}，{at}）。请勿再次发送。仍待处理（可核查时间）：{pending}。"
+ "lines.settle_already_recorded": {
+  "ko": "{sent}은 이미 닫혀 있어요({state}, {at}). 기록된 결과 그대로 두었고 바뀐 것은 없어요. 다시 보내지 않아도 돼요. 아직 남은 결정(확인 가능 시각): {pending}.",
+  "en": "{sent} was already closed ({state}, {at}). The recorded result is kept and nothing changed; no need to send it again. Still pending (check time): {pending}.",
+  "ja": "{sent} はすでに閉じています（{state}、{at}）。記録済みの結果のまま変更はありません。再送は不要です。保留中（確認できる時刻）: {pending}。",
+  "zh": "{sent} 已关闭（{state}，{at}）。保留已记录的结果，未作任何更改，无需再次发送。仍待处理（可核查时间）：{pending}。"
  },
  "lines.refused_line_decision_unknown": {
   "ko": "decision: 이 일에 {sent}이라는 결정은 없어요. decide가 돌려준 id를 그대로 쓰세요. 아직 남은 결정(확인 가능 시각): {pending}.",
@@ -13049,10 +13085,10 @@
   "zh": "Still 已在设置中记录更改和撤销方法，并在有配对会话时排队发送通知。请在运行答复中说明更改。"
  },
  "preparations.self_change_notice": {
-  "en": "Preparation “{name}”: its scheduled run {change}. Before: {before}. After: {after}. Reason stated by the run: {reason}. To undo, ask Still to undo this change to “{name}”, or use {undo}. This reverses all changes made by this run. The run will not change this preparation again after you undo it.",
-  "ko": "준비 “{name}”: 예약 실행이 {change}. 변경 전: {before}. 변경 후: {after}. 실행이 밝힌 이유: {reason}. 되돌리려면 “{name}”의 이 변경을 되돌려 달라고 하거나 {undo}를 누르세요. 이 실행이 바꾼 내용을 모두 처음 상태로 되돌려요. 되돌린 뒤에는 예약 실행이 이 준비를 다시 변경하지 못해요.",
-  "ja": "準備「{name}」: 予約実行が{change}。変更前: {before}。変更後: {after}。実行が述べた理由: {reason}。元に戻すには、「{name}」のこの変更を元に戻すよう頼むか、{undo}を押してください。この実行が行った変更をすべて元に戻します。元に戻した後は予約実行がこの準備を再変更することはありません。",
-  "zh": "准备事项“{name}”：定时运行已{change}。更改前：{before}。更改后：{after}。运行所述理由：{reason}。要撤销，请让 Still 撤销“{name}”的这次更改，或点击{undo}。这会撤销本次运行所做的所有更改。撤销后，定时运行将不能再次更改此准备事项。"
+  "ko": "“{name}”: 예약 실행이 {change}. 실행이 밝힌 이유: {reason}",
+  "en": "“{name}”: its scheduled run {change}. Reason the run gave: {reason}",
+  "ja": "「{name}」: 予約実行が{change}。実行が述べた理由: {reason}",
+  "zh": "“{name}”：定时运行已{change}。运行所述理由：{reason}"
  },
  "preparations.self_change_undone": {
   "ko": "이 실행이 바꾼 내용을 되돌렸어요.",
@@ -13091,10 +13127,40 @@
   "zh": "改写了此后运行使用的自身指令"
  },
  "preparations.self_change_check": {
-  "ko": "자기 조건 검사를 교체했어요",
-  "en": "replaced its own condition check",
-  "ja": "自分の条件チェックを置き換えました",
-  "zh": "替换了自身的条件检查"
+  "ko": "실행 사이에 확인하는 방법을 바꿨어요",
+  "en": "changed how it checks between runs",
+  "ja": "実行の合間の確認方法を変えました",
+  "zh": "更改了两次运行之间的检查方法"
+ },
+ "preparations.self_change_check_started": {
+  "ko": "실행 사이에 {interval}마다 직접 확인하기 시작했어요",
+  "en": "started checking on its own every {interval} between runs",
+  "ja": "実行の合間に{interval}ごとに自分で確認し始めました",
+  "zh": "开始在两次运行之间每{interval}自行检查"
+ },
+ "preparations.self_change_check_interval": {
+  "ko": "실행 사이 확인 간격을 {before}마다에서 {after}마다로 바꿨어요",
+  "en": "changed how often it checks between runs from every {before} to every {after}",
+  "ja": "実行の合間の確認間隔を{before}から{after}に変えました",
+  "zh": "把两次运行之间的检查间隔从每{before}改为每{after}"
+ },
+ "preparations.self_change_check_both": {
+  "ko": "실행 사이에 확인하는 방법을 바꾸고, 간격을 {before}마다에서 {after}마다로 바꿨어요",
+  "en": "changed how it checks between runs, and how often, from every {before} to every {after}",
+  "ja": "実行の合間の確認方法を変え、間隔を{before}から{after}に変えました",
+  "zh": "更改了两次运行之间的检查方法，并把间隔从每{before}改为每{after}"
+ },
+ "preparations.self_change_edit_now": {
+  "ko": "앞으로의 실행을 줄였어요. 이제 {schedule}",
+  "en": "narrowed future runs; now {schedule}",
+  "ja": "今後の実行を縮小しました。今後は{schedule}",
+  "zh": "缩减了后续运行；现在为{schedule}"
+ },
+ "preparations.self_change_undo_hint": {
+  "ko": "원하지 않으면 {undo}를 누르거나 “{name}”의 이 변경을 되돌려 달라고 하세요.",
+  "en": "If you did not want this, use {undo} or ask Still to undo this change to “{name}”.",
+  "ja": "望まない場合は{undo}を押すか、「{name}」のこの変更を元に戻すよう頼んでください。",
+  "zh": "如果不想要这次更改，请点击{undo}，或让 Still 撤销“{name}”的这次更改。"
  },
  "preparations.self_change_more": {
   "en": "and {count} more changed places; the whole goal is in Settings under this preparation.",
@@ -13367,10 +13433,10 @@
    "zh": "其余 {remaining} 项提议不会通过这条消息接受。可以在对话中说“看看我的预约”来查看并接受。"
  },
  "preparations.self_change_outside": {
-  "en": "This run read outside content before changing its plan.",
-  "ko": "이 실행은 외부 내용을 읽은 뒤 계획을 바꿨어요.",
-  "ja": "この実行は外部の内容を読んでから計画を変更しました。",
-  "zh": "本次运行在阅读外部内容后更改了计划。"
+  "ko": "이 변경은 실행이 외부 내용을 읽은 뒤 한 거예요. 원하지 않았다면 {undo}를 누르거나 “{name}”의 이 변경을 되돌려 달라고 하세요.",
+  "en": "The run made this change after reading outside content. If you did not want it, use {undo} or ask Still to undo this change to “{name}”.",
+  "ja": "この変更は、実行が外部の内容を読んだ後に行ったものです。望まない場合は{undo}を押すか、「{name}」のこの変更を元に戻すよう頼んでください。",
+  "zh": "此更改是运行在阅读外部内容后做出的。如果不想要，请点击{undo}，或让 Still 撤销“{name}”的这次更改。"
  },
  "lines.entrusted": {
   "ko": "「{title}」을 {end}까지 맡을게요. 결제는 결제를 맡긴 예약만 현재 자율 결제 설정을 따라요. 오늘 작업을 멈추려면 “{title} 멈춰”라고 해 주세요.",
