@@ -183,6 +183,8 @@ class QuickStore:
             -- #1237: the effect scope reads preparation lineage on every effect check; keep that read off a full scan.
             CREATE INDEX IF NOT EXISTS tool_events_preparation_lineage ON tool_events(status) WHERE tool='preparation_lineage';
             CREATE INDEX IF NOT EXISTS tool_events_job ON tool_events(job_id,id);
+            -- #1696: decision rotation reads the observed dispatches inside its write transaction.
+            CREATE INDEX IF NOT EXISTS tool_events_api_dispatch ON tool_events(status) WHERE tool='api_dispatch';
             CREATE TABLE IF NOT EXISTS work_read_checkpoints(
                 job_id TEXT PRIMARY KEY, epoch INTEGER NOT NULL, value TEXT NOT NULL,
                 resume_pending INTEGER NOT NULL DEFAULT 0, resume_count INTEGER NOT NULL DEFAULT 0

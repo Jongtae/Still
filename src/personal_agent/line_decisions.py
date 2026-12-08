@@ -2,6 +2,10 @@
 
 The run reports the outcome and proposes the lesson. Still stores the reports
 and checks their citations. Lesson content and undo remain in canonical Memory.
+
+#1696: a decision row is the basis of the orders its Work sent. The link is the
+Work id: ``line_decisions.work_id`` equals the ``work_id`` in the evidence of that
+Work's ``api_dispatch`` events; there is no separate order field.
 """
 
 import json
@@ -157,8 +161,13 @@ class LineDecisions:
                 # #1618: only a decision still waiting for its check time is kept out of rotation. An
                 # overdue one rotates by age like a closed one; keeping every pending row let the
                 # unsettled ones fill the line and push out the settled outcomes learning cites.
+                # #1696: nor is a decision whose Work placed an order Still observed sent: its row is that
+                # order's basis. The link is the shared Work id (``api_dispatch`` evidence ``work_id``).
                 db.execute('DELETE FROM line_decisions WHERE id IN (SELECT id FROM line_decisions '
-                           'WHERE line_id=? AND NOT (state=? AND settle_after>?) ORDER BY made_at,rowid LIMIT ?)',
+                           'WHERE line_id=? AND NOT (state=? AND settle_after>?) AND work_id NOT IN ('
+                           "SELECT json_extract(detail,'$.evidence.work_id') FROM tool_events "
+                           "WHERE tool='api_dispatch' AND status='observed' "
+                           "AND json_extract(detail,'$.evidence.work_id') IS NOT NULL) ORDER BY made_at,rowid LIMIT ?)",
                            (line_id, PENDING, now, excess - MAX_LINE_DECISIONS))
             self._record(db, work_id, 'line_decision', now, line_id=line_id,
                          decision=decision, lessons_applied=applied)

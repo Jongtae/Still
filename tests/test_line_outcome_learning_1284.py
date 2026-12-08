@@ -531,6 +531,30 @@ class RetentionTests(_Case):
         self.assertIn(waiting, ids, 'a decision still waiting for its check time stays')
         self.assertIn(settled, ids, 'a recent settled outcome is not pushed out by older unsettled ones')
 
+    def test_a_decision_whose_work_sent_an_order_is_never_rotated_out(self):
+        """#1696: 217 of 318 decision events pointed at rotated rows, so placed orders lost their basis."""
+        decisions = self.decisions()
+        args = lambda: {'claim': 'c', 'expectation': 'e', 'settle_after': str(self.clock[0] + 1), 'check': 'k'}
+        same = lambda text: text
+        def dispatch(work_id, status):
+            evidence = {'kind': 'api-slot', **({'work_id': work_id} if work_id else {})}
+            with self.store.db() as db:
+                db.execute('INSERT INTO tool_events(job_id,tool,status,detail,created) VALUES (?,?,?,?,?)',
+                           (f'receipt-{status}-{work_id}', 'api_dispatch', status, json.dumps({'evidence': evidence}), self.clock[0]))
+        placed = decisions.decide(self.line_id, 'work-placed', args(), same)['decision']
+        unsent = decisions.decide(self.line_id, 'work-unsent', args(), same)['decision']
+        dispatch('work-placed', 'observed')
+        dispatch('work-unsent', 'dispatching')   # never observed sent: rotates by age as before
+        dispatch(None, 'observed')               # a dispatch without a Work id must not stop rotation
+        self.clock[0] += 10
+        for n in range(ld.MAX_LINE_DECISIONS + 2):
+            decisions.decide(self.line_id, f'work-{n}', args(), same)
+            self.clock[0] += 10
+        ids = [row['id'] for row in decisions.line_rows(self.line_id)]
+        self.assertIn(placed, ids)
+        self.assertNotIn(unsent, ids)
+        self.assertEqual(len(ids), ld.MAX_LINE_DECISIONS)
+
 
 class DueRecallOrderTests(_Case):
     def test_recall_shows_the_most_recently_due_decisions_not_the_same_oldest_ones(self):
