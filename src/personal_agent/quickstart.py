@@ -978,10 +978,7 @@ def make_handler(service, public_hosts=(), public_access_token=''):
             if path=='/api/tasks':return self.reply(200,service.task_progress())
             if path=='/api/settings/chrome-history':
                 return self.chrome_history_settings('list')
-            if path=='/api/folder-requests':
-                # #505: the owner-local approval surface.  Any owner session may
-                # see that a request is waiting; only this Mac may choose/approve.
-                return self.reply(200,{**service.local_authority_requests(),'local_surface':self.owner_local_surface()})
+            if path=='/api/folder-requests':return self.reply(200,self.folder_requests_view())
             if path.startswith('/api/tasks/') and path.endswith('/information-use'):
                 # #826: which owner information one Work used and where it went.
                 audit=service.work_information_use(path[len('/api/tasks/'):-len('/information-use')])
@@ -1037,12 +1034,27 @@ def make_handler(service, public_hosts=(), public_access_token=''):
             if path=='/api/workspaces':return self.reply(200,{'workspaces':service.store.workspaces()})
             if path.startswith('/api/workspaces/'):
                 return self.reply(200,service.workspace(path.rsplit('/',1)[-1]))
-            if path=='/api/state':
-                # #752 review: a withheld answer is kept off the web as it is off Telegram.
-                jobs=service.owner_jobs(store.jobs())
-                return self.reply(200,{'settings':service.settings(),'messages':service.owner_messages(store.history(include_forgotten=True)),'jobs':jobs,'notes':store.notes(),'tool_events':store.recent_tool_events(),'evidence':{job['id']:store.evidence_summary(job['id']) for job in jobs if ws.has_delivered_result(job['status'])},'healthy':service.healthy()})
+            if path=='/api/state':return self.reply(200,self.state_view())
+            if path=='/api/refresh':
+                # #1737: the page's periodic refresh as one request, not six.
+                # Each part is what its own endpoint returns.
+                with store.reading():
+                    return self.reply(200,{'tasks':service.task_progress(),'home':service.home(),
+                                           'state':self.state_view(),'personal_space':store.personal_space(),
+                                           'owner_model':service.owner_model_request({'operation':'read'}),
+                                           'folder_requests':self.folder_requests_view()})
             if path=='/api/onboarding':return self.reply(200,service.onboarding())
             self.reply(404,{'error':msg('quickstart.path_not_found')})
+
+        def state_view(self):
+            # #752 review: a withheld answer is kept off the web as it is off Telegram.
+            jobs=service.owner_jobs(store.jobs())
+            return {'settings':service.settings(),'messages':service.owner_messages(store.history(include_forgotten=True)),'jobs':jobs,'notes':store.notes(),'tool_events':store.recent_tool_events(),'evidence':{job['id']:store.evidence_summary(job['id']) for job in jobs if ws.has_delivered_result(job['status'])},'healthy':service.healthy()}
+
+        def folder_requests_view(self):
+            # #505: the owner-local approval surface.  Any owner session may
+            # see that a request is waiting; only this Mac may choose/approve.
+            return {**service.local_authority_requests(),'local_surface':self.owner_local_surface()}
 
         def chrome_history_settings(self, action, body=None):
             try:
