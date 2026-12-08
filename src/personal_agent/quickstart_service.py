@@ -1658,66 +1658,17 @@ class AgentService:
         return (ws.is_failed(outcome) and provider!='builtin' and not is_replay(job)
                 and prep.preparation_of(key) is None and continuation_request(key) is None)
 
+    @cached_property
+    def owner_model_upkeep(self):
+        """Owner-model upkeep and replay runs over this service's existing state (#21, #1646)."""
+        from .owner_model_upkeep import OwnerModelUpkeep
+        return OwnerModelUpkeep(self)
+
     def _terms_engine_available(self):
-        """Cheap local preflight of the same active engine upkeep uses; no judgment."""
-        from .decision import (DecisionEngine, FixtureDecisionEngine, ModelDecisionEngine, RoutedDecisionEngine,
-                               UnavailableDecisionEngine)
-        from .decision_adapters import SubscriptionCliDecisionEngine, CLI_BINARIES
-        from .providers import validate_model
-        try:
-            if not self.owner_model.settings()['enabled']:return False
-            engine=self.decision_judge.engine
-            if isinstance(engine,RoutedDecisionEngine):engine=engine.resolve()
-            # #1502: the no-route engine now answers structured() with its reason; it is still no engine.
-            if isinstance(engine,UnavailableDecisionEngine):return False
-            if type(engine).structured is DecisionEngine.structured:return False
-            if isinstance(engine,FixtureDecisionEngine):return engine._structured is not None
-            if isinstance(engine,ModelDecisionEngine):
-                resolved=engine.route() if engine.route else None
-                if not resolved:return False
-                validate_model(resolved[0])
-            if isinstance(engine,SubscriptionCliDecisionEngine):
-                if engine.guard and engine.guard():return False
-                if not engine.execution.finder(CLI_BINARIES[engine.engine_id]):return False
-                if engine.engine_id=='codex' and engine.codex_disabled_features is None:return False
-            return True
-        except Exception:
-            return False
+        return self.owner_model_upkeep._terms_engine_available()
 
     def run_owner_model_upkeep(self, now=None):
-        """One idle tick: arm eligible terms, claim at most one run and execute it off-thread.
-
-        With nothing eligible, no model is called. Paused, over
-        the rolling cap, or with a Work queued or running, it waits.  The run
-        is single-flight: while one is in flight nothing else is claimed, and
-        the work thread never waits on its judgment calls (#805 review).
-        """
-        if not self.owner_model_flight.acquire(blocking=False):return False
-        try:
-            upkeep=self.owner_model
-            now=upkeep.clock() if now is None else now
-            # Only with no run in flight can a still-claimed row be a crash's leftover.
-            upkeep.expire_interrupted(now)
-            # #402: once a day, when it is due, a look back over the day's requests joins the queue.
-            try:upkeep.enqueue_dream_if_due(now,self._owner_local_hour(now))
-            except Exception as exc:  # noqa: BLE001 - never stop the upkeep tick
-                LOG.warning('owner-model dream check failed kind=%s',type(exc).__name__)
-            # #1601: with replay off, nothing stays held; with it on, nothing waits longer than its hold.
-            try:self.release_replay_candidates()
-            except Exception as exc:  # noqa: BLE001 - never stop the upkeep tick
-                LOG.warning('replay release failed kind=%s',type(exc).__name__)
-            available=self._terms_engine_available()
-            upkeep.arm_terms(now=now,available=available)
-            row=upkeep.claim_due(now,terms_available=available,redact=self._owner_model_judgments(None).redact)
-            if row is None:
-                self.owner_model_flight.release()
-                return False
-            self.owner_model_spawn(lambda:self._owner_model_run(row,now))
-        except Exception as exc:  # noqa: BLE001 - never stop the work loop
-            LOG.warning('owner-model upkeep failed kind=%s',type(exc).__name__)
-            self._release_owner_model_flight()
-            return False
-        return True
+        return self.owner_model_upkeep.run_owner_model_upkeep(now)
 
     def _owner_local_hour(self, now):
         """The owner's local hour (0-23) in ``resolve_local_timezone``, for the #402 night hours."""
@@ -1735,263 +1686,49 @@ class AgentService:
             return ''
 
     def _owner_model_clock(self):
-        """The clock part of the current context, rendered for an owner-model judgment ('' when unavailable)."""
-        try:
-            return current_context_render({key:value for key,value in (self.current_state.snapshot() or {}).items()
-                                           if key in CLOCK_KEYS})
-        except Exception:
-            return ''
+        return self.owner_model_upkeep._owner_model_clock()
 
     def _owner_model_judgments(self, work_id):
-        """Owner-model judgments with the stored-secret pass on every fact."""
-        return ConversationJudgments(self.decision_judge.engine,policy=self.decision_judge.policy,
-                                     redactor=self._redact_known_secrets)
+        return self.owner_model_upkeep._owner_model_judgments(work_id)
 
     def _owner_model_dream(self, row, job, now):
-        """One claimed dream (#402): read the requests since the last one, then ``Upkeep.run_dream``.
-
-        The turns are the settled requests a worker AI answered in the period, each scrubbed with its
-        stored-secret pass; what upkeep never reads is left out by the same typed markers
-        (rule/command replies, preparation runs, location continuations, Works where the owner managed
-        what Still keeps, forgotten requests).  What is kept is attributed to the anchor Work and its
-        one saved-memory notice tells the owner, with an undo.
-        """
-        upkeep=self.owner_model
-        work_id=row['job_id']
-        kind=om.KIND_DREAM
-        if not job:
-            upkeep.finish(work_id,om.STATE_GONE,0,om.EVENT_UNAVAILABLE,{'reason':'work-not-finished'},now,kind=kind)
-            return
-        try:since=float(row.get('reason'))
-        except (TypeError,ValueError):since=now-om.DREAM_WINDOW_SECONDS
-        candidates=upkeep.dream_works(since-om.DREAM_EARLIER_DAYS*86400,now,limit=None)
-        works=[work for work in candidates if work['created']>since][-om.DREAM_TURNS:]
-        tonight={work['id'] for work in works}
-        turns=[]
-        misses=[]
-        successes=[]
-        source_works={}
-        way_notes={}
-        for work in candidates:
-            ident=work['id']
-            current=ident in tonight
-            if work['created']>since and not current:continue
-            outcome=om.turn_outcome(work['status'],work['linked_kinds'])
-            if not current and outcome not in om.MISS_OUTCOMES:
-                if (outcome!='done' or work['status']!='succeeded' or FOLLOWUP_CANCEL in work['linked_kinds']
-                        or work['reviewed']
-                        or work['relation_kind'] in (FOLLOWUP_CORRECTION,FOLLOWUP_RETRY,FOLLOWUP_CANCEL)):
-                    continue
-            key=work.get('request_key')
-            if (work.get('provider') in (None,'builtin') or prep.preparation_of(key) is not None
-                    or continuation_request(key) is not None or self.store.managed_owner_state(ident)):
-                continue
-            owner=self.scrub_work_text(ident,work.get('message') or '')
-            if not owner.strip():continue
-            answer=self.scrub_work_text(ident,work.get('response') or '')
-            when=self._owner_local_time(work.get('created'))
-            notes=[self.scrub_work_text(ident,note) for note in work['way_notes']]
-            if current:
-                ref=f"t{len(turns)+1}"
-                source_works[ref]=ident
-                turns.append((ref,owner,answer,when,outcome))
-                if notes:way_notes[ref]=notes
-            elif outcome in om.MISS_OUTCOMES:
-                correction=work['correction']
-                words=(self.scrub_work_text(correction['id'],correction['message'] or '') if correction else '')
-                misses.append(((owner,answer,when,outcome,words[:om.DREAM_CORRECTION_CHARS]),
-                               (ident,correction['id'] if correction else None),notes))
-            else:
-                successes.append(((owner,answer,when,outcome,''),(ident,None),notes))
-        # Prefer noted successes, then restore chronological order for the refs.
-        ranked=sorted(range(len(successes)),key=lambda index:(bool(successes[index][2]),index),reverse=True)
-        successes=[successes[index] for index in sorted(ranked[:om.DREAM_EARLIER_SUCCESSES])]
-        earlier=[]
-        earlier_works={}
-        for prefix, block, cap in (('m',misses,om.DREAM_EARLIER_MISSES),('s',successes,om.DREAM_EARLIER_SUCCESSES)):
-            for index,(turn,pair,notes) in enumerate(block[-cap:],1):
-                ref=f'{prefix}{index}'
-                earlier.append((ref,*turn))
-                earlier_works[ref]=pair
-                if notes:way_notes[ref]=notes
-        period={'works':len(works),'turns':len(turns)}
-        if not turns:
-            upkeep.finish(work_id,om.STATE_GONE,0,om.EVENT_UNAVAILABLE,{'reason':'nothing-to-review','period':period},now,kind=kind)
-            return
-        from .current_context import owner_today
-        try:
-            line_input,line_refs=self.preparations_service.line_judgment_input(now,refs=True,exclude=tonight)
-            shown_proposals=tuple(item['id'] for item in json.loads(line_input)['proposals'])
-        except Exception as exc:  # noqa: BLE001 - optional context must not stop the look back
-            LOG.warning('look-back lines input unavailable kind=%s',type(exc).__name__)
-            line_input,line_refs,shown_proposals='',{},()
-        deadline=upkeep.clock()+om.DREAM_RUN_SECONDS
-        state,calls,status,detail=upkeep.run_dream(
-            job,row,self._owner_model_judgments(work_id),turns=turns,earlier=earlier,source_works=source_works,
-            earlier_works=earlier_works,way_notes=way_notes,read_scope=self.judgments_read,
-            profile=lambda:self.owner_profile_snapshot(None,notes=False,ids=True),clock=self._owner_model_clock(),
-            diary_date=owner_today(self.store,works[-1]['created']),ends_after=now,
-            cancelled=lambda:self.stop.is_set() or upkeep.clock()>deadline,
-            # #583: the active preparations by name, so the look back does not suggest one again.
-            preparations='\n'.join('- '+title for title in self.preparations.active_titles(om.DREAM_PREPARATIONS_SHOWN)),
-            suggest=lambda items,judgments:self.suggest_preparations(work_id,items,judgments),
-            lines=line_input,line_refs=line_refs,
-            line_read=lambda text:self.preparations_service.record_line_judgment_reads(work_id,text),
-            stand=lambda items,judgments:self.apply_line_actions(work_id,items,judgments,shown_proposals=shown_proposals))
-        detail['period']=period
-        upkeep.finish(work_id,state,calls,status,detail,upkeep.clock(),kind=kind)
-        # #1601: the night's replay check follows the look back, never on its late path.
-        try:self.enqueue_replay_night(work_id,now)
-        except Exception as exc:  # noqa: BLE001 - optional; the look back is done
-            LOG.warning('replay night not queued kind=%s',type(exc).__name__)
-        LOG.info('owner-model dream work=%s state=%s calls=%s turns=%s applied=%s lessons=%s diary=%s',work_id,state,calls,
-                 len(turns),len(detail.get('applied') or ()),len((detail.get('lessons') or {}).get('applied') or ()),bool(detail.get('diary')))
+        return self.owner_model_upkeep._owner_model_dream(row, job, now)
         # #425: a dream sends no saved-memory notice: what it changed that the owner relies on is raised at the
         # next request it matters to (``om.MemoryRaise``, in ``owner_profile_snapshot``); the rest is in 내 기록.
 
     def _release_owner_model_flight(self):
-        try:self.owner_model_flight.release()
-        except RuntimeError:pass
+        return self.owner_model_upkeep._release_owner_model_flight()
 
     # -- #1601: the optional night of replays -------------------------------------------
     #: Seconds between the night runner's looks at a running replay Work.
     REPLAY_POLL_SECONDS=2.0
 
     def release_replay_candidates(self):
-        """Let held candidates through when replay is off or one waited too long (upkeep paused: they wait)."""
-        from .owner_replay import OwnerReplay
-        if not self.owner_model.settings()['enabled']:return 0
-        return OwnerReplay(self.store,self.owner_model.clock).release_due(replay_on=self.owner_model.replay_on())
+        return self.owner_model_upkeep.release_replay_candidates()
 
     def enqueue_replay_night(self, anchor, now):
-        """One replay row after tonight's look back: replay on, a candidate held, inside the night hours."""
-        from .owner_replay import OwnerReplay
-        if not self.owner_model.replay_on():return False
-        if self._owner_local_hour(now) not in om.DREAM_NIGHT_HOURS:return False
-        if not OwnerReplay(self.store,self.owner_model.clock).held():return False
-        return self.owner_model.enqueue(None,anchor,now,kind=om.KIND_REPLAY)
+        return self.owner_model_upkeep.enqueue_replay_night(anchor, now)
 
     def replay_should_stop(self, job):
-        """A replay Work stops when the owner starts a Work, switches replay off, or the night ends."""
-        from .owner_replay import is_replay
-        if not is_replay(job):return False
-        settings=self.owner_model.settings()
-        if not (settings['enabled'] and settings['replay']):return True
-        if self._owner_local_hour(self.owner_model.clock()) not in om.DREAM_NIGHT_HOURS:return True
-        # #1601 review: every judgment checks this before it is sent (``WorkBudget.interrupted``), and each
-        # one is charged as it is recorded (``record_decision``), so a replay never passes the daily cap.
-        if self.owner_model.allowance(self.owner_model.clock())[0]<1:return True
-        with self.store.db() as db:
-            # Only while its night is in flight: a replay left over from a stopped runner never runs on its own.
-            if not db.execute('SELECT 1 FROM owner_model_upkeep WHERE kind=? AND state=? LIMIT 1',
-                              (om.KIND_REPLAY,om.STATE_CLAIMED)).fetchone():
-                return True
-            return db.execute(f"SELECT 1 FROM jobs WHERE owner_typed=1 AND status IN {ws.sql_in(ws.ACTIVE)} LIMIT 1").fetchone() is not None
+        return self.owner_model_upkeep.replay_should_stop(job)
 
     def _replay_cancelled(self, deadline):
-        upkeep=self.owner_model
-        if self.stop.is_set() or upkeep.clock()>deadline:return True
-        # Every judgment a replay Work or its grading makes counts in the owner's daily calls.
-        if upkeep.allowance(upkeep.clock())[0]<1:return True
-        settings=upkeep.settings()
-        if not (settings['enabled'] and settings['replay']):return True
-        if self._owner_local_hour(upkeep.clock()) not in om.DREAM_NIGHT_HOURS:return True
-        with self.store.db() as db:
-            return db.execute(f"SELECT 1 FROM jobs WHERE owner_typed=1 AND status IN {ws.sql_in(ws.ACTIVE)} LIMIT 1").fetchone() is not None
+        return self.owner_model_upkeep._replay_cancelled(deadline)
 
     def _replay_run_work(self, message, key, cancelled):
-        """Create one replay Work and wait for it (the work loop runs it).
-
-        Returns its status, answer, observed cost and the judgment calls it made; ``stopped`` when the
-        night stopped it first.  A replay that parks (waiting for a connection, a sign-in or the owner)
-        is cancelled at once: nothing can resume it later, outside the night.
-        """
-        from .owner_replay import CHANNEL, RUN_SECONDS
-        work_id=self.store.enqueue(message,key,CHANNEL,None)
-        until=self.owner_model.clock()+RUN_SECONDS
-        stopped=False
-        while True:
-            job=self.store.job(work_id) or {}
-            status=job.get('status')
-            if ws.is_terminal(status):break
-            if not ws.is_active(status):
-                self._stop_replay_work(work_id)   # parked: it would otherwise resume outside the night
-                job=self.store.job(work_id) or {}
-                stopped=not ws.is_terminal(job.get('status'))
-                break
-            if cancelled() or self.owner_model.clock()>until:
-                self._stop_replay_work(work_id)
-                stopped=True
-                break
-            self.replay_sleep(self.REPLAY_POLL_SECONDS)
-        usage=self._replay_usage(work_id)
-        return {'work_id':work_id,'status':job.get('status'),'response':job.get('response') or '','stopped':stopped,**usage}
+        return self.owner_model_upkeep._replay_run_work(message, key, cancelled)
 
     def _replay_usage(self, work_id):
-        """The observed cost and the Judgment AI calls of one replay Work, from its information-use record."""
-        from .information_use import work_information_use
-        try:
-            audit=work_information_use(self.store,work_id,compare_held_values=False) or {}
-        except Exception:
-            return {'cost_usd':None,'judgment_calls':0}
-        totals=(audit.get('usage') or {}).get('totals') or {}
-        calls=((audit.get('sent_to') or {}).get('judgment_ai') or {}).get('calls') or 0
-        return {'cost_usd':totals.get('cost_usd'),'judgment_calls':int(calls)}
+        return self.owner_model_upkeep._replay_usage(work_id)
 
     def replay_sleep(self, seconds):
-        self.stop.wait(seconds)
+        return self.owner_model_upkeep.replay_sleep(seconds)
 
     def _stop_replay_work(self, work_id):
-        """A replay Work that is not running (queued or parked) is cancelled; a running one stops at its next step."""
-        from .agent_runtime import WORK_STOP_KEEP, WORK_STOP_KEY
-        with self.store.db() as db:
-            db.execute(f"UPDATE jobs SET status='cancelled',delivery='none' WHERE id=? AND status<>'running' "
-                       f"AND status NOT IN {ws.sql_in(ws.TERMINAL)}",(work_id,))
-        try:self.store.append_config_list(WORK_STOP_KEY,work_id,WORK_STOP_KEEP)
-        except Exception:pass
+        return self.owner_model_upkeep._stop_replay_work(work_id)
 
     def _owner_model_replay(self, row, now):
-        """One claimed replay night (#1601): check the oldest held candidate within the owner's budgets."""
-        from .owner_replay import OwnerReplay
-        upkeep=self.owner_model
-        anchor=row['job_id']
-        kind=om.KIND_REPLAY
-        settings=upkeep.settings()
-        if not (settings['replay'] and settings['replay_runs']>0) or self._owner_local_hour(now) not in om.DREAM_NIGHT_HOURS:
-            upkeep.finish(anchor,om.STATE_GONE,0,om.EVENT_UNAVAILABLE,{'reason':'replay-off'},now,kind=kind)
-            return
-        judgments=self._owner_model_judgments(anchor)
-        calls=[1]   # the claim counted one
-        deadline=upkeep.clock()+om.REPLAY_NIGHT_SECONDS
-        cancelled=lambda:self._replay_cancelled(deadline)
-        def judge(source,response,split):
-            if upkeep.allowance(upkeep.clock())[0]<1 or cancelled():return None,False
-            self.current_work_id=anchor
-            # The grade reads the source request, its answer and the owner's follow-up: each of those Works'
-            # information-use records names the call (#818), not only the anchor's.
-            with self.judgments_read([source['id'],source.get('correction_id')]):
-                verdict,decision=judgments.replay_grade(source['message'],source['response'],source['correction'],response,
-                                                        kept=split=='kept',work_id=anchor,cancelled=cancelled)
-            sent=om.call_sent(decision)
-            if sent:
-                calls[0]=upkeep.add_calls(anchor,1,kind)
-            return ({JUDGMENT_YES:True,JUDGMENT_NO:False}.get(verdict.outcome),sent)
-        def run_work(message,key,split,arm):
-            # The replay Work's own routing and outcome judgments were charged to this night as each was
-            # recorded (``_charge_replay_judgment``); read the total back.
-            work=self._replay_run_work(message,key,cancelled)
-            calls[0]=upkeep.add_calls(anchor,0,kind)
-            return work
-        # The whole round is checked against what is left before the first run (``OwnerReplay.fit``).
-        left=upkeep.allowance(upkeep.clock())[0]
-        summary=OwnerReplay(self.store,upkeep.clock).run_night(
-            anchor,runs_left=settings['replay_runs'],judgments_left=left,
-            run_work=run_work,
-            judge=judge,cancelled=cancelled)
-        calls[0]=upkeep.add_calls(anchor,0,kind)   # a stopped replay Work may have recorded one more
-        upkeep.finish(anchor,om.STATE_DONE,calls[0],om.EVENT_RECORDED,{'replay':summary},upkeep.clock(),kind=kind)
-        LOG.info('owner-model replay anchor=%s verdict=%s runs=%s judgments=%s',anchor,summary.get('verdict'),
-                 summary.get('runs'),summary.get('judgments'))
+        return self.owner_model_upkeep._owner_model_replay(row, now)
 
     def _owner_model_run(self, row, now):
         """One claimed upkeep, off the work thread; it releases the single-flight lock."""
@@ -9940,333 +9677,41 @@ class AgentService:
     def ingest_reaction(self, reaction, generation):
         return self.telegram_surface.ingest_reaction(reaction, generation)
 
+    @cached_property
+    def steer_service(self):
+        """Steer judgments and side answers over this service's existing state (#21, #1646)."""
+        from .steer_service import SteerService
+        return SteerService(self)
+
     def consider_steer(self, task_id, text):
-        """Judge steer/beside/wait off the poll thread, reserving the message (#970 D6)."""
-        # ``current_work_id`` is per thread (#826) and this runs on the poll thread, so the
-        # running Work is read from the store.  #970: several Works may run, each in its own
-        # lane; a command Still answers itself is never steered, nor steered into (D2a).
-        job=self.store.job(task_id)
-        if not job or job.get('owner_typed')!=1:return False
-        if self.intent_classifier.has_local_candidate(job.get('message')):return False
-        commands=self.lane_work_ids(LANE_COMMAND)
-        with self.store.db() as db:
-            db.execute('BEGIN IMMEDIATE')
-            current=db.execute("SELECT status FROM jobs WHERE id=?",(task_id,)).fetchone()
-            if not current or current['status']!='queued':return False
-            rows=db.execute("SELECT id FROM jobs WHERE status='running' AND chat_id IS ? AND channel=? AND id!=? ORDER BY created DESC",
-                            (job.get('chat_id'),job.get('channel'),task_id)).fetchall()
-            running=[row['id'] for row in rows if row['id'] not in commands][:self.work_lanes]
-            if not running:return False
-            with self.side_answer_lock:
-                if task_id in self.steer_messages:return False
-                self.steer_messages.add(task_id)
-            # #308 S1: each running Work's finish guard waits (bounded) for this judgment.
-            with self.steer_judged:
-                for work_id in running:self.steer_judging[work_id]+=1
-        def judge():
-            try:self.judge_steer(running if self.work_lanes>1 else running[0],task_id,text)
-            finally:
-                with self.side_answer_lock:self.steer_messages.discard(task_id)
-                for work_id in running:self._steer_judgment_done(work_id)
-        try:self.steer_spawn(judge)
-        except Exception:
-            with self.side_answer_lock:self.steer_messages.discard(task_id)
-            for work_id in running:self._steer_judgment_done(work_id)
-            raise
-        return True
+        return self.steer_service.consider_steer(task_id, text)
 
     def _steer_judgment_done(self, running_id):
-        with self.steer_judged:
-            self.steer_judging[running_id]-=1
-            if self.steer_judging[running_id]<=0:del self.steer_judging[running_id]
-            self.steer_judged.notify_all()
+        return self.steer_service._steer_judgment_done(running_id)
 
     def judge_steer(self, running_id, task_id, text):
-        try:
-            if isinstance(running_id,list):
-                running=[job for work_id in running_id if (job:=self.store.job(work_id)) and job['status']=='running']
-                if not running:return False
-                judged=self.decision_judge.steers_running_work([
-                    {'id':job['id'],'message':job['message'],'shown_plan':self.store.shown_preview(job['id'])}
-                    for job in running],text)
-                if judged.outcome=='beside':
-                    with self.store.db() as db:
-                        db.execute('BEGIN IMMEDIATE')
-                        source=db.execute('SELECT status,owner_typed FROM jobs WHERE id=?',(task_id,)).fetchone()
-                        if not source or source['status']!='queued' or source['owner_typed']!=1:return False
-                        db.execute('INSERT INTO tool_events(job_id,tool,status,detail,created) VALUES (?,?,?,?,?)',
-                                   (task_id,STEER_EVENT,'beside','{}',time.time()))
-                    return True
-                if judged.outcome!='steer' or judged.value not in {job['id'] for job in running}:return False
-                running_id=judged.value
-            else:
-                job=self.store.job(running_id)
-                if not job or job.get('status')!='running':return False
-                judged=self.decision_judge.steers_running_work(job.get('message') or '',text,
-                                                               shown_plan=self.store.shown_preview(running_id))
-                if judged.outcome==JUDGMENT_NO:
-                    return self.start_side_answer(job,task_id)
-                if judged.outcome!=JUDGMENT_YES:return False
-            with self.store.db() as db:
-                db.execute('BEGIN IMMEDIATE')
-                # #308 S1: read under the write lock the finish guard closes with, so a steer is
-                # either seen by the guard or refused and run as its own Work, never lost.
-                if running_id in self.steer_closed:
-                    # #308 S4: judged to steer it, but its reply was already decided.
-                    db.execute('INSERT INTO tool_events(job_id,tool,status,detail,created) VALUES (?,?,?,?,?)',
-                               (task_id,STEER_EVENT,STEER_NOT_APPLIED,json.dumps({'reason':'finished'}),time.time()))
-                    return False
-                if not self.store.add_steer(running_id,task_id,text,db=db):return False
-                db.execute('INSERT INTO tool_events(job_id,tool,status,detail,created) VALUES (?,?,?,?,?)',
-                           (running_id,STEER_EVENT,'received',json.dumps({'source_work_id':task_id}),time.time()))
-            LOG.info('owner steer recorded work=%s source=%s',running_id,task_id)
-            return True
-        except Exception as exc:
-            LOG.warning('owner steer judgment failed (%s)',type(exc).__name__)
-            return False
+        return self.steer_service.judge_steer(running_id, task_id, text)
 
     def start_side_answer(self, running, task_id):
-        """Reserve one queued, independent owner turn on the single-lane rollback path."""
-        if self.work_lanes!=1:return False
-        # Lock order matches claim: SQLite first, then the in-memory reservation.
-        with self.store.db() as db:
-            db.execute('BEGIN IMMEDIATE')
-            row=db.execute('SELECT * FROM jobs WHERE id=?',(task_id,)).fetchone()
-            job=dict(row) if row else None
-            if (not job or job['status']!='queued' or job.get('owner_typed')!=1
-                    or self.store.telegram_photo_file_ids(task_id)
-                    or self.intent_classifier.explicit(job['message']) is not None
-                    or continuation_request(job.get('request_key')) is not None):return False
-            try:
-                if len(WorkLedger.request_chain(db,task_id))!=1:return False
-            except ValueError:return False
-            photo_record=self.store.turn_provenance(task_id) or {}
-            if photo_record.get('telegram_photo_attached') or photo_record.get('photo_inputs') or photo_record.get('photo_input'):return False
-            if self.owner_acts.open_items(job):return False
-            with self.side_answer_lock:
-                if self.side_answer_flight:return False
-                self.side_answer_flight.add(task_id)
-        try:
-            # A separate spawn lets the running Work's finish guard stop waiting
-            # for the steer judgment as soon as it has answered no.
-            self.steer_spawn(lambda:self._side_answer(running,job))
-        except Exception:
-            with self.side_answer_lock:self.side_answer_flight.discard(task_id)
-            raise
-        return True
+        return self.steer_service.start_side_answer(running, task_id)
 
     def _document_history_rows(self, rows, config, subscription, document_jobs):
-        """The earlier rows the side lane is shown, as a worker is: all of them, on every route (#820).
-
-        Earlier document Works stay in the history: the configured model reads the
-        owner's documents without a separate sharing consent.  Only the Judgment AI's
-        plan call leaves their excerpts out (``planner_history``, #826).
-        """
-        return list(rows)
+        return self.steer_service._document_history_rows(rows, config, subscription, document_jobs)
 
     def _side_answer_event(self, task_id, status, db=None):
-        if db is None:
-            with self.store.db() as conn:return self._side_answer_event(task_id,status,conn)
-        db.execute('INSERT INTO tool_events(job_id,tool,status,detail,created) VALUES (?,?,?,?,?)',
-                   (task_id,'side_answer',status,'{}',time.time()))
+        return self.steer_service._side_answer_event(task_id, status, db)
 
     def _side_answer(self, running, job):
-        """One tool-less Main AI call and a queued-only atomic reply commit (#17).
-
-        No owner-item settlement, capabilities, upkeep or worker phases.
-        Only the voice preference from Memory accompanies the conversation.
-        A declined attempt pauses the same ledger the eventual worker resumes.
-        """
-        task_id=job['id'];budget=None
-        try:
-            with self.store.db() as db:
-                current=db.execute('SELECT status FROM jobs WHERE id=?',(task_id,)).fetchone()
-            if not current or current['status']!='queued':
-                self._side_answer_event(task_id,'discarded');return
-            if self.owner_acts.open_items(job):
-                self._side_answer_event(task_id,'declined');return
-            with self.lock:
-                engine=self.side_answer_engine_factory()
-                config=dict(self.store.config('model',{}) or {})
-                subscription=dict(self.store.config('subscription_engine',{}) or {})
-                model=self.main_ai.subscription_model(subscription.get('id')) if subscription.get('id') else config.get('model')
-            if engine is None:
-                self._side_answer_event(task_id,'unavailable');return
-            # The worker's 16-row window includes its newly claimed owner row.
-            rows=self.history_for_models(self.store.history()[-15:])
-            document_jobs=set(self.store.config('file_workspace_document_jobs',[]))
-            rows=self._document_history_rows(rows,config,subscription,document_jobs)
-            # Each text is redacted before serialization: JSON escaping would hide a stored secret's literal value.
-            history=[{**message,'content':self._redact_known_secrets(message['content'])} if isinstance(message.get('content'),str)
-                     else message for message in map(context_message,rows)]
-            memory=MemoryService(self.store,private_read_sink=MemoryService.NO_EGRESS_GUARD)
-            snapshot=memory.profile_snapshot(MEMORY_OWNER)
-            voice=(self._redact_known_secrets(snapshot['text'].split('\n',1)[0])
-                   if snapshot['entries'] and snapshot['entries'][0]['memory_key']==VOICE_PREFERENCE_KEY else '')
-            context=self.decision_judge._context('side-answer',
-                {'owner_message':job['message'], 'another_task_in_progress':running.get('message') or '',
-                 'conversation':json.dumps(history,ensure_ascii=False),
-                 **({'owner_voice_preference':voice} if voice else {})},
-                uncut=('owner_message','another_task_in_progress','conversation')+(('owner_voice_preference',) if voice else ()),work_id=task_id)
-            budget=self.work_budget(task_id)
-            context.admission=budget.spend_turn
-            context.cancelled=lambda:bool(budget.interrupted())
-            schema={'type':'object','properties':{'answered':{'type':'boolean'},'reply':{'type':'string'}},
-                    'required':['answered','reply'],'additionalProperties':False}
-            def valid(data):
-                return (isinstance(data,dict) and set(data)=={'answered','reply'}
-                        and type(data['answered']) is bool and isinstance(data['reply'],str))
-            # #211: a CLI on a cloud provider profile sends the conversation there, so the
-            # information-use record names that provider and destination (no values).
-            cloud=None
-            if subscription.get('id'):
-                resolve=getattr(self.execution_adapter,'cloud_profile',None)
-                try:cloud=resolve(subscription['id']) if callable(resolve) else None
-                except ExecutionError:
-                    self._side_answer_event(task_id,'unavailable');return
-            provider=cloud.provider if cloud is not None else subscription.get('id') or config.get('provider')
-            destination=(cloud.destination() if cloud is not None else subscription['id'] if subscription.get('id')
-                         else config.get('endpoint'))
-            audit={'route':'subscription_cli' if subscription.get('id') else 'direct_api',
-                   'engine':subscription.get('id'), 'provider':provider,
-                   'requested_model':model,'context_messages':len(history),
-                   'owner_information':information_use.section_references(profile=voice,spliced=[
-                       {'kind':msg('quickstart_service.conversation_label'),'ref':running['id'],'label':msg('quickstart_service.other_running_request')}]),
-                   'workers':[{'route':'subscription_cli' if subscription.get('id') else 'direct_api',
-                               'engine':subscription.get('id'),'provider':provider,
-                               'model':model,'destination':destination,'own_web_search':False}],
-                   **(cloud.record() if cloud is not None else {})}
-            # Also retain attempted egress when the AI declines or fails. The
-            # successful reply merges this same record inside its CAS transaction.
-            with self.store.db() as db:
-                db.execute('BEGIN IMMEDIATE')
-                current=db.execute('SELECT status FROM jobs WHERE id=?',(task_id,)).fetchone()
-                if not current or current['status']!='queued':
-                    self._side_answer_event(task_id,'discarded',db);return
-                self.store.merge_turn_provenance(task_id,audit,combine=self._combine_turn_record,db=db)
-            decision=engine.structured(context,
-                'Answer the owner message as the Main AI. Another task is in progress; do not answer that task. '
-                'You have no tools in this turn. Set answered=false unless you can fully answer from the '
-                'conversation and general knowledge. Anything needing lookup, current information, files, '
-                'accounts or any action must have answered=false. If answered=true, put the full answer in reply.\n\n'
-                + prompt('voice'),
-                schema,valid)
-            data=getattr(decision,'data',None)
-            # The dispatch resolved the cloud profile again; its reported recipient is the one recorded.
-            sent=getattr(decision,'confidence',None)
-            if subscription.get('id') and getattr(sent,'destination',''):
-                audit['provider']=audit['workers'][0]['provider']=sent.provider or provider
-                audit['workers'][0]['destination']=sent.destination
-            if decision.outcome!=OUTCOME_DECIDED:
-                self._side_answer_event(task_id,'unavailable');return
-            if not valid(data):
-                self._side_answer_event(task_id,'malformed');return
-            if not data['answered'] or not data['reply'].strip():
-                self._side_answer_event(task_id,'declined');return
-            if budget.interrupted():
-                self._side_answer_event(task_id,'discarded');return
-            reply=self._redact_known_secrets(data['reply'].strip())
-            with self.store.db() as db:
-                db.execute('BEGIN IMMEDIATE')
-                if self.owner_acts.open_items(job):
-                    self._side_answer_event(task_id,'declined',db);return
-                changed=db.execute("UPDATE jobs SET status='succeeded',response=?,provider=?,model=?,delivery=? WHERE id=? AND status='queued'",
-                    (reply,'subscription' if subscription.get('id') else audit['provider'],
-                     subscription.get('id') or model,'pending' if job['chat_id'] else 'none',task_id)).rowcount
-                if not changed:
-                    self._side_answer_event(task_id,'discarded',db);return
-                for role,content in (('user',job['message']),('assistant',reply)):
-                    db.execute('INSERT INTO messages(role,content,channel,created,workspace_id,job_id) VALUES (?,?,?,?,?,?)',
-                               (role,content,job['channel'],time.time(),job.get('workspace_id'),task_id))
-                self.store.merge_turn_provenance(task_id,audit,combine=self._combine_turn_record,db=db)
-                # An answer exposed to document history keeps that boundary on
-                # later turns too, just as a worker that read private material.
-                if any(row.get('job_id') in document_jobs for row in rows):
-                    self.record_file_workspace_document_job(task_id,db=db)
-                self._side_answer_event(task_id,'answered',db)
-            self.presence.pop(task_id,None)
-            surface,source=self._presence_anchor(job)
-            if job.get('chat_id') and surface is not None and surface.capabilities.reactions:
-                self._presence_call(surface,PRESENCE_REACT,job['chat_id'],source,DONE_REACTION)
-            self.update_task_card(job,'succeeded')
-            # The side reply is delivered here at once (#970: the work loop's dispatcher delivers too);
-            # each surface claims a pending reply atomically, so the loop's own delivery never sends
-            # it twice.  An older pending reply on the same surface goes first.
-            for _ in range(SIDE_ANSWER_DELIVERY_PASSES):
-                if (self.store.job(task_id) or {}).get('delivery')!='pending':break
-                self.deliver_one()
-        except Exception as exc:
-            self._side_answer_event(task_id,'exception')
-            LOG.warning('side answer unavailable work=%s kind=%s',task_id,type(exc).__name__)
-        finally:
-            if budget is not None:budget.ledger.pause()
-            with self.side_answer_lock:self.side_answer_flight.discard(task_id)
+        return self.steer_service._side_answer(running, job)
 
     def fold_delivered_steer(self, job):
-        """Settle a queued message its running Work already received (#999); True when folded.
-
-        The owner's words stay in the conversation (the caller already stored
-        them); no second answer is made, and the 👀 on the owner's message
-        becomes 👌.
-        """
-        # #308 S1: only a steer a delivered reply answered; one handed to a worker whose reply
-        # was dropped or never made runs as its own Work.
-        if not self.store.steer_answered(job['id']):return False
-        # A steered Work that then failed or ended unknown may never have read the steer
-        # (claimed, then the process or provider failed): the message runs as its own Work.
-        steered=self.store.job(job.get('related_job_id')) if job.get('relation_kind')=='steer' else None
-        if not steered or not ws.has_delivered_result(steered.get('status')):return False
-        # #1170: the outcome judgment read this message with the request (``evaluate_answer``) and found
-        # the reply did not serve them, so nothing shows it was handled: it runs as its own Work, which
-        # says why first (``steer_disposition_notice``), instead of being settled as applied.
-        if steered.get('goal_outcome')==ws.GOAL_NOT_REACHED:return False
-        # #308 S4: applied in the reply being written, or by the one second pass (S1).
-        events=self._steer_events(steered['id'])
-        text=STEER_SECOND_PASS_TEXT if 'continued' in events and 'continuation_failed' not in events else STEER_FOLDED_TEXT
-        with self.store.db() as db:
-            self.store.require_read_checkpoint_writer(db)
-            db.execute("UPDATE jobs SET status='succeeded',response=?,delivery='none' WHERE id=?",(text,job['id']))
-        self.presence.pop(job['id'],None)
-        surface,source=self._presence_anchor(job)
-        if job.get('chat_id') and surface is not None and surface.capabilities.reactions:
-            self._presence_call(surface,PRESENCE_REACT,job['chat_id'],source,DONE_REACTION)
-        self.update_task_card(job,'succeeded')
-        return True
+        return self.steer_service.fold_delivered_steer(job)
 
     def _steer_events(self, work_id):
-        """``{status: detail}`` of the content-free ``owner_steer`` events recorded on ``work_id`` (latest wins)."""
-        with self.store.db() as db:
-            rows=db.execute('SELECT status,detail FROM tool_events WHERE job_id=? AND tool=? ORDER BY id',(work_id,STEER_EVENT)).fetchall()
-        events={}
-        for row in rows:
-            try:detail=json.loads(row['detail'] or '{}')
-            except (TypeError,ValueError):detail={}
-            events[row['status']]=detail if isinstance(detail,dict) else {}
-        return events
+        return self.steer_service._steer_events(work_id)
 
     def steer_disposition_notice(self, job):
-        """#308 S4: why a message judged to steer a running Work runs as its own Work, as an owner line, or ''.
-
-        Read from the recorded steer state, never guessed: this message's own
-        refusal (judged after that Work's reply was decided), the reason that
-        Work's finish guard recorded, a failed second pass, or how that Work
-        ended.  A message judged to be a new request gets no line: its own
-        reply is its disposition.  No engine, site or task is consulted.
-        """
-        reason=(self._steer_events(job['id']).get(STEER_NOT_APPLIED) or {}).get('reason')
-        steered=self.store.job(job.get('related_job_id')) if not reason and job.get('relation_kind')=='steer' else None
-        if steered:
-            events=self._steer_events(steered['id'])
-            reason=(events.get(STEER_NOT_APPLIED) or {}).get('reason')
-            if not reason and 'continuation_failed' in events:reason='failed'
-            # #1170: its reply, which had this message, was judged not to serve the request (``fold_delivered_steer``).
-            if not reason and steered.get('goal_outcome')==ws.GOAL_NOT_REACHED:reason='short'
-            if not reason:
-                status=str(steered.get('status') or '')
-                reason=('unknown' if ws.is_effect_unknown(status) else 'owner' if status.startswith('awaiting_')
-                        else 'failed' if ws.has_failed_steer(status) else 'new_request')
-        if reason in STEER_ROUTING_ONLY_REASONS:return ''
-        return msg(STEER_NOT_APPLIED_REASONS[reason]) if reason in STEER_NOT_APPLIED_REASONS else ''
+        return self.steer_service.steer_disposition_notice(job)
 
     @staticmethod
     def _log_receiving_failure(exc, previous):

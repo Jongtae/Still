@@ -154,6 +154,8 @@ The existing local implementation uses named modules rather than a new framework
 | `browser_signin.BrowserSignin` | Browser sign-in windows, provider sign-in records and exact step approvals, with forwarding service entry points over the same owner state. |
 | `tunnel_sessions.TunnelSessions` via `AgentService.tunnel_sessions` | Phone input and remote login sessions over a temporary HTTPS tunnel, including sending and retiring their links, with forwarding service entry points over the same state. |
 | `local_folder_authority.LocalFolderAuthority` via `AgentService.local_folder_authority` | Folder requests a parked Work makes, the owner's selection and exact grant on this computer, denial and resume, with forwarding service entry points and unchanged grant, transaction and recovery semantics. |
+| `owner_model_upkeep.OwnerModelUpkeep` via `AgentService.owner_model_upkeep` | Owner-model upkeep (the nightly dream and its judgments) and the owner replay runs, with forwarding service entry points over the same state. |
+| `steer_service.SteerService` via `AgentService.steer_service` | The owner's corrections to running Work (steer judgment, folding and notices) and side answers to an independent question while a Work runs, with forwarding service entry points. |
 | `orchestrator` and `settings_orchestrator` | Typed work planning/evaluation and bound setting drafts on existing state. |
 | `google_connections.GoogleConnections` | Google OAuth connection and saved-client lifecycle, revocation and status rows over the service's existing state, with forwarding service entry points. |
 | `conversation_handoff` and `conversation_surface` | Contextual continuation and the shared owner pairing, ingestion, delivery and presence interface. |
