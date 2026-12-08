@@ -87,8 +87,11 @@ def test_woken_run_replaces_check_atomically_with_receipt_notice_and_new_cadence
     queued = c.store.notification_of(work['id'], prep.SELF_CHANGE_NOTICE_PREFIX + receipt['fingerprint'])
     assert queued and queued['state'] == 'queued'
     text = settings_row(c, row)['last_result']
-    assert all(value in text for value in ('15', '30', HOST, SECOND_HOST, 'fixture', spec['digest'][:12]))
-    assert msg('checks.code_changed') in text
+    # #1681: the receipt says in plain words what now happens differently (the method and the cadence),
+    # with no check digest, host or secret-set name; the outside marker is its undo line.
+    assert msg('preparations.self_change_check_both', before='15초', after='30초') in text
+    assert not any(value in text for value in (HOST, SECOND_HOST, 'fixture', spec['digest'][:12]))
+    assert msg('preparations.self_change_outside').split('{')[0] in text
     assert args['code'] not in text
     assert settings_row(c, row)['undo_check'] == receipt['fingerprint']
 
@@ -332,7 +335,7 @@ def test_replacement_call_records_omit_the_check_source_even_if_refused(case):
     assert REPLACEMENT['code'] not in agent_runtime.recorded_arguments('settings_change', args, str)['value']
 
 
-def test_long_check_receipt_keeps_both_host_lists_and_one_undo_button(case, monkeypatch):
+def test_long_check_receipt_names_no_host_and_keeps_one_undo_button(case, monkeypatch):
     c = case
     hosts = [f'host-{index}.' + ('a' * 60 + '.') * 3 + 'example.org' for index in range(code_run.MAX_HOSTS)]
     row, work = woken(c, initial={**ARGS, 'hosts': hosts})
@@ -349,7 +352,7 @@ def test_long_check_receipt_keeps_both_host_lists_and_one_undo_button(case, monk
     assert proof_in(c, work, args)['check_proof']
     assert edit(c, row, work, args)['applied']
     assert c.service.deliver_notification()
-    combined = ''.join(text for text, _ in sent)
-    assert len(sent) > 1 and combined.count(hosts[0]) == 2 and combined.count(hosts[-1]) == 1
-    assert all(markup is None for _, markup in sent[:-1])
-    assert ':undo' in json.dumps(sent[-1][1])
+    # #1681: however long the host lists, the receipt is one short message naming none of them.
+    [(text, markup)] = sent
+    assert not any(host in text for host in hosts)
+    assert ':undo' in json.dumps(markup)

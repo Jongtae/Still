@@ -7,6 +7,7 @@ from datetime import datetime, timezone
 import json
 
 from personal_agent import preparations as prep
+from personal_agent.messages import msg
 from test_condition_check_replace_972 import edit, proof_in
 from test_condition_checks_972 import ARGS, HOST, case, current, finish, record, tick  # noqa: F401 - fixture
 
@@ -51,9 +52,12 @@ def test_a_run_adds_its_first_check_and_the_row_becomes_a_check_until_undone(cas
     assert receipt['before'] == {'check_spec': None, 'every_seconds': 300}
     # The owner's receipt, Settings row and activity read the first check without a previous one.
     text = c.service.preparations_service.self_change_text(receipt)
-    assert spec['digest'][:12] in text and HOST in text
+    # #1681: in plain words - it now checks on its own every 20 seconds - with no digest, host or secret set.
+    assert msg('preparations.self_change_check_started', interval='20초') in text
     view = next(item for item in c.service.preparations_status()['preparations'] if item['id'] == row['id'])
-    assert spec['digest'][:12] in view['last_result']
+    for shown in (text, view['last_result']):
+        assert not any(value in shown for value in (spec['digest'][:12], HOST, *ARGS['secrets']))
+    assert msg('preparations.self_change_check_started', interval='20초') in view['last_result']
     [activity] = [item for item in c.service.settings_orchestrator.read('local-owner')['activity']
                   if item.get('target') == 'preparations.check']
     assert activity['before'] == {'check': None, 'every_seconds': 300}

@@ -233,12 +233,19 @@ class TelegramStore:
 
     def next_notification(self, surface='telegram', busy=()):
         """The oldest queued notice of ``surface``, leaving out the Works in ``busy`` (#970: still in their lane)."""
+        from .preparations import SELF_CHANGE_NOTICE_PREFIX
         store=self.store
         busy=tuple(busy)
+        # #1681: a run's self-change receipt follows that run's own queued report on the same surface,
+        # so what the run brought (and anything it needs from the owner) is read first.  Only the order
+        # among queued rows changes; nothing is held back.
+        receipt="n.kind GLOB ? AND EXISTS (SELECT 1 FROM telegram_notifications o WHERE o.job_id=n.job_id " \
+                "AND o.surface=n.surface AND o.state='queued' AND o.kind NOT GLOB ?)"
         with store.db() as db:
-            row=db.execute("SELECT * FROM telegram_notifications WHERE state='queued' AND surface=? "
-                           f"AND (job_id IS NULL OR job_id NOT IN ({','.join('?'*len(busy))})) ORDER BY created LIMIT 1",
-                           (surface,*busy)).fetchone()
+            row=db.execute("SELECT * FROM telegram_notifications n WHERE state='queued' AND surface=? "
+                           f"AND (job_id IS NULL OR job_id NOT IN ({','.join('?'*len(busy))})) "
+                           f"ORDER BY CASE WHEN {receipt} THEN 1 ELSE 0 END, created LIMIT 1",
+                           (surface,*busy,SELF_CHANGE_NOTICE_PREFIX+'*',SELF_CHANGE_NOTICE_PREFIX+'*')).fetchone()
             return dict(row) if row else None
 
     def update_notification(self, notification_id, state, message_id=None, fingerprint=None, delivered=False):

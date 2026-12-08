@@ -1659,6 +1659,8 @@ class SilentDeliveryTests(_WatchCase):
         [told] = self.notifications()
         self.assertIn('출발 시각을 앞당겨야 하는지 확인', told)
         self.assertIn('조회 서버가 응답하지 않았습니다', told, 'the owner is told why')
+        # #1681: a run that brought nothing is where the stop sentence still helps.
+        self.assertTrue(told.endswith('\n' + msg('quickstart_service.stop_watching_hint')), told)
         self.assertEqual(self.watch_asks(), [], 'no judgment is asked about a run without a result')
         row = self.end_slot()
         self.assertEqual((row['last_decision'], row['last_decision_reason']), ('quiet', prep.REASON_RUN_FAILED))
@@ -2182,7 +2184,10 @@ class OwnerOfferTests(_WatchCase):
         [asked] = [item[1] for item in self.judge.asked if item[0] == 'judge' and item[1].purpose == 'watch-notification']
         self.assertIn('1,000원 이하', asked.facts['accepted_offer'])
         [told] = [text for text in self.texts() if '\n\n지켜보던 일: ' in text]
-        self.assertTrue(told.endswith(f'\n\n지켜보던 일: {self.TITLE}\n' + msg('quickstart_service.stop_watching_hint')), told)
+        # #1681: a run that brought a result carries what the owner may act on; the stop sentence is
+        # left to the Stop watching button there.
+        self.assertTrue(told.endswith(f'\n\n지켜보던 일: {self.TITLE}'), told)
+        self.assertNotIn(msg('quickstart_service.stop_watching_hint'), told)
         self.assertFalse(told.startswith('지켜보던 일'), 'the result leads, not the footer (#1034)')
         listed = self.service.preparations_status()['preparations'][0]
         self.assertEqual((listed['title'], listed['offer']), (self.TITLE, self.OFFER))

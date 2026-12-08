@@ -142,7 +142,9 @@ class OpenMattersQuiet(_RunCase):
         self.assertIs(event['outside_content'], True)
         self.assertTrue(self.service.deliver_notification())
         [body] = self.sent()
-        self.assertIn(msg('preparations.self_change_outside', 'ko'), body['text'])
+        # #1681: the outside marker is the receipt's undo line, worded as what to look at.
+        self.assertIn(msg('preparations.self_change_outside', 'ko').split('{')[0], body['text'])
+        self.assertNotIn(msg('preparations.self_change_undo_hint', 'ko').split('{')[0], body['text'])
         self.assertEqual([[button['text'] for button in row] for row in body['reply_markup']['inline_keyboard']],
                          [[msg('button.undo')]])
         self.assert_no_machinery(body['text'])
