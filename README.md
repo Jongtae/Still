@@ -123,6 +123,8 @@ Connected folders are read-only unless you grant write access. A broad folder su
 
 **Payments require per-action approval by default. Payment autonomy is off by default.** If you explicitly turn it on, your AI may make payments and money movements without asking each time, including from scheduled work you accepted. A preparation Still or your AI set up without your asking (from the look back, the daily plan, or during one of your requests) never pays, even with payment autonomy on. A scheduled run you accepted may ask you to sign in in your paired conversation and then continues once; no scheduled run asks for a step approval. While enabled, this mode currently has **no amount, period or per-connection caps**. Leave it off for a first trial. Its inclusion in the release is not evidence of a verified live payment or securities-order journey. See the [release manifest](docs/release-manifest.json) before using it.
 
+**Scheduled work is listed under the request it came from.** When one of your requests sets up recurring work, such as a daily briefing and its periodic report or the follow-up checks for a line you entrusted, Settings shows those schedules together under that request instead of as separate look-alike items. You can stop a request there: its schedules are cancelled and it pays or orders nothing more, while its records and each task's information-use record stay. A task's information-use record names the request it ran for.
+
 <!-- readme-section:presence -->
 
 ## How it works

@@ -256,3 +256,31 @@ owned by another lane says so to the parent session instead of editing it.
   and lifts the refusal.
 - Check rows set up by Still's own work have no root, so a condition check cannot act under a standing delegation
   until slice 2.
+
+## Slice 4 result
+
+Issue [#1711](https://github.com/Jongtae/Still/issues/1711). Display and the owner's stop; root assignment and
+the payment gate are unchanged.
+
+- **Grouping.** `Preparations.display_roots` gives the root each listed row is shown under: its own `root_id`, or,
+  for a row with none but a line (the line account, a daily-plan or resume row for the line, a root-less piece),
+  the root of a row of the same line that has one, active rows first, then the newest. The Kubernetes
+  `ownerReferences` shape: a dependent names one owner, and the list is drawn from it. The grouping only places
+  a row in the list. It gives a root-less row no authority: the gate still reads the row's own `root_id`.
+- **Scheduled-work list.** `preparations_status` adds each row's display `root_id` and a `roots` list (name,
+  kind, whether it stands, whether the owner can stop it, its rows). Settings draws one group per root with its
+  rows beneath it. A row with no root is drawn on its own, as before. So one recurring command with its periodic
+  account is one group, not two look-alike items.
+- **Root stop.** `POST /api/owner-roots/stop` calls `stop_owner_root`. In one transaction it revokes the command
+  root first (`owner_roots.revoke_command`, reason `owner-stopped`), then cancels the active rows shown under it.
+  Rows and Evidence are kept: the rows are cancelled, not deleted, and no event is removed. The next action under
+  the root is refused at the gate. `Preparations.restore` restores only roots revoked as `row-cancelled` or
+  `migrated-cancelled`, so the owner's undo of one cancelled row brings the schedule back without the stopped
+  root's authority. A standing delegation is not stopped here; it is revoked in Settings (slice 2). Stopping
+  narrows authority only, so the route takes the same owner session as the other scheduled-work operations.
+- **Naming the root.** The row label in conversation Settings and the information-use record of a scheduled run
+  name the root: an accepted row's own title, an excerpt of the owner's typed command, or a standing delegation's
+  note. A scheduled run with no root says so.
+
+Evidence class: model-free unit tests (`tests/test_root_display_1704.py`) with the real store, service, payment
+gate and information-use view. No live run is claimed.

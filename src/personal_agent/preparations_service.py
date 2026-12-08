@@ -1892,13 +1892,16 @@ class PreparationsService:
 
     def preparations_status(self):
         """The Settings 준비해 둔 일 list: owner's own view (#659)."""
+        from . import owner_roots
         service=self.service
         home_zone=service.home_zone()
-        day=service.preparations.budget_day(service.preparations.clock())
+        now=service.preparations.clock()
+        day=service.preparations.budget_day(now)
         rows=[]
         lines={brief['line_id']:el.line_name(brief) for brief in service.lines.lines()}
         # #1005: a line's finished pieces come back once per line in ``piece_groups``.
-        for row in service.preparations.rows(finished_pieces=False):
+        source_rows=service.preparations.rows(finished_pieces=False)
+        for row in source_rows:
             # Preserve Lane S's decision Evidence; Settings claims a held failure was told
             # only after its bundle has the same receipt meaning as line_outcomes.
             row=self.settings_decision(row)
@@ -1958,6 +1961,8 @@ class PreparationsService:
                    'result_hit','result_failure','result_none','failures','state_unsaved','setup_missing','library',
                    'credential','requested_pause')},
                 **{'budget_'+key:'scheduled_budget.'+key for key in ('label','help')}, 'save':'label.save', 'accept':'button.preparation_accept','decline':'button.preparation_decline',
+                **{'root_'+key:'preparations.root_'+key for key in ('command','standing','unnamed_command',
+                   'unnamed_standing','count','stop','keep','confirm','stop_warning','stopped','stop_done')},
                 **{'delivery_'+mode:'preparations.delivery_'+mode for mode in ('send','keep','when_needed')},
                 **{operation:'settings_orchestrator.label_preparations_'+operation for operation in ('pause','resume','edit','run_now')},
                 **{field:'preparations.field_'+field for field in ('due','recurrence','every_minutes','until','max_runs',
@@ -1976,6 +1981,7 @@ class PreparationsService:
         groups=[]
         for line_id,group in service.preparations.finished_pieces_by_line().items():
             group['rows']=[self.settings_decision(piece) for piece in group['rows']]
+            source_rows.extend(group['rows'])
             groups.append({'line_id':line_id,'line_task':lines.get(line_id),'count':group['count'],'states':group['states'],
                            'pieces':[{'id':piece['id'],'state':piece['state'],'goal':piece['goal_text'],
                                       'due_local':prep.local_text(piece['due_at'],piece['timezone'],home_zone),
@@ -1983,7 +1989,24 @@ class PreparationsService:
                                       'last_decision_reason':piece.get('last_decision_reason'),
                                       'last_result':self.short_result(piece.get('last_response'))}
                                      for piece in group['rows']]})
-        return {'preparations':rows,'piece_groups':groups,'finished_total':service.preparations.finished_total(),'budget':budget,'management':{key:{lang:msg(message_id,lang) for lang in LANGUAGES} for key,message_id in labels.items()}}
+        with service.store.db() as db:
+            display=service.preparations.display_roots(source_rows,db=db)
+            records=service.preparations.owner_root_records(display.values(),db=db)
+            by_root={}
+            for row in sorted(source_rows,key=lambda row:(row['state'] not in prep.ACTIVE_STATES,row['due_at'])):
+                if root_id:=display.get(row['id']):
+                    by_root.setdefault(root_id,[]).append(row['id'])
+            roots=[{'id':root_id,'kind':root['kind'],'via':root['via'],
+                    'name':owner_roots.label(db,root,redact=service._redact_known_secrets),
+                    'stands':owner_roots.stands(root,now),'revoked_reason':root['revoked_reason'],
+                    'stoppable':root['kind']==owner_roots.KIND_COMMAND and root['revoked_at'] is None,'rows':row_ids}
+                   for root_id,row_ids in by_root.items() if (root:=records.get(root_id))]
+        for row in rows:
+            row['root_id']=display.get(row['id'])
+        for group in groups:
+            for piece in group['pieces']:
+                piece['root_id']=display.get(piece['id'])
+        return {'preparations':rows,'roots':roots,'piece_groups':groups,'finished_total':service.preparations.finished_total(),'budget':budget,'management':{key:{lang:msg(message_id,lang) for lang in LANGUAGES} for key,message_id in labels.items()}}
 
     def cancel_preparation(self, preparation_id):
         """``Preparations.cancel`` plus withdrawing its run's pending location request (#774).

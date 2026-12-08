@@ -214,3 +214,28 @@ def duplicate(db, now, root_id, key, preparation_id):
         "AND json_extract(detail,'$.evidence.root')=? AND json_extract(detail,'$.evidence.root_action')=? "
         "AND json_extract(detail,'$.evidence.root_row') IS NOT ? LIMIT 1",
         (now - ROOT_DUPLICATE_SECONDS, root_id, key, preparation_id)).fetchone() is not None
+
+
+def revoke_command(db, now, root_id):
+    """Stop an unrevoked command, including one whose authority has already ended."""
+    changed = db.execute('UPDATE owner_roots SET revoked_at=?,revoked_reason=? WHERE id=? AND kind=? AND revoked_at IS NULL',
+                         (now, 'owner-stopped', root_id, KIND_COMMAND)).rowcount
+    if not changed:
+        raise RootRefusal('command_not_found')
+
+
+def label(db, root, *, redact=lambda value: value):
+    """The owner's name for a root, if its source is still available."""
+    if root['kind'] == KIND_STANDING:
+        return redact(root['note']) if root['note'] else None
+    if root['via'] == VIA_ACCEPTANCE:
+        from .preparations import owner_title
+        row = db.execute('SELECT title_text,goal_text FROM preparations WHERE id=?', (root['source_row'],)).fetchone()
+        if row:
+            return owner_title({key: redact(value) for key, value in dict(row).items() if value}) or None
+    if root['via'] == VIA_TYPED:
+        work = db.execute('SELECT message FROM jobs WHERE id=?', (root['source_work'],)).fetchone()
+        if work and work['message']:
+            text = ' '.join(redact(work['message']).split())
+            return (text[:79] + '…' if len(text) > 80 else text) or None
+    return None

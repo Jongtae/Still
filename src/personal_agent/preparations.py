@@ -2112,6 +2112,33 @@ class Preparations:
             row = db.execute('SELECT * FROM preparations WHERE id=?', (str(preparation_id or ''),)).fetchone()
             return self._schedule_row(row, db)
 
+    def display_roots(self, rows, *, db=None):
+        """Map listed row IDs to roots for display and management."""
+        rows = list(rows)
+        roots = {row['id']: row['root_id'] for row in rows if row.get('root_id')}
+        rootless = [row for row in rows if not row.get('root_id') and row.get('line_id')]
+        line_ids = {row['line_id'] for row in rootless}
+        if line_ids:
+            by_line = {}
+            with (self.store.db() if db is None else nullcontext(db)) as db:
+                for candidate in db.execute(
+                    f"SELECT line_id,root_id FROM preparations WHERE line_id IN ({','.join('?' * len(line_ids))}) "
+                    f"AND root_id IS NOT NULL ORDER BY state IN ({','.join('?' * len(ACTIVE_STATES))}) DESC, "
+                    'updated_at DESC,id DESC', (*line_ids, *ACTIVE_STATES),
+                ):
+                    by_line.setdefault(candidate['line_id'], candidate['root_id'])
+            roots.update((row['id'], by_line[row['line_id']]) for row in rootless if row['line_id'] in by_line)
+        return roots
+
+    def owner_root_records(self, root_ids, *, db=None):
+        """Read the owner root records for a batch of display IDs."""
+        ids = set(root_ids)
+        if not ids:
+            return {}
+        with (self.store.db() if db is None else nullcontext(db)) as db:
+            return {root['id']: dict(root) for root in db.execute(
+                f"SELECT * FROM owner_roots WHERE id IN ({','.join('?' * len(ids))})", tuple(ids))}
+
     def create(self, *, kind, goal, due_at, timezone, recurrence, channel, created_from, state,
                accepted_by=None, owner=OWNER, window=None, delivery_mode=None, title=None, offer=None, origin=None,
                report_every_minutes=None, line_id=None, max_runs=None, requested_until=None, bundle_channel=None, accepted_from=None,

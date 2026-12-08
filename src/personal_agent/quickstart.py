@@ -1231,6 +1231,9 @@ def make_handler(service, public_hosts=(), public_access_token=''):
                 if path=='/api/preparations/request':
                     # #659: the owner accepts, cancels or deletes one preparation.
                     return self.reply(200,service.preparation_request(body))
+                if path=='/api/owner-roots/stop':
+                    try:return self.reply(200,service.stop_owner_root(body))
+                    except ValueError as exc:return self.reply(400,{'error':str(exc)})
                 if path=='/api/work/continue':
                     if self.tunneled():return self.reply(403,{'error':msg('quickstart.local_device_required')})
                     try:return self.reply(200,service.budget_continue_decision(body))

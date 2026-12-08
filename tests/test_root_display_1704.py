@@ -1,0 +1,185 @@
+"""#1711 (#1704 slice 4): scheduled work is shown and stopped under the owner root it acts for.
+
+Owner observation 2026-12-08: one daily-briefing request showed up as two look-alike rows (the briefing and its
+automatic periodic account), and one entrusted line piled up rows with nothing tying them to the command.  A
+command stays one command; the work created to carry it out is listed under it, and the owner can stop it there.
+
+Evidence class: model-free unit tests with the real QuickStore, ``AgentService``, scheduler, payment gate and
+information-use view, a FixtureDecisionEngine for the judgments and a fake clock.  No network, no model.
+"""
+import pytest
+
+from personal_agent import owner_roots
+from personal_agent import preparations as prep
+from personal_agent.information_use import render_korean, work_information_use
+from test_commanded_standing_1678 import COMMAND, judges
+from test_condition_check_orders_1194 import switch
+from test_condition_checks_972 import case, current  # noqa: F401 - fixture
+from test_continuous_line_1218 import open_line, owner
+from test_owner_root_delegation_1704 import authorize, binding, follow_up, run_of, still_row
+
+
+def account_for(c, line_id):
+    """The periodic account Still keeps for a line: a row of its own, with no root of its own."""
+    brief = next(brief for brief in c.service.lines.lines() if brief['line_id'] == line_id)
+    with c.store.db() as db:
+        db.execute('BEGIN IMMEDIATE')
+        account = c.preps.ensure_line_account(brief, created_from=c.owner, db=db)
+    assert account['origin'] == prep.ORIGIN_LINE_ACCOUNT and account['root_id'] is None
+    return account
+
+
+def commanded(c, title='Held position'):
+    judges(c, request=False, commanded=True)
+    line = open_line(c, title)
+    row = follow_up(c, owner(c, COMMAND, title), line)
+    assert row['root_id']
+    return line, row
+
+
+def status(c):
+    data = c.service.preparations_status()
+    return data, {row['id']: row for row in data['preparations']}, {root['id']: root for root in data['roots']}
+
+
+def tool_event_count(c):
+    with c.store.db() as db:
+        return db.execute('SELECT count(*) FROM tool_events').fetchone()[0]
+
+
+# --- grouping ---------------------------------------------------------------------------------------------------
+
+def test_a_command_and_its_periodic_account_are_one_group(case):
+    c = case
+    line, row = commanded(c)
+    account = account_for(c, line)
+    data, rows, roots = status(c)
+    # Both rows are listed under the command's root, so the owner sees one command, not two look-alike items.
+    assert rows[row['id']]['root_id'] == row['root_id'] == rows[account['id']]['root_id']
+    assert list(roots) == [row['root_id']]
+    group = roots[row['root_id']]
+    assert set(group['rows']) == {row['id'], account['id']}
+    assert group['kind'] == owner_roots.KIND_COMMAND and group['stands'] and group['stoppable']
+    assert group['name']
+
+
+def test_a_row_with_no_root_is_still_shown_on_its_own(case):
+    c = case
+    _, row = commanded(c)
+    alone = still_row(c)
+    _, rows, roots = status(c)
+    assert rows[alone['id']]['root_id'] is None
+    assert all(alone['id'] not in group['rows'] for group in roots.values())
+    assert row['id'] in roots[row['root_id']]['rows']
+
+
+def test_two_commands_stay_two_groups(case):
+    c = case
+    _, first = commanded(c, 'First position')
+    _, second = commanded(c, 'Second position')
+    assert first['root_id'] != second['root_id']
+    _, rows, roots = status(c)
+    assert set(roots) == {first['root_id'], second['root_id']}
+    assert roots[first['root_id']]['rows'] == [first['id']]
+
+
+def test_the_row_label_names_the_root(case):
+    c = case
+    _, row = commanded(c)
+    _, _, roots = status(c)
+    label = c.service.settings_orchestrator._preparation_label(c.preps.get(row['id']))
+    assert roots[row['root_id']]['name'] in label
+
+
+# --- the root stop ----------------------------------------------------------------------------------------------
+
+def test_stopping_a_root_revokes_the_next_action_and_keeps_the_records(case):
+    c = case
+    line, row = commanded(c)
+    account = account_for(c, line)
+    alone = still_row(c)
+    switch(c, True)
+    run = run_of(c, row)
+    receipt = authorize(c, run, binding(run))
+    assert receipt and receipt['root'] == row['root_id']
+    events = tool_event_count(c)
+
+    data = c.service.stop_owner_root({'id': row['root_id']})
+
+    with c.store.db() as db:
+        root = owner_roots.get(db, row['root_id'])
+    assert root['revoked_at'] is not None and root['revoked_reason'] == 'owner-stopped'
+    # The next action under the root is refused; the run in flight gets no new authority.
+    assert authorize(c, run, binding(run, argument='sell 2')) is None
+    assert c.service.row_payment_standing(c.preps.get(row['id'])) != 'payment_autonomy.run_allowed'
+    # Rows and Evidence are kept: the rows are cancelled (restorable), nothing is deleted.
+    assert c.preps.get(row['id'])['state'] == prep.STATE_CANCELLED
+    assert c.preps.get(account['id'])['state'] == prep.STATE_CANCELLED
+    assert tool_event_count(c) >= events
+    with c.store.db() as db:
+        assert db.execute('SELECT 1 FROM tool_events WHERE id=?', (receipt['receipt'],)).fetchone()
+    # Work under no root, or under another root, is untouched.
+    assert c.preps.get(alone['id'])['state'] in prep.ACTIVE_STATES
+    rows = {item['id']: item for item in data['preparations']}
+    assert rows[row['id']]['state'] == prep.STATE_CANCELLED
+
+
+def test_undoing_a_cancelled_row_does_not_bring_a_stopped_root_back(case):
+    c = case
+    _, row = commanded(c)
+    c.service.stop_owner_root({'id': row['root_id']})
+    c.service.restore_preparation(row['id'])
+    assert c.preps.get(row['id'])['state'] in prep.ACTIVE_STATES
+    assert c.service.row_root(c.preps.get(row['id'])) is None
+
+
+@pytest.mark.parametrize('body', [{}, {'id': ''}, {'id': 'missing'}, None])
+def test_a_stop_without_a_command_root_is_refused(case, body):
+    with pytest.raises(ValueError):
+        case.service.stop_owner_root(body)
+
+
+def test_a_standing_delegation_is_not_stopped_as_a_command(case):
+    c = case
+    delegation = c.service.set_standing_delegation({'effects': ['api_request'], 'ends_at': c.clock[0] + 86400})
+    root_id = delegation['delegations'][-1]['id']
+    with pytest.raises(ValueError):
+        c.service.stop_owner_root({'id': root_id})
+    with c.store.db() as db:
+        assert owner_roots.get(db, root_id)['revoked_at'] is None
+
+
+def test_a_stopped_root_cannot_be_stopped_twice(case):
+    c = case
+    _, row = commanded(c)
+    c.service.stop_owner_root({'id': row['root_id']})
+    with pytest.raises(ValueError):
+        c.service.stop_owner_root({'id': row['root_id']})
+
+
+# --- information use --------------------------------------------------------------------------------------------
+
+def test_information_use_names_the_root_of_a_scheduled_run(case):
+    c = case
+    _, row = commanded(c)
+    run = run_of(c, row)
+    audit = work_information_use(c.store, run['id'])
+    _, _, roots = status(c)
+    assert audit['root']['id'] == row['root_id']
+    assert audit['root']['kind'] == owner_roots.KIND_COMMAND
+    assert audit['root']['name'] == roots[row['root_id']]['name']
+    assert audit['root']['name'] in render_korean(audit)
+
+
+def test_information_use_says_a_run_has_no_root(case):
+    c = case
+    run = run_of(c, still_row(c))
+    audit = work_information_use(c.store, run['id'])
+    assert 'root' in audit and audit['root'] is None
+    assert render_korean(audit)
+
+
+def test_an_owner_typed_work_has_no_root_entry(case):
+    c = case
+    audit = work_information_use(c.store, c.owner)
+    assert 'root' not in audit

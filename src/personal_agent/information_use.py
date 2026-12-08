@@ -609,6 +609,7 @@ def _work_information_use(store, job_id, redact=None, *, compare_held_values=Tru
 
     ``redact`` (the service's stored-secret pass) is applied to every label.
     """
+    from . import owner_roots, preparations
     from .agent_runtime import OUTBOUND_MATCH_ACTIONS, MEMORY_OWNER
     job = store.job(job_id) if isinstance(job_id, str) and job_id else None
     if not job:
@@ -619,6 +620,20 @@ def _work_information_use(store, job_id, redact=None, *, compare_held_values=Tru
             return _text(clean(_text(value, limit * 2)), limit)
         except Exception:
             return '[가림]'
+    root_info = {}
+    if preparation_id := preparations.preparation_of(job.get('request_key')):
+        root_info['root'] = None
+        with store.db() as db:
+            row = db.execute('SELECT id,line_id,root_id FROM preparations WHERE id=?', (preparation_id,)).fetchone()
+            if row:
+                display = preparations.Preparations(store).display_roots([dict(row)], db=db)
+                root = owner_roots.get(db, display.get(preparation_id))
+                if root:
+                    # Redact before making the source excerpt so a clipped secret cannot leak.
+                    name = owner_roots.label(db, root, redact=lambda value: label(value, max(LABEL_CHARS, len(value)*2)))
+                    root_info['root'] = {'id': root['id'], 'kind': root['kind'], 'via': root['via'],
+                                         'name': label(name) if name else None,
+                                         'stands': owner_roots.stands(root, time.time())}
     record = store.turn_provenance(job_id) if callable(getattr(store, 'turn_provenance', None)) else None
     record = record if isinstance(record, dict) else {}
     sections = record.get('owner_information') if isinstance(record.get('owner_information'), dict) else {}
@@ -916,6 +931,7 @@ def _work_information_use(store, job_id, redact=None, *, compare_held_values=Tru
     replays = _replays(store, job_id, redact, clock, readers)
     return {'work_id': job_id, 'usage': {'attempts': attempts, 'totals': totals}, 'recorded': bool(record), 'evidence_class': EVIDENCE_CLASS,
             'used': used,
+            **root_info,
             # #1601: each time this request was asked again to check a candidate lesson or skill, and who received it.
             **({'replays': replays} if replays else {}),
             # #275: a plan call's window counts too, so a Work parked before its worker shows it.
@@ -1058,6 +1074,12 @@ def render_korean(audit):
     if not audit:
         return '이 작업의 기록을 찾지 못했습니다.'
     lines = [msg('information_use.information_this_answer_used')]
+    if 'root' in audit:
+        if root := audit['root']:
+            name = root.get('name') or msg('preparations.root_unnamed_' + root['kind'])
+            lines.append(msg('owner_roots.display_information_use', name=name))
+        else:
+            lines.append(msg('owner_roots.display_information_use_none'))
     if not audit.get('recorded'):
         lines.append('- 이 작업에는 보낸 내용 기록이 없습니다(기록 기능 이전 작업일 수 있습니다).')
     for row in audit.get('used') or ():

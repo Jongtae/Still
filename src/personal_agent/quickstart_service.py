@@ -2140,6 +2140,32 @@ class AgentService:
         """The Settings 준비해 둔 일 list: owner's own view (#659)."""
         return self.preparations_service.preparations_status()
 
+    def stop_owner_root(self, body):
+        """Stop an owner command and cancel the active rows displayed under it."""
+        from . import owner_roots
+        root_id=body.get('id') if isinstance(body,dict) else None
+        if not isinstance(root_id,str) or not root_id.strip():
+            raise ValueError(msg('preparations.root_stop_invalid'))
+        try:
+            with self.store.db() as db:
+                db.execute('BEGIN IMMEDIATE')
+                self.store.require_read_checkpoint_writer(db)
+                owner_roots.revoke_command(db,self.preparations.clock(),root_id)
+                rows=[dict(row) for row in db.execute(
+                    f"SELECT id,line_id,root_id FROM preparations WHERE state IN ({','.join('?' * len(prep.ACTIVE_STATES))})",
+                    prep.ACTIVE_STATES)]
+                # Resolve the whole group before cancelling any row, since active rows take precedence.
+                display=self.preparations.display_roots(rows,db=db)
+                row_ids=[row_id for row_id,shown_under in display.items() if shown_under==root_id]
+                cancelled=[self.preparations.cancel(row_id,db=db) for row_id in row_ids]
+        except owner_roots.RootRefusal:
+            raise ValueError(msg('preparations.root_stop_missing')) from None
+        # As cancel_preparation (#774): a cancelled run's pending location request is withdrawn.
+        for row in cancelled:
+            self.preparations_service.withdraw_cancelled_location(row)
+        LOG.info('Stopped owner command; cancelled scheduled rows count=%d',len(row_ids))
+        return self.preparations_status()
+
     def cancel_preparation(self, preparation_id):
         """``Preparations.cancel`` plus withdrawing its run's pending location request (#774).
 
