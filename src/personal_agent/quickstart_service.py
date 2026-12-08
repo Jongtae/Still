@@ -2140,6 +2140,52 @@ class AgentService:
         """The Settings 준비해 둔 일 list: owner's own view (#659)."""
         return self.preparations_service.preparations_status()
 
+    def stop_owner_root(self, body):
+        """Stop an owner command and cancel the active rows displayed under it."""
+        from . import owner_roots
+        root_id=body.get('id') if isinstance(body,dict) else None
+        if not isinstance(root_id,str) or not root_id.strip():
+            raise ValueError(msg('preparations.root_stop_invalid'))
+        try:
+            with self.store.db() as db:
+                db.execute('BEGIN IMMEDIATE')
+                self.store.require_read_checkpoint_writer(db)
+                owner_roots.revoke_command(db,self.preparations.clock(),root_id)
+                rows=[dict(row) for row in db.execute(
+                    f"SELECT id,line_id,root_id,state,last_run_job_id FROM preparations WHERE state IN ({','.join('?' * len(prep.ACTIVE_STATES))})",
+                    prep.ACTIVE_STATES)]
+                # Resolve the whole group before cancelling any row, since active rows take precedence.
+                display=self.preparations.display_roots(rows,db=db)
+                # A row with no root of its own (the line's account, a row the AI set up) is listed under one
+                # root of its line; it is left alone while another standing root still has active work there.
+                others={}
+                for row in rows:
+                    if row['root_id'] and row['root_id']!=root_id and row['line_id']:
+                        others.setdefault(row['line_id'],set()).add(row['root_id'])
+                def shared(line_id):
+                    return any(owner_roots.stands(owner_roots.get(db,other),self.preparations.clock())
+                               for other in others.get(line_id,()))
+                by_id={row['id']:row for row in rows}
+                row_ids=[row_id for row_id,shown_under in display.items() if shown_under==root_id
+                         and (by_id[row_id]['root_id'] or not shared(by_id[row_id]['line_id']))]
+                for row_id in row_ids:
+                    row=by_id[row_id]
+                    if row['state']==prep.STATE_RUNNING and row['last_run_job_id']:
+                        # A cancellation lets a running Work finish; a stopped command stops it at its next step,
+                        # as stopping a line does, so it cannot go on under a standing delegation (Codex review).
+                        from .agent_runtime import WORK_STOP_KEEP
+                        self.store.append_config_list(WORK_STOP_KEY,row['last_run_job_id'],WORK_STOP_KEEP,db=db)
+                        db.execute("UPDATE jobs SET status='cancelled',delivery='cancelled' WHERE id=? AND status='queued'",
+                                   (row['last_run_job_id'],))
+                cancelled=[self.preparations.cancel(row_id,db=db) for row_id in row_ids]
+        except owner_roots.RootRefusal:
+            raise ValueError(msg('preparations.root_stop_missing')) from None
+        # As cancel_preparation (#774): a cancelled run's pending location request is withdrawn.
+        for row in cancelled:
+            self.preparations_service.withdraw_cancelled_location(row)
+        LOG.info('Stopped owner command; cancelled scheduled rows count=%d',len(row_ids))
+        return self.preparations_status()
+
     def cancel_preparation(self, preparation_id):
         """``Preparations.cancel`` plus withdrawing its run's pending location request (#774).
 

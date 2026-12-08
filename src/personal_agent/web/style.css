@@ -809,6 +809,12 @@ html:lang(ko){word-break:keep-all;overflow-wrap:break-word}
 .browser-visited-list .settings-row-title{font-weight:600;color:var(--ink)}
 /* #1697 예약된 일: what still runs is a row; what no longer runs folds into one section with one clear action. */
 #preparations-list .settings-technical-line{white-space:pre-wrap;color:var(--ink-2,inherit);line-height:1.5}
+.preparation-root{border-top:1px solid var(--line);padding-block:var(--sp-3)}
+.preparation-root-head{display:flex;align-items:center;justify-content:space-between;gap:var(--sp-3);flex-wrap:wrap}
+.preparation-root-title{margin:0;font-size:inherit;font-weight:600;overflow-wrap:anywhere;text-wrap:pretty}
+.preparation-root-rows{margin-block-start:var(--sp-2);padding-inline-start:var(--sp-3);border-inline-start:2px solid var(--line)}
+.preparation-root-confirm{margin-block:var(--sp-2)}
+.preparation-root-stop-pending{visibility:hidden}
 .preparations-finished{margin-top:var(--sp-4);border:1px solid var(--line);border-radius:var(--r-2,10px);background:var(--surface-2,var(--surface));padding:4px 14px}
 .preparations-finished-head{display:flex;align-items:center;justify-content:space-between;gap:var(--sp-3);flex-wrap:wrap;padding:10px 0}
 .preparations-finished-title{font-weight:600}

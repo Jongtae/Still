@@ -346,3 +346,82 @@ def duplicate(db, now, root_id, key, preparation_id):
         "AND ((j.id IS NOT NULL AND j.status!=?) OR (j.id IS NULL AND substr(t.job_id,1,?)=?)) LIMIT 1",
         (now - ROOT_DUPLICATE_SECONDS, root_id, key, preparation_id, SUCCEEDED,
          len(CHECK_RECORD_PREFIX), CHECK_RECORD_PREFIX)).fetchone() is not None
+
+
+def revoke_command(db, now, root_id):
+    """Stop an unrevoked command, including one whose authority has already ended."""
+    changed = db.execute('UPDATE owner_roots SET revoked_at=?,revoked_reason=? WHERE id=? AND kind=? AND revoked_at IS NULL',
+                         (now, 'owner-stopped', root_id, KIND_COMMAND)).rowcount
+    if not changed:
+        raise RootRefusal('command_not_found')
+
+
+def label(db, root, *, redact=lambda value: value):
+    """The owner's name for a root, if its source is still available."""
+    if root['kind'] == KIND_STANDING:
+        return redact(root['note']) if root['note'] else None
+    if root['via'] == VIA_ACCEPTANCE:
+        from .preparations import owner_title
+        row = db.execute('SELECT title_text,goal_text FROM preparations WHERE id=?', (root['source_row'],)).fetchone()
+        if row:
+            return owner_title({key: redact(value) for key, value in dict(row).items() if value}) or None
+    if root['via'] == VIA_TYPED:
+        work = db.execute('SELECT message FROM jobs WHERE id=?', (root['source_work'],)).fetchone()
+        if work and work['message']:
+            text = ' '.join(redact(work['message']).split())
+            return (text[:79] + '…' if len(text) > 80 else text) or None
+    return None
+
+
+#: The reason a command root ends when the owner stops the last row that carried the command itself.
+COMMAND_ROWS_CANCELLED = 'command-rows-cancelled'
+
+
+def _carries(row):
+    """Whether ``row`` carries a command itself rather than being work derived from it.
+
+    The command's own rows are labelled as the owner's (``OWNER_ACCEPTED``), and a replacement keeps the
+    replaced row's label, whichever Work set it up.  Derived work points at the same root but is not the
+    command: a line piece, a resume follow-up, or work the owner's AI added for the line (#1568, ``owner-work``).
+    """
+    from .preparations import ORIGIN_LINE_PIECE, ORIGIN_LINE_RESUME, OWNER_ACCEPTED
+    return (row.get('accepted_by') in OWNER_ACCEPTED and not row.get('piece_of')
+            and row.get('origin') not in (ORIGIN_LINE_PIECE, ORIGIN_LINE_RESUME))
+
+
+def _carried_command(db, row):
+    """The owner-typed command root ``row`` carries itself, or None."""
+    root = get(db, (row or {}).get('root_id'))
+    if root and root['kind'] == KIND_COMMAND and root['via'] == VIA_TYPED and _carries(row):
+        return root
+    return None
+
+
+def revoke_cancelled_command(db, now, row):
+    """The owner cancelled ``row``: when no other active row carries its command, the command root ends.
+
+    Derived rows then act under no root, as work under a cancelled owner-accepted row does (slice-1 review,
+    #1711).  Called after ``row`` is cancelled, inside the cancelling transaction.  Rows and Evidence stay.
+    """
+    from .preparations import ACTIVE_STATES
+    root = _carried_command(db, row)
+    if root is None or root.get('revoked_at') is not None:
+        return
+    marks = ','.join('?' * len(ACTIVE_STATES))
+    if any(_carries(dict(other)) for other in db.execute(
+            f'SELECT accepted_by,origin,piece_of FROM preparations WHERE root_id=? AND id<>? AND state IN ({marks})',
+            (root['id'], row['id'], *ACTIVE_STATES))):
+        return
+    db.execute('UPDATE owner_roots SET revoked_at=?,revoked_reason=? WHERE id=? AND revoked_at IS NULL',
+               (now, COMMAND_ROWS_CANCELLED, root['id']))
+
+
+def restore_cancelled_command(db, row):
+    """The owner undid the cancellation of ``row``: a command root that ended with its rows stands again.
+
+    Only a root that ended because its rows were cancelled; one the owner stopped (``owner-stopped``) stays.
+    """
+    root = _carried_command(db, row)
+    if root is not None and root.get('revoked_reason') == COMMAND_ROWS_CANCELLED:
+        db.execute('UPDATE owner_roots SET revoked_at=NULL,revoked_reason=NULL WHERE id=? AND revoked_reason=?',
+                   (root['id'], COMMAND_ROWS_CANCELLED))

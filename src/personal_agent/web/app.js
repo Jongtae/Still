@@ -2031,7 +2031,7 @@ $('owner-profile-form').onsubmit=event=>{event.preventDefault();const memoryKey=
 // #659 owner-accepted preparations: reminders and prepared answers the
 // service loop runs when due. 수락 turns a proposal into a schedule, 취소
 // stops every future run, 삭제 removes the row (its past Works stay).
-let preparationRows=null,preparationGroups=[],preparationFinishedTotal=null,preparationDetailsOpen=new Set(),preparationGroupsOpen=new Set(),preparationClearPending=false,preparationFinishedOpen=false,preparationLoadSequence=0,preparationDeletePending=null,preparationEditPending=null,preparationLabels={},scheduledBudget=null;
+let preparationRows=null,preparationRoots=[],preparationGroups=[],preparationFinishedTotal=null,preparationDetailsOpen=new Set(),preparationGroupsOpen=new Set(),preparationClearPending=false,preparationFinishedOpen=false,preparationLoadSequence=0,preparationDeletePending=null,preparationEditPending=null,preparationRootPending=null,preparationLabels={},scheduledBudget=null;
 function preparationLabel(key){const value=preparationLabels[key],lang=currentLanguage==='zh-CN'?'zh':currentLanguage;return typeof value==='string'?value:value?.[lang]||value?.ko||'';}
 const PREPARATION_ACTIVE=['proposed','scheduled','running','paused'];
 function preparationStateLabel(state){const labels={proposed:t('수락 대기'),scheduled:t('예약됨'),running:t('실행 중'),paused:preparationLabel('paused'),delivered:t('완료'),unknown:t('전달 확인 안 됨'),failed:t('실패'),cancelled:t('취소됨'),expired:t('기한 지남')};return labels[state]||state;}
@@ -2042,10 +2042,14 @@ function preparationWindowLabel(row){return t('{minutes}분마다 {until}까지 
 function preparationDeliveryLabel(value){return preparationLabel('delivery_'+value);}
 function preparationDecisionLabel(row){const reasons={'judged-needed':t('알려야 한다고 판단'),'judged-not-needed':t('알릴 일이 없다고 판단'),'same-as-last-notification':t('지난 알림과 같음'),'run-did-not-finish':t('결과를 얻지 못함'),'run-did-not-finish-told':t('결과를 얻지 못해 알림'),'run-stopped':t('실행을 멈춤'),'judgment-unavailable':t('판단 AI를 쓸 수 없어 결과를 보냄'),'judgment-unavailable-already-notified':t('판단 AI를 쓸 수 없음, 이미 한 번 보냄')};
  return t(row.last_decision==='notify'?'마지막 실행: 알림 ({reason})':'마지막 실행: 조용히 넘어감 ({reason})',{reason:reasons[row.last_decision_reason]||row.last_decision_reason||''});}
+function applyPreparationStatus(data){
+ preparationRows=data.preparations||[];preparationRoots=data.roots||[];preparationFinishedTotal=data.finished_total??null;
+ preparationGroups=data.piece_groups||[];preparationLabels=data.management||preparationLabels;scheduledBudget=data.budget??scheduledBudget;
+}
 async function loadPreparations(){const request=++preparationLoadSequence;
- try{const data=await api('/api/preparations');if(request!==preparationLoadSequence)return;preparationRows=data.preparations||[];preparationFinishedTotal=data.finished_total??null;preparationGroups=data.piece_groups||[];preparationLabels=data.management||{};scheduledBudget=data.budget;renderScheduledBudget();renderPreparations();return true;}
+ try{const data=await api('/api/preparations');if(request!==preparationLoadSequence)return;applyPreparationStatus(data);renderPreparations();return true;}
  catch(error){if(request===preparationLoadSequence)setError('preparations-feedback',error);return false;}}
-async function preparationAction(operation,id,done,changes={}){try{const data=await api('/api/preparations/request',{operation,id,...changes});preparationRows=data.preparations||[];preparationFinishedTotal=data.finished_total??null;preparationGroups=data.piece_groups||[];preparationLabels=data.management||{};scheduledBudget=data.budget;renderScheduledBudget();preparationEditPending=null;setFeedback('preparations-feedback',done);renderPreparations();}catch(error){setError('preparations-feedback',error);await loadPreparations();}}
+async function preparationAction(operation,id,done,changes={}){try{const data=await api('/api/preparations/request',{operation,id,...changes});applyPreparationStatus(data);preparationEditPending=null;setFeedback('preparations-feedback',done);renderPreparations();}catch(error){setError('preparations-feedback',error);await loadPreparations();}}
 // #867: the owner-wide budget uses the same settings endpoint and locale catalog.
 function renderScheduledBudget(){
  const host=$('scheduled-budget');if(!host||!scheduledBudget)return;
@@ -2097,7 +2101,7 @@ function preparationRow(row,host){const actions=[],pending=preparationDeletePend
   }
   if(row.state!=='running'){
    if(pending){actions.push(element('span',t('이 준비를 지웁니다. 지난 실행 기록은 남습니다.'),'confirm-text'));const keep=settingsAction(t('취소'),()=>{preparationDeletePending=null;renderPreparations();$('preparations-list').querySelector('[data-focus-key="preparation-delete:'+row.id+'"]')?.focus();});keep.dataset.focusKey='preparation-keep:'+row.id;actions.push(keep);}
-   const remove=settingsAction(pending?t('삭제 확인'):t('삭제'),event=>{if(!pending){preparationDeletePending=row.id;setFeedback('preparations-feedback','');renderPreparations();$('preparations-list').querySelector('[data-focus-key="preparation-delete:'+row.id+'"]')?.focus();return;}
+   const remove=settingsAction(pending?t('삭제 확인'):t('삭제'),event=>{if(!pending){preparationDeletePending=row.id;preparationRootPending=null;setFeedback('preparations-feedback','');renderPreparations();$('preparations-list').querySelector('[data-focus-key="preparation-delete:'+row.id+'"]')?.focus();return;}
     preparationDeletePending=null;return busy(event.currentTarget,()=>preparationAction('delete',row.id,t('지웠습니다.')));},'destructive'+(pending?' confirm':''));remove.dataset.focusKey='preparation-delete:'+row.id;actions.push(remove);}
   host.append(settingsRow(row.title||row.goal,preparationDescription(row),preparationStateLabel(row.state),preparationStateKind(row.state),actions,preparationDetails(row)));
   if(row.check){
@@ -2106,6 +2110,63 @@ function preparationRow(row,host){const actions=[],pending=preparationDeletePend
    host.append(code);
   }
   if(preparationEditPending===row.id&&!pending)host.append(preparationEditForm(row));}
+function preparationRootGroup(root,rows){
+ const section=element('section',undefined,'preparation-root'),head=element('div',undefined,'preparation-root-head');
+ const name=root.name||preparationLabel('root_unnamed_'+root.kind);
+ const title=preparationLabel('root_'+root.kind).replace('{name}',()=>name);
+ const heading=element('h3',title,'preparation-root-title');
+ heading.id='preparation-root-title-'+root.id;
+ section.setAttribute('aria-labelledby',heading.id);
+ const count=new Intl.NumberFormat(LOCALES[currentLanguage]).format(rows.length);
+ const countLabel=preparationLabel('root_count').replace('{count}',count);
+ const detail=element('span',root.stands?countLabel:countLabel+' · '+preparationLabel('root_stopped'),'settings-row-description');
+ const summary=element('div',undefined,'settings-row-main');summary.append(heading,detail);head.append(summary);section.append(head);
+ const list=$('preparations-list'),stopKey='preparation-root-stop:'+root.id,confirmKey='preparation-root-confirm:'+root.id;
+ const pending=preparationRootPending===root.id;
+ if(root.stoppable){
+  const stop=settingsAction(preparationLabel('root_stop'),()=>{
+   preparationRootPending=root.id;preparationClearPending=false;preparationDeletePending=null;
+   setFeedback('preparations-feedback','');renderPreparations();restoreFocus(list,confirmKey);
+  },pending?'destructive preparation-root-stop-pending':'destructive');
+  stop.dataset.focusKey=stopKey;
+  stop.setAttribute('aria-label',stop.textContent+' · '+title);
+  head.append(stop);
+ }
+ if(root.stoppable&&pending){
+  const actions=element('div',undefined,'settings-row-actions preparation-root-confirm');
+  const warning=element('span',preparationLabel('root_stop_warning'),'confirm-text');
+  warning.id='preparation-root-warning-'+root.id;
+  const keep=settingsAction(preparationLabel('root_keep'),()=>{
+   preparationRootPending=null;renderPreparations();restoreFocus(list,stopKey);
+  });
+  keep.dataset.focusKey='preparation-root-keep:'+root.id;
+  const confirm=settingsAction(preparationLabel('root_confirm'),event=>{
+   if(preparationRootPending!==root.id)return;
+   preparationRootPending=null;
+   return busy(event.currentTarget,async()=>{
+    try{
+     const data=await api('/api/owner-roots/stop',{id:root.id});
+     ++preparationLoadSequence;
+     applyPreparationStatus(data);
+     preparationEditPending=null;
+     setFeedback('preparations-feedback',preparationLabel('root_stop_done'));
+     renderPreparations();
+     if(document.activeElement===document.body)$('preparations-heading').focus({preventScroll:true});
+    }catch(error){
+     setError('preparations-feedback',error);await loadPreparations();renderPreparations();
+     if(document.activeElement===document.body)restoreFocus(list,stopKey);
+    }
+   });
+  },'destructive confirm');
+  confirm.dataset.focusKey=confirmKey;
+  confirm.setAttribute('aria-label',confirm.textContent+' · '+title);
+  confirm.setAttribute('aria-describedby',warning.id);
+  actions.append(warning,keep,confirm);section.append(actions);
+ }
+ const children=element('div',undefined,'preparation-root-rows');
+ for(const row of rows)preparationRow(row,children);
+ section.append(children);return section;
+}
 // #1697: what still runs comes first with its actions; what no longer runs folds into one
 // section that is cleared with one confirmed action instead of a delete per row.
 // The listing is capped; the count the confirmation names is the service's uncapped total.
@@ -2116,24 +2177,27 @@ function preparationFinishedSection(rows,groups){const count=preparationFinished
  if(preparationClearPending){
   actions.append(element('span',t('끝난 일 {count}개를 지웁니다. 진행 중이거나 예정된 일은 남고, 지난 실행 기록도 남습니다.',{count}),'confirm-text'));
   const keep=settingsAction(t('취소'),()=>{preparationClearPending=false;renderPreparations();$('preparations-list').querySelector('[data-focus-key="preparation-clear"]')?.focus();});keep.dataset.focusKey='preparation-clear-keep';
-  const confirm=settingsAction(t('모두 지우기 확인'),event=>{preparationClearPending=false;return busy(event.currentTarget,async()=>{try{const data=await api('/api/preparations/request',{operation:'delete_finished'});preparationRows=data.preparations||[];preparationFinishedTotal=data.finished_total??null;preparationGroups=data.piece_groups||[];preparationLabels=data.management||preparationLabels;scheduledBudget=data.budget||scheduledBudget;setFeedback('preparations-feedback',t('끝난 일 {count}개를 지웠습니다.',{count:data.deleted??count}));renderPreparations();}catch(error){setError('preparations-feedback',error);await loadPreparations();}});},'destructive confirm');confirm.dataset.focusKey='preparation-clear-confirm';
+  const confirm=settingsAction(t('모두 지우기 확인'),event=>{preparationClearPending=false;return busy(event.currentTarget,async()=>{try{const data=await api('/api/preparations/request',{operation:'delete_finished'});applyPreparationStatus(data);setFeedback('preparations-feedback',t('끝난 일 {count}개를 지웠습니다.',{count:data.deleted??count}));renderPreparations();}catch(error){setError('preparations-feedback',error);await loadPreparations();}});},'destructive confirm');confirm.dataset.focusKey='preparation-clear-confirm';
   actions.append(keep,confirm);
  }else{
   // #1707: the confirmation names the count as it is now, not as of the page's last load.
   const clear=settingsAction(t('끝난 일 모두 지우기'),event=>busy(event.currentTarget,async()=>{setFeedback('preparations-feedback','');if(!await loadPreparations())return;
    if(!preparationFinishedCount()){setFeedback('preparations-feedback',t('지울 끝난 일이 없습니다.'));return;}
-   preparationClearPending=true;preparationDeletePending=null;renderPreparations();$('preparations-list').querySelector('[data-focus-key="preparation-clear-confirm"]')?.focus();}),'destructive');clear.dataset.focusKey='preparation-clear';actions.append(clear);}
+   preparationClearPending=true;preparationDeletePending=null;preparationRootPending=null;renderPreparations();$('preparations-list').querySelector('[data-focus-key="preparation-clear-confirm"]')?.focus();}),'destructive');clear.dataset.focusKey='preparation-clear';actions.append(clear);}
  head.append(actions);
  const list=element('details',undefined,'preparations-finished-list');list.open=preparationFinishedOpen||preparationDeletePending!==null&&rows.some(row=>row.id===preparationDeletePending);list.ontoggle=()=>{preparationFinishedOpen=list.open;};
  list.append(element('summary',t('목록 보기')));
  for(const row of rows)preparationRow(row,list);
  for(const group of groups)list.append(preparationGroupRow(group));
  section.append(head,list);return section;}
-function renderPreparations(){renderScheduledBudget();const list=$('preparations-list');if(!list||!preparationRows)return;const fingerprint=JSON.stringify([preparationRows,preparationGroups,preparationFinishedTotal,preparationDeletePending,preparationEditPending,preparationClearPending,preparationLabels,currentLanguage]);if(list.dataset.state===fingerprint)return;list.dataset.state=fingerprint;const focusKey=rememberFocus(list);list.replaceChildren();
+function renderPreparations(){renderScheduledBudget();const list=$('preparations-list');if(!list||!preparationRows)return;const fingerprint=JSON.stringify([preparationRows,preparationRoots,preparationGroups,preparationFinishedTotal,preparationDeletePending,preparationEditPending,preparationClearPending,preparationRootPending,preparationLabels,currentLanguage]);if(list.dataset.state===fingerprint)return;list.dataset.state=fingerprint;const focusKey=rememberFocus(list);list.replaceChildren();
  const active=preparationRows.filter(row=>PREPARATION_ACTIVE.includes(row.state)),finished=preparationRows.filter(row=>!PREPARATION_ACTIVE.includes(row.state));
  if(!preparationRows.length&&!preparationGroups.length){list.append(element('p',t('아직 등록한 알림이나 준비가 없습니다. 대화에서 시간 알림이나 미리 준비할 일을 요청하세요.'),'settings-empty'));restoreFocus(list,focusKey);return;}
  if(!active.length)list.append(element('p',t('지금 예정된 일은 없습니다. 대화에서 시간 알림이나 미리 준비할 일을 요청하세요.'),'settings-empty'));
- for(const row of active)preparationRow(row,list);
+ const grouped=new Map(preparationRoots.map(root=>[root.id,[]])),ungrouped=[];
+ for(const row of active)(grouped.get(row.root_id)||ungrouped).push(row);
+ for(const root of preparationRoots){const rows=grouped.get(root.id);if(rows.length)list.append(preparationRootGroup(root,rows));}
+ for(const row of ungrouped)preparationRow(row,list);
  if(finished.length||preparationGroups.length)list.append(preparationFinishedSection(finished,preparationGroups));
  restoreFocus(list,focusKey);}
 // #1005: one entry for a line's finished pieces: counts by state, the newest one, the newest few on request.
