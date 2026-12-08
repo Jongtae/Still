@@ -2219,7 +2219,7 @@ const standingEffects={
  api_request:'API 요청',connector_call:'커넥터 호출',code_run:'코드 실행',
  self_set_write:'연결 변경',line_action:'연속 작업 동작',browser:'브라우저 동작',
 };
-let standingData={},standingEdit=null,standingLoad=0;
+let standingData={},standingEdit=null,standingLoad=0,standingDirty=false,standingReady=false;
 const standingForm=$('standing-delegation-form');
 function standingChoice(name,value,label,checked=false,disabled=false){
  const input=element('input');
@@ -2253,9 +2253,10 @@ function editStandingDelegation(row=null){
  end.max=localEnd;
  $('standing-delegation-summary').textContent=t(row?'상시 위임 범위 줄이기':'상시 위임 추가');
  $('standing-delegation-editor').open=!!row;
+ standingDirty=false;
  if(row)$('standing-delegation-summary').focus();
 }
-function renderStandingDelegations(data){
+function renderStandingDelegations(data,reset=false){
  standingData={effect_kinds:standingData.effect_kinds,capabilities:[],...data};
  const rows=(data.delegations||[]).map(row=>{
   const effects=row.effects.map(kind=>t(standingEffects[kind]||kind)).join(', ');
@@ -2272,7 +2273,11 @@ function renderStandingDelegations(data){
  });
  $('standing-delegations-list').replaceChildren(...(rows.length?rows:[element('p',t('활성 상시 위임이 없습니다.'))]));
  $('standing-delegation-editor').hidden=false;
- editStandingDelegation();
+ // A refresh (returning to Settings, a slow reload) keeps a draft the owner is still writing; only a save,
+ // a cancel, or the narrowed delegation going away resets it.
+ const gone=standingEdit&&!(data.delegations||[]).some(row=>row.id===standingEdit.id);
+ if(reset||!standingReady||gone||(!standingDirty&&!$('standing-delegation-editor').open))editStandingDelegation();
+ standingReady=true;
 }
 async function loadStandingDelegations(){
  const loading=++standingLoad;
@@ -2291,11 +2296,12 @@ async function loadStandingDelegations(){
 async function saveStandingDelegation(body){
  ++standingLoad;
  try{
-  renderStandingDelegations(await api('/api/standing-delegations',body));
+  renderStandingDelegations(await api('/api/standing-delegations',body),!body.revoke);
   setFeedback('standing-delegations-feedback',t(body.revoke?'상시 위임을 철회했습니다.':'상시 위임을 저장했습니다.'));
  }catch(error){setError('standing-delegations-feedback',error);}
 }
 $('standing-any-capability').onchange=event=>{$('standing-capabilities').hidden=event.currentTarget.checked;};
+standingForm.oninput=standingForm.onchange=()=>{standingDirty=true;};
 $('standing-cancel').onclick=()=>{editStandingDelegation();$('standing-delegation-summary').focus();};
 standingForm.onsubmit=event=>{
  event.preventDefault();

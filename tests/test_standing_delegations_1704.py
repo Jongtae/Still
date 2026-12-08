@@ -609,3 +609,57 @@ class OwnerOnlyDrafts(_Delegating, _Case):
 def msg_text(key):
     from personal_agent.messages import msg
     return msg(key)
+
+
+class SettingsDraftSurvivesRefresh(unittest.TestCase):
+    """Codex P2 on #1723: a list refresh keeps an add or narrow draft the owner is still writing."""
+
+    def test_refresh_keeps_draft_save_and_cancel_reset(self):
+        import shutil
+        import subprocess
+        node = shutil.which('node')
+        if not node:
+            self.skipTest('node is unavailable')
+        app = pathlib.Path(__file__).parents[1] / 'src/personal_agent/web/app.js'
+        script = r'''
+const fs=require('fs'),vm=require('vm'),assert=require('assert/strict');
+const source=fs.readFileSync(process.argv[1],'utf8'),nodes=new Map();
+function node(){const n={children:[],value:'',textContent:'',checked:false,disabled:false,hidden:false,open:false,
+ append(...c){this.children.push(...c);},replaceChildren(...c){this.children=c;},remove(){},focus(){},
+ querySelectorAll(){return [];}};return n;}
+const $=id=>{if(!nodes.has(id))nodes.set(id,node());return nodes.get(id);};
+const form=$('standing-delegation-form');form.elements={amount_limit:node(),ends_at:node(),note:node()};
+const context={$,t:s=>s,element:()=>node(),document:{createTextNode:()=>node()},settingsLines:()=>node(),
+ settingsRow:()=>node(),settingsAction:()=>node(),currentLanguage:'en',setFeedback(){},setError(_i,e){throw e;},
+ busy:async(_b,fn)=>fn(),api:async()=>saved,Date};
+let saved=null;
+vm.createContext(context);
+vm.runInContext(source.slice(source.indexOf('const standingEffects='),source.indexOf('standingForm.onsubmit=')),context);
+const row={id:'r1',effects:['api_request'],capabilities:['slot'],amount_limit:10,ends_at:2e9,note:''};
+const data={effect_kinds:['api_request'],capabilities:['slot'],delegations:[row]};
+context.renderStandingDelegations(data);
+// The owner opens a new delegation and types a note; a refresh arrives.
+$('standing-delegation-editor').open=true;form.elements.note.value='rent';form.oninput();
+context.renderStandingDelegations(data);
+assert.equal(form.elements.note.value,'rent','a refresh keeps the add draft');
+assert.equal($('standing-delegation-editor').open,true,'a refresh keeps the editor open');
+// Revoking another row keeps the draft too.
+saved={...data,delegations:[]};
+await context.saveStandingDelegation({revoke:'other'});
+assert.equal(form.elements.note.value,'rent','revoking another row keeps the draft');
+// Narrowing: open the row, change the amount, refresh keeps it; the row going away resets.
+context.renderStandingDelegations(data,true);
+context.editStandingDelegation(row);form.elements.amount_limit.value='5';form.oninput();
+context.renderStandingDelegations(data);
+assert.equal(form.elements.amount_limit.value,'5','a refresh keeps the narrow draft');
+context.renderStandingDelegations({...data,delegations:[]});
+assert.equal(form.elements.amount_limit.value,'','the narrowed row going away resets the form');
+// A save resets.
+context.editStandingDelegation(row);form.elements.note.value='x';form.oninput();
+saved=data;await context.saveStandingDelegation({narrow:'r1'});
+assert.equal(form.elements.note.value,'','a save resets the form');
+assert.equal($('standing-delegation-editor').open,false);
+'''
+        wrapped = script.replace("vm.createContext(context);", "vm.createContext(context);(async()=>{", 1) + "})().catch(e=>{console.error(e);process.exitCode=1;});"
+        result = subprocess.run([node, '-e', wrapped, str(app)], capture_output=True, text=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
