@@ -57,7 +57,7 @@ outlived today. #1568 found no current owner-accepted row on the line. The row's
 | `kind` | `command` (an owner command) or `standing` (an owner standing delegation) |
 | `via` | the owner path that created it: `owner-typed`, `owner-acceptance` or `owner-settings` |
 | `source_work` | the owner Work the command came from (typed message or accepting act) |
-| `source_row` | for an acceptance: the row the owner accepted. Cancelling or deleting that row revokes the root. A replacement moves it to the new row. |
+| `source_row` | for an acceptance: the row the owner accepted. Cancelling that row, or deleting it while it runs, revokes the root; the owner's undo of the cancellation restores it. A replacement moves it to the new row. |
 | `effects` | JSON list of effect kinds, or NULL for every kind the payment gate covers |
 | `capabilities` | JSON list of connected accounts or capabilities, or NULL for any |
 | `amount_limit` | optional owner amount limit |
@@ -150,9 +150,13 @@ approval.
 
 ## Revocation
 
-- When an accepted row is cancelled or deleted, `Preparations.cancel` and `delete` revoke the acceptance root
-  sourced at it. A run cancelling its own row (self-change) does not, because the owner can undo that change
-  and the undo must bring the row back with its authority. The cancelled row itself cannot run.
+- When an accepted row is cancelled, or deleted while it still runs, `Preparations.cancel` and `delete` revoke
+  the acceptance root sourced at it. Deleting a finished row's record does not: derived work keeps the root it
+  kept when the row finished. A run cancelling its own row (self-change) does not revoke either, because the
+  owner can undo that change and the undo must bring the row back with its authority. The cancelled row itself
+  cannot run.
+- The owner's undo of a cancellation (`restore`) brings back the root that the cancellation revoked, with its
+  end unchanged. A root revoked for any other reason stays revoked.
 - A replacement in the same transaction moves the source to the new row instead (`cancel(..., successor=)`).
 - A standing delegation is revoked from Settings on this computer.
 - Revocation is read at the next action check, and rows and Evidence are kept.

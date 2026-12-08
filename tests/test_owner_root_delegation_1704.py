@@ -207,7 +207,8 @@ def test_a_revoked_delegation_takes_effect_on_the_next_action(case):
         authorize(c, run, binding(run), ticket=ticket)
 
 
-def test_cancelling_the_accepted_row_revokes_its_root_for_derived_work(case):
+@pytest.mark.parametrize('stop', ['cancel', 'delete'])
+def test_cancelling_or_deleting_the_accepted_row_revokes_its_root_for_derived_work(case, stop):
     from test_correction_keeps_standing_1234 import accepted_row, judged
     c = case
     judged(c)
@@ -217,8 +218,25 @@ def test_cancelling_the_accepted_row_revokes_its_root_for_derived_work(case):
                      goal='Watch the line every five minutes', every_minutes='5', until=at(c.clock[0] + 7200))
     assert child['accepted_by'] == prep.ACCEPTED_OWNER_WORK and child['root_id'] == parent['root_id']
     assert c.service.row_standing_refusal(child) is None
-    c.service.cancel_preparation(parent['id'])
+    if stop == 'cancel':
+        c.service.cancel_preparation(parent['id'])
+    else:
+        c.preps.delete(parent['id'])
     assert c.service.row_standing_refusal(c.preps.get(child['id'])) == 'payment_autonomy.standing_required'
+
+
+def test_deleting_a_finished_rows_record_leaves_its_derived_work_under_the_root(case):
+    from test_correction_keeps_standing_1234 import accepted_row, judged
+    c = case
+    judged(c)
+    line = open_line(c)
+    parent = accepted_row(c, prep.ACCEPTED_OWNER_REQUEST, line=line)
+    child = schedule(c, owner(c, 'Make the trading work react faster', 'faster'), line,
+                     goal='Watch the line every five minutes', every_minutes='5', until=at(c.clock[0] + 7200))
+    with c.store.db() as db:
+        db.execute('UPDATE preparations SET state=? WHERE id=?', (prep.STATE_DELIVERED, parent['id']))
+    c.preps.delete(parent['id'])
+    assert c.service.row_standing_refusal(c.preps.get(child['id'])) is None
 
 
 def test_the_owners_undo_of_a_cancellation_brings_back_the_root_and_never_extends_it(case):
@@ -366,6 +384,8 @@ def test_migration_assigns_roots_from_provenance_and_grants_nothing(case):
         'self_piece': legacy('sp', prep.ACCEPTED_LINE_PIECE, piece_of=prep.request_key(top, 2)),
         'dream': legacy('dream', prep.ACCEPTED_OWNER_BUTTON, origin=prep.ORIGIN_DREAM),
     }
+    # Codex review: inherited from an owner line piece (an old standing parent other than line-inherit).
+    ids['inherit_piece'] = legacy('ip', prep.ACCEPTED_LINE_INHERIT, accepted_from=ids['piece'])
     with c.store.db() as db:
         db.execute('DELETE FROM owner_roots')
         db.execute('DELETE FROM config WHERE key=?', (prep.ROOTS_MIGRATION,))
@@ -377,9 +397,11 @@ def test_migration_assigns_roots_from_provenance_and_grants_nothing(case):
     after = {key: c.service.row_standing_refusal(c.preps.get(pid)) is None for key, pid in ids.items()}
     assert all(before[key] for key in after if after[key]), (before, after)  # nothing gains authority
     assert after == {'top': True, 'piece': True, 'piece_of_done': True, 'piece_of_gone': False, 'inherit': True,
-                     'inherit_gone': False, 'ended': False, 'work': False, 'self_piece': False, 'dream': False}
+                     'inherit_gone': False, 'ended': False, 'work': False, 'self_piece': False, 'dream': False,
+                     'inherit_piece': True}
     rows = {key: c.preps.get(pid) for key, pid in ids.items()}
-    assert rows['piece']['root_id'] == rows['inherit']['root_id'] == rows['top']['root_id']
+    assert (rows['piece']['root_id'] == rows['inherit']['root_id'] == rows['inherit_piece']['root_id']
+            == rows['top']['root_id'])
 
 
 def test_accepting_a_still_offer_is_an_owner_root_but_stills_own_scheduling_is_not(case):

@@ -410,9 +410,12 @@ def migrate_roots(db, now=None):
             if top:
                 assigned[row['id']] = root_of(top)
         elif row.get('accepted_by') == ACCEPTED_LINE_INHERIT:
+            # Inherited from an active owner-accepted row or owner line piece (the old PAYMENT_STANDING
+            # parents other than line-inherit): the root of that parent's chain.
             parent = rows.get(row.get('accepted_from')) if isinstance(row.get('accepted_from'), str) else None
-            if accepted(parent) and parent['state'] in ACTIVE_STATES:
-                assigned[row['id']] = root_of(parent)
+            top = chain_top(parent) if parent and parent['state'] in ACTIVE_STATES else None
+            if top:
+                assigned[row['id']] = root_of(top)
     for preparation_id, root in assigned.items():
         db.execute('UPDATE preparations SET root_id=? WHERE id=?', (root, preparation_id))
     db.execute('INSERT INTO config VALUES (?,?)', (ROOTS_MIGRATION, 'true'))
@@ -3088,8 +3091,11 @@ class Preparations:
                 db.execute('INSERT INTO tool_events(job_id,tool,status,detail,created) VALUES (?,?,?,?,?)',
                            (preparation_id, 'preparation_lineage', 'deleted', json.dumps(lineage), self.clock()))
             db.execute('DELETE FROM preparations WHERE id=?', (preparation_id,))
-            from . import owner_roots
-            owner_roots.revoke_sourced(db, self.clock(), preparation_id, 'row-deleted')
+            if row['state'] in ACTIVE_STATES:
+                # #1704: deleting work that still runs stops it, as a cancellation does.  Deleting a finished
+                # row's record leaves derived work (a later piece of its line) under the root, as finishing did.
+                from . import owner_roots
+                owner_roots.revoke_sourced(db, self.clock(), preparation_id, 'row-deleted')
             self._clear_closed_budget_skips(db)
         return {'deleted': True, 'id': preparation_id}
 
@@ -3159,7 +3165,7 @@ class Preparations:
         """#1482: the owner's other active preparations (newest first): id, owner title and standing fields."""
         exclude = tuple(item for item in exclude if item)
         with self.store.db() as db:
-            rows = db.execute('SELECT id,title_text,goal_text,accepted_by,accepted_from,origin,standing_end FROM preparations '
+            rows = db.execute('SELECT id,title_text,goal_text,accepted_by,accepted_from,origin,standing_end,root_id FROM preparations '
                               'WHERE state IN (?,?,?,?) AND id NOT IN (' + ','.join('?' * len(exclude)) + ') '
                               'ORDER BY created_at DESC LIMIT ?', (*ACTIVE_STATES, *exclude, int(limit))).fetchall()
         return [dict(row) for row in rows]
