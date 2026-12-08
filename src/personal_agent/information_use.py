@@ -622,12 +622,13 @@ def _work_information_use(store, job_id, redact=None, *, compare_held_values=Tru
             return '[가림]'
     root_info = {}
     if preparation_id := preparations.preparation_of(job.get('request_key')):
-        root_info['root'] = None
         with store.db() as db:
-            row = db.execute('SELECT id,line_id,root_id FROM preparations WHERE id=?', (preparation_id,)).fetchone()
+            row = db.execute('SELECT id,origin,root_id FROM preparations WHERE id=?', (preparation_id,)).fetchone()
             if row:
-                display = preparations.Preparations(store).display_roots([dict(row)], db=db)
-                root = owner_roots.get(db, display.get(preparation_id))
+                # The root the run acts under (the gate's ``has_owner_root``), not the group it is listed in.
+                # A deleted row says nothing rather than a guess.
+                root_info['root'] = None
+                root = owner_roots.get(db, row['root_id']) if preparations.has_owner_root(dict(row)) else None
                 if root:
                     # Redact before making the source excerpt so a clipped secret cannot leak.
                     name = owner_roots.label(db, root, redact=lambda value: label(value, max(LABEL_CHARS, len(value)*2)))

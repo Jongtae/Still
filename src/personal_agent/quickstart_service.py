@@ -2156,7 +2156,18 @@ class AgentService:
                     prep.ACTIVE_STATES)]
                 # Resolve the whole group before cancelling any row, since active rows take precedence.
                 display=self.preparations.display_roots(rows,db=db)
-                row_ids=[row_id for row_id,shown_under in display.items() if shown_under==root_id]
+                # A row with no root of its own (the line's account, a row the AI set up) is listed under one
+                # root of its line; it is left alone while another standing root still has active work there.
+                others={}
+                for row in rows:
+                    if row['root_id'] and row['root_id']!=root_id and row['line_id']:
+                        others.setdefault(row['line_id'],set()).add(row['root_id'])
+                def shared(line_id):
+                    return any(owner_roots.stands(owner_roots.get(db,other),self.preparations.clock())
+                               for other in others.get(line_id,()))
+                by_id={row['id']:row for row in rows}
+                row_ids=[row_id for row_id,shown_under in display.items() if shown_under==root_id
+                         and (by_id[row_id]['root_id'] or not shared(by_id[row_id]['line_id']))]
                 cancelled=[self.preparations.cancel(row_id,db=db) for row_id in row_ids]
         except owner_roots.RootRefusal:
             raise ValueError(msg('preparations.root_stop_missing')) from None

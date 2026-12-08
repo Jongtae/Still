@@ -188,10 +188,18 @@ def test_an_owner_typed_work_has_no_root_entry(case):
 # --- slice-1 review: an owner-typed command ends with the last row that carried it ------------------------------
 
 def derived(c, row):
-    """Work derived from a commanded row (as a line piece is): same root, set up by another Work."""
+    """Work derived from a commanded row: a line piece under the same root, set up by the row's run."""
     return c.preps.create(kind=prep.KIND_PREPARE, goal='Next piece', due_at=c.clock[0] + 600, timezone='UTC',
                           recurrence=None, channel='web', created_from=c.store.enqueue('Next piece run', 'derived-' + row['id']),
-                          state=prep.STATE_SCHEDULED, accepted_by=prep.ACCEPTED_LINE_PIECE_OWNER,
+                          state=prep.STATE_SCHEDULED, accepted_by=prep.ACCEPTED_LINE_PIECE_OWNER, origin=prep.ORIGIN_LINE_PIECE,
+                          piece_of=row['id'], line_id=row['line_id'], root_id=row['root_id'])
+
+
+def replacement(c, row):
+    """The owner's change of a commanded row, made in a later typed Work: it keeps the command's root."""
+    return c.preps.create(kind=prep.KIND_PREPARE, goal='Changed watch', due_at=c.clock[0] + 900, timezone='UTC',
+                          recurrence=None, channel='web', created_from=c.store.enqueue('Change it', 'change-' + row['id']),
+                          state=prep.STATE_SCHEDULED, accepted_by=prep.ACCEPTED_OWNER_REQUEST,
                           line_id=row['line_id'], root_id=row['root_id'])
 
 
@@ -227,9 +235,50 @@ def test_a_command_with_another_live_row_still_stands(case):
     assert c.service.row_root(c.preps.get(second['id'])) is None
 
 
-def test_deleting_the_running_commanded_row_ends_the_command(case):
+def test_deleting_the_scheduled_commanded_row_ends_the_command(case):
     c = case
     _, row = commanded(c)
     piece = derived(c, row)
     c.preps.delete(row['id'])
     assert c.service.row_root(c.preps.get(piece['id'])) is None
+
+
+def test_a_replacement_from_a_later_work_still_carries_the_command(case):
+    c = case
+    line, row = commanded(c)
+    second = follow_up(c, c.store.job(row['created_from']), line, offer='Check the order book', goal='Read the order book')
+    changed = replacement(c, row)
+    c.preps.cancel(row['id'], successor=changed['id'])
+    c.service.cancel_preparation(second['id'])
+    # The owner's changed row still carries the command, so it keeps standing.
+    assert c.service.row_root(c.preps.get(changed['id']))
+    piece = derived(c, changed)
+    c.service.cancel_preparation(changed['id'])
+    assert c.service.row_root(c.preps.get(piece['id'])) is None
+
+
+def test_stopping_one_command_leaves_a_shared_line_row_to_the_other(case):
+    c = case
+    line, first = commanded(c, 'Shared line')
+    account = account_for(c, line)
+    second = follow_up(c, owner(c, COMMAND, 'second command'), line, offer='Second watch', goal='Second watch goal')
+    assert second['root_id'] and second['root_id'] != first['root_id']
+    _, rows, _ = status(c)
+    listed = rows[account['id']]['root_id']
+    stopped, kept = (first, second) if listed == first['root_id'] else (second, first)
+    assert listed == stopped['root_id']
+    c.service.stop_owner_root({'id': listed})
+    assert c.preps.get(stopped['id'])['state'] == prep.STATE_CANCELLED
+    # The account is listed under the stopped command, but the line's other command still runs there.
+    assert c.preps.get(account['id'])['state'] in prep.ACTIVE_STATES
+    assert c.preps.get(kept['id'])['state'] in prep.ACTIVE_STATES
+
+
+def test_information_use_of_a_listed_rootless_run_does_not_claim_a_root(case):
+    c = case
+    line, _ = commanded(c)
+    account = account_for(c, line)
+    _, rows, _ = status(c)
+    assert rows[account['id']]['root_id']  # listed under the command
+    audit = work_information_use(c.store, run_of(c, account)['id'])
+    assert audit['root'] is None  # but it does not act under it

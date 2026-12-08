@@ -274,21 +274,23 @@ the payment gate are unchanged.
 - **Root stop.** `POST /api/owner-roots/stop` calls `stop_owner_root`. In one transaction it revokes the command
   root first (`owner_roots.revoke_command`, reason `owner-stopped`), then cancels the active rows shown under it.
   Rows and Evidence are kept: the rows are cancelled, not deleted, and no event is removed. The next action under
-  the root is refused at the gate. `Preparations.restore` restores only roots revoked as `row-cancelled` or
+  the root is refused at the gate. A root-less row of a line that another standing root still has active work on
+  (the line's account, for example) is left running. `Preparations.restore` restores only roots revoked as `row-cancelled` or
   `migrated-cancelled`, so the owner's undo of one cancelled row brings the schedule back without the stopped
   root's authority. A standing delegation is not stopped here; it is revoked in Settings (slice 2). Stopping
   narrows authority only, so the route takes the same owner session as the other scheduled-work operations.
 - **A command ends with its rows** (slice-1 review). Before, an owner-typed command root was never revoked: when
   the owner cancelled the commanded row, work derived from it (a line piece) kept the command's authority, unlike
-  work under a cancelled owner-accepted row. Now, when the owner cancels or deletes (while it still runs) the last
-  active row that the command's own Work set up, `owner_roots.revoke_cancelled_command` ends the root
-  (`command-rows-cancelled`). Derived rows point at the same root but are not the command, so cancelling one of
-  them leaves the command standing. The owner's undo of that cancellation brings the root back
+  work under a cancelled owner-accepted row. Now, when the last active row that carries the command is cancelled or
+  deleted (while it still runs), `owner_roots.revoke_cancelled_command` ends the root (`command-rows-cancelled`). A
+  row carries the command unless it is derived work (a line piece or a resume follow-up). An owner's replacement of
+  a commanded row, made in a later Work, still carries it. Cancelling a derived row leaves the command standing. The owner's undo of that cancellation brings the root back
   (`restore_cancelled_command`); a root the owner stopped stays stopped. A replacement passes the root to its
   successor as before.
-- **Naming the root.** The row label in conversation Settings and the information-use record of a scheduled run
-  name the root: an accepted row's own title, an excerpt of the owner's typed command, or a standing delegation's
-  note. A scheduled run with no root says so.
+- **Naming the root.** The row label in conversation Settings names the root a row is listed under. The
+  information-use record of a scheduled run names the root the run acts under (the gate's `has_owner_root`), not
+  the group it is listed in, so a line account's run says it has none. The name is an accepted row's own title, an
+  excerpt of the owner's typed command, or a standing delegation's note.
 
 Evidence class: model-free unit tests (`tests/test_root_display_1704.py`) with the real store, service, payment
 gate and information-use view. No live run is claimed.
