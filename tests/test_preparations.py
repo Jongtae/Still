@@ -1005,13 +1005,13 @@ class AcceptanceTests(_Case):
 
     def test_delete_finished_counts_past_the_listing_cap_and_spares_a_restored_row(self):
         """#1697: the confirmation count is uncapped; a row active again by its delete is kept."""
-        rows = [self.scheduled(goal=f'지난 일 {i}', channel='web') for i in range(3)]
-        for row in rows:
-            self.service.preparation_request({'operation': 'cancel', 'id': row['id']})
+        rows = []
+        for i in range(101):  # cancelled as they go: active rows have their own cap
+            rows.append(self.scheduled(goal=f'지난 일 {i}', channel='web'))
+            self.service.preparation_request({'operation': 'cancel', 'id': rows[-1]['id']})
         status = self.service.preparation_request({'operation': 'list'})
-        self.assertEqual(status['finished_total'], 3)
-        listed = self.service.preparations.rows(limit=1)
-        self.assertEqual(len(listed), 1)
+        self.assertEqual(len(status['preparations']), 100, 'the listing stays capped')
+        self.assertEqual(status['finished_total'], 101)
         original = self.service.preparations.delete
         def restore_first(preparation_id, finished_only=False):
             if preparation_id == rows[0]['id']:
@@ -1020,7 +1020,7 @@ class AcceptanceTests(_Case):
             return original(preparation_id, finished_only=finished_only)
         self.service.preparations.delete = restore_first
         try:
-            self.assertEqual(self.service.preparations.delete_finished()['deleted'], 2)
+            self.assertEqual(self.service.preparations.delete_finished()['deleted'], 100)
         finally:
             self.service.preparations.delete = original
         self.assertEqual([row['id'] for row in self.service.preparation_request({'operation': 'list'})['preparations']], [rows[0]['id']])
