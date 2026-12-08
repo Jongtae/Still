@@ -417,3 +417,23 @@ def test_an_unconfirmed_draft_mints_nothing(case):
         with pytest.raises(SettingsError):
             c.service.settings_orchestrator.confirm('owner', 'http', draft['draft_id'], digest)
     assert listed(c) == {}
+
+
+def test_a_condition_checks_authorization_counts_as_in_flight_for_the_duplicate_guard(case):
+    """Codex P1 on #1723: a check has no Work row, so its authorization is never treated as finished."""
+    c = case
+    root = delegate(c, effects=['api_request'])
+    switch(c, True)
+    run = run_of(c, still_row(c))
+    bound = binding(run)
+    key = owner_roots.action_key(c.store, bound)
+    with c.store.db() as db:
+        db.execute("INSERT INTO tool_events(job_id,tool,status,detail,created) VALUES (?,?,?,?,?)",
+                   (prep.CHECK_RECORD_PREFIX + 'other-row', 'payment_autonomy', 'authorized',
+                    json.dumps({'evidence': {'root': root, 'root_action': key, 'root_row': 'other-row'}}),
+                    __import__('time').time()))
+        assert owner_roots.duplicate(db, __import__('time').time(), root, key, 'this-row')
+        assert not owner_roots.duplicate(db, __import__('time').time(), root, key, 'other-row')  # its own row
+    with pytest.raises(ToolError) as refused:
+        authorize(c, run, bound)
+    assert refused.value.code == 'payment_replayed'

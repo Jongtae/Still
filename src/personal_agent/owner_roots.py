@@ -306,11 +306,17 @@ def duplicate(db, now, root_id, key, preparation_id):
     thing at once is the duplication C8 forbids.  A later round (the next line piece buying the same one
     share after the earlier piece's Work finished) is a legitimate repeat, not a replay (slice-1 review on
     #1717); one Work's own replay is held by its exact-step receipts.
+
+    A condition check runs without a Work (its receipts sit under ``check:<row>``) and records no end, so its
+    authorization counts for the whole window, as before (Codex P1 on #1723).
     """
+    from .preparations import CHECK_RECORD_PREFIX
     from .work_status import ACTIVE
     return db.execute(
-        "SELECT 1 FROM tool_events t JOIN jobs j ON j.id=t.job_id "
+        "SELECT 1 FROM tool_events t LEFT JOIN jobs j ON j.id=t.job_id "
         "WHERE t.tool='payment_autonomy' AND t.status='authorized' AND t.created>? "
         "AND json_extract(t.detail,'$.evidence.root')=? AND json_extract(t.detail,'$.evidence.root_action')=? "
-        f"AND json_extract(t.detail,'$.evidence.root_row') IS NOT ? AND j.status IN ({','.join('?' * len(ACTIVE))}) LIMIT 1",
-        (now - ROOT_DUPLICATE_SECONDS, root_id, key, preparation_id, *sorted(ACTIVE))).fetchone() is not None
+        "AND json_extract(t.detail,'$.evidence.root_row') IS NOT ? "
+        f"AND (j.status IN ({','.join('?' * len(ACTIVE))}) OR (j.id IS NULL AND substr(t.job_id,1,?)=?)) LIMIT 1",
+        (now - ROOT_DUPLICATE_SECONDS, root_id, key, preparation_id, *sorted(ACTIVE),
+         len(CHECK_RECORD_PREFIX), CHECK_RECORD_PREFIX)).fetchone() is not None
