@@ -1979,6 +1979,12 @@
   "ja": "オーナーが読んで承諾した内容（この範囲内で行ってください。ここで自分で決めたと示した上限はオーナーのルールではなく自分の計画です）:",
   "zh": "主人阅读并接受的内容（请在此范围内进行；其中注明由你自行选择的限制是你的计划，不是主人的规则）："
  },
+ "lines.judged_task": {
+  "ko": "이 실행은 소유자가 맡긴 일의 한 번이에요. 소유자가 맡긴 일: {task}\n이 실행은 그 일을 향한 자기 몫으로 판단해요. 그 일이 요구하는 행동을 했거나, 소유자의 규칙이나 관측된 사실을 근거로 하지 않은 이유를 남겼다면 자기 몫을 한 거예요. 행동 없이 점검만 하고 끝났는데 그 근거가 스스로 정한 한도뿐이라면 자기 몫을 하지 못한 거예요.",
+  "en": "This run is one run of work the owner entrusted. The owner's task for it: {task}\nJudge this run by its own part toward that task. It did its part when it took the action the task calls for, or recorded why it did not on the basis of the owner's rules or observed facts. It fell short when it only checked and ended without acting and its only basis was a limit it set itself.",
+  "ja": "この実行はオーナーが任せた仕事の一回です。オーナーが任せた仕事: {task}\nこの実行はその仕事に向けた自分の役割で判断します。仕事が求める行動をしたか、オーナーのルールや観測した事実を根拠にしなかった理由を残したなら役割を果たしています。行動せず確認だけで終わり、その根拠が自分で決めた上限だけなら役割を果たしていません。",
+  "zh": "这次运行是主人委托的工作的一次。主人交给它的任务：{task}\n按这次运行朝该任务应尽的部分来判断。它执行了任务要求的行动，或以主人的规则或观察到的事实为依据记录了未执行的原因，就算尽了本分。若未行动只做检查就结束，而依据只是自己设定的限制，则未尽本分。"
+ },
  "preparations.own_limits": {
   "ko": "기준은 소유자가 말한 목표와 소유자가 받아들인 위험이에요. 소유자의 규칙 밖에서 스스로 정한 한도는 소유자의 규칙이 아니라 계획이에요. 그 한도 때문에 목표에 닿지 못하면 고치고 무엇을 바꿨는지 말하세요.",
   "en": "The owner's stated goal and the risk the owner accepted are the standard. Limits you set yourself, outside the owner's rules, are your plan, not the owner's rules: when they keep the goal from being reached, revise them and say what you changed.",

@@ -6048,6 +6048,9 @@ class AgentService:
         # #671: a preparation's run is judged as this run, not as the schedule Still itself keeps.
         if prep.preparation_of(job.get('request_key')) and job.get('model')!='preparation':
             request=str(self.effect_mandate(job,request) or '')+'\n\n'+self.preparation_run_fact(job)
+            # #1667: a line row's run is judged against the task the owner gave the line, not its check alone.
+            task=self.preparations_service.line_task_fact(job)
+            if task:request+='\n'+task
         read_snapshot = self.read_checkpoint_snapshot(job['id'])
         # #1469: the plan reads the skill catalogue the worker is offered (ids and descriptions only), so its
         # lens can name a fitting method; the early plan and the Work's own plan read the same one.
