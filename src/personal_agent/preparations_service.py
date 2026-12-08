@@ -3475,12 +3475,16 @@ class PreparationsService:
                 raise refused('line_version_conflict',str(exc.current_version)) from None
             except el.LineRefusal as exc:
                 if getattr(exc,'message',None):
-                    raise not_run(ToolError(msg(exc.message,**exc.values),exc.code)) from None
-                # #1384: say what was sent for the argument(s) the refusal is about.
-                text=msg('lines.refused_'+exc.code)
-                fields=exc.fields or el.REFUSED_ARGUMENTS.get(exc.code)
-                if fields:text+=' '+el.sent_text(args,fields,service._redact_known_secrets)
-                raise not_run(ToolError(text,exc.code)) from None
+                    text=msg(exc.message,**exc.values)
+                else:
+                    # #1384: say what was sent for the argument(s) the refusal is about.
+                    text=msg('lines.refused_'+exc.code)
+                    fields=exc.fields or el.REFUSED_ARGUMENTS.get(exc.code)
+                    if fields:text+=' '+el.sent_text(args,fields,service._redact_known_secrets)
+                error=ToolError(text,exc.code)
+                # #1660: only the owner's own words lift it; no other attempt can.
+                if exc.code in el.OWNER_WORD_CODES:error.waits_for_owner=True
+                raise not_run(error) from None
         return handle
 
     def _line_read_back(self, job, line, args):

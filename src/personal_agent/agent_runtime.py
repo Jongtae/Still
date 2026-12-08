@@ -3399,7 +3399,8 @@ def classify_failure(exc,action=None):
 
  ``retry`` is ``transient`` (an effect-free read may be retried once within
  the shared budget), ``permanent`` (re-plan; never the same call),
- ``needs_setup`` (owner connection/grant), ``budget`` (the Work's Stop,
+ ``needs_setup`` (owner connection/grant), ``owner`` (#1660: a refusal typed ``waits_for_owner``
+ that only the owner's own words lift; another attempt meets it again), ``budget`` (the Work's Stop,
  deadline or caps) or ``never`` (an effect may have happened: reconcile, do
  not replay).  ``effect`` is ``none`` or ``unknown``; a typed ``effect``
  attribute (Calendar errors) wins.  Nothing here grants a retry to a write.
@@ -3414,6 +3415,7 @@ def classify_failure(exc,action=None):
   if str(exc)==PUBLIC_TASK_UNRESOLVED:code='input_required'
  if code in BUDGET_CODES:return code,'budget','none'
  if code=='needs_setup':return code,'needs_setup','none'
+ if isinstance(code,str) and code and getattr(exc,'waits_for_owner',False) is True:return code,'owner','none'
  if isinstance(code,str) and code:return code,'permanent','none'
  status=getattr(exc,'status',None) if isinstance(exc,ProviderError) else None
  transient=(isinstance(exc,(TimeoutError,ConnectionError)) or (isinstance(exc,OSError) and not isinstance(exc,FileNotFoundError))

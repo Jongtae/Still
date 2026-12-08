@@ -385,6 +385,22 @@ def awaiting_owner_rows(rows):
                if status in ('succeeded','failed') and isinstance(detail,dict))
 
 
+def owner_word_refusal(rows):
+    """Whether an attempt's recorded ``(tool, status, detail)`` rows end on a refusal only the owner's words lift (#1660).
+
+    A failed call whose recorded retry class is ``owner`` (``classify_failure``), unless a later call of
+    the same tool in these rows succeeded with something other than a declared read: the attempt got
+    past it.  Another worker meets the same refusal, so the attempt stops for the owner, as for a
+    connection only the owner can make (#366).  Typed fields only; never the error's wording.
+    """
+    waiting=set()
+    for tool,status,detail in rows:
+        if not isinstance(detail,dict):continue
+        if status=='failed' and detail.get('retry')=='owner':waiting.add(tool)
+        elif status=='succeeded' and tool in waiting and detail.get('declared_effect')!='read':waiting.discard(tool)
+    return bool(waiting)
+
+
 # Subscription CLIs do not receive Still credentials, local paths, or an
 # MCP transport.  Still still serves the owner's explicit `/search <query>`
 # before execution (#605 D1) and provides its bounded evidence to the CLI.
