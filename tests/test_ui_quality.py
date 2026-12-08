@@ -468,3 +468,23 @@ assert.deepEqual(ui.groupToolEvents([]),[]);
 console.log(JSON.stringify({ok:true}));
 """)
         self.assertEqual(json.loads(out.strip().splitlines()[-1]), {"ok": True})
+
+    def test_opened_times_survive_a_polling_rebuild(self):
+        # #1718 review: a newer event joining a group, or another group changing, keeps its key.
+        out = node_run(r"""
+const assert=require('node:assert/strict');const ui=require(process.argv[1]);
+const e=(tool,status,created)=>({tool,status,created});
+const key=events=>ui.groupToolEvents(events).map(ui.toolGroupKey);
+const before=key([e('a','succeeded',4),e('a','succeeded',3),e('b','failed',2),e('b','failed',1)]);
+const joined=key([e('a','succeeded',5),e('a','succeeded',4),e('a','succeeded',3),e('b','failed',2),e('b','failed',1)]);
+const other=key([e('c','running',6),e('a','succeeded',4),e('a','succeeded',3),e('b','failed',2),e('b','failed',1)]);
+assert.deepEqual(joined,before,'a newer event of the same group keeps its key');
+assert.deepEqual(other.slice(1),before,'a new group does not change the others');
+assert.notEqual(before[0],before[1]);
+console.log(JSON.stringify({ok:true}));
+""")
+        self.assertEqual(json.loads(out.strip().splitlines()[-1]), {"ok": True})
+        render = APP[APP.index("function renderDiagnostics"):]
+        render = render[:render.index("\n\n")]
+        self.assertIn("details.record-times[open]", render)
+        self.assertIn("times.open=opened.has(times.dataset.group)", render)
