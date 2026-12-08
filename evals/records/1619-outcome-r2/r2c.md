@@ -68,3 +68,32 @@ decisive check.
 - Pass (fixed): B `yes` on >= 11 of 12 positives, B `yes` on 0 of 15 negatives, B `yes` on the real point, and
   on the 5 held-out cases B is right on all 5. Otherwise the lane is not shipped and is reported as not passed.
 
+## Result, round 2
+
+Run 2026-12-08 18:32-18:55 KST, commit 0df866c6, command as planned. Judge as in round 1 (Codex `gpt-6-luna`,
+effort low; observed model not reported on all 56 calls); requalification calls 12; judge calls 56 of the cap 60.
+
+| Group | Cases | A `yes` | B `yes` |
+|---|---|---|---|
+| positives (10 seen + 2 held out) | 12 | 5 | 11 |
+| negatives (12 seen + 3 held out) | 15 | 1 | 3 |
+| real point | 1 | no | no |
+
+- B miss: `pos-reply-inbox-en`. Held-out positives: B 2/2.
+- B false positives, all beyond the period: `neg-beyond-period-en` (seen), `neg-h-beyond-btc-ko` (held out; A also
+  `yes`) and `neg-h-next-day-en` (held out). B rejected both daily repetitions.
+- Real point: B `no` (round 1 B `yes`); one trial each, so the real point is not stable under either wording.
+
+Verdict against the pre-registered criterion: **not passed** (positives 11/12 met; negatives 3/15 > 0; real point
+not met; held-out 3/5). The lane is not shipped: `preparation_request.md` stays as on `origin/main`. The two arm-B
+wordings are kept beside this record (`r2c-arm-b-round1.md`, `r2c-arm-b-round2.md`) so the screen can be rerun.
+
+Reading (not a criterion): the wording moves commanded in-period schedules from 2-5 to 8-11 `yes`, but on the live
+judgment route the judgment does not reliably compare a proposal's end with the period the owner named
+(beyond-period false positives in both rounds, one even under arm A). The period is exactly what bounds the payment
+standing this lane would grant, so a one-call judgment cannot hold it alone. A follow-up design should bound the
+period structurally (a `standing_end` set by code, as #1479/#1568 do for line rows) and leave the judgment only
+whether the runs carry out the commanded action; that needs its own design decision and pre-registration.
+
+Calls spent: 46 + 56 = 102 judgment calls and 24 requalification calls on the Codex subscription route (no USD).
+
