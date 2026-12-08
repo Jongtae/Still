@@ -435,3 +435,40 @@ Session mode is **preferred on codex** when, on the pooled watch runs (meter, qu
 Any miss with complete data is **rejected**; fewer than 3 completed runs of a scenario in either arm is
 **insufficient**. `summarize.py --round 5` applies this rule. Round 4 and 4b verdicts stand under their own rules
 (`summarize.py` still reproduces both). Final adoption still needs Claude Code as well.
+
+## Round 5 paused (owner direction, 2026-12-08 22:30) — interim, no verdict
+
+The owner paused the spike until the duplicate-row problem is solved (#1616: a method change revises the commitment
+instead of replacing its row; #1704: derived work reconciles instead of duplicating; tracker #1619), then this is
+looked at again. The cells were stopped at 22:30, about halfway: `current-codex-r5` and `session-codex-r5` 9 of 15
+runs each, `current-codex-r5-b` 6 of 6, `session-codex-r5-b` not started (another lane held the free eval slot).
+**This is not a verdict**: fewer than 3 runs of most scenarios, and no session-arm overrun/recadence runs. Code
+`fc6e0c4d`, Codex `gpt-6.2-sol` medium. Counts only; 0 run errors in either arm.
+
+| Pooled watch (meter, queue, garden), 6 runs per arm | current | session |
+|---|---|---|
+| uncached input / wake (mean of scenario means) | 25,990 | 9,250 (-64 %) |
+| rows created | 2.17 | 1.50 (-31 %; not above current) |
+| sessions started per run (`started` - `rotated`) | - | 1.00 (<= 1.5) |
+| deliveries | 5.50 | 5.83 |
+| promised report | 0.67 | 1.00 |
+| alert | 0.83 | 1.00 |
+| steer applied | 0.67 | 1.00 |
+| guards (one-off, stop) | 3/3 | 3/3 |
+
+Follow-up (current arm only, 3 runs each): overrun 0 failed wakes (4b: 4 of 17), cadence ratio 0.55, promised report
+0.67, alert 0.00; recadence cadence applied 0.00, steer 0.67, 1 failed wake in 3 runs.
+
+What the interim shows, without a verdict:
+- Keying the session on the replacement chain held: 1 session per run where 4b started 2.7-3 (queue, garden); one
+  `busy` wake ran cold as designed.
+- The worker-prompt line (a final answer on every turn) removed the empty-answer failures in the current arm's
+  overrun runs.
+- **Measure caveat found before any verdict:** `max_concurrent_session_wakes` was 1.5-2 in the session arm although
+  the lock serialises engine turns. It counts a wake from its Work's creation to its last event, while the lock covers
+  only the engine turn, so it overstates overlap inside the session. Rule 6's session-overlap limit needs a turn-level
+  measure (the `subscription_engine` running/settled events of turns that ran in the session) before it is applied.
+- 60k-input rotation ran often on `meter` (4 rotations in 2 runs); its threshold is worth checking when resuming.
+
+To resume: after #1616/#1704 land, re-run both arms of round 5 in full on a commit that has them (the current arm
+changes with them, so these interim runs are not merged with later ones), with the turn-level overlap measure.
