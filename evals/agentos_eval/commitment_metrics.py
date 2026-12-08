@@ -11,7 +11,8 @@ the same thing.
   owner-rooted when any of its rows is owner-accepted.
 - M3 churn: recurring or window rows created in the period that have ended, share ended ``cancelled``.
 - M4 hidden cost: unattended runs that reached the owner with nothing (``jobs.delivery`` not ``sent``),
-  placed no effect and did not fail; their share of runs, engine calls and engine input tokens.
+  placed no effect and did not fail; their share of runs, engine calls and engine uncached input tokens
+  (normalized across engines by ``uncached_input``).
 - M5 uncapped share: unattended engine calls not counted by any call-unit cap, and decision records that
   never settled. Today's daily budget counts admissions only (``scheduled_work_budget``), so every call
   is uncapped until a call-unit cap exists; the module reads the cap's events when one does.
@@ -28,6 +29,19 @@ from personal_agent import preparations as prep
 
 KST = dt.timezone(dt.timedelta(hours=9))
 CALL_CAP_TOOL = 'scheduled_call_budget'
+
+
+def uncached_input(usage):
+    """Input tokens the engine read without its cache, in one convention across engines (#1619).
+
+    The Codex CLI reports ``input_tokens`` including ``cached_input_tokens``; Claude Code and the ACP path
+    report ``input_tokens`` net of ``cache_read_input_tokens``. Mixing them counted a cached Codex prompt
+    as uncached (2026-12-08 profile: 386M read as uncached where 57M was).
+    """
+    tokens = int(usage.get('input_tokens') or 0)
+    if 'cached_input_tokens' in usage:
+        return max(0, tokens - int(usage.get('cached_input_tokens') or 0))
+    return tokens
 
 
 def _rows(db, sql, *args):
@@ -112,7 +126,7 @@ def load(path, *, start, end, count_notified=False):
                 usage = json.loads(e['detail'] or '{}').get('usage') or {}
             except ValueError:
                 usage = {}
-            tokens += int(usage.get('input_tokens') or 0)
+            tokens += uncached_input(usage)
         calls = (len(engine) + sum(e['tool'] == 'orchestrator' and e['status'] in ('planned', 'evaluated') for e in ev)
                  + sum(e['tool'] == 'model' and e['status'] == 'responded' for e in ev))
         g = group(rid)
