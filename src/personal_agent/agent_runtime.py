@@ -473,8 +473,8 @@ SCHEDULE_PREPARATION_DESCRIPTION=(
  'The wish itself is not a memory: never save the request sentence with save_memory. '
  'For an agreed continuing request, choose a reasonable missing time, schedule it, then name the assumption. '
  'Ask one question only for a decisive detail the owner must supply. Claim it is scheduled only after the tool confirms it. '
- 'For an entrusted line, a later Work under the same owner command revises (replaces) that command\'s active row of the '
- 'same line and kind instead of adding one, and the result names it under revised; rows set up in one Work stay side by side. '
+ 'For an entrusted line, a later owner Work under the same command revises (replaces) that command\'s active row of the '
+ 'same line and schedule shape instead of adding one, and the result names it under revised; rows set up in one Work stay side by side. '
  # #1385: the rules a refused call kept missing, up front.
  f'kind prepare needs offer. A line run\'s next piece: one prepare, no repeat/check/replaces, {PIECE_LEAD_SECONDS//60}+ min ahead '
  f'(sooner is moved), {LINE_PIECES_PER_DAY}/day.')

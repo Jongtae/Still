@@ -120,24 +120,51 @@ def test_revising_a_running_row_causes_no_double_effect(case):
     assert refused.value.code == 'payment_replayed'
 
 
-def test_a_recurring_command_keeps_at_most_one_pending_piece(case):
+def test_a_recurring_row_keeps_one_pending_piece_and_never_touches_another_chain(case):
     c = case
     judges(c, request=False, commanded=True)
     line = open_line(c)
     job = owner(c, COMMAND, 'pieces')
     _r, one = follow(c, job, line)
     _r, two = follow(c, job, line, goal='Also check the position; sell on the stop-loss rule')
-    pieces = []
-    for parent in (one, two):
-        run = run_of(c, parent)
-        pieces.append(c.service.preparation_scheduler(run, '')(
-            {'kind': 'prepare', 'offer': 'Next step', 'goal': f'Continue after {parent["id"]}',
-             'due': at(c.clock[0] + 600), 'line': line}))
-    assert pieces[1]['preparation_id'] == pieces[0]['preparation_id'] and pieces[1].get('revised_pending')
+
+    def piece(run, goal):
+        return c.service.preparation_scheduler(run, '')(
+            {'kind': 'prepare', 'offer': 'Next step', 'goal': goal, 'due': at(c.clock[0] + 600), 'line': line})
+
+    run_one = run_of(c, one)
+    first = piece(run_one, 'Continue the first chain')
+    # The piece an earlier run of the same recurring row left waiting.
     with c.store.db() as db:
-        pending = db.execute('SELECT goal_text FROM preparations WHERE line_id=? AND origin=? AND state=?',
+        # Left by an earlier run, with delivery settings the parent no longer has (Codex review P2).
+        db.execute('UPDATE preparations SET piece_of=?,channel=?,delivery_mode=? WHERE id=?',
+                   (prep.slot_key(prep.request_key(one['id'], one['due_at'] - 300)), 'stale-channel',
+                    prep.DELIVERY_WHEN_NEEDED, first['preparation_id']))
+    revised = piece(run_one, 'Continue the first chain, revised')
+    assert revised['preparation_id'] == first['preparation_id'] and revised.get('revised_pending')
+    stored = c.preps.get(first['preparation_id'])
+    parent = c.preps.get(one['id'])
+    assert (stored['channel'], stored['delivery_mode']) == (parent['channel'], parent.get('delivery_mode'))
+    # A sibling row's run under the same root gets its own piece; the first chain's piece is untouched.
+    other = piece(run_of(c, two), 'Continue the second chain')
+    assert other['preparation_id'] != first['preparation_id'] and not other.get('revised_pending')
+    with c.store.db() as db:
+        pending = db.execute('SELECT goal_text FROM preparations WHERE line_id=? AND origin=? AND state=? ORDER BY goal_text',
                              (line, prep.ORIGIN_LINE_PIECE, prep.STATE_SCHEDULED)).fetchall()
-    assert [row['goal_text'] for row in pending] == [f'Continue after {two["id"]}']
+    assert [row['goal_text'] for row in pending] == ['Continue the first chain, revised', 'Continue the second chain']
+
+
+def test_work_of_another_shape_under_the_same_command_is_not_revised(case):
+    c = case
+    line, first = commanded_line(c)
+    # A one-off follow-up or a daily summary is other work than the 5-minute watch: both stand next to it.
+    result, once = follow(c, owner(c, 'Look again in ten minutes', 'once'), line,
+                          every_minutes=None, until=None, goal='Look at the position once more')
+    assert 'revised' not in result
+    result, daily = follow(c, owner(c, 'Also summarise it every morning', 'daily'), line,
+                           every_minutes=None, until=None, recurrence='daily', goal='Summarise the position')
+    assert 'revised' not in result
+    assert {row['id'] for row in active(c, line)} == {first['id'], once['id'], daily['id']}
 
 
 def accounts(c, line):
@@ -234,3 +261,43 @@ def test_migration_keeps_the_pieces_of_a_replaced_chain_top_standing_as_runtime_
     # And cancelling the successor revokes the root for the piece, as at runtime.
     c.preps.cancel(successor)
     assert c.service.row_standing_refusal(c.preps.get(piece)) == 'payment_autonomy.standing_required'
+
+
+def test_a_store_migrated_by_slice_1_gets_the_replaced_tops_pieces_back(case):
+    """Blind review: slice 1's migration already ran on existing stores, so its result is repaired once."""
+    import json
+    c = case
+    line = open_line(c)
+    judges(c, request=False, commanded=False)
+
+    def legacy(key, accepted_by, state=prep.STATE_SCHEDULED, **extra):
+        row = c.preps.create(kind=prep.KIND_PREPARE, goal=f'Goal {key}', due_at=c.clock[0] + 120, timezone='UTC',
+                             recurrence=None, channel='web', created_from=c.owner, state=prep.STATE_PROPOSED,
+                             line_id=line)
+        with c.store.db() as db:
+            values = {'accepted_by': accepted_by, 'state': state, **extra}
+            db.execute(f"UPDATE preparations SET {','.join(k + '=?' for k in values)} WHERE id=?",
+                       (*values.values(), row['id']))
+        return row['id']
+
+    replaced = legacy('old', prep.ACCEPTED_OWNER_BUTTON, state=prep.STATE_CANCELLED)
+    successor = legacy('new', prep.ACCEPTED_OWNER_BUTTON)
+    piece = legacy('piece', prep.ACCEPTED_LINE_PIECE_OWNER, piece_of=prep.request_key(replaced, 1))
+    plain = legacy('plain', prep.ACCEPTED_OWNER_WORK)
+    with c.store.db() as db:
+        # What slice 1's migration left: the replaced top's root revoked as migrated-cancelled, the piece under it.
+        old_root = owner_roots.acceptance_root(db, c.clock[0], source_row=replaced, source_work=c.owner, ends_at=None)
+        owner_roots.revoke_sourced(db, c.clock[0], replaced, 'migrated-cancelled')
+        new_root = owner_roots.acceptance_root(db, c.clock[0], source_row=successor, source_work=c.owner, ends_at=None)
+        db.execute('UPDATE preparations SET root_id=? WHERE id IN (?,?,?)', (old_root, replaced, piece, plain))
+        db.execute('UPDATE preparations SET root_id=? WHERE id=?', (new_root, successor))
+        db.execute('INSERT INTO tool_events(job_id,tool,status,detail,created) VALUES (?,?,?,?,?)',
+                   (successor, 'preparation_lineage', 'replaced', json.dumps({'replaces': replaced}), c.clock[0]))
+        db.execute("DELETE FROM config WHERE key='preparations_replaced_tops_1710'")
+    assert c.service.row_standing_refusal(c.preps.get(piece)) == 'payment_autonomy.standing_required'
+    with c.store.db() as db:
+        prep.migrate(db)
+        prep.migrate(db)
+    assert c.preps.get(piece)['root_id'] == new_root
+    assert c.service.row_standing_refusal(c.preps.get(piece)) is None
+    assert c.preps.get(plain)['root_id'] == old_root  # only the chain's pieces follow; nothing else gains a root

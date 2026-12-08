@@ -305,6 +305,7 @@ def migrate(db):
     from . import owner_roots
     db.executescript(owner_roots.TABLE_SQL)
     migrate_roots(db)
+    _migrate_replaced_tops(db)
     _migrate_line_accounts(db)
     # #701: a watch stored before ``until_at`` ran only strictly before ``window_end``; the same slots
     # are those up to one second before it, and its last slot gets a run's time after that.
@@ -357,6 +358,33 @@ def migrate(db):
             db.execute('UPDATE preparations SET max_runs=?,until_at=?,window_end=?,window_terms=?,rule_start=? WHERE id=?',
                        (runs, until, until + run_seconds(), updated_terms, row.get('rule_start') or start, row['id']))
         db.execute('INSERT INTO config VALUES (?,?)', (migration, 'true'))
+
+
+def _migrate_replaced_tops(db):
+    """#1710: once per store, the pieces of a replaced chain top follow the replacement, as at runtime.
+
+    A store migrated by #1704 slice 1 gave a replaced (cancelled) top row a root revoked as
+    ``migrated-cancelled``, so its active pieces lost the standing that a runtime replacement keeps
+    (``cancel(..., successor=)`` moves the acceptance).  Those pieces now point at the root of the active,
+    owner-accepted row that replaced the top.  Only migration-revoked roots are touched; nothing else gains
+    a root.
+    """
+    migration = 'preparations_replaced_tops_1710'
+    if db.execute('SELECT 1 FROM config WHERE key=?', (migration,)).fetchone():
+        return
+    for revoked in db.execute("SELECT id,source_row FROM owner_roots WHERE revoked_reason='migrated-cancelled' "
+                              'AND source_row IS NOT NULL').fetchall():
+        found = db.execute("SELECT job_id FROM tool_events WHERE tool='preparation_lineage' AND status='replaced' "
+                           "AND json_extract(detail,'$.replaces')=? ORDER BY created DESC, id DESC LIMIT 1",
+                           (revoked['source_row'],)).fetchone()
+        after = db.execute('SELECT * FROM preparations WHERE id=?', (found['job_id'],)).fetchone() if found else None
+        if not (after and after['root_id'] and after['state'] in ACTIVE_STATES and after['accepted_by'] in OWNER_ACCEPTED
+                and after['origin'] not in STILL_SET_ORIGINS):
+            continue
+        db.execute(f"UPDATE preparations SET root_id=? WHERE root_id=? AND id IS NOT ? AND accepted_by=? "
+                   f"AND state IN ({','.join('?' * len(ACTIVE_STATES))})",
+                   (after['root_id'], revoked['id'], revoked['source_row'], ACCEPTED_LINE_PIECE_OWNER, *ACTIVE_STATES))
+    db.execute('INSERT INTO config VALUES (?,?)', (migration, 'true'))
 
 
 def _account_totals(snapshot):
@@ -2159,7 +2187,7 @@ class Preparations:
                accepted_by=None, owner=OWNER, window=None, delivery_mode=None, title=None, offer=None, origin=None,
                report_every_minutes=None, line_id=None, max_runs=None, requested_until=None, bundle_channel=None, accepted_from=None,
                report_times=None,
-               piece_of=None, db=None, check=None, replaces=None, standing_end=None, root_id=AUTO_ROOT):
+               piece_of=None, db=None, check=None, replaces=None, standing_end=None, root_id=AUTO_ROOT, reconcile=False):
         """One new row (idempotent for the same Work, kind, goal and slot).
 
         #574: when another Work already proposed the same kind, goal, due and
@@ -2250,12 +2278,14 @@ class Preparations:
                 if child is not None:
                     revised = child['piece_of'] != piece_of
                     # #1710: a piece another run of the same root set up is revised in place; it then carries
-                    # this run's provenance and cutoff, so it never keeps a longer standing than its new parent.
+                    # this run's provenance, cutoff and delivery, so it never keeps a longer standing than its parent.
                     db.execute('UPDATE preparations SET goal_text=?,due_at=?,timezone=?,title_text=?,offer_text=?,'
-                               'piece_of=?,created_from=?,accepted_by=?,standing_end=?,updated_at=? WHERE id=? AND state=?',
+                               'piece_of=?,created_from=?,accepted_by=?,standing_end=?,channel=?,delivery_mode=?,updated_at=? '
+                               'WHERE id=? AND state=?',
                                (goal, due_at, timezone, title, offer, piece_of,
-                                *((created_from, accepted_by, standing_end) if revised else
-                                  (child['created_from'], child['accepted_by'], child['standing_end'])),
+                                *((created_from, accepted_by, standing_end, channel, delivery_mode) if revised else
+                                  (child['created_from'], child['accepted_by'], child['standing_end'],
+                                   child['channel'], child['delivery_mode'])),
                                 now, child['id'], STATE_SCHEDULED))
                     return {**dict(db.execute('SELECT * FROM preparations WHERE id=?', (child['id'],)).fetchone()),
                             'piece_replaced': True, **({'revised': True} if revised else {})}
@@ -2301,19 +2331,23 @@ class Preparations:
             if root_id is not AUTO_ROOT:
                 row['root_id'] = self._row_root(db, row, now, root_id)
             revision = None
-            if state == STATE_SCHEDULED and row['root_id'] is not None and line_id and replaces is None and origin is None:
-                # #1710: a later Work's row for the same root, line, kind and check shape revises that root's
-                # derived row (Kubernetes reconcile).  The same Work can set up several rows, a running row
-                # cannot replace itself by scheduling, and the row the owner accepted (the root's source) is
-                # the command itself, never derived work, so no dependent replaces it.
+            if (reconcile and state == STATE_SCHEDULED and row['root_id'] is not None and line_id
+                    and replaces is None and origin is None):
+                # #1710: in a later owner-typed Work (``reconcile``), a row with the same root, line and schedule
+                # shape as an active derived row of that root revises it (Kubernetes reconcile): same kind,
+                # recurrence rule (a window by its cadence) and check shape (a check by its hosts).  The same
+                # Work can set up several rows, a running row cannot replace itself by scheduling, and the row
+                # the owner accepted (the root's source) is the command itself, never derived work.
                 revision = db.execute(
                     'SELECT id FROM preparations WHERE root_id=? AND line_id=? AND kind=? AND origin IS NULL '
-                    'AND state IN (?,?,?) AND (check_spec IS NULL)=? AND created_from IS NOT ? '
-                    'AND (state!=? OR last_run_job_id IS NOT ?) '
+                    'AND state IN (?,?,?) AND recurrence IS ? AND every_seconds IS ? AND (check_spec IS NULL)=? '
+                    "AND json_extract(check_spec,'$.arguments.hosts') IS json_extract(?,'$.arguments.hosts') "
+                    'AND created_from IS NOT ? AND (state!=? OR last_run_job_id IS NOT ?) '
                     'AND id IS NOT (SELECT source_row FROM owner_roots WHERE id=?) '
                     'ORDER BY updated_at DESC, rowid DESC LIMIT 1',
-                    (row['root_id'], line_id, kind, STATE_SCHEDULED, STATE_PAUSED, STATE_RUNNING,
-                     check_spec is None, created_from, STATE_RUNNING, created_from, row['root_id'])).fetchone()
+                    (row['root_id'], line_id, kind, STATE_SCHEDULED, STATE_PAUSED, STATE_RUNNING, recurrence,
+                     every_seconds, check_spec is None, check_spec, created_from, STATE_RUNNING, created_from,
+                     row['root_id'])).fetchone()
             if revision is None:
                 active = db.execute('SELECT count(*) FROM preparations WHERE state IN (?,?,?,?)', ACTIVE_STATES).fetchone()[0]
                 if origin == ORIGIN_DREAM or accepted_by == ACCEPTED_DREAM:
@@ -2375,12 +2409,15 @@ class Preparations:
                     'preparations.line_piece_state', preparation_id=child['id'], state=child['state'])))
             return dict(child)
         if root_id is not None and root_id is not AUTO_ROOT:
-            pending = db.execute('SELECT * FROM preparations WHERE line_id=? AND root_id=? AND origin=? AND state=? '
-                                 'AND piece_of IS NOT NULL AND last_run_job_id IS NULL '
-                                 'ORDER BY updated_at DESC, rowid DESC LIMIT 1',
-                                 (line_id, root_id, ORIGIN_LINE_PIECE, STATE_SCHEDULED)).fetchone()
-            if pending is not None:
-                return dict(pending)
+            # #1710: a recurring parent row keeps one pending piece: a later run of the same row revises the
+            # piece an earlier run of it left waiting.  Another row's chain is never touched.
+            parent = preparation_of(piece_of)
+            for pending in db.execute('SELECT * FROM preparations WHERE line_id=? AND root_id=? AND origin=? AND state=? '
+                                      'AND piece_of IS NOT NULL AND last_run_job_id IS NULL '
+                                      'ORDER BY updated_at DESC, rowid DESC',
+                                      (line_id, root_id, ORIGIN_LINE_PIECE, STATE_SCHEDULED)).fetchall():
+                if parent and preparation_of(pending['piece_of']) == parent:
+                    return dict(pending)
         if not self.pieces_left_today(db, line_id, now):
             today = db.execute('SELECT count(*) FROM preparations WHERE line_id=? AND origin=? AND created_at>=?',
                                (line_id, ORIGIN_LINE_PIECE, self.owner_day_start(now, db))).fetchone()[0]

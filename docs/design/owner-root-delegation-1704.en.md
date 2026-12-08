@@ -232,9 +232,11 @@ owned by another lane says so to the parent session instead of editing it.
 Reconcile is keyed by the owner root plus the line, as a Kubernetes controller reconciles the dependents of one
 owner object. It runs in `Preparations.create`, inside the transaction that would add the row.
 
-- **A later Work revises.** When a schedule for a line points at a root that already has an active row on that
-  line, of the same kind and the same check shape, set up by a different Work, the new row takes that row's
-  place. The old row is cancelled with the new one as its successor, which moves an acceptance source the same way
+- **A later Work revises.** In a later owner-typed Work, when a schedule for a line points at a root that already
+  has an active row on that line with the same schedule shape, the new row takes that row's place. The same shape
+  means the same kind and recurrence rule, the same cadence for a window, and the same hosts for a check. Work of
+  another shape, such as a one-off follow-up next to a 5-minute watch, stands beside it. A scheduled run's own
+  follow-ups do not reconcile. The old row is cancelled with the new one as its successor, which moves an acceptance source the same way
   an explicit `replaces` does. A `preparation_lineage` record keeps the link. The tool result names the old row
   under `revised`, and it is left out of `still_active`.
 - **One Work may set up several rows.** Rows set up by the same Work stand side by side, as before. An explicit
@@ -244,8 +246,8 @@ owner object. It runs in `Preparations.create`, inside the transaction that woul
   may be revised.
 - **Different commands and lines are not merged.** A new owner command gets its own root (one per Work), so its
   rows stand next to the earlier command's rows.
-- **Pieces.** A run that schedules its line's next piece while another run's piece of the same root and line is
-  still waiting revises that piece in place. The piece then carries the new run's provenance and cutoff. A
+- **Pieces.** A run that schedules its line's next piece while a piece left by an earlier run of the same row is
+  still waiting revises that piece in place. A sibling row's chain under the same root is never touched. The piece then carries the new run's provenance and cutoff. A
   recurring row therefore keeps at most one pending piece per root and line, and a revision does not use up the
   day's piece allowance.
 - **One periodic account per line.** A partial unique index allows at most one active `line-account` row per
@@ -260,7 +262,9 @@ owner object. It runs in `Preparations.create`, inside the transaction that woul
 - **Migration follows replacements.** At runtime a replacement moves the acceptance to the row that took its
   place. `migrate_roots` now does the same: a cancelled row whose `preparation_lineage` record shows an active
   owner-accepted successor shares that successor's root, so the pieces of a replaced chain top keep standing. This
-  was a finding of the slice-1 review. Stores that already ran the slice-1 migration are not migrated again.
+  was a finding of the slice-1 review. A store that already ran the slice-1 migration is repaired once
+  (`preparations_replaced_tops_1710`). The active pieces under a root that migration revoked as
+  `migrated-cancelled` move to the root of the active owner-accepted row that replaced their top.
 
 The `schedule_preparation` tool description states the revise semantics.
 

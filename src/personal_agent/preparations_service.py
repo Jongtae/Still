@@ -532,7 +532,9 @@ class PreparationsService:
                                                  window=window,delivery_mode=delivery_mode,title=title,offer=offer,
                                                  report_every_minutes=fields['report_every_minutes'],report_times=fields['report_times'],line_id=line_id,
                                                  requested_until=fields['requested_until'],check=spec,db=db,replaces=replaces,
-                                                 standing_end=standing_end,root_id=root)
+                                                 standing_end=standing_end,root_id=root,
+                                                 # #1710: a later owner-typed Work about the same command revises its rows.
+                                                 reconcile=bool(service.owner_typed_work(job) and not planning))
                     # #574: another Work's identical proposal is this one; the owner's own Work accepts it.
                     already=bool(row.get('already_proposed'))
                     if already and accepted:
@@ -592,6 +594,8 @@ class PreparationsService:
                 result['next_step']+=' '+msg('preparations.replaced_stops',id=replaces,title=prep.owner_title(stopped))
             revised=row.get('revised')
             if revised:
+                # As for an explicit replacement: a revised running row's waiting location request is withdrawn.
+                self.withdraw_cancelled_location(service.preparations.get(revised['preparation_id']) or {'state':None})
                 result['revised']=revised
                 result['next_step']+=' '+msg('preparations.reconcile_revised',id=revised['preparation_id'],title=revised['title'])
             if scheduled and not planning:
