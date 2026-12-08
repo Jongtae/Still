@@ -235,3 +235,41 @@ class EntrustPaymentTests(_Case):
             self.service.settings_orchestrator.propose('local-owner', 'web', 'preparations', 'entrust_payment',
                                                        row['id'], work_id=work)
         self.assertEqual(self.accepted(row), prep.ACCEPTED_OWNER_REQUEST)
+
+
+class LegacyPieceStandingTests(_Case):
+    """Codex P1 on #1662 (fourth round): pieces stored before #1617 of a root that was only asked for."""
+
+    def piece(self, work, parent, accepted_by=prep.ACCEPTED_LINE_PIECE_OWNER):
+        # Stored as an earlier version did; ``create`` itself no longer gives an asked-for root's piece this value.
+        row = self.service.preparations.create(kind='prepare', goal='piece of ' + parent['goal_text'], due_at=self.now + 900,
+                                               timezone='Asia/Seoul', recurrence=None, channel='telegram', created_from=work,
+                                               state=prep.STATE_SCHEDULED, accepted_by=prep.ACCEPTED_OWNER_REQUEST)
+        with self.store.db() as db:
+            db.execute('UPDATE preparations SET accepted_by=?,origin=?,piece_of=? WHERE id=?',
+                       (accepted_by, prep.ORIGIN_LINE_PIECE, prep.request_key(parent['id'], parent['due_at']), row['id']))
+        return self.service.preparations.get(row['id'])
+
+    def test_pieces_of_an_asked_for_root_give_up_standing_and_pieces_of_an_entrusted_root_keep_it(self):
+        work = self.store.enqueue('매일 주문해 줘', 'legacy', owner_typed=True)
+        rows = {}
+        for name, accepted_by in (('asked', prep.ACCEPTED_OWNER_REQUEST), ('steered', prep.ACCEPTED_OWNER_STEER),
+                                  ('button', prep.ACCEPTED_OWNER_BUTTON)):
+            rows[name] = self.service.preparations.create(kind='prepare', goal=name, due_at=self.now + 600, timezone='Asia/Seoul',
+                                                          recurrence=None, channel='telegram', created_from=work,
+                                                          state=prep.STATE_SCHEDULED, accepted_by=accepted_by)
+        pieces = {name: self.piece(work, row) for name, row in rows.items()}
+        grandchild = self.piece(work, pieces['asked'])
+        kept_grandchild = self.piece(work, pieces['button'])
+        with self.store.db() as db:
+            db.execute("DELETE FROM config WHERE key='preparations_piece_standing_1617'")
+            prep.migrate(db)
+            prep.migrate(db)  # once per store
+        get = lambda row: self.service.preparations.get(row['id'])['accepted_by']
+        self.assertEqual(get(pieces['asked']), prep.ACCEPTED_LINE_PIECE_ASKED)
+        self.assertEqual(get(pieces['steered']), prep.ACCEPTED_LINE_PIECE_ASKED)
+        self.assertEqual(get(grandchild), prep.ACCEPTED_LINE_PIECE_ASKED)
+        self.assertEqual(get(pieces['button']), prep.ACCEPTED_LINE_PIECE_OWNER)
+        self.assertEqual(get(kept_grandchild), prep.ACCEPTED_LINE_PIECE_OWNER)
+        self.assertEqual(self.service.row_standing_refusal(self.service.preparations.get(grandchild['id'])),
+                         'payment_autonomy.changed')

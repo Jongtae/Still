@@ -367,6 +367,44 @@ def migrate(db):
             db.execute('UPDATE preparations SET max_runs=?,until_at=?,window_end=?,window_terms=?,rule_start=? WHERE id=?',
                        (runs, until, until + run_seconds(), updated_terms, row.get('rule_start') or start, row['id']))
         db.execute('INSERT INTO config VALUES (?,?)', (migration, 'true'))
+    _migrate_piece_standing_1617(db)
+
+
+def _migrate_piece_standing_1617(db):
+    """#1617: once per store, a piece whose chain's root was only asked for gives up payment standing.
+
+    Before #1617, ``piece_standing`` gave ``ACCEPTED_LINE_PIECE_OWNER`` to pieces of a typed request's or a steer's
+    row as well as of a row the owner accepted by a row-bound act.  The root lost its standing with #1617, so a
+    stored piece of it (and its own pieces) becomes ``ACCEPTED_LINE_PIECE_ASKED``: it stays the owner's work and
+    does not pay.  Only a chain whose root is in ``ROW_BOUND_ACCEPTED`` keeps it; a chain that cannot be followed
+    to such a root (a deleted parent) gives it up too, since nothing shows an owner act on it.
+    """
+    migration = 'preparations_piece_standing_1617'
+    if db.execute('SELECT 1 FROM config WHERE key=?', (migration,)).fetchone():
+        return
+    known = {}
+
+    def root_bound(preparation_id, seen):
+        if preparation_id in known:
+            return known[preparation_id]
+        row = db.execute('SELECT accepted_by,piece_of FROM preparations WHERE id=?', (preparation_id,)).fetchone()
+        if row is None or preparation_id in seen:
+            bound = False
+        elif row['accepted_by'] in ROW_BOUND_ACCEPTED:
+            bound = True
+        elif row['accepted_by'] == ACCEPTED_LINE_PIECE_OWNER and row['piece_of']:
+            parent = preparation_of(row['piece_of'])
+            bound = bool(parent) and root_bound(parent, seen | {preparation_id})
+        else:
+            bound = False
+        known[preparation_id] = bound
+        return bound
+
+    pieces = [row['id'] for row in db.execute('SELECT id FROM preparations WHERE accepted_by=?', (ACCEPTED_LINE_PIECE_OWNER,))]
+    for preparation_id in pieces:
+        if not root_bound(preparation_id, frozenset()):
+            db.execute('UPDATE preparations SET accepted_by=? WHERE id=?', (ACCEPTED_LINE_PIECE_ASKED, preparation_id))
+    db.execute('INSERT INTO config VALUES (?,?)', (migration, 'true'))
 
 
 def _legacy_window_used_default(db, row, start, rhythm):
