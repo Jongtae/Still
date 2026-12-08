@@ -29,7 +29,7 @@ CASES = REPO / 'evals/judgments/cases-1678-commanded-schedule.json'
 ZONE = 'Asia/Seoul'
 YEAR = 2026
 ARMS = ('A', 'B')
-MAX_CALLS = 50
+MAX_CALLS = 60
 
 
 def _at(text):
