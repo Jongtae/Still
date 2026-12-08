@@ -278,7 +278,8 @@ def test_outside_text_in_a_run_cannot_reach_the_settings_endpoint_or_tool_surfac
     ('https://example.test', 'https://badexample.test', False),
     ('https://example.test', 'http://pay.example.test', False),  # another scheme
     ('https://pay.example.test', 'https://example.test', False),  # never upward
-    ('fixture', 'Fixture ', True),  # names compare after normalisation
+    ('fixture', ' fixture ', True),  # surrounding space is not part of a name
+    ('connector:cli|owner-mcp|BrokerA', 'connector:cli|owner-mcp|brokera', False),  # case is part of an identity
     ('fixture', 'fixture-2', False),
     ('fixture', None, False),
 ])
@@ -350,3 +351,69 @@ def test_a_check_state_change_needs_its_root_to_stand_not_only_a_root_id(case):
             approvals.api_effect_evidence(db, effect='mutate')
         assert getattr(refused.value, 'code', None) == 'payment_autonomy_changed'
         assert not c.checks._can_run_at_wake_cap(db, stored)
+
+
+# --- only Settings on this computer mints or widens (independent review of #1717) --------------------------------
+
+@pytest.fixture
+def local_server(tmp_path):
+    import threading
+    from http.server import ThreadingHTTPServer
+    from personal_agent.quickstart import configured_service, make_handler
+    from personal_agent.quickstart_store import QuickStore
+    store = QuickStore(tmp_path)
+    service = configured_service(store, {})
+    server = ThreadingHTTPServer(('127.0.0.1', 0), make_handler(service))
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    base = f'http://127.0.0.1:{server.server_port}'
+    yield service, base, store.local_session()
+    server.shutdown()
+    server.server_close()
+    service.stop.set()
+    service.shutdown_work_lanes()
+
+
+def _http(base, session, method, body=None, *, tunneled=False):
+    from urllib.error import HTTPError
+    from urllib.request import Request, urlopen
+    headers = {'Content-Type': 'application/json', 'Cookie': f'agentos_session={session}', 'Origin': base}
+    if tunneled:
+        headers.update({'X-Forwarded-For': '203.0.113.9', 'X-Forwarded-Proto': 'https'})
+    data = json.dumps(body).encode() if body is not None else None
+    try:
+        with urlopen(Request(base + '/api/standing-delegations', data=data, method=method, headers=headers),
+                     timeout=10) as response:
+            return response.status, json.loads(response.read())
+    except HTTPError as error:
+        return error.code, json.loads(error.read() or b'{}')
+
+
+def test_only_a_local_settings_request_sets_or_widens_a_delegation(local_server):
+    import time
+    service, base, session = local_server
+    end = time.time() + 3600
+    # Through a tunnel: neither set, narrow, revoke nor even read.
+    assert _http(base, session, 'POST', {'effects': ['api_request'], 'ends_at': end}, tunneled=True)[0] == 400
+    assert _http(base, session, 'GET', tunneled=True)[0] == 400
+    assert service.standing_delegations()['delegations'] == []
+    # On this computer: set, then a narrow that would widen is refused.
+    status, body = _http(base, session, 'POST', {'effects': ['api_request'], 'amount_limit': 10, 'ends_at': end})
+    assert status == 200, body
+    root = body['delegations'][0]['id']
+    assert _http(base, session, 'POST', {'narrow': root, 'amount_limit': 1000}, tunneled=False)[0] == 400
+    assert _http(base, session, 'POST', {'narrow': root, 'ends_at': end - 60}, tunneled=True)[0] == 400
+    assert service.standing_delegations()['delegations'][0]['amount_limit'] == 10
+    assert service.standing_delegations()['delegations'][0]['ends_at'] == end
+    # Without a local session the endpoint refuses too.
+    assert _http(base, 'not-a-session', 'POST', {'effects': ['code_run'], 'ends_at': end})[0] in (401, 403)
+    assert len(service.standing_delegations()['delegations']) == 1
+
+
+def test_an_unconfirmed_draft_mints_nothing(case):
+    c = case
+    draft = _draft(c, 'add', {'effects': ['api_request'], 'ends_at': c.clock[0] + 3600})
+    assert draft['draft_id'] and listed(c) == {}
+    for digest in ('', draft['digest'][:-1], 'x' * len(draft['digest'])):
+        with pytest.raises(SettingsError):
+            c.service.settings_orchestrator.confirm('owner', 'http', draft['draft_id'], digest)
+    assert listed(c) == {}

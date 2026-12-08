@@ -50,7 +50,13 @@ def effect_kind(action):
 
 
 def capability_name(value):
-    return (value.strip().casefold() or None) if isinstance(value, str) else None
+    """A capability name as compared: surrounding space removed, case kept.
+
+    Identities such as connector or set names are case-sensitive (two connections may differ only in case),
+    so folding case would let a delegation for one cover the other (Codex P1 on #1723).  Web origins are
+    already lower-case from ``site_origin``.
+    """
+    return (value.strip() or None) if isinstance(value, str) else None
 
 
 def finite_number(value):
