@@ -685,6 +685,9 @@ OWNER_STATED_MEMORY_PROPOSITION = prompt('owner_stated_memory')
 #: #619: the owner's own typed message asks for exactly this settings change.
 SETTINGS_REQUEST_PROPOSITION = prompt('settings_request')
 PREPARATION_REQUEST_PROPOSITION = prompt('preparation_request')
+#: #1678: do the proposed runs carry out the action the owner's latest message commanded?  The period is
+#: bounded by Still's code (``preparations.commanded_standing_end``), never by this judgment.
+COMMANDED_ACTION_PROPOSITION = prompt('commanded_action')
 #: SEC-ATTN-02 (#719): does one run of an owner-accepted watch need to reach the owner now?
 WATCH_NOTIFY_PROPOSITION = prompt('watch_notify')
 #: #798: a rule change on an entrusted line that touches a money-marked connection is made only on the
@@ -1423,6 +1426,22 @@ class ConversationJudgments:
                                 # #1234: a correction is judged over every changed place, uncut.
                                 uncut=('owner_message', 'recent_conversation', 'proposed_preparation'))
         decision = self.engine.judge(context, PREPARATION_REQUEST_PROPOSITION)
+        verdict = self.policy.binary(decision)
+        return Judgment(JUDGMENT_UNAVAILABLE if verdict == 'unknown' else verdict,
+                        source=decision.confidence.provider or decision.outcome)
+
+    def commanded_action_run(self, utterance, proposal, conversation=''):
+        """Do ``proposal``'s runs carry out the action ``utterance`` commands (#1678)?
+
+        The same inputs as ``explicit_preparation_request``; asked only after that judgment said no, for
+        a schedule that already fits inside the owner's current day.  A yes is the action only: the
+        payment standing it lets Still record ends where code puts it, never where this judgment reads it.
+        """
+        context = self._context('commanded-action-run', {'owner_message': utterance,
+                                                          'recent_conversation': conversation or 'none',
+                                                          'proposed_preparation': proposal},
+                                uncut=('owner_message', 'recent_conversation', 'proposed_preparation'))
+        decision = self.engine.judge(context, COMMANDED_ACTION_PROPOSITION)
         verdict = self.policy.binary(decision)
         return Judgment(JUDGMENT_UNAVAILABLE if verdict == 'unknown' else verdict,
                         source=decision.confidence.provider or decision.outcome)

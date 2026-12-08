@@ -685,6 +685,20 @@ def standing_fits(standing_end, now, due_at, recurrence, window, requested_until
                 or (requested_until is not None and requested_until > standing_end))
 
 
+def commanded_standing_end(now, due_at, recurrence, window, day_end):
+    """#1678: where the standing of a schedule carrying out an owner's command ends, or None for no standing.
+
+    Set by code, never by a judgment: the earlier of the schedule's own end (its last run, or its single
+    run, plus the time one run is given, as ``replaced_standing_end`` reads a row) and ``day_end``, the end
+    of the owner's current budget day.  A schedule that repeats by a rule, starts on a later day or runs
+    past ``day_end`` gets none (it stays the owner's AI's own work), so its standing never outlives today.
+    """
+    if recurrence is not None or not now <= due_at < day_end or (window is not None and window[1] > day_end):
+        return None
+    end = min((window[1] if window is not None else due_at) + run_seconds(), day_end)
+    return end if standing_fits(end, now, due_at, None, window) else None
+
+
 def _unbounded_rule(recurrence):
     """Whether ``recurrence`` repeats with no COUNT or UNTIL at all (not merely an end too far to find)."""
     if recurrence in ('daily', 'weekdays', 'weekly'):
