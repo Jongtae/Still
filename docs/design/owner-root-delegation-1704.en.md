@@ -187,8 +187,37 @@ The migration test checks that every row standing after migration also stood bef
    recurring command does not appear as two items. The information-use record names the root. The owner gets a
    stop for the root itself.
 
-Each slice is its own PR, cut from `origin/main` after the previous one merges. Each updates the contract
+Each slice is its own PR. Slices 2, 3 and 4 start in parallel from `origin/main` after slice 1 merges, each in its
+own session and branch (`feat/1704-<slice-slug>`), and none is stacked on another. Each updates the contract
 documents and README text that describe the behaviour it changes.
+
+### File ownership for the parallel slices
+
+Each slice owns the files below. A shared file is split by region. Where two slices touch the same file, the
+**first** slice merges first and the other merges `origin/main` in before its final head.
+
+| File or area | Slice 2 (standing delegations) | Slice 3 (reconcile) | Slice 4 (display) | Order |
+|---|---|---|---|---|
+| `src/personal_agent/owner_roots.py` | owns the scope fields, `set_standing`/`revoke_standing`/narrowing, and capability and amount matching | no change | adds only a new `revoke_command(db, now, root_id)` at the end of the file | 2 → 4 |
+| `src/personal_agent/quickstart_service.py` | owns the payment gate (`_authorize_payment_autonomy`, `_payment_root`), `standing_delegations`/`set_standing_delegation`, `row_payment_standing`, and the capability/amount arguments at the connector and api-request call sites | no change | owns `preparations_status` (around line 2139) and a new root-stop method next to it | 2 → 4 |
+| `src/personal_agent/condition_checks.py` | owns `CheckApprovals` passing capability and amount, and standing-delegation approvals for check rows | no change | no change | – |
+| `src/personal_agent/api_requests.py`, `browser_signin.py` (gate callers) | owns passing capability and amount | no change | no change | – |
+| `src/personal_agent/settings_orchestrator.py` | owns a new `standing_delegations` category: draft and exact confirmation | no change | owns the preparation row label (around line 651, `row_payment_standing` text) | 2 → 4 |
+| `src/personal_agent/quickstart.py` | owns the `/api/standing-delegations` GET and POST | no change | owns a new `/api/owner-roots/stop` route | 2 → 4 |
+| `src/personal_agent/preparations_service.py` | no change | owns `preparation_scheduler` (`schedule`), `schedule_piece` and `ensure_line_account` call sites | owns `preparations_status`, the proposal and notice listing, and `answer_preparation_proposal` text | 3 → 4 |
+| `src/personal_agent/preparations.py` | no change | owns `Preparations.create` (dedupe by root plus line) and `migrate_roots` changes | owns only new read helpers (rows grouped by root), added after `get` | 3 → 4 |
+| `src/personal_agent/agent_runtime.py` (`schedule_preparation` tool description) | no change | owns it (the `revise` semantics) | no change | – |
+| `src/personal_agent/information_use.py` | no change | no change | owns it (naming the root) | – |
+| `src/personal_agent/web/app.js`, `index.html`, `style.css` | owns a new Settings section for standing delegations, placed after the payment-autonomy section | no change | owns the scheduled-work list (grouping under the root, root stop) | 2 → 4 |
+| `src/personal_agent/messages.json` | adds keys under `owner_roots.standing_*` and changes `payment_autonomy.run_*` | adds keys under `preparations.reconcile_*` | adds keys under `owner_roots.display_*` / `preparations.root_*` | any order; each adds its own block, and the later one merges main in |
+| `README.md` and `docs/i18n/README.*.md` | owns the payment-autonomy paragraph | no change | owns the scheduled-work paragraph | 2 → 4 |
+| `docs/owner-control-contract.en.md`, `docs/secretary-agency-contract.en.md` | owns the payment and approval sections | owns the duplicate-work section, if any | no change | – |
+| this design note | adds only its own "Slice 2 result" section | adds only its own "Slice 3 result" section | adds only its own "Slice 4 result" section | any order |
+| tests | `tests/test_standing_delegations_1704.py` | `tests/test_reconcile_1704.py` | `tests/test_root_display_1704.py` | – |
+
+Slice 3 must not change the gate or `owner_roots.py`. Slice 2 must not change scheduling. Slice 4 reads roots and
+adds only the command-root stop; it does not change how roots are assigned. A lane that finds it needs a file
+owned by another lane says so to the parent session instead of editing it.
 
 ## Intentional differences from earlier tests
 
