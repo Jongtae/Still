@@ -305,6 +305,8 @@ def migrate(db):
     from . import owner_roots
     db.executescript(owner_roots.TABLE_SQL)
     migrate_roots(db)
+    _migrate_replaced_tops(db)
+    _migrate_line_accounts(db)
     # #701: a watch stored before ``until_at`` ran only strictly before ``window_end``; the same slots
     # are those up to one second before it, and its last slot gets a run's time after that.
     db.execute('UPDATE preparations SET until_at=window_end-1, window_end=window_end-1+? '
@@ -358,6 +360,63 @@ def migrate(db):
         db.execute('INSERT INTO config VALUES (?,?)', (migration, 'true'))
 
 
+def _migrate_replaced_tops(db):
+    """#1710: once per store, the pieces of a replaced chain top follow the replacement, as at runtime.
+
+    A store migrated by #1704 slice 1 gave a replaced (cancelled) top row a root revoked as
+    ``migrated-cancelled``, so its active pieces lost the standing that a runtime replacement keeps
+    (``cancel(..., successor=)`` moves the acceptance).  Those pieces now point at the root of the active,
+    owner-accepted row that replaced the top.  Only migration-revoked roots are touched; nothing else gains
+    a root.
+    """
+    migration = 'preparations_replaced_tops_1710'
+    if db.execute('SELECT 1 FROM config WHERE key=?', (migration,)).fetchone():
+        return
+    for revoked in db.execute("SELECT id,source_row FROM owner_roots WHERE revoked_reason='migrated-cancelled' "
+                              'AND source_row IS NOT NULL').fetchall():
+        # Follow the replacement chain (A replaced by B, B by C) to the row that stands now.
+        after, seen = {'id': revoked['source_row'], 'state': STATE_CANCELLED}, set()
+        while after and after['state'] == STATE_CANCELLED and after['id'] not in seen:
+            seen.add(after['id'])
+            found = db.execute("SELECT job_id FROM tool_events WHERE tool='preparation_lineage' AND status='replaced' "
+                               "AND json_extract(detail,'$.replaces')=? ORDER BY created DESC, id DESC LIMIT 1",
+                               (after['id'],)).fetchone()
+            after = db.execute('SELECT * FROM preparations WHERE id=?', (found['job_id'],)).fetchone() if found else None
+        if not (after and after['root_id'] and after['state'] in ACTIVE_STATES and after['accepted_by'] in OWNER_ACCEPTED
+                and after['origin'] not in STILL_SET_ORIGINS):
+            continue
+        db.execute(f"UPDATE preparations SET root_id=? WHERE root_id=? AND id IS NOT ? AND accepted_by=? "
+                   f"AND state IN ({','.join('?' * len(ACTIVE_STATES))})",
+                   (after['root_id'], revoked['id'], revoked['source_row'], ACCEPTED_LINE_PIECE_OWNER, *ACTIVE_STATES))
+    db.execute('INSERT INTO config VALUES (?,?)', (migration, 'true'))
+
+
+def _account_totals(snapshot):
+    counts = json.loads(snapshot)['totals']
+    return counts['runs'], counts['wakes']
+
+
+def _migrate_line_accounts(db):
+    """#1710: keep the first active account and its line's latest totals."""
+    migration = 'preparations_line_account_once_1710'
+    active = "origin='line-account' AND state IN ('proposed','scheduled','running','paused')"
+    if not db.execute('SELECT 1 FROM config WHERE key=?', (migration,)).fetchone():
+        now = time.time()
+        lines = db.execute(f'SELECT line_id FROM preparations WHERE {active} AND line_id IS NOT NULL '
+                           'GROUP BY line_id HAVING count(*)>1').fetchall()
+        for (line_id,) in lines:
+            rows = db.execute(f'SELECT id,check_status FROM preparations WHERE {active} AND line_id=? '
+                              'ORDER BY created_at, rowid', (line_id,)).fetchall()
+            snapshots = [row['check_status'] for row in rows if row['check_status']]
+            if snapshots:
+                db.execute('UPDATE preparations SET check_status=? WHERE id=?',
+                           (max(snapshots, key=_account_totals), rows[0]['id']))
+            db.executemany("UPDATE preparations SET state='cancelled',last_outcome='reconciled',updated_at=? WHERE id=?",
+                           [(now, row['id']) for row in rows[1:]])
+        db.execute('INSERT INTO config VALUES (?,?)', (migration, 'true'))
+    db.execute(f'CREATE UNIQUE INDEX IF NOT EXISTS preparations_one_line_account ON preparations(line_id) WHERE {active}')
+
+
 ROOTS_MIGRATION = 'preparations_owner_roots_1704'
 #: #1704: ``create``/``accept`` default: a scheduled owner-accepted row gets its own acceptance root.
 AUTO_ROOT = object()
@@ -383,7 +442,25 @@ def migrate_roots(db, now=None):
     def accepted(row):
         return row and row.get('accepted_by') in OWNER_ACCEPTED and row.get('origin') not in STILL_SET_ORIGINS
 
+    def successor(row):
+        # #1710: a replacement moved the replaced row's acceptance to the row that took its place
+        # (``cancel(..., successor=)``), so the pieces of a replaced chain top keep standing at runtime.
+        # Migration does the same: the replaced row shares the root of the active row at the end of its
+        # replacement chain (A replaced by B, B by C), while that row stands.
+        seen = set()
+        while row and row['state'] == STATE_CANCELLED and row['id'] not in seen:
+            seen.add(row['id'])
+            found = db.execute("SELECT job_id FROM tool_events WHERE tool='preparation_lineage' AND status='replaced' "
+                               "AND json_extract(detail,'$.replaces')=? ORDER BY created DESC, id DESC LIMIT 1",
+                               (row['id'],)).fetchone()
+            row = rows.get(found['job_id']) if found else None
+            if accepted(row) and row['state'] in ACTIVE_STATES:
+                return row
+        return None
+
     def root_of(row):
+        if row['id'] not in roots and successor(row) is not None:
+            roots[row['id']] = root_of(successor(row))
         if row['id'] not in roots:
             root = owner_roots.acceptance_root(db, now, source_row=row['id'],
                                                source_work=row.get('accepted_from') or row.get('created_from'),
@@ -539,6 +616,9 @@ REFUSALS = {
     'line_pieces_limit': msg('preparations.line_pieces_limit', maximum=MAX_PENDING_PIECES),
     'line_stopped': msg('lines.refused_line_stopped'),
     'standing_window': msg('preparations.resume_followup_today'),
+    # #1710: one active periodic account per line.
+    'reconcile_account_exists': msg('preparations.reconcile_account_exists'),
+    'reconcile_ambiguous': msg('preparations.reconcile_ambiguous'),
 }
 
 
@@ -2116,7 +2196,7 @@ class Preparations:
                accepted_by=None, owner=OWNER, window=None, delivery_mode=None, title=None, offer=None, origin=None,
                report_every_minutes=None, line_id=None, max_runs=None, requested_until=None, bundle_channel=None, accepted_from=None,
                report_times=None,
-               piece_of=None, db=None, check=None, replaces=None, standing_end=None, root_id=AUTO_ROOT):
+               piece_of=None, db=None, check=None, replaces=None, standing_end=None, root_id=AUTO_ROOT, reconcile=False):
         """One new row (idempotent for the same Work, kind, goal and slot).
 
         #574: when another Work already proposed the same kind, goal, due and
@@ -2144,6 +2224,7 @@ class Preparations:
         per line and owner-local day, ``MAX_PENDING_PIECES`` in the store.  One run has one child: a
         second call from the same run (or its continuation) changes that child's goal and time while it
         has not started, and is refused once it has started or the owner paused or cancelled it.
+        A later run under the same root can also revise the line's pending piece without adding a row.
         """
         from .agent_runtime import not_run
         resume_offer = origin == ORIGIN_LINE_RESUME
@@ -2202,12 +2283,21 @@ class Preparations:
             if resume_offer:
                 brief = self._admit_line_resume(db, line_id, due_at, now)
             if piece_of is not None:
-                child = self._piece_admission(db, line_id, piece_of, now)
+                child = self._piece_admission(db, line_id, piece_of, now, root_id=root_id)
                 if child is not None:
-                    db.execute('UPDATE preparations SET goal_text=?,due_at=?,timezone=?,title_text=?,offer_text=?,updated_at=? '
-                               'WHERE id=? AND state=?', (goal, due_at, timezone, title, offer, now, child['id'], STATE_SCHEDULED))
+                    revised = child['piece_of'] != piece_of
+                    # #1710: a piece another run of the same root set up is revised in place; it then carries
+                    # this run's provenance, cutoff and delivery, so it never keeps a longer standing than its parent.
+                    db.execute('UPDATE preparations SET goal_text=?,due_at=?,timezone=?,title_text=?,offer_text=?,'
+                               'piece_of=?,created_from=?,accepted_by=?,standing_end=?,channel=?,delivery_mode=?,updated_at=? '
+                               'WHERE id=? AND state=?',
+                               (goal, due_at, timezone, title, offer, piece_of,
+                                *((created_from, accepted_by, standing_end, channel, delivery_mode) if revised else
+                                  (child['created_from'], child['accepted_by'], child['standing_end'],
+                                   child['channel'], child['delivery_mode'])),
+                                now, child['id'], STATE_SCHEDULED))
                     return {**dict(db.execute('SELECT * FROM preparations WHERE id=?', (child['id'],)).fetchone()),
-                            'piece_replaced': True}
+                            'piece_replaced': True, **({'revised': True} if revised else {})}
             # A line account is kept once per line by ensure_line_account, even when a
             # single owner answer resumes several lines with the same account cadence.
             line_specific = piece_of is not None or resume_offer or origin == ORIGIN_LINE_ACCOUNT
@@ -2223,7 +2313,7 @@ class Preparations:
                     raise not_run(PreparationRefusal('standing_window'))
                 return dict(same)
             # #574: another Work's identical proposal still waiting for the owner is that same proposal,
-            # not a second one.  Scheduled rows are left alone: the owner may want two.
+            # not a second one.
             # #938: a piece never takes up another Work's proposal (that would accept it).
             proposed = None if line_specific else db.execute(
                                   'SELECT * FROM preparations WHERE state=? AND created_from IS NOT ? AND kind=? AND goal_text=? '
@@ -2233,18 +2323,8 @@ class Preparations:
                                    every_seconds, window_end, max_runs, terms, check_spec, line_id, ORIGIN_LINE_RESUME)).fetchone()
             if proposed:
                 return {**dict(proposed), 'already_proposed': True}
-            active = db.execute('SELECT count(*) FROM preparations WHERE state IN (?,?,?,?)', ACTIVE_STATES).fetchone()[0]
-            if origin == ORIGIN_DREAM or accepted_by == ACCEPTED_DREAM:
-                # Stood accounts have their own origin, but share the dream's allowance.
-                dreams = db.execute('SELECT count(*) FROM preparations WHERE (origin=? OR accepted_by=?) '
-                                    'AND state IN (?,?,?,?)',
-                                    (ORIGIN_DREAM, ACCEPTED_DREAM, *ACTIVE_STATES)).fetchone()[0]
-                if dreams >= MAX_ACTIVE_DREAM:
-                    raise not_run(PreparationRefusal('limit'))
-            if active >= MAX_ACTIVE:
-                raise not_run(PreparationRefusal('too_many'))
-            if state == STATE_SCHEDULED:
-                self._check_admission(db, check_spec, replaces)
+            if origin == ORIGIN_LINE_ACCOUNT:
+                self._require_line_account_slot(db, line_id)
             row = {'id': uuid.uuid4().hex[:16], 'owner': owner, 'kind': kind, 'goal_text': goal, 'due_at': due_at,
                    'timezone': timezone, 'recurrence': recurrence, 'channel': channel, 'state': state,
                    'last_run_job_id': None, 'last_outcome': None, 'prepared_result_ref': None, 'prepared_at': None, 'prepared_text': None,
@@ -2257,10 +2337,65 @@ class Preparations:
                    'last_notified_digest': None, 'last_notified_text': None, 'last_notified_at': None,
                    'title_text': title, 'offer_text': offer, 'origin': origin, 'offered_at': None, 'line_id': line_id,
                    'piece_of': piece_of, 'standing_end': standing_end, 'root_id': None}
-            row['root_id'] = self._row_root(db, row, now, root_id)
+            if root_id is not AUTO_ROOT:
+                row['root_id'] = self._row_root(db, row, now, root_id)
+            revision = None
+            if (reconcile and state == STATE_SCHEDULED and row['root_id'] is not None and line_id
+                    and replaces is None and origin is None):
+                # #1710: in a later owner-typed Work (``reconcile``), a row with the same root, line and schedule
+                # shape as an active derived row of that root revises it (Kubernetes reconcile): same kind,
+                # recurrence rule (a window by its cadence) and check shape (a check by its hosts).  The same
+                # Work can set up several rows, a running row cannot replace itself by scheduling, and the row
+                # the owner accepted (the root's source) is the command itself, never derived work.
+                candidates = db.execute(
+                    'SELECT * FROM preparations WHERE root_id=? AND line_id=? AND kind=? AND origin IS NULL '
+                    'AND state IN (?,?,?) AND recurrence IS ? AND every_seconds IS ? AND (check_spec IS NULL)=? '
+                    "AND json_extract(check_spec,'$.arguments.hosts') IS json_extract(?,'$.arguments.hosts') "
+                    'AND created_from IS NOT ? AND (state!=? OR last_run_job_id IS NOT ?) '
+                    'AND id IS NOT (SELECT source_row FROM owner_roots WHERE id=?) '
+                    'ORDER BY created_at, rowid',
+                    (row['root_id'], line_id, kind, STATE_SCHEDULED, STATE_PAUSED, STATE_RUNNING, recurrence,
+                     every_seconds, check_spec is None, check_spec, created_from, STATE_RUNNING, created_from,
+                     row['root_id'])).fetchall()
+                if len(candidates) > 1:
+                    # Several rows of this shape (say a stop-loss and a take-profit watch): which one this work
+                    # changes is not guessed.  The worker names it with ``replaces``, or ``replaces: none`` adds.
+                    raise not_run(PreparationRefusal('reconcile_ambiguous', ', '.join(
+                        f"{other['id']} ({owner_title(dict(other))!r})" for other in candidates)))
+                revision = dict(candidates[0]) if candidates else None
+                if revision is not None:
+                    # The revision is the same derived work: it keeps the provenance the target had (as an
+                    # explicit replacement does, #1416) and never a later standing end than the target's.
+                    row.update(accepted_by=revision['accepted_by'], accepted_from=revision['accepted_from'])
+                    if revision['standing_end'] is not None:
+                        row['standing_end'] = (revision['standing_end'] if standing_end is None
+                                               else min(standing_end, revision['standing_end']))
+            if revision is None:
+                active = db.execute('SELECT count(*) FROM preparations WHERE state IN (?,?,?,?)', ACTIVE_STATES).fetchone()[0]
+                if origin == ORIGIN_DREAM or accepted_by == ACCEPTED_DREAM:
+                    # Stood accounts have their own origin, but share the dream's allowance.
+                    dreams = db.execute('SELECT count(*) FROM preparations WHERE (origin=? OR accepted_by=?) '
+                                        'AND state IN (?,?,?,?)',
+                                        (ORIGIN_DREAM, ACCEPTED_DREAM, *ACTIVE_STATES)).fetchone()[0]
+                    if dreams >= MAX_ACTIVE_DREAM:
+                        raise not_run(PreparationRefusal('limit'))
+                if active >= MAX_ACTIVE:
+                    raise not_run(PreparationRefusal('too_many'))
+            if state == STATE_SCHEDULED:
+                self._check_admission(db, check_spec, revision['id'] if revision else replaces)
+            if root_id is AUTO_ROOT:
+                # A fresh acceptance root has no older rows. Allocate it only after admission.
+                row['root_id'] = self._row_root(db, row, now, root_id)
             if check_spec is not None:
                 row.update(check_spec=check_spec, check_next_at=min(due_at, until_at))
             db.execute(f"INSERT INTO preparations({','.join(row)}) VALUES ({','.join('?' * len(row))})", tuple(row.values()))
+            if revision is not None:
+                target = revision['id']
+                stopped = self.cancel(target, db=db, successor=row['id'])
+                db.execute('INSERT INTO tool_events(job_id,tool,status,detail,created) VALUES (?,?,?,?,?)',
+                           (row['id'], 'preparation_lineage', 'replaced',
+                            json.dumps({'replaces': target, 'reconciled': True}), now))
+                row['revised'] = {'preparation_id': target, 'title': owner_title(stopped), 'state': stopped['state']}
             if resume_offer:
                 # Keep the day cap even if the owner deletes the row. The same receipt binds the brief
                 # version so a later owner stop or correction cannot be undone by an older offer.
@@ -2282,8 +2417,8 @@ class Preparations:
                            (line_id, ORIGIN_LINE_PIECE, self.owner_day_start(now, db))).fetchone()[0]
         return max(0, LINE_PIECES_PER_DAY - today)
 
-    def _piece_admission(self, db, line_id, piece_of, now):
-        """#938: refuse a piece the line or the D3 bounds do not admit; the run's pending child, or None."""
+    def _piece_admission(self, db, line_id, piece_of, now, *, root_id):
+        """Return the pending child or same-root piece to revise, or admit a new piece (#938, #1710)."""
         from .agent_runtime import not_run
         from .entrusted_lines import STATE_ACTIVE as LINE_ACTIVE, line_state
         if line_state(db, line_id) != LINE_ACTIVE:
@@ -2295,6 +2430,16 @@ class Preparations:
                 raise not_run(PreparationRefusal('line_piece_exists', msg(
                     'preparations.line_piece_state', preparation_id=child['id'], state=child['state'])))
             return dict(child)
+        if root_id is not None and root_id is not AUTO_ROOT:
+            # #1710: a recurring parent row keeps one pending piece: a later run of the same row revises the
+            # piece an earlier run of it left waiting.  Another row's chain is never touched.
+            parent = preparation_of(piece_of)
+            for pending in db.execute('SELECT * FROM preparations WHERE line_id=? AND root_id=? AND origin=? AND state=? '
+                                      'AND piece_of IS NOT NULL AND last_run_job_id IS NULL '
+                                      'ORDER BY updated_at DESC, rowid DESC',
+                                      (line_id, root_id, ORIGIN_LINE_PIECE, STATE_SCHEDULED)).fetchall():
+                if parent and preparation_of(pending['piece_of']) == parent:
+                    return dict(pending)
         if not self.pieces_left_today(db, line_id, now):
             today = db.execute('SELECT count(*) FROM preparations WHERE line_id=? AND origin=? AND created_at>=?',
                                (line_id, ORIGIN_LINE_PIECE, self.owner_day_start(now, db))).fetchone()[0]
@@ -2387,6 +2532,13 @@ class Preparations:
             self.cancel(preparation_id, db=db)
             db.execute('UPDATE preparations SET last_outcome=? WHERE id=?', ('declined', preparation_id))
 
+    @staticmethod
+    def _require_line_account_slot(db, line_id):
+        """#1710: a line has at most one active periodic account (the ``preparations_one_line_account`` index)."""
+        if db.execute('SELECT 1 FROM preparations WHERE line_id=? AND origin=? AND state IN (?,?,?,?)',
+                      (line_id, ORIGIN_LINE_ACCOUNT, *ACTIVE_STATES)).fetchone():
+            raise PreparationRefusal('reconcile_account_exists')
+
     def revive_line_account(self, line_id, *, created_from, db):
         """#1299: an account that ended with its line's work starts again when the line has work again.
 
@@ -2395,6 +2547,7 @@ class Preparations:
         """
         from .entrusted_lines import EntrustedLines, STATE_ACTIVE
         last = db.execute('SELECT id,state,accepted_by FROM preparations WHERE line_id=? AND origin=? '
+                          "AND NOT (state='cancelled' AND last_outcome IS 'reconciled') "
                           'ORDER BY created_at DESC, rowid DESC LIMIT 1', (line_id, ORIGIN_LINE_ACCOUNT)).fetchone()
         if last is None or last['state'] in ACTIVE_STATES or last['state'] == STATE_CANCELLED:
             return None
@@ -2434,11 +2587,7 @@ class Preparations:
             snapshots.append(deleted[0])
         if snapshots:
             # The totals only increase. Deletion order may differ from the order in which accounts reported them.
-            def reported(snapshot):
-                counts = json.loads(snapshot)['totals']
-                return counts['runs'], counts['wakes']
-
-            previous = max(snapshots, key=reported)
+            previous = max(snapshots, key=_account_totals)
             db.execute('UPDATE preparations SET check_status=? WHERE id=?', (previous, account['id']))
             account['check_status'] = previous
         return account
@@ -2776,6 +2925,10 @@ class Preparations:
                            check_status=self._reset_check_result(json.loads(row['check_status'] or '{}')))
         updates.update(self_change_undone=1, updated_at=max(now, math.nextafter(row['updated_at'], math.inf)))
         if row['state'] not in ACTIVE_STATES:
+            if row['origin'] == ORIGIN_LINE_ACCOUNT:
+                self._require_line_account_slot(db, row['line_id'])
+                if row['last_outcome'] == 'reconciled':
+                    updates['last_outcome'] = None
             active = db.execute('SELECT count(*) FROM preparations WHERE state IN (?,?,?,?)', ACTIVE_STATES).fetchone()[0]
             if active >= MAX_ACTIVE:
                 raise PreparationRefusal('too_many')
@@ -2886,6 +3039,10 @@ class Preparations:
             if cancelled_at is not None and row['updated_at'] != cancelled_at:
                 raise PreparationRefusal('invalid_state')
             if state == STATE_CANCELLED:
+                if row['origin'] == ORIGIN_LINE_ACCOUNT:
+                    self._require_line_account_slot(db, row['line_id'])
+                    if row['last_outcome'] == 'reconciled':
+                        db.execute('UPDATE preparations SET last_outcome=NULL WHERE id=?', (row['id'],))
                 active = db.execute('SELECT count(*) FROM preparations WHERE state IN (?,?,?,?)', ACTIVE_STATES).fetchone()[0]
                 if active >= MAX_ACTIVE:
                     raise PreparationRefusal('too_many')
