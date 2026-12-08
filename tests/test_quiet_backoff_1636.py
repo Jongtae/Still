@@ -162,9 +162,10 @@ class QuietBackoffTests(unittest.TestCase):
                 self.assertIsNotNone(self.slot(row))  # the next slot runs at the row's own interval
 
     def test_rows_with_payment_standing_or_a_past_effect_never_back_off(self):
-        for accepted_by in prep.PAYMENT_STANDING:
+        for accepted_by in prep.OWNER_ACCEPTED:  # #1704: each gets its owner root, which is the payment standing
             with self.subTest(accepted_by=accepted_by):
                 row = self.window(accepted_by=accepted_by)
+                self.assertTrue(prep.has_owner_root(row))
                 self.assertTrue(all(self.quiet_slots(row, 6)))
                 self.assertEqual(self.events(row, prep.BACKED_OFF), [])
         for effect in ({'effect': ws.EFFECT_APPLIED}, {'effect': ws.EFFECT_UNKNOWN_STATE}, {'dispatch': 'payment'}):

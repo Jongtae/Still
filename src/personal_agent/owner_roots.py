@@ -1,0 +1,199 @@
+"""Owner roots (#1704, C17 as amended by #1703): where order and payment authority comes from.
+
+A **root** is an owner command (the owner's typed words, or an owner act accepting one row) or an owner
+standing delegation (set in Settings on this computer).  Every derived ``preparations`` row points at
+exactly one root (``preparations.root_id``) or at none; its payment authority is its root's, narrowed by
+the row's own ``standing_end``, and never more.  Work Still starts on its own has no row root: it may act
+only under a standing delegation whose scope covers the action.
+
+Adapted from delegation chains rooted at the principal with attenuation (RFC 8693 ``act``; UCAN and
+Biscuit) and from Kubernetes ``ownerReferences``: one owner per dependent, revocation at the owner.  No
+tokens: nothing here crosses a trust boundary.  Only owner paths call the creating functions; no worker
+tool, package or runtime writes this table, and no tool argument is read as a root.
+
+The scope is generic over effect kinds (the payment gate's action names); code never names a site,
+provider or task (C16).  No model, no network.
+"""
+import hashlib
+import json
+import uuid
+
+KIND_COMMAND, KIND_STANDING = 'command', 'standing'
+VIA_TYPED, VIA_ACCEPTANCE, VIA_SETTINGS = 'owner-typed', 'owner-acceptance', 'owner-settings'
+#: The effect kinds a standing delegation may name: the payment gate's action names, every browser step
+#: counted as one kind.  A delegation naming anything else is refused when it is set.
+EFFECT_KINDS = ('api_request', 'connector_call', 'code_run', 'self_set_write', 'line_action', 'browser')
+#: C8: a second row under one root authorizing the same exact action this soon is refused as a duplicate.
+ROOT_DUPLICATE_SECONDS = 15 * 60
+MAX_STANDING = 20
+NOTE_MAX_CHARS = 200
+
+TABLE_SQL = '''
+CREATE TABLE IF NOT EXISTS owner_roots(id TEXT PRIMARY KEY, kind TEXT NOT NULL, via TEXT NOT NULL,
+    source_work TEXT, source_row TEXT, effects TEXT, capabilities TEXT, amount_limit REAL, ends_at REAL,
+    revoked_at REAL, revoked_reason TEXT, note TEXT, created_at REAL NOT NULL);
+CREATE INDEX IF NOT EXISTS owner_roots_source_row ON owner_roots(source_row);
+CREATE INDEX IF NOT EXISTS owner_roots_kind ON owner_roots(kind, revoked_at);
+'''
+
+
+class RootRefusal(ValueError):
+    def __init__(self, code):
+        super().__init__(code)
+        self.code = code
+
+
+def effect_kind(action):
+    """The effect kind of one payment-gate action name."""
+    action = str(action or '')
+    return 'browser' if action.startswith('browser_') else action
+
+
+def action_key(binding):
+    """The exact action, without the Work it came from: two rows' runs doing the same thing share it."""
+    parts = [str(binding.get(key) or '') for key in ('action', 'page_digest', 'target_digest', 'argument_digest')]
+    return hashlib.sha256('\x1f'.join(parts).encode()).hexdigest()
+
+
+def _row(record):
+    if record is None:
+        return None
+    root = dict(record)
+    for key in ('effects', 'capabilities'):
+        root[key] = json.loads(root[key]) if root.get(key) else None
+    return root
+
+
+def get(db, root_id):
+    if not isinstance(root_id, str) or not root_id:
+        return None
+    return _row(db.execute('SELECT * FROM owner_roots WHERE id=?', (root_id,)).fetchone())
+
+
+def stands(root, now):
+    """Whether ``root`` still gives authority at ``now``: not revoked and not past its end."""
+    return bool(root and root.get('revoked_at') is None
+                and (root.get('ends_at') is None or now < root['ends_at']))
+
+
+def refusal(root, now, kind, capability=None, amount=None):
+    """Why ``root`` does not cover one action now (a short code), or None when it does.
+
+    An effect, capability or amount the root names must be shown by the caller; one the caller cannot
+    show (no capability or amount passed) is not covered: the check fails closed.
+    """
+    if not stands(root, now):
+        return 'root_ended'
+    if root.get('effects') is not None and kind not in root['effects']:
+        return 'effect_outside_root'
+    if root.get('capabilities') is not None and capability not in root['capabilities']:
+        return 'capability_outside_root'
+    if root.get('amount_limit') is not None and (
+            not isinstance(amount, (int, float)) or isinstance(amount, bool) or amount > root['amount_limit']):
+        return 'amount_outside_root'
+    return None
+
+
+def _insert(db, now, **fields):
+    root = {'id': uuid.uuid4().hex[:16], 'created_at': now, **fields}
+    for key in ('effects', 'capabilities'):
+        if root.get(key) is not None:
+            root[key] = json.dumps(sorted(set(root[key])))
+    db.execute(f"INSERT INTO owner_roots({','.join(root)}) VALUES ({','.join('?' * len(root))})", tuple(root.values()))
+    return root['id']
+
+
+def acceptance_root(db, now, *, source_row, source_work, ends_at):
+    """The root of the owner's acceptance of one row (created by ``Preparations`` only)."""
+    return _insert(db, now, kind=KIND_COMMAND, via=VIA_ACCEPTANCE, source_row=source_row,
+                   source_work=source_work, ends_at=ends_at)
+
+
+def command_root(db, now, *, work_id, ends_at):
+    """The root of one owner-typed Work's command, one per Work: an existing one is returned unchanged.
+
+    The caller has established that the Work is the owner's own typed message and that the owner's own
+    words commanded the action (C17 case 3); this function decides nothing.
+    """
+    found = db.execute('SELECT id FROM owner_roots WHERE kind=? AND via=? AND source_work=? AND source_row IS NULL '
+                       'ORDER BY created_at LIMIT 1', (KIND_COMMAND, VIA_TYPED, work_id)).fetchone()
+    if found:
+        return found['id']
+    return _insert(db, now, kind=KIND_COMMAND, via=VIA_TYPED, source_work=work_id, ends_at=ends_at)
+
+
+def revoke_sourced(db, now, source_row, reason, successor=None):
+    """An accepted row stops: its acceptance root is revoked, or moved to ``successor`` (a replacement)."""
+    if successor is not None:
+        db.execute('UPDATE owner_roots SET source_row=? WHERE source_row=? AND revoked_at IS NULL',
+                   (successor, source_row))
+        return
+    db.execute('UPDATE owner_roots SET revoked_at=?,revoked_reason=? WHERE source_row=? AND revoked_at IS NULL',
+               (now, reason, source_row))
+
+
+def validated_scope(body):
+    """The scope of a new standing delegation from the Settings body, or RootRefusal."""
+    effects = body.get('effects')
+    if (not isinstance(effects, list) or not effects or len(effects) > len(EFFECT_KINDS)
+            or any(item not in EFFECT_KINDS for item in effects)):
+        raise RootRefusal('standing_effects')
+    capabilities = body.get('capabilities')
+    if capabilities is not None and (not isinstance(capabilities, list) or not capabilities or len(capabilities) > 20
+                                     or any(not isinstance(item, str) or not item.strip() or len(item) > 200
+                                            for item in capabilities)):
+        raise RootRefusal('standing_capabilities')
+    amount = body.get('amount_limit')
+    if amount is not None and (not isinstance(amount, (int, float)) or isinstance(amount, bool) or amount <= 0):
+        raise RootRefusal('standing_amount')
+    ends_at = body.get('ends_at')
+    if not isinstance(ends_at, (int, float)) or isinstance(ends_at, bool):
+        # No open-ended delegation: the owner says until when.
+        raise RootRefusal('standing_end')
+    note = body.get('note')
+    if note is not None and (not isinstance(note, str) or len(note) > NOTE_MAX_CHARS):
+        raise RootRefusal('standing_note')
+    return {'effects': effects, 'capabilities': capabilities, 'amount_limit': amount, 'ends_at': float(ends_at),
+            'note': note}
+
+
+def set_standing(db, now, body):
+    """A new owner standing delegation.  Only the local Settings path on this computer calls this."""
+    scope = validated_scope(body if isinstance(body, dict) else {})
+    if scope['ends_at'] <= now:
+        raise RootRefusal('standing_end')
+    if db.execute('SELECT count(*) FROM owner_roots WHERE kind=? AND revoked_at IS NULL AND ends_at>?',
+                  (KIND_STANDING, now)).fetchone()[0] >= MAX_STANDING:
+        raise RootRefusal('standing_too_many')
+    return _insert(db, now, kind=KIND_STANDING, via=VIA_SETTINGS, **scope)
+
+
+def revoke_standing(db, now, root_id):
+    changed = db.execute('UPDATE owner_roots SET revoked_at=?,revoked_reason=? WHERE id=? AND kind=? AND revoked_at IS NULL',
+                         (now, 'owner-revoked', root_id, KIND_STANDING)).rowcount
+    if not changed:
+        raise RootRefusal('standing_not_found')
+
+
+def standing(db, now):
+    """Every standing delegation that stands at ``now``, oldest first."""
+    return [_row(record) for record in db.execute(
+        'SELECT * FROM owner_roots WHERE kind=? AND revoked_at IS NULL AND (ends_at IS NULL OR ends_at>?) '
+        'ORDER BY created_at, id', (KIND_STANDING, now))]
+
+
+def covering_standing(db, now, kind, capability=None, amount=None):
+    """The first standing delegation that covers one action now, or None."""
+    for root in standing(db, now):
+        if refusal(root, now, kind, capability, amount) is None:
+            return root
+    return None
+
+
+def duplicate(db, now, root_id, key, preparation_id):
+    """C8: whether another row under ``root_id`` was authorized for the same exact action just now."""
+    return db.execute(
+        "SELECT 1 FROM tool_events WHERE tool='payment_autonomy' AND status='authorized' AND created>? "
+        "AND json_extract(detail,'$.evidence.root')=? AND json_extract(detail,'$.evidence.root_action')=? "
+        "AND json_extract(detail,'$.evidence.root_row') IS NOT ? LIMIT 1",
+        (now - ROOT_DUPLICATE_SECONDS, root_id, key, preparation_id)).fetchone() is not None

@@ -1137,23 +1137,34 @@ class AgentService:
         preparation_id=prep.preparation_of((job or {}).get('request_key'))
         if preparation_id is None:return None
         with (self.store.db() if db is None else nullcontext(db)) as db:
-            row=db.execute('SELECT accepted_by,accepted_from,origin,standing_end FROM preparations WHERE id=?',(preparation_id,)).fetchone()
-        return self.row_standing_refusal(row)
+            row=db.execute('SELECT id,accepted_by,accepted_from,origin,standing_end,root_id FROM preparations WHERE id=?',
+                           (preparation_id,)).fetchone()
+            return self.row_standing_refusal(row,db=db)
 
-    def row_standing_refusal(self, row):
-        """#1262: the one standing rule, shared by the payment gate and what runs and Settings are told."""
+    def row_root(self, row, *, db=None):
+        """#1704: the owner root ``row`` acts under now, or None (no root, or one that ended)."""
+        from . import owner_roots
         row=dict(row) if row is not None else None
-        if (row is None or row.get('origin') in prep.STILL_SET_ORIGINS
-                or row.get('accepted_by') not in prep.PAYMENT_STANDING):
+        if not prep.has_owner_root(row):return None
+        now=self.preparations.clock()
+        if row.get('standing_end') is not None and now>=row['standing_end']:return None
+        with (self.store.db() if db is None else nullcontext(db)) as db:
+            root=owner_roots.get(db,row['root_id'])
+        return root if owner_roots.stands(root,now) else None
+
+    def row_standing_refusal(self, row, *, db=None):
+        """#1262, #1704: the one standing rule, shared by the payment gate and what runs and Settings are told.
+
+        A row stands while the owner root it points at stands and the row is inside its own ``standing_end``;
+        a row with no owner root of its own (Still's own work, or work the owner's AI set up without one)
+        does not.  The payment gate may still act for such a row under an owner standing delegation that
+        covers the exact action (``_authorize_payment_autonomy``).
+        """
+        row=dict(row) if row is not None else None
+        if not prep.has_owner_root(row):
             return 'payment_autonomy.changed'
-        if row.get('standing_end') is not None and self.preparations.clock() >= row['standing_end']:
+        if self.row_root(row,db=db) is None:
             return 'payment_autonomy.standing_required'
-        if row.get('accepted_by')==prep.ACCEPTED_LINE_INHERIT:
-            # #1568: inherited standing holds only while the row it came from is current and itself stands.
-            parent=self.preparations.get(row.get('accepted_from')) if isinstance(row.get('accepted_from'),str) else None
-            if (not parent or parent['state'] not in prep.ACTIVE_STATES or parent.get('accepted_by')==prep.ACCEPTED_LINE_INHERIT
-                    or self.row_standing_refusal(parent)):
-                return 'payment_autonomy.standing_required'
         return None
 
     def row_payment_standing(self, row, *, db=None):
@@ -7662,8 +7673,58 @@ class AgentService:
         self._set_payment_autonomy(body['enabled'],body['revision'])
         return self.payment_autonomy_settings()
 
+    def standing_delegations(self):
+        """#1704: the owner's standing delegations that stand now (the Settings read model)."""
+        from . import owner_roots
+        with self.store.db() as db:
+            return {'delegations':[{key:root[key] for key in ('id','effects','capabilities','amount_limit','ends_at','note')}
+                                   for root in owner_roots.standing(db,self.preparations.clock())]}
+
+    def set_standing_delegation(self, body):
+        """#1704 (C17 as amended by #1703): the owner sets or revokes a standing delegation in Settings on this
+        computer; the local endpoint is its only caller, as for payment autonomy (#662).  No worker tool, package,
+        runtime or scheduled run reaches it, so none can mint, widen or select a root.
+        """
+        from . import owner_roots
+        body=body if isinstance(body,dict) else {}
+        try:
+            with self.store.db() as db:
+                db.execute('BEGIN IMMEDIATE')
+                self.store.require_read_checkpoint_writer(db)
+                if body.get('revoke') is not None:
+                    owner_roots.revoke_standing(db,self.preparations.clock(),body['revoke'])
+                else:
+                    owner_roots.set_standing(db,self.preparations.clock(),body)
+        except owner_roots.RootRefusal as exc:
+            raise ValueError(msg('owner_roots.refused',code=exc.code)) from None
+        return self.standing_delegations()
+
+    def _payment_root(self, job, binding, refusal, *, capability=None, amount=None, db=None):
+        """#1704: the owner root one action is checked against, or None.
+
+        A run whose row stands (``refusal`` None) acts under its row's root; the action must be inside its
+        scope, else ``{'refused': code}``.  Any other run (Still's own work, a row with no root or an ended one)
+        acts only under the first owner standing delegation that covers the action; a replay never does.
+        Owner-typed Works are not preparations and keep the owner's own standing (None here).
+        """
+        from . import owner_roots
+        from .owner_replay import is_replay
+        if binding is None or is_replay(job):return None
+        preparation_id=prep.preparation_of((job or {}).get('request_key'))
+        if preparation_id is None:return None
+        kind=owner_roots.effect_kind(binding.get('action'))
+        now=self.preparations.clock()
+        with (self.store.db() if db is None else nullcontext(db)) as db:
+            if refusal is None:
+                row=db.execute('SELECT * FROM preparations WHERE id=?',(preparation_id,)).fetchone()
+                root=self.row_root(row,db=db)
+                if root is None:return {'refused':'root_ended'}
+                code=owner_roots.refusal(root,now,kind,capability,amount)
+                return {**root,'refused':code} if code else root
+            return owner_roots.covering_standing(db,now,kind,capability,amount)
+
     def _authorize_payment_autonomy(self, job, binding, description, *, ticket=None, dispatch=False, db=None,
-                                    status_notice=True):
+                                    status_notice=True, capability=None, amount=None):
         """One payment-mode gate: bind standing authority, recheck at dispatch, receipt and notice.
 
         A ticket is host-local, never a model-supplied approval. Claims, replay/unknown holds,
@@ -7674,16 +7735,21 @@ class AgentService:
             with self.store.db() as db:
                 db.execute('BEGIN IMMEDIATE')
                 result=self._authorize_payment_autonomy(job,binding,description,ticket=ticket,dispatch=True,db=db,
-                                                        status_notice=status_notice)
+                                                        status_notice=status_notice,capability=capability,amount=amount)
             if result and status_notice:self._deliver_payment_autonomy_notice(job,result)
             return result
         mode=self.payment_autonomy_settings(db=db)
         refusal=self._run_standing_refusal(job,db=db)
-        if refusal:
+        root=self._payment_root(job,binding,refusal,capability=capability,amount=amount,db=db)
+        if refusal and (binding is None or root is None):
             if ticket:
                 if not mode['enabled']:refusal='payment_autonomy.changed'
                 lang=owner_language(self.store,job['id']) if refusal=='payment_autonomy.standing_required' else None
                 raise not_run(ToolError(msg(refusal,lang),'payment_autonomy_changed'))
+            return None
+        if binding is not None and root is not None and root.get('refused'):
+            # #1704: outside the root's scope (effect kind, account, amount): refused with the reason.
+            if ticket:raise not_run(ToolError(msg('payment_autonomy.outside_root',reason=root['refused']),'payment_autonomy_changed'))
             return None
         if binding is None:return mode if mode['enabled'] and not self.work_stopped(job['id']) else None
         keys=self._browser_step_keys(binding)
@@ -7706,7 +7772,19 @@ class AgentService:
             return None
         authorization={'authorized_by':'payment-autonomy','revision':mode['revision'],
                        'mode_revision':mode['revision'],'action':binding['action'],'digest':keys['digest'],'label':label}
+        if root:
+            # #1704: the receipt names the owner root the action was checked against.
+            from . import owner_roots
+            authorization.update(root=root['id'],root_kind=root['kind'],root_action=owner_roots.action_key(binding),
+                                 root_row=prep.preparation_of(job.get('request_key')))
+            if ticket is not None and ticket.get('root')!=root['id']:
+                raise not_run(ToolError(msg('payment_autonomy.changed'),'payment_autonomy_changed'))
         if not dispatch:return authorization
+        if root:
+            from . import owner_roots
+            if owner_roots.duplicate(db,time.time(),root['id'],authorization['root_action'],authorization['root_row']):
+                # C8: two rows under one root never place the same exact action twice.
+                raise not_run(ToolError(msg('payment_autonomy.root_duplicate'),'payment_replayed'))
         # Browser dispatches have no API/connector claim, so retain a once-only exact-step receipt.
         if binding['action'].startswith('browser_'):
             from .agent_runtime import unknown_effect_targets

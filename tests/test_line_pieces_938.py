@@ -162,7 +162,7 @@ class Standing(_PieceCase):
         # Standing is inherited only: the look back, the daily plan or an unknown value give none.
         for parent in (prep.ACCEPTED_DREAM, prep.ACCEPTED_DAY_PLAN, None, 'owner', 'line-piece-owner '):
             with self.subTest(parent=parent):
-                self.assertIsNone(prep.piece_standing(parent))
+                self.assertIsNone(prep.piece_standing({'accepted_by': parent, 'root_id': 'any'}))
         # A piece exists only with the run it was scheduled from, and only as a scheduled prepare of its line.
         with self.assertRaises(ValueError):
             self.line_row(prep.ACCEPTED_LINE_PIECE_OWNER, origin=prep.ORIGIN_LINE_PIECE, goal='forged')
@@ -219,7 +219,8 @@ class Payment(_PieceCase):
 
     def test_a_piece_of_an_owner_steer_row_follows_payment_autonomy_like_other_owner_accepted_roots(self):
         # #984: work a steered run started is owner-accepted (``owner-steer``); its pieces are too.
-        self.assertEqual(prep.piece_standing(prep.ACCEPTED_OWNER_STEER), prep.ACCEPTED_LINE_PIECE_OWNER)
+        self.assertEqual(prep.piece_standing({'accepted_by': prep.ACCEPTED_OWNER_STEER, 'root_id': 'root'}),
+                         prep.ACCEPTED_LINE_PIECE_OWNER)
         save_slot(self.store, 'money', ['pay.test'], 'secret-key-value-123456789', money=True)
         job = self.piece_job(prep.ACCEPTED_OWNER_STEER)
         self.assertFalse(self.service.self_set_run(job))

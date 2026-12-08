@@ -371,7 +371,7 @@ class PreparationsService:
             replaced=(service.preparations.get(args['replaces']) if owner_work and not planning
                       and isinstance(args.get('replaces'),str) else None)
             judged=summary
-            if replaced and replaced['state'] in prep.ACTIVE_STATES and replaced.get('accepted_by') in prep.PAYMENT_STANDING:
+            if replaced and replaced['state'] in prep.ACTIVE_STATES and prep.has_owner_root(replaced):
                 judged=('Change scheduled work the owner already accepted.\nAccepted work: '
                          +prep.proposal_summary(replaced,service.home_zone())+'\nReplacement: '+summary
                          +'\nIts instruction changed at these places:\n'
@@ -417,6 +417,9 @@ class PreparationsService:
             line_id=self.scheduled_line(line_arg,current,accepted=accepted,planning=planning)
             keep_today=False
             standing_end=None
+            # #1704: the owner root the new row points at; by default an owner-accepted row gets its own.
+            root=resume['root_id'] if resume and resume.get('root_id') else prep.AUTO_ROOT
+            command_end=None
             if (line_id and not current and not recurrence and not resume and not planning
                     and not steered and owner_work and owner_words_work(job)):
                 # #1479: the owner's current day, or the owner's next day when the work starts then (an
@@ -437,25 +440,31 @@ class PreparationsService:
                             standing_end=window[1] if window else end
             if (not asked and not current and not resume and not planning and not steered
                     and owner_work and owner_words_work(job)):
-                # #1678 (owner decision 2026-12-08, C17): a schedule the owner's AI sets up to carry out the
-                # action the owner's own message commanded is the owner's request within that action and
-                # today.  The judgment answers only the action; code ends the standing at the earlier of the
-                # schedule's end and the owner's day end, and a schedule that outlives today gets none.
-                cap=prep.commanded_standing_end(now,due_at,recurrence,window,service.preparations.owner_day_end(now))
+                # #1678 (owner decision 2026-12-08, C17), #1704: a schedule the owner's AI sets up to carry out the
+                # action the owner's own message commanded is derived work of that command: it points at the
+                # Work's command root, which ends with the owner's day.  The judgment answers only the action,
+                # from the owner's own words (C17 case 3); code sets the end.  A schedule that outlives today
+                # keeps running, and its authority ends with the root (no longer all-or-nothing).
+                day_end=service.preparations.owner_day_end(now)
+                cap=prep.commanded_standing_end(now,due_at,recurrence,window,day_end)
                 if cap is not None and service.decision_judge.commanded_action_run(
                         service.owner_request_words(job),summary,service.preparation_conversation(job)).outcome==JUDGMENT_YES:
                     asked=True
                     accepted_by=prep.ACCEPTED_OWNER_REQUEST
                     standing_end=cap
+                    command_end=day_end
             stopped=None
             try:
                 # #582: a goal the owner declined is not set up again unless they ask for it again.
                 if not asked and service.declined_before(job['id'],goal,now):
                     raise not_run(prep.PreparationRefusal('declined_before'))
-                with (service.store.db() if current or line_id else nullcontext()) as db:
+                with (service.store.db() if current or line_id or command_end is not None else nullcontext()) as db:
                     if db is not None:
                         db.execute('BEGIN IMMEDIATE')
                         service.store.require_read_checkpoint_writer(db)
+                        if command_end is not None:
+                            from . import owner_roots
+                            root=owner_roots.command_root(db,now,work_id=job['id'],ends_at=command_end)
                         if resume:
                             live=db.execute('SELECT * FROM preparations WHERE id=?',(resume['id'],)).fetchone()
                             active=db.execute('SELECT status FROM jobs WHERE id=?',(job['id'],)).fetchone()
@@ -475,43 +484,44 @@ class PreparationsService:
                                 raise not_run(prep.PreparationRefusal('replace_not_allowed'))
                             target=dict(target)
                             standing_end=target['standing_end']
-                            if target['accepted_by'] in prep.PAYMENT_STANDING:
+                            if prep.has_owner_root(target):
+                                # #1704: a replacement is the same derived work: it keeps the replaced row's root.
                                 if asked and line_id:
                                     accepted_by=target['accepted_by']
                                     accepted_from=target['accepted_from']
-                                elif not asked and service.owner_typed_work(job) and service.row_standing_refusal(target) is None:
+                                    root=target['root_id']
+                                elif not asked and service.owner_typed_work(job) and service.row_standing_refusal(target,db=db) is None:
                                     # #1416: the owner's own typed Work changing work the owner entrusted keeps
-                                    # the standing the owner gave it (the #1262 rule, read on the replaced row),
-                                    # never past that row's end.  A replacement that would outlive it stays
-                                    # the owner's AI's own (owner-work), as before.
+                                    # the root the owner gave it, never past the replaced row's end.
                                     known,cap=prep.replaced_standing_end(target)
-                                    if known and prep.standing_fits(cap,service.preparations.clock(),due_at,recurrence,window,
-                                                          fields['requested_until']):
+                                    if known:
                                         accepted_by=target['accepted_by']
                                         accepted_from=target['accepted_from']
                                         standing_end=cap
-                            elif not asked:
-                                # A replacement keeps a self-set row's standing unless the owner's own
+                                        root=target['root_id']
+                            elif not asked and target['accepted_by'] not in (*prep.OWNER_ACCEPTED,prep.ACCEPTED_LINE_PIECE_OWNER,
+                                                                             prep.ACCEPTED_LINE_INHERIT):
+                                # A replacement keeps a self-set row's label unless the owner's own
                                 # words asked for this work, judged as a new schedule (#1259).
                                 accepted_by=target['accepted_by'] or prep.ACCEPTED_OWNER_WORK
+                            if not asked and root is prep.AUTO_ROOT:
+                                # #1704: a replacement the owner did not ask for gets only a root it kept above.
+                                root=None
                         if (not current and not asked and line_id and accepted_by==prep.ACCEPTED_OWNER_WORK
                                 and service.owner_typed_work(job)):
-                            # #1568 (owner decision 2026-12-07, C17 amendment): work the owner's AI sets up in the
-                            # owner's own conversation for a line the owner entrusted inherits that line's
-                            # standing, as a line piece does (#973) and a replacement does (#1416): taken from a
-                            # current row the owner accepted, never past that row's end, and only while it stands.
+                            # #1568, #1704: work the owner's AI sets up in the owner's own conversation for a line the
+                            # owner entrusted is derived work of the line's root: the root of a current row of the
+                            # line that stands, never past that row's end.  It stays labelled the AI's own.
                             for parent in db.execute('SELECT * FROM preparations WHERE line_id=? AND state IN (?,?,?,?) '
                                                      'ORDER BY updated_at DESC',(line_id,*prep.ACTIVE_STATES)).fetchall():
                                 parent=dict(parent)
-                                if (parent['accepted_by'] not in prep.PAYMENT_STANDING or parent['accepted_by']==prep.ACCEPTED_LINE_INHERIT
-                                        or service.row_standing_refusal(parent)):
+                                if not prep.has_owner_root(parent) or service.row_standing_refusal(parent,db=db):
                                     continue
                                 known,cap=prep.replaced_standing_end(parent)
-                                if known and prep.standing_fits(cap,service.preparations.clock(),due_at,recurrence,window,
-                                                                fields['requested_until']):
-                                    accepted_by,accepted_from,standing_end=prep.ACCEPTED_LINE_INHERIT,parent['id'],cap
+                                if known and (cap is None or cap>due_at):
+                                    root,standing_end=parent['root_id'],cap
                                     break
-                                # #1568 review P2: a row that cannot cover this schedule leaves the others to try.
+                                # #1568 review P2: a row whose authority ends before this work runs leaves the others to try.
                         if line_id and prep.line_refusal(db,line_id):
                             raise not_run(prep.PreparationRefusal('line_inactive'))
                     row=service.preparations.create(kind=kind,goal=goal,due_at=due_at,timezone=timezone,recurrence=recurrence,
@@ -521,16 +531,18 @@ class PreparationsService:
                                                  window=window,delivery_mode=delivery_mode,title=title,offer=offer,
                                                  report_every_minutes=fields['report_every_minutes'],report_times=fields['report_times'],line_id=line_id,
                                                  requested_until=fields['requested_until'],check=spec,db=db,replaces=replaces,
-                                                 standing_end=standing_end)
+                                                 standing_end=standing_end,root_id=root)
                     # #574: another Work's identical proposal is this one; the owner's own Work accepts it.
                     already=bool(row.get('already_proposed'))
                     if already and accepted:
                         row=service.preparations.accept(row['id'],accepted_by,accepted_from=accepted_from,db=db,
-                                                        replaces=replaces,standing_end=standing_end)
+                                                        replaces=replaces,standing_end=standing_end,root_id=root)
                     if replaces and row['state']==prep.STATE_SCHEDULED and replaces!=row['id']:
                         if asked:
                             checks.clear_line_plans(service.store,db,line_id)
-                        stopped=service.preparations.cancel(replaces,db=db)
+                        # #1704: a replacement that took the replaced row's root takes over its acceptance too.
+                        stopped=service.preparations.cancel(replaces,db=db,successor=(
+                            row['id'] if row.get('root_id') and row['root_id']==current.get('root_id') else None))
                         if stopped['changed']:
                             # Keep the dispatch lineage even if either row is later deleted.
                             db.execute('INSERT INTO tool_events(job_id,tool,status,detail,created) VALUES (?,?,?,?,?)',
@@ -678,7 +690,7 @@ class PreparationsService:
             fields=service.preparation_fields(args,now)
         except prep.PreparationRefusal as exc:
             raise not_run(ToolError(service._redact_known_secrets(str(exc))[:600],exc.code)) from None
-        accepted_by=prep.piece_standing(parent['accepted_by'])
+        accepted_by=prep.piece_standing(parent)
         if accepted_by is None:raise refused('line_piece_invalid')
         try:
             ledger = getattr(service.current_decision_budget(),'ledger',None)
@@ -699,8 +711,8 @@ class PreparationsService:
                                                 origin=prep.ORIGIN_LINE_PIECE,line_id=parent['line_id'],
                                                 piece_of=prep.slot_key(job['request_key']),db=db,
                                                 standing_end=parent['standing_end'],
-                                                **({'accepted_from':parent['accepted_from']}
-                                                   if accepted_by==prep.ACCEPTED_LINE_INHERIT else {}))
+                                                # #1704: a piece is derived work of its parent's root (#973).
+                                                root_id=parent['root_id'] if prep.has_owner_root(parent) else None)
         except prep.PreparationRefusal as exc:
             raise ToolError(str(exc),exc.code,**ran_field(exc)) from None
         replaced=bool(row.get('piece_replaced'))

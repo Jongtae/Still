@@ -73,20 +73,36 @@ def test_a_run_after_the_cap_has_no_standing(case):  # noqa: F811
     assert c.service.row_payment_standing(row) == 'payment_autonomy.run_standing_ended'
 
 
-@pytest.mark.parametrize('shape', ['past-today', 'tomorrow', 'daily'])
-def test_a_schedule_that_outlives_today_gets_no_standing_and_no_judgment(case, shape):  # noqa: F811
+@pytest.mark.parametrize('shape', ['past-today', 'daily'])
+def test_a_schedule_that_outlives_today_stands_until_the_day_end(case, shape):  # noqa: F811
+    """#1704 (intentional change): the schedule keeps running; its authority ends with the command root.
+
+    Before #1704 a commanded schedule that outlived today got no standing at all, which left the
+    2026-12-08 stop-loss follow-up unable to sell (``test_owner_root_delegation_1704``).
+    """
     c = case
     asked = judges(c)
     day_end = c.preps.owner_day_end(c.clock[0])
     job = owner(c, COMMAND, shape)
     if shape == 'past-today':
         row = trade(c, job, every_minutes='30', until=at(day_end + 3600))
-    elif shape == 'tomorrow':
-        row = trade(c, job, due=at(day_end + 3600))
     else:
         row = trade(c, job, recurrence='daily')
+    assert row['accepted_by'] == prep.ACCEPTED_OWNER_REQUEST
+    assert row['standing_end'] == day_end and row['root_id']
+    assert c.service.row_standing_refusal(row) is None
+    assert 'commanded-action-run' in [purpose for purpose, _ in asked]
+    c.clock[0] = day_end
+    assert c.service.row_standing_refusal(row) == 'payment_autonomy.standing_required'
+
+
+def test_a_schedule_that_starts_on_a_later_day_gets_no_standing_and_no_judgment(case):  # noqa: F811
+    c = case
+    asked = judges(c)
+    day_end = c.preps.owner_day_end(c.clock[0])
+    row = trade(c, owner(c, COMMAND, 'tomorrow'), due=at(day_end + 3600))
     assert row['accepted_by'] == prep.ACCEPTED_OWNER_WORK
-    assert row['standing_end'] is None
+    assert row['standing_end'] is None and row['root_id'] is None
     assert c.service.row_standing_refusal(row) == 'payment_autonomy.changed'
     assert 'commanded-action-run' not in [purpose for purpose, _ in asked]
 
@@ -138,10 +154,10 @@ END = 100000
     (0, 10, None, (300, 600, 2), 600 + prep.run_seconds()),
     (0, 10, None, (300, END, 4), END),
     (0, END - 5, None, None, END),
-    (0, 10, None, (300, END + 1, 4), None),
+    (0, 10, None, (300, END + 1, 4), END),  # #1704: runs on past the day end; its authority does not
     (0, END, None, None, None),
     (20, 10, None, None, None),
-    (0, 10, 'daily', None, None),
+    (0, 10, 'daily', None, END),  # #1704: as above
 ])
 def test_the_cap_is_code(now, due, recurrence, window, expect):
     assert prep.commanded_standing_end(now, due, recurrence, window, END) == expect
