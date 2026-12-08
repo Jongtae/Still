@@ -32,8 +32,11 @@ def test_only_a_later_non_read_success_of_the_same_tool_gets_past_it():
     read = ('entrusted_line', 'succeeded', {'declared_effect': 'read'})
     changed = ('entrusted_line', 'succeeded', {'evidence': {'version': 4}})
     other = ('code_run', 'succeeded', {})
+    # Codex review: a line's bookkeeping record (decide/settle/learn) is no change the refusal was about.
+    decided = ('entrusted_line', 'succeeded', {'evidence': {'line_id': 'l', 'state': 'pending', 'line_record': 'decide'}})
     assert owner_word_refusal([failed])
     assert owner_word_refusal([failed, read, other])
+    assert owner_word_refusal([failed, decided])
     assert not owner_word_refusal([failed, changed])
     assert owner_word_refusal([changed, failed])
     assert not owner_word_refusal([('entrusted_line', 'failed', {'code': 'line_invalid_rule_scope', 'retry': 'permanent'})])
