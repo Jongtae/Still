@@ -81,6 +81,12 @@ class WorkerHistory(unittest.TestCase):
                                   tz=SEOUL, now=AFTER)
         self.assertIn('2026-12-07T23:58', message['content'])
 
+    def test_an_unknown_telegram_writing_time_is_not_replaced_by_receipt_time(self):
+        row = self.row(created=kst(2026, 12, 7, 23, 50), channel='telegram')
+        self.assertNotIn('local time', context_message(row, tz=SEOUL, now=AFTER)['content'])
+        dated = context_message({**row, 'source_at': kst(2026, 12, 7, 23, 49)}, tz=SEOUL, now=AFTER)
+        self.assertIn('2026-12-07T23:49', dated['content'])
+
     def test_assistant_turns_are_not_labelled(self):
         message = context_message(self.row(role='assistant'), tz=SEOUL, now=AFTER)
         self.assertNotIn('local time', message['content'])

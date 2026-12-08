@@ -427,9 +427,15 @@ def owner_today(store, now=None):
 
 
 def job_written_at(job):
-    """When the owner wrote a Work's message: its source time when known (#626), else when it was stored."""
+    """When the owner wrote a Work's message: its source time when known (#626), else when it was stored.
+
+    A Telegram message's writing time is its source date only: when that is missing or was refused
+    (clock skew), receipt time is not when it was written, so it stays unknown, as in ``snapshot``.
+    """
     if not job:
         return None
+    if str(job.get('channel') or '').startswith('telegram'):
+        return job.get('source_at')
     return job.get('source_at') or job.get('created')
 
 
