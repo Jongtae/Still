@@ -310,3 +310,43 @@ def test_a_rootless_check_runs_past_the_wake_cap_only_under_a_delegation_for_its
     switch(c, False)
     with c.store.db() as db:
         assert not c.checks._can_run_at_wake_cap(db, stored)
+
+
+# --- slice-1 review findings (#1717) ----------------------------------------------------------------------------
+
+def test_a_later_round_under_one_root_may_repeat_the_same_action_once_the_earlier_work_ended(case):
+    """C8 blocks two parallel rows placing one action, not the next round buying the same one share again."""
+    from test_commanded_standing_1678 import COMMAND, judges
+    from test_continuous_line_1218 import open_line, owner
+    from test_owner_root_delegation_1704 import follow_up
+    c = case
+    judges(c, request=False, commanded=True)
+    job = owner(c, COMMAND, 'rounds')
+    line = open_line(c)
+    first = follow_up(c, job, line)
+    second = follow_up(c, job, line, goal='Next round; buy one share on the same rule')
+    switch(c, True)
+    one, two = run_of(c, first), run_of(c, second)
+    assert authorize(c, one, binding(one))
+    with pytest.raises(ToolError):  # the earlier Work still runs: a parallel duplicate
+        authorize(c, two, binding(two))
+    with c.store.db() as db:
+        db.execute("UPDATE jobs SET status='succeeded' WHERE id=?", (one['id'],))
+    assert authorize(c, two, binding(two))  # the earlier round finished: a legitimate repeat
+
+
+def test_a_check_state_change_needs_its_root_to_stand_not_only_a_root_id(case):
+    c = case
+    row = setup_check(c)
+    assert row['root_id']
+    switch(c, True)
+    with c.store.db() as db:
+        owner_roots.revoke_sourced(db, c.clock[0], row['id'], 'row-cancelled')
+        stored = db.execute('SELECT * FROM preparations WHERE id=?', (row['id'],)).fetchone()
+        assert prep.has_owner_root(dict(stored)) and c.service.row_root(dict(stored), db=db) is None
+        approvals = __import__('personal_agent.condition_checks', fromlist=['CheckApprovals']).CheckApprovals(
+            c.service, dict(stored), prep.CHECK_RECORD_PREFIX + row['id'], json.loads(stored['check_spec'])['digest'])
+        with pytest.raises(Exception) as refused:
+            approvals.api_effect_evidence(db, effect='mutate')
+        assert getattr(refused.value, 'code', None) == 'payment_autonomy_changed'
+        assert not c.checks._can_run_at_wake_cap(db, stored)

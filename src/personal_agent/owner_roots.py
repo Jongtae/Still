@@ -294,9 +294,17 @@ def covering_standing(db, now, kind, capability=None, amount=None):
 
 
 def duplicate(db, now, root_id, key, preparation_id):
-    """C8: whether another row under ``root_id`` was authorized for the same exact action just now."""
+    """C8: whether another row under ``root_id`` is placing the same exact action right now.
+
+    Only an authorization whose Work is still queued or running counts: two parallel rows doing the same
+    thing at once is the duplication C8 forbids.  A later round (the next line piece buying the same one
+    share after the earlier piece's Work finished) is a legitimate repeat, not a replay (slice-1 review on
+    #1717); one Work's own replay is held by its exact-step receipts.
+    """
+    from .work_status import ACTIVE
     return db.execute(
-        "SELECT 1 FROM tool_events WHERE tool='payment_autonomy' AND status='authorized' AND created>? "
-        "AND json_extract(detail,'$.evidence.root')=? AND json_extract(detail,'$.evidence.root_action')=? "
-        "AND json_extract(detail,'$.evidence.root_row') IS NOT ? LIMIT 1",
-        (now - ROOT_DUPLICATE_SECONDS, root_id, key, preparation_id)).fetchone() is not None
+        "SELECT 1 FROM tool_events t JOIN jobs j ON j.id=t.job_id "
+        "WHERE t.tool='payment_autonomy' AND t.status='authorized' AND t.created>? "
+        "AND json_extract(t.detail,'$.evidence.root')=? AND json_extract(t.detail,'$.evidence.root_action')=? "
+        f"AND json_extract(t.detail,'$.evidence.root_row') IS NOT ? AND j.status IN ({','.join('?' * len(ACTIVE))}) LIMIT 1",
+        (now - ROOT_DUPLICATE_SECONDS, root_id, key, preparation_id, *sorted(ACTIVE))).fetchone() is not None

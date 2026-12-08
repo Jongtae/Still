@@ -331,3 +331,14 @@ caller passes none. Both fail closed in `owner_roots.refusal`.
   covers a parent domain or another scheme. A delegation naming a capability that is
   later renamed or removed covers nothing.
 - **Browser amounts.** Browser steps carry no amount, so an amount-limited delegation never covers them.
+
+**Slice-1 review follow-ups (in this PR).**
+
+- **C8 duplicate guard.** It now refuses only while the earlier authorization's Work is still queued or running:
+  two parallel rows placing one action. A later round under the same root that repeats the same action is
+  allowed, such as the next line piece buying the same one share after the earlier piece's Work ended. One
+  Work's own replay is still held by its exact-step receipts.
+- **Condition-check state changes.** These now need the row's root to stand (`row_root`), not only a
+  `root_id`. The same rule applies to the wake cap.
+- **Settings notice.** Setting or revoking a delegation is announced under its own label, not as a
+  payment-autonomy change.

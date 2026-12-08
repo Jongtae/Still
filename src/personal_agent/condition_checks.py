@@ -384,7 +384,9 @@ class CheckApprovals:
                 from .browser_session import keyed_step_binding, step_binding
                 binding = step_binding(row['line_id'] or row['id'], 'line_action', '', action['action_id'])
                 evidence['logical_action_digest'] = keyed_step_binding(self.service.store, binding)['digest']
-        if effect == 'mutate' and (not prep.has_owner_root(current)
+        # A state change needs the row's root to stand now (revoked or ended roots change nothing), not merely a
+        # root id on the row (slice-1 review on #1717).
+        if effect == 'mutate' and (self.service.row_root(current, db=db) is None
                                    or not self.service.payment_autonomy_settings(db=db)['enabled']):
             raise ApiError(msg('payment_autonomy.changed'), 'payment_autonomy_changed', ran=False)
         return evidence
@@ -767,7 +769,7 @@ class ConditionChecks:
         if (not json.loads(row['check_spec'])['arguments']['secrets']
                 or not self.service.payment_autonomy_settings(db=db)['enabled']):
             return False
-        if prep.has_owner_root(dict(row)):
+        if self.service.row_root(dict(row), db=db) is not None:
             return True
         # A rootless check runs on only while some standing delegation could cover a code run on one of its
         # own sets (the amount is known only when a request is sent, so it is checked there).
