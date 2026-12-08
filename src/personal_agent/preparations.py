@@ -83,6 +83,10 @@ REASON_UNJUDGED = 'judgment-unavailable'
 REASON_UNJUDGED_REPEAT = 'judgment-unavailable-already-notified'
 REASON_WINDOW_CLOSED = 'window-closed-report'
 REASON_PROMISED_REPORT = 'promised-report-due'
+#: #1688: a frequent ``send`` run under the notify judgment reaches the owner by code, whatever the judgment says,
+#: when it placed an effect or waits for the owner (the window's close and a promised report keep their reasons).
+REASON_EFFECT_PLACED = 'effect-placed'
+REASON_OWNER_WAITING = 'owner-waiting'
 #: The Telegram notification kind of a ``notify`` decision.
 NOTIFY_KIND = 'preparation_notify'
 BLOCKED_NOTICE_PREFIX = 'preparation_blocked:'
@@ -1120,6 +1124,60 @@ def row_placed_effect(db, preparation_id):
         "SELECT 1 FROM tool_events e WHERE e.job_id=j.id AND e.tool='api_dispatch' "
         "AND json_extract(e.detail,'$.evidence.effect') IN (?,?))) LIMIT 1",
         (f'{REQUEST_KEY_PREFIX}{preparation_id}:*', *BACKOFF_EFFECT_STATES, *BACKOFF_DISPATCH_EFFECTS)).fetchone() is not None
+
+
+def run_placed_effect(db, work_request_key):
+    """Whether one run (its continuations included) placed, or may have placed, an effect (``row_placed_effect``)."""
+    slot = slot_key(work_request_key)
+    return db.execute(
+        'SELECT 1 FROM jobs j WHERE (j.request_key=? OR j.request_key GLOB ?) AND (j.effect_state IN (?,?) OR EXISTS ('
+        "SELECT 1 FROM tool_events e WHERE e.job_id=j.id AND e.tool='api_dispatch' "
+        "AND json_extract(e.detail,'$.evidence.effect') IN (?,?))) LIMIT 1",
+        (slot, slot + CONTINUATION_SEPARATOR + '*', *BACKOFF_EFFECT_STATES, *BACKOFF_DISPATCH_EFFECTS)).fetchone() is not None
+
+
+def frequent_send_row(row):
+    """#1688: a commanded row that repeats within ``PLAN_EXECUTE_SECONDS`` and delivers every run (``send``).
+
+    Under the ``STILL_FREQUENT_NOTIFY_JUDGMENT`` switch its runs go through the ``when_needed`` notify judgment.
+    """
+    return (row.get('kind') == KIND_PREPARE and bool(row.get('recurrence'))
+            and row.get('delivery_mode') != DELIVERY_WHEN_NEEDED and row.get('channel') != CHANNEL_WEB
+            and bool(row.get('every_seconds')) and row['every_seconds'] <= PLAN_EXECUTE_SECONDS
+            and row.get('accepted_by') in PAYMENT_STANDING)
+
+
+def run_notify_judged(db, work_request_key):
+    """Whether the run of this Work (or of the Work it continues) was started under the notify judgment (#1688)."""
+    origin = db.execute('SELECT id FROM jobs WHERE request_key=?', (slot_key(work_request_key),)).fetchone()
+    return bool(origin) and db.execute(
+        "SELECT 1 FROM tool_events WHERE job_id=? AND tool='preparation' AND status='succeeded' "
+        "AND json_extract(detail,'$.notify_judged')=1 LIMIT 1", (origin['id'],)).fetchone() is not None
+
+
+def last_run_of_window(row, now):
+    """#1688: no further slot follows this run: the window's or the bounded check's last run."""
+    if row.get('recurrence') == RECURRENCE_WINDOW:
+        return next_window_slot(row, now) is None
+    until, every = row.get('until_at'), row.get('every_seconds') or 0
+    return until is not None and (now + every > until
+                                  or bool(row.get('max_runs')) and int(row.get('run_count') or 0) >= int(row['max_runs']))
+
+
+def judged_send_forced(db, row, job, now):
+    """The reason a judged frequent ``send`` run reaches the owner by code, or None (#1688).
+
+    A run that placed an effect or waits for the owner, a promised report and the window's last run are always
+    told; only the remaining runs are left to the notify judgment.
+    """
+    if run_placed_effect(db, job['request_key']):
+        return REASON_EFFECT_PLACED
+    if job.get('goal_outcome') == ws.GOAL_OWNER_NEEDED or job.get('effect_state') == ws.EFFECT_WITHHELD:
+        return REASON_OWNER_WAITING
+    promised = window_report_reason(row, now)
+    if promised:
+        return promised
+    return REASON_WINDOW_CLOSED if last_run_of_window(row, now) else None
 
 
 def backoff_promised(row, slot, now):
@@ -3386,7 +3444,7 @@ class Preparations:
                 self._queue_status_notice(db, row, work_id, EXPIRED_NOTICE_KIND, now)
         return True
 
-    def start(self, row, *, channel, chat_id, now, immediate=False, db=None, wake=None):
+    def start(self, row, *, channel, chat_id, now, immediate=False, db=None, wake=None, notify_judged=False):
         """Claim one due slot and create its Work in ONE transaction.
 
         Returns the Work id, or None when the slot is no longer due (another
@@ -3560,6 +3618,9 @@ class Preparations:
                 detail.update(run=run, max_runs=current['max_runs'], until=iso(current['until_at']))
             if current.get('delivery_mode') == DELIVERY_WHEN_NEEDED:
                 detail['delivery_mode'] = DELIVERY_WHEN_NEEDED
+            if notify_judged:
+                # #1688: this run's result is kept in Still and reaches the owner through the notify judgment.
+                detail['notify_judged'] = True
             db.execute('INSERT INTO tool_events(job_id,tool,status,detail,created) VALUES (?,?,?,?,?)',
                        (job_id, 'preparation', 'succeeded', json.dumps(detail), now))
             return job_id
@@ -3599,7 +3660,7 @@ class Preparations:
                         json.dumps({'preparation_id': preparation_id, 'continues_work': work_id}), now))
         return bool(changed)
 
-    def settle(self, row, now, scrub=None, decide=None, notify_to=None, waiting=None, close=None):
+    def settle(self, row, now, scrub=None, decide=None, notify_to=None, waiting=None, close=None, judged=False):
         """Record one finished run and schedule the next slot, if any.
 
         A prepared answer is kept as ``scrub(job)`` - the service removes the
@@ -3611,6 +3672,9 @@ class Preparations:
         recorded with the run; a ``notify`` decision queues exactly one
         Telegram notification to ``notify_to`` (``(chat_id, generation)``)
         in the same transaction, so a restart can neither lose nor repeat it.
+
+        #1688: ``judged`` - a frequent ``send`` run started under the notify judgment - takes the same path; a run
+        ``judged_send_forced`` names is told by code, and the window-closing judgment is not asked.
         """
         if row.get('last_run_job_id') and waiting is not None and waiting(row['last_run_job_id']):
             return None
@@ -3621,11 +3685,15 @@ class Preparations:
                 answer = scrub(finished) if scrub is not None else str(finished.get('response') or '')
         decision = None
         closed_early = False
-        if (row.get('delivery_mode') == DELIVERY_WHEN_NEEDED and finished
+        if ((row.get('delivery_mode') == DELIVERY_WHEN_NEEDED or judged) and finished
                 and not ws.is_active_preparation(finished['status'])
                 and finished['delivery'] not in ('pending', 'sending')):
-            promised = window_report_reason(row, now)
-            if (close is not None and row.get('recurrence') == RECURRENCE_WINDOW
+            if judged:
+                with self.store.db() as db:
+                    promised = judged_send_forced(db, row, finished, now)
+            else:
+                promised = window_report_reason(row, now)
+            if (close is not None and not judged and row.get('recurrence') == RECURRENCE_WINDOW
                     and not row.get('run_return_state') and promised != REASON_WINDOW_CLOSED
                     and finished['status'] == 'succeeded' and str(answer or '').strip()):
                 closed_early = close(row, answer) is True

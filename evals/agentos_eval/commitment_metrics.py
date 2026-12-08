@@ -75,7 +75,7 @@ def _effect(details):
     return False
 
 
-def load(path, *, start, end, count_notified=False):
+def load(path, *, start, end, count_notified=False, immutable=False):
     """Rows, unattended runs (with provenance, group and outcome) and decision records of one period.
 
     ``commitment_replay`` keeps, skips or relabels these runs and measures them with ``summarize``,
@@ -84,7 +84,7 @@ def load(path, *, start, end, count_notified=False):
     own delivery; ``count_notified`` counts that as delivered (#1619 round 2 correction). Every run
     carries ``notified`` either way.
     """
-    db = sqlite3.connect(f'file:{path}?mode=ro', uri=True)
+    db = sqlite3.connect(f'file:{path}?mode=ro' + ('&immutable=1' if immutable else ''), uri=True)
     rows = {r['id']: dict(r) for r in _rows(db, 'SELECT * FROM preparations')}
     slot_parent = {}
     for r in rows.values():
