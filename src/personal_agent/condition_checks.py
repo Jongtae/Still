@@ -164,6 +164,29 @@ def plan_needs_update(plan, now):
         return True
 
 
+def plan_has_current_calls(store, row, now):
+    """#1692: whether the check on ``row`` holds a current plan with calls; unreadable or expired is no."""
+    if not row or not row.get('check_spec'):
+        return False
+    try:
+        digest = json.loads(row['check_spec'])['digest']
+        plan = check_plan(ApiCredentials(store).read_check_state(row['id'], digest))
+    except (CredentialError, ValueError, TypeError, KeyError):
+        return False
+    return bool(plan.get('calls')) and not plan_needs_update(plan, now)
+
+
+def check_counts(store, check_id, day):
+    """#1692: a check's recorded wakes (on ``day`` and in total) and the plan requests it sent (observed)."""
+    with store.db() as db:
+        row = db.execute('SELECT check_status FROM preparations WHERE id=?', (check_id,)).fetchone()
+        sent = db.execute("SELECT COUNT(*) FROM tool_events WHERE job_id=? AND tool='api_dispatch' "
+                          "AND status='observed'", (prep.CHECK_RECORD_PREFIX + check_id,)).fetchone()[0]
+    status = json.loads((row['check_status'] if row else None) or '{}')
+    return {'wakes_today': daily_status(status, day).get('wakes', 0), 'wakes_total': totals(status)['wakes'],
+            'requests_sent': sent}
+
+
 def clear_line_plans(store, db, line_id):
     """Clear the permissions, leaving an empty list to hold until the next plan patch."""
     if not line_id:

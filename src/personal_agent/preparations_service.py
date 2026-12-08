@@ -39,16 +39,29 @@ from .quickstart_service import (LOG, PREPARATION_CONVERSATION_CHARS,
 #: run's clock, the preparations clock, is even), so on-days and off-days can be compared live.
 LINE_TASK_JUDGMENT = 'STILL_LINE_TASK_JUDGMENT'
 LINE_TASK_JUDGMENT_ZONE = timezone(timedelta(hours=9))
+#: #1692 (#1619 round 5, R5a): the live switch for the check-hit guidance (``check_hit_note`` and the check
+#: counts of ``plan_execute_note``), with the same values as ``LINE_TASK_JUDGMENT``.
+CHECK_HIT_ACT = 'STILL_CHECK_HIT_ACT'
 
 
-def line_task_judgment_on(now, environ=None):
-    """Whether ``line_task_fact`` adds the line's task at ``now`` under the ``LINE_TASK_JUDGMENT`` switch."""
-    mode = str((os.environ if environ is None else environ).get(LINE_TASK_JUDGMENT) or 'off').strip().lower()
+def live_switch_on(variable, now, environ=None):
+    """Whether the live switch ``variable`` is on at ``now``: ``on``, or ``alternate`` on an even KST date."""
+    mode = str((os.environ if environ is None else environ).get(variable) or 'off').strip().lower()
     if mode == 'on':
         return True
     if mode == 'alternate':
         return datetime.fromtimestamp(now, LINE_TASK_JUDGMENT_ZONE).day % 2 == 0
     return False
+
+
+def line_task_judgment_on(now, environ=None):
+    """Whether ``line_task_fact`` adds the line's task at ``now`` under the ``LINE_TASK_JUDGMENT`` switch."""
+    return live_switch_on(LINE_TASK_JUDGMENT, now, environ)
+
+
+def check_hit_act_on(now, environ=None):
+    """Whether the check-hit guidance is given at ``now`` under the ``CHECK_HIT_ACT`` switch."""
+    return live_switch_on(CHECK_HIT_ACT, now, environ)
 
 
 #: #780: the daily plan's brief: a method for reading the day, never a topic.
@@ -1516,6 +1529,8 @@ class PreparationsService:
                 if owner_words_work(source) and not service.store.work_request_forgotten(source['id']):
                     event['output']=service._redact_known_secrets(source['message'])
             content+='\n\n'+checks.handoff_text(service.store,trace,(row or {}).get('timezone'))
+            note=self.check_hit_note(row)
+            if note:content+='\n'+note
         rows.append({'role':'user','content':content,'job_id':job['id'],'channel':job.get('channel'),'qualifier':None,
                      'request_key':job.get('request_key'),'created':job.get('created')})
         return rows
@@ -3926,8 +3941,35 @@ class PreparationsService:
         frequent=bool(row.get('every_seconds')) and row['every_seconds']<=prep.PLAN_EXECUTE_SECONDS
         if not (frequent or checks_on_line):return ''
         text='\n'+msg('lines.plan_execute_guidance',minutes=max(1,(row.get('every_seconds') or 300)//60),edit=json.dumps({'id':row['id'],'check':'...'}))
-        if checks_on_line:text+='\n'+msg('lines.plan_execute_checks',targets=json.dumps(checks_on_line))
+        if checks_on_line and check_hit_act_on(service.preparations.clock()):
+            # #1692: each check's recorded counts; a check that woke the work and sent none of the plan's
+            # requests is pointed at the guidance's own branch for a missing check (#1619 R5a).
+            day=service.preparations.budget_day(service.preparations.clock())
+            checks_on_line=[{**target,**checks.check_counts(service.store,target['preparation_id'],day)}
+                            for target in checks_on_line]
+            text+='\n'+msg('lines.plan_execute_checks',targets=json.dumps(checks_on_line))
+            for target in checks_on_line:
+                if target['wakes_total'] and not target['requests_sent']:
+                    text+='\n'+msg('lines.plan_execute_check_idle',check=target['preparation_id'],
+                                   edit=json.dumps({'id':target['preparation_id'],'check':'...'}))
+        elif checks_on_line:text+='\n'+msg('lines.plan_execute_checks',targets=json.dumps(checks_on_line))
         return text
+
+    def check_hit_note(self, row):
+        """#1692: a run its check woke while that check's current plan holds calls is told to act on it now.
+
+        '' while the ``CHECK_HIT_ACT`` switch is off or the check has no current plan with calls. Generic
+        (C16): it names no task; the calls are the plan the line's own run handed to the check. The worker's
+        requests go through its usual approval and payment path.
+        """
+        service=self.service
+        now=service.preparations.clock()
+        try:
+            if not check_hit_act_on(now) or not checks.plan_has_current_calls(service.store,row,now):return ''
+        except Exception:
+            LOG.info('check hit note unavailable preparation=%s',(row or {}).get('id'))
+            return ''
+        return msg('checks.hit_act')
 
     def current_line_text(self, brief):
         service=self.service
