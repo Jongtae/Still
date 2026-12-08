@@ -22,3 +22,5 @@ The label reading now separates lenses (36 / 24), but B's gain on signal points 
 noise (6 vs 4 pairs), and on control points both arms are mostly read as advising or unlabelled (A 35%, B 40%
 `executes`), so the control criterion fails for both arms alike. The pre-registered rule is not shipped: PR #1686 stays
 open with both records, not auto-merged, and the #921 recall plans are not re-recorded.
+
+O6 baseline (owner-confirmed metric, #1619): arm A 7/20 = 35% on signal points, live route gpt-6-luna.

@@ -1,4 +1,4 @@
-"""#1680: the planner's lens rule reads the conversation; the screen's arms and rubric are fixed."""
+"""#1680: the lens replay screen's arms, rubric and label scoring are fixed (record only)."""
 import sys
 import unittest
 from pathlib import Path
@@ -10,19 +10,11 @@ from personal_agent.orchestrator import QUESTION  # noqa: E402
 
 
 class LensRule(unittest.TestCase):
-    def test_shipped_lens_reads_the_conversation_and_keeps_a_settled_practice(self):
-        lens = lr.lens_paragraph(QUESTION)
-        for phrase in ('recent_conversation', 'owner_profile', 'reasons, an explanation or advice',
-                       'correct those reports', 'keep it until the owner'):
-            self.assertIn(phrase, lens)
-        self.assertIn('never adds work, changes the goal or grants any permission', lens)
-
-    def test_arm_a_restores_the_main_paragraph_only(self):
-        a = lr.arm_question(QUESTION, 'A')
-        self.assertEqual(lr.arm_question(QUESTION, 'B'), QUESTION)
-        self.assertIn(lr.LENS_A, a)
-        self.assertNotIn('recent_conversation, continues and owner_profile', a)
-        self.assertEqual(a.replace(lr.LENS_A, ''), QUESTION.replace(lr.lens_paragraph(QUESTION), ''))
+    def test_arm_a_is_the_shipped_paragraph_and_swaps_only_that_line(self):
+        self.assertEqual(lr.lens_paragraph(QUESTION), lr.LENS_A)
+        revised = QUESTION.replace(lr.LENS_A, '- brief.lens (revised): read the conversation.')
+        self.assertEqual(lr.arm_question(revised, 'B'), revised)
+        self.assertEqual(lr.arm_question(revised, 'A'), QUESTION)
 
     def test_rubric(self):
         self.assertTrue(lr.signal_pass('A wealth manager would weigh risk and goal fit'))
