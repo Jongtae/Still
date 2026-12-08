@@ -329,3 +329,21 @@ def test_migration_assigns_roots_from_provenance_and_grants_nothing(case):
                      'inherit_gone': False, 'ended': False, 'work': False, 'self_piece': False, 'dream': False}
     rows = {key: c.preps.get(pid) for key, pid in ids.items()}
     assert rows['piece']['root_id'] == rows['inherit']['root_id'] == rows['top']['root_id']
+
+
+def test_accepting_a_still_offer_is_an_owner_root_but_stills_own_scheduling_is_not(case):
+    """C17 (#1703): accepting a Still offer through a bound button is an owner root covering that offer."""
+    c = case
+    offer = c.preps.create(kind=prep.KIND_PREPARE, goal='Rebalance when the rule says so', due_at=c.clock[0] + 120,
+                           timezone='UTC', recurrence=None, channel='web', created_from=c.owner,
+                           state=prep.STATE_PROPOSED, origin=prep.ORIGIN_DREAM)
+    assert offer['root_id'] is None
+    accepted = c.preps.accept(offer['id'], prep.ACCEPTED_OWNER_BUTTON)
+    assert accepted['root_id'] and c.service.row_standing_refusal(accepted) is None
+    # The look back scheduling on its own, the daily plan and a line account stay rootless.
+    assert still_row(c)['root_id'] is None
+    account = c.preps.create(kind=prep.KIND_PREPARE, goal=prep.LINE_ACCOUNT_GOAL, due_at=c.clock[0] + 120,
+                             timezone='UTC', recurrence=None, channel='web', created_from=c.owner,
+                             state=prep.STATE_SCHEDULED, accepted_by=prep.ACCEPTED_OWNER_REQUEST,
+                             origin=prep.ORIGIN_LINE_ACCOUNT, line_id=open_line(c))
+    assert account['root_id'] is None and c.service.row_standing_refusal(account) == 'payment_autonomy.changed'

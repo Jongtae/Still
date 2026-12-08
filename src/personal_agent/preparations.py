@@ -176,6 +176,9 @@ OWNER_ACCEPTED = (ACCEPTED_OWNER_REQUEST, ACCEPTED_OWNER_BUTTON, ACCEPTED_OWNER_
 LINE_RUN_ACCEPTED = OWNER_ACCEPTED + (ACCEPTED_OWNER_WORK, ACCEPTED_LINE_INHERIT)
 #: #1236: origins of rows Still sets up on its own initiative; a line mandate never stands behind them.
 STILL_SET_ORIGINS = (ORIGIN_DREAM, ORIGIN_DAY_PLAN, ORIGIN_LINE_ACCOUNT)
+#: #1704 (C17 as amended by #1703): Still's own machinery rows, which no owner acceptance turns into an owner root.
+#: A look-back offer the owner accepts (button, answer, Settings) is an owner root covering what it described.
+ROOTLESS_ORIGINS = (ORIGIN_DAY_PLAN, ORIGIN_LINE_ACCOUNT)
 #: #938: rows whose run may schedule the next piece of its line (D1); the look back's and the daily
 #: plan's rows are not among them.
 LINE_PIECE_PARENTS = (*OWNER_ACCEPTED, ACCEPTED_OWNER_WORK, ACCEPTED_LINE_PIECE, ACCEPTED_LINE_PIECE_OWNER, ACCEPTED_LINE_INHERIT)
@@ -417,7 +420,7 @@ def migrate_roots(db, now=None):
 
 def has_owner_root(row):
     """#1704: whether ``row`` acts under an owner root of its own (whether that root still stands is the gate's)."""
-    return bool(row and row.get('root_id')) and row.get('origin') not in STILL_SET_ORIGINS
+    return bool(row and row.get('root_id')) and row.get('origin') not in ROOTLESS_ORIGINS
 
 
 def _legacy_window_used_default(db, row, start, rhythm):
@@ -2470,8 +2473,9 @@ class Preparations:
         """#1704: the root a newly scheduled row points at.  Only owner acts reach a root here.
 
         ``root_id`` the caller established (an owner command's, a parent's, a replaced row's) wins.  By
-        default a scheduled row the owner accepted (``OWNER_ACCEPTED``, origin not Still's own) gets its
-        own acceptance root, ending with its ``standing_end``; any other row gets none.
+        default a scheduled row the owner accepted (``OWNER_ACCEPTED``) gets its own acceptance root, ending
+        with its ``standing_end``: accepting a Still offer is an owner root (C17).  Still's own machinery
+        rows (``ROOTLESS_ORIGINS``) and any row the owner did not accept get none.
         """
         from . import owner_roots
         if root_id is not AUTO_ROOT:
@@ -2479,7 +2483,7 @@ class Preparations:
         if row.get('root_id'):
             return row['root_id']
         if (row['state'] == STATE_SCHEDULED and row.get('accepted_by') in OWNER_ACCEPTED
-                and row.get('origin') not in STILL_SET_ORIGINS):
+                and row.get('origin') not in ROOTLESS_ORIGINS):
             return owner_roots.acceptance_root(db, now, source_row=row['id'],
                                                source_work=row.get('accepted_from') or row.get('created_from'),
                                                ends_at=row.get('standing_end'))

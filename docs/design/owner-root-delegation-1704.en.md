@@ -75,9 +75,13 @@ Only owner paths create roots. A run, a package or the worker has no tool that w
 argument of `schedule_preparation` is read as a root.
 
 - **Acceptance.** `Preparations.create` and `Preparations.accept` create one when a row is scheduled with an
-  `accepted_by` in `OWNER_ACCEPTED` (owner request, button, answer, Settings, steer) and its origin is not one of
-  Still's own (`STILL_SET_ORIGINS`). This is the same allowlist the gate uses today. `ends_at` is the row's
+  `accepted_by` in `OWNER_ACCEPTED` (owner request, button, answer, Settings, steer). `ends_at` is the row's
   `standing_end`.
+  - Accepting a Still offer, such as a look-back suggestion, is an owner root covering what the offer described
+    (C17). Before, rows with a Still-set origin got no standing even when the owner accepted them.
+  - Only Still's own machinery rows (`ROOTLESS_ORIGINS`: the daily plan and the line account) never get one.
+    They attach under their line's root in slice 4.
+  - Migration stays conservative: an accepted look-back row stored before this change gets no root.
 - **Typed command.** A schedule the owner's AI sets up in an owner-typed Work gets one when the existing
   `commanded-action-run` judgment says that the owner's own words commanded the action the schedule carries out
   (C17 case 3: the judgment reads the owner's words, never outside text). There is one per Work. It has no
@@ -101,7 +105,8 @@ Every new row has `root_id` set to exactly one root, or NULL ("no owner root"). 
 | owner-work row for a line (#1568) | the root of a current standing row of the line | that row's end |
 | line piece (#938/#973) | the parent's root | the parent's `standing_end` |
 | resume follow-up (#1027) | the accepted resume row's root | today's end |
-| dream, day-plan, line account and planner rows, and anything else | NULL | – |
+| look-back offer the owner accepted | its own acceptance root | as before |
+| look-back row scheduled on its own, day-plan, line account and planner rows, and anything else | NULL | – |
 
 A row may outlive its authority: its schedule keeps running, and its payment authority ends. #1416, #1568 and
 #1479 refused any standing to a schedule that outlived the cap. Now the schedule gets the cap, and the authority
@@ -179,7 +184,11 @@ The migration test checks that every row standing after migration also stood bef
    The key is root plus line, as in Kubernetes controller reconcile. It includes the test that repeated Works about
    one command do not grow parallel active rows.
 4. **Display.** Line account, planner and resume rows are shown and managed under their root, so a single-row
-   recurring command does not appear as two items. The information-use record names the root.
+   recurring command does not appear as two items. The information-use record names the root. The owner gets a
+   stop for the root itself.
+
+Each slice is its own PR, cut from `origin/main` after the previous one merges. Each updates the contract
+documents and README text that describe the behaviour it changes.
 
 ## Intentional differences from earlier tests
 
