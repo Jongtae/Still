@@ -763,7 +763,7 @@ for(const id of ['owner-profile-list','owner-profile-feedback','saved-memory-lis
 const $=id=>ids.get(id),document={getElementById:$,createElement:tag=>new Element(tag)};
 const part=(start,end)=>app.slice(app.indexOf(start),app.indexOf(end)),line=start=>{const at=app.indexOf(start);return app.slice(at,app.indexOf('\n',at)+1);};
 const source=part('const LANGUAGES=','function normalizeEndpoint(')+line('function formatTimeParts(')+part('function element(','function setError(')+
- 'let ownerProfile=null,ownerProfileLoadSequence=0,ownerProfileEdit=null,ownerProfileDeletePending=null,savedMemory=null;function __setSaved(rows){savedMemory=rows;}\n'+
+ 'let ownerProfile=null,ownerProfileLoadSequence=0,ownerProfileEdit=null,ownerProfileDeletePending=null,ownerProfileQuery=\'\',savedMemory=null;const ownerProfileOpenGroups=new Set();function __setSaved(rows){savedMemory=rows;}\n'+
  part('function memoryOriginLabel(','// Reload the list on the existing poll')+part('async function loadOwnerProfile','function rememberWorkspaceResultSummary(');
 const calls=[];let refreshes=0;
 const ctx={document,$,console,calls,
@@ -773,30 +773,42 @@ const ctx={document,$,console,calls,
  itemLink:(kind,id,text,className)=>{const a=new Element('a');a.textContent=text;a.className=className;a.href='#item/'+kind+'/'+id;return a;},
  itemTitle:row=>row.memory_key||row.content,itemLabel:kind=>kind==='memory'?'기억':'메모'};
 vm.createContext(ctx);vm.runInContext(source,ctx);vm.runInContext("setLanguage('ko')",ctx);
-const rows=()=>$('owner-profile-list').children.filter(node=>node.tag==='div'&&node.className.split(' ')[0]==='settings-row');
+const rows=()=>descendants($('owner-profile-list')).filter(node=>node.tag==='div'&&node.className.split(' ')[0]==='settings-row');
 const texts=(node,cls)=>descendants(node).filter(n=>n.className===cls).map(n=>n.textContent);
 const buttons=node=>descendants(node).filter(n=>n.tag==='button').map(n=>n.textContent);
 (async()=>{
  // Empty group: an honest empty state, nothing invented.
  ctx.profileRows=[];await ctx.loadOwnerProfile();
  assert.equal($('owner-profile-list').children.length,1);assert.equal($('owner-profile-list').children[0].className,'settings-empty');
- // Rows: title without the namespace, content with the saved time, the 프로필 state, and 수정/삭제/열기.
+ // #1720: one folded section per key group; a row is named without its group and carries no repeated badge.
  ctx.profileRows=[{id:'m1',memory_key:'profile.allergy.peanut',content:'땅콩 알러지',created:1700000000},{id:'m2',memory_key:'profile.place.home',content:'서울 마포구',created:1700000000}];
  await ctx.loadOwnerProfile();
- assert.deepEqual(rows().map(r=>texts(r,'settings-row-title')[0]),['allergy · peanut','place · home']);
+ const groups=()=>$('owner-profile-list').children.filter(n=>n.className==='profile-group');
+ assert.deepEqual(groups().map(g=>[g.dataset.group,g.open]),[['allergy',false],['place',false]],'groups start folded');
+ assert.deepEqual(rows().map(r=>texts(r,'settings-row-title')[0]),['peanut','home']);
  assert(texts(rows()[0],'settings-row-description')[0].startsWith('땅콩 알러지 · '));
- assert.deepEqual(rows().map(r=>texts(r,'settings-state neutral')[0]),['프로필','프로필']);
+ assert.deepEqual(rows().map(r=>texts(r,'settings-state neutral')[0]),['','']);
  assert.deepEqual(buttons(rows()[0]),['수정','삭제']);
  assert.equal(descendants(rows()[0]).find(n=>n.tag==='a').href,'#item/memory/m1');
  // Delete is two presses: the first press asks, calls nothing; the second deletes through the existing Memory delete.
  const first=descendants(rows()[0]).find(n=>n.tag==='button'&&n.textContent==='삭제');await first.onclick({currentTarget:first});
  assert.equal(calls.filter(c=>c.method==='DELETE').length,0,'first press deletes nothing');
  assert.deepEqual(buttons(rows()[0]),['수정','취소','삭제 확인']);
+ assert.equal(groups()[0].open,true,'the group of the row being deleted opens');
  assert(texts(rows()[0],'confirm-text')[0].includes('되돌릴 수 없습니다'));
  assert.equal(buttons(rows()[1]).includes('삭제 확인'),false,'only the pressed row is armed');
  const confirm=descendants(rows()[0]).find(n=>n.tag==='button'&&n.textContent==='삭제 확인');ctx.profileRows=[ctx.profileRows[1]];await confirm.onclick({currentTarget:confirm});
  assert.deepEqual(calls.filter(c=>c.method==='DELETE').map(c=>c.path),['/api/personal-space/memories/m1']);
  assert.equal($('owner-profile-feedback').textContent,'지웠습니다.');assert.equal(rows().length,1);assert(refreshes>0);
+ // Search keeps matching facts by name or content and opens their groups.
+ ctx.profileRows=[...ctx.profileRows,{id:'m4',memory_key:'profile.food_preference.coffee',content:'산미 없는 원두',created:1}];
+ await ctx.loadOwnerProfile();
+ vm.runInContext("ownerProfileQuery='원두';renderOwnerProfile()",ctx);
+ assert.deepEqual(groups().map(g=>[g.dataset.group,g.open]),[['food_preference',true]]);
+ vm.runInContext("ownerProfileQuery='없는말';renderOwnerProfile()",ctx);
+ assert.equal($('owner-profile-list').children[0].className,'settings-empty');
+ vm.runInContext("ownerProfileQuery='';renderOwnerProfile()",ctx);
+ ctx.profileRows=ctx.profileRows.filter(r=>r.id!=='m4');await ctx.loadOwnerProfile();
  // Edit: the key is fixed, the value is editable, saving is the keyed owner write to the same key.
  const edit=descendants(rows()[0]).find(n=>n.tag==='button'&&n.textContent==='수정');edit.onclick({currentTarget:edit});
  const form=descendants($('owner-profile-list')).find(n=>n.tag==='form');assert(form,'an inline edit form');
