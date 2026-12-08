@@ -5808,9 +5808,6 @@ class AgentService:
             # #1667: a line row's run is judged against the task the owner gave the line, not its check alone.
             task=self.preparations_service.line_task_fact(job)
             if task:request+='\n'+task
-            # #1692: a run its check woke while the plan holds calls is planned as the moment to act on it.
-            hit=self.preparations_service.check_hit_fact(job)
-            if hit:request+='\n'+hit
         read_snapshot = self.read_checkpoint_snapshot(job['id'])
         # #1469: the plan reads the skill catalogue the worker is offered (ids and descriptions only), so its
         # lens can name a fitting method; the early plan and the Work's own plan read the same one.

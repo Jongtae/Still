@@ -44,6 +44,23 @@ worker's own envelope (`preparation_history`). So the sentence is also added to 
 (`check_hit_fact`, the way #1667's `line_task_fact` adds the line's task), under the same switch. Screen, points,
 arms, calls and pass criteria are unchanged; arm B's input is "input + the new sentence" for the plan as well.
 
-## Result
+## Result (2026-12-08 KST): screen 1 passes, screen 2 fails; not adopted (record only)
 
-(to be filled after measurement)
+Measured at commit `d6bd6e03` (PR branch `fix/1692-check-hit-acts`; the implementation, tests and
+`evals/agentos_eval/check_hit_replay.py` stay in the PR's commits and are reverted from the merged tree).
+
+Screen 1 (deterministic): 32 woken handoffs on 12-08 (2 rows, both on a line, all with a check); the production
+`handoff_event` finds 32/32; 32/32 had a plan with `calls` written the same day before the wake; the sentence would
+be added to 32/32 under `on` (100% >= 80%). `off` adds nothing (unit tests). Pass.
+
+Screen 2 (judgment-point replay, 24 points, seed 1692): the sentence reached the plan's request in B 24/24 and in
+A 0/24. Plans: 48 asked, B 1 unplanned, B 1 empty brief; 46 labels, all `replans`. B directs acting 0/24 (0%),
+A 0/24 (0%), +0 pp. Fail (needs >= 60% and >= 30 pp).
+
+Calls: 94 admitted of the cap 100 (48 plan + 46 label), plus 12 judge requalification calls. Judge: subscription
+CLI Codex (`codex-cli 0.172.0`, `gpt-6-luna`, effort low, explicit). Codex weekly meter 32% before, 38% after.
+
+Reading: one host sentence in the request does not change what the planner writes for the worker; its briefs for
+these runs keep framing judgment and re-planning. Screen 2 reads the plan's brief only; the worker also reads the
+sentence directly after the check's handoff, which this screen did not measure. A next screen, if any, should read
+the worker's first tool choice on the woken run (effect attempt or not) rather than the plan's brief.
