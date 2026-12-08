@@ -308,6 +308,21 @@ class AutoAdopt(_Case):
             self.caps(binding).execute('skill_load', {'skill': SKILL})
         self.assertEqual(self.manifests(), [])
 
+    def test_an_update_withdrawn_by_switching_the_package_off_loads_nothing(self):
+        # #1696 review: disabling the package itself during the download cancels the load.
+        self.install_older()
+        fetch = self.library.transport
+        def switch_package_off(url, *args, **kwargs):
+            path = self.library.root / 'internal-comms.json'
+            path.write_text(json.dumps({**json.loads(path.read_text()), 'enabled': False}))
+            return fetch(url, *args, **kwargs)
+        binding = self.library.binding()
+        self.library.transport = switch_package_off
+        with self.assertRaises(ToolError):
+            self.caps(binding).execute('skill_load', {'skill': SKILL})
+        self.assertFalse(json.loads((self.library.root / 'internal-comms.json').read_text())['enabled'])
+        self.assertNotIn(SKILL, binding.loaded)
+
     def test_adding_a_skill_grants_no_tool(self):
         before = set(self.caps().offered_tools())
         self.caps().execute('skill_load', {'skill': SKILL})

@@ -943,6 +943,10 @@ class SkillLibrary:
             else:
                 self._manifest_path(manifest['id']).unlink(missing_ok=True)
             raise SkillError(OUTDATED_TEXT.format(skill=entry.get('skill')), 'skill_unavailable')
+        if manifest.get('enabled') is not True:
+            # #1696 review: the owner switched this package off while its update downloaded;
+            # ``_install`` kept that choice, and the in-flight load is cancelled with it.
+            raise SkillError(OUTDATED_TEXT.format(skill=entry.get('skill')), 'skill_unavailable')
         switched = 'enabled' not in settings
         if switched:   # never switched: adopting is asking to use it, as a confirmed add is
             self.set_enabled(True)
