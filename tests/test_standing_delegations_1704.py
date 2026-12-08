@@ -269,3 +269,44 @@ def test_outside_text_in_a_run_cannot_reach_the_settings_endpoint_or_tool_surfac
                                            reason=injected))
     assert not result.get('applied'), result
     assert listed(c) == {}
+
+
+@pytest.mark.parametrize('delegated,passed,covered', [
+    ('https://example.test', 'https://example.test', True),
+    ('https://example.test', 'https://pay.example.test', True),  # a site's subdomain, as its sign-in covers
+    ('https://example.test', 'https://example.test.evil', False),
+    ('https://example.test', 'https://badexample.test', False),
+    ('https://example.test', 'http://pay.example.test', False),  # another scheme
+    ('https://pay.example.test', 'https://example.test', False),  # never upward
+    ('fixture', 'Fixture ', True),  # names compare after normalisation
+    ('fixture', 'fixture-2', False),
+    ('fixture', None, False),
+])
+def test_a_delegated_capability_covers_only_itself_and_a_sites_subdomains(delegated, passed, covered):
+    assert owner_roots.capability_covers(delegated, passed) is covered
+
+
+def test_the_settings_capability_list_covers_what_the_browser_gate_passes():
+    from personal_agent.browser_session import site_origin
+    offered = owner_roots.capability_name(site_origin('https://example.test/'))
+    root = {'effects': ['browser'], 'capabilities': [offered], 'amount_limit': None, 'ends_at': None, 'revoked_at': None}
+    assert owner_roots.refusal(root, 1, 'browser', site_origin('https://www.example.test/checkout?step=2')) is None
+    assert owner_roots.refusal(root, 1, 'browser', site_origin('https://other.test/checkout')) == 'capability_outside_root'
+
+
+def test_a_rootless_check_runs_past_the_wake_cap_only_under_a_delegation_for_its_own_set(case):
+    c = case
+    row = setup_check(c, owner_accepted=False)
+    switch(c, True)
+    with c.store.db() as db:
+        stored = db.execute('SELECT * FROM preparations WHERE id=?', (row['id'],)).fetchone()
+        assert not c.checks._can_run_at_wake_cap(db, stored)
+    delegate(c, effects=['code_run'], capabilities=['other-slot'])
+    with c.store.db() as db:
+        assert not c.checks._can_run_at_wake_cap(db, stored)
+    delegate(c, effects=['code_run'], capabilities=['fixture'], amount_limit=10)
+    with c.store.db() as db:
+        assert c.checks._can_run_at_wake_cap(db, stored)
+    switch(c, False)
+    with c.store.db() as db:
+        assert not c.checks._can_run_at_wake_cap(db, stored)

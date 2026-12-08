@@ -315,7 +315,8 @@ caller passes none. Both fail closed in `owner_roots.refusal`.
   `condition_checks.py:880`. Its requests act only under a delegation that covers the effect kind (`code_run`),
   the set name and any amount limit.
 - A rootless check's non-payment mutation still needs a row root.
-- The wake cap lets a rootless check keep running only while some delegation could cover a code run.
+- The wake cap lets a rootless check keep running only while some delegation could cover a code run on one of the
+  check's own sets. The amount is checked when a request is sent.
 - With payment autonomy off, nothing changes: every action needs per-action approval, and an unattended run
   cannot ask for it.
 
@@ -325,6 +326,8 @@ caller passes none. Both fail closed in `owner_roots.refusal`.
   carries money elsewhere, such as price times quantity, is not covered by an amount-limited delegation. An
   API whose `amount` means a quantity is compared as written. The Settings help text says which field is
   read.
-- **Capability names.** Capability names are the names Settings lists. A delegation naming a capability that is
+- **Capability names.** Capability names are the names Settings lists. A delegated web origin also covers its
+  subdomains under the same scheme (`owner_roots.capability_covers`), as a stored site's sign-in does. It never
+  covers a parent domain or another scheme. A delegation naming a capability that is
   later renamed or removed covers nothing.
 - **Browser amounts.** Browser steps carry no amount, so an amount-limited delegation never covers them.

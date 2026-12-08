@@ -6680,7 +6680,8 @@ class AgentService:
             elif key.startswith('connector:'):
                 names.add(key)
         for session in self.browser_status().get('sessions') or ():
-            origin = site_origin(session.get('login_url'))
+            # The stored site (its registrable name), which covers its subdomains at the gate (``owner_roots``).
+            origin = site_origin(f"https://{session['site']}/") if session.get('site') else site_origin(session.get('login_url'))
             if origin:
                 names.add(origin)
         with self.store.db() as db:
@@ -6926,7 +6927,7 @@ class AgentService:
             except Exception:
                 LOG.warning('payment autonomy notice delivery failed')
 
-    def scheduled_payment_refusal(self, job, binding, *, capability=None, amount=None):
+    def scheduled_payment_refusal(self, job, binding=None, *, capability=None, amount=None):
         if not self.unattended_work(job):
             return None
         with self.store.db() as db:

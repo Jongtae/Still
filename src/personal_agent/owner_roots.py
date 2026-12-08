@@ -62,6 +62,25 @@ def finite_number(value):
         return False
 
 
+def capability_covers(delegated, capability):
+    """Whether one delegated capability name covers the capability an action passes.
+
+    Names match exactly after ``capability_name``.  A delegated web origin also covers the same scheme's
+    subdomains (``https://example.test`` covers ``https://pay.example.test``), the way a stored site's
+    sign-in covers its subdomains; nothing else is widened.  Generic over sites (C16).
+    """
+    capability = capability_name(capability)
+    if capability is None or delegated is None:
+        return False
+    if capability == delegated:
+        return True
+    for scheme in ('https://', 'http://'):
+        if delegated.startswith(scheme) and capability.startswith(scheme):
+            site, host = delegated[len(scheme):], capability[len(scheme):]
+            return bool(site) and '/' not in site and '/' not in host and host.endswith('.' + site)
+    return False
+
+
 def checkable_amount(value):
     return finite_number(value) and value >= 0
 
@@ -125,7 +144,8 @@ def refusal(root, now, kind, capability=None, amount=None):
         return 'root_ended'
     if root.get('effects') is not None and kind not in root['effects']:
         return 'effect_outside_root'
-    if root.get('capabilities') is not None and capability_name(capability) not in root['capabilities']:
+    if root.get('capabilities') is not None and not any(
+            capability_covers(name, capability) for name in root['capabilities']):
         return 'capability_outside_root'
     if root.get('amount_limit') is not None and (
             not checkable_amount(amount) or amount > root['amount_limit']):

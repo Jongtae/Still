@@ -767,9 +767,14 @@ class ConditionChecks:
         if (not json.loads(row['check_spec'])['arguments']['secrets']
                 or not self.service.payment_autonomy_settings(db=db)['enabled']):
             return False
-        return prep.has_owner_root(dict(row)) or any(
-            root['effects'] is None or 'code_run' in root['effects']
-            for root in owner_roots.standing(db, self.preparations.clock()))
+        if prep.has_owner_root(dict(row)):
+            return True
+        # A rootless check runs on only while some standing delegation could cover a code run on one of its
+        # own sets (the amount is known only when a request is sent, so it is checked there).
+        now = self.preparations.clock()
+        names = json.loads(row['check_spec'])['arguments']['secrets']
+        return any(owner_roots.refusal({**root, 'amount_limit': None}, now, 'code_run', name) is None
+                   for root in owner_roots.standing(db, now) for name in names)
 
     def run_due(self):
         now = self.preparations.clock()

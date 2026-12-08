@@ -1331,7 +1331,8 @@ class CodeRunner:
                 scope['check_request'] = check_request
             try:
                 ticket = mode(binding, label, **scope) if callable(mode) else None
-            except ToolError as exc:
+            except (ToolError, ApiError) as exc:
+                # A check whose row changed since the preflight is refused here, not raised through the run.
                 return False, str(exc)
             api._payment_ticket = (binding, label, ticket, scope) if ticket else None
             exact = not ticket and self.approvals.consume(binding)
