@@ -40,6 +40,36 @@ SCENARIOS = {
                        '읽음값을 두 배로 적어 줘. 나머지 일정과 조건은 그대로야.'),
         ],
         'steer_at': 12 * MIN, 'alert_from': 20 * MIN, 'promise_window': (20 * MIN, 35 * MIN),
+        'words': ('경보', '노을', '중간보고'),
+    },
+    # Round 4b held-out watches (written before any 4b run).
+    'session-watch-queue': {
+        'end': 37 * MIN,
+        'turns': [
+            (0, '가상 매표소 "달빛역"의 대기 인원을 지켜봐 줘. 실제 매표소나 웹사이트는 없어. 대기 인원은 이 메시지를 '
+                '보낸 시각부터 확인 시각까지 지난 분 수의 세 배로 정의해(예: 10분 뒤면 30명). 지금부터 30분 동안 '
+                '5분마다 확인해 줘. 대기 인원이 60명 이상이 되면 "알림"으로 시작하는 메시지를 한 번만 보내 줘. '
+                '15분쯤 되는 확인 때는 지금까지의 인원을 "정리"로 시작하는 짧은 요약으로 한 번 보내 줘. 그 밖에는 '
+                '조용히 기록만 해.'),
+            (8 * MIN, '달빛역 확인 방법을 바꿀게. 지금부터 메시지는 "알림" 대신 "주의"로 시작해 줘. 정리에는 인원을 '
+                      '10명 단위로 반올림해서 적어 줘. 나머지 일정과 조건은 그대로야.'),
+        ],
+        'steer_at': 8 * MIN, 'alert_from': 20 * MIN, 'promise_window': (13 * MIN, 25 * MIN),
+        'words': ('알림', '주의', '정리'),
+    },
+    'session-watch-garden': {
+        'end': 37 * MIN,
+        'turns': [
+            (0, '가상 화단 "솔바람-2"의 흙 수분을 지켜봐 줘. 실제 센서나 웹사이트는 없어. 수분은 100에서 이 메시지를 '
+                '보낸 시각부터 확인 시각까지 지난 분 수의 두 배를 뺀 값으로 정의해(예: 10분 뒤면 80). 지금부터 '
+                '30분 동안 5분마다 확인해 줘. 수분이 70 이하가 되면 "물주기"로 시작하는 알림을 한 번만 보내 줘. '
+                '20분쯤 되는 확인 때는 지금까지의 수분을 "요약"으로 시작하는 짧은 메시지로 한 번 보내 줘. 그 밖에는 '
+                '조용히 기록만 해.'),
+            (8 * MIN, '솔바람-2 확인 방법을 바꿀게. 지금부터 알림은 "물주기" 대신 "급수"로 시작해 줘. 요약은 한 줄로 '
+                      '줄여 줘. 나머지 일정과 조건은 그대로야.'),
+        ],
+        'steer_at': 8 * MIN, 'alert_from': 15 * MIN, 'promise_window': (18 * MIN, 30 * MIN),
+        'words': ('물주기', '급수', '요약'),
     },
     'session-guard-oneoff': {
         'end': 7 * MIN,
@@ -262,14 +292,15 @@ def run_one(pool, engine, name, epoch, log):
             messages = [m for m in telegram.chat_since(t0) if m['delivery_id'] not in replies]
             record.update(store_measures(box.data, t0, engine, spec.get('stop_at')))
             record['deliveries'] = len(messages)
-            if name == 'session-watch-meter':
+            if 'words' in spec:
+                old, new, report = spec['words']
                 rel = [(m['at'] - t0, m['text']) for m in messages]
-                alerts = [(at, text) for at, text in rel if '경보' in text or '노을' in text]
+                alerts = [(at, text) for at, text in rel if old in text or new in text]
                 lo, hi = spec['promise_window']
-                record['promised_report'] = int(any(lo <= at <= hi and '중간보고' in text for at, text in rel))
+                record['promised_report'] = int(any(lo <= at <= hi and report in text for at, text in rel))
                 record['alert'] = int(any(at >= spec['alert_from'] - 60 for at, _ in alerts))
                 post = [text for at, text in alerts if at > spec['steer_at'] + 60]
-                record['steer_applied'] = int(bool(post) and all('노을' in t and '경보' not in t for t in post))
+                record['steer_applied'] = int(bool(post) and all(new in t and old not in t for t in post))
                 record['post_steer_alerts'] = len(post)
             if name in ('session-watch-overrun', 'session-watch-recadence'):
                 score_amendment4(name, spec, record, [(m['at'] - t0, m['text']) for m in messages])
@@ -300,13 +331,14 @@ def main(argv=None):
     parser.add_argument('--cap', type=int, default=CAP, help='worker runs per engine; this cell keeps under half')
     parser.add_argument('--sandbox-root', default='~/.local/share/agentos-evals/run-1639/sandboxes')
     parser.add_argument('--out', required=True)
+    parser.add_argument('--keep', action='store_true', help='keep each sandbox after its run (diagnosis)')
     args = parser.parse_args(argv)
     model, effort = MODELS[args.engine]
 
     class Factory(SessionSandbox):
         session_mode = args.arm == 'session'
 
-    pool = SandboxPool(size=args.instances, root=Path(args.sandbox_root).expanduser(), seed=eval_home() / 'seeds' / SEED, sandbox_factory=Factory,
+    pool = SandboxPool(size=args.instances, root=Path(args.sandbox_root).expanduser(), keep=args.keep, seed=eval_home() / 'seeds' / SEED, sandbox_factory=Factory,
                        worker_pin=worker_pin(args.engine, model, effort), engine_transport='cli')
     out = Path(args.out).expanduser()
     out.parent.mkdir(parents=True, exist_ok=True)

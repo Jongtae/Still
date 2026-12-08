@@ -231,3 +231,30 @@ cadence ratio, alert and promised-report rates are not lower; and on scenario 5 
 two wakes at once, has no runs after the end, and its cadence-applied, steer-applied and alert rates are not lower.
 Fewer than 3 completed runs of scenario 4 or 5 in either arm makes the verdict insufficient. Rules 1-5 are
 unchanged.
+## Round 4b (pre-registration, written before any 4b run)
+
+Owner direction 2026-12-08: find and fix the lost deliveries after an in-place method change, add compaction, and
+measure again on Codex. Claude Code stays deferred (Amendment 1).
+
+**Changes under test (session arm only; the current arm is the same product path as round 4):**
+1. A general fix for the cause found by a diagnostic session run kept for inspection (`--keep`, its own sandbox root;
+   the diagnostic runs are not counted). The cause and the fix are recorded below before the 4b cells run.
+2. Compaction: engine-native auto-compaction where the engine offers it (Codex config, if its own docs show one),
+   plus a Still-side rotation for every engine: when the last kept turn of a session read at least 60,000 input
+   tokens, the next wake starts a fresh session seeded by the cold prompt (which Still builds from the line record,
+   the previous report and memory) and records `rotated`.
+
+**Scenarios.** The three round-4 scenarios plus two held-out watches written now, before any 4b run
+(`session-watch-queue`, `session-watch-garden`: same shape, fictional values derived from elapsed minutes, a method
+change at 8 minutes, a promised summary and one condition alert, each with its own keywords; see `drive.py`).
+All 4b runs are new epochs: **3 epochs** per scenario per arm.
+
+**Measures** as in round 4, per watch scenario and pooled over the three watch scenarios (mean of all watch runs).
+
+**Decision rule** (unchanged, applied to the pooled watch runs; each watch scenario is also reported): session mode is
+**preferred on codex** when uncached input tokens per wake fall >= 40 %, rows created fall >= 50 %, deliveries,
+promised-report rate and alert rate are not lower, steer applied is at least the current arm's, and every guard run
+holds; any miss with complete data is **rejected**; fewer than 3 completed runs of a scenario is **insufficient**.
+Final adoption still needs both engines.
+
+**Caps.** At most 250 Codex worker runs for round 4b (both arms). Any usage-limit message stops the round.
