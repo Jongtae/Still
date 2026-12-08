@@ -33,17 +33,48 @@ class Rendering(unittest.TestCase):
         for hidden in (APPROVAL_EXACT_LABEL, APPROVAL_CONTENT_LABEL, '"PRICE"', 'broker.test', APPROVAL_MONEY_LINE):
             self.assertNotIn(hidden, text)
 
-    def test_a_field_left_unnamed_shows_the_exact_request(self):
+    def test_a_field_left_unnamed_is_counted_not_dumped(self):
+        # #1695: every described value checked out; the unnamed ones are counted, the receipt keeps them.
         text = self.notice(code_label('price=PRICE'))
         self.assertIn('price 69100', text)
-        # #945: the exact request sits under its one heading, not labelled twice.
-        self.assertIn(msg('notice.request_raw') + '\nPOST broker.test/v1/order', text)
-        self.assertIn('"KIND": "01"', text)
+        self.assertIn(msg('payment_autonomy.values_ok'), text)
+        self.assertIn(msg('payment_autonomy.values_others', count=3), text)
+        self.assertNotIn('"KIND"', text)
+        self.assertNotIn('broker.test', text)
+        for host in ('실제로 보낼 요청', '보낼 요청:', '[redacted]', '{"', '원문'):
+            self.assertNotIn(host, text)
+        self.assertEqual(self.notice(code_label('price=PRICE')), self.notice(code_label('price=PRICE')))
 
-    def test_a_label_without_fields_keeps_the_exact_request(self):
+    def test_a_value_that_does_not_check_out_keeps_the_exact_request_and_says_which(self):
+        for count in (1, 3):
+            text = payment_autonomy_notice({'action': 'code_run', 'label': code_label('price=NOPE; kind=NONE')},
+                                           count=count)
+            self.assertIn(msg('payment_autonomy.values_differ'), text)
+            self.assertNotIn(msg('payment_autonomy.values_ok'), text)
+            self.assertIn(msg('notice.request_raw') + '\nPOST broker.test/v1/order', text)
+            self.assertIn('"PRICE": "69100"', text)
+
+    def test_a_label_without_fields_keeps_the_exact_request_when_nothing_can_be_checked(self):
         text = self.notice(code_label(''))
         self.assertIn(NOTE, text)
+        self.assertIn(msg('payment_autonomy.values_unchecked'), text)
         self.assertIn('"PRICE": "69100"', text)
+
+    def test_a_label_without_fields_drops_the_request_when_its_numbers_match(self):
+        label = f'Sell 1 share at 69100.\n\n{APPROVAL_EXACT_LABEL} POST broker.test/v1/order\n{APPROVAL_CONTENT_LABEL} {BODY}'
+        text = self.notice(label)
+        self.assertNotIn('"PRICE"', text)
+        self.assertNotIn(msg('notice.request_raw'), text)
+        self.assertIn('69100', text)
+        # A number the request does not carry is said plainly and the request stays.
+        wrong = self.notice(label.replace('69100.', '70000.', 1))
+        self.assertIn('70000', wrong)
+        self.assertIn('"PRICE": "69100"', wrong)
+
+    def test_the_new_lines_exist_in_every_locale(self):
+        for key in ('values_ok', 'values_differ', 'values_unchecked', 'values_others'):
+            for locale in ('ko', 'en', 'ja', 'zh'):
+                self.assertTrue(msg(f'payment_autonomy.{key}', locale, count=1))
 
     def test_a_browser_step_label_is_shown_as_is(self):
         self.assertIn('Pay exact amount', self.notice('Pay exact amount', action='browser_click'))
