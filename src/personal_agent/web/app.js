@@ -448,6 +448,15 @@ function profileKeyFromLabel(label){const text=label.trim(),key=text.startsWith(
  const segments=key.split('.').map(segment=>segment.replace(/[\s\u0085\u001c-\u001f]+/g,'_').replace(/^_+|_+$/g,'')).filter(Boolean);
  return segments.length?PROFILE_PREFIX+segments.join('.'):'';}
 function profileTitle(key){return isProfileKey(key)?key.slice(PROFILE_PREFIX.length).split('.').map(segment=>segment.replace(/_/g,' ')).join(' · '):(key||t('기억 키 없음'));}
+// #1720: profile facts grouped by their key's first segment, largest group first; a query keeps
+// facts whose name or content contains it.
+function profileGroups(rows,query=''){const q=String(query||'').trim().toLowerCase(),groups=new Map();
+ for(const row of rows||[]){if(q&&!(profileTitle(row.memory_key)+' '+(row.content||'')).toLowerCase().includes(q))continue;
+  const key=isProfileKey(row.memory_key)?row.memory_key.slice(PROFILE_PREFIX.length).split('.')[0]:'';
+  if(!groups.has(key))groups.set(key,{key,label:key.replace(/_/g,' ')||t('기타'),rows:[]});groups.get(key).rows.push(row);}
+ return [...groups.values()].sort((a,b)=>b.rows.length-a.rows.length||a.label.localeCompare(b.label));}
+// Under its group a fact is named without the group's own name.
+function profileItemTitle(key){const parts=profileTitle(key).split(' · ');return parts.length>1?parts.slice(1).join(' · '):parts[0];}
 function normalizeEndpoint(value){return String(value||'').trim().replace(/\/+$/,'');}
 function modelDraftFingerprint(draft){return JSON.stringify([draft.provider,normalizeEndpoint(draft.endpoint),draft.model,draft.credential_revision]);}
 function createModelDraftGuard(){
@@ -719,7 +728,7 @@ Object.assign(I18N["ja"],{"{sites} 로그인 세션을 저장했습니다. AI가
 Object.assign(I18N["en"],{"Still에서 쓸 별도의 Apple ID를 만드세요.": "Create a separate Apple ID for Still.", "iMessage 시작 중…": "Starting iMessage…", "iMessage 연결 설정": "Set up iMessage", "iMessage 연결을 해제할까요? 다시 연결하려면 새 코드가 필요해요.": "Disconnect iMessage? You will need a new code to reconnect.", "iPhone에서 이 Mac의 메시지 앱에 로그인한 별도의 Apple ID로 이 코드를 보내세요.": "Text this code from your iPhone to the separate Apple ID signed in to Messages on this Mac.", "다시 시도": "Try again", "만료 시각 {time}": "Expires at {time}", "시스템 설정 → 개인정보 보호 및 보안 → 전체 디스크 접근 권한에서 Still을 실행한 앱을 허용하세요. 권한이 필요하면 위에 앱 이름이 표시돼요.": "In System Settings → Privacy & Security → Full Disk Access, allow the app that launched Still. Its name appears above when permission is needed.", "시스템 설정 → 개인정보 보호 및 보안 → 전체 디스크 접근 권한에서 {app}을(를) 허용한 뒤 다시 시도하세요.": "Allow {app} in System Settings → Privacy & Security → Full Disk Access, then try again.", "연결 코드 대기 중": "Waiting for pairing code", "연결 코드 받기": "Get pairing code", "이 Mac의 메시지 앱에 그 Apple ID로 로그인하세요.": "Sign in to Messages on this Mac with that Apple ID.", "코드 취소": "Cancel code", "회사에서 이 iMessage 연결을 승인했을 때만 켜세요. 끄면 회사 모드에서 iMessage를 멈춰요.": "Turn this on only if your company approved this iMessage connection. When off, iMessage pauses in work mode."});
 Object.assign(I18N["zh-CN"],{"Still에서 쓸 별도의 Apple ID를 만드세요.": "为 Still 创建单独的 Apple ID。", "iMessage 시작 중…": "正在启动 iMessage…", "iMessage 연결 설정": "设置 iMessage 连接", "iMessage 연결을 해제할까요? 다시 연결하려면 새 코드가 필요해요.": "要断开 iMessage 吗？重新连接需要新的配对码。", "iPhone에서 이 Mac의 메시지 앱에 로그인한 별도의 Apple ID로 이 코드를 보내세요.": "用你的 iPhone 把此代码发给这台 Mac 上“信息”所登录的独立 Apple ID。", "다시 시도": "重试", "만료 시각 {time}": "{time} 到期", "시스템 설정 → 개인정보 보호 및 보안 → 전체 디스크 접근 권한에서 Still을 실행한 앱을 허용하세요. 권한이 필요하면 위에 앱 이름이 표시돼요.": "在系统设置 → 隐私与安全性 → 完全磁盘访问权限中，允许启动 Still 的应用。需要授权时，上方会显示应用名称。", "시스템 설정 → 개인정보 보호 및 보안 → 전체 디스크 접근 권한에서 {app}을(를) 허용한 뒤 다시 시도하세요.": "在系统设置 → 隐私与安全性 → 完全磁盘访问权限中允许 {app}，然后重试。", "연결 코드 대기 중": "正在等待配对码", "연결 코드 받기": "获取配对码", "이 Mac의 메시지 앱에 그 Apple ID로 로그인하세요.": "用该 Apple ID 登录这台 Mac 上的“信息”。", "코드 취소": "取消配对码", "회사에서 이 iMessage 연결을 승인했을 때만 켜세요. 끄면 회사 모드에서 iMessage를 멈춰요.": "仅在公司批准此 iMessage 连接时开启。关闭后，iMessage 会在工作模式下暂停。"});
 Object.assign(I18N["ja"],{"Still에서 쓸 별도의 Apple ID를 만드세요.": "Still 用の Apple ID を別に作成してください。", "iMessage 시작 중…": "iMessage を起動中…", "iMessage 연결 설정": "iMessage の接続設定", "iMessage 연결을 해제할까요? 다시 연결하려면 새 코드가 필요해요.": "iMessage の接続を解除しますか？再接続には新しいコードが必要です。", "iPhone에서 이 Mac의 메시지 앱에 로그인한 별도의 Apple ID로 이 코드를 보내세요.": "iPhone から、この Mac のメッセージにサインインしている別の Apple ID 宛てに、このコードを送信してください。", "다시 시도": "再試行", "만료 시각 {time}": "有効期限 {time}", "시스템 설정 → 개인정보 보호 및 보안 → 전체 디스크 접근 권한에서 Still을 실행한 앱을 허용하세요. 권한이 필요하면 위에 앱 이름이 표시돼요.": "システム設定 → プライバシーとセキュリティ → フルディスクアクセスで、Still を起動したアプリを許可してください。許可が必要なときは上にアプリ名が表示されます。", "시스템 설정 → 개인정보 보호 및 보안 → 전체 디스크 접근 권한에서 {app}을(를) 허용한 뒤 다시 시도하세요.": "システム設定 → プライバシーとセキュリティ → フルディスクアクセスで {app} を許可してから、もう一度お試しください。", "연결 코드 대기 중": "接続コードを待機中", "연결 코드 받기": "接続コードを取得", "이 Mac의 메시지 앱에 그 Apple ID로 로그인하세요.": "この Mac のメッセージにその Apple ID でサインインしてください。", "코드 취소": "コードを取り消す", "회사에서 이 iMessage 연결을 승인했을 때만 켜세요. 끄면 회사 모드에서 iMessage를 멈춰요.": "会社がこの iMessage 接続を承認した場合だけオンにしてください。オフにすると、会社モード中は iMessage が停止します。"});
-if(typeof module!=='undefined'&&module.exports)module.exports={compactTurn,compactPreview,mergeMessageCatalog,profileKeyFromLabel,profileTitle,developerMode,typingBubble,provenanceView,informationUseView,dayKey,dayLabel,traceWindow,t,setLanguage,LANGUAGES,I18N,relationText,laterRelationText,continuityStep,decisionStep,decisionFacts,semanticTrace,formatTimeParts,parseInline,parseRichText,toolName,eventStatusText,eventTone,taskTone,outcomeTone,routeText,normalizeEndpoint,modelDraftFingerprint,createModelDraftGuard,isDiagnosticTask,statusText,taskOutcome,unverifiedAnswer,requestSource,workspaceSaveCandidates,modelPresetDraft,clearMobileDetailWhenEmpty,contextSharingWarning,settingsFeedbackId,rememberTaskDisclosures,restoreTaskDisclosures,isOpenRouterCompletion,parseOpenRouterFlow,shouldRenderWorkspaceDetail,shouldInvalidateWorkspaceDetailForDeletion,workspaceResultSummary,shouldRefreshSelectedTask,refreshSelectedTaskDetail,mergeTaskProgress,itemRoute,itemHref,itemLabel,retainedLinks,memoryCandidateApprovalMatches,memoryCandidateStep,memoryCandidateDecisionBody,memoryCandidateReloadNeeded,memoryCandidateSource};
+if(typeof module!=='undefined'&&module.exports)module.exports={profileGroups,profileItemTitle,compactTurn,compactPreview,mergeMessageCatalog,profileKeyFromLabel,profileTitle,developerMode,typingBubble,provenanceView,informationUseView,dayKey,dayLabel,traceWindow,t,setLanguage,LANGUAGES,I18N,relationText,laterRelationText,continuityStep,decisionStep,decisionFacts,semanticTrace,formatTimeParts,parseInline,parseRichText,toolName,eventStatusText,eventTone,taskTone,outcomeTone,routeText,normalizeEndpoint,modelDraftFingerprint,createModelDraftGuard,isDiagnosticTask,statusText,taskOutcome,unverifiedAnswer,requestSource,workspaceSaveCandidates,modelPresetDraft,clearMobileDetailWhenEmpty,contextSharingWarning,settingsFeedbackId,rememberTaskDisclosures,restoreTaskDisclosures,isOpenRouterCompletion,parseOpenRouterFlow,shouldRenderWorkspaceDetail,shouldInvalidateWorkspaceDetailForDeletion,workspaceResultSummary,shouldRefreshSelectedTask,refreshSelectedTaskDetail,mergeTaskProgress,itemRoute,itemHref,itemLabel,retainedLinks,memoryCandidateApprovalMatches,memoryCandidateStep,memoryCandidateDecisionBody,memoryCandidateReloadNeeded,memoryCandidateSource};
 
 if(typeof document!=='undefined'){
 const $=id=>document.getElementById(id);
@@ -739,7 +748,7 @@ let activeView='tasks',activeSettings='ai',activeTaskTab='recent',activeItem=nul
 const taskDetailInflight=new Map();
 let itemState=null,itemDeletePending=false,savedMemory=null,savedMemoryFingerprint='',savedMemoryLoadSequence=0;
 let memoryCandidateRows=null,memoryCandidateReview=null,memoryCandidateLoadSequence=0,memoryCandidateObservedCount=null;
-let ownerProfile=null,ownerProfileLoadSequence=0,ownerProfileEdit=null,ownerProfileDeletePending=null;
+let ownerProfile=null,ownerProfileLoadSequence=0,ownerProfileEdit=null,ownerProfileDeletePending=null,ownerProfileQuery='';const ownerProfileOpenGroups=new Set();
 const workspaceResultSummaries=new Map();
 const expandedTaskEvents=new Set();
 const taskDisclosureState=new Map();
@@ -1971,8 +1980,17 @@ function profileEditRow(row){const box=element('div',undefined,'settings-row'),m
  form.append(label,buttons);form.onsubmit=event=>{event.preventDefault();return busy(save,()=>saveOwnerProfile(row.memory_key,area.value,()=>{ownerProfileEdit=null;}));};main.append(form);box.append(main,element('span',t('프로필'),'settings-state neutral'));return box;}
 // #220: a fact with a last day says so; the server's ``ended`` (owner zone) marks one the AI no longer reads.
 function profileUntil(row){if(!row.valid_until)return '';let date=row.valid_until;try{date=new Intl.DateTimeFormat(LOCALES[currentLanguage],{year:'numeric',month:'long',day:'numeric',timeZone:'UTC'}).format(new Date(row.valid_until+'T00:00:00Z'));}catch{}return ' · '+(row.ended?t('{date}에 끝남',{date}):t('{date}까지',{date}));}
-function renderOwnerProfile(){const list=$('owner-profile-list');if(!list||!ownerProfile)return;const fingerprint=JSON.stringify([ownerProfile,ownerProfileEdit,ownerProfileDeletePending,currentLanguage]);if(list.dataset.state===fingerprint)return;list.dataset.state=fingerprint;const focusKey=rememberFocus(list);list.replaceChildren();
- for(const row of ownerProfile){if(ownerProfileEdit===row.id){list.append(profileEditRow(row));continue;}
+function renderOwnerProfileSearch(list){if(!list.parentNode?.insertBefore||$('owner-profile-search'))return;
+ const label=element('label',undefined,'profile-search'),input=element('input');input.id='owner-profile-search';input.type='search';input.autocomplete='off';input.spellcheck=false;input.placeholder=t('프로필 검색');input.setAttribute('aria-label',t('프로필 검색'));
+ input.oninput=()=>{ownerProfileQuery=input.value;renderOwnerProfile();};label.append(input);list.parentNode.insertBefore(label,list);}
+function renderOwnerProfile(){const list=$('owner-profile-list');if(!list||!ownerProfile)return;renderOwnerProfileSearch(list);const fingerprint=JSON.stringify([ownerProfile,ownerProfileEdit,ownerProfileDeletePending,ownerProfileQuery,currentLanguage]);if(list.dataset.state===fingerprint)return;list.dataset.state=fingerprint;const focusKey=rememberFocus(list);list.replaceChildren();
+ // #1720: one folded section per group; editing, deleting or searching opens the section it touches.
+ const searching=Boolean(ownerProfileQuery.trim());
+ for(const group of profileGroups(ownerProfile,ownerProfileQuery)){const box=element('details',undefined,'profile-group');box.dataset.group=group.key;
+  box.open=searching||ownerProfileOpenGroups.has(group.key)||group.rows.some(row=>row.id===ownerProfileEdit||row.id===ownerProfileDeletePending);
+  box.ontoggle=()=>{if(searching)return;if(box.open)ownerProfileOpenGroups.add(group.key);else ownerProfileOpenGroups.delete(group.key);};
+  const summary=element('summary');summary.dataset.focusKey='profile-group:'+group.key;summary.append(element('span',group.label,'profile-group-label'),element('span',String(group.rows.length),'profile-group-count'));box.append(summary);list.append(box);
+ for(const row of group.rows){if(ownerProfileEdit===row.id){box.append(profileEditRow(row));continue;}
   const pending=ownerProfileDeletePending===row.id,actions=[];
   const edit=settingsAction(t('수정'),()=>{ownerProfileEdit=row.id;ownerProfileDeletePending=null;renderOwnerProfile();$('owner-profile-list').querySelector('[data-focus-key="profile-content:'+row.id+'"]')?.focus();});edit.dataset.focusKey='profile-edit:'+row.id;actions.push(edit);
   if(pending){actions.push(element('span',t('이 프로필 항목을 지웁니다. 되돌릴 수 없습니다.'),'confirm-text'));const cancel=settingsAction(t('취소'),()=>{ownerProfileDeletePending=null;renderOwnerProfile();$('owner-profile-list').querySelector('[data-focus-key="profile-delete:'+row.id+'"]')?.focus();});cancel.dataset.focusKey='profile-cancel:'+row.id;actions.push(cancel);}
@@ -1980,7 +1998,8 @@ function renderOwnerProfile(){const list=$('owner-profile-list');if(!list||!owne
    return busy(event.currentTarget,async()=>{try{const deleted=await api('/api/personal-space/memories/'+encodeURIComponent(row.id),undefined,'DELETE');if(deleted&&deleted.deleted===false)throw new Error(t('이 기록은 이미 지워졌거나 바뀌었습니다.'));ownerProfileDeletePending=null;setFeedback('owner-profile-feedback',t('지웠습니다.'));await loadOwnerProfile();if(savedMemory)void loadSavedMemory();await refresh();}catch(error){ownerProfileDeletePending=null;renderOwnerProfile();setError('owner-profile-feedback',error);}});},'destructive'+(pending?' confirm':''));remove.dataset.focusKey='profile-delete:'+row.id;actions.push(remove);
   actions.push(itemLink('memory',row.id,t('열기'),'button-link settings-row-action'));
   const technical=settingsDisclosure(t('기술 정보'),[t('키: {key}',{key:row.memory_key})]);technical.children[1].setAttribute('translate','no');
-  list.append(settingsRow(profileTitle(row.memory_key),String(row.content||'')+profileUntil(row)+memoryOriginLabel(row)+memoryBasisLabel(row)+' · '+t('{time} 저장',{time:formatTimeParts(row.created).relative}),t('프로필'),'neutral',actions,technical));}
+  box.append(settingsRow(profileItemTitle(row.memory_key),String(row.content||'')+profileUntil(row)+memoryOriginLabel(row)+memoryBasisLabel(row)+' · '+t('{time} 저장',{time:formatTimeParts(row.created).relative}),'','neutral',actions,technical));}}
+ if(ownerProfile.length&&searching&&!list.children.length)list.append(element('p',t('"{query}"와 맞는 프로필 항목이 없습니다.',{query:ownerProfileQuery.trim()}),'settings-empty'));
  if(!ownerProfile.length)list.append(element('p',t('아직 프로필 항목이 없습니다. 대화에서 알러지나 취향을 말하거나 아래에서 직접 추가하면 나타납니다.'),'settings-empty'));
  restoreFocus(list,focusKey);}
 
@@ -2900,3 +2919,9 @@ Object.assign(I18N["en"],{"한 줄로 접기": "Fold to one line"});
 Object.assign(I18N["zh-CN"],{"한 줄로 접기": "折叠为一行"});
 // #1713 recent cards
 Object.assign(I18N["ja"],{"한 줄로 접기": "1行に折りたたむ"});
+// #1720 profile groups
+Object.assign(I18N["en"],{"기타": "Other", "프로필 검색": "Search profile", "\"{query}\"와 맞는 프로필 항목이 없습니다.": "No profile facts match \"{query}\"."});
+// #1720 profile groups
+Object.assign(I18N["zh-CN"],{"기타": "其他", "프로필 검색": "搜索资料", "\"{query}\"와 맞는 프로필 항목이 없습니다.": "没有与“{query}”匹配的资料项。"});
+// #1720 profile groups
+Object.assign(I18N["ja"],{"기타": "その他", "프로필 검색": "プロフィールを検索", "\"{query}\"와 맞는 프로필 항목이 없습니다.": "「{query}」に一致するプロフィール項目はありません。"});
