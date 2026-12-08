@@ -6731,6 +6731,30 @@
   "ja": "実際に送るリクエスト",
   "zh": "实际要发送的请求"
  },
+ "payment_autonomy.values_ok": {
+  "ko": "✅ 위 값은 실제 요청과 같은 것을 확인했어요. 요청 전체는 이 작업의 기록에 남아 있어요.",
+  "en": "✅ The values above match the actual request. The full request is kept in this Work's record.",
+  "ja": "✅ 上の値は実際のリクエストと同じことを確認しました。リクエスト全体はこの作業の記録に残っています。",
+  "zh": "✅ 已确认以上数值与实际请求一致。完整请求保存在这项工作的记录中。"
+ },
+ "payment_autonomy.values_others": {
+  "ko": "설명에 없던 항목 {count}개는 이 작업의 기록에서 볼 수 있어요.",
+  "en": "{count} items the description did not mention are in this Work's record.",
+  "ja": "説明になかった項目{count}件は、この作業の記録で確認できます。",
+  "zh": "描述中未提及的 {count} 个项目可在这项工作的记录中查看。"
+ },
+ "payment_autonomy.values_differ": {
+  "ko": "⚠️ 설명한 값 중 실제 요청에서 찾지 못한 것이 있어요. 실제로 나간 요청은 아래와 같아요.",
+  "en": "⚠️ Some described values are not in the actual request. The request that went out is below.",
+  "ja": "⚠️ 説明した値のうち、実際のリクエストに見つからないものがあります。実際に送られたリクエストは下のとおりです。",
+  "zh": "⚠️ 描述的数值中有些在实际请求中找不到。实际发出的请求如下。"
+ },
+ "payment_autonomy.values_unchecked": {
+  "ko": "설명한 값을 실제 요청과 맞춰 볼 수는 없었어요. 실제로 나간 요청은 아래와 같아요.",
+  "en": "The described values could not be matched against the actual request. The request that went out is below.",
+  "ja": "説明した値を実際のリクエストと照合できませんでした。実際に送られたリクエストは下のとおりです。",
+  "zh": "无法将描述的数值与实际请求核对。实际发出的请求如下。"
+ },
  "first_run.access_prompt": {
   "ko": "비밀번호를 정할까요? [y/N]",
   "en": "Set a password? [y/N]",

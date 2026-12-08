@@ -16,3 +16,16 @@ Pass:
 2. Rows where a described value does not check out, or nothing could be checked: the exact request is still in
    the notice (reachable) and the notice says plainly that a value differs / could not be checked.
 3. Receipt label and evidence unchanged (unit tests); no stored secret value in any notice.
+
+## Result (after patch, 2026-12-08)
+
+64 rows classified from the labels: 33 all values check out, 31 not (24 legacy labels with a summary number
+the request lacks or no checkable number, 7 with a described value not found).
+- ok rows: 0 of 33 leak at count 1 and at the recorded count (was 58 of 64 leaking before, any class).
+- mismatch rows: 31 of 31 keep the exact request in the notice, 0 not saying plainly that a value differs or
+  could not be checked.
+- Stored notices (136) are history and are not rewritten (baseline shape: 53 `실제로 보낼 요청`, 49 `[redacted]`,
+  49 `{"`, 42 hex12, 39 `원문`).
+Verdict: PASS on all three criteria (criterion 3 by unit tests, including the receipt of a checked code run).
+Limitation: when the description does not name fields the request carries, the notice counts them and the
+receipt keeps them; the raw request is no longer printed in that case.

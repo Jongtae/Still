@@ -332,6 +332,40 @@ def request_prompt_parts(label):
     return title,summary,rest,check,exact
 
 
+def _autonomy_request_text(label):
+    """The request half of the after-the-fact autonomy notice, in the owner's words (#1695).
+
+    The clear-signing split of ``request_prompt_parts``: when every value the description names checks
+    out against the exact request, the notice says so and the request's own text stays in the receipt
+    (never JSON or broker field names in the owner's conversation).  When a described value does not
+    check out, or nothing in the description could be checked, the exact request stays in the notice
+    under a line that says plainly which.  The receipt and its evidence are unchanged.
+    """
+    from .code_run import APPROVAL_FIELDS_LABEL, APPROVAL_FIELDS_UNLABELED, APPROVAL_MONEY_LINE
+    unlabeled_head=APPROVAL_FIELDS_UNLABELED.split('{')[0]
+    _title,summary,rest,check,exact=request_prompt_parts(label)
+    note,exact_all=split_approval_preview(label)
+    exact=exact or exact_all
+    fields_block=note.partition(f'\n\n{APPROVAL_FIELDS_LABEL}\n')[2]
+    if fields_block:
+        lines=[line for line in fields_block.split('\n') if line.strip()]
+        differs=any(line.startswith('⚠️') for line in lines)
+        # ``rest`` already carries the labelled value lines; the check lines are replaced by the verdict.
+        body=[summary,*[line for line in rest if line!=APPROVAL_MONEY_LINE and not line.startswith(('✅','⚠️',unlabeled_head))]]
+        verdict=msg('payment_autonomy.values_differ' if differs else 'payment_autonomy.values_ok')
+        # Items the description did not name are said plainly (a count); the receipt keeps them.
+        others=next((re.search(r'\d+',line) for line in lines if line.startswith(unlabeled_head)),None)
+        if others and not differs:verdict+='\n'+msg('payment_autonomy.values_others',count=others.group())
+    else:
+        # A summary number the request lacks (a second line in ``check``) counts as a difference.
+        differs=not check.startswith('✅') or '\n' in check
+        body=[summary,*rest]
+        verdict=check or msg('payment_autonomy.values_unchecked')
+    parts=['\n'.join(line for line in body if line).strip(),verdict]
+    if differs and exact:parts.append(f"{msg('notice.request_raw')}\n{exact}")
+    return '\n\n'.join(part for part in parts if part)
+
+
 def payment_autonomy_notice(authorization, count=1):
     """The owner's notice for one action the payment mode allowed (#777).
 
@@ -344,10 +378,7 @@ def payment_autonomy_notice(authorization, count=1):
     from .quickstart_store import REQUEST_APPROVAL_ACTIONS
     label=authorization['label']
     if authorization.get('action') in REQUEST_APPROVAL_ACTIONS:
-        _title,summary,rest,check,exact=request_prompt_parts(label)
-        parts=[part for part in ('\n'.join([summary,*rest]).strip(),check) if part]
-        if exact:parts.append(f"{msg('notice.request_raw')}\n{exact}")
-        label='\n\n'.join(parts) or label
+        label=_autonomy_request_text(label) or label
     if count>1:return msg('payment_autonomy.status',count=count,label=label)
     return msg('payment_autonomy.notice',label=label)
 

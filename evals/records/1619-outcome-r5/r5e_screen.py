@@ -23,25 +23,31 @@ def leaks(text):
 
 def main(path):
     db = sqlite3.connect(f'file:{path}?mode=ro&immutable=1', uri=True)
-    rows = [json.loads(r[0]) for r in db.execute("select detail from tool_events where tool='payment_autonomy'")]
+    events = db.execute("select job_id, detail from tool_events where tool='payment_autonomy'").fetchall()
+    per_job = collections.Counter(r[0] for r in events)
     out = collections.Counter()
-    for d in rows:
-        auth = d['evidence']
+    for job_id, detail in events:
+        auth = json.loads(detail)['evidence']
         label = auth['label']
-        _t, _s, rest, _c, exact = request_prompt_parts(label)
-        mismatch = bool(exact)
+        _t, _s, _r, check, _e = request_prompt_parts(label)
+        note, _, exact = label.partition('\n\n보낼 요청: ')
+        if '확인한 값:' in note:
+            ok = '⚠️' not in note.partition('확인한 값:')[2]
+        else:
+            ok = check.startswith('✅') and '\n' not in check
         out['rows'] += 1
-        out['mismatch_rows'] += mismatch
-        counts = {1: 1, 'recorded': 2}
-        for tag, n in counts.items():
+        out['ok_rows' if ok else 'mismatch_rows'] += 1
+        for tag, n in {'1': 1, 'recorded': per_job[job_id]}.items():
             text = payment_autonomy_notice(auth, count=n)
             found = leaks(text)
-            if found and not mismatch:
+            if ok and found:
                 out[f'leak_ok_value:{tag}'] += 1
-            if found and mismatch:
-                out[f'leak_mismatch:{tag}'] += 1
-            if mismatch and exact not in text:
+                for f in found:
+                    out[f'  marker:{f}'] += 1
+            if not ok and exact and exact not in text:
                 out[f'mismatch_exact_unreachable:{tag}'] += 1
+            if not ok and not any(w in text for w in ('⚠️', '맞춰 볼 수는 없었어요', '요청에는 없는 참고')):
+                out[f'mismatch_not_said:{tag}'] += 1
     for k, v in sorted(out.items()):
         print(k, v)
     texts = [r[0] for r in db.execute(
