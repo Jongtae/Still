@@ -2119,14 +2119,21 @@ class Preparations:
         rootless = [row for row in rows if not row.get('root_id') and row.get('line_id')]
         line_ids = {row['line_id'] for row in rootless}
         if line_ids:
-            by_line = {}
+            # A line's root-less rows (its account, rows the AI set up) are listed under the one root that has
+            # active work on the line.  With two or more, they belong to none of them and are listed on their own,
+            # so stopping one command never names, or cancels, work the line's other command still uses.  With
+            # none active, the newest root the line had.
+            by_line, active = {}, {}
             with (self.store.db() if db is None else nullcontext(db)) as db:
                 for candidate in db.execute(
-                    f"SELECT line_id,root_id FROM preparations WHERE line_id IN ({','.join('?' * len(line_ids))}) "
-                    f"AND root_id IS NOT NULL ORDER BY state IN ({','.join('?' * len(ACTIVE_STATES))}) DESC, "
-                    'updated_at DESC,id DESC', (*line_ids, *ACTIVE_STATES),
+                    f"SELECT line_id,root_id,state IN ({','.join('?' * len(ACTIVE_STATES))}) AS live FROM preparations "
+                    f"WHERE line_id IN ({','.join('?' * len(line_ids))}) AND root_id IS NOT NULL "
+                    'ORDER BY live DESC, updated_at DESC,id DESC', (*ACTIVE_STATES, *line_ids),
                 ):
                     by_line.setdefault(candidate['line_id'], candidate['root_id'])
+                    if candidate['live']:
+                        active.setdefault(candidate['line_id'], set()).add(candidate['root_id'])
+            by_line = {line: root for line, root in by_line.items() if len(active.get(line, ())) <= 1}
             roots.update((row['id'], by_line[row['line_id']]) for row in rootless if row['line_id'] in by_line)
         return roots
 

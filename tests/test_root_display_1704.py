@@ -12,6 +12,7 @@ import pytest
 from personal_agent import owner_roots
 from personal_agent import preparations as prep
 from personal_agent.information_use import render_korean, work_information_use
+from personal_agent.messages import msg
 from test_commanded_standing_1678 import COMMAND, judges
 from test_condition_check_orders_1194 import switch
 from test_condition_checks_972 import case, current  # noqa: F401 - fixture
@@ -60,7 +61,7 @@ def test_a_command_and_its_periodic_account_are_one_group(case):
     group = roots[row['root_id']]
     assert set(group['rows']) == {row['id'], account['id']}
     assert group['kind'] == owner_roots.KIND_COMMAND and group['stands'] and group['stoppable']
-    assert group['name']
+    assert group['name'] == COMMAND  # the owner's own typed words
 
 
 def test_a_row_with_no_root_is_still_shown_on_its_own(case):
@@ -88,7 +89,35 @@ def test_the_row_label_names_the_root(case):
     _, row = commanded(c)
     _, _, roots = status(c)
     label = c.service.settings_orchestrator._preparation_label(c.preps.get(row['id']))
-    assert roots[row['root_id']]['name'] in label
+    assert roots[row['root_id']]['name'] == COMMAND
+    assert msg('owner_roots.display_under', name=COMMAND) in label
+
+
+SECRET = 'sk-proj-AbCdEf0123456789AbCdEf0123'
+
+
+def test_a_root_name_is_redacted_everywhere_the_owner_reads_it(case):
+    c = case
+    judges(c, request=False, commanded=True)
+    line = open_line(c, 'Secret line')
+    row = follow_up(c, owner(c, f'Sell with key {SECRET} after hours', 'secret'), line)
+    _, _, roots = status(c)
+    names = [roots[row['root_id']]['name'],
+             c.service.settings_orchestrator._preparation_label(c.preps.get(row['id']))]
+    audit = work_information_use(c.store, run_of(c, row)['id'], c.service._redact_known_secrets)
+    names += [audit['root']['name'], render_korean(audit)]
+    for text in names:
+        assert SECRET not in text and 'Sell with key' in text
+
+
+def test_an_accepted_row_root_is_named_by_the_row_title(case):
+    c = case
+    row = c.preps.create(kind=prep.KIND_PREPARE, goal='Morning briefing goal', due_at=c.clock[0] + 120, timezone='UTC',
+                         recurrence=None, channel='web', created_from=c.owner, state=prep.STATE_SCHEDULED,
+                         accepted_by=prep.ACCEPTED_OWNER_BUTTON, title='Morning briefing')
+    assert row['root_id']
+    _, _, roots = status(c)
+    assert roots[row['root_id']]['name'] == 'Morning briefing'
 
 
 # --- the root stop ----------------------------------------------------------------------------------------------
@@ -167,8 +196,8 @@ def test_information_use_names_the_root_of_a_scheduled_run(case):
     _, _, roots = status(c)
     assert audit['root']['id'] == row['root_id']
     assert audit['root']['kind'] == owner_roots.KIND_COMMAND
-    assert audit['root']['name'] == roots[row['root_id']]['name']
-    assert audit['root']['name'] in render_korean(audit)
+    assert audit['root']['name'] == roots[row['root_id']]['name'] == COMMAND
+    assert msg('owner_roots.display_information_use', name=COMMAND) in render_korean(audit)
 
 
 def test_information_use_says_a_run_has_no_root(case):
@@ -176,7 +205,7 @@ def test_information_use_says_a_run_has_no_root(case):
     run = run_of(c, still_row(c))
     audit = work_information_use(c.store, run['id'])
     assert 'root' in audit and audit['root'] is None
-    assert render_korean(audit)
+    assert msg('owner_roots.display_information_use_none') in render_korean(audit)
 
 
 def test_an_owner_typed_work_has_no_root_entry(case):
@@ -263,15 +292,17 @@ def test_stopping_one_command_leaves_a_shared_line_row_to_the_other(case):
     account = account_for(c, line)
     second = follow_up(c, owner(c, COMMAND, 'second command'), line, offer='Second watch', goal='Second watch goal')
     assert second['root_id'] and second['root_id'] != first['root_id']
-    _, rows, _ = status(c)
-    listed = rows[account['id']]['root_id']
-    stopped, kept = (first, second) if listed == first['root_id'] else (second, first)
-    assert listed == stopped['root_id']
-    c.service.stop_owner_root({'id': listed})
-    assert c.preps.get(stopped['id'])['state'] == prep.STATE_CANCELLED
-    # The account is listed under the stopped command, but the line's other command still runs there.
+    _, rows, roots = status(c)
+    # The line's account serves both commands, so it is listed on its own, not under either.
+    assert rows[account['id']]['root_id'] is None
+    assert all(account['id'] not in group['rows'] for group in roots.values())
+    c.service.stop_owner_root({'id': first['root_id']})
+    assert c.preps.get(first['id'])['state'] == prep.STATE_CANCELLED
     assert c.preps.get(account['id'])['state'] in prep.ACTIVE_STATES
-    assert c.preps.get(kept['id'])['state'] in prep.ACTIVE_STATES
+    assert c.preps.get(second['id'])['state'] in prep.ACTIVE_STATES
+    # With one command left on the line, the account is listed under it again.
+    _, rows, _ = status(c)
+    assert rows[account['id']]['root_id'] == second['root_id']
 
 
 def test_information_use_of_a_listed_rootless_run_does_not_claim_a_root(case):
@@ -314,7 +345,7 @@ def test_information_use_names_the_delegation_a_rootless_run_paid_under(case):
     assert audit['root'] is None  # the schedule has no root of its own
     assert [root['id'] for root in audit['acted_under']] == [delegation]
     assert audit['acted_under'][0]['name'] == 'Weekly groceries'
-    assert 'Weekly groceries' in render_korean(audit)
+    assert msg('owner_roots.display_information_use_acted', name='Weekly groceries') in render_korean(audit)
 
 
 def test_information_use_of_a_run_that_did_not_pay_names_no_acting_root(case):

@@ -264,7 +264,8 @@ the payment gate are unchanged.
 
 - **Grouping.** `Preparations.display_roots` gives the root each listed row is shown under: its own `root_id`, or,
   for a row with none but a line (the line account, a daily-plan or resume row for the line, a root-less piece),
-  the root of a row of the same line that has one, active rows first, then the newest. The Kubernetes
+  the root of the line's active work. When two or more roots have active work on the line, such a row serves all
+  of them and is listed on its own. When none does, it is listed under the newest root the line had. The Kubernetes
   `ownerReferences` shape: a dependent names one owner, and the list is drawn from it. The grouping only places
   a row in the list. It gives a root-less row no authority: the gate still reads the row's own `root_id`.
 - **Scheduled-work list.** `preparations_status` adds each row's display `root_id` and a `roots` list (name,
