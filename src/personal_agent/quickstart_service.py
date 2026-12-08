@@ -357,8 +357,9 @@ def _autonomy_request_text(label):
         others=next((re.search(r'\d+',line) for line in lines if line.startswith(unlabeled_head)),None)
         if others and not differs:verdict+='\n'+msg('payment_autonomy.values_others',count=others.group())
     else:
-        # A summary number the request lacks (a second line in ``check``) counts as a difference.
-        differs=not check.startswith('✅') or '\n' in check
+        # Numbers alone never tie a description to a side, symbol or recipient, so without labelled
+        # fields (each checked against a named request field) the exact request always stays.
+        differs=True
         body=[summary,*rest]
         verdict=check or msg('payment_autonomy.values_unchecked')
     parts=['\n'.join(line for line in body if line).strip(),verdict]

@@ -60,16 +60,16 @@ class Rendering(unittest.TestCase):
         self.assertIn(msg('payment_autonomy.values_unchecked'), text)
         self.assertIn('"PRICE": "69100"', text)
 
-    def test_a_label_without_fields_drops_the_request_when_its_numbers_match(self):
-        label = f'Sell 1 share at 69100.\n\n{APPROVAL_EXACT_LABEL} POST broker.test/v1/order\n{APPROVAL_CONTENT_LABEL} {BODY}'
+    def test_a_label_without_fields_keeps_the_request_even_when_its_numbers_match(self):
+        # Numbers match but the side/symbol differ: the owner must still see what ran.
+        body = '{"side":"BUY","qty":"1","price":"69100","symbol":"OTHER"}'
+        label = f'Sell 1 share at 69100.\n\n{APPROVAL_EXACT_LABEL} POST broker.test/v1/order\n{APPROVAL_CONTENT_LABEL} {body}'
         text = self.notice(label)
-        self.assertNotIn('"PRICE"', text)
-        self.assertNotIn(msg('notice.request_raw'), text)
-        self.assertIn('69100', text)
-        # A number the request does not carry is said plainly and the request stays.
+        self.assertIn(msg('notice.request_raw') + '\nPOST broker.test/v1/order', text)
+        self.assertIn('"side":"BUY"', text)
         wrong = self.notice(label.replace('69100.', '70000.', 1))
         self.assertIn('70000', wrong)
-        self.assertIn('"PRICE": "69100"', wrong)
+        self.assertIn('"side":"BUY"', wrong)
 
     def test_the_new_lines_exist_in_every_locale(self):
         for key in ('values_ok', 'values_differ', 'values_unchecked', 'values_others'):
