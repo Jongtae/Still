@@ -3095,126 +3095,26 @@ class AgentService:
     #: A stored profile value this build does not recognise (#616 review P3).
     UNRECOGNISED_PROFILE = 'unrecognised'
 
-    def subscription_execution_profile(self):
-        """The CLI capability profile, read from its one declaration (#604).
+    @cached_property
+    def engine_setup(self):
+        """AI engine and model setup over this service's existing state (#21, #1646)."""
+        from .engine_setup import EngineSetup
+        return EngineSetup(self)
 
-        #616: on the host CLI route it is the owner-selected trust profile;
-        the strict-isolated choice also shows which CLI versions passed and
-        whether the current CLI, platform or paths no longer match them.
-        """
-        if self.isolated_engine_adapter:
-            return profile_status(ReadOnlyAgentOSMcpTools.PROFILE)
-        selection=self.subscription_isolation()
-        if selection['profile']==self.UNRECOGNISED_PROFILE:
-            return {'profile':self.UNRECOGNISED_PROFILE,'mode':'bounded-agentos-mcp','trust':'unknown',
-                    'limitation':'the stored CLI profile is not recognised; CLI turns are refused until a profile is chosen',
-                    'tools':[],'unavailable':{},'selectable':list(HOST_CLI_PROFILES),'qualified':{},'requalify_needed':True}
-        status=profile_status(selection['profile'])
-        qualified={engine:{key:row.get(key) for key in ('version','platform','checked_at')}
-                   for engine,row in selection['qualified'].items() if isinstance(row,dict)}
-        cached=getattr(self.execution_adapter,'strict_cached_qualification',None)
-        if selection['profile']==STRICT_PROFILE and callable(cached):
-            engine=self.store.config('subscription_engine',{}).get('id','')
-            binary=self.subscription_engines.finder({'codex':'codex','claude-code':'claude'}.get(engine,''))
-            current=cached(engine,binary,self.store.root)
-            if current:
-                qualified[engine]={key:current.get(key) for key in ('version','platform','checked_at')}
-        status.update(selectable=list(HOST_CLI_PROFILES),qualified=qualified)
-        if selection['profile']==STRICT_PROFILE:
-            status['requalify_needed']=bool(self.strict_requalify_reasons())
-        return status
+    def subscription_execution_profile(self):
+        return self.engine_setup.subscription_execution_profile()
 
     def subscription_isolation(self):
-        """The owner's host-CLI profile choice (#616).
-
-        No choice means trusted-local (the #604 default).  A stored value this
-        build does not recognise fails closed: it is not read as trusted-local.
-        """
-        absent=object()
-        row=self.store.config('subscription_isolation',absent)
-        # Review N3: only an absent row is the default; a present row that is
-        # not a dict (even JSON null), lacks `profile` or names an unknown one
-        # fails closed.
-        if row is absent:profile=BOUNDED_PROFILE
-        elif isinstance(row,dict) and row.get('profile') in HOST_CLI_PROFILES:profile=row['profile']
-        else:profile=self.UNRECOGNISED_PROFILE
-        qualified=row.get('qualified') if isinstance(row,dict) and isinstance(row.get('qualified'),dict) else {}
-        return {'profile':profile,'qualified':qualified}
+        return self.engine_setup.subscription_isolation()
 
     def strict_requalify_reasons(self):
-        """Why the selected CLI's strict qualification no longer applies (no subprocess)."""
-        selection=self.subscription_isolation()
-        engine=self.store.config('subscription_engine',{}).get('id','')
-        record=selection['qualified'].get(engine)
-        binary=self.subscription_engines.finder({'codex':'codex','claude-code':'claude'}.get(engine,''))
-        cached=getattr(self.execution_adapter,'strict_cached_qualification',None)
-        if callable(cached) and cached(engine,binary,self.store.root):return []
-        if not isinstance(record,dict):return ['not-qualified']
-        check=getattr(self.execution_adapter,'strict_binding_mismatch',None)
-        if not callable(check):return []
-        return check(engine,record,self.store.root,binary)
+        return self.engine_setup.strict_requalify_reasons()
 
     def subscription_facade(self, engine=None):
-        """The facade class and constructor keywords of the selected host-CLI profile.
-
-        strict-isolated and an unrecognised stored value both yield the strict
-        facade. A valid strict selection is checked automatically for the
-        current binary; an unrecognised selection stays refused. Nothing falls back.
-        ``engine`` (#710) names the CLI a Work attempt runs on; by default the
-        selected Main AI CLI.
-        """
-        selection=self.subscription_isolation()
-        if selection['profile']==BOUNDED_PROFILE:
-            return AgentOSMcpTools,{}
-        if selection['profile']!=STRICT_PROFILE:
-            return StrictIsolatedAgentOSMcpTools,{'qualification':None,'qualification_allowed':False}
-        engine=engine or self.store.config('subscription_engine',{}).get('id','')
-        record=selection['qualified'].get(engine)
-        # A record from another platform (a moved data folder) qualifies nothing here.
-        usable=isinstance(record,dict) and record.get('platform')==sys.platform
-        return StrictIsolatedAgentOSMcpTools,{'qualification':record if usable else None}
+        return self.engine_setup.subscription_facade(engine)
 
     def select_subscription_isolation(self, body):
-        """Owner choice of the host-CLI trust profile (#616).
-
-        strict-isolated is saved only after a passing no-model qualification of
-        the selected CLI; on failure the previous profile stays in effect.
-        Choosing trusted-local is always an explicit owner action.  Neither
-        choice ever happens automatically.  The write is compare-and-set: a
-        qualification that finishes after another owner choice changed the
-        selection is not applied.
-        """
-        if not isinstance(body,dict) or body.get('profile') not in HOST_CLI_PROFILES:
-            raise ValueError(msg('quickstart_service.select_execution_profile'))
-        if self.isolated_engine_adapter:
-            raise ValueError(msg('quickstart_service.sidecar_profile'))
-        profile=body['profile']
-        if profile==BOUNDED_PROFILE:
-            with self.lock:
-                current=self.subscription_isolation()
-                self.store.put('subscription_isolation',{'profile':BOUNDED_PROFILE,'qualified':current['qualified']})
-            return {'profile':BOUNDED_PROFILE,'subscription_execution':self.subscription_execution_profile()}
-        with self.lock:
-            current=self.subscription_isolation()
-            engine=body.get('engine') or self.store.config('subscription_engine',{}).get('id','')
-        if engine not in ('codex','claude-code'):
-            raise ValueError(msg('quickstart_service.connect_engine_for_isolation'))
-        qualify=getattr(self.execution_adapter,'qualify_strict',None)
-        if not callable(qualify):
-            raise ValueError(msg('quickstart_service.isolation_unsupported'))
-        binary=self.subscription_engines.finder({'codex':'codex','claude-code':'claude'}[engine])
-        result=qualify(engine,binary=binary,store_root=self.store.root)
-        if not result.get('qualified'):
-            raise ValueError(msg('quickstart_service.isolation_failed', reason=result.get('reason') or 'unknown', profile=current['profile']))
-        record={'version':result['version'],'platform':sys.platform,'checked_at':time.time(),
-                'checks':[check['check'] for check in result['checks']],'binding':result.get('binding'),
-                'binary_sha256':result.get('binary_sha256'),'native_sha256':result.get('native_sha256'),
-                'disabled_features':result.get('disabled_features')}
-        with self.lock:
-            if self.subscription_isolation()!=current:
-                raise ValueError(msg('quickstart_service.profile_changed_during_check'))
-            self.store.put('subscription_isolation',{'profile':STRICT_PROFILE,'qualified':{**current['qualified'],engine:record}})
-        return {'profile':STRICT_PROFILE,'qualification':result,'subscription_execution':self.subscription_execution_profile()}
+        return self.engine_setup.select_subscription_isolation(body)
 
     def settings(self):
         main_ai=self.main_ai.status()
@@ -3695,171 +3595,35 @@ class AgentService:
             return False
 
     def subscription_engine_status(self):
-        connected=self.store.config('subscription_engine',{})
-        engines=[]
-        for engine in self.subscription_engines.available():
-            item=dict(engine);item['connected']=connected.get('id')==engine['id']
-            item['authentication']=connected.get('authentication','') if item['connected'] else ''
-            # Last observed login check (#571); never run on page entry.
-            item['login']=dict((self.store.config('engine_login',{}) or {}).get(engine['id']) or {'state':'unchecked'})
-            # The isolated sidecar owns its own CLI login; host state would mislead.
-            if self.isolated_engine_adapter:item['login']={'state':'sidecar'}
-            if engine['id']=='claude-code':item['credential']=bool(self.store.secret('claude_code_token'))
-            engines.append(item)
-        return {'engines':engines, 'selected':connected.get('id','')}
+        return self.engine_setup.subscription_engine_status()
 
     ENGINE_LOGIN_HELP={'claude-code':msg('service.claude_setup_token_help'),
                        'codex':msg('service.run_codex_login_in_a_terminal'),
                        'grok':msg('service.run_grok_login_in_a_terminal')}
 
     def check_engine_login(self, engine_id):
-        """Run the official, local login check for one CLI and remember it."""
-        from .subscription_engines import ENGINES
-        if engine_id not in ENGINES:raise ValueError(msg('quickstart_service.select_subscription_engine'))
-        if self.isolated_engine_adapter:return {'state':'sidecar'}
-        checker=getattr(self.execution_adapter,'login_status',None)
-        # Resolve the CLI exactly as discovery does, so the check and the
-        # installed/selectable state describe the same binary.
-        binary=self.subscription_engines.finder(ENGINES[engine_id].command)
-        result=checker(engine_id,binary=binary) if callable(checker) else {'state':'unknown','detail':'no checker'}
-        state=result.get('state') if result.get('state') in ('signed-in','signed-out','unknown','token-saved') else 'unknown'
-        return self._remember_engine_login(engine_id,state,'check')
+        return self.engine_setup.check_engine_login(engine_id)
 
     def _remember_engine_login(self, engine_id, state, source):
-        record={'state':state,'checked_at':time.time(),'source':source}
-        with self.lock:
-            rows=dict(self.store.config('engine_login',{}) or {});rows[engine_id]=record
-            self.store.put('engine_login',rows)
-        return record
+        return self.engine_setup._remember_engine_login(engine_id, state, source)
 
     def save_engine_credential(self, body):
-        """Store or remove the Claude Code token from `claude setup-token` (#571)."""
-        if not isinstance(body,dict) or body.get('engine')!='claude-code':raise ValueError(msg('quickstart_service.claude_token_only'))
-        token=body.get('token')
-        if not isinstance(token,str):raise ValueError(msg('quickstart_service.enter_token'))
-        token=token.strip()
-        if token and (len(token)<20 or len(token)>1024 or any(ch.isspace() for ch in token)):
-            raise ValueError(msg('quickstart_service.paste_claude_token'))
-        self.store.secret('claude_code_token',token)
-        # Re-check after saving or removing, so a selected route never keeps a
-        # login state that described the previous token.
-        self.check_engine_login('claude-code')
-        return self.subscription_engine_status()
+        return self.engine_setup.save_engine_credential(body)
 
     def onboarding(self):
-        """Credential-free local readiness and recovery guidance for an owner."""
-        subscription=self.subscription_engine_status()
-        model=self.store.config('model',{})
-        model_ready=self.model_ready(model,self.store.config('model_test'))
-        selected=subscription['selected']
-        recovery=self.store.recovery_summary()
-        steps=[]
-        if not self.store.claimed():
-            steps.append({'id':'claim', 'state':'needed', 'message':msg('service.onboarding_claim_needed')})
-        if selected:
-            steps.append({'id':'engine', 'state':'ready', 'message':msg('service.onboarding_engine_selected',engine=selected)})
-        elif model_ready:
-            pass
-        elif any(item['installed'] for item in subscription['engines']):
-            steps.append({'id':'engine', 'state':'needed', 'message':msg('service.onboarding_engine_login_needed')})
-        else:
-            steps.append({'id':'engine', 'state':'needed', 'message':msg('service.onboarding_engine_install_needed')})
-        if model_ready:
-            steps.append({'id':'model', 'state':'ready', 'message':msg('service.onboarding_model_ready')})
-        elif not selected:
-            steps.append({'id':'model', 'state':'needed', 'message':msg('service.onboarding_model_needed')})
-        # #90: the step names the latest restart; older interrupted rows stay counted in 'recovery'.
-        # #842: and clears once what it cut off has settled (each of its counts is settled now).
-        if any(cut and recovery.get(key) for key,cut in self.store.last_recovery().items()):
-            steps.append({'id':'recovery', 'state':'attention', 'message':msg('service.onboarding_recovery_attention')})
-        else:
-            steps.append({'id':'recovery', 'state':'ready', 'message':msg('service.onboarding_recovery_ready')})
-        return {'steps':steps, 'subscription_engine':selected, 'model_ready':model_ready,
-                'recovery':recovery}
+        return self.engine_setup.onboarding()
 
     def select_ai_route(self, body):
-        """Make one already-configured route the effective route for new Work.
-
-        Selecting is an explicit owner action: saving or testing a key never
-        switches routes, and a route that is not ready is refused while the
-        previous route stays active.  There is no automatic fallback.
-        """
-        if not isinstance(body,dict):raise ValueError(msg('quickstart_service.select_ai_connection'))
-        route=body.get('route')
-        if route=='direct-api':
-            with self.lock:
-                if not self.store.config('model',{}).get('model'):
-                    raise ValueError(msg('quickstart_service.direct_api_missing'))
-                if not self.model_ready():
-                    raise ValueError(msg('quickstart_service.verify_direct_api_first'))
-                self.store.put('subscription_engine',{})
-            return self.subscription_engine_status()
-        if route in {engine['id'] for engine in self.subscription_engines.available()}:
-            return self.connect_subscription_engine({'engine':route,'officially_authenticated':body.get('officially_authenticated')})
-        raise ValueError(msg('quickstart_service.select_supported_ai'))
+        return self.engine_setup.select_ai_route(body)
 
     def usage_limit_route_options(self, job):
-        """Already signed-in subscription routes for one matching failed Work."""
-        if not isinstance(job, dict) or not ws.is_failed(job.get('status')):return []
-        provenance=self.store.turn_provenance(job.get('id')) or {}
-        engine_id=provenance.get('engine')
-        if (provenance.get('route')!='subscription' or provenance.get('failure_class')!='usage-limit'
-                or not isinstance(engine_id,str) or provenance.get('usage_limit_recovery_selected')):return []
-        status=self.subscription_engine_status()
-        if status.get('selected')!=engine_id:return []
-        return [{'id':item['id'],'name':item['name']} for item in status['engines']
-                if item['id']!=engine_id and item.get('installed') and item.get('login',{}).get('state')=='signed-in']
+        return self.engine_setup.usage_limit_route_options(job)
 
     def _validate_usage_limit_recovery(self, work_id, target_engine, expected_current):
-        """Require a still-failed Work and its still-selected exhausted route."""
-        job=self.store.job(work_id)
-        provenance=self.store.turn_provenance(work_id) or {}
-        if (not job or not ws.is_failed(job.get('status')) or provenance.get('route')!='subscription'
-                or provenance.get('failure_class')!='usage-limit'
-                or provenance.get('engine')!=expected_current
-                or provenance.get('usage_limit_recovery_selected')):
-            raise ValueError(msg('quickstart_service.usage_request_expired'))
-        if not any(item['id']==target_engine for item in self.usage_limit_route_options(job)):
-            raise ValueError(msg('quickstart_service.usage_selection_changed'))
-        return job
+        return self.engine_setup._validate_usage_limit_recovery(work_id, target_engine, expected_current)
 
     def connect_subscription_engine(self, body, *, expected_current=None, require_signed_in=False):
-        if not isinstance(body,dict):raise ValueError(msg('quickstart_service.check_connection_info'))
-        engine_id=body.get('engine','')
-        recovery_work_id=body.get('recovery_work_id')
-        if expected_current is None:expected_current=body.get('expected_current')
-        if recovery_work_id is not None:
-            if not isinstance(recovery_work_id,str) or not isinstance(expected_current,str) or not expected_current:
-                raise ValueError(msg('quickstart_service.usage_ai_unknown'))
-            require_signed_in=True
-            with self.lock:self._validate_usage_limit_recovery(recovery_work_id,engine_id,expected_current)
-        record=self.subscription_engines.connect(engine_id,body.get('officially_authenticated'))
-        # #571: check the CLI's own login, in the environment Still runs it
-        # with, before switching. A known sign-out refuses the switch; an
-        # unknown result is allowed only as this explicit owner action and is
-        # labelled as unconfirmed.
-        # The isolated sidecar owns its own CLI login, so the host check does
-        # not describe it.
-        if not self.isolated_engine_adapter and callable(getattr(self.execution_adapter,'login_status',None)):
-            login=self.check_engine_login(record['id'])
-            if login['state']=='signed-out':
-                from .subscription_engines import ENGINES
-                raise ValueError(msg('service.engine_signed_out',name=ENGINES[record['id']].name,
-                                     help=self.ENGINE_LOGIN_HELP[record['id']]))
-            if require_signed_in and login['state']!='signed-in':
-                raise ValueError(msg('service.the_login_status_could_not_be'))
-        elif require_signed_in:
-            raise ValueError(msg('quickstart_service.signin_status_unknown'))
-        with self.lock:
-            current=self.store.config('subscription_engine',{}).get('id','')
-            if expected_current is not None and current!=expected_current:
-                raise ValueError(msg('quickstart_service.selected_ai_changed'))
-            if recovery_work_id is not None:
-                job=self._validate_usage_limit_recovery(recovery_work_id,engine_id,expected_current)
-            self.store.put('subscription_engine',record)
-            if recovery_work_id is not None:
-                self.record_turn_provenance(recovery_work_id,usage_limit_recovery_selected=engine_id)
-        return self.subscription_engine_status()
+        return self.engine_setup.connect_subscription_engine(body, expected_current=expected_current, require_signed_in=require_signed_in)
 
     def runtime_packages(self):
         return PluginRegistry(self.store.root).runtime_packages()
@@ -3984,62 +3748,22 @@ class AgentService:
         return hashlib.sha256(public.encode()).hexdigest()
 
     def model_ready(self, config=None, result=None):
-        config=self.store.config('model',{}) if config is None else config
-        result=self.store.config('model_test') if result is None else result
-        return bool(config and isinstance(result,dict) and result.get('ok') and result.get('tools_ok')
-                    and result.get('fingerprint')==self.model_fingerprint(config)
-                    and isinstance(result.get('time'),(int,float)))
+        return self.engine_setup.model_ready(config, result)
+
+    @cached_property
+    def workspace_sources(self):
+        """File workspace and Work source records over this service's existing state (#21, #1646)."""
+        from .workspace_sources import WorkspaceSources
+        return WorkspaceSources(self)
 
     def chrome_history_settings(self, action, body=None, *, local_surface=False):
-        if not local_surface:
-            raise OwnerLocalRequired(msg('chrome_history.local_only'))
-        if action == 'grant':
-            if body.get('confirm') is not True:
-                raise chrome_history.HistoryError('confirm_grant')
-            self.chrome_history.grant(body.get('profile_dir'))
-        elif action == 'revoke':
-            self.chrome_history.revoke(body.get('profile_dir'))
-        elif action != 'list':
-            raise ValueError(msg('chrome_history.profile_required'))
-        return self.chrome_history.settings()
+        return self.workspace_sources.chrome_history_settings(action, body, local_surface=local_surface)
 
     def save_roots(self, body, local_surface=True):
-        """Replace the Settings read-folder list.
-
-        ``local_surface`` is False for an owner session that is not this Mac
-        reached directly (#779).  Such a session may only keep a subset of the
-        stored folders, exactly as stored: removing a folder reduces authority,
-        like declining a folder request.  A new, replaced or re-spelled path
-        raises ``OwnerLocalRequired`` before anything is written.  The check and
-        the write share the service lock, so a concurrent removal on the Mac
-        cannot turn a remote "keep" back into an add.
-        """
-        with self.lock:
-            if not local_surface:
-                paths=body.get('paths') if isinstance(body,dict) else None
-                stored={root.get('path') for root in self.store.config('file_roots',[]) if isinstance(root,dict)}
-                if not isinstance(paths,list) or not all(isinstance(p,str) and p in stored for p in paths):
-                    raise OwnerLocalRequired()
-            return self._save_roots(body)
+        return self.workspace_sources.save_roots(body, local_surface)
 
     def _save_roots(self, body, *, db=None):
-        paths=body.get('paths')
-        if not isinstance(paths,list) or len(paths)>8 or any(not isinstance(p,str) for p in paths):raise ValueError(msg('quickstart_service.folder_limit'))
-        roots=[];stored={root.get('path'):root for root in self.store.config('file_roots',[],db=db)}
-        # #820: a broad folder (the home folder, or one holding credential or system locations) is
-        # granted once the owner confirms it; a folder already stored was confirmed when it was added.
-        confirmed=self._broad_confirmations(body)|set(stored)
-        for value in paths:
-            if value in stored and folder_grants.blocked(value,self.store):
-                # Keep an already-stored grant the rules now forbid as-is (still blocked at use)
-                # so the owner can change other folders without first clearing every blocked one.
-                if all(root['path']!=value for root in roots):roots.append(stored[value])
-                continue
-            p=folder_grants.validate(value,self.store,confirm_broad=confirmed)
-            if any(root['path']==str(p) for root in roots):continue
-            roots.append({'id':__import__('hashlib').sha256(str(p).encode()).hexdigest()[:12],'path':str(p)})
-        self.store.put('file_roots',roots,db=db)
-        return {'roots':[{**root,'blocked':folder_grants.blocked(root['path'],self.store)} for root in roots]}
+        return self.workspace_sources._save_roots(body, db=db)
 
     @staticmethod
     def _broad_confirmations(body):
@@ -4048,216 +3772,37 @@ class AgentService:
         return {value for value in values if isinstance(value,str)} if isinstance(values,list) else set()
 
     def configure_file_workspace(self, body, local_surface=True):
-        """Replace the reference folders and the result folder.
-
-        Off this Mac (#779) only a removal is accepted: the same result folder,
-        exactly as stored, and a subset of the stored reference folders.
-        Setting or changing the result folder, or adding a reference, raises
-        ``OwnerLocalRequired`` before anything is written.
-        """
-        if not isinstance(body,dict): raise ValueError(msg('quickstart_service.check_file_workspace'))
-        files=FileWorkspace(self.store)
-        with self.lock:
-            if not local_surface:
-                status=files.status()
-                stored={ref.get('path') for ref in status.get('references',[]) if isinstance(ref,dict)}
-                references=body.get('references')
-                if not (isinstance(references,list) and all(isinstance(p,str) and p in stored for p in references)
-                        and status.get('workspace') and body.get('workspace')==status.get('workspace')):
-                    raise OwnerLocalRequired()
-            # Off this Mac the result folder is kept, never re-chosen: a stored
-            # folder the rules now block (e.g. a parent replaced by a symlink)
-            # stays as stored instead of being re-resolved to a new target.
-            files.configure(body.get('references',[]),body.get('workspace',''),keep_blocked_workspace=not local_surface,
-                            confirm_broad=self._broad_confirmations(body))
-            return files.projection()
+        return self.workspace_sources.configure_file_workspace(body, local_surface)
 
     def record_work_sources(self, job_id, labels, *, db=None):
-        if db is None:
-            with self.store.db() as db:
-                db.execute('BEGIN IMMEDIATE')
-                return self.record_work_sources(job_id, labels, db=db)
-        self._record_work_sources(job_id, labels, db=db)
+        return self.workspace_sources.record_work_sources(job_id, labels, db=db)
 
     def _record_work_sources(self, job_id, labels, *, db):
-        """Widen one Work's durable source record (#605); never narrows it.
-
-        Written before model use and again after the run, so a restart, a
-        second bridge process and every later Work that is shown this Work's
-        messages read the same sources.  A failed write leaves the Work
-        unrecorded, which later Works treat as restrictive.
-        """
-        try:
-            self.store.require_read_checkpoint_writer(db)
-        except LedgerSuperseded:
-            return
-        labels=tuple(labels)
-        for label in labels:
-            # Generic private labels also describe our own write receipts. Only
-            # the existing host mark propagates here; reads are marked at intake.
-            if base_label(label)=='outside-content':
-                self.store._insert_intake_source(db,job_id,self.store._outside_content_detail({'category':label,'operation':'inherited-context'}),time.time())
-        try:
-            rows=self.store.config(WORK_SOURCES_KEY,{},db=db)
-            rows=rows if isinstance(rows,dict) else {}
-            current=rows.pop(job_id,None)
-            merged=set(current if isinstance(current,list) else [])|{str(label) for label in labels if str(label).strip()}
-            rows[job_id]=sorted(merged)
-            while len(rows)>WORK_SOURCES_LIMIT:rows.pop(next(iter(rows)))
-            self.store.put(WORK_SOURCES_KEY,rows,db=db)
-        except Exception:
-            LOG.warning('work source provenance could not be recorded job=%s',job_id)
+        return self.workspace_sources._record_work_sources(job_id, labels, db=db)
 
     def work_lookup_sources(self, job, prompt):
-        """Resolver of this Work's lookup binding (#605; #818: no redaction set).
-
-        Always supplied, so every public lookup is composed (N3).
-        """
-        def resolve(bound=job['message']):
-            current=self.store.job(job['id']) or {}
-            if current.get('message')!=bound:
-                raise ValueError(msg('quickstart_service.public_query_changed'))
-            sources=lookup_sources(self.store,job['id'])
-            # A retry's effective request is the owner's own earlier words.
-            if prompt!=bound:sources['current']=prompt
-            return sources
-        return resolve
+        return self.workspace_sources.work_lookup_sources(job, prompt)
 
     def work_lookup_options(self, job, prompt):
-        """The #605 lookup-composition arguments of one Work's ``Capabilities``."""
-        return {'lookup_sources':self.work_lookup_sources(job,prompt)}
+        return self.workspace_sources.work_lookup_options(job, prompt)
 
     def shown_history_provenance(self, rows, document_jobs):
-        """History-window labels for the earlier messages a worker is actually shown."""
-        if not rows:return set()
-        tools={tool['id']:tool for package in self.runtime_packages() for tool in package['tools']}
-        self.backfill_legacy_work_sources(tools,document_jobs)
-        return history_provenance(self.store,rows,tools,document_jobs)
+        return self.workspace_sources.shown_history_provenance(rows, document_jobs)
 
     def backfill_legacy_work_sources(self, tools=None, document_jobs=None):
-        """Record deterministic sources for pre-#605 Works once per store (#701).
-
-        ``agent_runtime.backfill_work_sources`` derives them from durable
-        signals only; this writes the result under the service lock and marks
-        the store so later turns read the same records instead of re-deriving.
-        A legacy Work with any private signal stays unrecorded (private).
-        A store an earlier version already backfilled is corrected by
-        widening the records that version could have written (#703).
-        Returns the number of records written.
-        """
-        marker=self.store.config(WORK_SOURCES_BACKFILL_KEY,{})
-        if isinstance(marker,dict) and marker.get('version')==WORK_SOURCES_BACKFILL_VERSION:return 0
-        corrected_before=None
-        if isinstance(marker,dict) and marker.get('version') is not None:
-            at=marker.get('at')
-            # Without a usable run time every record may have been written by it.
-            corrected_before=float(at) if isinstance(at,(int,float)) and not isinstance(at,bool) else float('inf')
-        if tools is None:tools={tool['id']:tool for package in self.runtime_packages() for tool in package['tools']}
-        if document_jobs is None:document_jobs=set(self.store.config('file_workspace_document_jobs',[]) or [])
-        try:
-            with self.lock:
-                updates=backfill_work_sources(self.store,tools,document_jobs,corrected_before=corrected_before,
-                                              splice_chats=self.legacy_splice_chats())
-                rows=self.store.config(WORK_SOURCES_KEY,{})
-                rows=rows if isinstance(rows,dict) else {}
-                # Backfilled legacy Works go first: they are the oldest, so the
-                # WORK_SOURCES_LIMIT pruning below never drops a newer record for them.
-                merged={job:labels for job,labels in updates.items() if job not in rows}
-                for job,labels in rows.items():merged[job]=updates.get(job,labels)
-                while len(merged)>WORK_SOURCES_LIMIT:merged.pop(next(iter(merged)))
-                self.store.put(WORK_SOURCES_KEY,merged)
-                self.store.put(WORK_SOURCES_BACKFILL_KEY,{'version':WORK_SOURCES_BACKFILL_VERSION,'at':time.time(),
-                                                          'recorded':len(updates)})
-        except Exception:
-            LOG.warning('legacy work source backfill failed')
-            return 0
-        return len(updates)
+        return self.workspace_sources.backfill_legacy_work_sources(tools, document_jobs)
 
     def legacy_splice_chats(self):
-        """Chats a pre-#570 connector file splice could have reached (#703).
-
-        The removed Drive handoff spliced the owner's selected files into a turn
-        of the chat it was offered to, and before #570 left no trace of it.
-        Its durable state names that chat (the offer's owner and the
-        selection's owner) and survives disconnect.  Connector state only; no
-        message text is read.
-        """
-        chats=set()
-        for value in self.store.config('retired_drive_739',{}).values():
-            owner=value.get('owner') if isinstance(value,dict) else None
-            if isinstance(owner,int) and not isinstance(owner,bool):chats.add(owner)
-        return frozenset(chats)
+        return self.workspace_sources.legacy_splice_chats()
 
     def read_file_workspace(self, job_id):
-        """Whether this Work's worker read a file-workspace reference or saved result (#182).
-
-        From the Work's own durable ``read_file`` events (either route records them), never its words.
-        """
-        from .agent_runtime import SAVED_RESULTS_ROOT, WORKSPACE_REFERENCE_PREFIX
-        for event in self.store.task_events(job_id):
-            evidence=(event.get('trace') or {}).get('evidence') if isinstance(event.get('trace'),dict) else None
-            root=evidence.get('root_id') if isinstance(evidence,dict) else None
-            # #182 review: a setup-only answer read no document.
-            if isinstance(evidence,dict) and 'setup-required' in (evidence.get('qualifiers') or ()):continue
-            # #182 review: by the recorded host action, so a package alias of read_file counts too.
-            action=(event.get('trace') or {}).get('host_action') if isinstance(event.get('trace'),dict) else None
-            def workspace_root(value):
-                return isinstance(value,str) and (value==SAVED_RESULTS_ROOT or value.startswith(WORKSPACE_REFERENCE_PREFIX))
-            if event.get('status')!='succeeded':continue
-            if (action or event.get('tool'))=='read_file' and workspace_root(root):
-                return True
-            # #182 review: a search that listed file-workspace hits already put their names in the answer's reach.
-            if (action or event.get('tool'))=='find_files' and isinstance(evidence,dict) and any(
-                    isinstance(item,dict) and workspace_root(item.get('root_id')) for item in evidence.get('files') or ()):
-                return True
-        return False
+        return self.workspace_sources.read_file_workspace(job_id)
 
     def record_file_workspace_document_job(self, job_id, db=None):
-        if db is None:
-            with self.store.db() as conn:
-                conn.execute('BEGIN IMMEDIATE')
-                return self.record_file_workspace_document_job(job_id,db=conn)
-        self.store.require_read_checkpoint_writer(db)
-        rows=self.store.config('file_workspace_document_jobs',[],db=db)
-        rows=rows if isinstance(rows,list) else []
-        # #182 review: insertion order kept and this Work appended last, so pruning drops the oldest, never it.
-        self.store.put('file_workspace_document_jobs',[row for row in rows if row!=job_id][-99:]+[job_id],db=db)
+        return self.workspace_sources.record_file_workspace_document_job(job_id, db)
 
     def save_model(self, body, strict=False):
-        config=validate_model(body)
-        key=body.get('api_key','')
-        if not isinstance(key,str) or len(key)>4096: raise ValueError(msg('quickstart_service.enter_valid_api_key'))
-        with self.lock:
-            previous=self.store.config('model',{})
-            changed=any(config.get(k)!=previous.get(k) for k in ('provider','endpoint'))
-            effective_key=key
-            if (not effective_key and config.get('provider')==previous.get('provider') and
-                    config.get('endpoint')==previous.get('endpoint')):
-                effective_key=self.store.secret('model_key')
-            # Never silently send an existing key to a newly selected host/provider.
-            if changed and config.get('provider') != 'ollama' and not key and (strict or body.get('require_key')):
-                raise ValueError(msg('quickstart_service.api_target_changed_apply'))
-            tested=None
-            if strict:
-                proof=body.get('test_proof','')
-                pending=self.store.config('model_draft_test',{})
-                valid=(isinstance(proof,str) and len(proof)>=32 and isinstance(pending,dict) and
-                       hmac.compare_digest(hashlib.sha256(proof.encode()).hexdigest(),str(pending.get('proof_hash',''))) and
-                       pending.get('fingerprint')==self.model_fingerprint(config) and
-                       hmac.compare_digest(
-                           hmac.new(proof.encode(),effective_key.encode(),hashlib.sha256).hexdigest(),
-                           str(pending.get('credential_digest','')),
-                       ) and isinstance(pending.get('record'),dict) and
-                       self.model_ready(config,pending.get('record')))
-                if not valid:
-                    raise ValueError(msg('quickstart_service.apply_tested_settings_only'))
-                tested=dict(pending['record'])
-            if key or changed or body.get('clear_key'):
-                self.store.secret('model_key',key)
-            self.store.put('model',config)
-            self.store.put('model_test',tested)
-            self.store.put('model_draft_test',None)
-        return self.settings()
+        return self.engine_setup.save_model(body, strict)
 
     def connect_openrouter(self, body):
         code=body.get('code',''); verifier=body.get('verifier','')
@@ -4293,68 +3838,13 @@ class AgentService:
         return {'models':[{'name':m['name'],'size':m.get('size',0)} for m in data['models'] if isinstance(m,dict) and isinstance(m.get('name'),str)]}
 
     def probe_model(self, config, key):
-        """Probe one exact config/key (text + native tool call); stores nothing."""
-        return self._probe_model(validate_model(config),key)[0]
+        return self.engine_setup.probe_model(config, key)
 
     def _probe_model(self, config, key):
-        now=time.time()
-        record={'ok':False,'text_ok':False,'tools_ok':False,'time':now,
-                'provider':config['provider'],'model':config['model'],
-                'fingerprint':self.model_fingerprint(config)}
-        try:
-            result=self.adapter.invoke(config,key,[{'role':'user','content':'Reply briefly to confirm the connection.'}])
-            record.update(text_ok=True, text_model=result.model)
-            probe, actual=self.adapter.tool_turn(config,key,[
-                {'role':'system','content':'Use the supplied connection probe tool exactly once. Do not answer with text.'},
-                {'role':'user','content':'Run the connection probe now.'},
-            ],[TOOL_PROBE],tool_choice='required')
-            calls=probe.get('tool_calls') if isinstance(probe,dict) else None
-            supported=bool(isinstance(calls,list) and any(isinstance(call,dict) and call.get('function',{}).get('name')=='agentos_connection_probe' for call in calls))
-            if not supported:
-                raise ProviderError(msg('quickstart.native_tool_calls_unconfirmed'))
-            record.update(ok=True,tools_ok=True,model=actual)
-            # Free routing can vary between requests. Pin only the model proven
-            # by this probe, while retaining the user's original provider setup.
-            if config.get('provider')=='compatible' and config.get('endpoint')=='https://openrouter.ai/api/v1' and config.get('model')=='openrouter/free':
-                record['runtime_model']=actual
-            response=result.content
-        except (ValueError,ProviderError) as exc:
-            record['error']=str(exc)
-            response=''
-        return record,response
+        return self.engine_setup._probe_model(config, key)
 
     def test_model(self, draft=None, strict=False):
-        with self.lock:
-            config=validate_model(draft) if draft is not None else self.store.config('model',{})
-            key=(draft or {}).get('api_key','') if draft is not None else ''
-            current=self.store.config('model',{})
-            if not key and config.get('provider')==current.get('provider') and config.get('endpoint')==current.get('endpoint'):
-                key=self.store.secret('model_key')
-            if (draft is not None and config.get('provider') != 'ollama' and
-                    (strict or draft.get('require_key')) and
-                    any(config.get(k)!=current.get(k) for k in ('provider','endpoint')) and not key):
-                raise ValueError(msg('quickstart_service.api_target_changed_test'))
-        if not config:
-            raise ValueError(msg('quickstart_service.select_model_first'))
-        record,response=self._probe_model(config,key)
-        with self.lock:
-            if self.store.config('model',{})==config:
-                self.store.put('model_test',record)
-            proof=''
-            if draft is not None:
-                if record['ok']:
-                    proof=secrets.token_urlsafe(32)
-                    self.store.put('model_draft_test',{
-                        'proof_hash':hashlib.sha256(proof.encode()).hexdigest(),
-                        'credential_digest':hmac.new(proof.encode(),key.encode(),hashlib.sha256).hexdigest(),
-                        'fingerprint':self.model_fingerprint(config),
-                        'record':record,
-                    })
-                else:
-                    self.store.put('model_draft_test',None)
-        return {'ok':record['ok'],'text_ok':record['text_ok'],'tools_ok':record['tools_ok'],
-                'response':response,'error':record.get('error',''),'model':record['model'],
-                'test_proof':proof}
+        return self.engine_setup.test_model(draft, strict)
 
     @cached_property
     def memory_prompts(self):
