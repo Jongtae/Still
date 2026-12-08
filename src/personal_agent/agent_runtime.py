@@ -578,7 +578,8 @@ ENTRUSTED_LINE_ARGUMENTS={
  'matched':'For settle, whether the observed outcome matched the expectation: yes, no or unclear.',
  'observed_at':('For settle, optional source time in epoch seconds or ISO 8601 (UTC by default), between when the '
                 'decision was made and now. Defaults to now.'),
- 'unsettleable':'For settle, use this reason alone if you could not check the outcome. The decision ends after three failed attempts.',
+ 'unsettleable':('For settle, the reason you could not check the outcome (outcome text sent with it is kept in the reason). '
+                  'The decision ends after three failed attempts. Settling an already-closed decision changes nothing.'),
  'lessons':('For learn, a JSON list of up to five operations with op add, edit, agree or downvote. '
             'Include text (at most 200 characters) for add or edit, an existing lesson id for edit, agree or downvote, '
             'and optional why (at most 200 characters). '

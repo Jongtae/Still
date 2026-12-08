@@ -12514,12 +12514,6 @@
   "ja": "settle_after: 現在（{now}）より後の時刻にしてください。",
   "zh": "settle_after：必须晚于当前时间（{now}）。"
  },
- "lines.refused_decision_unsettleable_alone": {
-  "ko": "unsettleable: 단독으로만 써요. {fields}를 빼거나, 결과를 확인했다면 unsettleable을 빼세요.",
-  "en": "unsettleable: use it alone. Drop {fields}, or drop unsettleable if you checked the outcome.",
-  "ja": "unsettleable: 単独で使ってください。{fields} を外すか、結果を確認した場合は unsettleable を外してください。",
-  "zh": "unsettleable：只能单独使用。请去掉 {fields}；若已核查结果，请去掉 unsettleable。"
- },
  "lines.refused_decision_matched": {
   "ko": "matched: yes, no, unclear 중 하나여야 해요.",
   "en": "matched: must be yes, no or unclear.",
@@ -12544,11 +12538,11 @@
   "ja": "decision: まだ確認時期ではありません。{due} 以降に settle できます。",
   "zh": "decision：尚未到核查时间。{due} 起才能 settle。"
  },
- "lines.refused_line_decision_settled": {
-  "ko": "decision: {sent}은 이미 닫힌 결정이에요({state}, {at}). 다시 보내지 마세요. 아직 남은 결정(확인 가능 시각): {pending}.",
-  "en": "decision: {sent} is already closed ({state}, {at}). Do not send it again. Still pending (check time): {pending}.",
-  "ja": "decision: {sent} はすでに閉じています（{state}、{at}）。再送しないでください。保留中（確認できる時刻）: {pending}。",
-  "zh": "decision：{sent} 已关闭（{state}，{at}）。请勿再次发送。仍待处理（可核查时间）：{pending}。"
+ "lines.settle_already_recorded": {
+  "ko": "{sent}은 이미 닫혀 있어요({state}, {at}). 기록된 결과 그대로 두었고 바뀐 것은 없어요. 다시 보내지 않아도 돼요. 아직 남은 결정(확인 가능 시각): {pending}.",
+  "en": "{sent} was already closed ({state}, {at}). The recorded result is kept and nothing changed; no need to send it again. Still pending (check time): {pending}.",
+  "ja": "{sent} はすでに閉じています（{state}、{at}）。記録済みの結果のまま変更はありません。再送は不要です。保留中（確認できる時刻）: {pending}。",
+  "zh": "{sent} 已关闭（{state}，{at}）。保留已记录的结果，未作任何更改，无需再次发送。仍待处理（可核查时间）：{pending}。"
  },
  "lines.refused_line_decision_unknown": {
   "ko": "decision: 이 일에 {sent}이라는 결정은 없어요. decide가 돌려준 id를 그대로 쓰세요. 아직 남은 결정(확인 가능 시각): {pending}.",

@@ -188,17 +188,19 @@ class LineDecisions:
                 raise _refusal('line_decision_unknown', 'line_decision_unknown',
                                sent=excerpt(redact(decision), 60), pending=self._pending_ids(db, line_id))
             if row['state'] != PENDING:
-                raise _refusal('line_decision_settled', 'line_decision_settled', sent=row['id'], state=row['state'],
-                               at=_iso(row['settled_at']) if row['settled_at'] is not None else '-',
-                               pending=self._pending_ids(db, line_id))
+                # Idempotent (RFC 9110 9.2.2): repeating a completed settle returns the recorded state, writes nothing.
+                return {'decision': decision, 'state': row['state'], 'already_settled': True,
+                        'recorded_outcome': row['outcome'] or row['reason'] or '', 'recorded_matched': row['matched'],
+                        'note': msg('lines.settle_already_recorded', sent=row['id'], state=row['state'],
+                                    at=_iso(row['settled_at']) if row['settled_at'] is not None else '-',
+                                    pending=self._pending_ids(db, line_id))}
             if now < row['settle_after']:
                 raise _refusal('line_decision_not_due', 'line_decision_not_due',
                                due=_iso(row['settle_after'], math.ceil))
             if reason:
-                extra = [name for name, value in (('outcome', outcome), ('matched', matched),
-                                                  ('observed_at', _text(args.get('observed_at')))) if value]
-                if extra:
-                    raise _invalid('decision_unsettleable_alone', fields=', '.join(extra))
+                if outcome:  # the outcome text the run wrote is its reason; matched/observed_at are ignored
+                    reason = f'{reason} ({outcome})' if outcome not in reason else reason
+                    reason = reason[:REASON_CHARS]
                 attempts = row['attempts'] + 1
                 state = UNSETTLEABLE if attempts >= SETTLE_ATTEMPTS else PENDING
                 db.execute('UPDATE line_decisions SET state=?,reason=?,attempts=?,settled_at=?,settle_work_id=? '
