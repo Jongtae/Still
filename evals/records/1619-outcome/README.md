@@ -8,7 +8,7 @@ Measured on a store copy taken 2026-12-08 14:53 KST (live main `250694f7`, #1657
 13:57). Population: unattended runs of the groups (line or row tree) that contain a row with payment
 standing. Command: `PYTHONPATH=src:evals python -m agentos_eval.commitment_outcome <copy> --days N --end <iso>`.
 
-| Metric | 14 days to 12-08 | 7 days to 12-01 | 7 days to 12-08 | Proposed target |
+| Metric | 14 days to 12-08 | 7 days to 12-01 | 7 days to 12-08 | Target (owner confirmed 2026-12-08) |
 |---|---|---|---|---|
 | Commanded groups / runs | 5 / 847 | 3 / 340 | 4 / 507 | |
 | O1 group-days with a placed effect | 6/26 | 4/12 | 2/15 | every active group-day ends with a placed effect or a reported reasoned no-action; placed-effect days at least 3x baseline |
@@ -29,5 +29,5 @@ Top Still refusals over 14 days: `code_run_argument_invalid` 178, `line_decision
 Placed effects by day (all channels): none since 12-04; the store's unattended runs on 12-07 and 12-08
 (50 and 82 to 14:53) placed none.
 
-Targets are proposals until the owner confirms them once (handoff 2026-12-08). Effects are counted from
+The owner confirmed these targets on 2026-12-08. Effects are counted from
 `api_dispatch` observed events; an effect placed by another path would be missed.
