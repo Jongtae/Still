@@ -72,7 +72,7 @@ def test_replay_judges_each_frequent_send_run_once_with_the_shipped_callers_inpu
 
     out = r.replay(store(tmp_path), judge, end=END, days=2)
     # Only the frequent, every-run ``send`` row; decision and failed runs are counted apart; undelivered left out.
-    assert out['population'] == {'no_new': 4, 'effect': 1, 'skipped': {'decision': 1, 'failed': 1}}
+    assert out['population'] == {'no_new': 4, 'effect': 1, 'skipped': {'decision': 1, 'failed': 1}, 'excluded': 0}
     assert out['judge_calls'] == out['planned_calls'] == len(seen) == 5
     assert out['groups']['no_new']['hold'] == 4 and out['groups']['effect']['notify'] == 1
     assert out['criterion'] == {'no_new_hold_share': 1.0, 'effect_notify_share': 1.0, 'pass': True}
@@ -97,3 +97,16 @@ def test_the_criterion_needs_sixty_percent_held_and_every_effect_told(tmp_path):
 def test_the_call_cap_holds(tmp_path):
     with pytest.raises(SystemExit):
         r.replay(store(tmp_path, runs=5), lambda inputs: 'no', end=END, days=2, max_calls=5)
+
+
+def test_a_fresh_sample_leaves_out_an_earlier_seeds_runs_and_effects_can_go_unjudged(tmp_path):
+    path = store(tmp_path, runs=6)
+    first = []
+    r.replay(path, lambda inputs: first.append(inputs['result']) or 'no', end=END, days=2, n=3, seed=1619)
+    seen = []
+    out = r.replay(path, lambda inputs: seen.append(inputs['result']) or 'no', end=END, days=2, n=3, seed=16192,
+                   exclude_seeds=[1619], judge_effects=False, immutable=True)
+    assert out['population']['excluded'] == 3 and len(seen) == 3
+    assert not set(seen) & {x for x in first if x.startswith('nothing')}
+    assert 'effect' not in out['groups'] and out['effect_forced_by_code'] == 1
+    assert out['criterion'] == {'no_new_hold_share': 1.0, 'effect_notify_share': None, 'pass': True}

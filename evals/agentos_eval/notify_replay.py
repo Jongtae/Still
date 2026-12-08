@@ -50,9 +50,9 @@ def frequent(row):
     return bool(row.get('every_seconds')) and row['every_seconds'] <= FREQUENT_SECONDS
 
 
-def population(path, *, end=END, days=DAYS):
+def population(path, *, end=END, days=DAYS, immutable=False):
     """Delivered runs of frequent ``send`` rows in commanded groups, split into ``no_new`` and ``effect``."""
-    loaded = cm.load(path, start=end - days * 86400, end=end, count_notified=True)
+    loaded = cm.load(path, start=end - days * 86400, end=end, count_notified=True, immutable=immutable)
     rows, db = loaded['rows'], loaded['db']
     events = cjr._events(db, loaded['start'], loaded['end'])
     standing = lambda rid: (rows.get(rid) or {}).get('accepted_by') in prep.PAYMENT_STANDING
@@ -99,17 +99,27 @@ def verdict(outcome):
 
 
 def replay(path, judge, *, end=END, days=DAYS, n=SAMPLE, per_row=PER_ROW, seed=SEED, max_calls=MAX_CALLS,
-           redact=None):
-    """Judge each selected run once with ``judge(inputs) -> 'yes' | 'no' | other``; counts only."""
+           redact=None, exclude_seeds=(), judge_effects=True, immutable=False):
+    """Judge each selected run once with ``judge(inputs) -> 'yes' | 'no' | other``; counts only.
+
+    ``exclude_seeds`` leaves out the ``no_new`` runs an earlier round sampled with those seeds (same ``n`` and
+    ``per_row``), so a later round draws a fresh sample (#1688 R6a excludes R4a's seed 1619). With
+    ``judge_effects`` false the effect runs are counted but not judged: the design delivers them by code.
+    """
     from agentos_eval.redaction import Redactor
     redact = redact or Redactor()
-    pop = population(path, end=end, days=days)
+    pop = population(path, end=end, days=days, immutable=immutable)
     db, rows, runs = pop['loaded']['db'], pop['loaded']['rows'], pop['loaded']['runs']
-    groups = {'no_new': cjr.sample(pop['no_new'], n=n, per_row=per_row, seed=seed), 'effect': pop['effect']}
+    excluded = {r['job_id'] for s in exclude_seeds for r in cjr.sample(pop['no_new'], n=n, per_row=per_row, seed=s)}
+    fresh = [r for r in pop['no_new'] if r['job_id'] not in excluded]
+    groups = {'no_new': cjr.sample(fresh, n=n, per_row=per_row, seed=seed)}
+    if judge_effects:
+        groups['effect'] = pop['effect']
     planned = sum(len(g) for g in groups.values())
     if planned > max_calls:
         raise SystemExit(f'{planned} judge calls planned over the cap of {max_calls}')
-    out = {'population': {'no_new': len(pop['no_new']), 'effect': len(pop['effect']), 'skipped': pop['skipped']},
+    out = {'population': {'no_new': len(pop['no_new']), 'effect': len(pop['effect']), 'skipped': pop['skipped'],
+                          'excluded': len(excluded)},
            'sampled_rows': len({r['row_id'] for r in groups['no_new']}), 'planned_calls': planned,
            'judge_calls': 0, 'groups': {}}
     for name, selected in groups.items():
@@ -127,6 +137,8 @@ def replay(path, judge, *, end=END, days=DAYS, n=SAMPLE, per_row=PER_ROW, seed=S
             except Exception:
                 counts['unjudged'] += 1
         out['groups'][name] = dict(sorted(counts.items()))
+    if not judge_effects:
+        out['effect_forced_by_code'] = len(pop['effect'])
     out['criterion'] = criterion(out['groups'])
     return out
 
@@ -157,17 +169,24 @@ def main(argv=None):
     parser.add_argument('store_copy')
     parser.add_argument('--judge-seed', help='seed with a subscription-CLI Judgment AI route; omit for a dry run')
     parser.add_argument('--max-calls', type=int, default=MAX_CALLS)
+    parser.add_argument('--seed', type=int, default=SEED)
+    parser.add_argument('--exclude-seed', type=int, action='append', default=[],
+                        help='leave out the no-new runs an earlier round sampled with this seed')
+    parser.add_argument('--no-effect-calls', action='store_true', help='count effect runs without judging them')
+    parser.add_argument('--immutable', action='store_true', help='open the copy with immutable=1')
     parser.add_argument('--end', help=f'ISO end time (default {dt.datetime.fromtimestamp(END, KST).isoformat()})')
     args = parser.parse_args(argv)
     end = dt.datetime.fromisoformat(args.end).timestamp() if args.end else END
+    opts = {'end': end, 'max_calls': args.max_calls, 'seed': args.seed, 'exclude_seeds': args.exclude_seed,
+            'judge_effects': not args.no_effect_calls, 'immutable': args.immutable}
     if not args.judge_seed:
-        out = replay(args.store_copy, lambda inputs: None, end=end, max_calls=args.max_calls)
+        out = replay(args.store_copy, lambda inputs: None, **opts)
         out['dry_run'] = True
         print(json.dumps(out, indent=2))
         return out
     judge = NotifyJudge(args.judge_seed, max_calls=args.max_calls)
     try:
-        out = replay(args.store_copy, judge, end=end, max_calls=args.max_calls)
+        out = replay(args.store_copy, judge, **opts)
         out['judge'] = {k: judge.runtime.get(k) for k in ('transport', 'engine', 'requested_model', 'model_policy',
                                                           'effort', 'cli_version')}
         out['judge']['observed_models'] = dict(collections.Counter(str(a.get('observed_model')) for a in judge.audit))
