@@ -183,3 +183,53 @@ def test_an_owner_typed_work_has_no_root_entry(case):
     c = case
     audit = work_information_use(c.store, c.owner)
     assert 'root' not in audit
+
+
+# --- slice-1 review: an owner-typed command ends with the last row that carried it ------------------------------
+
+def derived(c, row):
+    """Work derived from a commanded row (as a line piece is): same root, set up by another Work."""
+    return c.preps.create(kind=prep.KIND_PREPARE, goal='Next piece', due_at=c.clock[0] + 600, timezone='UTC',
+                          recurrence=None, channel='web', created_from=c.store.enqueue('Next piece run', 'derived-' + row['id']),
+                          state=prep.STATE_SCHEDULED, accepted_by=prep.ACCEPTED_LINE_PIECE_OWNER,
+                          line_id=row['line_id'], root_id=row['root_id'])
+
+
+def test_cancelling_the_commanded_row_ends_the_command_for_derived_work(case):
+    c = case
+    _, row = commanded(c)
+    piece = derived(c, row)
+    assert c.service.row_root(piece)
+    c.service.cancel_preparation(row['id'])
+    assert c.service.row_root(c.preps.get(piece['id'])) is None
+    # The owner's undo brings the command back for the derived work.
+    c.service.restore_preparation(row['id'])
+    assert c.service.row_root(c.preps.get(piece['id']))
+
+
+def test_cancelling_derived_work_leaves_the_command_standing(case):
+    c = case
+    _, row = commanded(c)
+    piece = derived(c, row)
+    c.service.cancel_preparation(piece['id'])
+    assert c.service.row_root(c.preps.get(row['id']))
+
+
+def test_a_command_with_another_live_row_still_stands(case):
+    c = case
+    line, row = commanded(c)
+    work = c.store.job(row['created_from'])
+    second = follow_up(c, work, line, offer='Check the order book', goal='Read the order book')
+    assert second['root_id'] == row['root_id']
+    c.service.cancel_preparation(row['id'])
+    assert c.service.row_root(c.preps.get(second['id']))
+    c.service.cancel_preparation(second['id'])
+    assert c.service.row_root(c.preps.get(second['id'])) is None
+
+
+def test_deleting_the_running_commanded_row_ends_the_command(case):
+    c = case
+    _, row = commanded(c)
+    piece = derived(c, row)
+    c.preps.delete(row['id'])
+    assert c.service.row_root(c.preps.get(piece['id'])) is None

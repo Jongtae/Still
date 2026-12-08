@@ -278,6 +278,14 @@ the payment gate are unchanged.
   `migrated-cancelled`, so the owner's undo of one cancelled row brings the schedule back without the stopped
   root's authority. A standing delegation is not stopped here; it is revoked in Settings (slice 2). Stopping
   narrows authority only, so the route takes the same owner session as the other scheduled-work operations.
+- **A command ends with its rows** (slice-1 review). Before, an owner-typed command root was never revoked: when
+  the owner cancelled the commanded row, work derived from it (a line piece) kept the command's authority, unlike
+  work under a cancelled owner-accepted row. Now, when the owner cancels or deletes (while it still runs) the last
+  active row that the command's own Work set up, `owner_roots.revoke_cancelled_command` ends the root
+  (`command-rows-cancelled`). Derived rows point at the same root but are not the command, so cancelling one of
+  them leaves the command standing. The owner's undo of that cancellation brings the root back
+  (`restore_cancelled_command`); a root the owner stopped stays stopped. A replacement passes the root to its
+  successor as before.
 - **Naming the root.** The row label in conversation Settings and the information-use record of a scheduled run
   name the root: an accepted row's own title, an excerpt of the owner's typed command, or a standing delegation's
   note. A scheduled run with no root says so.

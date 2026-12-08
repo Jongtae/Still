@@ -2561,8 +2561,11 @@ class Preparations:
             # #1704: the owner's acceptance of this row ends with it, unless a replacement takes it over.
             from . import owner_roots
             owner_roots.revoke_sourced(db, now, preparation_id, 'row-cancelled', successor=successor)
-            self._clear_closed_budget_skips(db)
             row = db.execute('SELECT * FROM preparations WHERE id=?', (preparation_id,)).fetchone()
+            if changed and successor is None and row is not None:
+                # #1711: an owner-typed command ends with the last row that carried it.
+                owner_roots.revoke_cancelled_command(db, now, dict(row))
+            self._clear_closed_budget_skips(db)
         if row is None:
             raise PreparationRefusal('not_found')
         return {**row, 'changed': bool(changed)}
@@ -2959,6 +2962,7 @@ class Preparations:
                 # revoked, with its own end unchanged; a root revoked for any other reason stays revoked.
                 from . import owner_roots
                 owner_roots.restore_sourced(db, row['id'], row['root_id'], ('row-cancelled', 'migrated-cancelled'))
+                owner_roots.restore_cancelled_command(db, row)
             if row.get('line_id') and row.get('origin') != ORIGIN_LINE_ACCOUNT:
                 # #1299: restored line work brings back an account that ended with the line's work.
                 self.revive_line_account(row['line_id'], created_from=row['created_from'], db=db)
@@ -3124,7 +3128,7 @@ class Preparations:
         with self.store.db() as db:
             db.execute('BEGIN IMMEDIATE')
             self.store.require_read_checkpoint_writer(db)
-            row = db.execute('SELECT state,line_id,origin,created_from,piece_of,check_spec,check_status FROM preparations WHERE id=?',
+            row = db.execute('SELECT id,root_id,state,line_id,origin,created_from,piece_of,check_spec,check_status FROM preparations WHERE id=?',
                              (preparation_id,)).fetchone()
             if row is None:
                 raise PreparationRefusal('not_found')
@@ -3149,6 +3153,7 @@ class Preparations:
                 # row's record leaves derived work (a later piece of its line) under the root, as finishing did.
                 from . import owner_roots
                 owner_roots.revoke_sourced(db, self.clock(), preparation_id, 'row-deleted')
+                owner_roots.revoke_cancelled_command(db, self.clock(), dict(row))
             self._clear_closed_budget_skips(db)
         return {'deleted': True, 'id': preparation_id}
 

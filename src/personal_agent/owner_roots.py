@@ -239,3 +239,49 @@ def label(db, root, *, redact=lambda value: value):
             text = ' '.join(redact(work['message']).split())
             return (text[:79] + '…' if len(text) > 80 else text) or None
     return None
+
+
+#: The reason a command root ends when the owner stops the last row that carried the command itself.
+COMMAND_ROWS_CANCELLED = 'command-rows-cancelled'
+
+
+def _carried_command(db, row):
+    """The unrevoked or cancelled-with-its-rows owner-typed command root ``row`` carries itself, or None.
+
+    A row carries the command when the command's own Work set it up (``created_from``); work derived from
+    it (a line piece, a resume follow-up) points at the same root but is not the command.
+    """
+    root = get(db, (row or {}).get('root_id'))
+    if (root and root['kind'] == KIND_COMMAND and root['via'] == VIA_TYPED and root.get('source_work')
+            and row.get('created_from') == root['source_work']):
+        return root
+    return None
+
+
+def revoke_cancelled_command(db, now, row):
+    """The owner cancelled ``row``: when no other active row carries its command, the command root ends.
+
+    Derived rows then act under no root, as work under a cancelled owner-accepted row does (slice-1 review,
+    #1711).  Called after ``row`` is cancelled, inside the cancelling transaction.  Rows and Evidence stay.
+    """
+    from .preparations import ACTIVE_STATES
+    root = _carried_command(db, row)
+    if root is None or root.get('revoked_at') is not None:
+        return
+    marks = ','.join('?' * len(ACTIVE_STATES))
+    if db.execute(f'SELECT 1 FROM preparations WHERE root_id=? AND created_from=? AND id<>? AND state IN ({marks}) LIMIT 1',
+                  (root['id'], root['source_work'], row['id'], *ACTIVE_STATES)).fetchone():
+        return
+    db.execute('UPDATE owner_roots SET revoked_at=?,revoked_reason=? WHERE id=? AND revoked_at IS NULL',
+               (now, COMMAND_ROWS_CANCELLED, root['id']))
+
+
+def restore_cancelled_command(db, row):
+    """The owner undid the cancellation of ``row``: a command root that ended with its rows stands again.
+
+    Only a root that ended because its rows were cancelled; one the owner stopped (``owner-stopped``) stays.
+    """
+    root = _carried_command(db, row)
+    if root is not None and root.get('revoked_reason') == COMMAND_ROWS_CANCELLED:
+        db.execute('UPDATE owner_roots SET revoked_at=NULL,revoked_reason=NULL WHERE id=? AND revoked_reason=?',
+                   (root['id'], COMMAND_ROWS_CANCELLED))
