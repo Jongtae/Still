@@ -22,7 +22,7 @@ for a run that is its own chain root) followed by the shipped fallback run fact
 (``preparations.run_fact`` + ``preparations.own_limits``); the row's own run record, the schedule fact, the
 owner context, the conversation and the plan reading are not stored with the run and are left out. The
 observations, failed steps and recorded effects come from the last evaluated attempt's ``tool_events``
-through the production builder (``AgentService.attempt_observations``) without page text; the answer is
+through the production builder (``OrchestrationSteps.attempt_observations``) without page text; the answer is
 the Work's stored response. The line's task is the brief version current at the run's time.
 
 Adapt: the judgment harness (``judgments.load_still``/``service_factory``/``requalify_route``/``CallCap``) runs
@@ -124,10 +124,12 @@ def line_brief(db, line_id, at):
 
 def _observer():
     """The production observation builder over a store's rows, without a service instance."""
+    from personal_agent.orchestration_steps import OrchestrationSteps
     from personal_agent.quickstart_service import AgentService
     host = SimpleNamespace(LOCAL_NON_TOOL_EVENTS=AgentService.LOCAL_NON_TOOL_EVENTS)
-    host.attempt_tool_rows = lambda rows: AgentService.attempt_tool_rows(host, rows)
-    return lambda orchestration, rows: AgentService.attempt_observations(host, orchestration, rows)
+    steps = OrchestrationSteps(host)
+    host.attempt_tool_rows = steps.attempt_tool_rows
+    return lambda orchestration, rows: steps.attempt_observations(orchestration, rows)
 
 
 def reconstruct(db, run, row, events, *, redact, observe=None):
