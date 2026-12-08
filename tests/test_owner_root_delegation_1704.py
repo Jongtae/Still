@@ -146,12 +146,12 @@ def test_the_scope_check_fails_closed(scope, kwargs, code):
     assert owner_roots.refusal(root, 20, kwargs.pop('kind'), **kwargs) == code
 
 
-def test_a_delegation_scoped_to_an_account_or_amount_is_refused_until_the_gate_can_check_it(case):
+def test_a_delegation_can_be_scoped_to_an_account_or_amount(case):
     c = case
-    for scope in ({'capabilities': ['broker-a']}, {'amount_limit': 100}):
-        with pytest.raises(ValueError):
-            delegate(c, **scope)
-    assert c.service.standing_delegations() == {'delegations': []}
+    delegate(c, capabilities=['broker-a'], amount_limit=100)
+    delegation, = c.service.standing_delegations()['delegations']
+    assert delegation['capabilities'] == ['broker-a']
+    assert delegation['amount_limit'] == 100
 
 
 def test_an_action_inside_the_delegation_is_allowed_and_ends_with_it(case):

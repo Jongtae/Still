@@ -1169,10 +1169,10 @@ class AgentService:
 
     def row_payment_standing(self, row, *, db=None):
         """#1262: whether a run of ``row`` may pay now, as the message key that says so and why."""
-        refusal=self.row_standing_refusal(row)
+        refusal=self.row_standing_refusal(row,db=db)
         if refusal=='payment_autonomy.changed':
             # #1480: a row the owner's AI set up in the owner's conversation is not one Still set up on its own;
-            # its runs are told why they cannot pay and how the owner entrusts them (the rule is unchanged).
+            # its runs are told that they need a standing delegation for any payment.
             return ('payment_autonomy.run_not_entrusted' if row is not None and dict(row).get('accepted_by')==prep.ACCEPTED_OWNER_WORK
                     and dict(row).get('origin') not in prep.STILL_SET_ORIGINS else 'payment_autonomy.run_self_set')
         if refusal:return 'payment_autonomy.run_standing_ended'
@@ -6209,28 +6209,51 @@ class AgentService:
         self._set_payment_autonomy(body['enabled'],body['revision'])
         return self.payment_autonomy_settings()
 
-    def standing_delegations(self):
+    def standing_delegations(self, *, settings_view=False):
         """#1704: the owner's standing delegations that stand now (the Settings read model)."""
         from . import owner_roots
+        from .browser_session import site_origin
+        from .self_set_writes import connections
+        names = set()
+        for key in connections(self):
+            if key.startswith('slot:'):
+                names.add(key.removeprefix('slot:'))
+            elif key.startswith('connector:'):
+                names.add(key)
+        for session in self.browser_status().get('sessions') or ():
+            # The stored site (its registrable name), which covers its subdomains at the gate (``owner_roots``).
+            origin = site_origin(f"https://{session['site']}/") if session.get('site') else site_origin(session.get('login_url'))
+            if origin:
+                names.add(origin)
         with self.store.db() as db:
-            return {'delegations':[{key:root[key] for key in ('id','effects','capabilities','amount_limit','ends_at','note')}
-                                   for root in owner_roots.standing(db,self.preparations.clock())]}
+            db.execute('BEGIN')
+            now = self.preparations.clock()
+            data = {'delegations': [{key: root[key] for key in ('id','effects','capabilities','amount_limit','ends_at','note')}
+                                    for root in owner_roots.standing(db,now)]}
+            if settings_view:
+                data['revision'] = owner_roots.standing_revision(db,now)
+                data['effect_kinds'] = owner_roots.EFFECT_KINDS
+        if names or settings_view:
+            data['capabilities'] = sorted({owner_roots.capability_name(name) for name in names})
+        return data
 
-    def set_standing_delegation(self, body):
-        """#1704 (C17 as amended by #1703): the owner sets or revokes a standing delegation in Settings on this
-        computer; the local endpoint is its only caller, as for payment autonomy (#662).  No worker tool, package,
-        runtime or scheduled run reaches it, so none can mint, widen or select a root.
-        """
+    def set_standing_delegation(self, body, *, expected_revision=None):
+        """Apply a local Settings edit or an owner-confirmed draft."""
         from . import owner_roots
         body=body if isinstance(body,dict) else {}
         try:
             with self.store.db() as db:
                 db.execute('BEGIN IMMEDIATE')
                 self.store.require_read_checkpoint_writer(db)
+                now = self.preparations.clock()
+                if expected_revision is not None and expected_revision != owner_roots.standing_revision(db, now):
+                    raise owner_roots.RootRefusal('standing_changed')
                 if body.get('revoke') is not None:
-                    owner_roots.revoke_standing(db,self.preparations.clock(),body['revoke'])
+                    owner_roots.revoke_standing(db,now,body['revoke'])
+                elif body.get('narrow') is not None:
+                    owner_roots.narrow_standing(db,now,body['narrow'],body)
                 else:
-                    owner_roots.set_standing(db,self.preparations.clock(),body)
+                    owner_roots.set_standing(db,now,body)
         except owner_roots.RootRefusal as exc:
             raise ValueError(msg('owner_roots.refused',code=exc.code)) from None
         return self.standing_delegations()
@@ -6288,9 +6311,12 @@ class AgentService:
             if ticket:raise not_run(ToolError(msg('payment_autonomy.outside_root',reason=root['refused']),'payment_autonomy_changed'))
             return None
         if binding is None:return mode if mode['enabled'] and not self.work_stopped(job['id']) else None
+        from . import owner_roots
+        scope = (owner_roots.capability_name(capability), amount if owner_roots.checkable_amount(amount) else None)
         keys=self._browser_step_keys(binding)
         if ticket is not None and (not mode['enabled'] or ticket['revision']!=mode['revision']
-                                  or ticket['digest']!=keys['digest']):
+                                  or ticket['digest']!=keys['digest'] or ticket.get('scope')!=scope
+                                  or ticket.get('root')!=(root['id'] if root else None)):
             raise not_run(ToolError(msg('payment_autonomy.changed'),'payment_autonomy_changed'))
         if not mode['enabled'] or self.work_stopped(job['id']):
             if ticket:raise not_run(ToolError(msg('payment_autonomy.changed'),'payment_autonomy_changed'))
@@ -6310,14 +6336,10 @@ class AgentService:
                        'mode_revision':mode['revision'],'action':binding['action'],'digest':keys['digest'],'label':label}
         if root:
             # #1704: the receipt names the owner root the action was checked against.
-            from . import owner_roots
             authorization.update(root=root['id'],root_kind=root['kind'],root_action=owner_roots.action_key(self.store,binding),
                                  root_row=prep.preparation_of(job.get('request_key')))
-            if ticket is not None and ticket.get('root')!=root['id']:
-                raise not_run(ToolError(msg('payment_autonomy.changed'),'payment_autonomy_changed'))
-        if not dispatch:return authorization
+        if not dispatch:return {**authorization,'scope':scope}
         if root:
-            from . import owner_roots
             if owner_roots.duplicate(db,time.time(),root['id'],authorization['root_action'],authorization['root_row']):
                 # C8: two rows under one root never place the same exact action twice.
                 raise not_run(ToolError(msg('payment_autonomy.root_duplicate'),'payment_replayed'))
@@ -6334,7 +6356,7 @@ class AgentService:
                    (job['id'],'payment_autonomy','authorized',json.dumps({'scope':'payment','effect':'none',
                     'evidence':authorization},ensure_ascii=False),time.time())).lastrowid
         if status_notice:self._record_payment_autonomy_status(job,authorization,db)
-        return {**authorization,'receipt':receipt}
+        return {**authorization,'receipt':receipt,'scope':scope}
 
     #: #782: config key of a Work's one payment-mode status notice: its transcript row and the
     #: surface message showing it (``deliver_status_notice``).
@@ -6446,9 +6468,14 @@ class AgentService:
             except Exception:
                 LOG.warning('payment autonomy notice delivery failed')
 
-    def scheduled_payment_refusal(self, job):
-        if self.unattended_work(job) and self.payment_autonomy_settings()['enabled'] and self.self_set_run(job):
-            return msg('payment_autonomy.standing_required', owner_language(self.store,job['id']))
+    def scheduled_payment_refusal(self, job, binding=None, *, capability=None, amount=None):
+        if not self.unattended_work(job):
+            return None
+        with self.store.db() as db:
+            refusal = self._run_standing_refusal(job,db=db)
+            if (refusal and self.payment_autonomy_settings(db=db)['enabled']
+                    and self._payment_root(job,binding,refusal,capability=capability,amount=amount,db=db) is None):
+                return msg('payment_autonomy.standing_required', owner_language(self.store,job['id']))
         return None
 
     def browser_approvals_for(self, job):
@@ -6468,10 +6495,10 @@ class AgentService:
             def self_set_write_release(self,ticket):return service.self_set_write_release(job,ticket)
             def self_set_write_finished(self,ticket,**kwargs):return service.self_set_write_finished(job,ticket,**kwargs)
             def consume(self,binding):return service._consume_browser_step(job,binding)
-            def payment_autonomy(self,binding,description,**kwargs):
-                authorization=service._authorize_payment_autonomy(job,binding,description,**kwargs)
+            def payment_autonomy(self,binding,description,*,capability=None,amount=None,**kwargs):
+                authorization=service._authorize_payment_autonomy(job,binding,description,capability=capability,amount=amount,**kwargs)
                 if binding is not None and not authorization and not kwargs.get('dispatch'):
-                    refusal=service.scheduled_payment_refusal(job)
+                    refusal=service.scheduled_payment_refusal(job,binding,capability=capability,amount=amount)
                     if refusal:raise not_run(ToolError(refusal,'unattended_run'))
                 return authorization
             def request(self,binding,description):return service._request_browser_step(job,binding,description)
@@ -7399,6 +7426,7 @@ class AgentService:
         input_digest=None
         autonomy=None
         exact_step_ready=False
+        payment_scope = {'capability': f'connector:{engine}|{kind}|{identity}', 'amount': None}
         def refused(message, rehearsal=False):
             # #1271: a change Still refused before it left is recorded as refused, unsent - as a code run's are
             # (#1250) - so the Work it served is not done and the line's account counts it.  Never its input.
@@ -7455,12 +7483,14 @@ class AgentService:
                     return refused(note_required if exc.code=='approval_note_required' else str(exc))
             if effect=='payment':
                 label=f'{service_name} / {operation}\n'+value_lines(values)  # #945: readable, every value kept
-                autonomy=self._authorize_payment_autonomy(job,binding,label)
+                from .owner_roots import action_amount
+                payment_scope['amount'] = action_amount(values)
+                autonomy=self._authorize_payment_autonomy(job,binding,label,**payment_scope)
                 pending=self._browser_request(job['id']) or {}
                 allow=bool(autonomy) or pending.get('state')=='issued' and pending.get('digest')==self._browser_step_keys(binding)['digest']
                 if not allow:
                     if self.unattended_work(job):
-                        return refused(self.scheduled_payment_refusal(job) or UNATTENDED_APPROVAL_TEXT)
+                        return refused(self.scheduled_payment_refusal(job,binding,**payment_scope) or UNATTENDED_APPROVAL_TEXT)
                     if not note:return refused(note_required)
                     approval_label=f'{note}\n\n{APPROVAL_EXACT_LABEL} {label}'
                     if len(approval_label)>8000 or self._redact_known_secrets(approval_label)!=approval_label:
@@ -7491,7 +7521,7 @@ class AgentService:
                 self.store.require_read_checkpoint_writer(db)
                 allow=allow and self._connector_authority_current(job,target,binding,effect,operation)
                 if allow and autonomy:
-                    try:allow=bool(self._authorize_payment_autonomy(job,binding,label,ticket=autonomy,dispatch=True,db=db))
+                    try:allow=bool(self._authorize_payment_autonomy(job,binding,label,ticket=autonomy,dispatch=True,db=db,**payment_scope))
                     except ToolError:allow=False
                 if not allow:detail['evidence'].update(decision='deny',effect='none',refused=effect)
                 db.execute('UPDATE tool_events SET status=?,detail=? WHERE id=?',
@@ -7508,7 +7538,7 @@ class AgentService:
             with self.store.db() as db:
                 db.execute('BEGIN IMMEDIATE')
                 self.store.require_read_checkpoint_writer(db)
-                try:allow=bool(self._authorize_payment_autonomy(job,binding,label,ticket=autonomy,db=db))
+                try:allow=bool(self._authorize_payment_autonomy(job,binding,label,ticket=autonomy,db=db,**payment_scope))
                 except ToolError:allow=False
                 allow=allow and self._connector_authority_current(job,target,binding,effect,operation)
                 if not allow:
@@ -7534,7 +7564,8 @@ class AgentService:
                     'connection':identity,'operation':operation})
             return {'behavior':'allow','updatedInput':values if isinstance(values,dict) else {}}
         if effect=='payment':
-            return {'behavior':'deny','message':self.scheduled_payment_refusal(job) or
+            return {'behavior':'deny','message':(self.scheduled_payment_refusal(job,binding,**payment_scope)
+                    if binding is not None else None) or
                     '이 동작은 정확한 입력에 대한 소유자 승인을 기다립니다. 다른 방법으로 같은 동작을 실행하지 말고, 승인을 받은 뒤 남은 일을 이어가세요.'}
         if decided is not None:
             return {'behavior':'deny','message':(f'{service_name}의 {operation}은(는) 현재 소유자 설정({decided})에서 허용되지 않아 실행하지 않았습니다. '

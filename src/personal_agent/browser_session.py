@@ -535,6 +535,20 @@ def page_reference(url):
     return urlunsplit((parts.scheme, _host(parts), parts.path, '', ''))
 
 
+def site_origin(url):
+    """The HTTP(S) origin of the page bound to a payment step."""
+    try:
+        parts = urlsplit(str(url or ''))
+        port = parts.port
+    except ValueError:
+        return None
+    if parts.scheme not in ('http', 'https') or not parts.hostname:
+        return None
+    if (parts.scheme, port) in (('http', 80), ('https', 443)):
+        parts = parts._replace(netloc=f'[{parts.hostname}]' if ':' in parts.hostname else parts.hostname)
+    return f'{parts.scheme}://{_host(parts)}'
+
+
 def login_window_url(url):
     """#340: the in-memory window address keeps its query, never userinfo."""
     try:
@@ -1014,13 +1028,14 @@ class BrowserSession:
             timeout = self._timeout()
             pending = self.__dict__.pop('_autonomy_payment', None) if payment else None
             if pending:
-                binding, description, ticket = pending
-                authorized = self.approvals.payment_autonomy(binding, description, ticket=ticket, dispatch=True)
+                binding, description, ticket, capability = pending
+                authorized = self.approvals.payment_autonomy(binding, description, ticket=ticket, dispatch=True,
+                                                              capability=capability, amount=None)
                 if not authorized:
                     from .agent_runtime import not_run
                     raise not_run(ToolError(msg('payment_autonomy.changed'), 'payment_autonomy_changed'))
                 try:
-                    self.approvals.payment_autonomy(binding, description, ticket=ticket)
+                    self.approvals.payment_autonomy(binding, description, ticket=ticket, capability=capability, amount=None)
                 except ToolError:
                     # The step does not run: its receipt no longer holds it as replayed (Codex P2 on #668).
                     release = getattr(self.approvals, 'payment_autonomy_release', None)
@@ -1169,9 +1184,11 @@ class BrowserSession:
         # #662: an exact owner approval is spent first; payment autonomy covers a submit with none.
         consumed = depth < 2 and self.approvals.consume(binding)
         mode = getattr(self.approvals, 'payment_autonomy', None)
-        autonomous = depth < 2 and not consumed and callable(mode) and mode(binding, description + cancelled_note(record))
+        capability = site_origin(record.get('page') or (self.last or {}).get('_page'))
+        autonomous = depth < 2 and not consumed and callable(mode) and mode(
+            binding, description + cancelled_note(record), capability=capability, amount=None)
         if autonomous:
-            self._autonomy_payment = (binding, description + cancelled_note(record), autonomous)
+            self._autonomy_payment = (binding, description + cancelled_note(record), autonomous, capability)
         if consumed or autonomous:
             release = getattr(self._driver(), 'release_submit', None)
             if not callable(release):
@@ -1532,7 +1549,7 @@ class BrowserSession:
             raise ValueError('effect는 read, navigate, mutate, payment 중 하나여야 합니다.')
         return effect
 
-    def _guard(self, binding, description, required, *, autonomy=True, exact=''):
+    def _guard(self, binding, description, required, *, url, autonomy=True, exact=''):
         """Refuse a guarded step unless an exact owner approval is consumed now.
 
         ``required`` is Still's own classification of the target, or the
@@ -1551,9 +1568,11 @@ class BrowserSession:
             return True
         mode = getattr(self.approvals, 'payment_autonomy', None)
         full_description = f'{description}\n{exact}' if exact else description
-        ticket = mode(binding, full_description) if required and autonomy and callable(mode) else None
+        capability = site_origin(url)
+        ticket = (mode(binding, full_description, capability=capability, amount=None)
+                  if required and autonomy and callable(mode) else None)
         if ticket:
-            self._autonomy_payment = (binding, full_description, ticket)
+            self._autonomy_payment = (binding, full_description, ticket, capability)
             return True
         if required:
             self._refuse(binding, description, exact)
@@ -1714,7 +1733,7 @@ class BrowserSession:
             state = f'locale={locale or ""};timezone={timezone or ""}'
             description += ' (' + ', '.join(value for value in (locale, timezone) if value) + ')'
         self._guard(step_binding(self.work_id, 'browser_open', url, url, url, state=state), description,
-                    effect == 'payment')
+                    effect == 'payment', url=url)
         self._last_input = None   # a submit cancelled on the new page is not that step's (#700)
         # A failed navigation must not leave old element numbers actionable.
         self.last = None
@@ -1931,7 +1950,7 @@ class BrowserSession:
                         current_element.get('submit_guarded')):
                     raise ToolError(TARGET_TEXT, 'target_unavailable')
                 snapshot, element = current, current_element
-            approved = False if write_ticket else self._guard(binding, summary, required, exact=exact)
+            approved = False if write_ticket else self._guard(binding, summary, required, url=snapshot['_page'], exact=exact)
             self._spend_step()   # #620: a press held for approval, or on a missing target, spends nothing
         except Exception:
             if write_ticket:self.approvals.self_set_write_release(write_ticket)
@@ -2060,7 +2079,7 @@ class BrowserSession:
                 if rebound != binding or current_element.get('payment') or current_element.get('forwards_payment'):
                     raise ToolError(TARGET_TEXT, 'target_unavailable')
                 snapshot, element = current, current_element
-            approved = self._guard(binding, description, required, autonomy=not element['guarded'])
+            approved = self._guard(binding, description, required, url=snapshot['_page'], autonomy=not element['guarded'])
             self._spend_step()   # #620: typing held for approval, or into a missing field, spends nothing
         except Exception:
             if write_ticket:self.approvals.self_set_write_release(write_ticket)

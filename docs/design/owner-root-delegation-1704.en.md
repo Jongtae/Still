@@ -315,6 +315,98 @@ payment gate and migration. No live store was changed.
 - Check rows set up by Still's own work have no root, so a condition check cannot act under a standing delegation
   until slice 2.
 
+## Slice 2 result (#1709)
+
+**Setting a delegation.** A standing delegation names:
+
+- effect kinds;
+- optionally, capabilities (connected account or capability names);
+- optionally, a per-action amount limit;
+- an end.
+
+The owner creates one in one of two ways:
+
+- **Settings on this computer.** The local `/api/standing-delegations` endpoint, refused through a tunnel. Its
+  GET is the Settings read model: the delegations that stand now, the effect kinds, and the capability names
+  of the owner's connections.
+- **Exact confirmation of a Settings draft.** This is the `standing_delegations` category of the settings
+  orchestrator (`add`, `narrow`, `revoke`). It works as payment autonomy does (#662). An `add` or `narrow`
+  drafted in a Work must come from a Work the owner's own typed message started, and the owner-request judgment
+  must find that message asked for exactly this change. The judgment is asked over the draft's own preview. The
+  owner then confirms the draft's digest. The draft is
+  bound to the delegation state the owner saw (`standing_revision`), so a delegation added, narrowed, revoked or
+  expired since then makes it stale. A `revoke` only removes authority, so it is a direct-request setting, like
+  turning payment autonomy off.
+
+No other code path writes a delegation. A static test checks that the only caller of the writers is the
+service setter.
+
+**Narrowing and revoking.**
+
+- Narrowing revokes the old root (`owner-narrowed`) and inserts the narrower scope as a new root in the same
+  transaction.
+- Effects and capabilities may only become a subset, the amount limit only lower, and the end only earlier and
+  still in the future. Anything else is `standing_widen`.
+- A ticket issued under the old root fails its dispatch recheck, because the ticket names its root.
+- The new root records the one it replaces (`replaces`). The C8 duplicate guard treats that chain as one root,
+  so an order still in flight under the old scope keeps holding the guard after narrowing.
+- Revoking applies at the next gate check in the same way.
+
+**What each gate caller passes.** The same capability and amount are passed at authorization, at dispatch and
+at the recheck, and the ticket records them (`scope`), so a dispatch with a different scope is refused.
+
+| Caller | Capability | Amount |
+|---|---|---|
+| `api_requests.py` | the API slot name | top-level numeric `amount` of the JSON body sent |
+| `code_run.py` (also condition checks) | the set name when exactly one set owns the host, else none | the same, from the request body |
+| `CheckApprovals` | the planned call's `connection` when the check has a plan | as `code_run` passes it |
+| connector call | `connector:<engine>\|<kind>\|<identity>` | top-level numeric `amount` of the call input |
+| browser steps | the page's site origin (scheme and host) | none |
+
+Amounts come only from what is actually sent (`owner_roots.action_amount`). An amount the AI declares, in a
+check plan, a label or a note, is never read. A delegation with an amount limit therefore covers no browser
+step and no request without a top-level `amount`. A delegation that names capabilities covers no action whose
+caller passes none. Both fail closed in `owner_roots.refusal`.
+
+**Still-initiated runs and checks.**
+
+- A look-back, daily-plan or line-account run, and any run with no row root, reaches the gate.
+- `scheduled_payment_refusal` reports `standing_required` only when no standing delegation covers the action.
+- A rootless proven condition check now gets `CheckApprovals`. This resolves Codex's answered finding on #1717 at
+  `condition_checks.py:880`. Its requests act only under a delegation that covers the effect kind (`code_run`),
+  the set name and any amount limit.
+- A rootless check's non-payment mutation still needs a row root.
+- The wake cap lets a rootless check keep running only while some delegation could cover a code run on one of the
+  check's own sets. The amount is checked when a request is sent.
+- With payment autonomy off, nothing changes: every action needs per-action approval, and an unattended run
+  cannot ask for it.
+
+**Known limits.**
+
+- **Amount meaning.** The amount limit is compared with the action's own top-level `amount` field. If the sent
+  values carry any other number, such as a price or a quantity (as a number or a numeric string, at any depth),
+  the amount counts as uncheckable and an amount-limited delegation does not cover the action. This is because
+  `amount` may then be a quantity. The rule fails closed and names no fields. An API that carries money
+  elsewhere is not covered either. The Settings help text says which field is read.
+- **Capability names.** Capability names are the names Settings lists. A delegated web origin also covers its
+  subdomains under the same scheme (`owner_roots.capability_covers`), as a stored site's sign-in does. It never
+  covers a parent domain or another scheme. A delegation naming a capability that is
+  later renamed or removed covers nothing.
+- **Browser amounts.** Browser steps carry no amount, so an amount-limited delegation never covers them.
+
+**Slice-1 review follow-ups (in this PR).**
+
+- **C8 duplicate guard.** It now refuses only while the earlier authorization's Work is still queued or running:
+  two parallel rows placing one action. A later round under the same root that repeats the same action is
+  allowed, such as the next line piece buying the same one share after the earlier piece's Work ended. One
+  Work's own replay is still held by its exact-step receipts. A Work that ended any other way (failed,
+  interrupted, unknown effect, cancelled) may have sent the order, so it keeps blocking the window. A condition check has no Work row and records no end,
+  so its authorization counts for the whole 15-minute window, as in slice 1.
+- **Condition-check state changes.** These now need the row's root to stand (`row_root`), not only a
+  `root_id`. The same rule applies to the wake cap.
+- **Settings notice.** Setting or revoking a delegation is announced under its own label, not as a
+  payment-autonomy change.
+
 ## Slice 4 result
 
 Issue [#1711](https://github.com/Jongtae/Still/issues/1711). Display and the owner's stop; root assignment and

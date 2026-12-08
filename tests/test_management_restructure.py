@@ -110,7 +110,7 @@ const source=app.slice(app.indexOf('const SETTINGS_PANES='),app.indexOf('// Open
 const history=[],loads=[],location={hash:''};
 const ctx={activeView:'tasks',activeSettings:'ai',activeTaskTab:'recent',activeItem:null,location,itemRoute:()=>null,
  window:{scrollY:0,scrollTo(){}},history:{pushState:(s,t,h)=>{history.push(h);location.hash=h;},replaceState:(s,t,h)=>{location.hash=h;}},
- renderNavigation(){},loadOwnerProfile:()=>loads.push('profile'),loadSavedMemory:()=>loads.push('memory'),loadPreparations:()=>loads.push('preparations'),loadGoogleRevocations:()=>loads.push('google')};
+ renderNavigation(){},loadOwnerProfile:()=>loads.push('profile'),loadSavedMemory:()=>loads.push('memory'),loadStandingDelegations:()=>loads.push('standing'),loadPreparations:()=>loads.push('preparations'),loadGoogleRevocations:()=>loads.push('google')};
 vm.createContext(ctx);vm.runInContext(source,ctx);
 const route=hash=>{location.hash=hash;return JSON.parse(JSON.stringify(ctx.routeFromLocation()));};
 assert.deepEqual(route('#tasks'),{view:'tasks',settings:'ai',taskTab:'recent'});
@@ -120,7 +120,7 @@ for(const pane of ['ai','files','external','privacy'])assert.equal(route('#setti
 assert.equal(route('#records').settings,'privacy','the #562 records bookmark still opens memory');
 assert.equal(route('#settings/unknown').settings,'ai');
 // Conditional loading follows the moved sections: memory with 기억 · 개인정보, preparations with 예약된 일.
-ctx.navigate('settings','privacy');assert.deepEqual(loads,['profile','memory']);assert.equal(history.at(-1),'#settings/privacy');
+ctx.navigate('settings','privacy');assert.deepEqual(loads,['profile','memory','standing']);assert.equal(history.at(-1),'#settings/privacy');
 loads.length=0;ctx.navigate('tasks','',{taskTab:'scheduled'});assert.deepEqual(loads,['preparations']);assert.equal(history.at(-1),'#tasks/scheduled');
 loads.length=0;ctx.navigate('settings','diagnostics');assert.deepEqual(loads,[]);assert.equal(history.at(-1),'#settings/diagnostics');
 ctx.navigate('tasks');assert.equal(history.at(-1),'#tasks/scheduled','returning to 작업 현황 keeps its last view');

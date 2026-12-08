@@ -13481,22 +13481,22 @@
   "zh": "付款：自主付款已关闭，每笔订单或付款都需要主人批准，而定时运行无法请求批准。"
  },
  "payment_autonomy.run_not_entrusted": {
-  "ko": "결제: 대화 중에 AI가 잡은 예약이고, 이 예약의 주문까지 맡긴 것으로 판단되지 않아 실행이 주문·결제를 보낼 수 없어요. 대화에서 이 예약의 주문까지 맡기면 사장님 권한의 일로 다시 잡혀요.",
-  "en": "Payments: the owner's AI set this work up in conversation, and the owner's words were not judged to entrust its orders, so its runs cannot send orders or payments. When the owner entrusts its orders in conversation, it is set up again under the owner's standing.",
-  "ja": "決済: 会話中にAIが設定した予約で、オーナーの言葉がこの予約の注文まで任せたとは判断されなかったため、実行は注文・決済を送れません。会話でこの予約の注文まで任せると伝えると、オーナーの権限の作業として設定し直されます。",
-  "zh": "付款：这是对话中由AI设置的预约，主人的话未被判断为把它的下单也交给AI，因此运行无法发送订单或付款。主人在对话中说把这个预约的下单也交给AI后，会按主人的权限重新设置。"
+  "ko": "결제: 대화 중 AI가 잡은 이 예약의 주문까지 맡긴 것으로 판단되지 않았어요. 자율 결제가 켜져 있고 동작을 포함하는 상시 위임이 있어야 주문·결제를 보낼 수 있어요.",
+  "en": "Payments: the owner’s AI set this work up in conversation without an owner command covering its orders. Its runs can send an order or payment only when payment autonomy is on and a standing delegation covers the action.",
+  "ja": "決済: AIが会話中に設定したこの予約には、注文を含むオーナーの指示がありません。自律決済がオンで、操作が継続委任の範囲内なら、注文・決済を送れます。",
+  "zh": "付款：AI 在对话中安排了这项工作，但主人的指令未涵盖下单。只有自主付款已开启且常设委托涵盖该操作时，运行才能发送订单或付款。"
  },
  "payment_autonomy.run_self_set": {
-  "ko": "결제: Still이 스스로 잡은 일이라 실행은 주문·결제를 보낼 수 없어요. 사장님이 대화에서 이 일을 직접 맡기면 사장님 권한의 일로 다시 잡혀요.",
-  "en": "Payments: Still set this work up on its own, so its runs cannot send orders or payments. When the owner asks for this work in conversation, it is set up again under the owner's standing.",
-  "ja": "決済: Still が自ら設定した作業のため、実行は注文・決済を送れません。オーナーが会話でこの作業を直接任せると、オーナーの権限の作業として設定し直されます。",
-  "zh": "付款：这是 Still 自行安排的工作，运行无法发送订单或付款。主人在对话中直接委托这项工作后，会以主人的权限重新安排。"
+  "ko": "결제: Still이 스스로 잡은 일이에요. 자율 결제가 켜져 있고 동작을 포함하는 상시 위임이 있어야 주문·결제를 보낼 수 있어요.",
+  "en": "Payments: Still set this work up on its own. Its runs can send an order or payment only when payment autonomy is on and a standing delegation covers the action.",
+  "ja": "決済: Stillが自ら設定した作業です。自律決済がオンで、操作が継続委任の範囲内なら、注文・決済を送れます。",
+  "zh": "付款：这项工作由 Still 自行安排。只有自主付款已开启且常设委托涵盖该操作时，运行才能发送订单或付款。"
  },
  "payment_autonomy.run_standing_ended": {
-  "ko": "결제: 사장님이 맡긴 기간이 끝나 실행은 주문·결제를 보낼 수 없어요. 사장님이 다시 맡기면 이어져요.",
-  "en": "Payments: the period the owner entrusted has ended, so runs cannot send orders or payments until the owner entrusts it again.",
-  "ja": "決済: オーナーが任せた期間が終わったため、実行は注文・決済を送れません。オーナーが再び任せると続けられます。",
-  "zh": "付款：主人委托的期限已结束，运行无法发送订单或付款，主人再次委托后即可继续。"
+  "ko": "결제: 사장님이 맡긴 기간이 끝났어요. 다시 맡기거나 자율 결제가 켜져 있고 동작을 포함하는 상시 위임이 있으면 주문·결제를 보낼 수 있어요.",
+  "en": "Payments: the owner’s command has ended. With payment autonomy on, runs can send an order or payment under a renewed owner command or a standing delegation that covers the action.",
+  "ja": "決済: オーナーが任せた期間は終了しました。自律決済がオンのとき、再び任せるか、操作が継続委任の範囲内なら注文・決済を送れます。",
+  "zh": "付款：主人的指令已到期。开启自主付款后，如果主人重新委托或常设委托涵盖该操作，运行可以发送订单或付款。"
  },
  "payment_autonomy.outside_root": {
   "ko": "이 동작은 사장님이 맡긴 범위({reason}) 밖이라 보내지 않았어요.",
@@ -13509,6 +13509,84 @@
   "en": "Another scheduled run under the same owner instruction just sent this same action, so it was not sent twice.",
   "ja": "同じ指示のもとで別の予約が同じ操作を送信したばかりなので、二重には送信していません。",
   "zh": "同一指示下的另一个预约刚刚发送了相同的操作，因此没有重复发送。"
+ },
+ "owner_roots.standing_label": {
+  "ko": "상시 위임",
+  "en": "Standing delegations",
+  "ja": "継続委任",
+  "zh": "常设委托"
+ },
+ "owner_roots.standing_category_line": {
+  "ko": "상시 위임 · {details}",
+  "en": "Standing delegations · {details}",
+  "ja": "継続委任 · {details}",
+  "zh": "常设委托 · {details}"
+ },
+ "owner_roots.standing_add": {
+  "ko": "상시 위임 추가",
+  "en": "Add standing delegation",
+  "ja": "継続委任を追加",
+  "zh": "添加常设委托"
+ },
+ "owner_roots.standing_narrow": {
+  "ko": "상시 위임 범위 줄이기",
+  "en": "Narrow standing delegation",
+  "ja": "継続委任の範囲を縮小",
+  "zh": "缩小常设委托范围"
+ },
+ "owner_roots.standing_revoke": {
+  "ko": "상시 위임 철회",
+  "en": "Revoke standing delegation",
+  "ja": "継続委任を取り消す",
+  "zh": "撤销常设委托"
+ },
+ "owner_roots.standing_add_help": {
+  "ko": "동작 종류와 종료 시각(유닉스 초)을 JSON으로 지정하세요. 연결, 금액 상한, 메모는 넣지 않아도 돼요. 금액 상한은 각 동작이 보내는 값의 최상위 amount와 비교하며, amount가 없는 동작은 포함되지 않아요.",
+  "en": "Use JSON with effects and ends_at (Unix seconds). capabilities, amount_limit and note are optional. The amount limit is compared with the top-level amount each action sends; an action without one is not covered.",
+  "ja": "JSONでeffectsとends_at（Unix秒）を指定してください。capabilities、amount_limit、noteは任意です。金額上限は各操作が送る値の最上位のamountと比べ、amountのない操作は対象外です。",
+  "zh": "使用 JSON 指定 effects 和 ends_at（Unix 秒）。capabilities、amount_limit 和 note 可选。金额上限与每个操作发送的顶层 amount 比较，没有 amount 的操作不在范围内。"
+ },
+ "owner_roots.standing_narrow_help": {
+  "ko": "위임 ID를 narrow에 넣고 줄일 항목을 JSON으로 지정하세요.",
+  "en": "Use JSON with the delegation ID in narrow and the fields to narrow.",
+  "ja": "JSONのnarrowに委任IDを入れ、縮小する項目を指定してください。",
+  "zh": "在 JSON 的 narrow 中填入委托 ID，再指定要缩小的字段。"
+ },
+ "owner_roots.standing_revoke_help": {
+  "ko": "철회할 위임 ID를 지정하세요.",
+  "en": "Use the ID of the delegation to revoke.",
+  "ja": "取り消す委任のIDを指定してください。",
+  "zh": "指定要撤销的委托 ID。"
+ },
+ "owner_roots.standing_scope": {
+  "ko": "동작 {effects} · 연결 {capabilities} · 금액 상한 {amount} · 종료 {end} · 메모 {note}",
+  "en": "Actions {effects} · Connections {capabilities} · Amount limit {amount} · Ends {end} · Note {note}",
+  "ja": "操作 {effects} · 接続 {capabilities} · 金額上限 {amount} · 終了 {end} · メモ {note}",
+  "zh": "操作 {effects} · 连接 {capabilities} · 金额上限 {amount} · 截止 {end} · 备注 {note}"
+ },
+ "owner_roots.standing_any": {
+  "ko": "제한 없음",
+  "en": "Unrestricted",
+  "ja": "制限なし",
+  "zh": "不限"
+ },
+ "owner_roots.standing_invalid": {
+  "ko": "상시 위임 값을 JSON으로 지정해 주세요.",
+  "en": "Enter the standing delegation as a JSON object.",
+  "ja": "継続委任をJSONオブジェクトで指定してください。",
+  "zh": "请用 JSON 对象指定常设委托。"
+ },
+ "owner_roots.standing_owner_only": {
+  "ko": "사장님이 직접 입력한 대화나 이 컴퓨터의 설정에서 상시 위임을 추가하거나 줄여 주세요.",
+  "en": "Add or narrow a standing delegation from a message you typed or from Settings on this computer.",
+  "ja": "自分で入力したメッセージか、このコンピューターの設定から継続委任を追加・縮小してください。",
+  "zh": "请通过您亲自输入的消息或在这台电脑的设置中添加或缩小常设委托。"
+ },
+ "owner_roots.standing_local_only": {
+  "ko": "이 컴퓨터에서 Still의 설정을 열어 상시 위임을 관리해 주세요.",
+  "en": "Open Still’s Settings on this computer to manage standing delegations.",
+  "ja": "このコンピューターでStillの設定を開いて継続委任を管理してください。",
+  "zh": "在这台电脑上打开 Still 的设置以管理常设委托。"
  },
  "owner_roots.refused": {
   "ko": "맡김 설정을 저장하지 않았어요: {code}",

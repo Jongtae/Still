@@ -1074,8 +1074,10 @@ class ApiRequests:
             raise ApiError('실행 내용을 비밀값 없이 온전히 확인할 수 없어 승인을 요청하지 않았습니다.',
                            'api_approval_unrepresentable')
         mode = getattr(approvals, 'payment_autonomy', None)
-        ticket = mode(binding, label) if callable(mode) else None
-        self._payment_ticket = (binding, label, ticket) if ticket else None
+        from .owner_roots import action_amount
+        scope = {'capability': slot['name'], 'amount': action_amount(body)}
+        ticket = mode(binding, label, **scope) if callable(mode) else None
+        self._payment_ticket = (binding, label, ticket, scope) if ticket else None
         exact = not ticket and approvals is not None and approvals.consume(binding)
         if ticket or exact:
             return binding_digest(binding)[:32], bool(exact)
@@ -1215,9 +1217,9 @@ class ApiRequests:
                 raise not_run(exc)
             authorization = getattr(self, '_payment_ticket', None)
             if authorization:
-                binding, label, ticket = authorization
+                binding, label, ticket, scope = authorization
                 try:
-                    self.approvals.payment_autonomy(binding, label, ticket=ticket, dispatch=True, db=db)
+                    self.approvals.payment_autonomy(binding, label, ticket=ticket, dispatch=True, db=db, **scope)
                 except ValueError as exc:
                     raise ApiError(str(exc), 'payment_autonomy_changed', ran=False) from None
             detail = {'scope': 'api', 'evidence': {**evidence, 'engine': 'agentos', 'kind': 'api-slot',
@@ -1713,9 +1715,9 @@ class ApiRequests:
                     reservations = reserve_outbound(self.store, self.work_id, url)
                     refuse_in_work_mode(self.store, url)
                 if getattr(self, '_payment_ticket', None):
-                    binding, label, ticket = self._payment_ticket
+                    binding, label, ticket, scope = self._payment_ticket
                     try:
-                        self.approvals.payment_autonomy(binding, label, ticket=ticket)
+                        self.approvals.payment_autonomy(binding, label, ticket=ticket, **scope)
                     except ValueError as exc:
                         raise ApiError(str(exc), 'payment_autonomy_changed') from None
                 if write_ticket:
