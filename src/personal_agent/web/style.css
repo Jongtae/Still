@@ -823,3 +823,8 @@ html:lang(ko){word-break:keep-all;overflow-wrap:break-word}
 .scheduled-budget-more .settings-form{margin-top:var(--sp-2)}
 /* #1697: on a narrow screen a scheduled row's actions take their own line instead of squeezing the title. */
 @media(max-width:620px){#preparations-list .settings-row-actions{grid-column:1/-1;grid-row:3;justify-content:flex-start}#preparations-list .settings-row>.settings-disclosure{grid-row:4}#preparations-list .settings-row{grid-template-columns:minmax(0,1fr)}}
+/* #1718 진단: repeated tool events share one row with a count; their times open below it. */
+#tool-history .record-row{flex-wrap:wrap}
+.record-count{font-size:var(--fs-1);color:var(--muted);font-variant-numeric:tabular-nums}
+.record-times{flex-basis:100%;margin-top:0}
+.record-times>time{display:inline-block;margin:2px 12px 0 0;color:var(--muted)}

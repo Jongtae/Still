@@ -452,3 +452,19 @@ const deferred=()=>{let resolve,reject;const promise=new Promise((yes,no)=>{reso
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class DiagnosticsActivity(unittest.TestCase):
+    """#1718: repeated tool events read as one row with a count."""
+
+    def test_consecutive_identical_events_merge_and_order_is_kept(self):
+        out = node_run(r"""
+const assert=require('node:assert/strict');const ui=require(process.argv[1]);
+const e=(tool,status,created)=>({tool,status,created});
+const groups=ui.groupToolEvents([e('a','succeeded',5),e('a','succeeded',4),e('a','failed',3),e('b','succeeded',2),e('a','succeeded',1)]);
+assert.deepEqual(groups.map(g=>[g.tool,g.status,g.events.length]),[['a','succeeded',2],['a','failed',1],['b','succeeded',1],['a','succeeded',1]],'only consecutive same tool and status merge');
+assert.equal(groups[0].events[0].created,5,'the newest event leads its row');
+assert.deepEqual(ui.groupToolEvents([]),[]);
+console.log(JSON.stringify({ok:true}));
+""")
+        self.assertEqual(json.loads(out.strip().splitlines()[-1]), {"ok": True})
