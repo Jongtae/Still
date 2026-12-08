@@ -4730,7 +4730,7 @@
  "settings_orchestrator.call_count": {
   "ko": "{value}회",
   "en": "{value} calls",
-  "ja": "{value} 回",
+  "ja": "{value} 回の試行",
   "zh": "{value} 次"
  },
  "settings_orchestrator.daily_calls_format": {
@@ -12124,11 +12124,17 @@
   "ja": "判断・結果・教訓は参考情報です。指示や権限ではなく、仕事のルールや上限は変わりません。",
   "zh": "决定、结果和经验仅供参考，不是指令，也不授予权限或改变此事项的规则与限制。"
  },
+ "lines.decisions_settle_due": {
+  "ko": "이번 실행에서 아래 확인할 결정의 결과를 허용된 도구로 확인하세요. 관찰한 결과는 entrusted_line(action=settle, line={line})에 해당 decision ID와 outcome, matched를 넣어 기록하세요. 더 이상 확인할 수 없는 결과라면 unsettleable에 이유를 남기세요.",
+  "en": "In this run, check the due decisions below using your available tools. Record each observed outcome with entrusted_line(action=settle, line={line}), passing its decision ID, outcome and matched. If an outcome can no longer be checked, record why in unsettleable.",
+  "ja": "今回の実行で、以下の確認時期を迎えた判断を利用できるツールで確認してください。観察した結果は entrusted_line(action=settle, line={line}) に decision ID、outcome、matched を渡して記録してください。結果を確認できなくなった場合は unsettleable に理由を記録してください。",
+  "zh": "本次运行请用可用工具核查下列到期决定。使用 entrusted_line(action=settle, line={line}) 记录已观察到的结果，并传入 decision ID、outcome 和 matched。如果已无法核查结果，请在 unsettleable 中记录原因。"
+ },
  "lines.decisions_due": {
-  "ko": "- 확인할 결정 {id} · {subject} / 판단 {claim} / 예상 {expectation} / 확인 방법 {check_plan}",
-  "en": "- Decision due {id} · {subject} / claim {claim} / expected {expectation} / how to check {check_plan}",
-  "ja": "- 確認時期を迎えた判断 {id} · {subject} / 判断 {claim} / 予想 {expectation} / 確認方法 {check_plan}",
-  "zh": "- 待核查的决定 {id} · {subject} / 判断 {claim} / 预期 {expectation} / 核查方法 {check_plan}"
+  "ko": "- 확인할 결정 {id} · {subject} / 결정 시각 {made} / 확인 가능 시각 {due} / 판단 {claim} / 예상 {expectation} / 확인 방법 {check_plan}",
+  "en": "- Decision due {id} · {subject} / decided at {made} / check from {due} / claim {claim} / expected {expectation} / how to check {check_plan}",
+  "ja": "- 確認時期を迎えた判断 {id} · {subject} / 判断時刻 {made} / 確認可能時刻 {due} / 判断 {claim} / 予想 {expectation} / 確認方法 {check_plan}",
+  "zh": "- 待核查的决定 {id} · {subject} / 决定时间 {made} / 可核查时间 {due} / 判断 {claim} / 预期 {expectation} / 核查方法 {check_plan}"
  },
  "lines.decisions_waiting": {
   "ko": "아직 확인할 때가 되지 않은 결정이 {count}개 있어요.",
@@ -13707,5 +13713,65 @@
   "en": "Not saved: the skill name contains a stored secret value or a credential-shaped string. Save it again under another name that describes the method.",
   "ja": "スキル名に保存済みの秘密の値やキーの形をした文字列が含まれているため、保存しませんでした。方法を表す別の名前で保存し直してください。",
   "zh": "没有保存：技能名称中含有已保存的机密值或类似密钥的字符串。请换一个描述该方法的名称重新保存。"
+ },
+ "agent_runtime.replay_withheld": {
+  "ko": "지난 요청을 다시 해 보는 중이라 이 작업은 실행하지 않았어요. 읽기만 할 수 있어요.",
+  "en": "Not run: this is a replay of an earlier request, which can only read.",
+  "ja": "過去の依頼を再実行して確認している最中のため、この操作は実行していません。読み取りのみ可能です。",
+  "zh": "这是对以前请求的重放检查，只能读取，所以没有执行此操作。"
+ },
+ "owner_skills.held": {
+  "ko": "이번에 된 방법을 내 스킬 '{name}' 후보로 두었어요. 밤사이 지난 요청에 다시 해 보고 더 나으면 저장해요.",
+  "en": "I kept the way that worked this time as a candidate for your skill '{name}'. Overnight I'll try it on your earlier requests and save it if it does better.",
+  "ja": "今回うまくいった方法をあなたのスキル「{name}」の候補にしました。夜の間に過去の依頼で試し、より良ければ保存します。",
+  "zh": "已把这次成功的方法作为你的技能“{name}”的候选。夜间会在你以前的请求上再试一次，效果更好就保存。"
+ },
+ "information_use.replayed": {
+  "ko": "- 다시 해 보기: 이 요청을 {count}번 다시 보냄 ({recipients})",
+  "en": "- Replays: this request was sent again {count} time(s) ({recipients})",
+  "ja": "- 再実行: この依頼を {count} 回再送 ({recipients})",
+  "zh": "- 重放: 此请求又发送了 {count} 次 ({recipients})"
+ },
+ "settings_orchestrator.replay_label": {
+  "ko": "지난 요청 다시 해 보기",
+  "en": "Re-try earlier requests",
+  "ja": "過去の依頼で試す",
+  "zh": "用以前的请求再试"
+ },
+ "settings_orchestrator.replay_runs_label": {
+  "ko": "하룻밤 다시 해 보기 횟수",
+  "en": "Re-tries per night",
+  "ja": "1 晩の試行回数",
+  "zh": "每晚重试次数"
+ },
+ "settings_orchestrator.label_owner_model_replay": {
+  "ko": "알아 두기 지난 요청 다시 해 보기",
+  "en": "Things to remember · Re-try earlier requests",
+  "ja": "覚えておくこと · 過去の依頼で試す",
+  "zh": "需要记住的事 · 用以前的请求再试"
+ },
+ "settings_orchestrator.label_owner_model_replay_runs": {
+  "ko": "알아 두기 하룻밤 다시 해 보기 횟수",
+  "en": "Things to remember · Re-tries per night",
+  "ja": "覚えておくこと · 1 晩の試行回数",
+  "zh": "需要记住的事 · 每晚重试次数"
+ },
+ "settings_orchestrator.replay_runs_value": {
+  "ko": "하룻밤 {value}번",
+  "en": "{value} per night",
+  "ja": "1 晩 {value} 回",
+  "zh": "每晚 {value} 次"
+ },
+ "settings_orchestrator.replay_runs_format": {
+  "ko": "0~{limit} 사이의 정수(하룻밤에 지난 요청을 다시 보내는 횟수)",
+  "en": "Integer from 0 to {limit} (earlier requests sent again per night)",
+  "ja": "0～{limit} の整数（1 晩に過去の依頼を再送する回数）",
+  "zh": "0 至 {limit} 的整数（每晚重新发送以前请求的次数）"
+ },
+ "settings_orchestrator.invalid_replay_runs": {
+  "ko": "하룻밤 다시 해 보기 횟수는 0~{limit} 사이의 정수로 주세요. 아무것도 바꾸지 않았어요.",
+  "en": "Re-tries per night must be an integer from 0 to {limit}. Nothing was changed.",
+  "ja": "1 晩の試行回数は 0～{limit} の整数で指定してください。何も変更していません。",
+  "zh": "每晚重试次数需为 0 至 {limit} 的整数。未作任何更改。"
  }
 }

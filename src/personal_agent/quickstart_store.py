@@ -81,6 +81,8 @@ def fts_prefix_expression(query):
 #: owner words may learn from (``j`` is the jobs alias): typed by the owner on a conversation surface, or an
 #: API request whose caller declared it the owner's words.  A bare API request (``channel`` 'web', e.g. a
 #: developer's verification call) is still answered, with its owner authority, but never learned from.
+#: #1601: ``owner_replay.CHANNEL``, the channel of a replay Work (kept out of every transcript reader).
+REPLAY_CHANNEL='replay'
 OWNER_WORDS_SQL="(j.owner_typed=1 AND (j.channel<>'web' OR j.owner_words=1))"
 
 # #744: current request plus recent owner turns. Sixteen owner turns cover at
@@ -1147,15 +1149,36 @@ class QuickStore:
         with self.db() as db:
             bound=(db.execute("SELECT MAX(id) AS id FROM messages WHERE job_id=? AND role='user'",(through,)).fetchone()['id']
                    if through is not None else None)
-            where=[*(['id<=?'] if bound is not None else []),*([] if include_forgotten else [f'id NOT IN ({FORGOTTEN_MESSAGE_IDS})'])]
+            # #1601: a replay of a past request is never part of the owner's conversation; its own Work reads the
+            # conversation as it stood before the request it repeats (not the owner's later correction), then itself.
+            source=self._replay_source_bound(db,through) if through is not None else None
+            if source is not None:
+                window=[f"((id<? AND COALESCE(channel,'')<>'{REPLAY_CHANNEL}') OR job_id IS ?)"]
+                params=(source,through)
+            else:
+                window=[*(['id<=?'] if bound is not None else []),f"(COALESCE(channel,'')<>'{REPLAY_CHANNEL}' OR job_id IS ?)"]
+                params=((bound,) if bound is not None else ())+(through,)
+            where=[*window,*([] if include_forgotten else [f'id NOT IN ({FORGOTTEN_MESSAGE_IDS})'])]
             marked=(f', (m.id IN ({FORGOTTEN_MESSAGE_IDS})) AS forgotten' if include_forgotten else '')
             rows=qualify_transcript(db.execute(
                 f'SELECT {self.TRANSCRIPT_COLUMNS}{marked} '
-                f'FROM (SELECT * FROM messages {"WHERE "+" AND ".join(where)+" " if where else ""}ORDER BY id DESC LIMIT 100) m '
-                'LEFT JOIN jobs j ON j.id=m.job_id ORDER BY m.id',(bound,) if bound is not None else ()))
+                f'FROM (SELECT * FROM messages WHERE {" AND ".join(where)} ORDER BY id DESC LIMIT 100) m '
+                'LEFT JOIN jobs j ON j.id=m.job_id ORDER BY m.id',params))
             if include_forgotten:
                 for row in rows:row['forgotten']=bool(row.get('forgotten'))
             return rows
+
+    @staticmethod
+    def _replay_source_bound(db, work_id):
+        """#1601: for a replay Work, the transcript row of the request it repeats (None for any other Work)."""
+        try:
+            row=db.execute("SELECT r.source_work FROM jobs j JOIN owner_replay_runs r ON r.request_key=j.request_key "
+                           "WHERE j.id=? AND j.channel=?",(work_id,REPLAY_CHANNEL)).fetchone()
+        except sqlite3.OperationalError:   # a store from before replay
+            return None
+        if row is None:return None
+        found=db.execute("SELECT MIN(id) AS id FROM messages WHERE job_id=? AND role='user'",(row['source_work'],)).fetchone()
+        return found['id'] if found and found['id'] is not None else None
 
     def last_reply(self, job_id, *, with_created=False):
         """#367: a Work's last assistant transcript row an AI reader may see (``None`` when absent or forgotten)."""
@@ -1231,8 +1254,10 @@ class QuickStore:
     JOBS_WINDOW = 40
 
     def jobs(self):
+        # #1601: a replay of a past request is not one of the owner's Works; its record is in information use.
         with self.db() as db:
-            return [dict(r) for r in db.execute('SELECT * FROM jobs ORDER BY created DESC LIMIT ?', (self.JOBS_WINDOW,))]
+            return [dict(r) for r in db.execute("SELECT * FROM jobs WHERE substr(COALESCE(request_key,''),1,7)<>'replay:' "
+                                                'ORDER BY created DESC LIMIT ?', (self.JOBS_WINDOW,))]
 
     def job(self, job_id):
         with self.db() as db:
@@ -2137,11 +2162,11 @@ class QuickStore:
                             (self._memory_binding(owner_id),memory_id)).fetchall()
             return [self._memory_row(row) for row in rows]
 
-    def owner_words(self, text, *, skip_recent=16, limit=3):
+    def owner_words(self, text, *, skip_recent=16, limit=3, reader=None):
         """Compatibility entry point; earlier exchanges replace owner-only fragments (#205)."""
-        return self.search_conversation(text, skip_recent=skip_recent, limit=min(limit,3))
+        return self.search_conversation(text, skip_recent=skip_recent, limit=min(limit,3), reader=reader)
 
-    def search_conversation(self, query='', *, work_id=None, before=None, after=None, limit=3, skip_recent=16, message_ids=None):
+    def search_conversation(self, query='', *, work_id=None, before=None, after=None, limit=3, skip_recent=16, message_ids=None, reader=None):
         """Bounded source history, never Memory. One owner-typed Work per exchange.
 
         Adopt FTS5 unicode61/BM25 prefix queries. At most 12 tokens, with at
@@ -2174,6 +2199,9 @@ class QuickStore:
         documents=set(self.config('file_workspace_document_jobs',[]) or [])
         with self.db() as db:
             columns="m.id,m.job_id,m.role,m.content,m.created,j.created AS work_created,j.source_at,j.delivery,j.channel,j.owner_typed"
+            # #1601 review: a replay reads the conversation as it stood before the request it repeats.
+            upto=self._replay_source_bound(db,reader) if reader is not None else None
+            before_row=f"(? IS NULL OR m.id<?) AND COALESCE(m.channel,'')<>'{REPLAY_CHANNEL}'"
             if work_id is not None:
                 if not db.execute(f'SELECT 1 FROM jobs j WHERE j.id=? AND {OWNER_WORDS_SQL}',(work_id,)).fetchone():
                     return {'outcome':'not_found','exchanges':[]}
@@ -2183,6 +2211,7 @@ class QuickStore:
                 if not owner_turns:return {'outcome':'not_found','exchanges':[]}
                 if all(row['forgotten'] for row in owner_turns):return {'outcome':'forgotten','exchanges':[]}
                 matched_id=next(row['id'] for row in owner_turns if not row['forgotten'])
+                if upto is not None and matched_id>=upto:return {'outcome':'not_found','exchanges':[]}
                 hits=db.execute(f'SELECT {columns} FROM messages m JOIN jobs j ON j.id=m.job_id WHERE m.id=?',(matched_id,)).fetchall()
             elif message_ids is None:
                 # The recent window every reader already sees (#367: without forgotten rows).
@@ -2193,25 +2222,25 @@ class QuickStore:
                 hits=db.execute(f"""SELECT {columns} FROM messages_search
                     JOIN messages m ON m.id=messages_search.rowid JOIN jobs j ON j.id=m.job_id
                     WHERE messages_search MATCH ? AND m.role IN ('user','assistant') AND {OWNER_WORDS_SQL} AND m.id<?
-                    AND m.id NOT IN ({FORGOTTEN_MESSAGE_IDS})
+                    AND m.id NOT IN ({FORGOTTEN_MESSAGE_IDS}) AND {before_row}
                     AND (? IS NULL OR COALESCE(j.source_at,j.created)<?)
                     AND (? IS NULL OR COALESCE(j.source_at,j.created)>=?)
                     ORDER BY bm25(messages_search),m.id LIMIT 30""",
-                    (expression,cutoff,before,before,after,after)).fetchall()
+                    (expression,cutoff,upto,upto,before,before,after,after)).fetchall()
             elif work_id is None:
                 ids=[v for v in message_ids[:9] if isinstance(v,int) and not isinstance(v,bool)]
                 if not ids:return []
-                hits=db.execute(f"SELECT {columns} FROM messages m JOIN jobs j ON j.id=m.job_id WHERE m.id IN ({','.join('?' for _ in ids)}) AND {OWNER_WORDS_SQL} AND m.id NOT IN ({FORGOTTEN_MESSAGE_IDS}) ORDER BY m.id",ids).fetchall()
+                hits=db.execute(f"SELECT {columns} FROM messages m JOIN jobs j ON j.id=m.job_id WHERE m.id IN ({','.join('?' for _ in ids)}) AND {OWNER_WORDS_SQL} AND m.id NOT IN ({FORGOTTEN_MESSAGE_IDS}) AND {before_row} ORDER BY m.id",(*ids,upto,upto)).fetchall()
             result=[];seen=set();used=0
             for hit in hits:
                 if hit['job_id'] in seen or hit['job_id'] in documents:continue
                 seen.add(hit['job_id'])
                 if work_id is not None:
-                    rows=db.execute(f"SELECT {columns} FROM messages m JOIN jobs j ON j.id=m.job_id WHERE m.job_id=? AND m.role IN ('user','assistant') AND m.id NOT IN ({FORGOTTEN_MESSAGE_IDS}) ORDER BY ABS(m.id-?),m.id LIMIT 3",(hit['job_id'],hit['id'])).fetchall()
+                    rows=db.execute(f"SELECT {columns} FROM messages m JOIN jobs j ON j.id=m.job_id WHERE m.job_id=? AND m.role IN ('user','assistant') AND m.id NOT IN ({FORGOTTEN_MESSAGE_IDS}) AND {before_row} ORDER BY ABS(m.id-?),m.id LIMIT 3",(hit['job_id'],upto,upto,hit['id'])).fetchall()
                 elif message_ids is not None:
-                    rows=db.execute(f"SELECT {columns} FROM messages m JOIN jobs j ON j.id=m.job_id WHERE m.job_id=? AND m.id IN ({','.join('?' for _ in ids)}) AND m.role IN ('user','assistant') AND m.id NOT IN ({FORGOTTEN_MESSAGE_IDS}) ORDER BY m.id",(hit['job_id'],*ids)).fetchall()
+                    rows=db.execute(f"SELECT {columns} FROM messages m JOIN jobs j ON j.id=m.job_id WHERE m.job_id=? AND m.id IN ({','.join('?' for _ in ids)}) AND m.role IN ('user','assistant') AND m.id NOT IN ({FORGOTTEN_MESSAGE_IDS}) AND {before_row} ORDER BY m.id",(hit['job_id'],*ids,upto,upto)).fetchall()
                 else:
-                    rows=db.execute(f"SELECT {columns} FROM messages m JOIN jobs j ON j.id=m.job_id WHERE m.job_id=? AND m.id<? AND m.role IN ('user','assistant') AND m.id NOT IN ({FORGOTTEN_MESSAGE_IDS}) ORDER BY ABS(m.id-?),m.id LIMIT 3",(hit['job_id'],cutoff,hit['id'])).fetchall()
+                    rows=db.execute(f"SELECT {columns} FROM messages m JOIN jobs j ON j.id=m.job_id WHERE m.job_id=? AND m.id<? AND m.role IN ('user','assistant') AND m.id NOT IN ({FORGOTTEN_MESSAGE_IDS}) AND {before_row} ORDER BY ABS(m.id-?),m.id LIMIT 3",(hit['job_id'],cutoff,upto,upto,hit['id'])).fetchall()
                 rows=sorted(rows,key=lambda row:row['id'])
                 if not rows:continue
                 if any(len(row['content'] or '')>16000 for row in rows):continue
@@ -2260,6 +2289,7 @@ class QuickStore:
         with self.db() as db:
             rows=db.execute(f"""SELECT m.id,m.job_id,m.role,m.content,m.created FROM messages_search JOIN messages m ON m.id=messages_search.rowid
                 WHERE messages_search MATCH ? AND m.role IN ('user','assistant') AND m.content<>''
+                AND COALESCE(m.channel,'')<>'{REPLAY_CHANNEL}'
                 AND m.id NOT IN ({FORGOTTEN_MESSAGE_IDS}) {withheld}ORDER BY m.id DESC LIMIT ?""",(expression,*documents,limit)).fetchall()
         # A row holding a retired secret is left out, as ``search_conversation`` does; current secrets are
         # redacted before clipping.
@@ -3178,6 +3208,8 @@ class QuickStore:
         with self.db() as db:
             db.execute('BEGIN IMMEDIATE')
             running=[row['id'] for row in db.execute("SELECT id FROM jobs WHERE status='running'")]
+            # #1601: a replay belongs to the night runner that queued it, which a restart ends.
+            db.execute(f"UPDATE jobs SET status='cancelled',delivery='none' WHERE status='queued' AND channel=?",(REPLAY_CHANNEL,))
             replies=self.telegram.running_without_task_cards(db,tuple(reply_prefixes))
             resumes=[]
             if can_resume_checkpoint is not None:

@@ -5,6 +5,7 @@ entrusted lines, working lessons and owner forget/undo, a FixtureDecisionEngine 
 No live model is contacted. Still records, settles and recalls; the run's own AI judges (C16).
 """
 import json
+from datetime import datetime, timezone
 
 from personal_agent import line_decisions as ld
 from personal_agent import owner_model as om
@@ -98,7 +99,6 @@ class DecisionRecordTests(_Case):
         self.assertEqual(self.decisions().line_rows(self.line_id), [])
 
     def test_iso_settle_time_is_accepted(self):
-        from datetime import datetime, timezone
         when = datetime.fromtimestamp(self.clock[0] + 2 * HOUR, timezone.utc).isoformat()
         row = self.decisions().get(self.decide(settle_after=when)['decision'])
         self.assertEqual(row['settle_after'], self.clock[0] + 2 * HOUR)
@@ -418,6 +418,29 @@ class RecallTests(_Case):
         self.assertIn('4 more entries', text)
         self.assertNotIn(later, text, 'a decision not yet due is only counted')
         self.assertIn(msg('lines.decisions_waiting', count=1), text)
+
+    def test_scheduled_run_receives_the_settlement_ids_and_check_times(self):
+        made = self.clock[0]
+        due = made + HOUR
+        decision = self.decide()['decision']
+        self.clock[0] = due - 1
+        request = self.service.preparation_history(self.run)[-1]['content']
+        self.assertNotIn(decision, request)
+        self.assertNotIn(f'line={self.line_id}', request)
+
+        self.clock[0] = due + HOUR
+        _, following_run = self.running(line=self.line_id)
+        request = self.service.preparation_history(following_run)[-1]['content']
+        self.assertIn(f'line={self.line_id}', request)
+        decision_text = next(line for line in request.splitlines() if decision in line)
+        for timestamp in (made, due):
+            self.assertIn(datetime.fromtimestamp(timestamp, timezone.utc).isoformat(), decision_text)
+
+        result = self.settle_decision(decision, run=following_run, outcome='4 more entries',
+                                      matched='yes', observed_at=str(due))
+        self.assertEqual(result['state'], ld.SETTLED)
+        self.assertEqual(result['line_record'], 'settle')
+        self.assertEqual(self.decisions().get(decision)['settle_work_id'], following_run['id'])
 
     def test_recall_is_point_in_time(self):
         decision = self.decide()['decision']

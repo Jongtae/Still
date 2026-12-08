@@ -4435,6 +4435,10 @@ class Capabilities:
   # is the owner's per-step approval surface (consume/request); the model
   # never holds a token.
   self.browser=browser;self.browser_approvals=browser_approvals;self._browser_session=None
+  # #1601: a replay of a past request has no approvals object at all: a code run or API call can only
+  # read, no browser step can be approved, and nothing can ask the owner or spend.
+  self.replay=self._replay_work()
+  if self.replay:self.browser_approvals=None
   # #1282: mediated page views and fallback reads for this attempt's judgment.
   # #1184: each cached view carries its own durable row id, if any.
   self._browser_pages={}
@@ -4524,15 +4528,23 @@ class Capabilities:
                           ledger=getattr(self.budget,'ledger',None),
                           reconcile=getattr(self.judgments,'effect_reconciled',None))
    return self._api
+ def _replay_work(self):
+  """#1601: whether this Work is a replay of a past request (its request key), read once."""
+  from .owner_replay import is_replay
+  try:job=self.store.job(self.job_id) if isinstance(self.job_id,str) and hasattr(self.store,'job') else None
+  except Exception:job=None
+  return is_replay(job)
  def code_runner(self):
   """This Work's ``code_run.CodeRunner`` (#1380): sandboxed runs whose every request this process decides."""
   if getattr(self,'_code_runner',None) is None:
    from .code_run import CodeRunner
    # #1456: the same per-action approval surface api_request uses; a state-changing request waits for it.
+   # #1601: a replay's code runs are scratch: no saved session or token state is written back.
    self._code_runner=CodeRunner(self.store,self.job_id,interrupted=getattr(self,'interrupted',None),
                                 approvals=getattr(self,'browser_approvals',None),
                                 download_budget=None if self.readonly or self.delegated else self.budget,
                                 reconcile=getattr(self.judgments,'effect_reconciled',None))
+   if self.replay:self._code_runner.persist_states=False
   return self._code_runner
  def offered_tools(self):
   """Allowed tool ids minus the browser tools when no profile is registered (#656)
@@ -5381,6 +5393,13 @@ class Capabilities:
   # #1484: a refusal here comes before the tool runs, so its record says ``ran: false``.
   try:
    if not tool or name not in self.allowed_tools:raise ValueError(msg('agent_runtime.tool_not_declared'))
+   # #1601: a replay admits only effect-free reads; a refused call is recorded withheld and never sent.
+   if self.replay:
+    from .owner_replay import WITHHELD_CODE, record_withheld, tool_refusal
+    reason=tool_refusal(tool['host_action'],args)
+    if reason is not None:
+     record_withheld(self.store,self.job_id,tool['host_action'],reason)
+     raise ToolError(msg('agent_runtime.replay_withheld'),WITHHELD_CODE)
    # #208: while work mode is on, a tool that would leave this Mac is refused here, on every
    # route, before it runs; the switch is read per call, so it applies from the next call.
    # #209: a call that names only declared intranet destinations may run.
@@ -5888,7 +5907,7 @@ class Capabilities:
      if isinstance(limit,bool) or not isinstance(limit,int) or not 1<=limit<=3:raise not_run(ValueError('Invalid conversation limit'))
      if args.get('work_id') is None and not str(args.get('query','')).strip():raise not_run(ValueError('Invalid conversation query'))
      # Validate even when the Work's result budget is exhausted.
-     lookup=self.store.search_conversation(args.get('query',''),work_id=args.get('work_id'),before=args.get('before'),after=args.get('after'),limit=min(limit,remaining) if remaining else 1)
+     lookup=self.store.search_conversation(args.get('query',''),work_id=args.get('work_id'),before=args.get('before'),after=args.get('after'),limit=min(limit,remaining) if remaining else 1,reader=self.job_id)
      rows=lookup['exchanges'] if args.get('work_id') is not None else lookup
     except ValueError as exc:raise ToolError(str(exc),'invalid_arguments',**ran_field(exc)) from None
     result={'exchanges':rows if remaining else [],'budget_exhausted':not remaining,

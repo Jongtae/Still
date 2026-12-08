@@ -159,3 +159,20 @@ def test_the_same_input_on_another_engine_does_not_make_up_for_a_refused_change(
         service.record_connector_calls(job['id'], [{'tool': ACTION, 'status': 'succeeded', 'input_digest': digest}],
                                        engine='claude-code')
         assert connector_change_refused(store, job['id']), 'the Codex change is still owed'
+
+
+def test_a_replay_work_sends_no_connector_change_and_records_it_withheld():
+    # #1601 review: a replay admits only reviewed connector reads; the permission path refuses the rest.
+    temp, store, service, _job = plain()
+    with temp:
+        connect(store, service, operation='reversible')
+        job = store.job(store.enqueue('Apply the changes and summarize the observed result', 'replay:c:0', 'replay', None))
+        # Inside its night: past the stop check, the replay gate itself refuses the change.
+        service.work_stopped = lambda work_id: False
+        answer = call(service, job)
+        assert answer['behavior'] == 'deny'
+        with store.db() as db:
+            rows = [(row['tool'], row['status'], json.loads(row['detail'])) for row in
+                    db.execute('SELECT tool,status,detail FROM tool_events WHERE job_id=?', (job['id'],))]
+        assert [(tool, status, detail['host_action']) for tool, status, detail in rows] == \
+            [('replay', 'withheld', 'connector_permission')]

@@ -77,9 +77,17 @@ def source_text(name, description, body):
 
 
 class OwnerSkills:
-    def __init__(self, store, clock=time.time):
+    def __init__(self, store, clock=time.time, *, work_id=None):
         self.store, self.clock = store, clock
         self.library = ProcedureLibrary(store, clock)
+        #: #1601: for a replay's candidate arm, ``(slot, candidate row id)`` stands in for that slot's current version.
+        self.overlay = None
+        if work_id:
+            from .owner_replay import OwnerReplay
+            try:
+                self.overlay = OwnerReplay(store, clock).skill_overlay(work_id)
+            except Exception:
+                self.overlay = None
 
     # -- the owner's switch per skill ------------------------------------------------
     def _settings(self):
@@ -99,9 +107,15 @@ class OwnerSkills:
     # -- reads ---------------------------------------------------------------------
     def _current_rows(self):
         with self.store.db() as db:
-            return [self.library._row(row) for row in db.execute(
+            rows = [self.library._row(row) for row in db.execute(
                 'SELECT * FROM procedure_versions WHERE slot LIKE ? AND state=? ORDER BY slot',
                 (SKILL_PREFIX + '%', CURRENT))]
+            if self.overlay:
+                slot_name, row_id = self.overlay
+                candidate = self.library.candidate(row_id, db)
+                if candidate and candidate['slot'] == slot_name:
+                    rows = sorted([row for row in rows if row['slot'] != slot_name] + [candidate], key=lambda row: row['slot'])
+        return rows
 
     def version(self, name):
         """The current version row of owner skill ``name``, or None."""
@@ -115,7 +129,8 @@ class OwnerSkills:
             return None
         return {'skill': skill_id(name), 'package': OWNER_PACKAGE, 'name': name,
                 'description': ' '.join(str(frontmatter.get('description') or '').split())[:MAX_DESCRIPTION_CHARS],
-                'digest': row['digest'], 'revision': f"v{row['version']}", 'licence': '', 'source': OWNER_PACKAGE,
+                'digest': row['digest'], 'revision': f"v{row['version']}" if row['version'] else 'candidate',
+                'licence': '', 'source': OWNER_PACKAGE,
                 'status': [], 'ref': REF_PREFIX + row['id'],
                 'outside_content': bool(row['stats'].get('outside_content'))}
 
@@ -130,6 +145,9 @@ class OwnerSkills:
         with self.store.db() as db:
             row = db.execute('SELECT source FROM procedure_versions WHERE slot=? AND digest=? AND state=?',
                              (slot(entry['name']), entry['digest'], CURRENT)).fetchone()
+            if row is None and self.overlay and self.overlay[0] == slot(entry['name']):
+                row = db.execute('SELECT source FROM procedure_versions WHERE id=? AND slot=? AND digest=? AND state=?',
+                                 (self.overlay[1], self.overlay[0], entry['digest'], CANDIDATE)).fetchone()
         if row is None:
             raise SkillError(msg('skills.file_changed'), 'skill_revoked')
         return row['source']

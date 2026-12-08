@@ -350,6 +350,13 @@ class OwnerForget:
                        (message_id, receipt_id, now))
             db.execute('DELETE FROM work_read_results WHERE job_id=?', (row['job_id'],))
             items.append({'table': 'messages', 'id': message_id, 'prior': 'current'})
+            # #1601: the replays that asked this request again carry its words and answers: forgotten with it,
+            # under the same receipt (one undo restores both).
+            from .owner_replay import replay_messages
+            for copy in replay_messages(db, row['job_id']):
+                db.execute('INSERT OR IGNORE INTO forgotten_messages(message_id,receipt_id,created) VALUES (?,?,?)',
+                           (copy, receipt_id, now))
+                items.append({'table': 'messages', 'id': copy, 'prior': 'current'})
         return {'rows': items}
 
     # -- undo ----------------------------------------------------------------
@@ -489,6 +496,11 @@ class OwnerForget:
                     column = 'message' if found['role'] == 'user' else 'response'
                     counts['work_copies'] = counts.get('work_copies', 0) + db.execute(
                         f"UPDATE jobs SET {column}='' WHERE id=? AND {column}<>''", (found['job_id'],)).rowcount
+                    # #1601: the replays that asked this request again held copies of its words and their answers.
+                    from .owner_replay import purge_source
+                    replayed = purge_source(db, found['job_id'])
+                    if replayed:
+                        counts['replay_copies'] = counts.get('replay_copies', 0) + replayed
                 continue
             # Only a row still forgotten: one a new location point revived is current information again.
             counts[table] = counts.get(table, 0) + db.execute(f'DELETE FROM {table} WHERE id=? AND state=?',
