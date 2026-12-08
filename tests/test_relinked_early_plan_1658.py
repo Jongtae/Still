@@ -49,3 +49,20 @@ class RelinkedEarlyPlan(fixtures.Harness):
         run.early_plan = None
         self.service.work_executor._plan_again_early(run)
         self.assertEqual((started, run.early_plan), ([], None))
+
+    def test_a_refused_retry_still_plans_over_its_link_beside_routing(self):
+        """Codex review: a retry ``safe_retry`` refuses runs the new message linked as a reference; it wanted a plan."""
+        self.script([fixtures.plan('codex', '')], goals=[True])
+        first, row = self.run_work('Compare the two synthetic records', key='first-retry')
+        self.assertEqual(row['status'], 'succeeded')
+        self.asked_plans.clear()
+        self.script([fixtures.plan('codex', ''), fixtures.plan('codex', '')], goals=[True])
+        with self.follow_up('retry', first), \
+                mock.patch.object(self.service, 'safe_retry', return_value=(False, 'Not safe to repeat.')):
+            second, row = self.run_work('Try that again', key='second-retry')
+        self.assertEqual(row['relation_kind'], 'reference', row)
+        planned = self.events(second, 'planned')
+        self.assertTrue(planned[0][1].get('early'), planned[0][1])
+        calls = self.plan_calls(second)
+        self.assertEqual(len(calls), 2)
+        self.assertNotEqual(calls[1].facts.get('continues'), 'none')

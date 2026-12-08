@@ -468,9 +468,10 @@ class WorkExecutor:
         Asked here instead, over the linked state, that call overlaps the routing judgment and the
         worker-turn setup still to come.  Nothing else changes: ``first`` still uses its answer
         only when the inputs it was asked over equal the ones it would read, and plans again otherwise.
-        A Work that wanted no plan (a replay, a command, an answered owner act) still starts none.
+        A Work that wanted no plan (a replay, a command, an answered owner act) still starts none; a
+        retry the continuity judgment found but ``safe_retry`` refused still wanted one (Codex review).
         """
-        if run.early_plan is None:return
+        if not getattr(run,'early_plan_wanted',run.early_plan is not None):return
         service=self.service
         # The earlier future already settled before the link was recorded; nothing reads it now.
         run.early_plan=service.start_early_judgment(run.job['id'],service.early_work_plan,run.job,run.prompt,run.work_budget)
@@ -577,6 +578,8 @@ class WorkExecutor:
         # Replays, explicit commands and answered owner acts ask for no plan.
         run.early_plan=(None if replayed or owner_command or answered else
                         service.start_early_judgment(job['id'],service.early_work_plan,job,run.prompt,run.work_budget))
+        #: #1658: whether this Work plans at all, kept apart from the future a retry or cancel discards.
+        run.early_plan_wanted=run.early_plan is not None
         # #1601: a replay of a past request continues no Work: it is never linked as a retry or correction.
         run.continuity=(None if replayed or answered or is_replay(job)
                         else service.continuity_relation(run.prompt,run.connector_owner,current_work_id=job['id']))
