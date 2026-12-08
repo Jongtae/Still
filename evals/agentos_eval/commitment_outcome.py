@@ -5,7 +5,7 @@ metrics measure that outcome; M1-M5 in ``commitment_metrics`` measure symptoms. 
 through ``commitment_metrics.load`` and prints counts and ratios only (no goal, message or result text).
 
 Population: unattended runs of rows in an *effect-commanded group*, a line or row tree in which some row
-carries payment standing (``preparations.PAYMENT_STANDING``): the owner allowed that work to act.
+carries payment standing (``preparations.OWNER_STOOD``): the owner allowed that work to act.
 
 - O1 effect achieved: group-days with at least one placed effect (``api_dispatch`` observed) over
   group-days with runs; plus runs that placed one.
@@ -85,7 +85,7 @@ def outcome(path, *, end, days=14):
     for e in cm._rows(db, 'SELECT job_id, tool, status, detail, created FROM tool_events WHERE created>=? AND created<?',
                       start - 86400, end + 86400):
         events[e['job_id']].append(e)
-    standing = lambda rid: (rows.get(rid) or {}).get('accepted_by') in prep.PAYMENT_STANDING
+    standing = lambda rid: (rows.get(rid) or {}).get('accepted_by') in prep.OWNER_STOOD  # #1617: the recorded (pre-#1617) standing definition
     commanded = {r['group'] for r in loaded['runs'] if standing(r['row_id'])}
     runs = [r for r in loaded['runs'] if r['group'] in commanded]
     days_run, days_effect = set(), set()
