@@ -590,10 +590,15 @@ class PreparationsService:
                 LOG.info('preparation replaced id=%s by=%s work=%s changed=%s',replaces,row['id'],job['id'],stopped['changed'])
                 result['replaced']={'preparation_id':replaces,'title':prep.owner_title(stopped),'state':stopped['state']}
                 result['next_step']+=' '+msg('preparations.replaced_stops',id=replaces,title=prep.owner_title(stopped))
+            revised=row.get('revised')
+            if revised:
+                result['revised']=revised
+                result['next_step']+=' '+msg('preparations.reconcile_revised',id=revised['preparation_id'],title=revised['title'])
             if scheduled and not planning:
                 # #1482: what else still runs, so the reply says what was stopped and what was not from Still's rows,
                 # not from what the worker assumed it replaced.
-                others=service.preparations.active_rows(exclude=(row['id'],replaces if isinstance(replaces,str) else None))
+                others=service.preparations.active_rows(exclude=(row['id'],replaces if isinstance(replaces,str) else None,
+                                                               revised['preparation_id'] if revised else None))
                 if others:
                     result['still_active']=[{'preparation_id':other['id'],'title':prep.owner_title(other),
                                              'runs_can_order':service.row_standing_refusal(other) is None} for other in others]
@@ -717,6 +722,7 @@ class PreparationsService:
         except prep.PreparationRefusal as exc:
             raise ToolError(str(exc),exc.code,**ran_field(exc)) from None
         replaced=bool(row.get('piece_replaced'))
+        revised=bool(row.get('revised'))
         with service.store.db() as db:
             left=service.preparations.pieces_left_today(db,row['line_id'],now)
         # #1385: the time was moved to the lead time; the run is told, not refused.
@@ -729,8 +735,10 @@ class PreparationsService:
                 'recurrence':'none','delivery':service.preparation_delivery(row),'accepted_by':row['accepted_by'],
                 'line_id':row['line_id'],'pieces_left_today':left,
                 **({'requested_due':args['due']} if moved else {}),
+                **({'revised_pending':True} if revised else {}),
                 'next_step':msg('preparations.line_piece_scheduled',when=when)
-                +(' '+msg('preparations.line_piece_due_moved',minutes=prep.PIECE_LEAD_SECONDS//60) if moved else '')}
+                +(' '+msg('preparations.line_piece_due_moved',minutes=prep.PIECE_LEAD_SECONDS//60) if moved else '')
+                +(' '+msg('preparations.reconcile_piece_revised') if revised else '')}
 
     def scheduled_line(self, line, replaced, *, accepted, planning):
         """#798: the line a new row is linked to, or None; a refusal when it cannot be."""

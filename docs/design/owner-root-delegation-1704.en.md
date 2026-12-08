@@ -227,6 +227,54 @@ Slice 3 must not change the gate or `owner_roots.py`. Slice 2 must not change sc
 adds only the command-root stop; it does not change how roots are assigned. A lane that finds it needs a file
 owned by another lane says so to the parent session instead of editing it.
 
+## Slice 3 result (#1710)
+
+Reconcile is keyed by the owner root plus the line, as a Kubernetes controller reconciles the dependents of one
+owner object. It runs in `Preparations.create`, inside the transaction that would add the row.
+
+- **A later Work revises.** When a schedule for a line points at a root that already has an active row on that
+  line, of the same kind and the same check shape, set up by a different Work, the new row takes that row's
+  place. The old row is cancelled with the new one as its successor, which moves an acceptance source the same way
+  an explicit `replaces` does. A `preparation_lineage` record keeps the link. The tool result names the old row
+  under `revised`, and it is left out of `still_active`.
+- **One Work may set up several rows.** Rows set up by the same Work stand side by side, as before. An explicit
+  `replaces` keeps its own path.
+- **A dependent never replaces the owner's accepted row.** The row an acceptance root is sourced at is the command
+  itself, not derived work, so it is never a reconcile target. Under a command root every row is derived work and
+  may be revised.
+- **Different commands and lines are not merged.** A new owner command gets its own root (one per Work), so its
+  rows stand next to the earlier command's rows.
+- **Pieces.** A run that schedules its line's next piece while another run's piece of the same root and line is
+  still waiting revises that piece in place. The piece then carries the new run's provenance and cutoff. A
+  recurring row therefore keeps at most one pending piece per root and line, and a revision does not use up the
+  day's piece allowance.
+- **One periodic account per line.** A partial unique index allows at most one active `line-account` row per
+  line. Once per store, the migration first collapses existing duplicates: it keeps the earliest active account,
+  gives it the highest totals any of them reported, and cancels the others (`last_outcome = reconciled`, no owner
+  notice). The owner's undo
+  of a cancelled account is refused (`reconcile_account_exists`) while another account of the line is active.
+- **No double effect.** Revising cancels every future run of the old row in the same transaction that adds the
+  new one. A run of the old row that is already in progress finishes as its own Work, and slice 1's duplicate
+  guard refuses the same action again under the same root.
+
+- **Migration follows replacements.** At runtime a replacement moves the acceptance to the row that took its
+  place. `migrate_roots` now does the same: a cancelled row whose `preparation_lineage` record shows an active
+  owner-accepted successor shares that successor's root, so the pieces of a replaced chain top keep standing. This
+  was a finding of the slice-1 review. Stores that already ran the slice-1 migration are not migrated again.
+
+The `schedule_preparation` tool description states the revise semantics.
+
+### Slice 1's known limit
+
+Reconcile closes it in part. A later Work about the same command no longer adds a second unbounded row, so the
+command has one row the owner can stop, and cancelling that row ends its authority. How long a one-off command's
+single recurring row runs is still the schedule the owner's AI set up. Slice 4's per-root stop is the owner's
+control for that. Rows that already ran in parallel before this change are not merged by migration, except
+duplicate periodic accounts. Slice 4 shows them under their root.
+
+Evidence class: model-free unit tests (`tests/test_reconcile_1704.py`) with the real store, service, scheduler,
+payment gate and migration. No live store was changed.
+
 ## Intentional differences from earlier tests
 
 - #1678: a commanded schedule stands under the command root for as long as its own schedule runs. It is no

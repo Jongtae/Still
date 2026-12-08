@@ -11218,6 +11218,24 @@
   "ja": "このWorkでは準備は提案のみのため、既存の準備は止めません。replaces なしで呼び直し、何を変えるかを回答で伝えてください。",
   "zh": "在此 Work 中准备只会被提议，因此不会停止现有准备。请不带 replaces 重新调用，并在回答中说明要改变什么。"
  },
+ "preparations.reconcile_revised": {
+  "ko": "같은 명령으로 맡은 일의 이전 일정 {id}({title})을 교체했어요. 이전 일정은 더 실행되지 않아요.",
+  "en": "This replaced the earlier row {id} ('{title}') of the same command and line; its future runs stop.",
+  "ja": "同じ指示で任された仕事の以前の予定 {id}（{title}）を置き換えました。以前の予定はもう実行されません。",
+  "zh": "已替换同一指令下此受托事项的先前安排 {id}（{title}）。先前的安排将不再运行。"
+ },
+ "preparations.reconcile_piece_revised": {
+  "ko": "같은 명령으로 맡은 일에서 아직 시작하지 않은 조각을 수정했어요.",
+  "en": "This updated the pending piece for the same command and line.",
+  "ja": "同じ指示で任された仕事の、まだ始まっていない回を更新しました。",
+  "zh": "已更新同一指令下此受托事项中尚未开始的步骤。"
+ },
+ "preparations.reconcile_account_exists": {
+  "ko": "이 맡은 일에는 이미 진행 중인 정기 보고가 있어요.",
+  "en": "This line already has an active periodic account.",
+  "ja": "この仕事にはすでに有効な定期報告があります。",
+  "zh": "此受托事项已有生效的定期汇报。"
+ },
  "preparations.invalid_rrule": {
   "ko": "rrule은 FREQ=DAILY/WEEKLY/MONTHLY, INTERVAL=1–12, BYDAY(서수는 MONTHLY만), BYMONTHDAY=1–31 또는 -1, UNTIL(날짜/시각) 또는 COUNT=1–366만 허용해요. UNTIL과 COUNT, recurrence나 window를 함께 쓰지 않아요.",
   "en": "rrule allows only FREQ=DAILY/WEEKLY/MONTHLY, INTERVAL=1–12, BYDAY (ordinals only with MONTHLY), BYMONTHDAY=1–31 or -1, and UNTIL (date/date-time) or COUNT=1–366. Do not combine UNTIL with COUNT, or rrule with recurrence or a window.",
