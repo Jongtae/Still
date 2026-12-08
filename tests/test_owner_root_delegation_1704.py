@@ -159,9 +159,15 @@ def test_an_action_inside_the_delegation_is_allowed_and_ends_with_it(case):
     root = delegate(c, ends_at=c.clock[0] + 3600)
     switch(c, True)
     run = run_of(c, still_row(c))
-    receipt = authorize(c, run, binding(run))
+    bound = binding(run)
+    receipt = authorize(c, run, bound)
     assert receipt['root'] == root and receipt['root_kind'] == owner_roots.KIND_STANDING
-    assert 'sell 1' not in json.dumps(receipt)  # the action key is installation-keyed, not the typed text's hash
+    # The action key is an HMAC under the installation secret, never the guessable plain digest of the action.
+    from personal_agent.browser_session import binding_digest
+    import hashlib, hmac
+    plain = binding_digest({**bound, 'work_id': '', 'state_digest': ''})
+    secret = c.store.secret('browser_step_secret').encode()
+    assert receipt['root_action'] == hmac.new(secret, plain.encode(), hashlib.sha256).hexdigest() != plain
     c.clock[0] += 3600
     assert authorize(c, run, binding(run, argument='sell 2')) is None
 

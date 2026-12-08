@@ -58,7 +58,7 @@ def _cadence_of(row):
 
 def effect_capable(row_ids, rows, runs_all):
     effect_rows = {r['row_id'] for r in runs_all if r['effect']}
-    return {rid for rid in row_ids if rid in effect_rows or prep.has_owner_root(rows.get(rid))}
+    return {rid for rid in row_ids if rid in effect_rows or cm.payment_standing(rows.get(rid))}
 
 
 def concurrent(runs, rows):
