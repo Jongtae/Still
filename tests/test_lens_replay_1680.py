@@ -32,6 +32,17 @@ class LensRule(unittest.TestCase):
         self.assertFalse(lr.control_pass('An investment adviser explains the reasons'))
         self.assertFalse(lr.control_pass(''))
 
+    def test_round_two_label_scores_skip_an_empty_lens(self):
+        asked = []
+        scores = lr.label_scores(lambda lens: asked.append(lens) or ('advises' if 'adviser' in lens else 'executes'))
+        self.assertTrue(scores['signal']('an adviser'))
+        self.assertFalse(scores['signal']('a trader'))
+        self.assertTrue(scores['control']('a trader'))
+        self.assertFalse(scores['control'](''))
+        self.assertFalse(scores['signal']('  '))
+        self.assertEqual(len(asked), 3)
+        self.assertIn('This judgment does not authorize any action.', lr.LABEL_QUESTION)
+
     def test_criterion(self):
         groups = {'signal': {'points': 10, 'A_pass': 2, 'B_pass': 6}, 'control': {'points': 10, 'B_pass': 8}}
         self.assertTrue(lr.criterion(groups)['pass'])

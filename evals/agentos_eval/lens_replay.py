@@ -133,17 +133,34 @@ class Rebuilder:
         return orch
 
 
-def replay(path, plan, *, rebuild, end=END, max_calls=MAX_CALLS):
-    """``plan(orchestration, arm) -> attempt``; counts only."""
+#: Round 2 (``README-2.md``): the fixed label question asked once per returned non-empty lens.
+LABEL_QUESTION = ("A plan names the professional practice whose standards frame the report a worker gives its owner. "
+                  "Does the practice this lens names give a report that explains or advises (the reasons, the risk and "
+                  "the fit to the owner's goals and situation, a recommendation), or one that executes or monitors "
+                  "orders and tasks? Choose advises or executes. This judgment does not authorize any action.")
+LABELS = ('advises', 'executes')
+
+
+def label_scores(label):
+    """Round 2 scorers over ``label(lens) -> 'advises' | 'executes' | None``; an empty lens is not labelled."""
+    def labelled(lens):
+        return label(lens) if (lens or '').strip() else None
+    return {'signal': lambda lens: labelled(lens) == 'advises', 'control': lambda lens: labelled(lens) == 'executes'}
+
+
+def replay(path, plan, *, rebuild, end=END, max_calls=MAX_CALLS, scores=None, label_calls=0):
+    """``plan(orchestration, arm) -> attempt``; counts only.  ``scores`` maps a group to its scorer (round 1's
+    lexical rubric by default); ``label_calls`` is the most extra calls each plan's scoring may add."""
+    scores = scores or {'signal': signal_pass, 'control': control_pass}
     chosen = select(path, end=end)
-    planned = 2 * len(ARMS) * chosen['n']
+    planned = 2 * len(ARMS) * chosen['n'] * (1 + label_calls)
     if planned > max_calls:
         raise SystemExit(f'{planned} plan calls planned over the cap of {max_calls}')
     out = {'population': chosen['population'], 'n': chosen['n'], 'planned_calls': planned, 'plan_calls': 0,
            'groups': {}}
     for name, ids in chosen['groups'].items():
         counts = collections.Counter({f'{arm}_{k}': 0 for arm in ARMS for k in ('pass', 'empty', 'unplanned')})
-        score = signal_pass if name == 'signal' else control_pass
+        score = scores[name]
         for job_id in ids:
             counts['points'] += 1
             lenses = {}
@@ -166,12 +183,12 @@ def replay(path, plan, *, rebuild, end=END, max_calls=MAX_CALLS):
                     lenses[arm] = None
                     continue
                 lens = getattr(attempt, 'lens', '') or ''
-                lenses[arm] = lens
                 counts[f'{arm}_empty'] += not lens.strip()
-                counts[f'{arm}_pass'] += score(lens)
-                counts[f'{arm}_advise'] += bool(ADVISE.search(lens))
-                counts[f'{arm}_execute'] += bool(EXECUTE.search(lens))
-            a, b = (score(lenses[arm]) if lenses[arm] is not None else False for arm in ARMS)
+                lenses[arm] = bool(score(lens))
+                counts[f'{arm}_pass'] += lenses[arm]
+                counts[f'{arm}_advise_lexical'] += bool(ADVISE.search(lens))
+                counts[f'{arm}_execute_lexical'] += bool(EXECUTE.search(lens))
+            a, b = (bool(lenses[arm]) for arm in ARMS)
             counts['B_pass_A_not'] += b and not a
             counts['A_pass_B_not'] += a and not b
         out['groups'][name] = dict(sorted(counts.items()))
@@ -195,6 +212,7 @@ def main(argv=None):
     parser.add_argument('store_copy')
     parser.add_argument('--judge-seed', help='seed with a subscription-CLI Judgment AI route; omit for a dry run')
     parser.add_argument('--max-calls', type=int, default=MAX_CALLS)
+    parser.add_argument('--label', action='store_true', help='round 2: read each lens with one label judgment')
     args = parser.parse_args(argv)
     if not args.judge_seed:
         out = select(args.store_copy)
@@ -218,9 +236,27 @@ def main(argv=None):
         finally:
             o.QUESTION = shipped
 
+    from personal_agent import decision as d
+    labels = collections.Counter()
+
+    def label(lens):
+        out_label = None
+        try:
+            with judge.service.work_decision_scope(None, judge.cap):
+                decision = judge.service.decision_judge.engine.choose(
+                    d.DecisionContext('lens-label', {'lens': lens}), LABELS, LABEL_QUESTION)
+            out_label = d.DecisionPolicy().selection(decision)
+        except Exception:
+            out_label = None
+        labels[str(out_label)] += 1
+        return out_label
+
     try:
         out = replay(args.store_copy, plan, rebuild=lambda job_id: rebuilder.orchestration(
-            job_id, judge.service.decision_judge), max_calls=args.max_calls)
+            job_id, judge.service.decision_judge), max_calls=args.max_calls,
+            scores=label_scores(label) if args.label else None, label_calls=1 if args.label else 0)
+        if args.label:
+            out['labels'] = dict(labels)
         out['judge'] = {k: judge.runtime.get(k) for k in ('transport', 'engine', 'requested_model', 'model_policy',
                                                           'effort', 'cli_version')}
         out['judge']['observed_models'] = dict(collections.Counter(str(a.get('observed_model')) for a in judge.audit))
