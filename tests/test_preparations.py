@@ -2751,6 +2751,10 @@ const press=async(label)=>{const button=descendants(rows()[0]).find(n=>n.tag==='
  // #1697: the offer opens from 자세히 instead of filling the row.
  assert.ok(texts(rows()[0],'settings-row-description')[0].startsWith('미리 준비 · '));
  assert.deepEqual(texts(rows()[0],'settings-technical-line'),['예산 10만 원','주문은 하지 않아요']);
+ const opened=descendants(rows()[0]).find(n=>n.className==='settings-disclosure');opened.open=true;opened.ontoggle();
+ await press('삭제');
+ assert.equal(descendants(rows()[0]).find(n=>n.className==='settings-disclosure').open,true,'details stay open across a rerender');
+ await press('취소');
  // #1697: finished rows fold into one section; one confirmed action clears them, upcoming rows stay.
  ctx.finishedTotal=5;
  ctx.rows=[{id:'a1',kind:'reminder',goal:'치과',state:'scheduled',due_local:'D',recurrence:null,delivery:'send',last_result:''},

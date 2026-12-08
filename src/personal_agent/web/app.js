@@ -1981,7 +1981,7 @@ $('owner-profile-form').onsubmit=event=>{event.preventDefault();const memoryKey=
 // #659 owner-accepted preparations: reminders and prepared answers the
 // service loop runs when due. 수락 turns a proposal into a schedule, 취소
 // stops every future run, 삭제 removes the row (its past Works stay).
-let preparationRows=null,preparationGroups=[],preparationFinishedTotal=null,preparationGroupsOpen=new Set(),preparationClearPending=false,preparationFinishedOpen=false,preparationLoadSequence=0,preparationDeletePending=null,preparationEditPending=null,preparationLabels={},scheduledBudget=null;
+let preparationRows=null,preparationGroups=[],preparationFinishedTotal=null,preparationDetailsOpen=new Set(),preparationGroupsOpen=new Set(),preparationClearPending=false,preparationFinishedOpen=false,preparationLoadSequence=0,preparationDeletePending=null,preparationEditPending=null,preparationLabels={},scheduledBudget=null;
 function preparationLabel(key){const value=preparationLabels[key],lang=currentLanguage==='zh-CN'?'zh':currentLanguage;return typeof value==='string'?value:value?.[lang]||value?.ko||'';}
 const PREPARATION_ACTIVE=['proposed','scheduled','running','paused'];
 function preparationStateLabel(state){const labels={proposed:t('수락 대기'),scheduled:t('예약됨'),running:t('실행 중'),paused:preparationLabel('paused'),delivered:t('완료'),unknown:t('전달 확인 안 됨'),failed:t('실패'),cancelled:t('취소됨'),expired:t('기한 지남')};return labels[state]||state;}
@@ -2032,7 +2032,9 @@ function preparationDescription(row){
  if(row.last_decision)parts.push(preparationDecisionLabel(row));return parts.join(' · ');}
 // #1697: the offer and the last result are long; they open from 자세히 instead of filling the row.
 function preparationDetails(row){const lines=[...(row.offer?row.offer.split('\n'):[]),row.last_result?t('마지막 결과: {text}',{text:row.last_result.trim()}):''].filter(Boolean);
- return lines.length?settingsDisclosure(t('자세히'),lines):null;}
+ if(!lines.length)return null;const details=settingsDisclosure(t('자세히'),lines);
+ // A rerender for another row's action keeps the details the owner opened.
+ details.open=preparationDetailsOpen.has(row.id);details.ontoggle=()=>{if(details.open)preparationDetailsOpen.add(row.id);else preparationDetailsOpen.delete(row.id);};return details;}
 function preparationRow(row,host){const actions=[],pending=preparationDeletePending===row.id;
   const offerBinding=row.resume_offer_fingerprint?{fingerprint:row.resume_offer_fingerprint}:{};
   if(row.state==='proposed'){const accept=settingsAction(preparationLabel('accept'),event=>busy(event.currentTarget,()=>preparationAction('accept',row.id,t('준비를 수락했습니다.'),offerBinding)));accept.dataset.focusKey='preparation-accept:'+row.id;actions.push(accept);}
