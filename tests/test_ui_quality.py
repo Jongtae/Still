@@ -337,17 +337,20 @@ class El{constructor(tag){this.tagName=String(tag).toUpperCase();this.tag=tag;th
 function match(n,sel){sel=sel.trim().split(/\s+/).pop();const m=sel.match(/^([a-z]*)((?:\.[\w-]+)*)(?:\[data-([\w-]+)="([^"]*)"\])?$/i);if(!m)return false;const [,tag,cls,dk,dv]=m;if(tag&&n.tag!==tag)return false;for(const c of cls.split('.').filter(Boolean))if(!n._cls.has(c))return false;if(dk){const key=dk.replace(/-(\w)/g,(_,c)=>c.toUpperCase());if(n.dataset[key]!==dv)return false;}return true;}
 const getById=id=>ids.get(id)||(()=>{const e=new El('div');e.id=id;return e;})();
 const document={createTreeWalker:()=>({nextNode:()=>false}),getElementById:getById,createElement:t=>new El(t),createTextNode:t=>String(t),querySelectorAll:sel=>{const m=String(sel).match(/^#([\w-]+)\s+(.*)$/);return m?getById(m[1]).querySelectorAll(m[2]):[];},querySelector:sel=>document.querySelectorAll(sel)[0]||null,addEventListener(){},body:new El('body'),documentElement:new El('html'),get activeElement(){return focused.el;},visibilityState:'visible',hidden:false,title:''};
+// A fixed local midday, so the render never depends on when the test runs.
+const clock={now:(()=>{const d=new Date();d.setHours(12,0,0,0);return d.getTime();})()};
+class FixedDate extends Date{constructor(...args){if(args.length)super(...args);else super(clock.now);}static now(){return clock.now;}}
 const store={};const ctx={document,console,setTimeout:()=>0,clearTimeout(){},setInterval:()=>0,clearInterval(){},requestAnimationFrame:()=>0,
  matchMedia:()=>({matches:false,addEventListener(){},addListener(){}}),navigator:{language:'ko',clipboard:null},location:{hash:'#tasks',pathname:'/',search:'',href:'http://x/'},history:{replaceState(){},pushState(){}},
  localStorage:{getItem:k=>store[k]??null,setItem:(k,v)=>{store[k]=String(v);},removeItem:k=>{delete store[k];}},sessionStorage:{getItem:()=>null,setItem(){},removeItem(){}},
- fetch:async()=>({ok:true,status:200,json:async()=>({}),text:async()=>''}),scrollTo(){},scrollBy(){},addEventListener(){},removeEventListener(){},Intl,Date,URL,URLSearchParams,
+ fetch:async()=>({ok:true,status:200,json:async()=>({}),text:async()=>''}),scrollTo(){},scrollBy(){},addEventListener(){},removeEventListener(){},Intl,Date:FixedDate,URL,URLSearchParams,
  IntersectionObserver:undefined,MutationObserver:class{observe(){}disconnect(){}},ResizeObserver:class{observe(){}disconnect(){}},EventSource:class{close(){}},WebSocket:class{close(){}},CSS:{escape:s=>s},getComputedStyle:()=>({})};
 ctx.NodeFilter={SHOW_TEXT:4};ctx.window=ctx;ctx.globalThis=ctx;vm.createContext(ctx);
 vm.runInContext(app.replace("if(typeof document!=='undefined'){","if(typeof document!=='undefined'){globalThis.__eval=code=>eval(code);"),ctx);
 const assert=require('node:assert/strict');
 const run=code=>ctx.__eval(code);
 run("setLanguage('ko');activeView='tasks';activeTaskTab='recent'");
-const now=Date.now()/1000,day=86400;
+const now=clock.now/1000,day=86400;
 const task=(id,at,extra={})=>({id,title:'요청 '+id,request:'요청 '+id,status:'succeeded',status_kind:'finished',status_label:'완료',result_available:true,response:'답 '+id+'\n둘째 줄',events:[],started_at:at,observed_at:at+5,artifacts:[],retained:[],...extra});
 ctx.__tasks=[task('y1',now-day-600),task('y2',now-day-300),task('t1',now-1200),task('t2',now-600)];
 run("taskProgress={tasks:__tasks};taskRenderFingerprint='';renderTasks()");
@@ -367,6 +370,11 @@ run("taskProgress={tasks:__tasks};taskRenderFingerprint='';renderTasks()");
 assert.equal(list.querySelectorAll('.turn-pair').find(n=>n.dataset.workId==='t2').classList.contains('compact'),false);
 run("expandedAnswers.delete('t2');taskRenderFingerprint='';renderTasks()");
 assert.equal(list.querySelectorAll('.turn-pair').find(n=>n.dataset.workId==='t2').classList.contains('compact'),true,'without it, the turn folds once a newer one arrives');
+// Midnight passes while the owner reads the last turn of what was today: the day stays as it was.
+run("expandedAnswers.add('t3')");clock.now+=day*1000;
+run("taskRenderFingerprint='';renderTasks()");
+const t3=list.querySelectorAll('.turn-pair').find(n=>n.dataset.workId==='t3');
+assert.ok(t3&&!t3.classList.contains('compact'),'the day that was today is not folded at midnight');
 console.log(JSON.stringify({ok:true}));
 """
 
