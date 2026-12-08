@@ -278,6 +278,8 @@ if state := os.environ.get("CHECKSTATEFILE"):
     prove(c, args)
     row = schedule(c, args)
     assert row['accepted_by'] in (prep.OWNER_ACCEPTED if owner_accepted else prep.SELF_SET)
+    if owner_accepted:  # #1617: the owner's button on the row's notice entrusts it with orders
+        row, _ = c.preps.entrust_payment(row['id'], prep.ACCEPTED_OWNER_BUTTON)
     switch(c, True)
     run(c, stdout='Condition met')
     plan = {'order_id': 'next-effect'}

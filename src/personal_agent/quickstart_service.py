@@ -1070,22 +1070,30 @@ class AgentService:
                 else 'to_owner')
 
     def self_set_run(self, job, *, db=None):
-        """Scheduled run without current owner payment standing (#717, #1237)."""
-        return self._run_standing_refusal(job,db=db) is not None
+        """Scheduled run of a row the owner neither asked for nor accepted, or past its standing (#717, #1237).
 
-    def _run_standing_refusal(self, job, *, db=None):
+        #1617: this is the owner-asked rule (``prep.OWNER_STOOD``) the non-payment write gates read; whether a
+        run may pay or order is the narrower payment rule, ``_run_standing_refusal`` (``prep.PAYMENT_STANDING``).
+        """
+        return self._run_standing_refusal(job,db=db,standing=prep.OWNER_STOOD) is not None
+
+    def _run_standing_refusal(self, job, *, db=None, standing=None):
         """The payment ticket's refusal message key if the run has no standing."""
         preparation_id=prep.preparation_of((job or {}).get('request_key'))
         if preparation_id is None:return None
         with (self.store.db() if db is None else nullcontext(db)) as db:
             row=db.execute('SELECT accepted_by,accepted_from,origin,standing_end FROM preparations WHERE id=?',(preparation_id,)).fetchone()
-        return self.row_standing_refusal(row)
+        return self.row_standing_refusal(row,standing=standing)
 
-    def row_standing_refusal(self, row):
-        """#1262: the one standing rule, shared by the payment gate and what runs and Settings are told."""
+    def row_standing_refusal(self, row, *, standing=None):
+        """#1262: the one standing rule, shared by the payment gate and what runs and Settings are told.
+
+        #1617: ``standing`` defaults to ``prep.PAYMENT_STANDING``, the rows an owner act on the row itself entrusted.
+        """
+        standing=prep.PAYMENT_STANDING if standing is None else standing
         row=dict(row) if row is not None else None
         if (row is None or row.get('origin') in prep.STILL_SET_ORIGINS
-                or row.get('accepted_by') not in prep.PAYMENT_STANDING):
+                or row.get('accepted_by') not in standing):
             return 'payment_autonomy.changed'
         if row.get('standing_end') is not None and self.preparations.clock() >= row['standing_end']:
             return 'payment_autonomy.standing_required'
@@ -1093,7 +1101,7 @@ class AgentService:
             # #1568: inherited standing holds only while the row it came from is current and itself stands.
             parent=self.preparations.get(row.get('accepted_from')) if isinstance(row.get('accepted_from'),str) else None
             if (not parent or parent['state'] not in prep.ACTIVE_STATES or parent.get('accepted_by')==prep.ACCEPTED_LINE_INHERIT
-                    or self.row_standing_refusal(parent)):
+                    or self.row_standing_refusal(parent,standing=standing)):
                 return 'payment_autonomy.standing_required'
         return None
 
@@ -8038,7 +8046,7 @@ class AgentService:
                 LOG.warning('payment autonomy notice delivery failed')
 
     def scheduled_payment_refusal(self, job):
-        if self.unattended_work(job) and self.payment_autonomy_settings()['enabled'] and self.self_set_run(job):
+        if self.unattended_work(job) and self.payment_autonomy_settings()['enabled'] and self._run_standing_refusal(job) is not None:
             return msg('payment_autonomy.standing_required', owner_language(self.store,job['id']))
         return None
 

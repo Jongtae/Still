@@ -79,7 +79,8 @@ class _PieceCase(Mode, _LineCase):
 class WhoMaySchedule(_PieceCase):
     def test_a_qualifying_run_schedules_one_piece_that_inherits_its_line_channel_delivery_and_standing(self):
         for accepted_by, standing in ([(value, prep.ACCEPTED_LINE_PIECE_OWNER) for value in OWNER_ROOTS]
-                                      + [(value, prep.ACCEPTED_LINE_PIECE) for value in (*ASKED_ROOTS, prep.ACCEPTED_OWNER_WORK)]):
+                                      + [(value, prep.ACCEPTED_LINE_PIECE_ASKED) for value in ASKED_ROOTS]
+                                      + [(prep.ACCEPTED_OWNER_WORK, prep.ACCEPTED_LINE_PIECE)]):
             with self.subTest(accepted_by=accepted_by):
                 root = self.line_row(accepted_by, channel='telegram', delivery_mode=prep.DELIVERY_WHEN_NEEDED, goal='root ' + accepted_by)
                 job = self.running(root)
@@ -224,9 +225,10 @@ class Payment(_PieceCase):
         self.switch(True)
         for accepted_by in ASKED_ROOTS:
             with self.subTest(accepted_by=accepted_by):
-                self.assertEqual(prep.piece_standing(accepted_by), prep.ACCEPTED_LINE_PIECE)
+                self.assertEqual(prep.piece_standing(accepted_by), prep.ACCEPTED_LINE_PIECE_ASKED)
                 job = self.piece_job(accepted_by)
-                self.assertTrue(self.service.self_set_run(job))
+                self.assertFalse(self.service.self_set_run(job))  # the owner's work, as its root is
+                self.assertIsNone(self.service._authorize_payment_autonomy(job, None, 'pay'))
                 self.assertEqual(self.paid(job), (0, 'unattended_run'))
 
     def test_with_autonomy_off_an_owner_accepted_lines_piece_cannot_pay_and_asks_no_approval(self):

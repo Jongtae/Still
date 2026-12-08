@@ -10,6 +10,7 @@ from personal_agent.conversation_handoff import JUDGMENT_YES, Judgment
 from personal_agent.context_observations import CONTINUATION_KEY_PREFIX
 from personal_agent.quickstart_service import AgentService, payment_autonomy_notice
 from personal_agent.settings_orchestrator import SettingsError, direct_request_setting
+from personal_agent.messages import msg
 from test_owner_settings_conversation import _Case
 import test_action_bound_approvals_619 as prior
 from test_browser_session import FakeDriver, ORIGIN
@@ -295,9 +296,9 @@ class SelfSetRuns(Mode, _Case):
 
     # #1617: a typed request or a steer schedules what the owner asked for, but only the owner's act on the
     # row itself (its button, Settings or a reply to its message) gives it payment standing.
-    SELF_SET = ((prep.ACCEPTED_OWNER_WORK, None), (prep.ACCEPTED_DREAM, prep.ORIGIN_DREAM),
-                (prep.ACCEPTED_OWNER_REQUEST, None), (prep.ACCEPTED_OWNER_STEER, None))
+    SELF_SET = ((prep.ACCEPTED_OWNER_WORK, None), (prep.ACCEPTED_DREAM, prep.ORIGIN_DREAM))
     ASKED = (prep.ACCEPTED_OWNER_BUTTON, prep.ACCEPTED_OWNER_SETTINGS, prep.ACCEPTED_OWNER_ANSWER)
+    NOT_ENTRUSTED = (prep.ACCEPTED_OWNER_REQUEST, prep.ACCEPTED_OWNER_STEER)
 
     def binding(self, job):
         return bs.step_binding(job['id'], 'api_request', 'https://pay.test/', 'pay 10', argument='', state='s')
@@ -319,6 +320,15 @@ class SelfSetRuns(Mode, _Case):
                 self.assertTrue(self.service._authorize_payment_autonomy(job, None, 'pay')['enabled'])
                 authorized = self.service._authorize_payment_autonomy(job, self.binding(job), 'pay 10')
                 self.assertEqual(authorized['authorized_by'], 'payment-autonomy')
+        for accepted_by in self.NOT_ENTRUSTED:
+            # #1617: the owner's work, not self-set, but not entrusted with payment until an act on the row.
+            with self.subTest(accepted_by=accepted_by):
+                job = self.scheduled_job(key='asked-' + accepted_by, accepted_by=accepted_by)
+                self.assertFalse(self.service.self_set_run(job))
+                self.assertIsNone(self.service._authorize_payment_autonomy(job, None, 'pay'))
+                self.assertIsNone(self.service._authorize_payment_autonomy(job, self.binding(job), 'pay 10'))
+                self.assertEqual(self.service.scheduled_payment_refusal(job), msg('payment_autonomy.standing_required'))
+                self.assertEqual(self.receipts(job['id']), [])
 
     def test_a_held_ticket_of_a_self_set_run_is_refused_at_dispatch(self):
         self.switch(True)

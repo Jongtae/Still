@@ -219,4 +219,4 @@ The owner accepted the proposals on 2026-11-18:
 
 Related: #798, #799, #822 (M3, M4), #927, #937, [`docs/research/rewrite-readiness-2026-11-10.ko.md`](../research/rewrite-readiness-2026-11-10.ko.md) §7–§12.
 
-> Successor note (#1617, 2026-12-07): `owner-request` and `owner-steer` rows no longer carry payment standing by themselves, so their pieces are `line-piece`. Only rows the owner acted on directly (`owner-button`, `owner-settings`, `owner-answer`, or an `owner-request`/`owner-steer`/`owner-work` row the owner later entrusted on the row itself) give `line-piece-owner`. See the secretary agency contract.
+> Successor note (#1617, 2026-12-07): `owner-request` and `owner-steer` rows no longer carry payment standing by themselves, so their pieces are `line-piece-asked` (the owner's work, no payment standing). Only rows the owner acted on directly (`owner-button`, `owner-settings`, `owner-answer`, or an `owner-request`/`owner-steer`/`owner-work` row the owner later entrusted on the row itself) give `line-piece-owner`. See the secretary agency contract.

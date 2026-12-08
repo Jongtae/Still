@@ -23,8 +23,10 @@ def test_the_result_names_the_stopped_row_and_lists_the_one_still_running(case):
     switch(c, True)
     first = scheduled(c, owner(c, 'Trade today, sell before 15:20 only on a stop loss', 'a'), ORIGINAL, 'Swing check A')
     second = scheduled(c, owner(c, 'Trade today, sell before 15:20 only on a stop loss', 'b'), ORIGINAL, 'Swing check B')
+    # #1617: the owner asked for A, but its runs cannot order until the owner entrusts it on the row itself.
     assert second['still_active'] == [{'preparation_id': first['preparation_id'], 'title': 'Swing check A',
-                                       'runs_can_order': True}]
+                                       'runs_can_order': False}]
+    c.preps.entrust_payment(first['preparation_id'], prep.ACCEPTED_OWNER_BUTTON)
     # The owner's AI replaces B only; A keeps running, and the result says so by name.
     third = scheduled(c, owner(c, 'Change the strategy to a one or two day hold', 'c'), CORRECTED, 'Swing check C',
                       replaces=second['preparation_id'])

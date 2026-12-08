@@ -74,7 +74,7 @@ def test_owner_correction_of_accepted_work_keeps_payment_standing(case, accepted
         assert new['standing_end'] == old['due_at'] + prep.run_seconds()
     assert c.preps.get(old['id'])['state'] == prep.STATE_CANCELLED
     run = run_of(c, new)
-    assert c.service.self_set_run(run) is not pays
+    assert not c.service.self_set_run(run)  # the owner's work either way; payment is the narrower rule
     switch(c, True)
     assert (c.service._authorize_payment_autonomy(run, None, 'sell') is not None) is pays
     switch(c, False)
@@ -146,8 +146,7 @@ def test_replacing_self_set_work_the_owner_now_asks_for_takes_the_owners_standin
     run = run_of(c, new)
     switch(c, True)
     # #1617: the judged request schedules it as the owner's; payment waits for the owner's act on the row.
-    assert c.service.self_set_run(run)
+    assert not c.service.self_set_run(run)
     assert c.service._authorize_payment_autonomy(run, None, 'sell') is None
     c.preps.entrust_payment(new['id'], prep.ACCEPTED_OWNER_BUTTON)
-    assert not c.service.self_set_run(run)
     assert c.service._authorize_payment_autonomy(run, None, 'sell') is not None

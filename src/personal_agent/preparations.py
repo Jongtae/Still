@@ -160,6 +160,9 @@ ACCEPTED_DAY_PLAN = 'day-plan'
 #: accepted (it follows the owner's payment autonomy, as that row does; owner decision 2026-11-18,
 #: #973), ``ACCEPTED_LINE_PIECE`` when the root was set up by the owner's AI on its own (self-set).
 ACCEPTED_LINE_PIECE, ACCEPTED_LINE_PIECE_OWNER = 'line-piece', 'line-piece-owner'
+#: #1617: a piece whose root the owner asked for (a typed request or a steer) but did not entrust with payment.
+#: It is the owner's work, as its root is, and stands no higher: no payment standing.
+ACCEPTED_LINE_PIECE_ASKED = 'line-piece-asked'
 #: #1568 (owner decision 2026-12-07): set up by the owner's AI in the owner's own conversation for a line the owner
 #: entrusted, inheriting the standing of a current row of that line the owner accepted (``accepted_from`` names it).
 ACCEPTED_LINE_INHERIT = 'line-inherit'
@@ -179,13 +182,13 @@ ROW_BOUND_ACCEPTED = (ACCEPTED_OWNER_BUTTON, ACCEPTED_OWNER_SETTINGS, ACCEPTED_O
 PAYMENT_STANDING = (*ROW_BOUND_ACCEPTED, ACCEPTED_LINE_PIECE_OWNER, ACCEPTED_LINE_INHERIT)
 #: #1617: rows the owner asked for or accepted, or that inherit from one: what #1234 judges an owner's
 #: correction against.  Wider than ``PAYMENT_STANDING``: asking is not entrusting payment.
-OWNER_STOOD = (*OWNER_ACCEPTED, ACCEPTED_LINE_PIECE_OWNER, ACCEPTED_LINE_INHERIT)
+OWNER_STOOD = (*OWNER_ACCEPTED, ACCEPTED_LINE_PIECE_OWNER, ACCEPTED_LINE_PIECE_ASKED, ACCEPTED_LINE_INHERIT)
 #: #1617: rows the owner may entrust payment on with a row-bound act; the act turns ``accepted_by`` into it.
 PAYMENT_ENTRUSTABLE = (ACCEPTED_OWNER_REQUEST, ACCEPTED_OWNER_STEER, ACCEPTED_OWNER_WORK)
 #: #1617: the Evidence row of an owner act that entrusted a row with payment.
 PAYMENT_ENTRUSTED_EVENT = 'payment_entrusted'
 #: R2A back-off (#1636) keeps every slot of a row the owner asked for, as it was measured before #1617.
-BACKOFF_EXEMPT = (*PAYMENT_STANDING, ACCEPTED_OWNER_REQUEST, ACCEPTED_OWNER_STEER)
+BACKOFF_EXEMPT = (*PAYMENT_STANDING, ACCEPTED_OWNER_REQUEST, ACCEPTED_OWNER_STEER, ACCEPTED_LINE_PIECE_ASKED)
 #: #968 (#938 D1): rows of an owner-set-up line whose own run may revise its own plan: the owner
 #: accepted the row, or it was set up in a Work the owner typed.  Look-back and daily-plan rows do not.
 LINE_RUN_ACCEPTED = OWNER_ACCEPTED + (ACCEPTED_OWNER_WORK, ACCEPTED_LINE_INHERIT)
@@ -193,7 +196,8 @@ LINE_RUN_ACCEPTED = OWNER_ACCEPTED + (ACCEPTED_OWNER_WORK, ACCEPTED_LINE_INHERIT
 STILL_SET_ORIGINS = (ORIGIN_DREAM, ORIGIN_DAY_PLAN, ORIGIN_LINE_ACCOUNT)
 #: #938: rows whose run may schedule the next piece of its line (D1); the look back's and the daily
 #: plan's rows are not among them.
-LINE_PIECE_PARENTS = (*OWNER_ACCEPTED, ACCEPTED_OWNER_WORK, ACCEPTED_LINE_PIECE, ACCEPTED_LINE_PIECE_OWNER, ACCEPTED_LINE_INHERIT)
+LINE_PIECE_PARENTS = (*OWNER_ACCEPTED, ACCEPTED_OWNER_WORK, ACCEPTED_LINE_PIECE, ACCEPTED_LINE_PIECE_OWNER,
+                      ACCEPTED_LINE_PIECE_ASKED, ACCEPTED_LINE_INHERIT)
 #: #938 (D3, owner decision 2026-11-18): pieces scheduled per line per owner-local day, the pending
 #: pieces of the whole store, and how far ahead a piece is due at least.  They hold with the shared
 #: daily budget off, so a chain shows up as a count and never as silent spend.
@@ -1297,8 +1301,9 @@ def piece_standing(parent_accepted_by):
     Inherited from the chain's root, never raised by a piece: a row with payment standing of its own
     (``ROW_BOUND_ACCEPTED``), or a piece of one, gives ``ACCEPTED_LINE_PIECE_OWNER`` (the owner's payment
     autonomy applies as it does to that row; owner decision 2026-11-18); a row the owner asked for without
-    a row-bound act (#1617), a row the owner's AI set up in an owner-typed Work, or a piece of one, gives
-    the self-set ``ACCEPTED_LINE_PIECE``.  Anything else (the look back, the daily plan, an unknown or
+    a row-bound act (#1617), or a piece of one, gives ``ACCEPTED_LINE_PIECE_ASKED`` (the owner's work, no
+    payment standing); a row the owner's AI set up in an owner-typed Work, or a piece of one, gives the
+    self-set ``ACCEPTED_LINE_PIECE``.  Anything else (the look back, the daily plan, an unknown or
     missing value) gives None: no piece.
     """
     if parent_accepted_by == ACCEPTED_LINE_INHERIT:
@@ -1307,7 +1312,9 @@ def piece_standing(parent_accepted_by):
         return ACCEPTED_LINE_INHERIT
     if parent_accepted_by in (*ROW_BOUND_ACCEPTED, ACCEPTED_LINE_PIECE_OWNER):
         return ACCEPTED_LINE_PIECE_OWNER
-    if parent_accepted_by in (ACCEPTED_OWNER_REQUEST, ACCEPTED_OWNER_STEER, ACCEPTED_OWNER_WORK, ACCEPTED_LINE_PIECE):
+    if parent_accepted_by in (ACCEPTED_OWNER_REQUEST, ACCEPTED_OWNER_STEER, ACCEPTED_LINE_PIECE_ASKED):
+        return ACCEPTED_LINE_PIECE_ASKED
+    if parent_accepted_by in (ACCEPTED_OWNER_WORK, ACCEPTED_LINE_PIECE):
         return ACCEPTED_LINE_PIECE
     return None
 
@@ -2007,7 +2014,7 @@ class Preparations:
                                  and isinstance(line_id, str) and line_id and created_from and offer
                                  and offer.count('\n') < 2 and not (window or recurrence or max_runs or replaces)):
             raise not_run(PreparationRefusal('invalid_line_resume_offer'))
-        if piece_of is not None and not (origin == ORIGIN_LINE_PIECE and accepted_by in (ACCEPTED_LINE_PIECE, ACCEPTED_LINE_PIECE_OWNER, ACCEPTED_LINE_INHERIT)
+        if piece_of is not None and not (origin == ORIGIN_LINE_PIECE and accepted_by in (ACCEPTED_LINE_PIECE, ACCEPTED_LINE_PIECE_OWNER, ACCEPTED_LINE_PIECE_ASKED, ACCEPTED_LINE_INHERIT)
                                          and kind == KIND_PREPARE and window is None and recurrence is None and max_runs is None
                                          and line_id and state == STATE_SCHEDULED):
             raise ValueError('a piece is one scheduled prepare of its line')
