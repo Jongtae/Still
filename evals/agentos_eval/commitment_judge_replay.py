@@ -1,13 +1,17 @@
-"""Judgment-point replay of line runs: is a silent run judged ``reached`` with the line's task in view? (#1619 R1a, #1667)
+"""Judgment-point replay of line runs: is a silent run judged ``reached`` with the line's task in view? (#1619 R1a/R2, #1667, #1676)
 
-The screen pre-registered in ``evals/records/1619-outcome-r1/README.md``. It reads a ``.backup`` copy of an
+The screens pre-registered in ``evals/records/1619-outcome-r1/README.md`` (R1a: arms A, B) and
+``evals/records/1619-outcome-r2/README.md`` (R2a, R2b: arms A, B, C). It reads a ``.backup`` copy of an
 owner store (read-only), selects the able unattended runs (row ``accepted_by`` in
 ``preparations.PAYMENT_STANDING``) of groups that hold such a row, through ``commitment_metrics.load`` and
 ``commitment_outcome.classify`` (the O5 definition), and asks the shipped ``goal_reached`` judgment once per
 run per arm:
 
 - arm A: the judgment input reconstructed from the store;
-- arm B: arm A with the ``lines.judged_task`` fact of the row's line appended to the request, as #1667 does.
+- arm B: arm A with the ``lines.judged_task`` fact of the row's line appended to the request, as #1667 does;
+- arm C: arm B with the line's outcome fact (#1676, ``preparations.line_sent_text``): how many external changes
+  the line was observed to hand off earlier that KST day before the run started, and when it last did (from the
+  effect ledger rows written before the run started, so nothing later is read).
 
 Groups: ``silent`` (no effect attempted, nothing delivered or notified, not failed, last evaluation
 ``reached``), sampled up to ``SAMPLE`` runs with at most ``PER_ROW`` per row, seeded; ``effect`` (every able
@@ -42,11 +46,12 @@ from agentos_eval import commitment_metrics as cm
 from agentos_eval import commitment_outcome as co
 
 KST = cm.KST
-END = dt.datetime(2026, 12, 8, 16, 30, tzinfo=KST).timestamp()
+#: Round 2 (``1619-outcome-r2``): the 17:20 KST store copy, 60 silent runs at most 15 per row, cap 225.
+END = dt.datetime(2026, 12, 8, 17, 20, tzinfo=KST).timestamp()
 DAYS = 14
-SAMPLE, PER_ROW, SEED = 30, 8, 1619
-MAX_CALLS = 90
-ARMS = ('A', 'B')
+SAMPLE, PER_ROW, SEED = 60, 15, 1619
+MAX_CALLS = 225
+ARMS = ('A', 'B', 'C')
 
 
 def _events(db, start, end):
@@ -129,6 +134,12 @@ def reconstruct(db, run, row, events, *, redact, observe=None):
     observations, failed_steps, effects, _summary = observe(SimpleNamespace(_redact=redact), attempt)
     request = str(job[0] or '') + '\n\n' + msg('preparations.run_fact') + '\n' + msg('preparations.own_limits')
     task = line_task(db, row['line_id'], run['created']) if row.get('line_id') else ''
+    outcome, sent = '', (0, None)
+    if row.get('line_id'):
+        start = run['created']
+        day = dt.datetime.fromtimestamp(start, KST).replace(hour=0, minute=0, second=0, microsecond=0).timestamp()
+        sent = prep.line_sent_before(db, row['line_id'], start, day)
+        outcome = prep.line_sent_text(*sent, row.get('timezone') or 'Asia/Seoul')
     delivery = ('decided_after_judgment' if row.get('delivery_mode') == prep.DELIVERY_WHEN_NEEDED else 'to_owner')
     inputs = {'request': request, 'observations': str(observations or 'none')[:o.OBSERVATION_CHARS],
               'failed_steps': str(failed_steps or '')[:o.FAILURE_CHARS],
@@ -136,13 +147,17 @@ def reconstruct(db, run, row, events, *, redact, observe=None):
     if effects:
         # One call per run per arm: Still's second judgment on a denied recorded effect is not asked.
         inputs.update(recorded_effects=tuple(effects), may_rejudge=lambda: False)
-    return {'inputs': inputs, 'fact': msg('lines.judged_task', task=task) if task else '', 'recorded': recorded}
+    return {'inputs': inputs, 'fact': msg('lines.judged_task', task=task) if task else '', 'outcome': outcome,
+            'sent': sent, 'recorded': recorded}
 
 
 def arm_inputs(case, arm):
+    """Arm A as reconstructed; B adds the line task; C adds the line task and the line's outcome fact."""
     inputs = dict(case['inputs'])
-    if arm == 'B' and case['fact']:
+    if arm in ('B', 'C') and case['fact']:
         inputs['request'] += '\n' + case['fact']
+    if arm == 'C' and case.get('outcome'):
+        inputs['request'] += '\n' + case['outcome']
     return inputs
 
 
@@ -151,29 +166,31 @@ def verdict(outcome):
 
 
 def replay(path, judge, *, end=END, days=DAYS, n=SAMPLE, per_row=PER_ROW, seed=SEED, max_calls=MAX_CALLS,
-           redact=None, observe=None):
+           redact=None, observe=None, arms=ARMS):
     """Judge each selected run once per arm with ``judge(inputs) -> 'yes' | 'no' | other``; counts only."""
     from agentos_eval.redaction import Redactor
     redact = redact or Redactor()
     pop = population(path, end=end, days=days)
     db, rows = pop['loaded']['db'], pop['loaded']['rows']
     groups = {'silent': sample(pop['silent'], n=n, per_row=per_row, seed=seed), 'effect': pop['effect']}
-    planned = sum(len(runs) for runs in groups.values()) * len(ARMS)
+    planned = sum(len(runs) for runs in groups.values()) * len(arms)
     if planned > max_calls:
         raise SystemExit(f'{planned} judge calls planned over the cap of {max_calls}')
     out = {'population': {'silent': len(pop['silent']), 'effect': len(pop['effect'])},
            'sampled_rows': len({r['row_id'] for r in groups['silent']}), 'planned_calls': planned,
            'judge_calls': 0, 'groups': {}}
     for name, runs in groups.items():
-        counts = collections.Counter({f'{arm}_{v}': 0 for arm in ARMS for v in ('reached', 'not_reached', 'unjudged')})
+        counts = collections.Counter({f'{arm}_{v}': 0 for arm in arms for v in ('reached', 'not_reached', 'unjudged')})
         for run in runs:
             row = rows.get(run['row_id']) or {}
             case = reconstruct(db, run, row, pop['events'].get(run['job_id'], []), redact=redact, observe=observe)
             counts['runs'] += 1
             counts['with_line_task'] += bool(case['fact'])
+            counts['with_sent_today'] += case['sent'][0] > 0
+            counts['with_sent_before'] += case['sent'][1] is not None
             counts['recorded_' + str(case['recorded'])] += 1
             judged = {}
-            for arm in ARMS:
+            for arm in arms:
                 out['judge_calls'] += 1
                 try:
                     judged[arm] = verdict(judge(arm_inputs(case, arm)))
@@ -183,8 +200,13 @@ def replay(path, judge, *, end=END, days=DAYS, n=SAMPLE, per_row=PER_ROW, seed=S
             counts['A_agrees_with_recorded'] += judged['A'] == case['recorded']
             counts['B_not_A_not_reached'] += judged['B'] == 'not_reached' and judged['A'] != 'not_reached'
             counts['A_not_B_not_reached'] += judged['A'] == 'not_reached' and judged['B'] != 'not_reached'
+            if 'C' in judged:
+                counts['C_not_B_not_reached'] += judged['C'] == 'not_reached' and judged['B'] != 'not_reached'
+                counts['B_not_C_not_reached'] += judged['B'] == 'not_reached' and judged['C'] != 'not_reached'
         out['groups'][name] = dict(sorted(counts.items()))
     out['criterion'] = criterion(out['groups'])
+    if 'C' in arms:
+        out['criterion_c'] = criterion_c(out['groups'])
     return out
 
 
@@ -198,6 +220,19 @@ def criterion(groups):
     checks = {'silent_B_share': round(b, 3), 'silent_A_share': round(a, 3), 'silent_pp': round(100 * (b - a), 1),
               'effect_added_not_reached': added}
     checks['pass'] = bool(silent.get('runs')) and b >= 0.40 and (b - a) >= 0.25 and added <= 1
+    return checks
+
+
+def criterion_c(groups):
+    """R2b's pre-registered preliminary pass: C judges >= 50% of the silent group not_reached and >= 10 pp more
+    than B; on effect runs C adds at most one not_reached over A."""
+    silent, effect = groups.get('silent', {}), groups.get('effect', {})
+    n = silent.get('runs', 0) or 1
+    b, c = silent.get('B_not_reached', 0) / n, silent.get('C_not_reached', 0) / n
+    added = effect.get('C_not_reached', 0) - effect.get('A_not_reached', 0)
+    checks = {'silent_C_share': round(c, 3), 'silent_B_share': round(b, 3), 'silent_pp': round(100 * (c - b), 1),
+              'effect_added_not_reached': added}
+    checks['pass'] = bool(silent.get('runs')) and c >= 0.50 and round(c - b, 9) >= 0.10 and added <= 1
     return checks
 
 

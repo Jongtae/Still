@@ -1211,6 +1211,31 @@ def line_effect_record_ids(db, line_id):
     return works, [CHECK_RECORD_PREFIX + item for item in rows]
 
 
+def line_sent_before(db, line_id, until, since):
+    """#1676: the line's external changes Still observed handed off before ``until``: ``(count, last)``.
+
+    ``count`` is those written at or after ``since`` (the start of the day), ``last`` the time of the latest
+    one before ``until``, or None. The effect ledger's handed-off rows (``classify_effect_rows`` observed),
+    across every Work and check record of the line (``line_effect_record_ids``), whatever was read back later.
+    """
+    from .agent_runtime import classify_effect_rows, effect_rows
+    works, checks_ids = line_effect_record_ids(db, line_id)
+    observed, _claims = classify_effect_rows(effect_rows(db, [*works, *checks_ids], window=(None, until)))
+    ids = [event for event, _evidence in observed]
+    if not ids:
+        return 0, None
+    times = [row[0] for row in db.execute(
+        'SELECT created FROM tool_events WHERE id IN (' + ','.join('?' for _ in ids) + ')', ids)]
+    return sum(1 for at in times if at >= since), max(times)
+
+
+def line_sent_text(count, last, timezone_name=None):
+    """#1676: the fact line of ``line_sent_before``: what the line sent today and when it last sent."""
+    if last is None:
+        return msg('lines.sent_never')
+    return msg('lines.sent_today', count=count, last=local_text(last, timezone_name))
+
+
 def line_of_works(db, works):
     """#1273: the line one of ``works`` (a request chain) was started for, or None."""
     for work in works:

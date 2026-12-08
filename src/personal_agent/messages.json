@@ -1985,6 +1985,18 @@
   "ja": "この実行はオーナーが任せた仕事の一回です。オーナーが任せた仕事: {task}\nこの実行はその仕事に向けた自分の役割で判断します。仕事が求める行動をしたか、オーナーのルールや観測した事実を根拠にしなかった理由を残したなら役割を果たしています。行動せず確認だけで終わり、その根拠が自分で決めた上限だけなら役割を果たしていません。",
   "zh": "这次运行是主人委托的工作的一次。主人交给它的任务：{task}\n按这次运行朝该任务应尽的部分来判断。它执行了任务要求的行动，或以主人的规则或观察到的事实为依据记录了未执行的原因，就算尽了本分。若未行动只做检查就结束，而依据只是自己设定的限制，则未尽本分。"
  },
+ "lines.sent_today": {
+  "ko": "이 라인이 오늘 이 실행 전에 바깥으로 보낸 변경: {count}건. 마지막으로 보낸 때: {last}.",
+  "en": "Changes this line sent out today before this run: {count}. Its last sent change: {last}.",
+  "ja": "このラインが今日この実行より前に外へ送った変更: {count}件。最後に送った時刻: {last}。",
+  "zh": "这条线今天在本次运行之前向外发送的变更：{count} 项。最近一次发送：{last}。"
+ },
+ "lines.sent_never": {
+  "ko": "이 라인은 이 실행 전까지 바깥으로 보낸 변경이 없어요.",
+  "en": "This line has sent out no change before this run.",
+  "ja": "このラインはこの実行まで外へ変更を送ったことがありません。",
+  "zh": "在本次运行之前，这条线从未向外发送过变更。"
+ },
  "preparations.own_limits": {
   "ko": "기준은 소유자가 말한 목표와 소유자가 받아들인 위험이에요. 소유자의 규칙 밖에서 스스로 정한 한도는 소유자의 규칙이 아니라 계획이에요. 그 한도 때문에 목표에 닿지 못하면 고치고 무엇을 바꿨는지 말하세요.",
   "en": "The owner's stated goal and the risk the owner accepted are the standard. Limits you set yourself, outside the owner's rules, are your plan, not the owner's rules: when they keep the goal from being reached, revise them and say what you changed.",
