@@ -366,11 +366,12 @@ AUTO_ROOT = object()
 def migrate_roots(db, now=None):
     """#1704: assign each row its owner root from provenance, once per store.  Never grants authority.
 
-    An active owner-accepted row (origin not Still's own) gets its acceptance root, ending with its
-    ``standing_end``.  A ``line-piece-owner`` row takes the root of its chain's owner-accepted top row
-    (created for that row even when it has finished, revoked when the owner cancelled it).  A
-    ``line-inherit`` row takes the root of its ``accepted_from`` row only while that row is active and
-    owner-accepted.  Every other row keeps no root: it had no standing before either.
+    An active or cancelled owner-accepted row (origin not Still's own) gets its acceptance root, ending with
+    its ``standing_end`` and revoked when cancelled (the owner's undo restores it).  A ``line-piece-owner``
+    row takes the root of its chain's owner-accepted top row (created for that row even when it has
+    finished), following deleted ancestors through their kept lineage.  A ``line-inherit`` row takes the
+    root of its ``accepted_from`` row's chain only while that row is active.  Every other row keeps no root:
+    it had no standing before either.
     """
     from . import owner_roots
     if db.execute('SELECT 1 FROM config WHERE key=?', (ROOTS_MIGRATION,)).fetchone():
@@ -392,30 +393,55 @@ def migrate_roots(db, now=None):
             roots[row['id']] = root
         return roots[row['id']]
 
-    def chain_top(row):
+    def deleted_lineage(preparation_id):
+        # ``delete`` keeps a deleted line row's linkage (no goal or result text) for its later pieces.
+        found = db.execute("SELECT detail FROM tool_events WHERE tool='preparation_lineage' AND status='deleted' "
+                           'AND job_id=? ORDER BY created DESC LIMIT 1', (preparation_id,)).fetchone()
+        return json.loads(found['detail']) if found else None
+
+    def chain_root(row):
+        """The root of ``row``'s chain: its owner-accepted top row's.  A finished ancestor the owner deleted
+        is followed through its kept lineage; a deleted top row gives one root for its surviving pieces."""
         seen = set()
         while row and row.get('accepted_by') == ACCEPTED_LINE_PIECE_OWNER and row['id'] not in seen:
             seen.add(row['id'])
-            row = rows.get(preparation_of(row.get('piece_of')))
-        return row if accepted(row) else None
+            parent_id = preparation_of(row.get('piece_of'))
+            row = rows.get(parent_id)
+            while row is None and parent_id and parent_id not in seen:
+                seen.add(parent_id)
+                lineage = deleted_lineage(parent_id)
+                if lineage is None or lineage.get('origin') in STILL_SET_ORIGINS:
+                    return None
+                above = preparation_of(lineage.get('piece_of'))
+                if not above:
+                    # The deleted row was the chain's top.  Its pieces stood under the old label rule.
+                    if parent_id not in roots:
+                        roots[parent_id] = owner_roots.acceptance_root(
+                            db, now, source_row=parent_id, source_work=lineage.get('created_from'), ends_at=None)
+                    return roots[parent_id]
+                parent_id, row = above, rows.get(above)
+        return root_of(row) if accepted(row) else None
 
     assigned = {}
     for row in rows.values():
-        if row.get('root_id') or row['state'] not in ACTIVE_STATES or row.get('origin') in STILL_SET_ORIGINS:
+        # A cancelled row is included: the owner's undo of the cancellation brings its root back (revoked
+        # here as ``migrated-cancelled``, restored by ``restore``); a finished row cannot run again.
+        if (row.get('root_id') or row['state'] not in (*ACTIVE_STATES, STATE_CANCELLED)
+                or row.get('origin') in STILL_SET_ORIGINS):
             continue
         if accepted(row):
             assigned[row['id']] = root_of(row)
         elif row.get('accepted_by') == ACCEPTED_LINE_PIECE_OWNER:
-            top = chain_top(row)
+            top = chain_root(row)
             if top:
-                assigned[row['id']] = root_of(top)
+                assigned[row['id']] = top
         elif row.get('accepted_by') == ACCEPTED_LINE_INHERIT:
             # Inherited from an active owner-accepted row or owner line piece (the old PAYMENT_STANDING
             # parents other than line-inherit): the root of that parent's chain.
             parent = rows.get(row.get('accepted_from')) if isinstance(row.get('accepted_from'), str) else None
-            top = chain_top(parent) if parent and parent['state'] in ACTIVE_STATES else None
+            top = chain_root(parent) if parent and parent['state'] in ACTIVE_STATES else None
             if top:
-                assigned[row['id']] = root_of(top)
+                assigned[row['id']] = top
     for preparation_id, root in assigned.items():
         db.execute('UPDATE preparations SET root_id=? WHERE id=?', (root, preparation_id))
     db.execute('INSERT INTO config VALUES (?,?)', (ROOTS_MIGRATION, 'true'))

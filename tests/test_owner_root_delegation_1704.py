@@ -386,6 +386,13 @@ def test_migration_assigns_roots_from_provenance_and_grants_nothing(case):
     }
     # Codex review: inherited from an owner line piece (an old standing parent other than line-inherit).
     ids['inherit_piece'] = legacy('ip', prep.ACCEPTED_LINE_INHERIT, accepted_from=ids['piece'])
+    # Codex review: a finished ancestor the owner deleted (its lineage kept) does not cut a piece off.
+    deleted_top = legacy('dt', prep.ACCEPTED_OWNER_REQUEST, state=prep.STATE_DELIVERED)
+    ids['piece_of_deleted_top'] = legacy('pdt', prep.ACCEPTED_LINE_PIECE_OWNER, piece_of=prep.request_key(deleted_top, 1))
+    middle = legacy('mid', prep.ACCEPTED_LINE_PIECE_OWNER, state=prep.STATE_DELIVERED, piece_of=prep.request_key(top, 3))
+    ids['piece_of_deleted_middle'] = legacy('pdm', prep.ACCEPTED_LINE_PIECE_OWNER, piece_of=prep.request_key(middle, 1))
+    c.preps.delete(deleted_top)
+    c.preps.delete(middle)
     with c.store.db() as db:
         db.execute('DELETE FROM owner_roots')
         db.execute('DELETE FROM config WHERE key=?', (prep.ROOTS_MIGRATION,))
@@ -398,10 +405,16 @@ def test_migration_assigns_roots_from_provenance_and_grants_nothing(case):
     assert all(before[key] for key in after if after[key]), (before, after)  # nothing gains authority
     assert after == {'top': True, 'piece': True, 'piece_of_done': True, 'piece_of_gone': False, 'inherit': True,
                      'inherit_gone': False, 'ended': False, 'work': False, 'self_piece': False, 'dream': False,
-                     'inherit_piece': True}
+                     'inherit_piece': True, 'piece_of_deleted_top': True, 'piece_of_deleted_middle': True}
     rows = {key: c.preps.get(pid) for key, pid in ids.items()}
     assert (rows['piece']['root_id'] == rows['inherit']['root_id'] == rows['inherit_piece']['root_id']
-            == rows['top']['root_id'])
+            == rows['piece_of_deleted_middle']['root_id'] == rows['top']['root_id'])
+    # Codex review: a row the owner cancelled before the upgrade gets its root revoked, and the owner's undo
+    # of that cancellation brings it back.
+    assert c.service.row_standing_refusal(c.preps.get(gone_top)) == 'payment_autonomy.standing_required'
+    c.service.restore_preparation(gone_top)
+    assert c.preps.get(gone_top)['state'] == prep.STATE_SCHEDULED
+    assert c.service.row_standing_refusal(c.preps.get(gone_top)) is None
 
 
 def test_accepting_a_still_offer_is_an_owner_root_but_stills_own_scheduling_is_not(case):

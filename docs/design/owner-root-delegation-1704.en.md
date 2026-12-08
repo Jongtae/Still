@@ -165,10 +165,14 @@ approval.
 
 Roots are assigned from provenance, and migration never grants authority:
 
-- An active owner-accepted row whose origin is not Still-set gets an acceptance root with `ends_at = standing_end`.
+- An active or cancelled owner-accepted row whose origin is not Still-set gets an acceptance root with
+  `ends_at = standing_end`. A cancelled row's root is created revoked, and the owner's undo of the cancellation
+  restores it.
 - A `line-piece-owner` row follows `piece_of` up to its owner-accepted chain top and takes that row's root. The
-  root is created for that row even if the row is finished, and created revoked if the row was cancelled.
-- A `line-inherit` row takes the root of its `accepted_from` row only if that row is still active and owner-accepted.
+  root is created for that row even if the row is finished, and created revoked if the row was cancelled. A
+  deleted ancestor is followed through the lineage `delete` keeps. A deleted top gives one root to its
+  surviving pieces. A deletion from before lineage was kept cannot be followed.
+- A `line-inherit` row takes the root of its `accepted_from` row's chain only if that row is still active.
 - Every other row gets NULL.
 
 The migration test checks that every row standing after migration also stood before it.
