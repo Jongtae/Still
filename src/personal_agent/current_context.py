@@ -836,7 +836,7 @@ class CurrentContext:
             rows = [dict(row) for row in db.execute(
                 # #367: what the owner forgot of a Work is not read back into the day's note.
                 f"SELECT id,CASE WHEN {forgotten_turn('user')} THEN '' ELSE message END AS message,"
-                f"CASE WHEN {forgotten_turn('assistant')} THEN '' ELSE response END AS response,created "
+                f"CASE WHEN {forgotten_turn('assistant')} THEN '' ELSE response END AS response,created,source_at,channel "
                 "FROM jobs WHERE created>=? AND created<? AND id!=? "
                 "AND request_key NOT LIKE 'preparation:%' ORDER BY created DESC LIMIT ?",
                 (start, job['created'], job_id, SITUATION_TURNS + len(noted)))]
@@ -848,7 +848,9 @@ class CurrentContext:
                 continue
             # #1647: the date too - the note's window can cross local midnight, where a bare time
             # leaves which day a "tomorrow" in that turn meant unknown.
-            local = datetime.fromtimestamp(row['created'], tz).strftime('%Y-%m-%d %H:%M %a') if tz else ''
+            # Dated by when the owner wrote it (a Telegram source date; unknown stays unlabelled).
+            written = job_written_at(row)
+            local = datetime.fromtimestamp(written, tz).strftime('%Y-%m-%d %H:%M %a') if tz and written else ''
             turns.append({'id': row['id'], 'local': local, 'message': str(row['message'] or '')[:SITUATION_TURN_CHARS],
                           'response': str(row['response'] or '')[:SITUATION_TURN_CHARS]})
         return turns[-SITUATION_TURNS:]

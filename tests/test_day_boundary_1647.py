@@ -168,6 +168,25 @@ class SnapshotAcrossMidnight(unittest.TestCase):
         [turn] = self.context.situation_turns(later)
         self.assertEqual(turn['local'], '2026-12-07 23:53 Mon')
 
+    def test_a_telegram_turn_is_dated_by_its_source_date_or_not_at_all(self):
+        self.obs.set_controls({'enabled': True, 'timezone': 'Asia/Seoul'})
+        with self.store.db() as db:
+            db.execute('BEGIN IMMEDIATE')
+            db.execute("UPDATE jobs SET channel='telegram:g1', created=?, source_at=? WHERE id=?",
+                       (kst(2026, 12, 8, 0, 1), kst(2026, 12, 7, 23, 53), self.job))
+        self.now = AFTER
+        later = self.store.enqueue('9시 전에 알려줘', 'k2', 'web', None)
+        with self.store.db() as db:
+            db.execute('BEGIN IMMEDIATE')
+            db.execute('UPDATE jobs SET created=? WHERE id=?', (AFTER, later))
+        [turn] = self.context.situation_turns(later)
+        self.assertEqual(turn['local'], '2026-12-07 23:53 Mon')
+        with self.store.db() as db:
+            db.execute('BEGIN IMMEDIATE')
+            db.execute('UPDATE jobs SET source_at=NULL WHERE id=?', (self.job,))
+        [turn] = self.context.situation_turns(later)
+        self.assertEqual(turn['local'], '', 'an unknown writing time is not replaced by receipt time')
+
 
 if __name__ == '__main__':
     unittest.main()
