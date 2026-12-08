@@ -576,6 +576,17 @@ GOOGLE_DISCONNECT_PATHS=('/api/connections/google/disconnect/preview','/api/conn
                          '/api/connections/google/revocation/retry')
 
 
+class StillHTTPServer(ThreadingHTTPServer):
+    """The local web server.
+
+    #1735: the stdlib default backlog is 5.  The page fires 4-6 requests at
+    once every 1-2 s; when the accepting thread falls behind, macOS resets
+    the next connection at once and the page reports Still unreachable.
+    128 is macOS ``kern.ipc.somaxconn``; the kernel caps a larger value.
+    """
+    request_queue_size = 128
+
+
 def make_handler(service, public_hosts=(), public_access_token=''):
     store=service.store
     attempts=[]
@@ -1682,7 +1693,7 @@ def main():
     public_token=args.public_access_token
     if public_hosts and not public_token:public_token=secrets.token_urlsafe(24)
     def listen():
-        try:server=ThreadingHTTPServer((args.host,args.port),make_handler(service,public_hosts,public_token))
+        try:server=StillHTTPServer((args.host,args.port),make_handler(service,public_hosts,public_token))
         except OSError as exc:parser.exit(1,f'Cannot start: {exc}\nChoose another port with --port.\n')
         service.local_server_port=server.server_port
         return server
