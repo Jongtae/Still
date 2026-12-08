@@ -11,10 +11,10 @@ from urllib.parse import urlsplit
 from .quickstart_service import (AUTHORITY_RULE, BROWSER_LOGIN_PENDING_STATES, CALENDAR_WRITE_CONNECTOR_ID,
                                  CORRECTION_NOTE, FOLLOWUP_CORRECTION, GMAIL_CONNECTOR_ID, INTENT_CALENDAR_CREATE,
                                  INTENT_DRIVE_READ, INTENT_MAIL_SEARCH, INTENT_UNSUPPORTED, LINKABLE_KINDS, LOG,
-                                 MEMORY_PENDING_WEB_NOTE, WORK_DEADLINE_SECONDS, ascii_host, ConnectorResultKind,
+                                 MEMORY_PENDING_WEB_NOTE, ascii_host, ConnectorResultKind,
                                  context_message, goal_summary, outcome_from_events, prep,
-                                 recorded_private_sources, work_stop_requested, WorkBudget,
-                                 worker_directed_refusal, WorkLedger, ws)
+                                 recorded_private_sources, work_stop_requested,
+                                 worker_directed_refusal, ws)
 
 
 class WorkFacts:
@@ -40,18 +40,6 @@ class WorkFacts:
         # #798: so does stopping its entrusted line (stop wins at the next step).
         return bool(refusal and (job.get('status')!='running'
                                  or refusal in ('preparation-window-expired',prep.LINE_STOPPED,prep.LINE_UNREADABLE)))
-
-    def work_budget(self, job_id):
-        # #1301: resume the original request's counters and remaining active
-        # time. The CLI bridge inherits this run; owner waiting adds no time.
-        service=self.service
-        seconds=WORK_DEADLINE_SECONDS
-        preparation_id=prep.preparation_of((service.store.job(job_id) or {}).get('request_key'))
-        row=service.preparations.get(preparation_id) if preparation_id else None
-        if row and row['recurrence']==prep.RECURRENCE_WINDOW:
-            seconds=min(seconds,max(0,row['window_end']-service.preparations.clock()))
-        return WorkBudget(seconds=seconds,stop=lambda:service.work_stopped(job_id),
-                          ledger=WorkLedger(service.store,job_id,fresh=True,seconds=seconds))
 
     def model_loop_available(self):
         """Whether a Work model loop can actually run: a subscription engine or a ready model route."""

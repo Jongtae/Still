@@ -4181,7 +4181,13 @@ class AgentService:
     def work_budget(self, job_id):
         # #1301: resume the original request's counters and remaining active
         # time. The CLI bridge inherits this run; owner waiting adds no time.
-        return self.work_facts.work_budget(job_id)
+        seconds=WORK_DEADLINE_SECONDS
+        preparation_id=prep.preparation_of((self.store.job(job_id) or {}).get('request_key'))
+        row=self.preparations.get(preparation_id) if preparation_id else None
+        if row and row['recurrence']==prep.RECURRENCE_WINDOW:
+            seconds=min(seconds,max(0,row['window_end']-self.preparations.clock()))
+        return WorkBudget(seconds=seconds,stop=lambda:self.work_stopped(job_id),
+                          ledger=WorkLedger(self.store,job_id,fresh=True,seconds=seconds))
 
     #: #606 T4 / #832 (ARCH-THIN-02): an observation a lookup Still made before the
     #: worker leaves for the Work model loop.  The owner's message stays verbatim
