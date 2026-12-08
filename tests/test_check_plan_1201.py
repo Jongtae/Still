@@ -12,6 +12,7 @@ from personal_agent import agent_runtime as runtime, code_run, condition_checks 
 from personal_agent.api_credentials import MAX_STATE_BYTES, ApiCredentials
 from personal_agent.api_requests import save_slot
 from personal_agent.bounded_execution import AgentOSMcpTools
+from personal_agent.messages import msg
 from personal_agent.providers import ModelAdapter
 from test_agency_loop import CFG, Script, call, finish as complete, judgments
 from test_code_run import FakeProcess
@@ -364,3 +365,51 @@ def test_tool_result_and_work_evidence_keep_only_redacted_keys_and_size(keyed):
     assert event['trace']['evidence'] == {'keys': result['keys'], 'bytes': result['bytes']}
     assert SECRET not in json.dumps(results)
     assert SECRET not in json.dumps(events)
+
+
+def test_stale_digest_refusal_lists_live_targets_1693(keyed):
+    c = keyed
+    row = prepared(c)
+    run(c, '{"count":1}', stdout='Condition met')
+    work = wake_job(c, row)
+    with pytest.raises(runtime.ToolError) as exc:
+        update(c, work['id'], row, {'plan': 1}, check_digest='0' * 64)
+    assert exc.value.code == 'check_digest_mismatch'
+    assert row['id'] in str(exc.value) and arguments(row, {})['check_digest'] in str(exc.value)
+
+
+def test_inactive_refusal_lists_live_targets_1693(keyed):
+    c = keyed
+    row = prepared(c, line=line(c))
+    run(c, stdout='Condition met')
+    piece = start_piece(c, row)
+    work = wake_job(c, piece)
+    with pytest.raises(runtime.ToolError) as exc:
+        update(c, work['id'], row, {}, preparation_id=piece['id'])
+    assert exc.value.code == 'check_inactive'
+    assert row['id'] in str(exc.value) and arguments(row, {})['check_digest'] in str(exc.value)
+
+
+def test_inactive_refusal_names_the_creation_path_when_no_target_1693(keyed):
+    c = keyed
+    row = prepared(c)
+    run(c, '{"count":1}', stdout='Condition met')
+    work = wake_job(c, row)
+    c.preps.cancel(row['id'])
+    with pytest.raises(runtime.ToolError) as exc:
+        update(c, work['id'], row, {'plan': 1})
+    assert exc.value.code == 'check_inactive'
+    assert msg('checks.update_none') in str(exc.value)
+
+
+def test_outside_tree_refusal_leaks_no_target_1693(keyed):
+    c = keyed
+    line_id = line(c)
+    row = prepared(c, line=line_id)
+    run(c, stdout='Condition met')
+    other = plain(c, c.store.enqueue('Observe something else', 'owner-2', owner_typed=True), line_id)
+    assert c.preps.run_now(other['id'], channel='web', chat_id=None)
+    with pytest.raises(runtime.ToolError) as exc:
+        update(c, wake_job(c, other)['id'], row, {'plan': 1})
+    assert exc.value.code == 'check_outside_preparation_tree'
+    assert row['id'] not in str(exc.value) and arguments(row, {})['check_digest'] not in str(exc.value)
