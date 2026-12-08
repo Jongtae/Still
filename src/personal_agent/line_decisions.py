@@ -370,12 +370,16 @@ class LineDecisions:
         how = msg('lines.decisions_how')
         if not (has_records or own or cross):
             return how
-        lines = [msg('lines.decisions_heading')]
+        lines = []
+        if due:
+            lines.append(msg('lines.decisions_settle_due', line=line_id))
+        lines.append(msg('lines.decisions_heading'))
         waiting_text = msg('lines.decisions_waiting', count=waiting) if waiting else ''
-        remaining = RECALL_CHARS - len(lines[0]) - len(how) - 1
+        remaining = RECALL_CHARS - sum(len(line) + 1 for line in lines) - len(how)
         if waiting_text:
             remaining -= len(waiting_text) + 1
-        groups = ([msg('lines.decisions_due', **row) for row in due[:RECALL_DUE]],
+        groups = ([msg('lines.decisions_due', **row, made=_iso(row['made_at']),
+                       due=_iso(row['settle_after'], math.ceil)) for row in due[:RECALL_DUE]],
                   [msg('lines.decisions_settled', **row) for row in settled],
                   own + cross[:RECALL_CROSS])
         for index, items in enumerate(groups):

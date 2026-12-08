@@ -527,7 +527,7 @@ def serve(data, job_id, provenance=(), native_search=False, profile=BOUNDED_PROF
                                 connections=((lambda: relayed_slots(connection_slots))
                                              if relay is not None and connection_slots else None),
                                 # #961: the exact skill revisions the host bound to this Work, read here from the store.
-                                skills=(SkillBinding.from_refs(SkillLibrary(store), skills)
+                                skills=(SkillBinding.from_refs(SkillLibrary(store, work_id=job_id), skills)
                                         if skills and profile == BOUNDED_PROFILE else None),
                                 inherited_provenance=_provenance(provenance),
                                 lookup_sources=_lookup_sources(store, job_id),
