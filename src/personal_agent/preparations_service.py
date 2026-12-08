@@ -420,6 +420,18 @@ class PreparationsService:
                             asked=True
                             accepted_by=prep.ACCEPTED_OWNER_REQUEST
                             standing_end=window[1] if window else end
+            if (not asked and not current and not resume and not planning and not steered
+                    and owner_work and owner_words_work(job)):
+                # #1678 (owner decision 2026-12-08, C17): a schedule the owner's AI sets up to carry out the
+                # action the owner's own message commanded is the owner's request within that action and
+                # today.  The judgment answers only the action; code ends the standing at the earlier of the
+                # schedule's end and the owner's day end, and a schedule that outlives today gets none.
+                cap=prep.commanded_standing_end(now,due_at,recurrence,window,service.preparations.owner_day_end(now))
+                if cap is not None and service.decision_judge.commanded_action_run(
+                        service.owner_request_words(job),summary,service.preparation_conversation(job)).outcome==JUDGMENT_YES:
+                    asked=True
+                    accepted_by=prep.ACCEPTED_OWNER_REQUEST
+                    standing_end=cap
             stopped=None
             try:
                 # #582: a goal the owner declined is not set up again unless they ask for it again.
