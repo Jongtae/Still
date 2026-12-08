@@ -1777,12 +1777,15 @@ function renderTasks(){
  const view=traceWindow(ordered,traceLimit,collapsedDays);
  const fingerprint=JSON.stringify([ordered,traceLimit,[...collapsedDays],[...openTurns]]);if(taskRenderFingerprint===fingerprint)return;taskRenderFingerprint=fingerprint;const focusKey=rememberFocus(list),anchor=traceNearTop?null:traceAnchor(list),newest=ordered[ordered.length-1],previousNewest=traceLastNewest,grew=Boolean(previousNewest)&&newest.id!==previousNewest.id,arrived=grew?ordered.filter(task=>(task.started_at||0)>(previousNewest.started_at||0)).length||1:0;traceLastNewest={id:newest.id,started_at:newest.started_at};list.replaceChildren();
  const position=new Map(ordered.map((task,index)=>[task.id,index]));
+ // #1713: anything the owner opened in a turn (answer, original, trace, information, technical) keeps it open,
+ // so a newer request arriving never folds what is being read.
+ const keptOpen={has:id=>[openTurns,expandedAnswers,openOriginals,openTraces,openInformation,openTechnical,openUnverified].some(set=>set.has(id))};
  // #559: a recorded relation is also shown on the turn it points to.
  const later=new Map();for(const item of ordered)if(item.relation?.work_id){if(!later.has(item.relation.work_id))later.set(item.relation.work_id,[]);later.get(item.relation.work_id).push(item);}
  const top=element('li',undefined,'trace-top');top.setAttribute('aria-hidden','true');list.append(top);
  for(const group of view.groups){const separator=element('li',undefined,'trace-day'),toggle=element('button',undefined,'trace-day-toggle');toggle.type='button';toggle.dataset.focusKey='day:'+group.key;toggle.setAttribute('aria-expanded',String(!group.collapsed));toggle.append(element('span',group.label,'trace-day-label'));if(group.collapsed)toggle.append(element('span',t('{count}개 대화 접힘',{count:group.tasks.length}),'trace-day-count'));if(group.key===dayKey(Date.now()/1000))toggle.disabled=true;toggle.onclick=()=>{if(openedDays.has(group.key))openedDays.delete(group.key);else openedDays.add(group.key);taskRenderFingerprint='';renderTasks();};separator.append(toggle);list.append(separator);if(group.collapsed)continue;
  group.tasks.forEach(task=>{const index=position.get(task.id);
-  if(compactTurn(task,newest,later,openTurns))return list.append(compactTurnCard(task));
+  if(compactTurn(task,newest,later,keptOpen))return list.append(compactTurnCard(task));
   const pair=element('li',undefined,'turn-pair');pair.dataset.workId=task.id;
   const summary=String(task.title||'').trim(),previous=ordered[index-1],sameText=item=>String(item.request||item.title||'').split(/\s+/).join(' ').trim(),sameAsPrevious=!task.relation&&previous&&sameText(previous)===sameText(task);
   const user=element('div',undefined,'turn user'+(sameAsPrevious?' repeat':''));user.tabIndex=-1;user.dataset.focusKey='user:'+task.id;user.append(turnHead(t('나'),task.started_at,'',''));
@@ -1818,7 +1821,7 @@ function renderTasks(){
   const more=element('div',undefined,'turn-more');more.append(traceDisclosure(task,'trace',t('어떻게 처리했는지'),openTraces,box=>{const rows=semanticTrace(task);if(!task.events.length)box.append(element('p',t(taskProgress?.unknown_detail_message||'관찰된 실행 이벤트가 없습니다.'),'empty'));const steps=element('ol',undefined,'trace-steps');for(const row of rows){const item=element('li',undefined,'trace-step '+row.tone);item.append(clockNode(row.time),element('span',row.text));if(row.note)item.append(element('span',row.note,'trace-note'));steps.append(item);}box.append(steps);}));
   more.append(traceDisclosure(task,'information',t('이 답변에 쓴 정보'),openInformation,box=>informationUseView(task,box)));
   more.append(traceDisclosure(task,'technical',t('기술 정보'),openTechnical,box=>{technicalView(task,box);if(developerMode())box.append(provenanceView(task));}));
-  if(openTurns.has(task.id)){const fold=element('button',t('한 줄로 접기'),'link-button turn-fold');fold.type='button';fold.dataset.focusKey='compact:'+task.id;fold.onclick=()=>{openTurns.delete(task.id);taskRenderFingerprint='';renderTasks();};more.append(fold);}
+  if(openTurns.has(task.id)){const fold=element('button',t('한 줄로 접기'),'link-button turn-fold');fold.type='button';fold.dataset.focusKey='compact:'+task.id;fold.onclick=()=>{for(const set of [openTurns,expandedAnswers,openOriginals,openTraces,openInformation,openTechnical,openUnverified])set.delete(task.id);taskRenderFingerprint='';renderTasks();};more.append(fold);}
   agent.append(more);
   pair.append(user,agent);list.append(pair);});}
  if(view.hidden){const row=element('li',undefined,'trace-earlier'),more=element('button',t('이전 대화 {count}개 더 보기',{count:Math.min(view.hidden,TRACE_WINDOW)}),'link-button');more.type='button';more.dataset.focusKey='trace-earlier';more.onclick=()=>{traceLimit+=TRACE_WINDOW;taskRenderFingerprint='';renderTasks();};row.append(more);list.append(row);}
