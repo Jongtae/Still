@@ -44,6 +44,20 @@ def uncached_input(usage):
     return tokens
 
 
+#: The payment-standing labels before #1704 (``preparations.PAYMENT_STANDING`` as it was), kept here only so
+#: older store copies and rows that ended before the root migration are classed as they were measured.
+LEGACY_PAYMENT_STANDING = (*prep.OWNER_ACCEPTED, prep.ACCEPTED_LINE_PIECE_OWNER, prep.ACCEPTED_LINE_INHERIT)
+
+
+def payment_standing(row):
+    """Whether a loaded row carried payment standing: an owner root (#1704), or, for a row with no root, the
+    label rule it ran under before the migration (a copy from before #1704, or a row ended before it ran)."""
+    row = row or {}
+    if row.get('root_id'):
+        return prep.has_owner_root(row)
+    return row.get('accepted_by') in LEGACY_PAYMENT_STANDING
+
+
 def _rows(db, sql, *args):
     db.row_factory = sqlite3.Row
     return db.execute(sql, args).fetchall()

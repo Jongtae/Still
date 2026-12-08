@@ -344,7 +344,8 @@ def test_non_owner_standing_keeps_runner_without_approvals(case, monkeypatch, pr
     monkeypatch.setattr(case.service, '_request_browser_step', lambda *_: pytest.fail('check asked for approval'))
     if provenance == 'null':
         with case.store.db() as db:
-            db.execute('UPDATE preparations SET accepted_by=NULL WHERE id=?', (row['id'],))
+            # #1704: authority is the row's root; a row with no owner provenance has none.
+            db.execute('UPDATE preparations SET accepted_by=NULL, root_id=NULL WHERE id=?', (row['id'],))
     elif provenance == 'missing-row':
         run = case.checks._run
 

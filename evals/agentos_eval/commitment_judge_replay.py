@@ -3,7 +3,7 @@
 The screens pre-registered in ``evals/records/1619-outcome-r1/README.md`` (R1a: arms A, B) and
 ``evals/records/1619-outcome-r2/README.md`` (R2a, R2b: arms A, B, C). It reads a ``.backup`` copy of an
 owner store (read-only), selects the able unattended runs (row ``accepted_by`` in
-``preparations.PAYMENT_STANDING``) of groups that hold such a row, through ``commitment_metrics.load`` and
+an owner root, or before #1704 its label: ``commitment_metrics.payment_standing``) of groups that hold such a row, through ``commitment_metrics.load`` and
 ``commitment_outcome.classify`` (the O5 definition), and asks the shipped ``goal_reached`` judgment once per
 run per arm:
 
@@ -67,7 +67,7 @@ def population(path, *, end=END, days=DAYS):
     loaded = cm.load(path, start=end - days * 86400, end=end, count_notified=True)
     rows, db = loaded['rows'], loaded['db']
     events = _events(db, loaded['start'], loaded['end'])
-    able = lambda rid: (rows.get(rid) or {}).get('accepted_by') in prep.PAYMENT_STANDING
+    able = lambda rid: cm.payment_standing(rows.get(rid))
     commanded = {r['group'] for r in loaded['runs'] if able(r['row_id'])}
     silent, effect = [], []
     for r in loaded['runs']:

@@ -59,7 +59,8 @@ def test_the_owners_work_reads_each_rows_standing_in_settings(case):
     text = str(listing)
     assert msg('payment_autonomy.run_allowed') in text
     with c.store.db() as db:
-        db.execute('UPDATE preparations SET accepted_by=? WHERE id=?', (prep.ACCEPTED_OWNER_WORK, asked['id']))
+        # #1704: a row the owner's AI set up on its own has no root.
+        db.execute('UPDATE preparations SET accepted_by=?, root_id=NULL WHERE id=?', (prep.ACCEPTED_OWNER_WORK, asked['id']))
     text = str(c.service.settings_orchestrator.read('local-owner', 'preparations'))
     assert msg('payment_autonomy.run_not_entrusted') in text and msg('payment_autonomy.run_allowed') not in text
 

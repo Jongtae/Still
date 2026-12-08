@@ -261,9 +261,9 @@ def test_keep_today_judgment_uses_line_title_and_emits_one_notice(case):
     assert '멈춰' in notice or 'stop' in notice
     assert '\n' not in notice
     assert 'ask which title' in runtime.ENTRUSTED_LINE_ARGUMENTS['action']
-    with pytest.raises(runtime.ToolError) as exc:
-        schedule(c, start(c, row), line_id, due=at(row['until_at'] + 60))
-    assert exc.value.code == 'standing_window'
+    # #1704: a piece due after the standing still runs; its authority ends with the standing.
+    later = schedule(c, start(c, row), line_id, due=at(row['until_at'] + 60))
+    assert later['standing_end'] == row['standing_end'] and later['root_id'] == row['root_id']
 
 
 def test_keep_today_persists_standing_when_adopting_an_existing_proposal(case):
@@ -299,7 +299,7 @@ def test_correction_keeps_exact_row_standing(case, steered, standing):
     replacement = schedule(c, job, line_id, replaces=original['id'], goal='Use the revised limits')
     # The judgment here says the owner asked: accepted work keeps its exact standing, and a self-set
     # row replaced on the owner's own request takes the owner's standing (#1259).
-    assert replacement['accepted_by'] == (standing if standing in prep.PAYMENT_STANDING
+    assert replacement['accepted_by'] == (standing if prep.has_owner_root(original)
                                            else prep.ACCEPTED_OWNER_REQUEST)
     assert current(c, original)['state'] == prep.STATE_CANCELLED
 
@@ -387,15 +387,11 @@ def test_today_piece_cannot_be_moved_to_tomorrow(case, today_row):
     end = case.preps.owner_day_end(case.clock[0])
     line_id = today_row['line_id']
     job = start(case, today_row)
-    with pytest.raises(runtime.ToolError) as exc:
-        schedule(case, job, line_id, due=at(end + 60))
-    assert exc.value.code == 'standing_window'
-    piece = schedule(case, job, line_id, due=at(case.clock[0] + 600))
-    with pytest.raises(runtime.ToolError) as exc:
-        schedule(case, job, line_id, due=at(end + 60))
-    assert exc.value.code == 'standing_window'
-    assert current(case, piece)['due_at'] == piece['due_at']
-    assert piece['standing_end'] == end
+    # #1704 (intentional change): the piece may run tomorrow; today's authority still ends today.
+    tomorrow = schedule(case, job, line_id, due=at(end + 60))
+    assert tomorrow['standing_end'] == end
+    case.clock[0] = tomorrow['due_at']
+    assert case.service.row_standing_refusal(current(case, tomorrow)) == 'payment_autonomy.standing_required'
 
 
 @pytest.mark.parametrize('window', [False, True])
@@ -405,11 +401,8 @@ def test_replacement_cannot_extend_today_standing(case, today_row, window):
     case.service.use_decision_engine(engine(preparation=True))
     job = owner(case, 'Use the revised limits', 'correction')
     args = {'every_minutes': '5', 'until': at(end + 60)} if window else {'due': at(end + 60)}
-    with pytest.raises(runtime.ToolError) as exc:
-        schedule(case, job, line_id, replaces=today_row['id'], **args)
-    assert exc.value.code == 'standing_window'
-    assert current(case, today_row)['state'] == prep.STATE_SCHEDULED
-    replacement = schedule(case, job, line_id, replaces=today_row['id'], goal='Use the revised limits')
+    # #1704 (intentional change): the replacement may run past today; its authority is never extended.
+    replacement = schedule(case, job, line_id, replaces=today_row['id'], goal='Use the revised limits', **args)
     assert replacement['standing_end'] == end
     assert current(case, today_row)['state'] == prep.STATE_CANCELLED
 

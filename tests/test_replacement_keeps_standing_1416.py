@@ -58,23 +58,29 @@ def test_without_a_stored_end_the_standing_ends_with_the_replaced_row(case):
     assert may_pay(c, new)
 
 
-def test_a_replacement_that_would_outlive_the_replaced_row_gains_no_standing(case):
+def test_a_replacement_that_would_outlive_the_replaced_row_stands_only_until_its_end(case):
+    # #1704 (intentional change): the replacement keeps the replaced row's root, and its authority ends at the
+    # replaced row's end while the schedule runs on; before, it got no standing at all.
     c = case
     old = entrusted(c, open_line(c))
+    cap = old['until_at'] + prep.run_seconds()
     new = replace(c, review(c), old, **WINDOW, until=at(old['until_at'] + 3600))
-    assert (new['accepted_by'], new['standing_end']) == (prep.ACCEPTED_OWNER_WORK, None)
+    assert (new['accepted_by'], new['standing_end'], new['root_id']) == (prep.ACCEPTED_OWNER_BUTTON, cap, old['root_id'])
     assert current(c, old)['state'] == prep.STATE_CANCELLED
-    assert not may_pay(c, new)
+    assert may_pay(c, new)
+    c.clock[0] = cap
+    assert c.service.row_standing_refusal(current(c, new)) == 'payment_autonomy.standing_required'
 
 
 def test_a_stored_end_is_never_extended(case):
     c = case
     end = c.preps.owner_day_end(c.clock[0])
     old = entrusted(c, open_line(c), standing_end=end)
-    with pytest.raises(runtime.ToolError) as refused:
-        replace(c, review(c), old, **WINDOW, until=at(end + 60))
-    assert refused.value.code == 'standing_window'
-    assert current(c, old)['state'] == prep.STATE_SCHEDULED
+    # #1704: the schedule may outlive the stored end; its authority still ends there.
+    new = replace(c, review(c), old, **WINDOW, until=at(end + 60))
+    assert new['standing_end'] == end and new['root_id'] == old['root_id']
+    c.clock[0] = end
+    assert c.service.row_standing_refusal(current(c, new)) == 'payment_autonomy.standing_required'
 
 
 def test_an_unbounded_rule_has_no_end_to_outlive(case):
@@ -93,7 +99,7 @@ def test_no_standing_is_created_where_the_replaced_row_had_none(case, accepted_b
     c = case
     old = entrusted(c, open_line(c), accepted_by=accepted_by, origin=origin)
     new = replace(c, review(c), old, **WINDOW, until=at(c.clock[0] + 600))
-    assert new['accepted_by'] not in prep.PAYMENT_STANDING
+    assert not prep.has_owner_root(new)
     assert not may_pay(c, new)
 
 
@@ -103,9 +109,8 @@ def test_a_standing_that_already_ended_is_not_kept(case):
     c.clock[0] += 300
     with c.store.db() as db:  # the standing ended; the row itself still runs
         db.execute('UPDATE preparations SET standing_end=? WHERE id=?', (c.clock[0] - 1, old['id']))
-    with pytest.raises(runtime.ToolError) as refused:
-        replace(c, review(c), current(c, old), **WINDOW, until=at(c.clock[0] + 300))
-    assert refused.value.code == 'standing_window'
+    new = replace(c, review(c), current(c, old), **WINDOW, until=at(c.clock[0] + 300))
+    assert not prep.has_owner_root(new)  # #1704: an ended root is not kept
 
 
 def test_an_unattended_run_never_replaces_into_standing(case):
@@ -116,12 +121,12 @@ def test_an_unattended_run_never_replaces_into_standing(case):
         replace(c, run, old, **WINDOW, until=at(c.clock[0] + 600))
     assert current(c, old)['state'] in prep.ACTIVE_STATES
     assert current(c, old)['accepted_by'] == prep.ACCEPTED_OWNER_WORK
-    assert not any(row['accepted_by'] in prep.PAYMENT_STANDING for row in all_rows(c))
+    assert not any(row['root_id'] for row in all_rows(c))
 
 
 def all_rows(c):
     with c.store.db() as db:
-        return [dict(row) for row in db.execute('SELECT accepted_by FROM preparations')]
+        return [dict(row) for row in db.execute('SELECT accepted_by,root_id FROM preparations')]
 
 
 def steered_run(c, old, *, outside):
