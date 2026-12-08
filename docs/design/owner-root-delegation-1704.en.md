@@ -274,7 +274,8 @@ The owner creates one in one of two ways:
 - **Exact confirmation of a Settings draft.** This is the `standing_delegations` category of the settings
   orchestrator (`add`, `narrow`, `revoke`). It works as payment autonomy does (#662). An `add` or `narrow`
   drafted in a Work must come from a Work the owner's own typed message started, and the owner-request judgment
-  must find that message asked for exactly this change. The owner then confirms the draft's digest. The draft is
+  must find that message asked for exactly this change. The judgment is asked over the draft's own preview. The
+  owner then confirms the draft's digest. The draft is
   bound to the delegation state the owner saw (`standing_revision`), so a delegation added, narrowed, revoked or
   expired since then makes it stale. A `revoke` only removes authority, so it is a direct-request setting, like
   turning payment autonomy off.
@@ -322,10 +323,11 @@ caller passes none. Both fail closed in `owner_roots.refusal`.
 
 **Known limits.**
 
-- **Amount meaning.** The amount limit is compared with the action's own top-level `amount` field. An API that
-  carries money elsewhere, such as price times quantity, is not covered by an amount-limited delegation. An
-  API whose `amount` means a quantity is compared as written. The Settings help text says which field is
-  read.
+- **Amount meaning.** The amount limit is compared with the action's own top-level `amount` field. If the sent
+  values carry any other number, such as a price or a quantity (as a number or a numeric string, at any depth),
+  the amount counts as uncheckable and an amount-limited delegation does not cover the action. This is because
+  `amount` may then be a quantity. The rule fails closed and names no fields. An API that carries money
+  elsewhere is not covered either. The Settings help text says which field is read.
 - **Capability names.** Capability names are the names Settings lists. A delegated web origin also covers its
   subdomains under the same scheme (`owner_roots.capability_covers`), as a stored site's sign-in does. It never
   covers a parent domain or another scheme. A delegation naming a capability that is
@@ -337,7 +339,8 @@ caller passes none. Both fail closed in `owner_roots.refusal`.
 - **C8 duplicate guard.** It now refuses only while the earlier authorization's Work is still queued or running:
   two parallel rows placing one action. A later round under the same root that repeats the same action is
   allowed, such as the next line piece buying the same one share after the earlier piece's Work ended. One
-  Work's own replay is still held by its exact-step receipts. A condition check has no Work row and records no end,
+  Work's own replay is still held by its exact-step receipts. A Work that ended any other way (failed,
+  interrupted, unknown effect, cancelled) may have sent the order, so it keeps blocking the window. A condition check has no Work row and records no end,
   so its authorization counts for the whole 15-minute window, as in slice 1.
 - **Condition-check state changes.** These now need the row's root to stand (`row_root`), not only a
   `root_id`. The same rule applies to the wake cap.

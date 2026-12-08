@@ -1398,6 +1398,13 @@ class SettingsOrchestrator:
             scope = (next(root for root in row['narrow']['delegations'] if root['id'] == after)
                      if setting == 'revoke' else json.loads(after))
             summary = _CHANGE_LABELS[category, setting] + '\n' + self._standing_scope_text(scope)
+            if setting in ('add', 'narrow') and work_id:
+                # C17: a delegation drafted in a Work needs the owner's own typed words to ask for exactly this
+                # change (the owner-request judgment over the owner's message and this preview), and then the
+                # owner's exact confirmation.  Outside text the AI read never stands in for the owner's words.
+                asked = self.service.owner_settings_request(self.store.job(work_id) or {})
+                if asked is None or not asked(summary):
+                    raise SettingsError(msg('owner_roots.standing_owner_only'))
         elif (category, setting) in TRUST_SETTINGS:
             summary = self._trust_summary(setting, after)
         elif (category, setting) == ("phone_link", "send"):

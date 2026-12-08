@@ -105,7 +105,32 @@ def action_amount(values):
         except (ValueError, RecursionError):
             return None
     amount = values.get('amount') if isinstance(values, dict) else None
-    return amount if checkable_amount(amount) else None
+    if not checkable_amount(amount):
+        return None
+    # Fail closed when anything else sent is a number: ``amount`` may then be a quantity beside a price
+    # (``{"amount": 0.5, "price": 90000000}``), and only the destination knows which.  Generic: no field names.
+    others = {key: value for key, value in values.items() if key != 'amount'}
+    return None if _carries_number(others) else amount
+
+
+def _carries_number(value, depth=0):
+    if depth > 32:
+        return True
+    if isinstance(value, bool) or value is None:
+        return False
+    if isinstance(value, (int, float)):
+        return True
+    if isinstance(value, str):
+        try:
+            float(value.strip().replace(',', ''))
+        except ValueError:
+            return False
+        return True
+    if isinstance(value, dict):
+        return any(_carries_number(item, depth + 1) for item in value.values())
+    if isinstance(value, list):
+        return any(_carries_number(item, depth + 1) for item in value)
+    return False
 
 
 def action_key(store, binding):
@@ -302,21 +327,22 @@ def covering_standing(db, now, kind, capability=None, amount=None):
 def duplicate(db, now, root_id, key, preparation_id):
     """C8: whether another row under ``root_id`` is placing the same exact action right now.
 
-    Only an authorization whose Work is still queued or running counts: two parallel rows doing the same
-    thing at once is the duplication C8 forbids.  A later round (the next line piece buying the same one
-    share after the earlier piece's Work finished) is a legitimate repeat, not a replay (slice-1 review on
-    #1717); one Work's own replay is held by its exact-step receipts.
+    An authorization counts unless its Work ended cleanly (``succeeded``): two parallel rows doing the same
+    thing at once is the duplication C8 forbids, and a Work that failed, was interrupted or left an unknown
+    effect may have sent the order, so it keeps blocking the window.  A later round (the next line piece
+    buying the same one share after the earlier piece's Work succeeded) is a legitimate repeat, not a replay
+    (slice-1 review on #1717); one Work's own replay is held by its exact-step receipts.
 
     A condition check runs without a Work (its receipts sit under ``check:<row>``) and records no end, so its
     authorization counts for the whole window, as before (Codex P1 on #1723).
     """
     from .preparations import CHECK_RECORD_PREFIX
-    from .work_status import ACTIVE
+    SUCCEEDED = 'succeeded'
     return db.execute(
         "SELECT 1 FROM tool_events t LEFT JOIN jobs j ON j.id=t.job_id "
         "WHERE t.tool='payment_autonomy' AND t.status='authorized' AND t.created>? "
         "AND json_extract(t.detail,'$.evidence.root')=? AND json_extract(t.detail,'$.evidence.root_action')=? "
         "AND json_extract(t.detail,'$.evidence.root_row') IS NOT ? "
-        f"AND (j.status IN ({','.join('?' * len(ACTIVE))}) OR (j.id IS NULL AND substr(t.job_id,1,?)=?)) LIMIT 1",
-        (now - ROOT_DUPLICATE_SECONDS, root_id, key, preparation_id, *sorted(ACTIVE),
+        "AND ((j.id IS NOT NULL AND j.status!=?) OR (j.id IS NULL AND substr(t.job_id,1,?)=?)) LIMIT 1",
+        (now - ROOT_DUPLICATE_SECONDS, root_id, key, preparation_id, SUCCEEDED,
          len(CHECK_RECORD_PREFIX), CHECK_RECORD_PREFIX)).fetchone() is not None
