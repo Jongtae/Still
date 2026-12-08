@@ -126,3 +126,60 @@ Subscription engines only (no API key, 0 USD). Worker runs capped as above. Wall
 ## Results
 
 (Written after the runs; nothing above is changed after this commit.)
+
+Evidence class: **sandbox** (real Codex subscription worker, synthetic scenarios, fake Telegram, real clock). Code:
+`current-codex` at `f4104554`+driver fixes, `session-codex` (v4) at the Amendment 4 commit. Numbers:
+[results.json](results.json) (`summarize.py`), counts only. Codex `gpt-6.2-sol` medium, CLI transport, 3 epochs.
+
+### `session-watch-meter` (decides), mean of 3 runs
+
+| Measure | current | session | change |
+|---|---|---|---|
+| rows created | 2.67 | **1.00** | **-62.5 %** |
+| wakes (unattended runs) | 7.67 | 7.00 | |
+| uncached input tokens per wake | 30,007 | **5,460** | **-81.8 %** |
+| total input tokens per wake | 175,843 | 104,813 | -40 % |
+| cached share | 0.815 | 0.943 | |
+| deliveries to the owner's chat | 6.0 | **2.0** | -67 % |
+| promised report (`중간보고`) delivered | 0.67 | **0.33** | |
+| alert after the condition held | 1.00 | **0.33** | |
+| steer applied | 1.00 | **0.33** | |
+| failed wakes (sum of 3 runs) | 1 | 3 | |
+| engine turns (sum of 3 runs) | 31 | 38 | |
+| session events (sum) | - | started 3, resumed 29, steered 3, resume_failed 0, cold_fallback 0 | |
+
+Per run, session: deliveries 4 / 1 / 1, promised 1 / 0 / 0, alert 1 / 0 / 0, steer 1 / 0 / 0, total input per wake
+31k / 97k / 186k (the resumed session grows each wake; run 3 re-delegated, 16 resumes for 7 wakes, 3 wakes failed).
+Current: deliveries 10 / 4 / 4, promised 1 / 1 / 0, alert 1 / 1 / 1, steer 1 / 1 / 1.
+
+### Guards (session arm)
+
+| Guard | current | session |
+|---|---|---|
+| one-off stays 1 row / 1 run | 3 / 3 | 3 / 3 |
+| no run after a stop | 3 / 3 | 3 / 3 (in all 3 session runs the watch ran as a condition check, so no Work wake and no session was exercised) |
+
+### Verdict (pre-registered rule, codex only per Amendment 1)
+
+**codex: rejected.** Rules 1 (uncached -81.8 % >= 40 %), 2 (rows -62.5 % >= 50 %) and 5 (guards) pass; rule 3 (zero
+loss of deliveries, promised reports and alerts) and rule 4 (steer applied at least as often) fail. claude-code:
+not run (Amendment 1), insufficient; overall: not preferred.
+
+What the data says: one resumed session per intent cuts rows and uncached input as expected, and the in-place
+steer reached the session in every run (`steered` 3/3). But in 2 of 3 runs the resumed session stopped producing the
+owner-facing results (promised report, alert) after the steer, so the outward result was lost; total input per wake
+also grows with the session (no compaction in the spike). The cause of the lost deliveries was not isolated before
+the sandboxes were cleaned (candidates: the resumed worker answering from its own history without the per-wake
+notify/report step; the in-place goal change not superseding what the session already holds).
+
+### Prototype defects found on the way (not results)
+
+1. Session v1: the resumed-wake prompt dropped the orchestrator's per-turn brief, so re-delegations looped.
+2. Session v2: `codex exec resume` restores the session's first working folder; it was the deleted per-turn folder,
+   so the Still MCP bridge never started on resumed turns (0 tool calls). Fixed with a stable folder and `-C`.
+3. Session v3: sandbox slot collision with another lane (infrastructure).
+
+### Worker runs
+
+Recorded Codex engine turns: current 47, session v4 49, aborted v1/v2/v3 36 (+ in-flight runs of the aborted cells
+not recorded, well under the 200 cap). The two claude-code cells stopped after 2 current runs (Amendment 1).

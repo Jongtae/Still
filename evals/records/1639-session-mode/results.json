@@ -1,0 +1,155 @@
+{
+ "issue": 1639,
+ "evidence_class": "sandbox (synthetic scenarios, subscription engines)",
+ "cells": {
+  "current-codex": {
+   "model": "gpt-6.2-sol",
+   "effort": "medium",
+   "scenarios": {
+    "session-guard-oneoff": {
+     "runs": 3,
+     "complete": 3,
+     "errors": [],
+     "rows_created": 1.0,
+     "wakes": 1.0,
+     "uncached_per_wake": null,
+     "input_per_wake": null,
+     "cached_share": null,
+     "deliveries": 1.667,
+     "wake_failures": 0,
+     "engine_turns": 3.0,
+     "session_events": {},
+     "guard_ok": 1.0
+    },
+    "session-guard-stop": {
+     "runs": 3,
+     "complete": 3,
+     "errors": [],
+     "rows_created": 1.667,
+     "wakes": 2.0,
+     "uncached_per_wake": 22466.667,
+     "input_per_wake": 110381.333,
+     "cached_share": 0.773,
+     "deliveries": 4.0,
+     "wake_failures": 1,
+     "engine_turns": 13.0,
+     "session_events": {},
+     "guard_ok": 1.0
+    },
+    "session-watch-meter": {
+     "runs": 3,
+     "complete": 3,
+     "errors": [],
+     "rows_created": 2.667,
+     "wakes": 7.667,
+     "uncached_per_wake": 30006.633,
+     "input_per_wake": 175842.833,
+     "cached_share": 0.815,
+     "deliveries": 6.0,
+     "wake_failures": 1,
+     "engine_turns": 31.0,
+     "session_events": {},
+     "promised_report": 0.667,
+     "alert": 1.0,
+     "steer_applied": 1.0
+    }
+   }
+  },
+  "session-codex": {
+   "model": "gpt-6.2-sol",
+   "effort": "medium",
+   "scenarios": {
+    "session-guard-oneoff": {
+     "runs": 3,
+     "complete": 3,
+     "errors": [],
+     "rows_created": 1.0,
+     "wakes": 1.0,
+     "uncached_per_wake": null,
+     "input_per_wake": null,
+     "cached_share": null,
+     "deliveries": 2.0,
+     "wake_failures": 0,
+     "engine_turns": 3,
+     "session_events": {},
+     "guard_ok": 1.0
+    },
+    "session-guard-stop": {
+     "runs": 3,
+     "complete": 3,
+     "errors": [],
+     "rows_created": 2.333,
+     "wakes": 0.0,
+     "uncached_per_wake": null,
+     "input_per_wake": null,
+     "cached_share": null,
+     "deliveries": 2.0,
+     "wake_failures": 0,
+     "engine_turns": 8,
+     "session_events": {},
+     "guard_ok": 1.0
+    },
+    "session-watch-meter": {
+     "runs": 3,
+     "complete": 3,
+     "errors": [],
+     "rows_created": 1.0,
+     "wakes": 7.0,
+     "uncached_per_wake": 5459.7,
+     "input_per_wake": 104813.067,
+     "cached_share": 0.943,
+     "deliveries": 2.0,
+     "wake_failures": 3,
+     "engine_turns": 38,
+     "session_events": {
+      "started": 3,
+      "steered": 3,
+      "resumed": 29
+     },
+     "promised_report": 0.333,
+     "alert": 0.333,
+     "steer_applied": 0.333
+    }
+   }
+  },
+  "current-claude-code": {
+   "model": null,
+   "effort": null,
+   "scenarios": {}
+  },
+  "session-claude-code": {
+   "model": null,
+   "effort": null,
+   "scenarios": {}
+  }
+ },
+ "decision": {
+  "codex": {
+   "complete": true,
+   "uncached_per_wake_change": -0.818,
+   "rows_created_change": -0.625,
+   "passed": {
+    "uncached_fall_40": true,
+    "rows_fall_50": true,
+    "no_loss": false,
+    "steer_at_least": false,
+    "guards": true
+   },
+   "verdict": "rejected"
+  },
+  "claude-code": {
+   "complete": false,
+   "uncached_per_wake_change": null,
+   "rows_created_change": null,
+   "passed": {
+    "uncached_fall_40": false,
+    "rows_fall_50": false,
+    "no_loss": true,
+    "steer_at_least": true,
+    "guards": false
+   },
+   "verdict": "insufficient"
+  }
+ },
+ "overall": "insufficient"
+}
