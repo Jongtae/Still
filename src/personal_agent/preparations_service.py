@@ -942,7 +942,8 @@ class PreparationsService:
                 parts.append(msg('preparations.self_change_check', lang))
         elif set(changed) & {'every_seconds', 'until_at', 'max_runs', 'window_terms', 'window_end'}:
             parts.append(msg('preparations.self_change_edit_now', lang,
-                             schedule=prep.schedule_text(after, self.service.home_zone(), lang, compact=True)))
+                             # The schedule line as it now runs (its limits included), not the before side.
+                             schedule=prep.schedule_text(after, self.service.home_zone(), lang).rstrip('.。')))
         if 'goal_text' in changed:
             parts.append(msg('preparations.self_change_goal', lang))
         change = ' / '.join(parts) or msg('preparations.self_change_' + operation, lang)
