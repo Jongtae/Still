@@ -13517,7 +13517,7 @@
   "zh": "撤销常设委托"
  },
  "owner_roots.standing_add_help": {
-  "ko": "동작 종류와 종료 시각(유닉스 초)을 JSON으로 지정하세요. 연결, 금액 상한, 메모는 선택 사항입니다. 금액 상한은 각 동작이 보내는 값의 최상위 amount와 비교하며, amount가 없는 동작은 포함되지 않아요.",
+  "ko": "동작 종류와 종료 시각(유닉스 초)을 JSON으로 지정하세요. 연결, 금액 상한, 메모는 넣지 않아도 돼요. 금액 상한은 각 동작이 보내는 값의 최상위 amount와 비교하며, amount가 없는 동작은 포함되지 않아요.",
   "en": "Use JSON with effects and ends_at (Unix seconds). capabilities, amount_limit and note are optional. The amount limit is compared with the top-level amount each action sends; an action without one is not covered.",
   "ja": "JSONでeffectsとends_at（Unix秒）を指定してください。capabilities、amount_limit、noteは任意です。金額上限は各操作が送る値の最上位のamountと比べ、amountのない操作は対象外です。",
   "zh": "使用 JSON 指定 effects 和 ends_at（Unix 秒）。capabilities、amount_limit 和 note 可选。金额上限与每个操作发送的顶层 amount 比较，没有 amount 的操作不在范围内。"
