@@ -1996,8 +1996,12 @@ class PreparationsService:
             for row in sorted(source_rows,key=lambda row:(row['state'] not in prep.ACTIVE_STATES,row['due_at'])):
                 if root_id:=display.get(row['id']):
                     by_root.setdefault(root_id,[]).append(row['id'])
+            def root_name(root):
+                # As the check view above: an unreadable credential key masks the name, not the whole list.
+                try:return owner_roots.label(db,root,redact=service._redact_known_secrets)
+                except CredentialError:return '[redacted]'
             roots=[{'id':root_id,'kind':root['kind'],'via':root['via'],
-                    'name':owner_roots.label(db,root,redact=service._redact_known_secrets),
+                    'name':root_name(root),
                     'stands':owner_roots.stands(root,now),'revoked_reason':root['revoked_reason'],
                     'stoppable':root['kind']==owner_roots.KIND_COMMAND and root['revoked_at'] is None,'rows':row_ids}
                    for root_id,row_ids in by_root.items() if (root:=records.get(root_id))]

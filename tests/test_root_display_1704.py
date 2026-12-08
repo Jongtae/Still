@@ -385,3 +385,20 @@ def test_undoing_through_the_self_change_path_brings_the_command_back(case):
     restored = c.preps.get(row['id'])
     assert restored['state'] in prep.ACTIVE_STATES and restored['self_change_undone']
     assert c.service.row_root(c.preps.get(piece['id']))
+
+
+def test_an_unreadable_credential_key_masks_only_the_root_name(case):
+    """CI: the redaction raises when the stored key cannot be read; the list still loads, as for a check view."""
+    from personal_agent.api_credentials import CredentialError
+
+    c = case
+    _, row = commanded(c)
+    alone = still_row(c)
+
+    def unreadable(text):
+        raise CredentialError()
+
+    c.service._redact_known_secrets = unreadable
+    data, rows, roots = status(c)
+    assert roots[row['root_id']]['name'] == '[redacted]'
+    assert rows[alone['id']]['goal'] == alone['goal_text']
