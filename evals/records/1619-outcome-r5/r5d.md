@@ -45,3 +45,38 @@ provider or task branch (C16); no authority change (C17).
 The clause ships: the #921 recall plan recordings this prompt change invalidates are re-recorded only if CI requires it
 (call count stated first, ≤ 130), CI made green, auto-merge enabled. If it fails, `planner.md` is reverted and only this
 record and the replay tooling ship.
+
+## Result (2026-12-08)
+
+Run as pre-registered above (committed first, c87f623f). Counts only.
+
+- Command as planned, under the test lock. Route: subscription CLI Codex `gpt-6-luna`, effort low, codex-cli 0.172.0
+  (observed model not reported by the CLI). 12 qualification calls, then 157 admitted calls (cap 160): 80 plan calls
+  (none failed or fell back) and 77 label calls (3 empty lenses not labelled). Codex weekly use: 32% before, 38% after.
+- Population: 48 signal / 37 control, the same as #1680, so the sample is the #1680 sample.
+- Labels: 32 `advises`, 31 `executes`, 14 no label (counted as not passing).
+
+### Visibility (read before any model call)
+
+8 current preference rows match `PREFERENCE_KEY`. At all 40 points all 8 reach the profile snapshot and all 8 survive
+the plan's `owner_profile` cut (160 / 160 rows per group). No point is a cut point, so the visibility fix the issue
+names first is not needed, and the control criterion falls back to all control points.
+
+### Screen
+
+| Group | Points | A pass | C pass | A empty | C empty | C pass, A not | A pass, C not |
+|---|---|---|---|---|---|---|---|
+| signal (`advises`) | 20 | 10 | 5 | 0 | 2 | 0 | 5 |
+| control (`executes`) | 20 | 11 | 7 | 1 | 0 | 1 | 5 |
+
+## Verdict
+
+**Not passed.** Signal: C 25% vs A 50% (−25 pp; needs ≥ 60% and ≥ +25 pp). Control: |C − A| = 4, equal to the
+noise bound 4 (A moved 7 → 10 on signal and 7 → 11 on control since #1680 round 2), so the control criterion alone
+held. The clause moved lenses away from advising on every discordant signal point (0 for, 5 against): the saved
+preferences the planner sees are mostly about how decisions are delegated and executed, so letting them settle the
+lens pulls it toward execution, not explanation. Arm A's 50% (10/20) on this run against 35% (7/20) in #1680 round 2
+on the same points is run-to-run noise of the same size as the effect sought.
+
+The clause is not shipped: `planner.md` stays as on `origin/main`; this PR ships only this record and the replay
+tooling (`--round3`, visibility counts). #921 recall plans are not re-recorded.
