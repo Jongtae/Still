@@ -353,3 +353,16 @@ def test_information_use_of_a_run_that_did_not_pay_names_no_acting_root(case):
     _, row = commanded(c)
     audit = work_information_use(c.store, run_of(c, row)['id'])
     assert audit['root']['id'] == row['root_id'] and 'acted_under' not in audit
+
+
+def test_stopping_a_command_stops_its_running_work_even_with_a_standing_delegation(case):
+    """Codex review: a running Work of a stopped command does not go on paying under a covering delegation."""
+    c = case
+    _, row = commanded(c)
+    switch(c, True)
+    c.service.set_standing_delegation({'effects': ['api_request'], 'ends_at': c.clock[0] + 86400})
+    run = run_of(c, row)
+    assert authorize(c, run, binding(run))
+    c.service.stop_owner_root({'id': row['root_id']})
+    assert c.service.work_stopped(run['id'])
+    assert authorize(c, run, binding(run, argument='sell 2')) is None

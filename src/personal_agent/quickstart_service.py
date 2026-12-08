@@ -2152,7 +2152,7 @@ class AgentService:
                 self.store.require_read_checkpoint_writer(db)
                 owner_roots.revoke_command(db,self.preparations.clock(),root_id)
                 rows=[dict(row) for row in db.execute(
-                    f"SELECT id,line_id,root_id FROM preparations WHERE state IN ({','.join('?' * len(prep.ACTIVE_STATES))})",
+                    f"SELECT id,line_id,root_id,state,last_run_job_id FROM preparations WHERE state IN ({','.join('?' * len(prep.ACTIVE_STATES))})",
                     prep.ACTIVE_STATES)]
                 # Resolve the whole group before cancelling any row, since active rows take precedence.
                 display=self.preparations.display_roots(rows,db=db)
@@ -2168,6 +2168,15 @@ class AgentService:
                 by_id={row['id']:row for row in rows}
                 row_ids=[row_id for row_id,shown_under in display.items() if shown_under==root_id
                          and (by_id[row_id]['root_id'] or not shared(by_id[row_id]['line_id']))]
+                for row_id in row_ids:
+                    row=by_id[row_id]
+                    if row['state']==prep.STATE_RUNNING and row['last_run_job_id']:
+                        # A cancellation lets a running Work finish; a stopped command stops it at its next step,
+                        # as stopping a line does, so it cannot go on under a standing delegation (Codex review).
+                        from .agent_runtime import WORK_STOP_KEEP
+                        self.store.append_config_list(WORK_STOP_KEY,row['last_run_job_id'],WORK_STOP_KEEP,db=db)
+                        db.execute("UPDATE jobs SET status='cancelled',delivery='cancelled' WHERE id=? AND status='queued'",
+                                   (row['last_run_job_id'],))
                 cancelled=[self.preparations.cancel(row_id,db=db) for row_id in row_ids]
         except owner_roots.RootRefusal:
             raise ValueError(msg('preparations.root_stop_missing')) from None

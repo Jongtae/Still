@@ -274,7 +274,9 @@ the payment gate are unchanged.
   account is one group, not two look-alike items.
 - **Root stop.** `POST /api/owner-roots/stop` calls `stop_owner_root`. In one transaction it revokes the command
   root first (`owner_roots.revoke_command`, reason `owner-stopped`), then cancels the active rows shown under it.
-  Rows and Evidence are kept: the rows are cancelled, not deleted, and no event is removed. The next action under
+  A running Work of those rows is stopped at its next step, as stopping a line does, so it cannot go on paying under
+  a standing delegation once its command is stopped. Rows and Evidence are kept: the rows are cancelled, not
+  deleted, and no event is removed. The next action under
   the root is refused at the gate. A root-less row of a line that another standing root still has active work on
   (the line's account, for example) is left running. `Preparations.restore` restores only roots revoked as `row-cancelled` or
   `migrated-cancelled`, so the owner's undo of one cancelled row brings the schedule back without the stopped
