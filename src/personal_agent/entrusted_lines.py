@@ -539,6 +539,11 @@ def held_text(briefs, clean=lambda text: text):
     return (HELD_HEADING + '; '.join(items))[:HELD_CHARS]
 
 
+#: #1660: refusals only the owner's own words can lift.  Another attempt by any worker meets the same
+#: refusal, so a Work whose attempt ended on one stops for the owner instead of being re-delegated
+#: (``classify_failure`` gives them the ``owner`` retry class; the one continuation rule reads it).
+OWNER_WORD_CODES = frozenset({'line_change_needs_owner', 'line_rehearsal_owner_only'})
+
 #: #1384: the argument(s) each argument-form refusal is about. The refusal says what was sent for them, beside
 #: the accepted form its message states, so the next call can be right.
 REFUSED_ARGUMENTS = {
