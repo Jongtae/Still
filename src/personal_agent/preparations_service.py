@@ -1612,31 +1612,26 @@ class PreparationsService:
         if service._owner_local_hour(now) not in prep.SUGGESTION_OFFER_HOURS:return None
         return service.queue_preparation_suggestion(None)
 
-    def preparation_cancel_markup(self, notification_id, ids=()):
+    def preparation_cancel_markup(self, notification_id, payment_digest=None):
         """#1455: the one button that cancels exactly the reservations a message confirmed.
 
-        #1617: with payment autonomy on, a second button entrusts exactly those of ``ids`` that may be
-        (``prep.payment_entrustable``) with payment: the owner act that gives a typed request's row standing.
+        #1617: ``payment_digest`` is the ``scheduled_notice`` digest of the rows the message shows, set only when
+        that notice offers payment entrustment; a second button then entrusts exactly those rows, bound to that
+        digest, so it never covers a revision the message did not show.
         """
         buttons=[{'text':msg('button.cancel_reservation'),'callback_data':f"p7p:{notification_id}:cancel"}]
-        if self.payment_entrust_offered(ids):
-            # Bound to the rows as this message shows them now (``prep.payment_content_digest``).
-            shown=self.payment_shown_digest(ids)
-            buttons.append({'text':msg('button.entrust_payment'),'callback_data':f"p7p:{notification_id}:pay:{shown}"})
+        if payment_digest:
+            buttons.append({'text':msg('button.entrust_payment'),'callback_data':f"p7p:{notification_id}:pay:{payment_digest}"})
         return {'inline_keyboard':[buttons]}
 
     def payment_shown_digest(self, ids, db=None):
         """#1617: the digest of the rows a scheduled message shows, as the entrust button binds it."""
+        return prep.payment_content_digest(self._notice_rows(ids,db))
+
+    def _notice_rows(self, ids, db=None):
         service=self.service
         with (service.store.db() if db is None else nullcontext(db)) as db:
-            rows=[dict(row) for row in (db.execute('SELECT * FROM preparations WHERE id=?',(item,)).fetchone() for item in ids) if row]
-        return prep.payment_content_digest(rows)
-
-    def payment_entrust_offered(self, ids):
-        """#1617: whether a scheduled message for ``ids`` offers to entrust them with payment."""
-        service=self.service
-        if not ids or not service.payment_autonomy_settings()['enabled']:return False
-        return any(prep.payment_entrustable(service.preparations.get(item)) for item in ids)
+            return [dict(row) for row in (db.execute('SELECT * FROM preparations WHERE id=?',(item,)).fetchone() for item in ids) if row]
 
     def entrust_payment(self, notification, shown):
         """#1617: the scheduled message's button: entrust exactly the rows it confirmed; how many changed, or None.
@@ -1692,10 +1687,21 @@ class PreparationsService:
 
     def scheduled_notice_text(self, ids):
         """#1455: what a directly scheduled message says: each reservation, and that it is cancelled here."""
+        notice=self.scheduled_notice(ids)
+        return None if notice is None else notice['text']
+
+    def scheduled_notice(self, ids):
+        """#1455/#1617: ``{'text', 'payment_digest'}`` for a directly scheduled message, or None.
+
+        Text and payment digest come from one read of the rows, so the entrust button binds exactly the
+        revision the text shows; ``payment_digest`` is None unless the message offers payment entrustment,
+        and then the text shows each such row's instructions, which the button would entrust.
+        """
         service=self.service
+        snapshot=self._notice_rows(ids)
         # A one-off can finish while its already-queued notice is still waiting for delivery.
         # Keep that receipt visible too, so settling the first run cannot silently erase it.
-        rows=[row for row in (service.preparations.get(item) for item in ids) if row and (
+        rows=[row for row in snapshot if row and (
             row['state'] in prep.ACTIVE_STATES or row.get('accepted_by')==prep.ACCEPTED_DREAM
             and row['state'] in (prep.STATE_DELIVERED,prep.STATE_FAILED,prep.STATE_UNKNOWN))]
         if not rows:return None
@@ -1729,10 +1735,17 @@ class PreparationsService:
                                                   when=prep.schedule_text(item,home,compact=True))) for item in steps]))
         hint=(msg('notice.preparation_cancel_hint_all',count=len(rows)) if len(rows)>1
               else msg('notice.preparation_cancel_hint'))
-        if self.payment_entrust_offered([row['id'] for row in rows]):
-            # #1617: the button that entrusts payment is offered, so the owner learns these do not pay until then.
+        entrustable=[row for row in rows if prep.payment_entrustable(row)]
+        digest=None
+        if entrustable and service.payment_autonomy_settings()['enabled']:
+            # #1617: the button that entrusts payment is offered, so the owner learns these do not pay until then,
+            # and reads what each run would be entrusted to do (a run may rewrite it; the button binds this text).
+            digest=prep.payment_content_digest(snapshot)
             hint+='\n'+msg('notice.preparation_payment_hint')
-        return msg('notice.preparation_scheduled')+'\n'+'\n'.join(parts)+'\n'+hint
+            for row in entrustable:
+                hint+='\n'+service._redact_known_secrets('· '+prep.owner_title(row)+'\n  '+msg(
+                    'preparations.proposal_brief',goal=prep.brief_preview(row)))
+        return {'text':msg('notice.preparation_scheduled')+'\n'+'\n'.join(parts)+'\n'+hint,'payment_digest':digest}
 
     def offered_proposals(self, notification):
         """The exact proposals a proposal message shows, or [] if they changed (#659).

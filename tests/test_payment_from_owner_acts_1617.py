@@ -66,6 +66,28 @@ class EntrustPaymentTests(_Case):
         self.assertTrue(self.pay_button(sent).startswith(f"p7p:{notice['id']}:pay:"))
         self.assertIn(msg('notice.preparation_payment_hint'), sent['text'])
 
+    def test_the_notice_shows_the_instructions_the_button_entrusts(self):
+        """Codex P1 on #1662 (second round): the owner can read what each run would be entrusted to do."""
+        self.switch(True)
+        _rows, _notice, sent = self.notice(goals=('첫 자료를 찾아 주문 준비', '둘째 자료 확인'))
+        for goal in ('첫 자료를 찾아 주문 준비', '둘째 자료 확인'):
+            self.assertIn(msg('preparations.proposal_brief', goal=goal), sent['text'])
+
+    def test_the_button_binds_the_rows_the_text_was_rendered_from(self):
+        """Codex P1 on #1662 (second round): text and digest come from one read, so a rewrite between
+        rendering the text and building the keyboard does not let the button cover the unseen revision."""
+        from personal_agent.conversation_surface import notice_binding
+        self.switch(True)
+        rows, notice, _sent = self.notice()
+        bound = notice_binding(self.service, notice)
+        with self.store.db() as db:  # the row's own run rewrites its instruction after the text was rendered
+            db.execute('UPDATE preparations SET goal_text=? WHERE id=?', ('보이지 않은 지시', rows[0]['id']))
+        markup = self.service.telegram_surface._notice_markup(notice, bound)
+        [pay] = [button['callback_data'] for line in markup['inline_keyboard'] for button in line if ':pay:' in button['callback_data']]
+        self.assertNotIn('보이지 않은 지시', bound['scheduled_text'])
+        self.assertIsNone(self.service.entrust_payment(notice, pay.split(':')[3]))
+        self.assertEqual([self.accepted(row) for row in rows], [prep.ACCEPTED_OWNER_REQUEST] * 2)
+
     def test_rows_with_standing_of_their_own_get_no_button(self):
         self.switch(True)
         _rows, notice, sent = self.notice(accepted_by=prep.ACCEPTED_OWNER_BUTTON)
@@ -119,6 +141,8 @@ class EntrustPaymentTests(_Case):
         self.assertEqual([self.accepted(row) for row in rows], [prep.ACCEPTED_OWNER_REQUEST] * 2)
         edit = [body for method, body in self.telegram if method == 'editMessageText'][-1]
         self.assertNotIn(msg('notice.preparation_payment_entrusted'), edit['text'])
+        # Codex P1 on #1662 (second round): the re-shown message shows the instruction the button now covers.
+        self.assertIn(msg('preparations.proposal_brief', goal='주문까지 진행'), edit['text'])
         # The re-shown message binds the rows as they are now; tapping it entrusts them.
         self.assertNotEqual(self.pay_button(edit), self.pay_button(sent))
         self.tap(self.pay_button(edit), notice['message_id'])

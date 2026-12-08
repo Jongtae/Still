@@ -326,7 +326,7 @@ class TelegramSurface(ConversationSurface):
                                        # #939: the same login window, driven from the phone through a one-time link.
                                        [{'text':BROWSER_LOGIN_PHONE_LABEL,'callback_data':f"p7l:{nid}:phone"}]]}
         if kind=='preparation_scheduled':
-            return service.preparation_cancel_markup(nid,prepared_ids(notification))
+            return service.preparation_cancel_markup(nid,bound.get('payment_digest'))
         if kind=='preparation_proposed':
             return {'inline_keyboard':[[{'text':msg('button.preparation_accept'),'callback_data':f"p7p:{nid}:accept"},
                                         {'text':msg('button.preparation_decline'),'callback_data':f"p7p:{nid}:deny"}]]}
@@ -889,11 +889,12 @@ class TelegramSurface(ConversationSurface):
                         entrusted=service.entrust_payment(notification,parts[3])
                         ids=prepared_ids(notification)
                         # The rows as they are now: entrusted, or changed since the message showed them.
-                        text=service.scheduled_notice_text(ids)
-                        if text is not None:
+                        notice=service.scheduled_notice(ids)
+                        if notice is not None:
+                            text=notice['text']
                             if entrusted:text+='\n'+msg('notice.preparation_payment_entrusted')
                             try:service.telegram.edit_message_text(sender,notification['message_id'],text,
-                                                                  service.preparation_cancel_markup(notification['id'],ids))
+                                                                  service.preparation_cancel_markup(notification['id'],notice['payment_digest']))
                             except ProviderError:pass
                         alert=(msg('notice.preparation_payment_entrusted') if entrusted
                                else msg('preparations.payment_entrust_stale'),not entrusted)
@@ -918,9 +919,9 @@ class TelegramSurface(ConversationSurface):
                             result_kind='preparation_accepted' if notification['kind']=='preparation_proposed' else 'sent'
                             service.store.update_notification(notification['id'],result_kind,
                                 fingerprint=PREPARED_IDS_PREFIX+','.join(restored))
-                            text=service.scheduled_notice_text(restored)
-                            try:service.telegram.edit_message_text(sender,notification['message_id'],text,
-                                                                  service.preparation_cancel_markup(notification['id'],restored))
+                            notice=service.scheduled_notice(restored) or {'text':None,'payment_digest':None}
+                            try:service.telegram.edit_message_text(sender,notification['message_id'],notice['text'],
+                                                                  service.preparation_cancel_markup(notification['id'],notice['payment_digest']))
                             except ProviderError:pass
                             changed=True
                 elif len(parts)==3 and parts[2] in ('accept','deny'):

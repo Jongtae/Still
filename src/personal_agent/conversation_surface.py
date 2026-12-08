@@ -295,8 +295,9 @@ def notice_binding(service, notification):
             return None
         return {}
     if kind == 'preparation_scheduled':
-        text = service.scheduled_notice_text(prepared_ids(notification))
-        return None if text is None else {'scheduled_text': text}
+        # #1617: the text and the payment button's digest from one read of the rows.
+        notice = service.scheduled_notice(prepared_ids(notification))
+        return None if notice is None else {'scheduled_text': notice['text'], 'payment_digest': notice['payment_digest']}
     if kind == 'preparation_proposed':
         # #659: the exact proposals of one Work; changed since -> not offered.
         proposals, remaining = service.offered_proposals(notification)

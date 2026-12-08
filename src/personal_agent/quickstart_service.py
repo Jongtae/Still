@@ -2226,9 +2226,9 @@ class AgentService:
         """Tell untold dream rows on the tick, including standing rows, within waking hours."""
         return self.preparations_service.offer_one_off_suggestion(now)
 
-    def preparation_cancel_markup(self, notification_id, ids=()):
+    def preparation_cancel_markup(self, notification_id, payment_digest=None):
         """#1455: the one button that cancels exactly the reservations a message confirmed (#1617: and entrusts payment)."""
-        return self.preparations_service.preparation_cancel_markup(notification_id, ids)
+        return self.preparations_service.preparation_cancel_markup(notification_id, payment_digest)
 
     def entrust_payment(self, notification, shown):
         """#1617: the scheduled message's button that entrusts exactly its rows, as shown, with payment."""
@@ -2243,6 +2243,9 @@ class AgentService:
     def scheduled_notice_text(self, ids):
         """#1455: what a directly scheduled message says: each reservation, and that it is cancelled here."""
         return self.preparations_service.scheduled_notice_text(ids)
+
+    def scheduled_notice(self, ids):
+        return self.preparations_service.scheduled_notice(ids)
 
     def pending_memory_candidates(self, job_id):
         return self.memory_prompts.pending_memory_candidates(job_id)
