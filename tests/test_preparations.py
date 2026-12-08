@@ -992,6 +992,16 @@ class AcceptanceTests(_Case):
         self.service.preparation_request({'operation': 'delete', 'id': row['id']})
         self.assertEqual(self.service.preparation_request({'operation': 'list'})['preparations'], [])
 
+    def test_settings_delete_finished_keeps_upcoming_rows(self):
+        """#1697: one owner action clears every row that no longer runs."""
+        upcoming = self.scheduled(goal='내일 점심 후보 준비해 둬', channel='web')
+        done = self.scheduled(goal='어제 일', channel='web')
+        self.service.preparation_request({'operation': 'cancel', 'id': done['id']})
+        status = self.service.preparation_request({'operation': 'delete_finished'})
+        self.assertEqual(status['deleted'], 1)
+        self.assertEqual([row['id'] for row in status['preparations']], [upcoming['id']])
+        self.assertEqual(self.service.preparation_request({'operation': 'delete_finished'})['deleted'], 0)
+
     def test_a_preparation_run_cannot_accept_a_new_preparation_itself(self):
         row = self.scheduled(goal='내일도 점심 후보 준비해 둬', channel='web')
         self.now += 120
@@ -2664,10 +2674,10 @@ const part=(start,end)=>app.slice(app.indexOf(start),app.indexOf(end));
 const source=part('const LANGUAGES=','function normalizeEndpoint(')+part('function element(','function setError(')+part('let preparationRows=','// end of #659 preparations');
 const calls=[];
 const ctx={document,$,console,calls,
- api:async(path,body)=>{calls.push({path,body});if(body&&body.operation==='accept')ctx.rows=[{...ctx.rows[0],state:'scheduled',accepted_by:'owner-settings'}];if(body&&body.operation==='delete')ctx.rows=[];return {preparations:ctx.rows,management:{...JSON.parse(process.argv[2]),pause:'일시 정지',resume:'다시 시작',edit:'일정 변경',run_now:'지금 실행',paused:'일시 정지됨',saved:'준비 일정을 변경했습니다.'}};},
+ api:async(path,body)=>{calls.push({path,body});if(body&&body.operation==='accept')ctx.rows=[{...ctx.rows[0],state:'scheduled',accepted_by:'owner-settings'}];if(body&&body.operation==='delete')ctx.rows=[];let deleted;if(body&&body.operation==='delete_finished'){deleted=ctx.rows.filter(r=>!['proposed','scheduled','running','paused'].includes(r.state)).length;ctx.rows=ctx.rows.filter(r=>['proposed','scheduled','running','paused'].includes(r.state));}return {deleted,preparations:ctx.rows,management:{...JSON.parse(process.argv[2]),pause:'일시 정지',resume:'다시 시작',edit:'일정 변경',run_now:'지금 실행',paused:'일시 정지됨',saved:'준비 일정을 변경했습니다.'}};},
  busy:async(button,fn)=>fn(),setError:(id,error)=>{$(id).textContent=error?.message||String(error||'');},setFeedback:(id,text)=>{$(id).textContent=text||'';}};
 vm.createContext(ctx);vm.runInContext(source,ctx);vm.runInContext("setLanguage('ko')",ctx);
-const rows=()=>$('preparations-list').children.filter(node=>node.tag==='div'&&node.className.split(' ')[0]==='settings-row');
+const rows=()=>descendants($('preparations-list')).filter(node=>node.tag==='div'&&node.className.split(' ')[0]==='settings-row');
 const texts=(node,cls)=>descendants(node).filter(n=>n.className===cls).map(n=>n.textContent);
 const buttons=node=>descendants(node).filter(n=>n.tag==='button').map(n=>n.textContent);
 const press=async(label)=>{const button=descendants(rows()[0]).find(n=>n.tag==='button'&&n.textContent===label);await button.onclick({currentTarget:button});};
@@ -2715,7 +2725,34 @@ const press=async(label)=>{const button=descendants(rows()[0]).find(n=>n.tag==='
  vm.runInContext("setLanguage('ko')",ctx);ctx.rows=[{...ctx.rows[0],state:'scheduled',goal:'매회 잔고와 호가를 조회한다',title:'5종목 지켜보기',offer:'예산 10만 원\n주문은 하지 않아요'}];
  await ctx.loadPreparations();
  assert.deepEqual(texts(rows()[0],'settings-row-title'),['5종목 지켜보기']);
- assert.ok(texts(rows()[0],'settings-row-description')[0].startsWith('예산 10만 원 · 주문은 하지 않아요 · 미리 준비'));
+ // #1697: the offer opens from 자세히 instead of filling the row.
+ assert.ok(texts(rows()[0],'settings-row-description')[0].startsWith('미리 준비 · '));
+ assert.deepEqual(texts(rows()[0],'settings-technical-line'),['예산 10만 원','주문은 하지 않아요']);
+ // #1697: finished rows fold into one section; one confirmed action clears them, upcoming rows stay.
+ ctx.rows=[{id:'a1',kind:'reminder',goal:'치과',state:'scheduled',due_local:'D',recurrence:null,delivery:'send',last_result:''},
+  {id:'f1',kind:'prepare',goal:'지난 일',state:'cancelled',due_local:'D',recurrence:null,delivery:'send',last_result:'긴 결과'},
+  {id:'f2',kind:'prepare',goal:'끝난 일',state:'delivered',due_local:'D',recurrence:null,delivery:'send',last_result:''}];
+ await ctx.loadPreparations();
+ const list=$('preparations-list'),finishedSection=list.children.find(n=>n.className==='preparations-finished');
+ assert.equal(list.children[0].className.split(' ')[0],'settings-row','upcoming rows come first');
+ assert.equal(texts(finishedSection,'preparations-finished-title')[0],'끝난 일 2개');
+ assert.deepEqual(descendants(finishedSection).filter(n=>n.className.split(' ')[0]==='settings-row').map(n=>texts(n,'settings-row-title')[0]),['지난 일','끝난 일']);
+ const pressIn=async(node,label)=>{const button=descendants(node).find(n=>n.tag==='button'&&n.textContent===label);assert.ok(button,label);await button.onclick({currentTarget:button});};
+ const before=calls.length;
+ await pressIn(finishedSection,'끝난 일 모두 지우기');
+ assert.equal(calls.length,before,'the first press clears nothing');
+ const confirmSection=list.children.find(n=>n.className==='preparations-finished');
+ assert(texts(confirmSection,'confirm-text')[0].includes('끝난 일 2개를 지웁니다'));
+ await pressIn(confirmSection,'모두 지우기 확인');
+ assert.equal(JSON.stringify(calls.at(-1).body),JSON.stringify({operation:'delete_finished'}));
+ assert.equal($('preparations-feedback').textContent,'끝난 일 2개를 지웠습니다.');
+ assert.deepEqual(rows().map(n=>texts(n,'settings-row-title')[0]),['치과']);
+ assert.ok(!list.children.some(n=>n.className==='preparations-finished'));
+ // Nothing upcoming: a short note, then the finished section.
+ ctx.rows=[{id:'f3',kind:'prepare',goal:'지난 일',state:'expired',due_local:'D',recurrence:null,delivery:'send',last_result:''}];
+ await ctx.loadPreparations();
+ assert.equal(list.children[0].className,'settings-empty');
+ assert.equal(list.children[1].className,'preparations-finished');
  // #575: paused rows remain cancellable and expose resume, run-now and schedule-only editing.
  ctx.rows=[{id:'p4',kind:'prepare',goal:'자료 준비',state:'paused',due_iso:'2026-10-15T09:00:00+09:00',due_local_input:'2026-10-15T09:00',timezone:'Asia/Seoul',recurrence:'daily'}];
  await ctx.loadPreparations();

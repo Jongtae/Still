@@ -1970,6 +1970,10 @@ class PreparationsService:
         if operation=='set_budget':
             service.preparations.set_budget(body.get('daily_calls'))
             return service.preparations_status()
+        if operation=='delete_finished':
+            result=service.preparations.delete_finished()
+            LOG.info('preparation delete_finished count=%s by owner settings',result['deleted'])
+            return {**service.preparations_status(),'deleted':result['deleted']}
         preparation_id=body.get('id')
         if not isinstance(preparation_id,str) or not preparation_id:raise ValueError(msg('quickstart_service.select_preparation'))
         if operation in ('accept','cancel'):

@@ -2952,6 +2952,24 @@ class Preparations:
             self._clear_closed_budget_skips(db)
         return {'deleted': True, 'id': preparation_id}
 
+    def delete_finished(self):
+        """#1697: remove every row that no longer runs, each through ``delete``.
+
+        Rows that are upcoming, paused or running stay.  A row that started running
+        between the listing and its delete is refused by ``delete`` and kept.
+        """
+        marks = ','.join('?' * len(ACTIVE_STATES))
+        with self.store.db() as db:
+            ids = [row['id'] for row in db.execute(f'SELECT id FROM preparations WHERE state NOT IN ({marks})', ACTIVE_STATES)]
+        deleted = 0
+        for preparation_id in ids:
+            try:
+                self.delete(preparation_id)
+            except PreparationRefusal:
+                continue
+            deleted += 1
+        return {'deleted': deleted}
+
     def declined_goals(self, now, limit=DECLINED_GOALS_LIMIT):
         """Goals of proposals the owner declined or let lapse in the last ``DECLINED_SECONDS`` (#582).
 
