@@ -88,6 +88,27 @@ class EntrustPaymentTests(_Case):
         self.assertIsNone(self.service.entrust_payment(notice, pay.split(':')[3]))
         self.assertEqual([self.accepted(row) for row in rows], [prep.ACCEPTED_OWNER_REQUEST] * 2)
 
+    def test_a_notice_too_long_for_one_message_points_to_settings_instead_of_a_button(self):
+        """Codex P2 on #1662: long instructions would push the notice past Telegram's limit, so the message
+        offers no button and the owner entrusts each row in Settings, where its instructions are shown."""
+        self.switch(True)
+        goals = tuple(f'{n}번 자료 ' + '자세한 지시 ' * 200 for n in range(4))
+        _rows, notice, sent = self.notice(goals=goals)
+        self.assertEqual(self.buttons(sent), [f"p7p:{notice['id']}:cancel"])
+        self.assertIn(msg('notice.preparation_payment_in_settings'), sent['text'])
+        self.assertLessEqual(len(sent['text']), prep.PROPOSAL_TEXT_LIMIT)
+
+    def test_settings_shows_the_instructions_beside_the_entrust_action(self):
+        """Codex P1 on #1662 (third round): the label the Settings list puts beside the action, and the row's
+        whole instruction it fills in, come with the same listing the fingerprint does."""
+        work = self.store.enqueue('설정', 'settings-brief', owner_typed=True)
+        row = self.row(work, '전체 지시 내용', title='짧은 제목')
+        status = self.service.preparations_status()
+        listed = {item['id']: item for item in status['preparations']}[row['id']]
+        self.assertEqual(listed['goal'], '전체 지시 내용')
+        self.assertEqual(listed['payment_fingerprint'], prep.payment_content_digest([self.service.preparations.get(row['id'])]))
+        self.assertIn('{goal}', json.dumps(status['management']['payment_instructions'], ensure_ascii=False))
+
     def test_rows_with_standing_of_their_own_get_no_button(self):
         self.switch(True)
         _rows, notice, sent = self.notice(accepted_by=prep.ACCEPTED_OWNER_BUTTON)

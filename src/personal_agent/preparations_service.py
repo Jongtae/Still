@@ -1740,11 +1740,16 @@ class PreparationsService:
         if entrustable and service.payment_autonomy_settings()['enabled']:
             # #1617: the button that entrusts payment is offered, so the owner learns these do not pay until then,
             # and reads what each run would be entrusted to do (a run may rewrite it; the button binds this text).
-            digest=prep.payment_content_digest(snapshot)
-            hint+='\n'+msg('notice.preparation_payment_hint')
-            for row in entrustable:
-                hint+='\n'+service._redact_known_secrets('· '+prep.owner_title(row)+'\n  '+msg(
-                    'preparations.proposal_brief',goal=prep.brief_preview(row)))
+            briefs=''.join('\n'+service._redact_known_secrets('· '+prep.owner_title(row)+'\n  '+msg(
+                'preparations.proposal_brief',goal=prep.brief_preview(row))) for row in entrustable)
+            body=msg('notice.preparation_scheduled')+'\n'+'\n'.join(parts)+'\n'+hint
+            if len(body)+len(briefs)+len(msg('notice.preparation_payment_hint'))<=prep.PROPOSAL_TEXT_LIMIT:
+                digest=prep.payment_content_digest(snapshot)
+                hint+='\n'+msg('notice.preparation_payment_hint')+briefs
+            else:
+                # Too long for one Telegram message: no button here; Settings shows each row's instructions
+                # beside its own entrust action, so the owner still entrusts only what they read.
+                hint+='\n'+msg('notice.preparation_payment_in_settings')
         return {'text':msg('notice.preparation_scheduled')+'\n'+'\n'.join(parts)+'\n'+hint,'payment_digest':digest}
 
     def offered_proposals(self, notification):
@@ -1920,6 +1925,7 @@ class PreparationsService:
                    'credential','requested_pause')},
                 **{'budget_'+key:'scheduled_budget.'+key for key in ('label','help')}, 'save':'label.save', 'accept':'button.preparation_accept','decline':'button.preparation_decline',
                 'entrust_payment':'button.entrust_payment','payment_entrusted':'notice.preparation_payment_entrusted',
+                'payment_instructions':'preparations.proposal_brief',
                 **{'delivery_'+mode:'preparations.delivery_'+mode for mode in ('send','keep','when_needed')},
                 **{operation:'settings_orchestrator.label_preparations_'+operation for operation in ('pause','resume','edit','run_now')},
                 **{field:'preparations.field_'+field for field in ('due','recurrence','every_minutes','until','max_runs',

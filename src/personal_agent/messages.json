@@ -13732,6 +13732,12 @@
   "ja": "自律決済がオンでも、この予約はまだ注文・決済を送りません。任せるには「決済も任せる」を押してください。",
   "zh": "即使开启了自主付款，这个预约目前也不会发送订单或付款。要交付，请点“也交给它付款”。"
  },
+ "notice.preparation_payment_in_settings": {
+  "ko": "자율 결제가 켜져 있어도 이 예약들은 아직 주문·결제를 보내지 않아요. 지시가 길어 여기에 다 보여 드릴 수 없으니, 설정의 예약 목록에서 각 예약의 지시를 보고 '결제도 맡기기'를 눌러 주세요.",
+  "en": "Even with payment autonomy on, these reservations will not send orders or payments yet. Their instructions are too long to show here, so read each one in Settings under reservations and tap 'Entrust payment too' there.",
+  "ja": "自律決済がオンでも、これらの予約はまだ注文・決済を送りません。指示が長くここに全部は表示できないため、設定の予約一覧で各予約の指示を確認し「決済も任せる」を押してください。",
+  "zh": "即使开启了自主付款，这些预约目前也不会发送订单或付款。指示太长无法在这里全部显示，请在设置的预约列表中查看每个预约的指示，再点“也交给它付款”。"
+ },
  "notice.preparation_payment_entrusted": {
   "ko": "결제도 맡겼어요. 이 예약은 자율 결제 설정을 따라요.",
   "en": "Payment entrusted. This reservation follows your payment autonomy setting.",
