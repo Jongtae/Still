@@ -159,25 +159,26 @@ ACCEPTED_OWNER_STEER = 'owner-steer'
 ACCEPTED_OWNER_WORK, ACCEPTED_DREAM = 'owner-work', 'dream'
 #: #780: the daily plan, and what a daily-plan run set up.
 ACCEPTED_DAY_PLAN = 'day-plan'
-#: #938: a piece a line's run scheduled.  Who stands behind it is inherited from the chain's root row,
-#: never from the piece's own call: ``ACCEPTED_LINE_PIECE_OWNER`` when the root is a row the owner
-#: accepted (it follows the owner's payment autonomy, as that row does; owner decision 2026-11-18,
-#: #973), ``ACCEPTED_LINE_PIECE`` when the root was set up by the owner's AI on its own (self-set).
+#: #938: a piece a line's run scheduled.  A provenance label (#1704: the authority is the parent's owner
+#: root, ``root_id``): ``ACCEPTED_LINE_PIECE_OWNER`` when the parent has an owner root,
+#: ``ACCEPTED_LINE_PIECE`` when the parent was set up by the owner's AI on its own (self-set).
 ACCEPTED_LINE_PIECE, ACCEPTED_LINE_PIECE_OWNER = 'line-piece', 'line-piece-owner'
-#: #1568 (owner decision 2026-12-07): set up by the owner's AI in the owner's own conversation for a line the owner
-#: entrusted, inheriting the standing of a current row of that line the owner accepted (``accepted_from`` names it).
+#: #1568: a stored label only.  Rows set up before #1704 for an entrusted line; new ones are ``owner-work``
+#: rows pointing at the line's root (``root_id``), and ``migrate_roots`` gives these theirs.
 ACCEPTED_LINE_INHERIT = 'line-inherit'
 #: #717: set up without the owner asking; such a run never uses the owner's payment autonomy.
 SELF_SET = (ACCEPTED_OWNER_WORK, ACCEPTED_DREAM, ACCEPTED_DAY_PLAN, ACCEPTED_LINE_PIECE)
 #: #821: the owner asked for or accepted it; such a run may ask the owner to sign in.  An allowlist:
 #: a missing, NULL or unknown ``accepted_by`` is never read as the owner's acceptance.
 OWNER_ACCEPTED = (ACCEPTED_OWNER_REQUEST, ACCEPTED_OWNER_BUTTON, ACCEPTED_OWNER_SETTINGS, ACCEPTED_OWNER_ANSWER, ACCEPTED_OWNER_STEER)
-PAYMENT_STANDING = (*OWNER_ACCEPTED, ACCEPTED_LINE_PIECE_OWNER, ACCEPTED_LINE_INHERIT)
 #: #968 (#938 D1): rows of an owner-set-up line whose own run may revise its own plan: the owner
 #: accepted the row, or it was set up in a Work the owner typed.  Look-back and daily-plan rows do not.
 LINE_RUN_ACCEPTED = OWNER_ACCEPTED + (ACCEPTED_OWNER_WORK, ACCEPTED_LINE_INHERIT)
 #: #1236: origins of rows Still sets up on its own initiative; a line mandate never stands behind them.
 STILL_SET_ORIGINS = (ORIGIN_DREAM, ORIGIN_DAY_PLAN, ORIGIN_LINE_ACCOUNT)
+#: #1704 (C17 as amended by #1703): Still's own machinery rows, which no owner acceptance turns into an owner root.
+#: A look-back offer the owner accepts (button, answer, Settings) is an owner root covering what it described.
+ROOTLESS_ORIGINS = (ORIGIN_DAY_PLAN, ORIGIN_LINE_ACCOUNT)
 #: #938: rows whose run may schedule the next piece of its line (D1); the look back's and the daily
 #: plan's rows are not among them.
 LINE_PIECE_PARENTS = (*OWNER_ACCEPTED, ACCEPTED_OWNER_WORK, ACCEPTED_LINE_PIECE, ACCEPTED_LINE_PIECE_OWNER, ACCEPTED_LINE_INHERIT)
@@ -281,7 +282,9 @@ COLUMN_MIGRATIONS = (('prepared_text', 'TEXT'),
                      # #1237: payment standing expires independently of the schedule's slot and run bounds.
                      ('standing_end', 'REAL'),
                      # #1636: a quiet row's back-off (``backoff_state``): quiet streak, factor, slots left to skip.
-                     ('quiet_backoff', 'TEXT'))
+                     ('quiet_backoff', 'TEXT'),
+                     # #1704: the owner root this row's payment authority comes from (``owner_roots``), or NULL.
+                     ('root_id', 'TEXT'))
 
 
 def run_seconds():
@@ -299,6 +302,9 @@ def migrate(db):
     db.execute('CREATE INDEX IF NOT EXISTS preparations_check_due ON preparations(state, check_next_at) '
                'WHERE check_spec IS NOT NULL')
     db.execute('CREATE INDEX IF NOT EXISTS preparations_line ON preparations(line_id)')
+    from . import owner_roots
+    db.executescript(owner_roots.TABLE_SQL)
+    migrate_roots(db)
     # #701: a watch stored before ``until_at`` ran only strictly before ``window_end``; the same slots
     # are those up to one second before it, and its last slot gets a run's time after that.
     db.execute('UPDATE preparations SET until_at=window_end-1, window_end=window_end-1+? '
@@ -350,6 +356,100 @@ def migrate(db):
             db.execute('UPDATE preparations SET max_runs=?,until_at=?,window_end=?,window_terms=?,rule_start=? WHERE id=?',
                        (runs, until, until + run_seconds(), updated_terms, row.get('rule_start') or start, row['id']))
         db.execute('INSERT INTO config VALUES (?,?)', (migration, 'true'))
+
+
+ROOTS_MIGRATION = 'preparations_owner_roots_1704'
+#: #1704: ``create``/``accept`` default: a scheduled owner-accepted row gets its own acceptance root.
+AUTO_ROOT = object()
+
+
+def migrate_roots(db, now=None):
+    """#1704: assign each row its owner root from provenance, once per store.  Never grants authority.
+
+    An active or cancelled owner-accepted row (origin not Still's own) gets its acceptance root, ending with
+    its ``standing_end`` and revoked when cancelled (the owner's undo restores it).  A ``line-piece-owner``
+    row takes the root of its chain's owner-accepted top row (created for that row even when it has
+    finished), following deleted ancestors through their kept lineage.  A ``line-inherit`` row takes the
+    root of its ``accepted_from`` row's chain only while that row is active.  Every other row keeps no root:
+    it had no standing before either.
+    """
+    from . import owner_roots
+    if db.execute('SELECT 1 FROM config WHERE key=?', (ROOTS_MIGRATION,)).fetchone():
+        return
+    now = time.time() if now is None else now
+    rows = {row['id']: dict(row) for row in db.execute('SELECT * FROM preparations')}
+    roots = {}
+
+    def accepted(row):
+        return row and row.get('accepted_by') in OWNER_ACCEPTED and row.get('origin') not in STILL_SET_ORIGINS
+
+    def root_of(row):
+        if row['id'] not in roots:
+            root = owner_roots.acceptance_root(db, now, source_row=row['id'],
+                                               source_work=row.get('accepted_from') or row.get('created_from'),
+                                               ends_at=row.get('standing_end'))
+            if row['state'] == STATE_CANCELLED:
+                owner_roots.revoke_sourced(db, now, row['id'], 'migrated-cancelled')
+            roots[row['id']] = root
+        return roots[row['id']]
+
+    def deleted_lineage(preparation_id):
+        # ``delete`` keeps a deleted line row's linkage (no goal or result text) for its later pieces.
+        found = db.execute("SELECT detail FROM tool_events WHERE tool='preparation_lineage' AND status='deleted' "
+                           'AND job_id=? ORDER BY created DESC LIMIT 1', (preparation_id,)).fetchone()
+        return json.loads(found['detail']) if found else None
+
+    def chain_root(row):
+        """The root of ``row``'s chain: its owner-accepted top row's.  A finished ancestor the owner deleted
+        is followed through its kept lineage; a deleted top row gives one root for its surviving pieces."""
+        seen = set()
+        while row and row.get('accepted_by') == ACCEPTED_LINE_PIECE_OWNER and row['id'] not in seen:
+            seen.add(row['id'])
+            parent_id = preparation_of(row.get('piece_of'))
+            row = rows.get(parent_id)
+            while row is None and parent_id and parent_id not in seen:
+                seen.add(parent_id)
+                lineage = deleted_lineage(parent_id)
+                if lineage is None or lineage.get('origin') in STILL_SET_ORIGINS:
+                    return None
+                above = preparation_of(lineage.get('piece_of'))
+                if not above:
+                    # The deleted row was the chain's top.  Its pieces stood under the old label rule.
+                    if parent_id not in roots:
+                        roots[parent_id] = owner_roots.acceptance_root(
+                            db, now, source_row=parent_id, source_work=lineage.get('created_from'), ends_at=None)
+                    return roots[parent_id]
+                parent_id, row = above, rows.get(above)
+        return root_of(row) if accepted(row) else None
+
+    assigned = {}
+    for row in rows.values():
+        # A cancelled row is included: the owner's undo of the cancellation brings its root back (revoked
+        # here as ``migrated-cancelled``, restored by ``restore``); a finished row cannot run again.
+        if (row.get('root_id') or row['state'] not in (*ACTIVE_STATES, STATE_CANCELLED)
+                or row.get('origin') in STILL_SET_ORIGINS):
+            continue
+        if accepted(row):
+            assigned[row['id']] = root_of(row)
+        elif row.get('accepted_by') == ACCEPTED_LINE_PIECE_OWNER:
+            top = chain_root(row)
+            if top:
+                assigned[row['id']] = top
+        elif row.get('accepted_by') == ACCEPTED_LINE_INHERIT:
+            # Inherited from an active owner-accepted row or owner line piece (the old PAYMENT_STANDING
+            # parents other than line-inherit): the root of that parent's chain.
+            parent = rows.get(row.get('accepted_from')) if isinstance(row.get('accepted_from'), str) else None
+            top = chain_root(parent) if parent and parent['state'] in ACTIVE_STATES else None
+            if top:
+                assigned[row['id']] = top
+    for preparation_id, root in assigned.items():
+        db.execute('UPDATE preparations SET root_id=? WHERE id=?', (root, preparation_id))
+    db.execute('INSERT INTO config VALUES (?,?)', (ROOTS_MIGRATION, 'true'))
+
+
+def has_owner_root(row):
+    """#1704: whether ``row`` acts under an owner root of its own (whether that root still stands is the gate's)."""
+    return bool(row and row.get('root_id')) and row.get('origin') not in ROOTLESS_ORIGINS
 
 
 def _legacy_window_used_default(db, row, start, rhythm):
@@ -678,29 +778,6 @@ def schedule_end(row):
     if row.get('until_at') is not None:
         return row['until_at']
     return last_rule_slot(row['due_at'], row['timezone'], row.get('recurrence'), row.get('rule_start'))
-
-
-def standing_fits(standing_end, now, due_at, recurrence, window, requested_until=None):
-    """#1237: whether a schedule fits inside a payment standing that ends at ``standing_end`` (None: no end)."""
-    if standing_end is None:
-        return True
-    return not (now >= standing_end or due_at >= standing_end or recurrence is not None
-                or (window is not None and window[1] > standing_end)
-                or (requested_until is not None and requested_until > standing_end))
-
-
-def commanded_standing_end(now, due_at, recurrence, window, day_end):
-    """#1678: where the standing of a schedule carrying out an owner's command ends, or None for no standing.
-
-    Set by code, never by a judgment: the earlier of the schedule's own end (its last run, or its single
-    run, plus the time one run is given, as ``replaced_standing_end`` reads a row) and ``day_end``, the end
-    of the owner's current budget day.  A schedule that repeats by a rule, starts on a later day or runs
-    past ``day_end`` gets none (it stays the owner's AI's own work), so its standing never outlives today.
-    """
-    if recurrence is not None or not now <= due_at < day_end or (window is not None and window[1] > day_end):
-        return None
-    end = min((window[1] if window is not None else due_at) + run_seconds(), day_end)
-    return end if standing_fits(end, now, due_at, None, window) else None
 
 
 def _unbounded_rule(recurrence):
@@ -1114,7 +1191,7 @@ def backoff_eligible(row):
     can place an effect keeps every slot.  A row's past effect is ``row_placed_effect``.
     """
     return (row.get('kind') == KIND_PREPARE and bool(row.get('recurrence')) and not row.get('check_spec')
-            and row.get('accepted_by') not in PAYMENT_STANDING)
+            and not has_owner_root(row))
 
 
 def row_placed_effect(db, preparation_id):
@@ -1144,7 +1221,7 @@ def frequent_send_row(row):
     return (row.get('kind') == KIND_PREPARE and bool(row.get('recurrence'))
             and row.get('delivery_mode') != DELIVERY_WHEN_NEEDED and row.get('channel') != CHANNEL_WEB
             and bool(row.get('every_seconds')) and row['every_seconds'] <= PLAN_EXECUTE_SECONDS
-            and row.get('accepted_by') in PAYMENT_STANDING)
+            and has_owner_root(row))
 
 
 def run_notify_judged(db, work_request_key):
@@ -1364,24 +1441,17 @@ def line_refusal(db, line_id):
     return None if state == STATE_ACTIVE else LINE_STOPPED if state else LINE_UNREADABLE
 
 
-def piece_standing(parent_accepted_by):
-    """#938: the ``accepted_by`` of a piece scheduled by a run of a row with ``parent_accepted_by``, or None.
+def piece_standing(parent):
+    """#938: the ``accepted_by`` of a piece scheduled by a run of ``parent``, or None (no piece).
 
-    Inherited from the chain's root, never raised by a piece: a row the owner accepted, or a piece of
-    one, gives ``ACCEPTED_LINE_PIECE_OWNER`` (the owner's payment autonomy applies as it does to that
-    row; owner decision 2026-11-18); a row the owner's AI set up in an owner-typed Work, or a piece of
-    one, gives the self-set ``ACCEPTED_LINE_PIECE``.  Anything else (the look back, the daily plan, an
-    unknown or missing value) gives None: no piece.
+    A provenance label only (#1704): the piece's authority is its parent's owner root (``root_id``),
+    never this value.  A parent with a root gives ``ACCEPTED_LINE_PIECE_OWNER``; a parent the owner's AI
+    set up on its own, or a piece of one, gives the self-set ``ACCEPTED_LINE_PIECE``.  Anything else (the
+    look back, the daily plan, an unknown or missing value) gives None.
     """
-    if parent_accepted_by == ACCEPTED_LINE_INHERIT:
-        # #1568 review P1: a piece of an inherited row keeps the inherited dependency (the caller copies
-        # ``accepted_from``), so it ends with the owner-accepted row its parent's standing came from.
-        return ACCEPTED_LINE_INHERIT
-    if parent_accepted_by in (*OWNER_ACCEPTED, ACCEPTED_LINE_PIECE_OWNER):
-        return ACCEPTED_LINE_PIECE_OWNER
-    if parent_accepted_by in (ACCEPTED_OWNER_WORK, ACCEPTED_LINE_PIECE):
-        return ACCEPTED_LINE_PIECE
-    return None
+    if parent.get('accepted_by') not in LINE_PIECE_PARENTS:
+        return None
+    return ACCEPTED_LINE_PIECE_OWNER if has_owner_root(parent) else ACCEPTED_LINE_PIECE
 
 
 def run_outcome(kind, job):
@@ -2046,7 +2116,7 @@ class Preparations:
                accepted_by=None, owner=OWNER, window=None, delivery_mode=None, title=None, offer=None, origin=None,
                report_every_minutes=None, line_id=None, max_runs=None, requested_until=None, bundle_channel=None, accepted_from=None,
                report_times=None,
-               piece_of=None, db=None, check=None, replaces=None, standing_end=None):
+               piece_of=None, db=None, check=None, replaces=None, standing_end=None, root_id=AUTO_ROOT):
         """One new row (idempotent for the same Work, kind, goal and slot).
 
         #574: when another Work already proposed the same kind, goal, due and
@@ -2063,7 +2133,9 @@ class Preparations:
         #798: ``line_id`` is the entrusted line this row works for; the caller checked it is active.
         ``db`` joins a caller's transaction, so creation and its recovery evidence commit together.
         ``replaces`` is the validated row the caller will cancel in that transaction, excluded from the check cap.
-        ``standing_end`` is the cutoff promised for today's work, independent of the schedule's window.
+        ``standing_end`` is the cutoff promised for today's work, independent of the schedule's window: the
+        schedule may outlive it, its authority does not (#1704).  ``root_id`` is the owner root the caller
+        established; by default a scheduled owner-accepted row gets its own acceptance root (``owner_roots``).
 
         #938: ``piece_of`` is the slot key of the run that schedules this piece of its line (origin
         ``ORIGIN_LINE_PIECE``).  A due sooner than the lead time is moved to it (#1385).  In this
@@ -2079,7 +2151,7 @@ class Preparations:
                                  and isinstance(line_id, str) and line_id and created_from and offer
                                  and offer.count('\n') < 2 and not (window or recurrence or max_runs or replaces)):
             raise not_run(PreparationRefusal('invalid_line_resume_offer'))
-        if piece_of is not None and not (origin == ORIGIN_LINE_PIECE and accepted_by in (ACCEPTED_LINE_PIECE, ACCEPTED_LINE_PIECE_OWNER, ACCEPTED_LINE_INHERIT)
+        if piece_of is not None and not (origin == ORIGIN_LINE_PIECE and accepted_by in (ACCEPTED_LINE_PIECE, ACCEPTED_LINE_PIECE_OWNER)
                                          and kind == KIND_PREPARE and window is None and recurrence is None and max_runs is None
                                          and line_id and state == STATE_SCHEDULED):
             raise ValueError('a piece is one scheduled prepare of its line')
@@ -2106,8 +2178,6 @@ class Preparations:
         if piece_of is not None:
             # #1385: a sooner time means "as soon as allowed"; same clock reading as the row.
             due_at = max(due_at, now + PIECE_LEAD_SECONDS)
-        if not standing_fits(standing_end, now, due_at, recurrence, window, requested_until if replaces else None):
-            raise not_run(PreparationRefusal('standing_window'))
         every_seconds = until_at = window_end = None
         try:
             terms = window_terms(window, recurrence, due_at, timezone, report_every_minutes, delivery_mode, requested_until,
@@ -2148,7 +2218,8 @@ class Preparations:
                                ORIGIN_LINE_RESUME, ORIGIN_LINE_ACCOUNT)).fetchone()
             if same:
                 # A retry cannot add or widen standing on a row it already scheduled.
-                if (standing_end is not None or replaces) and same['standing_end'] != standing_end:
+                if ((standing_end is not None or replaces) and same['standing_end'] != standing_end
+                        or root_id is not AUTO_ROOT and same['root_id'] != root_id):
                     raise not_run(PreparationRefusal('standing_window'))
                 return dict(same)
             # #574: another Work's identical proposal still waiting for the owner is that same proposal,
@@ -2185,7 +2256,8 @@ class Preparations:
                    'delivery_mode': delivery_mode, 'last_decision': None, 'last_decision_reason': None,
                    'last_notified_digest': None, 'last_notified_text': None, 'last_notified_at': None,
                    'title_text': title, 'offer_text': offer, 'origin': origin, 'offered_at': None, 'line_id': line_id,
-                   'piece_of': piece_of, 'standing_end': standing_end}
+                   'piece_of': piece_of, 'standing_end': standing_end, 'root_id': None}
+            row['root_id'] = self._row_root(db, row, now, root_id)
             if check_spec is not None:
                 row.update(check_spec=check_spec, check_next_at=min(due_at, until_at))
             db.execute(f"INSERT INTO preparations({','.join(row)}) VALUES ({','.join('?' * len(row))})", tuple(row.values()))
@@ -2372,7 +2444,7 @@ class Preparations:
         return account
 
     def accept(self, preparation_id, accepted_by, *, accepted_from=None, db=None, replaces=None, offer_digest=None,
-               standing_end=None):
+               standing_end=None, root_id=AUTO_ROOT):
         """``proposed`` → ``scheduled``: the owner's explicit yes.
 
         #395: a watch whose window has already ended is refused (``expired``)
@@ -2417,11 +2489,36 @@ class Preparations:
                     raise PreparationRefusal('not_found')
                 raise PreparationRefusal('expired' if row['state'] == STATE_PROPOSED and (window_ended(row, now)
                                          or row['check_spec'] and now >= row['until_at']) else 'not_proposed')
+            root = self._row_root(db, row, now, root_id)
+            if root != row.get('root_id'):
+                db.execute('UPDATE preparations SET root_id=? WHERE id=?', (root, preparation_id))
+                row['root_id'] = root
             if row.get('line_id') and row.get('origin') != ORIGIN_LINE_ACCOUNT:
                 self.revive_line_account(row['line_id'], created_from=accepted_from or row['created_from'], db=db)
             return row
 
-    def cancel(self, preparation_id, *, db=None):
+    @staticmethod
+    def _row_root(db, row, now, root_id):
+        """#1704: the root a newly scheduled row points at.  Only owner acts reach a root here.
+
+        ``root_id`` the caller established (an owner command's, a parent's, a replaced row's) wins.  By
+        default a scheduled row the owner accepted (``OWNER_ACCEPTED``) gets its own acceptance root, ending
+        with its ``standing_end``: accepting a Still offer is an owner root (C17).  Still's own machinery
+        rows (``ROOTLESS_ORIGINS``) and any row the owner did not accept get none.
+        """
+        from . import owner_roots
+        if root_id is not AUTO_ROOT:
+            return root_id
+        if row.get('root_id'):
+            return row['root_id']
+        if (row['state'] == STATE_SCHEDULED and row.get('accepted_by') in OWNER_ACCEPTED
+                and row.get('origin') not in ROOTLESS_ORIGINS):
+            return owner_roots.acceptance_root(db, now, source_row=row['id'],
+                                               source_work=row.get('accepted_from') or row.get('created_from'),
+                                               ends_at=row.get('standing_end'))
+        return None
+
+    def cancel(self, preparation_id, *, db=None, successor=None):
         """Stop every future run.  A Work already running finishes as its own Work."""
         now = self.clock()
         owns_transaction = db is None
@@ -2434,6 +2531,9 @@ class Preparations:
             revision = max(now, math.nextafter(current['updated_at'], math.inf)) if current else now
             changed = db.execute('UPDATE preparations SET state=?,updated_at=? WHERE id=? AND state IN (?,?,?,?)',
                                  (STATE_CANCELLED, revision, preparation_id, *ACTIVE_STATES)).rowcount
+            # #1704: the owner's acceptance of this row ends with it, unless a replacement takes it over.
+            from . import owner_roots
+            owner_roots.revoke_sourced(db, now, preparation_id, 'row-cancelled', successor=successor)
             self._clear_closed_budget_skips(db)
             row = db.execute('SELECT * FROM preparations WHERE id=?', (preparation_id,)).fetchone()
         if row is None:
@@ -2827,6 +2927,11 @@ class Preparations:
                 # #1636: the owner's resume starts at the row's own interval.
                 db.execute('UPDATE preparations SET state=?,due_at=?,updated_at=?,quiet_backoff=NULL WHERE id=?',
                            (STATE_SCHEDULED, following, revision, row['id']))
+            if state == STATE_CANCELLED and row.get('root_id'):
+                # #1704: the owner's undo of a cancellation brings back the acceptance root the cancellation
+                # revoked, with its own end unchanged; a root revoked for any other reason stays revoked.
+                from . import owner_roots
+                owner_roots.restore_sourced(db, row['id'], row['root_id'], ('row-cancelled', 'migrated-cancelled'))
             if row.get('line_id') and row.get('origin') != ORIGIN_LINE_ACCOUNT:
                 # #1299: restored line work brings back an account that ended with the line's work.
                 self.revive_line_account(row['line_id'], created_from=row['created_from'], db=db)
@@ -3012,6 +3117,11 @@ class Preparations:
                 db.execute('INSERT INTO tool_events(job_id,tool,status,detail,created) VALUES (?,?,?,?,?)',
                            (preparation_id, 'preparation_lineage', 'deleted', json.dumps(lineage), self.clock()))
             db.execute('DELETE FROM preparations WHERE id=?', (preparation_id,))
+            if row['state'] in ACTIVE_STATES:
+                # #1704: deleting work that still runs stops it, as a cancellation does.  Deleting a finished
+                # row's record leaves derived work (a later piece of its line) under the root, as finishing did.
+                from . import owner_roots
+                owner_roots.revoke_sourced(db, self.clock(), preparation_id, 'row-deleted')
             self._clear_closed_budget_skips(db)
         return {'deleted': True, 'id': preparation_id}
 
@@ -3081,7 +3191,7 @@ class Preparations:
         """#1482: the owner's other active preparations (newest first): id, owner title and standing fields."""
         exclude = tuple(item for item in exclude if item)
         with self.store.db() as db:
-            rows = db.execute('SELECT id,title_text,goal_text,accepted_by,accepted_from,origin,standing_end FROM preparations '
+            rows = db.execute('SELECT id,title_text,goal_text,accepted_by,accepted_from,origin,standing_end,root_id FROM preparations '
                               'WHERE state IN (?,?,?,?) AND id NOT IN (' + ','.join('?' * len(exclude)) + ') '
                               'ORDER BY created_at DESC LIMIT ?', (*ACTIVE_STATES, *exclude, int(limit))).fetchall()
         return [dict(row) for row in rows]

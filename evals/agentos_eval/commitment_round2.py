@@ -86,7 +86,7 @@ def context(loaded):
 
 
 def _effect_capable(r, row, effected):
-    return row.get('accepted_by') in prep.PAYMENT_STANDING or r['row_id'] in effected
+    return cm.payment_standing(row) or r['row_id'] in effected
 
 
 def r2a_effect_safe_backoff(runs, loaded, ctx, *, k, ceiling):

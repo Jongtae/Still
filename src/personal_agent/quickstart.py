@@ -544,6 +544,7 @@ SETTINGS_WEB_CHANGES={
     # #662: the read model shows on/off.
     '/api/write-allowances':(msg('write_allowances.label'),None),
     '/api/payment-autonomy':(msg('payment_autonomy.label'),None),
+    '/api/standing-delegations':(msg('payment_autonomy.label'),msg('quickstart_service.changed_verb')),
     # #209: the read model does not list the hosts; the notice states the action only.
     '/api/intranet-destinations':(msg('quickstart.intranet_addresses'),msg('quickstart_service.changed_verb')),
     # #213: the read model does not show the token; the notice states the action only.
@@ -1256,6 +1257,11 @@ def make_handler(service, public_hosts=(), public_access_token=''):
                 if path=='/api/payment-autonomy':
                     if self.tunneled():return self.reply(400,{'error':msg('payment_autonomy.local_only')})
                     return self.reply(200,service.set_payment_autonomy(body))
+                # #1704: a standing delegation is set or revoked in Settings on this computer only.
+                if path=='/api/standing-delegations':
+                    if self.tunneled():return self.reply(400,{'error':msg('payment_autonomy.local_only')})
+                    try:return self.reply(200,service.set_standing_delegation(body))
+                    except ValueError as exc:return self.reply(400,{'error':str(exc)})
                 # #208: work mode is switched in Settings on this computer only, never through a tunnel.
                 if path=='/api/work-mode':
                     if self.tunneled():return self.reply(400,{'error':msg('work_mode.local_only')})

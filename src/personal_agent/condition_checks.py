@@ -350,7 +350,7 @@ class CheckApprovals:
         row = self.row
         current = db.execute('SELECT * FROM preparations WHERE id=?', (row['id'],)).fetchone()
         if (not current or current['state'] != prep.STATE_SCHEDULED
-                or current['accepted_by'] not in prep.PAYMENT_STANDING
+                or not prep.has_owner_root(dict(current))
                 or current['check_spec'] != row['check_spec'] or current['updated_at'] != row['updated_at']
                 or current['until_at'] <= self.service.preparations.clock()
                 or current['run_count'] >= current['max_runs']
@@ -743,7 +743,7 @@ class ConditionChecks:
 
     def _can_run_at_wake_cap(self, db, row):
         # Only a check with request authority has work it can do independently of the AI.
-        return (row['accepted_by'] in prep.PAYMENT_STANDING
+        return (prep.has_owner_root(dict(row))
                 and bool(json.loads(row['check_spec'])['arguments']['secrets'])
                 and self.service.payment_autonomy_settings(db=db)['enabled'])
 
@@ -874,9 +874,9 @@ class ConditionChecks:
             return _redact(self.store, pending['result'])
         record_id = prep.CHECK_RECORD_PREFIX + row['id']
         approvals = None
-        if row.get('accepted_by') in prep.PAYMENT_STANDING and _spec_digest(spec) == spec['digest']:
+        if prep.has_owner_root(row) and _spec_digest(spec) == spec['digest']:
             current = self.preparations.get(row['id'])
-            if current and current.get('accepted_by') in prep.PAYMENT_STANDING:
+            if current and prep.has_owner_root(current):
                 approvals = CheckApprovals(self.service, row, record_id, spec['digest'])
         def attempt():
             return self.runner(self.store, record_id, pinned=pinned, interrupted=self.service.stop.is_set,

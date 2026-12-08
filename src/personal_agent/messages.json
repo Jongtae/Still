@@ -13474,6 +13474,24 @@
   "ja": "決済: オーナーが任せた期間が終わったため、実行は注文・決済を送れません。オーナーが再び任せると続けられます。",
   "zh": "付款：主人委托的期限已结束，运行无法发送订单或付款，主人再次委托后即可继续。"
  },
+ "payment_autonomy.outside_root": {
+  "ko": "이 동작은 사장님이 맡긴 범위({reason}) 밖이라 보내지 않았어요.",
+  "en": "This action is outside what the owner entrusted ({reason}), so it was not sent.",
+  "ja": "この操作はオーナーが任せた範囲（{reason}）の外なので、送信していません。",
+  "zh": "此操作超出了主人委托的范围（{reason}），因此没有发送。"
+ },
+ "payment_autonomy.root_duplicate": {
+  "ko": "같은 지시 아래 다른 예약이 방금 같은 동작을 보냈어요. 두 번 보내지 않았어요.",
+  "en": "Another scheduled run under the same owner instruction just sent this same action, so it was not sent twice.",
+  "ja": "同じ指示のもとで別の予約が同じ操作を送信したばかりなので、二重には送信していません。",
+  "zh": "同一指示下的另一个预约刚刚发送了相同的操作，因此没有重复发送。"
+ },
+ "owner_roots.refused": {
+  "ko": "맡김 설정을 저장하지 않았어요: {code}",
+  "en": "The standing delegation was not saved: {code}",
+  "ja": "委任設定は保存していません: {code}",
+  "zh": "委托设置未保存：{code}"
+ },
  "payment_autonomy.standing_required": {
   "ko": "자율 결제는 켜져 있어요. 이 예약 작업에서 사용하려면 직접 맡겨 주셔야 해요. 이 일을 오늘 맡아 달라고 말해 주세요.",
   "en": "Payment autonomy is on. This scheduled run needs your authorization to use it. You can ask me to take over this line for today.",

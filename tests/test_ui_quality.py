@@ -314,6 +314,71 @@ class TaskScopedContext(unittest.TestCase):
         self.assertIn("box.open=openOriginals.has(task.id)", render)
 
 
+# #1713: the whole app runs in a vm with a small DOM stub; a direct-eval hook placed at the start of
+# the browser block reaches its functions and state, so renderTasks and focusTurn run as shipped.
+TRACE_RENDER_CHECK = r"""
+const focused={el:null};
+const fs=require('fs'),vm=require('vm');
+const app=fs.readFileSync(process.argv[1],'utf8'),ids=new Map();
+class El{constructor(tag){this.tagName=String(tag).toUpperCase();this.tag=tag;this.children=[];this.dataset={};this.attrs={};this.style={};this.hidden=false;this._text='';this._cls=new Set();this.parentNode=null;this.focused=false;}
+ set id(v){this._id=v;ids.set(v,this);} get id(){return this._id;}
+ set className(v){this._cls=new Set(String(v).split(/\s+/).filter(Boolean));} get className(){return [...this._cls].join(' ');}
+ get classList(){const n=this;return {add:(...c)=>c.forEach(x=>n._cls.add(x)),remove:(...c)=>c.forEach(x=>n._cls.delete(x)),toggle:(c,on)=>{const v=on===undefined?!n._cls.has(c):on;v?n._cls.add(c):n._cls.delete(c);return v;},contains:c=>n._cls.has(c)};}
+ set textContent(v){this._text=String(v);this.children=[];} get textContent(){return this._text+this.children.map(c=>typeof c==='string'?c:c.textContent).join('');}
+ append(...ns){for(const n of ns){if(n==null)continue;if(typeof n!=='string')n.parentNode=this;this.children.push(n);}} appendChild(n){this.append(n);return n;} prepend(...ns){this.children.unshift(...ns);}
+ replaceChildren(...ns){this._text='';this.children=[];this.append(...ns);} remove(){if(this.parentNode)this.parentNode.children=this.parentNode.children.filter(c=>c!==this);}
+ setAttribute(k,v){this.attrs[k]=String(v);} getAttribute(k){return this.attrs[k]??null;} removeAttribute(k){delete this.attrs[k];} hasAttribute(k){return k in this.attrs;}
+ addEventListener(){} removeEventListener(){} focus(){focused.el=this;} blur(){} scrollIntoView(){} getBoundingClientRect(){return {top:0,bottom:0,left:0,right:0,height:0,width:0};}
+ get isConnected(){return true;} contains(){return false;} closest(){return null;} matches(){return false;}
+ all(){return this.children.flatMap(c=>typeof c==='string'?[]:[c,...c.all()]);}
+ querySelectorAll(sel){return this.all().filter(n=>match(n,sel));} querySelector(sel){return this.querySelectorAll(sel)[0]||null;}
+ insertAdjacentElement(){} before(){} after(){} cloneNode(){return new El(this.tag);}
+}
+function match(n,sel){sel=sel.trim().split(/\s+/).pop();const m=sel.match(/^([a-z]*)((?:\.[\w-]+)*)(?:\[data-([\w-]+)="([^"]*)"\])?$/i);if(!m)return false;const [,tag,cls,dk,dv]=m;if(tag&&n.tag!==tag)return false;for(const c of cls.split('.').filter(Boolean))if(!n._cls.has(c))return false;if(dk){const key=dk.replace(/-(\w)/g,(_,c)=>c.toUpperCase());if(n.dataset[key]!==dv)return false;}return true;}
+const getById=id=>ids.get(id)||(()=>{const e=new El('div');e.id=id;return e;})();
+const document={createTreeWalker:()=>({nextNode:()=>false}),getElementById:getById,createElement:t=>new El(t),createTextNode:t=>String(t),querySelectorAll:sel=>{const m=String(sel).match(/^#([\w-]+)\s+(.*)$/);return m?getById(m[1]).querySelectorAll(m[2]):[];},querySelector:sel=>document.querySelectorAll(sel)[0]||null,addEventListener(){},body:new El('body'),documentElement:new El('html'),get activeElement(){return focused.el;},visibilityState:'visible',hidden:false,title:''};
+// A fixed local midday, so the render never depends on when the test runs.
+const clock={now:(()=>{const d=new Date();d.setHours(12,0,0,0);return d.getTime();})()};
+class FixedDate extends Date{constructor(...args){if(args.length)super(...args);else super(clock.now);}static now(){return clock.now;}}
+const store={};const ctx={document,console,setTimeout:()=>0,clearTimeout(){},setInterval:()=>0,clearInterval(){},requestAnimationFrame:()=>0,
+ matchMedia:()=>({matches:false,addEventListener(){},addListener(){}}),navigator:{language:'ko',clipboard:null},location:{hash:'#tasks',pathname:'/',search:'',href:'http://x/'},history:{replaceState(){},pushState(){}},
+ localStorage:{getItem:k=>store[k]??null,setItem:(k,v)=>{store[k]=String(v);},removeItem:k=>{delete store[k];}},sessionStorage:{getItem:()=>null,setItem(){},removeItem(){}},
+ fetch:async()=>({ok:true,status:200,json:async()=>({}),text:async()=>''}),scrollTo(){},scrollBy(){},addEventListener(){},removeEventListener(){},Intl,Date:FixedDate,URL,URLSearchParams,
+ IntersectionObserver:undefined,MutationObserver:class{observe(){}disconnect(){}},ResizeObserver:class{observe(){}disconnect(){}},EventSource:class{close(){}},WebSocket:class{close(){}},CSS:{escape:s=>s},getComputedStyle:()=>({})};
+ctx.NodeFilter={SHOW_TEXT:4};ctx.window=ctx;ctx.globalThis=ctx;vm.createContext(ctx);
+vm.runInContext(app.replace("if(typeof document!=='undefined'){","if(typeof document!=='undefined'){globalThis.__eval=code=>eval(code);"),ctx);
+const assert=require('node:assert/strict');
+const run=code=>ctx.__eval(code);
+run("setLanguage('ko');activeView='tasks';activeTaskTab='recent'");
+const now=clock.now/1000,day=86400;
+const task=(id,at,extra={})=>({id,title:'요청 '+id,request:'요청 '+id,status:'succeeded',status_kind:'finished',status_label:'완료',result_available:true,response:'답 '+id+'\n둘째 줄',events:[],started_at:at,observed_at:at+5,artifacts:[],retained:[],...extra});
+ctx.__tasks=[task('y1',now-day-600),task('y2',now-day-300),task('t1',now-1200),task('t2',now-600)];
+run("taskProgress={tasks:__tasks};taskRenderFingerprint='';renderTasks()");
+const list=ctx.document.getElementById('task-list');
+const pairs=()=>list.querySelectorAll('.turn-pair').map(n=>({id:n.dataset.workId,compact:n.classList.contains('compact')}));
+assert.deepEqual(pairs(),[{id:'t2',compact:false},{id:'t1',compact:true}],'yesterday is folded; the older finished turn today is one line');
+assert.ok(list.querySelector('.trace-day-count').textContent.includes('2'),'the folded day says how many');
+run("focusTurn('y1')");
+const target=list.querySelectorAll('.turn-pair').find(n=>n.dataset.workId==='y1');
+assert.ok(target&&!target.classList.contains('compact'),'the jump reveals its day and opens the card');
+assert.equal(focused.el,target.querySelector('.turn'),'the target turn receives focus');
+assert.ok(list.querySelectorAll('.turn-pair').find(n=>n.dataset.workId==='y2').classList.contains('compact'),'only the target opens');
+// A newer request arriving does not fold what the owner is reading in the previous newest turn.
+run("expandedAnswers.add('t2')");
+ctx.__tasks.push(task('t3',now-60));
+run("taskProgress={tasks:__tasks};taskRenderFingerprint='';renderTasks()");
+assert.equal(list.querySelectorAll('.turn-pair').find(n=>n.dataset.workId==='t2').classList.contains('compact'),false);
+run("expandedAnswers.delete('t2');taskRenderFingerprint='';renderTasks()");
+assert.equal(list.querySelectorAll('.turn-pair').find(n=>n.dataset.workId==='t2').classList.contains('compact'),true,'without it, the turn folds once a newer one arrives');
+// Midnight passes while the owner reads the last turn of what was today: the day stays as it was.
+run("expandedAnswers.add('t3')");clock.now+=day*1000;
+run("taskRenderFingerprint='';renderTasks()");
+const t3=list.querySelectorAll('.turn-pair').find(n=>n.dataset.workId==='t3');
+assert.ok(t3&&!t3.classList.contains('compact'),'the day that was today is not folded at midnight');
+console.log(JSON.stringify({ok:true}));
+"""
+
+
 class TraceNavigation(unittest.TestCase):
     """#572: long traces open at the latest exchange with a bounded, day-grouped window."""
 
@@ -338,6 +403,31 @@ assert.equal(ui.traceWindow(tasks.slice(0,5),20,new Set(),now).hidden,0);
 ui.setLanguage('en');assert.equal(ui.dayLabel(now/1000,now),'today');
 console.log(JSON.stringify({ok:true}));
 """)
+        self.assertEqual(json.loads(out.strip().splitlines()[-1]), {"ok": True})
+
+    def test_finished_exchanges_fold_to_one_line_and_the_rest_stay_open(self):
+        """#1713: only a finished exchange that needs nothing from the owner is a one-line card."""
+        out = node_run(r"""
+const assert=require('node:assert/strict');const ui=require(process.argv[1]);ui.setLanguage('ko');
+const ok={id:'a',status:'succeeded',status_kind:'finished',result_available:true,response:'**답** 입니다\n둘째 줄',events:[],started_at:1};
+const newest={...ok,id:'n'},none=new Set(),later=new Map();
+assert.equal(ui.compactTurn(ok,newest,later,none),true,'a finished plain answer folds');
+assert.equal(ui.compactTurn(newest,newest,later,none),false,'the newest exchange stays open');
+assert.equal(ui.compactTurn({...ok,status:'failed'},newest,later,none),false,'a failure stays open');
+assert.equal(ui.compactTurn({...ok,status_kind:'active',status:'running'},newest,later,none),false,'running work stays open');
+assert.equal(ui.compactTurn({...ok,settings_drafts:[{}]},newest,later,none),false,'a draft that needs the owner stays open');
+assert.equal(ui.compactTurn({...ok,artifacts:[{path:'/x'}]},newest,later,none),false,'a result file stays open');
+assert.equal(ui.compactTurn(ok,newest,new Map([['a',[{}]]]),none),false,'a turn a later one points to stays open');
+assert.equal(ui.compactTurn(ok,newest,later,new Set(['a'])),false,'an exchange the owner opened stays open');
+assert.equal(ui.compactPreview('**답** 입니다\n둘째'),'답 입니다','the card previews the first line, without markup');
+console.log(JSON.stringify({ok:true}));
+""")
+        self.assertEqual(json.loads(out.strip().splitlines()[-1]), {"ok": True})
+
+    def test_earlier_days_start_folded_and_jumps_open_their_target(self):
+        """#1713: rendered with a DOM stub: an earlier day starts folded, a jump reveals and focuses
+        its target, and a turn the owner opened stays open when a newer request arrives."""
+        out = node_run(TRACE_RENDER_CHECK)
         self.assertEqual(json.loads(out.strip().splitlines()[-1]), {"ok": True})
 
     def test_render_puts_older_at_the_end_and_keeps_the_reading_position(self):
