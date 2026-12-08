@@ -233,6 +233,8 @@ owned by another lane says so to the parent session instead of editing it.
   standing (`standing_window`). A retry that changes the standing or root of a row it already scheduled is still
   refused.
 - #1568 review P2 is kept: choosing the line row's root skips a row whose authority ends before the new work's first run.
+- #1416 is kept the same way: a replacement first due after the replaced row's end gets no root and stays the
+  owner's AI's own (`owner-work`).
 
 ## Known limits of slice 1
 
@@ -240,7 +242,9 @@ owned by another lane says so to the parent session instead of editing it.
   judge cadence or end, and its prompt is unchanged, so no model change is claimed. A one-off command carried out
   by an unbounded recurring row would keep authority until the owner stops the row or line. Slice 3 (reconcile)
   and slice 4 (a per-root stop) close this.
-- Account and amount scope is checked only where the gate caller passes them. Every slice-1 caller passes
-  neither, so a delegation that names accounts or an amount covers no action yet. It fails closed.
+- Account and amount scope is checked only where the gate caller passes them. No slice-1 caller passes
+  either, so slice 1 refuses a delegation that names accounts or an amount when it is set
+  (`standing_scope_unchecked`). It is not listed as standing while it can cover no action. Slice 2 passes them
+  and lifts the refusal.
 - Check rows set up by Still's own work have no root, so a condition check cannot act under a standing delegation
   until slice 2.

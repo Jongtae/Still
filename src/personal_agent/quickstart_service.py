@@ -7775,7 +7775,7 @@ class AgentService:
         if root:
             # #1704: the receipt names the owner root the action was checked against.
             from . import owner_roots
-            authorization.update(root=root['id'],root_kind=root['kind'],root_action=owner_roots.action_key(binding),
+            authorization.update(root=root['id'],root_kind=root['kind'],root_action=owner_roots.action_key(self.store,binding),
                                  root_row=prep.preparation_of(job.get('request_key')))
             if ticket is not None and ticket.get('root')!=root['id']:
                 raise not_run(ToolError(msg('payment_autonomy.changed'),'payment_autonomy_changed'))

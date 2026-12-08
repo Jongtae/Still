@@ -490,13 +490,16 @@ class PreparationsService:
                                     root=target['root_id']
                                 elif not asked and service.owner_typed_work(job) and service.row_standing_refusal(target,db=db) is None:
                                     # #1416: the owner's own typed Work changing work the owner entrusted keeps
-                                    # the root the owner gave it, never past the replaced row's end.
+                                    # the root the owner gave it, never past the replaced row's end.  A
+                                    # replacement first due after that end stays the owner's AI's own, as before.
                                     known,cap=prep.replaced_standing_end(target)
-                                    if known:
+                                    if known and (cap is None or cap>due_at):
                                         accepted_by=target['accepted_by']
                                         accepted_from=target['accepted_from']
                                         standing_end=cap
                                         root=target['root_id']
+                                    else:
+                                        accepted_by=prep.ACCEPTED_OWNER_WORK
                             elif not asked and target['accepted_by'] not in (*prep.OWNER_ACCEPTED,prep.ACCEPTED_LINE_PIECE_OWNER,
                                                                              prep.ACCEPTED_LINE_INHERIT):
                                 # A replacement keeps a self-set row's label unless the owner's own

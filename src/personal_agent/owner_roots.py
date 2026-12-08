@@ -14,7 +14,6 @@ tool, package or runtime writes this table, and no tool argument is read as a ro
 The scope is generic over effect kinds (the payment gate's action names); code never names a site,
 provider or task (C16).  No model, no network.
 """
-import hashlib
 import json
 import uuid
 
@@ -49,10 +48,14 @@ def effect_kind(action):
     return 'browser' if action.startswith('browser_') else action
 
 
-def action_key(binding):
-    """The exact action, without the Work it came from: two rows' runs doing the same thing share it."""
-    parts = [str(binding.get(key) or '') for key in ('action', 'page_digest', 'target_digest', 'argument_digest')]
-    return hashlib.sha256('\x1f'.join(parts).encode()).hexdigest()
+def action_key(store, binding):
+    """The exact action, without the Work it came from: two rows' runs doing the same thing share it.
+
+    Installation-keyed (``keyed_step_binding``), never a plain hash: the argument digest it covers is a
+    hash of typed text, guessable when short, so only an HMAC under the installation secret is stored.
+    """
+    from .browser_session import keyed_step_binding
+    return keyed_step_binding(store, {**binding, 'work_id': '', 'state_digest': ''})['digest']
 
 
 def _row(record):
@@ -146,6 +149,10 @@ def validated_scope(body):
     amount = body.get('amount_limit')
     if amount is not None and (not isinstance(amount, (int, float)) or isinstance(amount, bool) or amount <= 0):
         raise RootRefusal('standing_amount')
+    if capabilities is not None or amount is not None:
+        # Slice 1: no gate caller passes an account or an amount yet, so such a delegation could never act.
+        # It is refused when set rather than listed as standing (slice 2 passes them and lifts this).
+        raise RootRefusal('standing_scope_unchecked')
     ends_at = body.get('ends_at')
     if not isinstance(ends_at, (int, float)) or isinstance(ends_at, bool):
         # No open-ended delegation: the owner says until when.

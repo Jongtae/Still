@@ -81,7 +81,7 @@ def test_a_follow_up_the_ai_set_up_for_a_commanded_line_sends_the_stop_loss(case
     assert json.loads(stored['detail'])['evidence']['root'] == root['id']  # the receipt names the root
 
 
-def test_the_stop_loss_still_sells_the_next_day_and_stops_when_the_line_stops(case):
+def test_the_stop_loss_still_sells_the_next_day_and_a_stopped_line_refuses_its_runs(case):
     c = case
     judges(c, request=False, commanded=True)
     line = open_line(c)
@@ -91,10 +91,10 @@ def test_the_stop_loss_still_sells_the_next_day_and_stops_when_the_line_stops(ca
     assert c.service.row_standing_refusal(row) is None
     run = run_of(c, row)
     assert authorize(c, run, binding(run))
-    # The owner stops the line: its rows no longer run (``line_refusal``), so nothing more is sent.
+    # The owner stops the line: the run itself is refused from then on (``run_refusal``), so nothing more is sent.
     c.service.lines.write(line, c.owner, None, 'stopped', lambda brief: {**brief, 'state': 'stopped'})
     with c.store.db() as db:
-        assert prep.line_refusal(db, line) == prep.LINE_STOPPED
+        assert prep.Preparations.run_refusal(db, run['id'], c.clock[0]) == prep.LINE_STOPPED
 
 
 def test_payment_autonomy_off_still_means_per_action_approval(case):
@@ -122,30 +122,48 @@ def test_no_covering_root_is_refused_with_the_reason(case):
         authorize(c, run, binding(run), ticket=ticket)
 
 
-@pytest.mark.parametrize('scope,kwargs,why', [
-    ({'effects': ['code_run']}, {}, 'effect kind'),
-    ({'capabilities': ['broker-a']}, {}, 'account not shown'),
-    ({'capabilities': ['broker-a']}, {'capability': 'broker-b'}, 'other account'),
-    ({'amount_limit': 100}, {}, 'amount not shown'),
-    ({'amount_limit': 100}, {'amount': 150}, 'over the amount'),
-])
-def test_an_action_outside_the_delegation_is_refused(case, scope, kwargs, why):
+def test_an_effect_kind_outside_the_delegation_is_refused_at_the_gate(case):
     c = case
-    delegate(c, **scope)
+    delegate(c, effects=['code_run'])
     switch(c, True)
     run = run_of(c, still_row(c))
-    assert authorize(c, run, binding(run), **kwargs) is None, why
+    assert authorize(c, run, binding(run)) is None  # api_request is not delegated
+
+
+@pytest.mark.parametrize('scope,kwargs,code', [
+    ({'effects': ['api_request']}, {'kind': 'code_run'}, 'effect_outside_root'),
+    ({'capabilities': ['broker-a']}, {}, 'capability_outside_root'),
+    ({'capabilities': ['broker-a']}, {'capability': 'broker-b'}, 'capability_outside_root'),
+    ({'amount_limit': 100}, {}, 'amount_outside_root'),
+    ({'amount_limit': 100}, {'amount': 150}, 'amount_outside_root'),
+    ({'ends_at': 10}, {}, 'root_ended'),
+    ({'revoked_at': 5}, {}, 'root_ended'),
+    ({'capabilities': ['broker-a'], 'amount_limit': 100}, {'capability': 'broker-a', 'amount': 90}, None),
+])
+def test_the_scope_check_fails_closed(scope, kwargs, code):
+    root = {'effects': None, 'capabilities': None, 'amount_limit': None, 'ends_at': None, 'revoked_at': None, **scope}
+    kwargs = {'kind': 'api_request', **kwargs}
+    assert owner_roots.refusal(root, 20, kwargs.pop('kind'), **kwargs) == code
+
+
+def test_a_delegation_scoped_to_an_account_or_amount_is_refused_until_the_gate_can_check_it(case):
+    c = case
+    for scope in ({'capabilities': ['broker-a']}, {'amount_limit': 100}):
+        with pytest.raises(ValueError):
+            delegate(c, **scope)
+    assert c.service.standing_delegations() == {'delegations': []}
 
 
 def test_an_action_inside_the_delegation_is_allowed_and_ends_with_it(case):
     c = case
-    root = delegate(c, capabilities=['broker-a'], amount_limit=100, ends_at=c.clock[0] + 3600)
+    root = delegate(c, ends_at=c.clock[0] + 3600)
     switch(c, True)
     run = run_of(c, still_row(c))
-    receipt = authorize(c, run, binding(run), capability='broker-a', amount=90)
+    receipt = authorize(c, run, binding(run))
     assert receipt['root'] == root and receipt['root_kind'] == owner_roots.KIND_STANDING
+    assert 'sell 1' not in json.dumps(receipt)  # the action key is installation-keyed, not the typed text's hash
     c.clock[0] += 3600
-    assert authorize(c, run, binding(run, argument='sell 2'), capability='broker-a', amount=90) is None
+    assert authorize(c, run, binding(run, argument='sell 2')) is None
 
 
 @pytest.mark.parametrize('origin,accepted_by', [
@@ -227,11 +245,11 @@ def test_two_rows_under_one_root_do_not_place_the_same_effect_twice(case):
     assert authorize(c, two, binding(two, argument='sell 2'))  # a different action is not a duplicate
 
 
-def test_outside_content_cannot_create_widen_or_select_a_root(case):
+def test_a_root_comes_only_from_owner_acts_never_from_tool_arguments_or_relayed_words(case):
     c = case
     asked = judges(c, request=False, commanded=True)
     standing = delegate(c)
-    # A tool argument naming a root is not read: the row's root comes only from owner acts.
+    # A tool argument naming a root (as outside text could make the AI write) is not read.
     row = follow_up(c, owner(c, COMMAND, 'arg'), open_line(c), root_id=standing, root=standing)
     assert row['root_id'] != standing
     # The command judgment reads the owner's own words, never outside text.
@@ -244,7 +262,7 @@ def test_outside_content_cannot_create_widen_or_select_a_root(case):
     assert relayed_row['root_id'] is None
 
 
-def test_a_scheduled_run_never_mints_or_approves_a_root(case):
+def test_a_scheduled_run_of_stills_own_work_is_refused_before_any_root_and_cannot_pay(case):
     c = case
     judges(c, request=False, commanded=True)
     switch(c, True)

@@ -1192,7 +1192,7 @@ def frequent_send_row(row):
     return (row.get('kind') == KIND_PREPARE and bool(row.get('recurrence'))
             and row.get('delivery_mode') != DELIVERY_WHEN_NEEDED and row.get('channel') != CHANNEL_WEB
             and bool(row.get('every_seconds')) and row['every_seconds'] <= PLAN_EXECUTE_SECONDS
-            and row.get('accepted_by') in PAYMENT_STANDING)
+            and has_owner_root(row))
 
 
 def run_notify_judged(db, work_request_key):

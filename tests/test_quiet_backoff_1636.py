@@ -13,7 +13,7 @@ from pathlib import Path
 
 from agentos_eval import commitment_replay as cr
 from agentos_eval import commitment_round2 as r2
-from personal_agent import preparations as prep
+from personal_agent import owner_roots, preparations as prep
 from personal_agent import work_status as ws
 from personal_agent.entrusted_lines import entry_text
 from personal_agent.messages import msg
@@ -196,7 +196,10 @@ class QuietBackoffTests(unittest.TestCase):
         self.slot(row)  # quiet: one slot to skip is stored
         self.assertEqual(prep.backoff_state(self.get(row))['left'], 1)
         with self.store.db() as db:
-            db.execute("UPDATE preparations SET accepted_by=? WHERE id=?", (prep.ACCEPTED_OWNER_REQUEST, row['id']))
+            # #1704: an owner-accepted row acts under its own owner root.
+            root = owner_roots.acceptance_root(db, self.now, source_row=row['id'], source_work=None, ends_at=None)
+            db.execute("UPDATE preparations SET accepted_by=?, root_id=? WHERE id=?",
+                       (prep.ACCEPTED_OWNER_REQUEST, root, row['id']))
         self.assertIsNotNone(self.slot(row))
         self.assertEqual(self.events(row, prep.BACKED_OFF), [])
 

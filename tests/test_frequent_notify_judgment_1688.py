@@ -106,7 +106,8 @@ class FrequentSendRuns(_WatchCase):
         row = self.service.preparations.get(self.watched['id'])
         self.assertTrue(prep.frequent_send_row(row))
         self.assertFalse(prep.frequent_send_row({**row, 'every_seconds': prep.PLAN_EXECUTE_SECONDS + 60}))
-        self.assertFalse(prep.frequent_send_row({**row, 'accepted_by': prep.ACCEPTED_DREAM}))
+        # #1704: a row with no owner root (Still's own work) is not a commanded send row.
+        self.assertFalse(prep.frequent_send_row({**row, 'accepted_by': prep.ACCEPTED_DREAM, 'root_id': None}))
         self.assertFalse(prep.frequent_send_row({**row, 'delivery_mode': prep.DELIVERY_WHEN_NEEDED}))
         self.assertFalse(prep.frequent_send_row({**row, 'channel': prep.CHANNEL_WEB}))
 
