@@ -441,8 +441,10 @@ class PreparationsService:
                             asked=True
                             accepted_by=prep.ACCEPTED_OWNER_REQUEST
                             standing_end=window[1] if window else end
-            if (not asked and not current and not resume and not planning and not steered
+            if ((not asked or current) and not resume and not planning and not steered
                     and owner_work and owner_words_work(job)):
+                # #1740: also when this Work replaces a row, asked for or not: the owner's command now, and the end
+                # its words ask for, is the replacement's authority, not the replaced row's end.
                 # #1678, #1704 (C17 as amended by #1703): a schedule the owner's AI sets up to carry out the action
                 # the owner's own message commanded is derived work of that command: it points at the Work's
                 # command root.  The judgment answers the action from the owner's own words (C17 case 3), and
@@ -490,8 +492,13 @@ class PreparationsService:
                             if target['accepted_by']!=current['accepted_by']:
                                 raise not_run(prep.PreparationRefusal('replace_not_allowed'))
                             target=dict(target)
-                            standing_end=target['standing_end']
-                            if prep.has_owner_root(target):
+                            if not commanded:
+                                # #1416: a change never stands past the replaced row's end unless the owner's own
+                                # words in this Work commanded it (#1740): then its end is the one they asked for.
+                                standing_end=target['standing_end']
+                            if commanded:
+                                pass  # #1740: the Work's command root and the end its words asked for (set above).
+                            elif prep.has_owner_root(target):
                                 # #1704: a replacement is the same derived work: it keeps the replaced row's root.
                                 if asked and line_id:
                                     accepted_by=target['accepted_by']
