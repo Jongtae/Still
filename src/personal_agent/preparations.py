@@ -534,6 +534,44 @@ def has_owner_root(row):
     return bool(row and row.get('root_id')) and row.get('origin') not in ROOTLESS_ORIGINS
 
 
+def commitment_ids(db, preparation_id):
+    """#1616, #1746, #1752: every other row of ``preparation_id``'s commitment.
+
+    The commitment is every row its ``preparation_lineage`` ``replaced`` events connect, in either direction
+    (revisions, replacements, undos and redos).  Undo and redo leave cycles, so each row is visited once.
+    """
+    seen, frontier = {preparation_id}, [preparation_id]
+    while frontier:
+        marks = ','.join('?' * len(frontier))
+        linked = db.execute("SELECT job_id, json_extract(detail,'$.replaces') FROM tool_events "
+                            f"WHERE tool='preparation_lineage' AND status='replaced' AND (job_id IN ({marks}) "
+                            f"OR json_extract(detail,'$.replaces') IN ({marks}))", (*frontier, *frontier)).fetchall()
+        frontier = [item for pair in linked for item in pair if item is not None and item not in seen]
+        seen.update(frontier)
+    seen.discard(preparation_id)
+    return seen
+
+
+def active_commitment_rows(db, preparation_id):
+    """#1752: the active rows of ``preparation_id``'s commitment other than itself, newest change first."""
+    ids = commitment_ids(db, preparation_id)
+    if not ids:
+        return []
+    return [dict(row) for row in db.execute(
+        f"SELECT * FROM preparations WHERE id IN ({','.join('?' * len(ids))}) "
+        f"AND state IN ({','.join('?' * len(ACTIVE_STATES))}) ORDER BY updated_at DESC", (*ids, *ACTIVE_STATES))]
+
+
+def stopped(db, row):
+    """#1752 (C17): the owner stopped ``row``: it is cancelled and no row of its commitment is still active.
+
+    A row a replacement or revision took the place of is cancelled too, but its commitment goes on in the
+    live row; only when that ends as well has the owner stopped the work.  Work of a stopped row (a run
+    claimed before the stop and still finishing) acts under no root from then on.
+    """
+    return bool(row) and row.get('state') == STATE_CANCELLED and not active_commitment_rows(db, row['id'])
+
+
 def _legacy_window_used_default(db, row, start, rhythm):
     """Only expand a window whose unchanged creating call proves omission.
 
@@ -2585,21 +2623,8 @@ class Preparations:
         the live C, and so does a row an ordinary restore brought back outside the newest edges (Codex P2 on
         #1747).  Undo and redo leave cycles, so each row is visited once.
         """
-        seen, frontier = {row['id']}, [row['id']]
-        while frontier:
-            marks = ','.join('?' * len(frontier))
-            linked = db.execute("SELECT job_id, json_extract(detail,'$.replaces') FROM tool_events "
-                                f"WHERE tool='preparation_lineage' AND status='replaced' AND (job_id IN ({marks}) "
-                                f"OR json_extract(detail,'$.replaces') IN ({marks}))", (*frontier, *frontier)).fetchall()
-            frontier = [item for pair in linked for item in pair if item is not None and item not in seen]
-            seen.update(frontier)
-        seen.discard(row['id'])
-        if not seen:
-            return None
-        found = db.execute(f"SELECT * FROM preparations WHERE id IN ({','.join('?' * len(seen))}) "
-                           f"AND state IN ({','.join('?' * len(ACTIVE_STATES))}) ORDER BY updated_at DESC LIMIT 1",
-                           (*seen, *ACTIVE_STATES)).fetchone()
-        return dict(found) if found is not None else None
+        found = active_commitment_rows(db, row['id'])
+        return found[0] if found else None
 
     def revised_by(self, preparation_id):
         """#1616: for a cancelled row, the active row whose restore of it would stop (its revision), or None."""
@@ -2896,26 +2921,44 @@ class Preparations:
         return None
 
     def cancel(self, preparation_id, *, db=None, successor=None):
-        """Stop every future run.  A Work already running finishes as its own Work."""
-        now = self.clock()
+        """Stop every future run.  A Work already running finishes as its own Work, under no root (``stopped``).
+
+        #1752: a stop (no ``successor``) is the owner's stop of the commitment: it also ends every other active
+        row its lineage connects (a revision, a replacement, an undo), in the same transaction, so a stop
+        named by an earlier row of the commitment (a button on an earlier message) reaches the live one.
+        Cancellation reaches every child, as a durable-execution engine's workflow cancellation does.
+        ``stopped_rows`` maps each row this call cancelled to its new revision, for an exact undo.
+        """
         owns_transaction = db is None
         with (self.store.db() if owns_transaction else nullcontext(db)) as db:
             if owns_transaction:
                 db.execute('BEGIN IMMEDIATE')
                 self.store.require_read_checkpoint_writer(db)
-            current = db.execute('SELECT updated_at FROM preparations WHERE id=?', (preparation_id,)).fetchone()
-            # The cancellation's undo binding stays distinct even with an unchanged clock.
-            revision = max(now, math.nextafter(current['updated_at'], math.inf)) if current else now
-            changed = db.execute('UPDATE preparations SET state=?,updated_at=? WHERE id=? AND state IN (?,?,?,?)',
-                                 (STATE_CANCELLED, revision, preparation_id, *ACTIVE_STATES)).rowcount
-            # #1704: the owner's acceptance of this row ends with it, unless a replacement takes it over.
-            from . import owner_roots
-            owner_roots.revoke_sourced(db, now, preparation_id, 'row-cancelled', successor=successor)
-            row = db.execute('SELECT * FROM preparations WHERE id=?', (preparation_id,)).fetchone()
-            if changed and successor is None and row is not None:
-                # #1711: an owner-typed command ends with the last row that carried it.
-                owner_roots.revoke_cancelled_command(db, now, dict(row))
-            self._clear_closed_budget_skips(db)
+            result = self._cancel_one(preparation_id, db, successor)
+            stopped_rows = {result['id']: result['updated_at']} if result['changed'] else {}
+            if successor is None:
+                for other in active_commitment_rows(db, preparation_id):
+                    ended = self._cancel_one(other['id'], db, None)
+                    if ended['changed']:
+                        stopped_rows[ended['id']] = ended['updated_at']
+        return {**result, 'changed': bool(stopped_rows), 'stopped_rows': stopped_rows}
+
+    def _cancel_one(self, preparation_id, db, successor):
+        """Cancel one row inside the caller's transaction (``cancel``)."""
+        now = self.clock()
+        current = db.execute('SELECT updated_at FROM preparations WHERE id=?', (preparation_id,)).fetchone()
+        # The cancellation's undo binding stays distinct even with an unchanged clock.
+        revision = max(now, math.nextafter(current['updated_at'], math.inf)) if current else now
+        changed = db.execute('UPDATE preparations SET state=?,updated_at=? WHERE id=? AND state IN (?,?,?,?)',
+                             (STATE_CANCELLED, revision, preparation_id, *ACTIVE_STATES)).rowcount
+        # #1704: the owner's acceptance of this row ends with it, unless a replacement takes it over.
+        from . import owner_roots
+        owner_roots.revoke_sourced(db, now, preparation_id, 'row-cancelled', successor=successor)
+        row = db.execute('SELECT * FROM preparations WHERE id=?', (preparation_id,)).fetchone()
+        if changed and successor is None and row is not None:
+            # #1711: an owner-typed command ends with the last row that carried it.
+            owner_roots.revoke_cancelled_command(db, now, dict(row))
+        self._clear_closed_budget_skips(db)
         if row is None:
             raise PreparationRefusal('not_found')
         return {**row, 'changed': bool(changed)}
