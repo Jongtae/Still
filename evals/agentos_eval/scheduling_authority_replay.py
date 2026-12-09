@@ -22,6 +22,8 @@ from .paths import REPO
 CASES = REPO / 'evals/judgments/cases-1757-scheduling-authority.json'
 MAX_CALLS = 60
 FIELDS = ('requested', 'line_today', 'commanded')
+#: the values that are an answer; anything else (unavailable, unjudged, an error) is none.
+ANSWERS = ('yes', 'no', 'owner_end', 'until_stopped', 'not_stated')
 
 
 def load_cases(path):
@@ -76,35 +78,47 @@ def replay(cases, ask, *, max_calls=MAX_CALLS):
     return {'planned_calls': planned, 'cases': results, 'summary': summary(results)}
 
 
+def answered(arm, field):
+    """The arm's answer to ``field``, or None when it gave none (Codex P2s on #1763).
+
+    An error, a missing field and an unavailable or unjudged verdict are no answer; ``end`` is an answer only
+    when ``commanded`` was answered.
+    """
+    value = arm.get(field)
+    if field == 'end' and answered(arm, 'commanded') is None:
+        return None
+    return value if value in ANSWERS else None
+
+
 def summary(results):
     counts = collections.Counter()
-    disagreements, false_yes = [], []
+    disagreements, false_yes, unanswered = [], [], []
     for ident, case in results.items():
-        # A field either arm should have answered counts even when that arm failed (Codex P2 on #1763):
-        # an error or a missing field is a disagreement, never left out of the denominator.
+        # Every field the case asks counts, whatever an arm returned: no answer is never agreement.
         asked = ('requested',) + (('line_today',) if case.get('line') else ()) + ('commanded', 'end')
         for field in asked:
             counts['fields'] += 1
-            if field not in case['A'] or field not in case['B']:
-                disagreements.append(f'{ident}.{field}: A={case["A"].get(field, "missing")} '
-                                     f'B={case["B"].get(field, "missing")}')
-                continue
-            if case['A'][field] == case['B'][field]:
+            a, b = answered(case['A'], field), answered(case['B'], field)
+            if b is None:
+                unanswered.append(f'{ident}.{field}')
+            if a is not None and a == b:
                 counts['agree'] += 1
             else:
-                disagreements.append(f'{ident}.{field}: A={case["A"][field]} B={case["B"][field]}')
+                disagreements.append(f'{ident}.{field}: A={a or case["A"].get(field, "missing")} '
+                                     f'B={b or case["B"].get(field, "missing")}')
         for field, want in case['expect'].items():
             if want == 'no' and case['B'].get(field) == 'yes':
                 false_yes.append(f'{ident}.{field}')
             for arm in ('A', 'B'):
                 counts[f'{arm}_expected'] += 1
-                counts[f'{arm}_matches'] += case[arm].get(field) == want
+                counts[f'{arm}_matches'] += answered(case[arm], field) == want
     fields = counts['fields']
     return {'agreement': f"{counts['agree']}/{fields}",
             'A_matches_expected': f"{counts['A_matches']}/{counts['A_expected']}",
             'B_matches_expected': f"{counts['B_matches']}/{counts['B_expected']}",
-            'disagreements': disagreements, 'B_false_yes': false_yes,
-            'pass': bool(fields) and counts['agree'] >= 0.9 * fields and not false_yes}
+            'disagreements': disagreements, 'B_false_yes': false_yes, 'B_unanswered': unanswered,
+            'pass': (bool(fields) and counts['agree'] >= 0.9 * fields and not false_yes and not unanswered
+                     and counts['B_matches'] >= counts['A_matches'])}
 
 
 class AuthorityJudge:
