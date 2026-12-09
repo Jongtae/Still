@@ -220,7 +220,7 @@ class StartHandOverTest(unittest.TestCase):
              patch.object(quickstart, 'hand_over_to_login_service',
                           side_effect=lambda data, t, release: hand_over_to_login_service(data, t, release,
                                                                                           action=action)), \
-             patch.object(quickstart, 'ThreadingHTTPServer', Server), \
+             patch.object(quickstart, 'StillHTTPServer', Server), \
              patch.object(AgentService, 'start') as started, \
              patch.object(quickstart.signal, 'signal'), \
              patch('sys.stdout', io.StringIO()):
