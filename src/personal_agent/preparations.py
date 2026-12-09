@@ -1190,19 +1190,24 @@ def carried_promises(previous, following):
             or following.get('delivery_mode') != DELIVERY_WHEN_NEEDED):
         return {}
     earlier, terms = stored_window_terms(previous), stored_window_terms(following)
-    if not terms.get('report_times') and not terms.get('report_seconds'):
+    promise = lambda values: (values.get('report_times') or None, values.get('report_seconds'))
+    if promise(terms) == (None, None):
         every, seconds = following.get('every_seconds'), earlier.get('report_seconds')
         if earlier.get('report_times'):
             terms['report_times'] = earlier['report_times']
         if seconds and every and seconds >= every and not seconds % every:
             terms['report_seconds'] = seconds
-            terms['report_from'] = earlier.get('report_from', previous.get('rule_start'))
-    if not terms.get('report_times') and not terms.get('report_seconds'):
+    if promise(terms) == (None, None) or promise(terms) != promise(earlier):
+        # Codex P2 on #1739: a promise the revising Work stated itself replaces the earlier one; it starts
+        # from its own row (creation and start), never from the earlier promise's boundary.
         return {}
+    # The same promise continues (carried, or the earlier row back by the owner's undo): its boundaries too.
     updates = {}
     since = earlier.get('promises_from', previous.get('created_at'))
     if since is not None and since < terms.get('promises_from', following.get('created_at') or since):
         terms['promises_from'] = since
+    if terms.get('report_seconds'):
+        terms['report_from'] = earlier.get('report_from', previous.get('rule_start'))
     sent = [value for value in (previous.get('last_report_at'), following.get('last_report_at')) if value is not None]
     if sent and max(sent) != following.get('last_report_at'):
         updates['last_report_at'] = max(sent)

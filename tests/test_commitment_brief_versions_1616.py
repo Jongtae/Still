@@ -240,3 +240,18 @@ def test_a_report_interval_keeps_its_anchor_across_revisions(case):
     # An edit that keeps the schedule's start keeps the anchor.
     c.preps.edit(revised['id'], max_runs=revised['max_runs'] - 1)
     assert prep.stored_window_terms(c.preps.get(revised['id']))['report_from'] == anchor
+
+
+def test_a_stated_promise_starts_from_its_own_row(case):
+    """Codex P2 on #1739: a revision that states its own report time replaces the earlier promise; a time
+    already past when it was set up is not owed through the earlier promise's boundary."""
+    c = case
+    line, first = commanded_line(c)
+    _result, promised = revise(c, line, 'promise', delivery='when_needed', report_times=local_time(c, first, 4 * 3600))
+    c.clock[0] += 90 * 60
+    past = local_time(c, promised, -30 * 60)
+    _result, stated = follow(c, owner(c, 'Report at that time instead', 'stated'), line, delivery='when_needed',
+                             goal='Check the position and report', report_times=past)
+    terms = prep.stored_window_terms(stated)
+    assert terms['report_times'] == [past] and 'promises_from' not in terms
+    assert prep.window_report_reason({**stated, 'due_at': c.clock[0] + 60}, c.clock[0] + 60) is None
