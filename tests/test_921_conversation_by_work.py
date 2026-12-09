@@ -80,7 +80,8 @@ class ConversationByWork(audit_helpers._ServiceBase):
                             ('assistant', 'Fourth turn', 'web', 13, source)])
         caps = self.caps()
         result = caps.execute('search_conversation', {'work_id': source})
-        self.assertEqual([turn['id'] for turn in result['exchanges'][0]['turns']], self.ids(source)[:3])
+        # #1754: an addressed read returns every turn of that Work, not the three nearest.
+        self.assertEqual([turn['id'] for turn in result['exchanges'][0]['turns']], self.ids(source))
         self.record_recall(caps, result)
         self.store.messages_search_available = False
         self.assertEqual(recalled_tool_exchanges(self.store, caps.job_id), result['exchanges'])
@@ -98,7 +99,7 @@ class ConversationByWork(audit_helpers._ServiceBase):
                        ('assistant', 'Unrecorded later answer', 'web', 12, source))
         [replayed] = recalled_tool_exchanges(self.store, caps.job_id)
         self.assertEqual(replayed['turns'], exchange['turns'][:1])
-        [stored] = self.store.search_conversation('', message_ids=[owner, assistant], limit=1)
+        [stored] = self.store.search_conversation('', message_ids=[owner, assistant], limit=1, sources='all', turn_chars=180)
         self.assertEqual(stored, replayed)
 
     def test_old_and_recent_work_return_the_same_exchange_shape_and_timestamps(self):
@@ -209,6 +210,7 @@ class ConversationByWork(audit_helpers._ServiceBase):
             db.execute("UPDATE messages SET content=? WHERE job_id=? AND role='user'", ('x' * 16000, maximum))
         self.assertEqual(self.store.search_conversation(work_id=maximum)['outcome'], 'found')
 
+    @mock.patch('personal_agent.quickstart_store.CONVERSATION_WORK_EXCHANGES', 3)
     def test_matched_and_addressed_reads_share_budget_on_api_and_cli(self):
         for index in range(2):
             self.exchange(f'archivetopic {index}', f'archivetopic answer {index}')
@@ -230,6 +232,7 @@ class ConversationByWork(audit_helpers._ServiceBase):
                 with self.assertRaises((ToolError, ValueError)):
                     call('search_conversation', {'work_id': ''})
 
+    @mock.patch('personal_agent.quickstart_store.CONVERSATION_WORK_EXCHANGES', 3)
     def test_addressed_reads_reserve_budget_before_matched_search_and_after_restart(self):
         sources = [self.exchange('archivetopic ' + str(i)) for i in range(4)]
         self.age()
