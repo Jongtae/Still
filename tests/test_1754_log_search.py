@@ -182,12 +182,12 @@ class LogSearch(audit_helpers._ServiceBase):
         self.assertLessEqual(len(json.dumps(exchange['turns'], ensure_ascii=False).encode()), 24000)
 
     def test_next_offset_is_offered_when_the_payload_bound_stops_a_page_early(self):
-        for i in range(6):
-            self.work(f'장전 {i} ' + '다' * 1500, '라' * 1500, request_key=f'preparation:b{i}:s', created=10 + i)
+        for i in range(10):
+            self.work(f'장전 {i} ' + '😀' * 1500, '😀' * 1500, request_key=f'preparation:b{i}:s', created=10 + i)
         self.age()
         caps = self.caps()
         page = caps.execute('search_conversation', {'query': '장전', 'limit': 10})
-        self.assertLess(len(page['exchanges']), 6)
+        self.assertLess(len(page['exchanges']), 10)
         self.assertEqual(page['next_offset'], len(page['exchanges']))
 
     def test_judgment_renders_at_most_three_exchanges(self):
@@ -222,3 +222,15 @@ class LogSearch(audit_helpers._ServiceBase):
         self.age()
         [row] = self.store.owner_words('미리')
         self.assertEqual((row['turns'][1]['delivered'], row['turns'][1]['delivery']), (True, 'sent'))
+
+    def test_a_search_result_shows_the_text_around_the_match(self):
+        work = self.work('일일 보고', '가' * 3000 + ' 몽중헌 판교점으로 변경 ' + '나' * 3000, request_key='preparation:sn:s')
+        self.age()
+        [row] = self.search('몽중헌')
+        reply = row['turns'][1]
+        self.assertIn('몽중헌', reply['content'])
+        self.assertGreater(reply['snippet_from'], 0)
+        self.assertEqual(len(reply['content']), CONVERSATION_TURN_CHARS + 1)
+        # Reading the Work gives the text from its start.
+        [full] = self.search(work_id=work)['exchanges']
+        self.assertTrue(full['turns'][1]['content'].startswith('가'))

@@ -96,14 +96,14 @@ OWNER_RETRY_SQL=("(j.relation_kind='retry' AND j.related_job_id IN (SELECT o.id 
 RECALL_SOURCES_SQL=f"({OWNER_WORDS_SQL} OR {OWNER_RETRY_SQL} OR {STILL_STARTED_SQL})"
 #: #1754: finite bounds of one log search; a Work's total is bounded in ``agent_runtime``.
 CONVERSATION_LIMIT_MAX=10
-CONVERSATION_TURN_CHARS=1200
+CONVERSATION_TURN_CHARS=400
 CONVERSATION_WORK_TURN_CHARS=4000
 CONVERSATION_CALL_BYTES=24000
 CONVERSATION_SCAN_ROWS=10000
 CONVERSATION_REOPEN_IDS=60
 #: #1754: the exchanges and characters one Work may read through ``search_conversation`` in total.
-CONVERSATION_WORK_EXCHANGES=40
-CONVERSATION_WORK_CHARS=64000
+CONVERSATION_WORK_EXCHANGES=80
+CONVERSATION_WORK_CHARS=120000
 
 
 def query_term_groups(query):
@@ -2256,7 +2256,8 @@ class QuickStore:
         ``order`` 'newest'/'oldest' (the newest 10,000 matching rows are ranked; 'oldest' starts from the first);
         an empty query with ``after``/``before`` lists that window.  Case folds for ASCII only (SQLite
         ``lower``).  Dates are message times.  ``offset`` pages over Works.  Turns are clipped to
-        ``turn_chars`` (marked ``truncated``) instead of dropped; a read past the payload bound keeps the
+        ``turn_chars`` (marked ``truncated``; a query result shows the text around the first matched term,
+        ``snippet_from``) instead of dropped; a read past the payload bound keeps the
         request turn and the newest turns (``earlier_turns_omitted``).  A substring scan over this single owner's log is milliseconds
         at its size, so no second full-text index (and no index copy of retired text) is added.
 
@@ -2392,7 +2393,16 @@ class QuickStore:
                           'delivery':(projection or row['delivery']) if row['role']=='assistant' else None,
                           'kind':'model-stated' if row['role']=='assistant' else 'still-written' if source=='still_started' else 'owner-stated',
                           'content':full[:turn_chars]}
-                    if len(full)>turn_chars:turn.update(truncated=True,chars=len(full))
+                    if len(full)>turn_chars:
+                        turn.update(truncated=True,chars=len(full))
+                        if groups and work_id is None:
+                            # #1754: a search result shows the text around the first matched term (a snippet);
+                            # reading the Work by ``work_id`` gives the whole turn.
+                            folded=full.lower()
+                            at=min((folded.find(variant) for group in groups for variant in group if variant in folded),default=-1)
+                            if at>turn_chars//4:
+                                start=min(at-turn_chars//4,len(full)-turn_chars)
+                                turn.update(content='…'+full[start:start+turn_chars],snippet_from=start)
                     turns.append(turn)
                 omitted=0
                 if wide and len(json.dumps(turns,ensure_ascii=False).encode())>call_bytes:
