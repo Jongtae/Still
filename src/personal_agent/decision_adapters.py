@@ -324,10 +324,12 @@ class SubscriptionCliDecisionEngine(SchemaDecisionEngine):
             if cli_timing[moment] is None:
                 cli_timing[moment] = round(self.now() - started, 3)
 
-        def done(outcome, data=None, confidence=None, failure='', diagnostics=None, sent=False, delivery=None):
+        def done(outcome, data=None, confidence=None, failure='', diagnostics=None, sent=False, delivery=None,
+                 usage=None):
             self.last_failure = failure
             return self._done(context, kind, outcome, data or {}, confidence or DecisionConfidence(**identity),
-                              started, failure, diagnostics, sent=sent, timing=cli_timing, delivery=delivery)
+                              started, failure, diagnostics, sent=sent, timing=cli_timing, usage=usage,
+                              delivery=delivery)
 
         if self.guard:
             blocked = self.guard()
@@ -456,7 +458,10 @@ class SubscriptionCliDecisionEngine(SchemaDecisionEngine):
                 shutil.rmtree(folder, ignore_errors=True)
         stdout = (completed.stdout or '')[-MAX_CLI_OUTPUT_BYTES:]
         stderr = getattr(completed, 'stderr', '') or ''
-        observed = cli_metadata(self.engine_id, stdout).get('reported_model') or ''
+        reported = cli_metadata(self.engine_id, stdout)
+        observed = reported.get('reported_model') or ''
+        # #1745: the token counts the CLI itself reported for this call, kept as the API route's ``api_usage``.
+        usage = reported.get('usage') or None
         identity_seen = DecisionConfidence(observed_model=observed, **identity)
         # #1425: received only when the output shows the model answered (``model_turn_observed``),
         # never on an init record or a model name alone.
@@ -488,17 +493,19 @@ class SubscriptionCliDecisionEngine(SchemaDecisionEngine):
                         'source=%s duration=%.1fs', self.engine_id, kind, context.purpose,
                         completed.returncode, failure, status, diagnostics['error_source'], self.now() - started)
             # A provider status the CLI reports is the provider's own response.
-            return done(OUTCOME_UNAVAILABLE, confidence=identity_seen, failure=failure, diagnostics=diagnostics, sent=True,
+            return done(OUTCOME_UNAVAILABLE, confidence=identity_seen, failure=failure, diagnostics=diagnostics, sent=True, usage=usage,
                         delivery=DELIVERY_RECEIVED if isinstance(status, int) and not isinstance(status, bool) else turn_seen)
         data = self._structured(stdout)
         if data is None:
-            return done(OUTCOME_MALFORMED, confidence=identity_seen, failure='invalid-output', sent=True, delivery=turn_seen)
+            return done(OUTCOME_MALFORMED, confidence=identity_seen, failure='invalid-output', sent=True, delivery=turn_seen,
+                        usage=usage)
         confidence = DecisionConfidence(data.get('confidence') if isinstance(data, dict) else None,
                                         observed_model=observed, **identity)
         outcome = self._checked(data, confidence, valid)
         # A structured answer in the CLI's output is the model's own turn.
         return done(outcome, data if outcome == OUTCOME_DECIDED else {}, confidence,
-                    '' if outcome == OUTCOME_DECIDED else 'invalid-output', sent=True, delivery=DELIVERY_RECEIVED)
+                    '' if outcome == OUTCOME_DECIDED else 'invalid-output', sent=True, delivery=DELIVERY_RECEIVED,
+                    usage=usage)
 
     def _failure_diagnostics(self, exit_code, status, stdout, stderr, env):
         """#797: structured exit/status/source diagnostics for the audit and log.

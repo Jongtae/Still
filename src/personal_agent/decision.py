@@ -743,6 +743,9 @@ def audit_record(context, kind, outcome, data, confidence, at, failure='', diagn
               'elapsed_seconds': confidence.elapsed_seconds,
               'route': confidence.route, 'engine': confidence.engine,
               'model_policy': confidence.model_policy, 'requested_model': confidence.model or ''}
+    # #1745: the size of what this call sent (its rendered facts), a number only.
+    if confidence.sent is True:
+        record['context_chars'] = len(context.render())
     if confidence.sent is True and isinstance(context.context_messages, int):
         record['context_messages'] = context.context_messages
     # #1425: whether the provider received it (``received`` only on response evidence), so the
