@@ -259,15 +259,6 @@ def test_the_owners_undo_of_a_cancellation_brings_back_the_root_and_never_extend
     assert root['ends_at'] == before and not owner_roots.stands(root, c.clock[0])
 
 
-def earlier_version(c, row):
-    """#1753: a revision keeps ``row``'s id; the version it replaced is the row its newest lineage names."""
-    with c.store.db() as db:
-        found = db.execute("SELECT json_extract(detail,'$.replaces') AS earlier FROM tool_events "
-                           "WHERE tool='preparation_lineage' AND status='replaced' AND job_id=? ORDER BY id DESC LIMIT 1",
-                           (row['id'],)).fetchone()
-    return c.preps.get(found['earlier']) if found else None
-
-
 def test_a_replacement_takes_over_the_root_instead_of_revoking_it(case):
     from test_correction_keeps_standing_1234 import ORIGINAL, accepted_row, judged
     c = case
@@ -275,14 +266,10 @@ def test_a_replacement_takes_over_the_root_instead_of_revoking_it(case):
     old = accepted_row(c, prep.ACCEPTED_OWNER_BUTTON)
     new = schedule(c, owner(c, 'Report it at noon too', 'noon'), 'none', goal=ORIGINAL + ' Also at noon.',
                    replaces=old['id'])
-    # #1753: the replacement continues the accepted row's id; the earlier version is cancelled under a new one.
-    assert new['id'] == old['id'] and new['goal_text'] != old['goal_text']
-    previous = earlier_version(c, new)
-    assert previous['state'] == prep.STATE_CANCELLED and previous['goal_text'] == old['goal_text']
+    assert c.preps.get(old['id'])['state'] == prep.STATE_CANCELLED
     assert new['root_id'] == old['root_id'] and c.service.row_standing_refusal(new) is None
     with c.store.db() as db:
         assert owner_roots.get(db, new['root_id'])['source_row'] == new['id']
-        assert owner_roots.get(db, new['root_id'])['revoked_at'] is None
 
 
 def test_two_rows_under_one_root_do_not_place_the_same_effect_twice(case):

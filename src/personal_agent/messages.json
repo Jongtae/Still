@@ -11224,12 +11224,6 @@
   "ja": "同じ指示で任された仕事の以前の予定 {id}（{title}）を置き換えました。以前の予定はもう実行されません。",
   "zh": "已替换同一指令下此受托事项的先前安排 {id}（{title}）。先前的安排将不再运行。"
  },
- "preparations.revised_in_place": {
-  "ko": "새 일정을 따로 만들지 않고 {id}({title})을 그 자리에서 바꿨어요. 같은 예약이 이제 새 방식으로 실행되고, 실행 기록과 보고는 이어져요. 답에서 무엇이 바뀌었는지 그 이름으로 한 줄로 말하세요.",
-  "en": "This changed {id} ('{title}') in place instead of adding a row: the same reservation now runs the new way, keeping its run history and reports. Say in one line of the reply, by name, what changed.",
-  "ja": "新しい予定を別に作らず、{id}（{title}）をその場で変更しました。同じ予約が新しいやり方で実行され、実行記録と報告は引き継がれます。何が変わったかを、その名前で返答に一行で伝えてください。",
-  "zh": "没有另建新安排，而是就地修改了 {id}（{title}）：同一预约现在按新方式运行，运行记录和汇报保持延续。请在回复中用一行按名称说明改了什么。"
- },
  "preparations.brief_version_kept": {
   "ko": "이전 방식은 버전 {previous}로 보관돼 있어요. 소유자가 이전 방식으로 되돌리자고 하면 {id}를 복원하면(restore) 이 일정 대신 그대로 돌아와요.",
   "en": "The earlier way is kept as brief version {previous}. If the owner asks to go back to it, restoring {id} brings it back exactly, in place of this one.",

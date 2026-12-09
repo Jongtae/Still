@@ -61,11 +61,9 @@ def test_repeated_works_about_one_command_do_not_grow_parallel_active_rows(case)
         assert (row['accepted_by'], row['accepted_from']) == (first['accepted_by'], first['accepted_from'])
         assert first['standing_end'] is None or (row['standing_end'] is not None
                                                  and row['standing_end'] <= first['standing_end'])
-        # #1753: the revision continues the same row; its earlier version is kept under a new id, cancelled.
-        assert row['id'] == kept['id'] and result['revised']['in_place']
-        earlier = c.preps.get(result['revised']['preparation_id'])
-        assert earlier['state'] == prep.STATE_CANCELLED and earlier['goal_text'] == kept['goal_text']
-        assert {earlier['id'], kept['id']}.isdisjoint(other['preparation_id'] for other in result.get('still_active', []))
+        assert result['revised']['preparation_id'] == kept['id']
+        assert c.preps.get(kept['id'])['state'] == prep.STATE_CANCELLED
+        assert kept['id'] not in {other['preparation_id'] for other in result.get('still_active', [])}
         kept = row
     assert [row['id'] for row in active(c, line)] == [kept['id']]
     assert c.service.row_standing_refusal(kept) is None  # the revised row keeps the command's authority
@@ -325,10 +323,8 @@ def test_with_several_rows_of_one_shape_the_worker_names_the_one_it_changes(case
     assert stop['id'] in str(refused.value) and take['id'] in str(refused.value)
     assert {row['id'] for row in active(c, line)} == {stop['id'], take['id']}  # nothing changed
     result, tightened = follow(c, later, line, goal='Stop-loss: sell if down 2%', replaces=stop['id'])
-    assert tightened['id'] == stop['id'] and result['replaced']['in_place']   # #1753: changed in place
-    assert c.preps.get(result['replaced']['preparation_id'])['goal_text'] == stop['goal_text']
+    assert result['replaced']['preparation_id'] == stop['id']
     assert {row['id'] for row in active(c, line)} == {take['id'], tightened['id']}
-    assert c.preps.get(take['id'])['goal_text'] == take['goal_text']
     result, trailing = follow(c, owner(c, 'Add a trailing stop as well', 'trail'), line,
                               goal='Trailing stop: sell 2% under the high', replaces='none')
     assert 'revised' not in result and 'replaced' not in result

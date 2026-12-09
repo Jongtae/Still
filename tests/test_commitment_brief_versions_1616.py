@@ -42,11 +42,6 @@ def authority(c, row):
             'root_ends_at': root['ends_at'], 'root_revoked': root['revoked_at']}
 
 
-def earlier(c, result):
-    """#1753: a revision keeps the live row's id; the earlier version is kept as this cancelled row."""
-    return c.preps.get(result['revised' if 'revised' in result else 'replaced']['preparation_id'])
-
-
 def revise(c, line, key, **overrides):
     overrides.setdefault('goal', 'Check the order book, then the held position; sell on the stop-loss rule')
     return follow(c, owner(c, 'Keep watching it, but check the order book first', key), line, **overrides)
@@ -54,13 +49,9 @@ def revise(c, line, key, **overrides):
 
 def test_a_revision_keeps_the_earlier_brief_and_says_so(case):
     c = case
-    line, original = commanded_line(c)
+    line, first = commanded_line(c)
     result, second = revise(c, line, 'revise')
-    # #1753: the same row changed in place; the earlier brief lives on as a cancelled row of its own.
-    assert second['id'] == original['id'] and result['revised']['in_place']
-    first = earlier(c, result)
-    assert first['id'] != original['id'] and first['state'] == prep.STATE_CANCELLED
-    assert {field: first[field] for field in cb.FIELDS} == {field: original[field] for field in cb.FIELDS}
+    assert result['revised']['preparation_id'] == first['id']
     assert (result['revised']['brief_version'], result['revised']['previous_brief_version']) == (2, 1)
     assert msg('preparations.brief_version_kept', previous=1, id=first['id']) in result['next_step']
     stored = versions_of(c, second['id'])
@@ -73,8 +64,7 @@ def test_a_revision_keeps_the_earlier_brief_and_says_so(case):
 def test_undo_restores_the_previous_brief_exactly_and_redo_swaps_back(case):
     c = case
     line, first = commanded_line(c)
-    result, second = revise(c, line, 'revise')
-    first = earlier(c, result)
+    _result, second = revise(c, line, 'revise')
     undone = c.preps.restore(first['id'])
     assert undone['revision_undone']['preparation_id'] == second['id']
     assert c.preps.get(second['id'])['state'] == prep.STATE_CANCELLED
@@ -103,8 +93,7 @@ def test_the_owners_restore_undoes_the_revision_before_an_older_self_change(case
                'after': {'goal_text': first['goal_text']}}
     with c.store.db() as db:
         db.execute('UPDATE preparations SET self_change=? WHERE id=?', (json.dumps(receipt), first['id']))
-    result, second = revise(c, line, 'revise')
-    first = earlier(c, result)   # the receipt stays with the earlier content
+    _result, second = revise(c, line, 'revise')
     assert prep.Preparations.self_undoable(c.preps.get(first['id']), 'goal')   # the receipt still matches
     undone = c.preps.restore(first['id'])
     assert undone['revision_undone']['preparation_id'] == second['id']
@@ -115,8 +104,7 @@ def test_a_version_bump_and_its_undo_never_change_root_standing_or_payment(case)
     c = case
     line, first = commanded_line(c)
     before = authority(c, first)
-    result, second = revise(c, line, 'revise')
-    first = earlier(c, result)
+    _result, second = revise(c, line, 'revise')
     revised = authority(c, second)
     assert revised['root_id'] == before['root_id'] and revised['root_ends_at'] == before['root_ends_at']
     assert revised['standing'] == before['standing'] and revised['root_revoked'] is None
@@ -145,7 +133,7 @@ def test_pending_report_promises_survive_a_revision(case):
     c.clock[0] += 600
     result, revised = follow(c, owner(c, 'Use the five-day average instead', 'method'), line,
                              goal='Check the position against the five-day average', delivery='when_needed')
-    assert revised['id'] == promised['id'] and result['revised']['in_place']
+    assert result['revised']['preparation_id'] == promised['id']
     assert prep.stored_window_terms(revised)['report_times'] == [evening]
     assert result['report_times'] == [evening] and evening in result['next_step']
     owed_at = c.clock[0] + 3 * 3600
@@ -182,8 +170,7 @@ def test_an_explicit_replacement_is_versioned_and_carries_promises(case):
     _result, promised = revise(c, line, 'promise', delivery='when_needed', report_times=evening)
     result, replaced = follow(c, owner(c, 'Replace it', 'replace'), line, delivery='when_needed',
                               goal='Watch the order book only', replaces=promised['id'])
-    assert replaced['id'] == promised['id'] and result['replaced']['in_place'] and result['replaced']['brief_version'] >= 2
-    assert earlier(c, result)['state'] == prep.STATE_CANCELLED
+    assert result['replaced']['preparation_id'] == promised['id'] and result['replaced']['brief_version'] >= 2
     assert prep.stored_window_terms(replaced)['report_times'] == [evening]
     assert replaced['root_id'] == promised['root_id']
 
@@ -223,17 +210,15 @@ def test_rows_revised_before_1616_get_a_first_version_at_their_next_revision(cas
     line, first = commanded_line(c)
     with c.store.db() as db:
         assert cb.version_of(db, first['id']) is None   # no backfill: existing rows stay as they are
-    result, second = revise(c, line, 'revise')
+    _result, second = revise(c, line, 'revise')
     stored = versions_of(c, second['id'])
-    # The first version is saved for the row that holds the earlier content (#1753: its archived id).
-    assert stored[0]['slot'] == cb.slot(earlier(c, result)['id']) and json.loads(stored[0]['source'])['goal_text'] == first['goal_text']
+    assert stored[0]['slot'] == cb.slot(first['id']) and json.loads(stored[0]['source'])['goal_text'] == first['goal_text']
 
 
 def test_the_owners_restore_preview_and_receipt_name_the_row_that_stops(case):
     c = case
     line, first = commanded_line(c)
-    result, second = revise(c, line, 'revise')
-    first = earlier(c, result)
+    _result, second = revise(c, line, 'revise')
     settings = c.service.settings_orchestrator
     stops = msg('settings_orchestrator.restore_in_place_of', title=prep.owner_title(second))
     draft = settings.propose('owner', 'http', 'preparations', 'restore', first['id'])
@@ -373,14 +358,12 @@ def test_a_carried_promise_keeps_the_last_sent_report(earlier_last, revising_las
 # --- #1746: restoring a version two or more revisions back -------------------------------------------------
 
 def three_versions(c):
-    """A → B → C on one line: each revision keeps the live id and archives the version before it (#1753)."""
+    """A → B → C on one line: each revision cancels the row before it; C is the live tip."""
     line, first = commanded_line(c)
     c.clock[0] += 600
-    result, second = revise(c, line, 'second', goal='Check the order book first')
-    first = earlier(c, result)
+    _result, second = revise(c, line, 'second', goal='Check the order book first')
     c.clock[0] += 600
-    result, third = revise(c, line, 'third', goal='Check the five-day average first')
-    second = earlier(c, result)
+    _result, third = revise(c, line, 'third', goal='Check the five-day average first')
     assert [row['id'] for row in active(c, line)] == [third['id']]
     assert c.preps.get(second['id'])['state'] == prep.STATE_CANCELLED
     return line, first, second, third
@@ -412,9 +395,8 @@ def test_a_multilevel_restore_keeps_the_latest_report_watermark(case):
     evening = local_time(c, first, 3 * 3600)
     _result, promised = revise(c, line, 'promise', delivery='when_needed', report_times=evening)
     c.clock[0] += 600
-    result, middle = follow(c, owner(c, 'Use the five-day average', 'middle'), line, delivery='when_needed',
-                            goal='Check the position against the five-day average')
-    promised = earlier(c, result)
+    _result, middle = follow(c, owner(c, 'Use the five-day average', 'middle'), line, delivery='when_needed',
+                             goal='Check the position against the five-day average')
     c.clock[0] += 600
     _result, tip = follow(c, owner(c, 'Use the ten-day average', 'tip'), line, delivery='when_needed',
                           goal='Check the position against the ten-day average')
@@ -492,9 +474,7 @@ def test_an_older_self_change_receipt_never_revives_a_revised_away_row(case):
     with c.store.db() as db:
         db.execute('UPDATE preparations SET self_change=? WHERE id=?', (json.dumps(receipt), first['id']))
     c.clock[0] += 600
-    result, second = revise(c, line, 'second', goal='Check the order book first')
-    first = earlier(c, result)   # the receipt moved with the earlier content
-    assert json.loads(first['self_change'])['run_key'] == 'earlier-run'
+    _result, second = revise(c, line, 'second', goal='Check the order book first')
     c.clock[0] += 600
     _result, third = revise(c, line, 'third', goal='Check the five-day average first')
     with pytest.raises(prep.PreparationRefusal):
