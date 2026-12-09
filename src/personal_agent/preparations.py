@@ -2556,6 +2556,7 @@ class Preparations:
         """
         from . import commitment_briefs
         following = dict(db.execute('SELECT * FROM preparations WHERE id=?', (following_id,)).fetchone())
+        stated = stored_window_terms(following)
         updates = carried_promises(previous, following)
         if updates:
             db.execute(f"UPDATE preparations SET {','.join(key + '=?' for key in updates)} WHERE id=?",
@@ -2566,6 +2567,12 @@ class Preparations:
         if 'window_terms' in updates:
             terms = stored_window_terms(following)
             result['carried_report_promises'] = {key: terms[key] for key in ('report_times', 'report_seconds') if key in terms}
+        seconds = stored_window_terms(previous).get('report_seconds')
+        if (seconds and not stated.get('report_times') and not stated.get('report_seconds')
+                and following.get('recurrence') == RECURRENCE_WINDOW and following.get('delivery_mode') == DELIVERY_WHEN_NEEDED
+                and not stored_window_terms(following).get('report_seconds')):
+            # A promised interval the new cadence cannot keep is said, never dropped silently.
+            result['report_interval_not_carried'] = seconds // 60
         return result
 
     def revision_successor(self, db, row):

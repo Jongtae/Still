@@ -11242,6 +11242,12 @@
   "ja": "（これを置き換えていた {title} は止まります）",
   "zh": "（取代它的 {title} 将停止）"
  },
+ "preparations.report_interval_not_carried": {
+  "ko": "이전 일정의 {minutes}분마다 보고는 새 확인 간격과 맞지 않아 이어지지 않았어요. 소유자에게 그렇게 말하고, 계속 원하면 맞는 간격으로 다시 정하세요(report_every_minutes).",
+  "en": "The earlier report every {minutes} minutes does not fit the new check interval and was not carried over. Tell the owner, and set a fitting report_every_minutes if they still want it.",
+  "ja": "以前の予定の{minutes}分ごとの報告は新しい確認間隔に合わないため引き継がれませんでした。所有者にそう伝え、続けたい場合は合う間隔（report_every_minutes）を設定してください。",
+  "zh": "先前安排中每{minutes}分钟一次的汇报与新的检查间隔不匹配，未能保留。请告诉所有者；如果仍需要，请设置匹配的 report_every_minutes。"
+ },
  "preparations.reconcile_piece_revised": {
   "ko": "같은 명령으로 맡은 일에서 아직 시작하지 않은 조각을 수정했어요.",
   "en": "This updated the pending piece for the same command and line.",

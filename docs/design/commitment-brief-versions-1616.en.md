@@ -64,16 +64,28 @@ itself revised again keeps that older behavior, because its successor is no long
 
 ## Report promises carried over
 
-A revision changes the method. It does not take back a report the owner was promised. `carried_promises` moves the
-earlier row's `report_times` and `report_seconds` to the new row when the revising Work states no promise of its
-own. Silence carries a promise; a stated promise replaces it. With the promise it moves:
+A revision changes the method. It does not take back a report the owner was promised. `carried_promises` decides
+each promise on its own, the clock times (`report_times`) and the interval (`report_seconds`):
 
-- `promises_from`: when the earlier version started. `window_report_reason` counts a promised time from then instead
-  of from the new row's `created_at`. A promise already due at the revision, and not yet reported, still arrives at
-  the new row's first settled run.
+| The revising Work | Clock times | Interval |
+|---|---|---|
+| states no promise | carried | carried if the new cadence fits it (a multiple of the check interval); otherwise not carried, and the scheduling result says so (`report_interval_not_carried`) |
+| states the same promise (also the owner's undo) | continues | continues |
+| states a different promise | replaced: starts from its own row | replaced: starts from its own row |
+
+A promise that continues brings its boundaries with it:
+
+- `promises_from`, for clock times: when the earlier version started. `window_report_reason` counts a promised time
+  from then instead of from the new row's `created_at`. A promise already due at the revision, and not yet
+  reported, still arrives at the new row's first settled run.
+- `report_from`, for an interval: the earlier version's anchor. Interval deadlines are counted from it, so repeated
+  revisions never postpone the next report.
 - `last_report_at`: the later of the two rows' values. A promise already kept is not sent twice.
 
-Only a watch that reports when needed has promises. A watch that reports after every run keeps them anyway.
+A replaced promise inherits none of these. An owner edit that keeps the schedule's start keeps the carried anchors;
+moving the start drops them, as it already resets `last_report_at`. Only a watch that reports when needed has
+promises. A watch that reports after every run keeps them anyway. `test_carried_promises_every_combination`
+covers each combination.
 
 The replay test (`test_replay_of_lost_evening_reports_counts_them_carried`) builds the issue's pattern on a local
 fixture. Each of 8 commitments promises an evening report and is revised before that time by a Work that does not

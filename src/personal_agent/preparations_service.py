@@ -623,6 +623,9 @@ class PreparationsService:
                     shown=[*promises.get('report_times',[]),
                            *([f"every {promises['report_seconds']//60} min"] if promises.get('report_seconds') else [])]
                     result['next_step']+=' '+msg('preparations.report_promises_carried',promises=', '.join(shown))
+                if versioned.get('report_interval_not_carried'):
+                    result['next_step']+=' '+msg('preparations.report_interval_not_carried',
+                                                  minutes=versioned['report_interval_not_carried'])
             if scheduled and not planning:
                 # #1482: what else still runs, so the reply says what was stopped and what was not from Still's rows,
                 # not from what the worker assumed it replaced.

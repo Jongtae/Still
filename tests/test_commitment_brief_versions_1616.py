@@ -273,3 +273,65 @@ def test_a_clock_time_promise_carries_when_the_interval_cannot(case):
         'report_times': [evening]}
     owed = c.clock[0] + 4 * 3600
     assert prep.window_report_reason({**revised, 'due_at': owed}, owed) == prep.REASON_PROMISED_REPORT
+    # The interval that could not carry is said, never dropped silently.
+    assert result['replaced']['report_interval_not_carried'] == 60
+    assert msg('preparations.report_interval_not_carried', minutes=60) in result['next_step']
+
+
+def _row(created, *, every=300, times=None, seconds=None, delivery=prep.DELIVERY_WHEN_NEEDED,
+         recurrence=prep.RECURRENCE_WINDOW, last=None, **extra):
+    terms = {**({'report_times': times} if times else {}), **({'report_seconds': seconds} if seconds else {}), **extra}
+    return {'created_at': created, 'rule_start': created + 120, 'every_seconds': every, 'recurrence': recurrence,
+            'delivery_mode': delivery, 'last_report_at': last, 'window_terms': json.dumps(terms, sort_keys=True) if terms else None}
+
+
+EVENING, NOON = ['18:00'], ['12:00']
+#: (case, earlier row, revising row, expected carried terms or None for "nothing changes")
+CARRY_CASES = [
+    ('times, silent', _row(100, times=EVENING), _row(200),
+     {'report_times': EVENING, 'promises_from': 100}),
+    ('interval, silent, same cadence', _row(100, seconds=3600), _row(200),
+     {'report_seconds': 3600, 'report_from': 220}),
+    ('interval, silent, cadence that fits', _row(100, seconds=3600), _row(200, every=600),
+     {'report_seconds': 3600, 'report_from': 220}),
+    ('interval, silent, cadence that does not fit', _row(100, seconds=3600), _row(200, every=420), None),
+    ('both, silent, same cadence', _row(100, times=EVENING, seconds=3600), _row(200),
+     {'report_times': EVENING, 'report_seconds': 3600, 'promises_from': 100, 'report_from': 220}),
+    ('both, silent, cadence that does not fit', _row(100, times=EVENING, seconds=3600), _row(200, every=420),
+     {'report_times': EVENING, 'promises_from': 100}),
+    ('times, stated differently', _row(100, times=EVENING), _row(200, times=NOON), None),
+    ('interval, stated differently', _row(100, seconds=3600), _row(200, seconds=1800), None),
+    ('both, times stated the same, interval differently', _row(100, times=EVENING, seconds=3600),
+     _row(200, times=EVENING, seconds=1800),
+     {'report_times': EVENING, 'report_seconds': 1800, 'promises_from': 100}),
+    ('both, interval stated the same, times differently', _row(100, times=EVENING, seconds=3600),
+     _row(200, times=NOON, seconds=3600),
+     {'report_times': NOON, 'report_seconds': 3600, 'report_from': 220}),
+    ('undo: the earlier row back, same promises', _row(300, times=EVENING, seconds=3600, promises_from=100, report_from=220),
+     _row(100, times=EVENING, seconds=3600),   # its own creation is already the boundary: no promises_from
+     {'report_times': EVENING, 'report_seconds': 3600, 'report_from': 220}),
+    ('an earlier anchor is kept through a chain', _row(300, seconds=3600, report_from=220), _row(400),
+     {'report_seconds': 3600, 'report_from': 220}),
+    ('no promise before', _row(100), _row(200), None),
+    ('revision reports every run', _row(100, times=EVENING), _row(200, delivery=prep.DELIVERY_ALWAYS), None),
+    ('revision is not a watch', _row(100, times=EVENING), _row(200, recurrence='daily'), None),
+    ('earlier is not a watch', _row(100, times=EVENING, recurrence='daily'), _row(200), None),
+]
+
+
+@pytest.mark.parametrize('name,earlier,revising,expected', CARRY_CASES, ids=[case[0] for case in CARRY_CASES])
+def test_carried_promises_every_combination(name, earlier, revising, expected):
+    updates = prep.carried_promises(earlier, revising)
+    if expected is None:
+        assert 'window_terms' not in updates
+    else:
+        assert json.loads(updates.get('window_terms') or revising['window_terms']) == expected
+
+
+@pytest.mark.parametrize('earlier_last,revising_last,expected', [(50, None, 50), (50, 80, None), (90, 80, 90), (None, None, None)])
+def test_a_carried_promise_keeps_the_last_sent_report(earlier_last, revising_last, expected):
+    updates = prep.carried_promises(_row(100, times=EVENING, last=earlier_last), _row(200, last=revising_last))
+    assert updates.get('last_report_at') == expected
+    # A replaced (differently stated) promise inherits no sent time either.
+    assert 'last_report_at' not in prep.carried_promises(_row(100, times=EVENING, last=earlier_last),
+                                                          _row(200, times=NOON, last=revising_last))
