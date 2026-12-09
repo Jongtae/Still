@@ -91,7 +91,8 @@ def conversation_block(exchanges, budget=OWNER_WORDS_BYTES):
     import json
     lines=[OWNER_WORDS_HEADING]
     used=len(lines[0].encode())
-    for exchange in exchanges:
+    # At most three exchanges, as before #1754: a judgment's own observations keep their room.
+    for exchange in exchanges[:3]:
         exchange={**exchange,'turns':[clipped_turn(turn) for turn in exchange.get('turns') or ()]}
         line='[exchange] '+json.dumps(exchange,ensure_ascii=False,separators=(',',':'))
         if used+len(line.encode())+1>budget:break
@@ -140,8 +141,8 @@ def recalled_tool_exchanges(store, work_id):
     for ref in refs:
         unique.setdefault(tuple(ref['message_ids']),ref)
     rows=[]
-    from .quickstart_store import CONVERSATION_WORK_EXCHANGES
-    for ref in list(unique.values())[:CONVERSATION_WORK_EXCHANGES]:
+    # Reopened for a bounded render (``conversation_block`` shows three); the audit refs list every read.
+    for ref in list(unique.values())[:3]:
         # #1754: a tool read may be a Still-started Work's exchange; reopened turns are short.
         found=store.search_conversation('',message_ids=ref['message_ids'],limit=1,reader=work_id,sources='all',
                                         turn_chars=OWNER_WORDS_LINE_CHARS)

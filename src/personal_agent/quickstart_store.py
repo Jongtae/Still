@@ -99,7 +99,7 @@ CONVERSATION_LIMIT_MAX=10
 CONVERSATION_TURN_CHARS=1200
 CONVERSATION_WORK_TURN_CHARS=4000
 CONVERSATION_CALL_BYTES=24000
-CONVERSATION_SCAN_ROWS=3000
+CONVERSATION_SCAN_ROWS=10000
 CONVERSATION_REOPEN_IDS=60
 #: #1754: the exchanges and characters one Work may read through ``search_conversation`` in total.
 CONVERSATION_WORK_EXCHANGES=40
@@ -2253,9 +2253,11 @@ class QuickStore:
         request turn of a Still-started Work is ``still-written`` (a brief Still wrote, never the owner's
         words).  A query matches substrings (``instr``, so Korean words match inside longer words; the same
         Hangul prefix variants) and ranks by how many query terms a turn holds, then recency, or by
-        ``order`` 'newest'/'oldest'; an empty query with ``after``/``before`` lists that window.  Dates are
-        message times.  ``offset`` pages over Works.  Turns are clipped to ``turn_chars`` (marked
-        ``truncated``) instead of dropped.  A substring scan over this single owner's log is milliseconds
+        ``order`` 'newest'/'oldest' (the newest 10,000 matching rows are ranked; 'oldest' starts from the first);
+        an empty query with ``after``/``before`` lists that window.  Case folds for ASCII only (SQLite
+        ``lower``).  Dates are message times.  ``offset`` pages over Works.  Turns are clipped to
+        ``turn_chars`` (marked ``truncated``) instead of dropped; a read past the payload bound keeps the
+        request turn and the newest turns (``earlier_turns_omitted``).  A substring scan over this single owner's log is milliseconds
         at its size, so no second full-text index (and no index copy of retired text) is added.
 
         Both: only adjacent turns of one Work per exchange; a query excludes the recent window every
@@ -2355,7 +2357,7 @@ class QuickStore:
                 seen.add(hit['job_id'])
                 if work_id is not None:
                     if wide:
-                        rows=db.execute(f"SELECT {columns} FROM messages m JOIN jobs j ON j.id=m.job_id WHERE m.job_id=? AND m.role IN ('user','assistant') AND m.id NOT IN ({FORGOTTEN_MESSAGE_IDS}) AND {before_row} ORDER BY m.id LIMIT ?",(hit['job_id'],upto,upto,CONVERSATION_REOPEN_IDS)).fetchall()
+                        rows=db.execute(f"SELECT {columns} FROM messages m JOIN jobs j ON j.id=m.job_id WHERE m.job_id=? AND m.role IN ('user','assistant') AND m.id NOT IN ({FORGOTTEN_MESSAGE_IDS}) AND {before_row} ORDER BY m.id",(hit['job_id'],upto,upto)).fetchall()
                     else:
                         rows=db.execute(f"SELECT {columns} FROM messages m JOIN jobs j ON j.id=m.job_id WHERE m.job_id=? AND m.role IN ('user','assistant') AND m.id NOT IN ({FORGOTTEN_MESSAGE_IDS}) AND {before_row} ORDER BY ABS(m.id-?),m.id LIMIT 3",(hit['job_id'],upto,upto,hit['id'])).fetchall()
                 elif message_ids is not None:
@@ -2372,7 +2374,7 @@ class QuickStore:
                 if offset and skipped<offset:
                     skipped+=1;continue
                 source='still_started' if (row_value(hit,'request_key') or '').startswith(STILL_STARTED_PREFIX) else 'owner_request'
-                turns=[];owner_contents=set();turn_bytes=0;more=False
+                turns=[];owner_contents=set()
                 for row in rows:
                     # Continuations repeat the request for history(through=work).
                     # In recall only, retain its earliest selected row, before
@@ -2381,7 +2383,8 @@ class QuickStore:
                         if row['content'] in owner_contents:continue
                         owner_contents.add(row['content'])
                     full=' '.join(redact_known_secrets(self,row['content'] or '').split())
-                    projection=row_value(row,'delivery_projection') if row['role']=='assistant' else None
+                    # #1754: a log read tells a preview projection from a delivered reply; the injected recall is unchanged.
+                    projection=row_value(row,'delivery_projection') if wide and row['role']=='assistant' else None
                     turn={'id':row['id'],'work_id':row['job_id'],'role':row['role'],
                           'created':row['work_created'] if row['role']=='user' else row['created'],
                           'source_at':row['source_at'] if row['role']=='user' else None,
@@ -2390,10 +2393,18 @@ class QuickStore:
                           'kind':'model-stated' if row['role']=='assistant' else 'still-written' if source=='still_started' else 'owner-stated',
                           'content':full[:turn_chars]}
                     if len(full)>turn_chars:turn.update(truncated=True,chars=len(full))
-                    size=len(json.dumps(turn,ensure_ascii=False).encode())
-                    if wide and turns and turn_bytes+size>call_bytes:
-                        more=True;break
-                    turns.append(turn);turn_bytes+=size
+                    turns.append(turn)
+                omitted=0
+                if wide and len(json.dumps(turns,ensure_ascii=False).encode())>call_bytes:
+                    # #1754: keep the first turn (the request) and the newest turns, so the latest state of a
+                    # long Work is what is read; the earlier turns left out are counted.
+                    kept=[];size=len(json.dumps(turns[0],ensure_ascii=False).encode())
+                    for turn in reversed(turns[1:]):
+                        size+=len(json.dumps(turn,ensure_ascii=False).encode())
+                        if size>call_bytes:break
+                        kept.append(turn)
+                    omitted=len(turns)-1-len(kept)
+                    turns=[turns[0],*reversed(kept)]
                 exchange={'matched_id':hit['id'],'work_id':hit['job_id'],'turns':turns}
                 if wide:
                     exchange['source']=source
@@ -2404,7 +2415,7 @@ class QuickStore:
                             found=preparation_lineage(db,prep) if prep else None
                             lineage[hit['job_id']]=(dict(found).get('created_from') if found is not None else None)
                         if lineage[hit['job_id']]:exchange['started_from']=str(lineage[hit['job_id']])[:80]
-                    if more:exchange['more_turns']=True
+                    if omitted:exchange['earlier_turns_omitted']=omitted
                 size=len(json.dumps(exchange,ensure_ascii=False).encode())
                 if used+size>call_bytes and (result or not wide):break
                 result.append(exchange);used+=size

@@ -4387,7 +4387,7 @@ class Capabilities:
   # CONN-API: ``() -> {name: slot}`` of Still-held connections usable through api_request.
   self.connections=connections
   self._api_lock=threading.Lock();self._context_lock=threading.Lock()
-  self._conversation_lock=threading.Lock();self._conversation_refs=[];self._conversation_chars=0
+  self._conversation_lock=threading.Lock();self._conversation_refs=[];self._conversation_chars=None
   self._read_local=threading.local()
   # #606 T1: shared with a delegated specialist, spent in `execute`.
   # Without an injected budget (the MCP bridge process) the durable Stop
@@ -5932,6 +5932,11 @@ class Capabilities:
     sent.extend(ref for item in self.evidence if item.get('tool')==name for ref in conversation_refs(item.get('result',{}).get('exchanges') or []))
     # #1754: a finite total per Work, in exchanges and in characters read.
     remaining=max(0,CONVERSATION_WORK_EXCHANGES-len({tuple(ref['message_ids']) for ref in sent}))
+    if self._conversation_chars is None:
+     # A resumed attempt or another Capabilities of this Work continues the characters already read.
+     self._conversation_chars=sum(int(((event.get('trace') or {}).get('evidence') or {}).get('read_chars') or 0)
+                                  for event in self.store.task_events(self.job_id) if event.get('status')=='succeeded'
+                                  and ((event.get('trace') or {}).get('host_action') or event.get('tool'))==name)
     if self._conversation_chars>=CONVERSATION_WORK_CHARS:remaining=0
     try:
      limit=args.get('limit',5)
@@ -5947,7 +5952,8 @@ class Capabilities:
     except ValueError as exc:raise ToolError(str(exc),'invalid_arguments',**ran_field(exc)) from None
     result={'exchanges':rows if remaining else [],'budget_exhausted':not remaining,
             'label':"earlier exchanges; may or may not be relevant; owner-stated turns are the owner's words, still-written turns are briefs Still wrote, model-stated turns are not facts or commitments"}
-    if remaining and args.get('work_id') is None and len(rows)>=min(limit,remaining) and isinstance(offset,int):
+    if remaining and args.get('work_id') is None and rows and isinstance(offset,int):
+     # Rows may stop at the payload bound before ``limit``; offer the next page whenever this one had rows.
      result['next_offset']=offset+len(rows)
     work_id=args.get('work_id')
     if work_id is not None:
@@ -5968,7 +5974,8 @@ class Capabilities:
       self.store.inherit_outside_content(self.job_id,(page['work_id'] for page in pages),name)
     self.store.inherit_outside_content(self.job_id, (row['work_id'] for row in result['exchanges']), name)
     self._conversation_refs.extend(conversation_refs(result['exchanges']))
-    self._conversation_chars+=len(json.dumps(result['exchanges'],ensure_ascii=False))
+    result['read_chars']=len(json.dumps(result['exchanges'],ensure_ascii=False))
+    self._conversation_chars+=result['read_chars']
     # Delegation can copy this in-memory evidence into the specialist's brief: short turns, the same refs.
     self.evidence.append({'tool':name,'result':{**{key:value for key,value in result.items() if key not in ('read_results','read_pages')},
                                                 'exchanges':clipped_exchanges(result['exchanges'])}})
@@ -6672,6 +6679,7 @@ def _evidence_detail(name,result):
   from .memory_service import conversation_refs
   refs=conversation_refs(result.get('exchanges') or [])
   return {'exchange_count':len(refs),'exchange_refs':refs,'budget_exhausted':bool(result.get('budget_exhausted')),
+          'read_chars':int(result.get('read_chars') or 0),
           'read_result_work_ids':result.get('read_result_work_ids') or [],
           'read_result_count':result.get('read_result_count') or 0,
           'read_page_refs':[{'work_id':page['work_id'],'url':str(page['url'])[:200],

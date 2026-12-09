@@ -167,3 +167,58 @@ class LogSearch(audit_helpers._ServiceBase):
         from personal_agent.bounded_execution import STRICT_PROFILE, profile_actions
         self.assertNotIn('search_conversation', READ_TOOLS)
         self.assertNotIn('search_conversation', profile_actions(STRICT_PROFILE))
+
+    def test_full_work_read_keeps_the_request_and_the_newest_turns(self):
+        work = self.work('장전 점검 요청', '1차 보고 ' + '가' * 4000, request_key='preparation:long2:s')
+        with self.store.db() as db:
+            db.executemany('INSERT INTO messages(role,content,channel,created,job_id) VALUES (?,?,?,?,?)',
+                           [('assistant', f'{i + 2}차 보고 ' + '나' * 4000, 'telegram', 20 + i, work) for i in range(6)])
+            newest = db.execute("SELECT MAX(id) AS id FROM messages WHERE job_id=?", (work,)).fetchone()['id']
+        [exchange] = self.search(work_id=work)['exchanges']
+        self.assertEqual(exchange['turns'][0]['kind'], 'still-written')
+        self.assertEqual(exchange['turns'][-1]['id'], newest)
+        self.assertGreater(exchange['earlier_turns_omitted'], 0)
+        self.assertEqual(len(exchange['turns']) + exchange['earlier_turns_omitted'], 8)
+        self.assertLessEqual(len(json.dumps(exchange['turns'], ensure_ascii=False).encode()), 24000)
+
+    def test_next_offset_is_offered_when_the_payload_bound_stops_a_page_early(self):
+        for i in range(6):
+            self.work(f'장전 {i} ' + '다' * 1500, '라' * 1500, request_key=f'preparation:b{i}:s', created=10 + i)
+        self.age()
+        caps = self.caps()
+        page = caps.execute('search_conversation', {'query': '장전', 'limit': 10})
+        self.assertLess(len(page['exchanges']), 6)
+        self.assertEqual(page['next_offset'], len(page['exchanges']))
+
+    def test_judgment_renders_at_most_three_exchanges(self):
+        from personal_agent.memory_service import conversation_block, conversation_block_refs
+        for i in range(5):
+            self.work(f'회고 {i}', '답', request_key=f'preparation:j{i}:s', created=10 + i)
+        self.age()
+        rows = self.search('회고', limit=5)
+        self.assertEqual(len(rows), 5)
+        self.assertEqual(len(conversation_block_refs(conversation_block(rows, budget=9000))), 3)
+
+    def test_character_budget_continues_after_a_restart(self):
+        from personal_agent import agent_runtime
+        self.work('장전 기록', '보고', request_key='preparation:c:s')
+        self.age()
+        caps = self.caps()
+        result = caps.execute('search_conversation', {'query': '장전'})
+        self.assertGreater(result['read_chars'], 0)
+        with self.store.db() as db:
+            db.execute('INSERT INTO tool_events(job_id,tool,status,detail,created) VALUES (?,?,?,?,?)',
+                       (caps.job_id, 'search_conversation', 'succeeded', json.dumps({
+                           'host_action': 'search_conversation',
+                           'evidence': agent_runtime.evidence_summary('search_conversation', result)}), 1))
+        restarted = Capabilities(self.store, None, {}, '', caps.job_id, lambda *args: None)
+        with mock.patch('personal_agent.quickstart_store.CONVERSATION_WORK_CHARS', result['read_chars']):
+            self.assertTrue(restarted.execute('search_conversation', {'query': '장전'})['budget_exhausted'])
+
+    def test_injected_recall_keeps_the_work_delivery_for_a_preview_row(self):
+        owner = self.exchange('미리 보기 질문', '계획 미리 보기', delivery='sent')
+        with self.store.db() as db:
+            db.execute("UPDATE messages SET delivery_projection='preview' WHERE job_id=? AND role='assistant'", (owner,))
+        self.age()
+        [row] = self.store.owner_words('미리')
+        self.assertEqual((row['turns'][1]['delivered'], row['turns'][1]['delivery']), (True, 'sent'))
