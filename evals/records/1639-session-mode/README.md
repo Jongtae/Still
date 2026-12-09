@@ -497,3 +497,67 @@ reported but no longer decides; it covers a Work's planning, evaluation and deli
 
 **Fix in the summariser (no rule change):** `main_5` read only `-part` files when parts existed and skipped the
 cell's own file; it now reads the cell file first, then parts, and counts the first 3 completed runs per scenario.
+
+## Round 5 resumed results
+
+Evidence class: **sandbox** (real Codex subscription worker `gpt-6.2-sol` medium, CLI transport, synthetic scenarios,
+fake Telegram, real clock). Code `1848fb41` (spike merged with main `2a891b52`), both arms. Numbers:
+[results-r5.json](results-r5.json) (`summarize.py --round 5`), counts only. Cells ran 2026-12-09 18:15-21:00 KST, 0 run
+errors. The current arm's main cell recorded 2 of 3 `session-guard-stop` runs (the third left no record, no error);
+one completion run (`current-codex-r5-part2`, same code) supplied it. Codex worker turns: 344 (cap 350); no
+usage limit was hit.
+
+### Pooled watch (meter, queue, garden; 9 runs per arm) — rules 1-4
+
+| Measure | current | session | change |
+|---|---|---|---|
+| uncached input / wake | 20,893 | 10,529 | **-49.6 %** (rule 1 needs -40 %: pass) |
+| total input / wake | 119,483 | 99,001 | -17 % |
+| cached share | 0.814 | 0.896 | |
+| sessions started per run | - | 1.11 | (rule 2 needs <= 1.5: pass) |
+| rows created | 2.67 | 1.56 | -42 % (not above current: pass; 4b's -50 % rule, reported only: miss) |
+| wakes | 7.11 | 6.67 | |
+| deliveries | 6.56 | 4.44 | **-32 %** (rule 3: **fail**) |
+| promised report | 0.89 | 0.89 | equal |
+| alert after the condition held | 1.00 | 0.78 | **lower** (rule 3: **fail**) |
+| steer applied | 0.78 | 0.78 | equal (rule 4: pass) |
+
+Per scenario (3 runs each), current -> session: meter uncached -46 %, deliveries 5.33 -> 4.67, alert 1.00 -> 1.00,
+steer 0.67 -> 1.00; queue uncached -77 %, deliveries 8.00 -> 4.00, alert 1.00 -> 0.67; garden uncached -19 %,
+deliveries 6.33 -> 4.67, alert 1.00 -> 0.67, steer 1.00 -> 0.67. Session events (9 watch runs): started 16, resumed
+51, steered 7, rotated 6, busy 2, resume_failed 0, cold_fallback 0, session_error 0.
+
+### Guards (rule 5) and follow-up scenarios (rule 6)
+
+- Guards: session arm one-off 3/3, stop 3/3 (pass). Current arm one-off 3/3, stop **2/3**: the completion run
+  started a wake after the owner's stop (rule 5 reads the session arm only; reported because it is the product path).
+- **Turn-level overlap (the resumed measure):** `max_concurrent_session_turns` was **1 in every session run** (the
+  lock held), where the Work-level span gave 2-3 in the same runs. The overlap part of rule 6 passes.
+- `session-watch-overrun` (1-minute checks): **fail**. In all 3 session runs the setup Work scheduled nothing (0 rows,
+  0 wakes; promised report, alert and cadence ratio 0), against current rows 1.00, cadence ratio 0.28, promised report
+  0.33, alert 0.33. The setup turn is an owner-typed Work that session mode does not touch, so this is most likely
+  run-to-run variance in how the AI answered a 1-minute request, not a session effect; it was not isolated (sandboxes
+  are not kept). It still decides rule 6 as pre-registered.
+- `session-watch-recadence`: rows 9.00 vs 9.00, cadence applied 0.00 vs 0.33, steer 0.33 vs 0.67, alert 0.67 vs 1.00,
+  but **1 run after the end** in one session run (rule 6 needs 0: **fail**); 22 session starts in 3 runs, 7 of them
+  rotations (a restated cadence still often started a new session).
+
+### Verdict (pre-registered round 5 rule, codex)
+
+**Rejected.** Rules 1, 2, 4 and 5 pass; rule 3 (deliveries -32 %, alert 0.78 vs 1.00) and rule 6 (overrun setup, one
+run after the end on recadence) fail. Claude Code: not run (Amendment 1).
+
+What the data says:
+- On main with #1704/#1616 the current arm still made 2.67 rows per watch run (interim 2.17, 4b 2.33): in these
+  synthetic watches a method change is still answered with a replacement row, now carrying a brief version. Session
+  mode still saved about half the uncached input per wake (interim -64 %, now -50 %), but the total input saving is
+  only -17 % because the cached share was already 0.81.
+- The outward result is lower again: fewer deliveries and a missed alert in 2 of 9 watch runs (queue, garden), the
+  same kind of loss that rejected rounds 4 and 4b. Three rounds now show the saving coming with some lost deliveries.
+- The turn lock and the line/chain key work as designed (1 session turn at a time, about 1 session per watch run);
+  those are not where the loss comes from.
+
+**Recommendation: close #1639 as rejected; do not adopt session mode.** The benefit is input-token cost only (cached
+share 0.81 -> 0.90), the cost is owner-facing results, and the row duplication #1639 was partly motivated by is now
+owned by #1616/#1704 under #1619 rather than by a session design. Reopening would need a design that first explains
+the lost deliveries in a resumed session (round 4's cause stays unisolated), not another rerun.
