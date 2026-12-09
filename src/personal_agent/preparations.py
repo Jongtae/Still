@@ -2515,18 +2515,19 @@ class Preparations:
                     and replaces is None and origin is None):
                 # #1710: in a later owner-typed Work (``reconcile``), a row with the same root, line and schedule
                 # shape as an active derived row of that root revises it (Kubernetes reconcile): same kind,
-                # recurrence rule (a window by its cadence) and check shape (a check by its hosts).  The same
+                # recurrence rule and check shape (a check by its hosts).  #1753: a window's cadence is not part
+                # of the shape: a changed or restated cadence is a revision of the same work, not a second row.  The same
                 # Work can set up several rows, a running row cannot replace itself by scheduling, and the row
                 # the owner accepted (the root's source) is the command itself, never derived work.
                 candidates = db.execute(
                     'SELECT * FROM preparations WHERE root_id=? AND line_id=? AND kind=? AND origin IS NULL '
-                    'AND state IN (?,?,?) AND recurrence IS ? AND every_seconds IS ? AND (check_spec IS NULL)=? '
+                    'AND state IN (?,?,?) AND recurrence IS ? AND (check_spec IS NULL)=? '
                     "AND json_extract(check_spec,'$.arguments.hosts') IS json_extract(?,'$.arguments.hosts') "
                     'AND created_from IS NOT ? AND (state!=? OR last_run_job_id IS NOT ?) '
                     'AND id IS NOT (SELECT source_row FROM owner_roots WHERE id=?) '
                     'ORDER BY created_at, rowid',
                     (row['root_id'], line_id, kind, STATE_SCHEDULED, STATE_PAUSED, STATE_RUNNING, recurrence,
-                     every_seconds, check_spec is None, check_spec, created_from, STATE_RUNNING, created_from,
+                     check_spec is None, check_spec, created_from, STATE_RUNNING, created_from,
                      row['root_id'])).fetchall()
                 if len(candidates) > 1:
                     # Several rows of this shape (say a stop-loss and a take-profit watch): which one this work
@@ -2561,15 +2562,17 @@ class Preparations:
                 row.update(check_spec=check_spec, check_next_at=min(due_at, until_at))
             db.execute(f"INSERT INTO preparations({','.join(row)}) VALUES ({','.join('?' * len(row))})", tuple(row.values()))
             if revision is not None:
-                target = revision['id']
-                stopped = self.cancel(target, db=db, successor=row['id'])
+                # #1753: the revision continues the target's id; the earlier version is kept under a new one.
+                earlier = self.take_place(db, revision['id'], row['id'])
+                live, target = (revision['id'], earlier) if earlier else (row['id'], revision['id'])
+                stopped = self.cancel(target, db=db, successor=live)
                 db.execute('INSERT INTO tool_events(job_id,tool,status,detail,created) VALUES (?,?,?,?,?)',
-                           (row['id'], 'preparation_lineage', 'replaced',
+                           (live, 'preparation_lineage', 'replaced',
                             json.dumps({'replaces': target, 'reconciled': True}), now))
-                version = self.revised(db, revision, row['id'], work_id=created_from)
-                row.update(dict(db.execute('SELECT * FROM preparations WHERE id=?', (row['id'],)).fetchone()))
+                version = self.revised(db, {**revision, 'id': target}, live, work_id=created_from)
+                row.update(dict(db.execute('SELECT * FROM preparations WHERE id=?', (live,)).fetchone()))
                 row['revised'] = {'preparation_id': target, 'title': owner_title(stopped), 'state': stopped['state'],
-                                  **version}
+                                  'in_place': bool(earlier), **version}
             if resume_offer:
                 # Keep the day cap even if the owner deletes the row. The same receipt binds the brief
                 # version so a later owner stop or correction cannot be undone by an older offer.
@@ -2584,6 +2587,35 @@ class Preparations:
             if line_id and origin != ORIGIN_LINE_ACCOUNT and state == STATE_SCHEDULED:
                 self.revive_line_account(line_id, created_from=created_from, db=db)
             return row
+
+    @staticmethod
+    def take_place(db, target_id, following_id):
+        """#1753: the revision ``following_id`` continues ``target_id`` under the target's own id.
+
+        Inside the revision's transaction, after the revision row was inserted and every authority decision was
+        made: the earlier version moves to a new id (it is then cancelled and kept for the owner's undo, as
+        #1616's revised-away row) and the revision takes the target's id, so the commitment keeps one id, its
+        run history and the references to it (Kubernetes rolls a Deployment in place and keeps the earlier
+        template as a revision).  An owner root and a saved brief version follow the row content they belong to.  Nothing else changes:
+        root, standing end and acceptance are what the caller already set on each row.  A running target is not
+        moved (its run settles on its own row), and then None is returned and the caller replaces it as before.
+        Returns the earlier version's new id.
+        """
+        target = db.execute('SELECT state FROM preparations WHERE id=?', (target_id,)).fetchone()
+        if (target is None or target['state'] not in (STATE_SCHEDULED, STATE_PAUSED) or target_id == following_id
+                or db.execute('SELECT 1 FROM preparations WHERE id=?', (following_id,)).fetchone() is None):
+            return None
+        earlier = uuid.uuid4().hex[:16]
+        db.execute('UPDATE preparations SET id=? WHERE id=?', (earlier, target_id))
+        db.execute('UPDATE preparations SET id=? WHERE id=?', (target_id, following_id))
+        db.execute('UPDATE owner_roots SET source_row=CASE source_row WHEN ? THEN ? ELSE ? END WHERE source_row IN (?,?)',
+                   (target_id, earlier, target_id, target_id, following_id))
+        # The brief versions saved for the earlier content name the row that now holds it (#1616 undo reads them).
+        from .procedures import COMMITMENT_PREFIX
+        db.execute("UPDATE procedure_versions SET stats_json=json_set(stats_json,'$.preparation_id',?) "
+                   "WHERE slot LIKE ? AND json_extract(stats_json,'$.preparation_id')=?",
+                   (earlier, COMMITMENT_PREFIX + '%', target_id))
+        return earlier
 
     def revised(self, db, previous, following_id, *, work_id, change='revised'):
         """#1616: ``following_id`` took the place of ``previous`` (a revision of the same commitment).

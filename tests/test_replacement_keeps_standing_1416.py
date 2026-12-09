@@ -9,6 +9,7 @@ from personal_agent import agent_runtime as runtime, preparations as prep
 from test_condition_check_orders_1194 import switch
 from test_condition_checks_972 import case, current  # noqa: F401
 from test_continuous_line_1218 import at, open_line, owner, schedule, start
+from test_owner_root_delegation_1704 import earlier_version
 from test_preparations import engine
 
 WINDOW = {'every_minutes': '5'}
@@ -45,7 +46,7 @@ def test_owner_typed_replacement_keeps_the_standing_and_its_end(case, accepted_b
     old = entrusted(c, open_line(c), accepted_by=accepted_by, standing_end=end)
     new = replace(c, review(c), old, **WINDOW, until=at(c.clock[0] + 900))
     assert (new['accepted_by'], new['standing_end']) == (accepted_by, end)
-    assert current(c, old)['state'] == prep.STATE_CANCELLED
+    assert new['id'] == old['id'] and earlier_version(c, new)['state'] == prep.STATE_CANCELLED   # #1753: in place
     assert may_pay(c, new)
 
 
@@ -66,7 +67,7 @@ def test_a_replacement_that_would_outlive_the_replaced_row_stands_only_until_its
     cap = old['until_at'] + prep.run_seconds()
     new = replace(c, review(c), old, **WINDOW, until=at(old['until_at'] + 3600))
     assert (new['accepted_by'], new['standing_end'], new['root_id']) == (prep.ACCEPTED_OWNER_BUTTON, cap, old['root_id'])
-    assert current(c, old)['state'] == prep.STATE_CANCELLED
+    assert new['id'] == old['id'] and earlier_version(c, new)['state'] == prep.STATE_CANCELLED   # #1753: in place
     assert may_pay(c, new)
     c.clock[0] = cap
     assert c.service.row_standing_refusal(current(c, new)) == 'payment_autonomy.standing_required'

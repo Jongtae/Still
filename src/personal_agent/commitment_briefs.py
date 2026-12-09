@@ -1,8 +1,10 @@
 """Brief versions of a standing commitment (#1616, under #1704's owner root and reconcile model).
 
 A commitment is the work one owner root carries out through a chain of preparation rows: when a later
-Work revises it (#1710 reconcile, or an explicit ``replaces``), a new row takes the old row's place and the
-old row is cancelled with the new one as its successor.  This module keeps the *brief* of each row in
+Work revises it (#1710 reconcile, or an explicit ``replaces``), the revision takes the live row's place and
+the earlier version is cancelled with the revision as its successor.  Since #1753 the revision keeps the
+live row's id and the earlier version moves to a new id (``Preparations.take_place``), with its versions; a
+running row is still replaced by a new one.  This module keeps the *brief* of each row in
 that chain as versions in the existing ``procedure_versions`` store, under the reserved slot prefix
 ``commitment:`` (``procedures.COMMITMENT_PREFIX``), so the earlier brief is kept and the owner's undo
 (``Preparations.restore`` of the revised-away row) puts it back exactly.

@@ -568,17 +568,23 @@ class PreparationsService:
                         current_target=dict(db.execute('SELECT * FROM preparations WHERE id=?',(replaces,)).fetchone())
                         if asked:
                             checks.clear_line_plans(service.store,db,line_id)
+                        # #1753: a revision this call just inserted continues the replaced row's id; the earlier
+                        # version is kept under a new id (an earlier proposal this call accepted is its own row).
+                        earlier=None if already else service.preparations.take_place(db,replaces,row['id'])
+                        live,target=(replaces,earlier) if earlier else (row['id'],replaces)
                         # #1704: a replacement that took the replaced row's root takes over its acceptance too.
-                        stopped=service.preparations.cancel(replaces,db=db,successor=(
-                            row['id'] if row.get('root_id') and row['root_id']==current.get('root_id') else None))
+                        stopped=service.preparations.cancel(target,db=db,successor=(
+                            live if row.get('root_id') and row['root_id']==current.get('root_id') else None))
+                        if earlier:
+                            row={**row,'id':live}
                         if stopped['changed']:
                             # Keep the dispatch lineage even if either row is later deleted.
                             db.execute('INSERT INTO tool_events(job_id,tool,status,detail,created) VALUES (?,?,?,?,?)',
-                                       (row['id'],'preparation_lineage','replaced',json.dumps({'replaces':replaces}),now))
+                                       (live,'preparation_lineage','replaced',json.dumps({'replaces':target}),now))
                             # #1616: the replacement is the commitment's next brief version; its promises carry over.
-                            version=service.preparations.revised(db,current_target,row['id'],work_id=job['id'])
-                            row={**row,**dict(db.execute('SELECT * FROM preparations WHERE id=?',(row['id'],)).fetchone()),
-                                 'brief_versions':version}
+                            version=service.preparations.revised(db,{**current_target,'id':target},live,work_id=job['id'])
+                            row={**row,**dict(db.execute('SELECT * FROM preparations WHERE id=?',(live,)).fetchone()),
+                                 'brief_versions':{**version,'in_place':bool(earlier)}}
                     if keep_today and row['state']==prep.STATE_SCHEDULED and row['accepted_by'] in prep.OWNER_ACCEPTED:
                         self.today_notice(job,row,db)
             except prep.PreparationRefusal as exc:
@@ -619,15 +625,20 @@ class PreparationsService:
             if stopped:
                 self.withdraw_cancelled_location(stopped)
                 LOG.info('preparation replaced id=%s by=%s work=%s changed=%s',replaces,row['id'],job['id'],stopped['changed'])
-                result['replaced']={'preparation_id':replaces,'title':prep.owner_title(stopped),'state':stopped['state'],
+                result['replaced']={'preparation_id':stopped['id'],'title':prep.owner_title(stopped),'state':stopped['state'],
                                     **(row.get('brief_versions') or {})}
-                result['next_step']+=' '+msg('preparations.replaced_stops',id=replaces,title=prep.owner_title(stopped))
+                # #1753: said as what happened: the same reservation changed in place, or a new one in its place.
+                result['next_step']+=' '+(msg('preparations.revised_in_place',id=row['id'],title=prep.owner_title(row))
+                                          if result['replaced'].get('in_place') else
+                                          msg('preparations.replaced_stops',id=replaces,title=prep.owner_title(stopped)))
             revised=row.get('revised')
             if revised:
                 # As for an explicit replacement: a revised running row's waiting location request is withdrawn.
                 self.withdraw_cancelled_location(service.preparations.get(revised['preparation_id']) or {'state':None})
                 result['revised']=revised
-                result['next_step']+=' '+msg('preparations.reconcile_revised',id=revised['preparation_id'],title=revised['title'])
+                result['next_step']+=' '+(msg('preparations.revised_in_place',id=row['id'],title=prep.owner_title(row))
+                                          if revised.get('in_place') else
+                                          msg('preparations.reconcile_revised',id=revised['preparation_id'],title=revised['title']))
             # #1616: the earlier brief is kept for an exact undo, and the earlier row's report promises carry over.
             versioned=revised or (result.get('replaced') if result.get('replaced',{}).get('brief_version') else None)
             if versioned:
