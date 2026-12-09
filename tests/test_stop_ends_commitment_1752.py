@@ -14,7 +14,7 @@ import pytest
 from personal_agent import owner_roots
 from personal_agent import preparations as prep
 from personal_agent.agent_runtime import ToolError
-from test_commitment_brief_versions_1616 import revise
+from test_commitment_brief_versions_1616 import earlier, revise
 from test_condition_check_orders_1194 import switch
 from test_condition_checks_972 import case, current  # noqa: F401 - fixture
 from test_owner_root_delegation_1704 import authorize, binding, delegate, run_of
@@ -62,9 +62,11 @@ def test_a_run_still_finishing_after_the_stop_places_no_effect(case):
 def test_a_stop_named_by_an_earlier_revision_ends_the_live_row(case):
     c = case
     line, first = commanded_line(c)
-    _result, second = revise(c, line, 'revise')
+    result, second = revise(c, line, 'revise')
+    # #1753: the revision keeps the live id; the earlier version is a cancelled row with an id of its own.
+    first = earlier(c, result)
     assert c.preps.get(first['id'])['state'] == prep.STATE_CANCELLED and active(c, line)[0]['id'] == second['id']
-    # The stop button on the setup message names the first row; the commitment goes on in the second.
+    # A stop that names the earlier version's id; the commitment goes on in the live row.
     stopped = c.service.cancel_preparation(first['id'])
     assert stopped['changed'] and set(stopped['stopped_rows']) == {second['id']}
     assert active(c, line) == [] and due_ids(c) == []
@@ -77,7 +79,8 @@ def test_a_stop_reaches_the_live_row_through_several_revisions_and_an_undo(case)
     c = case
     line, first = commanded_line(c)
     _result, second = revise(c, line, 'revise')
-    _result, third = revise(c, line, 'revise-again', goal='Check the order book twice, then the position')
+    result, third = revise(c, line, 'revise-again', goal='Check the order book twice, then the position')
+    second = earlier(c, result)   # #1753: the second version, archived under its own id
     assert [row['id'] for row in active(c, line)] == [third['id']]
     c.preps.restore(second['id'])             # the owner's undo brings the second back in place of the third
     assert [row['id'] for row in active(c, line)] == [second['id']]

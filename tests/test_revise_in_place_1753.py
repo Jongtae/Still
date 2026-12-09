@@ -184,3 +184,16 @@ def test_take_place_moves_nothing_it_should_not(case):
         assert prep.Preparations.take_place(db, first['id'], first['id']) is None
         db.rollback()
     assert current(c, first)['goal_text'] == first['goal_text']
+
+
+def test_the_setup_notices_stop_names_the_live_row_after_a_revision(case):
+    """With #1752's stop: the id on the first message is still the commitment's live row, and stopping it
+    ends the revised work directly."""
+    c = case
+    line, first = commanded_line(c)
+    c.clock[0] += 60
+    follow(c, owner(c, 'Check the order book first', 'revise'), line,
+           goal='Check the order book, then the position; sell on the stop-loss rule')
+    stopped = c.service.cancel_preparation(first['id'])
+    assert stopped['changed'] and set(stopped['stopped_rows']) == {first['id']}
+    assert active(c, line) == []
