@@ -423,6 +423,10 @@ def test_with_no_live_tip_a_restore_is_the_ordinary_one(case):
     restored = c.preps.restore(second['id'])
     assert 'revision_undone' not in restored
     assert [row['id'] for row in active(c, line)] == [second['id']]
+    # Codex P2 on #1747: B came back outside the newest lineage edges (A ↔ C); restoring A still stops it.
+    undone = c.preps.restore(first['id'])
+    assert undone['revision_undone']['preparation_id'] == second['id']
+    assert [row['id'] for row in active(c, line)] == [first['id']]
 
 
 def test_the_restore_preview_names_the_live_tip_and_a_newer_revision_makes_it_stale(case):

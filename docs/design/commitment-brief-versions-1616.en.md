@@ -61,8 +61,9 @@ the exact undo of that revision, in one transaction:
 Restoring the successor afterwards redoes the revision the same way. The chain never has two active rows. Before
 #1616, restoring a revised-away row brought it back alongside its successor.
 
-The successor is the commitment's live tip, not only the row that revised it directly (#1746). The lookup follows the
-newest lineage event naming each row until it reaches an active row, so restoring A after A → B → C stops C. Undo and
+The successor is the commitment's live tip, not only the row that revised it directly (#1746). The commitment is every
+row its lineage `replaced` events connect, in either direction (revisions, undos and redos), so restoring A after
+A → B → C stops C, and so does restoring A after an ordinary restore brought B back outside the newest edges. Undo and
 redo leave cycles in the lineage, so each row is visited once. When every row of the chain is stopped, the restore is
 the ordinary one and brings back only the row asked for.
 

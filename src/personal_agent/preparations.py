@@ -2578,24 +2578,28 @@ class Preparations:
         return result
 
     def revision_successor(self, db, row):
-        """#1616: the commitment's live row that revised ``row`` away, or None.
+        """#1616: the commitment's live row that a restore of ``row`` stops in its place, or None.
 
-        #1746: follows the newest lineage event naming each row until it reaches an active row, so a row
-        revised away two or more times back (A → B → C, B already stopped) names C, the live tip.  Undo and
-        redo leave cycles in the lineage, so each row is visited once.
+        #1746: the commitment is every row its ``preparation_lineage`` ``replaced`` events connect, in either
+        direction (revisions, undos and redos), so a row revised away two or more times back (A → B → C) names
+        the live C, and so does a row an ordinary restore brought back outside the newest edges (Codex P2 on
+        #1747).  Undo and redo leave cycles, so each row is visited once.
         """
-        seen = {row['id']}
-        while True:
-            found = db.execute("SELECT p.* FROM tool_events e JOIN preparations p ON p.id=e.job_id "
-                               "WHERE e.tool='preparation_lineage' AND e.status='replaced' "
-                               "AND json_extract(e.detail,'$.replaces')=? ORDER BY e.id DESC LIMIT 1",
-                               (row['id'],)).fetchone()
-            if found is None or found['id'] in seen:
-                return None
-            if found['state'] in ACTIVE_STATES:
-                return dict(found)
-            seen.add(found['id'])
-            row = found
+        seen, frontier = {row['id']}, [row['id']]
+        while frontier:
+            marks = ','.join('?' * len(frontier))
+            linked = db.execute("SELECT job_id, json_extract(detail,'$.replaces') FROM tool_events "
+                                f"WHERE tool='preparation_lineage' AND status='replaced' AND (job_id IN ({marks}) "
+                                f"OR json_extract(detail,'$.replaces') IN ({marks}))", (*frontier, *frontier)).fetchall()
+            frontier = [item for pair in linked for item in pair if item is not None and item not in seen]
+            seen.update(frontier)
+        seen.discard(row['id'])
+        if not seen:
+            return None
+        found = db.execute(f"SELECT * FROM preparations WHERE id IN ({','.join('?' * len(seen))}) "
+                           f"AND state IN ({','.join('?' * len(ACTIVE_STATES))}) ORDER BY updated_at DESC LIMIT 1",
+                           (*seen, *ACTIVE_STATES)).fetchone()
+        return dict(found) if found is not None else None
 
     def revised_by(self, preparation_id):
         """#1616: for a cancelled row, the active row whose restore of it would stop (its revision), or None."""
