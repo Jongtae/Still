@@ -170,6 +170,24 @@ class RoundThreeOf1680(unittest.TestCase):
         self.assertTrue(lr.criterion_d(self.out(0.35, 0.65, (6, 0), fit_ctl=(0.7, 0.6)))['pass'])
         self.assertFalse(lr.criterion_d(self.out(0.35, 0.65, (6, 0), scored=0))['pass'])
 
+    def test_failed_plans_stay_failures_and_missing_fit_never_passes(self):
+        class Unplanned:
+            planned, fallback, lens, reply = False, 'error', '', ''
+        groups = {'signal': list(range(20)), 'control': list(range(20, 40))}
+
+        def plan(orch, arm):
+            job_id = orch[0]
+            if arm == 'A':
+                return Attempt('a trading desk')
+            return Attempt('an adviser') if job_id < 6 or job_id >= 20 else Unplanned()
+        out = run(plan, arms=('A', 'D'), fit=lambda job_id, lens: 'fits', groups=groups)
+        self.assertEqual(out['summary']['signal']['D']['pass_without_direct'], 0.3)  # 6 of 20, not 6 of 6
+        self.assertFalse(out['criterion']['pass'])
+        no_fit = run(lambda orch, arm: Attempt('an adviser' if arm == 'D' else 'a trading desk'), arms=('A', 'D'),
+                     groups=groups)
+        self.assertFalse(no_fit['criterion']['measured'])
+        self.assertFalse(no_fit['criterion']['pass'])
+
     def test_replay_uses_it_for_arm_d(self):
         out = run(lambda orch, arm: Attempt('an adviser' if arm == 'D' else 'a trading desk'), arms=('A', 'D'),
                   fit=lambda job_id, lens: 'fits')
