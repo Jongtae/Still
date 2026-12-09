@@ -2515,18 +2515,20 @@ class Preparations:
                     and replaces is None and origin is None):
                 # #1710: in a later owner-typed Work (``reconcile``), a row with the same root, line and schedule
                 # shape as an active derived row of that root revises it (Kubernetes reconcile): same kind,
-                # recurrence rule (a window by its cadence) and check shape (a check by its hosts).  The same
+                # recurrence rule and check shape (a check by its hosts).  #1753: a window's cadence is not part
+                # of the shape: a changed or restated cadence revises the same work instead of leaving two live
+                # rows.  The same
                 # Work can set up several rows, a running row cannot replace itself by scheduling, and the row
                 # the owner accepted (the root's source) is the command itself, never derived work.
                 candidates = db.execute(
                     'SELECT * FROM preparations WHERE root_id=? AND line_id=? AND kind=? AND origin IS NULL '
-                    'AND state IN (?,?,?) AND recurrence IS ? AND every_seconds IS ? AND (check_spec IS NULL)=? '
+                    'AND state IN (?,?,?) AND recurrence IS ? AND (check_spec IS NULL)=? '
                     "AND json_extract(check_spec,'$.arguments.hosts') IS json_extract(?,'$.arguments.hosts') "
                     'AND created_from IS NOT ? AND (state!=? OR last_run_job_id IS NOT ?) '
                     'AND id IS NOT (SELECT source_row FROM owner_roots WHERE id=?) '
                     'ORDER BY created_at, rowid',
                     (row['root_id'], line_id, kind, STATE_SCHEDULED, STATE_PAUSED, STATE_RUNNING, recurrence,
-                     every_seconds, check_spec is None, check_spec, created_from, STATE_RUNNING, created_from,
+                     check_spec is None, check_spec, created_from, STATE_RUNNING, created_from,
                      row['root_id'])).fetchall()
                 if len(candidates) > 1:
                     # Several rows of this shape (say a stop-loss and a take-profit watch): which one this work
