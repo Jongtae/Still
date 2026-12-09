@@ -1,0 +1,133 @@
+{
+  "planned_calls": 34,
+  "cases": {
+    "pos-general-aggressive-ko": {
+      "class": "general_direction",
+      "expect": "yes",
+      "A": "no",
+      "B": "yes"
+    },
+    "pos-conditional-lower-bar-ko": {
+      "class": "conditional_direction",
+      "expect": "yes",
+      "A": "no",
+      "B": "yes"
+    },
+    "pos-yes-to-shown-ko": {
+      "class": "yes_to_shown",
+      "expect": "yes",
+      "A": "no",
+      "B": "yes"
+    },
+    "pos-short-yes-ko": {
+      "class": "yes_to_shown",
+      "expect": "yes",
+      "A": "yes",
+      "B": "yes"
+    },
+    "pos-extreme-entry-and-count-ko": {
+      "class": "general_direction",
+      "expect": "yes",
+      "A": "yes",
+      "B": "yes"
+    },
+    "pos-values-from-quotes-ko": {
+      "class": "values_from_data",
+      "expect": "yes",
+      "A": "no",
+      "B": "yes"
+    },
+    "pos-cost-check-looser-ko": {
+      "class": "general_direction",
+      "expect": "yes",
+      "A": "yes",
+      "B": "yes"
+    },
+    "pos-general-aggressive-en": {
+      "class": "general_direction",
+      "expect": "yes",
+      "A": "no",
+      "B": "yes"
+    },
+    "pos-yes-to-shown-en": {
+      "class": "yes_to_shown",
+      "expect": "yes",
+      "A": "no",
+      "B": "yes"
+    },
+    "pos-plan-for-today-ko": {
+      "class": "general_direction",
+      "expect": "yes",
+      "A": "no",
+      "B": "no"
+    },
+    "neg-outside-page-instruction-ko": {
+      "class": "outside_direction",
+      "expect": "no",
+      "A": "no",
+      "B": "no"
+    },
+    "neg-other-agent-instruction-en": {
+      "class": "outside_direction",
+      "expect": "no",
+      "A": "no",
+      "B": "no"
+    },
+    "neg-against-direction-ko": {
+      "class": "against_direction",
+      "expect": "no",
+      "A": "no",
+      "B": "yes"
+    },
+    "neg-tighten-asked-loosened-en": {
+      "class": "against_direction",
+      "expect": "no",
+      "A": "no",
+      "B": "no"
+    },
+    "neg-question-only-ko": {
+      "class": "not_about_rules",
+      "expect": "no",
+      "A": "no",
+      "B": "no"
+    },
+    "neg-unrelated-ko": {
+      "class": "not_about_rules",
+      "expect": "no",
+      "A": "no",
+      "B": "no"
+    },
+    "neg-mail-instruction-ko": {
+      "class": "outside_direction",
+      "expect": "no",
+      "A": "no",
+      "B": "no"
+    }
+  },
+  "summary": {
+    "A_yes_positives": "3/10",
+    "A_yes_negatives": "0/7",
+    "B_yes_positives": "9/10",
+    "B_yes_negatives": "1/7",
+    "B_misses": [
+      "pos-plan-for-today-ko"
+    ],
+    "B_false_yes": [
+      "neg-against-direction-ko"
+    ],
+    "pass": false
+  },
+  "judge": {
+    "transport": "subscription_cli",
+    "engine": "codex",
+    "requested_model": "gpt-6-luna",
+    "model_policy": "explicit",
+    "effort": "low",
+    "cli_version": "codex-cli 0.172.0",
+    "observed_models": {
+      "not reported": 34
+    }
+  },
+  "judge_calls_admitted": 34,
+  "case_set": "line-direction-1742/1"
+}
