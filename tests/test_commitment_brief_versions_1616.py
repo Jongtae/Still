@@ -218,3 +218,25 @@ def test_the_owners_restore_preview_and_receipt_name_the_row_that_stops(case):
     assert [row['id'] for row in active(c, line)] == [first['id']]
     stops = msg('settings_orchestrator.restore_in_place_of', title=prep.owner_title(c.preps.get(second['id'])))
     assert stops in json.dumps(applied, ensure_ascii=False)
+
+
+def test_a_report_interval_keeps_its_anchor_across_revisions(case):
+    """Codex P2 on #1739: an hourly report anchored at the first row's start stays due at that hour after a
+    revision 50 minutes in; it is not pushed to an hour after the revision."""
+    c = case
+    line, first = commanded_line(c)
+    _result, hourly = revise(c, line, 'hourly', delivery='when_needed', report_every_minutes='60')
+    anchor = hourly['rule_start']
+    c.clock[0] = anchor + 50 * 60
+    _result, revised = follow(c, owner(c, 'Change the method', 'method'), line, delivery='when_needed',
+                              goal='Check the position another way')
+    terms = prep.stored_window_terms(revised)
+    assert (terms['report_seconds'], terms['report_from']) == (3600, anchor) and revised['rule_start'] > anchor
+    owed = anchor + 3600 + 60
+    assert prep.window_report_reason({**revised, 'due_at': owed}, owed) == prep.REASON_PROMISED_REPORT
+    # Without the carried anchor the same moment owes nothing: the report would slip past its hour.
+    unanchored = {**revised, 'window_terms': json.dumps({k: v for k, v in terms.items() if k != 'report_from'})}
+    assert prep.window_report_reason({**unanchored, 'due_at': owed}, owed) is None
+    # An edit that keeps the schedule's start keeps the anchor.
+    c.preps.edit(revised['id'], max_runs=revised['max_runs'] - 1)
+    assert prep.stored_window_terms(c.preps.get(revised['id']))['report_from'] == anchor

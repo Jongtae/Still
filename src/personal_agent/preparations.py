@@ -1142,7 +1142,9 @@ def window_report_reason(row, now):
     terms = stored_window_terms(row)
     seconds = terms.get('report_seconds')
     if seconds:
-        first = row['rule_start']
+        # #1616 (Codex P2 on #1739): an interval carried from an earlier version keeps that version's anchor, so a
+        # revision never postpones the next promised report.
+        first = terms.get('report_from', row['rule_start'])
         last_report = row.get('last_report_at')
         if terms.get('recurrence'):
             tz = zone(row['timezone'])
@@ -1179,7 +1181,8 @@ def carried_promises(previous, following):
     A revision changes the method; it does not take back a report the owner was promised.  When the
     revising Work states no promise of its own (silence carries; a stated one replaces), the earlier row's
     promised report times and report interval (#1627, ``window_terms``) move to the new row, counted from
-    when the earlier one started, with the time of the last promised report already sent, so a promise
+    when the earlier one started (``promises_from``; the interval keeps its anchor, ``report_from``), with the
+    time of the last promised report already sent, so a promise
     pending at the revision still arrives and one already kept is not sent twice.  Only a watch that
     reports when needed has promises; one that reports every run keeps them anyway.
     """
@@ -1193,6 +1196,7 @@ def carried_promises(previous, following):
             terms['report_times'] = earlier['report_times']
         if seconds and every and seconds >= every and not seconds % every:
             terms['report_seconds'] = seconds
+            terms['report_from'] = earlier.get('report_from', previous.get('rule_start'))
     if not terms.get('report_times') and not terms.get('report_seconds'):
         return {}
     updates = {}
@@ -3438,6 +3442,13 @@ class Preparations:
             updated_terms = window_terms((every, until_at, runs), rhythm, budget_start, timezone_name,
                                          report_every_minutes, row['delivery_mode'], requested_until,
                                          report_times=terms.get('report_times'))
+            if updated_terms and not rebased:
+                # #1616: anchors carried from an earlier version of the commitment survive an edit that keeps the
+                # schedule's start; moving the start (``rebased``) starts the promises over, as ``last_report_at``.
+                kept = json.loads(updated_terms)
+                kept.update({key: terms[key] for key in ('promises_from', 'report_from') if key in terms
+                             and (key != 'report_from' or 'report_seconds' in kept)})
+                updated_terms = json.dumps(kept, sort_keys=True)
             updates.update(window_terms=updated_terms, rule_start=anchor if anchor is not None else budget_start)
         else:
             if set(changes) & {'every_minutes', 'until', 'max_runs'}:
