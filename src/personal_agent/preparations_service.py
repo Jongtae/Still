@@ -441,16 +441,26 @@ class PreparationsService:
                             asked=True
                             accepted_by=prep.ACCEPTED_OWNER_REQUEST
                             standing_end=window[1] if window else end
-            if (not asked and not current and not resume and not planning and not steered
+            if ((not asked or current) and not resume and not planning and not steered
                     and owner_work and owner_words_work(job)):
+                # #1740: also when this Work replaces a row, asked for or not: the owner's command now, and the end
+                # its words ask for, is the replacement's authority, not the replaced row's end.
                 # #1678, #1704 (C17 as amended by #1703): a schedule the owner's AI sets up to carry out the action
                 # the owner's own message commanded is derived work of that command: it points at the Work's
                 # command root.  The judgment answers the action from the owner's own words (C17 case 3), and
                 # #1727 how long those words ask for it: the root ends there (``commanded_end``), whatever
                 # schedule the AI set; a command for recurring, ongoing or conditional work stands until the
                 # owner stops it.
+                # Codex P1 on #1741: the command is judged over the whole instruction that will run, not the
+                # folded preview, and for a replacement over every place it changes the replaced work.
+                command_judged=summary
+                if current or len(goal)>prep.BRIEF_PREVIEW_CHARS:
+                    command_judged+='\nIts complete instruction:\n'+goal
+                if current:
+                    command_judged+=('\nIt replaces scheduled work; its instruction changed at these places:\n'
+                                     +(prep.hunks_text(prep.changed_hunks(current.get('goal_text'),goal)) or 'none'))
                 judged_command=service.decision_judge.commanded_action_run(
-                    service.owner_request_words(job),summary,service.preparation_conversation(job),
+                    service.owner_request_words(job),command_judged,service.preparation_conversation(job),
                     clock=service.preparations.owner_clock(now))
                 if judged_command.outcome==JUDGMENT_YES:
                     asked=True
@@ -490,8 +500,13 @@ class PreparationsService:
                             if target['accepted_by']!=current['accepted_by']:
                                 raise not_run(prep.PreparationRefusal('replace_not_allowed'))
                             target=dict(target)
-                            standing_end=target['standing_end']
-                            if prep.has_owner_root(target):
+                            if not commanded:
+                                # #1416: a change never stands past the replaced row's end unless the owner's own
+                                # words in this Work commanded it (#1740): then its end is the one they asked for.
+                                standing_end=target['standing_end']
+                            if commanded:
+                                pass  # #1740: the Work's command root and the end its words asked for (set above).
+                            elif prep.has_owner_root(target):
                                 # #1704: a replacement is the same derived work: it keeps the replaced row's root.
                                 if asked and line_id:
                                     accepted_by=target['accepted_by']
