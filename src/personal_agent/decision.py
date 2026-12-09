@@ -455,12 +455,14 @@ class FixtureDecisionEngine(DecisionEngine):
         return result if result is not None else SelectionSetDecision(OUTCOME_UNAVAILABLE, candidates=candidates)
 
     def structured(self, context, question, schema, valid=None):
-        if not context.admit():return UnavailableDecisionEngine().structured(context, question, schema, valid)
         # A fixture without a structured script is an engine that cannot
         # answer one; it is not recorded in ``asked`` (#710), so scripts
         # written for the other judgments see exactly the calls they did.
+        # #1757: like the contract's default it sends nothing, so it spends no
+        # Work turn either.
         if self._structured is None:
             return DecisionEngine.structured(self, context, question, schema, valid)
+        if not context.admit():return UnavailableDecisionEngine().structured(context, question, schema, valid)
         self.asked.append(('structured', context, question, schema))
         result = self._structured(context, question, schema)
         return result if result is not None else StructuredDecision(OUTCOME_UNAVAILABLE)

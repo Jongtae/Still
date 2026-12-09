@@ -66,6 +66,50 @@ def frequent_notify_judgment_on(now, environ=None):
     return switch_on(FREQUENT_NOTIFY_JUDGMENT, now, environ)
 
 
+class SchedulingAuthority:
+    """#1757: the scheduling-authority questions of one schedule call, asked together.
+
+    The save path registers each question it will read (``ask``); the first answer it reads asks every
+    question registered so far in one structured judgment (``scheduling_authority``).  An engine that
+    cannot answer a structured question, and a question registered after that one call, are asked alone,
+    exactly as before #1757, in the order the save path reads them.  A field the one call could not answer
+    is unavailable, which every reader already treats as no (fail-closed).
+    """
+
+    REQUEST, LINE, COMMAND = 'requested', 'line_today', 'commanded'
+
+    def __init__(self, judge, words, conversation, clock):
+        self.judge, self.words, self.conversation, self.clock = judge, words, conversation, clock
+        self.questions, self.answers, self.batched = {}, {}, False
+
+    def ask(self, name, text):
+        if name not in self.answers:
+            self.questions[name] = text
+
+    def answer(self, name):
+        if name in self.answers:
+            return self.answers[name]
+        if not self.batched:
+            self.batched = True
+            together = self.judge.scheduling_authority(
+                self.words, self.conversation, self.clock, request=self.questions.get(self.REQUEST),
+                line=self.questions.get(self.LINE), command=self.questions.get(self.COMMAND))
+            if together is not None:
+                self.answers.update(together)
+                if name in self.answers:
+                    return self.answers[name]
+        text = self.questions[name]
+        if name == self.COMMAND:
+            judged = self.judge.commanded_action_run(self.words, text, self.conversation, clock=self.clock)
+        else:
+            judged = self.judge.explicit_preparation_request(self.words, text, self.conversation)
+        self.answers[name] = judged
+        return judged
+
+    def yes(self, name):
+        return self.answer(name).outcome == JUDGMENT_YES
+
+
 #: #780: the daily plan's brief: a method for reading the day, never a topic.
 DAY_PLAN_LINES = prompt('day_plan_lines')
 DAY_PLAN_GOAL = prompt('day_plan') + '\n\n' + DAY_PLAN_LINES
@@ -381,9 +425,14 @@ class PreparationsService:
                          +(prep.hunks_text(prep.changed_hunks(replaced.get('goal_text'),goal)) or 'none'))
             # #717: the judgment no longer decides whether it is scheduled, only who asked: a run the
             # owner asked for keeps what the owner's payment autonomy allows (``self_set_run``).
-            asked=bool(owner_work and service.decision_judge.explicit_preparation_request(
-                service.owner_request_words(job),judged,service.preparation_conversation(job)).outcome==JUDGMENT_YES)
-            if steered and service.store.outside_content_sources(job['id']) and not (asked and self.steer_asked(
+            # #1757: every scheduling-authority question this call reads is registered first and answered
+            # in one structured judgment when the first answer is read.
+            authority=SchedulingAuthority(service.decision_judge,service.owner_request_words(job),
+                                          service.preparation_conversation(job),service.preparations.owner_clock(now))
+            if owner_work:authority.ask(authority.REQUEST,judged)
+            # A steered Work asks no line or command question (both need ``not steered``), so reading its
+            # request answer here asks only that one.
+            if steered and service.store.outside_content_sources(job['id']) and not (authority.yes(authority.REQUEST) and self.steer_asked(
                     job,('replace this scheduled work with: ' if args.get('replaces') else 'start new scheduled work: ')+summary
                     +'\nits whole instruction changed at these places:\n'
                     +prep.hunks_text(prep.changed_hunks((self.own_running_row(job) or {}).get('goal_text') if args.get('replaces') else '',goal)))):
@@ -392,12 +441,9 @@ class PreparationsService:
                 raise not_run(ToolError(msg('preparations.steer_not_asked'),'unattended_run'))
             accepted_from=(resume['accepted_from'] if resume else
                            steers[-1][0] if steered and not args.get('replaces') else None)
-            accepted_by=(resume['accepted_by'] if resume else
-                         prep.ACCEPTED_OWNER_STEER if accepted_from else
-                         prep.ACCEPTED_DAY_PLAN if planning else
-                         prep.ACCEPTED_OWNER_REQUEST if asked else
-                         prep.ACCEPTED_OWNER_WORK if owner_work else None)
-            accepted=accepted_by is not None
+            # #1757: whether the row is accepted never depends on the answers (an owner's own Work is accepted
+            # either way; they decide only who asked and under which root), so it is known before asking.
+            accepted=(resume['accepted_by'] is not None if resume else bool(accepted_from or planning or owner_work))
             # #766: the preparation this one takes the place of (a changed target or plan); it stops
             # once this one is scheduled. A proposal never stops what is running.
             replaces=args.get('replaces')
@@ -423,6 +469,7 @@ class PreparationsService:
             # #1704: the owner root the new row points at; by default an owner-accepted row gets its own.
             root=resume['root_id'] if resume and resume.get('root_id') else prep.AUTO_ROOT
             commanded=False
+            line_end=None
             if (line_id and not current and not recurrence and not resume and not planning
                     and not steered and owner_work and owner_words_work(job)):
                 # #1479: the owner's current day, or the owner's next day when the work starts then (an
@@ -433,18 +480,12 @@ class PreparationsService:
                     brief=service.lines.current(line_id)
                     if brief:
                         day='today' if end==today_end else "the owner's next day (tomorrow)"
-                        preview=(f"Continue the line {el.line_name(brief)!r} for {day} with the owner's current "
-                                 f"payment autonomy. Line task: {brief['task']}. Proposed work: {summary}")
-                        keep_today=service.decision_judge.explicit_preparation_request(
-                            service.owner_request_words(job),preview,service.preparation_conversation(job)).outcome==JUDGMENT_YES
-                        if keep_today:
-                            asked=True
-                            accepted_by=prep.ACCEPTED_OWNER_REQUEST
-                            standing_end=window[1] if window else end
-            if ((not asked or current) and not resume and not planning and not steered
-                    and owner_work and owner_words_work(job)):
-                # #1740: also when this Work replaces a row, asked for or not: the owner's command now, and the end
-                # its words ask for, is the replacement's authority, not the replaced row's end.
+                        authority.ask(authority.LINE,
+                                      f"Continue the line {el.line_name(brief)!r} for {day} with the owner's current "
+                                      f"payment autonomy. Line task: {brief['task']}. Proposed work: {summary}")
+                        line_end=end
+            command_ready=bool(not resume and not planning and not steered and owner_work and owner_words_work(job))
+            if command_ready:
                 # #1678, #1704 (C17 as amended by #1703): a schedule the owner's AI sets up to carry out the action
                 # the owner's own message commanded is derived work of that command: it points at the Work's
                 # command root.  The judgment answers the action from the owner's own words (C17 case 3), and
@@ -459,9 +500,22 @@ class PreparationsService:
                 if current:
                     command_judged+=('\nIt replaces scheduled work; its instruction changed at these places:\n'
                                      +(prep.hunks_text(prep.changed_hunks(current.get('goal_text'),goal)) or 'none'))
-                judged_command=service.decision_judge.commanded_action_run(
-                    service.owner_request_words(job),command_judged,service.preparation_conversation(job),
-                    clock=service.preparations.owner_clock(now))
+                authority.ask(authority.COMMAND,command_judged)
+            asked=bool(owner_work and authority.yes(authority.REQUEST))
+            accepted_by=(resume['accepted_by'] if resume else
+                         prep.ACCEPTED_OWNER_STEER if accepted_from else
+                         prep.ACCEPTED_DAY_PLAN if planning else
+                         prep.ACCEPTED_OWNER_REQUEST if asked else
+                         prep.ACCEPTED_OWNER_WORK if owner_work else None)
+            if line_end is not None and authority.yes(authority.LINE):
+                keep_today=True
+                asked=True
+                accepted_by=prep.ACCEPTED_OWNER_REQUEST
+                standing_end=window[1] if window else line_end
+            if command_ready and (not asked or current):
+                # #1740: also when this Work replaces a row, asked for or not: the owner's command now, and the end
+                # its words ask for, is the replacement's authority, not the replaced row's end.
+                judged_command=authority.answer(authority.COMMAND)
                 if judged_command.outcome==JUDGMENT_YES:
                     asked=True
                     accepted_by=prep.ACCEPTED_OWNER_REQUEST

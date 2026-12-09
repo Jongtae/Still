@@ -1,0 +1,1 @@
+Answer each field below as its own judgment. Every field reads the same owner_message and recent_conversation, and each judges only the proposal fact it names; one field's answer never decides another's. In each statement, "the proposed preparation", "the proposal" and proposed_preparation mean the proposal fact named for that field.

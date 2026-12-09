@@ -699,6 +699,11 @@ COMMANDED_ACTION_SCHEMA = {
     'required': ['commanded', 'end', 'until']}
 
 
+#: #1757: the framing of the one structured scheduling-authority judgment; each field's statement is the
+#: existing proposition above, unchanged.
+SCHEDULING_AUTHORITY_INTRO = prompt('scheduling_authority')
+
+
 def _commanded_shape(data):
     return (isinstance(data.get('commanded'), bool) and data.get('end') in COMMANDED_ACTION_SCHEMA['properties']['end']['enum']
             and isinstance(data.get('until'), str))
@@ -1477,6 +1482,66 @@ class ConversationJudgments:
         return Judgment(JUDGMENT_YES if data['commanded'] else JUDGMENT_NO,
                         value={'end': data['end'], 'until': data['until']} if data['commanded'] else None,
                         source=decision.confidence.provider or decision.outcome)
+
+    def scheduling_authority(self, utterance, conversation='', clock='', *, request=None, line=None, command=None):
+        """#1757: the scheduling-authority questions of one scheduled row, answered in one structured call.
+
+        ``request`` and ``line`` are proposal texts judged as ``explicit_preparation_request`` judges them,
+        ``command`` one judged as ``commanded_action_run`` judges it; each given text adds its fields and
+        its own statement to the one question.  Returns ``{'requested'|'line_today'|'commanded': Judgment}``
+        for the texts given (``commanded`` carries the same ``value`` as ``commanded_action_run``), or
+        None when the engine cannot answer a structured question, so the caller asks each one alone as
+        before.  An answer that is not decided, or not the declared shape, leaves every field unavailable.
+        """
+        from .decision import STRUCTURED_UNSUPPORTED
+        method = getattr(self.engine, 'structured', None)
+        if method is None:
+            return None
+        facts = {'owner_message': utterance, 'recent_conversation': conversation or 'none'}
+        properties, parts, fields = {}, [SCHEDULING_AUTHORITY_INTRO], []
+        if request is not None:
+            facts['request_proposal'] = request
+            properties['requested'] = {'type': 'boolean'}
+            parts.append('Field requested, over request_proposal: whether this statement is true.\n'
+                         + PREPARATION_REQUEST_PROPOSITION)
+            fields.append('requested')
+        if line is not None:
+            facts['line_proposal'] = line
+            properties['line_today'] = {'type': 'boolean'}
+            parts.append('Field line_today, over line_proposal: whether this statement is true.\n'
+                         + PREPARATION_REQUEST_PROPOSITION)
+            fields.append('line_today')
+        if command is not None:
+            facts['command_proposal'] = command
+            facts['owner_clock'] = clock or 'unknown'
+            properties.update(COMMANDED_ACTION_SCHEMA['properties'])
+            parts.append('Fields commanded, end and until, over command_proposal.\n' + COMMANDED_ACTION_QUESTION)
+            fields.append('commanded')
+        if not fields:
+            return {}
+        schema = {'type': 'object', 'additionalProperties': False, 'properties': properties,
+                  'required': list(properties)}
+
+        def shape(data):
+            return (all(isinstance(data.get(name), bool) for name in fields if name != 'commanded')
+                    and ('commanded' not in fields or _commanded_shape(data)))
+        uncut = tuple(name for name in ('owner_message', 'recent_conversation', 'request_proposal', 'line_proposal',
+                                        'command_proposal') if name in facts)
+        decision = method(self._context('scheduling-authority', facts, uncut=uncut), '\n\n'.join(parts), schema, shape)
+        if (not decision.decided and decision.confidence.engine == STRUCTURED_UNSUPPORTED
+                and decision.confidence.failure in (None, '')):
+            return None
+        source = decision.confidence.provider or decision.outcome
+        data = self.policy.structured(decision)
+        if data is None or not shape(data):
+            return {name: Judgment(JUDGMENT_UNAVAILABLE, source=source) for name in fields}
+        answers = {name: Judgment(JUDGMENT_YES if data[name] else JUDGMENT_NO, source=source)
+                   for name in fields if name != 'commanded'}
+        if 'commanded' in fields:
+            answers['commanded'] = Judgment(JUDGMENT_YES if data['commanded'] else JUDGMENT_NO,
+                                            value={'end': data['end'], 'until': data['until']} if data['commanded'] else None,
+                                            source=source)
+        return answers
 
     def explicit_settings_request(self, utterance, change, conversation='', work_id=None):
         """Is ``utterance`` the owner's own request for exactly this settings ``change`` (#619)?
