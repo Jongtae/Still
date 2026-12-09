@@ -423,6 +423,8 @@ def _migrate_line_accounts(db):
 ROOTS_MIGRATION = 'preparations_owner_roots_1704'
 #: #1704: ``create``/``accept`` default: a scheduled owner-accepted row gets its own acceptance root.
 AUTO_ROOT = object()
+#: #1746: ``restore`` default: no confirmed draft bound which live row the restore stops.
+UNBOUND = object()
 
 
 def migrate_roots(db, now=None):
@@ -2576,11 +2578,24 @@ class Preparations:
         return result
 
     def revision_successor(self, db, row):
-        """#1616: the active row that revised ``row`` away (the newest lineage event naming it), or None."""
-        found = db.execute("SELECT p.* FROM tool_events e JOIN preparations p ON p.id=e.job_id "
-                           "WHERE e.tool='preparation_lineage' AND e.status='replaced' "
-                           "AND json_extract(e.detail,'$.replaces')=? ORDER BY e.id DESC LIMIT 1", (row['id'],)).fetchone()
-        return dict(found) if found is not None and found['state'] in ACTIVE_STATES else None
+        """#1616: the commitment's live row that revised ``row`` away, or None.
+
+        #1746: follows the newest lineage event naming each row until it reaches an active row, so a row
+        revised away two or more times back (A → B → C, B already stopped) names C, the live tip.  Undo and
+        redo leave cycles in the lineage, so each row is visited once.
+        """
+        seen = {row['id']}
+        while True:
+            found = db.execute("SELECT p.* FROM tool_events e JOIN preparations p ON p.id=e.job_id "
+                               "WHERE e.tool='preparation_lineage' AND e.status='replaced' "
+                               "AND json_extract(e.detail,'$.replaces')=? ORDER BY e.id DESC LIMIT 1",
+                               (row['id'],)).fetchone()
+            if found is None or found['id'] in seen:
+                return None
+            if found['state'] in ACTIVE_STATES:
+                return dict(found)
+            seen.add(found['id'])
+            row = found
 
     def revised_by(self, preparation_id):
         """#1616: for a cancelled row, the active row whose restore of it would stop (its revision), or None."""
@@ -3223,8 +3238,12 @@ class Preparations:
                 return self._undo_self_change(db, row)
         return self._resume(preparation_id, STATE_PAUSED)
 
-    def restore(self, preparation_id, *, cancelled_at=None, self_change_run_key=None):
-        """Undo cancellation at a future slot; an optional revision binds a notice's undo."""
+    def restore(self, preparation_id, *, cancelled_at=None, self_change_run_key=None, expected_successor=UNBOUND):
+        """Undo cancellation at a future slot; an optional revision binds a notice's undo.
+
+        ``expected_successor`` (#1746) is the live row the owner's confirmed draft said this restore stops
+        (``{'id', 'updated_at'}``, or None for none); a different one now refuses instead of stopping it.
+        """
         # Owner-only restore also reapplies the audited bounds after a self-narrow.
         with self.store.db() as db:
             db.execute('BEGIN IMMEDIATE')
@@ -3233,12 +3252,17 @@ class Preparations:
             if self_change_run_key is not None and (not row or
                     json.loads(row['self_change'] or '{}').get('run_key') != self_change_run_key):
                 raise PreparationRefusal('self_change_refused')
-            if row and row['state'] == STATE_CANCELLED and self_change_run_key is None:
+            successor = (self.revision_successor(db, row) if row and row['state'] == STATE_CANCELLED else None)
+            if expected_successor is not UNBOUND and (
+                    {key: successor[key] for key in ('id', 'updated_at')} if successor else None) != expected_successor:
+                raise PreparationRefusal('invalid_state')
+            if successor is not None:
+                if self_change_run_key is not None:
+                    # #1746: a receipt of the earlier row's own run never revives it beside its live revision.
+                    raise PreparationRefusal('self_change_refused')
                 # #1616 (Codex P1 on #1739): a row a revision replaced comes back in place of the row that revised
                 # it, before any older self-change receipt of its own (only a receipt-bound undo reverts that).
-                successor = self.revision_successor(db, row)
-                if successor is not None:
-                    return self._undo_revision(db, dict(row), successor, cancelled_at)
+                return self._undo_revision(db, dict(row), successor, cancelled_at)
             if row and (cancelled_at is None or row['updated_at'] == cancelled_at) and any(
                     self.self_undoable(dict(row), operation) for operation in SELF_CHANGE_OPERATIONS):
                 undone = self._undo_self_change(db, row)

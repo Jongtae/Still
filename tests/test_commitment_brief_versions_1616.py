@@ -353,3 +353,126 @@ def test_a_carried_promise_keeps_the_last_sent_report(earlier_last, revising_las
     # A replaced (differently stated) promise inherits no sent time either.
     assert 'last_report_at' not in prep.carried_promises(_row(100, times=EVENING, last=earlier_last),
                                                           _row(200, times=NOON, last=revising_last))
+
+
+# --- #1746: restoring a version two or more revisions back -------------------------------------------------
+
+def three_versions(c):
+    """A → B → C on one line: each revision cancels the row before it; C is the live tip."""
+    line, first = commanded_line(c)
+    c.clock[0] += 600
+    _result, second = revise(c, line, 'second', goal='Check the order book first')
+    c.clock[0] += 600
+    _result, third = revise(c, line, 'third', goal='Check the five-day average first')
+    assert [row['id'] for row in active(c, line)] == [third['id']]
+    assert c.preps.get(second['id'])['state'] == prep.STATE_CANCELLED
+    return line, first, second, third
+
+
+def test_restoring_any_earlier_version_swaps_the_live_tip(case):
+    c = case
+    line, first, second, third = three_versions(c)
+    before = authority(c, first)
+    undone = c.preps.restore(first['id'])
+    assert undone['revision_undone']['preparation_id'] == third['id']
+    assert [row['id'] for row in active(c, line)] == [first['id']]
+    assert c.preps.get(third['id'])['state'] == prep.STATE_CANCELLED
+    back = c.preps.get(first['id'])
+    assert {field: back[field] for field in cb.FIELDS} == {field: first[field] for field in cb.FIELDS}
+    # The restore grants nothing: the earlier row's root, standing end and payment standing are its own.
+    assert authority(c, back) == before
+    assert versions_of(c, first['id'])[-1]['digest'] == digest(cb.source(first))
+    # Any version can come back the same way, and the commitment never has two live rows.
+    for row in (third, second, first, third):
+        c.preps.restore(row['id'])
+        assert [item['id'] for item in active(c, line)] == [row['id']]
+
+
+def test_a_multilevel_restore_keeps_the_latest_report_watermark(case):
+    """The live tip already sent the promised report: the version brought back does not send it again."""
+    c = case
+    line, first = commanded_line(c)
+    evening = local_time(c, first, 3 * 3600)
+    _result, promised = revise(c, line, 'promise', delivery='when_needed', report_times=evening)
+    c.clock[0] += 600
+    _result, middle = follow(c, owner(c, 'Use the five-day average', 'middle'), line, delivery='when_needed',
+                             goal='Check the position against the five-day average')
+    c.clock[0] += 600
+    _result, tip = follow(c, owner(c, 'Use the ten-day average', 'tip'), line, delivery='when_needed',
+                          goal='Check the position against the ten-day average')
+    assert prep.stored_window_terms(tip)['report_times'] == [evening]
+    sent = c.clock[0] - 30
+    with c.store.db() as db:
+        db.execute('UPDATE preparations SET last_report_at=? WHERE id=?', (sent, tip['id']))
+    undone = c.preps.restore(promised['id'])
+    assert undone['revision_undone']['preparation_id'] == tip['id']
+    assert [row['id'] for row in active(c, line)] == [promised['id']]
+    back = c.preps.get(promised['id'])
+    assert back['last_report_at'] == sent
+    assert prep.stored_window_terms(back)['report_times'] == [evening]
+
+
+def test_with_no_live_tip_a_restore_is_the_ordinary_one(case):
+    """Undo and redo leave lineage cycles; with every row stopped, a restore brings back only the row asked for."""
+    c = case
+    line, first, second, third = three_versions(c)
+    c.preps.restore(first['id'])
+    c.preps.restore(third['id'])     # redo: the lineage now cycles between the rows
+    c.preps.cancel(third['id'])
+    assert active(c, line) == []
+    restored = c.preps.restore(second['id'])
+    assert 'revision_undone' not in restored
+    assert [row['id'] for row in active(c, line)] == [second['id']]
+
+
+def test_the_restore_preview_names_the_live_tip_and_a_newer_revision_makes_it_stale(case):
+    c = case
+    line, first, _second, third = three_versions(c)
+    settings = c.service.settings_orchestrator
+    draft = settings.propose('owner', 'http', 'preparations', 'restore', first['id'])
+    stops = msg('settings_orchestrator.restore_in_place_of', title=prep.owner_title(third))
+    assert stops in json.dumps(draft, ensure_ascii=False)
+    # A newer revision lands before the owner confirms: the draft was for stopping C, not D.
+    c.clock[0] += 600
+    _result, fourth = revise(c, line, 'fourth', goal='Check the ten-day average first')
+    with pytest.raises(SettingsError):
+        settings.confirm('owner', 'http', draft['draft_id'], draft['digest'])
+    assert [row['id'] for row in active(c, line)] == [fourth['id']]
+    draft = settings.propose('owner', 'http', 'preparations', 'restore', first['id'])
+    assert msg('settings_orchestrator.restore_in_place_of', title=prep.owner_title(fourth)) in json.dumps(
+        draft, ensure_ascii=False)
+    assert settings.confirm('owner', 'http', draft['draft_id'], draft['digest'])['state'] == 'applied'
+    assert [row['id'] for row in active(c, line)] == [first['id']]
+
+
+def test_a_restore_refuses_when_the_live_tip_changed_since_it_was_bound(case):
+    """The successor the owner confirmed is checked inside the restore's own transaction."""
+    c = case
+    line, first, _second, third = three_versions(c)
+    bound = {key: third[key] for key in ('id', 'updated_at')}
+    c.clock[0] += 600
+    _result, fourth = revise(c, line, 'fourth', goal='Check the ten-day average first')
+    with pytest.raises(prep.PreparationRefusal):
+        c.preps.restore(first['id'], expected_successor=bound)
+    assert [row['id'] for row in active(c, line)] == [fourth['id']]
+    with pytest.raises(prep.PreparationRefusal):
+        c.preps.restore(first['id'], expected_successor=None)   # bound as "nothing stops", but D would
+    c.preps.restore(first['id'], expected_successor={key: fourth[key] for key in ('id', 'updated_at')})
+    assert [row['id'] for row in active(c, line)] == [first['id']]
+
+
+def test_an_older_self_change_receipt_never_revives_a_revised_away_row(case):
+    """A notice's receipt-bound undo of the earlier row's own run cannot bring it back beside its revision."""
+    c = case
+    line, first = commanded_line(c)
+    receipt = {'operations': ['goal'], 'run_key': 'earlier-run', 'before': {'goal_text': 'A goal from before the run'},
+               'after': {'goal_text': first['goal_text']}}
+    with c.store.db() as db:
+        db.execute('UPDATE preparations SET self_change=? WHERE id=?', (json.dumps(receipt), first['id']))
+    c.clock[0] += 600
+    _result, second = revise(c, line, 'second', goal='Check the order book first')
+    c.clock[0] += 600
+    _result, third = revise(c, line, 'third', goal='Check the five-day average first')
+    with pytest.raises(prep.PreparationRefusal):
+        c.preps.restore(first['id'], self_change_run_key='earlier-run')
+    assert [row['id'] for row in active(c, line)] == [third['id']]

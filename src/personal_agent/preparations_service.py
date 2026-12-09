@@ -2103,7 +2103,10 @@ class PreparationsService:
         elif operation=='resume':service.preparations.resume(preparation_id)
         elif operation=='restore':
             fingerprint=body.get('fingerprint')
-            if fingerprint is None:
+            if fingerprint is None and 'expected_successor' in body:
+                # #1746: the owner's confirmed draft bound the live row this restore stops.
+                service.preparations.restore(preparation_id,expected_successor=body['expected_successor'])
+            elif fingerprint is None:
                 service.restore_preparation(preparation_id)
             elif not self.undo_self_change(fingerprint,preparation_id=preparation_id):
                 raise ValueError(msg('preparations.self_change_undo_stale'))
