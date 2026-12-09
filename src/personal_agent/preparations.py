@@ -302,8 +302,10 @@ def migrate(db):
     db.execute('CREATE INDEX IF NOT EXISTS preparations_check_due ON preparations(state, check_next_at) '
                'WHERE check_spec IS NOT NULL')
     db.execute('CREATE INDEX IF NOT EXISTS preparations_line ON preparations(line_id)')
-    from . import owner_roots
+    from . import owner_roots, procedures
     db.executescript(owner_roots.TABLE_SQL)
+    # #1616: a commitment's brief versions are saved in the revision's transaction, so the store has the table.
+    db.executescript(procedures.DDL)
     owner_roots.migrate(db)
     migrate_roots(db)
     _migrate_replaced_tops(db)
@@ -1164,9 +1166,46 @@ def window_report_reason(row, now):
         for text in terms['report_times']:
             hour, minute = (int(part) for part in text.split(':'))
             promised = datetime.combine(day, dt_time(hour, minute), tzinfo=tz).timestamp()
-            if promised <= now and (last_report is None or last_report < promised) and (row.get('created_at') or 0) <= promised:
+            # #1616: promises carried from an earlier version of the commitment count from when that one started.
+            since = terms.get('promises_from', row.get('created_at') or 0)
+            if promised <= now and (last_report is None or last_report < promised) and since <= promised:
                 return REASON_PROMISED_REPORT
     return None
+
+
+def carried_promises(previous, following):
+    """#1616: the report promises of ``previous`` that its revision ``following`` keeps, as row updates.
+
+    A revision changes the method; it does not take back a report the owner was promised.  When the
+    revising Work states no promise of its own (silence carries; a stated one replaces), the earlier row's
+    promised report times and report interval (#1627, ``window_terms``) move to the new row, counted from
+    when the earlier one started, with the time of the last promised report already sent, so a promise
+    pending at the revision still arrives and one already kept is not sent twice.  Only a watch that
+    reports when needed has promises; one that reports every run keeps them anyway.
+    """
+    if (previous.get('recurrence') != RECURRENCE_WINDOW or following.get('recurrence') != RECURRENCE_WINDOW
+            or following.get('delivery_mode') != DELIVERY_WHEN_NEEDED):
+        return {}
+    earlier, terms = stored_window_terms(previous), stored_window_terms(following)
+    if not terms.get('report_times') and not terms.get('report_seconds'):
+        every, seconds = following.get('every_seconds'), earlier.get('report_seconds')
+        if earlier.get('report_times'):
+            terms['report_times'] = earlier['report_times']
+        if seconds and every and seconds >= every and not seconds % every:
+            terms['report_seconds'] = seconds
+    if not terms.get('report_times') and not terms.get('report_seconds'):
+        return {}
+    updates = {}
+    since = earlier.get('promises_from', previous.get('created_at'))
+    if since is not None and since < terms.get('promises_from', following.get('created_at') or since):
+        terms['promises_from'] = since
+    sent = [value for value in (previous.get('last_report_at'), following.get('last_report_at')) if value is not None]
+    if sent and max(sent) != following.get('last_report_at'):
+        updates['last_report_at'] = max(sent)
+    stored = json.dumps(terms, sort_keys=True)
+    if stored != following.get('window_terms'):
+        updates['window_terms'] = stored
+    return updates
 
 
 def next_window_slot(row, now):
@@ -2476,7 +2515,10 @@ class Preparations:
                 db.execute('INSERT INTO tool_events(job_id,tool,status,detail,created) VALUES (?,?,?,?,?)',
                            (row['id'], 'preparation_lineage', 'replaced',
                             json.dumps({'replaces': target, 'reconciled': True}), now))
-                row['revised'] = {'preparation_id': target, 'title': owner_title(stopped), 'state': stopped['state']}
+                version = self.revised(db, revision, row['id'], work_id=created_from)
+                row.update(dict(db.execute('SELECT * FROM preparations WHERE id=?', (row['id'],)).fetchone()))
+                row['revised'] = {'preparation_id': target, 'title': owner_title(stopped), 'state': stopped['state'],
+                                  **version}
             if resume_offer:
                 # Keep the day cap even if the owner deletes the row. The same receipt binds the brief
                 # version so a later owner stop or correction cannot be undone by an older offer.
@@ -2491,6 +2533,74 @@ class Preparations:
             if line_id and origin != ORIGIN_LINE_ACCOUNT and state == STATE_SCHEDULED:
                 self.revive_line_account(line_id, created_from=created_from, db=db)
             return row
+
+    def revised(self, db, previous, following_id, *, work_id, change='revised'):
+        """#1616: ``following_id`` took the place of ``previous`` (a revision of the same commitment).
+
+        Inside the revision's transaction: the earlier row's pending report promises carry over
+        (``carried_promises``) and the new row's brief is saved as the commitment's next version
+        (``commitment_briefs``), the earlier one kept for the owner's undo.  Nothing here touches the
+        row's root, standing end or acceptance.  Returns ``{'brief_version', 'previous_brief_version'}``
+        and, when promises moved, ``carried_report_promises``.
+        """
+        from . import commitment_briefs
+        following = dict(db.execute('SELECT * FROM preparations WHERE id=?', (following_id,)).fetchone())
+        updates = carried_promises(previous, following)
+        if updates:
+            db.execute(f"UPDATE preparations SET {','.join(key + '=?' for key in updates)} WHERE id=?",
+                       (*updates.values(), following_id))
+            following.update(updates)
+        saved = commitment_briefs.record(db, previous, following, change=change, work_id=work_id, now=self.clock())
+        result = {'brief_version': saved['version'], 'previous_brief_version': saved['previous_version']}
+        if 'window_terms' in updates:
+            terms = stored_window_terms(following)
+            result['carried_report_promises'] = {key: terms[key] for key in ('report_times', 'report_seconds') if key in terms}
+        return result
+
+    def revision_successor(self, db, row):
+        """#1616: the active row that revised ``row`` away (the newest lineage event naming it), or None."""
+        found = db.execute("SELECT p.* FROM tool_events e JOIN preparations p ON p.id=e.job_id "
+                           "WHERE e.tool='preparation_lineage' AND e.status='replaced' "
+                           "AND json_extract(e.detail,'$.replaces')=? ORDER BY e.id DESC LIMIT 1", (row['id'],)).fetchone()
+        return dict(found) if found is not None and found['state'] in ACTIVE_STATES else None
+
+    def revised_by(self, preparation_id):
+        """#1616: for a cancelled row, the active row whose restore of it would stop (its revision), or None."""
+        with self.store.db() as db:
+            row = db.execute('SELECT * FROM preparations WHERE id=?', (preparation_id,)).fetchone()
+            return self.revision_successor(db, dict(row)) if row is not None and row['state'] == STATE_CANCELLED else None
+
+    def undo_stopped(self, preparation_id):
+        """#1616: the row the newest restore of ``preparation_id`` stopped as the undo of its revision, or None."""
+        with self.store.db() as db:
+            event = db.execute("SELECT e.detail FROM tool_events e JOIN preparations p ON p.id=e.job_id "
+                               "WHERE e.tool='preparation_lineage' AND e.status='replaced' AND e.job_id=? "
+                               "AND e.created=p.updated_at ORDER BY e.id DESC LIMIT 1", (preparation_id,)).fetchone()
+            detail = json.loads(event['detail']) if event else {}
+            found = (db.execute('SELECT * FROM preparations WHERE id=?', (detail.get('replaces'),)).fetchone()
+                     if detail.get('undo') else None)
+            return dict(found) if found is not None else None
+
+    def _undo_revision(self, db, row, successor, cancelled_at):
+        """#1616: the owner's restore of a revised-away row is the exact undo of that revision.
+
+        The revising row stops (its root acceptance moves back when both rows share the root, as the
+        revision moved it), the earlier row resumes at a future slot with its own brief, root and standing
+        end unchanged, its pending promises carried back, and the commitment records an ``undo`` version
+        whose brief is the earlier one's.  A later restore of the revising row redoes it the same way.
+        """
+        shared = successor.get('root_id') is not None and successor['root_id'] == row.get('root_id')
+        self.cancel(successor['id'], db=db, successor=row['id'] if shared else None)
+        restored = self._resume(row['id'], STATE_CANCELLED, cancelled_at=cancelled_at, db=db)
+        # Stamped with the restore's own revision, so ``undo_stopped`` names it only for this restore.
+        db.execute('INSERT INTO tool_events(job_id,tool,status,detail,created) VALUES (?,?,?,?,?)',
+                   (row['id'], 'preparation_lineage', 'replaced',
+                    json.dumps({'replaces': successor['id'], 'undo': True}), restored['updated_at']))
+        stopped = dict(db.execute('SELECT * FROM preparations WHERE id=?', (successor['id'],)).fetchone())
+        version = self.revised(db, stopped, row['id'], work_id=None, change='undo')
+        restored = dict(db.execute('SELECT * FROM preparations WHERE id=?', (row['id'],)).fetchone())
+        return {**restored, 'revision_undone': {'preparation_id': successor['id'], 'title': owner_title(stopped),
+                                                **version}}
 
     def pieces_left_today(self, db, line_id, now):
         """#938: how many more pieces this line may schedule in the owner-local day of ``now``."""
@@ -3119,13 +3229,20 @@ class Preparations:
                 return undone
             if self_change_run_key is not None:
                 raise PreparationRefusal('self_change_refused')
+            if row and row['state'] == STATE_CANCELLED:
+                # #1616: a row a revision replaced comes back in place of the row that revised it.
+                successor = self.revision_successor(db, row)
+                if successor is not None:
+                    return self._undo_revision(db, dict(row), successor, cancelled_at)
         return self._resume(preparation_id, STATE_CANCELLED, cancelled_at=cancelled_at)
 
-    def _resume(self, preparation_id, state, *, cancelled_at=None):
+    def _resume(self, preparation_id, state, *, cancelled_at=None, db=None):
         now = self.clock()
-        with self.store.db() as db:
-            db.execute('BEGIN IMMEDIATE')
-            self.store.require_read_checkpoint_writer(db)
+        owns_transaction = db is None
+        with (self.store.db() if owns_transaction else nullcontext(db)) as db:
+            if owns_transaction:
+                db.execute('BEGIN IMMEDIATE')
+                self.store.require_read_checkpoint_writer(db)
             row = self._editable(db, preparation_id, (state,))
             if row['origin'] == ORIGIN_LINE_RESUME and row['accepted_by'] is None:
                 raise PreparationRefusal('invalid_state')
@@ -3186,6 +3303,8 @@ class Preparations:
             if row.get('line_id') and row.get('origin') != ORIGIN_LINE_ACCOUNT:
                 # #1299: restored line work brings back an account that ended with the line's work.
                 self.revive_line_account(row['line_id'], created_from=row['created_from'], db=db)
+        if not owns_transaction:
+            return dict(db.execute('SELECT * FROM preparations WHERE id=?', (preparation_id,)).fetchone())
         return self.get(preparation_id)
 
     def edit(self, preparation_id, *, states=(STATE_PROPOSED, STATE_SCHEDULED, STATE_PAUSED), expected_max_runs=None, **changes):

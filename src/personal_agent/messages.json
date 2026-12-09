@@ -11224,6 +11224,24 @@
   "ja": "同じ指示で任された仕事の以前の予定 {id}（{title}）を置き換えました。以前の予定はもう実行されません。",
   "zh": "已替换同一指令下此受托事项的先前安排 {id}（{title}）。先前的安排将不再运行。"
  },
+ "preparations.brief_version_kept": {
+  "ko": "이전 방식은 버전 {previous}로 보관돼 있어요. 소유자가 이전 방식으로 되돌리자고 하면 {id}를 복원하면(restore) 이 일정 대신 그대로 돌아와요.",
+  "en": "The earlier way is kept as brief version {previous}. If the owner asks to go back to it, restoring {id} brings it back exactly, in place of this one.",
+  "ja": "以前のやり方はバージョン {previous} として保管されています。所有者が元に戻すよう求めたら、{id} を復元（restore）すると、この予定の代わりにそのまま戻ります。",
+  "zh": "先前的做法已保存为版本 {previous}。如果所有者要求改回，恢复（restore）{id} 即可让它原样回来，取代当前这个。"
+ },
+ "preparations.report_promises_carried": {
+  "ko": "이전 일정에서 약속한 보고({promises})는 그대로 이어져요.",
+  "en": "The reports promised under the earlier row ({promises}) carry over.",
+  "ja": "以前の予定で約束した報告（{promises}）はそのまま引き継がれます。",
+  "zh": "先前安排中承诺的汇报（{promises}）将继续保留。"
+ },
+ "settings_orchestrator.restore_in_place_of": {
+  "ko": "(이 일정을 대신하던 {title}은 멈춰요)",
+  "en": "({title}, which replaced it, stops in its place)",
+  "ja": "（これを置き換えていた {title} は止まります）",
+  "zh": "（取代它的 {title} 将停止）"
+ },
  "preparations.reconcile_piece_revised": {
   "ko": "같은 명령으로 맡은 일에서 아직 시작하지 않은 조각을 수정했어요.",
   "en": "This updated the pending piece for the same command and line.",

@@ -30,6 +30,10 @@ secret set can name it (set names never hold ``:``), so no ``code_run`` imports 
 #1600: the reserved prefix ``SKILL_PREFIX`` holds the versions of the owner's own skills
 (``owner_skills``): proposed by a Work (``propose(..., owner_skill=True)``) and saved by the
 same ``settle``, so a skill becomes current only when the Work that wrote it reached its outcome.
+
+#1616: the reserved prefix ``COMMITMENT_PREFIX`` holds the brief versions of a standing commitment
+(``commitment_briefs``): one version per revision of the preparation rows that carry it, saved through
+``commit_version`` inside the revision's own transaction and never proposed.
 """
 import hashlib
 import json
@@ -62,6 +66,8 @@ NOTES_SLOT = 'owner:working-notes'
 LINE_PREFIX = 'line:'
 #: #1600: the reserved prefix of an owner skill's versions (``owner_skills``); no secret set name holds ``:``.
 SKILL_PREFIX = 'skill:'
+#: #1616: the reserved prefix of a standing commitment's brief versions (``commitment_briefs``).
+COMMITMENT_PREFIX = 'commitment:'
 IDENTIFIER = re.compile(r'^[A-Za-z][A-Za-z0-9_]{0,63}$')
 
 
@@ -135,6 +141,19 @@ def dropped(before, after):
     return [item['name'] for item in (before or {}).get('functions') or [] if item['name'] not in kept]
 
 
+def commit_version(db, slot, source, *, now, work_id=None, stats=None):
+    """Save ``source`` as ``slot``'s next current version inside the caller's transaction ``db``; the previous
+    current one is kept.  Returns the saved row (``ProcedureLibrary._row``)."""
+    row_id = str(uuid.uuid4())
+    version = ProcedureLibrary._next_version(db, slot)
+    db.execute("UPDATE procedure_versions SET state=? WHERE slot=? AND state=?", (KEPT, slot, CURRENT))
+    db.execute('INSERT INTO procedure_versions(id,slot,version,state,source,digest,functions_json,stats_json,work_id,created,saved) '
+               'VALUES (?,?,?,?,?,?,?,?,?,?,?)',
+               (row_id, slot, version, CURRENT, source, digest(source), '[]', json.dumps(stats or {}, sort_keys=True),
+                work_id, now, now))
+    return ProcedureLibrary._row(db.execute('SELECT * FROM procedure_versions WHERE id=?', (row_id,)).fetchone())
+
+
 class ProcedureLibrary:
     def __init__(self, store, clock=time.time):
         self.store, self.clock = store, clock
@@ -179,7 +198,8 @@ class ProcedureLibrary:
         ``owner_skill`` (#1600): ``slot`` is an owner skill's (``SKILL_PREFIX``), and only then may it be;
         ``stats`` is the candidate's small metadata (an owner skill's provenance).
         """
-        if slot == NOTES_SLOT or str(slot).startswith(LINE_PREFIX) or str(slot).startswith(SKILL_PREFIX) != owner_skill:
+        if (slot == NOTES_SLOT or str(slot).startswith(LINE_PREFIX) or str(slot).startswith(COMMITMENT_PREFIX)
+                or str(slot).startswith(SKILL_PREFIX) != owner_skill):
             raise ValueError('reserved procedure slot')
         now = self.clock()
         row_id = str(uuid.uuid4())
@@ -303,14 +323,7 @@ class ProcedureLibrary:
             with self.store.db() as conn:
                 conn.execute('BEGIN IMMEDIATE')
                 return self.commit(slot, source, work_id=work_id, stats=stats, db=conn)
-        now, row_id = self.clock(), str(uuid.uuid4())
-        version = self._next_version(db, slot)
-        db.execute("UPDATE procedure_versions SET state=? WHERE slot=? AND state=?", (KEPT, slot, CURRENT))
-        db.execute('INSERT INTO procedure_versions(id,slot,version,state,source,digest,functions_json,stats_json,work_id,created,saved) '
-                   'VALUES (?,?,?,?,?,?,?,?,?,?,?)',
-                   (row_id, slot, version, CURRENT, source, digest(source), '[]', json.dumps(stats or {}, sort_keys=True),
-                    work_id, now, now))
-        return self._row(db.execute('SELECT * FROM procedure_versions WHERE id=?', (row_id,)).fetchone())
+        return commit_version(db, slot, source, now=self.clock(), work_id=work_id, stats=stats)
 
     def forgotten_digest(self, slot, value_digest):
         """Whether a version of ``slot`` with this digest was forgotten and not yet purged (never re-saved by the host)."""

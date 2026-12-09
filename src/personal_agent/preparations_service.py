@@ -550,6 +550,7 @@ class PreparationsService:
                         row=service.preparations.accept(row['id'],accepted_by,accepted_from=accepted_from,db=db,
                                                         replaces=replaces,standing_end=standing_end,root_id=root)
                     if replaces and row['state']==prep.STATE_SCHEDULED and replaces!=row['id']:
+                        current_target=dict(db.execute('SELECT * FROM preparations WHERE id=?',(replaces,)).fetchone())
                         if asked:
                             checks.clear_line_plans(service.store,db,line_id)
                         # #1704: a replacement that took the replaced row's root takes over its acceptance too.
@@ -559,6 +560,10 @@ class PreparationsService:
                             # Keep the dispatch lineage even if either row is later deleted.
                             db.execute('INSERT INTO tool_events(job_id,tool,status,detail,created) VALUES (?,?,?,?,?)',
                                        (row['id'],'preparation_lineage','replaced',json.dumps({'replaces':replaces}),now))
+                            # #1616: the replacement is the commitment's next brief version; its promises carry over.
+                            version=service.preparations.revised(db,current_target,row['id'],work_id=job['id'])
+                            row={**row,**dict(db.execute('SELECT * FROM preparations WHERE id=?',(row['id'],)).fetchone()),
+                                 'brief_versions':version}
                     if keep_today and row['state']==prep.STATE_SCHEDULED and row['accepted_by'] in prep.OWNER_ACCEPTED:
                         self.today_notice(job,row,db)
             except prep.PreparationRefusal as exc:
@@ -599,7 +604,8 @@ class PreparationsService:
             if stopped:
                 self.withdraw_cancelled_location(stopped)
                 LOG.info('preparation replaced id=%s by=%s work=%s changed=%s',replaces,row['id'],job['id'],stopped['changed'])
-                result['replaced']={'preparation_id':replaces,'title':prep.owner_title(stopped),'state':stopped['state']}
+                result['replaced']={'preparation_id':replaces,'title':prep.owner_title(stopped),'state':stopped['state'],
+                                    **(row.get('brief_versions') or {})}
                 result['next_step']+=' '+msg('preparations.replaced_stops',id=replaces,title=prep.owner_title(stopped))
             revised=row.get('revised')
             if revised:
@@ -607,6 +613,16 @@ class PreparationsService:
                 self.withdraw_cancelled_location(service.preparations.get(revised['preparation_id']) or {'state':None})
                 result['revised']=revised
                 result['next_step']+=' '+msg('preparations.reconcile_revised',id=revised['preparation_id'],title=revised['title'])
+            # #1616: the earlier brief is kept for an exact undo, and the earlier row's report promises carry over.
+            versioned=revised or (result.get('replaced') if result.get('replaced',{}).get('brief_version') else None)
+            if versioned:
+                result['next_step']+=' '+msg('preparations.brief_version_kept',previous=versioned['previous_brief_version'],
+                                              id=versioned['preparation_id'])
+                promises=versioned.get('carried_report_promises')
+                if promises:
+                    shown=[*promises.get('report_times',[]),
+                           *([f"every {promises['report_seconds']//60} min"] if promises.get('report_seconds') else [])]
+                    result['next_step']+=' '+msg('preparations.report_promises_carried',promises=', '.join(shown))
             if scheduled and not planning:
                 # #1482: what else still runs, so the reply says what was stopped and what was not from Still's rows,
                 # not from what the worker assumed it replaced.
