@@ -2060,6 +2060,9 @@ class PreparationsService:
         """
         row=self.service.preparations.cancel(preparation_id)
         self.withdraw_cancelled_location(row)
+        for other in row.get('stopped_rows') or ():
+            # #1752: the stop also ended the commitment's live row; its run's pending request goes too.
+            if other!=row['id']:self.withdraw_cancelled_location(self.service.preparations.get(other))
         return row
 
     def withdraw_cancelled_location(self, row):

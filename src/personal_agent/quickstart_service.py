@@ -1151,6 +1151,12 @@ class AgentService:
         now=self.preparations.clock()
         if row.get('standing_end') is not None and now>=row['standing_end']:return None
         with (self.store.db() if db is None else nullcontext(db)) as db:
+            if 'state' not in row:
+                state=db.execute('SELECT state FROM preparations WHERE id=?',(row.get('id'),)).fetchone()
+                row['state']=state['state'] if state else None
+            # #1752 (C17): a run the owner's stop found already claimed finishes under no root, so it
+            # places no effect after the stop (the gate rechecks at dispatch).
+            if prep.stopped(db,row):return None
             root=owner_roots.get(db,row['root_id'])
         return root if owner_roots.stands(root,now) else None
 
@@ -5597,8 +5603,13 @@ class AgentService:
         kind=owner_roots.effect_kind(binding.get('action'))
         now=self.preparations.clock()
         with (self.store.db() if db is None else nullcontext(db)) as db:
+            current=db.execute('SELECT * FROM preparations WHERE id=?',(preparation_id,)).fetchone()
+            if current is not None and prep.stopped(db,dict(current)):
+                # #1752 (C17): the owner stopped this work; its still-finishing run acts under no root and
+                # no standing delegation either (as a stopped command's or line's run, which stops outright).
+                return {'refused':'root_ended'}
             if refusal is None:
-                row=db.execute('SELECT * FROM preparations WHERE id=?',(preparation_id,)).fetchone()
+                row=current
                 root=self.row_root(row,db=db)
                 if root is None:return {'refused':'root_ended'}
                 code=owner_roots.refusal(root,now,kind,capability,amount)
