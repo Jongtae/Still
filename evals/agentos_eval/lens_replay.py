@@ -468,7 +468,7 @@ def criterion_d(out):
     checks['pass'] = measured and bool(sd.get('scored_points')) and (
         checks['signal_D_share'] >= 0.60 and checks['signal_pp'] >= 20 and checks['signal_p'] <= 0.10
         and checks['fit_signal_D'] >= checks['fit_signal_A']
-        and checks['fit_control_D'] >= checks['fit_control_A'] - 0.10)
+        and round(100 * (checks['fit_control_D'] - checks['fit_control_A']), 1) >= -10)
     return checks
 
 

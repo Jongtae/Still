@@ -168,6 +168,7 @@ class RoundThreeOf1680(unittest.TestCase):
         self.assertFalse(lr.criterion_d(self.out(0.35, 0.65, (6, 0), fit_sig=(0.6, 0.55)))['pass'])
         self.assertFalse(lr.criterion_d(self.out(0.35, 0.65, (6, 0), fit_ctl=(0.7, 0.55)))['pass'])
         self.assertTrue(lr.criterion_d(self.out(0.35, 0.65, (6, 0), fit_ctl=(0.7, 0.6)))['pass'])
+        self.assertTrue(lr.criterion_d(self.out(0.35, 0.65, (6, 0), fit_ctl=(0.8, 0.7)))['pass'])  # exactly -10 pp
         self.assertFalse(lr.criterion_d(self.out(0.35, 0.65, (6, 0), scored=0))['pass'])
 
     def test_failed_plans_stay_failures_and_missing_fit_never_passes(self):
