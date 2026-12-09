@@ -1181,6 +1181,11 @@ class SettingsOrchestrator:
             preparation_id = json.loads(value)['id'] if setting == 'edit' else value
             current = self.service.preparations.get(preparation_id) or {}
             bound = {key: current.get(key) for key in PREPARATION_BINDINGS[setting]}
+            if setting == 'restore':
+                # #1616: restoring a revised-away row stops the row that revised it; the draft binds that row too.
+                successor = self.service.preparations.revised_by(preparation_id)
+                if successor:
+                    bound['revised_by'] = {key: successor.get(key) for key in ('id', 'goal_text', 'updated_at')}
             return hashlib.sha256(json.dumps(bound, sort_keys=True, ensure_ascii=False).encode()).hexdigest()
         if (category, setting) in MODEL_SETTINGS:
             # #619 (Codex P1 on #626): a model change is applied on the route current at apply time, so
@@ -1215,7 +1220,13 @@ class SettingsOrchestrator:
             # and restore add its offer and payment standing.  #1614: never the run's brief (the AI's
             # instruction): the owner read it folded in the proposal, and the draft still binds it.
             if current and value in options:
-                return self._preparation_label(current, full=setting not in ('cancel', 'pause'), brief=False)
+                label = self._preparation_label(current, full=setting not in ('cancel', 'pause'), brief=False)
+                successor = self.service.preparations.revised_by(value) if setting == 'restore' else None
+                if successor:
+                    # #1616: the preview names the row that stops, so the owner confirms exactly what runs.
+                    label += ' ' + msg('settings_orchestrator.restore_in_place_of',
+                                       title=redact_known_secrets(self.store, prep.owner_title(successor)))
+                return label
             return options.get(value) or (redact_known_secrets(self.store, prep.owner_title(current))
                                           if current else msg('settings_orchestrator.value_not_set'))
         if category == 'scheduled_work':
@@ -1256,7 +1267,12 @@ class SettingsOrchestrator:
         if setting == 'edit':
             return msg('settings_orchestrator.preparation_edit_receipt', title=title,
                        after=prep.schedule_text(current, self.service.home_zone()))
-        return msg('settings_orchestrator.preparation_receipt_' + setting, reservation=title)
+        receipt = msg('settings_orchestrator.preparation_receipt_' + setting, reservation=title)
+        stopped = self.service.preparations.undo_stopped(current['id']) if setting == 'restore' else None
+        if stopped:
+            receipt += ' ' + msg('settings_orchestrator.restore_in_place_of',
+                                 title=redact_known_secrets(self.store, prep.owner_title(stopped)))
+        return receipt
 
     @staticmethod
     def _digest(row):

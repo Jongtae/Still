@@ -2433,7 +2433,9 @@ class CrossWorkProposalTests(_Case):
         old = self.watch('work-1', '첫 대상 감시')
         new = self.watch('work-2', '바뀐 대상 감시', replaces=old['preparation_id'])
         self.assertTrue(new['scheduled'])
-        self.assertEqual(new['replaced'], {'preparation_id': old['preparation_id'], 'title': '첫 대상 감시', 'state': prep.STATE_CANCELLED})
+        # #1616: the replacement is the commitment's next brief version; the earlier one is kept.
+        self.assertEqual(new['replaced'], {'preparation_id': old['preparation_id'], 'title': '첫 대상 감시', 'state': prep.STATE_CANCELLED,
+                                           'brief_version': 2, 'previous_brief_version': 1})
         self.assertIn(old['preparation_id'], new['next_step'])
         states = {row['id']: row['state'] for row in self.rows()}
         self.assertEqual(states, {old['preparation_id']: prep.STATE_CANCELLED, new['preparation_id']: prep.STATE_SCHEDULED})
