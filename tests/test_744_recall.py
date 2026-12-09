@@ -142,7 +142,8 @@ def test_recall_mark_persistence_failure_withholds_content(host, monkeypatch, ro
 def test_exhausted_or_empty_recall_does_not_inherit_unreturned_work(host):
     store, service, _, current, caps = setup_recall(host)
     assert caps.execute('search_conversation', {'query': 'no_matching_term'})['exchanges'] == []
-    caps._conversation_refs.extend({'message_ids': [n]} for n in range(3))
+    from personal_agent.quickstart_store import CONVERSATION_WORK_EXCHANGES
+    caps._conversation_refs.extend({'message_ids': [n]} for n in range(CONVERSATION_WORK_EXCHANGES))
     result = caps.execute('search_conversation', {'query': QUERY})
     assert result['budget_exhausted'] and result['exchanges'] == []
     assert store.outside_content_sources(current) == []

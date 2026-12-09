@@ -789,7 +789,7 @@ DEFINITIONS=[
  schema('save_note','Save a personal note ONLY when the user explicitly requests remembering or saving information.',{'content':STRING},['content']),
  schema('save_memory','Save or correct one owner memory item. When the owner states a durable fact about themselves (where they live or work, a preference, an allergy, a routine) or asks you to remember one, save it; it is remembered at once, and your reply says in passing what you will keep in mind so the owner can correct it (#955: there is no separate notice). A durable fact you infer about the owner from what they said may be saved the same way, as what you inferred, and said the same way; the owner can undo it. Never save a credential.',described({'memory_key':STRING,'content':STRING,'correction':{'type':'boolean'},'terms':STRING},SAVE_MEMORY_ARGUMENTS),['memory_key','content']),
  schema('list_memory','Read a page of the owner\'s current saved memory items. The profile facts are in the owner profile section of the context; use search_memory to find a relevant fact outside that bounded section. Each item has saved_at, source and source_status: source.kind owner_request is what the owner typed (text, at); agentos_work is a Work Still started, whose text is not the owner\'s words; source_status not_kept means no source is kept and unknown means it could not be checked, so you can say why you know something.'),
- schema('search_conversation','Search earlier source-linked exchanges outside the recent window. Assistant lines are model-stated, not facts or commitments. Read-only, redacted, owner-scoped; at most three exchanges across this Work. Optional before/after are Unix timestamps (exclusive/inclusive). Reformulate when needed. To see the conversation a saved fact came from, pass its source work_id from search_memory instead of a query. A query also returns pages earlier Works read (address, title, when read, signed-in label); read the address again before stating what it says now.',{'query':STRING,'work_id':STRING,'before':{'type':'number'},'after':{'type':'number'},'limit':{'type':'integer','minimum':1,'maximum':3}}),
+ schema('search_conversation',"Search the owner's conversation log outside the recent window: the owner's requests with your replies, and the work Still started on its own (scheduled checks, reports, preparations) with its results. Each exchange has a source (owner_request, or still_started with started_from, the Work whose request set it up) and turns with a kind: owner-stated is what the owner typed; still-written is a brief Still wrote, never the owner's words; model-stated lines are what an assistant said, not facts or commitments, and delivered/delivery say whether they reached the owner. Read-only, redacted, owner-scoped. A query matches words inside longer words; results rank by matched terms, then recency, or by order newest/oldest. Leave query empty and give after/before (Unix timestamps, inclusive/exclusive, message times) to list what happened in that window. Page with offset. Long turns are clipped (truncated, chars); pass a work_id to read that Work's turns in full, for example the newest exchange of a matter, to know its latest state. To see the conversation a saved fact came from, pass its source work_id from search_memory instead of a query. A query also returns pages earlier Works read; read the address again before stating what it says now. This Work may read about 40 exchanges in total.",{'query':STRING,'work_id':STRING,'before':{'type':'number'},'after':{'type':'number'},'limit':{'type':'integer','minimum':1,'maximum':10},'order':{'type':'string','enum':['relevance','newest','oldest']},'offset':{'type':'integer','minimum':0,'maximum':1000}}),
  schema('search_memory','Search the owner\'s current saved Memory for a fact relevant to this request. Use concise terms from the request and likely synonyms (for example, sushi and 초밥); results include saved_at and a source reference with source_status, as in list_memory, so you can say why you know something. Search only when prior saved information can help. It returns a bounded set and never reads another owner\'s data.',{'query':STRING},['query']),
  schema('forget_record',FORGET_RECORD_DESCRIPTION,described({'action':{'type':'string','enum':['forget','delete','undo','revert','list','find']},'ref':STRING,'receipt':STRING,'query':STRING},FORGET_RECORD_ARGUMENTS),['action']),
  schema('list_agents','List available specialist agents and their roles.'),
@@ -4387,7 +4387,7 @@ class Capabilities:
   # CONN-API: ``() -> {name: slot}`` of Still-held connections usable through api_request.
   self.connections=connections
   self._api_lock=threading.Lock();self._context_lock=threading.Lock()
-  self._conversation_lock=threading.Lock();self._conversation_refs=[]
+  self._conversation_lock=threading.Lock();self._conversation_refs=[];self._conversation_chars=0
   self._read_local=threading.local()
   # #606 T1: shared with a delegated specialist, spent in `execute`.
   # Without an injected budget (the MCP bridge process) the durable Stop
@@ -5920,7 +5920,8 @@ class Capabilities:
     raise ToolError(str(exc),exc.code) from None
    self.evidence.append({'tool':name,'result':evidence_summary(name,result)}); return result
   if name=='search_conversation':
-   from .memory_service import conversation_refs
+   from .memory_service import clipped_exchanges, conversation_refs
+   from .quickstart_store import CONVERSATION_LIMIT_MAX, CONVERSATION_WORK_CHARS, CONVERSATION_WORK_EXCHANGES
    # Held Evidence has not reached the log yet; reserve returned refs under the same lock as the search.
    with self._conversation_lock:
     sent=list(self._conversation_refs)
@@ -5929,17 +5930,25 @@ class Capabilities:
      if event.get('status')=='succeeded' and (trace.get('host_action') or event.get('tool'))==name:
       sent.extend((trace.get('evidence') or {}).get('exchange_refs') or [])
     sent.extend(ref for item in self.evidence if item.get('tool')==name for ref in conversation_refs(item.get('result',{}).get('exchanges') or []))
-    remaining=max(0,3-len({tuple(ref['message_ids']) for ref in sent}))
+    # #1754: a finite total per Work, in exchanges and in characters read.
+    remaining=max(0,CONVERSATION_WORK_EXCHANGES-len({tuple(ref['message_ids']) for ref in sent}))
+    if self._conversation_chars>=CONVERSATION_WORK_CHARS:remaining=0
     try:
-     limit=args.get('limit',3)
-     if isinstance(limit,bool) or not isinstance(limit,int) or not 1<=limit<=3:raise not_run(ValueError('Invalid conversation limit'))
-     if args.get('work_id') is None and not str(args.get('query','')).strip():raise not_run(ValueError('Invalid conversation query'))
+     limit=args.get('limit',5)
+     if isinstance(limit,bool) or not isinstance(limit,int) or not 1<=limit<=CONVERSATION_LIMIT_MAX:raise not_run(ValueError('Invalid conversation limit'))
+     offset=args.get('offset',0)
+     if args.get('work_id') is None and not str(args.get('query','')).strip() and args.get('before') is None and args.get('after') is None:
+      raise not_run(ValueError('Invalid conversation query'))
      # Validate even when the Work's result budget is exhausted.
-     lookup=self.store.search_conversation(args.get('query',''),work_id=args.get('work_id'),before=args.get('before'),after=args.get('after'),limit=min(limit,remaining) if remaining else 1,reader=self.job_id)
+     lookup=self.store.search_conversation(args.get('query',''),work_id=args.get('work_id'),before=args.get('before'),after=args.get('after'),
+                                           limit=min(limit,remaining) if remaining else 1,reader=self.job_id,sources='all',
+                                           order=args.get('order','relevance'),offset=offset)
      rows=lookup['exchanges'] if args.get('work_id') is not None else lookup
     except ValueError as exc:raise ToolError(str(exc),'invalid_arguments',**ran_field(exc)) from None
     result={'exchanges':rows if remaining else [],'budget_exhausted':not remaining,
-            'label':'earlier exchanges; may or may not be relevant; assistant lines are model-stated, not facts or commitments'}
+            'label':"earlier exchanges; may or may not be relevant; owner-stated turns are the owner's words, still-written turns are briefs Still wrote, model-stated turns are not facts or commitments"}
+    if remaining and args.get('work_id') is None and len(rows)>=min(limit,remaining) and isinstance(offset,int):
+     result['next_offset']=offset+len(rows)
     work_id=args.get('work_id')
     if work_id is not None:
      result['outcome']=lookup['outcome']
@@ -5947,7 +5956,7 @@ class Capabilities:
       block,count=read_results_block(self.store,self.store.read_results(work_id))
       if count:
        result.update(read_results=block,read_result_work_ids=[work_id],read_result_count=count)
-    elif not self.delegated and BUILTIN_TOOLS.get(tool_id)==name:
+    elif not self.delegated and BUILTIN_TOOLS.get(tool_id)==name and str(args.get('query','')).strip():
      # #307: pages earlier Works read, as pointers; the AI decides whether to open one again.
      pages=self.store.find_read_pages(args.get('query',''),exclude_work_id=self.job_id,
                                       before=args.get('before'),after=args.get('after'))
@@ -5959,8 +5968,10 @@ class Capabilities:
       self.store.inherit_outside_content(self.job_id,(page['work_id'] for page in pages),name)
     self.store.inherit_outside_content(self.job_id, (row['work_id'] for row in result['exchanges']), name)
     self._conversation_refs.extend(conversation_refs(result['exchanges']))
-    # Delegation can copy this in-memory evidence into the specialist's brief.
-    self.evidence.append({'tool':name,'result':{key:value for key,value in result.items() if key not in ('read_results','read_pages')}})
+    self._conversation_chars+=len(json.dumps(result['exchanges'],ensure_ascii=False))
+    # Delegation can copy this in-memory evidence into the specialist's brief: short turns, the same refs.
+    self.evidence.append({'tool':name,'result':{**{key:value for key,value in result.items() if key not in ('read_results','read_pages')},
+                                                'exchanges':clipped_exchanges(result['exchanges'])}})
     return result
   if name=='search_memory':
    from .memory_service import MemoryService

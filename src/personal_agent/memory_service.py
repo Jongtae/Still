@@ -83,11 +83,16 @@ OWNER_WORDS_HEADING = ("earlier exchanges (may or may not be relevant; model-sta
 
 
 def conversation_block(exchanges, budget=OWNER_WORDS_BYTES):
-    """Same bounded rendering for profile supply and tool observations; whole exchanges only."""
+    """Same bounded rendering for profile supply and tool observations; whole exchanges only.
+
+    #1754: a tool read may hold long turns; each turn is clipped to ``OWNER_WORDS_LINE_CHARS`` here, so a
+    long exchange cannot crowd every other one out of the budget.
+    """
     import json
     lines=[OWNER_WORDS_HEADING]
     used=len(lines[0].encode())
-    for exchange in exchanges[:3]:
+    for exchange in exchanges:
+        exchange={**exchange,'turns':[clipped_turn(turn) for turn in exchange.get('turns') or ()]}
         line='[exchange] '+json.dumps(exchange,ensure_ascii=False,separators=(',',':'))
         if used+len(line.encode())+1>budget:break
         lines.append(line);used+=len(line.encode())+1
@@ -97,7 +102,19 @@ def conversation_block(exchanges, budget=OWNER_WORDS_BYTES):
 def conversation_refs(exchanges):
     """Content-free references to exactly the exchanges/turns supplied."""
     return [{'work_id':row['work_id'],'matched_id':row['matched_id'],
-             'message_ids':[turn['id'] for turn in row['turns']]} for row in exchanges[:3]]
+             'message_ids':[turn['id'] for turn in row['turns']]} for row in exchanges]
+
+
+def clipped_turn(turn, chars=OWNER_WORDS_LINE_CHARS):
+    """One recalled turn with its text clipped for a bounded render or a copied evidence record (#1754)."""
+    content=str(turn.get('content') or '')
+    if len(content)<=chars:return turn
+    return {**turn,'content':content[:chars],'truncated':True,'chars':turn.get('chars') or len(content)}
+
+
+def clipped_exchanges(exchanges, chars=OWNER_WORDS_LINE_CHARS):
+    """``exchanges`` with every turn clipped (#1754: evidence copies stay small; refs are unchanged)."""
+    return [{**row,'turns':[clipped_turn(turn,chars) for turn in row.get('turns') or ()]} for row in exchanges]
 
 
 def conversation_block_refs(text):
@@ -123,8 +140,11 @@ def recalled_tool_exchanges(store, work_id):
     for ref in refs:
         unique.setdefault(tuple(ref['message_ids']),ref)
     rows=[]
-    for ref in list(unique.values())[:3]:
-        found=store.search_conversation('',message_ids=ref['message_ids'],limit=1,reader=work_id)
+    from .quickstart_store import CONVERSATION_WORK_EXCHANGES
+    for ref in list(unique.values())[:CONVERSATION_WORK_EXCHANGES]:
+        # #1754: a tool read may be a Still-started Work's exchange; reopened turns are short.
+        found=store.search_conversation('',message_ids=ref['message_ids'],limit=1,reader=work_id,sources='all',
+                                        turn_chars=OWNER_WORDS_LINE_CHARS)
         allowed=set(ref['message_ids'])
         rows.extend({**row,'matched_id':ref['matched_id'],'turns':[turn for turn in row['turns'] if turn['id'] in allowed]} for row in found)
     return rows

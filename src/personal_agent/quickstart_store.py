@@ -85,6 +85,48 @@ def fts_prefix_expression(query):
 REPLAY_CHANNEL='replay'
 OWNER_WORDS_SQL="(j.owner_typed=1 AND (j.channel<>'web' OR j.owner_words=1))"
 
+#: #1754: Works Still started for a preparation (``preparations.REQUEST_KEY_PREFIX``; a #774 continuation
+#: keeps the prefix).  Their request turn is a brief Still wrote, never the owner's words.
+STILL_STARTED_PREFIX='preparation:'
+STILL_STARTED_SQL="(j.request_key LIKE 'preparation:%')"
+#: #1754: a retry of an owner request answers that request (its text is the owner's request again).
+OWNER_RETRY_SQL=("(j.relation_kind='retry' AND j.related_job_id IN (SELECT o.id FROM jobs o "
+                 "WHERE o.owner_typed=1 AND (o.channel<>'web' OR o.owner_words=1)))")
+#: #1754: what the owner's AI may search in its own log (``search_conversation(sources='all')``).
+RECALL_SOURCES_SQL=f"({OWNER_WORDS_SQL} OR {OWNER_RETRY_SQL} OR {STILL_STARTED_SQL})"
+#: #1754: finite bounds of one log search; a Work's total is bounded in ``agent_runtime``.
+CONVERSATION_LIMIT_MAX=10
+CONVERSATION_TURN_CHARS=1200
+CONVERSATION_WORK_TURN_CHARS=4000
+CONVERSATION_CALL_BYTES=24000
+CONVERSATION_SCAN_ROWS=3000
+CONVERSATION_REOPEN_IDS=60
+#: #1754: the exchanges and characters one Work may read through ``search_conversation`` in total.
+CONVERSATION_WORK_EXCHANGES=40
+CONVERSATION_WORK_CHARS=64000
+
+
+def query_term_groups(query):
+    """#1754: casefolded query terms (at most 12, two characters or more), each with the same shorter Hangul
+    prefix variants ``fts_prefix_expression`` uses, for substring matching."""
+    terms=list(dict.fromkeys(re.findall(r'[^\W_]+',query.casefold(),flags=re.UNICODE)))[:12]
+    groups=[]
+    for term in (term[:64] for term in terms if len(term)>1):
+        variants=[term]
+        if re.fullmatch('[가-힣]+',term):
+            variants.extend(term[:n] for n in range(len(term)-1,max(1,len(term)-3),-1))
+        groups.append(variants)
+    return groups
+
+
+def row_value(row, key):
+    """A column of a sqlite3.Row, or None when this store's schema lacks it."""
+    try:
+        return row[key]
+    except (IndexError, KeyError):
+        return None
+
+
 # #744: current request plus recent owner turns. Sixteen owner turns cover at
 # least the worker's 16-message conversation window, without a lifetime scan.
 OWNER_FACT_TURNS = 16
@@ -2198,88 +2240,139 @@ class QuickStore:
         """Compatibility entry point; earlier exchanges replace owner-only fragments (#205)."""
         return self.search_conversation(text, skip_recent=skip_recent, limit=min(limit,3), reader=reader)
 
-    def search_conversation(self, query='', *, work_id=None, before=None, after=None, limit=3, skip_recent=16, message_ids=None, reader=None):
-        """Bounded source history, never Memory. One owner-typed Work per exchange.
+    def search_conversation(self, query='', *, work_id=None, before=None, after=None, limit=3, skip_recent=16, message_ids=None,
+                            reader=None, sources='owner', order='relevance', offset=0, turn_chars=None):
+        """Bounded source history, never Memory.
 
-        Adopt FTS5 unicode61/BM25 prefix queries. At most 12 tokens, with at
-        most two shorter Hangul prefixes per token (minimum two syllables).
-        This handles suffix variation, not arbitrary spelling corrections or
-        synonyms. At most 30 hits are inspected, three Works returned. Only
-        adjacent turns in the same Work qualify; lexical recall excludes recent rows.
-        Document Works are withheld from both readers to preserve #826.
-        Delivery is true/false only with a transport receipt; otherwise unknown.
-        This is conversation history as recorded, without the rows the owner forgot (#367).
-        ``message_ids`` reopens exactly the recorded turn ids in each Work,
-        including addressed results without FTS or a recent-window cutoff.
-        With ``work_id``, return {outcome, exchanges} independently of FTS and
-        the recent window; lexical callers keep their list result. Adopt the
-        existing exchange rendering, filters and shared tool budget; Build
-        only the addressed lookup (small match -> source, spec #921 section 4).
+        ``sources`` 'owner' (the injected recall, #205/#221): owner-typed Works only, FTS5 unicode61/BM25
+        prefix queries (at most 12 tokens, at most two shorter Hangul prefixes per token), at most 30 hits
+        inspected, three Works returned, short turns.  Unchanged by #1754.
+
+        ``sources`` 'all' (#1754, the owner's AI searching its log): owner-typed Works, retries of them, and
+        Works Still started for a preparation (#659), each exchange labelled with its ``source``; the
+        request turn of a Still-started Work is ``still-written`` (a brief Still wrote, never the owner's
+        words).  A query matches substrings (``instr``, so Korean words match inside longer words; the same
+        Hangul prefix variants) and ranks by how many query terms a turn holds, then recency, or by
+        ``order`` 'newest'/'oldest'; an empty query with ``after``/``before`` lists that window.  Dates are
+        message times.  ``offset`` pages over Works.  Turns are clipped to ``turn_chars`` (marked
+        ``truncated``) instead of dropped.  A substring scan over this single owner's log is milliseconds
+        at its size, so no second full-text index (and no index copy of retired text) is added.
+
+        Both: only adjacent turns of one Work per exchange; a query excludes the recent window every
+        reader already sees, a window listing and ``work_id``/``message_ids`` do not.  The reading Work
+        itself, document Works (#826), replay rows (#1601), forgotten rows (#367) and rows holding a
+        retired secret are left out; current secrets are redacted before clipping.  Delivery is
+        true/false only with a transport receipt; otherwise unknown.  With ``work_id``, return
+        {outcome, exchanges}: that Work's turns (every turn for 'all'); ``message_ids`` reopens exactly
+        those recorded turn ids (#921 section 4).
         """
+        if sources not in ('owner','all'):raise ValueError('Invalid conversation sources')
+        wide=sources=='all'
         if not isinstance(query,str) or len(query)>500:raise ValueError('Invalid conversation query')
         if work_id is not None and (not isinstance(work_id,str) or not work_id.strip()):raise ValueError('Invalid conversation work_id')
-        if isinstance(limit,bool) or not isinstance(limit,int) or not 1<=limit<=3:raise ValueError('Invalid conversation limit')
+        if isinstance(limit,bool) or not isinstance(limit,int) or not 1<=limit<=(CONVERSATION_LIMIT_MAX if wide else 3):
+            raise ValueError('Invalid conversation limit')
+        if order not in ('relevance','newest','oldest'):raise ValueError('Invalid conversation order')
+        if isinstance(offset,bool) or not isinstance(offset,int) or not 0<=offset<=1000:raise ValueError('Invalid conversation offset')
         for value in (before,after):
             if value is not None and (isinstance(value,bool) or not isinstance(value,(int,float)) or not -1e12<=value<=1e12 or not math.isfinite(value)):
                 raise ValueError('Conversation dates must be finite Unix timestamps')
-        if work_id is None and message_ids is None:
-            if not getattr(self,'messages_search_available',False):return []
-            expression=fts_prefix_expression(query)
-            if not expression:return []
-        from .current_context import redact_known_secrets
         from .memory_service import OWNER_WORDS_LINE_CHARS
+        if turn_chars is None:
+            turn_chars=(CONVERSATION_WORK_TURN_CHARS if work_id is not None else CONVERSATION_TURN_CHARS) if wide else OWNER_WORDS_LINE_CHARS
+        call_bytes=CONVERSATION_CALL_BYTES if wide else 2600
+        listing=wide and work_id is None and message_ids is None and not query.strip()
+        groups=[]
+        if work_id is None and message_ids is None:
+            if listing:
+                if before is None and after is None:raise ValueError('Invalid conversation query')
+            elif wide:
+                groups=query_term_groups(query)
+                if not groups:return []
+            else:
+                if not getattr(self,'messages_search_available',False):return []
+                expression=fts_prefix_expression(query)
+                if not expression:return []
+        from .current_context import redact_known_secrets
         documents=set(self.config('file_workspace_document_jobs',[]) or [])
+        scope=RECALL_SOURCES_SQL if wide else OWNER_WORDS_SQL
         with self.db() as db:
-            columns="m.id,m.job_id,m.role,m.content,m.created,j.created AS work_created,j.source_at,j.delivery,j.channel,j.owner_typed"
+            columns=("m.id,m.job_id,m.role,m.content,m.created,m.delivery_projection,j.created AS work_created,j.source_at,"
+                     "j.delivery,j.channel,j.owner_typed,j.owner_words,j.request_key")
             # #1601 review: a replay reads the conversation as it stood before the request it repeats.
             upto=self._replay_source_bound(db,reader) if reader is not None else None
             before_row=f"(? IS NULL OR m.id<?) AND COALESCE(m.channel,'')<>'{REPLAY_CHANNEL}'"
+            cutoff=None
             if work_id is not None:
-                if not db.execute(f'SELECT 1 FROM jobs j WHERE j.id=? AND {OWNER_WORDS_SQL}',(work_id,)).fetchone():
+                if not db.execute(f'SELECT 1 FROM jobs j WHERE j.id=? AND {scope}',(work_id,)).fetchone():
                     return {'outcome':'not_found','exchanges':[]}
                 if work_id in documents:return {'outcome':'document_work','exchanges':[]}
-                owner_turns=db.execute(f"SELECT m.id, m.id IN ({FORGOTTEN_MESSAGE_IDS}) AS forgotten "
-                                       "FROM messages m WHERE m.job_id=? AND m.role='user' ORDER BY m.id",(work_id,)).fetchall()
-                if not owner_turns:return {'outcome':'not_found','exchanges':[]}
-                if all(row['forgotten'] for row in owner_turns):return {'outcome':'forgotten','exchanges':[]}
-                matched_id=next(row['id'] for row in owner_turns if not row['forgotten'])
+                roles="('user','assistant')" if wide else "('user')"
+                turns_of=db.execute(f"SELECT m.id, m.id IN ({FORGOTTEN_MESSAGE_IDS}) AS forgotten "
+                                    f"FROM messages m WHERE m.job_id=? AND m.role IN {roles} ORDER BY m.id",(work_id,)).fetchall()
+                if not turns_of:return {'outcome':'not_found','exchanges':[]}
+                if all(row['forgotten'] for row in turns_of):return {'outcome':'forgotten','exchanges':[]}
+                matched_id=next(row['id'] for row in turns_of if not row['forgotten'])
                 if upto is not None and matched_id>=upto:return {'outcome':'not_found','exchanges':[]}
                 hits=db.execute(f'SELECT {columns} FROM messages m JOIN jobs j ON j.id=m.job_id WHERE m.id=?',(matched_id,)).fetchall()
-            elif message_ids is None:
-                # The recent window every reader already sees (#367: without forgotten rows).
-                newest=db.execute(f'SELECT id FROM messages WHERE id NOT IN ({FORGOTTEN_MESSAGE_IDS}) ORDER BY id DESC LIMIT 1 OFFSET ?',(max(0,int(skip_recent)-1),)).fetchone()
-                if newest is None:return []
-                cutoff=newest['id']
-            if work_id is None and message_ids is None:
-                hits=db.execute(f"""SELECT {columns} FROM messages_search
-                    JOIN messages m ON m.id=messages_search.rowid JOIN jobs j ON j.id=m.job_id
-                    WHERE messages_search MATCH ? AND m.role IN ('user','assistant') AND {OWNER_WORDS_SQL} AND m.id<?
-                    AND m.id NOT IN ({FORGOTTEN_MESSAGE_IDS}) AND {before_row}
-                    AND (? IS NULL OR COALESCE(j.source_at,j.created)<?)
-                    AND (? IS NULL OR COALESCE(j.source_at,j.created)>=?)
-                    ORDER BY bm25(messages_search),m.id LIMIT 30""",
-                    (expression,cutoff,upto,upto,before,before,after,after)).fetchall()
-            elif work_id is None:
-                ids=[v for v in message_ids[:9] if isinstance(v,int) and not isinstance(v,bool)]
+            elif message_ids is not None:
+                ids=[v for v in message_ids[:CONVERSATION_REOPEN_IDS] if isinstance(v,int) and not isinstance(v,bool)]
                 if not ids:return []
-                hits=db.execute(f"SELECT {columns} FROM messages m JOIN jobs j ON j.id=m.job_id WHERE m.id IN ({','.join('?' for _ in ids)}) AND {OWNER_WORDS_SQL} AND m.id NOT IN ({FORGOTTEN_MESSAGE_IDS}) AND {before_row} ORDER BY m.id",(*ids,upto,upto)).fetchall()
-            result=[];seen=set();used=0
+                hits=db.execute(f"SELECT {columns} FROM messages m JOIN jobs j ON j.id=m.job_id WHERE m.id IN ({','.join('?' for _ in ids)}) AND {scope} AND m.id NOT IN ({FORGOTTEN_MESSAGE_IDS}) AND {before_row} ORDER BY m.id",(*ids,upto,upto)).fetchall()
+            else:
+                if not listing:
+                    # The recent window every reader already sees (#367: without forgotten rows).
+                    newest=db.execute(f'SELECT id FROM messages WHERE id NOT IN ({FORGOTTEN_MESSAGE_IDS}) ORDER BY id DESC LIMIT 1 OFFSET ?',(max(0,int(skip_recent)-1),)).fetchone()
+                    if newest is None:return []
+                    cutoff=newest['id']
+                if wide:
+                    when="(? IS NULL OR m.created<?) AND (? IS NULL OR m.created>=?)"
+                    matches=' OR '.join('instr(lower(m.content),?)>0' for group in groups for _ in group)
+                    variants=[variant for group in groups for variant in group]
+                    direction='ASC' if order=='oldest' else 'DESC'
+                    hits=db.execute(f"""SELECT {columns} FROM messages m JOIN jobs j ON j.id=m.job_id
+                        WHERE m.role IN ('user','assistant') AND {scope} AND (? IS NULL OR m.id<?) AND m.job_id<>?
+                        AND m.id NOT IN ({FORGOTTEN_MESSAGE_IDS}) AND {before_row} AND {when}
+                        {('AND ('+matches+')') if matches else ''} ORDER BY m.id {direction} LIMIT ?""",
+                        (cutoff,cutoff,reader or '',upto,upto,before,before,after,after,*variants,CONVERSATION_SCAN_ROWS)).fetchall()
+                    if groups and order=='relevance':
+                        def score(row):
+                            text=(row['content'] or '').lower()
+                            return sum(any(variant in text for variant in group) for group in groups)
+                        hits=sorted(hits,key=lambda row:(-score(row),-row['id']))
+                else:
+                    hits=db.execute(f"""SELECT {columns} FROM messages_search
+                        JOIN messages m ON m.id=messages_search.rowid JOIN jobs j ON j.id=m.job_id
+                        WHERE messages_search MATCH ? AND m.role IN ('user','assistant') AND {OWNER_WORDS_SQL} AND m.id<?
+                        AND m.id NOT IN ({FORGOTTEN_MESSAGE_IDS}) AND {before_row}
+                        AND (? IS NULL OR COALESCE(j.source_at,j.created)<?)
+                        AND (? IS NULL OR COALESCE(j.source_at,j.created)>=?)
+                        ORDER BY bm25(messages_search),m.id LIMIT 30""",
+                        (expression,cutoff,upto,upto,before,before,after,after)).fetchall()
+            result=[];seen=set();used=0;skipped=0;lineage={}
             for hit in hits:
                 if hit['job_id'] in seen or hit['job_id'] in documents:continue
                 seen.add(hit['job_id'])
                 if work_id is not None:
-                    rows=db.execute(f"SELECT {columns} FROM messages m JOIN jobs j ON j.id=m.job_id WHERE m.job_id=? AND m.role IN ('user','assistant') AND m.id NOT IN ({FORGOTTEN_MESSAGE_IDS}) AND {before_row} ORDER BY ABS(m.id-?),m.id LIMIT 3",(hit['job_id'],upto,upto,hit['id'])).fetchall()
+                    if wide:
+                        rows=db.execute(f"SELECT {columns} FROM messages m JOIN jobs j ON j.id=m.job_id WHERE m.job_id=? AND m.role IN ('user','assistant') AND m.id NOT IN ({FORGOTTEN_MESSAGE_IDS}) AND {before_row} ORDER BY m.id LIMIT ?",(hit['job_id'],upto,upto,CONVERSATION_REOPEN_IDS)).fetchall()
+                    else:
+                        rows=db.execute(f"SELECT {columns} FROM messages m JOIN jobs j ON j.id=m.job_id WHERE m.job_id=? AND m.role IN ('user','assistant') AND m.id NOT IN ({FORGOTTEN_MESSAGE_IDS}) AND {before_row} ORDER BY ABS(m.id-?),m.id LIMIT 3",(hit['job_id'],upto,upto,hit['id'])).fetchall()
                 elif message_ids is not None:
                     rows=db.execute(f"SELECT {columns} FROM messages m JOIN jobs j ON j.id=m.job_id WHERE m.job_id=? AND m.id IN ({','.join('?' for _ in ids)}) AND m.role IN ('user','assistant') AND m.id NOT IN ({FORGOTTEN_MESSAGE_IDS}) AND {before_row} ORDER BY m.id",(hit['job_id'],*ids,upto,upto)).fetchall()
                 else:
-                    rows=db.execute(f"SELECT {columns} FROM messages m JOIN jobs j ON j.id=m.job_id WHERE m.job_id=? AND m.id<? AND m.role IN ('user','assistant') AND m.id NOT IN ({FORGOTTEN_MESSAGE_IDS}) AND {before_row} ORDER BY ABS(m.id-?),m.id LIMIT 3",(hit['job_id'],cutoff,upto,upto,hit['id'])).fetchall()
+                    rows=db.execute(f"SELECT {columns} FROM messages m JOIN jobs j ON j.id=m.job_id WHERE m.job_id=? AND (? IS NULL OR m.id<?) AND m.role IN ('user','assistant') AND m.id NOT IN ({FORGOTTEN_MESSAGE_IDS}) AND {before_row} ORDER BY ABS(m.id-?),m.id LIMIT 3",(hit['job_id'],cutoff,cutoff,upto,upto,hit['id'])).fetchall()
                 rows=sorted(rows,key=lambda row:row['id'])
                 if not rows:continue
-                if any(len(row['content'] or '')>16000 for row in rows):continue
+                # The injected recall keeps dropping an oversized turn (#205); a log read clips it (#1754).
+                if not wide and any(len(row['content'] or '')>16000 for row in rows):continue
                 # Preserve the existing retired-secret exclusion; redact current
                 # secrets before clipping, so partial credentials cannot escape.
                 if any(self.holds_retired_secret(row['content'] or '') for row in rows):continue
-                turns=[];owner_contents=set()
+                if offset and skipped<offset:
+                    skipped+=1;continue
+                source='still_started' if (row_value(hit,'request_key') or '').startswith(STILL_STARTED_PREFIX) else 'owner_request'
+                turns=[];owner_contents=set();turn_bytes=0;more=False
                 for row in rows:
                     # Continuations repeat the request for history(through=work).
                     # In recall only, retain its earliest selected row, before
@@ -2287,16 +2380,33 @@ class QuickStore:
                     if row['role']=='user':
                         if row['content'] in owner_contents:continue
                         owner_contents.add(row['content'])
-                    content=' '.join(redact_known_secrets(self,row['content'] or '').split())[:OWNER_WORDS_LINE_CHARS]
-                    turns.append({'id':row['id'],'work_id':row['job_id'],'role':row['role'],
-                                  'created':row['work_created'] if row['role']=='user' else row['created'],
-                                  'source_at':row['source_at'] if row['role']=='user' else None,
-                                  'delivered':(True if row['delivery']=='sent' else False if row['delivery'] in ('pending','cancelled','failed') else None) if row['role']=='assistant' else None,
-                                  'delivery':row['delivery'] if row['role']=='assistant' else None,
-                                  'kind':'model-stated' if row['role']=='assistant' else 'owner-stated','content':content})
+                    full=' '.join(redact_known_secrets(self,row['content'] or '').split())
+                    projection=row_value(row,'delivery_projection') if row['role']=='assistant' else None
+                    turn={'id':row['id'],'work_id':row['job_id'],'role':row['role'],
+                          'created':row['work_created'] if row['role']=='user' else row['created'],
+                          'source_at':row['source_at'] if row['role']=='user' else None,
+                          'delivered':(None if projection else True if row['delivery']=='sent' else False if row['delivery'] in ('pending','cancelled','failed') else None) if row['role']=='assistant' else None,
+                          'delivery':(projection or row['delivery']) if row['role']=='assistant' else None,
+                          'kind':'model-stated' if row['role']=='assistant' else 'still-written' if source=='still_started' else 'owner-stated',
+                          'content':full[:turn_chars]}
+                    if len(full)>turn_chars:turn.update(truncated=True,chars=len(full))
+                    size=len(json.dumps(turn,ensure_ascii=False).encode())
+                    if wide and turns and turn_bytes+size>call_bytes:
+                        more=True;break
+                    turns.append(turn);turn_bytes+=size
                 exchange={'matched_id':hit['id'],'work_id':hit['job_id'],'turns':turns}
+                if wide:
+                    exchange['source']=source
+                    if source=='still_started':
+                        if hit['job_id'] not in lineage:
+                            from .preparations import preparation_lineage, preparation_of
+                            prep=preparation_of(row_value(hit,'request_key'))
+                            found=preparation_lineage(db,prep) if prep else None
+                            lineage[hit['job_id']]=(dict(found).get('created_from') if found is not None else None)
+                        if lineage[hit['job_id']]:exchange['started_from']=str(lineage[hit['job_id']])[:80]
+                    if more:exchange['more_turns']=True
                 size=len(json.dumps(exchange,ensure_ascii=False).encode())
-                if used+size>2600:break
+                if used+size>call_bytes and (result or not wide):break
                 result.append(exchange);used+=size
                 if len(result)>=limit:break
         return {'outcome':'found' if result else 'not_found','exchanges':result} if work_id is not None else result

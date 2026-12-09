@@ -249,6 +249,7 @@ class TurnRecords:
 
     def record_observed_tools(self, job_id):
         """Tool calls Still itself executed for this Work (its own events)."""
+        from .quickstart_store import CONVERSATION_WORK_EXCHANGES
         service=self.service
         try:
             rows=[{'name':str(row.get('tool') or '')[:80],'status':str(row.get('status') or '')[:20]}
@@ -259,6 +260,6 @@ class TurnRecords:
                 trace=event.get('trace') or {}
                 if event.get('status')=='succeeded' and (trace.get('host_action') or event.get('tool'))=='search_conversation':
                     recalled.extend((trace.get('evidence') or {}).get('exchange_refs') or [])
-            service.record_turn_provenance(job_id,agentos_tool_calls=rows,conversation_tool_reads=list({tuple(ref['message_ids']):ref for ref in recalled}.values())[:3])
+            service.record_turn_provenance(job_id,agentos_tool_calls=rows,conversation_tool_reads=list({tuple(ref['message_ids']):ref for ref in recalled}.values())[:CONVERSATION_WORK_EXCHANGES])
         except Exception:
             LOG.warning('turn provenance could not be recorded job=%s',job_id)
