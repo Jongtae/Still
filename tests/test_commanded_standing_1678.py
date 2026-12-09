@@ -15,7 +15,8 @@ import pytest
 
 from personal_agent import preparations as prep
 from personal_agent.agent_runtime import ToolError
-from personal_agent.decision import BinaryDecision, FixtureDecisionEngine, OUTCOME_DECIDED, fixture_confidence
+from personal_agent.decision import (BinaryDecision, DecisionConfidence, FixtureDecisionEngine, OUTCOME_DECIDED,
+                                     OUTCOME_UNAVAILABLE, STRUCTURED_UNSUPPORTED, StructuredDecision, fixture_confidence)
 from test_condition_checks_972 import case  # noqa: F401 - fixture
 from test_continuous_line_1218 import at, open_line, owner, schedule
 from test_run_revises_own_plan_968 import NEW_GOAL, _RunCase
@@ -23,8 +24,12 @@ from test_run_revises_own_plan_968 import NEW_GOAL, _RunCase
 COMMAND = 'Trade the held stock in the after-hours session until 8 pm'
 
 
-def judges(c, *, request=False, commanded=True):
-    """The #1259 request judgment and the #1678 action judgment, each a fixed answer; records what was asked."""
+def judges(c, *, request=False, commanded=True, end='until_stopped', until=''):
+    """The #1259 request judgment and the #1678 action judgment, each a fixed answer; records what was asked.
+
+    #1727: the action judgment is one structured answer that also gives the end the owner's words asked for
+    (``end``/``until``); the default is a command for work that stands until the owner stops it.
+    """
     asked = []
 
     def judge(context, _proposition):
@@ -34,7 +39,15 @@ def judges(c, *, request=False, commanded=True):
         answer = request if context.purpose == 'explicit-preparation-request' else commanded
         return BinaryDecision(OUTCOME_DECIDED, answer, fixture_confidence())
 
-    c.service.use_decision_engine(FixtureDecisionEngine(judge=judge))
+    def structured(context, _question, _schema):
+        if context.purpose != 'commanded-action-run':
+            return StructuredDecision(OUTCOME_UNAVAILABLE, confidence=DecisionConfidence(engine=STRUCTURED_UNSUPPORTED,
+                                                                                         sent=False))
+        asked.append((context.purpose, dict(context.facts)))
+        return StructuredDecision(OUTCOME_DECIDED, {'commanded': commanded, 'end': end if commanded else 'not_stated',
+                                                    'until': until if commanded else ''}, fixture_confidence())
+
+    c.service.use_decision_engine(FixtureDecisionEngine(judge=judge, structured=structured))
     return asked
 
 

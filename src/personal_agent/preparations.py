@@ -2046,6 +2046,52 @@ class Preparations:
         tomorrow = datetime.fromtimestamp(now, owner_zone).date() + timedelta(days=1)
         return datetime.combine(tomorrow, datetime.min.time(), tzinfo=owner_zone).timestamp()
 
+    def owner_clock(self, now, db=None):
+        """#1727: the owner's local time with its zone, for a judgment that writes an end as a date-time."""
+        owner_zone = self._owner_zone(db)
+        local = datetime.fromtimestamp(now, owner_zone) if owner_zone is not None else datetime.fromtimestamp(now).astimezone()
+        name = getattr(owner_zone, 'key', None) or local.strftime('%z')
+        return f"{local.isoformat(timespec='minutes')} ({name}, {local.strftime('%A')})"
+
+    def commanded_end(self, judged, now, due_at, db=None):
+        """#1727: the end of a command root, read deterministically from the ``commanded-action-run`` answer.
+
+        C17: a command stands for the work it asked for until an end the owner gave; what it covers is judged
+        over the owner's own words.  ``judged`` is the judgment's ``{'end', 'until'}``:
+
+        * ``until_stopped`` (the owner's words ask for recurring, ongoing or conditional work): None, the root
+          stands until the owner stops it, as every command root did before #1727;
+        * ``owner_end`` with a readable date-time: that time (local in the owner's zone unless it carries an
+          offset), at most ``MAX_AHEAD_SECONDS`` ahead.  An end already past ends the root at once;
+        * anything else (``not_stated``, an unreadable or missing end, an engine that answered only the bare
+          action): the conservative end, the end of the owner's day the work starts in.  A one-time command
+          then never carries order or payment authority past that day through a schedule the owner's AI set.
+
+        The AI's own schedule (its ``until``, recurrence or window) is never read here.
+        """
+        fallback = self.owner_day_end(max(now, due_at), db)
+        if not isinstance(judged, dict):
+            return fallback
+        if judged.get('end') == 'until_stopped':
+            return None
+        text = judged.get('until')
+        if judged.get('end') != 'owner_end' or not isinstance(text, str) or not 0 < len(text.strip()) <= 40:
+            return fallback
+        try:
+            parsed = datetime.fromisoformat(text.strip().replace('Z', '+00:00'))
+        except ValueError:
+            return fallback
+        if parsed.tzinfo is None:
+            owner_zone = self._owner_zone(db)
+            parsed = parsed.replace(tzinfo=owner_zone) if owner_zone is not None else parsed.astimezone()
+        try:
+            end = parsed.timestamp()
+        except (OverflowError, OSError, ValueError):
+            return fallback
+        if not math.isfinite(end):
+            return fallback
+        return min(end, now + MAX_AHEAD_SECONDS)
+
     def _skip_budget_slot(self, db, row, key, now, day, cap):
         """Consume a refused slot atomically, retaining evidence without inventing an AI Work.
 

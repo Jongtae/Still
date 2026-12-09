@@ -84,11 +84,11 @@ argument of `schedule_preparation` is read as a root.
   - Migration stays conservative: an accepted look-back row stored before this change gets no root.
 - **Typed command.** A schedule the owner's AI sets up in an owner-typed Work gets one when the existing
   `commanded-action-run` judgment says that the owner's own words commanded the action the schedule carries out
-  (C17 case 3: the judgment reads the owner's words, never outside text). There is one per Work. It has no
-  `ends_at` of its own. C17 says that a command asking for scheduled, recurring or conditional work (a watch or a
-  stop condition on a position) stands as long as that work stands. The row's own schedule bounds its runs. The
-  owner stops it by cancelling the row or stopping the line, and slice 4 adds a stop for the root itself. #1678's
-  day-end cap is gone.
+  (C17 case 3: the judgment reads the owner's words, never outside text). There is one per Work. Its `ends_at`
+  is the end the owner's words asked for (#1727, below). C17 says that a command asking for scheduled, recurring
+  or conditional work (a watch or a stop condition on a position) stands as long as that work stands: such a
+  root has no end. The owner stops it by cancelling the row or stopping the line, and slice 4 adds a stop for
+  the root itself.
 - **Standing delegation.** Created only from Settings on this computer: the local endpoint, as payment autonomy is
   set (#662). Slice 2 adds creation from the owner's exact confirmation of a Settings draft. There is no default
   delegation.
@@ -304,10 +304,9 @@ payment gate and migration. No live store was changed.
 
 ## Known limits of slice 1
 
-- How long a command's work runs is the schedule the owner's AI set up. The `commanded-action-run` judgment does not
-  judge cadence or end, and its prompt is unchanged, so no model change is claimed. A one-off command carried out
-  by an unbounded recurring row would keep authority until the owner stops the row or line. Slice 3 (reconcile)
-  and slice 4 (a per-root stop) close this.
+- How long a command's work runs was the schedule the owner's AI set up: a one-off command carried out by an
+  unbounded recurring row kept authority until the owner stopped the row or line. Slice 3 (reconcile) and slice 4
+  (a per-root stop) narrowed this; #1727 closes it (below).
 - Account and amount scope is checked only where the gate caller passes them. No slice-1 caller passes
   either, so slice 1 refuses a delegation that names accounts or an amount when it is set
   (`standing_scope_unchecked`). It is not listed as standing while it can cover no action. Slice 2 passes them
@@ -450,3 +449,32 @@ the payment gate are unchanged.
 
 Evidence class: model-free unit tests (`tests/test_root_display_1704.py`) with the real store, service, payment
 gate and information-use view. No live run is claimed.
+
+## Command end (#1727)
+
+The `commanded-action-run` judgment is one structured answer (Adapt: the same judgment, its output extended;
+no new judgment, no rule). Besides whether the owner commanded the action, it answers how long the owner's own
+words ask for it, read only from the owner's message (the conversation only resolves references; the AI's
+proposal, its schedule and its brief never lengthen it):
+
+| Answer | The action's end |
+| --- | --- |
+| `until_stopped`: recurring, ongoing or conditional work with no end | none (until the owner stops it) |
+| `owner_end` with a readable local date-time | that time, at most `MAX_AHEAD_SECONDS` ahead; a past time gives no authority |
+| `not_stated`, an unreadable or missing end, or an engine that can answer only the bare action | the end of the owner's day the work starts in |
+
+The action's end is its row's own `standing_end`. One message may command several actions with different ends
+that share the Work's command root, so the root's `ends_at` is the latest of them (none when any has none): a
+shorter action never cuts a longer one's authority (Codex P2 on #1734), and derived rows inherit the row's end
+as before (`replaced_standing_end`, line pieces, #1568 inheritance).
+
+The last row is the conservative reading: a one-time command with no stated end carries order and payment
+authority only through the owner's day the work starts in, whatever schedule the owner's AI set. After that the
+row still runs, as the owner's AI's own work without the command's authority (`payment_autonomy.standing_required`).
+Roots recorded before #1727 have no end and keep it. The deterministic reading is `Preparations.commanded_end`; the
+judgment is given the owner's local clock (`owner_clock`) so a stated end can be written as a date-time.
+
+Not bounded separately: the cadence inside the end (the C8 duplicate guard still holds a repeated identical order),
+and "until the work is done" for a one-time action that has completed before its end.
+
+Evidence class: model-free unit tests (`tests/test_command_end_1727.py`). No real-model sample was run.

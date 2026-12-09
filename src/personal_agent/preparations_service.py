@@ -445,15 +445,21 @@ class PreparationsService:
                     and owner_work and owner_words_work(job)):
                 # #1678, #1704 (C17 as amended by #1703): a schedule the owner's AI sets up to carry out the action
                 # the owner's own message commanded is derived work of that command: it points at the Work's
-                # command root.  The judgment answers only the action, from the owner's own words (C17 case 3).
-                # A command that asks for scheduled, recurring or conditional work stands as long as that work
-                # stands: the root has no end of its own, the row's schedule bounds its runs, and the owner stops
-                # it by cancelling the work or the line.
-                if service.decision_judge.commanded_action_run(
-                        service.owner_request_words(job),summary,service.preparation_conversation(job)).outcome==JUDGMENT_YES:
+                # command root.  The judgment answers the action from the owner's own words (C17 case 3), and
+                # #1727 how long those words ask for it: the root ends there (``commanded_end``), whatever
+                # schedule the AI set; a command for recurring, ongoing or conditional work stands until the
+                # owner stops it.
+                judged_command=service.decision_judge.commanded_action_run(
+                    service.owner_request_words(job),summary,service.preparation_conversation(job),
+                    clock=service.preparations.owner_clock(now))
+                if judged_command.outcome==JUDGMENT_YES:
                     asked=True
                     accepted_by=prep.ACCEPTED_OWNER_REQUEST
                     commanded=True
+                    command_end=service.preparations.commanded_end(judged_command.value,now,due_at)
+                    # Codex P2 on #1734: this action's end is the row's own; the Work's other commanded actions
+                    # share the root but keep their own ends.
+                    standing_end=command_end
             stopped=None
             try:
                 # #582: a goal the owner declined is not set up again unless they ask for it again.
@@ -465,7 +471,7 @@ class PreparationsService:
                         service.store.require_read_checkpoint_writer(db)
                         if commanded:
                             from . import owner_roots
-                            root=owner_roots.command_root(db,now,work_id=job['id'],ends_at=None)
+                            root=owner_roots.command_root(db,now,work_id=job['id'],ends_at=command_end)
                         if resume:
                             live=db.execute('SELECT * FROM preparations WHERE id=?',(resume['id'],)).fetchone()
                             active=db.execute('SELECT status FROM jobs WHERE id=?',(job['id'],)).fetchone()
