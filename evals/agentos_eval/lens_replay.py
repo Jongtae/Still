@@ -399,7 +399,8 @@ def replay(path, plan, *, rebuild, end=END, max_calls=MAX_CALLS, scores=None, la
         out['groups'][name] = dict(sorted(counts.items()))
         out['paired'][name] = {arm: paired(counts, first, arm) for arm in arms[1:]}
         out['summary'][name] = {arm: summary(counts, arm) for arm in arms}
-    out['criterion'] = {'C': criterion3, 'B': criterion}.get(second, lambda groups: None)(out['groups'])
+    out['criterion'] = (criterion_d(out) if second == 'D' else
+                        {'C': criterion3, 'B': criterion}.get(second, lambda groups: None)(out['groups']))
     return out
 
 
@@ -442,6 +443,27 @@ def criterion3(groups, a_round2=A_ROUND2):
               'control_basis': 'no relevant preference' if cut else 'all control points', 'control_change': change,
               'control_discordant': ctl.get('C_pass_A_not', 0) + ctl.get('A_pass_C_not', 0), 'noise': noise}
     checks['pass'] = bool(sig.get('points')) and c >= 0.60 and (c - a) >= 0.25 and change <= noise
+    return checks
+
+
+def criterion_d(out):
+    """Pre-registered in ``evals/records/1680-lens/README-3.md`` (#1680 round 3, arm D against A): on signal
+    points without a direct reply, D labelled advising on >= 60%, >= 20 pp over A, with the discordant pairs'
+    sign test p <= 0.10; and D's lens fit is no lower than A's on signal points and at most 10 pp lower on
+    control points."""
+    s, c, p = out['summary'].get('signal', {}), out['summary'].get('control', {}), out['paired'].get('signal', {})
+    sa, sd, ca, cd = s.get('A', {}), s.get('D', {}), c.get('A', {}), c.get('D', {})
+    share = lambda arm, key: arm.get(key) or 0.0  # noqa: E731
+    pair = p.get('D', {'for': 0, 'against': 0, 'p': 1.0})
+    checks = {'signal_A_share': share(sa, 'pass_without_direct'), 'signal_D_share': share(sd, 'pass_without_direct'),
+              'signal_for': pair['for'], 'signal_against': pair['against'], 'signal_p': pair['p'],
+              'fit_signal_A': share(sa, 'fit'), 'fit_signal_D': share(sd, 'fit'),
+              'fit_control_A': share(ca, 'fit'), 'fit_control_D': share(cd, 'fit')}
+    checks['signal_pp'] = round(100 * (checks['signal_D_share'] - checks['signal_A_share']), 1)
+    checks['pass'] = bool(sd.get('scored_points')) and (
+        checks['signal_D_share'] >= 0.60 and checks['signal_pp'] >= 20 and checks['signal_p'] <= 0.10
+        and checks['fit_signal_D'] >= checks['fit_signal_A']
+        and checks['fit_control_D'] >= checks['fit_control_A'] - 0.10)
     return checks
 
 
