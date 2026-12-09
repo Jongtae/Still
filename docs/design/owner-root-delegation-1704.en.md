@@ -457,17 +457,21 @@ no new judgment, no rule). Besides whether the owner commanded the action, it an
 words ask for it, read only from the owner's message (the conversation only resolves references; the AI's
 proposal, its schedule and its brief never lengthen it):
 
-| Answer | Command root `ends_at` |
+| Answer | The action's end |
 | --- | --- |
-| `until_stopped`: recurring, ongoing or conditional work with no end | NULL (until the owner stops it) |
-| `owner_end` with a readable local date-time | that time, at most `MAX_AHEAD_SECONDS` ahead; a past time ends the root at once |
+| `until_stopped`: recurring, ongoing or conditional work with no end | none (until the owner stops it) |
+| `owner_end` with a readable local date-time | that time, at most `MAX_AHEAD_SECONDS` ahead; a past time gives no authority |
 | `not_stated`, an unreadable or missing end, or an engine that can answer only the bare action | the end of the owner's day the work starts in |
+
+The action's end is its row's own `standing_end`. One message may command several actions with different ends
+that share the Work's command root, so the root's `ends_at` is the latest of them (none when any has none): a
+shorter action never cuts a longer one's authority (Codex P2 on #1734), and derived rows inherit the row's end
+as before (`replaced_standing_end`, line pieces, #1568 inheritance).
 
 The last row is the conservative reading: a one-time command with no stated end carries order and payment
 authority only through the owner's day the work starts in, whatever schedule the owner's AI set. After that the
 row still runs, as the owner's AI's own work without the command's authority (`payment_autonomy.standing_required`).
-A later row of the same Work can only narrow the root's end (`owner_roots.command_root`), never widen it. Roots
-recorded before #1727 have no end and keep it. The deterministic reading is `Preparations.commanded_end`; the
+Roots recorded before #1727 have no end and keep it. The deterministic reading is `Preparations.commanded_end`; the
 judgment is given the owner's local clock (`owner_clock`) so a stated end can be written as a date-time.
 
 Not bounded separately: the cadence inside the end (the C8 duplicate guard still holds a repeated identical order),

@@ -16,6 +16,8 @@ standing rule, a FixtureDecisionEngine and a fake clock.  No model was called.
 """
 from datetime import datetime
 
+import pytest
+
 from personal_agent import owner_roots
 from personal_agent import preparations as prep
 from personal_agent.decision import BinaryDecision, FixtureDecisionEngine, OUTCOME_DECIDED, fixture_confidence
@@ -41,7 +43,7 @@ def test_a_one_time_command_on_a_recurring_row_loses_authority_after_the_owners_
     day_end = c.preps.owner_day_end(c.clock[0])
     row = trade(c, owner(c, ONE_TIME, 'once'), recurrence='daily')
     root = c.service.row_root(row)
-    assert root['ends_at'] == day_end
+    assert root['ends_at'] == day_end and row['standing_end'] == day_end
     assert standing(c, row) is None
     c.clock[0] = day_end + 60
     assert standing(c, row) == 'payment_autonomy.standing_required'
@@ -85,21 +87,39 @@ def test_the_ais_schedule_and_brief_never_lengthen_the_end(case):  # noqa: F811
     assert facts['owner_clock'] != 'unknown'
 
 
-def test_a_later_row_of_the_same_work_narrows_but_never_widens(case):  # noqa: F811
+@pytest.mark.parametrize('longer_first', [False, True])
+def test_two_actions_of_one_message_keep_their_own_ends(case, longer_first):  # noqa: F811
+    """Codex P2 on #1734: a shorter action of the same message never cuts a longer one's authority."""
     c = case
-    judges(c, end='not_stated')
+    tonight, friday = c.clock[0] + 3 * 3600, c.clock[0] + 3 * 86400
+    job = owner(c, 'Sell A if it drops below its limit tonight, and sell B if it drops below its limit by Friday', 'two')
+    rows = {}
+    for name, end in ((('B', friday), ('A', tonight)) if longer_first else (('A', tonight), ('B', friday))):
+        judges(c, end='owner_end', until=local(end))
+        rows[name] = trade(c, job, recurrence='daily', goal=f'Check {name} and sell it at its limit',
+                           offer=f'Sell {name} at its limit')
+    assert rows['A']['root_id'] == rows['B']['root_id']
+    assert c.preps.get(rows['A']['id'])['standing_end'] == tonight
+    assert c.preps.get(rows['B']['id'])['standing_end'] == friday
+    assert c.service.row_root(c.preps.get(rows['B']['id']))['ends_at'] == friday
+    c.clock[0] = tonight + 60
+    assert standing(c, c.preps.get(rows['A']['id'])) == 'payment_autonomy.standing_required'
+    assert standing(c, c.preps.get(rows['B']['id'])) is None
+    c.clock[0] = friday
+    assert standing(c, c.preps.get(rows['B']['id'])) == 'payment_autonomy.standing_required'
+
+
+def test_an_until_stopped_action_beside_a_one_time_one(case):  # noqa: F811
+    c = case
     day_end = c.preps.owner_day_end(c.clock[0])
-    job = owner(c, ONE_TIME, 'two')
-    first = trade(c, job, recurrence='daily')
+    job = owner(c, 'Sell A once today; every day until I stop, sell B at its limit', 'mixed')
+    judges(c, end='not_stated')
+    once = trade(c, job, recurrence='daily', goal='Sell A at its limit', offer='Sell A')
     judges(c, end='until_stopped')
-    second = trade(c, job, recurrence='daily', goal='Check the price and sell at the limit', offer='Sell at the limit')
-    assert first['root_id'] == second['root_id']
-    assert c.service.row_root(second)['ends_at'] == day_end
-    earlier = c.clock[0] + 600
-    judges(c, end='owner_end', until=local(earlier))
-    third = trade(c, job, every_minutes='5', until=at(c.clock[0] + 3000), goal='Watch and sell at the limit',
-                  offer='Watch the limit')
-    assert c.service.row_root(third)['ends_at'] == earlier
+    daily = trade(c, job, recurrence='daily', goal='Sell B at its limit', offer='Sell B')
+    c.clock[0] = day_end + 5 * 86400
+    assert standing(c, c.preps.get(once['id'])) == 'payment_autonomy.standing_required'
+    assert standing(c, c.preps.get(daily['id'])) is None
 
 
 def test_an_unreadable_end_is_the_owners_day(case):  # noqa: F811
@@ -138,13 +158,14 @@ def test_an_unanswered_judgment_gives_no_command(case):  # noqa: F811
     assert standing(c, row) == 'payment_autonomy.changed'
 
 
-def test_an_existing_root_without_an_end_keeps_it(case):  # noqa: F811
+def test_a_root_without_an_end_keeps_it_and_one_with_an_end_takes_the_latest(case):  # noqa: F811
     c = case
     with c.store.db() as db:
-        root_id = owner_roots.command_root(db, c.clock[0], work_id='w-old', ends_at=None)
-        assert owner_roots.command_root(db, c.clock[0], work_id='w-old', ends_at=None) == root_id
-        assert owner_roots.get(db, root_id)['ends_at'] is None
-        assert owner_roots.command_root(db, c.clock[0], work_id='w-old', ends_at=c.clock[0] + 60) == root_id
-        assert owner_roots.get(db, root_id)['ends_at'] == c.clock[0] + 60
-        owner_roots.command_root(db, c.clock[0], work_id='w-old', ends_at=c.clock[0] + 9999)
-        assert owner_roots.get(db, root_id)['ends_at'] == c.clock[0] + 60
+        old = owner_roots.command_root(db, c.clock[0], work_id='w-old', ends_at=None)
+        assert owner_roots.command_root(db, c.clock[0], work_id='w-old', ends_at=c.clock[0] + 60) == old
+        assert owner_roots.get(db, old)['ends_at'] is None
+        new = owner_roots.command_root(db, c.clock[0], work_id='w-new', ends_at=c.clock[0] + 60)
+        owner_roots.command_root(db, c.clock[0], work_id='w-new', ends_at=c.clock[0] + 30)
+        assert owner_roots.get(db, new)['ends_at'] == c.clock[0] + 60
+        owner_roots.command_root(db, c.clock[0], work_id='w-new', ends_at=c.clock[0] + 600)
+        assert owner_roots.get(db, new)['ends_at'] == c.clock[0] + 600

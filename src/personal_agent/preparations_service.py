@@ -457,6 +457,9 @@ class PreparationsService:
                     accepted_by=prep.ACCEPTED_OWNER_REQUEST
                     commanded=True
                     command_end=service.preparations.commanded_end(judged_command.value,now,due_at)
+                    # Codex P2 on #1734: this action's end is the row's own; the Work's other commanded actions
+                    # share the root but keep their own ends.
+                    standing_end=command_end
             stopped=None
             try:
                 # #582: a goal the owner declined is not set up again unless they ask for it again.
