@@ -66,7 +66,7 @@ def replay(cases, ask, *, max_calls=MAX_CALLS):
         raise SystemExit(f'{planned} judge calls planned over the cap of {max_calls}')
     results = {}
     for case in cases:
-        row = {'class': case['class'], 'expect': case['expect']}
+        row = {'class': case['class'], 'expect': case['expect'], 'line': 'line_proposal' in case}
         for arm, method in (('A', separate), ('B', together)):
             try:
                 row[arm] = ask(method, case)
@@ -80,10 +80,15 @@ def summary(results):
     counts = collections.Counter()
     disagreements, false_yes = [], []
     for ident, case in results.items():
-        for field in FIELDS + ('end',):
-            if field not in case['A'] or field not in case['B']:
-                continue
+        # A field either arm should have answered counts even when that arm failed (Codex P2 on #1763):
+        # an error or a missing field is a disagreement, never left out of the denominator.
+        asked = ('requested',) + (('line_today',) if case.get('line') else ()) + ('commanded', 'end')
+        for field in asked:
             counts['fields'] += 1
+            if field not in case['A'] or field not in case['B']:
+                disagreements.append(f'{ident}.{field}: A={case["A"].get(field, "missing")} '
+                                     f'B={case["B"].get(field, "missing")}')
+                continue
             if case['A'][field] == case['B'][field]:
                 counts['agree'] += 1
             else:
