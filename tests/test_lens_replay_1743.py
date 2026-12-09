@@ -67,6 +67,21 @@ class Paired(unittest.TestCase):
 
 
 class BlindFit(unittest.TestCase):
+    def test_fit_facts_pass_the_judgment_redaction(self):
+        class Service:
+            def history_for_models(self, rows):  # the retired-secret pass, here on 'OLDKEY'
+                return [{**r, 'content': r['content'].replace('OLDKEY', '[old]')} for r in rows]
+
+            def redact_judgment_text(self, text):
+                return text.replace('sk-LIVE', '[secret]')
+        service = Service()
+        rows = service.history_for_models([{'role': 'user', 'content': 'use sk-LIVE and OLDKEY'}])
+        facts = lr.fit_facts_from('my key is sk-LIVE, the old one OLDKEY', rows, service)
+        for text in facts.values():
+            self.assertNotIn('sk-LIVE', text)
+            self.assertNotIn('OLDKEY', text)
+        self.assertEqual(facts['owner message'], 'my key is [secret], the old one [old]')
+
     def test_fit_reads_only_turns_before_the_point(self):
         rows = [{'job_id': 'a', 'role': 'user'}, {'job_id': 'a', 'role': 'assistant'},
                 {'job_id': 'b', 'role': 'user'}, {'job_id': 'b', 'role': 'assistant'}, {'job_id': 'c', 'role': 'user'}]

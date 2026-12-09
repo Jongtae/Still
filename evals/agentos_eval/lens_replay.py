@@ -187,6 +187,18 @@ def earlier_turns(rows, job_id):
     return [] if at is None else list(rows[:at])
 
 
+def fit_facts_from(message, rows, service, *, chars=600):
+    """The fit judgment's facts, through the judgment redaction boundary before any cut: the owner message also
+    gets the retired-secret pass ``history_for_models`` gives transcript rows, then every text gets
+    ``redact_judgment_text`` (stored secret values and credential shapes)."""
+    redact = service.redact_judgment_text
+    (current,) = service.history_for_models([{'role': 'user', 'content': str(message or '')}])
+    conversation = '\n'.join(f"{r.get('role')}: {' '.join(redact(str(r.get('content') or '')).split())[:chars]}"
+                             for r in rows)
+    return {'owner message': ' '.join(redact(current['content']).split())[:1500],
+            'recent conversation': conversation[-3000:]}
+
+
 class Rebuilder:
     """The first-plan ``Orchestration`` of a recorded Work, built by the production service over a scratch copy."""
 
@@ -224,10 +236,7 @@ class Rebuilder:
         s = self.service
         job = s.store.job(job_id)
         rows = earlier_turns(s.history_for_models(s.store.history(through=job['id'])), job['id'])[-turns:]
-        conversation = '\n'.join(f"{r.get('role')}: {' '.join(str(r.get('content') or '').split())[:chars]}"
-                                 for r in rows)
-        return {'owner message': ' '.join(str(job.get('message') or '').split())[:1500],
-                'recent conversation': conversation[-3000:]}
+        return fit_facts_from(job.get('message'), rows, s, chars=chars)
 
     def orchestration(self, job_id, judge, variant=None):
         from personal_agent import preparations as prep
@@ -518,7 +527,7 @@ def main(argv=None):
     def fit(job_id, lens):
         verdict = None
         try:
-            facts = {**rebuilder.fit_facts(job_id), 'lens': lens}
+            facts = {**rebuilder.fit_facts(job_id), 'lens': rebuilder.service.redact_judgment_text(lens)}
             with judge.service.work_decision_scope(None, judge.cap):
                 decision = judge.service.decision_judge.engine.choose(
                     d.DecisionContext('lens-fit', facts), FITS, FIT_QUESTION)
