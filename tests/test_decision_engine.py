@@ -217,7 +217,9 @@ class ModelEngineTests(unittest.TestCase):
                                          # #580: route provenance, requested kept apart from observed.
                                          'route', 'engine', 'model_policy', 'requested_model',
                                          # #1425: the host the judgment went to, for the information-use record.
-                                         'destination', 'delivery'})
+                                         'destination', 'delivery',
+                                         # #1745: the size of what the call sent.
+                                         'context_chars'})
         self.assertEqual((audit[0]['route'], audit[0]['requested_model']), ('direct_api', DEFAULT_DECISION_MODEL))
         self.assertEqual((audit[0]['destination'], audit[0]['delivery']), ('api.openai.com', 'received'))
 
