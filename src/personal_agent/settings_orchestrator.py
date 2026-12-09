@@ -719,6 +719,12 @@ class SettingsOrchestrator:
                     name = owner_roots.label(db, root, redact=lambda value: redact_known_secrets(self.store, value))
                     name = name or msg('preparations.root_unnamed_' + root['kind'])
                     label += ' ' + msg('owner_roots.display_under', name=name)
+                    # #1765: a row a later command revised names the earlier command whose work it was.
+                    earlier = self.service.preparations.revised_roots([{**row, 'root_id': root_id}], db=db).get(row['id'], ())
+                    for earlier_id in earlier:
+                        if earlier_root := owner_roots.get(db, earlier_id):
+                            earlier_name = owner_roots.label(db, earlier_root, redact=lambda value: redact_known_secrets(self.store, value))
+                            label += ' ' + msg('owner_roots.display_revised', earlier=earlier_name or msg('preparations.root_unnamed_' + earlier_root['kind']))
         return label
 
     def _preparation_named(self, value, allowed):

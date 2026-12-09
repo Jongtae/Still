@@ -13696,6 +13696,36 @@
   "ja": "名前のない委任",
   "zh": "未命名委托"
  },
+ "owner_roots.display_revised": {
+  "ko": "‘{earlier}’ 명령이 만든 일을 바꾼 예약이에요.",
+  "en": "A revision of work set up by “{earlier}”.",
+  "ja": "「{earlier}」が作った作業を変更した予約です。",
+  "zh": "此预约修改了“{earlier}”建立的工作。"
+ },
+ "preparations.root_revises": {
+  "ko": "‘{name}’ 명령의 일 {count}개를 바꿈",
+  "en": "Changed {count} item(s) of “{name}”",
+  "ja": "「{name}」の作業を{count}件変更",
+  "zh": "修改了“{name}”的 {count} 项工作"
+ },
+ "preparations.root_revised_by": {
+  "ko": "‘{name}’ 명령이 {count}개를 바꿈",
+  "en": "{count} item(s) changed by “{name}”",
+  "ja": "「{name}」が{count}件を変更",
+  "zh": "{count} 项被“{name}”修改"
+ },
+ "preparations.root_revision_command": {
+  "ko": "‘{earlier}’ 명령의 일을 바꾼 명령: {name}",
+  "en": "Command that changed “{earlier}”: {name}",
+  "ja": "「{earlier}」の作業を変更した指示：{name}",
+  "zh": "修改“{earlier}”工作的命令：{name}"
+ },
+ "preparations.row_revised_from": {
+  "ko": "‘{name}’ 명령의 일을 바꿈",
+  "en": "Changed from “{name}”",
+  "ja": "「{name}」の作業を変更",
+  "zh": "修改自“{name}”的工作"
+ },
  "preparations.root_count": {
   "ko": "예약 {count}개",
   "en": "Scheduled items: {count}",

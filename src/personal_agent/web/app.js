@@ -2108,23 +2108,27 @@ function preparationRow(row,host){const actions=[],pending=preparationDeletePend
    if(pending){actions.push(element('span',t('이 준비를 지웁니다. 지난 실행 기록은 남습니다.'),'confirm-text'));const keep=settingsAction(t('취소'),()=>{preparationDeletePending=null;renderPreparations();$('preparations-list').querySelector('[data-focus-key="preparation-delete:'+row.id+'"]')?.focus();});keep.dataset.focusKey='preparation-keep:'+row.id;actions.push(keep);}
    const remove=settingsAction(pending?t('삭제 확인'):t('삭제'),event=>{if(!pending){preparationDeletePending=row.id;preparationRootPending=null;setFeedback('preparations-feedback','');renderPreparations();$('preparations-list').querySelector('[data-focus-key="preparation-delete:'+row.id+'"]')?.focus();return;}
     preparationDeletePending=null;return busy(event.currentTarget,()=>preparationAction('delete',row.id,t('지웠습니다.')));},'destructive'+(pending?' confirm':''));remove.dataset.focusKey='preparation-delete:'+row.id;actions.push(remove);}
-  host.append(settingsRow(row.title||row.goal,preparationDescription(row),preparationStateLabel(row.state),preparationStateKind(row.state),actions,preparationDetails(row)));
+  host.append(settingsRow(row.title||row.goal,[preparationDescription(row),preparationRevisionNote(row)].filter(Boolean).join(' · '),preparationStateLabel(row.state),preparationStateKind(row.state),actions,preparationDetails(row)));
   if(row.check){
    const code=element('details',null,'settings-details');
    code.append(element('summary',preparationLabel('check_code')),element('pre',row.check.code));
    host.append(code);
   }
   if(preparationEditPending===row.id&&!pending)host.append(preparationEditForm(row));}
+// #1765: a later command's revision of earlier work is shown as that, with the row's own command (its authority) unchanged.
+function preparationRevisionNote(row){return (row.revised_from||[]).map(item=>preparationLabel('row_revised_from').replace('{name}',()=>item.name||preparationLabel('root_unnamed_command'))).join(' · ');}
 function preparationRootGroup(root,rows){
  const section=element('section',undefined,'preparation-root'),head=element('div',undefined,'preparation-root-head');
  const name=root.name||preparationLabel('root_unnamed_'+root.kind);
- const title=preparationLabel('root_'+root.kind).replace('{name}',()=>name);
+ const earlierNames=(root.revises||[]).map(item=>item.name||preparationLabel('root_unnamed_command')).join(', ');
+ const title=(root.revision_only&&earlierNames?preparationLabel('root_revision_command').replace('{earlier}',()=>earlierNames):preparationLabel('root_'+root.kind)).replace('{name}',()=>name);
  const heading=element('h3',title,'preparation-root-title');
  heading.id='preparation-root-title-'+root.id;
  section.setAttribute('aria-labelledby',heading.id);
  const count=new Intl.NumberFormat(LOCALES[currentLanguage]).format(rows.length);
  const countLabel=preparationLabel('root_count').replace('{count}',count);
- const detail=element('span',root.stands?countLabel:countLabel+' · '+preparationLabel('root_stopped'),'settings-row-description');
+ const links=[...(root.revises||[]).map(item=>preparationLabel('root_revises').replace('{count}',item.count).replace('{name}',()=>item.name||preparationLabel('root_unnamed_command'))),...(root.revised_by||[]).map(item=>preparationLabel('root_revised_by').replace('{count}',item.count).replace('{name}',()=>item.name||preparationLabel('root_unnamed_command')))];
+ const detail=element('span',[root.stands?countLabel:countLabel+' · '+preparationLabel('root_stopped'),...links].join(' · '),'settings-row-description');
  const summary=element('div',undefined,'settings-row-main');summary.append(heading,detail);head.append(summary);section.append(head);
  const list=$('preparations-list'),stopKey='preparation-root-stop:'+root.id,confirmKey='preparation-root-confirm:'+root.id;
  const pending=preparationRootPending===root.id;

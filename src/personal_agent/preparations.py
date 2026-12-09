@@ -2354,6 +2354,29 @@ class Preparations:
             roots.update((row['id'], by_line[row['line_id']]) for row in rootless if row['line_id'] in by_line)
         return roots
 
+    def revised_roots(self, rows, *, db=None):
+        """#1765: for each listed live row, the earlier roots whose work it revised, oldest first.
+
+        Display only.  Reuses the commitment lineage (``commitment_ids``, followed transitively): a cancelled
+        row of the same commitment that ran under another root was set up by that earlier command, and this
+        row is its revision.  The row's own ``root_id`` is untouched and still the authority shown.
+        """
+        found = {}
+        with (self.store.db() if db is None else nullcontext(db)) as db:
+            for row in rows:
+                if row.get('state') not in ACTIVE_STATES or not row.get('root_id'):
+                    continue
+                ids = commitment_ids(db, row['id'])
+                if not ids:
+                    continue
+                earlier = db.execute(
+                    f"SELECT root_id FROM preparations WHERE id IN ({','.join('?' * len(ids))}) AND state=? "
+                    'AND root_id IS NOT NULL AND root_id<>? ORDER BY created_at, id', (*ids, STATE_CANCELLED, row['root_id']))
+                roots = list(dict.fromkeys(item['root_id'] for item in earlier))
+                if roots:
+                    found[row['id']] = roots
+        return found
+
     def owner_root_records(self, root_ids, *, db=None):
         """Read the owner root records for a batch of display IDs."""
         ids = set(root_ids)
