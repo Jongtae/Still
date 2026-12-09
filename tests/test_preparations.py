@@ -877,6 +877,24 @@ class DeclinedOfferTests(_Case):
         _work, result = self.offer(text='평일 아침마다 요약 준비해줘')
         self.assertEqual((result.get('state'), result.get('accepted_by')), ('scheduled', 'owner-request'), result)
 
+    def test_a_row_the_ai_replaced_is_not_an_owner_decline(self):
+        """#1643: a replacement cancels the old row, but the owner said no to nothing."""
+        self.judge = engine(preparation=False)
+        self.service.use_decision_engine(self.judge)
+        self.offer()
+        [first] = self.rows()
+        self.script = [{'content': None, 'tool_calls': [call('1', 'schedule_preparation', offer='고친 시각에 정리해 드려요.', kind='prepare',
+                                                             goal='아침 요약 준비, 시장 소식 포함', due=self.due_iso(86400 + 600),
+                                                             recurrence='weekdays', delivery='send', replaces=first['id'])]},
+                       {'content': '고쳐 두었어요.'}]
+        self.receive('아침 요약에 시장 소식도 넣어줘')
+        self.assertEqual(self.service.preparations.get(first['id'])['state'], prep.STATE_CANCELLED)
+        self.assertEqual(self.service.preparations.declined_goals(self.now), [])
+        # The owner's own cancel of the replacement is still a no.
+        [current] = [row for row in self.rows() if row['state'] == prep.STATE_SCHEDULED]
+        self.service.cancel_preparation(current['id'])
+        self.assertEqual(self.service.preparations.declined_goals(self.now), ['아침 요약 준비, 시장 소식 포함'])
+
     def test_a_decline_is_forgotten_after_thirty_days_and_an_accepted_row_is_not_a_decline(self):
         self.judge = engine(preparation=False)
         self.service.use_decision_engine(self.judge)
@@ -973,6 +991,39 @@ class AcceptanceTests(_Case):
         self.service.preparation_request({'operation': 'cancel', 'id': row['id']})
         self.service.preparation_request({'operation': 'delete', 'id': row['id']})
         self.assertEqual(self.service.preparation_request({'operation': 'list'})['preparations'], [])
+
+    def test_settings_delete_finished_keeps_upcoming_rows(self):
+        """#1697: one owner action clears every row that no longer runs."""
+        upcoming = self.scheduled(goal='내일 점심 후보 준비해 둬', channel='web')
+        done = self.scheduled(goal='어제 일', channel='web')
+        self.service.preparation_request({'operation': 'cancel', 'id': done['id']})
+        status = self.service.preparation_request({'operation': 'delete_finished'})
+        self.assertEqual(status['deleted'], 1)
+        self.assertEqual([row['id'] for row in status['preparations']], [upcoming['id']])
+        self.assertEqual(status['finished_total'], 0)
+        self.assertEqual(self.service.preparation_request({'operation': 'delete_finished'})['deleted'], 0)
+
+    def test_delete_finished_counts_past_the_listing_cap_and_spares_a_restored_row(self):
+        """#1697: the confirmation count is uncapped; a row active again by its delete is kept."""
+        rows = []
+        for i in range(101):  # cancelled as they go: active rows have their own cap
+            rows.append(self.scheduled(goal=f'지난 일 {i}', channel='web'))
+            self.service.preparation_request({'operation': 'cancel', 'id': rows[-1]['id']})
+        status = self.service.preparation_request({'operation': 'list'})
+        self.assertEqual(len(status['preparations']), 100, 'the listing stays capped')
+        self.assertEqual(status['finished_total'], 101)
+        original = self.service.preparations.delete
+        def restore_first(preparation_id, finished_only=False):
+            if preparation_id == rows[0]['id']:
+                with self.service.store.db() as db:
+                    db.execute("UPDATE preparations SET state='scheduled' WHERE id=?", (preparation_id,))
+            return original(preparation_id, finished_only=finished_only)
+        self.service.preparations.delete = restore_first
+        try:
+            self.assertEqual(self.service.preparations.delete_finished()['deleted'], 100)
+        finally:
+            self.service.preparations.delete = original
+        self.assertEqual([row['id'] for row in self.service.preparation_request({'operation': 'list'})['preparations']], [rows[0]['id']])
 
     def test_a_preparation_run_cannot_accept_a_new_preparation_itself(self):
         row = self.scheduled(goal='내일도 점심 후보 준비해 둬', channel='web')
@@ -1641,6 +1692,8 @@ class SilentDeliveryTests(_WatchCase):
         [told] = self.notifications()
         self.assertIn('출발 시각을 앞당겨야 하는지 확인', told)
         self.assertIn('조회 서버가 응답하지 않았습니다', told, 'the owner is told why')
+        # #1681: a run that brought nothing is where the stop sentence still helps.
+        self.assertTrue(told.endswith('\n' + msg('quickstart_service.stop_watching_hint')), told)
         self.assertEqual(self.watch_asks(), [], 'no judgment is asked about a run without a result')
         row = self.end_slot()
         self.assertEqual((row['last_decision'], row['last_decision_reason']), ('quiet', prep.REASON_RUN_FAILED))
@@ -2164,7 +2217,10 @@ class OwnerOfferTests(_WatchCase):
         [asked] = [item[1] for item in self.judge.asked if item[0] == 'judge' and item[1].purpose == 'watch-notification']
         self.assertIn('1,000원 이하', asked.facts['accepted_offer'])
         [told] = [text for text in self.texts() if '\n\n지켜보던 일: ' in text]
-        self.assertTrue(told.endswith(f'\n\n지켜보던 일: {self.TITLE}\n' + msg('quickstart_service.stop_watching_hint')), told)
+        # #1681: a run that brought a result carries what the owner may act on; the stop sentence is
+        # left to the Stop watching button there.
+        self.assertTrue(told.endswith(f'\n\n지켜보던 일: {self.TITLE}'), told)
+        self.assertNotIn(msg('quickstart_service.stop_watching_hint'), told)
         self.assertFalse(told.startswith('지켜보던 일'), 'the result leads, not the footer (#1034)')
         listed = self.service.preparations_status()['preparations'][0]
         self.assertEqual((listed['title'], listed['offer']), (self.TITLE, self.OFFER))
@@ -2377,7 +2433,9 @@ class CrossWorkProposalTests(_Case):
         old = self.watch('work-1', '첫 대상 감시')
         new = self.watch('work-2', '바뀐 대상 감시', replaces=old['preparation_id'])
         self.assertTrue(new['scheduled'])
-        self.assertEqual(new['replaced'], {'preparation_id': old['preparation_id'], 'title': '첫 대상 감시', 'state': prep.STATE_CANCELLED})
+        # #1616: the replacement is the commitment's next brief version; the earlier one is kept.
+        self.assertEqual(new['replaced'], {'preparation_id': old['preparation_id'], 'title': '첫 대상 감시', 'state': prep.STATE_CANCELLED,
+                                           'brief_version': 2, 'previous_brief_version': 1})
         self.assertIn(old['preparation_id'], new['next_step'])
         states = {row['id']: row['state'] for row in self.rows()}
         self.assertEqual(states, {old['preparation_id']: prep.STATE_CANCELLED, new['preparation_id']: prep.STATE_SCHEDULED})
@@ -2641,10 +2699,10 @@ const part=(start,end)=>app.slice(app.indexOf(start),app.indexOf(end));
 const source=part('const LANGUAGES=','function normalizeEndpoint(')+part('function element(','function setError(')+part('let preparationRows=','// end of #659 preparations');
 const calls=[];
 const ctx={document,$,console,calls,
- api:async(path,body)=>{calls.push({path,body});if(body&&body.operation==='accept')ctx.rows=[{...ctx.rows[0],state:'scheduled',accepted_by:'owner-settings'}];if(body&&body.operation==='delete')ctx.rows=[];return {preparations:ctx.rows,management:{...JSON.parse(process.argv[2]),pause:'일시 정지',resume:'다시 시작',edit:'일정 변경',run_now:'지금 실행',paused:'일시 정지됨',saved:'준비 일정을 변경했습니다.'}};},
+ api:async(path,body)=>{calls.push({path,body});if(body&&body.operation==='accept')ctx.rows=[{...ctx.rows[0],state:'scheduled',accepted_by:'owner-settings'}];if(body&&body.operation==='delete')ctx.rows=[];let deleted;if(body&&body.operation==='delete_finished'){deleted=ctx.rows.filter(r=>!['proposed','scheduled','running','paused'].includes(r.state)).length;ctx.rows=ctx.rows.filter(r=>['proposed','scheduled','running','paused'].includes(r.state));}return {deleted,finished_total:ctx.finishedTotal,preparations:ctx.rows,management:{...JSON.parse(process.argv[2]),pause:'일시 정지',resume:'다시 시작',edit:'일정 변경',run_now:'지금 실행',paused:'일시 정지됨',saved:'준비 일정을 변경했습니다.'}};},
  busy:async(button,fn)=>fn(),setError:(id,error)=>{$(id).textContent=error?.message||String(error||'');},setFeedback:(id,text)=>{$(id).textContent=text||'';}};
 vm.createContext(ctx);vm.runInContext(source,ctx);vm.runInContext("setLanguage('ko')",ctx);
-const rows=()=>$('preparations-list').children.filter(node=>node.tag==='div'&&node.className.split(' ')[0]==='settings-row');
+const rows=()=>descendants($('preparations-list')).filter(node=>node.tag==='div'&&node.className.split(' ')[0]==='settings-row');
 const texts=(node,cls)=>descendants(node).filter(n=>n.className===cls).map(n=>n.textContent);
 const buttons=node=>descendants(node).filter(n=>n.tag==='button').map(n=>n.textContent);
 const press=async(label)=>{const button=descendants(rows()[0]).find(n=>n.tag==='button'&&n.textContent===label);await button.onclick({currentTarget:button});};
@@ -2692,7 +2750,47 @@ const press=async(label)=>{const button=descendants(rows()[0]).find(n=>n.tag==='
  vm.runInContext("setLanguage('ko')",ctx);ctx.rows=[{...ctx.rows[0],state:'scheduled',goal:'매회 잔고와 호가를 조회한다',title:'5종목 지켜보기',offer:'예산 10만 원\n주문은 하지 않아요'}];
  await ctx.loadPreparations();
  assert.deepEqual(texts(rows()[0],'settings-row-title'),['5종목 지켜보기']);
- assert.ok(texts(rows()[0],'settings-row-description')[0].startsWith('예산 10만 원 · 주문은 하지 않아요 · 미리 준비'));
+ // #1697: the offer opens from 자세히 instead of filling the row.
+ assert.ok(texts(rows()[0],'settings-row-description')[0].startsWith('미리 준비 · '));
+ assert.deepEqual(texts(rows()[0],'settings-technical-line'),['예산 10만 원','주문은 하지 않아요']);
+ const opened=descendants(rows()[0]).find(n=>n.className==='settings-disclosure');opened.open=true;opened.ontoggle();
+ await press('삭제');
+ assert.equal(descendants(rows()[0]).find(n=>n.className==='settings-disclosure').open,true,'details stay open across a rerender');
+ await press('취소');
+ // #1697: finished rows fold into one section; one confirmed action clears them, upcoming rows stay.
+ ctx.finishedTotal=5;
+ ctx.rows=[{id:'a1',kind:'reminder',goal:'치과',state:'scheduled',due_local:'D',recurrence:null,delivery:'send',last_result:''},
+  {id:'f1',kind:'prepare',goal:'지난 일',state:'cancelled',due_local:'D',recurrence:null,delivery:'send',last_result:'긴 결과'},
+  {id:'f2',kind:'prepare',goal:'끝난 일',state:'delivered',due_local:'D',recurrence:null,delivery:'send',last_result:''}];
+ await ctx.loadPreparations();
+ const list=$('preparations-list'),finishedSection=list.children.find(n=>n.className==='preparations-finished');
+ assert.equal(list.children[0].className.split(' ')[0],'settings-row','upcoming rows come first');
+ assert.equal(texts(finishedSection,'preparations-finished-title')[0],'끝난 일 5개','the uncapped service total, not the listed rows');
+ assert.deepEqual(descendants(finishedSection).filter(n=>n.className.split(' ')[0]==='settings-row').map(n=>texts(n,'settings-row-title')[0]),['지난 일','끝난 일']);
+ const pressIn=async(node,label)=>{const button=descendants(node).find(n=>n.tag==='button'&&n.textContent===label);assert.ok(button,label);await button.onclick({currentTarget:button});};
+ const before=calls.length;
+ ctx.finishedTotal=7; // #1707: changed since the page loaded
+ await pressIn(finishedSection,'끝난 일 모두 지우기');
+ assert.deepEqual(calls.slice(before).map(c=>c.body?.operation??c.path),['/api/preparations'],'the first press only reloads the list');
+ const confirmSection=list.children.find(n=>n.className==='preparations-finished');
+ assert(texts(confirmSection,'confirm-text')[0].includes('끝난 일 7개를 지웁니다'),'the confirmation names the reloaded count');ctx.finishedTotal=undefined;
+ await pressIn(confirmSection,'모두 지우기 확인');
+ assert.equal(JSON.stringify(calls.at(-1).body),JSON.stringify({operation:'delete_finished'}));
+ assert.equal($('preparations-feedback').textContent,'끝난 일 2개를 지웠습니다.');
+ assert.deepEqual(rows().map(n=>texts(n,'settings-row-title')[0]),['치과']);
+ assert.ok(!list.children.some(n=>n.className==='preparations-finished'));
+ // #1707: cleared elsewhere since the page loaded: the press finds nothing and asks nothing.
+ ctx.rows=[{id:'f9',kind:'prepare',goal:'지난 일',state:'cancelled',due_local:'D',recurrence:null,delivery:'send',last_result:''}];
+ await ctx.loadPreparations();ctx.rows=[];
+ await pressIn(list.children.find(n=>n.className==='preparations-finished'),'끝난 일 모두 지우기');
+ assert.equal($('preparations-feedback').textContent,'지울 끝난 일이 없습니다.');
+ assert.ok(!list.children.some(n=>n.className==='preparations-finished'));
+ assert.equal(calls.filter(c=>c.body?.operation==='delete_finished').length,1,'no second clear is sent');
+ // Nothing upcoming: a short note, then the finished section.
+ ctx.rows=[{id:'f3',kind:'prepare',goal:'지난 일',state:'expired',due_local:'D',recurrence:null,delivery:'send',last_result:''}];
+ await ctx.loadPreparations();
+ assert.equal(list.children[0].className,'settings-empty');
+ assert.equal(list.children[1].className,'preparations-finished');
  // #575: paused rows remain cancellable and expose resume, run-now and schedule-only editing.
  ctx.rows=[{id:'p4',kind:'prepare',goal:'자료 준비',state:'paused',due_iso:'2026-10-15T09:00:00+09:00',due_local_input:'2026-10-15T09:00',timezone:'Asia/Seoul',recurrence:'daily'}];
  await ctx.loadPreparations();

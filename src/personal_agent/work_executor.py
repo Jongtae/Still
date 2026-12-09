@@ -39,6 +39,7 @@ from . import owner_mcp
 from .context_observations import continuation_request
 from . import preparations as prep
 from . import owner_model as om
+from .owner_replay import is_replay
 from . import information_use
 from . import attempt_identity
 from .cli_browser_relay import BrowserRelay
@@ -457,6 +458,24 @@ class WorkExecutor:
                 return job
         return False
 
+    def _plan_again_early(self, run):
+        """Ask the first plan again, beside the rest of routing, once the follow-up link is recorded (#1658).
+
+        The speculative plan (#1261) was asked over the unlinked state, so a reference or correction
+        link changes its inputs (``continues``, the linked turns, the previous route) and
+        ``Orchestration.first`` asks the plan again after routing: one more plan call in line,
+        measured on the owner's live record at a median of 19 s on about half of the owner's messages.
+        Asked here instead, over the linked state, that call overlaps the routing judgment and the
+        worker-turn setup still to come.  Nothing else changes: ``first`` still uses its answer
+        only when the inputs it was asked over equal the ones it would read, and plans again otherwise.
+        A Work that wanted no plan (a replay, a command, an answered owner act) still starts none; a
+        retry the continuity judgment found but ``safe_retry`` refused still wanted one (Codex review).
+        """
+        if not getattr(run,'early_plan_wanted',run.early_plan is not None):return
+        service=self.service
+        # The earlier future already settled before the link was recorded; nothing reads it now.
+        run.early_plan=service.start_early_judgment(run.job['id'],service.early_work_plan,run.job,run.prompt,run.work_budget)
+
     def _admission_keys(self, db, job, chain, lane, owner):
         # #970 D3: durable identities only; never infer keys from message content.
         keys={('chain',chain[-1]['id'])}
@@ -559,7 +578,10 @@ class WorkExecutor:
         # Replays, explicit commands and answered owner acts ask for no plan.
         run.early_plan=(None if replayed or owner_command or answered else
                         service.start_early_judgment(job['id'],service.early_work_plan,job,run.prompt,run.work_budget))
-        run.continuity=(None if replayed or answered
+        #: #1658: whether this Work plans at all, kept apart from the future a retry or cancel discards.
+        run.early_plan_wanted=run.early_plan is not None
+        # #1601: a replay of a past request continues no Work: it is never linked as a retry or correction.
+        run.continuity=(None if replayed or answered or is_replay(job)
                         else service.continuity_relation(run.prompt,run.connector_owner,current_work_id=job['id']))
         if run.continuity:
             # Finish over the unlinked state before recording the relation: the
@@ -603,6 +625,7 @@ class WorkExecutor:
                     if reason==UNKNOWN_EFFECT_RETRY_REFUSAL:
                         # The owner still needs to check the earlier uncertain effect.
                         run.reply_notice=UNKNOWN_EFFECT_RAN_CURRENT_NOTICE+'\n\n'
+                    self._plan_again_early(run)
             elif relation==FOLLOWUP_CANCEL:
                 # #1261: a run Still started for a scheduled preparation is not withdrawn
                 # here: its row would stay scheduled.  Stopping, replacing or restarting the
@@ -635,6 +658,7 @@ class WorkExecutor:
                 # the authority for any actual change.
                 service.record_continuity(job['id'],previous['id'],relation,executed=False)
                 run.related_work_id=previous['id']
+                self._plan_again_early(run)
         elif job.get('relation_kind') in (FOLLOWUP_REFERENCE,FOLLOWUP_CORRECTION):
             run.related_work_id=job.get('related_job_id')
         if run.continued and run.retry_note is None:
@@ -671,7 +695,8 @@ class WorkExecutor:
         # answer the same wait; unrelated turns still move focus normally.
         focus_work=run.act_focus or job['id']
         previous_focus=service.conversation_focus.current().get('work_id')
-        service.conversation_focus.record(run.decision,focus_work)
+        # #1601: a replay never becomes the owner's conversation focus.
+        if not is_replay(job):service.conversation_focus.record(run.decision,focus_work)
         service.record_stage(job['id'],'routed',run.claimed_at)
         service.present_turn(job)
         run.owner=service.settings_owner(job)
@@ -689,7 +714,7 @@ class WorkExecutor:
                        if service.resume_index and previous_focus else ())
         parked=tuple(dict.fromkeys(row['connector_id'] for row in focused_waits))
         if parked and not answered \
-                and not replayed and not owner_command and not service._answered_before(job['id']) \
+                and not replayed and not is_replay(job) and not owner_command and not service._answered_before(job['id']) \
                 and service.decision_judge.parked_work_withdrawn(run.prompt,parked).outcome==JUDGMENT_YES:
             dropped=service.resume_index.supersede(owner_id=run.connector_owner,work_id=previous_focus)
             service.cancel_superseded_work(dropped)
@@ -902,7 +927,13 @@ class WorkExecutor:
         run.document_history=any(message.get('job_id') in run.document_jobs for message in run.stored_history)
         # Earlier replies of failed/partial/interrupted Work carry
         # their outcome into the model's context (#494).
-        run.history=[context_message(m,current=index==len(run.stored_history)-1)
+        # #1647: owner turns written before local midnight carry their written time.
+        # The same zone and clock the turn's current_context snapshot reads.
+        try:
+            clock_zone,clock_now=service.current_state.local_zone(),service.current_state.now()
+        except Exception:
+            clock_zone,clock_now=None,None
+        run.history=[context_message(m,current=index==len(run.stored_history)-1,tz=clock_zone,now=clock_now)
                      for index,m in enumerate(run.stored_history)]
         # The stored rows behind `history`, index for index, so the
         # sources of exactly the messages a worker is shown can be
@@ -1207,6 +1238,7 @@ class WorkExecutor:
         Adopt MemoryRaise.shown; cuts and the bare-request fallback cannot consume
         rows the worker never received. No substring matching over owner text.
         """
+        if is_replay(run.job):return   # #1601: a replay marks nothing as shown to the owner
         text=context.get('profile','') if context and context.get('mode')!='bare-request' else ''
         shown=[item['id'] for item in getattr(run,'profile_items',()) if item['annotated']
                and text[item['start']:item['start']+len(item['line'])]==item['line']]
@@ -1436,9 +1468,11 @@ class WorkExecutor:
         def cli_context(native):
             # #804, #820: every attempt carries the conversation, the profile, the current
             # context and the prepared answers; the plan's notes (``brief``) only add to them.
+            # #1649: the methods the plan chose lead the catalogue, marked, and a cut keeps them.
+            chosen=cli_skills.chosen(getattr(run.attempt,'skills',())) if cli_skills is not None else ()
             sections={'current_context':run.section_values['current_context'],'profile':run.section_values['profile'],
                       'prepared':run.section_values['prepared'],'brief':run.brief,
-                      'skills':cli_skills.catalogue_text() if cli_skills is not None else None}
+                      'skills':cli_skills.catalogue_text(chosen) if cli_skills is not None else None}
             def build(sections):
                 context=turn_context([*run.history[:-1],{'role':'user','content':current_request}],'cli',
                                      native_search=native,work_budget=run.work_budget,**sections,
@@ -1453,7 +1487,7 @@ class WorkExecutor:
             if len(sent_text.encode())>MAX_PROMPT_BYTES:
                 # #217 review: the fixed sections alone can pass the limit; cut the least needed
                 # tails first (the profile last) rather than drop them all below.
-                sections,cut=cut_to_fit(sections,len(sent_text.encode())-MAX_PROMPT_BYTES)
+                sections,cut=cut_to_fit(sections,len(sent_text.encode())-MAX_PROMPT_BYTES,keep={'skills':len(chosen)})
                 context,sent_text=build(sections)
                 context['cut_to_fit']=cut
             prompt_text=sent_text if run.subscription['id']=='codex' and not isolated else render_turn_prompt(context)
@@ -1894,7 +1928,8 @@ class WorkExecutor:
                                  current_context=run.section_values['current_context'],
                                  profile=run.section_values['profile'],
                                  prepared=run.section_values['prepared'],brief=run.brief,
-                                 skills=run.skill_binding.catalogue_text() if run.skill_binding is not None else None,
+                                 skills=(run.skill_binding.catalogue_text(getattr(run.attempt,'skills',()))
+                                         if run.skill_binding is not None else None),
                                  # #997: what this request carries besides its words, as a fact.
                                  attachments=attachment_facts(images=len(run.image_inputs)),
                                  # #1380, #375: where the owner is writing from, as a fact of the Work's channel.
@@ -2140,7 +2175,11 @@ class WorkExecutor:
             service.store.put(FALLBACK_TOLD_KEY,next(reversed(notices)))
         elif told is not None and service.store.work_decisions(job['id']):
             service.store.put(FALLBACK_TOLD_KEY,None)
-        if run.workspace_request:
+        if run.workspace_request and is_replay(job):
+            # #1601 review: this save runs outside ``Capabilities.execute``; a replay publishes nothing.
+            from .owner_replay import record_withheld
+            record_withheld(service.store,job['id'],'save_result','write')
+        elif run.workspace_request:
             FileWorkspace(service.store).save(job['id'],run.workspace_request['title'],run.response,run.workspace_request['sources'])
         # #182: a result file this Work saved, whether by the explicit command or the worker's
         # ``save_result``, is named from Still's own record of it, never from the answer's words.
@@ -2258,9 +2297,11 @@ class WorkExecutor:
             db.execute('BEGIN IMMEDIATE')
             if not self._read_checkpoint_can_settle(run, db=db):return False
             service.record_work_sources(job['id'],run.work_sources|set(getattr(run.work_capabilities[0],'private_provenance',()) or ()),db=db)
-            db.execute('INSERT INTO messages(role,content,channel,created,workspace_id,job_id,delivery_projection) VALUES (?,?,?,?,?,?,?)',
-                       ('assistant',run.response,job['channel'],time.time(),job.get('workspace_id'),job['id'],
-                        'system' if run.system_response else None))
+            # #1601: a replay's answer stays in its own Work row only; it never joins the conversation transcript.
+            if not is_replay(job):
+                db.execute('INSERT INTO messages(role,content,channel,created,workspace_id,job_id,delivery_projection) VALUES (?,?,?,?,?,?,?)',
+                           ('assistant',run.response,job['channel'],time.time(),job.get('workspace_id'),job['id'],
+                            'system' if run.system_response else None))
             # #709: a run that reached a login page did not finish its request -
             # unless (#752) the goal judgment saw it met another way.  #690: a recorded sign-in wait
             # already keeps either route partial (``withheld_partial``); this is the floor for a login
@@ -2450,6 +2491,7 @@ class WorkExecutor:
         """After the run: the task card, browser login offer, photo cleanup and owner-decision notifications."""
         service=self.service
         job=run.job
+        if is_replay(job):return True   # #1601: nothing follows a replay
         if run.outcome=='cancelled':
             try:
                 forget=getattr(service.browser_profile,'forget_work',None)
@@ -2489,6 +2531,8 @@ class WorkExecutor:
 
     def _record_after_work(self, run, db):
         # In the terminal-status transaction: no legacy Work is enrolled.
+        # #1601: a replay has no after-work tail: no card, offer, notice or proposal follows it.
+        if is_replay(run.job):return
         db.execute('INSERT INTO tool_events(job_id,tool,status,detail,created) VALUES (?,?,?,?,?)',
                    (run.job['id'],'after_work','pending',json.dumps({
                        'context_approval_needed':bool(run.context_approval_needed[0]),

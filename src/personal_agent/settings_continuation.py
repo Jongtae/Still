@@ -18,7 +18,7 @@ from . import work_status as ws
 from .agent_runtime import OWNER_LOCAL_ACTIONS, WorkLedger
 from .messages import msg
 from .settings_orchestrator import SettingsError
-from .quickstart_service import CONTINUE_REASONS, CONTINUE_RECEIPT_REASON, awaiting_owner_rows
+from .quickstart_service import CONTINUE_REASONS, CONTINUE_RECEIPT_REASON, awaiting_owner_rows, owner_word_refusal
 
 
 class SettingsContinuation:
@@ -317,7 +317,8 @@ class SettingsContinuation:
           actions (``unaccounted``), or, when resuming, a CLI turn whose actions were not accounted;
         - ``owner``: the attempt waits for the owner's own decision or connection - a recorded
           prerequisite (``owner_waits``: an open approval, an observed sign-in page; or a recorded
-          draft or proposal, or a missing connection a call named);
+          draft or proposal, or a missing connection a call named; #1660: for ``redelegate``, a refusal
+          only the owner's words lift that the attempt did not get past, ``owner_word_refusal``);
         - ``effect``: a call changed something outside the owner (``changed``).  A ``resume``
           carries the Work's own progress forward, so a change Still's own replay key already
           guards is accounted, not repeated (``api_effect_replayed``, the connector input-digest
@@ -401,9 +402,10 @@ class SettingsContinuation:
         for action,effect,status,detail in call_effects(calls,with_detail=True):
             # E1: unknown is that call's own.
             if not dispatch_call_accounted(detail,accounted) and (effect==EFFECT_UNKNOWN or cut_off(action,status,detail)):add('unknown')
-        # #170: a recorded draft or proposal; #366: a connection only the owner can make.
+        # #170: a recorded draft or proposal; #366: a connection only the owner can make;
+        # #1660: a refusal only the owner's own words can lift, which the attempt did not get past.
         if (owner_waits or (purpose in ('redelegate','steer') and awaiting_owner_rows(scoped))
-                or (purpose=='redelegate' and service.missing_connection_rows(scoped))):
+                or (purpose=='redelegate' and (service.missing_connection_rows(scoped) or owner_word_refusal(scoped)))):
             add('owner')
         if not carry and any(row.get('resolution')!='not-applied' for row in observed):add('effect')
         replaced=replaced_preparations(calls)

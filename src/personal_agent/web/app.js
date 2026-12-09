@@ -127,6 +127,10 @@ Object.assign(I18N["en"],{"AI 선택":"Choose AI","선택된 AI 없음":"No AI s
 Object.assign(I18N["ja"],{"AI 선택":"AI を選択","선택된 AI 없음":"AI 未選択","모델 확인 안 됨":"モデル未確認","로그인":"サインイン","상태 확인":"状態を確認","전송 대상":"送信先","사용 가능한 도구":"利用できるツール","따로 지정":"個別に指定","기본 AI 따라가기":"メイン AI に従う","요청에 맞는 AI와 도구를 고르고 결과를 확인합니다.":"リクエストに合う AI とツールを選び、結果を確認します。","파일 접근 범위":"ファイルへのアクセス","검증 후 작업 폴더로 제한":"検証して作業フォルダに制限","작업 폴더 밖 접근 허용":"作業フォルダ外へのアクセスを許可","작업 폴더 밖 접근을 허용했습니다. 다음 요청부터 적용됩니다.":"次のリクエストから作業フォルダ外へのアクセスを許可します。","접근 범위 확인 필요":"アクセス範囲の確認が必要","격리 다시 확인 필요":"隔離の再確認が必要","작업 폴더로 제한":"作業フォルダに制限","작업 폴더 밖 접근 가능":"作業フォルダ外にもアクセス可能","실행 환경이 달라져 다음 요청 전에 자동으로 격리를 확인합니다. 통과해야 실행합니다.":"実行環境が変わったため、次のリクエスト前に隔離を自動で確認します。通過した場合に実行します。","AI는 검증된 환경에서 작업 폴더와 전달받은 도구 결과를 읽습니다.":"検証済みの環境で、AI は作業フォルダと渡されたツール結果を読みます。","AI 도구가 작업 폴더 밖의 파일을 읽을 수 있습니다.":"AI ツールは作業フォルダ外のファイルを読むことがあります。","실행 프로필: {profile}":"実行プロファイル: {profile}","이 연결은 변경 목록에 없습니다. 상태를 확인하거나 다른 AI를 선택하세요.":"この接続は選択肢にありません。状態を確認するか別の AI を選んでください。","설치 확인 필요":"インストールの確認が必要","로그인 상태 확인 필요":"サインイン状態の確認が必要","토큰 저장됨 · 로그인 확인 전":"トークン保存済み · サインイン未確認","실행 환경에서 인증 관리":"実行環境が認証を管理","변경에서 로그인 방법을 확인하세요.":"「変更」からサインイン方法を確認してください。","새 키 적용 전":"新しいキーは未適用","연결 확인됨":"接続確認済み","키 저장됨 · 연결 확인 전":"キー保存済み · 接続未確認","대체 AI 사용 설정":"代替 AI を設定"});
 Object.assign(I18N["zh-CN"],{"AI 선택":"选择 AI","선택된 AI 없음":"未选择 AI","모델 확인 안 됨":"模型尚未确认","로그인":"登录","상태 확인":"检查状态","전송 대상":"发送至","사용 가능한 도구":"可用工具","따로 지정":"单独设置","기본 AI 따라가기":"跟随主要 AI","요청에 맞는 AI와 도구를 고르고 결과를 확인합니다.":"根据请求选择 AI 和工具并检查结果。","파일 접근 범위":"文件访问范围","검증 후 작업 폴더로 제한":"验证并限制到工作文件夹","작업 폴더 밖 접근 허용":"允许访问工作文件夹之外","작업 폴더 밖 접근을 허용했습니다. 다음 요청부터 적용됩니다.":"下一次请求起允许访问工作文件夹之外。","접근 범위 확인 필요":"需确认访问范围","격리 다시 확인 필요":"需重新验证隔离","작업 폴더로 제한":"限制到工作文件夹","작업 폴더 밖 접근 가능":"可访问工作文件夹之外","실행 환경이 달라져 다음 요청 전에 자동으로 격리를 확인합니다. 통과해야 실행합니다.":"执行环境已更改。将在下次请求前自动检查隔离，只有通过后才会执行。","AI는 검증된 환경에서 작업 폴더와 전달받은 도구 결과를 읽습니다.":"AI 在经过验证的环境中读取工作文件夹和提供的工具结果。","AI 도구가 작업 폴더 밖의 파일을 읽을 수 있습니다.":"AI 工具可能读取工作文件夹之外的文件。","실행 프로필: {profile}":"运行配置：{profile}","이 연결은 변경 목록에 없습니다. 상태를 확인하거나 다른 AI를 선택하세요.":"此连接不在选择列表中。请检查状态或选择其他 AI。","설치 확인 필요":"需检查安装","로그인 상태 확인 필요":"需检查登录状态","토큰 저장됨 · 로그인 확인 전":"令牌已保存 · 尚未检查登录","실행 환경에서 인증 관리":"由运行环境管理认证","변경에서 로그인 방법을 확인하세요.":"打开“更改”查看登录方法。","새 키 적용 전":"新密钥尚未应用","연결 확인됨":"连接已确认","키 저장됨 · 연결 확인 전":"密钥已保存 · 尚未检查连接","대체 AI 사용 설정":"已配置备用 AI"});
 Object.assign(I18N.en,{"판단 AI":"Judgment AI"});
+// #1709: standing delegations (Settings).
+Object.assign(I18N.en,{"철회 확인":"Confirm revoke","이 위임을 철회하면 이 범위로 대기 중인 주문·결제도 멈춥니다. 되돌리려면 다시 추가해야 합니다.":"Revoking stops any order or payment waiting under this scope. To undo it, add the delegation again.","상시 위임":"Standing delegations","자율 결제가 켜져 있을 때 Still이 이 범위 안에서 주문·결제를 할 수 있습니다.":"When payment autonomy is on, Still can send orders and payments within these limits.","상시 위임 추가":"Add standing delegation","상시 위임 범위 줄이기":"Narrow standing delegation","동작 종류":"Action types","모든 연결":"All connections","금액 상한 (선택)":"Amount limit (optional)","종료 시각":"End time","메모 (선택)":"Note (optional)","위임 저장":"Save delegation","API 요청":"API request","커넥터 호출":"Connector call","코드 실행":"Code run","연결 변경":"Connection write","연속 작업 동작":"Line action","브라우저 동작":"Browser action","연결 · {value}":"Connections · {value}","금액 상한 · {value}":"Amount limit · {value}","종료 · {value}":"Ends · {value}","범위 줄이기":"Narrow","철회":"Revoke","활성 상시 위임이 없습니다.":"No active standing delegations.","상시 위임을 철회했습니다.":"Standing delegation revoked.","상시 위임을 저장했습니다.":"Standing delegation saved.","동작과 연결 범위를 선택하세요.":"Choose the actions and connection scope."});
+Object.assign(I18N["zh-CN"],{"철회 확인":"确认撤销","이 위임을 철회하면 이 범위로 대기 중인 주문·결제도 멈춥니다. 되돌리려면 다시 추가해야 합니다.":"撤销后，在此范围内等待中的订单和付款也会停止。要恢复，需要重新添加。","상시 위임":"常设委托","자율 결제가 켜져 있을 때 Still이 이 범위 안에서 주문·결제를 할 수 있습니다.":"自主付款开启时，Still 可以在此范围内下单和付款。","상시 위임 추가":"添加常设委托","상시 위임 범위 줄이기":"缩小常设委托范围","동작 종류":"操作类型","모든 연결":"所有连接","금액 상한 (선택)":"金额上限（可选）","종료 시각":"截止时间","메모 (선택)":"备注（可选）","위임 저장":"保存委托","API 요청":"API 请求","커넥터 호출":"连接器调用","코드 실행":"代码运行","연결 변경":"连接写入","연속 작업 동작":"线路操作","브라우저 동작":"浏览器操作","연결 · {value}":"连接 · {value}","금액 상한 · {value}":"金额上限 · {value}","종료 · {value}":"截止 · {value}","범위 줄이기":"缩小范围","철회":"撤销","활성 상시 위임이 없습니다.":"没有有效的常设委托。","상시 위임을 철회했습니다.":"已撤销常设委托。","상시 위임을 저장했습니다.":"已保存常设委托。","동작과 연결 범위를 선택하세요.":"请选择操作和连接范围。"});
+Object.assign(I18N.ja,{"철회 확인":"取り消しを確定","이 위임을 철회하면 이 범위로 대기 중인 주문·결제도 멈춥니다. 되돌리려면 다시 추가해야 합니다.":"取り消すと、この範囲で待機中の注文・支払いも止まります。元に戻すには、もう一度追加してください。","상시 위임":"継続委任","자율 결제가 켜져 있을 때 Still이 이 범위 안에서 주문·결제를 할 수 있습니다.":"自律決済がオンのとき、Still はこの範囲内で注文・決済ができます。","상시 위임 추가":"継続委任を追加","상시 위임 범위 줄이기":"継続委任の範囲を縮小","동작 종류":"操作の種類","모든 연결":"すべての接続","금액 상한 (선택)":"金額上限（任意）","종료 시각":"終了時刻","메모 (선택)":"メモ（任意）","위임 저장":"委任を保存","API 요청":"API リクエスト","커넥터 호출":"コネクタ呼び出し","코드 실행":"コード実行","연결 변경":"接続への書き込み","연속 작업 동작":"ラインの操作","브라우저 동작":"ブラウザ操作","연결 · {value}":"接続 · {value}","금액 상한 · {value}":"金額上限 · {value}","종료 · {value}":"終了 · {value}","범위 줄이기":"範囲を縮小","철회":"取り消す","활성 상시 위임이 없습니다.":"有効な継続委任はありません。","상시 위임을 철회했습니다.":"継続委任を取り消しました。","상시 위임을 저장했습니다.":"継続委任を保存しました。","동작과 연결 범위를 선택하세요.":"操作と接続の範囲を選んでください。"});
 Object.assign(I18N.ja,{"판단 AI":"判断 AI"});
 Object.assign(I18N["zh-CN"],{"판단 AI":"判断 AI"});
 // #784 retain unfinished Judgment settings during status polling.
@@ -444,6 +448,15 @@ function profileKeyFromLabel(label){const text=label.trim(),key=text.startsWith(
  const segments=key.split('.').map(segment=>segment.replace(/[\s\u0085\u001c-\u001f]+/g,'_').replace(/^_+|_+$/g,'')).filter(Boolean);
  return segments.length?PROFILE_PREFIX+segments.join('.'):'';}
 function profileTitle(key){return isProfileKey(key)?key.slice(PROFILE_PREFIX.length).split('.').map(segment=>segment.replace(/_/g,' ')).join(' · '):(key||t('기억 키 없음'));}
+// #1720: profile facts grouped by their key's first segment, largest group first; a query keeps
+// facts whose name or content contains it.
+function profileGroups(rows,query=''){const q=String(query||'').trim().toLowerCase(),groups=new Map();
+ for(const row of rows||[]){if(q&&!(profileTitle(row.memory_key)+' '+(row.content||'')).toLowerCase().includes(q))continue;
+  const key=isProfileKey(row.memory_key)?row.memory_key.slice(PROFILE_PREFIX.length).split('.')[0]:'';
+  if(!groups.has(key))groups.set(key,{key,label:key.replace(/_/g,' ')||t('기타'),rows:[]});groups.get(key).rows.push(row);}
+ return [...groups.values()].sort((a,b)=>b.rows.length-a.rows.length||a.label.localeCompare(b.label));}
+// Under its group a fact is named without the group's own name.
+function profileItemTitle(key){const parts=profileTitle(key).split(' · ');return parts.length>1?parts.slice(1).join(' · '):parts[0];}
 function normalizeEndpoint(value){return String(value||'').trim().replace(/\/+$/,'');}
 function modelDraftFingerprint(draft){return JSON.stringify([draft.provider,normalizeEndpoint(draft.endpoint),draft.model,draft.credential_revision]);}
 function createModelDraftGuard(){
@@ -536,6 +549,17 @@ function decisionFacts(row,task){const observed=row.observed_model&&row.observed
  if(row.failure)facts.push([t('실패'),row.failure]);
  if(Number.isFinite(row.elapsed_seconds))facts.push([t('소요 시간'),`${row.elapsed_seconds.toFixed(2)}s`]);
  return facts;}
+// #1718: consecutive tool events with the same tool and status read as one row with a count.
+function groupToolEvents(events){const groups=[];for(const event of events||[]){const last=groups[groups.length-1];if(last&&last.tool===event.tool&&last.status===event.status)last.events.push(event);else groups.push({tool:event.tool,status:event.status,events:[event]});}return groups;}
+// #1718 review: a group's key stays the same while newer events of the same tool and status join it,
+// so an opened "Show times" survives the polling rebuild.
+function toolGroupKey(group){const oldest=group.events[group.events.length-1];return JSON.stringify([group.tool,group.status,oldest?.created]);}
+// #1713: a finished exchange that needs nothing from the owner is one line until opened.
+// The newest exchange, running ones, ones that need attention or failed, and ones another
+// turn points back to stay open.
+function compactTurn(task,newest,later,opened){if(opened.has(task.id)||task.id===newest?.id||task.status_kind==='active'||typingBubble(task))return false;
+ if(taskTone(task)!=='ok'||taskOutcome(task).kind==='attention'||task.settings_drafts?.length||task.artifacts?.length||later?.has(task.id))return false;return true;}
+function compactPreview(text){return String(text||'').replace(/[*_`#>\[\]]/g,'').split('\n').map(line=>line.trim()).find(Boolean)||'';}
 function traceWindow(ordered,limit,collapsed,now=Date.now()){const hidden=Math.max(0,ordered.length-limit),shown=ordered.slice(hidden).reverse(),today=dayKey(now/1000),groups=[];for(const task of shown){const key=dayKey(task.started_at);let group=groups[groups.length-1];if(!group||group.key!==key){group={key,label:dayLabel(task.started_at,now),tasks:[],collapsed:key!==today&&collapsed.has(key)};groups.push(group);}group.tasks.push(task);}return {hidden,groups};}
 function isDiagnosticTask(task){return /^\s*\/(?:start|help)(?:\s|$)/i.test(task?.title||'')||String(task?.request_key||'').startsWith('telegram-verify:');}
 // #845: the response-wait state of one owner request. Ephemeral UI state only -
@@ -709,7 +733,12 @@ Object.assign(I18N["ja"],{"{sites} 로그인 세션을 저장했습니다. AI가
 Object.assign(I18N["en"],{"Still에서 쓸 별도의 Apple ID를 만드세요.": "Create a separate Apple ID for Still.", "iMessage 시작 중…": "Starting iMessage…", "iMessage 연결 설정": "Set up iMessage", "iMessage 연결을 해제할까요? 다시 연결하려면 새 코드가 필요해요.": "Disconnect iMessage? You will need a new code to reconnect.", "iPhone에서 이 Mac의 메시지 앱에 로그인한 별도의 Apple ID로 이 코드를 보내세요.": "Text this code from your iPhone to the separate Apple ID signed in to Messages on this Mac.", "다시 시도": "Try again", "만료 시각 {time}": "Expires at {time}", "시스템 설정 → 개인정보 보호 및 보안 → 전체 디스크 접근 권한에서 Still을 실행한 앱을 허용하세요. 권한이 필요하면 위에 앱 이름이 표시돼요.": "In System Settings → Privacy & Security → Full Disk Access, allow the app that launched Still. Its name appears above when permission is needed.", "시스템 설정 → 개인정보 보호 및 보안 → 전체 디스크 접근 권한에서 {app}을(를) 허용한 뒤 다시 시도하세요.": "Allow {app} in System Settings → Privacy & Security → Full Disk Access, then try again.", "연결 코드 대기 중": "Waiting for pairing code", "연결 코드 받기": "Get pairing code", "이 Mac의 메시지 앱에 그 Apple ID로 로그인하세요.": "Sign in to Messages on this Mac with that Apple ID.", "코드 취소": "Cancel code", "회사에서 이 iMessage 연결을 승인했을 때만 켜세요. 끄면 회사 모드에서 iMessage를 멈춰요.": "Turn this on only if your company approved this iMessage connection. When off, iMessage pauses in work mode."});
 Object.assign(I18N["zh-CN"],{"Still에서 쓸 별도의 Apple ID를 만드세요.": "为 Still 创建单独的 Apple ID。", "iMessage 시작 중…": "正在启动 iMessage…", "iMessage 연결 설정": "设置 iMessage 连接", "iMessage 연결을 해제할까요? 다시 연결하려면 새 코드가 필요해요.": "要断开 iMessage 吗？重新连接需要新的配对码。", "iPhone에서 이 Mac의 메시지 앱에 로그인한 별도의 Apple ID로 이 코드를 보내세요.": "用你的 iPhone 把此代码发给这台 Mac 上“信息”所登录的独立 Apple ID。", "다시 시도": "重试", "만료 시각 {time}": "{time} 到期", "시스템 설정 → 개인정보 보호 및 보안 → 전체 디스크 접근 권한에서 Still을 실행한 앱을 허용하세요. 권한이 필요하면 위에 앱 이름이 표시돼요.": "在系统设置 → 隐私与安全性 → 完全磁盘访问权限中，允许启动 Still 的应用。需要授权时，上方会显示应用名称。", "시스템 설정 → 개인정보 보호 및 보안 → 전체 디스크 접근 권한에서 {app}을(를) 허용한 뒤 다시 시도하세요.": "在系统设置 → 隐私与安全性 → 完全磁盘访问权限中允许 {app}，然后重试。", "연결 코드 대기 중": "正在等待配对码", "연결 코드 받기": "获取配对码", "이 Mac의 메시지 앱에 그 Apple ID로 로그인하세요.": "用该 Apple ID 登录这台 Mac 上的“信息”。", "코드 취소": "取消配对码", "회사에서 이 iMessage 연결을 승인했을 때만 켜세요. 끄면 회사 모드에서 iMessage를 멈춰요.": "仅在公司批准此 iMessage 连接时开启。关闭后，iMessage 会在工作模式下暂停。"});
 Object.assign(I18N["ja"],{"Still에서 쓸 별도의 Apple ID를 만드세요.": "Still 用の Apple ID を別に作成してください。", "iMessage 시작 중…": "iMessage を起動中…", "iMessage 연결 설정": "iMessage の接続設定", "iMessage 연결을 해제할까요? 다시 연결하려면 새 코드가 필요해요.": "iMessage の接続を解除しますか？再接続には新しいコードが必要です。", "iPhone에서 이 Mac의 메시지 앱에 로그인한 별도의 Apple ID로 이 코드를 보내세요.": "iPhone から、この Mac のメッセージにサインインしている別の Apple ID 宛てに、このコードを送信してください。", "다시 시도": "再試行", "만료 시각 {time}": "有効期限 {time}", "시스템 설정 → 개인정보 보호 및 보안 → 전체 디스크 접근 권한에서 Still을 실행한 앱을 허용하세요. 권한이 필요하면 위에 앱 이름이 표시돼요.": "システム設定 → プライバシーとセキュリティ → フルディスクアクセスで、Still を起動したアプリを許可してください。許可が必要なときは上にアプリ名が表示されます。", "시스템 설정 → 개인정보 보호 및 보안 → 전체 디스크 접근 권한에서 {app}을(를) 허용한 뒤 다시 시도하세요.": "システム設定 → プライバシーとセキュリティ → フルディスクアクセスで {app} を許可してから、もう一度お試しください。", "연결 코드 대기 중": "接続コードを待機中", "연결 코드 받기": "接続コードを取得", "이 Mac의 메시지 앱에 그 Apple ID로 로그인하세요.": "この Mac のメッセージにその Apple ID でサインインしてください。", "코드 취소": "コードを取り消す", "회사에서 이 iMessage 연결을 승인했을 때만 켜세요. 끄면 회사 모드에서 iMessage를 멈춰요.": "会社がこの iMessage 接続を承認した場合だけオンにしてください。オフにすると、会社モード中は iMessage が停止します。"});
-if(typeof module!=='undefined'&&module.exports)module.exports={mergeMessageCatalog,profileKeyFromLabel,profileTitle,developerMode,typingBubble,provenanceView,informationUseView,dayKey,dayLabel,traceWindow,t,setLanguage,LANGUAGES,I18N,relationText,laterRelationText,continuityStep,decisionStep,decisionFacts,semanticTrace,formatTimeParts,parseInline,parseRichText,toolName,eventStatusText,eventTone,taskTone,outcomeTone,routeText,normalizeEndpoint,modelDraftFingerprint,createModelDraftGuard,isDiagnosticTask,statusText,taskOutcome,unverifiedAnswer,requestSource,workspaceSaveCandidates,modelPresetDraft,clearMobileDetailWhenEmpty,contextSharingWarning,settingsFeedbackId,rememberTaskDisclosures,restoreTaskDisclosures,isOpenRouterCompletion,parseOpenRouterFlow,shouldRenderWorkspaceDetail,shouldInvalidateWorkspaceDetailForDeletion,workspaceResultSummary,shouldRefreshSelectedTask,refreshSelectedTaskDetail,mergeTaskProgress,itemRoute,itemHref,itemLabel,retainedLinks,memoryCandidateApprovalMatches,memoryCandidateStep,memoryCandidateDecisionBody,memoryCandidateReloadNeeded,memoryCandidateSource};
+// #1737: how long the page waits before its next refresh.  A running Work is
+// checked every 3 s so its reply shows soon; otherwise every 10 s.  A hidden
+// tab does not poll; it refreshes when it is shown again.
+const POLL_WORKING_MS=3000,POLL_IDLE_MS=10000;
+function pollDelay(homeState){return homeState==='working'?POLL_WORKING_MS:POLL_IDLE_MS;}
+if(typeof module!=='undefined'&&module.exports)module.exports={pollDelay,POLL_WORKING_MS,POLL_IDLE_MS,groupToolEvents,toolGroupKey,profileGroups,profileItemTitle,compactTurn,compactPreview,mergeMessageCatalog,profileKeyFromLabel,profileTitle,developerMode,typingBubble,provenanceView,informationUseView,dayKey,dayLabel,traceWindow,t,setLanguage,LANGUAGES,I18N,relationText,laterRelationText,continuityStep,decisionStep,decisionFacts,semanticTrace,formatTimeParts,parseInline,parseRichText,toolName,eventStatusText,eventTone,taskTone,outcomeTone,routeText,normalizeEndpoint,modelDraftFingerprint,createModelDraftGuard,isDiagnosticTask,statusText,taskOutcome,unverifiedAnswer,requestSource,workspaceSaveCandidates,modelPresetDraft,clearMobileDetailWhenEmpty,contextSharingWarning,settingsFeedbackId,rememberTaskDisclosures,restoreTaskDisclosures,isOpenRouterCompletion,parseOpenRouterFlow,shouldRenderWorkspaceDetail,shouldInvalidateWorkspaceDetailForDeletion,workspaceResultSummary,shouldRefreshSelectedTask,refreshSelectedTaskDetail,mergeTaskProgress,itemRoute,itemHref,itemLabel,retainedLinks,memoryCandidateApprovalMatches,memoryCandidateStep,memoryCandidateDecisionBody,memoryCandidateReloadNeeded,memoryCandidateSource};
 
 if(typeof document!=='undefined'){
 const $=id=>document.getElementById(id);
@@ -729,7 +758,7 @@ let activeView='tasks',activeSettings='ai',activeTaskTab='recent',activeItem=nul
 const taskDetailInflight=new Map();
 let itemState=null,itemDeletePending=false,savedMemory=null,savedMemoryFingerprint='',savedMemoryLoadSequence=0;
 let memoryCandidateRows=null,memoryCandidateReview=null,memoryCandidateLoadSequence=0,memoryCandidateObservedCount=null;
-let ownerProfile=null,ownerProfileLoadSequence=0,ownerProfileEdit=null,ownerProfileDeletePending=null;
+let ownerProfile=null,ownerProfileLoadSequence=0,ownerProfileEdit=null,ownerProfileDeletePending=null,ownerProfileQuery='';const ownerProfileOpenGroups=new Set();
 const workspaceResultSummaries=new Map();
 const expandedTaskEvents=new Set();
 const taskDisclosureState=new Map();
@@ -791,7 +820,7 @@ function routeFromLocation(){const item=itemRoute(location.hash);if(item)return 
  return {view,settings:SETTINGS_PANES.includes(parts[1])?parts[1]:'ai',taskTab:view==='tasks'&&parts[1]==='scheduled'?'scheduled':'recent'};}
 function navigate(view,settings,{replace=false,taskTab=''}={}){if(view==='item')return;const changed=view!==activeView||(view==='settings'&&settings&&settings!==activeSettings)||(view==='tasks'&&taskTab&&taskTab!==activeTaskTab);activeView=view;activeSettings=settings||activeSettings;if(view==='tasks'&&taskTab)activeTaskTab=taskTab;activeItem=null;const hash=viewHash();if(location.hash!==hash)history[replace?'replaceState':'pushState'](null,'',hash);renderNavigation();if(changed)window.scrollTo(0,0);viewShown();}
 function viewHash(){return '#'+activeView+(activeView==='settings'?'/'+activeSettings:activeTaskTab==='scheduled'?'/scheduled':'');}
-function viewShown(){if(activeView==='settings'&&activeSettings==='files')void loadFolderRequests();if(activeView==='settings'&&activeSettings==='privacy'){void loadOwnerProfile();void loadSavedMemory();}if(activeView==='tasks'&&activeTaskTab==='scheduled')void loadPreparations();if(activeView==='settings'&&activeSettings==='external')void loadGoogleRevocations();}
+function viewShown(){if(activeView==='settings'&&activeSettings==='files')void loadFolderRequests();if(activeView==='settings'&&activeSettings==='privacy'){void loadOwnerProfile();void loadSavedMemory();void loadStandingDelegations();}if(activeView==='tasks'&&activeTaskTab==='scheduled')void loadPreparations();if(activeView==='settings'&&activeSettings==='external')void loadGoogleRevocations();}
 // Opening one item is page state only: it reads that item and calls nothing else.
 function openItem(kind,id,{replace=false,from=null}={}){if(!ITEM_KINDS.includes(kind)||!id)return;if(from)itemReturn=from;activeView='item';if(activeItem?.kind!==kind||activeItem?.id!==id){itemState=null;itemDeletePending=false;memoryCandidateReview=null;setFeedback('item-feedback','');}activeItem={kind,id};const hash=itemHref(kind,id);if(location.hash!==hash)history[replace?'replaceState':'pushState'](null,'',hash);renderNavigation();renderItem();void loadItem();}
 function itemLink(kind,id,text,className='link-button'){const link=element('a',text,className);link.href=itemHref(kind,id);link.dataset.focusKey='item:'+kind+':'+id;link.onclick=event=>{if(event.metaKey||event.ctrlKey||event.shiftKey||event.altKey||event.button)return;event.preventDefault();openItem(kind,id,{from:{view:activeView,settings:activeSettings,scroll:window.scrollY}});};return link;}
@@ -1696,10 +1725,10 @@ function openMobileDetail(node){if(!matchMedia('(max-width: 620px)').matches)ret
 function closeMobileDetail(node){if(!node||!node.classList.contains('mobile-detail'))return false;node.classList.remove('mobile-detail');node.parentElement?.querySelector('.item-row.selected')?.focus({preventScroll:true});return true;}
 function mobileBack(node){const button=element('button',t('목록으로'),'mobile-back text-button');button.type='button';button.onclick=()=>closeMobileDetail(node);return button;}
 document.addEventListener('keydown',event=>{if(event.key!=='Escape')return;for(const open of document.querySelectorAll('.detail.mobile-detail'))if(closeMobileDetail(open))event.preventDefault();});
-let traceLimit=TRACE_WINDOW,traceNearTop=true,traceUnseen=0,traceLastNewest=null;const collapsedDays=new Set(),taskDetailFailures=new Set(),taskDetailSequences=new Map(),openTraces=new Set(),openTechnical=new Set(),openInformation=new Set(),openOriginals=new Set(),openUnverified=new Set(),expandedAnswers=new Set();
+let traceLimit=TRACE_WINDOW,traceNearTop=true,traceUnseen=0,traceLastNewest=null;let traceToday=null;const collapsedDays=new Set(),openedDays=new Set(),openTurns=new Set(),taskDetailFailures=new Set(),taskDetailSequences=new Map(),openTraces=new Set(),openTechnical=new Set(),openInformation=new Set(),openOriginals=new Set(),openUnverified=new Set(),expandedAnswers=new Set();
 async function loadTaskDetail(id){if(taskDetailInflight.has(id))return taskDetailInflight.get(id);const request=(taskDetailSequences.get(id)||0)+1;taskDetailSequences.set(id,request);const pending=api('/api/tasks/'+encodeURIComponent(id));taskDetailInflight.set(id,pending);try{const response=await pending;taskDetailFailures.delete(id);if(response.selected&&request===taskDetailSequences.get(id)){const summary={...(taskProgress||{}),tasks:(taskProgress?.tasks||[]).map(item=>item.id===id?{...item,...response.selected}:item)};taskProgress=mergeTaskProgress(summary,taskProgress,lastState?.jobs);taskRenderFingerprint='';renderTasks();}}catch(error){setError('global-error',error);if(request===taskDetailSequences.get(id)){taskDetailFailures.add(id);taskRenderFingerprint='';renderTasks();}}finally{if(taskDetailInflight.get(id)===pending)taskDetailInflight.delete(id);}}
 const selectTask=id=>loadTaskDetail(id);
-function focusTurn(id){let turn=[...document.querySelectorAll('#task-list .turn-pair')].find(node=>node.dataset.workId===id);if(!turn){const ordered=[...(taskProgress?.tasks||[])].filter(task=>!isDiagnosticTask(task)).sort((a,b)=>(a.started_at||0)-(b.started_at||0)),position=ordered.findIndex(task=>task.id===id);if(position<0)return;traceLimit=Math.max(traceLimit,ordered.length-position);collapsedDays.delete(dayKey(ordered[position].started_at));taskRenderFingerprint='';renderTasks();turn=[...document.querySelectorAll('#task-list .turn-pair')].find(node=>node.dataset.workId===id);if(!turn)return;}turn.scrollIntoView({behavior:matchMedia('(prefers-reduced-motion: reduce)').matches?'auto':'smooth',block:'center'});turn.querySelector('.turn.user')?.focus({preventScroll:true});}
+function focusTurn(id){let turn=[...document.querySelectorAll('#task-list .turn-pair')].find(node=>node.dataset.workId===id);if(turn?.classList.contains('compact')){openTurns.add(id);taskRenderFingerprint='';renderTasks();turn=[...document.querySelectorAll('#task-list .turn-pair')].find(node=>node.dataset.workId===id);}if(!turn){const ordered=[...(taskProgress?.tasks||[])].filter(task=>!isDiagnosticTask(task)).sort((a,b)=>(a.started_at||0)-(b.started_at||0)),position=ordered.findIndex(task=>task.id===id);if(position<0)return;traceLimit=Math.max(traceLimit,ordered.length-position);openedDays.add(dayKey(ordered[position].started_at));openTurns.add(id);taskRenderFingerprint='';renderTasks();turn=[...document.querySelectorAll('#task-list .turn-pair')].find(node=>node.dataset.workId===id);if(!turn)return;}turn.scrollIntoView({behavior:matchMedia('(prefers-reduced-motion: reduce)').matches?'auto':'smooth',block:'center'});turn.querySelector('.turn.user')?.focus({preventScroll:true});}
 function minuteNode(value){const parts=formatTimeParts(value),node=element('time',value?TIME_MINUTE.format(new Date(value*1000)):t('시각 없음'));if(parts.iso){node.dateTime=parts.iso;node.title=parts.absolute;}return node;}
 // #571: a not-signed-in CLI failure explains the next step and offers an
 // explicit switch to another usable route; nothing switches on its own.
@@ -1766,14 +1795,22 @@ function renderTasks(){
  // Chronological order drives windowing, relations and repeat detection;
  // the page shows it newest first (#578).
  const ordered=[...tasks].sort((a,b)=>(a.started_at||0)-(b.started_at||0)),known=new Map(ordered.map(task=>[task.id,task]));
+ // #1713: days before today start folded; the owner's open choice is kept for the session.
+ const today=dayKey(Date.now()/1000);
+ // When midnight passes, the day that was today stays as the owner was seeing it, not folded under them.
+ if(traceToday&&traceToday!==today)openedDays.add(traceToday);traceToday=today;collapsedDays.clear();for(const task of ordered){const key=dayKey(task.started_at);if(key!==today&&!openedDays.has(key))collapsedDays.add(key);}
  const view=traceWindow(ordered,traceLimit,collapsedDays);
- const fingerprint=JSON.stringify([ordered,traceLimit,[...collapsedDays]]);if(taskRenderFingerprint===fingerprint)return;taskRenderFingerprint=fingerprint;const focusKey=rememberFocus(list),anchor=traceNearTop?null:traceAnchor(list),newest=ordered[ordered.length-1],previousNewest=traceLastNewest,grew=Boolean(previousNewest)&&newest.id!==previousNewest.id,arrived=grew?ordered.filter(task=>(task.started_at||0)>(previousNewest.started_at||0)).length||1:0;traceLastNewest={id:newest.id,started_at:newest.started_at};list.replaceChildren();
+ const fingerprint=JSON.stringify([ordered,traceLimit,[...collapsedDays],[...openTurns]]);if(taskRenderFingerprint===fingerprint)return;taskRenderFingerprint=fingerprint;const focusKey=rememberFocus(list),anchor=traceNearTop?null:traceAnchor(list),newest=ordered[ordered.length-1],previousNewest=traceLastNewest,grew=Boolean(previousNewest)&&newest.id!==previousNewest.id,arrived=grew?ordered.filter(task=>(task.started_at||0)>(previousNewest.started_at||0)).length||1:0;traceLastNewest={id:newest.id,started_at:newest.started_at};list.replaceChildren();
  const position=new Map(ordered.map((task,index)=>[task.id,index]));
+ // #1713: anything the owner opened in a turn (answer, original, trace, information, technical) keeps it open,
+ // so a newer request arriving never folds what is being read.
+ const keptOpen={has:id=>[openTurns,expandedAnswers,openOriginals,openTraces,openInformation,openTechnical,openUnverified].some(set=>set.has(id))};
  // #559: a recorded relation is also shown on the turn it points to.
  const later=new Map();for(const item of ordered)if(item.relation?.work_id){if(!later.has(item.relation.work_id))later.set(item.relation.work_id,[]);later.get(item.relation.work_id).push(item);}
  const top=element('li',undefined,'trace-top');top.setAttribute('aria-hidden','true');list.append(top);
- for(const group of view.groups){const separator=element('li',undefined,'trace-day'),toggle=element('button',undefined,'trace-day-toggle');toggle.type='button';toggle.dataset.focusKey='day:'+group.key;toggle.setAttribute('aria-expanded',String(!group.collapsed));toggle.append(element('span',group.label,'trace-day-label'));if(group.collapsed)toggle.append(element('span',t('{count}개 대화 접힘',{count:group.tasks.length}),'trace-day-count'));if(group.key===dayKey(Date.now()/1000))toggle.disabled=true;toggle.onclick=()=>{if(collapsedDays.has(group.key))collapsedDays.delete(group.key);else collapsedDays.add(group.key);taskRenderFingerprint='';renderTasks();};separator.append(toggle);list.append(separator);if(group.collapsed)continue;
+ for(const group of view.groups){const separator=element('li',undefined,'trace-day'),toggle=element('button',undefined,'trace-day-toggle');toggle.type='button';toggle.dataset.focusKey='day:'+group.key;toggle.setAttribute('aria-expanded',String(!group.collapsed));toggle.append(element('span',group.label,'trace-day-label'));if(group.collapsed)toggle.append(element('span',t('{count}개 대화 접힘',{count:group.tasks.length}),'trace-day-count'));if(group.key===dayKey(Date.now()/1000))toggle.disabled=true;toggle.onclick=()=>{if(openedDays.has(group.key))openedDays.delete(group.key);else openedDays.add(group.key);taskRenderFingerprint='';renderTasks();};separator.append(toggle);list.append(separator);if(group.collapsed)continue;
  group.tasks.forEach(task=>{const index=position.get(task.id);
+  if(compactTurn(task,newest,later,keptOpen))return list.append(compactTurnCard(task));
   const pair=element('li',undefined,'turn-pair');pair.dataset.workId=task.id;
   const summary=String(task.title||'').trim(),previous=ordered[index-1],sameText=item=>String(item.request||item.title||'').split(/\s+/).join(' ').trim(),sameAsPrevious=!task.relation&&previous&&sameText(previous)===sameText(task);
   const user=element('div',undefined,'turn user'+(sameAsPrevious?' repeat':''));user.tabIndex=-1;user.dataset.focusKey='user:'+task.id;user.append(turnHead(t('나'),task.started_at,'',''));
@@ -1808,7 +1845,9 @@ function renderTasks(){
    for(const link of retainedLinks(task)){const row=element('div',undefined,'artifact-row retained-row'),text=element('div');text.append(element('strong',link.label?`${itemLabel(link.kind)} · ${link.label}`:itemLabel(link.kind)));if(link.kind==='candidate')text.append(element('br'),element('span',t('승인하기 전에는 기억으로 저장되지 않습니다.'),'muted'));row.append(text);if(link.available)row.append(itemLink(link.kind,link.id,link.kind==='candidate'?t('검토하기'):t('열기'),'button-link small'));else row.append(element('span',t('지금은 저장돼 있지 않음'),'muted'));agent.append(row);}
   const more=element('div',undefined,'turn-more');more.append(traceDisclosure(task,'trace',t('어떻게 처리했는지'),openTraces,box=>{const rows=semanticTrace(task);if(!task.events.length)box.append(element('p',t(taskProgress?.unknown_detail_message||'관찰된 실행 이벤트가 없습니다.'),'empty'));const steps=element('ol',undefined,'trace-steps');for(const row of rows){const item=element('li',undefined,'trace-step '+row.tone);item.append(clockNode(row.time),element('span',row.text));if(row.note)item.append(element('span',row.note,'trace-note'));steps.append(item);}box.append(steps);}));
   more.append(traceDisclosure(task,'information',t('이 답변에 쓴 정보'),openInformation,box=>informationUseView(task,box)));
-  more.append(traceDisclosure(task,'technical',t('기술 정보'),openTechnical,box=>{technicalView(task,box);if(developerMode())box.append(provenanceView(task));}));agent.append(more);
+  more.append(traceDisclosure(task,'technical',t('기술 정보'),openTechnical,box=>{technicalView(task,box);if(developerMode())box.append(provenanceView(task));}));
+  if(openTurns.has(task.id)){const fold=element('button',t('한 줄로 접기'),'link-button turn-fold');fold.type='button';fold.dataset.focusKey='compact:'+task.id;fold.onclick=()=>{for(const set of [openTurns,expandedAnswers,openOriginals,openTraces,openInformation,openTechnical,openUnverified])set.delete(task.id);taskRenderFingerprint='';renderTasks();};more.append(fold);}
+  agent.append(more);
   pair.append(user,agent);list.append(pair);});}
  if(view.hidden){const row=element('li',undefined,'trace-earlier'),more=element('button',t('이전 대화 {count}개 더 보기',{count:Math.min(view.hidden,TRACE_WINDOW)}),'link-button');more.type='button';more.dataset.focusKey='trace-earlier';more.onclick=()=>{traceLimit+=TRACE_WINDOW;taskRenderFingerprint='';renderTasks();};row.append(more);list.append(row);}
  observeTraceTop(top);
@@ -1818,6 +1857,12 @@ function renderTasks(){
  if(anchor&&!traceNearTop)keepTraceAnchor(list,anchor);
  if(grew&&!traceNearTop){traceUnseen+=arrived;paintJumpLatest();}
 }
+function compactTurnCard(task){const pair=element('li',undefined,'turn-pair compact');pair.dataset.workId=task.id;
+ const open=element('button',undefined,'turn-compact');open.type='button';open.dataset.focusKey='compact:'+task.id;open.setAttribute('aria-expanded','false');
+ const request=element('span',String(task.title||'').trim()||t('요청 내용 없음'),'turn-compact-request'),answer=element('span',compactPreview(taskOutcome(task).text),'turn-compact-answer');
+ open.append(minuteNode(task.started_at),request,answer);
+ open.onclick=()=>{openTurns.add(task.id);taskRenderFingerprint='';renderTasks();$('task-list').querySelector('[data-focus-key="compact:'+task.id+'"]')?.focus();};
+ pair.append(open);return pair;}
 // The first exchange visible in the viewport, so a re-render can keep it still.
 // Measured only when the owner is away from the top, and it stops at the first
 // visible exchange.
@@ -1945,8 +1990,17 @@ function profileEditRow(row){const box=element('div',undefined,'settings-row'),m
  form.append(label,buttons);form.onsubmit=event=>{event.preventDefault();return busy(save,()=>saveOwnerProfile(row.memory_key,area.value,()=>{ownerProfileEdit=null;}));};main.append(form);box.append(main,element('span',t('프로필'),'settings-state neutral'));return box;}
 // #220: a fact with a last day says so; the server's ``ended`` (owner zone) marks one the AI no longer reads.
 function profileUntil(row){if(!row.valid_until)return '';let date=row.valid_until;try{date=new Intl.DateTimeFormat(LOCALES[currentLanguage],{year:'numeric',month:'long',day:'numeric',timeZone:'UTC'}).format(new Date(row.valid_until+'T00:00:00Z'));}catch{}return ' · '+(row.ended?t('{date}에 끝남',{date}):t('{date}까지',{date}));}
-function renderOwnerProfile(){const list=$('owner-profile-list');if(!list||!ownerProfile)return;const fingerprint=JSON.stringify([ownerProfile,ownerProfileEdit,ownerProfileDeletePending,currentLanguage]);if(list.dataset.state===fingerprint)return;list.dataset.state=fingerprint;const focusKey=rememberFocus(list);list.replaceChildren();
- for(const row of ownerProfile){if(ownerProfileEdit===row.id){list.append(profileEditRow(row));continue;}
+function renderOwnerProfileSearch(list){if(!list.parentNode?.insertBefore||$('owner-profile-search'))return;
+ const label=element('label',undefined,'profile-search'),input=element('input');input.id='owner-profile-search';input.type='search';input.autocomplete='off';input.spellcheck=false;input.placeholder=t('프로필 검색');input.setAttribute('aria-label',t('프로필 검색'));
+ input.oninput=()=>{ownerProfileQuery=input.value;renderOwnerProfile();};label.append(input);list.parentNode.insertBefore(label,list);}
+function renderOwnerProfile(){const list=$('owner-profile-list');if(!list||!ownerProfile)return;renderOwnerProfileSearch(list);const fingerprint=JSON.stringify([ownerProfile,ownerProfileEdit,ownerProfileDeletePending,ownerProfileQuery,currentLanguage]);if(list.dataset.state===fingerprint)return;list.dataset.state=fingerprint;const focusKey=rememberFocus(list);list.replaceChildren();
+ // #1720: one folded section per group; editing, deleting or searching opens the section it touches.
+ const searching=Boolean(ownerProfileQuery.trim());
+ for(const group of profileGroups(ownerProfile,ownerProfileQuery)){const box=element('details',undefined,'profile-group');box.dataset.group=group.key;
+  box.open=searching||ownerProfileOpenGroups.has(group.key)||group.rows.some(row=>row.id===ownerProfileEdit||row.id===ownerProfileDeletePending);
+  box.ontoggle=()=>{if(searching)return;if(box.open)ownerProfileOpenGroups.add(group.key);else ownerProfileOpenGroups.delete(group.key);};
+  const summary=element('summary');summary.dataset.focusKey='profile-group:'+group.key;summary.append(element('span',group.label,'profile-group-label'),element('span',String(group.rows.length),'profile-group-count'));box.append(summary);list.append(box);
+ for(const row of group.rows){if(ownerProfileEdit===row.id){box.append(profileEditRow(row));continue;}
   const pending=ownerProfileDeletePending===row.id,actions=[];
   const edit=settingsAction(t('수정'),()=>{ownerProfileEdit=row.id;ownerProfileDeletePending=null;renderOwnerProfile();$('owner-profile-list').querySelector('[data-focus-key="profile-content:'+row.id+'"]')?.focus();});edit.dataset.focusKey='profile-edit:'+row.id;actions.push(edit);
   if(pending){actions.push(element('span',t('이 프로필 항목을 지웁니다. 되돌릴 수 없습니다.'),'confirm-text'));const cancel=settingsAction(t('취소'),()=>{ownerProfileDeletePending=null;renderOwnerProfile();$('owner-profile-list').querySelector('[data-focus-key="profile-delete:'+row.id+'"]')?.focus();});cancel.dataset.focusKey='profile-cancel:'+row.id;actions.push(cancel);}
@@ -1954,7 +2008,8 @@ function renderOwnerProfile(){const list=$('owner-profile-list');if(!list||!owne
    return busy(event.currentTarget,async()=>{try{const deleted=await api('/api/personal-space/memories/'+encodeURIComponent(row.id),undefined,'DELETE');if(deleted&&deleted.deleted===false)throw new Error(t('이 기록은 이미 지워졌거나 바뀌었습니다.'));ownerProfileDeletePending=null;setFeedback('owner-profile-feedback',t('지웠습니다.'));await loadOwnerProfile();if(savedMemory)void loadSavedMemory();await refresh();}catch(error){ownerProfileDeletePending=null;renderOwnerProfile();setError('owner-profile-feedback',error);}});},'destructive'+(pending?' confirm':''));remove.dataset.focusKey='profile-delete:'+row.id;actions.push(remove);
   actions.push(itemLink('memory',row.id,t('열기'),'button-link settings-row-action'));
   const technical=settingsDisclosure(t('기술 정보'),[t('키: {key}',{key:row.memory_key})]);technical.children[1].setAttribute('translate','no');
-  list.append(settingsRow(profileTitle(row.memory_key),String(row.content||'')+profileUntil(row)+memoryOriginLabel(row)+memoryBasisLabel(row)+' · '+t('{time} 저장',{time:formatTimeParts(row.created).relative}),t('프로필'),'neutral',actions,technical));}
+  box.append(settingsRow(profileItemTitle(row.memory_key),String(row.content||'')+profileUntil(row)+memoryOriginLabel(row)+memoryBasisLabel(row)+' · '+t('{time} 저장',{time:formatTimeParts(row.created).relative}),'','neutral',actions,technical));}}
+ if(ownerProfile.length&&searching&&!list.children.length)list.append(element('p',t('"{query}"와 맞는 프로필 항목이 없습니다.',{query:ownerProfileQuery.trim()}),'settings-empty'));
  if(!ownerProfile.length)list.append(element('p',t('아직 프로필 항목이 없습니다. 대화에서 알러지나 취향을 말하거나 아래에서 직접 추가하면 나타납니다.'),'settings-empty'));
  restoreFocus(list,focusKey);}
 
@@ -1981,7 +2036,7 @@ $('owner-profile-form').onsubmit=event=>{event.preventDefault();const memoryKey=
 // #659 owner-accepted preparations: reminders and prepared answers the
 // service loop runs when due. 수락 turns a proposal into a schedule, 취소
 // stops every future run, 삭제 removes the row (its past Works stay).
-let preparationRows=null,preparationGroups=[],preparationGroupsOpen=new Set(),preparationLoadSequence=0,preparationDeletePending=null,preparationEditPending=null,preparationLabels={},scheduledBudget=null;
+let preparationRows=null,preparationRoots=[],preparationGroups=[],preparationFinishedTotal=null,preparationDetailsOpen=new Set(),preparationGroupsOpen=new Set(),preparationClearPending=false,preparationFinishedOpen=false,preparationLoadSequence=0,preparationDeletePending=null,preparationEditPending=null,preparationRootPending=null,preparationLabels={},scheduledBudget=null;
 function preparationLabel(key){const value=preparationLabels[key],lang=currentLanguage==='zh-CN'?'zh':currentLanguage;return typeof value==='string'?value:value?.[lang]||value?.ko||'';}
 const PREPARATION_ACTIVE=['proposed','scheduled','running','paused'];
 function preparationStateLabel(state){const labels={proposed:t('수락 대기'),scheduled:t('예약됨'),running:t('실행 중'),paused:preparationLabel('paused'),delivered:t('완료'),unknown:t('전달 확인 안 됨'),failed:t('실패'),cancelled:t('취소됨'),expired:t('기한 지남')};return labels[state]||state;}
@@ -1992,10 +2047,14 @@ function preparationWindowLabel(row){return t('{minutes}분마다 {until}까지 
 function preparationDeliveryLabel(value){return preparationLabel('delivery_'+value);}
 function preparationDecisionLabel(row){const reasons={'judged-needed':t('알려야 한다고 판단'),'judged-not-needed':t('알릴 일이 없다고 판단'),'same-as-last-notification':t('지난 알림과 같음'),'run-did-not-finish':t('결과를 얻지 못함'),'run-did-not-finish-told':t('결과를 얻지 못해 알림'),'run-stopped':t('실행을 멈춤'),'judgment-unavailable':t('판단 AI를 쓸 수 없어 결과를 보냄'),'judgment-unavailable-already-notified':t('판단 AI를 쓸 수 없음, 이미 한 번 보냄')};
  return t(row.last_decision==='notify'?'마지막 실행: 알림 ({reason})':'마지막 실행: 조용히 넘어감 ({reason})',{reason:reasons[row.last_decision_reason]||row.last_decision_reason||''});}
+function applyPreparationStatus(data){
+ preparationRows=data.preparations||[];preparationRoots=data.roots||[];preparationFinishedTotal=data.finished_total??null;
+ preparationGroups=data.piece_groups||[];preparationLabels=data.management||preparationLabels;scheduledBudget=data.budget??scheduledBudget;
+}
 async function loadPreparations(){const request=++preparationLoadSequence;
- try{const data=await api('/api/preparations');if(request!==preparationLoadSequence)return;preparationRows=data.preparations||[];preparationGroups=data.piece_groups||[];preparationLabels=data.management||{};scheduledBudget=data.budget;renderScheduledBudget();renderPreparations();}
- catch(error){if(request===preparationLoadSequence)setError('preparations-feedback',error);}}
-async function preparationAction(operation,id,done,changes={}){try{const data=await api('/api/preparations/request',{operation,id,...changes});preparationRows=data.preparations||[];preparationGroups=data.piece_groups||[];preparationLabels=data.management||{};scheduledBudget=data.budget;renderScheduledBudget();preparationEditPending=null;setFeedback('preparations-feedback',done);renderPreparations();}catch(error){setError('preparations-feedback',error);await loadPreparations();}}
+ try{const data=await api('/api/preparations');if(request!==preparationLoadSequence)return;applyPreparationStatus(data);renderPreparations();return true;}
+ catch(error){if(request===preparationLoadSequence)setError('preparations-feedback',error);return false;}}
+async function preparationAction(operation,id,done,changes={}){try{const data=await api('/api/preparations/request',{operation,id,...changes});applyPreparationStatus(data);preparationEditPending=null;setFeedback('preparations-feedback',done);renderPreparations();}catch(error){setError('preparations-feedback',error);await loadPreparations();}}
 // #867: the owner-wide budget uses the same settings endpoint and locale catalog.
 function renderScheduledBudget(){
  const host=$('scheduled-budget');if(!host||!scheduledBudget)return;
@@ -2011,7 +2070,7 @@ function renderScheduledBudget(){
  }
  const input=$('scheduled-budget-input');if(!input.dataset.dirty&&document.activeElement!==input)input.value=String(scheduledBudget.daily_calls);
  const notice=$('scheduled-budget-notice');notice.textContent=scheduledBudget.notice?.[currentLanguage==='zh-CN'?'zh':currentLanguage]||scheduledBudget.notice?.ko||'';notice.hidden=!notice.textContent;
- input.max=String(scheduledBudget.max);$('scheduled-budget-label').textContent=preparationLabel('budget_label');$('scheduled-budget-help').textContent=preparationLabel('budget_help');$('scheduled-budget-save').textContent=preparationLabel('save');
+ input.max=String(scheduledBudget.max);$('scheduled-budget-label').textContent=preparationLabel('budget_label');const summary=$('scheduled-budget-summary');if(summary)summary.textContent=preparationLabel('budget_label')+' · '+(scheduledBudget.daily_calls?String(scheduledBudget.daily_calls):t('제한 없음'));$('scheduled-budget-help').textContent=preparationLabel('budget_help');$('scheduled-budget-save').textContent=preparationLabel('save');
 }
 function preparationDescription(row){
  const recurrence=row.recurrence_labels?.[currentLanguage==='zh-CN'?'zh':currentLanguage];
@@ -2025,15 +2084,17 @@ function preparationDescription(row){
    const hosts=Object.entries(status.host_requests||{}).map(([host,count])=>host+' ('+count+')').join(', ');
    if(hosts)parts.push(preparationLabel('check_allowed_requests').replace('{hosts}',()=>hosts));
   }
-  if(row.last_result)parts.push(row.last_result.trim());
   return parts.join(' · ');
  }
  const active=PREPARATION_ACTIVE.includes(row.state),parts=[row.kind==='reminder'?t('알림'):t('미리 준비'),row.recurrence==='window'?preparationWindowLabel(row):recurrence||preparationRepeatLabel(row.recurrence),active?t('{time} 예정',{time:row.due_local}):row.due_local,preparationDeliveryLabel(row.delivery)];
  if(row.backed_off)parts.push(row.backed_off[currentLanguage==='zh-CN'?'zh':currentLanguage]||row.backed_off.ko);
- if(row.last_decision)parts.push(preparationDecisionLabel(row));
- if(row.last_result)parts.push(t('마지막 결과: {text}',{text:row.last_result}));return parts.join(' · ');}
-function renderPreparations(){renderScheduledBudget();const list=$('preparations-list');if(!list||!preparationRows)return;const fingerprint=JSON.stringify([preparationRows,preparationGroups,preparationDeletePending,preparationEditPending,preparationLabels,currentLanguage]);if(list.dataset.state===fingerprint)return;list.dataset.state=fingerprint;const focusKey=rememberFocus(list);list.replaceChildren();
- for(const row of preparationRows){const actions=[],pending=preparationDeletePending===row.id;
+ if(row.last_decision)parts.push(preparationDecisionLabel(row));return parts.join(' · ');}
+// #1697: the offer and the last result are long; they open from 자세히 instead of filling the row.
+function preparationDetails(row){const lines=[...(row.offer?row.offer.split('\n'):[]),row.last_result?t('마지막 결과: {text}',{text:row.last_result.trim()}):''].filter(Boolean);
+ if(!lines.length)return null;const details=settingsDisclosure(t('자세히'),lines);
+ // A rerender for another row's action keeps the details the owner opened.
+ details.open=preparationDetailsOpen.has(row.id);details.ontoggle=()=>{if(details.open)preparationDetailsOpen.add(row.id);else preparationDetailsOpen.delete(row.id);};return details;}
+function preparationRow(row,host){const actions=[],pending=preparationDeletePending===row.id;
   const offerBinding=row.resume_offer_fingerprint?{fingerprint:row.resume_offer_fingerprint}:{};
   if(row.state==='proposed'){const accept=settingsAction(preparationLabel('accept'),event=>busy(event.currentTarget,()=>preparationAction('accept',row.id,t('준비를 수락했습니다.'),offerBinding)));accept.dataset.focusKey='preparation-accept:'+row.id;actions.push(accept);}
   if(PREPARATION_ACTIVE.includes(row.state)&&!pending){const cancel=settingsAction(row.state==='proposed'?preparationLabel('decline'):t('취소'),event=>busy(event.currentTarget,()=>preparationAction('cancel',row.id,t('준비를 취소했습니다.'),offerBinding)));cancel.dataset.focusKey='preparation-cancel:'+row.id;actions.push(cancel);}
@@ -2045,29 +2106,114 @@ function renderPreparations(){renderScheduledBudget();const list=$('preparations
   }
   if(row.state!=='running'){
    if(pending){actions.push(element('span',t('이 준비를 지웁니다. 지난 실행 기록은 남습니다.'),'confirm-text'));const keep=settingsAction(t('취소'),()=>{preparationDeletePending=null;renderPreparations();$('preparations-list').querySelector('[data-focus-key="preparation-delete:'+row.id+'"]')?.focus();});keep.dataset.focusKey='preparation-keep:'+row.id;actions.push(keep);}
-   const remove=settingsAction(pending?t('삭제 확인'):t('삭제'),event=>{if(!pending){preparationDeletePending=row.id;setFeedback('preparations-feedback','');renderPreparations();$('preparations-list').querySelector('[data-focus-key="preparation-delete:'+row.id+'"]')?.focus();return;}
+   const remove=settingsAction(pending?t('삭제 확인'):t('삭제'),event=>{if(!pending){preparationDeletePending=row.id;preparationRootPending=null;setFeedback('preparations-feedback','');renderPreparations();$('preparations-list').querySelector('[data-focus-key="preparation-delete:'+row.id+'"]')?.focus();return;}
     preparationDeletePending=null;return busy(event.currentTarget,()=>preparationAction('delete',row.id,t('지웠습니다.')));},'destructive'+(pending?' confirm':''));remove.dataset.focusKey='preparation-delete:'+row.id;actions.push(remove);}
-  list.append(settingsRow(row.title||row.goal,(row.offer?row.offer.split('\n').join(' · ')+' · ':'')+preparationDescription(row),preparationStateLabel(row.state),preparationStateKind(row.state),actions));
+  host.append(settingsRow(row.title||row.goal,preparationDescription(row),preparationStateLabel(row.state),preparationStateKind(row.state),actions,preparationDetails(row)));
   if(row.check){
    const code=element('details',null,'settings-details');
    code.append(element('summary',preparationLabel('check_code')),element('pre',row.check.code));
-   list.append(code);
+   host.append(code);
   }
-  if(preparationEditPending===row.id&&!pending)list.append(preparationEditForm(row));
-  // #1005: a line's finished pieces follow that line's last listed row as one entry.
-  if(row.line_id&&preparationRows.findLastIndex(item=>item.line_id===row.line_id)===preparationRows.indexOf(row)){const group=preparationGroups.find(item=>item.line_id===row.line_id);if(group)list.append(preparationGroupRow(group));}}
- for(const group of preparationGroups)if(!preparationRows.some(row=>row.line_id===group.line_id))list.append(preparationGroupRow(group));
- if(!preparationRows.length&&!preparationGroups.length)list.append(element('p',t('아직 등록한 알림이나 준비가 없습니다. 대화에서 시간 알림이나 미리 준비할 일을 요청하세요.'),'settings-empty'));
+  if(preparationEditPending===row.id&&!pending)host.append(preparationEditForm(row));}
+function preparationRootGroup(root,rows){
+ const section=element('section',undefined,'preparation-root'),head=element('div',undefined,'preparation-root-head');
+ const name=root.name||preparationLabel('root_unnamed_'+root.kind);
+ const title=preparationLabel('root_'+root.kind).replace('{name}',()=>name);
+ const heading=element('h3',title,'preparation-root-title');
+ heading.id='preparation-root-title-'+root.id;
+ section.setAttribute('aria-labelledby',heading.id);
+ const count=new Intl.NumberFormat(LOCALES[currentLanguage]).format(rows.length);
+ const countLabel=preparationLabel('root_count').replace('{count}',count);
+ const detail=element('span',root.stands?countLabel:countLabel+' · '+preparationLabel('root_stopped'),'settings-row-description');
+ const summary=element('div',undefined,'settings-row-main');summary.append(heading,detail);head.append(summary);section.append(head);
+ const list=$('preparations-list'),stopKey='preparation-root-stop:'+root.id,confirmKey='preparation-root-confirm:'+root.id;
+ const pending=preparationRootPending===root.id;
+ if(root.stoppable){
+  const stop=settingsAction(preparationLabel('root_stop'),()=>{
+   preparationRootPending=root.id;preparationClearPending=false;preparationDeletePending=null;
+   setFeedback('preparations-feedback','');renderPreparations();restoreFocus(list,confirmKey);
+  },pending?'destructive preparation-root-stop-pending':'destructive');
+  stop.dataset.focusKey=stopKey;
+  stop.setAttribute('aria-label',stop.textContent+' · '+title);
+  head.append(stop);
+ }
+ if(root.stoppable&&pending){
+  const actions=element('div',undefined,'settings-row-actions preparation-root-confirm');
+  const warning=element('span',preparationLabel('root_stop_warning'),'confirm-text');
+  warning.id='preparation-root-warning-'+root.id;
+  const keep=settingsAction(preparationLabel('root_keep'),()=>{
+   preparationRootPending=null;renderPreparations();restoreFocus(list,stopKey);
+  });
+  keep.dataset.focusKey='preparation-root-keep:'+root.id;
+  const confirm=settingsAction(preparationLabel('root_confirm'),event=>{
+   if(preparationRootPending!==root.id)return;
+   preparationRootPending=null;
+   return busy(event.currentTarget,async()=>{
+    try{
+     const data=await api('/api/owner-roots/stop',{id:root.id});
+     ++preparationLoadSequence;
+     applyPreparationStatus(data);
+     preparationEditPending=null;
+     setFeedback('preparations-feedback',preparationLabel('root_stop_done'));
+     renderPreparations();
+     if(document.activeElement===document.body)$('preparations-heading').focus({preventScroll:true});
+    }catch(error){
+     setError('preparations-feedback',error);await loadPreparations();renderPreparations();
+     if(document.activeElement===document.body)restoreFocus(list,stopKey);
+    }
+   });
+  },'destructive confirm');
+  confirm.dataset.focusKey=confirmKey;
+  confirm.setAttribute('aria-label',confirm.textContent+' · '+title);
+  confirm.setAttribute('aria-describedby',warning.id);
+  actions.append(warning,keep,confirm);section.append(actions);
+ }
+ const children=element('div',undefined,'preparation-root-rows');
+ for(const row of rows)preparationRow(row,children);
+ section.append(children);return section;
+}
+// #1697: what still runs comes first with its actions; what no longer runs folds into one
+// section that is cleared with one confirmed action instead of a delete per row.
+// The listing is capped; the count the confirmation names is the service's uncapped total.
+function preparationFinishedCount(){const rows=(preparationRows||[]).filter(row=>!PREPARATION_ACTIVE.includes(row.state));return preparationFinishedTotal??rows.length+preparationGroups.reduce((sum,group)=>sum+group.count,0);}
+function preparationFinishedSection(rows,groups){const count=preparationFinishedCount();
+ const section=element('section',undefined,'preparations-finished'),head=element('div',undefined,'preparations-finished-head'),actions=element('div',undefined,'settings-row-actions');
+ head.append(element('strong',t('끝난 일 {count}개',{count}),'preparations-finished-title'));
+ if(preparationClearPending){
+  actions.append(element('span',t('끝난 일 {count}개를 지웁니다. 진행 중이거나 예정된 일은 남고, 지난 실행 기록도 남습니다.',{count}),'confirm-text'));
+  const keep=settingsAction(t('취소'),()=>{preparationClearPending=false;renderPreparations();$('preparations-list').querySelector('[data-focus-key="preparation-clear"]')?.focus();});keep.dataset.focusKey='preparation-clear-keep';
+  const confirm=settingsAction(t('모두 지우기 확인'),event=>{preparationClearPending=false;return busy(event.currentTarget,async()=>{try{const data=await api('/api/preparations/request',{operation:'delete_finished'});applyPreparationStatus(data);setFeedback('preparations-feedback',t('끝난 일 {count}개를 지웠습니다.',{count:data.deleted??count}));renderPreparations();}catch(error){setError('preparations-feedback',error);await loadPreparations();}});},'destructive confirm');confirm.dataset.focusKey='preparation-clear-confirm';
+  actions.append(keep,confirm);
+ }else{
+  // #1707: the confirmation names the count as it is now, not as of the page's last load.
+  const clear=settingsAction(t('끝난 일 모두 지우기'),event=>busy(event.currentTarget,async()=>{setFeedback('preparations-feedback','');if(!await loadPreparations())return;
+   if(!preparationFinishedCount()){setFeedback('preparations-feedback',t('지울 끝난 일이 없습니다.'));return;}
+   preparationClearPending=true;preparationDeletePending=null;preparationRootPending=null;renderPreparations();$('preparations-list').querySelector('[data-focus-key="preparation-clear-confirm"]')?.focus();}),'destructive');clear.dataset.focusKey='preparation-clear';actions.append(clear);}
+ head.append(actions);
+ const list=element('details',undefined,'preparations-finished-list');list.open=preparationFinishedOpen||preparationDeletePending!==null&&rows.some(row=>row.id===preparationDeletePending);list.ontoggle=()=>{preparationFinishedOpen=list.open;};
+ list.append(element('summary',t('목록 보기')));
+ for(const row of rows)preparationRow(row,list);
+ for(const group of groups)list.append(preparationGroupRow(group));
+ section.append(head,list);return section;}
+function renderPreparations(){renderScheduledBudget();const list=$('preparations-list');if(!list||!preparationRows)return;const fingerprint=JSON.stringify([preparationRows,preparationRoots,preparationGroups,preparationFinishedTotal,preparationDeletePending,preparationEditPending,preparationClearPending,preparationRootPending,preparationLabels,currentLanguage]);if(list.dataset.state===fingerprint)return;list.dataset.state=fingerprint;const focusKey=rememberFocus(list);list.replaceChildren();
+ const active=preparationRows.filter(row=>PREPARATION_ACTIVE.includes(row.state)),finished=preparationRows.filter(row=>!PREPARATION_ACTIVE.includes(row.state));
+ if(!preparationRows.length&&!preparationGroups.length){list.append(element('p',t('아직 등록한 알림이나 준비가 없습니다. 대화에서 시간 알림이나 미리 준비할 일을 요청하세요.'),'settings-empty'));restoreFocus(list,focusKey);return;}
+ if(!active.length)list.append(element('p',t('지금 예정된 일은 없습니다. 대화에서 시간 알림이나 미리 준비할 일을 요청하세요.'),'settings-empty'));
+ const grouped=new Map(preparationRoots.map(root=>[root.id,[]])),ungrouped=[];
+ for(const row of active)(grouped.get(row.root_id)||ungrouped).push(row);
+ for(const root of preparationRoots){const rows=grouped.get(root.id);if(rows.length)list.append(preparationRootGroup(root,rows));}
+ for(const row of ungrouped)preparationRow(row,list);
+ if(finished.length||preparationGroups.length)list.append(preparationFinishedSection(finished,preparationGroups));
  restoreFocus(list,focusKey);}
-// #575: edit only schedule fields; saving is an explicit owner action.
-// #581: native inputs carry wall times; the service resolves them in the row's zone.
 // #1005: one entry for a line's finished pieces: counts by state, the newest one, the newest few on request.
 function preparationGroupRow(group){const newest=group.pieces[0],counts=Object.entries(group.states).map(([state,count])=>preparationStateLabel(state)+' '+count),
   parts=[preparationLabel('pieces_finished').replace('{count}',group.count),counts.join(', ')];
- if(newest){parts.push(newest.due_local);if(newest.last_decision)parts.push(preparationDecisionLabel(newest));if(newest.last_result)parts.push(t('마지막 결과: {text}',{text:newest.last_result}));}
+ if(newest){parts.push(newest.due_local);if(newest.last_decision)parts.push(preparationDecisionLabel(newest));}
  const disclosure=settingsDisclosure(preparationLabel('pieces_newest').replace('{count}',group.pieces.length),group.pieces.map(piece=>[preparationStateLabel(piece.state),piece.due_local,piece.last_decision?preparationDecisionLabel(piece):'',piece.last_result].filter(Boolean).join(' · ')));
  disclosure.open=preparationGroupsOpen.has(group.line_id);disclosure.ontoggle=()=>{if(disclosure.open)preparationGroupsOpen.add(group.line_id);else preparationGroupsOpen.delete(group.line_id);};
  return settingsRow(group.line_task||newest?.goal||'',parts.join(' · '),newest?preparationStateLabel(newest.state):'',newest?preparationStateKind(newest.state):'neutral',null,disclosure);}
+// #575: edit only schedule fields; saving is an explicit owner action.
+// #581: native inputs carry wall times; the service resolves them in the row's zone.
 function preparationEditForm(row){const form=element('form',undefined,'settings-form'),inputs={},days={};
  const windowed=row.recurrence==='window',rule=row.recurrence?.startsWith('RRULE:')?Object.fromEntries(row.recurrence.slice(6).split(';').map(part=>part.split('='))):null;
  const fields=windowed?['due','timezone','every_minutes','until','max_runs']:['due','timezone','recurrence'];
@@ -2137,6 +2283,117 @@ async function savePaymentAutonomy(enabled){try{await api('/api/payment-autonomy
 $('payment-autonomy-enabled').onchange=event=>{const toggle=event.currentTarget;if(!toggle.checked){$('payment-autonomy-preview').hidden=true;return busy(toggle,()=>savePaymentAutonomy(false));}toggle.checked=false;$('payment-autonomy-summary').textContent=t(PAYMENT_AUTONOMY_RISK);$('payment-autonomy-preview').hidden=false;$('payment-autonomy-confirm').focus();};
 $('payment-autonomy-confirm').onclick=event=>busy(event.currentTarget,()=>savePaymentAutonomy(true));
 $('payment-autonomy-cancel').onclick=()=>{$('payment-autonomy-preview').hidden=true;$('payment-autonomy-enabled').focus();};
+
+const standingEffects={
+ api_request:'API 요청',connector_call:'커넥터 호출',code_run:'코드 실행',
+ self_set_write:'연결 변경',line_action:'연속 작업 동작',browser:'브라우저 동작',
+};
+let standingData={},standingEdit=null,standingLoad=0,standingDirty=false,standingReady=false,standingRevokePending=null;
+const standingForm=$('standing-delegation-form');
+function standingChoice(name,value,label,checked=false,disabled=false){
+ const input=element('input');
+ Object.assign(input,{type:'checkbox',name,value,checked,disabled});
+ const choice=element('label');
+ choice.append(input,document.createTextNode(label));
+ return choice;
+}
+function editStandingDelegation(row=null){
+ standingEdit=row;
+ const effectGroup=$('standing-effects');
+ effectGroup.querySelectorAll('label').forEach(label=>label.remove());
+ for(const kind of standingData.effect_kinds){
+  const selected=row?.effects.includes(kind)||false;
+  effectGroup.append(standingChoice('effects',kind,t(standingEffects[kind]||kind),selected,!!row&&!selected));
+ }
+ const any=$('standing-any-capability');
+ any.checked=!!row&&!row.capabilities;
+ any.disabled=!!row?.capabilities;
+ const names=row?.capabilities||standingData.capabilities||[];
+ $('standing-capabilities').replaceChildren(...names.map(name=>standingChoice('capabilities',name,name,!!row?.capabilities)));
+ $('standing-capabilities').hidden=any.checked;
+ const {amount_limit:amount,ends_at:end,note}=standingForm.elements;
+ amount.value=row?.amount_limit??'';
+ amount.required=row?.amount_limit!=null;
+ amount.max=row?.amount_limit??'';
+ note.value=row?.note||'';
+ const date=row?new Date(row.ends_at*1000):null;
+ const localEnd=date&&!Number.isNaN(date.valueOf())?new Date(date-date.getTimezoneOffset()*60000).toISOString().slice(0,19):'';
+ end.value=localEnd;
+ end.max=localEnd;
+ $('standing-delegation-summary').textContent=t(row?'상시 위임 범위 줄이기':'상시 위임 추가');
+ $('standing-delegation-editor').open=!!row;
+ standingDirty=false;
+ if(row)$('standing-delegation-summary').focus();
+}
+function renderStandingDelegations(data,reset=false){
+ standingData={effect_kinds:standingData.effect_kinds,capabilities:[],...data};
+ const rows=(data.delegations||[]).map(row=>{
+  const effects=row.effects.map(kind=>t(standingEffects[kind]||kind)).join(', ');
+  const facts=settingsLines([
+   t('연결 · {value}',{value:row.capabilities?.join(', ')||t('모든 연결')}),
+   t('금액 상한 · {value}',{value:row.amount_limit??t('제한 없음')}),
+   t('종료 · {value}',{value:new Date(row.ends_at*1000).toLocaleString(currentLanguage)}),
+   row.note,
+  ]);
+  // Revoking is two steps: the first click names what stops, the second sends it.
+  const pending=standingRevokePending===row.id,focusRevoke=()=>$('standing-delegations-list').querySelector('[data-focus-key="standing-revoke:'+row.id+'"]')?.focus();
+  const actions=pending?[element('span',t('이 위임을 철회하면 이 범위로 대기 중인 주문·결제도 멈춥니다. 되돌리려면 다시 추가해야 합니다.'),'confirm-text'),
+   settingsAction(t('취소'),()=>{standingRevokePending=null;renderStandingDelegations(standingData);focusRevoke();})]
+   :[settingsAction(t('범위 줄이기'),()=>editStandingDelegation(row))];
+  const revoke=settingsAction(pending?t('철회 확인'):t('철회'),event=>{
+   if(!pending){standingRevokePending=row.id;setFeedback('standing-delegations-feedback','');renderStandingDelegations(standingData);focusRevoke();return;}
+   standingRevokePending=null;return busy(event.currentTarget,()=>saveStandingDelegation({revoke:row.id}));
+  },'destructive'+(pending?' confirm':''));
+  revoke.dataset.focusKey='standing-revoke:'+row.id;actions.push(revoke);
+  return settingsRow(effects,facts,'','neutral',actions);
+ });
+ $('standing-delegations-list').replaceChildren(...(rows.length?rows:[element('p',t('활성 상시 위임이 없습니다.'))]));
+ $('standing-delegation-editor').hidden=false;
+ // A refresh (returning to Settings, a slow reload) keeps a draft the owner is still writing; only a save,
+ // a cancel, or the narrowed delegation going away resets it.
+ const gone=standingEdit&&!(data.delegations||[]).some(row=>row.id===standingEdit.id);
+ if(reset||!standingReady||gone||(!standingDirty&&!$('standing-delegation-editor').open))editStandingDelegation();
+ standingReady=true;
+}
+async function loadStandingDelegations(){
+ const loading=++standingLoad;
+ try{
+  const data=await api('/api/standing-delegations');
+  if(loading!==standingLoad)return;
+  renderStandingDelegations(data);
+  setFeedback('standing-delegations-feedback','');
+ }catch(error){
+  if(loading!==standingLoad)return;
+  $('standing-delegations-list').replaceChildren();
+  $('standing-delegation-editor').hidden=true;
+  setError('standing-delegations-feedback',error);
+ }
+}
+async function saveStandingDelegation(body){
+ ++standingLoad;
+ try{
+  renderStandingDelegations(await api('/api/standing-delegations',body),!body.revoke);
+  setFeedback('standing-delegations-feedback',t(body.revoke?'상시 위임을 철회했습니다.':'상시 위임을 저장했습니다.'));
+ }catch(error){setError('standing-delegations-feedback',error);}
+}
+$('standing-any-capability').onchange=event=>{$('standing-capabilities').hidden=event.currentTarget.checked;};
+standingForm.oninput=standingForm.onchange=()=>{standingDirty=true;};
+$('standing-cancel').onclick=()=>{editStandingDelegation();$('standing-delegation-summary').focus();};
+standingForm.onsubmit=event=>{
+ event.preventDefault();
+ const fields=new FormData(standingForm);
+ const effects=fields.getAll('effects');
+ const capabilities=$('standing-any-capability').checked?null:fields.getAll('capabilities');
+ if(!effects.length||capabilities?.length===0){
+  setFeedback('standing-delegations-feedback',t('동작과 연결 범위를 선택하세요.'));
+  return;
+ }
+ const amount=fields.get('amount_limit');
+ const body={effects,capabilities,amount_limit:amount===''?null:Number(amount),
+             ends_at:new Date(fields.get('ends_at')).getTime()/1000,note:fields.get('note')};
+ if(standingEdit)body.narrow=standingEdit.id;
+ return busy($('standing-save'),()=>saveStandingDelegation(body));
+};
 // #799: the existing owner-model controls, alongside the report-time setting.
 let reportTimesDirty=false;
 function renderReportControls(status){
@@ -2161,7 +2418,7 @@ function renderReportControls(status){
  if(document.activeElement!==$('report-look-back'))$('report-look-back').checked=!!status.dream;
  if(!reportTimesDirty&&document.activeElement!==$('report-times'))$('report-times').value=(status.report_times||[]).join(', ');
 }
-async function loadReportControls(){try{renderReportControls(await api('/api/owner-model'));}catch(error){if($('report-feedback'))setError('report-feedback',error);}}
+async function loadReportControls(preloaded){try{renderReportControls(preloaded||await api('/api/owner-model'));}catch(error){if($('report-feedback'))setError('report-feedback',error);}}
 function renderCurrentContext(status){if(!status)return;const toggle=$('current-context-enabled');if(document.activeElement!==toggle)toggle.checked=!!status.enabled;
  const zone=$('current-context-timezone');if(!currentContextTimezoneDirty&&document.activeElement!==zone){zone.value=status.timezone||'';}
  if(!status.timezone&&!zone.value){let guess='';try{guess=Intl.DateTimeFormat().resolvedOptions().timeZone||'';}catch{}if(guess&&!$('current-context-feedback').textContent)setFeedback('current-context-feedback',t('브라우저 시간대는 {zone}입니다. 맞으면 저장하세요.',{zone:guess}));}
@@ -2338,7 +2595,7 @@ let folderRequests={requests:[],picker:false,local_surface:false},folderRequestB
 function paintFolderPickers(){const available=Boolean(folderRequests.picker&&folderRequests.local_surface);document.querySelectorAll('[data-folder-pick]').forEach(button=>{button.hidden=!available;});$('folder-picker-hint').hidden=!available;$('folder-path-hint').hidden=available;}
 function folderPickButton(kind,input,feedbackId,label){const button=document.querySelector('[data-folder-pick="'+kind+'"]');button.onclick=()=>busy(button,async()=>{try{const result=await api('/api/files/pick-folder',{kind});if(result.state==='selected'){input.value=result.path;const action=kind==='reference'?$('workspace-reference-add'):input.closest('form').querySelector('button[type="submit"]');action.focus();setFeedback(feedbackId,t(label,{name:result.name}));}else if(result.state==='cancelled')setFeedback(feedbackId,t('폴더를 고르지 않았습니다.'));}catch(error){folderSaveRefused(feedbackId,error);}});return button;}
 for(const button of document.querySelectorAll('[data-folder-pick]')){const kind=button.dataset.folderPick;folderPickButton(kind,$(button.dataset.folderInput),kind==='read'?'roots-feedback':'file-workspace-feedback',kind==='result'?'{name} 폴더를 골랐습니다. 저장을 눌러 적용하세요.':'{name} 폴더를 골랐습니다. 추가를 눌러 연결하세요.');}
-async function loadFolderRequests(){try{folderRequests=await api('/api/folder-requests');}catch(_error){return;}paintFolderPickers();paintFolderRequests();}
+async function loadFolderRequests(preloaded){try{folderRequests=preloaded||await api('/api/folder-requests');}catch(_error){return;}paintFolderPickers();paintFolderRequests();}
 async function folderRequestAction(button,action,request,body,done){if(folderRequestBusy)return;folderRequestBusy=true;try{await busy(button,async()=>{try{const result=await api('/api/folder-requests/'+action,{handoff_id:request.handoff_id,...(body||{})});setFeedback('folder-requests-feedback',done(result));await loadFolderRequests();if(action!=='select')await refresh();}catch(error){setError('folder-requests-feedback',error);await loadFolderRequests();}});}finally{folderRequestBusy=false;}}
 function folderRequestDeny(request){const button=settingsAction(t('허용하지 않음'),event=>folderRequestAction(event.currentTarget,'deny',request,null,()=>t('허용하지 않았습니다. 이 요청은 실행하지 않으며 폴더 권한도 추가하지 않았습니다.')),'destructive');button.dataset.focusKey='deny:'+request.handoff_id;return button;}
 function folderRequestChoose(request,label){const button=settingsAction(label,event=>folderRequestAction(event.currentTarget,'select',request,null,result=>result.state==='cancelled'?t('폴더를 고르지 않았습니다. 요청은 그대로 기다립니다.'):t('{name} 폴더를 골랐습니다. 아래 권한을 확인한 뒤 허용해 주세요.',{name:result.name})),'primary');button.dataset.focusKey='choose:'+request.handoff_id;return button;}
@@ -2563,7 +2820,10 @@ function paintTelegramDisconnect(){const button=$('disconnect');button.textConte
 $('disconnect').onclick=async()=>{if(!telegramDisconnectPending){telegramDisconnectPending=true;setFeedback('telegram-feedback',t('다시 누르면 Telegram 연결을 해제합니다. 저장된 대화와 기록은 그대로 남습니다.'));paintTelegramDisconnect();return;}try{await api('/api/telegram/disconnect',{});telegramDraftOpen=false;telegramDisconnectPending=false;paintTelegramDisconnect();setFeedback('telegram-feedback','');$('telegram-pair').hidden=true;await refresh();}catch(error){setError('telegram-feedback',error);}};
 $('telegram-disconnect-cancel').onclick=()=>{telegramDisconnectPending=false;setFeedback('telegram-feedback','');paintTelegramDisconnect();$('disconnect').focus();};
 
-function renderDiagnostics(state,tasks){const events=(state?.tool_events||[]).slice(0,20),hidden=(tasks||[]).filter(isDiagnosticTask).length,fingerprint=JSON.stringify([events,hidden]),list=$('tool-history');if(list.dataset.state===fingerprint)return;list.dataset.state=fingerprint;const current=events[0];$('tool-status').textContent=current?t('최근: {tool} {status}',{tool:toolName(current.tool),status:eventStatusText(current.status)}):t('관찰된 도구 활동이 없습니다.');list.replaceChildren();for(const event of events){const row=element('div',undefined,'record-row'),text=element('span');text.append(element('span',toolName(event.tool)),' ',badge(eventStatusText(event.status),eventTone(event.status)),' ',element('span',`(${event.tool})`,'technical'));row.append(text,timeNode(event.created));list.append(row);}$('diagnostic-activity').textContent=t('작업 목록에서 분리한 연결 확인 및 진단 활동 {count}개',{count:hidden});}
+function renderDiagnostics(state,tasks){const events=(state?.tool_events||[]).slice(0,20),hidden=(tasks||[]).filter(isDiagnosticTask).length,fingerprint=JSON.stringify([events,hidden]),list=$('tool-history');if(list.dataset.state===fingerprint)return;list.dataset.state=fingerprint;const current=events[0];$('tool-status').textContent=current?t('최근: {tool} {status}',{tool:toolName(current.tool),status:eventStatusText(current.status)}):t('관찰된 도구 활동이 없습니다.');const opened=new Set([...list.querySelectorAll('details.record-times[open]')].map(node=>node.dataset.group));list.replaceChildren();for(const group of groupToolEvents(events)){const event=group.events[0],row=element('div',undefined,'record-row'),text=element('span');text.append(element('span',toolName(event.tool)),' ',badge(eventStatusText(event.status),eventTone(event.status)),' ',element('span',`(${event.tool})`,'technical'));if(group.events.length>1)text.append(' ',element('span',t('{count}번',{count:group.events.length}),'record-count'));row.append(text,timeNode(event.created));
+  if(group.events.length>1){const times=element('details',undefined,'settings-disclosure record-times');times.dataset.group=toolGroupKey(group);times.open=opened.has(times.dataset.group);times.append(element('summary',t('시각 보기')));for(const item of group.events)times.append(clockNode(item.created));row.append(times);}
+  list.append(row);}
+ const kept=$('diagnostic-activity');kept.textContent=hidden?t('작업 목록에서 분리한 연결 확인 및 진단 활동 {count}개',{count:hidden}):'';kept.hidden=!hidden;}
 
 let browserDeletePending=null;let browserLoginWatch=null,browserLoginOpen=false;
 // #34: the Linux desktop browser (Chromium, desktop keyring) says its own reasons and key store.
@@ -2619,11 +2879,11 @@ $('browser-login-form').onsubmit=event=>{event.preventDefault();const input=$('b
 async function refresh(){
  if(!authenticated)return;if(refreshing){refreshQueued=true;return;}refreshing=true;const requestedModelRevision=modelLoadRevision,requestedRootsRevision=rootsLoadRevision,requestedFileWorkspaceRevision=fileWorkspaceLoadRevision,requestedIMessageRevision=imessageRevision;$('task-refresh-state').textContent=t('확인 중…');
  try{
-  const [summary,home,state,space]=await Promise.all([api('/api/tasks'),api('/api/home'),api('/api/state'),api('/api/personal-space')]);const previousTasks=new Map((taskProgress?.tasks||[]).map(task=>[task.id,task]));lastHome=home;lastState=state;lastSpace=space;taskProgress=mergeTaskProgress(summary,taskProgress,state.jobs);renderTasks();for(const id of new Set([...openTraces,...openTechnical])){const before=previousTasks.get(id),after=taskProgress.tasks.find(task=>task.id===id);void refreshSelectedTaskDetail(before,after,loadTaskDetail);}renderMemoryCandidateSummary(space);refreshSavedMemory(space);renderWorkspaces(home,state);loadWorkspaceResultSummaries(home.workspaces);
-  const settings=state.settings||{};renderExecutionConnection(settings);renderFileAccess(settings);renderDecisionRoute(settings);renderSubscriptionEngines(settings.subscription_engines);renderTelegram(settings);googleClientAvailable=Boolean(settings.google_client?.available);renderConnectors(settings.google_services);renderGoogleClient(settings.google_client);renderAiConnections(settings.ai_connections);paintConnectorMethods(settings);renderSearchProviders(settings.search_providers);renderBrowser(settings.browser);renderContext(settings.context_inbox);renderCurrentContext(settings.current_context);void loadReportControls();renderPaymentAutonomy(settings.payment_autonomy);renderWriteAllowances(settings.write_allowances);renderWorkMode(settings.work_mode);renderIntranet(settings.intranet);renderMattermost(settings.mattermost);renderSlack(settings.slack);if(requestedIMessageRevision===imessageRevision)renderIMessage(settings?.imessage);void renderA2aPeers();renderConnectionAttention(settings);renderDocumentBoundary(settings.document_boundary);renderDiagnostics(state,taskProgress.tasks);const runtime=$('runtime-badge');const runtimeState=home.state==='working'?['작업 중','run']:home.state==='attention'?['확인 필요','attention']:home.state==='ready'?['준비됨','neutral']:['상태 알 수 없음','unknown'];runtime.textContent=t(runtimeState[0]);runtime.className='badge '+runtimeState[1];document.body.classList.remove('offline');$('nav-settings-dot').classList.toggle('on',[...document.querySelectorAll('#view-settings .settings-row>.settings-state.attention')].some(node=>!node.closest('.folder-edit')&&!node.parentElement.hasAttribute('data-inactive')&&!node.parentElement.querySelector('.settings-inline-confirm')));lastSuccessfulRefresh=Date.now();
+  const bulk=await api('/api/refresh');const summary=bulk.tasks,home=bulk.home,state=bulk.state,space=bulk.personal_space;const previousTasks=new Map((taskProgress?.tasks||[]).map(task=>[task.id,task]));lastHome=home;lastState=state;lastSpace=space;taskProgress=mergeTaskProgress(summary,taskProgress,state.jobs);renderTasks();for(const id of new Set([...openTraces,...openTechnical])){const before=previousTasks.get(id),after=taskProgress.tasks.find(task=>task.id===id);void refreshSelectedTaskDetail(before,after,loadTaskDetail);}renderMemoryCandidateSummary(space);refreshSavedMemory(space);renderWorkspaces(home,state);loadWorkspaceResultSummaries(home.workspaces);
+  const settings=state.settings||{};renderExecutionConnection(settings);renderFileAccess(settings);renderDecisionRoute(settings);renderSubscriptionEngines(settings.subscription_engines);renderTelegram(settings);googleClientAvailable=Boolean(settings.google_client?.available);renderConnectors(settings.google_services);renderGoogleClient(settings.google_client);renderAiConnections(settings.ai_connections);paintConnectorMethods(settings);renderSearchProviders(settings.search_providers);renderBrowser(settings.browser);renderContext(settings.context_inbox);renderCurrentContext(settings.current_context);void loadReportControls(bulk.owner_model);renderPaymentAutonomy(settings.payment_autonomy);renderWriteAllowances(settings.write_allowances);renderWorkMode(settings.work_mode);renderIntranet(settings.intranet);renderMattermost(settings.mattermost);renderSlack(settings.slack);if(requestedIMessageRevision===imessageRevision)renderIMessage(settings?.imessage);void renderA2aPeers();renderConnectionAttention(settings);renderDocumentBoundary(settings.document_boundary);renderDiagnostics(state,taskProgress.tasks);const runtime=$('runtime-badge');const runtimeState=home.state==='working'?['작업 중','run']:home.state==='attention'?['확인 필요','attention']:home.state==='ready'?['준비됨','neutral']:['상태 알 수 없음','unknown'];runtime.textContent=t(runtimeState[0]);runtime.className='badge '+runtimeState[1];document.body.classList.remove('offline');$('nav-settings-dot').classList.toggle('on',[...document.querySelectorAll('#view-settings .settings-row>.settings-state.attention')].some(node=>!node.closest('.folder-edit')&&!node.parentElement.hasAttribute('data-inactive')&&!node.parentElement.querySelector('.settings-inline-confirm')));lastSuccessfulRefresh=Date.now();
   if(requestedRootsRevision===rootsLoadRevision)renderRootList(settings.file_roots||[]);
   if(requestedFileWorkspaceRevision===fileWorkspaceLoadRevision)renderFileWorkspace(settings.file_workspace);
-  void loadFolderRequests();
+  void loadFolderRequests(bulk.folder_requests);
   $('task-refresh-state').textContent=t('방금 확인');setFeedback('global-error','');
  }catch(error){const offline=Boolean(error?.offline);setError('global-error',offline&&lastSuccessfulRefresh?new Error(`${t(OFFLINE_MESSAGE)} ${t('마지막 확인: {time}.',{time:formatTimeParts(lastSuccessfulRefresh/1000).relative})}`):error);$('task-refresh-state').textContent=t('새로 고치지 못함');if(offline){const runtime=$('runtime-badge');runtime.textContent=t('연결 끊김');runtime.className='badge unknown';document.body.classList.add('offline');$('nav-task-count').dataset.count='0';$('nav-task-count').replaceChildren();}}finally{refreshing=false;if(refreshQueued){refreshQueued=false;void refresh();}}
 }
@@ -2723,8 +2983,9 @@ async function renderA2aPeers(){
 function bootFailed(error){$('welcome').hidden=false;$('management').hidden=true;$('auth-title').textContent=t('Still을 확인하고 있습니다…');$('auth-help').textContent='';setError('auth-error',error);clearTimeout(bootRetryTimer);if(error?.offline)bootRetryTimer=setTimeout(()=>{status().catch(bootFailed);},5000);}
 status().catch(bootFailed);
 window.addEventListener('beforeunload',event=>{const dirty=Boolean(document.getElementById('a2a-peer-list')?.dataset.dirty==='true')||($('ai-chooser').open&&chooserDraftDirty())||decisionDraftDirty()||searchDraftDirty()||Boolean(workspaceDraft)||(telegramDraftOpen&&Boolean($('telegram-token').value))||Boolean($('root-path-input').value.trim());if(!dirty)return;event.preventDefault();event.returnValue='';});
-// #1232: a running Work is checked every second so its reply shows sooner; idle stays at two.
-(function pollLoop(){setTimeout(()=>{if(authenticated)void refresh();pollLoop();},lastHome?.state==='working'?1000:2000);})();
+// #1737 (was #1232: 1 s / 2 s): see pollDelay; a hidden tab skips its turn and refreshes when shown.
+(function pollLoop(){setTimeout(()=>{if(authenticated&&!document.hidden)void refresh();pollLoop();},pollDelay(lastHome?.state));})();
+document.addEventListener('visibilitychange',()=>{if(authenticated&&!document.hidden)void refresh();});
 }
 
 Object.assign(I18N["en"],{"Linux 브라우저 구성요소(playwright, secretstorage)가 없어 브라우저 기능을 사용할 수 없습니다. Still을 다시 설치한 뒤 다시 시작하세요.":"The Linux browser components (playwright, secretstorage) are missing, so the browser is unavailable. Reinstall Still, then restart it.","브라우저 기능은 데스크톱 화면이 있는 세션에서만 동작합니다. 데스크톱에 로그인한 상태에서 Still을 시작하세요.":"The browser works only in a session with a desktop screen. Start Still while signed in to the desktop.","Linux 브라우저용 Chromium을 내려받거나 확인하지 못했습니다. 네트워크를 확인한 뒤 다시 시도하세요. 확인되지 않은 파일은 실행하지 않습니다.":"Could not download or verify the Chromium for the Linux browser. Check the network and try again. A file that does not verify is never run.","Ubuntu 보안 설정 때문에 Still의 Chromium이 보호 모드(샌드박스)로 시작하지 못했습니다. 터미널에서 아래 명령을 한 번 실행한 뒤 다시 시도하세요. 관리자 비밀번호가 필요하며, Still의 Chromium 하나에만 사용자 네임스페이스를 허용합니다.":"Ubuntu's security settings kept Still's Chromium from starting in its protected mode (sandbox). Run the command below once in a terminal, then try again. It needs your administrator password and allows user namespaces for Still's Chromium only.","암호화 키: 데스크톱 키링 (Secret Service, 서비스 {service})":"Encryption key: the desktop keyring (Secret Service, service {service})","키링은 데이터 폴더의 사본을 보호합니다. 같은 사용자로 실행되는 프로그램은 잠금이 풀린 키링에서 이 키를 읽을 수 있습니다.":"The keyring protects copies of the data folder. A program running as the same user can read this key from the unlocked keyring.","사이트별 로그인 쿠키를 이 컴퓨터에 암호화해 저장하고, 암호화 키는 데스크톱 키링에 둡니다. 이 정보는 AI에 전달하지 않습니다.":"Sign-in cookies are stored per site on this computer, encrypted, with the key in the desktop keyring. They are never sent to the AI.","저장된 로그인 세션을 불러오지 못해 이번 로그인 세션은 저장하지 않았습니다. 데스크톱 키링이 잠겨 있지 않은지 확인하세요.":"Saved sign-in sessions could not be loaded, so this sign-in was not saved. Check that the desktop keyring is unlocked.","로그인 세션은 삭제했지만 데스크톱 키링의 암호화 키는 지우지 못했습니다 ({reason}). ‘비밀번호 및 키’ 앱에서 personal-agentos.browser-jar 항목을 직접 삭제할 수 있습니다.":"Deleted the sign-in sessions, but the encryption key in the desktop keyring could not be removed ({reason}). You can delete the personal-agentos.browser-jar item yourself in the Passwords and Keys app.","Still이 내려받아 확인한 Chromium(Chrome for Testing)에서 소유자가 직접 로그인하면, AI가 그 로그인 상태로 페이지를 열고, 읽고, 누릅니다. 처음 쓸 때 약 200MB를 한 번 내려받습니다. 비밀번호와 쿠키는 AI에 전달하지 않습니다.":"Sign in yourself in the Chromium (Chrome for Testing) that Still downloaded and verified; the AI then opens, reads and presses pages in that session. About 200 MB is downloaded once, on first use. Passwords and cookies are never sent to the AI."});
@@ -2736,3 +2997,28 @@ Object.assign(I18N["ja"],{"이 Linux 데스크톱에는 Chromium이 쓰는 시�
 Object.assign(I18N["en"],{"브라우저를 처음 쓰기 위해 Chromium(약 200MB)을 내려받아 확인하고 있습니다. 끝나면 브라우저가 필요한 요청을 다시 해 주세요.":"Downloading and checking Chromium (about 200 MB) for the first browser use. When it is done, ask again for what needed the browser."});
 Object.assign(I18N["zh-CN"],{"브라우저를 처음 쓰기 위해 Chromium(약 200MB)을 내려받아 확인하고 있습니다. 끝나면 브라우저가 필요한 요청을 다시 해 주세요.":"正在为首次使用浏览器下载并验证 Chromium（约 200MB）。完成后，请重新提出需要浏览器的请求。"});
 Object.assign(I18N["ja"],{"브라우저를 처음 쓰기 위해 Chromium(약 200MB)을 내려받아 확인하고 있습니다. 끝나면 브라우저가 필요한 요청을 다시 해 주세요.":"初めてブラウザーを使うため、Chromium（約 200MB）をダウンロードして確認しています。終わったら、ブラウザーが必要な依頼をもう一度してください。"});
+
+// #1697 scheduled page
+Object.assign(I18N["en"],{"자세히": "Details", "끝난 일 {count}개": "{count} finished", "끝난 일 모두 지우기": "Clear all finished", "끝난 일 {count}개를 지웁니다. 진행 중이거나 예정된 일은 남고, 지난 실행 기록도 남습니다.": "This removes {count} finished items. Upcoming and running ones stay, and past runs stay in your records.", "모두 지우기 확인": "Confirm clear all", "끝난 일 {count}개를 지웠습니다.": "Cleared {count} finished items.", "지금 예정된 일은 없습니다. 대화에서 시간 알림이나 미리 준비할 일을 요청하세요.": "Nothing is scheduled right now. Ask in conversation for a reminder or advance preparation.", "하루 실행 한도": "Daily run limit", "지울 끝난 일이 없습니다.": "There are no finished items to clear.", "제한 없음": "No limit"});
+// #1697 scheduled page
+Object.assign(I18N["zh-CN"],{"자세히": "详情", "끝난 일 {count}개": "已结束 {count} 项", "끝난 일 모두 지우기": "清除全部已结束", "끝난 일 {count}개를 지웁니다. 진행 중이거나 예정된 일은 남고, 지난 실행 기록도 남습니다.": "将删除 {count} 项已结束的事项。进行中和已安排的事项会保留，过去的运行记录也会保留。", "모두 지우기 확인": "确认全部清除", "끝난 일 {count}개를 지웠습니다.": "已清除 {count} 项已结束的事项。", "지금 예정된 일은 없습니다. 대화에서 시간 알림이나 미리 준비할 일을 요청하세요.": "目前没有已安排的事项。可以在对话中请求定时提醒或预先准备。", "하루 실행 한도": "每日运行上限", "지울 끝난 일이 없습니다.": "没有可清除的已结束事项。", "제한 없음": "不限"});
+// #1697 scheduled page
+Object.assign(I18N["ja"],{"자세히": "詳細", "끝난 일 {count}개": "終了 {count} 件", "끝난 일 모두 지우기": "終了したものをすべて削除", "끝난 일 {count}개를 지웁니다. 진행 중이거나 예정된 일은 남고, 지난 실행 기록도 남습니다.": "終了した {count} 件を削除します。実行中・予定中のものは残り、過去の実行記録も残ります。", "모두 지우기 확인": "すべて削除を確認", "끝난 일 {count}개를 지웠습니다.": "終了した {count} 件を削除しました。", "지금 예정된 일은 없습니다. 대화에서 시간 알림이나 미리 준비할 일을 요청하세요.": "いま予定されているものはありません。会話でリマインダーや事前準備を頼めます。", "하루 실행 한도": "1日の実行上限", "지울 끝난 일이 없습니다.": "削除する終了済みの項目はありません。", "제한 없음": "上限なし"});
+// #1718 diagnostics
+Object.assign(I18N["en"],{"{count}번": "×{count}", "시각 보기": "Show times"});
+// #1718 diagnostics
+Object.assign(I18N["zh-CN"],{"{count}번": "×{count}", "시각 보기": "查看时间"});
+// #1718 diagnostics
+Object.assign(I18N["ja"],{"{count}번": "×{count}", "시각 보기": "時刻を見る"});
+// #1713 recent cards
+Object.assign(I18N["en"],{"한 줄로 접기": "Fold to one line"});
+// #1713 recent cards
+Object.assign(I18N["zh-CN"],{"한 줄로 접기": "折叠为一行"});
+// #1713 recent cards
+Object.assign(I18N["ja"],{"한 줄로 접기": "1行に折りたたむ"});
+// #1720 profile groups
+Object.assign(I18N["en"],{"기타": "Other", "프로필 검색": "Search profile", "\"{query}\"와 맞는 프로필 항목이 없습니다.": "No profile facts match \"{query}\"."});
+// #1720 profile groups
+Object.assign(I18N["zh-CN"],{"기타": "其他", "프로필 검색": "搜索资料", "\"{query}\"와 맞는 프로필 항목이 없습니다.": "没有与“{query}”匹配的资料项。"});
+// #1720 profile groups
+Object.assign(I18N["ja"],{"기타": "その他", "프로필 검색": "プロフィールを検索", "\"{query}\"와 맞는 프로필 항목이 없습니다.": "「{query}」に一致するプロフィール項目はありません。"});

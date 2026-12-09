@@ -133,11 +133,13 @@ def matching_action(calls, request):
         path = path_key(path)
     except ValueError:
         return None
-    matches = {call['action_id'] for call in calls
+    matches = [call for call in calls
                if (connection, method, host) == (call['connection'], call['method'], call['host'])
                and (path.startswith(call['path'][:-1]) if call['path'].endswith('/*') else path == call['path'])
-               and ('idempotency_header' not in call or headers.get(call['idempotency_header'].lower()) == call['action_id'])}
-    return next(iter(matches)) if len(matches) == 1 else None
+               and ('idempotency_header' not in call or headers.get(call['idempotency_header'].lower()) == call['action_id'])]
+    if len({call['action_id'] for call in matches}) != 1:
+        return None
+    return matches[0]
 
 
 def check_plan(text):
@@ -345,33 +347,47 @@ class CheckApprovals:
         # Use the preparation's unattended standing without opening a Work or consuming a slot.
         self.job = {'id': record_id, 'request_key': prep.request_key(row['id'], row['check_next_at'])}
 
-    def api_effect_evidence(self, db, effect=None, request=None):
-        # The effect guard calls this again in the transaction reserving dispatch.
+    def _current_row(self, db):
         row = self.row
         current = db.execute('SELECT * FROM preparations WHERE id=?', (row['id'],)).fetchone()
         if (not current or current['state'] != prep.STATE_SCHEDULED
-                or current['accepted_by'] not in prep.PAYMENT_STANDING
                 or current['check_spec'] != row['check_spec'] or current['updated_at'] != row['updated_at']
                 or current['until_at'] <= self.service.preparations.clock()
                 or current['run_count'] >= current['max_runs']
                 or prep.line_refusal(db, current['line_id']) or self.service.stop.is_set()):
             raise ApiError('The preparation check is no longer current.', 'api_work_inactive', ran=False)
+        return dict(current)
+
+    def _planned_action(self, request):
+        try:
+            plan = check_plan(ApiCredentials(self.service.store).read_check_state(
+                self.row['id'], self.digest, strict=True))
+        except (CredentialError, ValueError):
+            raise ApiError(msg('checks.update_unsaved'), 'check_state_unsaved', ran=False) from None
+        if (self.plan is not None and plan != self.plan) or plan_needs_update(plan, self.service.preparations.clock()):
+            raise ApiError(msg('checks.plan_held'), 'check_plan_held', ran=False)
+        if 'calls' in plan:
+            action = matching_action(plan['calls'], request) if request is not None else None
+            if not action:
+                raise ApiError(msg('checks.plan_call_refused'), 'check_plan_call', ran=False)
+            return action
+        return None
+
+    def api_effect_evidence(self, db, effect=None, request=None):
+        # The effect guard calls this again in the transaction reserving dispatch.
+        current = self._current_row(db)
+        row = self.row
         evidence = {'check_id': row['id'], 'check_digest': self.digest}
         if request is not None or effect is not None:
-            try:
-                plan = check_plan(ApiCredentials(self.service.store).read_check_state(row['id'], self.digest, strict=True))
-            except (CredentialError, ValueError):
-                raise ApiError(msg('checks.update_unsaved'), 'check_state_unsaved', ran=False) from None
-            if (self.plan is not None and plan != self.plan) or plan_needs_update(plan, self.service.preparations.clock()):
-                raise ApiError(msg('checks.plan_held'), 'check_plan_held', ran=False)
-            if 'calls' in plan:
-                action = matching_action(plan['calls'], request) if request is not None else None
-                if not action:
-                    raise ApiError(msg('checks.plan_call_refused'), 'check_plan_call', ran=False)
+            action = self._planned_action(request)
+            if action:
                 from .browser_session import keyed_step_binding, step_binding
-                binding = step_binding(row['line_id'] or row['id'], 'line_action', '', action)
+                binding = step_binding(row['line_id'] or row['id'], 'line_action', '', action['action_id'])
                 evidence['logical_action_digest'] = keyed_step_binding(self.service.store, binding)['digest']
-        if effect == 'mutate' and not self.service.payment_autonomy_settings(db=db)['enabled']:
+        # A state change needs the row's root to stand now (revoked or ended roots change nothing), not merely a
+        # root id on the row (slice-1 review on #1717).
+        if effect == 'mutate' and (self.service.row_root(current, db=db) is None
+                                   or not self.service.payment_autonomy_settings(db=db)['enabled']):
             raise ApiError(msg('payment_autonomy.changed'), 'payment_autonomy_changed', ran=False)
         return evidence
 
@@ -381,12 +397,18 @@ class CheckApprovals:
     def consume(self, binding):
         return False
 
-    def payment_autonomy(self, binding, description, *, ticket=None, dispatch=False, db=None):
+    def payment_autonomy(self, binding, description, *, ticket=None, dispatch=False, db=None,
+                         capability=None, amount=None, check_request=None):
         with (self.service.store.db() if db is None else nullcontext(db)) as connection:
-            if ticket is not None and not dispatch:
-                self.api_effect_evidence(connection)
+            self._current_row(connection)
+            action = self._planned_action(check_request)
+            if action:
+                # The planned call's connection names the account; the amount stays the sent body's (#1709):
+                # the plan is the AI's own text and never vouches for an amount.
+                capability = action['connection']
             return self.service._authorize_payment_autonomy(self.job, binding, description, ticket=ticket,
-                                                            dispatch=dispatch, db=connection, status_notice=False)
+                                                            dispatch=dispatch, db=connection, status_notice=False,
+                                                            capability=capability, amount=amount)
 
     def payment_autonomy_notice(self, ticket):
         # Authorizing a request precedes dispatch. Checks use the preparation's status channel.
@@ -592,11 +614,24 @@ class ConditionChecks:
             return [{'preparation_id': row['id'], 'check_digest': json.loads(row['check_spec'])['digest']}
                     for row in rows if row['id'] in tree]
 
+    @staticmethod
+    def _targets_message(targets):
+        return msg('checks.update_target_needed', targets=json.dumps(targets)) if targets else msg('checks.update_none')
+
+    def _actionable(self, exc, preparation):
+        """#1693: an inactive or stale check refusal names what the Work can address now (its own tree only)."""
+        from .agent_runtime import ToolError, not_run
+
+        return not_run(ToolError(f'{exc} {self._targets_message(self.state_targets(preparation))}', exc.code))
+
     def update_state(self, work_id, args):
         """Merge a Work's data into an active check in its own preparation tree."""
         from .agent_runtime import EffectAncestryError, ToolError, _effect_preparation_tree, not_run
 
         check_id, digest, patch = (args.get(key) for key in ('preparation_id', 'check_digest', 'patch'))
+        # #1670: left out or empty means the run's own check; the digest is this check's current one.
+        check_id = check_id.strip() if isinstance(check_id, str) and check_id.strip() else None
+        digest = digest.strip() if isinstance(digest, str) and digest.strip() else None
         try:
             if not isinstance(patch, str) or not patch.strip() or not _state_acceptable(patch):
                 raise ValueError
@@ -612,6 +647,11 @@ class ConditionChecks:
             with self.store.db() as db:
                 job = db.execute('SELECT request_key FROM jobs WHERE id=?', (work_id,)).fetchone()
                 preparation = prep.preparation_of(job['request_key']) if job else None
+                if check_id is None and preparation:
+                    only = self.state_targets(preparation)
+                    if len(only) != 1:
+                        raise not_run(ToolError(self._targets_message(only), 'check_target_required'))
+                    check_id = only[0]['preparation_id']
                 try:
                     allowed = preparation and isinstance(check_id, str) and (
                         check_id == preparation or check_id in _effect_preparation_tree(db, preparation, include_replacements=False))
@@ -619,7 +659,13 @@ class ConditionChecks:
                     allowed = False
                 if not allowed:
                     raise not_run(ToolError(msg('checks.update_scope'), 'check_outside_preparation_tree'))
-                revision = self._state_target(db, check_id, digest)
+                if digest is None:
+                    spec = db.execute('SELECT check_spec FROM preparations WHERE id=?', (check_id,)).fetchone()
+                    digest = json.loads(spec['check_spec'])['digest'] if spec and spec['check_spec'] else digest
+                try:
+                    revision = self._state_target(db, check_id, digest)
+                except ToolError as exc:
+                    raise self._actionable(exc, preparation) from None
 
             credentials = ApiCredentials(self.store)
             try:
@@ -649,7 +695,8 @@ class ConditionChecks:
                 self.store.require_read_checkpoint_writer(db)
                 if self._state_target(db, check_id, digest) != revision or db.execute(
                         'SELECT 1 FROM work_steers WHERE job_id=? AND delivered_at IS NULL', (work_id,)).fetchone():
-                    raise not_run(ToolError(msg('checks.update_stale'), 'check_digest_mismatch'))
+                    raise not_run(ToolError(f"{msg('checks.update_stale')} {self._targets_message(self.state_targets(preparation))}",
+                                            'check_digest_mismatch'))
                 if not credentials.store_sealed(sealed):
                     raise not_run(ToolError(msg('checks.update_unsaved'), 'check_state_unsaved'))
         return {'keys': keys, 'bytes': len(text.encode())}
@@ -718,9 +765,18 @@ class ConditionChecks:
 
     def _can_run_at_wake_cap(self, db, row):
         # Only a check with request authority has work it can do independently of the AI.
-        return (row['accepted_by'] in prep.PAYMENT_STANDING
-                and bool(json.loads(row['check_spec'])['arguments']['secrets'])
-                and self.service.payment_autonomy_settings(db=db)['enabled'])
+        from . import owner_roots
+        if (not json.loads(row['check_spec'])['arguments']['secrets']
+                or not self.service.payment_autonomy_settings(db=db)['enabled']):
+            return False
+        if self.service.row_root(dict(row), db=db) is not None:
+            return True
+        # A rootless check runs on only while some standing delegation could cover a code run on one of its
+        # own sets (the amount is known only when a request is sent, so it is checked there).
+        now = self.preparations.clock()
+        names = json.loads(row['check_spec'])['arguments']['secrets']
+        return any(owner_roots.refusal({**root, 'amount_limit': None}, now, 'code_run', name) is None
+                   for root in owner_roots.standing(db, now) for name in names)
 
     def run_due(self):
         now = self.preparations.clock()
@@ -849,10 +905,8 @@ class ConditionChecks:
             return _redact(self.store, pending['result'])
         record_id = prep.CHECK_RECORD_PREFIX + row['id']
         approvals = None
-        if row.get('accepted_by') in prep.PAYMENT_STANDING and _spec_digest(spec) == spec['digest']:
-            current = self.preparations.get(row['id'])
-            if current and current.get('accepted_by') in prep.PAYMENT_STANDING:
-                approvals = CheckApprovals(self.service, row, record_id, spec['digest'])
+        if _spec_digest(spec) == spec['digest']:
+            approvals = CheckApprovals(self.service, row, record_id, spec['digest'])
         def attempt():
             return self.runner(self.store, record_id, pinned=pinned, interrupted=self.service.stop.is_set,
                                check_state=(row['id'], spec['digest']), approvals=approvals)
@@ -861,9 +915,11 @@ class ConditionChecks:
         failure_reason = None
         # #1597: what the attempts run again for a temporary failure let out, counted once each.
         earlier_hosts, earlier_requests, started = set(), {}, self.preparations.clock()
+        held = None
         try:
             for tried in range(TRANSIENT_RETRIES + 1):
                 result = runner.run(args, seconds=spec['every_seconds'])
+                held = result.get('refused_effects')
                 self._record_rehearsed(record_id, result.get('refused_effects'))
                 wait = self._retry_wait(result, runner, approvals, tried, started, spec['every_seconds'])
                 if wait is None:
@@ -909,7 +965,10 @@ class ConditionChecks:
         finally:
             dispatched = approvals.publish_dispatch_notices(runner) if approvals else []
 
-        if plan_needs_update(getattr(runner, 'plan', {}), self.preparations.clock()):
+        # #1663: an expired plan holds every call (``check_plan_held``), so it is renewed when the check has
+        # something to act on - output, a failure or a call the plan held - not on its own: a quiet run stays
+        # quiet, and the note goes with the next real wake instead of spending the day's wakes on it.
+        if plan_needs_update(getattr(runner, 'plan', {}), self.preparations.clock()) and (kind != 'quiet' or held):
             output = '\n'.join(part for part in (output, msg('checks.plan_refresh')) if part)
             if kind == 'quiet':
                 kind = 'hit'

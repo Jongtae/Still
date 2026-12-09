@@ -5,6 +5,7 @@ entrusted lines, working lessons and owner forget/undo, a FixtureDecisionEngine 
 No live model is contacted. Still records, settles and recalls; the run's own AI judges (C16).
 """
 import json
+from datetime import datetime, timezone
 
 from personal_agent import line_decisions as ld
 from personal_agent import owner_model as om
@@ -98,7 +99,6 @@ class DecisionRecordTests(_Case):
         self.assertEqual(self.decisions().line_rows(self.line_id), [])
 
     def test_iso_settle_time_is_accepted(self):
-        from datetime import datetime, timezone
         when = datetime.fromtimestamp(self.clock[0] + 2 * HOUR, timezone.utc).isoformat()
         row = self.decisions().get(self.decide(settle_after=when)['decision'])
         self.assertEqual(row['settle_after'], self.clock[0] + 2 * HOUR)
@@ -166,8 +166,9 @@ class RefusalNamesFieldTests(_Case):
 
     def test_settle_names_a_closed_decision(self):
         decision = self.settled()
-        self.refused('line_decision_settled',
-                     lambda: self.settle_decision(decision, outcome='o', matched='yes'), 'decision:')
+        result = self.settle_decision(decision, outcome='o', matched='yes')
+        self.assertTrue(result['already_settled'])
+        self.assertIn(decision, result['note'])
 
     def test_settle_says_when_a_decision_becomes_due(self):
         from datetime import datetime, timezone
@@ -188,11 +189,16 @@ class RefusalNamesFieldTests(_Case):
                      lambda: self.settle_decision(decision, outcome='o', matched='maybe'),
                      'matched:', 'yes, no, unclear')
 
-    def test_settle_names_the_fields_that_cannot_go_with_unsettleable(self):
+    def test_unsettleable_with_outcome_records_the_outcome_text_as_reason(self):
         decision = self.due()
-        self.refused('line_decision_invalid',
-                     lambda: self.settle_decision(decision, unsettleable='gone', outcome='o', matched='yes'),
-                     'unsettleable:', 'outcome, matched')
+        result = self.settle_decision(decision, unsettleable='gone', outcome='page 404', matched='yes')
+        self.assertEqual(result['state'], ld.PENDING)
+        row = self.decisions().get(decision)
+        self.assertEqual((row['reason'], row['outcome'], row['matched']), ('gone (page 404)', None, None))
+
+    def test_a_pending_decision_still_settles_normally(self):
+        decision = self.due()
+        self.assertEqual(self.settle_decision(decision, outcome='o', matched='yes')['state'], ld.SETTLED)
 
     def test_settle_names_an_unreadable_observed_at(self):
         decision = self.due()
@@ -248,9 +254,11 @@ class SettlementTests(_Case):
 
     def test_a_settled_decision_is_not_settled_again(self):
         decision = self.settled()
-        with self.assertRaises(ToolError) as refused:
-            self.settle_decision(decision, outcome='other', matched='no')
-        self.assertEqual(refused.exception.code, 'line_decision_settled')
+        before = dict(self.decisions().get(decision))
+        result = self.settle_decision(decision, outcome='other', matched='no')
+        self.assertEqual((result['state'], result['already_settled']), (ld.SETTLED, True))
+        self.assertEqual(result['recorded_outcome'], before['outcome'])
+        self.assertEqual(dict(self.decisions().get(decision)), before, 'a re-send writes nothing')
 
     def test_outcome_observed_in_the_future_or_before_the_decision_is_refused(self):
         decision = self.decide()['decision']
@@ -418,6 +426,29 @@ class RecallTests(_Case):
         self.assertIn('4 more entries', text)
         self.assertNotIn(later, text, 'a decision not yet due is only counted')
         self.assertIn(msg('lines.decisions_waiting', count=1), text)
+
+    def test_scheduled_run_receives_the_settlement_ids_and_check_times(self):
+        made = self.clock[0]
+        due = made + HOUR
+        decision = self.decide()['decision']
+        self.clock[0] = due - 1
+        request = self.service.preparation_history(self.run)[-1]['content']
+        self.assertNotIn(decision, request)
+        self.assertNotIn(f'line={self.line_id}', request)
+
+        self.clock[0] = due + HOUR
+        _, following_run = self.running(line=self.line_id)
+        request = self.service.preparation_history(following_run)[-1]['content']
+        self.assertIn(f'line={self.line_id}', request)
+        decision_text = next(line for line in request.splitlines() if decision in line)
+        for timestamp in (made, due):
+            self.assertIn(datetime.fromtimestamp(timestamp, timezone.utc).isoformat(), decision_text)
+
+        result = self.settle_decision(decision, run=following_run, outcome='4 more entries',
+                                      matched='yes', observed_at=str(due))
+        self.assertEqual(result['state'], ld.SETTLED)
+        self.assertEqual(result['line_record'], 'settle')
+        self.assertEqual(self.decisions().get(decision)['settle_work_id'], following_run['id'])
 
     def test_recall_is_point_in_time(self):
         decision = self.decide()['decision']

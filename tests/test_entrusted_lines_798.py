@@ -989,10 +989,10 @@ class AuthorityTests(_LineCase):
         [added] = [row for row in self.work_rows(brief['line_id']) if row['kind'] == prep.KIND_REMINDER]
         [first] = [row for row in self.work_rows(brief['line_id']) if row['created_from'] == _work]
         self.assertEqual((first['accepted_by'], first['kind']), (prep.ACCEPTED_OWNER_REQUEST, prep.KIND_PREPARE))
-        # #1568 (owner decision 2026-12-07, C17 amendment): it keeps its own kind and inherits the standing of the
-        # row the owner accepted on this line, naming that row; it does not become owner-accepted itself.
-        self.assertEqual((added['accepted_by'], added['kind'], added['accepted_from']),
-                         (prep.ACCEPTED_LINE_INHERIT, prep.KIND_REMINDER, first['id']))
+        # #1568, #1704: it keeps its own kind and the AI's own label, and points at the owner root of the row
+        # the owner accepted on this line; it does not become owner-accepted itself.
+        self.assertEqual((added['accepted_by'], added['kind'], added['root_id']),
+                         (prep.ACCEPTED_OWNER_WORK, prep.KIND_REMINDER, first['root_id']))
 
 
 class MoneyTests(_LineCase):
@@ -1048,6 +1048,12 @@ class MoneyTests(_LineCase):
             refused = self.line_call('시장 뉴스 요약해줘', action='revise', line=brief['line_id'], expected_version='1',
                                      drop_rule='1', rule='하루 100만원까지')
         self.assertEqual(refused['code'], 'line_change_needs_owner')
+        # #1660: only the owner's words lift it, so the attempt stops for the owner, never re-delegated.
+        self.assertEqual(refused['retry'], 'owner')
+        with self.store.db() as db:
+            work = db.execute("SELECT job_id FROM tool_events WHERE tool='entrusted_line' AND status='failed' "
+                              "ORDER BY id DESC LIMIT 1").fetchone()['job_id']
+        self.assertIn('owner', self.service.continuation_reasons(work, 'redelegate'))
         [asked] = self.asked
         self.assertEqual((asked['purpose'], asked['proposition']), ('line-change-direction', LINE_DIRECTION_PROPOSITION))
         self.assertIn('하루 100만원까지', asked['proposed_change'])

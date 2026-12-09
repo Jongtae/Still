@@ -30,6 +30,10 @@ secret set can name it (set names never hold ``:``), so no ``code_run`` imports 
 #1600: the reserved prefix ``SKILL_PREFIX`` holds the versions of the owner's own skills
 (``owner_skills``): proposed by a Work (``propose(..., owner_skill=True)``) and saved by the
 same ``settle``, so a skill becomes current only when the Work that wrote it reached its outcome.
+
+#1616: the reserved prefix ``COMMITMENT_PREFIX`` holds the brief versions of a standing commitment
+(``commitment_briefs``): one version per revision of the preparation rows that carry it, saved through
+``commit_version`` inside the revision's own transaction and never proposed.
 """
 import hashlib
 import json
@@ -62,6 +66,8 @@ NOTES_SLOT = 'owner:working-notes'
 LINE_PREFIX = 'line:'
 #: #1600: the reserved prefix of an owner skill's versions (``owner_skills``); no secret set name holds ``:``.
 SKILL_PREFIX = 'skill:'
+#: #1616: the reserved prefix of a standing commitment's brief versions (``commitment_briefs``).
+COMMITMENT_PREFIX = 'commitment:'
 IDENTIFIER = re.compile(r'^[A-Za-z][A-Za-z0-9_]{0,63}$')
 
 
@@ -135,6 +141,19 @@ def dropped(before, after):
     return [item['name'] for item in (before or {}).get('functions') or [] if item['name'] not in kept]
 
 
+def commit_version(db, slot, source, *, now, work_id=None, stats=None):
+    """Save ``source`` as ``slot``'s next current version inside the caller's transaction ``db``; the previous
+    current one is kept.  Returns the saved row (``ProcedureLibrary._row``)."""
+    row_id = str(uuid.uuid4())
+    version = ProcedureLibrary._next_version(db, slot)
+    db.execute("UPDATE procedure_versions SET state=? WHERE slot=? AND state=?", (KEPT, slot, CURRENT))
+    db.execute('INSERT INTO procedure_versions(id,slot,version,state,source,digest,functions_json,stats_json,work_id,created,saved) '
+               'VALUES (?,?,?,?,?,?,?,?,?,?,?)',
+               (row_id, slot, version, CURRENT, source, digest(source), '[]', json.dumps(stats or {}, sort_keys=True),
+                work_id, now, now))
+    return ProcedureLibrary._row(db.execute('SELECT * FROM procedure_versions WHERE id=?', (row_id,)).fetchone())
+
+
 class ProcedureLibrary:
     def __init__(self, store, clock=time.time):
         self.store, self.clock = store, clock
@@ -179,7 +198,8 @@ class ProcedureLibrary:
         ``owner_skill`` (#1600): ``slot`` is an owner skill's (``SKILL_PREFIX``), and only then may it be;
         ``stats`` is the candidate's small metadata (an owner skill's provenance).
         """
-        if slot == NOTES_SLOT or str(slot).startswith(LINE_PREFIX) or str(slot).startswith(SKILL_PREFIX) != owner_skill:
+        if (slot == NOTES_SLOT or str(slot).startswith(LINE_PREFIX) or str(slot).startswith(COMMITMENT_PREFIX)
+                or str(slot).startswith(SKILL_PREFIX) != owner_skill):
             raise ValueError('reserved procedure slot')
         now = self.clock()
         row_id = str(uuid.uuid4())
@@ -213,7 +233,7 @@ class ProcedureLibrary:
                 stats[name] = add_counts(stats.get(name), done, failed)
             db.execute('UPDATE procedure_versions SET stats_json=? WHERE id=?', (json.dumps(stats, sort_keys=True), row_id))
 
-    def settle(self, work_id, reached):
+    def settle(self, work_id, reached, *, hold_skills=False):
         """Commit ``work_id``'s candidates when the Work reached its outcome; returns the newly saved versions.
 
         A Work that did not reach its outcome commits nothing; its candidates stay usable by a
@@ -221,6 +241,8 @@ class ProcedureLibrary:
         and are dropped after ``CANDIDATE_SECONDS``.  A preparation run that reached its outcome
         also commits the candidates of the Work that set it up, for the sets it has none of its
         own (#764).  A candidate identical to the current version only adds its counts.
+        ``hold_skills`` (#1601, owner replay on): this Work's owner skill candidates stay candidates
+        for the night's replay check, which later saves one with ``settle_candidate``.
         """
         if not reached:
             return []
@@ -243,23 +265,48 @@ class ProcedureLibrary:
                     if inherited:
                         candidates.append(inherited)
             for candidate in candidates:
-                current = self.current(candidate['slot'], db)
-                if current is not None and current['digest'] == candidate['digest']:
-                    stats = current['stats']
-                    for name, counts in candidate['stats'].items():
-                        if not is_counts(counts):   # #1600: provenance metadata, not call counts
-                            continue
-                        stats[name] = add_counts(stats.get(name), counts[0], counts[1])
-                    db.execute('UPDATE procedure_versions SET stats_json=? WHERE id=?', (json.dumps(stats, sort_keys=True), current['id']))
-                    db.execute('DELETE FROM procedure_versions WHERE id=?', (candidate['id'],))
+                if hold_skills and candidate['slot'].startswith(SKILL_PREFIX):
                     continue
-                version = self._next_version(db, candidate['slot'])
-                db.execute("UPDATE procedure_versions SET state=? WHERE slot=? AND state=?", (KEPT, candidate['slot'], CURRENT))
-                db.execute('UPDATE procedure_versions SET state=?,version=?,saved=? WHERE id=?', (CURRENT, version, now, candidate['id']))
-                saved.append({'slot': candidate['slot'], 'version': version, 'ref': REF_PREFIX + candidate['id'],
-                              'functions': [item['name'] for item in candidate['functions']],
-                              'dropped': dropped(current, candidate)})
+                row = self._commit(db, candidate, now)
+                if row:
+                    saved.append(row)
         return saved
+
+    def _commit(self, db, candidate, now):
+        """Make ``candidate`` its slot's current version (the earlier one kept); returns the saved row or None."""
+        current = self.current(candidate['slot'], db)
+        if current is not None and current['digest'] == candidate['digest']:
+            stats = current['stats']
+            for name, counts in candidate['stats'].items():
+                if not is_counts(counts):   # #1600: provenance metadata, not call counts
+                    continue
+                stats[name] = add_counts(stats.get(name), counts[0], counts[1])
+            db.execute('UPDATE procedure_versions SET stats_json=? WHERE id=?', (json.dumps(stats, sort_keys=True), current['id']))
+            db.execute('DELETE FROM procedure_versions WHERE id=?', (candidate['id'],))
+            return None
+        version = self._next_version(db, candidate['slot'])
+        db.execute("UPDATE procedure_versions SET state=? WHERE slot=? AND state=?", (KEPT, candidate['slot'], CURRENT))
+        db.execute('UPDATE procedure_versions SET state=?,version=?,saved=? WHERE id=?', (CURRENT, version, now, candidate['id']))
+        return {'slot': candidate['slot'], 'version': version, 'ref': REF_PREFIX + candidate['id'],
+                'functions': [item['name'] for item in candidate['functions']],
+                'dropped': dropped(current, candidate)}
+
+    def candidate(self, row_id, db=None):
+        """#1601: one candidate row by id, or None when it is no longer a candidate."""
+        if db is None:
+            with self.store.db() as db:
+                return self.candidate(row_id, db)
+        return self._row(db.execute('SELECT * FROM procedure_versions WHERE id=? AND state=?', (row_id, CANDIDATE)).fetchone())
+
+    def settle_candidate(self, row_id):
+        """#1601: save one held owner-skill candidate as current (replay's verdict); returns the saved row or None."""
+        with self.store.db() as db:
+            db.execute('BEGIN IMMEDIATE')
+            self.store.require_read_checkpoint_writer(db)
+            candidate = self.candidate(row_id, db)
+            if candidate is None:
+                return None
+            return self._commit(db, candidate, self.clock())
 
     @staticmethod
     def _next_version(db, slot):
@@ -276,14 +323,7 @@ class ProcedureLibrary:
             with self.store.db() as conn:
                 conn.execute('BEGIN IMMEDIATE')
                 return self.commit(slot, source, work_id=work_id, stats=stats, db=conn)
-        now, row_id = self.clock(), str(uuid.uuid4())
-        version = self._next_version(db, slot)
-        db.execute("UPDATE procedure_versions SET state=? WHERE slot=? AND state=?", (KEPT, slot, CURRENT))
-        db.execute('INSERT INTO procedure_versions(id,slot,version,state,source,digest,functions_json,stats_json,work_id,created,saved) '
-                   'VALUES (?,?,?,?,?,?,?,?,?,?,?)',
-                   (row_id, slot, version, CURRENT, source, digest(source), '[]', json.dumps(stats or {}, sort_keys=True),
-                    work_id, now, now))
-        return self._row(db.execute('SELECT * FROM procedure_versions WHERE id=?', (row_id,)).fetchone())
+        return commit_version(db, slot, source, now=self.clock(), work_id=work_id, stats=stats)
 
     def forgotten_digest(self, slot, value_digest):
         """Whether a version of ``slot`` with this digest was forgotten and not yet purged (never re-saved by the host)."""

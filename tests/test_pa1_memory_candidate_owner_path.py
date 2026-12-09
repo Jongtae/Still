@@ -137,7 +137,8 @@ class _OwnerSurface(unittest.TestCase):
                           data=json.dumps(body).encode() if body is not None else None,
                           headers={'Content-Type': 'application/json'} if body is not None else {},
                           method=method)
-        with (opener or self.client).open(request, timeout=5) as response:
+        # #1726: headroom for a loaded machine; a request that never answers still fails.
+        with (opener or self.client).open(request, timeout=30) as response:
             raw = response.read()
             try:
                 return json.loads(raw)

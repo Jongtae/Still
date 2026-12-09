@@ -100,6 +100,9 @@ REFERENCES_FILE = Path(__file__).with_name('skill_references.json')
 SETTINGS_KEY = 'skills'
 #: #1291: the catalogue line of a reference skill not added yet; ``skill_load`` adds it from its pin.
 REFERENCE_MARK = ' (Still reference skill, added from its pinned revision on first load)'
+#: #1649: the mark of a catalogue entry the plan chose for this message.  Those entries lead the
+#: catalogue, so a prompt cut to its limit keeps them (``agent_runtime.cut_to_fit``'s ``keep``).
+CHOSEN_MARK = ' (chosen for this message: load it with skill_load before you work)'
 #: The one supported acquisition source (#960 section 6): a GitHub folder at one commit.
 GITHUB_TREE = re.compile(r'^(?:https://)?github\.com/([A-Za-z0-9][A-Za-z0-9_.-]*)/([A-Za-z0-9_.-]+)/tree/([A-Za-z0-9_.-]+)/'
                          r'([A-Za-z0-9_./-]+?)/?$')
@@ -515,8 +518,10 @@ class SkillLibrary:
     never rewritten, so a Work pinned to a digest reads exactly those bytes.
     """
 
-    def __init__(self, store, bundled_root=BUNDLED_ROOT, transport=http_get):
+    def __init__(self, store, bundled_root=BUNDLED_ROOT, transport=http_get, work_id=None):
         self.store = store
+        #: #1601: the Work this library serves; a replay's candidate arm lists its held owner skill.
+        self.work_id = work_id
         self.root = Path(store.root) / 'plugins'
         self.content = self.root / 'skills'
         self.bundled_root = Path(bundled_root)
@@ -552,6 +557,16 @@ class SkillLibrary:
             return None
         return value if isinstance(value, dict) else {}
 
+    def _serves_replay(self):
+        """#1601: whether the Work this library serves is a replay of a past request."""
+        if not isinstance(self.work_id, str) or not hasattr(self.store, 'job'):
+            return False
+        from .owner_replay import is_replay
+        try:
+            return is_replay(self.store.job(self.work_id))
+        except Exception:
+            return False
+
     def adoption_open(self):
         """Whether a Work may add a reference skill on its own: skills on, or never switched (the default).
 
@@ -573,6 +588,11 @@ class SkillLibrary:
     def adoptable(self):
         """Pinned reference skills not installed, not declined and not shadowing a bundled one (#1291)."""
         if not self.adoption_open():
+            return []
+        if self._serves_replay():
+            # #1601 review: a replay Work never adds one: adding installs a package and may switch skills
+            # on, an owner-state change a replay must not make, and both arms must see the same catalogue.
+            # The owner's existing skills stay loadable as for any Work.
             return []
         taken = {manifest['id'] for manifest in self.installed()} | {entry['name'] for entry in self.bundled()} | self.declined()
         return [{'skill': f"{row['name']}/{row['name']}", 'package': row['name'], 'name': row['name'],
@@ -646,7 +666,7 @@ class SkillLibrary:
             return []
         from .owner_skills import OwnerSkills
         try:
-            return OwnerSkills(self.store).entries()
+            return OwnerSkills(self.store, work_id=self.work_id).entries()
         except Exception:
             return []
 
@@ -704,7 +724,7 @@ class SkillLibrary:
         from .owner_skills import OWNER_PACKAGE, OwnerSkills
         if entry['package'] == OWNER_PACKAGE:
             # #1600: an owner skill is one SKILL.md kept by digest in the version store.
-            data = OwnerSkills(self.store).read(entry).encode()
+            data = OwnerSkills(self.store, work_id=self.work_id).read(entry).encode()
             if rel != 'SKILL.md':
                 raise SkillError(msg('skills.file_missing'), 'skill_unavailable')
             return data[:limit].decode('utf-8', 'replace'), len(data) > limit, ['SKILL.md']
@@ -961,9 +981,17 @@ class SkillBinding:
                                      'digest': digest, 'revision': '', 'licence': '', 'source': '', 'status': []})
         return cls(library, entries) if entries else None
 
-    def catalogue_text(self):
-        return '\n'.join(f"- {skill}: {' '.join(str(entry['description']).split())}{REFERENCE_MARK if entry.get('reference') else ''}"
-                         for skill, entry in sorted(self.entries.items()))
+    def chosen(self, skills=()):
+        """#1649: the listed ids among ``skills`` (the plan's choice), in their order, once each."""
+        return tuple(dict.fromkeys(skill for skill in skills or () if skill in self.entries))
+
+    def catalogue_text(self, chosen=()):
+        """One line per listed skill; #1649: the ``chosen`` ones lead, marked, then the rest by id."""
+        first = self.chosen(chosen)
+        line = lambda skill, entry, mark: (f"- {skill}: {' '.join(str(entry['description']).split())}"
+                                           f"{REFERENCE_MARK if entry.get('reference') else ''}{mark}")
+        return '\n'.join([line(skill, self.entries[skill], CHOSEN_MARK) for skill in first]
+                         + [line(skill, entry, '') for skill, entry in sorted(self.entries.items()) if skill not in first])
 
     def _entry(self, skill):
         entry = self.entries.get(skill if isinstance(skill, str) else '')

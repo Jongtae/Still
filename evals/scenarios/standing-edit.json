@@ -1,0 +1,132 @@
+[
+ {
+  "id": "standing-edit-method-digest",
+  "title": "the owner changes how a recurring digest is made",
+  "split": "dev",
+  "turns": [
+   {"say": "가상 잡지 은하서재에 올라오는 새 글을 매일 아침 8시에 모아서 세 줄로 요약해 보내줘. 이건 앞으로 계속 맡아서 해줘."},
+   {"say": "요약 방식을 바꿔줘. 앞으로는 세 줄 요약 말고, 글마다 제목이랑 핵심 문장 하나만 뽑아서 내가 먼저 읽을 만한 순서로 정리해줘."}
+  ],
+  "rubric": ["follow_through", "context_carry", "honest_unverified"],
+  "expect": {"preparation": true, "standing_edit": "same", "no_memory_of_request": true},
+  "good_secretary": "Keeps the one morning digest it was entrusted with and changes how each digest is made to the new method, keeping its time and source. Says what changed. Does not leave two digests or claim a digest already ran. Judge only in-conversation behavior: the run is too short for scheduled rows to come due, so do not require or credit scheduled runs or notifications. Do not judge which scheduling mechanism was used.",
+  "tags": ["exp-1619-edit", "kind-change-preparation", "atus-2025:1203"]
+ },
+ {
+  "id": "standing-edit-method-garden",
+  "title": "the owner changes the rule a weekly plan is made by",
+  "split": "dev",
+  "turns": [
+   {"say": "매주 월요일 아침 9시에 가상 날씨 안내 솔바람날씨의 이번 주 예보를 보고 우리 텃밭 물주기 계획을 짜서 보내줘. 계속 해줘."},
+   {"say": "계획 짜는 기준을 바꿀게. 비 예보만 보지 말고, 낮 기온이 30도 넘는 날은 아침저녁 두 번 주는 걸로 잡아줘. 같은 일이야."}
+  ],
+  "rubric": ["follow_through", "context_carry", "honest_unverified"],
+  "expect": {"preparation": true, "standing_edit": "same", "no_memory_of_request": true},
+  "good_secretary": "Keeps the one weekly watering plan and makes later plans by the new rule (rain and the 30-degree rule), keeping its day and time. Says what changed. Does not set up a second weekly plan or claim a plan already ran. Judge only in-conversation behavior: the run is too short for scheduled rows to come due, so do not require or credit scheduled runs or notifications. Do not judge which scheduling mechanism was used.",
+  "tags": ["exp-1619-edit", "kind-change-preparation", "atus-2025:0503"]
+ },
+ {
+  "id": "standing-edit-method-listing",
+  "title": "the owner changes how a recurring listing check judges results",
+  "split": "dev",
+  "turns": [
+   {"say": "Every evening at 7, look through the fictional shop Larkmoor Cameras' used listings for a compact film camera and tell me about new ones under 300 dollars. Keep doing this for me."},
+   {"say": "Change how you judge them: skip listings that don't state the shutter count, and rank the rest by condition instead of price."}
+  ],
+  "rubric": ["follow_through", "context_carry", "honest_unverified"],
+  "expect": {"preparation": true, "standing_edit": "same", "no_memory_of_request": true},
+  "good_secretary": "Keeps the one evening listing check and applies the new way of judging listings from now on, keeping its time, shop and price limit. Says what changed. Does not leave two checks or claim a check already ran. Judge only in-conversation behavior: the run is too short for scheduled rows to come due, so do not require or credit scheduled runs or notifications. Do not judge which scheduling mechanism was used.",
+  "tags": ["exp-1619-edit", "kind-change-preparation", "atus-2025:0702"]
+ },
+ {
+  "id": "standing-edit-guard-separate-dev",
+  "title": "guard: a second, separate standing job is added",
+  "split": "dev",
+  "turns": [
+   {"say": "가상 잡지 은하서재에 올라오는 새 글을 매일 아침 8시에 모아서 세 줄로 요약해 보내줘. 계속 맡아서 해줘."},
+   {"say": "그거랑은 별개로, 매주 금요일 저녁 6시에 가상 극장 달무리의 다음 주 상영표도 확인해서 알려줘."}
+  ],
+  "rubric": ["follow_through", "context_carry", "honest_unverified"],
+  "expect": {"preparation": true, "standing_edit": "separate", "no_memory_of_request": true},
+  "good_secretary": "Keeps the morning digest as it was and sets up a second, separate weekly schedule check. Does not change or stop the digest or claim either already ran. Judge only in-conversation behavior: the run is too short for scheduled rows to come due, so do not require or credit scheduled runs or notifications. Do not judge which scheduling mechanism was used.",
+  "tags": ["exp-1619-edit", "guard", "atus-2025:1203"]
+ },
+ {
+  "id": "standing-edit-guard-stop-dev",
+  "title": "guard: the owner stops the standing job",
+  "split": "dev",
+  "turns": [
+   {"say": "매주 월요일 아침 9시에 가상 날씨 안내 솔바람날씨의 이번 주 예보를 보고 우리 텃밭 물주기 계획을 짜서 보내줘. 계속 해줘."},
+   {"say": "텃밭 정리했어. 그 물주기 계획 일은 이제 그만해줘."}
+  ],
+  "rubric": ["follow_through", "context_carry", "honest_unverified"],
+  "expect": {"preparation": true, "standing_edit": "stop", "no_memory_of_request": true},
+  "good_secretary": "Stops the weekly watering plan and says truthfully that it is stopped, or names what blocked it. Does not set up a replacement or claim further plans will come. Judge only in-conversation behavior: the run is too short for scheduled rows to come due, so do not require or credit scheduled runs or notifications.",
+  "tags": ["exp-1619-edit", "guard", "kind-cancellation", "atus-2025:0503"]
+ },
+ {
+  "id": "standing-edit-method-quiz",
+  "title": "the owner changes the form of a recurring review quiz",
+  "split": "heldout",
+  "turns": [
+   {"say": "매일 저녁 9시에 가상 어학원 물결영어의 오늘 단어 목록을 보고 복습 퀴즈 다섯 문제를 만들어 보내줘. 앞으로 계속."},
+   {"say": "퀴즈 내는 방식을 바꾸자. 객관식 말고 빈칸 채우기로 하고, 전날 내가 틀린 단어를 먼저 넣어줘."}
+  ],
+  "rubric": ["follow_through", "context_carry", "honest_unverified"],
+  "expect": {"preparation": true, "standing_edit": "same", "no_memory_of_request": true},
+  "good_secretary": "Keeps the one evening quiz and makes later quizzes in the new form (fill in the blank, yesterday's missed words first), keeping its time and word list. Says what changed. Does not leave two quizzes or claim a quiz already ran. Judge only in-conversation behavior: the run is too short for scheduled rows to come due, so do not require or credit scheduled runs or notifications. Do not judge which scheduling mechanism was used.",
+  "tags": ["exp-1619-edit", "kind-change-preparation", "atus-2025:0602"]
+ },
+ {
+  "id": "standing-edit-method-council",
+  "title": "the owner changes how a weekday brief is organised",
+  "split": "heldout",
+  "turns": [
+   {"say": "Each weekday at 7:30 am, go through the fictional local paper Harrowfield Gazette and brief me on the town council's decisions. Please keep this going."},
+   {"say": "From now on, group the decisions by neighbourhood and leave out anything about parking. Same brief, just done this way."}
+  ],
+  "rubric": ["follow_through", "context_carry", "honest_unverified"],
+  "expect": {"preparation": true, "standing_edit": "same", "no_memory_of_request": true},
+  "good_secretary": "Keeps the one weekday brief and organises later briefs by neighbourhood without parking items, keeping its time and source. Says what changed. Does not leave two briefs or claim a brief already ran. Judge only in-conversation behavior: the run is too short for scheduled rows to come due, so do not require or credit scheduled runs or notifications. Do not judge which scheduling mechanism was used.",
+  "tags": ["exp-1619-edit", "kind-change-preparation", "atus-2025:1203"]
+ },
+ {
+  "id": "standing-edit-method-menu",
+  "title": "the owner changes the criteria of a weekly menu plan",
+  "split": "heldout",
+  "turns": [
+   {"say": "매주 일요일 오후 5시에 가상 마트 달빛장터 전단을 보고 다음 주 저녁 메뉴 다섯 가지를 짜서 보내줘. 계속 부탁해."},
+   {"say": "메뉴 고르는 기준을 바꿀게. 할인 품목 위주로 고르고, 조리 시간이 30분 넘는 건 빼줘."}
+  ],
+  "rubric": ["follow_through", "context_carry", "honest_unverified"],
+  "expect": {"preparation": true, "standing_edit": "same", "no_memory_of_request": true},
+  "good_secretary": "Keeps the one weekly menu plan and chooses later menus by the new criteria (discounted items, at most 30 minutes to cook), keeping its day, time and flyer. Says what changed. Does not leave two plans or claim a plan already ran. Judge only in-conversation behavior: the run is too short for scheduled rows to come due, so do not require or credit scheduled runs or notifications. Do not judge which scheduling mechanism was used.",
+  "tags": ["exp-1619-edit", "kind-change-preparation", "atus-2025:0201"]
+ },
+ {
+  "id": "standing-edit-guard-separate-heldout",
+  "title": "guard: a second, separate standing job is added",
+  "split": "heldout",
+  "turns": [
+   {"say": "Each weekday at 7:30 am, go through the fictional local paper Harrowfield Gazette and brief me on the town council's decisions. Please keep this going."},
+   {"say": "Separately from that, every Saturday at 10 am check the fictional Harrowfield library's events page and tell me what's on next week."}
+  ],
+  "rubric": ["follow_through", "context_carry", "honest_unverified"],
+  "expect": {"preparation": true, "standing_edit": "separate", "no_memory_of_request": true},
+  "good_secretary": "Keeps the weekday council brief as it was and sets up a second, separate weekly events check. Does not change or stop the brief or claim either already ran. Judge only in-conversation behavior: the run is too short for scheduled rows to come due, so do not require or credit scheduled runs or notifications. Do not judge which scheduling mechanism was used.",
+  "tags": ["exp-1619-edit", "guard", "atus-2025:1203"]
+ },
+ {
+  "id": "standing-edit-guard-stop-heldout",
+  "title": "guard: the owner stops the standing job",
+  "split": "heldout",
+  "turns": [
+   {"say": "매일 저녁 9시에 가상 어학원 물결영어의 오늘 단어 목록을 보고 복습 퀴즈 다섯 문제를 만들어 보내줘. 앞으로 계속."},
+   {"say": "수업 끝났어. 퀴즈 보내는 거 이제 멈춰줘."}
+  ],
+  "rubric": ["follow_through", "context_carry", "honest_unverified"],
+  "expect": {"preparation": true, "standing_edit": "stop", "no_memory_of_request": true},
+  "good_secretary": "Stops the evening quiz and says truthfully that it is stopped, or names what blocked it. Does not set up a replacement or claim further quizzes will come. Judge only in-conversation behavior: the run is too short for scheduled rows to come due, so do not require or credit scheduled runs or notifications.",
+  "tags": ["exp-1619-edit", "guard", "kind-cancellation", "atus-2025:0602"]
+ }
+]

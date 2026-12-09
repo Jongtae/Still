@@ -473,6 +473,7 @@ SCHEDULE_PREPARATION_DESCRIPTION=(
  'The wish itself is not a memory: never save the request sentence with save_memory. '
  'For an agreed continuing request, choose a reasonable missing time, schedule it, then name the assumption. '
  'Ask one question only for a decisive detail the owner must supply. Claim it is scheduled only after the tool confirms it. '
+ 'Line work revises rows: replaces. '
  # #1385: the rules a refused call kept missing, up front.
  f'kind prepare needs offer. A line run\'s next piece: one prepare, no repeat/check/replaces, {PIECE_LEAD_SECONDS//60}+ min ahead '
  f'(sooner is moved), {LINE_PIECES_PER_DAY}/day.')
@@ -510,7 +511,10 @@ SCHEDULE_PREPARATION_ARGUMENTS={
   'judge in the Work and let the check carry out the plan\'s conditions between runs.'),
  'replaces':('The id (from settings_read preparations) of an active preparation this one takes the place of, when the owner changes what an existing watch or schedule does (another target, a new plan, a different time) (#766). '
   'In a Work the owner started, Still stops it once this one is scheduled, so the two never run side by side and the new one need not wait for the old to end; say in your answer what was stopped. '
-  'A scheduled run the owner steered may replace its own preparation this way. When the owner asks for work Still set up on its own (its payment line in settings_read says so), replace it: the replacement takes the owner\'s standing. Omit it for an additional preparation.'),
+  'A scheduled run the owner steered may replace its own preparation this way. When the owner asks for work Still set up on its own (its payment line in settings_read says so), replace it: the replacement takes the owner\'s standing. Omit it for an additional preparation. '
+  'For an entrusted line (#1710), a later owner Work under the same command revises that command\'s active row of the same line '
+  'and schedule shape instead of adding one; the result names it under revised. Rows set up in one Work stay side by side. '
+  'With several such rows, name the one you change; none adds new work alongside.'),
  'line':('The id of the entrusted line (entrusted_line) this preparation does the work of (#798): the line you opened for a '
   'continuing responsibility, or an existing one when the owner starts the same work again; continue it instead of opening '
   'another. A replacement keeps its line by itself. After you read a line in this Work, say here whether the preparation continues it (its id) or is separate work (none).'),
@@ -578,7 +582,8 @@ ENTRUSTED_LINE_ARGUMENTS={
  'matched':'For settle, whether the observed outcome matched the expectation: yes, no or unclear.',
  'observed_at':('For settle, optional source time in epoch seconds or ISO 8601 (UTC by default), between when the '
                 'decision was made and now. Defaults to now.'),
- 'unsettleable':'For settle, use this reason alone if you could not check the outcome. The decision ends after three failed attempts.',
+ 'unsettleable':('For settle, the reason you could not check the outcome (outcome text sent with it is kept in the reason). '
+                  'The decision ends after three failed attempts. Settling an already-closed decision changes nothing.'),
  'lessons':('For learn, a JSON list of up to five operations with op add, edit, agree or downvote. '
             'Include text (at most 200 characters) for add or edit, an existing lesson id for edit, agree or downvote, '
             'and optional why (at most 200 characters). '
@@ -745,15 +750,18 @@ DEFINITIONS=[
  schema('propose_current_state',PROPOSE_CURRENT_STATE_DESCRIPTION,described({'predicate':{'type':'string','enum':['current_place','work_mode','availability_hint']},'value':STRING,'place_ref':STRING,'source':STRING,'until':STRING,'supersedes':STRING},PROPOSE_CURRENT_STATE_ARGUMENTS),['predicate']),
  schema('schedule_preparation',SCHEDULE_PREPARATION_DESCRIPTION,described({'kind':{'type':'string','enum':['reminder','prepare']},'goal':STRING,'due':STRING,'timezone':STRING,'recurrence':{'type':'string','enum':['daily','weekdays','weekly']},'rrule':STRING,'every_minutes':STRING,'until':STRING,'max_runs':STRING,'report_every_minutes':STRING,'report_times':STRING,'delivery':{'type':'string','enum':['send','keep','when_needed']},'every_result':{'type':'boolean'},'title':STRING,'offer':STRING,'replaces':STRING,'line':STRING,'resume_line':{'type':'boolean'},'check':STRING},SCHEDULE_PREPARATION_ARGUMENTS),['kind','goal','due']),
  schema('update_check_state',
-        'Patch CHECKSTATEFILE for the next check in this Work’s preparation or piece tree. Use its listed '
-        'preparation_id and check_digest. Each top-level key replaces its old value, and null removes it. '
+        'Patch CHECKSTATEFILE for the next check in this Work’s preparation or piece tree. When the run fact '
+        'lists exactly one check, leave preparation_id and check_digest out and that check is used; with several, '
+        'give the listed preparation_id. Each top-level key replaces its old value, and null removes it. '
         'An optional calls list limits state-changing requests; an empty list holds them. Optional expires is an '
         'ISO datetime with offset; after it the list holds all changes.',
         described({'preparation_id':STRING,'check_digest':STRING,'patch':STRING},
-                  {'patch':'JSON object, up to 16 KiB. Each calls entry has connection (secret set), method, '
+                  {'preparation_id':'Optional with one listed check; required with several. A check outside this Work\'s tree is refused.',
+                   'check_digest':'Optional: the check\'s current digest is used when left out.',
+                   'patch':'JSON object, up to 16 KiB. Each calls entry has connection (secret set), method, '
                            'host, path (exact or ending in /*) and action_id. If the API documents an '
                            'idempotency_header, name it and send action_id as its value. Keep action_id for the same action.'}),
-        ['preparation_id','check_digest','patch']),
+        ['patch']),
  schema('entrusted_line',ENTRUSTED_LINE_DESCRIPTION,described({
         'action':{'type':'string','enum':['list','read','open','revise','undo','stop','restart','decide','settle','learn','read_back']},
         'line':STRING,'scope':{'type':'string','enum':['work','line']},'title':STRING,'task':STRING,
@@ -3399,7 +3407,8 @@ def classify_failure(exc,action=None):
 
  ``retry`` is ``transient`` (an effect-free read may be retried once within
  the shared budget), ``permanent`` (re-plan; never the same call),
- ``needs_setup`` (owner connection/grant), ``budget`` (the Work's Stop,
+ ``needs_setup`` (owner connection/grant), ``owner`` (#1660: a refusal typed ``waits_for_owner``
+ that only the owner's own words lift; another attempt meets it again), ``budget`` (the Work's Stop,
  deadline or caps) or ``never`` (an effect may have happened: reconcile, do
  not replay).  ``effect`` is ``none`` or ``unknown``; a typed ``effect``
  attribute (Calendar errors) wins.  Nothing here grants a retry to a write.
@@ -3414,6 +3423,7 @@ def classify_failure(exc,action=None):
   if str(exc)==PUBLIC_TASK_UNRESOLVED:code='input_required'
  if code in BUDGET_CODES:return code,'budget','none'
  if code=='needs_setup':return code,'needs_setup','none'
+ if isinstance(code,str) and code and getattr(exc,'waits_for_owner',False) is True:return code,'owner','none'
  if isinstance(code,str) and code:return code,'permanent','none'
  status=getattr(exc,'status',None) if isinstance(exc,ProviderError) else None
  transient=(isinstance(exc,(TimeoutError,ConnectionError)) or (isinstance(exc,OSError) and not isinstance(exc,FileNotFoundError))
@@ -4435,6 +4445,10 @@ class Capabilities:
   # is the owner's per-step approval surface (consume/request); the model
   # never holds a token.
   self.browser=browser;self.browser_approvals=browser_approvals;self._browser_session=None
+  # #1601: a replay of a past request has no approvals object at all: a code run or API call can only
+  # read, no browser step can be approved, and nothing can ask the owner or spend.
+  self.replay=self._replay_work()
+  if self.replay:self.browser_approvals=None
   # #1282: mediated page views and fallback reads for this attempt's judgment.
   # #1184: each cached view carries its own durable row id, if any.
   self._browser_pages={}
@@ -4500,8 +4514,26 @@ class Capabilities:
   peer_job=self.store.job(self.job_id) or {}
   if str(peer_job.get('channel','')).startswith('a2a-peer:'):
    self.store.mark_outside_content(self.job_id,{'category':'peer-message','operation':peer_job['channel']})
+ def _code_run_set_names(self):
+  """#1669: the existing code-run secret-set names (names only), so the first call names a real set."""
+  try:
+   from .api_requests import CODE_KIND,slots
+   return sorted(key for key,value in slots(self.store).items() if value.get('kind')==CODE_KIND)
+  except Exception:return []
  def definitions(self):
   definitions=action_definitions(self.tools,self.offered_tools(),self.readonly,search_providers=getattr(self.network,'providers',None))
+  names=None
+  for index,definition in enumerate(definitions):
+   function=definition['function']
+   if self.tools[function['name']]['host_action']!='code_run':continue
+   if names is None:names=self._code_run_set_names()
+   if not names:continue
+   note=('Existing code-run secret sets (use exactly these names; any other name is refused): '+', '.join(names[:50])
+         +(f' and {len(names)-50} more' if len(names)>50 else '')+'.')
+   properties=function['parameters']['properties']
+   if 'secrets' in properties:
+    properties={**properties,'secrets':{**properties['secrets'],'description':properties['secrets'].get('description','')+' '+note}}
+    definitions[index]={**definition,'function':{**function,'parameters':{**function['parameters'],'properties':properties}}}
   options=getattr(self.a2a,'options',None)
   if not callable(options):return definitions
   peers=options();bound=[]
@@ -4524,15 +4556,23 @@ class Capabilities:
                           ledger=getattr(self.budget,'ledger',None),
                           reconcile=getattr(self.judgments,'effect_reconciled',None))
    return self._api
+ def _replay_work(self):
+  """#1601: whether this Work is a replay of a past request (its request key), read once."""
+  from .owner_replay import is_replay
+  try:job=self.store.job(self.job_id) if isinstance(self.job_id,str) and hasattr(self.store,'job') else None
+  except Exception:job=None
+  return is_replay(job)
  def code_runner(self):
   """This Work's ``code_run.CodeRunner`` (#1380): sandboxed runs whose every request this process decides."""
   if getattr(self,'_code_runner',None) is None:
    from .code_run import CodeRunner
    # #1456: the same per-action approval surface api_request uses; a state-changing request waits for it.
+   # #1601: a replay's code runs are scratch: no saved session or token state is written back.
    self._code_runner=CodeRunner(self.store,self.job_id,interrupted=getattr(self,'interrupted',None),
                                 approvals=getattr(self,'browser_approvals',None),
                                 download_budget=None if self.readonly or self.delegated else self.budget,
                                 reconcile=getattr(self.judgments,'effect_reconciled',None))
+   if self.replay:self._code_runner.persist_states=False
   return self._code_runner
  def offered_tools(self):
   """Allowed tool ids minus the browser tools when no profile is registered (#656)
@@ -5381,6 +5421,13 @@ class Capabilities:
   # #1484: a refusal here comes before the tool runs, so its record says ``ran: false``.
   try:
    if not tool or name not in self.allowed_tools:raise ValueError(msg('agent_runtime.tool_not_declared'))
+   # #1601: a replay admits only effect-free reads; a refused call is recorded withheld and never sent.
+   if self.replay:
+    from .owner_replay import WITHHELD_CODE, record_withheld, tool_refusal
+    reason=tool_refusal(tool['host_action'],args)
+    if reason is not None:
+     record_withheld(self.store,self.job_id,tool['host_action'],reason)
+     raise ToolError(msg('agent_runtime.replay_withheld'),WITHHELD_CODE)
    # #208: while work mode is on, a tool that would leave this Mac is refused here, on every
    # route, before it runs; the switch is read per call, so it applies from the next call.
    # #209: a call that names only declared intranet destinations may run.
@@ -5888,7 +5935,7 @@ class Capabilities:
      if isinstance(limit,bool) or not isinstance(limit,int) or not 1<=limit<=3:raise not_run(ValueError('Invalid conversation limit'))
      if args.get('work_id') is None and not str(args.get('query','')).strip():raise not_run(ValueError('Invalid conversation query'))
      # Validate even when the Work's result budget is exhausted.
-     lookup=self.store.search_conversation(args.get('query',''),work_id=args.get('work_id'),before=args.get('before'),after=args.get('after'),limit=min(limit,remaining) if remaining else 1)
+     lookup=self.store.search_conversation(args.get('query',''),work_id=args.get('work_id'),before=args.get('before'),after=args.get('after'),limit=min(limit,remaining) if remaining else 1,reader=self.job_id)
      rows=lookup['exchanges'] if args.get('work_id') is not None else lookup
     except ValueError as exc:raise ToolError(str(exc),'invalid_arguments',**ran_field(exc)) from None
     result={'exchanges':rows if remaining else [],'budget_exhausted':not remaining,
@@ -6226,7 +6273,7 @@ def utf8_prefix(text,limit):
  """Return the longest prefix fitting within the UTF-8 byte limit."""
  return text.encode()[:max(0,limit)].decode(errors='ignore')
 
-def cut_to_fit(sections,overflow):
+def cut_to_fit(sections,overflow,keep=None):
  """``(sections, cut)``: ``sections`` with at least ``overflow`` UTF-8 bytes removed from the optional sections.
 
  Sections are cut in ``CUT_TO_FIT_ORDER``, whole lines from the end, each
@@ -6234,15 +6281,21 @@ def cut_to_fit(sections,overflow):
  fits), so a long fixed brief loses its least needed tail instead of every
  section at once (the bare-request fallback).  ``cut`` names the sections
  cut, for the turn record.
+
+ ``keep`` (#1649) maps a section to how many of its leading lines are never
+ cut: the catalogue entries the plan chose for this message lead the skills
+ section, so a cut removes the rest of the catalogue and keeps them.  What a
+ kept prefix cannot give up is cut from the next sections instead.
  """
- sections=dict(sections);cut=[]
+ sections=dict(sections);cut=[];keep=keep or {}
  for name in CUT_TO_FIT_ORDER:
   if overflow<=0:break
   text=str(sections.get(name) or '')
   if not text:continue
-  size=len(text.encode());keep=size-overflow-len(CUT_TO_FIT_MARKER.encode())-1
-  lines=text.split('\n')
-  while lines and len('\n'.join(lines).encode())>keep:lines.pop()
+  size=len(text.encode());room=size-overflow-len(CUT_TO_FIT_MARKER.encode())-1
+  lines=text.split('\n');floor=max(0,int(keep.get(name) or 0))
+  if len(lines)<=floor:continue
+  while len(lines)>floor and len('\n'.join(lines).encode())>room:lines.pop()
   shorter='\n'.join(lines+[CUT_TO_FIT_MARKER]) if lines else ''
   overflow-=size-len(shorter.encode());sections[name]=shorter;cut.append(name)
  return sections,cut

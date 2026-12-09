@@ -878,7 +878,9 @@ class CodeRunner:
             report = self._library_report(workdir, item['report'])
             calls = report['calls'] if report else {}
             if not item['proposed']:
-                store.record_calls(item['row']['id'], calls)
+                # #1601 review: a scratch runner (a replay) leaves the saved library's call counts as they were.
+                if self.persist_states:
+                    store.record_calls(item['row']['id'], calls)
                 kept[name] = {'module': item['module'], 'state': 'used', 'version': item['row']['version']}
                 # #770 (live 2026-11-10): a saved function failed and the worker told the owner it needed
                 # fixing.  It is the AI's own earlier code, so the run says so where the failure is seen.
@@ -893,7 +895,8 @@ class CodeRunner:
                 continue
             row_id = store.propose(self.work_id, name, item['source'], report['functions'])
             item['row'] = {'id': row_id, 'digest': digest(item['source'])}
-            store.record_calls(row_id, calls)
+            if self.persist_states:
+                store.record_calls(row_id, calls)
             functions = clean_functions(report['functions'])
             kept[name] = {'module': item['module'], 'state': 'saved_if_fulfilled',
                           'functions': [row['name'] for row in functions],
@@ -1322,11 +1325,16 @@ class CodeRunner:
                 lines.append(self._exact_request_label(method, host, path, query, body))
             label = '\n\n'.join(lines)
             mode = getattr(self.approvals, 'payment_autonomy', None)
+            from .owner_roots import action_amount
+            scope = {'capability': check_request[0], 'amount': action_amount(body)}
+            if callable(getattr(self.approvals, 'api_effect_evidence', None)):
+                scope['check_request'] = check_request
             try:
-                ticket = mode(binding, label) if callable(mode) else None
-            except ToolError as exc:
+                ticket = mode(binding, label, **scope) if callable(mode) else None
+            except (ToolError, ApiError) as exc:
+                # A check whose row changed since the preflight is refused here, not raised through the run.
                 return False, str(exc)
-            api._payment_ticket = (binding, label, ticket) if ticket else None
+            api._payment_ticket = (binding, label, ticket, scope) if ticket else None
             exact = not ticket and self.approvals.consume(binding)
             if ticket or exact:
                 return self._claim_state_change(api, slot, identity, replay_keys, method, effect, host, path,
@@ -1381,10 +1389,10 @@ class CodeRunner:
                                           write_ticket and write_ticket.get('authorized_by') == 'owner-step'),
                                       check_request=check_request)
             if getattr(api, '_payment_ticket', None):
-                binding, label, ticket = api._payment_ticket
+                binding, label, ticket, scope = api._payment_ticket
                 self.approvals.payment_autonomy_notice(ticket)
                 try:
-                    self.approvals.payment_autonomy(binding, label, ticket=ticket)
+                    self.approvals.payment_autonomy(binding, label, ticket=ticket, **scope)
                 except ValueError as exc:
                     api._release_effect(claim)
                     return False, str(exc)

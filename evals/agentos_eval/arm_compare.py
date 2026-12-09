@@ -8,7 +8,9 @@ import re
 from collections import defaultdict
 from itertools import combinations
 
-from .continuity import stats
+from personal_agent import arm_verdict
+from personal_agent.arm_verdict import (Arm, comparison, exceeds as _exceeds, mean, paired_deltas, scenario_means,
+                                        verdict, worse as _worse)
 from .report import judge_provenance, require_same_judge
 
 DECISION_SPLITS = ('dev', 'heldout')
@@ -26,26 +28,11 @@ def score(record, measure, *, finite=False):
     return value
 
 
-def mean(values, *, digits=4):
-    values = [v for v in values if v is not None]
-    if not values:
-        return None
-    average = sum(values) / len(values)
-    return round(average, digits) if digits is not None else average
-
-
 def records_by_scenario(records):
     rows = defaultdict(list)
     for record in records:
         rows[record.get('scenario')].append(record)
     return rows
-
-
-def scenario_means(rows, measures, *, digits=4):
-    """Aggregate per-run scores with one mean per scenario and measure."""
-    return {ident: {measure: mean((row[measure] for row in runs), digits=digits)
-                    for measure in measures}
-            for ident, runs in rows.items()}
 
 
 def partition_ids(ids, meta):
@@ -56,28 +43,12 @@ def partition_ids(ids, meta):
     return parts
 
 
-def paired_deltas(scores, other, parts, measures, *, digits=4):
-    """Average the per-scenario differences for scenarios present in both arms."""
-    result = {}
-    for part, ids in parts.items():
-        shared = [i for i in ids if i in scores and i in other]
-        result[part] = {
-            measure: mean((scores[i][measure] - other[i][measure] for i in shared
-                           if None not in (scores[i][measure], other[i][measure])), digits=digits)
-            for measure in measures
-        } | {'cases': len(shared)}
-    return result
-
-
 def target_improves(parts, target, *, exceeds=operator.gt, splits=DECISION_SPLITS):
-    return all(parts[part][target] is not None and
-               exceeds(parts[part][target], parts[part].get('noise', 0))
-               for part in splits)
+    return arm_verdict.target_improves(parts, target, exceeds=exceeds, splits=splits)
 
 
 def dimension_within_tolerance(parts, measure, tolerance, *, at_most=operator.le, splits=DECISION_SPLITS):
-    return all(parts[part][measure] is not None and at_most(-parts[part][measure], tolerance)
-               for part in splits)
+    return arm_verdict.dimension_within_tolerance(parts, measure, tolerance, at_most=at_most, splits=splits)
 
 
 def text_digest(text):
@@ -192,18 +163,16 @@ def _run_scores(record, measures, target, refused):
     return values
 
 
-class _TextArm:
+class _TextArm(Arm):
     def __init__(self, arm, parts, measures, target, min_trials):
         records = arm['records']
         refusals = [record_refused(record) for record in records]
-        self.runs = {ident: {} for ids in parts.values() for ident in ids}
+        runs = {ident: {} for ids in parts.values() for ident in ids}
         for record, refused in zip(records, refusals):
-            self.runs[record['scenario']][record.get('epoch')] = _run_scores(record, measures, target, refused)
-        observed = {ident: runs.values() for ident, runs in self.runs.items() if runs}
-        # Keep the precision of the grades through the gate and round the report.
-        self.scores = scenario_means(observed, measures, digits=None)
-        self.spreads = {part: self._spread(parts[part], target, min_trials) for part in DECISION_SPLITS}
+            runs[record['scenario']][record.get('epoch')] = _run_scores(record, measures, target, refused)
         cost = _reported_cost(arm.get('cost'))
+        super().__init__(runs, parts, measures, target, min_trials, splits=DECISION_SPLITS, cost=cost)
+        observed = {ident for ident, by_epoch in runs.items() if by_epoch}
         self.report = {
             'text_digest': arm['text_digest'], 'executions': len(records), 'cost': cost,
             'refused_runs': refusals.count(True),
@@ -215,93 +184,11 @@ class _TextArm:
             },
         }
 
-    def graded(self, ident, measure, min_trials):
-        runs = self.runs[ident]
-        return len(runs) >= min_trials and all(row[measure] is not None for row in runs.values())
-
-    def _spread(self, ids, target, min_trials):
-        if not ids or not all(self.graded(i, target, min_trials) for i in ids):
-            return None
-        epochs = self.runs[ids[0]].keys()
-        if any(self.runs[i].keys() != epochs for i in ids):
-            return None
-        return stats(mean((self.runs[i][epoch][target] for i in ids), digits=None) for epoch in epochs)['spread']
-
-
-def _applicable(arms, parts, tolerances, splits):
-    return {part: {measure: [i for i in parts[part]
-                             if any(arm.scores.get(i, {}).get(measure) is not None for arm in arms)]
-                   for measure in tolerances}
-            for part in splits}
-
-
-def _evidence_gaps(arm, applicable, min_trials, label):
-    reasons = []
-    for part, dimensions in applicable.items():
-        if arm.spreads[part] is None:
-            reasons.append(f'{label} has incomplete target grades or unbalanced epochs on {part}')
-        for measure, ids in dimensions.items():
-            if not ids:
-                reasons.append(f'{measure} has no applicable scenarios on {part}')
-            elif any(not arm.graded(i, measure, min_trials) for i in ids):
-                reasons.append(f'{label} has incomplete {measure} grades on {part}')
-    return reasons
-
-
-def _comparison(arm, other, parts, measures):
-    deltas = paired_deltas(arm.scores, other.scores, parts, measures, digits=None)
-    for part, row in deltas.items():
-        spreads = (arm.spreads.get(part), other.spreads.get(part))
-        row['noise'] = max(spreads) if None not in spreads else None
-    return deltas
-
-
-def _exceeds(value, limit):
-    return value > limit and not math.isclose(value, limit, abs_tol=1e-12)
-
-
-def _worse(parts, target, splits):
-    return [part for part in splits
-            if _exceeds(-parts[part][target], parts[part]['noise'])
-            or (parts[part]['noise'] == 0 and not _exceeds(parts[part][target], 0))]
-
 
 def _verdict(arm, base, retries, against, parts, tolerances, target, min_trials, candidate_runs, splits):
-    applicable = _applicable((base, arm), parts, tolerances, splits)
-    gaps = (_evidence_gaps(base, applicable, min_trials, 'Baseline') +
-            _evidence_gaps(arm, applicable, min_trials, 'Candidate'))
-    if gaps:
-        return 'insufficient_evidence', gaps
-    baseline = against['baseline']
-    regressions = [f'{measure} falls beyond its tolerance against baseline'
-                   for measure, tolerance in tolerances.items()
-                   if not dimension_within_tolerance(baseline, measure, tolerance, splits=splits,
-                                                     at_most=lambda loss, limit: not _exceeds(loss, limit))]
-    if regressions:
-        return 'rejected', regressions
-
-    if retries is None:
-        retry_gaps = ['Equal retries are missing']
-    else:
-        retry_applicable = _applicable((base, arm, retries), parts, tolerances, splits)
-        retry_gaps = (_evidence_gaps(retries, retry_applicable, min_trials, 'Equal retries') +
-                      _evidence_gaps(arm, retry_applicable, min_trials, 'Candidate'))
-    comparable = {'baseline': baseline}
-    if not retry_gaps:
-        comparable['equal_retries'] = against['equal_retries']
-    worse = [f'{target} does not improve against {label} on {part}'
-             for label, deltas in comparable.items() for part in _worse(deltas, target, splits)]
-    if worse:
-        return 'rejected', worse
-
-    gaps = retry_gaps + [f'{target} is within noise against {label}' for label, deltas in comparable.items()
-                         if not target_improves(deltas, target, exceeds=_exceeds, splits=splits)]
-    if retries is not None and any(len(retries.runs[i]) < count for i, count in candidate_runs.items()):
-        gaps.append('Equal retries do not cover the candidate path executions per scenario')
-    for label, current in (('Baseline', base), ('Candidate', arm), ('Equal retries', retries)):
-        if current is not None and not _valid_cost(current.report['cost']):
-            gaps.append(f'{label} has no valid reported cost')
-    return ('insufficient_evidence', gaps) if gaps else ('preferred', [])
+    """The shared rule (``personal_agent.arm_verdict``) with the same splits to improve and to guard."""
+    return verdict(arm, base, retries, against, parts, tolerances, target, min_trials, candidate_runs,
+                   improve_splits=splits, guard_splits=splits, cost_valid=_valid_cost)
 
 
 def compare_versioned_text(baseline, candidates, *, meta, target, tolerances, equal_retries=None, min_trials=3,
@@ -347,9 +234,9 @@ def compare_versioned_text(baseline, candidates, *, meta, target, tolerances, eq
                       for part in splits for i in parts[part]}
     rows = {}
     for label, arm in texts.items():
-        against = {'baseline': _comparison(arm, base, parts, measures)}
+        against = {'baseline': comparison(arm, base, parts, measures)}
         if retries is not None:
-            against['equal_retries'] = _comparison(arm, retries, parts, measures)
+            against['equal_retries'] = comparison(arm, retries, parts, measures)
         verdict, reasons = _verdict(arm, base, retries, against, parts, tolerances, target,
                                     min_trials, candidate_runs, splits)
         for deltas in against.values():

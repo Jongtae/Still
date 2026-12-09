@@ -338,13 +338,15 @@ def test_autonomy_disabled_after_proof_refuses_without_asking(case, monkeypatch)
 
 
 @pytest.mark.parametrize('provenance', ['self-set', 'null', 'missing-row'])
-def test_non_owner_standing_keeps_runner_without_approvals(case, monkeypatch, provenance):
+def test_non_owner_standing_sends_nothing_without_a_covering_delegation(case, monkeypatch, provenance):
+    """#1709: a rootless check reaches the gate (CheckApprovals), which refuses with no standing delegation."""
     row = setup_check(case, owner_accepted=provenance != 'self-set')
     switch(case, True)
     monkeypatch.setattr(case.service, '_request_browser_step', lambda *_: pytest.fail('check asked for approval'))
     if provenance == 'null':
         with case.store.db() as db:
-            db.execute('UPDATE preparations SET accepted_by=NULL WHERE id=?', (row['id'],))
+            # #1704: authority is the row's root; a row with no owner provenance has none.
+            db.execute('UPDATE preparations SET accepted_by=NULL, root_id=NULL WHERE id=?', (row['id'],))
     elif provenance == 'missing-row':
         run = case.checks._run
 
@@ -355,13 +357,6 @@ def test_non_owner_standing_keeps_runner_without_approvals(case, monkeypatch, pr
 
         monkeypatch.setattr(case.checks, '_run', remove_before_run)
 
-    runner = case.checks.runner
-
-    def without_approvals(*args, **kwargs):
-        assert kwargs['approvals'] is None
-        return runner(*args, **kwargs)
-
-    monkeypatch.setattr(case.checks, 'runner', without_approvals)
     sent = []
     assert not run_due(case, sent)['allow']
     assert not sent and not receipts(case, row) and not receipts(case, row, 'payment_autonomy')

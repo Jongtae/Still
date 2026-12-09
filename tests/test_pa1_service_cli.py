@@ -330,7 +330,7 @@ class ForegroundRecoveryAddressTests(unittest.TestCase):
             with patch.dict(os.environ,environment,clear=True), \
                  patch.object(sys,'argv',['agentos','--port','9800','--data',temp,'--no-browser']), \
                  patch.object(quickstart,'configured_service',side_effect=build_service), \
-                 patch.object(quickstart,'ThreadingHTTPServer',Server), \
+                 patch.object(quickstart,'StillHTTPServer',Server), \
                  patch.object(AgentService,'start'), \
                  patch.object(quickstart.signal,'signal'), \
                  patch('sys.stdout',io.StringIO()):

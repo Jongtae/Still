@@ -11,7 +11,8 @@ the same thing.
   owner-rooted when any of its rows is owner-accepted.
 - M3 churn: recurring or window rows created in the period that have ended, share ended ``cancelled``.
 - M4 hidden cost: unattended runs that reached the owner with nothing (``jobs.delivery`` not ``sent``),
-  placed no effect and did not fail; their share of runs, engine calls and engine input tokens.
+  placed no effect and did not fail; their share of runs, engine calls and engine uncached input tokens
+  (normalized across engines by ``uncached_input``).
 - M5 uncapped share: unattended engine calls not counted by any call-unit cap, and decision records that
   never settled. Today's daily budget counts admissions only (``scheduled_work_budget``), so every call
   is uncapped until a call-unit cap exists; the module reads the cap's events when one does.
@@ -28,6 +29,33 @@ from personal_agent import preparations as prep
 
 KST = dt.timezone(dt.timedelta(hours=9))
 CALL_CAP_TOOL = 'scheduled_call_budget'
+
+
+def uncached_input(usage):
+    """Input tokens the engine read without its cache, in one convention across engines (#1619).
+
+    The Codex CLI reports ``input_tokens`` including ``cached_input_tokens``; Claude Code and the ACP path
+    report ``input_tokens`` net of ``cache_read_input_tokens``. Mixing them counted a cached Codex prompt
+    as uncached (2026-12-08 profile: 386M read as uncached where 57M was).
+    """
+    tokens = int(usage.get('input_tokens') or 0)
+    if 'cached_input_tokens' in usage:
+        return max(0, tokens - int(usage.get('cached_input_tokens') or 0))
+    return tokens
+
+
+#: The payment-standing labels before #1704 (``preparations.PAYMENT_STANDING`` as it was), kept here only so
+#: older store copies and rows that ended before the root migration are classed as they were measured.
+LEGACY_PAYMENT_STANDING = (*prep.OWNER_ACCEPTED, prep.ACCEPTED_LINE_PIECE_OWNER, prep.ACCEPTED_LINE_INHERIT)
+
+
+def payment_standing(row):
+    """Whether a loaded row carried payment standing: an owner root (#1704), or, for a row with no root, the
+    label rule it ran under before the migration (a copy from before #1704, or a row ended before it ran)."""
+    row = row or {}
+    if row.get('root_id'):
+        return prep.has_owner_root(row)
+    return row.get('accepted_by') in LEGACY_PAYMENT_STANDING
 
 
 def _rows(db, sql, *args):
@@ -61,7 +89,7 @@ def _effect(details):
     return False
 
 
-def load(path, *, start, end, count_notified=False):
+def load(path, *, start, end, count_notified=False, immutable=False):
     """Rows, unattended runs (with provenance, group and outcome) and decision records of one period.
 
     ``commitment_replay`` keeps, skips or relabels these runs and measures them with ``summarize``,
@@ -70,7 +98,7 @@ def load(path, *, start, end, count_notified=False):
     own delivery; ``count_notified`` counts that as delivered (#1619 round 2 correction). Every run
     carries ``notified`` either way.
     """
-    db = sqlite3.connect(f'file:{path}?mode=ro', uri=True)
+    db = sqlite3.connect(f'file:{path}?mode=ro' + ('&immutable=1' if immutable else ''), uri=True)
     rows = {r['id']: dict(r) for r in _rows(db, 'SELECT * FROM preparations')}
     slot_parent = {}
     for r in rows.values():
@@ -112,7 +140,7 @@ def load(path, *, start, end, count_notified=False):
                 usage = json.loads(e['detail'] or '{}').get('usage') or {}
             except ValueError:
                 usage = {}
-            tokens += int(usage.get('input_tokens') or 0)
+            tokens += uncached_input(usage)
         calls = (len(engine) + sum(e['tool'] == 'orchestrator' and e['status'] in ('planned', 'evaluated') for e in ev)
                  + sum(e['tool'] == 'model' and e['status'] == 'responded' for e in ev))
         g = group(rid)

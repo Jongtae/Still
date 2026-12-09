@@ -609,6 +609,7 @@ def _work_information_use(store, job_id, redact=None, *, compare_held_values=Tru
 
     ``redact`` (the service's stored-secret pass) is applied to every label.
     """
+    from . import owner_roots, preparations
     from .agent_runtime import OUTBOUND_MATCH_ACTIONS, MEMORY_OWNER
     job = store.job(job_id) if isinstance(job_id, str) and job_id else None
     if not job:
@@ -619,6 +620,38 @@ def _work_information_use(store, job_id, redact=None, *, compare_held_values=Tru
             return _text(clean(_text(value, limit * 2)), limit)
         except Exception:
             return '[가림]'
+    root_info = {}
+    if preparation_id := preparations.preparation_of(job.get('request_key')):
+        with store.db() as db:
+            row = db.execute('SELECT id,origin,root_id FROM preparations WHERE id=?', (preparation_id,)).fetchone()
+            if row:
+                # The root the run acts under (the gate's ``has_owner_root``), not the group it is listed in.
+                # A deleted row says nothing rather than a guess.
+                root_info['root'] = None
+                root = owner_roots.get(db, row['root_id']) if preparations.has_owner_root(dict(row)) else None
+                if root:
+                    # Redact before making the source excerpt so a clipped secret cannot leak.
+                    name = owner_roots.label(db, root, redact=lambda value: label(value, max(LABEL_CHARS, len(value)*2)))
+                    root_info['root'] = {'id': root['id'], 'kind': root['kind'], 'via': root['via'],
+                                         'name': label(name) if name else None,
+                                         'stands': owner_roots.stands(root, time.time())}
+    # #1711 (Codex review): the roots the Work's orders and payments were actually authorized under, from its
+    # own authorization receipts.  A run with no root of its own may act under a standing delegation, and a
+    # run whose root ended may fall back to one; the schedule's linked root above does not say that.
+    with store.db() as db:
+        acted = [record[0] for record in db.execute(
+            "SELECT json_extract(detail,'$.evidence.root') AS root FROM tool_events WHERE job_id=? "
+            "AND tool='payment_autonomy' AND status='authorized' AND root IS NOT NULL GROUP BY root ORDER BY MIN(id)",
+            (job_id,))]
+        acted_under = []
+        for root_id in acted[:MAX_ITEMS]:
+            root = owner_roots.get(db, root_id)
+            if root:
+                name = owner_roots.label(db, root, redact=lambda value: label(value, max(LABEL_CHARS, len(value)*2)))
+                acted_under.append({'id': root['id'], 'kind': root['kind'], 'via': root['via'],
+                                    'name': label(name) if name else None})
+    if acted_under:
+        root_info['acted_under'] = acted_under
     record = store.turn_provenance(job_id) if callable(getattr(store, 'turn_provenance', None)) else None
     record = record if isinstance(record, dict) else {}
     sections = record.get('owner_information') if isinstance(record.get('owner_information'), dict) else {}
@@ -913,13 +946,35 @@ def _work_information_use(store, job_id, redact=None, *, compare_held_values=Tru
         for key in ('num_turns', 'cost_usd', 'cli_tool_calls'):
             if row[key] is not None:totals[key] = (totals[key] or 0) + row[key]
         if row.get('cli_tool_calls_partial'):totals['cli_tool_calls_partial'] = True
+    replays = _replays(store, job_id, redact, clock, readers)
     return {'work_id': job_id, 'usage': {'attempts': attempts, 'totals': totals}, 'recorded': bool(record), 'evidence_class': EVIDENCE_CLASS,
             'used': used,
+            **root_info,
+            # #1601: each time this request was asked again to check a candidate lesson or skill, and who received it.
+            **({'replays': replays} if replays else {}),
             # #275: a plan call's window counts too, so a Work parked before its worker shows it.
             'conversation_turns': max(int(record.get('context_messages') or 0), int(record.get('plan_context_messages') or 0),
                                       max((row['context_messages'] for row in judgment_contexts),default=0)),
             'sent_to': sent_to,
             'results': results[-MAX_ITEMS:]}
+
+
+def _replays(store, job_id, redact, clock, readers):
+    """#1601: ``[{work_id, created, recipients}]`` of the replays of ``job_id``, newest ``MAX_ITEMS``."""
+    try:
+        from .owner_replay import replays_of
+        rows = replays_of(store, job_id)[-MAX_ITEMS:]
+    except Exception:
+        return []
+    out = []
+    for row in rows:
+        try:
+            audit = _work_information_use(store, row['work_id'], redact, compare_held_values=False, clock=clock, readers=readers)
+        except Exception:
+            audit = None
+        names = [item['recipient'] for item in ((audit or {}).get('sent_to') or {}).get('recipients') or ()]
+        out.append({'work_id': row['work_id'], 'created': row['created'], 'recipients': names})
+    return out
 
 
 def recipient(row):
@@ -1037,6 +1092,15 @@ def render_korean(audit):
     if not audit:
         return '이 작업의 기록을 찾지 못했습니다.'
     lines = [msg('information_use.information_this_answer_used')]
+    if 'root' in audit:
+        if root := audit['root']:
+            name = root.get('name') or msg('preparations.root_unnamed_' + root['kind'])
+            lines.append(msg('owner_roots.display_information_use', name=name))
+        else:
+            lines.append(msg('owner_roots.display_information_use_none'))
+    for root in audit.get('acted_under') or ():
+        name = root.get('name') or msg('preparations.root_unnamed_' + root['kind'])
+        lines.append(msg('owner_roots.display_information_use_acted', name=name))
     if not audit.get('recorded'):
         lines.append('- 이 작업에는 보낸 내용 기록이 없습니다(기록 기능 이전 작업일 수 있습니다).')
     for row in audit.get('used') or ():
@@ -1112,6 +1176,10 @@ def render_korean(audit):
             lines.append(msg(f"information_use.comparison_cut_{cut['kind']}", limit=f"{int(cut.get('limit') or 0):,}"))
     if _cli_search(workers):
         lines.append(msg('information_use.cli_search_is_not_compared'))
+    replays = audit.get('replays') or ()
+    if replays:
+        names = list(dict.fromkeys(name for row in replays for name in row.get('recipients') or ()))
+        lines.append(msg('information_use.replayed', count=len(replays), recipients=', '.join(names) or '기록 없음'))
     results = [row for row in audit.get('results') or () if row.get('status') == 'succeeded']
     if results:
         lines.append(msg('information_use.results_returned'))

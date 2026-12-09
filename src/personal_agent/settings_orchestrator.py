@@ -101,17 +101,18 @@ def next_action(row):
 
 
 #: #814: owner-visible names of the categories and settings the conversation may read/change.
-CATEGORY_LABELS = {"scheduled_work": msg("scheduled_budget.label"), "write_allowances": msg("write_allowances.label"), "payment_autonomy": msg("payment_autonomy.label"), "connections": msg('label.external_connections'), "current_context": msg('label.current_context'), "judgment_ai": msg('label.judgment_ai'), "main_ai": msg('label.main_ai'),
+CATEGORY_LABELS = {"scheduled_work": msg("scheduled_budget.label"), "write_allowances": msg("write_allowances.label"), "payment_autonomy": msg("payment_autonomy.label"), "standing_delegations": msg("owner_roots.standing_label"), "connections": msg('label.external_connections'), "current_context": msg('label.current_context'), "judgment_ai": msg('label.judgment_ai'), "main_ai": msg('label.main_ai'),
                    "owner_model": msg('settings_orchestrator.owner_model_label'), "skills": msg('settings_orchestrator.skills_label'),
                    "phone_link": msg('settings_orchestrator.phone_link_label'), "ai_connections": msg('settings_orchestrator.ai_connections_label'), "api_connections": msg('settings_orchestrator.api_connections_label'),
                    "preparations": msg('settings_orchestrator.preparations_label'), "browser": msg('settings_orchestrator.browser_label'),
                    "developer_mode": msg('conversation_handoff.developer_mode')}
-SETTINGS = {"scheduled_work": ("daily_calls",), "write_allowances": ("allow", "revoke"), "payment_autonomy": ("enabled",), "current_context": ("enabled", "timezone"), "judgment_ai": ("mode", "model"),
+SETTINGS = {"scheduled_work": ("daily_calls",), "write_allowances": ("allow", "revoke"), "payment_autonomy": ("enabled",), "standing_delegations": ("add", "narrow", "revoke"), "current_context": ("enabled", "timezone"), "judgment_ai": ("mode", "model"),
             # #1425: "together" is the owner's "use connected AIs together" (off, or the ticked CLIs).
             "main_ai": ("route", "model", "together"),
             # #805 owner-model upkeep: its pause switch and rolling 24-hour call cap.
             # #402: the once-a-day look back over recent requests has its own switch.
-            "owner_model": ("enabled", "daily_calls", "dream"),
+            # #1601: re-asking past requests at night to check a candidate lesson or skill, and its run budget.
+            "owner_model": ("enabled", "daily_calls", "dream", "replay", "replay_runs"),
             # #961: optional skill know-how: the switch, adding one pinned GitHub skill, removing one.
             "skills": ("enabled", "add", "remove"),
             # #1213: a one-time phone link for an input only a page can take (own Google client, Google consent).
@@ -131,6 +132,7 @@ SETTINGS = {"scheduled_work": ("daily_calls",), "write_allowances": ("allow", "r
             "connections": ("disconnect", "connect_chat")}
 SETTING_LABELS = {"allow": msg("write_allowances.enable"), "revoke": msg("write_allowances.disable"), "enabled": msg('label.use'), "timezone": msg('label.time_zone'), "mode": msg('settings_orchestrator.mode_label'), "model": msg('label.model'), "route": msg('settings_orchestrator.route_label'), "together": msg('main_ai.together_label'),
                   "daily_calls": msg('settings_orchestrator.daily_calls_label'), "dream": msg('settings_orchestrator.dream_label'), "add": msg('settings_orchestrator.add_label'),
+                  "replay": msg('settings_orchestrator.replay_label'), "replay_runs": msg('settings_orchestrator.replay_runs_label'),
                   "remove": msg('label.remove'), "send": msg('settings_orchestrator.send_label'), "servers": msg('settings_orchestrator.servers_label'), "review": msg('settings_orchestrator.review_label'), "money": msg('settings_orchestrator.money_label'),
                   "connect": msg('settings_orchestrator.connect_label'), "rung": msg('settings_orchestrator.rung_label'), "undo": msg('settings_orchestrator.undo_label'), "forget": msg('settings_orchestrator.forget_label'), "restore": msg('settings_orchestrator.restore_label'),
                   "cancel": msg('label.cancel'), "accept": msg('button.accept'), "disconnect": msg('settings_orchestrator.disconnect_label'), "close_login": msg('settings_orchestrator.close_login_label'),
@@ -142,6 +144,7 @@ SETTING_LABELS = {"allow": msg("write_allowances.enable"), "revoke": msg("write_
 _CATEGORY_LINE_IDS = {
     'scheduled_work': 'scheduled_budget.category_line',
     'payment_autonomy': 'payment_autonomy.category_line',
+    'standing_delegations': 'owner_roots.standing_category_line',
     'write_allowances': 'write_allowances.category_line',
     'connections': 'settings_orchestrator.category_line_connections',
     'current_context': 'settings_orchestrator.category_line_current_context',
@@ -188,6 +191,7 @@ _SETTING_VALUE_IDS = {
 }
 # Whole compound labels let the surface translate multiword category names unambiguously.
 _CHANGE_LABELS = {('scheduled_work', 'daily_calls'): msg('scheduled_budget.label'), ("write_allowances", "allow"): msg("write_allowances.enable"), ("write_allowances", "revoke"): msg("write_allowances.disable"), ("payment_autonomy", "enabled"): msg("payment_autonomy.label"),
+    **{('standing_delegations', op): msg('owner_roots.standing_' + op) for op in SETTINGS['standing_delegations']},
     ('current_context', 'enabled'): msg('settings_orchestrator.label_current_context_enabled'),
     ('current_context', 'timezone'): msg('settings_orchestrator.label_current_context_timezone'),
     ('judgment_ai', 'mode'): msg('settings_orchestrator.label_judgment_ai_mode'),
@@ -198,6 +202,8 @@ _CHANGE_LABELS = {('scheduled_work', 'daily_calls'): msg('scheduled_budget.label
     ('owner_model', 'enabled'): msg('settings_orchestrator.label_owner_model_enabled'),
     ('owner_model', 'daily_calls'): msg('settings_orchestrator.label_owner_model_daily_calls'),
     ('owner_model', 'dream'): msg('settings_orchestrator.label_owner_model_dream'),
+    ('owner_model', 'replay'): msg('settings_orchestrator.label_owner_model_replay'),
+    ('owner_model', 'replay_runs'): msg('settings_orchestrator.label_owner_model_replay_runs'),
     ('skills', 'enabled'): msg('settings_orchestrator.label_skills_enabled'),
     ('skills', 'add'): msg('settings_orchestrator.label_skills_add'),
     ('skills', 'remove'): msg('settings_orchestrator.label_skills_remove'),
@@ -283,7 +289,10 @@ DIRECT_REQUEST_SETTINGS = frozenset({
     ('scheduled_work', 'daily_calls'),
     ('current_context', 'enabled'), ('current_context', 'timezone'),
     ('owner_model', 'enabled'), ('owner_model', 'daily_calls'), ('owner_model', 'dream'),
+    # #1601: turning replay off or lowering its runs only removes background calls; turning it on keeps the preview.
+    ('owner_model', 'replay', 'off'), ('owner_model', 'replay_runs'),
     ('main_ai', 'model'), ('skills', 'remove'), ('write_allowances', 'revoke'), ('payment_autonomy', 'enabled', 'off'),
+    ('standing_delegations', 'revoke'),
     # #1425: turning "use together" off only removes recipients; turning it on keeps the confirmation.
     ('main_ai', 'together', 'off'),
     *(('preparations', operation) for operation in ('cancel', 'accept', 'pause', 'resume', 'restore', 'edit', 'run_now')),
@@ -296,6 +305,7 @@ DIRECT_REQUEST_SETTINGS = frozenset({
 UNDOABLE_SETTINGS = frozenset({
     ('scheduled_work', 'daily_calls'), ('current_context', 'enabled'), ('current_context', 'timezone'),
     ('owner_model', 'enabled'), ('owner_model', 'daily_calls'), ('owner_model', 'dream'),
+    ('owner_model', 'replay'), ('owner_model', 'replay_runs'),
     ('main_ai', 'model'), ('judgment_ai', 'model'), ('developer_mode', 'enabled'),
     ('payment_autonomy', 'enabled'), ('skills', 'enabled'), ('browser', 'provider_sign_in')})
 #: #717: what a scheduled run may do to its own preparation: cancel, pause, or narrow its schedule.
@@ -508,6 +518,64 @@ class SettingsOrchestrator:
         return {'enabled': self._row('enabled', value, VALUE_LABELS[value], self._options(('on', 'off')),
                                      revision=mode['revision'], note=msg('payment_autonomy.risk'))}
 
+    def _standing_delegations(self):
+        data = self.service.standing_delegations(settings_view=True)
+        rows = data['delegations']
+        options = [{'value': root['id'], 'label': self._standing_scope_text(root)} for root in rows]
+        def row(setting, value_label, options, **extra):
+            # The labels are this category's own: ``revoke`` here is not a write allowance's.
+            return {**self._row('revoke', '', value_label, options, **extra), 'label': msg('owner_roots.standing_' + setting)}
+        return {
+            'add': row('add', msg('owner_roots.standing_add_help'), [],
+                       effects=data['effect_kinds'], capabilities=data['capabilities'], revision=data['revision']),
+            'narrow': row('narrow', msg('owner_roots.standing_narrow_help'), options, delegations=rows),
+            'revoke': row('revoke', msg('owner_roots.standing_revoke_help'), options),
+        }
+
+    def _standing_scope_text(self, scope):
+        from . import preparations as prep
+        try:
+            end = prep.local_text(scope['ends_at'], self.service.home_zone())
+        except (ValueError, OverflowError, OSError):
+            end = str(scope['ends_at'])
+        amount = scope['amount_limit']
+        return msg('owner_roots.standing_scope', effects=', '.join(scope['effects']),
+                   capabilities=', '.join(scope['capabilities'] or ()) or msg('owner_roots.standing_any'),
+                   amount=amount if amount is not None else msg('owner_roots.standing_any'),
+                   end=end, note=scope.get('note') or msg('label.none'))
+
+    def _standing_value(self, setting, value, row):
+        from . import owner_roots
+        from .current_context import redact_known_secrets
+        now = self.service.preparations.clock()
+        try:
+            if setting == 'revoke':
+                if value not in {item['id'] for item in row['narrow']['delegations']}:
+                    raise owner_roots.RootRefusal('standing_not_found')
+                return value
+            body = json.loads(value)
+            if not isinstance(body, dict):
+                raise ValueError
+            if setting == 'narrow':
+                root_id = body.get('narrow', body.get('id'))
+                if 'id' in body and body['id'] != root_id:
+                    raise ValueError
+                current = next((root for root in row['narrow']['delegations'] if root['id'] == root_id), None)
+                root = {**current, 'kind': owner_roots.KIND_STANDING} if current else None
+                scope = {'narrow': root_id, **owner_roots.narrower_scope(root, now, body)}
+            else:
+                scope = owner_roots.validated_scope(body)
+            if scope['ends_at'] <= now:
+                raise owner_roots.RootRefusal('standing_end')
+        except owner_roots.RootRefusal as exc:
+            raise SettingsError(msg('owner_roots.refused',code=exc.code)) from None
+        except (ValueError, RecursionError):
+            raise SettingsError(msg('owner_roots.standing_invalid')) from None
+        canonical = json.dumps(scope, sort_keys=True, ensure_ascii=False)
+        if redact_known_secrets(self.store, canonical) != canonical:
+            raise SettingsError(CREDENTIAL_VALUE_MESSAGE)
+        return canonical
+
     def _api_connections(self):
         # #1445 part 3: the code-run set format is the validator's own JSON Schema.
         from .draft_formats import CodeSetDraft, schema_text
@@ -550,8 +618,14 @@ class SettingsOrchestrator:
         enabled = "on" if settings.get("enabled") else "off"
         cap = str(settings.get("daily_calls"))
         dream = "on" if settings.get("dream") else "off"
+        replay = "on" if settings.get("replay") else "off"
+        runs = str(settings.get("replay_runs"))
+        from .owner_model import MAX_REPLAY_RUNS
         return {"enabled": self._row("enabled", enabled, VALUE_LABELS[enabled], self._options(("on", "off"))),
                 "dream": self._row("dream", dream, VALUE_LABELS[dream], self._options(("on", "off"))),
+                "replay": self._row("replay", replay, VALUE_LABELS[replay], self._options(("on", "off"))),
+                "replay_runs": self._row("replay_runs", runs, msg('settings_orchestrator.replay_runs_value', value=runs), None,
+                                         format=msg('settings_orchestrator.replay_runs_format', limit=MAX_REPLAY_RUNS)),
                 "daily_calls": self._row("daily_calls", cap, msg('settings_orchestrator.call_count', value=cap), None,
                                          format=msg('settings_orchestrator.daily_calls_format', limit=MAX_DAILY_CALLS))}
 
@@ -636,6 +710,15 @@ class SettingsOrchestrator:
         if full and row.get('state') in prep.ACTIVE_STATES and row.get('kind') == prep.KIND_PREPARE:
             # #1262: whether its runs may pay, by the same rule the payment gate applies.
             label += ' ' + msg(self.service.row_payment_standing(row))
+        if full and (row.get('root_id') or row.get('line_id')):
+            from . import owner_roots
+            with self.store.db() as db:
+                root_id = self.service.preparations.display_roots([row], db=db).get(row['id'])
+                root = owner_roots.get(db, root_id)
+                if root:
+                    name = owner_roots.label(db, root, redact=lambda value: redact_known_secrets(self.store, value))
+                    name = name or msg('preparations.root_unnamed_' + root['kind'])
+                    label += ' ' + msg('owner_roots.display_under', name=name)
         return label
 
     def _preparation_named(self, value, allowed):
@@ -853,9 +936,12 @@ class SettingsOrchestrator:
             raise SettingsError(UNKNOWN_SETTING_MESSAGE)
         if isinstance(value, bool) and setting == "enabled":
             value = "on" if value else "off"
-        if isinstance(value, int) and not isinstance(value, bool) and setting == "daily_calls":
+        if isinstance(value, int) and not isinstance(value, bool) and setting in ("daily_calls", "replay_runs"):
             value = str(value)
-        if not isinstance(value, str) or len(value) > (4000 if setting == 'connect' and category in ('ai_connections','api_connections') or (category, setting) == ('preparations', 'edit') else MAX_VALUE_CHARS):
+        max_chars = (8192 if category == 'standing_delegations' else 4000
+                     if setting == 'connect' and category in ('ai_connections','api_connections')
+                     or (category, setting) == ('preparations', 'edit') else MAX_VALUE_CHARS)
+        if not isinstance(value, str) or len(value) > max_chars:
             raise SettingsError(msg('settings_orchestrator.invalid_value'))
         value = value.strip()
         from .current_context import redact_known_secrets
@@ -864,6 +950,8 @@ class SettingsOrchestrator:
         row = self._snapshot(category)
         if row.get("unavailable"):
             raise SettingsError(row["unavailable"])
+        if category == 'standing_delegations':
+            return self._standing_value(setting, value, row), row
         if (category, setting) == ('preparations', 'edit'):
             from . import preparations as prep
             try:
@@ -923,6 +1011,11 @@ class SettingsOrchestrator:
                 return self.service.skill_setting_value(setting, value), row
             except SkillError as exc:
                 raise SettingsError(msg('settings_orchestrator.error_unchanged', exc=exc)) from None
+        if setting == "replay_runs":
+            from .owner_model import MAX_REPLAY_RUNS
+            if not value.isascii() or not value.isdigit() or not 0 <= int(value) <= MAX_REPLAY_RUNS:
+                raise SettingsError(msg('settings_orchestrator.invalid_replay_runs', limit=MAX_REPLAY_RUNS))
+            return str(int(value)), row
         if setting == "daily_calls":
             from .owner_model import MAX_DAILY_CALLS
             if category == 'scheduled_work':
@@ -1051,6 +1144,8 @@ class SettingsOrchestrator:
             return json.dumps({'allowance': allowance(self.service,value), 'connection': connections(self.service).get(value)}, sort_keys=True)
         if category == 'payment_autonomy':
             return row[setting]['value'] + MODEL_ROUTE_SEP + str(row[setting]['revision'])
+        if category == 'standing_delegations':
+            return row['add']['revision']
         if (category, setting) == ('api_connections', 'connect'):
             from .api_input import before
             return before(self.store, value)
@@ -1086,6 +1181,11 @@ class SettingsOrchestrator:
             preparation_id = json.loads(value)['id'] if setting == 'edit' else value
             current = self.service.preparations.get(preparation_id) or {}
             bound = {key: current.get(key) for key in PREPARATION_BINDINGS[setting]}
+            if setting == 'restore':
+                # #1616: restoring a revised-away row stops the row that revised it; the draft binds that row too.
+                successor = self.service.preparations.revised_by(preparation_id)
+                if successor:
+                    bound['revised_by'] = {key: successor.get(key) for key in ('id', 'goal_text', 'updated_at')}
             return hashlib.sha256(json.dumps(bound, sort_keys=True, ensure_ascii=False).encode()).hexdigest()
         if (category, setting) in MODEL_SETTINGS:
             # #619 (Codex P1 on #626): a model change is applied on the route current at apply time, so
@@ -1120,7 +1220,13 @@ class SettingsOrchestrator:
             # and restore add its offer and payment standing.  #1614: never the run's brief (the AI's
             # instruction): the owner read it folded in the proposal, and the draft still binds it.
             if current and value in options:
-                return self._preparation_label(current, full=setting not in ('cancel', 'pause'), brief=False)
+                label = self._preparation_label(current, full=setting not in ('cancel', 'pause'), brief=False)
+                successor = self.service.preparations.revised_by(value) if setting == 'restore' else None
+                if successor:
+                    # #1616: the preview names the row that stops, so the owner confirms exactly what runs.
+                    label += ' ' + msg('settings_orchestrator.restore_in_place_of',
+                                       title=redact_known_secrets(self.store, prep.owner_title(successor)))
+                return label
             return options.get(value) or (redact_known_secrets(self.store, prep.owner_title(current))
                                           if current else msg('settings_orchestrator.value_not_set'))
         if category == 'scheduled_work':
@@ -1131,6 +1237,8 @@ class SettingsOrchestrator:
             return msg('main_ai.together_on', names=', '.join(names.get(item, item) for item in value.split(',')))
         if setting == "daily_calls":
             return msg('settings_orchestrator.call_count', value=value)
+        if setting == "replay_runs":
+            return msg('settings_orchestrator.replay_runs_value', value=value)
         return options.get(value) or VALUE_LABELS.get(value) or value or msg('settings_orchestrator.value_not_set')
 
     def _edit_summary(self, after):
@@ -1159,12 +1267,17 @@ class SettingsOrchestrator:
         if setting == 'edit':
             return msg('settings_orchestrator.preparation_edit_receipt', title=title,
                        after=prep.schedule_text(current, self.service.home_zone()))
-        return msg('settings_orchestrator.preparation_receipt_' + setting, reservation=title)
+        receipt = msg('settings_orchestrator.preparation_receipt_' + setting, reservation=title)
+        stopped = self.service.preparations.undo_stopped(current['id']) if setting == 'restore' else None
+        if stopped:
+            receipt += ' ' + msg('settings_orchestrator.restore_in_place_of',
+                                 title=redact_known_secrets(self.store, prep.owner_title(stopped)))
+        return receipt
 
     @staticmethod
     def _digest(row):
         body = {key: row.get(key) for key in ("id", "owner", "channel", "category", "setting", "before", "after", "expires_at")}
-        if row.get('category') in ('payment_autonomy','write_allowances'):
+        if row.get('category') in ('payment_autonomy','write_allowances','standing_delegations'):
             body.update(work_id=row.get('work_id'), effect=row.get('effect'), note=row.get('note'))
         if "setup_guard" in row:
             body.update(work_id=row.get("work_id"), setup_guard=row["setup_guard"])
@@ -1195,6 +1308,11 @@ class SettingsOrchestrator:
                 or setting == 'connect' and category in ('ai_connections', 'api_connections'))):
             raise SettingsError(msg('settings_orchestrator.resume_unsupported'))
         after, row = self._normalized(category, setting, value, work_id=work_id)
+        if category == 'standing_delegations' and setting in ('add', 'narrow') and work_id:
+            from .quickstart_store import owner_words_work
+            job = self.store.job(work_id) or {}
+            if not owner_words_work(job) or self.service.owner_settings_request(job) is None:
+                raise SettingsError(msg('owner_roots.standing_owner_only'))
         if (category == 'payment_autonomy' and after == 'on' or category == 'write_allowances' and setting == 'allow') and work_id:
             job = self.store.job(work_id) or {}
             if self.service.owner_settings_request(job) is None:
@@ -1301,6 +1419,17 @@ class SettingsOrchestrator:
                     money=msg('settings_orchestrator.yes') if data['money'] else msg('settings_orchestrator.no'))))
         elif category == 'write_allowances':
             summary = _CHANGE_LABELS[category,setting] + ': ' + self._describe(category,setting,after,row)
+        elif category == 'standing_delegations':
+            scope = (next(root for root in row['narrow']['delegations'] if root['id'] == after)
+                     if setting == 'revoke' else json.loads(after))
+            summary = _CHANGE_LABELS[category, setting] + '\n' + self._standing_scope_text(scope)
+            if setting in ('add', 'narrow') and work_id:
+                # C17: a delegation drafted in a Work needs the owner's own typed words to ask for exactly this
+                # change (the owner-request judgment over the owner's message and this preview), and then the
+                # owner's exact confirmation.  Outside text the AI read never stands in for the owner's words.
+                asked = self.service.owner_settings_request(self.store.job(work_id) or {})
+                if asked is None or not asked(summary):
+                    raise SettingsError(msg('owner_roots.standing_owner_only'))
         elif (category, setting) in TRUST_SETTINGS:
             summary = self._trust_summary(setting, after)
         elif (category, setting) == ("phone_link", "send"):
@@ -1383,6 +1512,9 @@ class SettingsOrchestrator:
                           connection_revision=json.loads(row['before'])['connection']['connection_revision'])
         elif category == 'payment_autonomy':
             self.service._set_payment_autonomy(after == 'on', int(row['before'].split(MODEL_ROUTE_SEP)[1]))
+        elif category == 'standing_delegations':
+            body = {'revoke': after} if setting == 'revoke' else json.loads(after)
+            self.service.set_standing_delegation(body, expected_revision=row['before'])
         elif category == 'api_connections':
             from .api_input import reads_update, start
             if reads_update(self.service, row):
@@ -1451,8 +1583,8 @@ class SettingsOrchestrator:
         elif category == 'scheduled_work':
             self.service.preparations.set_budget(int(after))
         elif category == "owner_model":
-            self.service.owner_model_request({"operation": "set", **({setting: after == "on"} if setting in ("enabled", "dream")
-                                                                      else {"daily_calls": int(after)})})
+            self.service.owner_model_request({"operation": "set", **({setting: after == "on"} if setting in ("enabled", "dream", "replay")
+                                                                      else {setting: int(after)})})
         elif (category, setting) == ("judgment_ai", "mode"):
             self.service.activate_decision_route({"transport": after})
             # #814 review P2-1: following the Main AI queues a background qualification
@@ -2194,7 +2326,9 @@ class SettingsOrchestrator:
         if operation == 'check':
             from .api_credentials import CredentialError
             try:
-                after = {'check': checks.spec_summary(self.store, json.loads(after['check_spec']))}
+                # #1693: the digest stays internal; update_check_state defaults to the run's own current one.
+                after = {'check': {key: value for key, value in checks.spec_summary(
+                    self.store, json.loads(after['check_spec'])).items() if key != 'digest'}}
             except CredentialError:
                 after = {'check': '[redacted]'}
         return {"state": "applied", "draft_id": event['draft_ref'], "category": "preparations",

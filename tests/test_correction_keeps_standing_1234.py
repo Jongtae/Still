@@ -49,7 +49,9 @@ def accepted_row(c, accepted_by, line='none'):
     assert row['accepted_by'] == prep.ACCEPTED_OWNER_REQUEST
     if accepted_by != row['accepted_by']:
         with c.store.db() as db:
-            db.execute('UPDATE preparations SET accepted_by=? WHERE id=?', (accepted_by, row['id']))
+            # #1704: authority is the row's root; a row relabelled as not owner-accepted has none.
+            db.execute('UPDATE preparations SET accepted_by=?, root_id=CASE WHEN ? THEN root_id END WHERE id=?',
+                       (accepted_by, accepted_by in prep.OWNER_ACCEPTED, row['id']))
     return c.preps.get(row['id'])
 
 

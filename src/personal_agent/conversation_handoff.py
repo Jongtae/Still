@@ -685,6 +685,23 @@ OWNER_STATED_MEMORY_PROPOSITION = prompt('owner_stated_memory')
 #: #619: the owner's own typed message asks for exactly this settings change.
 SETTINGS_REQUEST_PROPOSITION = prompt('settings_request')
 PREPARATION_REQUEST_PROPOSITION = prompt('preparation_request')
+#: #1678: do the proposed runs carry out the action the owner's latest message commanded?
+COMMANDED_ACTION_PROPOSITION = prompt('commanded_action')
+#: #1727: the same judgment's structured answer also says how long the owner's own words ask the action to
+#: continue; the command root's end is recorded from it (``commanded_end``), never from the AI's schedule.
+COMMANDED_ACTION_QUESTION = COMMANDED_ACTION_PROPOSITION + '\n\n' + prompt('commanded_action_end')
+COMMANDED_END_OWNER, COMMANDED_END_STOPPED, COMMANDED_END_NOT_STATED = 'owner_end', 'until_stopped', 'not_stated'
+COMMANDED_ACTION_SCHEMA = {
+    'type': 'object', 'additionalProperties': False,
+    'properties': {'commanded': {'type': 'boolean'},
+                   'end': {'type': 'string', 'enum': [COMMANDED_END_OWNER, COMMANDED_END_STOPPED, COMMANDED_END_NOT_STATED]},
+                   'until': {'type': 'string', 'maxLength': 40}},
+    'required': ['commanded', 'end', 'until']}
+
+
+def _commanded_shape(data):
+    return (isinstance(data.get('commanded'), bool) and data.get('end') in COMMANDED_ACTION_SCHEMA['properties']['end']['enum']
+            and isinstance(data.get('until'), str))
 #: SEC-ATTN-02 (#719): does one run of an owner-accepted watch need to reach the owner now?
 WATCH_NOTIFY_PROPOSITION = prompt('watch_notify')
 #: #798: a rule change on an entrusted line that touches a money-marked connection is made only on the
@@ -1358,6 +1375,21 @@ class ConversationJudgments:
         return Judgment(JUDGMENT_UNAVAILABLE if verdict == 'unknown' else verdict,
                         source=decision.confidence.provider or decision.outcome), decision
 
+    def replay_grade(self, request, earlier_answer, followup, new_answer, *, kept, work_id=None, cancelled=None):
+        """#1601: ``(judgment, decision)``: does a replay's new answer avoid the earlier shortfall
+        (``kept`` False) or serve the request at least as well as the earlier answer did (``kept`` True)?"""
+        from .owner_model import REPLAY_GRADE_CHARS, REPLAY_GRADE_PURPOSE, REPLAY_GRADE_QUESTION
+        # Redacted whole before it is cut, so a cut never splits a stored secret out of recognition.
+        cut = lambda text: self.redact(str(text or ''))[:REPLAY_GRADE_CHARS]
+        context = self._context(REPLAY_GRADE_PURPOSE, {
+            'request': cut(request), 'earlier_answer': cut(earlier_answer), 'owner_followup': cut(followup),
+            'new_answer': cut(new_answer), 'check': 'serve' if kept else 'avoid'},
+            work_id=work_id, uncut=('request', 'earlier_answer', 'owner_followup', 'new_answer'), cancelled=cancelled)
+        decision = self.engine.judge(context, REPLAY_GRADE_QUESTION)
+        verdict = self.policy.binary(decision)
+        return Judgment(JUDGMENT_UNAVAILABLE if verdict == 'unknown' else verdict,
+                        source=decision.confidence.provider or decision.outcome), decision
+
     def explicit_memory_fact(self, utterance, memory_key, content, work_id=None, cancelled=None):
         """``(judgment, decision)``: does ``utterance`` itself ask to keep, or assert, this one
         proposed fact (#597, #805 review)?
@@ -1410,6 +1442,40 @@ class ConversationJudgments:
         decision = self.engine.judge(context, PREPARATION_REQUEST_PROPOSITION)
         verdict = self.policy.binary(decision)
         return Judgment(JUDGMENT_UNAVAILABLE if verdict == 'unknown' else verdict,
+                        source=decision.confidence.provider or decision.outcome)
+
+    def commanded_action_run(self, utterance, proposal, conversation='', clock=''):
+        """Do ``proposal``'s runs carry out the action ``utterance`` commands (#1678), and until when (#1727)?
+
+        The same inputs as ``explicit_preparation_request``, plus ``clock`` (the owner's local time and zone, so
+        an end the owner states can be written as a date-time).  One structured call answers the action and the
+        end the owner's own words ask for.  ``value`` is ``{'end': ..., 'until': ...}`` as answered: what is
+        recorded from it is the caller's deterministic reading (``commanded_end``).  An engine that cannot answer
+        a structured question is asked the bare action instead, and its yes carries no stated end (``value`` is
+        None), which the caller reads as the conservative end.
+        """
+        from .decision import STRUCTURED_UNSUPPORTED
+        facts = {'owner_message': utterance, 'recent_conversation': conversation or 'none',
+                 'proposed_preparation': proposal, 'owner_clock': clock or 'unknown'}
+        uncut = ('owner_message', 'recent_conversation', 'proposed_preparation')
+        method = getattr(self.engine, 'structured', None)
+        decision = None
+        if method is not None:
+            decision = method(self._context('commanded-action-run', facts, uncut=uncut),
+                              COMMANDED_ACTION_QUESTION, COMMANDED_ACTION_SCHEMA, _commanded_shape)
+        if decision is None or (not decision.decided and decision.confidence.engine == STRUCTURED_UNSUPPORTED
+                                and decision.confidence.failure in (None, '')):
+            facts.pop('owner_clock')
+            decision = self.engine.judge(self._context('commanded-action-run', facts, uncut=uncut),
+                                         COMMANDED_ACTION_PROPOSITION)
+            verdict = self.policy.binary(decision)
+            return Judgment(JUDGMENT_UNAVAILABLE if verdict == 'unknown' else verdict,
+                            source=decision.confidence.provider or decision.outcome)
+        data = self.policy.structured(decision)
+        if data is None or not _commanded_shape(data):
+            return Judgment(JUDGMENT_UNAVAILABLE, source=decision.confidence.provider or decision.outcome)
+        return Judgment(JUDGMENT_YES if data['commanded'] else JUDGMENT_NO,
+                        value={'end': data['end'], 'until': data['until']} if data['commanded'] else None,
                         source=decision.confidence.provider or decision.outcome)
 
     def explicit_settings_request(self, utterance, change, conversation='', work_id=None):

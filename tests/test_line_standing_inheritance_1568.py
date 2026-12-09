@@ -1,6 +1,9 @@
 """#1568 (owner decision 2026-12-07, C17 amendment): work the owner's AI sets up in the owner's own conversation
 for an entrusted line inherits the standing of a current row of that line the owner accepted, only while it stands.
 
+#1704: the inheritance is now the row pointing at that row's owner root (``root_id``); it keeps the AI's own
+label (``owner-work``) instead of ``line-inherit``.  Cancelling the accepted row revokes the root, as before.
+
 Real SQLite, scheduler and payment gate (as ``test_correction_keeps_standing_1234``); only the judgment is a fixture.
 """
 from personal_agent import preparations as prep
@@ -23,7 +26,7 @@ def test_a_line_addition_inherits_the_owner_accepted_rows_standing(case):
     line = open_line(c)
     parent = accepted_row(c, prep.ACCEPTED_OWNER_REQUEST, line=line)
     child = watch(c, line)
-    assert (child['accepted_by'], child['accepted_from']) == (prep.ACCEPTED_LINE_INHERIT, parent['id'])
+    assert (child['accepted_by'], child['root_id']) == (prep.ACCEPTED_OWNER_WORK, parent['root_id'])
     switch(c, True)
     assert c.service.row_standing_refusal(child) is None
     run = run_of(c, child)
@@ -50,8 +53,8 @@ def test_no_inheritance_without_an_owner_accepted_row_or_outside_a_line(case):
     judged(c)
     line = open_line(c)
     accepted_row(c, prep.ACCEPTED_OWNER_WORK, line=line)  # only the AI's own row on the line
-    assert watch(c, line)['accepted_by'] == prep.ACCEPTED_OWNER_WORK
-    assert watch(c, 'none', goal='Report prices every ten minutes.', key='outside')['accepted_by'] == prep.ACCEPTED_OWNER_WORK
+    assert watch(c, line)['root_id'] is None
+    assert watch(c, 'none', goal='Report prices every ten minutes.', key='outside')['root_id'] is None
 
 
 def test_an_inherited_row_does_not_pass_its_standing_on(case):
@@ -63,8 +66,8 @@ def test_an_inherited_row_does_not_pass_its_standing_on(case):
     c.service.cancel_preparation(parent['id'])  # only the inherited row is left on the line
     grandchild = watch(c, line, goal='Report the line every ten minutes.', key='another')
     assert grandchild['id'] != child['id']
-    assert grandchild['accepted_by'] == prep.ACCEPTED_OWNER_WORK
-    assert child['accepted_by'] == prep.ACCEPTED_LINE_INHERIT
+    assert grandchild['accepted_by'] == prep.ACCEPTED_OWNER_WORK and grandchild['root_id'] is None
+    assert child['root_id'] == parent['root_id']
 
 
 def test_a_piece_of_an_inherited_row_ends_with_the_owner_accepted_row(case):
@@ -78,7 +81,7 @@ def test_a_piece_of_an_inherited_row_ends_with_the_owner_accepted_row(case):
     c.clock[0] = child['due_at']
     assert c.preps.start(child, channel='web', chat_id=None, now=c.clock[0])
     piece = start_piece(c, c.preps.get(child['id']))
-    assert (piece['accepted_by'], piece['accepted_from']) == (prep.ACCEPTED_LINE_INHERIT, parent['id'])
+    assert (piece['accepted_by'], piece['root_id']) == (prep.ACCEPTED_LINE_PIECE_OWNER, parent['root_id'])
     assert c.service.row_standing_refusal(c.preps.get(piece['id'])) is None
     c.service.cancel_preparation(parent['id'])
     assert c.service.row_standing_refusal(c.preps.get(piece['id'])) == 'payment_autonomy.standing_required'
@@ -97,4 +100,4 @@ def test_a_parent_that_cannot_cover_the_schedule_leaves_an_older_one_to_try(case
         db.execute('UPDATE preparations SET standing_end=?, updated_at=updated_at+10 WHERE id=?', (c.clock[0] + 30, narrow['id']))
         db.execute('UPDATE preparations SET standing_end=NULL WHERE id=?', (wide['id'],))
     child = watch(c, line)
-    assert (child['accepted_by'], child['accepted_from']) == (prep.ACCEPTED_LINE_INHERIT, wide['id'])
+    assert (child['accepted_by'], child['root_id']) == (prep.ACCEPTED_OWNER_WORK, wide['root_id'])
