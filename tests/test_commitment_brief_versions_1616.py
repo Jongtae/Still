@@ -82,6 +82,24 @@ def test_undo_restores_the_previous_brief_exactly_and_redo_swaps_back(case):
     assert stored[3]['digest'] == stored[1]['digest']
 
 
+
+def test_the_owners_restore_undoes_the_revision_before_an_older_self_change(case):
+    """Codex P1 on #1739: the earlier row also carries an undoable self-change receipt of its own run; the
+    owner's ordinary restore still brings it back in place of its revision (as the preview says), and does not
+    revert that older self-change beside the still-active successor."""
+    c = case
+    line, first = commanded_line(c)
+    receipt = {'operations': ['goal'], 'run_key': 'earlier-run', 'before': {'goal_text': 'A goal from before the run'},
+               'after': {'goal_text': first['goal_text']}}
+    with c.store.db() as db:
+        db.execute('UPDATE preparations SET self_change=? WHERE id=?', (json.dumps(receipt), first['id']))
+    _result, second = revise(c, line, 'revise')
+    assert prep.Preparations.self_undoable(c.preps.get(first['id']), 'goal')   # the receipt still matches
+    undone = c.preps.restore(first['id'])
+    assert undone['revision_undone']['preparation_id'] == second['id']
+    assert [row['id'] for row in active(c, line)] == [first['id']]
+    assert c.preps.get(first['id'])['goal_text'] == first['goal_text']
+
 def test_a_version_bump_and_its_undo_never_change_root_standing_or_payment(case):
     c = case
     line, first = commanded_line(c)

@@ -3233,6 +3233,12 @@ class Preparations:
             if self_change_run_key is not None and (not row or
                     json.loads(row['self_change'] or '{}').get('run_key') != self_change_run_key):
                 raise PreparationRefusal('self_change_refused')
+            if row and row['state'] == STATE_CANCELLED and self_change_run_key is None:
+                # #1616 (Codex P1 on #1739): a row a revision replaced comes back in place of the row that revised
+                # it, before any older self-change receipt of its own (only a receipt-bound undo reverts that).
+                successor = self.revision_successor(db, row)
+                if successor is not None:
+                    return self._undo_revision(db, dict(row), successor, cancelled_at)
             if row and (cancelled_at is None or row['updated_at'] == cancelled_at) and any(
                     self.self_undoable(dict(row), operation) for operation in SELF_CHANGE_OPERATIONS):
                 undone = self._undo_self_change(db, row)
@@ -3247,11 +3253,6 @@ class Preparations:
                 return undone
             if self_change_run_key is not None:
                 raise PreparationRefusal('self_change_refused')
-            if row and row['state'] == STATE_CANCELLED:
-                # #1616: a row a revision replaced comes back in place of the row that revised it.
-                successor = self.revision_successor(db, row)
-                if successor is not None:
-                    return self._undo_revision(db, dict(row), successor, cancelled_at)
         return self._resume(preparation_id, STATE_CANCELLED, cancelled_at=cancelled_at)
 
     def _resume(self, preparation_id, state, *, cancelled_at=None, db=None):
