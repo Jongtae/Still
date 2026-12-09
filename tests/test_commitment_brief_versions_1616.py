@@ -255,3 +255,21 @@ def test_a_stated_promise_starts_from_its_own_row(case):
     terms = prep.stored_window_terms(stated)
     assert terms['report_times'] == [past] and 'promises_from' not in terms
     assert prep.window_report_reason({**stated, 'due_at': c.clock[0] + 60}, c.clock[0] + 60) is None
+
+
+def test_a_clock_time_promise_carries_when_the_interval_cannot(case):
+    """Codex P2 on #1739: an hourly report plus an evening report, revised to a cadence the hourly interval does
+    not fit, keeps the evening report (with its boundary); only the interval that cannot carry is dropped."""
+    c = case
+    line, first = commanded_line(c)
+    evening = local_time(c, first, 4 * 3600)
+    _result, promised = revise(c, line, 'promise', delivery='when_needed', report_times=evening, report_every_minutes='60')
+    c.clock[0] += 600
+    result, revised = follow(c, owner(c, 'Poll every seven minutes', 'cadence'), line, delivery='when_needed',
+                             goal='Check the position every seven minutes', every_minutes='7', replaces=promised['id'])
+    terms = prep.stored_window_terms(revised)
+    assert terms['report_times'] == [evening] and 'report_seconds' not in terms and 'report_from' not in terms
+    assert terms['promises_from'] == promised['created_at'] and result['replaced']['carried_report_promises'] == {
+        'report_times': [evening]}
+    owed = c.clock[0] + 4 * 3600
+    assert prep.window_report_reason({**revised, 'due_at': owed}, owed) == prep.REASON_PROMISED_REPORT
