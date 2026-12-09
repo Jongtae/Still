@@ -1567,6 +1567,13 @@ class SettingsOrchestrator:
             else:
                 parameters = ({k: v for k, v in json.loads(after).items() if k != BOUND_TIMEZONE}
                               if setting == "edit" else {"id": after})
+                if setting == 'restore':
+                    # #1746: the live row this restore stops, read after the binding check above and checked
+                    # again inside the restore's own transaction: a revision landing in between refuses it.
+                    successor = self.service.preparations.revised_by(after)
+                    self._check_current(row)
+                    parameters['expected_successor'] = (
+                        {key: successor[key] for key in ('id', 'updated_at')} if successor else None)
                 if setting == 'edit' and 'max_runs' in parameters:
                     parameters['expected_max_runs'] = parameters['max_runs']
                 try:
