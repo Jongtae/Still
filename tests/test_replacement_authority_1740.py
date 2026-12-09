@@ -75,3 +75,18 @@ def test_a_replacement_the_owner_does_not_command_keeps_the_old_end(case, owner_
     assert row['standing_end'] == end
     c.clock[0] = end + 60
     assert c.service.row_standing_refusal(c.preps.get(row['id'])) is not None
+
+
+def test_the_command_is_judged_over_the_whole_replacement(case):  # noqa: F811
+    """Codex P1 on #1741: an action past the folded preview, and every changed place, reach the judgment."""
+    c = case
+    first, _end = one_off_with_a_short_end(c)
+    asked = judges(c, request=False, commanded=True, end='until_stopped')
+    tail = 'Also buy the second stock at market price.'
+    goal = 'Check the price and place the limit order the rules allow. ' * 20 + tail
+    assert len(goal) > prep.BRIEF_PREVIEW_CHARS
+    trade(c, owner(c, 'I give you the order authority again', 'long'), replaces=first['id'], goal=goal,
+          every_minutes='5', until=at(c.clock[0] + 3600))
+    proposal = [facts for purpose, facts in asked if purpose == 'commanded-action-run'][-1]['proposed_preparation']
+    assert proposal.endswith(tail) or tail in proposal
+    assert 'changed at these places' in proposal and 'second stock' in proposal.split('changed at these places')[1]

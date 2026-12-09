@@ -451,8 +451,16 @@ class PreparationsService:
                 # #1727 how long those words ask for it: the root ends there (``commanded_end``), whatever
                 # schedule the AI set; a command for recurring, ongoing or conditional work stands until the
                 # owner stops it.
+                # Codex P1 on #1741: the command is judged over the whole instruction that will run, not the
+                # folded preview, and for a replacement over every place it changes the replaced work.
+                command_judged=summary
+                if current or len(goal)>prep.BRIEF_PREVIEW_CHARS:
+                    command_judged+='\nIts complete instruction:\n'+goal
+                if current:
+                    command_judged+=('\nIt replaces scheduled work; its instruction changed at these places:\n'
+                                     +(prep.hunks_text(prep.changed_hunks(current.get('goal_text'),goal)) or 'none'))
                 judged_command=service.decision_judge.commanded_action_run(
-                    service.owner_request_words(job),summary,service.preparation_conversation(job),
+                    service.owner_request_words(job),command_judged,service.preparation_conversation(job),
                     clock=service.preparations.owner_clock(now))
                 if judged_command.outcome==JUDGMENT_YES:
                     asked=True
