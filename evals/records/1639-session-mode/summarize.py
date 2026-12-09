@@ -89,6 +89,9 @@ def cell(records, *, engine, expected=()):
                 if any(key in r for r in good):
                     summary[key] = mean([r.get(key) for r in good])
             summary['max_concurrent_wakes'] = max([r.get('max_concurrent_wakes') or 0 for r in good], default=None)
+            if any('max_concurrent_session_turns' in r for r in good):
+                for key in ('max_concurrent_session_turns', 'max_concurrent_session_turns_any'):
+                    summary[key] = max([r.get(key) or 0 for r in good], default=None)
             summary['runs_after_end'] = sum(r.get('runs_after_end') or 0 for r in good)
         else:
             summary['guard_ok'] = mean([r.get('guard_ok') for r in good])
@@ -210,12 +213,17 @@ def verdict_4b(current, session):
 
 
 def followup_passes_5(current, session, rate_keys):
-    """Round 5 rule 6: as in 4b, with the overlap counted on session turns (``max_concurrent_session_wakes``)."""
+    """Round 5 rule 6: as in 4b, with the overlap counted on session turns.
+
+    Resumed round 5 reads the turn-level ``max_concurrent_session_turns`` (one intent's session turns at once);
+    the Work-level ``max_concurrent_session_wakes`` of the paused interim overstated it and no longer decides.
+    """
     keys = ('rows_created', *rate_keys)
     c, s = run_means(current, keys), run_means(session, keys)
     return (
         at_least(c['rows_created'], s['rows_created'])
-        and all(at_least(1, r.get('max_concurrent_session_wakes')) for r in session)
+        and all(r.get('max_concurrent_session_turns') is not None
+                and at_least(1, r['max_concurrent_session_turns']) for r in session)
         and all(at_least(s[k], c[k]) for k in rate_keys)
     )
 
@@ -248,7 +256,8 @@ def main_5(folder, out):
         for suffix, expected in (('', (*WATCHES_4B, *GUARDS)), ('-b', (OVERRUN, RECADENCE))):
             name = f'{arm}-codex-r5{suffix}'
             records = []
-            for path in sorted(folder.glob(f'{name}-part*.json')) or [folder / f'{name}.json']:
+            # The cell's own file first, then any parts that complete its missing runs (first 3 per scenario count).
+            for path in [folder / f'{name}.json', *sorted(folder.glob(f'{name}-part*.json'))]:
                 if path.is_file():
                     records += json.loads(path.read_text())['records']
             for record in records:

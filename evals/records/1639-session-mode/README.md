@@ -472,3 +472,28 @@ What the interim shows, without a verdict:
 
 To resume: after #1616/#1704 land, re-run both arms of round 5 in full on a commit that has them (the current arm
 changes with them, so these interim runs are not merged with later ones), with the turn-level overlap measure.
+
+## Round 5 resumed (pre-registration, 2026-12-09, written before any resumed run)
+
+Owner direction 2026-12-09: resume now that the duplicate-row fixes are on `main` (#1704 owner roots and reconcile,
+#1727, #1616 brief versions with promises carried; main `2a891b52`). The spike was merged with that main (no
+conflicts; the session arm keeps its in-place steer for a same-schedule change, and main's reconcile and
+replacement lineage now apply in **both** arms). The current arm therefore changed, so the paused interim runs above
+are **not** merged with the resumed runs and are not used for the verdict.
+
+**Unchanged:** the round 5 changes under test (A line/chain key, B one turn at a time, C a final answer on every
+turn), the seven scenarios, 3 new epochs per scenario per arm, Codex `gpt-6.2-sol` medium, CLI transport, fake
+Telegram, real clock, the decision rule 1-6, `summarize.py --round 5`, the cap of **350 Codex worker runs** for the
+round (expected about 300, as in 4b's 333), and a stop on any usage-limit message. Both arms run on the commit that
+records this section. Output goes to its own folder (`run-1639/r5-resumed`), apart from the interim files.
+
+**One measure changes, as the pause recorded:** rule 6's session-overlap limit reads the turn-level
+`max_concurrent_session_turns`, the most engine turns of **one intent's session** running at once. A turn spans its
+`subscription_engine` `running` event to the Work's next settled `subscription_engine` event, and is a session turn
+when the intent's `engine_session` `started` or `resumed` step is recorded inside it (`drive.session_turn_overlap`,
+unit test `tests/test_session_turn_overlap_1639.py`). The Work-level `max_concurrent_session_wakes` is still
+reported but no longer decides; it covers a Work's planning, evaluation and delivery outside the session lock.
+`max_concurrent_session_turns_any` (session turns of any intents at once) is reported, not deciding.
+
+**Fix in the summariser (no rule change):** `main_5` read only `-part` files when parts existed and skipped the
+cell's own file; it now reads the cell file first, then parts, and counts the first 3 completed runs per scenario.

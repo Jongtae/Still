@@ -3,7 +3,9 @@
 # $1 arm (current|session), $2 "" for the main cell or "-b" for the follow-up cell, $3 optional part name.
 # Writes $OUT/<arm>-codex-r5<suffix>[-<part>].json (counts only), .log, and a .done marker.
 WT=$(cd "$(dirname "$0")/../../.." && pwd)
-OUT=$HOME/.local/share/agentos-evals/run-1639
+# Resumed round 5 (2026-12-09, on main with #1704/#1616): its own folder, apart from the paused interim files.
+OUT=${OUT:-$HOME/.local/share/agentos-evals/run-1639/r5-resumed}
+mkdir -p "$OUT"
 PY=$HOME/.local/share/agentos-evals/venv/bin/python
 ARM=$1; SUFFIX=$2; PART=${3:+-$3}
 if [ "$SUFFIX" = "-b" ]; then SCEN=session-watch-overrun,session-watch-recadence

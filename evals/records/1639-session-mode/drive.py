@@ -210,6 +210,7 @@ def store_measures(data, t0, engine, stop_at=None):
     session_spans = sorted(span for span, j in zip(
         ((j['created'], max(j['created'], last_event.get(j['id']) or j['created'])) for j in wakes), wakes)
         if j['id'] in in_session)
+    turn_overlap = session_turn_overlap(events)
     uncached = sum(v['uncached'] for v in measured)
     total = sum(v['input_total'] for v in measured)
     return {
@@ -218,6 +219,10 @@ def store_measures(data, t0, engine, stop_at=None):
         'wake_starts': [round(start - t0, 1) for start, _ in spans],
         'max_concurrent_wakes': max_overlap(spans),
         'max_concurrent_session_wakes': max_overlap(session_spans),
+        # Round 5 resume: the turn-level measure rule 6 reads (one intent's session turns running at once).
+        'max_concurrent_session_turns': turn_overlap['per_intent'],
+        'max_concurrent_session_turns_any': turn_overlap['any'],
+        'session_turns': turn_overlap['turns'],
         'sessions_started': sessions.get('started', 0) - sessions.get('rotated', 0),
         'wakes': len(wakes),
         'wakes_with_usage': len(measured),
@@ -232,6 +237,49 @@ def store_measures(data, t0, engine, stop_at=None):
         'wake_turn_usage_raw': turn_usage,
         'runs_after_stop': (sum(1 for j in wakes if j['created'] >= t0 + stop_at + 30) if stop_at is not None else None),
     }
+
+
+SESSION_STEPS = ('started', 'resumed')
+
+
+def session_turn_overlap(events):
+    """Overlap of engine turns that ran in an intent's session, from the turn's own events (round 5 resume).
+
+    A Work's engine turn spans its ``subscription_engine`` ``running`` event to the next settled
+    ``subscription_engine`` event of the same Work.  The turn ran in the session when an ``engine_session``
+    ``started`` or ``resumed`` event of that Work falls inside the span (the step is recorded after the engine
+    process ends, before the turn settles); the event's ``intent`` names the session.  This replaces the Work-level
+    span (creation to last event), which also covers the Work's planning, evaluation and delivery outside the
+    session lock and so overstated overlap.  ``events`` are dicts with ``job_id``, ``tool``, ``status``,
+    ``detail`` (JSON text) and ``created``, in id order.  Returns the most session turns of one intent running at
+    once (``per_intent``), the most session turns of any intents at once (``any``), and the session turn count.
+    A turn still running when the store was read ends at the last event seen.
+    """
+    open_turns, turns = {}, []
+    last = max((e['created'] for e in events), default=0)
+    for event in events:
+        job = event['job_id']
+        if event['tool'] == 'subscription_engine':
+            if event['status'] == 'running':
+                if job in open_turns:  # a running event without a settled one: that turn ended unrecorded
+                    turns.append({**open_turns.pop(job), 'end': event['created']})
+                open_turns[job] = {'start': event['created'], 'intent': None}
+            elif job in open_turns:
+                turns.append({**open_turns.pop(job), 'end': event['created']})
+        elif event['tool'] == 'engine_session' and event['status'] in SESSION_STEPS and job in open_turns:
+            try:
+                detail = json.loads(event['detail'] or '{}')
+            except ValueError:
+                detail = {}
+            open_turns[job]['intent'] = str(detail.get('intent') or '?')
+    turns += [{**turn, 'end': last} for turn in open_turns.values()]
+    in_session = [t for t in turns if t['intent'] is not None]
+    by_intent = {}
+    for turn in in_session:
+        by_intent.setdefault(turn['intent'], []).append((turn['start'], max(turn['start'], turn['end'])))
+    return {'per_intent': max((max_overlap(spans) for spans in by_intent.values()), default=0),
+            'any': max_overlap([(t['start'], max(t['start'], t['end'])) for t in in_session]),
+            'turns': len(in_session)}
 
 
 def max_overlap(spans):
