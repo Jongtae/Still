@@ -284,7 +284,32 @@ COLUMN_MIGRATIONS = (('prepared_text', 'TEXT'),
                      # #1636: a quiet row's back-off (``backoff_state``): quiet streak, factor, slots left to skip.
                      ('quiet_backoff', 'TEXT'),
                      # #1704: the owner root this row's payment authority comes from (``owner_roots``), or NULL.
-                     ('root_id', 'TEXT'))
+                     ('root_id', 'TEXT'),
+                     # #1779: the timed cadence a window row keeps after its own run adds a first check.
+                     ('slot_seconds', 'INTEGER'))
+
+
+def check_slot_after(row, after):
+    """#1779: the first regular slot of a check row that keeps its timed runs strictly after ``after``."""
+    every, anchor = row['slot_seconds'], row['due_at']
+    return anchor + (math.floor((after - anchor) / every) + 1) * every
+
+
+def _migrate_check_slots(db):
+    """#1779: a row whose current receipt is a run's un-undone first check keeps the cadence it had."""
+    for record in db.execute('SELECT id,self_change FROM preparations WHERE check_spec IS NOT NULL '
+                             'AND slot_seconds IS NULL AND self_change IS NOT NULL AND self_change_undone=0 '
+                             'AND recurrence=? AND state IN (?,?,?,?)', (RECURRENCE_WINDOW, *ACTIVE_STATES)).fetchall():
+        try:
+            event = json.loads(record['self_change'])
+            before = event['before']
+        except (TypeError, ValueError, KeyError):
+            continue
+        operations = event.get('operations', [str(event.get('target', '')).split('.')[-1]])
+        every = before.get('every_seconds') if isinstance(before, dict) else None
+        if ('check' in operations and 'check_spec' in before and before['check_spec'] is None
+                and isinstance(every, int) and every > 0):
+            db.execute('UPDATE preparations SET slot_seconds=? WHERE id=?', (every, record['id']))
 
 
 def run_seconds():
@@ -310,6 +335,7 @@ def migrate(db):
     migrate_roots(db)
     _migrate_replaced_tops(db)
     _migrate_line_accounts(db)
+    _migrate_check_slots(db)
     # #701: a watch stored before ``until_at`` ran only strictly before ``window_end``; the same slots
     # are those up to one second before it, and its last slot gets a run's time after that.
     db.execute('UPDATE preparations SET until_at=window_end-1, window_end=window_end-1+? '
@@ -3118,7 +3144,8 @@ class Preparations:
                 if old_spec is None:
                     # The receipt keeps the slot cadence so an undo returns the row to its timed runs.
                     self._check_admission(db, updates['check_spec'], row['id'])
-                    updates['every_seconds'] = interval
+                    # #1779: the check works between the row's regular runs; it does not replace them.
+                    updates.update(every_seconds=interval, slot_seconds=row['every_seconds'])
                 elif ('every_seconds' in earlier.get('after', {}) and not row['self_change_undone']
                         and earlier.get('run_key') == job['request_key'].split('/', 1)[0]):
                     # A later check change in the same run keeps the merged receipt's cadence current.

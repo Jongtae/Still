@@ -1,0 +1,119 @@
+"""#1779: a check a run adds to its timed row works between the row's regular runs; it does not replace them.
+
+Evidence class: model-free, the real QuickStore, AgentService, code_run proof and condition-check
+scheduler with fixture processes (as ``test_run_adds_check_1259``).  No live model or API.
+"""
+import json
+
+from personal_agent import condition_checks as checks
+from personal_agent import preparations as prep
+from personal_agent.messages import msg
+from test_condition_check_replace_972 import edit, proof_in
+from test_condition_checks_972 import ARGS, case, current, finish, prepared, status, tick, wake_job  # noqa: F401 - fixture
+from test_run_adds_check_1259 import running, window_row
+
+CHECK = {**ARGS, 'every_seconds': 60}
+
+
+def handoff(c, work):
+    [event] = [event['trace'] for event in c.store.task_events(work['id']) if event['tool'] == prep.CHECK_EVENT_TOOL]
+    return event
+
+
+def checked_row(c):
+    """A 5-minute window row whose first run added a 1-minute check, settled."""
+    row, work = running(c, window_row(c, until=3600))
+    proof_in(c, work, CHECK)
+    assert edit(c, row, work, CHECK)['applied']
+    finish(c, row)
+    return row, work
+
+
+def quiet_until(c, row, offset):
+    """Quiet check runs every minute up to ``offset`` seconds after the row's first slot."""
+    while current(c, row)['check_next_at'] <= row['due_at'] + offset:
+        c.clock[0] = current(c, row)['check_next_at']
+        tick(c)
+        if current(c, row)['state'] == prep.STATE_RUNNING:
+            return True
+    return False
+
+
+def test_a_quiet_check_still_starts_the_rows_regular_run_at_its_slot(case):
+    c = case
+    row, first = checked_row(c)
+    assert current(c, row)['slot_seconds'] == 300
+    # Quiet runs before the next 5-minute slot do not wake the AI.
+    assert not quiet_until(c, row, 240)
+    assert status(c, row)['wakes'] == 0
+    # The run at or after the slot starts the row's regular run as a wake, with the regular-run note.
+    assert quiet_until(c, row, 360)
+    regular = wake_job(c, row)
+    assert regular['id'] != first['id'] and '~wake-' in regular['request_key']
+    trace = handoff(c, regular)
+    assert trace['kind'] == 'quiet'
+    assert trace['output'] == msg('checks.regular_run', minutes=5)
+    after = status(c, row)
+    # It is a run the row had already: the check's own wake allowance is untouched.
+    assert after['wakes'] == 0 and after['regular_runs'] == 1
+    assert after['slot_at'] == row['due_at'] + 600
+    # After the regular run settles, the check goes on and the next slot comes 5 minutes later.
+    finish(c, row)
+    assert current(c, row)['state'] == prep.STATE_SCHEDULED
+    assert not quiet_until(c, row, 540)
+    assert quiet_until(c, row, 660)
+    assert status(c, row)['regular_runs'] == 2
+
+
+def test_a_hit_counts_as_the_slots_run_and_moves_the_next_slot(case):
+    c = case
+    row, _ = checked_row(c)
+    c.clock[0] = current(c, row)['check_next_at']
+    tick(c)  # quiet: the next slot is recorded
+    c.clock[0] = row['due_at'] + 290
+    with c.store.db() as db:
+        db.execute('UPDATE preparations SET check_next_at=? WHERE id=?', (c.clock[0], row['id']))
+    tick(c, {'stdout': 'hit'})
+    woken = wake_job(c, row)
+    assert handoff(c, woken)['output'] == 'hit'
+    assert status(c, row)['wakes'] == 1 and status(c, row)['slot_at'] == row['due_at'] + 300
+    c.clock[0] = row['due_at'] + 295
+    finish(c, row)
+    # The slot that came while the woken run worked is taken by the next quiet run.
+    assert quiet_until(c, row, 420)
+    assert status(c, row).get('regular_runs') == 1
+
+
+def test_a_watch_set_up_with_its_check_has_no_regular_runs(case):
+    c = case
+    row = prepared(c, every=60, until=3600)
+    assert row['slot_seconds'] is None
+    for _ in range(12):
+        c.clock[0] = current(c, row)['check_next_at']
+        tick(c)
+    assert current(c, row)['state'] == prep.STATE_SCHEDULED
+    assert status(c, row)['wakes'] == 0 and 'slot_at' not in status(c, row)
+
+
+def test_an_undone_first_check_ends_the_regular_wakes_with_the_check(case):
+    c = case
+    row, _ = checked_row(c)
+    c.preps.restore(row['id'])
+    restored = current(c, row)
+    assert (restored['check_spec'], restored['slot_seconds'], restored['every_seconds']) == (None, None, 300)
+
+
+def test_a_stored_first_check_gets_its_cadence_back_from_its_receipt(case):
+    c = case
+    row, _ = checked_row(c)
+    with c.store.db() as db:
+        db.execute('UPDATE preparations SET slot_seconds=NULL WHERE id=?', (row['id'],))
+        prep.migrate(db)
+    assert current(c, row)['slot_seconds'] == 300
+    # An undone receipt or a watch stays without one.
+    watch = prepared(c, every=60, until=3600)
+    with c.store.db() as db:
+        db.execute('UPDATE preparations SET slot_seconds=NULL, self_change_undone=1 WHERE id=?', (row['id'],))
+        prep.migrate(db)
+    assert current(c, row)['slot_seconds'] is None and current(c, watch)['slot_seconds'] is None
+    assert checks.DAILY_WAKES  # the hit-wake cap is unchanged

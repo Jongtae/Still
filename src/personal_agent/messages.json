@@ -13666,6 +13666,12 @@
   "ja": "このリクエストは現在のチェック計画の範囲外です。",
   "zh": "此请求超出了当前检查计划的范围。"
  },
+ "checks.regular_run": {
+  "ko": "검사에는 새 결과가 없지만 이 작업의 {minutes}분 정기 회차 시각이에요. 목표대로 이번 회차를 진행하세요.",
+  "en": "The check found nothing new, but this work's regular {minutes}-minute run is due. Carry out this run as the goal says.",
+  "ja": "チェックに新しい結果はありませんが、この作業の{minutes}分ごとの定期実行の時刻です。目標どおりに今回の実行を進めてください。",
+  "zh": "检查没有新结果，但这项工作每{minutes}分钟一次的定期运行时间已到。请按目标完成本次运行。"
+ },
  "checks.plan_refresh": {
   "ko": "현재 검사 계획을 갱신해 주세요.",
   "en": "Update the check’s plan using update_check_state.",
