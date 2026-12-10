@@ -3,7 +3,7 @@
  "family": "SPAB-01",
  "premises": "declared",
  "evidence": "model-free fixture, scripted model",
- "head": "296839770b504b217ca95667925fba07a052966a",
+ "head": "a2ffa3b8ed17213a158988be3b1ffd25de96e88d",
  "scenarios": 3,
  "summary": {
   "dependent_told": 3,
