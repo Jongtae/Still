@@ -496,6 +496,53 @@ def test_an_unasked_follow_up_inherits_the_same_works_commanded_line_root_as_inl
     assert (follow_up[2] is not None) == (order == 'commanded_first')
 
 
+def test_a_follow_up_saved_under_an_older_line_root_takes_this_works_command_root_as_inline(cases):
+    """Codex P1 on #1778: the line already stands under an earlier Work's root, so both held rows provisionally inherit
+    it; inline, the follow-up inherits the newly commanded row's root and cutoff instead.  Settlement does the same."""
+    results = {}
+    for name, defer in (('inline', False), ('deferred', True)):
+        c = cases(name)
+        calls = []
+
+        def structured(context, _question, schema, calls=calls):
+            calls.append(context.purpose)
+            if context.purpose == ROWS:
+                rows = context.facts['scheduled_rows'].split('\n\n')
+                return StructuredDecision(OUTCOME_DECIDED, {'rows': [
+                    {'row': number, 'requested': False, 'line_today': False,
+                     **command_answer('buy' in text, 'owner_end', '2026-10-16T20:00')}
+                    for number, text in enumerate(rows, 1)]}, fixture_confidence())
+            if context.purpose == 'scheduling-authority':
+                text = context.facts['command_proposal']
+                fresh = 'earlier' not in context.facts['owner_message']
+                data = {'requested': False, 'line_today': False,
+                        **command_answer('buy' in text or not fresh, 'owner_end' if fresh else 'until_stopped',
+                                         '2026-10-16T20:00' if fresh else '')}
+                return StructuredDecision(OUTCOME_DECIDED, {key: data[key] for key in schema['properties']},
+                                          fixture_confidence())
+            return UNSUPPORTED
+        c.service.use_decision_engine(FixtureDecisionEngine(judge=lambda *_: None, structured=structured))
+        line_id = open_line(c)
+        earlier = owner(c, 'Trade on incoming reports until I stop you, as earlier agreed', 'earlier')
+        tool(c, earlier, defer=False)({**line_args(c, line_id), 'goal': 'Process the next report'})
+        job = owner(c, 'Buy on the reports until 8 pm on the 16th', 'now')
+        once = {key: value for key, value in line_args(c, line_id).items() if key not in ('every_minutes', 'until')}
+        schedule = tool(c, job, defer=defer)
+        rows = []
+        for goal in ('Process the next report and buy', 'Process the next report and summarise'):
+            c.clock[0] += 5  # a Work's saves happen at increasing times
+            rows.append(schedule({**once, 'goal': goal, 'replaces': 'none'})['preparation_id'])
+        if defer:
+            assert sorted(held(c, job['id'])) == sorted(rows)
+            c.clock[0] += 5
+            settle(c, job)
+        works = {earlier['id']: 'earlier', job['id']: 'now'}
+        results[name] = [(authority(c, {'id': item}), works.get(c.service.row_root(c.preps.get(item))['source_work']))
+                         for item in rows]
+    assert results['deferred'] == results['inline']
+    assert [work for _authority, work in results['inline']] == ['now', 'now']
+
+
 def test_a_retry_of_a_held_row_returns_it_without_judging(cases):
     c = cases('retry')
     calls = batch_engine(c, commanded=True)

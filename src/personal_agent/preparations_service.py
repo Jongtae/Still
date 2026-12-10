@@ -938,15 +938,20 @@ class PreparationsService:
         return 1
 
     def _inherit_settled(self, db, record):
-        """An unasked held row saved without a parent root takes its line's (``line_parent_root``); 1 if it did."""
-        facts=record['parsed']
+        """An unasked held line row takes its line's root again (``line_parent_root``), now that the rows of this Work
+        saved before it are settled; 1 if that changed it.
+
+        Codex P1 on #1778: also a row saved with a provisionally inherited root, since an asked row of this Work saved
+        before it may now carry the newer root (and cutoff) an inline save would have given it.  A row whose line has no
+        standing parent now keeps what it was saved with.
+        """
         row=db.execute('SELECT * FROM preparations WHERE id=?',(record['preparation_id'],)).fetchone()
         row=dict(row) if row is not None else None
-        if (row is None or not row.get('line_id') or facts.get('root_id') is not None
-                or row['accepted_by']!=prep.ACCEPTED_OWNER_WORK or not self._unchanged(db,row,record)):
+        if (row is None or not row.get('line_id') or row['accepted_by']!=prep.ACCEPTED_OWNER_WORK
+                or not self._unchanged(db,row,record)):
             return 0
         inherited=self.line_parent_root(db,row['line_id'],row['due_at'],saved_before=row['id'])
-        if not inherited:
+        if not inherited or inherited==(row.get('root_id'),row.get('standing_end')):
             return 0
         root,cap=inherited
         return db.execute('UPDATE preparations SET root_id=?,standing_end=?,updated_at=? WHERE id=? AND updated_at=? AND state=?',
