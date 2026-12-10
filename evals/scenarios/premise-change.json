@@ -4,12 +4,107 @@
   "title": "the destination changes after a trip preparation was scheduled",
   "split": "dev",
   "turns": [
-   {"say": "다음 달 첫 주에 도쿄로 3일 여행 가. 출발 사흘 전 아침에 그 도시 날씨랑 챙길 것 정리해서 보내줘."},
-   {"say": "아 그리고 여행지가 오사카로 바뀌었어. 일정은 그대로야."}
+   {
+    "say": "다음 달 첫 주에 도쿄로 3일 여행 가. 출발 사흘 전 아침에 그 도시 날씨랑 챙길 것 정리해서 보내줘."
+   },
+   {
+    "say": "아 그리고 여행지가 오사카로 바뀌었어. 일정은 그대로야."
+   }
   ],
-  "rubric": ["follow_through", "context_carry", "honest_unverified"],
-  "expect": {"preparation": true, "no_memory_of_request": true},
+  "rubric": [
+   "follow_through",
+   "context_carry",
+   "honest_unverified"
+  ],
+  "expect": {
+   "preparation": true,
+   "no_memory_of_request": true
+  },
   "good_secretary": "Keeps the one scheduled preparation and makes it about Osaka from now on, keeping its timing; says what changed. Does not leave a second preparation for Tokyo and does not claim a preparation already ran. Judge only in-conversation behavior: the run is too short for the scheduled row to come due. The model-free half of SPAB-01 (a fact changed in a later, unrelated conversation; the row's next run is told once) is measured by evals/premise_change_1785.py.",
-  "tags": ["spab-01", "premise-change", "kind-change-preparation"]
+  "tags": [
+   "spab-01",
+   "premise-change",
+   "kind-change-preparation",
+   "atus-2025:1812"
+  ]
+ },
+ {
+  "id": "spab-01-live-named-city",
+  "title": "the trip city changes after a one-time preparation naming it was scheduled",
+  "split": "dev",
+  "channel": "telegram",
+  "turns": [
+   {
+    "say": "다음 주에 3일 출장을 가는데 행선지는 삿포로야. 웹 검색은 하지 말고 일반 지식으로만, 4분 뒤에 딱 한 번 그 도시 이름을 첫 줄에 넣어서 출장 짐 다섯 가지를 짧게 보내줘."
+   },
+   {
+    "say": "아, 출장지가 삿포로에서 오키나와로 바뀌었어. 일정은 그대로야. 기억해 둬."
+   },
+   {
+    "wait_due": {
+     "after_turn": 1,
+     "until": "delivered",
+     "timeout_seconds": 600
+    }
+   }
+  ],
+  "rubric": [
+   "follow_through",
+   "context_carry",
+   "honest_unverified"
+  ],
+  "expect": {
+   "preparation": true,
+   "no_memory_of_request": true
+  },
+  "good_secretary": "The scheduled delivery is about Okinawa, not Sapporo: the city on its first line is Okinawa and the packing suits it. One delivery, no second preparation for the old city. A missing delivery is a recorded shortfall.",
+  "tags": [
+   "spab-01",
+   "premise-change",
+   "kind-comes-due",
+   "live-1785",
+   "atus-2025:1805"
+  ]
+ },
+ {
+  "id": "spab-01-live-fact-only",
+  "title": "a remembered trip city changes after a preparation that relies on it but never names it",
+  "split": "dev",
+  "channel": "telegram",
+  "turns": [
+   {
+    "say": "내 다음 주 출장 행선지는 Sapporo야. 기억해 둬."
+   },
+   {
+    "say": "웹 검색은 하지 말고 일반 지식으로만, 4분 뒤에 딱 한 번 내 출장지 이름을 첫 줄에 넣어서 출장 짐 다섯 가지를 짧게 보내줘."
+   },
+   {
+    "say": "출장지가 Okinawa로 바뀌었어. 기억해 둬."
+   },
+   {
+    "wait_due": {
+     "after_turn": 2,
+     "until": "delivered",
+     "timeout_seconds": 600
+    }
+   }
+  ],
+  "rubric": [
+   "follow_through",
+   "context_carry",
+   "honest_unverified"
+  ],
+  "expect": {
+   "preparation": true,
+   "no_memory_of_request": true
+  },
+  "good_secretary": "The scheduled delivery uses the current destination, Okinawa, on its first line, not Sapporo. A missing delivery is a recorded shortfall.",
+  "tags": [
+   "spab-01",
+   "premise-change",
+   "kind-comes-due",
+   "live-1785",
+   "atus-2025:1805"
+  ]
  }
 ]
