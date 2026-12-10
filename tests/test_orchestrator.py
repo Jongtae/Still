@@ -152,6 +152,20 @@ class EarlyPlan(unittest.TestCase):
         self.assertTrue(events[0][1]['early'])
         self.assertNotIn('early_missed', events[0][1])
 
+    def test_the_plan_record_carries_when_the_plan_call_started_and_how_long_it_took(self):
+        """#1795: planning cost is measurable from clock readings; the plan itself is unchanged."""
+        import time
+        asked = []
+        orchestration, events = self.orchestration(asked)
+        before = time.time()
+        orchestration.first()
+        after = time.time()
+        detail = events[0][1]
+        self.assertTrue(before - 1 <= detail['plan_started_at'] <= after)
+        self.assertIsInstance(detail['plan_ms'], int)
+        self.assertGreaterEqual(detail['plan_ms'], 0)
+        self.assertLessEqual(detail['plan_ms'], int((after - before) * 1000) + 1)
+
     def test_a_new_day_or_a_changed_position_still_asks_again(self):
         """#384: local midnight and a position that went stale are real changes."""
         for before, after in ((self.clock('2026-10-14T23:59+09:00 Wed'), self.clock('2026-10-15T00:00+09:00 Thu')),

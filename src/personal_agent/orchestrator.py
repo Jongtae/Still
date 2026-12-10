@@ -1255,6 +1255,8 @@ class Orchestration:
         self.sections = dict(sections or {})
         self.plan_profile = self.sections.get('profile') or ''
         self.plan_cause = ''
+        #: #1795: when the plan call itself started and how long it took, from clock readings only.
+        self.plan_timing = {}
         self.budget, self.record = budget, record or (lambda status, detail: None)
         self.state, self.work_id = state, work_id
         #: #1227: whether the Judgment AI check for the current Main AI is still running.
@@ -1602,6 +1604,7 @@ class Orchestration:
     def _ask(self, candidates):
         """``(data, failure)`` for one plan call over ``candidates``."""
         self.plan_cause = ''
+        self.plan_timing = {}
         checkpoint_judgment = getattr(self.judgments, 'checkpoint_judgment', None)
         if self.read_progress and checkpoint_judgment is not None:
             from .work_download import INPUT_CHANGED, checkpoint_note
@@ -1657,11 +1660,15 @@ class Orchestration:
             self.budget_stop = budget_stop_code(exc) or 'budget_unavailable'
             return None, FALLBACK_BUDGET
         self.context_sent = False
+        started = time.time()
         try:
             decision = method(context, self._question(), self._schema(candidates), plan_shape)
         except Exception as exc:
             self.plan_cause = f'exception:{type(exc).__name__}'
             return None, FALLBACK_UNAVAILABLE
+        finally:
+            # #1795: planning cost is measurable (#1788 had only the time after the call). No behavior change.
+            self.plan_timing = {'plan_started_at': int(started * 1000) / 1000, 'plan_ms': max(0, int((time.time() - started) * 1000))}
         # #258: a rejected/unsent context is not an information-use receipt.
         if decision.confidence.sent is not False:
             self.context_sent = True
@@ -1856,6 +1863,7 @@ class Orchestration:
     def _planned(self, attempt):
         self._span(attempt.number)
         self.record(PLANNED, {'attempt': attempt.number, 'worker': attempt.worker, 'model': attempt.model or None,
+                              **self.plan_timing,
                               'effort': getattr(attempt, 'effort', '') or None,
                               # #1261: whether this plan was asked while routing ran (first attempt only).
                               **({'early': True} if attempt.number == 1 and getattr(self, 'early_used', False) else {}),
@@ -1966,6 +1974,7 @@ class Orchestration:
         else:
             cause = ''
         self.record(FALLBACK, {'attempt': 1, 'worker': attempt.worker, 'code': failure, 'invalid': invalid or None,
+                               **self.plan_timing,
                                **({'cause': cause} if cause else {}),
                                **({'budget_code': code} if code else {}),
                                **({'early_missed': self.early_missed} if self.early_missed else {}),
