@@ -82,7 +82,7 @@ A reversal, if wanted, is a new effect under an owner root (#1787).
 ## Retention
 
 - Decision rows rotate as before: 100 per line, with pending-and-not-yet-due rows and dispatch bases kept (#1618, #1696). `validity_by` may name a rotated row; it is an id, not a reference that must resolve.
-- Labels hold Memory keys and row ids, never values. Values stay in Memory, so forgetting a fact removes its value everywhere. A premise whose old Memory row the owner forgot or deleted is not reported as stale and its value is never shown: forgetting does what the owner asked.
+- Labels hold Memory keys and row ids, never values. Values stay in Memory, so forgetting a fact removes its value everywhere. A premise the owner forgot makes the decision stale and is named by its key only, never its value, as in the #1785 note (#1797). A premise whose old Memory row was deleted is not reported.
 - `valid_while` and `review_when` are redacted for known secrets and limited to 300 characters each, like the other decision fields.
 
 ## C16 and authority

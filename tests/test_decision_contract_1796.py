@@ -75,13 +75,13 @@ class DecisionValidityTests(_Case):
         self.assertEqual(self.validity(decision, as_of=changed['created'] - 1e-3)['state'], ld.ACTIVE)
         self.assertEqual(self.validity(decision, as_of=changed['created'])['state'], ld.STALE)
 
-    def test_a_forgotten_or_deleted_premise_is_not_reported(self):
+    def test_a_forgotten_premise_is_named_by_key_and_a_deleted_one_is_not_reported(self):
         from personal_agent.owner_forget import OwnerForget
         forgotten = self.decide(premises=KEY)['decision']
         deleted = self.decide(premises=OTHER)['decision']
         OwnerForget(self.store).forget('local-owner', 'memory:' + self.trip['id'])
         OwnerForget(self.store).forget('local-owner', 'memory:' + self.home['id'], delete=True)
-        self.assertEqual(self.validity(forgotten)['state'], ld.ACTIVE)
+        self.assertEqual(self.validity(forgotten), {'state': ld.STALE, 'changed': [KEY]})
         self.assertEqual(self.validity(deleted)['state'], ld.ACTIVE)
 
     def test_a_settled_decision_is_not_listed_for_review_and_a_due_one_is_never_pushed_out(self):

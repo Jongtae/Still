@@ -116,13 +116,16 @@ def changed_keys(db, label, as_of):
     """#1796: the keys of ``label`` that no longer hold the same value as Still knew it ``as_of``.
 
     Point in time (bitemporal read): only Memory rows Still had by ``as_of`` count, so a back-test sees no later
-    knowledge. A restated equal value is no change, and a premise whose old row the owner forgot or deleted is
-    never reported (forgetting does what the owner asked).
+    knowledge. A restated equal value is no change. A premise the owner forgot is reported by key only, as in the
+    #1785 note (#1797); one whose old row was deleted is never reported. Only keys are returned, never values.
     """
     changed = []
     for key, old_id in (label or {}).items():
         old = db.execute('SELECT content_digest,state FROM memories WHERE id=? AND owner_key=?', (old_id, _owner_key())).fetchone()
-        if old is None or old['state'] == 'forgotten':
+        if old is None:
+            continue
+        if old['state'] == 'forgotten':  # #1797: the premise is named, its value never shown
+            changed.append(key)
             continue
         held = db.execute(
             "SELECT m.id,m.content_digest FROM memories m WHERE m.owner_key=? AND m.memory_key=? AND m.created<=? "
