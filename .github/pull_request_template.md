@@ -82,7 +82,7 @@ Explicitly distinguish design, schema/static validation, mock/fixture, local det
 
 ## Evidence and completion audit
 
-Map each acceptance criterion to merged artifacts, required CI, any risk-triggered review artifacts, and tracker/roadmap/ledger closeout. Do not treat a local test, signature, package manifest, closed issue, branch, or PR alone as completion.
+Map each acceptance criterion to merged artifacts, required CI, and any risk-triggered review artifacts. Do not mirror GitHub status into trackers, the roadmap or ledgers. Do not treat a local test, signature, package manifest, closed issue, branch, or PR alone as completion.
 
 ## Delegation
 

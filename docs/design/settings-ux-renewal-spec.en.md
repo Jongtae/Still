@@ -10,7 +10,7 @@
 
 **Outcome:** the owner can understand the current configuration, make the intended change, and return to work without reading execution internals or assembling the AI workflow.
 
-Adopt the [Presence contract](../presence-experience-contract.en.md), [product architecture](../personal-agentos-architecture.en.md) and [C16](../development-constitution.en.md#c16-ai-is-the-engine-agentos-orchestrates-it-does-not-implement-requests). The selected AI performs work; Judgment AI orchestrates worker/model choice and evaluates results; Still preserves owner state, authority, secrets, budgets and evidence. This specification removes presentation obstacles to using that arrangement. It adds no task-specific automation.
+Adopt the [Presence contract](../presence-experience-contract.en.md), [product architecture](../personal-agentos-architecture.en.md) and [C16](../development-constitution.en.md#c16-ai-is-the-engine-still-orchestrates-it-does-not-implement-requests). The selected AI performs work; Judgment AI orchestrates worker/model choice and evaluates results; Still preserves owner state, authority, secrets, budgets and evidence. This specification removes presentation obstacles to using that arrangement. It adds no task-specific automation.
 
 The owner-local web remains a management application. Preserve the current conversation channel, task history and exact retained-item links. The long-term personal secretary, memory, Attention and collaboration direction does not authorize new runtime features here. “Codex/Claude application quality” is the owner's reference for compactness and predictable interaction, not a claim of feature or accessibility parity.
 
