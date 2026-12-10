@@ -543,6 +543,76 @@ def test_a_follow_up_saved_under_an_older_line_root_takes_this_works_command_roo
     assert [work for _authority, work in results['inline']] == ['now', 'now']
 
 
+LONG_END, SHORT_END = '2026-10-18T20:00', '2026-10-16T20:00'
+
+
+def ended_command(text):
+    return command_answer('buy' in text, 'owner_end', LONG_END if 'long' in text else SHORT_END)
+
+
+def test_settlement_replays_the_save_order_for_line_inheritance(cases):
+    """Codex P1 on #1778: commanded A (long cutoff), unasked B, commanded C (short cutoff), unasked D on one line.
+    Inline, B inherits A's cutoff and D inherits C's; settlement in save order gives every row the same."""
+    goals = ('Process the next report and buy long', 'Process the next report and summarise',
+             'Process the next report and buy short', 'Process the next report and note')
+    results = {}
+    for name, defer in (('inline', False), ('deferred', True)):
+        c = cases(name)
+
+        def structured(context, _question, schema):
+            if context.purpose == ROWS:
+                rows = context.facts['scheduled_rows'].split('\n\n')
+                return StructuredDecision(OUTCOME_DECIDED, {'rows': [
+                    {'row': number, 'requested': False, 'line_today': False, **ended_command(text)}
+                    for number, text in enumerate(rows, 1)]}, fixture_confidence())
+            if context.purpose == 'scheduling-authority':
+                data = {'requested': False, 'line_today': False, **ended_command(context.facts['command_proposal'])}
+                return StructuredDecision(OUTCOME_DECIDED, {key: data[key] for key in schema['properties']},
+                                          fixture_confidence())
+            return UNSUPPORTED
+        c.service.use_decision_engine(FixtureDecisionEngine(judge=lambda *_: None, structured=structured))
+        line_id = open_line(c)
+        job = owner(c, 'Buy on the reports, the first until the 18th and the second until the 16th', name)
+        once = {key: value for key, value in line_args(c, line_id).items() if key not in ('every_minutes', 'until')}
+        schedule = tool(c, job, defer=defer)
+        rows = []
+        for goal in goals:
+            c.clock[0] += 5
+            rows.append(schedule({**once, 'goal': goal, 'replaces': 'none'})['preparation_id'])
+        if defer:
+            c.clock[0] += 5
+            settle(c, job)
+        results[name] = [authority(c, {'id': item}) for item in rows]
+    assert results['deferred'] == results['inline']
+    a, b, c_, d = results['inline']
+    assert b[1] == a[1] and d[1] == c_[1] and a[1] != c_[1]
+
+
+def test_a_held_row_never_inherits_from_a_row_saved_after_it(cases):
+    """A held unasked row, then a commanded row judged in its call (due soon, so rooted at once): inline the first
+    row had no parent when it was saved, so settlement gives it none either."""
+    results = {}
+    for name, defer in (('inline', False), ('deferred', True)):
+        c = cases(name)
+        inheritance_engine(c)
+        line_id = open_line(c)
+        job = owner(c, 'Trade on incoming reports until I stop you', name)
+        once = {key: value for key, value in line_args(c, line_id).items() if key not in ('every_minutes', 'until')}
+        schedule = tool(c, job, defer=defer)
+        follow_up = schedule({**once, 'goal': 'Process the next report and summarise', 'replaces': 'none'})
+        c.clock[0] += 5
+        # A watch from now through the follow-up's time, so it would be a standing parent if order were ignored.
+        soon = schedule({**line_args(c, line_id), 'goal': 'Process the next report and buy', 'replaces': 'none',
+                         'due': at(c.clock[0] + 60)})
+        assert 'authority' not in soon
+        if defer:
+            assert follow_up['authority'] == 'pending'
+            settle(c, job)
+        results[name] = authority(c, follow_up)
+    assert results['deferred'] == results['inline'] == (prep.ACCEPTED_OWNER_WORK, None, None,
+                                                       'payment_autonomy.changed')
+
+
 def test_a_retry_of_a_held_row_returns_it_without_judging(cases):
     c = cases('retry')
     calls = batch_engine(c, commanded=True)

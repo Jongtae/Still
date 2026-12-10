@@ -848,7 +848,7 @@ class PreparationsService:
         with self._settling:
             with service.store.db() as db:
                 records=[dict(item) for item in db.execute(
-                    f'SELECT * FROM {prep.PENDING_TABLE} WHERE work_id=? ORDER BY created,rowid',(work_id,))]
+                    f'SELECT * FROM {prep.PENDING_TABLE} WHERE work_id=? ORDER BY rowid',(work_id,))]
             if not records:
                 return 0
             judge=service.decision_judge
@@ -894,23 +894,26 @@ class PreparationsService:
             with service.store.db() as db:
                 db.execute('BEGIN IMMEDIATE')
                 service.store.require_read_checkpoint_writer(db)
-                unasked=[]
-                for record in records:
+                # One pass in save order (Codex P1s on #1778), as the inline saves ran: an asked row takes its authority,
+                # an unasked line row the root of its line's newest standing row saved before it (#1568), and each row
+                # settled gets a strictly later ``updated_at`` than the one before, so that newest-first order is the
+                # save order again.
+                stamp=service.preparations.clock()
+                for position,record in enumerate(records):
                     taken=db.execute(f'DELETE FROM {prep.PENDING_TABLE} WHERE preparation_id=? AND revision=? AND created=?',
                                      (record['preparation_id'],record['revision'],record['created'])).rowcount
+                    if not taken or 'parsed' not in record:
+                        continue
                     decision=decisions.get(record['preparation_id'])
-                    if taken and decision and decision['asked']:
-                        upgraded+=self._upgrade_settled(db,record,decision)
-                    elif taken and 'parsed' in record:
-                        unasked.append(record)
-                # Codex P2 on #1778: an unasked line row inherits the root of a row of its line that stood when it was
-                # saved (#1568), including a row of this Work settled just above, as at an inline save.
-                for record in unasked:
-                    upgraded+=self._inherit_settled(db,record)
+                    at=stamp+position*1e-6
+                    if decision and decision['asked']:
+                        upgraded+=self._upgrade_settled(db,record,decision,at)
+                    else:
+                        upgraded+=self._inherit_settled(db,record,at)
             LOG.info('scheduling authority settled work=%s rows=%s upgraded=%s',work_id,len(records),upgraded)
             return upgraded
 
-    def _upgrade_settled(self, db, record, decision):
+    def _upgrade_settled(self, db, record, decision, now):
         """Give one held row the authority its settlement decided, in the caller's transaction; 1 if it did."""
         from . import owner_roots
         service=self.service
@@ -920,7 +923,6 @@ class PreparationsService:
             # Changed, stopped, run or its line stopped since it was saved: it stays as saved, unasked.
             LOG.info('scheduling authority not applied row=%s (changed since saved)',record['preparation_id'])
             return 0
-        now=service.preparations.clock()
         settled={**row,'accepted_by':decision['accepted_by'],'standing_end':decision['standing_end'],'root_id':None}
         if decision['commanded']:
             root=owner_roots.command_root(db,now,work_id=record['work_id'],ends_at=decision['command_end'])
@@ -937,13 +939,14 @@ class PreparationsService:
             if job:self.today_notice(job,settled,db)
         return 1
 
-    def _inherit_settled(self, db, record):
+    def _inherit_settled(self, db, record, now):
         """An unasked held line row takes its line's root again (``line_parent_root``), now that the rows of this Work
         saved before it are settled; 1 if that changed it.
 
         Codex P1 on #1778: also a row saved with a provisionally inherited root, since an asked row of this Work saved
         before it may now carry the newer root (and cutoff) an inline save would have given it.  A row whose line has no
-        standing parent now keeps what it was saved with.
+        standing parent now keeps what it was saved with.  An unchanged row is still stamped ``now``, keeping its place
+        in the save order for the rows after it.
         """
         row=db.execute('SELECT * FROM preparations WHERE id=?',(record['preparation_id'],)).fetchone()
         row=dict(row) if row is not None else None
@@ -951,12 +954,11 @@ class PreparationsService:
                 or not self._unchanged(db,row,record)):
             return 0
         inherited=self.line_parent_root(db,row['line_id'],row['due_at'],saved_before=row['id'])
-        if not inherited or inherited==(row.get('root_id'),row.get('standing_end')):
-            return 0
-        root,cap=inherited
-        return db.execute('UPDATE preparations SET root_id=?,standing_end=?,updated_at=? WHERE id=? AND updated_at=? AND state=?',
-                          (root,cap,self.service.preparations.clock(),row['id'],record['revision'],
-                           prep.STATE_SCHEDULED)).rowcount
+        changed=bool(inherited) and inherited!=(row.get('root_id'),row.get('standing_end'))
+        root,cap=inherited if changed else (row.get('root_id'),row.get('standing_end'))
+        updated=db.execute('UPDATE preparations SET root_id=?,standing_end=?,updated_at=? WHERE id=? AND updated_at=? AND state=?',
+                           (root,cap,now,row['id'],record['revision'],prep.STATE_SCHEDULED)).rowcount
+        return int(bool(updated and changed))
 
     @staticmethod
     def _unchanged(db, row, record):
