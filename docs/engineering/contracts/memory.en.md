@@ -35,6 +35,17 @@ A proposed `valid_until` is the last day the fact holds. After that day the row 
 
 Forgetting and deletion are different. Under #367, `forget` invalidates use and retains an undoable record; it is not automatically purged after seven days. `delete` erases the item according to its supported scope. Transcript targets can be named as `message:<id>`. A later current version must not be overwritten by undoing an older change. These local operations do not establish removal from a remote service or every backup.
 
+### Premise changes reach dependent work (#1785)
+
+Adopted 2026-12-10 (owner decision D6 on [#1799](https://github.com/Jongtae/Still/issues/1799); shipped by PR #1792; design and reuse review in [premise-change-1785](../../design/premise-change-1785.en.md)).
+
+- **Link.** When a scheduled row is created, the Memory keys its setting-up Work carried (`turn_provenance` profile keys) are stored with the exact Memory row ids current then, as one `premise_link` tool event. It holds keys and ids, never values. Lesson keys are not premises.
+- **Scope.** A row on an entrusted line shares the line's scope; any other row is its own scope.
+- **Check at each run.** A key whose current Memory row differs from the linked one is stale. The run's brief gets a short note: key, old → new (or "no value holds now"), when Still learned the change, and that its time in the world is unknown. An equal content digest is no change. A deleted old row is never shown; a forgotten one is named without its value. Known secrets are redacted.
+- **Told once.** The run records what it was told, and the link counts only after that run delivers a result. The same change is not told again in the row or line. An undo before the run is no change.
+- **No writes beyond the link.** Rows, schedules, owner roots, approvals, payment state and recorded effects are never changed. The owner's AI decides on the next run whether the change matters (C16). Stale keys appear under Memory in the information-use audit.
+- **Limits.** A premise is a fact the setting-up Work *carried*, not one it declared it relied on, so it can over-tell. Rows created before #1792 have no link. Declared premises were added by the decision contract ([#1796](https://github.com/Jongtae/Still/issues/1796), PR #1802, merged 2026-12-10, [design note](../../design/decision-contract-1796.en.md)); that behavior is not yet described in a canonical contract and waits for an owner decision.
+
 The seven-day lifetime of a memory-notice button is **not** the lifetime of every forget receipt. The old #19 statement that a forgotten working-note version is purged after seven days was superseded by #367; the [current owner-model code](../../../src/personal_agent/owner_model.py) explicitly records that distinction.
 
 ## 4. Foreground notice and exact undo
@@ -153,5 +164,6 @@ The [published experiments](../../research/memory-and-dream-experiments-2026-10-
 | #998, #19 | Section 7: self-review, one working-notes document and migration |
 | #402, #416, #420, #422, #423–#426, #429, #442, #493/#495, #496 | Section 8: two passes, sources, consolidation, daily record, lessons and the disclosed discrepancies |
 | #862 | Section 9: bounded recall and attributable use |
+| #1785 | Section 3: premise changes reach dependent work |
 
 The original amendment text remains at the pinned source revision; it is not copied into a second living contract. Secrets, third-party authority, payment rules, Work outcomes and the original experiment evidence are not widened by this consolidation.

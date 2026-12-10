@@ -12,7 +12,7 @@
 > - PR #1789(#1788 기준선)도 병합되었다.
 > - #1785 기준선의 저장소 기록은 0/3이다(`evals/records/1785-premise-change/README.md`). 8절의 0/2는 전달받은 값이었다.
 > - CC-D07: 철회된 맥락은 이후 dispatch에서도 거절된다(`current_context.py` `withdrawn_strings`, `agent_runtime.py` `withdrawn_context`). 2절 Belief State 행의 "클레임 무효화까지"는 Memory·예약·라인에 닿지 않는다는 뜻으로만 맞다.
-> - 후속: SPAB 하네스 #1795, 결정 계약 #1796(소유자 결정 D7에 따라 #1795 측정 전까지 연구 단계).
+> - 후속: SPAB 하네스 #1795. 결정 계약 #1796은 PR #1802로 같은 날 병합되었다(설계 노트만 있고 기준 계약 문서는 아직 없음, 소유자 결정 대기).
 
 ## 1. 연구 가설
 
