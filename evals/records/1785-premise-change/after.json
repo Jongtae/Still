@@ -2,7 +2,7 @@
  "issue": 1785,
  "family": "SPAB-01",
  "evidence": "model-free fixture, scripted model",
- "head": "7808e5d1eff1f734154c2d08b98476e1c778be60",
+ "head": "ec6513f7d29a3b8d8ffa08b97c4f0af22d429732",
  "scenarios": 3,
  "summary": {
   "dependent_told": 3,

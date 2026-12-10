@@ -28,11 +28,14 @@ class PremiseChangeTests(_Case):
             kind='prepare', goal=goal, due_at=self.now + 60, timezone='Asia/Seoul', recurrence='daily', channel='web',
             created_from=work, state=prep.STATE_SCHEDULED, accepted_by=prep.ACCEPTED_OWNER_REQUEST, line_id=line_id)
 
-    def run_input(self, row):
-        """The worker request of ``row``'s next run."""
+    def run_input(self, row, status='succeeded'):
+        """The worker request of ``row``'s next run, which then ends with ``status``."""
         self.now += 60
         job = self.store.enqueue(row['goal_text'], prep.request_key(row['id'], self.now))
-        return self.service.preparation_history(self.store.job(job))[-1]['content']
+        content = self.service.preparation_history(self.store.job(job))[-1]['content']
+        with self.store.db() as db:
+            db.execute('UPDATE jobs SET status=? WHERE id=?', (status, job))
+        return content
 
     def test_exactly_the_dependent_row_is_told_once_with_old_new_and_when(self):
         self.store.save_memory(KEY, '다음 달 도쿄 3일 여행')
@@ -122,3 +125,36 @@ class PremiseChangeTests(_Case):
         self.assertEqual(set(json.loads(detail)['evidence']['premises']), {KEY})
         self.store.save_memory(KEY, '오사카')
         self.assertIn(LEAD, self.run_input(dependent))
+
+    def test_a_run_that_did_not_deliver_does_not_use_up_the_note(self):
+        self.store.save_memory(KEY, '도쿄')
+        dependent = self.row(self.work([KEY]), '여행 준비')
+        self.store.save_memory(KEY, '오사카')
+        self.assertIn(LEAD, self.run_input(dependent, status='failed'))
+        self.assertIn(LEAD, self.run_input(dependent, status='cancelled'))
+        self.assertIn(LEAD, self.run_input(dependent))
+        self.assertNotIn(LEAD, self.run_input(dependent))
+
+    def test_a_secret_past_the_clip_is_redacted_before_the_cut(self):
+        self.store.save_memory(KEY, '가' * 190 + ' ' + SECRET)
+        dependent = self.row(self.work([KEY]), '여행 준비')
+        self.store.save_memory(KEY, '오사카')
+        text = self.run_input(dependent)
+        self.assertIn(LEAD, text)
+        self.assertNotIn(SECRET[:8], text)
+
+    def test_a_deleted_finished_row_keeps_the_line_told_once(self):
+        self.store.save_memory(KEY, '도쿄')
+        opener = self.work([KEY])
+        line = self.service.lines.open(opener, task='여행 준비를 맡아 하기', report_promise='정리해 알려 드려요')
+        first = self.row(opener, '여행 준비 점검', line_id=line['line_id'])
+        self.store.save_memory(KEY, '오사카')
+        self.assertIn(LEAD, self.run_input(first))
+        with self.store.db() as db:
+            db.execute('UPDATE preparations SET state=? WHERE id=?', (prep.STATE_DELIVERED, first['id']))
+        self.service.preparations.delete(first['id'], finished_only=True)
+        self.assertIsNone(self.service.preparations.get(first['id']))
+        later = self.row(self.work([]), '여행 짐 목록 확인', line_id=line['line_id'])
+        self.assertNotIn(LEAD, self.run_input(later))
+        self.store.save_memory(KEY, '교토')
+        self.assertIn('교토', self.run_input(later))

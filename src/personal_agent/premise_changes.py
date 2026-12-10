@@ -18,6 +18,8 @@ never values).
 import hashlib
 import json
 
+from . import work_status as ws
+
 from . import preparations as prep
 from .messages import msg
 
@@ -62,7 +64,7 @@ def _current_ids(db, keys):
 def _write(db, work_id, scope, premises, now, stale=()):
     db.execute('INSERT INTO tool_events(job_id,tool,status,detail,created) VALUES (?,?,?,?,?)',
                (work_id, EVENT, 'succeeded', json.dumps({'evidence': {
-                   'scope': scope, 'premises': dict(list(premises.items())[:MAX_PREMISES]),
+                   'scope': scope, 'premises': premises,
                    **({'stale': list(stale)} if stale else {})}}), now))
 
 
@@ -70,7 +72,7 @@ def link_setup(db, row, work_id, now):
     """Inside a new row's transaction: the facts the setting-up Work carried, as exact Memory ids."""
     if not work_id or row.get('origin') == prep.ORIGIN_DREAM:
         return
-    premises = _current_ids(db, _carried_keys(db, work_id))
+    premises = dict(list(_current_ids(db, _carried_keys(db, work_id)).items())[:MAX_PREMISES])
     if premises:
         _write(db, work_id, scope_of(row), premises, now)
 
@@ -78,11 +80,16 @@ def link_setup(db, row, work_id, now):
 def _scope_works(db, row, extra=()):
     """The Work ids of the row's scope: its runs and its setting-up Works."""
     if row.get('line_id'):
+        # Rows of the line deleted since (#1697) keep their Works and setting-up Works through their lineage.
         ids = [item['id'] for item in db.execute(
-            f"SELECT id FROM jobs WHERE {prep.line_works_sql('request_key')}", (row['line_id'],))]
+            f"SELECT id FROM jobs WHERE {prep.line_works_sql('request_key', include_deleted=True)}",
+            (row['line_id'], row['line_id']))]
         setup = [value for item in db.execute(
             'SELECT created_from,accepted_from FROM preparations WHERE line_id=?', (row['line_id'],))
             for value in (item['created_from'], item['accepted_from'])]
+        setup += [item[0] for item in db.execute(
+            "SELECT json_extract(detail,'$.created_from') FROM tool_events WHERE tool='preparation_lineage' "
+            "AND status='deleted' AND json_extract(detail,'$.line_id')=?", (row['line_id'],))]
     else:
         ids = [item['id'] for item in db.execute(
             'SELECT id FROM jobs WHERE request_key LIKE ?', (prep.REQUEST_KEY_PREFIX + row['id'] + ':%',))]
@@ -91,11 +98,18 @@ def _scope_works(db, row, extra=()):
 
 
 def _premises(db, works, scope, job_id):
-    """``{key: memory id}``: per key, the newest link of the scope, the run ``job_id``'s own link excluded."""
+    """``{key: memory id}``: per key, the newest link of the scope, the run ``job_id``'s own link excluded.
+
+    A run's link counts only once that run delivered a result: a run that failed, was cancelled or has not
+    ended yet may never have reached the owner's AI, so the next run is told again.
+    """
     premises = {}
-    for item in db.execute('SELECT job_id,detail,created FROM tool_events WHERE tool=? '
-                           'AND job_id IN (SELECT value FROM json_each(?)) ORDER BY created,id', (EVENT, json.dumps(works))):
+    for item in db.execute('SELECT e.job_id,e.detail,j.status,j.request_key FROM tool_events e LEFT JOIN jobs j ON j.id=e.job_id '
+                           'WHERE e.tool=? AND e.job_id IN (SELECT value FROM json_each(?)) ORDER BY e.created,e.id',
+                           (EVENT, json.dumps(works))):
         if item['job_id'] == job_id:
+            continue
+        if prep.preparation_of(item['request_key']) and not ws.has_delivered_result(item['status']):
             continue
         try:
             evidence = json.loads(item['detail']).get('evidence') or {}
@@ -164,8 +178,9 @@ def note_text(changes, timezone_name=None, redact=str):
     for change in changes:
         learned = (prep.local_text(change['learned_at'], timezone_name) if change['learned_at'] is not None
                    else msg('agent_runtime.unknown_label'))
-        lines.append(msg('preparations.premise_changed_item', key=change['key'], old=redact(_clip(change['old'])),
-                         new=(redact(_clip(change['new'])) if change['new'] is not None
+        # Redacted whole, then clipped: a cut would leave a fragment of a secret the redaction no longer matches.
+        lines.append(msg('preparations.premise_changed_item', key=change['key'], old=_clip(redact(change['old'])),
+                         new=(_clip(redact(change['new'])) if change['new'] is not None
                               else msg('preparations.premise_no_value')),
                          learned=learned))
     return '\n'.join(lines)
