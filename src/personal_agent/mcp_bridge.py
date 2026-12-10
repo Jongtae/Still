@@ -18,7 +18,7 @@ from mcp_types.version import HANDSHAKE_PROTOCOL_VERSIONS, LATEST_HANDSHAKE_VERS
 
 from .agent_runtime import (CONNECTOR_APPROVAL_NOTE, CONNECTOR_APPROVAL_NOTE_DEFINITION, ENGINE_UNMEDIATED, OWNER_STATE_ACTIONS,
                             Capabilities, LedgerSuperseded, ToolError, WorkBudget, WorkLedger, attempted_outbound, classify_failure, declared_effect,
-                            call_target_field, claim_owner_steers, evidence_summary, lookup_sources, outbound_evidence, executed_field, observed_field, progress_step, ran_field, worker_result,
+                            STEER_EVENT, call_target_field, claim_owner_steers, evidence_summary, steer_before_effect, steer_first_result, lookup_sources, outbound_evidence, executed_field, observed_field, progress_step, ran_field, worker_result,
                             recorded_private_sources, split_status, work_source_records,
                             work_stop_requested)
 from .current_context import redact_known_secrets
@@ -622,6 +622,15 @@ def serve(data, job_id, provenance=(), native_search=False, profile=BOUNDED_PROF
                 capabilities.private_provenance.update(_recorded_private_sources(store, job_id, capabilities.tools))
                 arguments, status = split_status(params.get('arguments', {}))
                 declared = declared_effect(action, arguments)
+                # #1801: an owner steer waiting before a call that may change state reaches the worker
+                # instead of that call; the worker decides whether to make it.
+                steer = (steer_before_effect(store, job_id, action, arguments, record,
+                                             ledger=getattr(capabilities.budget, 'ledger', None))
+                         if action and not session_steers and current_run() else None)
+                if steer:
+                    record(STEER_EVENT, 'call_not_run', json.dumps({'scope':'subscription-mcp-bridge','call_id':call_id}))
+                    return _with_remaining({'content':[{'type':'text','text':json.dumps(steer_first_result(), ensure_ascii=False)},
+                                                       {'type':'text','text':steer}], 'isError': True}, capabilities.budget)
                 if action:
                     # #607: a call is durably in flight before it runs, so a
                     # crash mid-call leaves an attempted (possibly effectful)
