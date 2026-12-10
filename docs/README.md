@@ -19,7 +19,7 @@ The [Engineering hub](https://jongtae.github.io/Still/engineering/) is the publi
 | Question | Source of truth |
 | --- | --- |
 | Why the project exists | [VISION](VISION.md) |
-| Contribution invariants | [AGENTS.md](../AGENTS.md) and the [Development Constitution](development-constitution.en.md) |
+| Contribution invariants | The [Development Constitution](development-constitution.en.md); [AGENTS.md](../AGENTS.md) is the entry point and precedence router |
 | Selected goal and order | Root [delivery-plan.yaml](../delivery-plan.yaml), `next_goal` and the selected program record |
 | Issue, PR, merge and required-check state | GitHub Issues, Pull Requests and Checks |
 | Required product behavior | Applicable current contract; code and tests establish implementation, not the requirement's existence |

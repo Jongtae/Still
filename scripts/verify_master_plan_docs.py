@@ -39,10 +39,11 @@ KOREAN_REFERENCE_EXCLUSIONS = {
 }
 PHASE_IDS = ("D-01", "I-01", "D-02", "I-02", "D-03", "I-03", "D-04", "I-04", "D-05", "I-05", "D-06", "I-06")
 REUSE_POLICY_REQUIREMENTS = {
+    # #1799: AGENTS.md routes to C15 instead of restating it; the Constitution holds the text.
     ROOT / "AGENTS.md": (
-        "internal repository components/adapters/utilities/patterns considered",
-        "standard-library/platform facilities considered",
-        "A pure bug fix or data/content change",
+        "Existing Solutions Review",
+        "docs/development-constitution.en.md#c15-reuse-first-adopt--adapt--build",
+        "Adding a case to existing machinery is Build",
     ),
     DOCS / "development-constitution.en.md": (
         "internal repository candidates and search evidence",

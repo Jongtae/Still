@@ -515,7 +515,8 @@ class GovernanceRecords(unittest.TestCase):
             self.assertIn('Removed (owner decision #826)', line, row)
 
     def test_agents_md_records_the_owner_decision(self):
-        agents = (self.ROOT / 'AGENTS.md').read_text(encoding='utf-8')
+        # #1799: the pilot posture moved from AGENTS.md to the Architecture's Product invariants.
+        agents = (self.ROOT / 'docs' / 'personal-agentos-architecture.en.md').read_text(encoding='utf-8')
         self.assertIn('#826', agents)
         self.assertIn('2026-09-28', agents)
 

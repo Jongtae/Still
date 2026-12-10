@@ -252,4 +252,106 @@ Compose sourced world facts, relevant domain concepts, professional standards, o
 <a id="current-execution-refinement"></a>
 The historical execution refinement is now read through the current [execution](assistant-execution-contract.en.md) and [delivery/ownership](assistant-execution-delivery.en.md) contracts. Capability parity requires actual qualified invocations, not matching declarations or prompts.
 
+
+
+## Product invariants
+
+Moved here unchanged in meaning from `AGENTS.md` (owner decision 2026-12-10, [#1799](https://github.com/Jongtae/Still/issues/1799)), so each rule has one home. Bare issue numbers below keep the meaning they had there; numbers from before the 2026-10-17 import are `Jongtae/agentos` issues.
+
+### Product priority
+
+Still is a local-first, owner-installed personal AI operating environment for one person. Its long-term product contract is **Personal AI Kernel + Agent Distribution Platform**. The product owns durable personal state and policy across conversations, packages and engine changes: Context/Memory authority, owner material/workspace, Grants, approvals, Work/Event state, Artifacts, Evidence, recovery, and capability/runtime boundaries.
+
+A connected Codex, Claude Code, model provider, local model, MCP server, AgentPackage, or delegated runtime such as Ruflo is a bounded worker/capability, not the owner of that state. See the canonical [Still Architecture](personal-agentos-architecture.en.md) and [Agent Distribution Platform Foundation](agent-distribution-platform-foundation.en.md). For owner-facing conversation, recovery, Settings, model-route and contextual capability-handoff work, also follow the canonical [Presence Experience Contract](presence-experience-contract.en.md), grounded in the preserved [2026-09-23 Presence research](research/presence-and-settings-ux.ko.md).
+
+The repository's issue/branch/PR workflow, Goal Execution Contract, CI, delivery heartbeat, and state-driven implementer/reviewer handoff are **development infrastructure used to build Still**. Do not treat those repository mechanics as an end-user Still feature, an OS runtime dependency, or evidence of live autonomous product operation. A coding harness may be a service or development aid; it is not the product identity.
+
+The first usable product slice is owner files and folders as the material foundation with conversation/work as the experience. The active top-level goal is recorded only in `delivery-plan.yaml` `next_goal`.
+
+Every active task must advance one or more durable outcomes:
+
+- owner-controlled memory, context, tools, packages, permissions and approvals;
+- transparent execution evidence and recoverable failures;
+- lower setup and operating burden without broad host access;
+- preserve owner originals while creating reusable, portable Artifacts;
+- keep personal state independent of replaceable models/agents/runtimes;
+- allow reviewed third-party capabilities to be installed/updated/removed without implicit authority expansion;
+- make external data destinations and consequential actions explicit;
+- preserve truthful evidence boundaries between design, fixture, local operation and live external operation;
+- complete useful research/file/continuity tasks with accurate, substantive outputs and less unnecessary owner work.
+
+Do not expand Kubernetes, appliance, cosmetic task-card/UI work, marketplace commerce, or infrastructure complexity unless an explicitly activated goal shows how it advances these outcomes.
+
+### Useful outcomes and observable owner control
+
+Follow [Owner Control Contract](owner-control-contract.en.md) and [Default Agent Usefulness](default-agent-usefulness.en.md) for relevant successor work. These requirements do not themselves activate product implementation.
+
+- Few bundles is acceptable; intentionally weak basic functionality is not. Start with a capable default assistant and reliable tools, then justify extra agents/frameworks by task evidence.
+- Measure actual task outcomes: source-supported comparisons, substantive artifacts, unchanged originals, successful restart/reuse, and relevant denied unauthorized attempts. Schema counts, test counts, reassuring prose and a file's mere existence are not usefulness scores.
+- The 24-case evaluation seed and its static tests are specification evidence only. A runnable evaluator, repeated trials and calibrated outcome graders are separately required before reporting agent performance.
+- Progress and action receipts must derive from observed Work/broker/tool events. Separate requested, observed, failed and unknown states. Never invent an ETA, tool execution, model identity or successful external effect.
+- Owner-inspectable redacted parameters/destinations/approval/effects do not require hidden reasoning, raw system prompts, secrets or unrestricted payload logging. Apply redaction and retention before persistence and export. Redaction means stored secret values and credential shapes (#817, C17): the owner's own data, paths and error reasons reach the owner and the owner's AI as they are, while exports and agent-to-agent payloads still mask paths.
+- A public read, cart/hold mutation, identity entry, reservation, send and payment are different effects. Default research does not authorize checkout/cart actions. Parameter or authority changes invalidate non-covering approval.
+- Private-document transmission/search guards were removed for the pilot by owner decision on 2026-09-28 (#826) and replaced by each Work's information-use audit. Folder grants and owner scope still bound every read. Since #817 (2026-11-14) the configured direct-API model reads the owner's documents without a separate consent, public page reads take any public address (local and private destinations refused, redirects rechecked, addresses carrying a stored secret or credential shape refused on every hop), and the outbound-versus-Memory comparison is computed when the information-use view opens, labelled as a later comparison. Review precise data/egress semantics before widening any other boundary; utility is not authority to remove a safety boundary.
+- Local install is not local-only processing. Remote connectors do not place remote services under local control. Disconnect, revoke, remove and forget/delete have different scopes.
+- Escalated review is a risk-based escalation mechanism, not a default product-change gate. Require it when a change materially alters owner authority, security/privacy boundaries, consequential-action approval semantics, sandbox/isolation, private-data egress, package/supply-chain trust, canonical owner-state ownership, or weakens a declared safety invariant. Routine product-facing changes use the normal acceptance/evidence audit and required CI. Existing historical areas need re-audit only when a concrete dependency or contradiction requires it.
+
+### Pilot posture and no scenario-specific code
+
+**Pilot posture.** One owner, own machine, own accounts. Enforced at request time: secrets never enter a model prompt, log or Evidence; payment needs per-action owner approval by default; an owner-turned-on payment autonomy mode replaces it while on (#662). Order and payment authority comes only from an owner root, an owner command or an owner standing delegation; work Still or the owner's AI creates acts with its root's authority, and work Still starts on its own pays only under a standing delegation that covers it (C17, #1703). Per-request sensitivity judgments, re-asks, per-provider gating and the "no cart authority" rule are removed from the request path and deferred to a separately activated hardening program. Owner decision 2026-09-28 (#826): the separation between private reads and web search (census class g) is removed; instead each Work shows an information-use audit of which owner information it used and where it went. Folder grants, owner scope, secrets, default per-action payment approval (replaced by owner-enabled payment autonomy while on), no replay and Memory authority are unchanged.
+
+**No scenario-specific code.** Probes (book → cart, calendar reminder, lunch with allergies, one held-out) are observation windows, not completion criteria. Decision/runtime code must not branch on a named site, provider or question category; every PR states whether it generalizes the loop or only makes a probe pass. A skill package may carry site know-how as content (#974); core code still never branches on it. Skill content written to make one probe pass is rejected like such code.
+
+**Pages.** Management happens in conversation; pages exist only for results that text cannot carry and inputs that conversation cannot safely carry (#880, Presence Experience Contract, *Pages*). Merged owner-directed follow-ups are regression inputs.
+
+### Current context
+
+For single-owner current-state work, read the [Current context contract](current-context-contract.en.md) and the [Implementer playbook](current-context-implementation.en.md). Source-time, retention, inference/disclosure defaults and migration/test details are canonical there. No extra evaluator or per-tick model calls. A graph store is no longer ruled out (owner decision 2026-12-10, [#1781](https://github.com/Jongtae/Still/issues/1781)); proposing one follows C15.
+
+### Product and package invariants
+
+#### Owner state
+
+Still remains authoritative for Owner, Context, canonical Memory, Artifact ownership/provenance, Capability/Runtime registration, Grants, Work, Event and Evidence. A package/runtime/marketplace may request or describe authority but cannot grant itself authority.
+
+#### File workspace
+
+File-workspace changes preserve this boundary: connected reference folders are read-only by default; managed-workspace writes stay inside explicit owner scope; originals, derived material, drafts and final records remain distinguishable; rebuildable indexes stay separate from durable task/approval/evidence/recovery/auth state. A broad folder such as the home folder is granted as a read folder only after the owner's confirmation in Settings on this computer; a folder a Work asks for and the result folder are never broad, and credential and system locations are always refused (#817). A folder grant never implies arbitrary shell execution, overwrite/delete/bulk-move, or external transmission.
+
+#### AgentPackage lifecycle
+
+For package/distribution work:
+
+`downloaded != installed != enabled != connected != authorized-for-action`.
+
+- installing/updating/discovering a package never issues or widens a Grant;
+- exact package/runtime revision and digest are attributable where applicable;
+- permission, owner-data scope, network destination, Memory behavior, Event/background behavior, budgets and consequential-action deltas are reviewed on updates;
+- failed health checks do not activate a package;
+- failed updates define a known-good rollback/recovery path where supported;
+- disable/quarantine/uninstall revokes package-scoped active authority while preserving owner Artifacts and retained Evidence according to policy;
+- package/runtime-local memory is not canonical owner Memory; third-party durable writes are MemoryCandidates by default;
+- package signatures/provenance establish identity/integrity, not behavioral safety;
+- Registry/Marketplace popularity or review scores never create execution authority.
+
+#### Runtime adapters
+
+Runtimes receive Work-scoped Context and effective Grants only. A Runtime may request escalation but cannot mint/widen a Grant, directly mutate canonical Memory, rewrite sealed Evidence, or declare final completion without Still validation. Nested agent/tool authority is a subset of the parent Work authority.
+
+### Truthfulness and safety
+
+The canonical process is [development governance](development-governance.en.md) plus this Constitution. Older Master Plan contracts continue to govern their historical scopes; successor Agent Distribution Platform work uses its newly activated contract when selected.
+
+- Tests, mocks, schema validation, connection checks, local operating observations and live external observations are different evidence classes and must be named separately.
+- Still retains ownership of personal state when an external execution engine, AgentPackage or delegated framework is selected.
+- The owner's machine is the owner's ([Constitution C17](development-constitution.en.md), owner decision 2026-11-14, [#817](https://github.com/Jongtae/Still/issues/817)). The owner's chosen AI works with what the owner connected and granted; a restriction on the owner's own data or request exists only for a credential or secret leaving to a party the owner did not choose, money or another irreversible external effect without the owner's approval or standing autonomy setting, or outside text being taken as the owner's instruction. A new restriction names which of the three it serves and what it costs.
+- Disclosure to a remote configured AI is owner-authorized and is still reported as a fact: the information-use record names the actual recipient and route.
+- Each owner's state stays separate from other owners' runtimes, and the worker CLI and code-run sandboxes keep their limits. Packages, connectors, delegated runtimes and other people's agents receive only declared Still tools/Grants (C4); do not give them arbitrary shell access, unapproved folders, host mounts, Docker socket access, external writes or broad network access without a dedicated authority/threat design and acceptance suite.
+- Context capture is opt-in and local-first. What the owner saves reaches the owner's chosen AI as written; stored secret values are kept out of text. Context is shared with any other party only under current policy.
+- Registry/Marketplace/discovery requests must not leak raw private owner Context when structured/minimised capability metadata is sufficient.
+- The managed control plane must not persist message bodies, personal history, documents, tool payloads, provider credentials or Telegram bot tokens unless a separately reviewed product contract explicitly changes that boundary.
+- Secrets are referenced/mediated, not embedded in package manifests, logs or Evidence.
+- Never claim a Codex/Claude/Ruflo/MCP/Registry/Marketplace/package/connector path works merely because its manifest, adapter, mock or fixture exists. The exact operating path must be configured and observed before making that claim.
+- Historical closed/deferred contracts remain evidence of their original scope. Add successor references instead of retroactively widening them.
+
 [Documentation map](README.md)
