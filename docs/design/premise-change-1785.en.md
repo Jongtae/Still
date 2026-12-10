@@ -26,6 +26,7 @@ A row or an entrusted line is often set up on a fact in Memory, for example a tr
   - no current value: it shows "no value holds now";
   - an equal content digest: not a change;
   - a deleted old row: never shown, and the link moves on.
+  - a forgotten old row (forget keeps it with its content): the key is named and its value is shown as no longer kept, never the value itself (#1797).
 - **Tell once.** The run writes its own link with the values it was told. The link counts only once that run has delivered a result, so a run that failed, was cancelled or never ended does not use up the note. After that the same change is not told again anywhere in the row or line, including rows of the line deleted since (#1697). An undo before the run is simply no change.
 - **Note.** The note has a neutral lead: a fact this work was set up with has changed, so judge whether it matters. Still has changed nothing, and external actions already taken stay as they are. Then it gives up to 8 lines: key, old → new, when Still learned it, and "when it changed in the world: unknown". Known secrets are redacted from the whole value before it is clipped to 200 characters.
 - **Writes.** The only writes are `premise_link` tool events. They are listed as Still's bookkeeping (`LOCAL_NON_TOOL_EVENTS`). A run's stale keys appear in the information-use audit under Memory. Rows, schedules, owner roots, approvals, payment state and effects are never written.
