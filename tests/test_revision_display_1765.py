@@ -87,3 +87,16 @@ def test_an_undone_revision_does_not_make_the_original_look_revised(case):  # no
     assert rows[first['id']]['state'] in prep.ACTIVE_STATES and rows[second['id']]['state'] == prep.STATE_CANCELLED
     assert 'revised_from' not in rows[first['id']]
     assert roots[first['root_id']]['revises'] == [] and roots[first['root_id']]['revision_only'] is False
+
+
+def test_an_abandoned_branch_is_not_an_ancestor_of_a_later_revision(case):  # noqa: F811
+    """Codex P2 on #1766: B replaces A, the owner restores A, C replaces A: C revised A only, not B."""
+    c = case
+    first, second = revised_pair(c)
+    c.preps.restore(first['id'])
+    judges(c, request=False, commanded=True, end='until_stopped')
+    third = trade(c, owner(c, 'Third change to the same work', 'third'), replaces=first['id'], every_minutes='5',
+                  until=at(c.clock[0] + 3600))
+    _, rows, roots = status(c)
+    assert rows[third['id']]['revised_from'] == [{'id': first['root_id'], 'name': FIRST}]
+    assert [item['id'] for item in roots[third['root_id']]['revises']] == [first['root_id']]
