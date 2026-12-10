@@ -726,6 +726,33 @@ def test_an_inline_row_between_held_rows_keeps_the_save_order(cases):
     assert d[1] == c_[1] != a[1]
 
 
+def test_another_works_inline_row_keeps_its_place_among_line_parents(cases):
+    """Codex P1 on #1778: Work 1 holds commanded A (long), Work 2 saves commanded C (short) inline, Work 1 holds
+    unasked D.  Settling A keeps its save time, so D inherits C's shorter cutoff, as with every save inline."""
+    results = {}
+    for name, defer in (('inline', False), ('deferred', True)):
+        c = cases(name)
+        ended_engine(c)
+        line_id = open_line(c)
+        first = owner(c, 'Buy on the reports until the 18th', name + '-1')
+        second = owner(c, 'Buy on the reports until the 16th', name + '-2')
+        rows = []
+        for job, goal, held_now in ((first, 'Process the next report and buy long', defer),
+                                    (second, 'Process the next report and buy short', False),
+                                    (first, 'Process the next report and note', defer)):
+            c.clock[0] += 5
+            result = tool(c, job, defer=held_now)({**line_args(c, line_id), 'goal': goal, 'replaces': 'none'})
+            assert (result.get('authority') == 'pending') == held_now, result
+            rows.append(result['preparation_id'])
+        if defer:
+            c.clock[0] += 5
+            settle(c, first)
+        results[name] = [authority(c, {'id': item}) for item in rows]
+    assert results['deferred'] == results['inline']
+    a, c_, d = results['inline']
+    assert d[1] == c_[1] != a[1]
+
+
 def test_a_retry_of_a_held_row_returns_it_without_judging(cases):
     c = cases('retry')
     calls = batch_engine(c, commanded=True)

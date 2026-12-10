@@ -822,8 +822,7 @@ class PreparationsService:
         service=self.service
         for parent in db.execute('SELECT * FROM preparations WHERE line_id=? AND state IN (?,?,?,?) '
                                  'AND (? IS NULL OR rowid<(SELECT rowid FROM preparations WHERE id=?)) '
-                                 # #1758: equal times (a settlement stamp and the save after it) keep the save order.
-                                 'ORDER BY updated_at DESC, rowid DESC',
+                                 'ORDER BY updated_at DESC',
                                  (line_id,*prep.ACTIVE_STATES,saved_before,saved_before)).fetchall():
             parent=dict(parent)
             if not prep.has_owner_root(parent) or service.row_standing_refusal(parent,db=db):
@@ -906,17 +905,16 @@ class PreparationsService:
                 db.execute('BEGIN IMMEDIATE')
                 service.store.require_read_checkpoint_writer(db)
                 # One pass in save order (Codex P1s on #1778), as the inline saves ran: an asked row takes its authority,
-                # an unasked line row the root of its line's newest standing row saved before it (#1568), and each row
-                # settled gets a strictly later ``updated_at`` than the one before, so that newest-first order is the
-                # save order again.
-                stamp=service.preparations.clock()
-                for position,record in enumerate(records):
+                # an unasked line row the root of its line's newest standing row saved before it (#1568).  A settled row
+                # keeps its save time as ``updated_at``, so the newest-first order line parents are read in, across
+                # this Work and every other, is the order the inline saves would have left.
+                for record in records:
                     taken=db.execute(f'DELETE FROM {prep.PENDING_TABLE} WHERE preparation_id=? AND revision=? AND created=?',
                                      (record['preparation_id'],record['revision'],record['created'])).rowcount
                     if not taken or 'parsed' not in record:
                         continue
                     decision=decisions.get(record['preparation_id'])
-                    at=stamp+position*1e-6
+                    at=record['revision']
                     if decision and decision['asked']:
                         upgraded+=self._upgrade_settled(db,record,decision,at)
                     else:
@@ -956,8 +954,7 @@ class PreparationsService:
 
         Codex P1 on #1778: also a row saved with a provisionally inherited root, since an asked row of this Work saved
         before it may now carry the newer root (and cutoff) an inline save would have given it.  A row whose line has no
-        standing parent now keeps what it was saved with.  An unchanged row is still stamped ``now``, keeping its place
-        in the save order for the rows after it.
+        standing parent now keeps what it was saved with.  ``now`` is the row's save time (its order among line parents).
         """
         row=db.execute('SELECT * FROM preparations WHERE id=?',(record['preparation_id'],)).fetchone()
         row=dict(row) if row is not None else None
