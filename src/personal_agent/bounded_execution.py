@@ -4144,7 +4144,20 @@ class BoundedExecutionAdapter:
 
     @staticmethod
     def steer_session(prompt, capabilities):
-        """#308 S2: the ``ClaudeSteerSession`` of one Work turn, claiming from the Work's steers.
+        """#308 S2: the ``ClaudeSteerSession`` of one Work turn, claiming from the Work's steers."""
+        hooks = BoundedExecutionAdapter.steer_hooks(capabilities)
+        return ClaudeSteerSession(prompt, **hooks) if hooks else ClaudeSteerSession(prompt)
+
+    @staticmethod
+    def acp_steers(capabilities):
+        """#1774: the ``acp_client.Steers`` of one ACP Work turn, claiming from the Work's steers, or None."""
+        from .acp_client import Steers
+        hooks = BoundedExecutionAdapter.steer_hooks(capabilities)
+        return Steers(**hooks) if hooks else None
+
+    @staticmethod
+    def steer_hooks(capabilities):
+        """The ``claim``, ``accepted`` and ``release`` of one Work turn's steers (#308 S2, #1774), or None.
 
         The claim is the bridge's own (``claim_owner_steers``), after a
         read-only check so an idle turn takes no write lock; acceptance and
@@ -4154,7 +4167,7 @@ class BoundedExecutionAdapter:
         store, job_id = getattr(capabilities, 'store', None), getattr(capabilities, 'job_id', None)
         record = getattr(capabilities, 'record', None)
         if not callable(getattr(store, 'claim_steers', None)) or not isinstance(job_id, str):
-            return ClaudeSteerSession(prompt)
+            return None
         waiting = getattr(store, 'unanswered_steers', None)
 
         def claim():
@@ -4175,11 +4188,12 @@ class BoundedExecutionAdapter:
                 db.execute('BEGIN IMMEDIATE')
                 store.release_steers(job_id, since, db)
             note('released', {'writes': count})
-        return ClaudeSteerSession(prompt, claim=claim, accepted=lambda: note('accepted', {}), release=release)
+        return {'claim': claim, 'accepted': lambda: note('accepted', {}), 'release': release}
 
     def _acp_turn(self, engine_id, binary, prompt, run_dir, env, config, offered, turn_end, work_bounded, interrupted,
                   model, effort, launch, *, native_search=False, observed=None, progress=None, adapter=None,
-                  command=None, instructions='', watch=None, tool_timeout=None, barrier=None, digest=None):
+                  command=None, instructions='', watch=None, tool_timeout=None, barrier=None, digest=None,
+                  steers=None):
         """One Work turn with an ACP engine (#1404): the same Still bridge, decided per call.
 
         The engine gets the bridge as the session's only MCP server.  A permission request is
@@ -4199,6 +4213,9 @@ class BoundedExecutionAdapter:
         reaches ``watch`` (the #1430 stall watch); a prompt result that arrived is recorded as
         delivered (``delivery``), and the sign-in state the agent reported decides a sign-in
         failure.
+
+        ``steers`` (#1774): the Work's owner steers, sent to the running prompt as they are
+        judged when the agent takes steering; the bridge's tool results stay the other route.
         """
         from . import acp_client
         spec = adapter or ACP_ENGINES[engine_id]
@@ -4424,6 +4441,7 @@ class BoundedExecutionAdapter:
                                        timeout=max(1, turn_end - time.monotonic()),
                                        # #927: silence is bounded as on the other engines, whatever the Work's whole time.
                                        stopped=stopped, idle_timeout=MAX_TIMEOUT_SECONDS, on_tool=on_tool,
+                                       steers=steers,
                                        **({'session_meta': session_meta, 'session_config': session_config,
                                            'mode': adapter['mode'], 'agent': acp_adapter_identity(engine_id),
                                            'client_meta': adapter.get('client_meta')}
@@ -4589,7 +4607,8 @@ class BoundedExecutionAdapter:
                                   watch=watch if isinstance(watch, StallWatch) else None,
                                   tool_timeout=bridge_tool_timeout(offered, timeout),
                                   barrier=getattr(tools, 'native_intake_barrier', None),
-                                  digest=getattr(tools, 'connector_input_digest', None))
+                                  digest=getattr(tools, 'connector_input_digest', None),
+                                  steers=self.acp_steers(tools.capabilities))
         except ExecutionError as exc:
             # #1554: an adapter that did not start, or whose identity or permission mode was not confirmed,
             # before any prompt: the turn runs on the CLI path instead.  Anything else stands (C8).
@@ -4760,7 +4779,8 @@ class BoundedExecutionAdapter:
                 return self._acp_turn(engine_id, binary, prompt, run_dir, env, config, offered, turn_end, work_bounded,
                                       interrupted, model, effort, launch, native_search=native_search,
                                       observed=getattr(tools, 'native_search_observed', None),
-                                      progress=getattr(tools, 'progress', None))
+                                      progress=getattr(tools, 'progress', None),
+                                      steers=self.acp_steers(tools.capabilities))
             if acp:
                 return self._acp_adapter_turn(engine_id, binary, prompt, run_dir, env, config, tools, relay, profile,
                                               native_search, turn_end, timeout, work_bounded, budget, model, effort,
