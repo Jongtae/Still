@@ -405,8 +405,9 @@ Implementation notes for the first slice (#1793):
 - A compensation that a later status read reads back as not in effect counts as failed: the original shows as in
   effect, and a new linked compensation may be sent.
 - A Work that may link a compensation to another Work's unknown claim (the owner's typed Work, or a run under the
-  root the claim was placed under) may also settle that claim with a status read, under the same reference, slot
-  and host checks as for its own claims.
+  root the claim was placed under) may also settle that claim with a status read, or record a later read-back once
+  it was sent, under the same reference, slot and host checks as for its own claims. A receipt already reconciled
+  as applied may still take a read-back; its resolution and replay hold stay as they are.
 - Condition-check runs record no root on a non-payment claim and cannot link a compensation yet (refused, so
   they fail closed); they may still send the cancel unlinked.
 - The derived state (`api_requests.compensation_view`) is shown in the Work's information-use record. It is

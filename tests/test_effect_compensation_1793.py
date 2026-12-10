@@ -446,7 +446,7 @@ class ACrossWorkReadBack(Base):
         self.assertEqual((self.evidence(receipt)['root'], self.evidence(receipt)['amount']), ('r-limit', 50))
         other = self.store.enqueue('Read it back', 'comp-y')
         later = ApiRequests(self.store, other, approvals=Limited(), transport=self.broker)
-        self.assertEqual(later._linkable_unknown(receipt)['root'], 'r-limit')
+        self.assertEqual(later._linkable_receipt(receipt)[1]['root'], 'r-limit')
 
 
 class ARehearsalAndNoRoot(Base):
@@ -851,3 +851,42 @@ def test_a_work_with_no_root_cannot_settle_another_works_claim(setup):  # noqa: 
     assert 'reconciled_receipt' not in result['provenance']
     with store.db() as db:
         assert db.execute('SELECT status FROM tool_events WHERE id=?', (receipt,)).fetchone()['status'] == 'dispatching'
+
+
+def _read_back_original(api, receipt):
+    return api.call({**READ, 'reconcile_receipt': str(receipt), 'receipt_ref_field': '$.request_ref'})
+
+
+def test_another_owner_typed_work_reads_back_an_observed_original_it_compensated(setup):  # noqa: F811
+    """Codex P2 on #1794: a declared cancel from another Work, then a read-back of the original there."""
+    store, _service, wire, _ = setup
+    job, _budget, api = claim_work(setup, 'Open the position.')
+    interrupted_dispatch(store, job, api)
+    [(receipt, _)], [] = external_effect_events(store, job['id'])
+    with store.db() as db:
+        db.execute("UPDATE jobs SET status='succeeded' WHERE id=?", (job['id'],))
+    _job, later = _second_work(setup, owner_typed=True)
+    later.call({**CLOSE, 'compensates': str(receipt)})
+    with store.db() as db:
+        assert compensation_view(db, receipt)['state'] == 'compensation-sent'
+    wire.status = 'not-applied'   # the service now reads the original back as not in effect
+    assert _read_back_original(later, receipt)['provenance'].get('reconciled_receipt') == receipt
+    with store.db() as db:
+        assert compensation_view(db, receipt)['state'] == 'compensated'
+        evidence = json.loads(db.execute('SELECT detail FROM tool_events WHERE id=?', (receipt,)).fetchone()['detail'])['evidence']
+    assert 'resolution' not in evidence and evidence['read_back']['outcome'] == 'not-applied'
+
+
+def test_an_original_reconciled_applied_can_still_be_read_back(setup):  # noqa: F811
+    """Codex P2 on #1794: the read-back is recorded beside the resolution, which stays applied."""
+    store, _service, wire, _ = setup
+    receipt = _lost_original(setup)
+    _job, later = _second_work(setup, owner_typed=True)
+    _read_back_original(later, receipt)   # applied
+    later.call({**CLOSE, 'compensates': str(receipt)})
+    wire.status = 'not-applied'
+    _read_back_original(later, receipt)
+    with store.db() as db:
+        evidence = json.loads(db.execute('SELECT detail FROM tool_events WHERE id=?', (receipt,)).fetchone()['detail'])['evidence']
+        assert compensation_view(db, receipt)['state'] == 'compensated'
+    assert evidence['resolution'] == 'applied' and evidence['read_back']['outcome'] == 'not-applied'

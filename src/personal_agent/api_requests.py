@@ -1463,8 +1463,8 @@ class ApiRequests:
             observed, _ = classify_effect_rows(effect_rows(db, [*works, *checks]))
         return dict(observed).get(receipt)
 
-    def _linkable_unknown(self, receipt):
-        """#1793: another Work's unknown ``api_dispatch`` claim this Work may settle by a status read, or None.
+    def _linkable_receipt(self, receipt):
+        """#1793: ``(status, evidence)`` of another Work's ``api_dispatch`` record this Work may read back, or None.
 
         Exactly the Works that may link a compensation to it (design §2): the owner's own typed Work, or a run
         whose own standing root is the root the claim was placed under.  Settlement still needs the same
@@ -1473,8 +1473,8 @@ class ApiRequests:
         from . import owner_roots as roots
         from .browser_session import step_binding
         with self.store.db() as db:
-            row = db.execute("SELECT detail FROM tool_events WHERE id=? AND tool='api_dispatch' AND status='dispatching'",
-                             (receipt,)).fetchone()
+            row = db.execute("SELECT status,detail FROM tool_events WHERE id=? AND tool='api_dispatch' "
+                             "AND status IN ('dispatching','observed')", (receipt,)).fetchone()
             if row is None:
                 return None
             evidence = json.loads(row['detail']).get('evidence') or {}
@@ -1486,7 +1486,7 @@ class ApiRequests:
                                        {'name': evidence['identity']}, evidence.get('amount')) or {}
         root = acting.get('object')
         if acting.get('owner_typed') or (root and roots.same_root(root.get('id'), evidence.get('root'))):
-            return evidence
+            return row['status'], evidence
         return None
 
     def _reconcile_dispatch(self, slot, receipt, ref_field, data, record, text):
@@ -1503,14 +1503,21 @@ class ApiRequests:
         # pending, under review).  The same status read records what it read back on that receipt, beside
         # its status; it never changes the receipt's resolution, so it never releases a replay hold.
         sent = claim is None and (dict(observed).get(receipt) or self._line_sent_receipt(receipt))
-        if sent and not sent.get('resolution'):
+        if claim is None and not sent:
+            # #1793 (Codex P2 on #1794): a compensation's original may be another Work's.  A Work that may link
+            # to it may also read it back: settle it while unknown, or record a read-back once it was sent.
+            linked = self._linkable_receipt(receipt)
+            if linked is not None:
+                if linked[0] == 'dispatching':
+                    claim = linked[1]
+                else:
+                    sent = linked[1]
+        # #1793 (Codex P2 on #1794): a receipt reconciled applied may still be read back later (a compensation
+        # reversed it); as for any read-back, its resolution and replay hold stay as they are.
+        if sent and sent.get('resolution') in (None, 'applied'):
             claim = sent
         else:
             sent = None
-            if claim is None:
-                # #1793 (Codex P2): a compensation waits for its unknown original to be settled, and the
-                # original may be another Work's; a Work that may link to it may also read it back.
-                claim = self._linkable_unknown(receipt)
         # #1446: a claim with a service-visible request reference (an Idempotency-Key) is matched by it, as
         # payment APIs reconcile.  A code-run claim has none: the sandbox's request carried no key Still
         # set.  It is matched as an order API without a client order id is: by the dispatched request
