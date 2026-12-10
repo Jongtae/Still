@@ -4,7 +4,7 @@
 
 - 이 문서는 **연구 지도**다. 아무것도 선택하지 않고, 런타임 개념도 추가하지 않으며, 계약을 바꾸지 않는다. `delivery-plan.yaml`의 `next_goal`과 무관하다. 이슈 #1786의 산출물이다.
 - "Durable Cognition", "Decision Lifecycle", "SPAB"는 이 문서가 제안하는 **작업용 이름(working name)**이다. 정본 계약 이름이 아니며, 어떤 구현도 이 이름을 근거로 삼지 않는다.
-- 증거 분류(C6): 아래 "코드에 있다"는 `origin/main`(작성 시점 7808e5d1)의 파일을 직접 열어 확인한 **코드 관찰**이다. 실행 중인 라이브 동작을 관찰했다는 뜻이 아니다. 이론 출처는 읽은 범위를 출처마다 따로 적었다(5절, 11절).
+- 증거 분류(C6): 아래 "코드에 있다"는 `origin/main`(작성 시점 c95a7e9c; 인용 줄은 이 시점에서 확인)의 파일을 직접 열어 확인한 **코드 관찰**이다. 실행 중인 라이브 동작을 관찰했다는 뜻이 아니다. 이론 출처는 읽은 범위를 출처마다 따로 적었다(5절, 11절).
 - 소유자 대화 원문은 인용하지 않는다.
 
 ## 1. 연구 가설
@@ -20,14 +20,14 @@
 | 계층 | 질문 | 오늘 있는 것 | 간극 |
 |---|---|---|---|
 | Ontology | 무엇이 무엇인가(역할·위임·도메인) | 역할·권한·결정 모델의 분리를 정의한 `docs/professional-roles-and-communication-contract.en.md:20`(세 차원), `:39`(mandate는 이해와 별개) | 개체 이름과 역할 분리는 있으나, 결정이 **무엇에 기댔는지**(의존)는 담지 않는다. 존재론은 인과·의존이 아니다 |
-| Memory | 소유자에 대해 무엇을 알고 있는가 | `quickstart_store.py:1443` `_save_memory`: append + invalidate. `supersedes`, `state`, `invalidated_by`, `valid_until` 열(`:429-445`) | 사실이 바뀌어도 그 사실에 기댄 예약·라인을 찾지 않는다(아래 Belief Revision) |
+| Memory | 소유자에 대해 무엇을 알고 있는가 | `quickstart_store.py:1443` `_save_memory`: append + invalidate. `supersedes`·`state`는 기본 DDL(`:254`), `invalidated_by`·`valid_until` 등은 추가 열(`:429-445`) | 사실이 바뀌어도 그 사실에 기댄 예약·라인을 찾지 않는다(아래 Belief Revision) |
 | Belief State | 지금 참이라고 보는 것과 그 근거 | `current_context.py:641-658` `_live_claims`: 출처가 정정·편집·삭제·만료되면 그 출처에서 파생된 가설만 `invalidated`로 바꾼다. `context_observations.py:67-73` 클레임의 `source_refs_json`, `effective_from/until`, `supersedes` | 이 의존 추적은 current-context 클레임 안에서만 닫혀 있다. Memory 사실·예약·라인 결정까지는 닿지 않는다. 계약 `docs/current-context-contract.en.md:25`(CC-D07)는 "미래 dispatch"까지 말하지만, 코드에서 확인한 것은 클레임 무효화까지다 |
 | Goal State | 소유자가 원하는 것과 달성 여부 | `conversation_handoff.py:1102` `goal_reached`(단일 결과 판정자, 작업자 자기검토가 아님), 호출 지점 `orchestrator.py:1997` `evaluate_answer`; `work_status.py:139` `derive_status` | 목표 달성 판정은 있으나 "전제가 바뀌어 목표 자체가 낡았는가"는 판정 대상이 아니다 |
 | Adaptive Deliberation | 얼마나 깊이 생각할지 | 계획이 작업자·모델·effort를 고른다 `orchestrator.py:987` `plan_schema`; 결정적 점검 `:1706` `validate`(shape/worker/floor/budget/repeat); 재위임 상한 `:108` `MAX_REDELEGATIONS = 3` | 깊이 선택과 결과·시간·비용의 관계를 측정한 기록이 없다(#1788). 선택 신호(불확실성·영향·가역성)는 계획 스키마의 `account_change`, `owner_situation`, `technical_work` 정도다 |
 | Decision Lifecycle | 결정이 제안→유효→낡음→무효→대체되는 과정 | 결정 자체의 상태는 없다. 가까운 것: 라인 결정 `line_decisions.py:21` pending/settled/unsettleable | 일반 결정 객체가 없다. 3절 참조 |
 | Verifier | 결과가 요구를 충족했는가 | `goal_reached` 판정, 기록과 모순되면 한 번 재판정 `agent_runtime.py:4113` `recorded_effects`, `:4190` `record_contradictions` | 검증자는 "충족/미충족"을 말하지 최적성을 말하지 않는다(6절) |
 | Kernel | 권한·효과·승인 | `owner_roots.py`(루트·좁히기·취소), `payment_authority.py`, `api_requests.py` 영수증과 dispatch 상태 | 효과를 낸 **뒤** 결정이 낡았을 때의 변경·취소 경로는 설계되어 있지 않다(#1787) |
-| Evidence | 무슨 일이 있었는가 | `information_use.py:186` `profile_keys`, `turn_provenance`에 Work가 실은 메모리 키 기록(`quickstart_store.py:250`); 도구 이벤트·영수증 | 읽는 곳은 정보 사용 감사와 lesson 집계뿐이다(`information_use.py:657-665`, `owner_model.py:2659-2676`) |
+| Evidence | 무슨 일이 있었는가 | `information_use.py:186` `profile_keys`, `turn_provenance`에 Work가 실은 메모리 키 기록(`quickstart_store.py:250`); 도구 이벤트·영수증 | 읽는 곳은 정보 사용 감사, lesson 집계, A2A 피어 출처 범위 검사다(`information_use.py:657-665`, `owner_model.py:2659-2676`, `a2a_peers.py:646-652`). 어느 것도 변경 전파에 쓰이지 않는다 |
 | Belief Revision | 전제가 바뀌면 의존한 것을 어떻게 고치는가 | 위 Belief State의 클레임 범위만 | Memory 변경 → 의존 예약/라인 알림은 없다(#1785). "premise"/"assumption" 필드는 브리프에도 없다(`orchestrator.py`, `work_status.py`, `decision*.py` 검색 결과 없음) |
 | Recursive Harness | 하네스가 자기 결정을 다시 평가하는가 | 재위임: 판정이 미달이면 새 계획으로 다시 위임(`orchestrator.py:2133` `next`, `docs/decision-layer.en.md:168`); 정지 코드 `:258-264` | 재위임은 판정자의 외부 평가로 구동된다. 작업자 자기검토 루프는 없다 |
 | Presence | 소유자와의 관계, 진행 중 정정 | 진행 중 정정(steer): `steer_service.py:25` `consider_steer`, `conversation_handoff.py:810`, ACP 즉시 전달 `acp_client.py:66-67`(#1774) | 정정이 전제 변경으로서 의존 작업에 전파되지는 않는다 |
@@ -48,10 +48,10 @@
 | planned | 계획·브리프. 별도 상태 없음 | `orchestrator.py:987` |
 | authorized | 소유자 루트(명령 루트/상시 위임), 결제 자율 모드와 티켓 검사 | `owner_roots.py:208`(`command_root`), `:274`(`set_standing`), `payment_authority.py:140`(티켓: 모드 개정·단계 다이제스트·범위·루트) |
 | dispatched | `tool_events`의 `api_dispatch`가 `dispatching`으로 예약된 뒤 전송 | `api_requests.py:1231` |
-| confirmed / unknown | `observed`로 정산, 거절은 `rejected`, 결과 불명은 기록 수준 `outcome-unknown`; 재시작 후 남은 `dispatching` 행은 미해결 청구로 같은 대상의 쓰기를 막고, 새 권위 있는 상태 읽기로만 정산 | `api_requests.py:1276` `_reconcile_dispatch`, `agent_runtime.py:3001` `classify_effect_rows`, `:3188` |
+| confirmed / unknown | `observed`로 정산, 거절은 `rejected`, 결과 불명은 기록 수준 `outcome-unknown`; 재시작 후 남은 `dispatching` 행은 미해결 청구로 같은 대상의 쓰기를 막고, 새 권위 있는 상태 읽기로만 정산 | `api_requests.py:1276` `_reconcile_dispatch`, `agent_runtime.py:3001` `classify_effect_rows`, `:3187` |
 | compensating / compensated | **없음** | — |
 
-멱등성: `Idempotency-Key`는 Work 루트·슬롯·메서드·URL·본문의 다이제스트(`api_requests.py:1124-1137`), 권위 있는 not-applied 뒤 재시도는 새 키(`:1094`), 전송 재시도는 읽기에만(`:88`).
+멱등성: `Idempotency-Key`는 Work 루트·슬롯·메서드·URL·본문의 다이제스트(`api_requests.py:1124-1137`), 권위 있는 not-applied 뒤 재시도는 새 키(`:1093`), 전송 재시도는 읽기에만(`:88`).
 
 Decision 쪽 오늘의 대응은 흩어져 있다.
 
@@ -66,8 +66,8 @@ Decision 쪽 오늘의 대응은 흩어져 있다.
 | 시간 | 오늘 저장되는 것 |
 |---|---|
 | 사건 | current-context에는 출처 시각이 있다: `observations.observed_at`/`received_at`(`context_observations.py:200-204`), 클레임 `effective_from/until`(`:67-73`). Memory에는 시작 시각이 없고 마지막 유효일 `valid_until`만 있다(`quickstart_store.py:1424-1441`) |
-| 지식 | Memory `created`(쓰기 시각, 주입 가능한 `saved_at`: `quickstart_store.py:1447,1497`). current-context는 출처 시각과 수신 시각을 구분하고 수신 시각을 작성 시각으로 쓰지 않는다(`current_context.py:429-437`, 계약 `docs/current-context-contract.en.md:64`) |
-| 결정 | `line_decisions.made_at`(`line_decisions.py:36`)뿐이다. Memory 행과 일반 Work에는 결정 시각 열이 없다 |
+| 지식 | Memory `created`(쓰기 시각, 주입 가능한 `saved_at`: `quickstart_store.py:1446,1497`). current-context는 출처 시각과 수신 시각을 구분하고 수신 시각을 작성 시각으로 쓰지 않는다(`current_context.py:429-437`, 계약 `docs/current-context-contract.en.md:64`) |
+| 결정 | `line_decisions.made_at`(`line_decisions.py:37`)뿐이다. Memory 행과 일반 Work에는 결정 시각 열이 없다 |
 
 look-ahead 편향(백테스트): 라인 결정 회상은 시점 일치로 구현되어 있다 — `line_decisions.py:355` `recall_text(line_id, as_of)`가 `made_at <= as_of`로 거르고, 테스트 `tests/test_line_outcome_learning_1284.py:453`이 이를 고정한다. 출처 `as_of`는 미래 시각을 거부한다(`api_requests.py:739-794`). 그러나 **백테스트·평가 하네스에 지식 시각 절단이 있는 곳은 찾지 못했다**(`as_of`, `lookahead`, `point-in-time`, `backtest`, `walk-forward` 검색). 언어모델의 look-ahead는 스킬 내용으로만 다룬다(`skills/rule-driven-flow-research/SKILL.md:76`, 테스트 `tests/test_flow_research_skill.py:77-82`). 코드가 막는 것이 아니다. 또 current-context 스냅샷의 `as_of`는 현재 시계다(`current_context.py:1032-1046`).
 
@@ -142,11 +142,11 @@ SPAB-01..12는 이 문서가 제안하는 벤치마크 후보 목록의 작업�
 | SPAB-06 | 진행 중 steer | #1774 닫힘. `acp_client.py:66-67` `session/steering`, 지원하지 않는 에이전트에는 아무것도 보내지 않음(`tests/test_acp_client.py:291`); `steer_service.py:25`, `tests/test_steer_running_work.py` | steer가 **의존 예약·라인**으로 전파되지는 않는다 |
 | SPAB-07 | 소유자 루트 철회 | `owner_roots.py:285`, `:310`; `tests/test_owner_root_delegation_1704.py:197`(철회는 다음 행동에 적용), `:211`(수락 행을 취소/삭제하면 루트도 철회), `tests/test_standing_delegations_1704.py:103,129`, `tests/test_stop_ends_commitment_1752.py` | 이미 나간 주문의 변경·취소 범위는 루트에 없음(#1787) |
 | SPAB-08 | 에이전트/AI 전환·복구 | `evals/scenarios/ai-switch.json`(6개 케이스: 저장 사실이 이후 답을 바꿈, 정정이 사실을 대체, 한 요청에 두 사실, 두 감시 중 하나 변경 등), 기록 `evals/records/1429-ai-switch/README.md`; 복구 매트릭스 | 시나리오는 있으나 "전제 변경이 이미 만든 예약에 닿는가"는 측정하지 않는다 |
-| SPAB-09 | 재위임·자기검토 | 재위임 `orchestrator.py:108,2133`, `docs/decision-layer.en.md:168`; 시험 `tests/test_redelegation_carry_1207.py`, `tests/test_redelegation_reads_1184.py`, `tests/test_owner_update_redelegation_466.py`; 판정과 기록 모순 시 재판정 `agent_runtime.py:4190` | 작업자 **자기검토**는 없다. 재위임은 외부 판정자가 구동한다. 평가 시나리오(evals)에는 이 항목이 없다(검색 결과 없음) |
-| SPAB-12 | 상시 작업 편집 | `evals/scenarios/standing-edit.json`(10케이스: 방법 변경 8, 별도 상시 작업 추가 가드 2쌍, 중지 가드), 기록 `evals/records/1619-text-edit/README.md` | **부분** 커버. 방법 변경은 다루지만 "전제 변경 후 다음 실행이 옛 전제를 버리는가"는 아니다 |
+| SPAB-09 | 재위임·자기검토 | 재위임 `orchestrator.py:108,2133`, `docs/decision-layer.en.md:168`; 시험 `tests/test_redelegation_carry_1207.py`, `tests/test_redelegation_reads_1184.py`, `tests/test_owner_update_redelegation_466.py`; 판정과 기록 모순 시 재판정 `agent_runtime.py:4190` | 작업자 **자기검토**는 없다. 재위임은 외부 판정자가 구동한다. `evals/scenarios/`에는 이 항목의 시나리오 파일이 없다. 재계획 실험 기록은 `evals/records/1506-e2-cross-vendor-replan/`에 있다 |
+| SPAB-12 | 상시 작업 편집 | `evals/scenarios/standing-edit.json`(10케이스: 방법 변경 6, 별도 상시 작업 추가 가드 2, 중지 가드 2), 기록 `evals/records/1619-text-edit/README.md` | **부분** 커버. 방법 변경은 다루지만 "전제 변경 후 다음 실행이 옛 전제를 버리는가"는 아니다 |
 | 나머지 (01–03, 05, 10, 11) | — | 정의를 받지 못함 | 목록 확정 필요 |
 
-#1785 측정 기준선(위임 지시에 적힌 값): 의존 실행이 변경을 **통지받은 비율 0/2**, 옛 전제가 브리프에 **남은 비율 2/2**. 이 기록 파일은 저장소에서 찾지 못했다(`1785`, `dependent run told`, `old premise kept` 검색). 표본 2개짜리 관찰이며 통계적 주장이 아니다. 근처에 있지만 다른 실험인 기록은 `evals/records/1619-outcome-r2/r2c.md:82`, `evals/records/1619-outcome-r5/r5a.md:57-58`이다.
+#1785 측정 기준선(위임 지시에 적힌 값): 의존 실행이 변경을 **통지받은 비율 0/2**, 옛 전제가 브리프에 **남은 비율 2/2**. 이 기록 파일은 저장소에서 찾지 못했다(`1785`, `dependent run told`, `old premise kept` 검색). 표본 2개짜리 관찰이며 통계적 주장이 아니다. 관련 기록으로 확인된 것은 없다.
 
 ## 9. 아키텍처 비교 (제안, 측정 전)
 
@@ -172,6 +172,6 @@ SPAB-01..12는 이 문서가 제안하는 벤치마크 후보 목록의 작업�
 
 ## 11. 증거 한계 기록
 
-- 코드 인용은 작성 중 직접 열어 확인했다. 확인한 대표: `orchestrator.py:108,258-264,987,1706,1997`, `work_status.py:139`, `agent_runtime.py:4113,4190`, `api_requests.py:1231,1276`, `line_decisions.py:21,124,355`, `owner_roots.py:285,310`, `quickstart_store.py:1443`, `current_context.py:641-658`, `information_use.py:186`, `preparations.py:4218`. 나머지는 열람 보고서를 거친 인용이다.
+- 코드 인용은 작성 중 직접 열어 확인했다. 확인한 대표: `orchestrator.py:108,258-264,987,1706,1997`, `work_status.py:139`, `agent_runtime.py:4113,4190`, `api_requests.py:1231,1276`, `line_decisions.py:21,124,355`, `owner_roots.py:285,310`, `quickstart_store.py:1443`, `current_context.py:641-658`, `information_use.py:186`. 나머지는 열람 보고서를 거친 인용이다.
 - 이론 출처: Doyle은 초록 수준, Russell & Wefald는 같은 저자의 2차 요약, Sagas는 OCR, ReAct/LATS/Koh는 arXiv HTML 앞부분 약 4만 자. **원문 본문을 못 읽은 곳은 위에 명시했고 그 내용을 주장으로 쓰지 않았다.** 수치를 인용할 때는 인용 전 해당 판 번호를 재확인해야 한다.
 - 이 문서는 어떤 구현도 지지하지 않는다. 증거 분류: 문서 연구 + 코드 정적 관찰.
