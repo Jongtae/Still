@@ -170,8 +170,8 @@ def _live(status, evidence):
 def compensation_view(db, receipt):
     """#1793: the derived compensation state of one ``api_dispatch`` record, or None when it has none.
 
-    Never written on the original (design §1): ``compensated`` only when a status read of the original itself
-    read it back not in effect, or when a ``verified`` linked compensation was confirmed applied by a status read
+    Never written on the original (design §1): ``compensated`` only when a linked compensation was sent and
+    answered and a status read of the original itself then read it back not in effect, or when a ``verified`` linked compensation was confirmed applied by a status read
     (all of the original's amount, where amounts are checkable).  A compensation the service only answered is
     ``compensation-sent``: an HTTP answer is not a confirmed reversal (Codex review on #1794).  An unknown or
     failed compensation leaves the original in effect, and says so.
@@ -185,12 +185,14 @@ def compensation_view(db, receipt):
         "SELECT id,status,detail FROM tool_events WHERE tool='api_dispatch' AND "
         "json_extract(detail,'$.evidence.compensates')=? ORDER BY id", (receipt,))]
     read_back = original.get('read_back') if isinstance(original.get('read_back'), dict) else {}
-    if not links and read_back.get('outcome') != 'not-applied':
+    if not links:
+        # A status read finding the original never took effect is its own outcome, not a reversal (Codex P1 on #1794).
         return None
     applied = [evidence for _id, status, evidence in links if status == 'observed' and _live(status, evidence)]
     verified = [evidence for evidence in applied if evidence.get('link') == 'verified' and _confirmed(evidence)]
     base = original.get('amount')
-    if read_back.get('outcome') == 'not-applied':
+    if read_back.get('outcome') == 'not-applied' and applied:
+        # A linked compensation was sent and answered, and the original itself now reads back as not in effect.
         state = 'compensated'
     elif verified:
         amounts = [evidence.get('amount') for evidence in verified]

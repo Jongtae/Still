@@ -396,9 +396,10 @@ Implementation notes for the first slice (#1793):
   Idempotency-Key Still sent with it, for example as a client order reference). Values the provider returned are
   not used: without naming fields, a returned order id cannot be told apart from shared metadata (a date, a venue
   code, an echoed label), so they never verify a link. A cancel by the provider's order id alone is `declared`.
-- "Compensated" needs a confirmed effect, not an HTTP answer. Either a status read of the original reads it back as
-  not in effect, or a `verified` compensation is confirmed applied by a status read (all of the original's amount,
-  where amounts are checkable). A compensation that was only answered is shown as `compensation-sent`.
+- "Compensated" needs a confirmed effect, not an HTTP answer. Either a linked compensation was sent and answered and
+  a status read of the original then reads it back as not in effect, or a `verified` compensation is confirmed applied by a status read (all of the original's amount,
+  where amounts are checkable). A compensation that was only answered is shown as `compensation-sent`. An original that a status read
+  finds never took effect, with no compensation sent, keeps that outcome and is not shown as compensated.
 - A per-action approval of a linked call is bound to that link: the same request with another link, or with none,
   needs its own approval.
 - A compensation that a later status read reads back as not in effect counts as failed: the original shows as in

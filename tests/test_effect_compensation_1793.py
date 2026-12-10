@@ -388,14 +388,25 @@ class ADerivedView(Base):
         self.settle(self.last(), 'applied')
         self.assertEqual(self.view(a)['state'], 'compensated')
 
-    def test_13_a_status_read_back_of_the_original_as_not_in_effect_is_compensated(self):
-        a, _data = self.place()
+    def read_back(self, receipt, outcome):
         with self.store.db() as db:
-            detail = json.loads(db.execute('SELECT detail FROM tool_events WHERE id=?', (a,)).fetchone()['detail'])
-            detail['evidence']['read_back'] = {'outcome': 'not-applied', 'read_digest': 'x', 'at': 1.0}
-            db.execute('UPDATE tool_events SET detail=? WHERE id=?', (json.dumps(detail), a))
-        self.assertEqual(self.view(a)['state'], 'compensated')
+            detail = json.loads(db.execute('SELECT detail FROM tool_events WHERE id=?', (receipt,)).fetchone()['detail'])
+            detail['evidence']['read_back'] = {'outcome': outcome, 'read_digest': 'x', 'at': 1.0}
+            db.execute('UPDATE tool_events SET detail=? WHERE id=?', (json.dumps(detail), receipt))
+
+    def test_13_an_original_read_back_as_never_in_effect_is_not_compensated(self):
+        """Codex P1 on #1794: a terminal not-applied outcome with no compensation sent is not a reversal."""
+        a, _data = self.place()
+        self.read_back(a, 'not-applied')
+        self.assertIsNone(self.view(a))
         self.assertEqual(self.refused(cancel('ORD-000001', a)), 'compensation_target_not_applied')
+
+    def test_13_a_sent_compensation_then_the_original_read_back_not_in_effect_is_compensated(self):
+        a, data = self.place()
+        self.api().call(cancel(data['order_id'], a))   # declared: the provider's order id only
+        self.assertEqual(self.view(a)['state'], 'compensation-sent')
+        self.read_back(a, 'not-applied')
+        self.assertEqual(self.view(a)['state'], 'compensated')
 
     def test_13_the_information_use_record_shows_both_effects_and_the_derived_state(self):
         from personal_agent.information_use import work_information_use
