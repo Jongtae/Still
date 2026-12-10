@@ -5,7 +5,7 @@ Status: design for issue [#1787](https://github.com/Jongtae/Still/issues/1787). 
 consequential-action approval semantics, so it needs the escalated (Codex) review of its exact final head
 (Development Constitution, *Escalated review*).
 
-All file:line references were checked on `origin/main` at `7808e5d1`.
+All file:line references were checked on `origin/main` at `7808e5d1`; later `main` commits up to this PR changed no cited source file.
 
 ## Problem
 
@@ -17,7 +17,7 @@ enforces when the owner's AI then decides to change or cancel such an effect.
 Today nothing covers it:
 
 - No code issues, records or links a cancel, refund, void or reversal of an external effect. The only cancels in
-  `src/` are internal (`cancel_preparation`, `quickstart_store.py:2201`; `cancel_outbound` releases a reservation
+  `src/` are internal (`cancel_preparation`, `quickstart_service.py:2201`; `cancel_outbound` releases a reservation
   before send, `api_requests.py:1703`, `:1736`).
 - `owner_roots.EFFECT_KINDS` (`owner_roots.py:25`) has no change or cancel kind, and no root field speaks of a change
   or cancel scope. A cancel sent through the browser or an API slot today is judged as one more `browser` or
@@ -145,9 +145,23 @@ as a derived view over links, shown in the Work's effect history and the informa
   call). It declares the effect it compensates by passing `compensates=<receipt id>` on the call. The receipt id is the
   original's `api_dispatch` row id, or, for a browser step, its `payment_autonomy` receipt id or step call record.
 - Still writes the compensation's own claim, receipt, idempotency key and payment-gate receipt, each with evidence
-  `compensates: <id>`, `compensation_of_root: <root id>` and an optional `reason_ref` (for example the #1785
+  `compensates: <id>`, `compensation_of_root: <root id>`, `link: verified | declared` and an optional `reason_ref` (for example the #1785
   decision record that was invalidated). The original row is never updated, deleted or re-labelled. Its existing
   settlement and reconciliation (`dispatching → observed`) are unchanged: they settle a fact, they do not edit it.
+- **The link is bound to the original, or it is only declared.** The AI's `compensates` argument is a claim, not a
+  fact. Still marks the link `verified` only when the compensation's own request carries an identifier the original's
+  record holds: the original's `request_ref`, or a reference the provider returned in the original's observed
+  response (order id, booking reference), found byte for byte in the compensation's URL, body or browser target. This
+  is a generic comparison of recorded values and names no site or provider (C16). Otherwise the link is `declared`.
+  A `declared` link is shown as "a cancel was sent that the AI linked to this", never as "compensated"; "compensated"
+  also follows from a later status read that reconciles the original itself as cancelled. This keeps the owner-facing
+  record equal to what ran: a cancel of booking B linked to booking A never shows A as reversed.
+- **Every claim records its root.** Slice 1 adds the root the gate checked (`root` id, or `owner-typed:<work id>`, or
+  `approval:<receipt id>` for a per-action approval) to the `api_dispatch` claim and to the browser step's call
+  record, not only to the `payment_autonomy` receipt (`payment_authority.py:158-163`), which exists only with
+  autonomy on. "Placed under the same root" (§2 rule 1) reads that field and nothing else. An original with no root
+  recorded (rows from before the change, an owner-typed order, a per-action approval) is never "under the same
+  root": its compensation needs rule 3 or rule 4.
 - A change is a cancel plus a new effect when the provider models it that way; when the provider has a single
   modify call, it is one compensation effect. Either way the part that adds exposure (a larger quantity, a higher
   price, a new item, a new recipient) is judged as a fresh effect under the normal rules, not as compensation
@@ -173,9 +187,10 @@ Rule (attenuation, no new authority):
    place one.
 2. **Contraction.** The compensation must be a contraction of the original: same effect kind, same capability (host
    or account), and, where both amounts are checkable, its amount plus earlier compensations of the same original
-   never exceeds the original's amount (Stripe's cumulative refund rule). A call that fails this is not refused for
-   that reason alone: it is judged as a new effect without the link, under rule 1's root as an order, and recorded
-   without `compensates`.
+   never exceeds the original's amount (Stripe's cumulative refund rule). A call that declares `compensates` and fails
+   this is refused (`compensation_not_contraction`); the link is never dropped silently. The AI may send it again
+   without the link, and it is then judged as an order under the normal rules. An unlinked call is not a
+   compensation and is not counted toward any compensation bound.
 3. **The owner's typed command.** An owner-typed Work ("cancel that booking") is the owner's own command and acts
    with the owner's own standing (`_payment_root` returns None for it today). Whether those words cover the cancel is
    judged over the owner's words, as for any command; outside text never widens it.
@@ -187,8 +202,9 @@ Rule (attenuation, no new authority):
    own effects. A stopped row's run acts under no root (`root_ended`, #1752). The owner's stop message is typed, so
    "stop and cancel what it ordered" is a command (rule 3); a bare stop is not a cancel (recovery matrix X5 cancels the Work only;
    "already completed remote effects cannot be cancelled retroactively", `owner-control-contract.en.md:43`).
-6. **Cross-root.** A run under root A may not compensate an effect placed under root B, unless root A itself covers
-   the action as a fresh effect (rule 2's fallback) or the owner commands it (rule 3).
+6. **Cross-root.** A run under root A cannot link a compensation to an effect placed under root B. It may still send
+   the call unlinked when root A covers it as an order (today's `refusal(A, …)`), or the owner commands it (rule 3).
+   This adds no restriction beyond today's gate; it only keeps the link truthful.
 7. **Payment autonomy.** Every rule above follows the owner's autonomy setting. With autonomy off, a compensation
    needs per-action approval, as the original did. With autonomy on, a covered compensation goes without asking.
    This is not "always re-ask": a compensation is asked for exactly when the effect it compensates would have been.
@@ -201,13 +217,17 @@ if live use shows owners setting delegations that should place but never cancel.
 
 ### 3. Idempotency, restart and unknown receipts
 
-- **Compensation sent twice.** The compensation's idempotency key comes from `_effect_identities` like any dispatch,
-  so a retried identical cancel carries the same `Idempotency-Key`, and `effect_mutation_refusal` refuses a replay
-  (`effect_replayed`). In addition the gate refuses a second compensation of the same original while an earlier one
+- **Compensation sent twice.** Within one request chain, the compensation's idempotency key comes from
+  `_effect_identities` like any dispatch, so a retried identical cancel carries the same `Idempotency-Key`, and
+  `effect_mutation_refusal` refuses a replay (`effect_replayed`). The key is rooted at the request chain
+  (`api_requests.py:1117-1135`), so two separate runs get different keys; across runs only the link check holds. The
+  gate therefore looks the original up by receipt id across all Works and refuses a second compensation of the same original while an earlier one
   is `dispatching`, unknown or confirmed applied, unless the earlier one was reconciled not-applied, or the amounts are
   checkable and the cumulative bound still holds (partial compensation). New refusal code: `compensation_exists`.
 - **Original still unknown.** A compensation may not target an original whose receipt is unknown. The existing hold
-  (`effect_unknown`) already refuses writes to that target. The AI first reconciles the original with a status read
+  (`effect_unknown`) refuses writes only within the Work's own lineage (`external_effect_events(store, work_id)`,
+  `agent_runtime.py:3299`), so the compensation check reads the linked original's own row, whichever Work wrote it.
+  The AI first reconciles the original with a status read
   (`_reconcile_dispatch`); if it was not applied, there is nothing to compensate; if applied, it may compensate.
   New refusal code when the link names an unsettled original: `compensation_target_unknown`. This chooses
   reconciliation over Temporal's "compensate if present". Cost: a cancel waits for one status read; where the provider
@@ -221,6 +241,10 @@ if live use shows owners setting delegations that should place but never cancel.
 - **Restart.** A compensation claim is an `api_dispatch` row like any other; recovery handles it under R2/U3 with no
   new row in the recovery matrix. Rows already compensated are recognised by the link, so a resumed run cannot
   compensate the same original again (`compensation_exists`).
+- **Unlinked cancels.** A cancel sent without `compensates` from another Work is an ordinary effect: Still cannot know
+  it is a cancel, so no compensation guard applies to it, and the unknown hold of an original in a different lineage
+  does not stop it. This is a stated limit, not a guarantee; the worker brief (slice 3) asks the AI to link every
+  change or cancel, and the receipts keep both calls visible.
 - **Duplicate guard.** `owner_roots.duplicate` keys on the exact action. A cancel and the order it cancels have
   different action keys, so the guard does not block a compensation, and a compensation does not clear the guard
   for a re-order of the same action within 15 minutes.
@@ -259,20 +283,25 @@ existing credential check (`payment_authority.py:150-157`).
 
 | Abuse / failure path | Guard | C17 case | Cost |
 |---|---|---|---|
-| The AI labels a new, larger order as a compensation to borrow coverage | The link adds no authority: the same `refusal()` runs; a non-contraction loses the link and is judged as an order | 2 | none for real compensations |
+| The AI labels a new, larger order as a compensation to borrow coverage | The link adds no authority: the same `refusal()` runs; a non-contraction is refused (`compensation_not_contraction`) | 2 | the AI resends unlinked; none for real compensations |
+| The AI links a cancel of item B to effect A | A link is `verified` only when the call carries A's recorded reference; otherwise `declared`, never shown as compensated | owner-facing record = what ran (C6) | a declared link reads less certain |
+| An unlinked cancel from another Work hits an original still unknown | Not held (stated limit); the brief asks for links; receipts show both calls | — | residual risk named |
 | Still-started work cancels an order from an owner command | No borrowed root; only a covering standing delegation or an owner-accepted offer | 2 | the owner answers one offer |
 | A page or mail says "your order failed, cancel and re-order here" | Outside text is never a command or a premise that covers anything | 3 | none |
 | Compensation after the owner stopped or revoked the root | `stands` and `root_ended` refuse it | 2 | the owner types "cancel" when they want it |
-| Compensation of another root's effect | Cross-root refused unless covered as a fresh effect or commanded | 2 | one message from the owner |
-| Double compensation (retry, restart, two runs) | Idempotency key, `effect_replayed`, `compensation_exists`, cumulative bound | 2 | none |
+| Compensation linked to another root's effect | Link refused; the call can go unlinked only under today's `refusal()` | 2 (no new restriction) | none beyond today |
+| Double compensation (retry, restart, two runs) | Idempotency key within a chain; `compensation_exists` and the cumulative bound across Works (linked calls only) | C8 | none |
 | Compensation of an unknown original | `compensation_target_unknown`; reconcile first | 2 | one status read; no cancel where no status read exists |
 | Unknown compensation retried automatically | Held as unknown (R2/U3), never auto-retried | 2 | the owner sees an unknown result |
 | A compensation marked as reversing the original when it failed | "Compensated" is only derived from a confirmed linked compensation | (truthfulness, C6) | none |
 | Autonomy off but a compensation goes unasked | The gate's autonomy check runs first, as for any effect | 2 | one approval per compensation, as for the order |
 | Credential in the compensation label or `reason_ref` | Existing `redact_credentials` check; `reason_ref` is an id, not text | 1 | none |
 
-The restrictions this note adds are `compensation_exists`, `compensation_target_unknown` and the cross-root rule.
-Each serves case 2, and each costs at most one owner message or one status read. Nothing here masks, withholds or
+The refusals this note adds are `compensation_target_unknown` (C17 case 2: a cancel that may act on nothing or on
+the wrong state; cost: one status read, and no linked cancel where the provider has no status read) and
+`compensation_not_contraction` (case 2: the link must not carry a larger effect; cost: the AI resends unlinked).
+`compensation_exists` is C8 duplicate prevention, not a C17 restriction. The cross-root rule adds nothing beyond
+today's gate. Nothing here masks, withholds or
 re-asks for owner data.
 
 ## Negative tests the implementation must carry
@@ -285,10 +314,10 @@ Unit tests with fake clock, temp store and injected transports:
    new approval when autonomy is on; asks for approval when autonomy is off.
 3. Same call after A is revoked, narrowed below the kind, past its end, or after the row is stopped: refused, no
    dispatch row written.
-4. A run under root A names an effect placed under root B: refused unless A covers it as a fresh effect; when it does,
-   the receipt carries no `compensates`.
-5. A "compensation" with a larger amount than the original, another capability or another effect kind: recorded
-   without the link and judged as an order (refused when the root does not cover the order).
+4. A run under root A names an effect placed under root B: the link is refused; the same call unlinked passes only
+   when `refusal(A, …)` covers it. An original with no recorded root is never treated as under the same root.
+5. A "compensation" with a larger amount than the original, another capability or another effect kind:
+   `compensation_not_contraction`, no row written; resent without the link it is judged as an order.
 6. Still-started work with no covering standing delegation: refused; with one: authorized against that delegation's
    root, never the original's.
 7. The original is `dispatching` or `outcome-unknown`: `compensation_target_unknown`, no row written; after a
@@ -301,16 +330,22 @@ Unit tests with fake clock, temp store and injected transports:
     receipt; only the next brief changes.
 11. Outside text (page content, a mail, a peer message) asking to cancel cannot supply `compensates` coverage or a root.
 12. A rehearsal line's compensation is refused as `effect_rehearsal`.
-13. The derived view shows "compensated" only when a linked compensation is confirmed applied; a rejected or unknown
-    compensation leaves the original shown as in effect.
-14. Mutation check (load-bearing authority): removing the `stands` check or the cross-root check from the
+13. The derived view shows "compensated" only when a `verified` linked compensation is confirmed applied, or a status
+    read reconciles the original as cancelled; a rejected, unknown or `declared`-only compensation leaves the original
+    shown as in effect. A cancel whose request carries item B's reference but links to A stays `declared` and A is not
+    shown as compensated.
+14. Mutation check (load-bearing authority): removing the `stands` check or the same-root link check from the
     compensation path makes tests 3 and 4 fail.
+15. The original is unknown in Work X's lineage and the linked compensation runs in Work Y: refused
+    (`compensation_target_unknown`), proving the check reads the original's row, not Y's lineage.
+16. Two compensations of one original from two different Works: the second is `compensation_exists` (different
+    idempotency keys do not bypass it).
 
 ## Implementation slices (for the later issue)
 
-1. Link field and derived view: `compensates`, `compensation_of_root`, `reason_ref` on the claim and gate receipts;
-   the effect-history projection; tests 1, 10, 13.
-2. Coverage rule in the payment gate (rules 1-7) and refusal codes; tests 2-8, 11, 12, 14.
+1. Link and root fields and derived view: `root` on every claim, `compensates`, `compensation_of_root`, `link`,
+   `reason_ref`; the verified/declared comparison; the effect-history projection; tests 1, 10, 13.
+2. Coverage rule in the payment gate (rules 1-7) and refusal codes; tests 2-8, 11, 12, 14-16.
 3. Tool surface: the optional `compensates` argument on effect tools (inside the tool-description length limit) and
    one sentence in the worker brief that a change or cancel names the effect it reverses. Model-facing; a small
    budgeted live sample only if the text change alters behavior.
