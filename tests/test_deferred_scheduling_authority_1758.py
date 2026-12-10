@@ -589,8 +589,8 @@ def test_settlement_replays_the_save_order_for_line_inheritance(cases):
 
 
 def test_a_held_row_never_inherits_from_a_row_saved_after_it(cases):
-    """A held unasked row, then a commanded row judged in its call (due soon, so rooted at once): inline the first
-    row had no parent when it was saved, so settlement gives it none either."""
+    """A held unasked row, then another Work's commanded row of the same line (rooted at once): inline the first row
+    had no parent when it was saved, so settlement gives it none either."""
     results = {}
     for name, defer in (('inline', False), ('deferred', True)):
         c = cases(name)
@@ -601,9 +601,10 @@ def test_a_held_row_never_inherits_from_a_row_saved_after_it(cases):
         schedule = tool(c, job, defer=defer)
         follow_up = schedule({**once, 'goal': 'Process the next report and summarise', 'replaces': 'none'})
         c.clock[0] += 5
-        # A watch from now through the follow-up's time, so it would be a standing parent if order were ignored.
-        soon = schedule({**line_args(c, line_id), 'goal': 'Process the next report and buy', 'replaces': 'none',
-                         'due': at(c.clock[0] + 60)})
+        # Another Work's watch from now through the follow-up's time: a standing parent if save order were ignored.
+        other = owner(c, 'Trade on incoming reports until I stop you', name + '-other')
+        soon = tool(c, other, defer=False)({**line_args(c, line_id), 'goal': 'Process the next report and buy',
+                                             'replaces': 'none', 'due': at(c.clock[0] + 60)})
         assert 'authority' not in soon
         if defer:
             assert follow_up['authority'] == 'pending'
@@ -657,6 +658,72 @@ def test_the_tick_settles_a_running_works_held_row_before_it_is_due(cases):
     assert sweep(c.clock[0] + 10) == 0 and calls == []  # its Work runs, and the row is not due soon
     assert sweep(c.clock[0] + 180 - DEFER_LEAD_SECONDS) == 1 and calls == [(ROWS, 1)]
     assert held(c) == [] and row['preparation_id'] in due_ids(c)
+
+
+def ended_engine(c):
+    """Commands a row whose goal says ``buy`` (until LONG_END for ``long``, else SHORT_END); nothing else is asked."""
+    def structured(context, _question, schema):
+        if context.purpose == ROWS:
+            rows = context.facts['scheduled_rows'].split('\n\n')
+            return StructuredDecision(OUTCOME_DECIDED, {'rows': [
+                {'row': number, 'requested': False, 'line_today': False, **ended_command(text)}
+                for number, text in enumerate(rows, 1)]}, fixture_confidence())
+        if context.purpose == 'scheduling-authority':
+            data = {'requested': False, 'line_today': False, **ended_command(context.facts['command_proposal'])}
+            return StructuredDecision(OUTCOME_DECIDED, {key: data[key] for key in schema['properties']},
+                                      fixture_confidence())
+        return UNSUPPORTED
+    c.service.use_decision_engine(FixtureDecisionEngine(judge=lambda *_: None, structured=structured))
+
+
+def mixed_saves(cases, steps):
+    """``steps`` of (goal, soon) on one line in one Work, inline and deferred; ``soon`` rows are due in 60 s (judged in
+    their call).  Returns each mode's authority per row, and whether each deferred row was held."""
+    results, pending = {}, []
+    for name, defer in (('inline', False), ('deferred', True)):
+        c = cases(name)
+        ended_engine(c)
+        line_id = open_line(c)
+        job = owner(c, 'Buy on the reports, the first until the 18th and the second until the 16th', name)
+        schedule = tool(c, job, defer=defer)
+        rows = []
+        for goal, soon in steps:
+            c.clock[0] += 5
+            args = {**line_args(c, line_id), 'goal': goal, 'replaces': 'none'}
+            if soon:
+                args['due'] = at(c.clock[0] + 60)
+            result = schedule(args)
+            assert 'code' not in result, result
+            rows.append(result['preparation_id'])
+            if defer:
+                pending.append(result.get('authority') == 'pending')
+        if defer:
+            c.clock[0] += 5
+            settle(c, job)
+        results[name] = [authority(c, {'id': item}) for item in rows]
+    return results, pending
+
+
+def test_an_inline_follow_up_after_a_held_parent_inherits_its_root_as_inline(cases):
+    """Codex P2 on #1778: commanded A held, then an unasked follow-up B judged in its call (due soon): B inherits A's
+    root and cutoff, as with every save inline."""
+    results, pending = mixed_saves(cases, [('Process the next report and buy long', False),
+                                           ('Process the next report and summarise', True)])
+    assert pending == [True, False]
+    assert results['deferred'] == results['inline']
+    assert results['inline'][1][1] == results['inline'][0][1] is not None
+
+
+def test_an_inline_row_between_held_rows_keeps_the_save_order(cases):
+    """Codex P1 on #1778: commanded A (long) held, commanded C (short) judged in its call, unasked D held: D inherits
+    C's shorter cutoff, as with every save inline."""
+    results, pending = mixed_saves(cases, [('Process the next report and buy long', False),
+                                           ('Process the next report and buy short', True),
+                                           ('Process the next report and note', False)])
+    assert pending == [True, False, True]
+    assert results['deferred'] == results['inline']
+    a, c_, d = results['inline']
+    assert d[1] == c_[1] != a[1]
 
 
 def test_a_retry_of_a_held_row_returns_it_without_judging(cases):

@@ -571,6 +571,11 @@ class PreparationsService:
             deferred=bool(defer and command_ready and not current and due_at-now>=DEFER_LEAD_SECONDS and not declined())
             first_accepted_from=accepted_from
             for provisional in ((True,False) if deferred else (False,)):
+                if not provisional and self.work_holds(job['id']):
+                    # Codex P1/P2 on #1778: an inline save sees what it would have seen with every earlier save inline:
+                    # this Work's held rows are settled first (in save order), so a line parent's root, cutoff and
+                    # order are as at their own saves.
+                    self.settle_scheduling_authority(job['id'])
                 authority.withheld=provisional
                 accepted_from=first_accepted_from
                 root=resume['root_id'] if resume and resume.get('root_id') else prep.AUTO_ROOT
@@ -817,7 +822,8 @@ class PreparationsService:
         service=self.service
         for parent in db.execute('SELECT * FROM preparations WHERE line_id=? AND state IN (?,?,?,?) '
                                  'AND (? IS NULL OR rowid<(SELECT rowid FROM preparations WHERE id=?)) '
-                                 'ORDER BY updated_at DESC',
+                                 # #1758: equal times (a settlement stamp and the save after it) keep the save order.
+                                 'ORDER BY updated_at DESC, rowid DESC',
                                  (line_id,*prep.ACTIVE_STATES,saved_before,saved_before)).fetchall():
             parent=dict(parent)
             if not prep.has_owner_root(parent) or service.row_standing_refusal(parent,db=db):
@@ -1000,6 +1006,11 @@ class PreparationsService:
             if stale or due or (item['work_id'] not in busy and item['status'] not in ws.ACTIVE_PREPARATION):
                 settled+=self.settle_scheduling_authority(item['work_id'])
         return settled
+
+    def work_holds(self, work_id):
+        """Whether ``work_id`` has rows saved unasked that wait for its settlement (#1758)."""
+        with self.service.store.db() as db:
+            return db.execute(f'SELECT 1 FROM {prep.PENDING_TABLE} WHERE work_id=? LIMIT 1',(work_id,)).fetchone() is not None
 
     def held(self, preparation_id):
         """The Work whose settlement ``preparation_id`` waits for (saved unasked, #1758), or None."""
