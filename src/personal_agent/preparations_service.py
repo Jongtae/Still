@@ -1590,7 +1590,7 @@ class PreparationsService:
             with self.service.store.db() as db:
                 rows=[dict(item) for item in db.execute(
                     'SELECT id,state,accepted_by,root_id,origin,line_id FROM preparations WHERE created_from=? '
-                    'ORDER BY created_at,id',(job['id'],))]
+                    'ORDER BY created_at,rowid',(job['id'],))]
                 replaced={item['job_id']:item['replaces'] for item in db.execute(
                     "SELECT job_id,json_extract(detail,'$.replaces') AS replaces FROM tool_events "
                     "WHERE tool='preparation_lineage' AND status='replaced' AND job_id IN "
@@ -1603,7 +1603,7 @@ class PreparationsService:
                     days[key]=days.get(key,0)+1
                 versions=[dict(item) for item in db.execute(
                     'SELECT slot,version,state,stats_json FROM procedure_versions WHERE work_id=? AND slot LIKE ? '
-                    'ORDER BY created,id',(job['id'],el.SLOT_PREFIX+'%'))]
+                    'ORDER BY created,rowid',(job['id'],el.SLOT_PREFIX+'%'))]
         except Exception:
             LOG.info('work recorded changes unavailable job=%s',job.get('id'))
             return ''
