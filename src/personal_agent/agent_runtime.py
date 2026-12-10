@@ -3548,6 +3548,49 @@ def claim_owner_steers(store, job_id, record=None, *, ledger=None):
  return steer_note(texts)
 
 
+#: #1801: what a call left unrun because an owner steer arrived before it returns to the worker.
+STEER_FIRST_CODE='owner_steer_first'
+STEER_FIRST_TEXT=('Not run: the owner sent a message (below) before this call. Read it and decide again '
+                  'whether to make this call, change it or drop it.')
+
+
+def steer_before_effect(store, job_id, action, args, record=None, *, ledger=None):
+ """The owner steers waiting before a call that may change state, claimed as one message, or None (#1801).
+
+ Calls that cannot change anything (``effect_free_call`` on the call's own declaration) never
+ wait for a steer; they keep running and the steer rides on the next result as before (#999).
+ A read-only look first, so a batch with no steer takes no write lock (as ``bounded_execution``'s
+ session steering does).
+ """
+ if not isinstance(job_id,str) or effect_free_call(action,declared_effect(action,args if isinstance(args,dict) else {}),'running'):
+  return None
+ waiting=getattr(store,'unanswered_steers',None)
+ try:
+  if callable(waiting) and not waiting(job_id,0):return None
+ except Exception:return None
+ return claim_owner_steers(store,job_id,record,ledger=ledger)
+
+
+def _planned_call(capabilities, function):
+ """``(host_action, args)`` of an offered tool call whose arguments parse, else None (#1801).
+
+ An unknown tool or unparseable arguments never reach a tool, so no steer waits for them.
+ """
+ name=function.get('name') if isinstance(function,dict) else None
+ tool=capabilities.tools.get(name) if isinstance(name,str) else None
+ if not isinstance(tool,dict) or not tool.get('host_action'):return None
+ try:args=json.loads(function.get('arguments') or '{}')
+ except (TypeError,ValueError):return None
+ if not isinstance(args,dict):return None
+ return tool['host_action'],split_status(args)[0]
+
+
+def steer_first_result(call_id=None):
+ """The tool result of a call left unrun for an owner steer (#1801): Still refused it, nothing ran."""
+ return {**({'ref':call_id} if call_id else {}),'error':STEER_FIRST_TEXT,'code':STEER_FIRST_CODE,
+         'retry':'permanent','effect':'none','ran':False}
+
+
 def worker_result(action, result):
  """The tool result as the worker reads it (#836, #918).
 
@@ -7893,9 +7936,18 @@ def run_agent(adapter,config,key,history,system,capabilities,record,scope='main'
   path_failed=False
   # #16 slice 1: consecutive independent public reads of this turn run at the same time.
   overlap=ReadOverlap(capabilities,specs)
+  # #1801: an owner steer waiting before a call that may change state; that call and the rest of the batch stay unrun.
+  steer=None
   try:
    for index,call in enumerate(calls):
     function=call.get('function') if isinstance(call.get('function'),dict) else {}
+    if steer is None:
+     planned=_planned_call(capabilities,function)
+     if planned:steer=steer_before_effect(capabilities.store,capabilities.job_id,*planned,record,ledger=getattr(budget,'ledger',None))
+    if steer is not None:
+     record(STEER_EVENT,'call_not_run',json.dumps({'scope':scope,'call_id':call['id']}))
+     messages.append({'role':'tool','tool_call_id':call['id'],'content':json.dumps(steer_first_result(call['id']),ensure_ascii=False)})
+     continue
     if finish_offered and function.get('name')==FINISH_ACTION:
      # #657: the completion claim.  Deterministic checks first (refs exist
      # and did not fail), then one DecisionEngine judgment for a done claim.
@@ -8061,7 +8113,7 @@ def run_agent(adapter,config,key,history,system,capabilities,record,scope='main'
     if len(encoded)>24000:encoded=json.dumps({**ref,'truncated':True,'preview':encoded[:22000],**left},ensure_ascii=False)
     messages.append({'role':'tool','tool_call_id':call['id'],'content':encoded})
   finally:overlap.settle()
-  steer=claim_owner_steers(capabilities.store,capabilities.job_id,record,ledger=getattr(budget,'ledger',None))
+  steer=steer or claim_owner_steers(capabilities.store,capabilities.job_id,record,ledger=getattr(budget,'ledger',None))
   if steer:messages.append({'role':'user','content':steer})
   # #798: a correction to this run's entrusted line reaches its next step (a stop ends it by itself).
   line_note=capabilities.line_note() if callable(getattr(capabilities,'line_note',None)) else None

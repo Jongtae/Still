@@ -18,7 +18,8 @@ import unittest
 from unittest import mock
 
 from personal_agent import mcp_bridge, quickstart_service
-from personal_agent.agent_runtime import STEER_DRAFT_LEAD, STEER_EVENT, STEER_LEAD, claim_owner_steers
+from personal_agent.agent_runtime import (STEER_DRAFT_LEAD, STEER_EVENT, STEER_FIRST_CODE, STEER_LEAD, Capabilities,
+                                         claim_owner_steers, steer_before_effect)
 from personal_agent.orchestrator import (EVENT_TOOL as ORCHESTRATION_EVENT, EVALUATED, NOT_REACHED, STEER_CONTINUED,
                                          STOP_STEER, Attempt, Catalogue, Orchestration)
 from personal_agent.decision import OUTCOME_DECIDED, BinaryDecision, SelectionDecision, FixtureDecisionEngine, fixture_confidence
@@ -528,6 +529,114 @@ class StoreAndBridge(_SteerCase):
         mcp_bridge._with_steer(again, self.store, first, lambda *args: recorded.append(args))
         self.assertEqual(len(again['content']), 1)
         self.assertIsNone(claim_owner_steers(object(), first))
+
+
+class ASteerMidBatchComesBeforeTheNextEffect(_SteerCase):
+    """#1801: a steer that arrives while a batch runs reaches the worker before the batch's next call that may
+    change state; calls already run stay as they are, and the worker decides what to do."""
+
+    def run_batch(self, second):
+        executed, original = [], Capabilities.execute
+
+        def execute(capabilities, name, args, *rest, **kw):
+            result = original(capabilities, name, args, *rest, **kw)
+            executed.append(name)
+            if len(executed) == 1:
+                self.remark_message = self.typed_from_poll_thread(REMARK)  # after the read, before the second call
+            return result
+
+        self.script = [{'content': None, 'tool_calls': [call('1', 'list_notes'), second]}, self.after_tool]
+        with mock.patch.object(Capabilities, 'execute', execute):
+            self.typed(FIRST)
+            self.assertTrue(self.service.run_one())
+        [messages] = self.seen
+        return executed, messages
+
+    def test_the_write_after_the_steer_is_not_run_and_the_worker_reads_the_steer_first(self):
+        executed, messages = self.run_batch(call('2', 'save_memory', memory_key='profile.cart', content='벨트 네 개 담음'))
+        self.assertEqual(executed, ['list_notes'], 'the read ran; the write did not')
+        tools = {m['tool_call_id']: json.loads(m['content']) for m in messages if m.get('role') == 'tool'}
+        self.assertNotIn('error', tools['1'])
+        self.assertEqual((tools['2']['code'], tools['2']['ran'], tools['2']['effect']), (STEER_FIRST_CODE, False, 'none'))
+        steer = [m for m in messages if m.get('role') == 'user' and str(m.get('content', '')).startswith(STEER_LEAD)]
+        self.assertEqual(len(steer), 1, 'handed over once')
+        self.assertIn(REMARK, steer[0]['content'])
+        self.assertEqual(messages[-1], steer[0], 'the worker reads the steer next')
+        first = self.jobs()[FIRST]
+        self.assertEqual([e['status'] for e in self.events(first['id'], STEER_EVENT)], ['received', 'delivered', 'call_not_run'])
+        self.assertEqual(self.events(first['id'], 'save_memory'), [], 'no record of a save that never ran')
+        with self.store.db() as db:
+            self.assertEqual(db.execute("SELECT count(*) FROM memory_candidates").fetchone()[0], 0)
+
+    def test_a_read_after_the_steer_still_runs_and_the_steer_follows_it(self):
+        executed, messages = self.run_batch(call('2', 'list_memory'))
+        self.assertCountEqual(executed, ['list_notes', 'list_memory'], 'a call that changes nothing does not wait')
+        tools = [json.loads(m['content']) for m in messages if m.get('role') == 'tool']
+        self.assertFalse(any(t.get('code') == STEER_FIRST_CODE for t in tools))
+        self.assertTrue(str(messages[-1].get('content', '')).startswith(STEER_LEAD))
+
+    def test_without_a_steer_the_write_runs(self):
+        self.script = [{'content': None, 'tool_calls': [call('1', 'list_notes'),
+                                                        call('2', 'save_memory', memory_key='profile.cart', content='벨트')]},
+                       self.after_tool]
+        self.typed(FIRST)
+        self.assertTrue(self.service.run_one())
+        first = self.jobs()[FIRST]
+        self.assertEqual([e['status'] for e in self.events(first['id'], 'save_memory')][-1], 'succeeded')
+
+    def test_the_bridge_holds_a_write_but_not_a_read(self):
+        first = self.store.enqueue(FIRST, 'k-1')
+        remark = self.store.enqueue(REMARK, 'k-2')
+        with self.store.db() as db:
+            db.execute("UPDATE jobs SET status='running' WHERE id=?", (first,))
+        self.assertTrue(self.store.add_steer(first, remark, REMARK))
+        self.assertIsNone(steer_before_effect(self.store, first, 'list_notes', {}))
+        self.assertIsNone(steer_before_effect(self.store, first, 'browser_open', {'url': 'https://example.com', 'effect': 'read'}))
+        note = steer_before_effect(self.store, first, 'save_memory', {'memory_key': 'k', 'content': 'v'})
+        self.assertTrue(note.startswith(STEER_LEAD))
+        self.assertIsNone(steer_before_effect(self.store, first, 'save_memory', {'memory_key': 'k', 'content': 'v'}), 'once')
+
+
+def test_the_bridge_answers_a_write_with_the_waiting_steer_instead_of_running_it(tmp_path, monkeypatch):
+    """#1801, CLI route: through the real stdio bridge, a waiting steer comes back in place of the write."""
+    import io
+    import sys
+    from personal_agent.bounded_execution import AgentOSMcpTools
+    from personal_agent.quickstart_store import QuickStore
+
+    store = QuickStore(tmp_path / 'state')
+    work = store.enqueue(FIRST, 'k-1', owner_typed=True, owner_words=True)
+    remark = store.enqueue(REMARK, 'k-2')
+    caps = Capabilities(store, None, {}, '', work, lambda *args: None, allowed_tools=['save_memory'])
+    host = AgentOSMcpTools(caps)
+
+    class Relay:
+        def __init__(self, directory):
+            pass
+
+        def call(self, name, args):
+            return host.call(name, args)
+
+    with store.db() as db:
+        db.execute("UPDATE jobs SET status='running' WHERE id=?", (work,))
+    assert store.add_steer(work, remark, REMARK)
+    requests = [{'jsonrpc': '2.0', 'id': 0, 'method': 'initialize', 'params': {}},
+                {'jsonrpc': '2.0', 'id': 1, 'method': 'tools/call',
+                 'params': {'name': 'save_memory', 'arguments': {'memory_key': 'profile.cart', 'content': '벨트'}}}]
+    output = io.StringIO()
+    monkeypatch.setattr(mcp_bridge, 'RelayClient', Relay)
+    monkeypatch.setattr(sys, 'stdin', io.StringIO(''.join(json.dumps(row) + '\n' for row in requests)))
+    monkeypatch.setattr(sys, 'stdout', output)
+    mcp_bridge.serve(str(store.root), work, browser_relay='fixture', relay_browser=False)
+    reply = next(row for row in map(json.loads, output.getvalue().splitlines()) if row['id'] == 1)['result']
+    assert reply['isError'] is True
+    assert json.loads(reply['content'][0]['text'])['code'] == STEER_FIRST_CODE
+    assert reply['content'][1]['text'].startswith(STEER_LEAD) and REMARK in reply['content'][1]['text']
+    with store.db() as db:
+        rows = [(r['tool'], r['status']) for r in db.execute('SELECT tool,status FROM tool_events WHERE job_id=? ORDER BY id', (work,))]
+        assert db.execute('SELECT count(*) FROM memories').fetchone()[0] == 0
+    assert not any(tool == 'save_memory' for tool, _ in rows), rows
+    assert (STEER_EVENT, 'call_not_run') in rows and (STEER_EVENT, 'delivered') in rows
 
 
 if __name__ == '__main__':
