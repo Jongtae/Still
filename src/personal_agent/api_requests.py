@@ -70,7 +70,10 @@ MAX_READ_REQUESTS = 8
 #: response-time codes are not here because they can follow a dispatch.
 PRE_DISPATCH_CODES = frozenset({'api_slot_code_only', 'api_slot_unknown', 'api_slot_invalid', 'api_argument_invalid',
                                 'api_path_invalid', 'api_path_refused', 'api_body_refused', 'api_read_only', 'api_approval_unrepresentable', 'approval_required', 'approval_note_required',
-                                'api_effect_replayed', 'api_work_inactive', 'effect_route_unavailable'})
+                                'api_effect_replayed', 'api_work_inactive', 'effect_route_unavailable',
+                                # #1793: a call naming the effect it compensates, refused before its claim.
+                                'compensation_target_unknown', 'compensation_target_not_applied',
+                                'compensation_not_contraction', 'compensation_exists', 'compensation_outside_root'})
 #: #1445: the pre-dispatch refusals of a call that could not be made as written (the wrong tool for a
 #: set, an unknown slot, a malformed argument or path).  Like a click on a target that was not on the
 #: page (#1276) no effect asked of the service was refused; an authority refusal is not here.
@@ -101,6 +104,156 @@ APPROVAL_TEXT = ('이 API 호출은 결제 요청이라 소유자 승인이 필�
 SENT_UNREADABLE_TEXT = '변경 요청은 접수됐지만 응답을 읽지 못해 실제 결과는 확인되지 않았습니다. 상대 서비스에서 확인해 주세요.'
 UNKNOWN_EFFECT_TEXT = ('상태를 바꾸는 API 요청이 응답 없이 끝나 실제로 반영됐는지 알 수 없습니다. '
                        '다시 보내지 않았습니다. 상대 서비스에서 결과를 먼저 확인해 주세요.')
+
+
+#: #1793: a compensation's ``reason_ref`` is a record id (a decision or Work record), never free text.
+REASON_REF = re.compile(r'[A-Za-z0-9][A-Za-z0-9:._-]{0,79}')
+#: #1793: values of an observed response kept, as keyed digests, as the references a later linked
+#: compensation may carry (an order or booking id).  Bounded; short or long values are not identifiers.
+MAX_RESPONSE_REFERENCES = 64
+REFERENCE_CHARS = (6, 128)
+COMPENSATION_TEXT = {
+    'compensation_target_unknown': ('되돌리려는 원래 요청(영수증 {receipt})의 결과가 아직 확정되지 않아 보내지 않았습니다. '
+                                    '먼저 그 영수증을 서비스의 상태 조회로 확정하세요(reconcile_receipt). 적용됐으면 그때 되돌리고, '
+                                    '적용되지 않았으면 되돌릴 것이 없습니다.'),
+    'compensation_target_not_applied': ('원래 요청(영수증 {receipt})은 적용되지 않은 것으로 기록돼 있어 되돌릴 것이 없습니다. '
+                                        '보내지 않았습니다.'),
+    'compensation_not_contraction': ('되돌리기는 원래 요청(영수증 {receipt})과 같은 연결·호스트·효과여야 하고, 금액은 이미 보낸 '
+                                     '되돌리기와 합쳐 원래 금액을 넘을 수 없습니다. 보내지 않았습니다. 새로운 주문이나 변경이면 '
+                                     'compensates 없이 보내세요. 그러면 일반 요청으로 판단됩니다.'),
+    'compensation_exists': ('원래 요청(영수증 {receipt})에는 이미 보냈거나 결과를 모르는 되돌리기가 있어 다시 보내지 않았습니다. '
+                            '그 되돌리기의 결과를 먼저 확인하세요.'),
+    'compensation_outside_root': ('이 실행이 지금 따르는 소유자 권한으로는 원래 요청(영수증 {receipt})을 되돌리기로 연결할 수 '
+                                  '없어 보내지 않았습니다({reason}). 이 실행의 권한 안에서 새 요청으로 보낼 수 있으면 compensates '
+                                  '없이 보내고, 아니면 소유자에게 되돌리기를 제안하세요.'),
+}
+
+
+def compensation_args(args, effect):
+    """#1793: the ``compensates`` link of one call, or None; ApiError when it cannot be a link."""
+    receipt, reason = args.get('compensates'), args.get('reason_ref')
+    if receipt in (None, ''):
+        if reason not in (None, ''):
+            raise ApiError('reason_ref는 compensates와 함께만 씁니다.', 'api_argument_invalid')
+        return None
+    if (effect not in STATE_CHANGING_EFFECTS or not isinstance(receipt, str) or not receipt.isascii()
+            or not receipt.isdecimal() or len(receipt) > 18):
+        raise ApiError('compensates는 상태를 바꾸는 요청에만, 되돌리는 원래 요청의 영수증 번호로 씁니다.', 'api_argument_invalid')
+    if reason not in (None, '') and not (isinstance(reason, str) and REASON_REF.fullmatch(reason)):
+        raise ApiError('reason_ref는 기록 id입니다(영문·숫자와 : . _ -, 80자 이하).', 'api_argument_invalid')
+    return {'receipt': int(receipt), 'reason_ref': reason or None}
+
+
+def _scalars(value, depth=0):
+    """Every string or number in ``value``, as text, depth-first (bounded)."""
+    if depth > 16:
+        return
+    if isinstance(value, bool) or value is None:
+        return
+    if isinstance(value, (str, int, float)):
+        yield str(value)
+    elif isinstance(value, dict):
+        for item in value.values():
+            yield from _scalars(item, depth + 1)
+    elif isinstance(value, list):
+        for item in value:
+            yield from _scalars(item, depth + 1)
+
+
+def request_values(url, body):
+    """#1793: the identifiers one request carries: its path segments, query values and JSON body values."""
+    from urllib.parse import unquote
+    parts = urlsplit(url)
+    values = [unquote(segment) for segment in (parts.path or '').split('/') if segment]
+    values += [value for _key, value in parse_qsl(parts.query, keep_blank_values=False)]
+    if body:
+        try:
+            values += list(_scalars(json.loads(body)))
+        except (ValueError, RecursionError):
+            pass
+    low, high = REFERENCE_CHARS
+    return {value for value in values if low <= len(value) <= high}
+
+
+def response_references(store, data, sent, *, exclude=()):
+    """#1793: keyed digests of the values the provider returned for a change that its request did not carry.
+
+    Generic over services (C16): no field name is read.  A value the request already carried (``sent``: its
+    URL and body) or a value that names the slot's bound account (``exclude``) is not a reference to this
+    effect, so it never makes a later link verified.
+    """
+    low, high = REFERENCE_CHARS
+    found = []
+    for value in _scalars(data):
+        if low <= len(value) <= high and value not in sent and value not in exclude and value not in found:
+            found.append(value)
+            if len(found) >= MAX_RESPONSE_REFERENCES:
+                break
+    return reference_digests(store, found)
+
+
+def reference_digests(store, values):
+    """Installation-keyed digests (never a plain hash: an identifier can be short and guessable)."""
+    from .browser_session import keyed_step_binding, step_binding
+    return sorted({keyed_step_binding(store, step_binding('', 'effect_reference', '', value))['digest'][:32]
+                   for value in values})
+
+
+def compensation_link(store, original, url, body):
+    """#1793: ``verified`` when the compensation's own request carries an identifier the original's record
+    holds (its request reference, or a reference the provider returned for it), else ``declared``."""
+    reference = original.get('request_ref')
+    if isinstance(reference, str) and len(reference) >= 16 and (reference in url or reference in (body or '')):
+        return 'verified'
+    held = set(original.get('response_refs') or ())
+    if held and held & set(reference_digests(store, request_values(url, body))):
+        return 'verified'
+    return 'declared'
+
+
+def _live(status, evidence):
+    """Whether a dispatch record may still have changed something (not refused, not reconciled not-applied)."""
+    return status != 'rejected' and evidence.get('resolution') != 'not-applied'
+
+
+def compensation_view(db, receipt):
+    """#1793: the derived compensation state of one ``api_dispatch`` record, or None when it has none.
+
+    Never written on the original (design §1): ``compensated`` only when a ``verified`` linked compensation was
+    observed applied (all of the original's amount, where amounts are checkable), or when a status read of the
+    original itself read it back not in effect.  A ``declared``-only, unknown or failed compensation leaves the
+    original in effect, and says so.
+    """
+    from .owner_roots import checkable_amount
+    row = db.execute("SELECT status,detail FROM tool_events WHERE id=? AND tool='api_dispatch'", (receipt,)).fetchone()
+    if row is None:
+        return None
+    original = json.loads(row['detail']).get('evidence') or {}
+    links = [(item['id'], item['status'], json.loads(item['detail']).get('evidence') or {}) for item in db.execute(
+        "SELECT id,status,detail FROM tool_events WHERE tool='api_dispatch' AND "
+        "json_extract(detail,'$.evidence.compensates')=? ORDER BY id", (receipt,))]
+    read_back = original.get('read_back') if isinstance(original.get('read_back'), dict) else {}
+    if not links and read_back.get('outcome') != 'not-applied':
+        return None
+    applied = [evidence for _id, status, evidence in links
+               if status == 'observed' and evidence.get('resolution') != 'not-applied']
+    verified = [evidence for evidence in applied if evidence.get('link') == 'verified']
+    base = original.get('amount')
+    if read_back.get('outcome') == 'not-applied':
+        state = 'compensated'
+    elif verified:
+        amounts = [evidence.get('amount') for evidence in verified]
+        partial = (checkable_amount(base) and all(checkable_amount(amount) for amount in amounts)
+                   and sum(Decimal(str(amount)) for amount in amounts) < Decimal(str(base)))
+        state = 'partially-compensated' if partial else 'compensated'
+    elif any(status == 'dispatching' for _id, status, _evidence in links):
+        state = 'compensation-unknown'
+    elif applied:
+        state = 'compensation-declared'
+    else:
+        state = 'compensation-failed'
+    return {'state': state, 'compensations': [{'receipt': ident, 'status': status, 'link': evidence.get('link')}
+                                              for ident, status, evidence in links]}
 
 
 class ApiError(ValueError):
@@ -1055,7 +1208,7 @@ class ApiRequests:
                            'api_host_not_allowed')
         return parts, named
 
-    def _approve(self, slot, method, url, body, effect, named, path, binding, note=''):
+    def _approve(self, slot, method, url, body, effect, named, path, binding, note='', compensates=None):
         """Consume the owner's approval of exactly this call, or request it and refuse."""
         from .browser_session import binding_digest, action_input_safe
         if not action_input_safe(self.store, {'connection': slot['name'], 'url': url, 'body': body or ''}):
@@ -1065,6 +1218,9 @@ class ApiRequests:
         query = urlsplit(url).query
         sent = ' '.join(part for part in (f'?{query}' if query else '', str(body or '')) if part)
         label = f"{method} {path} {sent} → {named} ({slot['name']}, {effect})"
+        if compensates is not None:
+            # #1793: the owner sees which earlier request this one reverses (the link is the AI's claim).
+            label += f" [되돌리기: 영수증 {compensates}]"
         if note:
             # #953: the AI's plain words first; the exact request below is what is approved.
             from .code_run import APPROVAL_EXACT_LABEL
@@ -1166,8 +1322,68 @@ class ApiRequests:
             return False
         return True
 
+    def _effect_root(self, db, binding, slot, amount):
+        """#1793: the authority this call acts under (``effect_root`` of the owner's surface), or None."""
+        hook = getattr(self.approvals, 'effect_root', None)
+        if binding is None or not callable(hook):
+            return None
+        return hook(binding, capability=slot['name'], amount=amount, db=db)
+
+    def _compensation_check(self, db, compensation, acting, slot):
+        """#1793: refuse a linked compensation the design does not allow; else ``(link, original's root)``.
+
+        Reads the original's own record by its receipt id, whichever Work wrote it (design §3), and the
+        compensations already linked to it in every Work.  The link adds no authority: the call still passes
+        every gate an unlinked call does; this only refuses more, and never edits the original.
+        """
+        from . import owner_roots as roots
+        receipt = compensation['receipt']
+
+        def refuse(code, reason=''):
+            raise ApiError(COMPENSATION_TEXT[code].format(receipt=receipt, reason=reason), code, ran=False)
+
+        row = db.execute("SELECT status,detail FROM tool_events WHERE id=? AND tool='api_dispatch'", (receipt,)).fetchone()
+        original = (json.loads(row['detail']).get('evidence') or {}) if row is not None else {}
+        if row is None or row['status'] not in ('observed', 'rejected'):
+            # Not found, or still a claim (sent with no settled outcome, R2/U3): reconcile it first.
+            refuse(roots.COMPENSATION_TARGET_UNKNOWN)
+        read_back = original.get('read_back') if isinstance(original.get('read_back'), dict) else {}
+        if not _live(row['status'], original) or read_back.get('outcome') == 'not-applied':
+            refuse(roots.COMPENSATION_TARGET_NOT_APPLIED)
+        # Who may link (design §2): the owner's own typed Work acts with the owner's own standing (rule 3);
+        # any other run only under its own standing root, and only for an effect placed under that root.
+        if acting is None:
+            refuse(roots.COMPENSATION_OUTSIDE_ROOT, 'root_ended')
+        if not acting.get('owner_typed'):
+            reason = acting.get('refused') or roots.compensation_refusal(
+                acting.get('object'), original.get('root'), acting.get('now'), roots.effect_kind('api_request'),
+                slot['name'], compensation['amount'])
+            if reason:
+                refuse(roots.COMPENSATION_OUTSIDE_ROOT, reason)
+        # A contraction of the original (rule 2): the same slot, host and effect, never a compensation of a
+        # compensation, and no more than the original's amount where both are checkable.
+        base, amount = original.get('amount'), compensation['amount']
+        if (original.get('compensates') is not None or original.get('kind') != 'api-slot'
+                or original.get('identity') != slot['name'] or original.get('host') != compensation['host']
+                or original.get('effect') != compensation['effect']
+                or roots.checkable_amount(base) and roots.checkable_amount(amount) and amount > base):
+            refuse(roots.COMPENSATION_NOT_CONTRACTION)
+        # C8 across Works: one live compensation per original, or partial ones within its amount.
+        live = [evidence.get('amount') for status, evidence in (
+            (item['status'], json.loads(item['detail']).get('evidence') or {}) for item in db.execute(
+                "SELECT status,detail FROM tool_events WHERE tool='api_dispatch' "
+                "AND json_extract(detail,'$.evidence.compensates')=?", (receipt,))) if _live(status, evidence)]
+        if live:
+            if not (roots.checkable_amount(base) and roots.checkable_amount(amount)
+                    and all(roots.checkable_amount(value) for value in live)):
+                refuse(roots.COMPENSATION_EXISTS)
+            if sum(Decimal(str(value)) for value in (*live, amount)) > Decimal(str(base)):
+                refuse(roots.COMPENSATION_NOT_CONTRACTION)
+        return compensation_link(self.store, original, compensation['url'], compensation['body']), original.get('root')
+
     def _effect_guard(self, slot, identity, replay_keys, *, method=None, effect=None, destination=None,
-                      request_ref=None, approved_next=False, check_request=None):
+                      request_ref=None, approved_next=False, check_request=None, binding=None, amount=None,
+                      compensation=None):
         """Recheck current authority and atomically reserve an exact dispatch.
 
         The preflight (no method) also refuses replay before requesting payment
@@ -1207,6 +1423,8 @@ class ApiRequests:
             # #1274: a line in rehearsal records the change instead of sending it, before any approval is asked.
             if line_rehearsal(db, self.work_id):
                 raise ApiError(msg('lines.rehearsal_not_sent'), EFFECT_REHEARSAL, ran=False)
+            acting = self._effect_root(db, binding, slot, amount)
+            link = self._compensation_check(db, compensation, acting, slot) if compensation is not None else None
             if method is None:
                 return None
             # #208 review: asked in the reservation's own transaction, so work mode switched on
@@ -1216,17 +1434,33 @@ class ApiRequests:
             except ApiError as exc:
                 raise not_run(exc)
             authorization = getattr(self, '_payment_ticket', None)
+            receipt = None
             if authorization:
-                binding, label, ticket, scope = authorization
+                ticket_binding, label, ticket, scope = authorization
                 try:
-                    self.approvals.payment_autonomy(binding, label, ticket=ticket, dispatch=True, db=db, **scope)
+                    receipt = self.approvals.payment_autonomy(ticket_binding, label, ticket=ticket, dispatch=True,
+                                                              db=db, **scope)
                 except ValueError as exc:
                     raise ApiError(str(exc), 'payment_autonomy_changed', ran=False) from None
+            # #1793: every claim records the authority it was sent under (design §1): the payment gate's root,
+            # a per-action approval, the owner's own typed Work, or the run's own standing root.
+            from .browser_session import keyed_step_binding
+            from .owner_roots import APPROVAL_PREFIX, checkable_amount
+            if isinstance(receipt, dict) and receipt.get('root'):
+                root = receipt['root']
+            elif approved_next and binding is not None:
+                root = APPROVAL_PREFIX + keyed_step_binding(self.store, binding)['digest'][:32]
+            else:
+                root = (acting or {}).get('root')
             detail = {'scope': 'api', 'evidence': {**evidence, 'engine': 'agentos', 'kind': 'api-slot',
                       'identity': slot['name'], 'operation': method, 'effect': effect, 'host': destination,
                       'input_digest': identity, 'revision': slot['revision'], 'registration_id': slot.get('registration_id'),
                       'work_id': self.work_id,
-                      'call_ref': current_effect_call_ref(), 'request_ref': request_ref}}
+                      'call_ref': current_effect_call_ref(), 'request_ref': request_ref,
+                      'root': root, 'amount': amount if checkable_amount(amount) else None}}
+            if compensation is not None:
+                detail['evidence'].update(compensates=compensation['receipt'], compensation_of_root=link[1],
+                                          link=link[0], reason_ref=compensation['reason_ref'])
             return db.execute('INSERT INTO tool_events(job_id,tool,status,detail,created) VALUES (?,?,?,?,?)',
                               (receipt_id, 'api_dispatch', 'dispatching', json.dumps(detail), self.clock())).lastrowid
 
@@ -1240,7 +1474,7 @@ class ApiRequests:
         with self.store.db() as db:
             db.execute("DELETE FROM tool_events WHERE id=? AND tool='api_dispatch' AND status='dispatching'", (claim,))
 
-    def _settle_effect(self, claim, status, response_status):
+    def _settle_effect(self, claim, status, response_status, references=None):
         try:
             if claim is not None:
                 with self.store.db() as db:
@@ -1250,6 +1484,9 @@ class ApiRequests:
                         raise ApiError('API 실행 기록을 확인할 수 없어 결과를 확정하지 않았습니다.', 'effect_unknown', effect='unknown')
                     detail = json.loads(row['detail'])
                     detail['evidence']['response_status'] = response_status
+                    if references:
+                        # #1793: part of settling this effect's own fact, before anything can link to it.
+                        detail['evidence']['response_refs'] = references
                     db.execute('UPDATE tool_events SET status=?,detail=? WHERE id=?', (status, json.dumps(detail), claim))
         except Exception:
             raise ApiError(UNKNOWN_EFFECT_TEXT, 'effect_unknown', effect='unknown') from None
@@ -1605,6 +1842,11 @@ class ApiRequests:
             parse_path(ref_field)
         identity = binding = None
         exact_payment = False
+        compensation = compensation_args(args, effect)
+        from .owner_roots import action_amount
+        amount = action_amount(body) if effect in STATE_CHANGING_EFFECTS else None
+        if compensation is not None:
+            compensation.update(effect=effect, host=named, url=url, body=body, amount=amount)
         if effect in STATE_CHANGING_EFFECTS:
             from .browser_session import step_binding
             state = (f"api-payment-v2|{slot['name']}@{slot['revision']}|{effect}"
@@ -1612,11 +1854,13 @@ class ApiRequests:
             binding = step_binding(self.work_id, 'api_request', url, f"{slot['name']}|{method}|{url}",
                                    argument=body or '', state=state)
             identity, replay_keys = self._effect_identities(slot, method, url, body)
-            self._effect_guard(slot, identity, replay_keys, approved_next=self._exact_step_ready(binding, effect))
+            self._effect_guard(slot, identity, replay_keys, approved_next=self._exact_step_ready(binding, effect),
+                               binding=binding, amount=amount, compensation=compensation)
         from .code_run import approval_note_text
         note = approval_note_text(args.get('approval_note'))
         if effect == 'payment':
-            idempotency, exact_payment = self._approve(slot, method, url, body, effect, named, path, binding, note)
+            idempotency, exact_payment = self._approve(slot, method, url, body, effect, named, path, binding, note,
+                                                       compensates=(compensation or {}).get('receipt'))
         else:
             idempotency = identity[:32] if identity else None
         if identity and idempotency:
@@ -1688,7 +1932,8 @@ class ApiRequests:
                 try:
                     claim = self._effect_guard(slot, identity, replay_keys, method=method, effect=effect,
                                                destination=named, request_ref=idempotency, approved_next=(
-                                                   exact_payment or bool(write_ticket and write_ticket.get('authorized_by') == 'owner-step')))
+                                                   exact_payment or bool(write_ticket and write_ticket.get('authorized_by') == 'owner-step')),
+                                               binding=binding, amount=amount, compensation=compensation)
                     self._local.dispatch_event = claim
                 except Exception:
                     if write_ticket:self.approvals.self_set_write_release(write_ticket)
@@ -1875,7 +2120,14 @@ class ApiRequests:
         if claim is not None and (status == 202 or subject is not None and not subject_verified):
             record.update(state='outcome-unknown', completeness='partial')
         else:
-            self._settle_effect(claim, 'observed', status)
+            references = None
+            if claim is not None and data is not None and 200 <= status < 300:
+                try:
+                    references = response_references(self.store, data, url + '\n' + (body or ''),
+                                                     exclude=(str(subject['value']),) if subject else ())
+                except Exception:
+                    references = None   # a reference set is optional; its absence only leaves links declared
+            self._settle_effect(claim, 'observed', status, references)
         if receipt is not None and self._reconcile_dispatch(slot, int(receipt), ref_field, data, record, text):
             record['reconciled_receipt'] = int(receipt)
         return {'data': data, 'provenance': record, 'sources': [f'{parts.scheme}://{named}{path}'],

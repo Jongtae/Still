@@ -104,6 +104,39 @@ class PaymentAuthority:
                 return {**root,'refused':code} if code else root
             return owner_roots.covering_standing(db,now,kind,capability,amount)
 
+    def effect_root(self, job, binding, *, capability=None, amount=None, db=None):
+        """#1793: the authority one effect acts under, as its claim records it (design §1, "every claim records its root").
+
+        ``{'root': text or None, 'owner_typed': bool, 'object': root or None, 'refused': code or None, 'now': t}``.
+        The owner's own typed Work (or its continuation) acts with the owner's own standing:
+        ``owner-typed:<request-chain root Work>``.  Any other run acts under the owner root the payment gate
+        checks it against (``_payment_root``: its row's standing root, or the first covering standing
+        delegation); ``object`` is that root when it covers this action, never a root it merely points at.
+        Read-only: nothing here grants or records anything.
+        """
+        service=self.service
+        from . import owner_roots
+        from .agent_runtime import WorkLedger
+        now=service.preparations.clock()
+        with (service.store.db() if db is None else nullcontext(db)) as db:
+            if not service.unattended_work(job):
+                try:
+                    chain=WorkLedger.request_chain(db,job['id'])
+                except ValueError:
+                    chain=[]
+                first=service.store.job(chain[-1]['id']) if chain else None
+                if first is not None and service.owner_typed_work(first):
+                    return {'root':owner_roots.OWNER_TYPED_PREFIX+first['id'],'owner_typed':True,'object':None,
+                            'refused':None,'now':now}
+                return {'root':None,'owner_typed':False,'object':None,'refused':None,'now':now}
+            refusal=service._run_standing_refusal(job,db=db)
+            root=service._payment_root(job,binding,refusal,capability=capability,amount=amount,db=db)
+        if root is None:
+            return {'root':None,'owner_typed':False,'object':None,'refused':None,'now':now}
+        if root.get('refused'):
+            return {'root':None,'owner_typed':False,'object':None,'refused':root['refused'],'now':now}
+        return {'root':root['id'],'owner_typed':False,'object':root,'refused':None,'now':now}
+
     def _authorize_payment_autonomy(self, job, binding, description, *, ticket=None, dispatch=False, db=None,
                                     status_notice=True, capability=None, amount=None):
         """One payment-mode gate: bind standing authority, recheck at dispatch, receipt and notice.

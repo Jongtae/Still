@@ -743,7 +743,19 @@ def _work_information_use(store, job_id, redact=None, *, compare_held_values=Tru
                     'destination': destination, 'state': 'configured', 'remote_receipt': ''}
         if action == 'api_dispatch':
             evidence_state = 'response-observed' if status == 'observed' else 'authentication-refused' if status == 'rejected' else 'outcome-unknown'
-            connections[('api', event.get('id'))] = {'engine': 'agentos', 'phase': 'api-dispatch',
+            phase = 'api-dispatch'
+            if evidence.get('compensates') is not None:
+                # #1793: a compensation is its own effect; it names the receipt it reverses and how the link was shown.
+                phase = 'api-compensation'
+                evidence_state += f" · receipt {label(str(evidence['compensates']), 20)} ({label(evidence.get('link'), 20)})"
+            elif event.get('id') is not None:
+                from .api_requests import compensation_view
+                with store.db() as db:
+                    view = compensation_view(db, event['id'])
+                if view:
+                    # Derived, never written on the original: it stays in effect unless the view says compensated.
+                    evidence_state += f" · {view['state']}"
+            connections[('api', event.get('id'))] = {'engine': 'agentos', 'phase': phase,
                 'destination': label(evidence.get('host'), 200), 'state': evidence_state,
                 'remote_receipt': label(str(evidence.get('response_status') or ''), 20)}
             continue
