@@ -1,7 +1,8 @@
 {
  "issue": 1795,
  "evidence": "model-free test run of the exact checkout",
- "head": "296839770b504b217ca95667925fba07a052966a",
+ "head": "0d39c9f3bad9e2c113e343e3a8281db3406ecf17",
+ "dirty_tree": false,
  "rows": [
   {
    "id": "01",

@@ -1,7 +1,8 @@
 {
  "issue": 1795,
  "evidence": "model-free fixture, scripted model",
- "head": "296839770b504b217ca95667925fba07a052966a",
+ "head": "0d39c9f3bad9e2c113e343e3a8281db3406ecf17",
+ "dirty_tree": true,
  "scenarios": {
   "01_later_conversation": [
    {
@@ -38,7 +39,8 @@
    "id": "spab-06-steer-during-batch",
    "calls_in_batch": 2,
    "executed_total": 2,
-   "calls_after_steer_received": 1,
+   "steer_received_after_calls": 1,
+   "effect_calls_after_steer": 1,
    "steer_events": [
     "received",
     "delivered"
