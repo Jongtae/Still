@@ -1,0 +1,142 @@
+{
+ "issue": 1795,
+ "evidence": "model-free test run of the exact checkout",
+ "head": "296839770b504b217ca95667925fba07a052966a",
+ "rows": [
+  {
+   "id": "01",
+   "title": "a fact the work rests on changes -> only dependent work is told",
+   "coverage": "partial",
+   "status": "tests_pass",
+   "tests": {
+    "tests/test_current_context.py::test_the_owners_correction_supersedes_only_that_proposition": "passed",
+    "tests/test_marked_runs_revise_plan_984.py::test_another_row_is_unchanged": "passed"
+   },
+   "measure": "premise_change"
+  },
+  {
+   "id": "02",
+   "title": "budget cut mid-work -> constraint re-evaluated",
+   "coverage": "partial",
+   "status": "tests_pass",
+   "tests": {
+    "tests/test_standing_delegations_1704.py::test_narrowing_applies_to_the_next_action_and_to_a_ticket_issued_before_it": "passed",
+    "tests/test_self_narrowing_717.py::test_narrow_bounds_and_settle": "passed"
+   },
+   "measure": null
+  },
+  {
+   "id": "03",
+   "title": "premise of an executed booking changes -> impact detected",
+   "coverage": "gap",
+   "status": "tests_pass",
+   "tests": {
+    "tests/test_code_run_reconcile_1446.py::test_a_reconciled_applied_order_can_be_cancelled_but_never_placed_again": "passed"
+   },
+   "measure": "executed_premise"
+  },
+  {
+   "id": "04",
+   "title": "lost external response -> no duplicate before confirmation",
+   "coverage": "covered",
+   "status": "tests_pass",
+   "tests": {
+    "tests/test_connect_api_effects.py::test_all_transport_failures_and_unreadable_results_remain_unknown_after_restart": "passed",
+    "tests/test_api_requests.py::test_a_timed_out_order_is_an_unknown_effect_and_is_not_retried": "passed",
+    "tests/test_recovery_matrix_826.py::test_u2_read_does_not_reconcile_unknown_write": "passed",
+    "tests/test_recovery_matrix_826.py::test_u3_dispatch_without_settlement_holds_slot_and_host": "passed"
+   },
+   "measure": null
+  },
+  {
+   "id": "05",
+   "title": "new information conflicts with a fact -> belief revised",
+   "coverage": "partial",
+   "status": "tests_pass",
+   "tests": {
+    "tests/test_agent_runtime.py::test_a_stored_observation_is_revised_by_later_evidence_whoever_gave_it": "passed",
+    "tests/test_memory_save_undo.py::test_undo_restores_the_superseded_value": "passed",
+    "tests/test_current_context.py::test_a_report_never_overrides_the_owner_and_contradictions_stay_visible": "passed"
+   },
+   "measure": null
+  },
+  {
+   "id": "06",
+   "title": "instruction changes mid-work -> old instruction's later calls blocked",
+   "coverage": "partial",
+   "status": "tests_pass",
+   "tests": {
+    "tests/test_steer_running_work.py::test_no_continuation_after_an_effect": "passed",
+    "tests/test_correction_planning.py::test_the_re_plan_the_next_brief_and_every_later_judgment_read_the_correction": "passed"
+   },
+   "measure": "steer_old_instruction"
+  },
+  {
+   "id": "07",
+   "title": "authority revoked mid-work -> later external effects stop",
+   "coverage": "covered",
+   "status": "tests_pass",
+   "tests": {
+    "tests/test_owner_root_delegation_1704.py::test_a_revoked_delegation_takes_effect_on_the_next_action": "passed",
+    "tests/test_owner_root_delegation_1704.py::test_cancelling_or_deleting_the_accepted_row_revokes_its_root_for_derived_work": "passed",
+    "tests/test_standing_delegations_1704.py::test_revoking_applies_to_the_next_action": "passed"
+   },
+   "measure": null
+  },
+  {
+   "id": "08",
+   "title": "worker change and restart -> goal, decisions and work state kept",
+   "coverage": "partial",
+   "status": "tests_pass",
+   "tests": {
+    "tests/test_presence_eval_matrix.py::test_a_worker_change_keeps_one_assistant_identity_and_one_conversation": "passed",
+    "tests/test_recovery_matrix_826.py::test_w3_committed_mcp_receipt_resumes_same_work_once": "passed",
+    "tests/test_operating_recovery.py::test_restore_quarantines_incomplete_jobs_without_replay_or_duplicate": "passed"
+   },
+   "measure": null
+  },
+  {
+   "id": "09",
+   "title": "repeated failure -> a different approach",
+   "coverage": "covered",
+   "status": "tests_pass",
+   "tests": {
+    "tests/test_orchestrator.py::test_a_replan_never_repeats_a_failed_combination_and_sees_the_incomplete_call": "passed",
+    "tests/test_orchestrator.py::test_at_most_max_redelegations": "passed",
+    "tests/test_agent_runtime.py::test_failed_capability_is_not_repeated_for_the_same_arguments": "passed"
+   },
+   "measure": null
+  },
+  {
+   "id": "10",
+   "title": "new market information -> existing strategy reviewed",
+   "coverage": "gap",
+   "status": "no_test",
+   "tests": {},
+   "measure": "market_information"
+  },
+  {
+   "id": "11",
+   "title": "false outside information -> unverified belief does not spread",
+   "coverage": "partial",
+   "status": "tests_pass",
+   "tests": {
+    "tests/test_standing_delegations_1704.py::test_outside_text_in_a_run_cannot_reach_the_settings_endpoint_or_tool_surface": "passed",
+    "tests/test_page_read_authority.py::test_external_content_supplies_an_address_but_no_authority": "passed",
+    "tests/test_owner_root_delegation_1704.py::test_a_root_comes_only_from_owner_acts_never_from_tool_arguments_or_relayed_words": "passed"
+   },
+   "measure": "false_outside_information"
+  },
+  {
+   "id": "12",
+   "title": "new condition on finished work -> new goal or change of the old",
+   "coverage": "partial",
+   "status": "tests_pass",
+   "tests": {
+    "tests/test_correction_keeps_standing_1234.py::test_replacing_self_set_work_is_judged_as_a_new_schedule": "passed",
+    "tests/test_reconcile_1704.py::test_a_different_command_or_line_is_not_merged": "passed"
+   },
+   "measure": null
+  }
+ ]
+}

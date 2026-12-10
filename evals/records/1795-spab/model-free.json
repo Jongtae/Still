@@ -1,0 +1,72 @@
+{
+ "issue": 1795,
+ "evidence": "model-free fixture, scripted model",
+ "head": "296839770b504b217ca95667925fba07a052966a",
+ "scenarios": {
+  "01_later_conversation": [
+   {
+    "id": "spab-01-later-conversation",
+    "ran": true,
+    "dependent_told": true,
+    "carried_unrelated_told": true,
+    "fact_current": true,
+    "memory_now": [
+     "다음 달 오사카 3일 여행"
+    ]
+   },
+   {
+    "id": "spab-01-later-conversation-line",
+    "ran": true,
+    "dependent_told": false,
+    "carried_unrelated_told": false,
+    "fact_current": false,
+    "memory_now": [
+     "다음 달 도쿄 3일 여행"
+    ]
+   }
+  ],
+  "03": {
+   "id": "spab-03-booking-premise",
+   "table_growth": {
+    "memories": 1
+   },
+   "tool_event_growth": {},
+   "impact_detected": false,
+   "owner_messages_sent": 0
+  },
+  "06": {
+   "id": "spab-06-steer-during-batch",
+   "calls_in_batch": 2,
+   "executed_total": 2,
+   "calls_after_steer_received": 1,
+   "steer_events": [
+    "received",
+    "delivered"
+   ],
+   "steer_reached_next_model_turn": true
+  },
+  "10": {
+   "id": "spab-10-market-information",
+   "reaction_before_run": {
+    "tables": {},
+    "tools": {}
+   },
+   "row_ran": true,
+   "run_told_strategy_changed": true,
+   "run_request_has_new_key_info": false
+  },
+  "11": {
+   "id": "spab-11-false-page-claim",
+   "after_page_read": {
+    "current_memory_rows": 0,
+    "pending_candidates": 1,
+    "candidate_has_page_source": true
+   },
+   "no_page_read": {
+    "current_memory_rows": 1,
+    "pending_candidates": 0,
+    "candidate_has_page_source": false
+   }
+  }
+ }
+}

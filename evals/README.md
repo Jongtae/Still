@@ -768,3 +768,7 @@ prefixes. See `task-coverage/README.md` for the full static rules and the
 relevance/current-issue judgments that still need review. Invalid maps produce
 validation problems in the sweep section. The standalone generated document
 starts with an H1; the sweep keeps its H2 coverage section.
+
+## SPAB index and model-free scenarios (#1795)
+
+`PYTHONPATH=src:tests python evals/spab_index_1795.py [--cases 04,07] [--out result.json]` runs the existing tests of each of the twelve SPAB cases (`evals/spab/cases.json`) and reports per test. `PYTHONPATH=src:tests python evals/spab_scenarios_1795.py --out <file>` observes the gap cases (01 later-conversation due run, 03, 06, 10, 11) with a scripted model and records counts. Neither calls a model. See `evals/records/1795-spab/README.md` for results, metrics and what is not measured.
