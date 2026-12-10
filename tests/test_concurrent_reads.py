@@ -425,7 +425,9 @@ class ConcurrentReadTests(unittest.TestCase):
         def drive(query):
             entered.set()
             return {'files': []}
-        with patch.object(self.store, 'search_conversation', search):
+        # #1754: the Work total is 40 exchanges; pin the shared-budget race with a total of 3.
+        with patch.object(self.store, 'search_conversation', search), \
+                patch('personal_agent.quickstart_store.CONVERSATION_WORK_EXCHANGES', 3):
             _, _, caps = self.run_turn([call('1', 'search_conversation', query='alpha', limit=2),
                                        call('2', 'search_conversation', query='beta', limit=2),
                                        call('3', 'drive_search', query='gamma')], drive=SimpleNamespace(search=drive))

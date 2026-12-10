@@ -30,6 +30,32 @@ def read(message_id, characters=900, truncated=False):
             'truncated': truncated, 'needs_setup': False}
 
 
+class TodayRuleEvidence(unittest.TestCase):
+    """#1767: a today-scope line rule keeps the version, so its evidence is the day and a count."""
+    RESULT = {'line_id': 'l1', 'version': 3, 'state': 'active', 'rules': ['standing'], 'restated': False,
+              'today_rules': ['SECRET-RULE-TEXT one', 'SECRET-RULE-TEXT two'], 'day': '2026-12-10'}
+
+    def test_a_saved_today_rule_is_visible_as_a_change_without_its_text(self):
+        evidence = evidence_summary('entrusted_line', self.RESULT)
+        self.assertEqual((evidence['today_rules'], evidence['today_rule_day'], evidence['changed']), (2, '2026-12-10', True))
+        self.assertEqual(evidence['version'], 3)
+        self.assertNotIn('SECRET-RULE-TEXT', json.dumps(evidence))
+
+    def test_other_line_evidence_is_unchanged(self):
+        evidence = evidence_summary('entrusted_line', {'line_id': 'l1', 'version': 4, 'state': 'active', 'restated': False})
+        self.assertEqual(evidence, {'line_id': 'l1', 'version': 4, 'state': 'active', 'restated': False})
+
+    def test_the_outcome_judgment_input_shows_the_saved_rule(self):
+        seen = {}
+        judgments = SimpleNamespace(goal_reached=lambda goal, observed, failed, **kw: seen.update(observed=observed)
+                                    or SimpleNamespace(outcome='yes', value=None, note=None))
+        steps = {'r1': ('entrusted_line', 'entrusted_line', 'succeeded', evidence_summary('entrusted_line', self.RESULT))}
+        goal_judgment(judgments, 'q', {'evidence_refs': ['r1'], 'summary': 'a'}, steps, '')
+        self.assertIn('"today_rules": 2', seen['observed'])
+        self.assertIn('"changed": true', seen['observed'])
+        self.assertNotIn('SECRET-RULE-TEXT', seen['observed'])
+
+
 class ReadState(unittest.TestCase):
     def test_a_listed_item_no_read_opened_is_named(self):
         text = read_state_text([('mail_search', LISTED), ('mail_read', read('m1'))])

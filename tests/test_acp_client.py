@@ -14,7 +14,7 @@ try:
 except ImportError:  # the SDK is a declared dependency; an environment without it skips
     acp = None
 
-from personal_agent.acp_client import REFUSAL_FOLLOW_UPS, REFUSAL_TEXT, AcpError, McpServer, run_turn
+from personal_agent.acp_client import REFUSAL_FOLLOW_UPS, REFUSAL_TEXT, AcpError, McpServer, Steers, run_turn
 
 FAKE_AGENT = str(Path(__file__).parent / 'fixtures' / 'acp_fake_agent.py')
 
@@ -251,6 +251,70 @@ class AcpClientTurn(unittest.TestCase):
         with self.assertRaises(AcpError) as failed:
             run_turn(str(self.cwd / 'missing-agent'), cwd=self.cwd, env={}, prompt='x', decide=lambda call: False, timeout=5)
         self.assertEqual(failed.exception.code, 'unavailable')
+
+
+@unittest.skipIf(acp is None, 'agent-client-protocol is not installed')
+class AcpClientSteers(unittest.TestCase):
+    """#1774: an owner steer reaches the running prompt over the steering wire protocol."""
+    setUp, turn, events = AcpClientTurn.setUp, AcpClientTurn.turn, AcpClientTurn.events
+
+    def steers(self, texts):
+        calls = {'claimed': [], 'accepted': 0, 'released': []}
+        queue = list(texts)
+
+        def claim():
+            calls['claimed'].append(True)
+            return queue.pop(0) if queue else None
+
+        def accepted():
+            calls['accepted'] += 1
+        return Steers(claim=claim, accepted=accepted,
+                      release=lambda since, count: calls['released'].append((since, count))), calls
+
+    def sent(self):
+        return [row['params'] for row in self.events('ext')]
+
+    def test_a_claimed_steer_joins_the_running_prompt_and_is_accepted(self):
+        steers, calls = self.steers(['- also check the evening price'])
+        turn = self.turn('talks-briefly', mode='steer', steers=steers)
+        self.assertEqual(turn.stop_reason, 'end_turn')
+        [params] = self.sent()
+        self.assertEqual([row['method'] for row in self.events('ext')], ['session/steering'])
+        self.assertEqual(params, {'sessionId': 'session-1',
+                                  'prompt': [{'type': 'text', 'text': '- also check the evening price'}],
+                                  '_meta': {'steering': {'idleBehavior': 'promptRequired'}}})
+        self.assertEqual((calls['accepted'], calls['released']), (1, []))
+        # Sent while the prompt was still running: before the agent began its answer.
+        order = [row['event'] for row in self.events()]
+        self.assertLess(order.index('ext'), order.index('answering'))
+
+    def test_an_agent_without_steering_is_sent_nothing_and_nothing_is_claimed(self):
+        steers, calls = self.steers(['- a steer'])
+        self.turn('talks-briefly', steers=steers)
+        self.assertEqual((self.sent(), calls['claimed'], calls['released']), ([], [], []))
+
+    def test_a_steer_the_agent_did_not_take_is_released_and_no_more_are_sent(self):
+        steers, calls = self.steers(['- first', '- second'])
+        before = time.time()
+        self.turn('talks-briefly', mode='steer-idle', steers=steers)
+        self.assertEqual([params['prompt'][0]['text'] for params in self.sent()], ['- first'])
+        self.assertEqual(calls['accepted'], 0)
+        [(since, count)] = calls['released']
+        self.assertEqual(count, 1)
+        self.assertGreaterEqual(since, before)
+
+    def test_a_steer_still_on_its_way_when_the_turn_ends_is_released(self):
+        steers, calls = self.steers(['- late'])
+        turn = self.turn('talks-briefly', mode='steer-slow', steers=steers)
+        self.assertEqual(turn.stop_reason, 'end_turn')
+        self.assertEqual(len(self.sent()), 1)
+        self.assertEqual((calls['accepted'], [count for _since, count in calls['released']]), (0, [1]))
+
+    def test_a_prompt_with_nothing_to_steer_claims_without_sending(self):
+        steers, calls = self.steers([])
+        self.turn('talks-briefly', mode='steer', steers=steers)
+        self.assertTrue(calls['claimed'])
+        self.assertEqual((self.sent(), calls['released']), ([], []))
 
 
 if __name__ == '__main__':

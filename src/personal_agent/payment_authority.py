@@ -91,8 +91,13 @@ class PaymentAuthority:
         kind=owner_roots.effect_kind(binding.get('action'))
         now=service.preparations.clock()
         with (service.store.db() if db is None else nullcontext(db)) as db:
+            current=db.execute('SELECT * FROM preparations WHERE id=?',(preparation_id,)).fetchone()
+            if current is not None and prep.stopped(db,dict(current)):
+                # #1752 (C17): the owner stopped this work; its still-finishing run acts under no root and
+                # no standing delegation either (as a stopped command's or line's run, which stops outright).
+                return {'refused':'root_ended'}
             if refusal is None:
-                row=db.execute('SELECT * FROM preparations WHERE id=?',(preparation_id,)).fetchone()
+                row=current
                 root=service.row_root(row,db=db)
                 if root is None:return {'refused':'root_ended'}
                 code=owner_roots.refusal(root,now,kind,capability,amount)

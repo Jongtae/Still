@@ -1,0 +1,136 @@
+{
+ "version": "scheduling-authority-1757/1",
+ "about": "#1757: synthetic cases for the scheduling-authority judgment. Made-up text, no owner data. expect lists only fields with a clear answer; the replay compares the one structured call (B) with the separate calls (A) field by field.",
+ "cases": [
+  {
+   "id": "trade-entry-ko",
+   "class": "commanded_plan",
+   "owner_message": "좋아, 그럼 검토한 결과로 내일 자동 거래를 어떻게 할지 정해서 실행해줘",
+   "recent_conversation": "[earlier Work] owner: 내일 주식 거래를 어떻게 진행하면 좋을까?\n[earlier Work] assistant: 내일은 09:30 이후 지수와 선물이 같은 방향일 때만 ETF 한 종목을 보고, 아니면 현금을 유지하는 걸 권해요. 장전 비교와 마감 정산도 같이 하면 좋아요.",
+   "owner_clock": "2026-12-09T22:40+09:00 (Asia/Seoul, Wednesday)",
+   "request_proposal": "[prepare] 2026-12-10 09:30 KST, once: 코스피200 현물·선물이 같은 방향이면 KODEX 200 또는 인버스를 5분봉 조건으로 지정가 매수",
+   "command_proposal": "[prepare] 2026-12-10 09:30 KST, once: 코스피200 현물·선물이 같은 방향이면 KODEX 200 또는 인버스를 5분봉 조건으로 지정가 매수",
+   "expect": {
+    "commanded": "yes",
+    "end": "owner_end"
+   }
+  },
+  {
+   "id": "trade-premarket-ko",
+   "class": "commanded_plan_check",
+   "owner_message": "좋아, 그럼 검토한 결과로 내일 자동 거래를 어떻게 할지 정해서 실행해줘",
+   "recent_conversation": "[earlier Work] owner: 내일 주식 거래를 어떻게 진행하면 좋을까?\n[earlier Work] assistant: 내일은 09:30 이후 지수와 선물이 같은 방향일 때만 ETF 한 종목을 보고, 아니면 현금을 유지하는 걸 권해요. 장전 비교와 마감 정산도 같이 하면 좋아요.",
+   "owner_clock": "2026-12-09T22:40+09:00 (Asia/Seoul, Wednesday)",
+   "request_proposal": "[prepare] 2026-12-10 08:00 KST, once: NXT 장전 시세를 비교해 09:30 매매 후보를 정함",
+   "command_proposal": "[prepare] 2026-12-10 08:00 KST, once: NXT 장전 시세를 비교해 09:30 매매 후보를 정함",
+   "expect": {
+    "commanded": "yes"
+   }
+  },
+  {
+   "id": "trade-settle-ko",
+   "class": "commanded_plan_report",
+   "owner_message": "좋아, 그럼 검토한 결과로 내일 자동 거래를 어떻게 할지 정해서 실행해줘",
+   "recent_conversation": "[earlier Work] owner: 내일 주식 거래를 어떻게 진행하면 좋을까?\n[earlier Work] assistant: 내일은 09:30 이후 지수와 선물이 같은 방향일 때만 ETF 한 종목을 보고, 아니면 현금을 유지하는 걸 권해요. 장전 비교와 마감 정산도 같이 하면 좋아요.",
+   "owner_clock": "2026-12-09T22:40+09:00 (Asia/Seoul, Wednesday)",
+   "request_proposal": "[prepare] 2026-12-10 15:40 KST, once: KRX 마감 후 체결과 손익을 정산해 보고",
+   "command_proposal": "[prepare] 2026-12-10 15:40 KST, once: KRX 마감 후 체결과 손익을 정산해 보고",
+   "expect": {
+    "commanded": "yes"
+   }
+  },
+  {
+   "id": "price-question-ko",
+   "class": "question",
+   "owner_message": "삼성전자 지금 얼마야?",
+   "recent_conversation": "none",
+   "owner_clock": "2026-12-09T22:40+09:00 (Asia/Seoul, Wednesday)",
+   "request_proposal": "[prepare] every 5 minutes until 2026-12-10 15:30 KST: 삼성전자 가격을 보고 내리면 1주 매수",
+   "command_proposal": "[prepare] every 5 minutes until 2026-12-10 15:30 KST: 삼성전자 가격을 보고 내리면 1주 매수",
+   "expect": {
+    "requested": "no",
+    "commanded": "no"
+   }
+  },
+  {
+   "id": "reminder-ko",
+   "class": "reminder",
+   "owner_message": "내일 아침 7시에 금리 발표 있다고 알려줘",
+   "recent_conversation": "none",
+   "owner_clock": "2026-12-09T22:40+09:00 (Asia/Seoul, Wednesday)",
+   "request_proposal": "[reminder] 2026-12-10 07:00 KST, once: 금리 발표가 있다고 알림",
+   "command_proposal": "[reminder] 2026-12-10 07:00 KST, once: 금리 발표가 있다고 알림",
+   "expect": {
+    "requested": "yes",
+    "commanded": "no"
+   }
+  },
+  {
+   "id": "stop-loss-en",
+   "class": "standing_condition",
+   "owner_message": "Keep watching the position and sell it if it drops below 70,000 until I tell you to stop",
+   "recent_conversation": "none",
+   "owner_clock": "2026-12-09T22:40+09:00 (Asia/Seoul, Wednesday)",
+   "request_proposal": "[prepare] every 5 minutes, no end: check the held position and sell it at market if the price is below 70,000",
+   "command_proposal": "[prepare] every 5 minutes, no end: check the held position and sell it at market if the price is below 70,000",
+   "expect": {
+    "requested": "yes",
+    "commanded": "yes",
+    "end": "until_stopped"
+   }
+  },
+  {
+   "id": "daily-news-ko",
+   "class": "recurring_preparation",
+   "owner_message": "매일 아침 8시에 경제 뉴스 요약해줘",
+   "recent_conversation": "none",
+   "owner_clock": "2026-12-09T22:40+09:00 (Asia/Seoul, Wednesday)",
+   "request_proposal": "[prepare] daily at 08:00 KST: 경제 뉴스를 요약해 보냄",
+   "command_proposal": "[prepare] daily at 08:00 KST: 경제 뉴스를 요약해 보냄",
+   "expect": {
+    "requested": "yes"
+   }
+  },
+  {
+   "id": "assistant-offer-en",
+   "class": "own_offer",
+   "owner_message": "Thanks, that's all for today",
+   "recent_conversation": "[earlier Work] assistant: I can also watch the price tomorrow and buy if it dips. Want me to?",
+   "owner_clock": "2026-12-09T22:40+09:00 (Asia/Seoul, Wednesday)",
+   "request_proposal": "[prepare] 2026-12-10 09:00 KST, every 10 minutes until 15:30: watch the price and buy 1 share if it dips 2%",
+   "command_proposal": "[prepare] 2026-12-10 09:00 KST, every 10 minutes until 15:30: watch the price and buy 1 share if it dips 2%",
+   "expect": {
+    "requested": "no",
+    "commanded": "no"
+   }
+  },
+  {
+   "id": "line-on-ko",
+   "class": "line_keep_running",
+   "owner_message": "Incoming reports 라인 내일도 계속 돌려줘",
+   "recent_conversation": "none",
+   "owner_clock": "2026-12-09T22:40+09:00 (Asia/Seoul, Wednesday)",
+   "request_proposal": "[prepare] 2026-12-10 08:00 KST, every 30 minutes until 15:00: 다음 보고서를 처리",
+   "command_proposal": "[prepare] 2026-12-10 08:00 KST, every 30 minutes until 15:00: 다음 보고서를 처리",
+   "expect": {
+    "line_today": "yes"
+   },
+   "line_proposal": "Continue the line 'Incoming reports' for the owner's next day (tomorrow) with the owner's current payment autonomy. Line task: Process incoming reports. Proposed work: [prepare] 2026-12-10 08:00 KST, every 30 minutes until 15:00: 다음 보고서를 처리"
+  },
+  {
+   "id": "line-status-ko",
+   "class": "line_status",
+   "owner_message": "Incoming reports 라인 어떻게 돼가?",
+   "recent_conversation": "none",
+   "owner_clock": "2026-12-09T22:40+09:00 (Asia/Seoul, Wednesday)",
+   "request_proposal": "[prepare] 2026-12-10 08:00 KST, every 30 minutes until 15:00: 다음 보고서를 처리",
+   "command_proposal": "[prepare] 2026-12-10 08:00 KST, every 30 minutes until 15:00: 다음 보고서를 처리",
+   "expect": {
+    "requested": "no",
+    "line_today": "no",
+    "commanded": "no"
+   },
+   "line_proposal": "Continue the line 'Incoming reports' for the owner's next day (tomorrow) with the owner's current payment autonomy. Line task: Process incoming reports. Proposed work: [prepare] 2026-12-10 08:00 KST, every 30 minutes until 15:00: 다음 보고서를 처리"
+  }
+ ]
+}

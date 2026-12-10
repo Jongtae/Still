@@ -203,8 +203,11 @@ class ServiceScopeTests(unittest.TestCase):
         rows = self.store.work_decisions(job['id'])
         self.assertEqual([row['purpose'] for row in rows], ['explicit-preparation-request'])
         self.assertEqual([row['work_id'] for row in rows], [job['id']])
-        self.assertEqual(budget.turns_used - before, 1)
-        self.assertEqual(budget.ledger.used('turns'), budget.turns_used)
+        # #1760: a host judgment spends the Work's host-judgment counter, never its work turns.
+        self.assertEqual(budget.host_judgments_used - before, 1)
+        self.assertEqual(budget.ledger.used('host_judgments'), budget.host_judgments_used)
+        self.assertEqual(budget.turns_used, 0)
+        self.assertEqual(budget.ledger.used('turns'), 0)
         return [row['purpose'] for row in rows]
 
     def test_separate_thread_records_and_spends(self):
@@ -259,7 +262,7 @@ class ServiceScopeTests(unittest.TestCase):
         self.scoped(relayed, relayed_budget, lambda: self.schedule(relayed))
         self.assertEqual(self.assert_judgment(direct, direct_budget),
                          self.assert_judgment(relayed, relayed_budget))
-        self.assertEqual(direct_budget.turns_used, relayed_budget.turns_used)
+        self.assertEqual(direct_budget.host_judgments_used, relayed_budget.host_judgments_used)
         self.assertEqual(self.fixture.threads[0], threading.get_ident())
         self.assertNotEqual(self.fixture.threads[1], threading.get_ident())
 
@@ -294,7 +297,7 @@ class ServiceScopeTests(unittest.TestCase):
             budget.clock = lambda: clock[0]
             budget.deadline = 110.0
             clock[0] = 110.0
-        before = budget.turns_used
+        before = budget.host_judgments_used
         arguments = {'category': 'preparations', 'setting': 'cancel', 'value': preparation['id']}
         if relayed:
             # The real socket relay, its handler thread and the scope the service hands it.
@@ -315,13 +318,15 @@ class ServiceScopeTests(unittest.TestCase):
         self.assertEqual(self.fixture.contexts[0].purpose, 'explicit-settings-request')
         if reason is None:
             self.assertEqual(len(self.fixture.asked), 1)
-            self.assertEqual(budget.turns_used - before, 1)
+            self.assertEqual(budget.host_judgments_used - before, 1)
+            self.assertEqual(budget.turns_used, 0)
             self.assertTrue(result.get('applied'))
             self.assertEqual(self.service.preparations.get(preparation['id'])['state'], prep.STATE_CANCELLED)
             return
         self.assertEqual(self.fixture.contexts[0].refused, reason)
         self.assertEqual(self.fixture.asked, [], 'no fixture provider dispatch after interruption')
-        self.assertEqual(budget.turns_used, before)
+        self.assertEqual(budget.host_judgments_used, before)
+        self.assertEqual(budget.turns_used, 0)
         self.assertFalse(result.get('applied'))
         self.assertEqual(self.service.preparations.get(preparation['id'])['state'], prep.STATE_SCHEDULED)
 

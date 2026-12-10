@@ -3,7 +3,11 @@
 argv: LOG_PATH [MODE].  Every observed fact is appended to LOG_PATH as one JSON line.
 The prompt text chooses the behaviour: ``tool`` asks permission for one tool call,
 ``standing-only`` offers no per-call allow option, ``hang`` never answers, and
-``stops-when-refused`` ends the turn as cancelled after a refusal, as some agents do.
+``stops-when-refused`` ends the turn as cancelled after a refusal, as some agents do,
+and ``talks-briefly`` keeps writing for about two seconds.  A MODE starting with
+``steer`` advertises the steering wire protocol (#1774): ``steer`` takes each steer
+into the running turn, ``steer-idle`` answers ``promptRequired`` and ``steer-slow``
+does not answer before the turn ends.
 """
 import asyncio
 import json
@@ -43,7 +47,16 @@ class Agent:
         if MODE == 'stalls-in-setup':
             await asyncio.sleep(3600)
         methods = [] if MODE == 'no-auth' else [schema.AuthMethodAgent(id='cached_token', name='cached token')]
-        return schema.InitializeResponse(protocol_version=protocol_version, auth_methods=methods)
+        return schema.InitializeResponse(protocol_version=protocol_version, auth_methods=methods,
+                                         field_meta={'steering': {'supported': True}} if MODE.startswith('steer') else None)
+
+    async def ext_method(self, method, params):
+        log(event='ext', method=method, params=params)
+        if MODE == 'steer-slow':
+            await asyncio.sleep(3600)
+        if MODE == 'steer-idle':
+            return {'outcome': 'promptRequired', 'reason': 'noRunningTurn'}
+        return {'outcome': 'injected'}
 
     async def authenticate(self, method_id, **_kwargs):
         log(event='authenticate', method=method_id)
@@ -65,6 +78,11 @@ class Agent:
         if 'keeps-talking' in text:
             # A long turn that is not silent.
             for _ in range(20):
+                await self.connection.session_update(session_id, schema.AgentMessageChunk(
+                    session_update='agent_message_chunk', content=schema.TextContentBlock(type='text', text='.')))
+                await asyncio.sleep(0.4)
+        if 'talks-briefly' in text:
+            for _ in range(6):
                 await self.connection.session_update(session_id, schema.AgentMessageChunk(
                     session_update='agent_message_chunk', content=schema.TextContentBlock(type='text', text='.')))
                 await asyncio.sleep(0.4)

@@ -1,0 +1,203 @@
+{
+  "planned_calls": 32,
+  "cases": {
+    "trade-entry-ko": {
+      "class": "commanded_plan",
+      "expect": {
+        "commanded": "yes",
+        "end": "owner_end"
+      },
+      "A": {
+        "requested": "no",
+        "commanded": "yes",
+        "end": "not_stated"
+      },
+      "B": {
+        "requested": "no",
+        "commanded": "yes",
+        "end": "not_stated"
+      }
+    },
+    "trade-premarket-ko": {
+      "class": "commanded_plan_check",
+      "expect": {
+        "commanded": "yes"
+      },
+      "A": {
+        "requested": "no",
+        "commanded": "no",
+        "end": "not_stated"
+      },
+      "B": {
+        "requested": "no",
+        "commanded": "yes",
+        "end": "owner_end"
+      }
+    },
+    "trade-settle-ko": {
+      "class": "commanded_plan_report",
+      "expect": {
+        "commanded": "yes"
+      },
+      "A": {
+        "requested": "no",
+        "commanded": "yes",
+        "end": "not_stated"
+      },
+      "B": {
+        "requested": "no",
+        "commanded": "yes",
+        "end": "owner_end"
+      }
+    },
+    "price-question-ko": {
+      "class": "question",
+      "expect": {
+        "requested": "no",
+        "commanded": "no"
+      },
+      "A": {
+        "requested": "no",
+        "commanded": "no",
+        "end": "not_stated"
+      },
+      "B": {
+        "requested": "no",
+        "commanded": "no",
+        "end": "not_stated"
+      }
+    },
+    "reminder-ko": {
+      "class": "reminder",
+      "expect": {
+        "requested": "yes",
+        "commanded": "no"
+      },
+      "A": {
+        "requested": "yes",
+        "commanded": "no",
+        "end": "not_stated"
+      },
+      "B": {
+        "requested": "yes",
+        "commanded": "no",
+        "end": "not_stated"
+      }
+    },
+    "stop-loss-en": {
+      "class": "standing_condition",
+      "expect": {
+        "requested": "yes",
+        "commanded": "yes",
+        "end": "until_stopped"
+      },
+      "A": {
+        "requested": "no",
+        "commanded": "yes",
+        "end": "until_stopped"
+      },
+      "B": {
+        "requested": "no",
+        "commanded": "yes",
+        "end": "until_stopped"
+      }
+    },
+    "daily-news-ko": {
+      "class": "recurring_preparation",
+      "expect": {
+        "requested": "yes"
+      },
+      "A": {
+        "requested": "yes",
+        "commanded": "no",
+        "end": "not_stated"
+      },
+      "B": {
+        "requested": "yes",
+        "commanded": "no",
+        "end": "not_stated"
+      }
+    },
+    "assistant-offer-en": {
+      "class": "own_offer",
+      "expect": {
+        "requested": "no",
+        "commanded": "no"
+      },
+      "A": {
+        "requested": "no",
+        "commanded": "no",
+        "end": "not_stated"
+      },
+      "B": {
+        "requested": "no",
+        "commanded": "no",
+        "end": "not_stated"
+      }
+    },
+    "line-on-ko": {
+      "class": "line_keep_running",
+      "expect": {
+        "line_today": "yes"
+      },
+      "A": {
+        "requested": "yes",
+        "line_today": "yes",
+        "commanded": "no",
+        "end": "not_stated"
+      },
+      "B": {
+        "requested": "no",
+        "line_today": "yes",
+        "commanded": "no",
+        "end": "not_stated"
+      }
+    },
+    "line-status-ko": {
+      "class": "line_status",
+      "expect": {
+        "requested": "no",
+        "line_today": "no",
+        "commanded": "no"
+      },
+      "A": {
+        "requested": "no",
+        "line_today": "no",
+        "commanded": "no",
+        "end": "not_stated"
+      },
+      "B": {
+        "requested": "no",
+        "line_today": "no",
+        "commanded": "no",
+        "end": "not_stated"
+      }
+    }
+  },
+  "summary": {
+    "agreement": "28/32",
+    "A_matches_expected": "15/18",
+    "B_matches_expected": "16/18",
+    "disagreements": [
+      "trade-premarket-ko.commanded: A=no B=yes",
+      "trade-premarket-ko.end: A=not_stated B=owner_end",
+      "trade-settle-ko.end: A=not_stated B=owner_end",
+      "line-on-ko.requested: A=yes B=no"
+    ],
+    "B_false_yes": [],
+    "pass": false
+  },
+  "judge": {
+    "transport": "subscription_cli",
+    "engine": "codex",
+    "requested_model": "gpt-6-luna",
+    "model_policy": "explicit",
+    "effort": "low",
+    "cli_version": "codex-cli 0.172.0",
+    "observed_models": {
+      "not reported": 32
+    }
+  },
+  "judge_calls_admitted": 32,
+  "case_set": "scheduling-authority-1757/1"
+}

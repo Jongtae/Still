@@ -1323,7 +1323,8 @@ def test_x4_legacy_ledger_without_epoch_or_holder_is_fenced(env):
               'deadline': time.time() + 300, 'active': True}
     store.put('work_budget:' + work, before)
     store.recover()
-    assert store.config('work_budget:' + work) == {**before, 'epoch': 1}
+    # #1760: the counter a legacy row lacks is written back at 0; nothing it recorded is replenished.
+    assert store.config('work_budget:' + work) == {**before, 'host_judgments': 0, 'epoch': 1}
 
 
 @pytest.mark.parametrize('damage', ['not-json', 'list', 'boolean-epoch', 'negative-epoch'])

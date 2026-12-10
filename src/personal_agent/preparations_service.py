@@ -66,6 +66,50 @@ def frequent_notify_judgment_on(now, environ=None):
     return switch_on(FREQUENT_NOTIFY_JUDGMENT, now, environ)
 
 
+class SchedulingAuthority:
+    """#1757: the scheduling-authority questions of one schedule call, asked together.
+
+    The save path registers each question it will read (``ask``); the first answer it reads asks every
+    question registered so far in one structured judgment (``scheduling_authority``).  An engine that
+    cannot answer a structured question, and a question registered after that one call, are asked alone,
+    exactly as before #1757, in the order the save path reads them.  A field the one call could not answer
+    is unavailable, which every reader already treats as no (fail-closed).
+    """
+
+    REQUEST, LINE, COMMAND = 'requested', 'line_today', 'commanded'
+
+    def __init__(self, judge, words, conversation, clock):
+        self.judge, self.words, self.conversation, self.clock = judge, words, conversation, clock
+        self.questions, self.answers, self.batched = {}, {}, False
+
+    def ask(self, name, text):
+        if name not in self.answers:
+            self.questions[name] = text
+
+    def answer(self, name):
+        if name in self.answers:
+            return self.answers[name]
+        if not self.batched:
+            self.batched = True
+            together = self.judge.scheduling_authority(
+                self.words, self.conversation, self.clock, request=self.questions.get(self.REQUEST),
+                line=self.questions.get(self.LINE), command=self.questions.get(self.COMMAND))
+            if together is not None:
+                self.answers.update(together)
+                if name in self.answers:
+                    return self.answers[name]
+        text = self.questions[name]
+        if name == self.COMMAND:
+            judged = self.judge.commanded_action_run(self.words, text, self.conversation, clock=self.clock)
+        else:
+            judged = self.judge.explicit_preparation_request(self.words, text, self.conversation)
+        self.answers[name] = judged
+        return judged
+
+    def yes(self, name):
+        return self.answer(name).outcome == JUDGMENT_YES
+
+
 #: #780: the daily plan's brief: a method for reading the day, never a topic.
 DAY_PLAN_LINES = prompt('day_plan_lines')
 DAY_PLAN_GOAL = prompt('day_plan') + '\n\n' + DAY_PLAN_LINES
@@ -381,9 +425,14 @@ class PreparationsService:
                          +(prep.hunks_text(prep.changed_hunks(replaced.get('goal_text'),goal)) or 'none'))
             # #717: the judgment no longer decides whether it is scheduled, only who asked: a run the
             # owner asked for keeps what the owner's payment autonomy allows (``self_set_run``).
-            asked=bool(owner_work and service.decision_judge.explicit_preparation_request(
-                service.owner_request_words(job),judged,service.preparation_conversation(job)).outcome==JUDGMENT_YES)
-            if steered and service.store.outside_content_sources(job['id']) and not (asked and self.steer_asked(
+            # #1757: every scheduling-authority question this call reads is registered first and answered
+            # in one structured judgment when the first answer is read.
+            authority=SchedulingAuthority(service.decision_judge,service.owner_request_words(job),
+                                          service.preparation_conversation(job),service.preparations.owner_clock(now))
+            if owner_work:authority.ask(authority.REQUEST,judged)
+            # A steered Work asks no line or command question (both need ``not steered``), so reading its
+            # request answer here asks only that one.
+            if steered and service.store.outside_content_sources(job['id']) and not (authority.yes(authority.REQUEST) and self.steer_asked(
                     job,('replace this scheduled work with: ' if args.get('replaces') else 'start new scheduled work: ')+summary
                     +'\nits whole instruction changed at these places:\n'
                     +prep.hunks_text(prep.changed_hunks((self.own_running_row(job) or {}).get('goal_text') if args.get('replaces') else '',goal)))):
@@ -392,12 +441,9 @@ class PreparationsService:
                 raise not_run(ToolError(msg('preparations.steer_not_asked'),'unattended_run'))
             accepted_from=(resume['accepted_from'] if resume else
                            steers[-1][0] if steered and not args.get('replaces') else None)
-            accepted_by=(resume['accepted_by'] if resume else
-                         prep.ACCEPTED_OWNER_STEER if accepted_from else
-                         prep.ACCEPTED_DAY_PLAN if planning else
-                         prep.ACCEPTED_OWNER_REQUEST if asked else
-                         prep.ACCEPTED_OWNER_WORK if owner_work else None)
-            accepted=accepted_by is not None
+            # #1757: whether the row is accepted never depends on the answers (an owner's own Work is accepted
+            # either way; they decide only who asked and under which root), so it is known before asking.
+            accepted=(resume['accepted_by'] is not None if resume else bool(accepted_from or planning or owner_work))
             # #766: the preparation this one takes the place of (a changed target or plan); it stops
             # once this one is scheduled. A proposal never stops what is running.
             replaces=args.get('replaces')
@@ -423,6 +469,7 @@ class PreparationsService:
             # #1704: the owner root the new row points at; by default an owner-accepted row gets its own.
             root=resume['root_id'] if resume and resume.get('root_id') else prep.AUTO_ROOT
             commanded=False
+            line_end=None
             if (line_id and not current and not recurrence and not resume and not planning
                     and not steered and owner_work and owner_words_work(job)):
                 # #1479: the owner's current day, or the owner's next day when the work starts then (an
@@ -433,25 +480,42 @@ class PreparationsService:
                     brief=service.lines.current(line_id)
                     if brief:
                         day='today' if end==today_end else "the owner's next day (tomorrow)"
-                        preview=(f"Continue the line {el.line_name(brief)!r} for {day} with the owner's current "
-                                 f"payment autonomy. Line task: {brief['task']}. Proposed work: {summary}")
-                        keep_today=service.decision_judge.explicit_preparation_request(
-                            service.owner_request_words(job),preview,service.preparation_conversation(job)).outcome==JUDGMENT_YES
-                        if keep_today:
-                            asked=True
-                            accepted_by=prep.ACCEPTED_OWNER_REQUEST
-                            standing_end=window[1] if window else end
-            if (not asked and not current and not resume and not planning and not steered
-                    and owner_work and owner_words_work(job)):
+                        authority.ask(authority.LINE,
+                                      f"Continue the line {el.line_name(brief)!r} for {day} with the owner's current "
+                                      f"payment autonomy. Line task: {brief['task']}. Proposed work: {summary}")
+                        line_end=end
+            command_ready=bool(not resume and not planning and not steered and owner_work and owner_words_work(job))
+            if command_ready:
                 # #1678, #1704 (C17 as amended by #1703): a schedule the owner's AI sets up to carry out the action
                 # the owner's own message commanded is derived work of that command: it points at the Work's
                 # command root.  The judgment answers the action from the owner's own words (C17 case 3), and
                 # #1727 how long those words ask for it: the root ends there (``commanded_end``), whatever
                 # schedule the AI set; a command for recurring, ongoing or conditional work stands until the
                 # owner stops it.
-                judged_command=service.decision_judge.commanded_action_run(
-                    service.owner_request_words(job),summary,service.preparation_conversation(job),
-                    clock=service.preparations.owner_clock(now))
+                # Codex P1 on #1741: the command is judged over the whole instruction that will run, not the
+                # folded preview, and for a replacement over every place it changes the replaced work.
+                command_judged=summary
+                if current or len(goal)>prep.BRIEF_PREVIEW_CHARS:
+                    command_judged+='\nIts complete instruction:\n'+goal
+                if current:
+                    command_judged+=('\nIt replaces scheduled work; its instruction changed at these places:\n'
+                                     +(prep.hunks_text(prep.changed_hunks(current.get('goal_text'),goal)) or 'none'))
+                authority.ask(authority.COMMAND,command_judged)
+            asked=bool(owner_work and authority.yes(authority.REQUEST))
+            accepted_by=(resume['accepted_by'] if resume else
+                         prep.ACCEPTED_OWNER_STEER if accepted_from else
+                         prep.ACCEPTED_DAY_PLAN if planning else
+                         prep.ACCEPTED_OWNER_REQUEST if asked else
+                         prep.ACCEPTED_OWNER_WORK if owner_work else None)
+            if line_end is not None and authority.yes(authority.LINE):
+                keep_today=True
+                asked=True
+                accepted_by=prep.ACCEPTED_OWNER_REQUEST
+                standing_end=window[1] if window else line_end
+            if command_ready and (not asked or current):
+                # #1740: also when this Work replaces a row, asked for or not: the owner's command now, and the end
+                # its words ask for, is the replacement's authority, not the replaced row's end.
+                judged_command=authority.answer(authority.COMMAND)
                 if judged_command.outcome==JUDGMENT_YES:
                     asked=True
                     accepted_by=prep.ACCEPTED_OWNER_REQUEST
@@ -490,8 +554,13 @@ class PreparationsService:
                             if target['accepted_by']!=current['accepted_by']:
                                 raise not_run(prep.PreparationRefusal('replace_not_allowed'))
                             target=dict(target)
-                            standing_end=target['standing_end']
-                            if prep.has_owner_root(target):
+                            if not commanded:
+                                # #1416: a change never stands past the replaced row's end unless the owner's own
+                                # words in this Work commanded it (#1740): then its end is the one they asked for.
+                                standing_end=target['standing_end']
+                            if commanded:
+                                pass  # #1740: the Work's command root and the end its words asked for (set above).
+                            elif prep.has_owner_root(target):
                                 # #1704: a replacement is the same derived work: it keeps the replaced row's root.
                                 if asked and line_id:
                                     accepted_by=target['accepted_by']
@@ -559,7 +628,7 @@ class PreparationsService:
                         if stopped['changed']:
                             # Keep the dispatch lineage even if either row is later deleted.
                             db.execute('INSERT INTO tool_events(job_id,tool,status,detail,created) VALUES (?,?,?,?,?)',
-                                       (row['id'],'preparation_lineage','replaced',json.dumps({'replaces':replaces}),now))
+                                       (row['id'],'preparation_lineage','replaced',json.dumps({'replaces':replaces,'replaces_root':current_target.get('root_id')}),now))
                             # #1616: the replacement is the commitment's next brief version; its promises carry over.
                             version=service.preparations.revised(db,current_target,row['id'],work_id=job['id'])
                             row={**row,**dict(db.execute('SELECT * FROM preparations WHERE id=?',(row['id'],)).fetchone()),
@@ -1506,6 +1575,71 @@ class PreparationsService:
             return ''
         return '\n'.join(lines)
 
+    def work_recorded_changes(self, job):
+        """#1760: the state changes Still itself recorded for ``job``, for its outcome judgment; '' when none.
+
+        Read from the same records the continuation rule and the scheduler read, not from each tool's
+        evidence projection: the rows this Work set up (state, ``accepted_by``, whether the row acts under
+        an owner root, its line, the row it replaced), the day rules saved under this Work (line, day and
+        count) and the line brief versions this Work wrote (line, version, kind of change).  Ids, labels,
+        states, days and counts only: never a goal, rule or brief text.  '' when nothing was recorded or
+        the records cannot be read, so the judgment is given no fact rather than a wrong one.
+        """
+        from .agent_runtime import RECORDED_CHANGES_CHARS, RECORDED_CHANGES_ROWS
+        try:
+            with self.service.store.db() as db:
+                rows=[dict(item) for item in db.execute(
+                    'SELECT id,state,accepted_by,root_id,origin,line_id FROM preparations WHERE created_from=? '
+                    'ORDER BY created_at,rowid',(job['id'],))]
+                replaced={item['job_id']:item['replaces'] for item in db.execute(
+                    "SELECT job_id,json_extract(detail,'$.replaces') AS replaces FROM tool_events "
+                    "WHERE tool='preparation_lineage' AND status='replaced' AND job_id IN "
+                    "(SELECT id FROM preparations WHERE created_from=?)",(job['id'],))}
+                days={}
+                for item in db.execute("SELECT json_extract(detail,'$.line_id') AS line_id,json_extract(detail,'$.day') AS day "
+                                       "FROM tool_events WHERE job_id=? AND tool=? AND status='succeeded' ORDER BY id",
+                                       (job['id'],el.DAY_RULE_EVENT)):
+                    key=(str(item['line_id']),str(item['day']))
+                    days[key]=days.get(key,0)+1
+                versions=[dict(item) for item in db.execute(
+                    'SELECT slot,version,state,stats_json FROM procedure_versions WHERE work_id=? AND slot LIKE ? '
+                    'ORDER BY created,rowid',(job['id'],el.SLOT_PREFIX+'%'))]
+        except Exception:
+            LOG.info('work recorded changes unavailable job=%s',job.get('id'))
+            return ''
+        record={}
+        if rows:
+            listed=[]
+            for row in rows[:RECORDED_CHANGES_ROWS]:
+                entry={'id':row['id'],'state':row['state'],'accepted_by':row['accepted_by'],
+                       'owner_root':prep.has_owner_root(row)}
+                if row.get('line_id'):entry['line']=row['line_id']
+                if replaced.get(row['id']):entry['replaces']=replaced[row['id']]
+                listed.append(entry)
+            record['rows_set_up']={'count':len(rows),
+                                   'with_owner_root':sum(1 for row in rows if prep.has_owner_root(row)),
+                                   'rows':listed}
+        if days:
+            record['day_rules_saved']=[{'line':line,'day':day,'count':count}
+                                       for (line,day),count in days.items()][:RECORDED_CHANGES_ROWS]
+        if versions:
+            changes=[]
+            for row in versions:
+                try:change=json.loads(row['stats_json'] or '{}').get('change')
+                except (TypeError,ValueError):change=None
+                changes.append({'line':row['slot'][len(el.SLOT_PREFIX):],'version':row['version'],'state':row['state'],
+                                'change':change if isinstance(change,str) else None})
+            record['line_changes']=changes[:RECORDED_CHANGES_ROWS]
+        if not record:
+            return ''
+        text=json.dumps(record,ensure_ascii=False,separators=(',',':'))
+        if len(text)>RECORDED_CHANGES_CHARS:
+            # Whole JSON or nothing cut mid-value: past the bound only the counts are given.
+            text=json.dumps({key:({'count':value['count'],'with_owner_root':value['with_owner_root']}
+                                  if key=='rows_set_up' else {'count':len(value)})
+                             for key,value in record.items()},separators=(',',':'))
+        return text
+
     def preparation_history(self, job):
         """The only conversation a preparation's Work is shown (#659).
 
@@ -2002,7 +2136,7 @@ class PreparationsService:
                    'credential','requested_pause')},
                 **{'budget_'+key:'scheduled_budget.'+key for key in ('label','help')}, 'save':'label.save', 'accept':'button.preparation_accept','decline':'button.preparation_decline',
                 **{'root_'+key:'preparations.root_'+key for key in ('command','standing','unnamed_command',
-                   'unnamed_standing','count','stop','keep','confirm','stop_warning','stopped','stop_done')},
+                   'unnamed_standing','count','revises','revised_by','revision_command','stop','keep','confirm','stop_warning','stopped','stop_done')},
                 **{'delivery_'+mode:'preparations.delivery_'+mode for mode in ('send','keep','when_needed')},
                 **{operation:'settings_orchestrator.label_preparations_'+operation for operation in ('pause','resume','edit','run_now')},
                 **{field:'preparations.field_'+field for field in ('due','recurrence','every_minutes','until','max_runs',
@@ -2010,7 +2144,7 @@ class PreparationsService:
                 **{'day_'+day:'preparations.day_'+day for day in prep.RULE_DAYS},
                 'max_runs_hint':'preparations.max_runs_hint',
                 'last_day':'preparations.rule_last_day','timezone':'label.time_zone','paused':'settings_orchestrator.paused','saved':'preparations.saved',
-                'pieces_finished':'preparations.pieces_finished','pieces_newest':'preparations.pieces_newest'}
+                'row_revised_from':'preparations.row_revised_from','pieces_finished':'preparations.pieces_finished','pieces_newest':'preparations.pieces_newest'}
         # The same daily notice is visible in local Settings when no sending surface is paired.
         from .telegram_locale import translate
         notice_id = prep.SCHEDULED_USAGE_PREFIX + day
@@ -2031,7 +2165,9 @@ class PreparationsService:
                                      for piece in group['rows']]})
         with service.store.db() as db:
             display=service.preparations.display_roots(source_rows,db=db)
-            records=service.preparations.owner_root_records(display.values(),db=db)
+            # #1765: rows a later command revised, by the earlier commands whose work they were (display only).
+            revised=service.preparations.revised_roots([{**row,'root_id':display.get(row['id'])} for row in source_rows],db=db)
+            records=service.preparations.owner_root_records({*display.values(),*(root for ids in revised.values() for root in ids)},db=db)
             by_root={}
             for row in sorted(source_rows,key=lambda row:(row['state'] not in prep.ACTIVE_STATES,row['due_at'])):
                 if root_id:=display.get(row['id']):
@@ -2040,13 +2176,28 @@ class PreparationsService:
                 # As the check view above: an unreadable credential key masks the name, not the whole list.
                 try:return owner_roots.label(db,root,redact=service._redact_known_secrets)
                 except CredentialError:return '[redacted]'
+            def named(root_id):
+                return {'id':root_id,'name':root_name(records[root_id])} if root_id in records else None
+            state_of={row['id']:row['state'] for row in source_rows}
+            revised_from={row_id:[item for root_id in earlier_ids if (item:=named(root_id))] for row_id,earlier_ids in revised.items()}
+            earlier={}  # #1765: root -> {earlier root: its live rows revised} and the reverse
+            later={}
+            for row_id,earlier_ids in revised.items():
+                for earlier_id in earlier_ids:
+                    earlier.setdefault(display[row_id],{}).setdefault(earlier_id,[]).append(row_id)
+                    later.setdefault(earlier_id,{}).setdefault(display[row_id],[]).append(row_id)
+            def links(table,root_id):
+                return [{**item,'count':len(ids)} for earlier_id,ids in table.get(root_id,{}).items() if (item:=named(earlier_id))]
             roots=[{'id':root_id,'kind':root['kind'],'via':root['via'],
                     'name':root_name(root),
+                    'revises':links(earlier,root_id),'revised_by':links(later,root_id),
+                    'revision_only':bool(earlier.get(root_id)) and all(row_id in revised for row_id in row_ids if state_of[row_id] in prep.ACTIVE_STATES),
                     'stands':owner_roots.stands(root,now),'revoked_reason':root['revoked_reason'],
                     'stoppable':root['kind']==owner_roots.KIND_COMMAND and root['revoked_at'] is None,'rows':row_ids}
                    for root_id,row_ids in by_root.items() if (root:=records.get(root_id))]
         for row in rows:
             row['root_id']=display.get(row['id'])
+            if revised_from.get(row['id']):row['revised_from']=revised_from[row['id']]
         for group in groups:
             for piece in group['pieces']:
                 piece['root_id']=display.get(piece['id'])
@@ -2060,6 +2211,9 @@ class PreparationsService:
         """
         row=self.service.preparations.cancel(preparation_id)
         self.withdraw_cancelled_location(row)
+        for other in row.get('stopped_rows') or ():
+            # #1752: the stop also ended the commitment's live row; its run's pending request goes too.
+            if other!=row['id']:self.withdraw_cancelled_location(self.service.preparations.get(other))
         return row
 
     def withdraw_cancelled_location(self, row):
@@ -2103,7 +2257,10 @@ class PreparationsService:
         elif operation=='resume':service.preparations.resume(preparation_id)
         elif operation=='restore':
             fingerprint=body.get('fingerprint')
-            if fingerprint is None:
+            if fingerprint is None and 'expected_successor' in body:
+                # #1746: the owner's confirmed draft bound the live row this restore stops.
+                service.preparations.restore(preparation_id,expected_successor=body['expected_successor'])
+            elif fingerprint is None:
                 service.restore_preparation(preparation_id)
             elif not self.undo_self_change(fingerprint,preparation_id=preparation_id):
                 raise ValueError(msg('preparations.self_change_undo_stale'))
@@ -3821,7 +3978,7 @@ class PreparationsService:
         if scope=='today':
             brief,today_rules=service.lines.add_day_rule(line_id,job['id'],expected,day,
                                                          [{'text':text,'from':source,'at':now} for text in today_rules])
-            return {**el.public_brief(brief,day=day),'today_rules':today_rules,'restated':False,'money_rules':money,
+            return {**el.public_brief(brief,day=day),'today_rules':today_rules,'day':day,'restated':False,'money_rules':money,
                     'next_step':msg('lines.today_rule_saved',date=day)}
         def update(brief):
             if replace is not None:

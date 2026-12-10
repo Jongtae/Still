@@ -1202,7 +1202,7 @@ class Orchestration:
     def __init__(self, judgments, catalogue, *, request, conversation='', continues='', sections=None, budget=None,
                  record=None, state=None, work_id=None, policy=None, qualifying=None, can_ask_location=False,
                  can_preview=False, attachments='', awaiting_conversation='', awaiting_work=None, previous_route='',
-                 effort_timing='', linked_turns=(), next_start=None, schedule=None):
+                 effort_timing='', linked_turns=(), next_start=None, schedule=None, recorded_changes=None):
         self.judgments, self.catalogue = judgments, catalogue
         #: #1269: when the next run or condition check of the schedule this Work is a run of starts
         #: (``{'at': epoch, 'kind': 'run'|'check', 'local': text}``), or None.  The plan reads it as
@@ -1211,6 +1211,8 @@ class Orchestration:
         #: #1270: a reader of Still's record of the schedule this Work is a run of or set up, read at each
         #: outcome judgment ('' when none), so a later run's part is not judged as this Work's gap.
         self.schedule = schedule
+        #: #1760: a reader of the state changes Still recorded for this Work, read at each outcome judgment.
+        self.recorded_changes = recorded_changes
         # #1084: per ``conversation`` turn, whether it belongs to the followed-up topic.
         self.linked_turns = [bool(flag) for flag in linked_turns]
         self.previous_route = str(previous_route or '')
@@ -1395,6 +1397,15 @@ class Orchestration:
         at = f' (at {start["local"]})' if start.get('local') else ''
         return f'; the next {what} of the schedule this Work is a run of starts in {left} seconds{at}'
 
+    def _recorded_changes_text(self):
+        """#1760: Still's record of the state changes this Work made; '' when none or unreadable."""
+        from .agent_runtime import RECORDED_CHANGES_CHARS
+        try:
+            return (str(self.recorded_changes() or '')[:RECORDED_CHANGES_CHARS]
+                    if callable(self.recorded_changes) else '')
+        except Exception:
+            return ''
+
     def _schedule_text(self):
         """#1270: Still's record of the schedule this Work is a run of or set up; '' when none or unreadable."""
         try:
@@ -1554,9 +1565,9 @@ class Orchestration:
             facts['current_context'] = without_moving_clock(facts['current_context'])
         return {'facts': facts, 'question': self._question(), 'schema': self._schema(candidates)}
 
-    def _input_digests(self, candidates):
+    def _input_digests(self, candidates, inputs=None):
         """#1293: one digest per plan input (fact keys, question, schema), so a miss can name what changed."""
-        inputs = self._plan_inputs(candidates)
+        inputs = self._plan_inputs(candidates) if inputs is None else inputs
         return {**{key: digest(value) for key, value in inputs['facts'].items()},
                 'question': digest(inputs['question']), 'schema': digest(inputs['schema'])}
 
@@ -1565,15 +1576,27 @@ class Orchestration:
 
         Records nothing; ``first(early=...)`` uses the answer only when the
         inputs it would ask over are the same.
+
+        #1759: the digest names the inputs the call was actually asked over (``sent_inputs``),
+        not a reading taken after the answer came back.  So a link the follow-up judgment
+        records while this call runs can never make an answer asked over the unlinked state
+        look current, and routing need not wait for it before recording the link.  A call
+        that never built its question (no structured answers, budget stop) reads the inputs
+        after the call, as before.
         """
         candidates = self.catalogue.available()
         snapshot = self.read_snapshot
+        self.sent_inputs = None
         inputs = self._input_digests(candidates)
         data, failure = self._ask(candidates)
-        if self.read_snapshot is not snapshot:
+        sent = self.sent_inputs
+        if sent is not None:
+            inputs = self._input_digests(candidates, sent)
+        elif self.read_snapshot is not snapshot:
             inputs = self._input_digests(candidates)
         inventory = tuple(dict(item) for item in getattr(self, 'plan_inventory', ()))
-        return {'digest': self.plan_digest(candidates), 'data': data, 'failure': failure, 'cause': self.plan_cause,
+        asked = digest(sent) if sent is not None else self.plan_digest(candidates)
+        return {'digest': asked, 'data': data, 'failure': failure, 'cause': self.plan_cause,
                 'inputs': inputs, 'profile_items': inventory}
 
     def _ask(self, candidates):
@@ -1586,6 +1609,7 @@ class Orchestration:
             def ask():
                 context = self._plan_context(candidates)
                 inputs = self._plan_inputs(candidates, context)
+                self.sent_inputs = inputs
                 self.plan_inventory = self._context_inventory
                 self.context_sent = False
 
@@ -1623,6 +1647,8 @@ class Orchestration:
             return None, FALLBACK_BUDGET
         if context is None:
             context = self._plan_context(candidates)
+        # #1759: what this call is asked over, read once with the question it is sent in.
+        self.sent_inputs = self._plan_inputs(candidates, context)
         self.plan_inventory = self._context_inventory
         try:
             if self.budget is not None and getattr(getattr(self.judgments, 'engine', None), 'work_budget', None) is not self.budget:
@@ -2041,6 +2067,7 @@ class Orchestration:
                                   **({'attachments': self.attachments} if getattr(self, 'attachments', '') else {}),
                                   **({'awaiting_owner': awaiting} if (awaiting := self._work_awaiting()) else {}),
                                   **({'schedule': scheduled} if (scheduled := self._schedule_text()) else {}),
+                                  **({'recorded_changes': changes} if (changes := self._recorded_changes_text()) else {}),
                                   **({'recorded_effects': tuple(effects),
                                       'may_rejudge': lambda: second_judgment_allowed(self.judgments, self.budget)}
                                      if effects else {}),

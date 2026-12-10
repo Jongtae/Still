@@ -314,7 +314,9 @@ class WorkExecutor:
         finally:
             # #1261: an early plan the Work never read does not outlive it (#969).
             early,run.early_plan=run.early_plan,None
-            try:service.settle_early_judgment(early)
+            try:
+                service.settle_early_judgment(early)
+                self._settle_unread_plans(run)
             finally:writer_scope.close()
         # The result delivery is the one terminal Telegram bubble.
         # Do not append a second generic completion notification.
@@ -473,7 +475,9 @@ class WorkExecutor:
         """
         if not getattr(run,'early_plan_wanted',run.early_plan is not None):return
         service=self.service
-        # The earlier future already settled before the link was recorded; nothing reads it now.
+        # #1759: the earlier future may still be running; nothing reads it now, and it is settled
+        # with the Work's other judgments, so none outlives its Work (#969).
+        if run.early_plan is not None:run.__dict__.setdefault('unread_plans',[]).append(run.early_plan)
         run.early_plan=service.start_early_judgment(run.job['id'],service.early_work_plan,run.job,run.prompt,run.work_budget)
 
     def _admission_keys(self, db, job, chain, lane, owner):
@@ -584,13 +588,19 @@ class WorkExecutor:
         run.continuity=(None if replayed or answered or is_replay(job)
                         else service.continuity_relation(run.prompt,run.connector_owner,current_work_id=job['id']))
         if run.continuity:
-            # Finish over the unlinked state before recording the relation: the
-            # digest must still name the inputs sent, including no known continues.
-            service.settle_early_judgment(run.early_plan)
             relation,previous=run.continuity['relation'],run.continuity['previous']
             # A retry or cancel never consumes the speculative answer. Its call
             # already spent the shared budget and recorded its information use.
-            if relation in (FOLLOWUP_RETRY,FOLLOWUP_CANCEL):run.early_plan=None
+            # It finishes first: a retry folds this Work's spent decisions into
+            # the original request's budget, and a cancel may end the turn here.
+            # #1759: a reference or correction no longer waits for it.  The early
+            # plan's digest names the inputs it was sent (``Orchestration.early_plan``),
+            # so recording the link mid-call cannot make it look current;
+            # ``_plan_again_early`` asks over the link at once and settles the
+            # unread call when the Work ends.
+            if relation in (FOLLOWUP_RETRY,FOLLOWUP_CANCEL):
+                service.settle_early_judgment(run.early_plan)
+                run.early_plan=None
             service.present_turn(job)
             if relation==FOLLOWUP_RETRY:
                 allowed,reason=service.safe_retry(previous,current_work_id=job["id"])
@@ -1968,6 +1978,8 @@ class WorkExecutor:
         run.work_capabilities[0]=run.capabilities
         # #1270: the schedule this Work is a run of or set up, read when its goal is judged.
         run.capabilities.work_schedule=lambda:service.work_schedule_fact(job)
+        # #1760: the state changes Still recorded for this Work, read when its goal is judged.
+        run.capabilities.work_recorded_changes=lambda:service.work_recorded_changes(job)
         run.work_sources|=run.capabilities.private_provenance
         # Recorded before model use.
         service.record_work_sources(job['id'],run.work_sources)
@@ -2210,6 +2222,8 @@ class WorkExecutor:
                                                              db=db, terminal=terminal)
 
     def _finish_work(self, run):
+        # #1759: a stale speculative plan records what it sent before the answer and its audit are written.
+        self._settle_unread_plans(run)
         epoch = self._read_checkpoint_epoch(run)
         with self.service.store.read_checkpoint_writer(run.job['id'], epoch):
             return self._finish_work_fenced(run)
@@ -2458,6 +2472,11 @@ class WorkExecutor:
                                            db=db, terminal=True)
             self._record_after_work(run,db)
 
+    def _settle_unread_plans(self, run):
+        """#1759: wait for the speculative plans a link made stale, so none outlives its Work (#969)."""
+        unread=getattr(run,'unread_plans',None) or []
+        while unread:self.service.settle_early_judgment(unread.pop())
+
     def _settle_work_judgments(self, run):
         """Settle judgments and preserve the live allowance of checkpointed work on exit."""
         service=self.service
@@ -2465,6 +2484,7 @@ class WorkExecutor:
         # pauses; a late plan cannot spend in a subsequent host run.
         early,run.early_plan=run.early_plan,None
         service.settle_early_judgment(early)
+        self._settle_unread_plans(run)
         service.settle_early_judgment(run.early_intent)
         if getattr(run,'exiting',False):
             with service.store.db() as db:

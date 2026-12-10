@@ -802,9 +802,50 @@ class SecretSetNamesInSchema1669(Storage):
         for value in VALUES.values():
             self.assertNotIn(str(value), text)
 
+    def properties(self):
+        from personal_agent import agent_runtime as runtime
+        caps = runtime.Capabilities(self.store, None, {}, '', 'work', lambda *args: None)
+        tool = next(d for d in caps.definitions() if d['function']['name'] == 'code_run')
+        return tool['function']['parameters']['properties']
+
+    def test_1768_secrets_is_a_schema_enum_of_existing_names_and_check_arguments_holds_it(self):
+        from personal_agent import agent_runtime as runtime
+        self.save()
+        properties = self.properties()
+        self.assertEqual(properties['secrets']['type'], 'array')
+        self.assertEqual(properties['secrets']['items']['enum'], ['example-broker'])
+        schema = {'type': 'object', 'properties': properties, 'required': [], 'additionalProperties': False}
+        runtime.check_arguments(schema, {'code': 'print(1)', 'secrets': ['example-broker']})
+        with self.assertRaises(ValueError):
+            runtime.check_arguments(schema, {'code': 'print(1)', 'secrets': ['guessed-name']})
+        dumped = json.dumps(properties)
+        for value in VALUES.values():
+            self.assertNotIn(str(value), dumped)
+
+    def test_1768_code_states_its_limit_before_the_call(self):
+        from personal_agent import agent_runtime as runtime
+        self.save()
+        code = self.properties()['code']
+        self.assertEqual(code['maxLength'], code_run.MAX_CODE_BYTES)
+        self.assertIn(f'{code_run.MAX_CODE_BYTES // 1024} KB', code['description'])
+
     def test_an_unknown_name_is_still_refused(self):
         self.save()
         runner = CodeRunner(self.store, 'work', node='/usr/bin/node', install=lambda store, node: store.root)
         with self.assertRaises(CodeRunError) as caught:
             runner.secret_sets(['guessed-name'], [])
         self.assertEqual(caught.exception.code, 'needs_setup')
+
+
+class LinePieceShapeDescribed1768(unittest.TestCase):
+    def test_the_line_argument_names_every_field_the_validator_refuses_in_a_piece(self):
+        from personal_agent import agent_runtime as runtime
+        from personal_agent.preparations_service import PreparationsService
+        note = runtime.SCHEDULE_PREPARATION_ARGUMENTS['line']
+        # The fields the validator refuses are read from the validator itself, so the two cannot drift.
+        refused = PreparationsService.piece_misfits({key: 'x' for key in runtime.SCHEDULE_PREPARATION_ARGUMENTS
+                                                     if key not in ('kind', 'line')}, None)
+        refused = set(refused) - {'kind', 'line'}
+        self.assertGreaterEqual(len(refused), 9)
+        for field in refused:
+            self.assertIn(field, note)

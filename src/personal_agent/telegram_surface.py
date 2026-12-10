@@ -869,7 +869,8 @@ class TelegramSurface(ConversationSurface):
                         for preparation_id in prepared_ids(notification):
                             try:
                                 row=service.cancel_preparation(preparation_id)
-                                if row.get('changed'):cancelled[preparation_id]=row['updated_at']
+                                # #1752: the stop reaches the commitment's live row; the undo restores what it ended.
+                                cancelled.update(row.get('stopped_rows') or {})
                             except prep.PreparationRefusal:continue
                         result_kind='preparation_cancelled' if cancelled else 'preparation_already_settled'
                         LOG.info('preparation cancel by owner button work=%s count=%s',notification['job_id'],len(cancelled))

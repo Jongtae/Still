@@ -9916,6 +9916,12 @@
   "ja": "この作業のリアクション判断の上限（{count}回）を使い切ったため、リアクションは選びませんでした。依頼の処理は続きます。",
   "zh": "此工作的反应判断额度（{count}次）已用完，因此未选择反应。请求本身继续处理。"
  },
+ "agent_runtime.host_judgments_exhausted": {
+  "ko": "이 작업에서 Still이 스스로 확인하는 판단 한도({count}회)를 다 써서 이 확인은 하지 않았어요. 확인되지 않은 일은 승인된 것으로 보지 않아요.",
+  "en": "This Work used up its allowance for Still's own checks ({count}), so this check was not made. Anything left unchecked is not treated as approved.",
+  "ja": "この作業でStillが自ら行う確認の上限（{count}回）を使い切ったため、この確認は行いませんでした。確認されていないことは承認済みとは扱いません。",
+  "zh": "此工作中 Still 自行确认的判断额度（{count}次）已用完，因此未进行这次确认。未确认的事项不会被视为已批准。"
+ },
  "agent_runtime.run_superseded": {
   "ko": "이 실행은 더 이상 이 요청의 단계·시간 한도를 갖고 있지 않아(요청이 멈춰 기다리는 중이거나 다른 실행이 재개·이어받음) 다음 단계를 실행하지 않았어요.",
   "en": "This run no longer holds this request's step and time allowance (the request was paused, or another run resumed or continued it), so the next step was not run.",
@@ -13660,6 +13666,12 @@
   "ja": "このリクエストは現在のチェック計画の範囲外です。",
   "zh": "此请求超出了当前检查计划的范围。"
  },
+ "checks.regular_run": {
+  "ko": "검사에는 새 결과가 없지만 이 작업의 {minutes}분 정기 회차 시각이에요. 목표대로 이번 회차를 진행하세요.",
+  "en": "The check found nothing new, but this work's regular {minutes}-minute run is due. Carry out this run as the goal says.",
+  "ja": "チェックに新しい結果はありませんが、この作業の{minutes}分ごとの定期実行の時刻です。目標どおりに今回の実行を進めてください。",
+  "zh": "检查没有新结果，但这项工作每{minutes}分钟一次的定期运行时间已到。请按目标完成本次运行。"
+ },
  "checks.plan_refresh": {
   "ko": "현재 검사 계획을 갱신해 주세요.",
   "en": "Update the check’s plan using update_check_state.",
@@ -13695,6 +13707,36 @@
   "en": "Unnamed delegation",
   "ja": "名前のない委任",
   "zh": "未命名委托"
+ },
+ "owner_roots.display_revised": {
+  "ko": "‘{earlier}’ 명령이 만든 일을 바꾼 예약이에요.",
+  "en": "A revision of work set up by “{earlier}”.",
+  "ja": "「{earlier}」が作った作業を変更した予約です。",
+  "zh": "此预约修改了“{earlier}”建立的工作。"
+ },
+ "preparations.root_revises": {
+  "ko": "‘{name}’ 명령의 일 {count}개를 바꿈",
+  "en": "Changed {count} item(s) of “{name}”",
+  "ja": "「{name}」の作業を{count}件変更",
+  "zh": "修改了“{name}”的 {count} 项工作"
+ },
+ "preparations.root_revised_by": {
+  "ko": "‘{name}’ 명령이 {count}개를 바꿈",
+  "en": "{count} item(s) changed by “{name}”",
+  "ja": "「{name}」が{count}件を変更",
+  "zh": "{count} 项被“{name}”修改"
+ },
+ "preparations.root_revision_command": {
+  "ko": "‘{earlier}’ 명령의 일을 바꾼 명령: {name}",
+  "en": "Command that changed “{earlier}”: {name}",
+  "ja": "「{earlier}」の作業を変更した指示：{name}",
+  "zh": "修改“{earlier}”工作的命令：{name}"
+ },
+ "preparations.row_revised_from": {
+  "ko": "‘{name}’ 명령의 일을 바꿈",
+  "en": "Changed from “{name}”",
+  "ja": "「{name}」の作業を変更",
+  "zh": "修改自“{name}”的工作"
  },
  "preparations.root_count": {
   "ko": "예약 {count}개",

@@ -699,6 +699,11 @@ COMMANDED_ACTION_SCHEMA = {
     'required': ['commanded', 'end', 'until']}
 
 
+#: #1757: the framing of the one structured scheduling-authority judgment; each field's statement is the
+#: existing proposition above, unchanged.
+SCHEDULING_AUTHORITY_INTRO = prompt('scheduling_authority')
+
+
 def _commanded_shape(data):
     return (isinstance(data.get('commanded'), bool) and data.get('end') in COMMANDED_ACTION_SCHEMA['properties']['end']['enum']
             and isinstance(data.get('until'), str))
@@ -1098,7 +1103,7 @@ class ConversationJudgments:
                      owner_context='', continues='', attachments='', awaiting_owner='', conversation_messages=None,
                      recorded_effects=(), may_rejudge=None, reply_source='worker', reply_delivery='to_owner',
                      plan_reading='', read_snapshot=..., retry_on_read_change=False, admit=None, schedule='',
-                     missing_grants=()):
+                     missing_grants=(), recorded_changes=''):
         """Did the reply serve the owner's ``request`` (#657, #820)?  The one outcome judgment.
 
         One ``judge`` call over the owner's message (never cut), the recent
@@ -1126,6 +1131,9 @@ class ConversationJudgments:
         #1453: ``missing_grants`` (``agent_runtime.missing_grants``), when given, are this attempt's calls
         that found a local grant missing; a no whose ``not_done`` names one sets ``grant_gap``.  Absent,
         no fact is added.
+        #1760: ``recorded_changes``, when given, is Still's own record of the state changes this Work made
+        (rows set up with their acceptance and root, day rules saved, line versions written), the record the
+        continuation rule reads too; ids, labels, days and counts only.  Absent, no fact is added.
         """
         from .agent_runtime import missing_grants_text, recorded_effects_text
         if read_snapshot is ... and callable(self.checkpoint_snapshot):
@@ -1150,6 +1158,8 @@ class ConversationJudgments:
             facts['schedule'] = str(schedule)
         if missing_grants:
             facts['missing_grants'] = missing_grants_text(missing_grants)
+        if recorded_changes:
+            facts['recorded_changes'] = str(recorded_changes)
 
         def evaluate():
             # Unrouted callers charge their own turn only once a dispatch is needed.
@@ -1182,7 +1192,9 @@ class ConversationJudgments:
                                     context_messages=conversation_messages, qualified_strongest=True,
                                     # #1451: the observations are caller-bounded too (``OBSERVATION_CHARS``).
                                     uncut=('owner_request', 'reply', 'recent_conversation', 'continues', 'owner_context',
-                                           'observations'))
+                                           'observations')
+                                    # #1760: caller-bounded (``RECORDED_CHANGES_CHARS``), never cut mid-record.
+                                    + (('recorded_changes',) if 'recorded_changes' in facts else ()))
             # #1451: the same one judgment, which also says what is missing when the answer is no.
             method = getattr(self.engine, 'judge_explained', None)
             decision = (method or self.engine.judge)(context, GOAL_REACHED_PROPOSITION)
@@ -1438,7 +1450,7 @@ class ConversationJudgments:
                                                                    'recent_conversation': conversation or 'none',
                                                                    'proposed_preparation': proposal},
                                 # #1234: a correction is judged over every changed place, uncut.
-                                uncut=('owner_message', 'recent_conversation', 'proposed_preparation'))
+                                uncut=('owner_message', 'recent_conversation', 'proposed_preparation'), host=True)
         decision = self.engine.judge(context, PREPARATION_REQUEST_PROPOSITION)
         verdict = self.policy.binary(decision)
         return Judgment(JUDGMENT_UNAVAILABLE if verdict == 'unknown' else verdict,
@@ -1461,12 +1473,12 @@ class ConversationJudgments:
         method = getattr(self.engine, 'structured', None)
         decision = None
         if method is not None:
-            decision = method(self._context('commanded-action-run', facts, uncut=uncut),
+            decision = method(self._context('commanded-action-run', facts, uncut=uncut, host=True),
                               COMMANDED_ACTION_QUESTION, COMMANDED_ACTION_SCHEMA, _commanded_shape)
         if decision is None or (not decision.decided and decision.confidence.engine == STRUCTURED_UNSUPPORTED
                                 and decision.confidence.failure in (None, '')):
             facts.pop('owner_clock')
-            decision = self.engine.judge(self._context('commanded-action-run', facts, uncut=uncut),
+            decision = self.engine.judge(self._context('commanded-action-run', facts, uncut=uncut, host=True),
                                          COMMANDED_ACTION_PROPOSITION)
             verdict = self.policy.binary(decision)
             return Judgment(JUDGMENT_UNAVAILABLE if verdict == 'unknown' else verdict,
@@ -1477,6 +1489,67 @@ class ConversationJudgments:
         return Judgment(JUDGMENT_YES if data['commanded'] else JUDGMENT_NO,
                         value={'end': data['end'], 'until': data['until']} if data['commanded'] else None,
                         source=decision.confidence.provider or decision.outcome)
+
+    def scheduling_authority(self, utterance, conversation='', clock='', *, request=None, line=None, command=None):
+        """#1757: the scheduling-authority questions of one scheduled row, answered in one structured call.
+
+        ``request`` and ``line`` are proposal texts judged as ``explicit_preparation_request`` judges them,
+        ``command`` one judged as ``commanded_action_run`` judges it; each given text adds its fields and
+        its own statement to the one question.  Returns ``{'requested'|'line_today'|'commanded': Judgment}``
+        for the texts given (``commanded`` carries the same ``value`` as ``commanded_action_run``), or
+        None when the engine cannot answer a structured question, so the caller asks each one alone as
+        before.  An answer that is not decided, or not the declared shape, leaves every field unavailable.
+        """
+        from .decision import STRUCTURED_UNSUPPORTED
+        method = getattr(self.engine, 'structured', None)
+        if method is None:
+            return None
+        facts = {'owner_message': utterance, 'recent_conversation': conversation or 'none'}
+        properties, parts, fields = {}, [SCHEDULING_AUTHORITY_INTRO], []
+        if request is not None:
+            facts['request_proposal'] = request
+            properties['requested'] = {'type': 'boolean'}
+            parts.append('Field requested, over request_proposal: whether this statement is true.\n'
+                         + PREPARATION_REQUEST_PROPOSITION)
+            fields.append('requested')
+        if line is not None:
+            facts['line_proposal'] = line
+            properties['line_today'] = {'type': 'boolean'}
+            parts.append('Field line_today, over line_proposal: whether this statement is true.\n'
+                         + PREPARATION_REQUEST_PROPOSITION)
+            fields.append('line_today')
+        if command is not None:
+            facts['command_proposal'] = command
+            facts['owner_clock'] = clock or 'unknown'
+            properties.update(COMMANDED_ACTION_SCHEMA['properties'])
+            parts.append('Fields commanded, end and until, over command_proposal.\n' + COMMANDED_ACTION_QUESTION)
+            fields.append('commanded')
+        if not fields:
+            return {}
+        schema = {'type': 'object', 'additionalProperties': False, 'properties': properties,
+                  'required': list(properties)}
+
+        def shape(data):
+            return (all(isinstance(data.get(name), bool) for name in fields if name != 'commanded')
+                    and ('commanded' not in fields or _commanded_shape(data)))
+        uncut = tuple(name for name in ('owner_message', 'recent_conversation', 'request_proposal', 'line_proposal',
+                                        'command_proposal') if name in facts)
+        decision = method(self._context('scheduling-authority', facts, uncut=uncut, host=True), '\n\n'.join(parts),
+                          schema, shape)
+        if (not decision.decided and decision.confidence.engine == STRUCTURED_UNSUPPORTED
+                and decision.confidence.failure in (None, '')):
+            return None
+        source = decision.confidence.provider or decision.outcome
+        data = self.policy.structured(decision)
+        if data is None or not shape(data):
+            return {name: Judgment(JUDGMENT_UNAVAILABLE, source=source) for name in fields}
+        answers = {name: Judgment(JUDGMENT_YES if data[name] else JUDGMENT_NO, source=source)
+                   for name in fields if name != 'commanded'}
+        if 'commanded' in fields:
+            answers['commanded'] = Judgment(JUDGMENT_YES if data['commanded'] else JUDGMENT_NO,
+                                            value={'end': data['end'], 'until': data['until']} if data['commanded'] else None,
+                                            source=source)
+        return answers
 
     def explicit_settings_request(self, utterance, change, conversation='', work_id=None):
         """Is ``utterance`` the owner's own request for exactly this settings ``change`` (#619)?
@@ -1493,7 +1566,7 @@ class ConversationJudgments:
         context = self._context('explicit-settings-request', {'owner_message': utterance,
                                                               'recent_conversation': conversation or 'none',
                                                               'proposed_change': change},
-                                uncut=('owner_message', 'recent_conversation'), work_id=work_id)
+                                uncut=('owner_message', 'recent_conversation'), work_id=work_id, host=True)
         decision = self.engine.judge(context, SETTINGS_REQUEST_PROPOSITION)
         verdict = self.policy.binary(decision)
         return Judgment(JUDGMENT_UNAVAILABLE if verdict == 'unknown' else verdict,
@@ -1535,7 +1608,8 @@ class ConversationJudgments:
                                                          'owner_rules': owner_rules or 'none',
                                                          'proposed_change': change},
                                 # #968: Still writes the whole change; none of it may be cut from the judgment.
-                                uncut=('owner_message', 'recent_conversation', 'proposed_change'), work_id=work_id)
+                                uncut=('owner_message', 'recent_conversation', 'proposed_change'), work_id=work_id,
+                                host=True)
         decision = self.engine.judge(context, LINE_DIRECTION_PROPOSITION if directed else LINE_CHANGE_PROPOSITION)
         verdict = self.policy.binary(decision)
         return Judgment(JUDGMENT_UNAVAILABLE if verdict == 'unknown' else verdict,

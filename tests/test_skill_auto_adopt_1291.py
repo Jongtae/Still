@@ -200,6 +200,149 @@ class AutoAdopt(_Case):
         self.assertEqual((self.manifests(), self.github.urls), ([], []))
         self.assertNotIn('enabled', library._settings() or {})
 
+    def install_older(self, enabled=True):
+        """#1696: the reference folder installed at an older revision, as live installs held v8."""
+        older = upstream_files()
+        older['skills/internal-comms/SKILL.md'] += b'\nAn older revision.\n'
+        self.github.archives[FORKED] = tarball(UPSTREAM, FORKED, older)
+        self.library.install(f'https://github.com/{UPSTREAM}/tree/{FORKED}/skills/internal-comms')
+        self.library.set_enabled(True)
+        if not enabled:
+            path = self.library.root / 'internal-comms.json'
+            path.write_text(json.dumps({**json.loads(path.read_text()), 'enabled': False}))
+
+    def test_an_install_behind_the_pin_moves_to_the_pin_on_its_next_load_and_stays_on(self):
+        self.install_older()
+        before = json.loads((self.library.root / 'internal-comms.json').read_text())['skills'][0]['digest']
+        self.assertNotEqual(before, tree_digest(PINNED))
+        binding = self.library.binding()
+        self.assertEqual([entry['digest'] for entry in self.library.catalogue() if entry['skill'] == SKILL],
+                         [tree_digest(PINNED)], 'offered once, as the pin')
+        loaded = self.caps(binding).execute('skill_load', {'skill': SKILL})
+        self.assertTrue(loaded['adopted'])
+        self.assertEqual((loaded['revision'], loaded['digest']), (COMMIT, tree_digest(PINNED)))
+        manifest = json.loads((self.library.root / 'internal-comms.json').read_text())
+        self.assertEqual((manifest['source']['revision'], manifest['enabled']), (COMMIT, True))
+        self.assertEqual(self.library.adoptable(), [], 'at the pin: nothing more to offer')
+        self.assertEqual(self.manifests(), ['internal-comms.json'])
+
+    def test_an_install_behind_the_pin_the_owner_switched_off_stays_as_it_is(self):
+        self.install_older(enabled=False)
+        self.assertEqual(self.library.adoptable(), [])
+        manifest = json.loads((self.library.root / 'internal-comms.json').read_text())
+        self.assertEqual((manifest['source']['revision'], manifest['enabled']), (FORKED, False))
+
+    def test_an_update_withdrawn_by_switching_skills_off_keeps_the_earlier_install(self):
+        self.install_older()
+        fetch = self.library.transport
+        def switch_off(url, *args, **kwargs):
+            self.library.set_enabled(False)
+            return fetch(url, *args, **kwargs)
+        binding = self.library.binding()
+        self.library.transport = switch_off
+        with self.assertRaises(ToolError):
+            self.caps(binding).execute('skill_load', {'skill': SKILL})
+        manifest = json.loads((self.library.root / 'internal-comms.json').read_text())
+        self.assertEqual((manifest['source']['revision'], manifest['enabled']), (FORKED, True))
+
+    def test_an_update_that_cannot_be_fetched_keeps_the_installed_revision_loadable(self):
+        # #1696 review: a source outage never breaks an installed skill, even one behind its pin.
+        self.install_older()
+        binding = self.library.binding()
+        self.github.offline = True
+        loaded = self.caps(binding).execute('skill_load', {'skill': SKILL})
+        self.assertNotIn('adopted', loaded)
+        self.assertIn('An older revision.', loaded['instructions'])
+        self.assertNotEqual(loaded['digest'], tree_digest(PINNED))
+        manifest = json.loads((self.library.root / 'internal-comms.json').read_text())
+        self.assertEqual((manifest['source']['revision'], manifest['enabled']), (FORKED, True))
+        self.github.offline = False
+        self.assertEqual([entry['digest'] for entry in self.library.catalogue() if entry['skill'] == SKILL],
+                         [tree_digest(PINNED)], 'the update is offered again to a later Work')
+
+    def test_a_bridge_keeps_the_provenance_of_the_installed_revision_behind_its_pin(self):
+        # #1696 review: the installed revision and the pinned reference are both listed; a ref
+        # to the installed one is rebuilt with its own revision and source, not as a placeholder.
+        self.install_older()
+        installed = next(entry for entry in self.library.loadable() if entry['skill'] == SKILL)
+        bridge = SkillBinding.from_refs(self.library, [f"{SKILL}@{installed['digest']}"])
+        self.assertEqual(bridge.entries[SKILL], installed)
+        self.assertEqual(bridge.entries[SKILL]['revision'], FORKED)
+        loaded = self.caps(bridge).execute('skill_load', {'skill': SKILL})
+        self.assertEqual((loaded['revision'], loaded['source']), (FORKED, installed['source']))
+        pinned = SkillBinding.from_refs(self.library, [f"{SKILL}@{tree_digest(PINNED)}"])
+        self.assertTrue(pinned.entries[SKILL].get('reference'))
+
+    def test_a_fallback_load_survives_a_rebuilt_binding_of_the_same_work(self):
+        # #1696 review: the host and a restarted bridge rebuild the pinned ref; the Work's recorded
+        # fallback load restores the installed revision, so its resources stay open and a reload
+        # after the source is back never switches the running Work to the newer method.
+        self.install_older()
+        refs = self.library.binding().refs()
+        self.github.offline = True
+        bridge = SkillBinding.from_refs(self.library, refs)
+        loaded = self.caps(bridge).execute('skill_load', {'skill': SKILL})
+        with self.store.db() as db:
+            db.execute('INSERT INTO tool_events(job_id,tool,status,detail,created) VALUES (?,?,?,?,0)',
+                       (self.job['id'], 'skill_load', 'succeeded',
+                        json.dumps({'evidence': {'skill': SKILL, 'digest': loaded['digest']}})))
+        self.github.offline = False
+        host = self.caps(SkillBinding.from_refs(self.library, refs))
+        self.assertIn('content', host.execute('skill_resource', {'skill': SKILL, 'path': 'examples/faq-answers.md'}))
+        again = host.execute('skill_load', {'skill': SKILL})
+        self.assertNotIn('adopted', again)
+        self.assertEqual((again['digest'], again['revision']), (loaded['digest'], FORKED))
+        self.assertIn('An older revision.', again['instructions'])
+
+    def test_work_mode_keeps_the_installed_revision_of_an_install_behind_its_pin(self):
+        self.install_older()
+        binding = self.library.binding()
+        with mock.patch('personal_agent.work_mode.refusal', return_value='work mode'):
+            loaded = self.caps(binding).execute('skill_load', {'skill': SKILL})
+        self.assertIn('An older revision.', loaded['instructions'])
+
+    def test_a_reference_never_installed_still_fails_when_it_cannot_be_fetched(self):
+        binding = self.library.binding()
+        self.github.offline = True
+        with self.assertRaises(ToolError):
+            self.caps(binding).execute('skill_load', {'skill': SKILL})
+        self.assertEqual(self.manifests(), [])
+
+    def test_an_update_withdrawn_by_switching_the_package_off_loads_nothing(self):
+        # #1696 review: disabling the package itself during the download cancels the load.
+        self.install_older()
+        fetch = self.library.transport
+        def switch_package_off(url, *args, **kwargs):
+            path = self.library.root / 'internal-comms.json'
+            path.write_text(json.dumps({**json.loads(path.read_text()), 'enabled': False}))
+            return fetch(url, *args, **kwargs)
+        binding = self.library.binding()
+        self.library.transport = switch_package_off
+        with self.assertRaises(ToolError):
+            self.caps(binding).execute('skill_load', {'skill': SKILL})
+        self.assertFalse(json.loads((self.library.root / 'internal-comms.json').read_text())['enabled'])
+        self.assertNotIn(SKILL, binding.loaded)
+
+    def test_a_withdrawn_update_keeps_the_package_switched_off_by_the_owner(self):
+        # #1696 review: skills switched off and the package disabled during the download; the
+        # rollback restores the earlier revision but not its earlier on/off state.
+        self.install_older()
+        install = self.library.install
+        def install_then_switch_both_off(*args, **kwargs):
+            manifest = install(*args, **kwargs)   # the owner's switches land as the download finishes
+            self.library.set_enabled(False)
+            path = self.library.root / 'internal-comms.json'
+            path.write_text(json.dumps({**json.loads(path.read_text()), 'enabled': False}))
+            return {**manifest, 'enabled': False}
+        binding = self.library.binding()
+        self.library.install = install_then_switch_both_off
+        with self.assertRaises(ToolError):
+            self.caps(binding).execute('skill_load', {'skill': SKILL})
+        manifest = json.loads((self.library.root / 'internal-comms.json').read_text())
+        self.assertEqual((manifest['source']['revision'], manifest['enabled']), (FORKED, False))
+        self.library.set_enabled(True)
+        self.assertNotIn(SKILL, [entry['skill'] for entry in self.library.loadable()])
+
     def test_adding_a_skill_grants_no_tool(self):
         before = set(self.caps().offered_tools())
         self.caps().execute('skill_load', {'skill': SKILL})

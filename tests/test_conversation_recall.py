@@ -221,9 +221,10 @@ class ConversationRecall(audit_helpers._ServiceBase):
         with mock.patch('personal_agent.work_executor.BrowserRelay') as relay:
             relay.return_value.address='/fixture-relay'
             work=self.turn(service,'이전 대화 확인')
-        self.assertEqual(len(replies[0]['exchanges']),2)
-        self.assertLessEqual(sum(len(row['exchanges']) for row in replies),3)
-        self.assertTrue(all(len(json.dumps(row,ensure_ascii=False).encode())<9000 for row in replies))
+        from personal_agent.quickstart_store import CONVERSATION_CALL_BYTES
+        # #1754: each call returns what it asked for; the Work's total is bounded at 40 exchanges.
+        self.assertEqual([len(row['exchanges']) for row in replies],[2,3])
+        self.assertTrue(all(len(json.dumps(row,ensure_ascii=False).encode())<CONVERSATION_CALL_BYTES+4000 for row in replies))
         from personal_agent.bounded_execution import profile_actions,STRICT_PROFILE
         self.assertNotIn('search_conversation',profile_actions(STRICT_PROFILE))
 

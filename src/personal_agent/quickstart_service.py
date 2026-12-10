@@ -1151,6 +1151,12 @@ class AgentService:
         now=self.preparations.clock()
         if row.get('standing_end') is not None and now>=row['standing_end']:return None
         with (self.store.db() if db is None else nullcontext(db)) as db:
+            if 'state' not in row:
+                state=db.execute('SELECT state FROM preparations WHERE id=?',(row.get('id'),)).fetchone()
+                row['state']=state['state'] if state else None
+            # #1752 (C17): a run the owner's stop found already claimed finishes under no root, so it
+            # places no effect after the stop (the gate rechecks at dispatch).
+            if prep.stopped(db,row):return None
             root=owner_roots.get(db,row['root_id'])
         return root if owner_roots.stands(root,now) else None
 
@@ -1959,6 +1965,10 @@ class AgentService:
     def work_schedule_fact(self, job):
         """#1270: the schedule ``job`` is a run of or set up, for its outcome judgment ('' when none)."""
         return self.preparations_service.work_schedule_fact(job)
+
+    def work_recorded_changes(self, job):
+        """#1760: the state changes Still recorded for ``job``, for its outcome judgment ('' when none)."""
+        return self.preparations_service.work_recorded_changes(job)
 
     def day_plan_run(self, job):
         """Whether ``job`` is a run of the daily plan itself (#780)."""
@@ -4439,6 +4449,8 @@ class AgentService:
                              next_start=self.preparation_next_start(job),
                              # #1270: the schedule this Work is a run of or set up, for its outcome judgment.
                              schedule=lambda:self.work_schedule_fact(job),
+                             # #1760: the state changes Still recorded for this Work, for its outcome judgment.
+                             recorded_changes=lambda:self.work_recorded_changes(job),
                              # #407: computed here so the early plan and the Work's own plan ask the same question.
                              can_preview=self.can_preview(job) and 'read_checkpoint_resume' not in job,
                              # #240: what waits for the owner, for the plan call and this Work's goal judgment.

@@ -439,7 +439,8 @@ def reference_skills(path=REFERENCES_FILE):
                       and match.group(4).rstrip('/').rsplit('/', 1)[-1] == row['name'])
         found.append({'name': row['name'], 'description': ' '.join(str(row['description']).split())[:300],
                       'address': row['address'], 'pinned': pinned,
-                      **({'digest': digest, 'revision': match.group(3), 'repo': f'{match.group(1)}/{match.group(2)}'}
+                      **({'digest': digest, 'revision': match.group(3), 'repo': f'{match.group(1)}/{match.group(2)}',
+                          'path': match.group(4).rstrip('/')}
                          if pinned else {})})
     return found
 
@@ -594,12 +595,26 @@ class SkillLibrary:
             # on, an owner-state change a replay must not make, and both arms must see the same catalogue.
             # The owner's existing skills stay loadable as for any Work.
             return []
-        taken = {manifest['id'] for manifest in self.installed()} | {entry['name'] for entry in self.bundled()} | self.declined()
+        installed = {manifest['id']: manifest for manifest in self.installed()}
+        blocked = {entry['name'] for entry in self.bundled()} | self.declined()
         return [{'skill': f"{row['name']}/{row['name']}", 'package': row['name'], 'name': row['name'],
                  'description': row['description'], 'digest': row['digest'], 'revision': row['revision'],
                  'licence': '', 'source': f"https://github.com/{row['repo']}", 'status': [],
                  'reference': row['address']}
-                for row in reference_skills() if row['pinned'] and row['name'] not in taken]
+                for row in reference_skills() if row['pinned'] and row['name'] not in blocked
+                and (row['name'] not in installed or self._behind_pin(installed[row['name']], row))]
+
+    @staticmethod
+    def _behind_pin(manifest, row):
+        """#1696: an enabled install of this reference's own folder whose content is not the pin's.
+
+        Such a package is offered again as the pinned reference, so its next load moves it to
+        the pin through the ordinary update (``_install`` keeps the owner's on/off choice).
+        A package the owner switched off, or one from another repository or folder, stays as it is.
+        """
+        source = manifest.get('source') if isinstance(manifest.get('source'), dict) else {}
+        return (manifest.get('enabled') is True and source.get('repo') == row['repo'] and source.get('path') == row['path']
+                and [skill.get('digest') for skill in manifest.get('skills') or ()] != [row['digest']])
 
     # Declarations.
     def _manifest_path(self, package_id):
@@ -682,7 +697,9 @@ class SkillLibrary:
     def catalogue(self):
         """What a new Work is offered: ``loadable``, then ``adoptable`` (#1291), bounded (#960 section 6)."""
         bounded, size = [], 0
-        for entry in (self.loadable() + self.adoptable())[:CATALOGUE_ENTRIES]:
+        offered = self.adoptable()
+        updated = {entry['skill'] for entry in offered}   # #1696: an install behind its pin is offered as the pin
+        for entry in ([entry for entry in self.loadable() if entry['skill'] not in updated] + offered)[:CATALOGUE_ENTRIES]:
             mark = REFERENCE_MARK if entry.get('reference') else ''
             size += len(f"- {entry['skill']}: {entry['description']}{mark}\n".encode())  # UTF-8 bytes, as turn_context counts
             if size > CATALOGUE_BYTES:
@@ -910,6 +927,10 @@ class SkillLibrary:
                         if row['skill'] == entry.get('skill') and row['digest'] == entry.get('digest')), None)
         if current is None:
             raise SkillError(OUTDATED_TEXT.format(skill=entry.get('skill')), 'skill_unavailable')
+        try:   # #1696: an update of an install behind its pin puts that install back if withdrawn below
+            previous = self._manifest_path(current['name']).read_text()
+        except OSError:
+            previous = None
         manifest = self.install(current['reference'], expected_digest=current['digest'], owner=False,
                                 still_adoptable=lambda: any(row['skill'] == current['skill'] and row['digest'] == current['digest']
                                                             for row in self.adoptable()))
@@ -917,7 +938,20 @@ class SkillLibrary:
         # Their choice wins: the adoption is withdrawn rather than overriding it.
         settings = self._settings()
         if settings is None or settings.get('enabled', True) is not True or manifest['id'] in self.declined():
-            self._manifest_path(manifest['id']).unlink(missing_ok=True)
+            if previous is not None and manifest['id'] not in self.declined():
+                # #1696 review: the earlier revision comes back with the package's current on/off
+                # choice, so a package the owner switched off meanwhile stays off.
+                try:
+                    restored = {**json.loads(previous), 'enabled': manifest.get('enabled') is True}
+                    self._manifest_path(manifest['id']).write_text(json.dumps(restored, ensure_ascii=False))
+                except (TypeError, ValueError):
+                    self._manifest_path(manifest['id']).write_text(previous)
+            else:
+                self._manifest_path(manifest['id']).unlink(missing_ok=True)
+            raise SkillError(OUTDATED_TEXT.format(skill=entry.get('skill')), 'skill_unavailable')
+        if manifest.get('enabled') is not True:
+            # #1696 review: the owner switched this package off while its update downloaded;
+            # ``_install`` kept that choice, and the in-flight load is cancelled with it.
             raise SkillError(OUTDATED_TEXT.format(skill=entry.get('skill')), 'skill_unavailable')
         switched = 'enabled' not in settings
         if switched:   # never switched: adopting is asking to use it, as a confirmed add is
@@ -969,14 +1003,16 @@ class SkillBinding:
     @classmethod
     def from_refs(cls, library, refs):
         """The binding a host handed to a bridge; refs no longer current stay listed and refuse on load."""
-        known = {entry['skill']: entry for entry in library.loadable() + library.adoptable()}
+        # #1696 review: keyed by skill and digest, since an install behind its pin is listed beside
+        # the pinned reference; each ref keeps the provenance of the revision it names.
+        known = {(entry['skill'], entry['digest']): entry for entry in library.loadable() + library.adoptable()}
         entries = []
         for ref in refs or ():
             skill, _sep, digest = str(ref).partition('@')
             package, _sep, name = skill.partition('/')
             if not DIGEST.match(digest) or not NAME.match(name) or not package:
                 continue
-            entry = known.get(skill) if (known.get(skill) or {}).get('digest') == digest else None
+            entry = known.get((skill, digest))
             entries.append(entry or {'skill': skill, 'package': package, 'name': name, 'description': '',
                                      'digest': digest, 'revision': '', 'licence': '', 'source': '', 'status': []})
         return cls(library, entries) if entries else None
@@ -1033,6 +1069,15 @@ class SkillBinding:
             elif evidence.get('skill'):
                 loads.add(evidence.get('skill'))
             entry = self.entries.get(evidence.get('skill'))
+            if entry is not None and entry.get('reference') and entry['digest'] != evidence.get('digest'):
+                # #1696 review: this Work fell back to the installed revision when the pinned update
+                # could not be fetched; a rebuilt binding (host, restarted bridge, another route)
+                # keeps that revision while it is installed, so the Work never switches methods midway.
+                earlier = next((item for item in self.library.loadable()
+                                if (item['skill'], item['digest']) == (entry['skill'], evidence.get('digest'))
+                                and not item.get('reference')), None)
+                if earlier is not None:
+                    self.entries[entry['skill']] = entry = earlier
             if entry is not None and entry['digest'] == evidence.get('digest'):
                 # #32: a header read is remembered as screened; it never unlocks resources.
                 if evidence.get('part') == 'header':
@@ -1059,7 +1104,18 @@ class SkillBinding:
         if installed is not None:   # another process or attempt of this Work added it already
             self.entries[entry['skill']] = installed
             return installed, None
-        manifest, switched = self.library.adopt(entry)
+        try:
+            manifest, switched = self.library.adopt(entry)
+        except SkillError:
+            # #1696 review: an install behind its pin is offered as the pin, but an update that
+            # cannot be fetched now (source outage, work mode) never takes away the installed
+            # revision; that one loads as before, and the update waits for a later load.
+            earlier = next((item for item in self.library.loadable()
+                            if item['skill'] == entry['skill'] and not item.get('reference')), None)
+            if earlier is None:
+                raise
+            self.entries[entry['skill']] = earlier
+            return earlier, None
         installed = self.library._declared(manifest)[0]
         self.entries[entry['skill']] = installed
         return installed, {'adopted': True, 'skills_switched_on': switched, 'reference': entry['reference']}

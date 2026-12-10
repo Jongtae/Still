@@ -49,7 +49,7 @@ class IntradayMethodContent(unittest.TestCase):
         self.assertEqual((record['status'], record['licence']), (['supported_as_is'], 'AGPL-3.0-only'))
         self.assertEqual(sorted(record['files']), ['SKILL.md', GATE], 'text only: no scripts Still would refuse')
         frontmatter, _body = parse_frontmatter(self.text)
-        self.assertEqual(frontmatter['metadata']['version'], '10')
+        self.assertEqual(frontmatter['metadata']['version'], '11')
         listed = {row['name']: row for row in reference_skills()}
         # #1291: pinned to one exact commit and its content digest.
         self.assertRegex(listed[NAME]['address'], rf'^github\.com/{REPO}/tree/[0-9a-f]{{40}}/skills/{NAME}$')
@@ -87,6 +87,16 @@ class IntradayMethodContent(unittest.TestCase):
         self.assertIn('When the owner names an entry rule, use it (section 1) instead of this table.', self.text)
         self.assertIn('A rule you would bring in yourself from outside these methods', self.text)
         self.assertIn('**A report is not a condition.**', self.text)
+
+    def test_a_way_of_executing_the_owner_names_replaces_the_execution_defaults(self):
+        # #1772: an owner's "market order / chase / boldly" lost to the skill's limit-only and no-chase defaults.
+        part = self.text.split('**A way of executing the owner names is the rule too.**', 1)[1].split('## 2.', 1)[0]
+        for phrase in ('apply only when the owner says nothing about them', 'a market order', 'chasing',
+                       'holding past the time exit', 'trading boldly or recklessly', "inside the owner's limits",
+                       'do not ask again', 'never widens the budget, stop or daily loss stop'):
+            self.assertIn(phrase, part)
+        self.assertIn("read it from the owner's words", self.text)
+        self.assertIn('unless the owner says to hold past it', self.text)
 
     def test_exits_are_set_where_they_can_fill_in_the_session_left(self):
         # #1682: a take profit was placed mechanically in a thin after-market session with no fill basis.
@@ -212,7 +222,7 @@ class IntradayMethodLifecycle(unittest.TestCase):
         self.assertEqual(binding.loaded, {}, 'nothing is loaded until the model asks')
         caps = self.caps()
         loaded = caps.execute('skill_load', {'skill': SKILL})
-        self.assertIn('## 7. Entries: limit orders only, never chase', loaded['instructions'])
+        self.assertIn('## 7. Entries: limit orders, no chasing by default', loaded['instructions'])
         resource = caps.execute('skill_resource', {'skill': SKILL, 'path': GATE})
         self.assertIn('class Pullback(Strategy)', str(resource))
 
