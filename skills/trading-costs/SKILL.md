@@ -1,9 +1,9 @@
 ---
 name: trading-costs
-description: A method for checking, before placing a buy or sell order, whether the expected gain survives commission, tax and spread; telling the owner instead of placing the order when costs would eat the gain; and reporting profit and loss net of costs. Use when the owner asks you to trade, or to report how a trade went. It is a cost check, not trading advice.
+description: A method for checking, before placing a buy or sell order, whether the expected gain survives commission, tax and spread; telling the owner instead of placing the order when costs would eat the gain, unless the owner already said to trade anyway; never holding back a loss-cutting sell; and reporting profit and loss net of costs. Use when the owner asks you to trade, or to report how a trade went. It is a cost check, not trading advice.
 license: AGPL-3.0-only
 metadata:
-  version: "1"
+  version: "2"
 ---
 # Checking trading costs before an order
 
@@ -39,6 +39,8 @@ The expected gain is the price move the owner's plan aims for (their target, or 
 
 - **Gain clearly larger than cost:** go ahead as the owner asked, and mention the cost in one line.
 - **Cost equal to or larger than the gain, or a planned sell at or below break-even:** do not place the order. Tell the owner, in one short message, the expected gain, the round-trip cost, the break-even move, and what would change it (a larger amount spreads a minimum fee; a wider target clears the cost). Then wait for their decision.
+- **The owner already decided:** when the owner's words for this trade or line say to trade even when costs eat the gain (for example "ignore costs", "trade anyway", "judge costs case by case"), place the order and report the gain, the cost and the break-even move with it. Do not ask again.
+- **A loss-cutting or closing sell is never held back by cost.** A sell that the owner's stop, the daily loss stop, the time exit, a planned exit or the owner's command calls for is placed even below break-even; report its net result. This check is for opening a trade or choosing a target, not for getting out.
 - **Gain unknown** (no target given): give the break-even move so the owner can judge, and proceed only as they decide.
 
 When a request asks for many short trades in a time box, check this for each order, and say before starting if the order size makes costs dominate every trade.
