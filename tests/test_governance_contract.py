@@ -711,6 +711,9 @@ def test_ai_is_the_engine_principle_is_pinned_in_governance() -> None:
         "Only the model's own `skill_load` brings a skill's text into a Work",
         "not the script of one probe or evaluation scenario",
         "remove blockers",
+        # #1783: a general tool the AI chooses is allowed; a one-kind-of-request tool is not.
+        "General-purpose assisting tools are allowed",
+        "A tool that serves only one kind of request is scripting the task and is rejected",
         "Prefer known, public code",
         "Do not make the owner operate the machinery",
         "is this change removing a blocker or orchestrating",
@@ -721,6 +724,7 @@ def test_ai_is_the_engine_principle_is_pinned_in_governance() -> None:
         "## AI is the engine — Constitution C16",
         "Still code never implements a specific owner request",
         "removes blockers",
+        "general-purpose assisting tools",
         "am I removing a blocker or scripting the task?",
         "explicit, versioned skill content",
         "core code never names a particular skill",

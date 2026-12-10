@@ -111,7 +111,7 @@ Owner direction 2026-09-27 (#712). An AI is always the engine. The owner's chose
 
 - **The decision model orchestrates.** Per request, it chooses which AI tool and model to use. It writes or adjusts the brief (goal, relevant owner context, completion criteria), evaluates the result, and re-delegates with an adjusted brief or a different worker when the goal is not met. Apart from the direct reply below, it does not execute the task itself, and it is not a rule engine.
 - **The plan may reply from given facts.** Owner decision 2026-11-08 (#749): when the facts the decision model was already given fully answer a request that needs no tool, outside or current information, file or action, it may write that reply itself instead of delegating. It never acts, calls tools or claims effects; anything else is delegated.
-- **Still code keeps only what an AI must not own.** That is canonical owner state, Grants and approvals, secrets, payment and consequential-action approval, budgets, Work/Event/Evidence, and recovery. Its other job is to **remove blockers** that stop the AI tools: approval layers that duplicate Still's own, login friction, rendering robustness, missing tool exposure, and wrong routing.
+- **Still code keeps only what an AI must not own.** That is canonical owner state, Grants and approvals, secrets, payment and consequential-action approval, budgets, Work/Event/Evidence, and recovery. Its other job is to **remove blockers** that stop the AI tools: approval layers that duplicate Still's own, login friction, rendering robustness, missing tool exposure, and wrong routing. It may also offer general-purpose assisting tools (below).
 - **Never implement a specific owner request in code.** No per-task features (directions, carts, lookups of a particular kind), no site-, provider-, category- or task-named branches, and no request-specific guidance text in Still runtime code. When a request fails, fix the blocker or the orchestration decision, not the task.
 - **Domain know-how lives in skill content, not in code.** Amended 2026-10-02 (#974). Domain and site know-how may ship only as explicit, inspectable, versioned skill content in an AgentPackage, with pinned identity and licence (#959–#961).
   - The owner's AI chooses whether to load it, and uses it through the same host capabilities and the same Work, authority and evidence paths.
@@ -120,10 +120,16 @@ Owner direction 2026-09-27 (#712). An AI is always the engine. The owner's chose
   - Only the model's own `skill_load` brings a skill's text into a Work. Core code never injects or selects skill text on its own.
   - Moving scripted behavior into another core module, or into text that core code injects on its own, is not compliance.
   - A site or domain skill that Still itself authors and bundles gets the same review as an external one. Its content must be a reusable method, not the script of one probe or evaluation scenario. Its PR states whether it generalizes or only makes a probe pass. The owner must be able to switch it off or remove it on its own before it ships.
+- **General-purpose assisting tools are allowed.** Amended 2026-12-10 ([#1783](https://github.com/Jongtae/Still/issues/1783)). Still code may implement a tool that helps the owner's AI work on any request, such as a search over candidate plans, and offer it to that AI.
+  - The tool is general. It works the same for every domain, site, provider, category and task, and its code and description name none of them.
+  - The owner's AI chooses whether to use it. Still code never decides from the kind of request that the tool must run.
+  - The tool grants nothing. It uses the same host capabilities and the same Work, authority, budget and evidence paths, and it cannot certify an unobserved effect.
+  - C15 applies: adopt or adapt a known public implementation before building one.
+  - A tool that serves only one kind of request is scripting the task and is rejected.
 - **Prefer known, public code.** Adopt maintained public implementations and official tools (C15) over self-implementation. A custom Build needs a concrete unsupported contract.
 - **Do not make the owner operate the machinery.** No context-reset commands, setup rituals or manual steps that an AI or Still could handle.
 
-Every proposal and PR answers: *Which AI does the work here, and is this change removing a blocker or orchestrating — or is it scripting the task?* Scripting the task is rejected.
+Every proposal and PR answers: *Which AI does the work here, and is this change removing a blocker or orchestrating, or adding a general-purpose assisting tool — or is it scripting the task?* Scripting the task is rejected.
 
 ### C17. The owner's machine is the owner's
 
