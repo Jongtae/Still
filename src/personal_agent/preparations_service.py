@@ -628,7 +628,7 @@ class PreparationsService:
                         if stopped['changed']:
                             # Keep the dispatch lineage even if either row is later deleted.
                             db.execute('INSERT INTO tool_events(job_id,tool,status,detail,created) VALUES (?,?,?,?,?)',
-                                       (row['id'],'preparation_lineage','replaced',json.dumps({'replaces':replaces}),now))
+                                       (row['id'],'preparation_lineage','replaced',json.dumps({'replaces':replaces,'replaces_root':current_target.get('root_id')}),now))
                             # #1616: the replacement is the commitment's next brief version; its promises carry over.
                             version=service.preparations.revised(db,current_target,row['id'],work_id=job['id'])
                             row={**row,**dict(db.execute('SELECT * FROM preparations WHERE id=?',(row['id'],)).fetchone()),
@@ -2071,7 +2071,7 @@ class PreparationsService:
                    'credential','requested_pause')},
                 **{'budget_'+key:'scheduled_budget.'+key for key in ('label','help')}, 'save':'label.save', 'accept':'button.preparation_accept','decline':'button.preparation_decline',
                 **{'root_'+key:'preparations.root_'+key for key in ('command','standing','unnamed_command',
-                   'unnamed_standing','count','stop','keep','confirm','stop_warning','stopped','stop_done')},
+                   'unnamed_standing','count','revises','revised_by','revision_command','stop','keep','confirm','stop_warning','stopped','stop_done')},
                 **{'delivery_'+mode:'preparations.delivery_'+mode for mode in ('send','keep','when_needed')},
                 **{operation:'settings_orchestrator.label_preparations_'+operation for operation in ('pause','resume','edit','run_now')},
                 **{field:'preparations.field_'+field for field in ('due','recurrence','every_minutes','until','max_runs',
@@ -2079,7 +2079,7 @@ class PreparationsService:
                 **{'day_'+day:'preparations.day_'+day for day in prep.RULE_DAYS},
                 'max_runs_hint':'preparations.max_runs_hint',
                 'last_day':'preparations.rule_last_day','timezone':'label.time_zone','paused':'settings_orchestrator.paused','saved':'preparations.saved',
-                'pieces_finished':'preparations.pieces_finished','pieces_newest':'preparations.pieces_newest'}
+                'row_revised_from':'preparations.row_revised_from','pieces_finished':'preparations.pieces_finished','pieces_newest':'preparations.pieces_newest'}
         # The same daily notice is visible in local Settings when no sending surface is paired.
         from .telegram_locale import translate
         notice_id = prep.SCHEDULED_USAGE_PREFIX + day
@@ -2100,7 +2100,9 @@ class PreparationsService:
                                      for piece in group['rows']]})
         with service.store.db() as db:
             display=service.preparations.display_roots(source_rows,db=db)
-            records=service.preparations.owner_root_records(display.values(),db=db)
+            # #1765: rows a later command revised, by the earlier commands whose work they were (display only).
+            revised=service.preparations.revised_roots([{**row,'root_id':display.get(row['id'])} for row in source_rows],db=db)
+            records=service.preparations.owner_root_records({*display.values(),*(root for ids in revised.values() for root in ids)},db=db)
             by_root={}
             for row in sorted(source_rows,key=lambda row:(row['state'] not in prep.ACTIVE_STATES,row['due_at'])):
                 if root_id:=display.get(row['id']):
@@ -2109,13 +2111,28 @@ class PreparationsService:
                 # As the check view above: an unreadable credential key masks the name, not the whole list.
                 try:return owner_roots.label(db,root,redact=service._redact_known_secrets)
                 except CredentialError:return '[redacted]'
+            def named(root_id):
+                return {'id':root_id,'name':root_name(records[root_id])} if root_id in records else None
+            state_of={row['id']:row['state'] for row in source_rows}
+            revised_from={row_id:[item for root_id in earlier_ids if (item:=named(root_id))] for row_id,earlier_ids in revised.items()}
+            earlier={}  # #1765: root -> {earlier root: its live rows revised} and the reverse
+            later={}
+            for row_id,earlier_ids in revised.items():
+                for earlier_id in earlier_ids:
+                    earlier.setdefault(display[row_id],{}).setdefault(earlier_id,[]).append(row_id)
+                    later.setdefault(earlier_id,{}).setdefault(display[row_id],[]).append(row_id)
+            def links(table,root_id):
+                return [{**item,'count':len(ids)} for earlier_id,ids in table.get(root_id,{}).items() if (item:=named(earlier_id))]
             roots=[{'id':root_id,'kind':root['kind'],'via':root['via'],
                     'name':root_name(root),
+                    'revises':links(earlier,root_id),'revised_by':links(later,root_id),
+                    'revision_only':bool(earlier.get(root_id)) and all(row_id in revised for row_id in row_ids if state_of[row_id] in prep.ACTIVE_STATES),
                     'stands':owner_roots.stands(root,now),'revoked_reason':root['revoked_reason'],
                     'stoppable':root['kind']==owner_roots.KIND_COMMAND and root['revoked_at'] is None,'rows':row_ids}
                    for root_id,row_ids in by_root.items() if (root:=records.get(root_id))]
         for row in rows:
             row['root_id']=display.get(row['id'])
+            if revised_from.get(row['id']):row['revised_from']=revised_from[row['id']]
         for group in groups:
             for piece in group['pieces']:
                 piece['root_id']=display.get(piece['id'])

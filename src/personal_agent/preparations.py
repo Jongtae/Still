@@ -2354,6 +2354,44 @@ class Preparations:
             roots.update((row['id'], by_line[row['line_id']]) for row in rootless if row['line_id'] in by_line)
         return roots
 
+    def revised_roots(self, rows, *, db=None):
+        """#1765: for each listed live row, the earlier roots whose work it revised, oldest first.
+
+        Display only.  Reuses the commitment lineage (``commitment_ids``, followed transitively): a cancelled
+        row of the same commitment that ran under another root was set up by that earlier command, and this
+        row is its revision.  Only its effective ancestry counts (replacement events, undo events skipped), so a successor the owner undid, or an abandoned branch, is never an earlier command.  The row's own ``root_id`` is untouched and still the authority shown.
+        """
+        found = {}
+        with (self.store.db() if db is None else nullcontext(db)) as db:
+            for row in rows:
+                if row.get('state') not in ACTIVE_STATES or not row.get('root_id'):
+                    continue
+                ids, frontier, found_roots = [], [row['id']], []
+                while frontier:
+                    # Effective ancestry: follow each row to the row it replaced, never an undo (a restore stops
+                    # the successor, which then is no earlier work), so an abandoned branch is not an ancestor.
+                    # The replaced row's root is read from the event, so clearing finished rows keeps it (a
+                    # record from before the event carried it falls back to the row, if it is still listed).
+                    marks = ','.join('?' * len(frontier))
+                    steps = [(item['target'], item['root']) for item in db.execute(
+                        "SELECT json_extract(detail,'$.replaces') AS target, json_extract(detail,'$.replaces_root') AS root "
+                        f"FROM tool_events WHERE tool='preparation_lineage' AND status='replaced' AND job_id IN ({marks}) "
+                        "AND json_extract(detail,'$.undo') IS NULL ORDER BY id", tuple(frontier))
+                        if item['target'] and item['target'] not in ids and item['target'] != row['id']]
+                    frontier = list(dict.fromkeys(target for target, _ in steps))
+                    ids.extend(frontier)
+                    found_roots.extend(root for _, root in steps if root)
+                if not ids:
+                    continue
+                earlier = [{'root_id': root} for root in found_roots]
+                earlier += db.execute(
+                    f"SELECT root_id FROM preparations WHERE id IN ({','.join('?' * len(ids))}) AND state=? "
+                    'AND root_id IS NOT NULL ORDER BY rowid', (*ids, STATE_CANCELLED)).fetchall()
+                roots = list(dict.fromkeys(item['root_id'] for item in earlier if item['root_id'] != row['root_id']))
+                if roots:
+                    found[row['id']] = roots
+        return found
+
     def owner_root_records(self, root_ids, *, db=None):
         """Read the owner root records for a batch of display IDs."""
         ids = set(root_ids)
@@ -2567,7 +2605,7 @@ class Preparations:
                 stopped = self.cancel(target, db=db, successor=row['id'])
                 db.execute('INSERT INTO tool_events(job_id,tool,status,detail,created) VALUES (?,?,?,?,?)',
                            (row['id'], 'preparation_lineage', 'replaced',
-                            json.dumps({'replaces': target, 'reconciled': True}), now))
+                            json.dumps({'replaces': target, 'replaces_root': revision.get('root_id'), 'reconciled': True}), now))
                 version = self.revised(db, revision, row['id'], work_id=created_from)
                 row.update(dict(db.execute('SELECT * FROM preparations WHERE id=?', (row['id'],)).fetchone()))
                 row['revised'] = {'preparation_id': target, 'title': owner_title(stopped), 'state': stopped['state'],
