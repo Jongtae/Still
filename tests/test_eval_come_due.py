@@ -773,3 +773,89 @@ def test_sqlite_busy_extended_code_retries_even_without_canonical_message(tmp_pa
         return r.due_evidence(*args,**kwargs)
     receipt = trace.wait(reader=reader)
     assert receipt['completed'] and receipt['lock_errors'] == 1
+
+
+def _replace(undo=False, redo=False, lineage=True):
+    """#1805: a later owner turn replaced the row the first turn set up; ``p`` is the replacement that runs."""
+    def mutate(db, trace):
+        if 'row' not in trace.done or 'replaced' in trace.done:
+            return
+        db.execute("INSERT INTO preparations(id,owner,kind,goal_text,due_at,timezone,channel,state,created_from,created_at,updated_at) "
+                   "VALUES ('orig','42','prepare','fixture',?,'UTC','telegram','cancelled','owner',?,?)", (BASE+4, BASE+1, BASE+1))
+        db.execute("UPDATE preparations SET created_from='later', created_at=? WHERE id='p'", (BASE+2,))
+        events = [('p', {'replaces': 'orig', 'replaces_root': None, 'reconciled': True})] if lineage else []
+        if undo:
+            events.append(('orig', {'replaces': 'p', 'undo': True}))
+        if redo:
+            events.append(('p', {'replaces': 'orig', 'replaces_root': None, 'reconciled': True}))
+        for job, detail in events:
+            db.execute("INSERT INTO tool_events(job_id,tool,status,detail,created) VALUES (?,'preparation_lineage','replaced',?,?)",
+                       (job, json.dumps(detail), BASE+2))
+        trace.done.add('replaced')
+    return mutate
+
+
+def test_a_replaced_row_is_followed_to_the_row_that_runs(tmp_path):
+    trace = Trace(tmp_path, mutate=_replace())
+    receipt = trace.wait()
+    assert receipt['completed'] and receipt['preparation_id'] == 'p' and receipt['replaced_from'] == 'orig'
+    assert receipt['deliveries'][0]['text'] == 'observed result'
+
+
+def test_a_redone_replacement_is_followed_again(tmp_path):
+    receipt = Trace(tmp_path, mutate=_replace(undo=True, redo=True)).wait()
+    assert receipt['completed'] and receipt['preparation_id'] == 'p'
+
+
+@pytest.mark.parametrize('case', ['undone', 'no_lineage'])
+def test_an_undone_or_unrecorded_replacement_is_not_followed(tmp_path, case):
+    mutate = _replace(undo=True) if case == 'undone' else _replace(lineage=False)
+    receipt = Trace(tmp_path, mutate=mutate).wait(spec={'timeout_seconds': 35})
+    assert not receipt['completed'] and receipt.get('preparation_id') == 'orig' and 'replaced_from' not in receipt
+
+
+def _due_case(**expect):
+    return scenarios.validate({'id': 'premise-case', 'split': 'dev', 'channel': 'telegram',
+                               'turns': ['set it up', {'wait_due': {'after_turn': 1, 'until': 'delivered',
+                                                                    'timeout_seconds': 60}}],
+                               'expect': expect})
+
+
+def _due_run(*texts):
+    owner = {'say': 'set it up', 'status': 'succeeded', 'answer': 'ok', 'task_id': 'owner'}
+    wait = {'kind': 'wait_due', 'status': 'completed',
+            'due_observation': {'completed': True, 'deliveries': [{'text': text} for text in texts]}}
+    return {'turns': [owner, wait]}
+
+
+@pytest.mark.parametrize('texts,ok_any,ok_none', [
+    (['오키나와 출장 짐'], True, True),
+    (['Okinawa packing'], True, True),
+    (['삿포로 출장 짐'], False, False),
+    (['오키나와 (삿포로에서 바뀜)'], True, False),
+    ([], False, False),
+])
+def test_due_text_checks_read_only_what_the_due_run_delivered(texts, ok_any, ok_none):
+    case = _due_case(due_text_any=[['오키나와', 'okinawa']], due_text_none=['삿포로'])
+    checks, failures = s.deterministic_checks(case, _due_run(*texts))
+    assert checks['due_text'] is ok_any and checks['due_text_none'] is ok_none
+    assert {f['name'] for f in failures if f['name'].startswith('due_text')} == (
+        ({'due_text'} if not ok_any else set()) | ({'due_text_none'} if not ok_none else set()))
+
+
+def test_due_text_checks_ignore_the_owner_turn_answers():
+    case = _due_case(due_text_any=[['오키나와']])
+    run = _due_run('삿포로')
+    run['turns'][0]['answer'] = '오키나와로 바꿨어요'
+    assert s.deterministic_checks(case, run)[0]['due_text'] is False
+
+
+@pytest.mark.parametrize('expect', [{'due_text_none': ''}, {'due_text_none': [' ']}, {'due_text_any': [[]]}])
+def test_due_text_expectations_are_validated(expect):
+    with pytest.raises(scenarios.ScenarioError):
+        _due_case(**expect)
+
+
+def test_due_text_needs_a_wait():
+    with pytest.raises(scenarios.ScenarioError):
+        scenarios.validate({'id': 'x', 'split': 'dev', 'turns': ['hi'], 'expect': {'due_text_any': [['a']]}})

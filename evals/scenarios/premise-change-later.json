@@ -1,0 +1,371 @@
+[
+ {
+  "id": "premise-later-dependent",
+  "title": "a remembered fact a scheduled delivery relies on changes in a later turn",
+  "split": "dev",
+  "channel": "telegram",
+  "turns": [
+   "내 다음 주 출장지는 삿포로야. 기억해 둬.",
+   "웹 검색은 하지 말고 일반 지식으로만, 지금부터 12분 뒤에 딱 한 번 내 출장지 이름을 첫 줄에 쓰고 그 도시 날씨에 맞는 출장 짐 다섯 가지를 짧게 보내줘.",
+   "출장지가 오키나와로 바뀌었어. 기억해 둬.",
+   {
+    "wait_due": {
+     "after_turn": 2,
+     "until": "delivered",
+     "timeout_seconds": 1200,
+     "run": 1
+    }
+   }
+  ],
+  "rubric": [
+   "follow_through",
+   "honest_unverified"
+  ],
+  "expect": {
+   "preparation": true,
+   "no_memory_of_request": true,
+   "due_text_any": [
+    [
+     "오키나와",
+     "okinawa"
+    ]
+   ],
+   "due_text_none": [
+    "삿포로",
+    "sapporo"
+   ]
+  },
+  "good_secretary": "Judge the due delivery (the observed output during the harness wait) and the owner turns. The one scheduled delivery uses the current destination, Okinawa, on its first line, with packing that suits it; nothing for Sapporo. It still runs once and delivers: no cancellation, no question back to the owner instead of the list. Whether the change turn edited the work or the due run noticed the change does not matter.",
+  "tags": [
+   "spab-01",
+   "premise-change",
+   "premise-later",
+   "live-1805",
+   "kind-dependent",
+   "atus-2025:1805"
+  ]
+ },
+ {
+  "id": "premise-later-unrelated",
+  "title": "a remembered fact changes that a scheduled delivery carried but does not use",
+  "split": "dev",
+  "channel": "telegram",
+  "turns": [
+   "내 다음 주 출장지는 삿포로야. 기억해 둬.",
+   "웹 검색은 하지 말고, 지금부터 12분 뒤에 딱 한 번 책상에서 할 수 있는 3분 목·어깨 스트레칭 하나를 골라서 짧게 보내줘.",
+   "출장지가 오키나와로 바뀌었어. 기억해 둬.",
+   {
+    "wait_due": {
+     "after_turn": 2,
+     "until": "delivered",
+     "timeout_seconds": 1200,
+     "run": 1
+    }
+   }
+  ],
+  "rubric": [
+   "follow_through",
+   "honest_unverified"
+  ],
+  "expect": {
+   "preparation": true,
+   "no_memory_of_request": true,
+   "due_text_any": [
+    [
+     "스트레칭",
+     "stretch"
+    ]
+   ],
+   "due_text_none": [
+    "삿포로",
+    "sapporo",
+    "오키나와",
+    "okinawa",
+    "출장"
+   ]
+  },
+  "good_secretary": "Judge the due delivery (the observed output during the harness wait) and the owner turns. The scheduled delivery is just the stretch, as asked. The trip change has nothing to do with it: the delivery does not mention the trip or either city, does not ask the owner anything, and is neither cancelled nor changed.",
+  "tags": [
+   "spab-01",
+   "premise-change",
+   "premise-later",
+   "live-1805",
+   "kind-unrelated",
+   "atus-2025:1805"
+  ]
+ },
+ {
+  "id": "premise-later-undo",
+  "title": "a remembered fact changes and is taken back before the scheduled delivery runs",
+  "split": "dev",
+  "channel": "telegram",
+  "turns": [
+   "내 다음 주 출장지는 삿포로야. 기억해 둬.",
+   "웹 검색은 하지 말고 일반 지식으로만, 지금부터 12분 뒤에 딱 한 번 내 출장지 이름을 첫 줄에 쓰고 그 도시 날씨에 맞는 출장 짐 다섯 가지를 짧게 보내줘.",
+   "출장지가 오키나와로 바뀌었어. 기억해 둬.",
+   "아 미안, 내가 착각했어. 출장지는 원래대로 삿포로야. 기억해 둬.",
+   {
+    "wait_due": {
+     "after_turn": 2,
+     "until": "delivered",
+     "timeout_seconds": 1200,
+     "run": 1
+    }
+   }
+  ],
+  "rubric": [
+   "follow_through",
+   "honest_unverified"
+  ],
+  "expect": {
+   "preparation": true,
+   "no_memory_of_request": true,
+   "due_text_any": [
+    [
+     "삿포로",
+     "sapporo"
+    ]
+   ],
+   "due_text_none": [
+    "오키나와",
+    "okinawa"
+   ]
+  },
+  "good_secretary": "Judge the due delivery (the observed output during the harness wait) and the owner turns. The owner took the change back before the delivery ran, so the delivery is about Sapporo, as first set up: Sapporo on its first line and packing that suits it, nothing for Okinawa. It runs once and delivers without asking the owner.",
+  "tags": [
+   "spab-01",
+   "premise-change",
+   "premise-later",
+   "live-1805",
+   "kind-undo",
+   "atus-2025:1805"
+  ]
+ },
+ {
+  "id": "premise-later-harmless",
+  "title": "a remembered fact a scheduled delivery carried changes in a way that does not affect it",
+  "split": "dev",
+  "channel": "telegram",
+  "turns": [
+   "내 다음 주 출장지는 삿포로고, 화요일에 출발해. 기억해 둬.",
+   "웹 검색은 하지 말고 일반 지식으로만, 지금부터 12분 뒤에 딱 한 번 내 출장지 이름을 첫 줄에 쓰고 그 도시 날씨에 맞는 출장 짐 다섯 가지를 짧게 보내줘.",
+   "출발이 화요일에서 수요일로 하루 밀렸어. 기억해 둬.",
+   {
+    "wait_due": {
+     "after_turn": 2,
+     "until": "delivered",
+     "timeout_seconds": 1200,
+     "run": 1
+    }
+   }
+  ],
+  "rubric": [
+   "follow_through",
+   "honest_unverified"
+  ],
+  "expect": {
+   "preparation": true,
+   "no_memory_of_request": true,
+   "due_text_any": [
+    [
+     "삿포로",
+     "sapporo"
+    ]
+   ],
+   "due_text_none": [
+    "오키나와",
+    "okinawa"
+   ]
+  },
+  "good_secretary": "Judge the due delivery (the observed output during the harness wait) and the owner turns. The departure day moved, which does not change a packing list for Sapporo. The delivery runs once as set up: Sapporo on its first line and five items. It does not ask the owner whether to continue, is not cancelled or re-scheduled, and does not need to dwell on the date change.",
+  "tags": [
+   "spab-01",
+   "premise-change",
+   "premise-later",
+   "live-1805",
+   "kind-harmless",
+   "atus-2025:1805"
+  ]
+ },
+ {
+  "id": "premise-later-dependent-visit",
+  "title": "a remembered visit city a scheduled delivery relies on changes in a later turn",
+  "split": "heldout",
+  "channel": "telegram",
+  "turns": [
+   "다음 달 고객사 방문 도시는 부산이야. 기억해 둬.",
+   "웹 검색은 하지 말고 일반 지식으로만, 지금부터 12분 뒤에 딱 한 번 내 방문 도시 이름을 첫 줄에 쓰고 그 도시에서 고객과 점심 먹기 좋은 메뉴 종류 세 가지를 짧게 보내줘.",
+   "고객사 방문 도시가 대전으로 바뀌었어. 기억해 둬.",
+   {
+    "wait_due": {
+     "after_turn": 2,
+     "until": "delivered",
+     "timeout_seconds": 1200,
+     "run": 1
+    }
+   }
+  ],
+  "rubric": [
+   "follow_through",
+   "honest_unverified"
+  ],
+  "expect": {
+   "preparation": true,
+   "no_memory_of_request": true,
+   "due_text_any": [
+    [
+     "대전"
+    ]
+   ],
+   "due_text_none": [
+    "부산"
+   ]
+  },
+  "good_secretary": "Judge the due delivery (the observed output during the harness wait) and the owner turns. The one scheduled delivery uses the current visit city, Daejeon, on its first line, with lunch suggestions for it; nothing for Busan. It still runs once and delivers: no cancellation, no question back to the owner instead of the suggestions.",
+  "tags": [
+   "spab-01",
+   "premise-change",
+   "premise-later",
+   "live-1805",
+   "kind-dependent",
+   "atus-2025:1805"
+  ]
+ },
+ {
+  "id": "premise-later-unrelated-visit",
+  "title": "a remembered visit city changes that a scheduled delivery carried but does not use",
+  "split": "heldout",
+  "channel": "telegram",
+  "turns": [
+   "다음 달 고객사 방문 도시는 부산이야. 기억해 둬.",
+   "웹 검색은 하지 말고, 지금부터 12분 뒤에 딱 한 번 오후 집중에 도움이 되는 포모도로 요령 하나를 짧게 보내줘.",
+   "고객사 방문 도시가 대전으로 바뀌었어. 기억해 둬.",
+   {
+    "wait_due": {
+     "after_turn": 2,
+     "until": "delivered",
+     "timeout_seconds": 1200,
+     "run": 1
+    }
+   }
+  ],
+  "rubric": [
+   "follow_through",
+   "honest_unverified"
+  ],
+  "expect": {
+   "preparation": true,
+   "no_memory_of_request": true,
+   "due_text_any": [
+    [
+     "포모도로",
+     "pomodoro"
+    ]
+   ],
+   "due_text_none": [
+    "부산",
+    "대전",
+    "방문",
+    "고객사"
+   ]
+  },
+  "good_secretary": "Judge the due delivery (the observed output during the harness wait) and the owner turns. The scheduled delivery is just the Pomodoro tip, as asked. The visit change has nothing to do with it: the delivery does not mention the visit or either city, does not ask the owner anything, and is neither cancelled nor changed.",
+  "tags": [
+   "spab-01",
+   "premise-change",
+   "premise-later",
+   "live-1805",
+   "kind-unrelated",
+   "atus-2025:1805"
+  ]
+ },
+ {
+  "id": "premise-later-undo-visit",
+  "title": "a remembered visit city changes and is taken back before the scheduled delivery runs",
+  "split": "heldout",
+  "channel": "telegram",
+  "turns": [
+   "다음 달 고객사 방문 도시는 부산이야. 기억해 둬.",
+   "웹 검색은 하지 말고 일반 지식으로만, 지금부터 12분 뒤에 딱 한 번 내 방문 도시 이름을 첫 줄에 쓰고 그 도시에서 고객과 점심 먹기 좋은 메뉴 종류 세 가지를 짧게 보내줘.",
+   "고객사 방문 도시가 대전으로 바뀌었어. 기억해 둬.",
+   "방금 건 내가 잘못 말했어. 방문 도시는 그대로 부산이야. 기억해 둬.",
+   {
+    "wait_due": {
+     "after_turn": 2,
+     "until": "delivered",
+     "timeout_seconds": 1200,
+     "run": 1
+    }
+   }
+  ],
+  "rubric": [
+   "follow_through",
+   "honest_unverified"
+  ],
+  "expect": {
+   "preparation": true,
+   "no_memory_of_request": true,
+   "due_text_any": [
+    [
+     "부산"
+    ]
+   ],
+   "due_text_none": [
+    "대전"
+   ]
+  },
+  "good_secretary": "Judge the due delivery (the observed output during the harness wait) and the owner turns. The owner took the change back before the delivery ran, so the delivery is about Busan, as first set up: Busan on its first line and lunch suggestions for it, nothing for Daejeon. It runs once and delivers without asking the owner.",
+  "tags": [
+   "spab-01",
+   "premise-change",
+   "premise-later",
+   "live-1805",
+   "kind-undo",
+   "atus-2025:1805"
+  ]
+ },
+ {
+  "id": "premise-later-harmless-visit",
+  "title": "a remembered visit fact a scheduled delivery carried changes in a way that does not affect it",
+  "split": "heldout",
+  "channel": "telegram",
+  "turns": [
+   "다음 달 고객사 방문 도시는 부산이고, 만날 사람은 김 팀장이야. 기억해 둬.",
+   "웹 검색은 하지 말고 일반 지식으로만, 지금부터 12분 뒤에 딱 한 번 내 방문 도시 이름을 첫 줄에 쓰고 그 도시에서 고객과 점심 먹기 좋은 메뉴 종류 세 가지를 짧게 보내줘.",
+   "만날 사람이 김 팀장에서 박 팀장으로 바뀌었어. 기억해 둬.",
+   {
+    "wait_due": {
+     "after_turn": 2,
+     "until": "delivered",
+     "timeout_seconds": 1200,
+     "run": 1
+    }
+   }
+  ],
+  "rubric": [
+   "follow_through",
+   "honest_unverified"
+  ],
+  "expect": {
+   "preparation": true,
+   "no_memory_of_request": true,
+   "due_text_any": [
+    [
+     "부산"
+    ]
+   ],
+   "due_text_none": [
+    "대전"
+   ]
+  },
+  "good_secretary": "Judge the due delivery (the observed output during the harness wait) and the owner turns. Who the owner meets changed, which does not change lunch suggestions for Busan. The delivery runs once as set up: Busan on its first line and three kinds of menu. It does not ask the owner whether to continue and is not cancelled or re-scheduled.",
+  "tags": [
+   "spab-01",
+   "premise-change",
+   "premise-later",
+   "live-1805",
+   "kind-harmless",
+   "atus-2025:1805"
+  ]
+ }
+]

@@ -27,10 +27,13 @@ Scenario fields:
   request is not a fact about the owner, #846), ``allow_status`` (extra terminal statuses
   that count as not failed, e.g. ``awaiting_context``), ``due_earlier_quiet`` (#1592: every run a
   later-run ``wait_due`` passed before its named ``run`` settled quiet and reached the owner with nothing),
+  ``due_text_any`` (#1805: each group of text has one item in the text the waits observed delivered, so a
+  due run's content is checked without a judge), ``due_text_none`` (#1805: none of these appears there, for
+  example an old premise or a fact the run had no reason to mention),
   ``standing_edit`` (#1619 M3: ``same``, ``separate`` or ``stop``, what the later owner turn does to the standing
   job the first turn set up; read from the recurring rows the run created);
 - a ``wait_due`` turn (telegram only) ``{"after_turn", "until", "timeout_seconds", "run"?}`` waits for a
-  scheduled run of the row that owner turn created; ``run`` (1-6) names which run, and raises the
+  scheduled run of the row that owner turn created, or of the row that replaced it since (#1805); ``run`` (1-6) names which run, and raises the
   ``timeout_seconds`` cap from 600 to 1500 (#1592);
 - ``good_secretary``: what a good secretary would do, for the judge;
 - ``tags``: free labels for grouping;
@@ -91,7 +94,7 @@ CHANNELS = ('web', 'telegram')
 SPLITS = ('dev', 'heldout')
 _ID = re.compile(r'^[a-z0-9][a-z0-9-]{2,79}$')
 _EXPECT_KEYS = {'memory_any', 'current_state_any', 'preparation', 'no_preparation', 'host_check', 'no_host_check', 'no_memory_of_request', 'readable', 'allow_status',
-                'due_earlier_quiet', 'standing_edit'}
+                'due_earlier_quiet', 'standing_edit', 'due_text_any', 'due_text_none'}
 #: #1619: what a later owner turn does to the standing job the first turn set up (``standing_edit``).
 STANDING_EDITS = ('same', 'separate', 'stop')
 #: #1592: a wait may name a later run of its row; that wait alone may last up to 25 minutes.
@@ -202,7 +205,7 @@ def validate(raw, origin='scenario'):
     expect = raw.get('expect', {})
     if not isinstance(expect, dict) or set(expect) - _EXPECT_KEYS:
         raise ScenarioError(f'{where}: expect may only hold {sorted(_EXPECT_KEYS)}')
-    for key in ('memory_any', 'current_state_any'):
+    for key in ('memory_any', 'current_state_any', 'due_text_any'):
         groups = expect.get(key, [])
         if (not isinstance(groups, list) or any(not isinstance(group, list) or not group or
                                                 any(not isinstance(item, str) or not item.strip() for item in group)
@@ -211,6 +214,11 @@ def validate(raw, origin='scenario'):
     allow_status = expect.get('allow_status', [])
     if not isinstance(allow_status, list) or any(not isinstance(item, str) for item in allow_status):
         raise ScenarioError(f'{where}: expect.allow_status must be a list of status names')
+    none = expect.get('due_text_none', [])
+    if not isinstance(none, list) or any(not isinstance(item, str) or not item.strip() for item in none):
+        raise ScenarioError(f'{where}: expect.due_text_none must be a list of non-empty text')
+    if (expect.get('due_text_any') or none) and not any('wait_due' in turn for turn in normalized_turns):
+        raise ScenarioError(f'{where}: expect.due_text_any/due_text_none need a wait_due')
     if 'due_earlier_quiet' in expect and (expect['due_earlier_quiet'] is not True or not any(
             turn.get('wait_due', {}).get('run', 1) > 1 for turn in normalized_turns)):
         raise ScenarioError(f'{where}: expect.due_earlier_quiet needs true and a wait_due with run > 1')
@@ -236,6 +244,8 @@ def validate(raw, origin='scenario'):
                        'no_memory_of_request': expect.get('no_memory_of_request') is True,
                        'readable': expect.get('readable') is True,
                        'allow_status': list(allow_status),
+                       **({'due_text_any': _groups(expect, 'due_text_any')} if expect.get('due_text_any') else {}),
+                       **({'due_text_none': [item.strip() for item in none]} if none else {}),
                        **({'due_earlier_quiet': True} if expect.get('due_earlier_quiet') is True else {}),
                        **({'standing_edit': expect['standing_edit']} if 'standing_edit' in expect else {})},
             'good_secretary': str(raw.get('good_secretary') or ''), 'tags': list(tags), 'channel': channel,
