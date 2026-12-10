@@ -254,6 +254,25 @@ The historical execution refinement is now read through the current [execution](
 
 
 
+## Technology ownership
+
+Owner decision 2026-12-10 (D4 on [#1799](https://github.com/Jongtae/Still/issues/1799)). Implementation choices use C15's Adopt / Adapt / Build. Separately, each layer has a semantic and policy owner: Still owns the meaning and the policy even where it adopts the code (C15, last paragraph). This table records today's choices; it changes no implementation.
+
+| Layer | Meaning and policy | Implementation (C15) | Status |
+| --- | --- | --- | --- |
+| The work itself: search, browse, write | the owner's AI (C16) | Adopt: Codex, Claude Code, configured model APIs | Shipped |
+| Agent identity and continuity | Still | Build (thin): a presentation rule in the [Presence contract](presence-experience-contract.en.md); no identity store | Partial |
+| Owner goals and intent | Still | Build: owner roots and per-Work goal verdicts (C17, #1703) | Shipped; durable goal state is research |
+| Memory and belief validity | Still | Build on stdlib `sqlite3`; Adapt `portable-memory` for interchange ([Memory contract](engineering/contracts/memory.en.md)) | Shipped, including premise changes (#1785) |
+| Decision validity | Still | Build: declared premises and a validity state on line decisions ([#1796](https://github.com/Jongtae/Still/issues/1796), PR #1802) | Shipped 2026-12-10 with a design note only; contract adoption waits for an owner decision |
+| Authority and delegation | Still | Build; Adopt `oauthlib` for OAuth | Shipped |
+| Work and external effects | Still | Build on stdlib `sqlite3` (receipt pattern, [recovery matrix](recovery-matrix.en.md)) | Shipped; compensation is design only (#1787) |
+| Evidence and truthful outcomes | Still | Build | Shipped |
+| Presence | Still | Build; Adopt terminal and chat transports (`rich`, `prompt_toolkit`, `slack_sdk`, `httpx2`) | Shipped |
+| Adaptive deliberation | Still (orchestration, C16) | Build (thin): the plan chooses worker, model and effort | Depth control is research (#1788) |
+| Agent protocols: MCP, ACP, A2A | the protocol; Still keeps policy | Adapt: `mcp`, `agent-client-protocol`, `a2a-sdk` behind Still adapters | Shipped |
+| Model API transport | the provider | Build: `urllib` clients in `providers.py`; official SDKs and `httpx` are candidates for a reuse audit | Shipped |
+
 ## Product invariants
 
 Moved here unchanged in meaning from `AGENTS.md` (owner decision 2026-12-10, [#1799](https://github.com/Jongtae/Still/issues/1799)), so each rule has one home. Bare issue numbers below keep the meaning they had there; numbers from before the 2026-10-17 import are `Jongtae/agentos` issues.
