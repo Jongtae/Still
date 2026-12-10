@@ -42,3 +42,59 @@ def test_equal_answers_that_match_expectations_pass():
         return out
     summary = replay(CASES_, ask)['summary']
     assert summary['pass'] is True, summary
+
+
+# -- #1758: the batched arm, one call per Work ------------------------------------------------------------------
+
+from agentos_eval.scheduling_authority_replay import (ROWS_CASES, batched, load_works,  # noqa: E402
+                                                      rows_planned_calls, rows_replay)
+
+_, WORKS = load_works(ROWS_CASES)
+
+
+def expected(row):
+    out = answers(row)
+    out.update(row['expect'])
+    if out['commanded'] == 'no':
+        out['end'] = 'not_stated'
+    return out
+
+
+def rows_ask(b_rows):
+    def ask(method, case):
+        if method is batched:
+            return [b_rows(row) for row in case['rows']]
+        return expected(case)
+    return ask
+
+
+def test_the_rows_replay_stays_within_its_call_budget():
+    assert rows_planned_calls(WORKS) <= 40
+
+
+def test_a_batched_arm_that_matches_expectations_passes():
+    assert rows_replay(WORKS, rows_ask(expected))['summary']['pass'] is True
+
+
+def test_a_batched_false_yes_fails_the_rows_replay():
+    def leaky(row):
+        out = expected(row)
+        if row['expect'].get('commanded') == 'no':
+            out['commanded'] = 'yes'
+        return out
+    summary = rows_replay(WORKS, rows_ask(leaky))['summary']
+    assert summary['pass'] is False and summary['B_false_yes']
+
+
+def test_an_unanswered_batched_field_fails_the_rows_replay():
+    summary = rows_replay(WORKS, rows_ask(lambda row: answers(row, 'unavailable')))['summary']
+    assert summary['pass'] is False and summary['B_unanswered']
+
+
+def test_a_failed_batch_fails_the_rows_replay():
+    def ask(method, case):
+        if method is batched:
+            raise TimeoutError
+        return expected(case)
+    summary = rows_replay(WORKS, ask)['summary']
+    assert summary['pass'] is False

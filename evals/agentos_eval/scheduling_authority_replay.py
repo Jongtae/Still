@@ -8,6 +8,15 @@ by the shipped ``ConversationJudgments`` both ways:
   short-circuit), so every field has an A answer;
 - arm B: ``scheduling_authority``, one structured call over all of them.
 
+#1758 adds a batched mode (``--rows``) over ``evals/judgments/cases-1758-scheduling-authority-rows.json``: each case
+is a Work (one owner message) with several rows, and
+
+- arm A: ``scheduling_authority``, one call per row (what #1757 ships inline);
+- arm B: ``scheduling_authority_rows``, one call per Work over all its rows (what #1758 settles at the boundary).
+
+Its pass rule: an unanswered field is never agreement, B says yes to no field expected no, and B matches the
+expectations at least as often as A (A is not stable enough to require agreement with it, #1757's record).
+
 Adapt: the judge is ``commitment_judge_replay.SeedJudge``'s set-up (a sandbox copy of a seed whose Judgment AI
 route is a subscription CLI: no API key, no USD).  Pass: B agrees with A on at least 90% of fields, and B says
 yes to no field whose expected answer is no.
@@ -20,6 +29,7 @@ from pathlib import Path
 from .paths import REPO
 
 CASES = REPO / 'evals/judgments/cases-1757-scheduling-authority.json'
+ROWS_CASES = REPO / 'evals/judgments/cases-1758-scheduling-authority-rows.json'
 MAX_CALLS = 60
 FIELDS = ('requested', 'line_today', 'commanded')
 #: the values that are an answer; anything else (unavailable, unjudged, an error) is none.
@@ -121,6 +131,60 @@ def summary(results):
                      and counts['B_matches'] >= counts['A_matches'])}
 
 
+def load_works(path):
+    data = json.loads(Path(path).read_text(encoding='utf-8'))
+    return data['version'], data['works']
+
+
+def rows_planned_calls(works):
+    return sum(len(work['rows']) + 1 for work in works)
+
+
+def row_case(work, row):
+    """One row as a #1757 case: the Work's shared facts and the row's own proposals."""
+    return {**{key: work[key] for key in ('owner_message', 'recent_conversation', 'owner_clock')}, **row}
+
+
+def batched(judge, work):
+    answers = judge.scheduling_authority_rows(
+        work['owner_message'], work['recent_conversation'], work['owner_clock'],
+        rows=[{'request': row['request_proposal'], 'line': row.get('line_proposal'), 'command': row['command_proposal']}
+              for row in work['rows']])
+    if answers is None:
+        return [{'unsupported': True} for _ in work['rows']]
+    results = []
+    for given in answers:
+        result = {name: outcome(judged) for name, judged in given.items()}
+        commanded = given.get('commanded')
+        result['end'] = (commanded.value or {}).get('end', 'not_stated') if outcome(commanded) == 'yes' else 'not_stated'
+        results.append(result)
+    return results
+
+
+def rows_replay(works, ask, *, max_calls=MAX_CALLS):
+    planned = rows_planned_calls(works)
+    if planned > max_calls:
+        raise SystemExit(f'{planned} judge calls planned over the cap of {max_calls}')
+    results = {}
+    for work in works:
+        try:
+            batch = ask(batched, work)
+        except Exception as exc:  # a failed call is recorded, the replay goes on
+            batch = [{'error': type(exc).__name__} for _ in work['rows']]
+        for row, answer in zip(work['rows'], batch):
+            entry = {'class': row['class'], 'expect': row['expect'], 'line': 'line_proposal' in row, 'B': answer}
+            try:
+                entry['A'] = ask(together, row_case(work, row))
+            except Exception as exc:
+                entry['A'] = {'error': type(exc).__name__}
+            results[f"{work['id']}.{row['id']}"] = entry
+    report = summary(results)
+    # #1758's rule: agreement with A is reported, not required (A disagrees with itself, #1757's record).
+    matches = lambda arm: int(report[f'{arm}_matches_expected'].split('/')[0])  # noqa: E731
+    report['pass'] = not report['B_false_yes'] and not report['B_unanswered'] and matches('B') >= matches('A')
+    return {'planned_calls': planned, 'cases': results, 'summary': report}
+
+
 class AuthorityJudge:
     """The shipped judgments on the seed's subscription-CLI route."""
 
@@ -139,19 +203,25 @@ class AuthorityJudge:
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument('--cases', default=str(CASES))
+    parser.add_argument('--cases', default=None)
+    parser.add_argument('--rows', action='store_true', help='#1758: per row (A) against one batched call per Work (B)')
     parser.add_argument('--judge-seed', help='seed with a subscription-CLI Judgment AI route; omit for a dry run')
     parser.add_argument('--max-calls', type=int, default=MAX_CALLS)
     args = parser.parse_args(argv)
     from agentos_eval import judgments as j
     j.load_still()
-    version, cases = load_cases(args.cases)
+    if args.rows:
+        version, cases = load_works(args.cases or ROWS_CASES)
+        plan, run = rows_planned_calls, rows_replay
+    else:
+        version, cases = load_cases(args.cases or CASES)
+        plan, run = planned_calls, replay
     if not args.judge_seed:
-        out = {'planned_calls': planned_calls(cases), 'dry_run': True}
+        out = {'planned_calls': plan(cases), 'dry_run': True}
     else:
         judge = AuthorityJudge(args.judge_seed, max_calls=args.max_calls)
         try:
-            out = replay(cases, judge, max_calls=args.max_calls)
+            out = run(cases, judge, max_calls=args.max_calls)
             out['judge'] = {k: judge.seed.runtime.get(k) for k in ('transport', 'engine', 'requested_model',
                                                                     'model_policy', 'effort', 'cli_version')}
             out['judge']['observed_models'] = dict(collections.Counter(str(a.get('observed_model'))

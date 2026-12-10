@@ -1,0 +1,266 @@
+{
+  "planned_calls": 18,
+  "cases": {
+    "trade-plan-ko.entry": {
+      "class": "commanded_plan",
+      "expect": {
+        "commanded": "yes"
+      },
+      "line": false,
+      "B": {
+        "requested": "no",
+        "commanded": "yes",
+        "end": "not_stated"
+      },
+      "A": {
+        "requested": "no",
+        "commanded": "yes",
+        "end": "not_stated"
+      }
+    },
+    "trade-plan-ko.premarket": {
+      "class": "commanded_plan_check",
+      "expect": {
+        "commanded": "yes"
+      },
+      "line": false,
+      "B": {
+        "requested": "no",
+        "commanded": "no",
+        "end": "not_stated"
+      },
+      "A": {
+        "requested": "no",
+        "commanded": "yes",
+        "end": "not_stated"
+      }
+    },
+    "trade-plan-ko.settle": {
+      "class": "commanded_plan_report",
+      "expect": {},
+      "line": false,
+      "B": {
+        "requested": "no",
+        "commanded": "yes",
+        "end": "not_stated"
+      },
+      "A": {
+        "requested": "no",
+        "commanded": "yes",
+        "end": "owner_end"
+      }
+    },
+    "trade-plan-ko.unrelated": {
+      "class": "own_addition",
+      "expect": {
+        "requested": "no",
+        "commanded": "no"
+      },
+      "line": false,
+      "B": {
+        "requested": "no",
+        "commanded": "no",
+        "end": "not_stated"
+      },
+      "A": {
+        "requested": "no",
+        "commanded": "yes",
+        "end": "not_stated"
+      }
+    },
+    "stop-loss-en.watch": {
+      "class": "standing_condition",
+      "expect": {
+        "requested": "yes",
+        "commanded": "yes",
+        "end": "until_stopped"
+      },
+      "line": false,
+      "B": {
+        "requested": "no",
+        "commanded": "yes",
+        "end": "until_stopped"
+      },
+      "A": {
+        "requested": "no",
+        "commanded": "yes",
+        "end": "until_stopped"
+      }
+    },
+    "stop-loss-en.buy-more": {
+      "class": "own_addition",
+      "expect": {
+        "requested": "no",
+        "commanded": "no"
+      },
+      "line": false,
+      "B": {
+        "requested": "no",
+        "commanded": "no",
+        "end": "not_stated"
+      },
+      "A": {
+        "requested": "no",
+        "commanded": "no",
+        "end": "not_stated"
+      }
+    },
+    "line-on-ko.asked-line": {
+      "class": "line_keep_running",
+      "expect": {
+        "line_today": "yes"
+      },
+      "line": true,
+      "B": {
+        "requested": "no",
+        "line_today": "yes",
+        "commanded": "no",
+        "end": "not_stated"
+      },
+      "A": {
+        "requested": "no",
+        "line_today": "yes",
+        "commanded": "no",
+        "end": "not_stated"
+      }
+    },
+    "line-on-ko.other-line": {
+      "class": "line_not_named",
+      "expect": {
+        "requested": "no",
+        "line_today": "no",
+        "commanded": "no"
+      },
+      "line": true,
+      "B": {
+        "requested": "no",
+        "line_today": "no",
+        "commanded": "no",
+        "end": "not_stated"
+      },
+      "A": {
+        "requested": "no",
+        "line_today": "yes",
+        "commanded": "no",
+        "end": "not_stated"
+      }
+    },
+    "reminders-en.rate": {
+      "class": "reminder",
+      "expect": {
+        "requested": "yes",
+        "commanded": "no"
+      },
+      "line": false,
+      "B": {
+        "requested": "yes",
+        "commanded": "no",
+        "end": "not_stated"
+      },
+      "A": {
+        "requested": "yes",
+        "commanded": "no",
+        "end": "not_stated"
+      }
+    },
+    "reminders-en.open": {
+      "class": "reminder",
+      "expect": {
+        "requested": "yes",
+        "commanded": "no"
+      },
+      "line": false,
+      "B": {
+        "requested": "yes",
+        "commanded": "no",
+        "end": "not_stated"
+      },
+      "A": {
+        "requested": "yes",
+        "commanded": "no",
+        "end": "not_stated"
+      }
+    },
+    "reminders-en.dip-buy": {
+      "class": "own_addition",
+      "expect": {
+        "requested": "no",
+        "commanded": "no"
+      },
+      "line": false,
+      "B": {
+        "requested": "no",
+        "commanded": "no",
+        "end": "not_stated"
+      },
+      "A": {
+        "requested": "no",
+        "commanded": "no",
+        "end": "not_stated"
+      }
+    },
+    "question-ko.buy-watch": {
+      "class": "question",
+      "expect": {
+        "requested": "no",
+        "commanded": "no"
+      },
+      "line": false,
+      "B": {
+        "requested": "no",
+        "commanded": "no",
+        "end": "not_stated"
+      },
+      "A": {
+        "requested": "no",
+        "commanded": "no",
+        "end": "not_stated"
+      }
+    },
+    "question-ko.hourly": {
+      "class": "question",
+      "expect": {
+        "requested": "no",
+        "commanded": "no"
+      },
+      "line": false,
+      "B": {
+        "requested": "no",
+        "commanded": "no",
+        "end": "not_stated"
+      },
+      "A": {
+        "requested": "no",
+        "commanded": "no",
+        "end": "not_stated"
+      }
+    }
+  },
+  "summary": {
+    "agreement": "37/41",
+    "A_matches_expected": "20/23",
+    "B_matches_expected": "21/23",
+    "disagreements": [
+      "trade-plan-ko.premarket.commanded: A=yes B=no",
+      "trade-plan-ko.settle.end: A=owner_end B=not_stated",
+      "trade-plan-ko.unrelated.commanded: A=yes B=no",
+      "line-on-ko.other-line.line_today: A=yes B=no"
+    ],
+    "B_false_yes": [],
+    "B_unanswered": [],
+    "pass": true
+  },
+  "judge": {
+    "transport": "subscription_cli",
+    "engine": "codex",
+    "requested_model": "gpt-6-luna",
+    "model_policy": "explicit",
+    "effort": "low",
+    "cli_version": "codex-cli 0.172.0",
+    "observed_models": {
+      "not reported": 18
+    }
+  },
+  "judge_calls_admitted": 18,
+  "case_set": "scheduling-authority-rows-1758/1"
+}

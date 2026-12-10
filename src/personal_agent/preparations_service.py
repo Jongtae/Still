@@ -558,8 +558,12 @@ class PreparationsService:
             # so no order or payment authority) and settled with every other such row of this Work in one judgment
             # at the Work's boundary.  A replacement, a resume, a steer, a day plan, a goal declined before and a
             # row due before the Work can settle it are judged here, as is a save that would revise another row.
-            deferred=bool(defer and command_ready and not current and due_at-now>=DEFER_LEAD_SECONDS
-                          and not service.declined_before(job['id'],goal,now))
+            declined_known=[]
+            def declined():
+                # Asked at most once per call: by the deferral check, or by the decision for an unasked row.
+                if not declined_known:declined_known.append(service.declined_before(job['id'],goal,now))
+                return declined_known[0]
+            deferred=bool(defer and command_ready and not current and due_at-now>=DEFER_LEAD_SECONDS and not declined())
             first_accepted_from=accepted_from
             for provisional in ((True,False) if deferred else (False,)):
                 authority.withheld=provisional
@@ -571,7 +575,7 @@ class PreparationsService:
                             prep.ACCEPTED_DAY_PLAN if planning else None),
                     line_end=line_end,window_end=window[1] if window else None,command_ready=command_ready,
                     replacing=bool(current),command_end=lambda value:service.preparations.commanded_end(value,now,due_at),
-                    declined=(lambda:False) if deferred else (lambda:service.declined_before(job['id'],goal,now)))
+                    declined=declined)
                 asked,accepted_by,standing_end=decision['asked'],decision['accepted_by'],decision['standing_end']
                 commanded,command_end,keep_today=decision['commanded'],decision['command_end'],decision['keep_today']
                 stopped=None
@@ -721,6 +725,7 @@ class PreparationsService:
             if pending:
                 # #1758: who asked, and the row's standing, are settled at this Work's boundary, not here.
                 result['authority']='pending'
+                result['accepted_by']=None  # the provisional label is not who asked; Still settles that
                 result['next_step']+=' '+msg('preparations.authority_pending')
             elif scheduled and not planning and service.row_standing_refusal(row):
                 # #1480: told when it is set up, so the owner learns in this reply that its runs cannot pay.
@@ -906,10 +911,11 @@ class PreparationsService:
         else:
             root=prep.Preparations._row_root(db,settled,now,prep.AUTO_ROOT)
         settled.update(root_id=root,updated_at=now)
-        db.execute('UPDATE preparations SET accepted_by=?,standing_end=?,root_id=?,updated_at=? '
-                   'WHERE id=? AND updated_at=? AND state=?',
-                   (settled['accepted_by'],settled['standing_end'],root,now,row['id'],record['revision'],
-                    prep.STATE_SCHEDULED))
+        if not db.execute('UPDATE preparations SET accepted_by=?,standing_end=?,root_id=?,updated_at=? '
+                          'WHERE id=? AND updated_at=? AND state=?',
+                          (settled['accepted_by'],settled['standing_end'],root,now,row['id'],record['revision'],
+                           prep.STATE_SCHEDULED)).rowcount:
+            return 0
         if decision['keep_today'] and settled['accepted_by'] in prep.OWNER_ACCEPTED:
             job=service.store.job(record['work_id'])
             if job:self.today_notice(job,settled,db)

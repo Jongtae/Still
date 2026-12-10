@@ -812,7 +812,8 @@ class DeclinedOfferTests(_Case):
         _work, result = self.offer(text='평일 아침마다 요약 준비해줘')
         [row] = self.rows()
         self.assertEqual((row['state'], row['accepted_by']), ('scheduled', prep.ACCEPTED_OWNER_REQUEST))
-        self.assertEqual(result['accepted_by'], prep.ACCEPTED_OWNER_REQUEST)
+        # #1758: the Work's tool call returned before who asked was settled; the row holds the settled answer.
+        self.assertEqual((result['authority'], result['accepted_by']), ('pending', None))
 
     def test_a_declined_offer_is_refused_the_second_time(self):
         """#717: what the AI set up and the owner cancelled, or a proposal the owner declined, is not set up again."""
@@ -850,7 +851,9 @@ class DeclinedOfferTests(_Case):
         [asked] = self.declined_asked()
         self.assertIn('아침 날씨 요약', asked.facts['declined_goals'])
         _work, result = self.offer(goal='주간 일정 정리')
-        self.assertEqual((result.get('state'), result.get('accepted_by')), ('scheduled', prep.ACCEPTED_OWNER_WORK), result)
+        # #1758: settled after the tool call returned; the row holds the settled answer.
+        settled = self.service.preparations.get(result['preparation_id'])
+        self.assertEqual((settled['state'], settled['accepted_by']), ('scheduled', prep.ACCEPTED_OWNER_WORK), result)
 
     def test_a_declined_goal_is_refused_on_a_no_and_set_up_when_the_owner_asks_again(self):
         """#717: the decline still holds against the AI's own set-up; only the owner's own ask lifts it."""
@@ -907,7 +910,9 @@ class DeclinedOfferTests(_Case):
         self.now += prep.DECLINED_SECONDS + 60
         self.assertEqual(self.service.preparations.declined_goals(self.now), [])
         _work, result = self.offer()
-        self.assertEqual((result.get('state'), result.get('accepted_by')), ('scheduled', prep.ACCEPTED_OWNER_WORK), result)
+        # #1758: settled after the tool call returned; the row holds the settled answer.
+        settled = self.service.preparations.get(result['preparation_id'])
+        self.assertEqual((settled['state'], settled['accepted_by']), ('scheduled', prep.ACCEPTED_OWNER_WORK), result)
 
 
 class AcceptanceTests(_Case):
