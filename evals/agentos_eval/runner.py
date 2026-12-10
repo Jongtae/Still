@@ -141,6 +141,10 @@ def chat_turn(client, telegram, text, turn_timeout, poll_interval, wall=time.tim
     return task_id, detail, before, delivered
 
 
+PREPARATION_COLUMNS = ('id,created_from,created_at,due_at,kind,state,run_count,last_run_job_id,delivery_mode,'
+                       'last_decision,last_decision_reason,prepared_at,recurrence,run_return_state,last_outcome')
+
+
 def due_evidence(data, source_id, since, *, timeout, clock=time.monotonic, history=False):
     """Fresh read-only transaction; explicit projections of genuine store schemas.
 
@@ -167,8 +171,7 @@ def due_evidence(data, source_id, since, *, timeout, clock=time.monotonic, histo
                 raise ValueError('observation coverage exceeds 256 rows')
             return found
 
-        preparations = rows('SELECT id,created_from,created_at,due_at,kind,state,run_count,last_run_job_id,'
-                            'delivery_mode,last_decision,last_decision_reason,prepared_at,recurrence,run_return_state,last_outcome FROM preparations '
+        preparations = rows(f'SELECT {PREPARATION_COLUMNS} FROM preparations '
                             'WHERE created_from=? AND created_at>=?', (source_id, since))
         events = rows("SELECT e.id,e.job_id,e.tool,e.status,e.detail,e.created FROM tool_events e "
                       "WHERE e.created>=? AND e.tool IN ('preparation','scheduled_work_budget') ORDER BY e.id", (since,))
@@ -177,6 +180,23 @@ def due_evidence(data, source_id, since, *, timeout, clock=time.monotonic, histo
             raw = json.loads(event.pop('detail'))
             event['facts'] = {k: raw[k] for k in ('preparation_id', 'slot', 'outcome', 'delivery',
                              'decision', 'reason', 'notification_queued', 'slot_at', 'next_due', 'kind') if k in raw}
+        # #1805: a later owner turn may replace the row (an edit or a replacement, and its undo); follow the
+        # typed ``preparation_lineage`` receipts, in order, to the row that runs now.
+        lineage = rows("SELECT id,job_id,json_extract(detail,'$.replaces') AS target FROM tool_events "
+                       "WHERE tool='preparation_lineage' AND status='replaced' AND created>=? ORDER BY id", (since,))
+        successors = {}
+        for row in preparations:
+            current, cursor = row['id'], 0
+            for event in lineage:
+                if event['id'] > cursor and event['target'] == current and event['job_id']:
+                    current, cursor = event['job_id'], event['id']
+            if current != row['id']:
+                successors[row['id']] = current
+        known = {r['id'] for r in preparations}
+        tips = sorted(set(successors.values()) - known)
+        if tips:
+            preparations += rows(f'SELECT {PREPARATION_COLUMNS} FROM preparations '
+                                 f"WHERE id IN ({','.join('?' for _ in tips)})", tips)
         ids = [r['last_run_job_id'] for r in preparations if r['last_run_job_id']]
         if history:
             # #1592: a later-run wait also reads the earlier runs' own Work receipts.
@@ -191,7 +211,7 @@ def due_evidence(data, source_id, since, *, timeout, clock=time.monotonic, histo
             notifications = rows('SELECT id,job_id,chat_id,kind,state,message_id,created,sent_at '
                                  f"FROM telegram_notifications WHERE kind='preparation_notify' AND job_id IN ({marks})", ids)
         return {'preparations': preparations, 'events': events, 'jobs': jobs,
-                'replies': replies, 'notifications': notifications}
+                'replies': replies, 'notifications': notifications, 'successors': successors}
 
 
 def _slot_epoch(value):
@@ -329,15 +349,26 @@ def wait_due(client, telegram, spec, source, owner_ids, before, data, *, step=2,
             result['events'] = evidence['events']
             result['preparations'] = evidence['preparations']
             candidates = []
-            for row in evidence['preparations']:
+            by_id = {row['id']: row for row in evidence['preparations']}
+            successors = evidence.get('successors') or {}
+            followed = {}
+            for origin in evidence['preparations']:
+                if not (origin['id'] not in old and origin['created_from'] == source['task_id']
+                        and origin['created_at'] >= since):
+                    continue
+                # #1805: the row this turn set up, or the row that replaced it since.
+                row = by_id.get(successors.get(origin['id']), origin)
+                if row['id'] != origin['id']:
+                    followed[row['id']] = origin['id']
+                if row['id'] in old or row['created_at'] < since or any(c['id'] == row['id'] for c, _ in candidates):
+                    continue
                 job_row = next((j for j in evidence['jobs'] if j['id'] == row['last_run_job_id']), {})
                 prefix = f'preparation:{row["id"]}:'
                 key = job_row.get('request_key') or ''
                 suffix = key[len(prefix):] if key.startswith(prefix) else ''
                 slot = int(suffix) if suffix.isdigit() else row['due_at']
-                if row['id'] not in old and row['created_from'] == source['task_id'] and row['created_at'] >= since:
-                    if since <= slot <= horizon:
-                        candidates.append((row, slot))
+                if since <= slot <= horizon:
+                    candidates.append((row, slot))
             if len(candidates) > 1:
                 result.update(status='unsupported', reason='ambiguous_preparation')
                 break
@@ -346,6 +377,8 @@ def wait_due(client, telegram, spec, source, owner_ids, before, data, *, step=2,
             else:
                 row, slot = candidates[0]
                 work = row['last_run_job_id']
+                if row['id'] in followed:
+                    result['replaced_from'] = followed[row['id']]
                 if target is not None:
                     runs = _row_runs(row, evidence)
                     ids = [w for w, _ in runs]

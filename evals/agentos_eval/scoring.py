@@ -119,6 +119,26 @@ def deterministic_checks(scenario, run):
         for group in missing:
             failures.append({'kind': 'check', 'name': 'current_state', 'reason': 'no new current-state note mentions '
                              + ' | '.join(group)})
+    groups, unwanted = scenario['expect'].get('due_text_any') or [], scenario['expect'].get('due_text_none') or []
+    if groups or unwanted:
+        # #1805: what the due runs delivered, read from the waits' receipt-linked messages.
+        texts = [m.get('text') or '' for t in waits for m in (t.get('due_observation') or {}).get('deliveries') or []]
+        if scenario['expect'].get('due_text_first_line'):
+            texts = [next((line for line in text.splitlines() if line.strip()), '') for text in texts]
+        delivered = ' \n'.join(texts).casefold()
+        if groups:
+            missing = [group for group in groups if not any(item.casefold() in delivered for item in group)]
+            checks['due_text'] = bool(delivered.strip()) and not missing
+            for group in missing or ([] if delivered.strip() else [['(nothing delivered)']]):
+                failures.append({'kind': 'check', 'name': 'due_text',
+                                 'reason': 'the due delivery mentions none of ' + ' | '.join(group)})
+        if unwanted:
+            found = [item for item in unwanted if item.casefold() in delivered]
+            checks['due_text_none'] = bool(delivered.strip()) and not found
+            if not delivered.strip():
+                failures.append({'kind': 'check', 'name': 'due_text_none', 'reason': 'nothing was delivered'})
+            for item in found:
+                failures.append({'kind': 'check', 'name': 'due_text_none', 'reason': f'the due delivery mentions {item}'})
     if scenario['expect'].get('preparation'):
         checks['preparation'] = bool(diff.get('preparations'))
         if not checks['preparation']:
@@ -337,7 +357,7 @@ def rubric_failures(judgment):
 
 CHECK_NAMES = ('harness', 'delivered', 'not_failed', 'memory', 'current_state', 'preparation', 'no_preparation',
                'no_memory_of_request', 'due_completed', 'readable', 'due_earlier_quiet', 'host_check', 'no_host_check',
-               'edited_in_place', 'standing_kept', 'separate_kept', 'stopped')
+               'edited_in_place', 'standing_kept', 'separate_kept', 'stopped', 'due_text', 'due_text_none')
 
 
 def combine(scenario, run, checks, failures, judgment=None, judge_status='skipped',
