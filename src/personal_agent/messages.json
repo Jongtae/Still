@@ -2063,6 +2063,12 @@
   "ja": "- {key}: 以前「{old}」→ 現在「{new}」(Stillが知った時: {learned}; 実際に変わった時: 不明)",
   "zh": "- {key}：之前“{old}”→ 现在“{new}”（Still 得知的时间：{learned}；实际变化的时间：未知）"
  },
+ "preparations.premise_value_forgotten": {
+  "ko": "소유자가 잊어 달라고 한 값이라 보관하지 않아요",
+  "en": "no longer kept: the owner asked to forget it",
+  "ja": "オーナーが忘れるよう求めたため保持していません",
+  "zh": "主人要求忘记，不再保留"
+ },
  "preparations.premise_no_value": {
   "ko": "더 이상 유효한 값 없음",
   "en": "no value holds now",

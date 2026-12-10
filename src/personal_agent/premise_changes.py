@@ -22,6 +22,7 @@ from . import work_status as ws
 
 from . import preparations as prep
 from .messages import msg
+from .owner_forget import FORGOTTEN
 
 #: The link record: ``{'evidence': {'scope', 'premises': {key: memory id}, 'stale': [keys told]}}``.
 EVENT = 'premise_link'
@@ -142,7 +143,7 @@ def stale_premises(store, row, job, *, setup_works=()):
             new_id = current.get(key)
             if new_id == old_id or len(changes) >= MAX_CHANGES:
                 continue
-            old = db.execute('SELECT content,content_digest,invalidated_at FROM memories WHERE id=? AND owner_key=?',
+            old = db.execute('SELECT content,content_digest,invalidated_at,state FROM memories WHERE id=? AND owner_key=?',
                              (old_id, _owner_key())).fetchone()
             new = db.execute('SELECT content,content_digest,created FROM memories WHERE id=?', (new_id,)).fetchone() if new_id else None
             if old is None:
@@ -152,12 +153,15 @@ def stale_premises(store, row, job, *, setup_works=()):
                 else:
                     linked.pop(key)
                 continue
-            if new is not None and new['content_digest'] == old['content_digest']:
+            # #1797: forget keeps the row with its content; a value the owner asked to forget is never shown.
+            forgotten = old['state'] == FORGOTTEN
+            if new is not None and not forgotten and new['content_digest'] == old['content_digest']:
                 linked[key] = new_id
                 continue
             learned = new['created'] if new is not None else old['invalidated_at']
-            changes.append({'key': key, 'old_id': old_id, 'new_id': new_id, 'old': old['content'],
-                            'new': new['content'] if new is not None else None, 'learned_at': learned})
+            changes.append({'key': key, 'old_id': old_id, 'new_id': new_id, 'old': None if forgotten else old['content'],
+                            'new': new['content'] if new is not None else None, 'learned_at': learned,
+                            **({'forgotten': True} if forgotten else {})})
             if new_id:
                 linked[key] = new_id
             else:
@@ -179,7 +183,9 @@ def note_text(changes, timezone_name=None, redact=str):
         learned = (prep.local_text(change['learned_at'], timezone_name) if change['learned_at'] is not None
                    else msg('agent_runtime.unknown_label'))
         # Redacted whole, then clipped: a cut would leave a fragment of a secret the redaction no longer matches.
-        lines.append(msg('preparations.premise_changed_item', key=change['key'], old=_clip(redact(change['old'])),
+        old = (msg('preparations.premise_value_forgotten') if change.get('forgotten')
+               else _clip(redact(change['old'])))
+        lines.append(msg('preparations.premise_changed_item', key=change['key'], old=old,
                          new=(_clip(redact(change['new'])) if change['new'] is not None
                               else msg('preparations.premise_no_value')),
                          learned=learned))

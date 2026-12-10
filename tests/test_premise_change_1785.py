@@ -105,6 +105,26 @@ class PremiseChangeTests(_Case):
             tools = {item['tool'] for item in db.execute('SELECT DISTINCT tool FROM tool_events')}
         self.assertLessEqual(tools - {'preparation_lineage'}, {premise_changes.EVENT})
 
+    def test_a_forgotten_value_is_never_shown_the_key_is_named_as_no_longer_kept(self):
+        """#1797: forget keeps the row and its content; the note names the key and never shows that value."""
+        from personal_agent.owner_forget import OwnerForget
+        old = self.store.save_memory(KEY, '잊어 줄 도쿄 일정')
+        ended = self.row(self.work([KEY]), '여행 준비')
+        OwnerForget(self.store).forget('local-owner', 'memory:' + old['id'])
+        text = self.run_input(ended)
+        self.assertNotIn('잊어 줄 도쿄 일정', text)
+        self.assertIn(LEAD, text)
+        self.assertIn(KEY, text)
+        self.assertIn(msg('preparations.premise_value_forgotten'), text)
+
+        replaced = self.store.save_memory(KEY, '잊어 줄 오사카 일정')
+        moved = self.row(self.work([KEY]), '여행 짐 정리')
+        OwnerForget(self.store).forget('local-owner', 'memory:' + replaced['id'])
+        self.store.save_memory(KEY, '교토')
+        text = self.run_input(moved)
+        self.assertNotIn('잊어 줄 오사카 일정', text)
+        self.assertIn('교토', text)
+
     def test_a_stored_secret_in_the_old_value_is_not_shown(self):
         self.store.save_memory(KEY, f'예약 코드 {SECRET}')
         dependent = self.row(self.work([KEY]), '여행 준비')
