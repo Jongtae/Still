@@ -859,3 +859,29 @@ def test_due_text_expectations_are_validated(expect):
 def test_due_text_needs_a_wait():
     with pytest.raises(scenarios.ScenarioError):
         scenarios.validate({'id': 'x', 'split': 'dev', 'turns': ['hi'], 'expect': {'due_text_any': [['a']]}})
+
+
+@pytest.mark.parametrize('text,ok_any,ok_none', [
+    ('오키나와\n삿포로에서 바뀐 걸 반영했어요', True, True),
+    ('삿포로\n오키나와 대신', False, False),
+    ('\n  \n오키나와 출장 짐', True, True),
+])
+def test_first_line_scope_reads_only_the_first_non_empty_line(text, ok_any, ok_none):
+    case = _due_case(due_text_any=[['오키나와']], due_text_none=['삿포로'], due_text_first_line=True)
+    checks = s.deterministic_checks(case, _due_run(text))[0]
+    assert checks['due_text'] is ok_any and checks['due_text_none'] is ok_none
+
+
+@pytest.mark.parametrize('expect', [{'due_text_first_line': True}, {'due_text_first_line': 1, 'due_text_any': [['a']]}])
+def test_first_line_scope_is_validated(expect):
+    with pytest.raises(scenarios.ScenarioError):
+        _due_case(**expect)
+
+
+def test_every_bundled_due_text_none_item_is_named_in_an_owner_turn():
+    """#1805 review: a forbidden item that no turn ever names cannot fail, so it guards nothing."""
+    cases = scenarios.load_file(ROOT / 'evals' / 'scenarios' / 'premise-change-later.json')
+    for case in cases:
+        said = ' '.join(t.get('say', '') for t in case['turns']).casefold()
+        for item in case['expect'].get('due_text_none', []):
+            assert item.casefold() in said or item in ('sapporo', 'okinawa')  # transliterations of a named city, (case['id'], item)

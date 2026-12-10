@@ -122,8 +122,10 @@ def deterministic_checks(scenario, run):
     groups, unwanted = scenario['expect'].get('due_text_any') or [], scenario['expect'].get('due_text_none') or []
     if groups or unwanted:
         # #1805: what the due runs delivered, read from the waits' receipt-linked messages.
-        delivered = ' \n'.join(m.get('text') or '' for t in waits
-                                for m in (t.get('due_observation') or {}).get('deliveries') or []).casefold()
+        texts = [m.get('text') or '' for t in waits for m in (t.get('due_observation') or {}).get('deliveries') or []]
+        if scenario['expect'].get('due_text_first_line'):
+            texts = [next((line for line in text.splitlines() if line.strip()), '') for text in texts]
+        delivered = ' \n'.join(texts).casefold()
         if groups:
             missing = [group for group in groups if not any(item.casefold() in delivered for item in group)]
             checks['due_text'] = bool(delivered.strip()) and not missing

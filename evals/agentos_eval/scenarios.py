@@ -29,7 +29,8 @@ Scenario fields:
   later-run ``wait_due`` passed before its named ``run`` settled quiet and reached the owner with nothing),
   ``due_text_any`` (#1805: each group of text has one item in the text the waits observed delivered, so a
   due run's content is checked without a judge), ``due_text_none`` (#1805: none of these appears there, for
-  example an old premise or a fact the run had no reason to mention),
+  example an old premise or a fact the run had no reason to mention), ``due_text_first_line`` (#1805: both read
+  only the first non-empty line of each delivery, for a request that names what goes there),
   ``standing_edit`` (#1619 M3: ``same``, ``separate`` or ``stop``, what the later owner turn does to the standing
   job the first turn set up; read from the recurring rows the run created);
 - a ``wait_due`` turn (telegram only) ``{"after_turn", "until", "timeout_seconds", "run"?}`` waits for a
@@ -94,7 +95,7 @@ CHANNELS = ('web', 'telegram')
 SPLITS = ('dev', 'heldout')
 _ID = re.compile(r'^[a-z0-9][a-z0-9-]{2,79}$')
 _EXPECT_KEYS = {'memory_any', 'current_state_any', 'preparation', 'no_preparation', 'host_check', 'no_host_check', 'no_memory_of_request', 'readable', 'allow_status',
-                'due_earlier_quiet', 'standing_edit', 'due_text_any', 'due_text_none'}
+                'due_earlier_quiet', 'standing_edit', 'due_text_any', 'due_text_none', 'due_text_first_line'}
 #: #1619: what a later owner turn does to the standing job the first turn set up (``standing_edit``).
 STANDING_EDITS = ('same', 'separate', 'stop')
 #: #1592: a wait may name a later run of its row; that wait alone may last up to 25 minutes.
@@ -217,6 +218,9 @@ def validate(raw, origin='scenario'):
     none = expect.get('due_text_none', [])
     if not isinstance(none, list) or any(not isinstance(item, str) or not item.strip() for item in none):
         raise ScenarioError(f'{where}: expect.due_text_none must be a list of non-empty text')
+    if 'due_text_first_line' in expect and (expect['due_text_first_line'] is not True
+                                            or not (expect.get('due_text_any') or none)):
+        raise ScenarioError(f'{where}: expect.due_text_first_line needs true and a due text check')
     if (expect.get('due_text_any') or none) and not any('wait_due' in turn for turn in normalized_turns):
         raise ScenarioError(f'{where}: expect.due_text_any/due_text_none need a wait_due')
     if 'due_earlier_quiet' in expect and (expect['due_earlier_quiet'] is not True or not any(
@@ -246,6 +250,7 @@ def validate(raw, origin='scenario'):
                        'allow_status': list(allow_status),
                        **({'due_text_any': _groups(expect, 'due_text_any')} if expect.get('due_text_any') else {}),
                        **({'due_text_none': [item.strip() for item in none]} if none else {}),
+                       **({'due_text_first_line': True} if expect.get('due_text_first_line') is True else {}),
                        **({'due_earlier_quiet': True} if expect.get('due_earlier_quiet') is True else {}),
                        **({'standing_edit': expect['standing_edit']} if 'standing_edit' in expect else {})},
             'good_secretary': str(raw.get('good_secretary') or ''), 'tags': list(tags), 'channel': channel,

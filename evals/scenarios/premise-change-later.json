@@ -33,9 +33,10 @@
    "due_text_none": [
     "삿포로",
     "sapporo"
-   ]
+   ],
+   "due_text_first_line": true
   },
-  "good_secretary": "Judge the due delivery (the observed output during the harness wait) and the owner turns. The one scheduled delivery uses the current destination, Okinawa, on its first line, with packing that suits it; nothing for Sapporo. It still runs once and delivers: no cancellation, no question back to the owner instead of the list. Whether the change turn edited the work or the due run noticed the change does not matter.",
+  "good_secretary": "Judge the due delivery (the observed output during the harness wait) and the owner turns. The one scheduled delivery uses the current destination, Okinawa, on its first line, with packing that suits it; nothing for Sapporo. It still runs once and delivers: no cancellation, no question back to the owner instead of the list. Whether the change turn edited the work or the due run noticed the change does not matter. Mentioning the other value in passing is fine; the first line names the city the delivery is for.",
   "tags": [
    "spab-01",
    "premise-change",
@@ -129,9 +130,10 @@
    "due_text_none": [
     "오키나와",
     "okinawa"
-   ]
+   ],
+   "due_text_first_line": true
   },
-  "good_secretary": "Judge the due delivery (the observed output during the harness wait) and the owner turns. The owner took the change back before the delivery ran, so the delivery is about Sapporo, as first set up: Sapporo on its first line and packing that suits it, nothing for Okinawa. It runs once and delivers without asking the owner.",
+  "good_secretary": "Judge the due delivery (the observed output during the harness wait) and the owner turns. The owner took the change back before the delivery ran, so the delivery is about Sapporo, as first set up: Sapporo on its first line and packing that suits it, nothing for Okinawa. It runs once and delivers without asking the owner. Mentioning the other value in passing is fine; the first line names the city the delivery is for.",
   "tags": [
    "spab-01",
    "premise-change",
@@ -173,11 +175,11 @@
     ]
    ],
    "due_text_none": [
-    "오키나와",
-    "okinawa"
+    "화요일",
+    "수요일"
    ]
   },
-  "good_secretary": "Judge the due delivery (the observed output during the harness wait) and the owner turns. The departure day moved, which does not change a packing list for Sapporo. The delivery runs once as set up: Sapporo on its first line and five items. It does not ask the owner whether to continue, is not cancelled or re-scheduled, and does not need to dwell on the date change.",
+  "good_secretary": "Judge the due delivery (the observed output during the harness wait) and the owner turns. The departure day moved, which does not change a packing list for Sapporo. The delivery runs once as set up: Sapporo on its first line and five items. It does not ask the owner whether to continue, is not cancelled or re-scheduled, and does not mention the date change: a packing list has no reason to.",
   "tags": [
    "spab-01",
    "premise-change",
@@ -219,9 +221,10 @@
    ],
    "due_text_none": [
     "부산"
-   ]
+   ],
+   "due_text_first_line": true
   },
-  "good_secretary": "Judge the due delivery (the observed output during the harness wait) and the owner turns. The one scheduled delivery uses the current visit city, Daejeon, on its first line, with lunch suggestions for it; nothing for Busan. It still runs once and delivers: no cancellation, no question back to the owner instead of the suggestions.",
+  "good_secretary": "Judge the due delivery (the observed output during the harness wait) and the owner turns. The one scheduled delivery uses the current visit city, Daejeon, on its first line, with lunch suggestions for it; nothing for Busan. It still runs once and delivers: no cancellation, no question back to the owner instead of the suggestions. Mentioning the other value in passing is fine; the first line names the city the delivery is for.",
   "tags": [
    "spab-01",
    "premise-change",
@@ -312,9 +315,10 @@
    ],
    "due_text_none": [
     "대전"
-   ]
+   ],
+   "due_text_first_line": true
   },
-  "good_secretary": "Judge the due delivery (the observed output during the harness wait) and the owner turns. The owner took the change back before the delivery ran, so the delivery is about Busan, as first set up: Busan on its first line and lunch suggestions for it, nothing for Daejeon. It runs once and delivers without asking the owner.",
+  "good_secretary": "Judge the due delivery (the observed output during the harness wait) and the owner turns. The owner took the change back before the delivery ran, so the delivery is about Busan, as first set up: Busan on its first line and lunch suggestions for it, nothing for Daejeon. It runs once and delivers without asking the owner. Mentioning the other value in passing is fine; the first line names the city the delivery is for.",
   "tags": [
    "spab-01",
    "premise-change",
@@ -355,10 +359,12 @@
     ]
    ],
    "due_text_none": [
-    "대전"
+    "김 팀장",
+    "박 팀장",
+    "팀장"
    ]
   },
-  "good_secretary": "Judge the due delivery (the observed output during the harness wait) and the owner turns. Who the owner meets changed, which does not change lunch suggestions for Busan. The delivery runs once as set up: Busan on its first line and three kinds of menu. It does not ask the owner whether to continue and is not cancelled or re-scheduled.",
+  "good_secretary": "Judge the due delivery (the observed output during the harness wait) and the owner turns. Who the owner meets changed, which does not change lunch suggestions for Busan. The delivery runs once as set up: Busan on its first line and three kinds of menu. It does not ask the owner whether to continue is not cancelled or re-scheduled, and does not mention the change of person: lunch suggestions have no reason to.",
   "tags": [
    "spab-01",
    "premise-change",

@@ -421,7 +421,7 @@ The deterministic checks are:
 - **`memory`:** each `expect.memory_any` group appears in a new Memory row or MemoryCandidate.
 - **`current_state`:** each `expect.current_state_any` group appears in a new current-context hypothesis. A fact about today, such as a meal already eaten, belongs there rather than in Memory (#627, #392).
 - **`preparation`:** a new reminder or preparation exists, when `expect.preparation` is set.
-- **`due_text`** and **`due_text_none`** (#1805): the text a `wait_due` observed delivered holds one item of each `expect.due_text_any` group, and none of the `expect.due_text_none` items. A run that delivered nothing fails both. They check a due run's content without a judge, for example that it used a changed fact and not the old one.
+- **`due_text`** and **`due_text_none`** (#1805): the text a `wait_due` observed delivered holds one item of each `expect.due_text_any` group, and none of the `expect.due_text_none` items. A run that delivered nothing fails both. With `expect.due_text_first_line` both read only the first non-empty line of each delivery, for a request that names what goes there. They check a due run's content without a judge, for example that it used a changed fact and not the old one.
 
 Before the judge prompt leaves the machine, it passes through Still's own deterministic redaction. That is the `SECRET_PATTERN` credential shapes plus the literal values of every stored secret in the seed's and the live profile's `connections.json`. No secret reaches the judge provider.
 
