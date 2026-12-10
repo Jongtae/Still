@@ -1962,6 +1962,9 @@ READONLY_EXCLUDED=tuple(name for name,tool in HOST_TOOLS.items() if not tool.rea
 PREPARATION_ACTIONS=frozenset({'schedule_preparation'})
 #: #798: offered only when the service wired the owner's entrusted lines into this Work.
 LINE_ACTIONS=frozenset({'entrusted_line'})
+#: #1806: ``entrusted_line`` operations whose receipt is built only from the call's own arguments and Still's ids.
+#: Not ``settle`` (a repeated one echoes an earlier run's outcome) nor ``decide`` (it carries cited decisions' labels).
+LINE_RECEIPT_OPERATIONS=frozenset({'open'})
 #: #774: offered only when the service wired a Telegram location request into this Work.
 LOCATION_ACTIONS=frozenset({'ask_location'})
 #: #407: offered only when the service wired the owner's interim messages into this Work.
@@ -5752,7 +5755,10 @@ class Capabilities:
    for field in SCRUBBED_ARGUMENTS[name]:
     if isinstance(args.get(field),str) and args[field]:
      args={**args,field:self.secret_masked(args[field])}
-   return self.lines(args)
+   result=self.lines(args)
+   # #1806 (#744 per operation): a new line's receipt holds only this call's arguments and Still's ids, so it is
+   # not outside input; every other operation can echo what earlier runs wrote, and stays marked.
+   return _HostOnlyResult(result) if args.get('action') in LINE_RECEIPT_OPERATIONS and type(result) is dict else result
   if name=='ask_location':
    # #774: one Telegram prompt to the owner; the reply continues this request once.
    if self.location_request is None or self.delegated:
