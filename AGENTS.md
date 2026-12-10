@@ -26,7 +26,7 @@ Activation never starts a scheduler, model/provider call, live account operation
 
 ## Current context
 
-For single-owner current-state work, read the [Current context contract](docs/current-context-contract.en.md) and the [Implementer playbook](docs/current-context-implementation.en.md). Source-time, retention, inference/disclosure defaults and migration/test details are canonical there. No extra evaluator, graph platform or per-tick model calls.
+For single-owner current-state work, read the [Current context contract](docs/current-context-contract.en.md) and the [Implementer playbook](docs/current-context-implementation.en.md). Source-time, retention, inference/disclosure defaults and migration/test details are canonical there. No extra evaluator or per-tick model calls. A graph store is no longer ruled out (owner decision 2026-12-10, [#1781](https://github.com/Jongtae/Still/issues/1781)); proposing one follows C15.
 
 ## Unit-test-first verification and concrete reuse — #612
 

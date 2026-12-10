@@ -41,7 +41,7 @@ Decision: **Adapt existing Still storage/loop/policy and adopt platform/standard
 | Schema.org | Map Person/Organization/Place, worksFor/homeLocation/workLocation/alternateName. Vocabulary only, no RDF runtime or web profile mining |
 | OWL-Time | Valid instant/interval and explicit timezone semantics. Not a predictor of where a person is |
 | PROV-O and SOSA/SSN | Source/derivation and observation-versus-result time terminology; no ontology server required |
-| Graphiti | Real temporal-graph candidate; project documents graph backend plus LLM/embedding integration. Not selected: this two-slice scope needs neither graph ingestion nor a second durable authority/model-processing path. Reassess for a concrete temporal relation query, not because graph terminology sounds useful |
+| Graphiti | Real temporal-graph candidate; project documents graph backend plus LLM/embedding integration. Not selected: this two-slice scope needs neither graph ingestion nor a second durable authority/model-processing path. Open for reassessment since owner decision 2026-12-10 ([#1781](https://github.com/Jongtae/Still/issues/1781)) |
 | Existing ModelAdapter / DecisionEngine / pytest fixtures | Reuse injected model/tool transport; no new testing SDK, paid evaluator or always-on extractor |
 
 Primary references checked 2026-09-26 (upstream behavior, not Still implementation evidence):
@@ -212,7 +212,7 @@ Use injected `now`, fake Telegram/model/network transports and temporary QuickSt
 - Can current message bytes all be public? No. Can earlier context be used? Yes when task-purpose/source authority covers it.
 - Is literal word matching the universal control? No; preserve #605 while adding the narrow attributable transformation rather than stripping labels.
 - Does a useful state feature require background Attention or multi-person migration? No.
-- Must we introduce ontology/graph infrastructure? No; reuse vocabulary now and reevaluate only for a selected missing query.
+- Must we introduce ontology/graph infrastructure? It is not required for these slices. It is no longer ruled out (owner decision 2026-12-10, [#1781](https://github.com/Jongtae/Still/issues/1781)); a proposal for it follows C15.
 - Does every GPS tick need a model/Work? No; attributable ingestion is code and a location tick is not a research goal.
 - What needs an owner decision? New collection/destination/background/canonical-memory authority, spend or external effects; not routine implementation detail.
 
