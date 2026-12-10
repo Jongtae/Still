@@ -171,6 +171,21 @@ Each line has a **brief**, stored as versions in the existing `procedure_version
 
 **A line is not an authority.** The brief has no authority, rung, amount or subject field, and an unknown field is refused. No authorizing path reads it: Grants, the trust rungs, per-action approval and payment autonomy decide exactly as before. A standing rule is not consent. Each row keeps its own `accepted_by`, so a run Still set up itself still never pays (#717), and a money-marked connection still cannot reach `mandate`. A line unlocks no Grant, approval or payment. It only lets its own runs continue it in pieces within the #938 bounds, and a piece carries the payment standing of its chain's root, never more.
 
+### Decisions: declared premises and validity (#1796)
+
+Adopted 2026-12-10 (owner decision on [#1820](https://github.com/Jongtae/Still/issues/1820); shipped by PR #1802; design and reuse review in [decision-contract-1796](design/decision-contract-1796.en.md)).
+
+- **Where a decision is recorded.** On an entrusted line, `entrusted_line decide` records it, with optional `premises`, `valid_while`, `review_when` and `supersedes` / `invalidates`. On a scheduled row outside a line, the row is the decision: `schedule_preparation` takes optional `premises`, written as a declared link beside the row. On a row of a line, `premises` is ignored, because a line's premises come from its decisions. A plain conversation records no decision.
+- **Premises.** Memory keys or row ids, or `none`. Each resolves to the exact Memory row current at the call. A name with no current value is returned as `premises_unknown`, as information, not a refusal. Lesson keys are not premises. Validity conditions and review triggers are the AI's own words; Still stores and shows them and never evaluates them (C16).
+- **Validity is a separate axis from settlement.**
+  - Settlement is unchanged: pending, settled, unsettleable, plus `recorded` for a decision with nothing to settle.
+  - Validity is active, stale, invalidated or superseded. `stale` is computed, never stored: an active decision whose declared premise no longer holds the same value. An undo restores `active` without a write, and a read `as_of` a past time uses only Memory rows Still knew then.
+  - `invalidated` and `superseded` are set only by a later decision of the owner's AI that cites the earlier one (`validity_by`). Still never sets them on its own.
+- **Premise notes.** For a scope with a declared link, only declared keys count as premises in the #1785 note ([Memory contract §3](engineering/contracts/memory.en.md#3-currentness-invalidation-expiry-and-forgetting)); otherwise the carried keys do. A declared link counts while its decision stands. `premises=none` means no Memory change is told to that scope.
+- **Before effects.** A line run's input lists the line's open stale decisions, after the due ones, on every run until the AI supersedes or invalidates them. No step is blocked and no approval is added; money and irreversible effects stay under C17's second case.
+- **Writes.** Only decision rows and columns, declared `premise_link` events and the `line_decision` evidence event. Rows, schedules, owner roots, approvals, payment state and recorded effects are never changed by validity. A reversal is a new effect (Owner Control Contract, *Compensation*).
+- **Retention.** Decision rows rotate as before. Labels hold keys and ids, never values, so forgetting a fact removes its value everywhere. A forgotten premise is named by key only. `valid_while` and `review_when` are redacted and limited to 300 characters.
+
 ## Family collaboration (phase 2)
 
 The durable distinction is delegation to another person's agent, not acting with that person's session or Grants. The historical phase-2 program and its closeout obligation remain in their original delivery record; this page does not activate them. Current peer-agent implementation and retirement of the older same-host family setup/share paths are governed by the connection contract and named source changes. Do not revive retired setup instructions or inherit the peer owner's authority.

@@ -50,6 +50,19 @@ A proposed consequential action must show the relevant exact site/recipient/item
 
 Bind approval to Work, package/runtime revision where applicable, tool/action, resource, normalized parameter digest, data categories/destinations, budget, expiry and current Grant. Verify again at execution. Changed quantity, recipient, price, scope, provider or terms invalidates a non-covering approval. Standing authority is a separately explicit bounded policy, not an inference from a friendly conversation or increased trust.
 
+**Compensation (#1787, #1793).** Adopted 2026-12-10 (owner decision on [#1820](https://github.com/Jongtae/Still/issues/1820); shipped by PR #1794; design in [effect-compensation-1787](design/effect-compensation-1787.en.md)). A change or cancel of an earlier effect is a new effect, never an edit of the original record.
+
+- The owner's AI links it with `compensates=<receipt id>`. The link is `verified` only when the compensation's own request carries the original's `request_ref`; otherwise it is `declared`, shown as "a cancel was sent that the AI linked to this". "Compensated" is shown only after a status read confirms the original is no longer in effect.
+- A compensation is an external effect under C17's second case and passes the same payment gate as any effect. Covering roots:
+  - the acting run's own root, for an effect placed under that same root while it stands;
+  - the owner's typed command;
+  - for Still-started work, a standing delegation that covers it.
+- It must be a contraction of the original: same kind and capability, and cumulative amounts within the original where checkable. With payment autonomy off it is asked per action exactly when its original would have been, including a cancel that moves no money.
+- Refusals: `compensation_target_unknown` (reconcile the original first), `compensation_target_not_applied`, `compensation_not_contraction`, `compensation_exists` and `compensation_outside_root`.
+- An unknown compensation is held like any unknown effect and never retried automatically. A rejected one leaves the original confirmed and is reported.
+- Every API claim records the root the gate checked. The first slice links `api_request` calls; a browser step or connector call that compensates is sent unlinked.
+- Still never chooses, schedules or scripts a compensation (C16).
+
 Do not ask the owner to approve every harmless read already covered by a grant. Batch independent low-risk reads within the approved scope; make consequential decisions clear and rare. Security that forces unnecessary micromanagement fails the usefulness requirement.
 
 ## Execution receipt and progress contract
