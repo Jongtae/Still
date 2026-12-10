@@ -397,7 +397,8 @@ Implementation notes for the first slice (#1793):
   not used: without naming fields, a returned order id cannot be told apart from shared metadata (a date, a venue
   code, an echoed label), so they never verify a link. A cancel by the provider's order id alone is `declared`.
 - "Compensated" needs a confirmed effect, not an HTTP answer. Either a linked compensation was sent and answered and
-  a status read of the original then reads it back as not in effect, or a `verified` compensation is confirmed applied by a status read (all of the original's amount,
+  a status read of the original, with a snapshot no older than that compensation's dispatch, reads it back as not
+  in effect, or a `verified` compensation is confirmed applied by a status read (all of the original's amount,
   where amounts are checkable). A compensation that was only answered is shown as `compensation-sent`. An original that a status read
   finds never took effect, with no compensation sent, keeps that outcome and is not shown as compensated.
 - A per-action approval of a linked call is bound to that link: the same request with another link, or with none,

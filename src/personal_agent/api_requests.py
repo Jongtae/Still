@@ -181,17 +181,23 @@ def compensation_view(db, receipt):
     if row is None:
         return None
     original = json.loads(row['detail']).get('evidence') or {}
-    links = [(item['id'], item['status'], json.loads(item['detail']).get('evidence') or {}) for item in db.execute(
-        "SELECT id,status,detail FROM tool_events WHERE tool='api_dispatch' AND "
-        "json_extract(detail,'$.evidence.compensates')=? ORDER BY id", (receipt,))]
+    rows = db.execute("SELECT id,status,detail,created FROM tool_events WHERE tool='api_dispatch' AND "
+                      "json_extract(detail,'$.evidence.compensates')=? ORDER BY id", (receipt,)).fetchall()
+    links = [(item['id'], item['status'], json.loads(item['detail']).get('evidence') or {}) for item in rows]
+    sent_at = {item['id']: item['created'] for item in rows}
     read_back = original.get('read_back') if isinstance(original.get('read_back'), dict) else {}
     if not links:
         # A status read finding the original never took effect is its own outcome, not a reversal (Codex P1 on #1794).
         return None
     applied = [evidence for _id, status, evidence in links if status == 'observed' and _live(status, evidence)]
+    # Codex P1 on #1794: only a snapshot taken no earlier than a sent compensation can show it reversed anything.
+    first_sent = min((sent_at[ident] for ident, status, evidence in links
+                      if status == 'observed' and _live(status, evidence)), default=None)
+    read_at = read_back.get('at')
     verified = [evidence for evidence in applied if evidence.get('link') == 'verified' and _confirmed(evidence)]
     base = original.get('amount')
-    if read_back.get('outcome') == 'not-applied' and applied:
+    if (read_back.get('outcome') == 'not-applied' and first_sent is not None
+            and isinstance(read_at, (int, float)) and read_at >= first_sent):
         # A linked compensation was sent and answered, and the original itself now reads back as not in effect.
         state = 'compensated'
     elif verified:

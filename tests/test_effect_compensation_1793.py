@@ -9,6 +9,7 @@ transport and an injected ``effect_root`` hook; part B runs the real ``AgentServ
 rows, payment gate, payment autonomy) with a FixtureDecisionEngine and a fake clock.  No network, no model.
 """
 import json
+import time
 import tempfile
 import unittest
 from pathlib import Path
@@ -391,10 +392,11 @@ class ADerivedView(Base):
         self.settle(self.last(), 'applied')
         self.assertEqual(self.view(a)['state'], 'compensated')
 
-    def read_back(self, receipt, outcome):
+    def read_back(self, receipt, outcome, at=None):
         with self.store.db() as db:
             detail = json.loads(db.execute('SELECT detail FROM tool_events WHERE id=?', (receipt,)).fetchone()['detail'])
-            detail['evidence']['read_back'] = {'outcome': outcome, 'read_digest': 'x', 'at': 1.0}
+            detail['evidence']['read_back'] = {'outcome': outcome, 'read_digest': 'x',
+                                               'at': time.time() + 60 if at is None else at}
             db.execute('UPDATE tool_events SET detail=? WHERE id=?', (json.dumps(detail), receipt))
 
     def test_13_an_original_read_back_as_never_in_effect_is_not_compensated(self):
@@ -407,6 +409,8 @@ class ADerivedView(Base):
     def test_13_a_sent_compensation_then_the_original_read_back_not_in_effect_is_compensated(self):
         a, data = self.place()
         self.api().call(cancel(data['order_id'], a))   # declared: the provider's order id only
+        self.assertEqual(self.view(a)['state'], 'compensation-sent')
+        self.read_back(a, 'not-applied', at=1.0)   # a snapshot from before the cancel was sent (Codex P1 on #1794)
         self.assertEqual(self.view(a)['state'], 'compensation-sent')
         self.read_back(a, 'not-applied')
         self.assertEqual(self.view(a)['state'], 'compensated')
