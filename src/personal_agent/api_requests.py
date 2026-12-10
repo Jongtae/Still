@@ -1833,6 +1833,12 @@ class ApiRequests:
         identity = binding = None
         exact_payment = False
         compensation = compensation_args(args, effect)
+        if compensation is not None and compensation['reason_ref']:
+            # Codex P1 on #1794: a credential never reaches Evidence through the reference (C17 case 1).
+            from .current_context import redact_credentials
+            if redact_credentials(self.store, compensation['reason_ref']) != compensation['reason_ref']:
+                raise ApiError('reason_ref에 인증 정보로 보이는 값이 있어 보내지 않았습니다. 기록 id만 넘기세요.',
+                               'api_argument_invalid')
         from .owner_roots import action_amount
         amount = action_amount(body) if effect in STATE_CHANGING_EFFECTS else None
         if compensation is not None:

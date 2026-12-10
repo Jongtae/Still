@@ -177,6 +177,9 @@ class ACompensationIsANewLinkedEffect(Base):
                          'api_argument_invalid')
         self.assertEqual(self.refused({**cancel(data['order_id'], receipt), 'method': 'GET', 'effect': 'read',
                                        'body': ''}), 'api_argument_invalid')
+        # Codex P1 on #1794: a credential-shaped or stored secret value never reaches Evidence as a reference.
+        for value in ('sk-synthetic-model-key-0123456789', 'fk_' + 'c' * 32):   # a credential shape; the slot's own key
+            self.assertEqual(self.refused(cancel(data['order_id'], receipt, reason_ref=value)), 'api_argument_invalid')
         self.api().call(cancel(data['order_id'], receipt, reason_ref='decision:abc-123'))
         with self.store.db() as db:
             last = db.execute("SELECT detail FROM tool_events WHERE tool='api_dispatch' ORDER BY id DESC").fetchone()
