@@ -15,6 +15,7 @@ This directory preserves owner-facing research, concept proposals and their revi
 | [Memory and dream experiments — 2026-10-22 to 11-05](memory-and-dream-experiments-2026-10-22-to-11-05.ko.md) | Aggregate results of the offline replays M1–M5 and m7–m11 behind #205 D2, #217, #402, #416, #442, #495 and #496; the owner's data, test sets and judgments stay private on the owner's machine. |
 | [First conversation and context gathering — 2026-10-31](first-conversation-design-2026-10-31.ko.md) | Codex-drafted design with Claude's review: first-conversation flow, context slots, question budget, Korean phrasing, a `SKILL.md` draft and success metrics. Not activated; the draft skill is not installed (#846). |
 | [Reuse and reference register — v0.2](role-ontology-reuse-2026-10-05.ko.md) | Twenty-one source records and ten adoption/adaptation/deferral decisions, including current code seams and explicit evidence limits. |
+| [Durable Cognition map — 2026-12-10](durable-cognition-2026-12-10.ko.md) | Research map (#1786): Still's decision, belief and effect layers against TMS, metareasoning and sagas, with file:line evidence, SPAB coverage and roadmap. Working names only; selects nothing and adds no runtime concept. |
 
 ## Editorial resources
 
