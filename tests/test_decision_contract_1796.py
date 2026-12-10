@@ -273,3 +273,16 @@ class DeclaredPremiseNoteTests(_PrepCase):
         self.assertNotIn(LEAD, self.run_input(row))
         self.store.save_memory(OTHER, '부산')
         self.assertIn(LEAD, self.run_input(row))
+
+
+class MigrationTests(_PrepCase):
+    def test_a_store_made_before_1796_gains_the_columns_and_keeps_its_decisions(self):
+        with self.store.db() as db:
+            db.execute('DROP TABLE IF EXISTS line_decisions')
+            db.execute(ld.DDL.split(';')[0].split('premises TEXT')[0].rstrip().rstrip(',') + ')')
+            db.execute("INSERT INTO line_decisions(id,line_id,work_id,made_at,subject,claim,expectation,settle_after,"
+                       "check_plan,lessons_applied,state) VALUES ('old','l','w',1,'s','c','e',2,'','[]','pending')")
+        decisions = ld.LineDecisions(self.store, lambda: 3.0)
+        ld.LineDecisions(self.store, lambda: 3.0)  # a second construction adds nothing and fails nothing
+        row = decisions.get('old')
+        self.assertEqual((row['validity'], row['premises'], row['state']), (ld.ACTIVE, None, ld.PENDING))

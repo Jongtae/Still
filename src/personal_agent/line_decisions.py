@@ -105,9 +105,20 @@ def _timestamp(value, field):
     return stamp
 
 
-#: #1796 columns added to a store made before them.
-_ADDED = (('premises', 'TEXT'), ('valid_while', 'TEXT'), ('review_when', 'TEXT'),
-          ('validity', "TEXT NOT NULL DEFAULT 'active'"), ('validity_by', 'TEXT'), ('validity_at', 'REAL'))
+def _missing_columns(db):
+    """``(name, definition)`` of the DDL's ``line_decisions`` columns a store made before them lacks (#1796).
+
+    The DDL is the one source: it is read back from an in-memory database, so a new column needs no second list.
+    """
+    have = {item[1] for item in db.execute('PRAGMA table_info(line_decisions)')}
+    model = sqlite3.connect(':memory:')
+    try:
+        model.executescript(DDL)
+        columns = model.execute('PRAGMA table_info(line_decisions)').fetchall()
+    finally:
+        model.close()
+    return [(name, kind + (' NOT NULL' if notnull else '') + (f' DEFAULT {default}' if default is not None else ''))
+            for _cid, name, kind, notnull, default, _pk in columns if name not in have]
 
 
 def _row(row):
@@ -123,14 +134,13 @@ class LineDecisions:
         self.store, self.clock = store, clock
         with store.db() as db:
             db.executescript(DDL)
-            have = {item[1] for item in db.execute('PRAGMA table_info(line_decisions)')}
-            for name, kind in _ADDED:
-                if name not in have:
-                    try:
-                        db.execute(f'ALTER TABLE line_decisions ADD COLUMN {name} {kind}')
-                    except sqlite3.OperationalError as exc:  # another instance added it first
-                        if 'duplicate column' not in str(exc):
-                            raise
+            for name, definition in _missing_columns(db):
+                try:
+                    db.execute(f'ALTER TABLE line_decisions ADD COLUMN {name} {definition}')
+                except sqlite3.OperationalError:
+                    # Another instance may have added it first; anything else is a real failure.
+                    if name not in {item[1] for item in db.execute('PRAGMA table_info(line_decisions)')}:
+                        raise
 
     def get(self, decision_id):
         with self.store.db() as db:
