@@ -6597,7 +6597,10 @@ def _evidence_detail(name,result):
  if name=='update_check_state':return {key:result[key] for key in ('keys','bytes') if key in result}
  if name=='entrusted_line':
   # #798: which line, its version and state; never the brief's text.
+  # #1767: a today-scope rule save leaves the version alone; its evidence is the day and a count, never the rule text.
+  today=result.get('today_rules') if isinstance(result.get('today_rules'),list) else None
   return {key:result.get(key) for key in ('line_id','version','state','restated','changed','money_rules','receipt','read_back','line_record') if key in result}|(
+   {'today_rules':len(today),'today_rule_day':result.get('day'),'changed':True} if today is not None else {})|(
    {'lines':len(result.get('lines') or [])} if 'lines' in result else {})
  if name=='tell_owner':return {'sent':bool(result.get('sent')),'channel':result.get('channel')}
  if name=='ask_location':return {'requested':bool(result.get('requested')),'channel':result.get('channel'),
