@@ -11,12 +11,19 @@ learned it. The owner's AI judges whether it matters (C16). The run's own link t
 it was told, so the same change is not told again, and an undo before the run (the old value current
 again) is simply no change. A fact the owner deleted is never shown.
 
+#1796: the owner's AI may *declare* what a row or decision rests on (``declare``). A declared link holds the
+exact Memory rows current when it was declared (an ATMS-style label). In a scope with a declared link only the
+declared keys are premises, and the keys the setting-up Work merely carried are ignored; a scope without one
+keeps the carried keys. A declared link of a decision the AI later superseded or invalidated no longer counts.
+
 Nothing here cancels, re-plans or edits a row, its schedule, its owner root or its payment state, and
 recorded effects are not touched. The only writes are ``premise_link`` tool events (keys and Memory ids,
 never values).
 """
 import hashlib
 import json
+import re
+import sqlite3
 
 from . import work_status as ws
 
@@ -32,6 +39,8 @@ MAX_CHANGES, VALUE_CHARS, MAX_PREMISES = 8, 200, 60
 #: given fresh to every run; they are not facts a piece of work was set up on.
 LESSON_PREFIX = 'lesson.'
 OWNER = 'local-owner'
+#: #1796: the declaration that a row or decision rests on no Memory fact.
+NONE = 'none'
 
 
 def _owner_key():
@@ -62,11 +71,85 @@ def _current_ids(db, keys):
         "AND memory_key IN (SELECT value FROM json_each(?)) ORDER BY created", (_owner_key(), json.dumps(list(keys))))}
 
 
-def _write(db, work_id, scope, premises, now, stale=()):
+def _write(db, work_id, scope, premises, now, stale=(), **declared):
     db.execute('INSERT INTO tool_events(job_id,tool,status,detail,created) VALUES (?,?,?,?,?)',
                (work_id, EVENT, 'succeeded', json.dumps({'evidence': {
                    'scope': scope, 'premises': premises,
-                   **({'stale': list(stale)} if stale else {})}}), now))
+                   **({'stale': list(stale)} if stale else {}), **declared}}), now))
+
+
+def resolve(db, names):
+    """#1796: ``(label, unknown)`` for the premises the owner's AI named.
+
+    ``names`` is Memory keys or Memory row ids separated by commas or spaces, or ``none``. ``label`` is
+    ``{key: id of the row current now}``, the exact environment the decision is made under; ``unknown`` the
+    names that hold no current value (lesson keys included: they are the AI's own method, not a premise).
+    Returns ``(None, [])`` when nothing was declared.
+    """
+    text = names.strip() if isinstance(names, str) else ''
+    if not text:
+        return None, []
+    if text.lower() == NONE:
+        return {}, []
+    wanted = list(dict.fromkeys(re.findall(r'[^,\s]+', text)))[:MAX_PREMISES]
+    by_id = {item['id']: item['memory_key'] for item in db.execute(
+        "SELECT id,memory_key FROM memories WHERE owner_key=? AND state='current' "
+        'AND id IN (SELECT value FROM json_each(?))', (_owner_key(), json.dumps(wanted)))}
+    keys = {name: by_id.get(name, name) for name in wanted}
+    current = _current_ids(db, [key for key in keys.values() if not key.startswith(LESSON_PREFIX)])
+    label = {keys[name]: current[keys[name]] for name in wanted if keys[name] in current}
+    return label, [name for name in wanted if keys[name] not in current]
+
+
+def declare(db, scope, work_id, names, now, decision=None):
+    """Inside the caller's transaction: record the declared premises of ``scope``; ``(label, unknown)``.
+
+    Nothing is written when nothing was declared. An empty declaration (``none``) is written: the scope then
+    rests on no Memory fact, so no carried key is told to it.
+    """
+    label, unknown = resolve(db, names)
+    if label is not None and work_id:
+        _write(db, work_id, scope, label, now, declared=True, **({'decision': decision} if decision else {}))
+    return label, unknown
+
+
+def changed_keys(db, label, as_of):
+    """#1796: the keys of ``label`` that no longer hold the same value as Still knew it ``as_of``.
+
+    Point in time (bitemporal read): only Memory rows Still had by ``as_of`` count, so a back-test sees no later
+    knowledge. A restated equal value is no change. A premise the owner forgot is reported by key only, as in the
+    #1785 note (#1797); one whose old row was deleted is never reported. Only keys are returned, never values.
+    """
+    changed = []
+    for key, old_id in (label or {}).items():
+        old = db.execute('SELECT content_digest,state FROM memories WHERE id=? AND owner_key=?', (old_id, _owner_key())).fetchone()
+        if old is None:
+            continue
+        if old['state'] == 'forgotten':  # #1797: the premise is named, its value never shown
+            changed.append(key)
+            continue
+        held = db.execute(
+            "SELECT m.id,m.content_digest FROM memories m WHERE m.owner_key=? AND m.memory_key=? AND m.created<=? "
+            "AND m.state IN ('current','superseded','corrected') AND (m.invalidated_at IS NULL OR m.invalidated_at>?) "
+            'AND NOT EXISTS (SELECT 1 FROM memories n WHERE n.owner_key=m.owner_key AND n.supersedes=m.id '
+            "AND n.created<=? AND n.state<>'retracted') "
+            'ORDER BY m.created DESC,m.id DESC LIMIT 1', (_owner_key(), key, as_of, as_of, as_of)).fetchone()
+        if held is None or (held['id'] != old_id and held['content_digest'] != old['content_digest']):
+            changed.append(key)
+    return changed
+
+
+def _ended_decisions(db, ids):
+    """The decision ids among ``ids`` that no longer stand: superseded or invalidated by the owner's AI
+    (``line_decisions.validity``), or rotated out of the line's records."""
+    if not ids:
+        return set()
+    try:
+        active = {item[0] for item in db.execute("SELECT id FROM line_decisions WHERE validity='active' "
+                                                 'AND id IN (SELECT value FROM json_each(?))', (json.dumps(list(ids)),))}
+    except sqlite3.OperationalError:  # no decision table, or one from before #1796
+        return set()
+    return set(ids) - active
 
 
 def link_setup(db, row, work_id, now):
@@ -104,13 +187,13 @@ def _premises(db, works, scope, job_id):
     A run's link counts only once that run delivered a result: a run that failed, was cancelled or has not
     ended yet may never have reached the owner's AI, so the next run is told again.
     """
-    premises = {}
+    links = []
     for item in db.execute('SELECT e.job_id,e.detail,j.status,j.request_key FROM tool_events e LEFT JOIN jobs j ON j.id=e.job_id '
-                           'WHERE e.tool=? AND e.job_id IN (SELECT value FROM json_each(?)) ORDER BY e.created,e.id',
-                           (EVENT, json.dumps(works))):
+                           'WHERE e.tool=? AND (e.job_id IN (SELECT value FROM json_each(?)) '
+                           # #1796: a declaration names its scope, whichever Work made it (an owner Work deciding on a line).
+                           "OR (json_extract(e.detail,'$.evidence.declared')=1 AND json_extract(e.detail,'$.evidence.scope')=?)) "
+                           'ORDER BY e.created,e.id', (EVENT, json.dumps(works), scope)):
         if item['job_id'] == job_id:
-            continue
-        if prep.preparation_of(item['request_key']) and not ws.has_delivered_result(item['status']):
             continue
         try:
             evidence = json.loads(item['detail']).get('evidence') or {}
@@ -118,8 +201,21 @@ def _premises(db, works, scope, job_id):
             continue
         if evidence.get('scope') != scope or not isinstance(evidence.get('premises'), dict):
             continue
-        for key, memory_id in evidence['premises'].items():
-            premises[key] = memory_id
+        # #1796: a declaration stands even when its run did not deliver; the decision was recorded.
+        if (not evidence.get('declared') and prep.preparation_of(item['request_key'])
+                and not ws.has_delivered_result(item['status'])):
+            continue
+        links.append(evidence)
+    ended = _ended_decisions(db, [link['decision'] for link in links if link.get('declared') and link.get('decision')])
+    declared = [link for link in links if link.get('declared') and link.get('decision') not in ended]
+    keys = {key for link in declared for key in link['premises']} if declared else None
+    premises = {}
+    for link in links:
+        if link.get('declared') and link.get('decision') in ended:
+            continue
+        for key, memory_id in link['premises'].items():
+            if keys is None or key in keys:
+                premises[key] = memory_id
     return premises
 
 

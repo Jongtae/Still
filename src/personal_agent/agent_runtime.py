@@ -214,7 +214,8 @@ SCRUBBED_ARGUMENTS={'schedule_preparation':('goal','title','offer'),
                     # #798: a line's brief is the owner's own words, kept like a preparation goal.
                     'entrusted_line':('title','task','report_promise','rules','rule','open_matters',
                                      'about','claim','expectation','settle_after','check','lessons_applied',
-                                     'decision','outcome','matched','observed_at','unsettleable'),
+                                     'decision','outcome','matched','observed_at','unsettleable',
+                                     'valid_while','review_when'),
                     # Memory queries are model-authored owner text and may
                     # contain a stored credential; scrub every durable call record.
                     'search_memory':'query',
@@ -521,6 +522,9 @@ SCHEDULE_PREPARATION_ARGUMENTS={
   'The id of the entrusted line (entrusted_line) this preparation does the work of (#798): the line you opened for a '
   'continuing responsibility, or an existing one when the owner starts the same work again; continue it instead of opening '
   'another. A replacement keeps its line by itself. After you read a line in this Work, say here whether the preparation continues it (its id) or is separate work (none).'),
+ # #1796: generic; names no task, site or category.
+ 'premises':('Optional, outside a line: the saved memory keys (or ids) this work rests on, comma-separated, or none. '
+             'When given, only these are checked, and a run is told once when one changed. On a line, use entrusted_line decide.'),
  'resume_line':('Daily plan only: offer resuming an owner line for today. Name the line, use a one-off prepare, '
   'and give an offer of one or two lines. After the owner accepts, the resumed run can schedule follow-up work '
   'on the same line within today’s window.'),
@@ -577,6 +581,15 @@ ENTRUSTED_LINE_ARGUMENTS={
  'settle_after':'Required for decide: a future time to check the outcome, as epoch seconds or ISO 8601 (UTC by default).',
  'check':'For decide, an optional note about how to check the outcome.',
  'lessons_applied':'For decide, optional current lesson refs or IDs, separated by spaces or commas.',
+ # #1796: generic; names no task, site or category.
+ 'premises':('For decide: the saved memory keys (or ids) this decision rests on, comma-separated, or none. Only these are '
+             'checked: when one changes, later runs list the decision to review.'),
+ 'valid_while':'For decide, optional: in your words, what must stay true for the decision to hold.',
+ 'review_when':'For decide, optional: what should make you look at the decision again.',
+ 'supersedes':('For decide: the ID of an active decision of this line this one replaces, also to confirm a stale one '
+               'still holds; it keeps resting on the same premises unless you name others. With supersedes or invalidates, '
+               'expectation and settle_after may be left out.'),
+ 'invalidates':'For decide: the ID of an active decision of this line shown wrong.',
  'decision':('Required for settle: the ID of a due, still pending decision of this line (from decide or the brief). '
              'A decision is closed once settled; do not send its ID again.'),
  'receipt':'For read_back, the sent connector or browser change’s receipt number as a string.',
@@ -751,7 +764,7 @@ DEFINITIONS=[
  schema('calendar_query','List the owner\'s calendar events between two RFC3339 timestamps that both carry an explicit UTC offset, from every calendar the owner shows in Google Calendar; each event names its calendar. Use this to answer what is scheduled. Read-only: to create, change or delete an event, use api_request with the google-calendar slot (Google Calendar API v3).',{'start':STRING,'end':STRING,'timezone':STRING},['start','end','timezone']),
  schema('weather',WEATHER_DESCRIPTION,{'city':STRING,'country':STRING,'location_ref':STRING}),
  schema('propose_current_state',PROPOSE_CURRENT_STATE_DESCRIPTION,described({'predicate':{'type':'string','enum':['current_place','work_mode','availability_hint']},'value':STRING,'place_ref':STRING,'source':STRING,'until':STRING,'supersedes':STRING},PROPOSE_CURRENT_STATE_ARGUMENTS),['predicate']),
- schema('schedule_preparation',SCHEDULE_PREPARATION_DESCRIPTION,described({'kind':{'type':'string','enum':['reminder','prepare']},'goal':STRING,'due':STRING,'timezone':STRING,'recurrence':{'type':'string','enum':['daily','weekdays','weekly']},'rrule':STRING,'every_minutes':STRING,'until':STRING,'max_runs':STRING,'report_every_minutes':STRING,'report_times':STRING,'delivery':{'type':'string','enum':['send','keep','when_needed']},'every_result':{'type':'boolean'},'title':STRING,'offer':STRING,'replaces':STRING,'line':STRING,'resume_line':{'type':'boolean'},'check':STRING},SCHEDULE_PREPARATION_ARGUMENTS),['kind','goal','due']),
+ schema('schedule_preparation',SCHEDULE_PREPARATION_DESCRIPTION,described({'kind':{'type':'string','enum':['reminder','prepare']},'goal':STRING,'due':STRING,'timezone':STRING,'recurrence':{'type':'string','enum':['daily','weekdays','weekly']},'rrule':STRING,'every_minutes':STRING,'until':STRING,'max_runs':STRING,'report_every_minutes':STRING,'report_times':STRING,'delivery':{'type':'string','enum':['send','keep','when_needed']},'every_result':{'type':'boolean'},'title':STRING,'offer':STRING,'replaces':STRING,'line':STRING,'resume_line':{'type':'boolean'},'check':STRING,'premises':STRING},SCHEDULE_PREPARATION_ARGUMENTS),['kind','goal','due']),
  schema('update_check_state',
         'Patch CHECKSTATEFILE for the next check in this Work’s preparation or piece tree. When the run fact '
         'lists exactly one check, leave preparation_id and check_digest out and that check is used; with several, '
@@ -771,7 +784,8 @@ DEFINITIONS=[
         'report_promise':STRING,'rules':STRING,'rule':STRING,'rule_scope':{'type':'string','enum':['today','standing']},
         'drop_rule':STRING,'open_matters':STRING,'expected_version':STRING,'version':STRING,'account_every_days':STRING,
         'about':STRING,'claim':STRING,'expectation':STRING,'settle_after':STRING,'check':STRING,
-        'lessons_applied':STRING,'decision':STRING,'receipt':STRING,'outcome':STRING,'matched':{'type':'string','enum':['yes','no','unclear']},
+        'lessons_applied':STRING,'premises':STRING,'valid_while':STRING,'review_when':STRING,'supersedes':STRING,
+        'invalidates':STRING,'decision':STRING,'receipt':STRING,'outcome':STRING,'matched':{'type':'string','enum':['yes','no','unclear']},
         'observed_at':STRING,'unsettleable':STRING,'lessons':STRING,'rehearsal':{'type':'boolean'}},ENTRUSTED_LINE_ARGUMENTS),['action']),
  schema('tell_owner',TELL_OWNER_DESCRIPTION,{'text':STRING},['text']),
  schema('ask_location',ASK_LOCATION_DESCRIPTION,described({'reason':STRING,'button_label':STRING,'mode':{'type':'string','enum':['ask','with_answer']}},ASK_LOCATION_ARGUMENTS),['reason']),

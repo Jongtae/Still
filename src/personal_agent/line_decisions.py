@@ -6,19 +6,35 @@ and checks their citations. Lesson content and undo remain in canonical Memory.
 #1696: a decision row is the basis of the orders its Work sent. The link is the
 Work id: ``line_decisions.work_id`` equals the ``work_id`` in the evidence of that
 Work's ``api_dispatch`` events; there is no separate order field.
+
+#1796: a decision may declare what it rests on (``premises``: exact Memory rows, an ATMS-style label), when it
+holds (``valid_while``) and when to look at it again (``review_when``). Its validity is a separate axis from its
+settlement: ``active``; ``stale``, computed when a declared premise no longer holds (never stored, so an undo
+restores ``active``); ``superseded`` or ``invalidated``, stored only by a later ``decide`` of the owner's AI that
+cites it (ADR status rule). Still never sets those on its own, and no validity state touches a row, a schedule,
+an owner root, an approval, payment state or an effect.
 """
 
 import json
 import math
 import re
+import sqlite3
 import uuid
 from datetime import datetime, timezone
 
 from . import owner_model as om
+from . import premise_changes
 from .entrusted_lines import LineRefusal, excerpt
 from .messages import msg
 
 PENDING, SETTLED, UNSETTLEABLE = 'pending', 'settled', 'unsettleable'
+#: #1796: a decision with no expectation to settle (it only cites an earlier one).
+RECORDED = 'recorded'
+#: #1796: validity, separate from settlement. ``STALE`` is computed, never stored.
+ACTIVE, STALE, INVALIDATED, SUPERSEDED = 'active', 'stale', 'invalidated', 'superseded'
+CITES = (('supersedes', SUPERSEDED), ('invalidates', INVALIDATED))
+VALIDITY_CHARS = 300
+RECALL_STALE, STALE_KEYS = 5, 5
 MATCHED = ('yes', 'no', 'unclear')
 MAX_RUN_DECISIONS = 10
 MAX_LINE_DECISIONS = 100
@@ -37,7 +53,9 @@ CREATE TABLE IF NOT EXISTS line_decisions(
   made_at REAL NOT NULL, subject TEXT NOT NULL, claim TEXT NOT NULL, expectation TEXT NOT NULL,
   settle_after REAL NOT NULL, check_plan TEXT NOT NULL, lessons_applied TEXT NOT NULL,
   state TEXT NOT NULL, outcome TEXT, matched TEXT, resolved_at REAL, settled_at REAL,
-  settle_work_id TEXT, reason TEXT, attempts INTEGER NOT NULL DEFAULT 0);
+  settle_work_id TEXT, reason TEXT, attempts INTEGER NOT NULL DEFAULT 0,
+  premises TEXT, valid_while TEXT, review_when TEXT, validity TEXT NOT NULL DEFAULT 'active',
+  validity_by TEXT, validity_at REAL);
 CREATE INDEX IF NOT EXISTS line_decisions_state ON line_decisions(line_id, state, made_at);
 CREATE TABLE IF NOT EXISTS lesson_strength(
   lesson_key TEXT PRIMARY KEY, strength INTEGER NOT NULL, line_id TEXT NOT NULL,
@@ -87,8 +105,28 @@ def _timestamp(value, field):
     return stamp
 
 
+def _missing_columns(db):
+    """``(name, definition)`` of the DDL's ``line_decisions`` columns a store made before them lacks (#1796).
+
+    The DDL is the one source: it is read back from an in-memory database, so a new column needs no second list.
+    """
+    have = {item[1] for item in db.execute('PRAGMA table_info(line_decisions)')}
+    model = sqlite3.connect(':memory:')
+    try:
+        model.executescript(DDL)
+        columns = model.execute('PRAGMA table_info(line_decisions)').fetchall()
+    finally:
+        model.close()
+    return [(name, kind + (' NOT NULL' if notnull else '') + (f' DEFAULT {default}' if default is not None else ''))
+            for _cid, name, kind, notnull, default, _pk in columns if name not in have]
+
+
 def _row(row):
-    return {**row, 'lessons_applied': json.loads(row['lessons_applied'])} if row else None
+    if not row:
+        return None
+    premises = row['premises'] if 'premises' in row.keys() else None
+    return {**row, 'lessons_applied': json.loads(row['lessons_applied']),
+            'premises': json.loads(premises) if premises is not None else None}
 
 
 class LineDecisions:
@@ -96,6 +134,13 @@ class LineDecisions:
         self.store, self.clock = store, clock
         with store.db() as db:
             db.executescript(DDL)
+            for name, definition in _missing_columns(db):
+                try:
+                    db.execute(f'ALTER TABLE line_decisions ADD COLUMN {name} {definition}')
+                except sqlite3.OperationalError:
+                    # Another instance may have added it first; anything else is a real failure.
+                    if name not in {item[1] for item in db.execute('PRAGMA table_info(line_decisions)')}:
+                        raise
 
     def get(self, decision_id):
         with self.store.db() as db:
@@ -121,18 +166,49 @@ class LineDecisions:
         db.execute('INSERT INTO tool_events(job_id,tool,status,detail,created) VALUES (?,?,?,?,?)',
                    (work_id, tool, 'succeeded', json.dumps({'evidence': evidence}), now))
 
+    def validity(self, decision_id, as_of):
+        """#1796: ``{'state'}`` of one decision ``as_of``; a stale one names its ``changed`` keys, an ended one ``by``."""
+        with self.store.db() as db:
+            row = _row(db.execute('SELECT * FROM line_decisions WHERE id=?', (decision_id,)).fetchone())
+            if row is None:
+                return None
+            return self._validity(db, row, as_of)
+
+    @staticmethod
+    def _validity(db, row, as_of):
+        ended = row['validity'] != ACTIVE and row['validity_at'] is not None and row['validity_at'] <= as_of
+        if ended:
+            return {'state': row['validity'], 'by': row['validity_by']}
+        changed = premise_changes.changed_keys(db, row['premises'], as_of)
+        return {'state': STALE, 'changed': changed} if changed else {'state': ACTIVE}
+
+    @staticmethod
+    def _cited(db, line_id, args, redact):
+        """``[(id, validity)]`` the call cites; each an active decision of this line, never the same id twice."""
+        cited = [(_text(args.get(name)), state) for name, state in CITES if _text(args.get(name))]
+        ids = [ref for ref, _state in cited]
+        for ref in ids:
+            row = db.execute('SELECT validity FROM line_decisions WHERE id=? AND line_id=?', (ref, line_id)).fetchone()
+            if row is None or row['validity'] != ACTIVE or ids.count(ref) > 1:
+                raise _refusal('line_decision_cited', 'line_decision_cited', sent=excerpt(redact(', '.join(ids)), 120))
+        return cited
+
     def decide(self, line_id, work_id, args, redact):
-        subject, claim, expectation, check = (
+        subject, claim, expectation, check, valid_while, review_when = (
             redact(_text(args.get(field)))[:limit] for field, limit in (
                 ('about', SUBJECT_CHARS), ('claim', CLAIM_CHARS),
-                ('expectation', EXPECTATION_CHARS), ('check', CHECK_CHARS)))
+                ('expectation', EXPECTATION_CHARS), ('check', CHECK_CHARS),
+                ('valid_while', VALIDITY_CHARS), ('review_when', VALIDITY_CHARS)))
         # #1384: ``about`` is only a short label, so a call without one takes the start of its claim.
         defaulted = not subject and bool(claim)
         if defaulted:
             subject = excerpt(claim, SUBJECT_CHARS)
-        _required('decide', (('claim', claim), ('expectation', expectation),
-                             ('settle_after', _text(args.get('settle_after')))))
-        settle_after = _timestamp(args.get('settle_after'), 'settle_after')
+        # #1796: a decision that only cites an earlier one (it was wrong, or still holds) may have nothing to settle.
+        citing = any(_text(args.get(name)) for name, _state in CITES)
+        recorded = citing and not expectation and not _text(args.get('settle_after'))
+        _required('decide', (('claim', claim),) if recorded else (
+            ('claim', claim), ('expectation', expectation), ('settle_after', _text(args.get('settle_after')))))
+        settle_after = None if recorded else _timestamp(args.get('settle_after'), 'settle_after')
 
         refs = re.findall(r'[^,\s]+', _text(args.get('lessons_applied')))
         lessons = om.WorkingLessons(self.store, self.clock) if refs else None
@@ -141,7 +217,7 @@ class LineDecisions:
             db.execute('BEGIN IMMEDIATE')
             self.store.require_read_checkpoint_writer(db)
             now = self.clock()
-            if settle_after <= now:
+            if settle_after is not None and settle_after <= now:
                 raise _invalid('decision_settle_after_past', now=_iso(now))
             # The Evidence survives row rotation, so the Work's budget does too.
             count = db.execute("SELECT COUNT(*) FROM tool_events WHERE job_id=? AND tool='line_decision'",
@@ -151,11 +227,26 @@ class LineDecisions:
             by_ref = {lesson[key]: lesson['id'] for lesson in lessons.current(db)
                       for key in ('ref', 'key', 'id')} if lessons else {}
             applied = list(dict.fromkeys(by_ref[ref] for ref in refs if ref in by_ref))
+            cited = self._cited(db, line_id, args, redact)
+            names = args.get('premises')
+            if not _text(names):
+                # A decision that replaces one keeps resting on what it rested on, re-linked to the current values.
+                carried = [key for ref, validity in cited if validity == SUPERSEDED
+                           for key in json.loads(db.execute('SELECT premises FROM line_decisions WHERE id=?',
+                                                            (ref,)).fetchone()['premises'] or 'null') or {}]
+                names = ', '.join(dict.fromkeys(carried)) if carried else names
+            label, unknown = premise_changes.declare(db, 'line:' + line_id, work_id, names, now,
+                                                     decision=decision)
+            state = RECORDED if recorded else PENDING
             db.execute(
                 'INSERT INTO line_decisions(id,line_id,work_id,made_at,subject,claim,expectation,settle_after,'
-                'check_plan,lessons_applied,state) VALUES (?,?,?,?,?,?,?,?,?,?,?)',
-                (decision, line_id, work_id, now, subject, claim, expectation, settle_after,
-                 check, json.dumps(applied), PENDING))
+                'check_plan,lessons_applied,state,premises,valid_while,review_when) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
+                (decision, line_id, work_id, now, subject, claim, expectation, now if recorded else settle_after,
+                 check, json.dumps(applied), state, None if label is None else json.dumps(label),
+                 valid_while or None, review_when or None))
+            for ref, validity in cited:
+                db.execute("UPDATE line_decisions SET validity=?,validity_by=?,validity_at=? WHERE id=? AND validity='active'",
+                           (validity, decision, now, ref))
             # #1618: only a decision still waiting for its check time is kept out of rotation. An
             # overdue one rotates by age like a closed one; keeping every pending row let the
             # unsettled ones fill the line and push out the settled outcomes learning cites.
@@ -172,8 +263,10 @@ class LineDecisions:
                 db.execute(f'DELETE FROM line_decisions WHERE id IN (SELECT id {rotatable} ORDER BY made_at,rowid LIMIT ?)',
                            (line_id, PENDING, now, excess - MAX_LINE_DECISIONS))
             self._record(db, work_id, 'line_decision', now, line_id=line_id,
-                         decision=decision, lessons_applied=applied)
-        return {'decision': decision, 'state': PENDING,
+                         decision=decision, lessons_applied=applied,
+                         **{name: ref for (ref, validity) in cited for name, state in CITES if state == validity})
+        return {'decision': decision, 'state': state,
+                **({'premises_unknown': unknown} if unknown else {}),
                 **({'note': msg('lines.decide_about_defaulted', about=subject)} if defaulted else {})}
 
     @staticmethod
@@ -364,6 +457,22 @@ class LineDecisions:
                 (line_id, SETTLED, as_of, as_of, RECALL_SETTLED)).fetchall()
             has_records = pending or settled or db.execute(
                 'SELECT 1 FROM line_decisions WHERE line_id=? AND made_at<=? LIMIT 1', (line_id, as_of)).fetchone()
+            # #1796: active decisions whose declared premise no longer holds, newest first; shown on every run
+            # until the owner's AI supersedes or invalidates them. Information only: nothing is blocked.
+            stale = []
+            # Only decisions still open (pending, or a recorded review): a settled one is done.
+            for row in db.execute('SELECT * FROM line_decisions WHERE line_id=? AND made_at<=? AND premises IS NOT NULL '
+                                  'AND state IN (?,?) '
+                                  "AND (validity='active' OR validity_at>?) ORDER BY made_at DESC,rowid DESC",
+                                  (line_id, as_of, PENDING, RECORDED, as_of)):
+                found = self._validity(db, _row(row), as_of)
+                if found['state'] == STALE:
+                    keys = found['changed']
+                    stale.append(msg('lines.decisions_stale', decision=row['id'], about=row['subject'],
+                                     keys=', '.join(keys[:STALE_KEYS]) + (f' (+{len(keys) - STALE_KEYS})'
+                                                                          if len(keys) > STALE_KEYS else '')))
+                    if len(stale) >= RECALL_STALE:
+                        break
             strengths = {row['lesson_key']: row for row in db.execute(
                 'SELECT * FROM lesson_strength WHERE updated<=? ORDER BY strength DESC,updated DESC,lesson_key',
                 (as_of,))}
@@ -393,6 +502,8 @@ class LineDecisions:
             remaining -= len(waiting_text) + 1
         groups = ([msg('lines.decisions_due', **row, made=_iso(row['made_at']),
                        due=_iso(row['settle_after'], math.ceil)) for row in due[:RECALL_DUE]],
+                  # #1796: after the due ones, so a review never pushes a due decision out of the run input.
+                  stale,
                   [msg('lines.decisions_settled', **row) for row in settled],
                   own + cross[:RECALL_CROSS])
         for index, items in enumerate(groups):

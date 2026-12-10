@@ -616,6 +616,8 @@ class PreparationsService:
                                                  reconcile=bool(service.owner_typed_work(job) and not planning and not alongside))
                     # #574: another Work's identical proposal is this one; the owner's own Work accepts it.
                     already=bool(row.get('already_proposed'))
+                    # #1796: what this work rests on, as the owner's AI declared it; replaces the carried keys.
+                    unknown=self.declare_premises(db,row,job['id'],args.get('premises'),now)
                     if already and accepted:
                         row=service.preparations.accept(row['id'],accepted_by,accepted_from=accepted_from,db=db,
                                                         replaces=replaces,standing_end=standing_end,root_id=root)
@@ -658,6 +660,7 @@ class PreparationsService:
                     'due':prep.iso(row['due_at'],row['timezone']),'due_local':when,'now_local':prep.local_text(now,row['timezone']),
                     'recurrence':row['recurrence'] or 'none','delivery':service.preparation_delivery(row),
                     'accepted_by':row['accepted_by'],'accepted_from':row.get('accepted_from'),'next_step':next_step}
+            if unknown:result['premises_unknown']=unknown
             if scheduled and not planning and service.row_standing_refusal(row):
                 # #1480: told when it is set up, so the owner learns in this reply that its runs cannot pay.
                 result['payment']=msg('preparations.payment_not_entrusted',standing=msg(service.row_payment_standing(row)))
@@ -1736,6 +1739,22 @@ class PreparationsService:
         rows.append({'role':'user','content':content,'job_id':job['id'],'channel':job.get('channel'),'qualifier':None,
                      'request_key':job.get('request_key'),'created':job.get('created')})
         return rows
+
+    def declare_premises(self, db, row, work_id, names, now):
+        """#1796: record what a row outside a line rests on, as the owner's AI named it; the names that hold no value.
+
+        Inside ``db``'s transaction when there is one, else in its own.
+        """
+        # A line is one scope for all its pieces; what it rests on is declared by its decisions (``decide``),
+        # so one piece cannot narrow or silence the whole line.
+        if not isinstance(names,str) or not names.strip() or row.get('line_id'):return []
+        scope=premise_changes.scope_of(row)
+        if db is not None:return premise_changes.declare(db,scope,work_id,names,now)[1]
+        store=self.service.store
+        with store.db() as own:
+            own.execute('BEGIN IMMEDIATE')
+            store.require_read_checkpoint_writer(own)
+            return premise_changes.declare(own,scope,work_id,names,now)[1]
 
     def premise_note(self, job, row):
         """#1785: the facts this row or line was set up with that changed since, told once to its next run.
