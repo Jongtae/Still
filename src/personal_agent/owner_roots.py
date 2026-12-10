@@ -27,6 +27,19 @@ EFFECT_KINDS = ('api_request', 'connector_call', 'code_run', 'self_set_write', '
 ROOT_DUPLICATE_SECONDS = 15 * 60
 MAX_STANDING = 20
 NOTE_MAX_CHARS = 200
+#: #1793: how an effect claim names an authority that is not an owner root.  The owner's own typed Work acts
+#: with the owner's own standing; a per-action approval authorizes exactly one action.  Neither is a root that
+#: work under another root may compensate under (docs/design/effect-compensation-1787.en.md, §1).
+OWNER_TYPED_PREFIX, APPROVAL_PREFIX = 'owner-typed:', 'approval:'
+#: #1793: why a call that names the effect it compensates (``compensates``) was not sent.
+COMPENSATION_TARGET_UNKNOWN = 'compensation_target_unknown'
+COMPENSATION_TARGET_NOT_APPLIED = 'compensation_target_not_applied'
+COMPENSATION_NOT_CONTRACTION = 'compensation_not_contraction'
+COMPENSATION_EXISTS = 'compensation_exists'
+COMPENSATION_OUTSIDE_ROOT = 'compensation_outside_root'
+#: The reason ``compensation_refusal`` gives when the run's own root covers the call but the original was not
+#: placed under it (design §2 rule 6): the call may go unlinked, judged as an order under the run's root.
+OTHER_ROOT = 'other_root'
 
 TABLE_SQL = '''
 CREATE TABLE IF NOT EXISTS owner_roots(id TEXT PRIMARY KEY, kind TEXT NOT NULL, via TEXT NOT NULL,
@@ -188,6 +201,31 @@ def refusal(root, now, kind, capability=None, amount=None):
             not checkable_amount(amount) or amount > root['amount_limit']):
         return 'amount_outside_root'
     return None
+
+
+def same_root(acting, placed):
+    """#1793: whether an effect recorded under ``placed`` was placed under the owner root ``acting`` (an id).
+
+    Only an owner root id matches, exactly.  An owner-typed Work's or a per-action approval's record, or an
+    effect with no root recorded (one from before #1793), is never "under the same root".
+    """
+    return (isinstance(acting, str) and isinstance(placed, str) and bool(acting) and acting == placed
+            and not placed.startswith((OWNER_TYPED_PREFIX, APPROVAL_PREFIX)))
+
+
+def compensation_refusal(root, placed, now, kind, capability=None, amount=None):
+    """#1793: why a run acting under ``root`` may not compensate an effect placed under ``placed``, or None.
+
+    Attenuation, no new authority (design §2, rules 1, 5 and 6): the run's own root must stand and cover the
+    compensation exactly as it would an order (``refusal``), and the original must have been placed under
+    that same root.  A run with no standing root (``root`` None) compensates nothing through a link.
+    """
+    if root is None:
+        return 'root_ended'
+    code = refusal(root, now, kind, capability, amount)
+    if code:
+        return code
+    return None if same_root(root.get('id'), placed) else OTHER_ROOT
 
 
 def _insert(db, now, **fields):

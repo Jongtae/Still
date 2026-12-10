@@ -5636,6 +5636,8 @@ class AgentService:
             def request(self,binding,description):return service._request_browser_step(job,binding,description)
             def unattended(self):return service.unattended_work(job)
             def payment_autonomy_notice(self,ticket):return service._deliver_payment_autonomy_notice(job,ticket)
+            # #1793: the authority an effect acts under, recorded on its claim and checked for a linked compensation.
+            def effect_root(self,binding,**kwargs):return service.payment_authority.effect_root(job,binding,**kwargs)
             def payment_autonomy_release(self,authorization):return service._release_payment_autonomy(job,authorization)
             def api_effect_current(self):return not service.work_stopped(job['id'])
             # #709: a login page during this Work asks the owner in-flow.

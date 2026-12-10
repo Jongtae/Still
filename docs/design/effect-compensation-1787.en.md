@@ -363,3 +363,53 @@ or are reviewed normally if they change no authority.
 3. With payment autonomy off, should an exposure-reducing compensation that moves no money (cancelling an unfilled
    order, voiding before capture) still ask per action? The default here is yes, because a cancel is irreversible
    (C17 case 2); changing it is a constitution-level decision.
+
+## Owner decisions (2026-12-10)
+
+The owner answered the three open questions in [#1793](https://github.com/Jongtae/Still/issues/1793), which
+implements this note:
+
+1. **No compensation field on roots.** A root carries no `compensation: none | own-effects` field. The command's
+   own words decide what a root covers, as for any action.
+2. **Reconcile an unknown original first.** There is no "cancel if present" against an unknown original. A link to an
+   original whose outcome is unknown is refused (`compensation_target_unknown`) until a status read settles it.
+3. **Per-action approval for a cancel that moves no money.** With payment autonomy off, a compensation that moves no
+   money (an unfilled order, a void before capture) still needs per-action owner approval, as an irreversible
+   external effect (C17 case 2). This is unchanged from today: on a connection marked as moving money, every
+   change, a cancel included, is a payment and is asked per action while autonomy is off; a compensation on any
+   other connection is asked exactly when its original was (§2 rule 7).
+
+Implementation notes for the first slice (#1793):
+
+- The link is implemented for `api_request` calls, which hold `api_dispatch` claims. Every API claim records
+  `root` (an owner root id, `owner-typed:<Work>`, `approval:<keyed step digest>`, or none) and its checkable
+  `amount`. A `code_run` claim records a root only when the payment gate named one. A browser step or connector
+  call that compensates is sent unlinked, as today.
+- Refusals use five codes. Besides the three named above (`compensation_target_unknown`, `compensation_not_contraction`,
+  `compensation_exists`), an original that was refused, reconciled not applied, or read back as not in effect is
+  `compensation_target_not_applied` (design §3: "if it was not applied, there is nothing to compensate"). A run whose own
+  root does not stand, does not cover the call, or is not the root the original was placed under (rules 1, 5 and 6) is
+  `compensation_outside_root`, with the reason (`root_ended`, an `owner_roots.refusal` code, or `other_root`).
+- A link needs the original to have been sent through the same connection registration (slot revision and
+  registration id, as reconciliation requires); a slot saved again never reverses the old registration's change.
+- A `verified` link means the compensation's own request carries the original's `request_ref` (the
+  Idempotency-Key Still sent with it, for example as a client order reference). Values the provider returned are
+  not used: without naming fields, a returned order id cannot be told apart from shared metadata (a date, a venue
+  code, an echoed label), so they never verify a link. A cancel by the provider's order id alone is `declared`.
+- "Compensated" needs a confirmed effect, not an HTTP answer. Either a linked compensation was sent and answered and
+  a status read of the original, with a snapshot no older than that compensation's dispatch, reads it back as not
+  in effect, or a `verified` compensation is confirmed applied by a status read (all of the original's amount,
+  where amounts are checkable). A compensation that was only answered is shown as `compensation-sent`. An original that a status read
+  finds never took effect, with no compensation sent, keeps that outcome and is not shown as compensated.
+- A per-action approval of a linked call is bound to that link: the same request with another link, or with none,
+  needs its own approval.
+- A compensation that a later status read reads back as not in effect counts as failed: the original shows as in
+  effect, and a new linked compensation may be sent.
+- A Work that may link a compensation to another Work's unknown claim (the owner's typed Work, or a run under the
+  root the claim was placed under) may also settle that claim with a status read, or record a later read-back once
+  it was sent, under the same reference, slot and host checks as for its own claims. A receipt already reconciled
+  as applied may still take a read-back; its resolution and replay hold stay as they are.
+- Condition-check runs record no root on a non-payment claim and cannot link a compensation yet (refused, so
+  they fail closed); they may still send the cancel unlinked.
+- The derived state (`api_requests.compensation_view`) is shown in the Work's information-use record. It is
+  never written on the original.
