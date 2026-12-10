@@ -203,6 +203,12 @@ class AContraction(Base):
             last = db.execute("SELECT detail FROM tool_events WHERE tool='api_dispatch' ORDER BY id DESC").fetchone()
         self.assertNotIn('compensates', json.loads(last['detail'])['evidence'])
 
+    def test_a_slot_saved_again_never_reverses_the_old_registrations_change(self):
+        """Codex P1 on #1794: another account's credentials under the same slot name and host."""
+        receipt, data = self.place()
+        save_slot(self.store, 'broker', [HOST], 'fk_' + 'f' * 32)
+        self.assertEqual(self.refused(cancel(data['order_id'], receipt)), 'compensation_not_contraction')
+
     def test_a_compensation_of_a_compensation_is_not_a_contraction(self):
         receipt, data = self.place()
         self.api().call(cancel(data['order_id'], receipt))

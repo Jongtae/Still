@@ -118,7 +118,7 @@ COMPENSATION_TEXT = {
                                     '적용되지 않았으면 되돌릴 것이 없습니다.'),
     'compensation_target_not_applied': ('원래 요청(영수증 {receipt})은 적용되지 않은 것으로 기록돼 있어 되돌릴 것이 없습니다. '
                                         '보내지 않았습니다.'),
-    'compensation_not_contraction': ('되돌리기는 원래 요청(영수증 {receipt})과 같은 연결·호스트·효과여야 하고, 금액은 이미 보낸 '
+    'compensation_not_contraction': ('되돌리기는 원래 요청(영수증 {receipt})과 같은 연결(같은 등록)·호스트·효과여야 하고, 금액은 이미 보낸 '
                                      '되돌리기와 합쳐 원래 금액을 넘을 수 없습니다. 보내지 않았습니다. 새로운 주문이나 변경이면 '
                                      'compensates 없이 보내세요. 그러면 일반 요청으로 판단됩니다.'),
     'compensation_exists': ('원래 요청(영수증 {receipt})에는 이미 보냈거나 결과를 모르는 되돌리기가 있어 다시 보내지 않았습니다. '
@@ -1372,6 +1372,9 @@ class ApiRequests:
         base, amount = original.get('amount'), compensation['amount']
         if (original.get('compensates') is not None or original.get('kind') != 'api-slot'
                 or original.get('identity') != slot['name'] or original.get('host') != compensation['host']
+                # Codex P1 on #1794: the same registration, as reconciliation requires; a slot saved again
+                # (another account's credentials on the same host) never reverses the old account's change.
+                or not dispatch_slot_matches(slot, original)
                 or original.get('effect') != compensation['effect']
                 or roots.checkable_amount(base) and roots.checkable_amount(amount) and amount > base):
             refuse(roots.COMPENSATION_NOT_CONTRACTION)

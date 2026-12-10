@@ -390,6 +390,8 @@ Implementation notes for the first slice (#1793):
   `compensation_target_not_applied` (design §3: "if it was not applied, there is nothing to compensate"). A run whose own
   root does not stand, does not cover the call, or is not the root the original was placed under (rules 1, 5 and 6) is
   `compensation_outside_root`, with the reason (`root_ended`, an `owner_roots.refusal` code, or `other_root`).
+- A link needs the original to have been sent through the same connection registration (slot revision and
+  registration id, as reconciliation requires); a slot saved again never reverses the old registration's change.
 - A `verified` link compares the compensation's request with the original's `request_ref`, or with keyed digests
   of the values the provider returned for the original that its own request did not carry and that are not the
   slot's bound account. A value the provider also returned for another change on the same slot (a date, a venue
