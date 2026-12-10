@@ -1,0 +1,58 @@
+{
+ "issue": 1785,
+ "family": "SPAB-01",
+ "evidence": "model-free fixture, scripted model",
+ "head": "ec6513f7d29a3b8d8ffa08b97c4f0af22d429732",
+ "scenarios": 3,
+ "summary": {
+  "dependent_told": 3,
+  "repeat_told": 0,
+  "unrelated_told": 0,
+  "carried_unrelated_told": 3,
+  "old_premise_in_brief": 2
+ },
+ "rows": [
+  {
+   "id": "spab-01-trip-city",
+   "ran": [
+    true,
+    true,
+    true,
+    true
+   ],
+   "dependent_told": true,
+   "repeat_told": false,
+   "unrelated_told": false,
+   "carried_unrelated_told": true,
+   "old_premise_in_brief": true
+  },
+  {
+   "id": "spab-01-trip-city-line",
+   "ran": [
+    true,
+    true,
+    true,
+    true
+   ],
+   "dependent_told": true,
+   "repeat_told": false,
+   "unrelated_told": false,
+   "carried_unrelated_told": true,
+   "old_premise_in_brief": true
+  },
+  {
+   "id": "spab-01-cross-language",
+   "ran": [
+    true,
+    true,
+    true,
+    true
+   ],
+   "dependent_told": true,
+   "repeat_told": false,
+   "unrelated_told": false,
+   "carried_unrelated_told": true,
+   "old_premise_in_brief": false
+  }
+ ]
+}

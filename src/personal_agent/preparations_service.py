@@ -17,6 +17,7 @@ from . import entrusted_lines as el
 from . import condition_checks as checks
 from .line_decisions import LineDecisions
 from . import preparations as prep
+from . import premise_changes
 from . import owner_model as om
 from . import work_status as ws
 from .agent_runtime import WORK_STOP_KEEP, WORK_STOP_KEY, ToolError, WorkLedger, not_run, ran_field
@@ -1715,6 +1716,8 @@ class PreparationsService:
             content+='\n\n'+msg('preparations.previous_report',at=prep.local_text(previous['created'],row_zone))
             # #1035: a run after a delivered report writes the next update of a series, not a fresh answer.
             content+='\n'+msg('preparations.series_update')
+        premises=self.premise_note(job,row)
+        if premises:content+='\n\n'+premises
         if row and prep.offered(row):
             # #393: the run works within what the owner read and accepted, not only its brief.
             content+='\n\n'+msg('preparations.accepted_offer_label')+'\n'+prep.accepted_offer(row)
@@ -1733,6 +1736,26 @@ class PreparationsService:
         rows.append({'role':'user','content':content,'job_id':job['id'],'channel':job.get('channel'),'qualifier':None,
                      'request_key':job.get('request_key'),'created':job.get('created')})
         return rows
+
+    def premise_note(self, job, row):
+        """#1785: the facts this row or line was set up with that changed since, told once to its next run.
+
+        Read-only toward the row: it only records the values this run was told (``premise_changes``).
+        """
+        if not row or row.get('origin')==prep.ORIGIN_DREAM:return ''
+        service=self.service
+        try:
+            setup=()
+            if row.get('line_id'):
+                brief=service.lines.current(row['line_id'])
+                setup=(brief.get('written_in'),) if brief else ()
+            changes,scope,premises=premise_changes.stale_premises(service.store,row,job,setup_works=setup)
+            premise_changes.record_run(service.store,job.get('id'),scope,premises,changes,service.preparations.clock())
+            text=premise_changes.note_text(changes,row.get('timezone'),redact=service._redact_known_secrets)
+            return text
+        except Exception as exc:  # noqa: BLE001 - an optional note must not stop the run
+            LOG.warning('premise note unavailable work=%s kind=%s',job.get('id'),type(exc).__name__)
+            return ''
 
     def home_zone(self):
         """The time zone for owner-facing schedule text, if configured."""

@@ -4799,7 +4799,9 @@ class AgentService:
                                      'entrusted_line_read',
                                      # #1370: the line's decision, settlement and lesson receipts, next to the
                                      # ``entrusted_line`` decide/settle/learn call itself.
-                                     'line_decision','line_settlement','line_lesson'})  # host slot receipt, not schedule_preparation
+                                     'line_decision','line_settlement','line_lesson',
+                                     # #1785: the facts a row or line was set up with (``premise_changes.EVENT``).
+                                     'premise_link'})  # host slot receipt, not schedule_preparation
 
     def workspace_authority_need(self):
         return self.local_folder_authority.workspace_authority_need()

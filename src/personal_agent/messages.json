@@ -2051,6 +2051,24 @@
   "ja": "このWorkの終了後、Stillが{channel}でオーナーに知らせるか判断し、このWork自身は送信しません。",
   "zh": "此 Work 结束后，由 Still 决定是否通过{channel}通知主人；此 Work 不自行发送。"
  },
+ "preparations.premise_changed_lead": {
+  "ko": "이 일을 정할 때 쓰인 사실 중 그 뒤에 바뀐 것이 있어요. 이 일의 전제가 낡았을 수 있으니, 이번 실행과 계획에 영향이 있는지 판단해요. Still은 이 일을 취소하거나 바꾸지 않았고, 이미 실행된 외부 작업은 그대로 있어요.",
+  "en": "A fact this work was set up with has changed since, so its premise may be stale. Judge whether it affects this run and the plan. Still has not cancelled or changed this work, and external actions already taken stay as they are.",
+  "ja": "この作業を決めたときに使われた事実のうち、その後に変わったものがあります。作業の前提が古くなっている可能性があるので、今回の実行と計画に影響があるか判断します。Stillはこの作業を取り消したり変えたりしておらず、すでに実行された外部の作業はそのままです。",
+  "zh": "设定这项工作时所依据的事实中，有一项之后发生了变化，因此这项工作的前提可能已经过时。请判断它是否影响本次运行和计划。Still 没有取消或更改这项工作，已经执行的外部操作保持原样。"
+ },
+ "preparations.premise_changed_item": {
+  "ko": "- {key}: 이전 \"{old}\" → 지금 \"{new}\" (Still이 알게 된 때: {learned}; 실제로 바뀐 때: 알 수 없음)",
+  "en": "- {key}: was \"{old}\" → now \"{new}\" (Still learned it: {learned}; when it changed in the world: unknown)",
+  "ja": "- {key}: 以前「{old}」→ 現在「{new}」(Stillが知った時: {learned}; 実際に変わった時: 不明)",
+  "zh": "- {key}：之前“{old}”→ 现在“{new}”（Still 得知的时间：{learned}；实际变化的时间：未知）"
+ },
+ "preparations.premise_no_value": {
+  "ko": "더 이상 유효한 값 없음",
+  "en": "no value holds now",
+  "ja": "現在有効な値なし",
+  "zh": "目前没有有效的值"
+ },
  "preparations.previous_report": {
   "ko": "위 대화의 마지막 답은 이 준비의 직전 실행이 {at}에 소유자에게 보낸 보고예요.",
   "en": "The last reply above is the report this preparation's previous run sent the owner at {at}.",

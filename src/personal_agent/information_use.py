@@ -62,6 +62,8 @@ READ_CATEGORIES = {
     MEMORY_UNDO_ACTION: 'memory',
     # #802: the brief and earlier outcomes a run of an entrusted line was given with its request.
     'entrusted_line_read': 'lines',
+    # #1785: earlier values of facts a run was told had changed since its work was set up.
+    'premise_link': 'memory',
     # #1197: a read through the owner's AI-side connection (claude.ai connector) the turn's stream showed completing.
     'connector_read': 'ai_connection',
     # ATTN-WAIT-01 (#839): an item Still reminded the owner of on the waiting draft.
@@ -335,6 +337,8 @@ def _event_items(action, evidence):
         if evidence.get('line_id'):
             return [f"맡은 일 {_text(evidence.get('line_id'), 40)} (버전 {int(evidence.get('version') or 0)})"]
         return [f"맡은 일 {int(evidence.get('lines') or 0)}개"] if 'lines' in evidence else []
+    if action == 'premise_link':
+        return [f"바뀐 전제 {_text(key, 80)}" for key in evidence.get('stale') or ()]
     if action == 'search_conversation':
         return [
             *(f"earlier exchange {ref['work_id']} (messages {','.join(str(i) for i in ref['message_ids'])})"

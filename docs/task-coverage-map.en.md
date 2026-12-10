@@ -381,14 +381,14 @@ The C16 work list: remove Still blockers so the owner's AI can do the work. Coun
 | atus-2025:1802 |  |  |
 | atus-2025:1803 |  |  |
 | atus-2025:1804 |  |  |
-| atus-2025:1805 | [scenario:presence-chat-lookup-with-a-judgment](../evals/scenarios/presence.json), [scenario:settings-change-with-confirmation](../evals/scenarios/settings.json), [scenario:travel-time-after-event](../evals/scenarios/travel.json), [scenario:travel-time-with-clock-note](../evals/scenarios/travel.json) |  |
+| atus-2025:1805 | [scenario:presence-chat-lookup-with-a-judgment](../evals/scenarios/presence.json), [scenario:settings-change-with-confirmation](../evals/scenarios/settings.json), [scenario:spab-01-live-fact-only](../evals/scenarios/premise-change.json), [scenario:spab-01-live-named-city](../evals/scenarios/premise-change.json), [scenario:travel-time-after-event](../evals/scenarios/travel.json), [scenario:travel-time-with-clock-note](../evals/scenarios/travel.json) |  |
 | atus-2025:1806 |  |  |
 | atus-2025:1807 |  |  |
 | atus-2025:1808 |  |  |
 | atus-2025:1809 |  |  |
 | atus-2025:1810 |  |  |
 | atus-2025:1811 | [scenario:food-on-route-budget-correction](../evals/scenarios/food.json), [scenario:food-on-route-rest-area](../evals/scenarios/food.json) |  |
-| atus-2025:1812 | [scenario:new-request-after-travel-topic](../evals/scenarios/topic-shift.json), [scenario:presence-chat-research-takes-a-while](../evals/scenarios/presence.json), [scenario:travel-time-from-earlier-place](../evals/scenarios/travel.json) |  |
+| atus-2025:1812 | [scenario:new-request-after-travel-topic](../evals/scenarios/topic-shift.json), [scenario:presence-chat-research-takes-a-while](../evals/scenarios/presence.json), [scenario:spab-01-destination-changes-after-preparation](../evals/scenarios/premise-change.json), [scenario:travel-time-from-earlier-place](../evals/scenarios/travel.json) |  |
 | atus-2025:1813 | [scenario:tee-time-departure-reminder](../evals/scenarios/reminders.json) |  |
 | atus-2025:1814 |  |  |
 | atus-2025:1815 |  |  |
