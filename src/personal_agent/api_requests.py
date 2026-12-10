@@ -108,10 +108,6 @@ UNKNOWN_EFFECT_TEXT = ('상태를 바꾸는 API 요청이 응답 없이 끝나 �
 
 #: #1793: a compensation's ``reason_ref`` is a record id (a decision or Work record), never free text.
 REASON_REF = re.compile(r'[A-Za-z0-9][A-Za-z0-9:._-]{0,79}')
-#: #1793: values of an observed response kept, as keyed digests, as the references a later linked
-#: compensation may carry (an order or booking id).  Bounded; short or long values are not identifiers.
-MAX_RESPONSE_REFERENCES = 64
-REFERENCE_CHARS = (6, 128)
 COMPENSATION_TEXT = {
     'compensation_target_unknown': ('되돌리려는 원래 요청(영수증 {receipt})의 결과가 아직 확정되지 않아 보내지 않았습니다. '
                                     '먼저 그 영수증을 서비스의 상태 조회로 확정하세요(reconcile_receipt). 적용됐으면 그때 되돌리고, '
@@ -144,76 +140,23 @@ def compensation_args(args, effect):
     return {'receipt': int(receipt), 'reason_ref': reason or None}
 
 
-def _scalars(value, depth=0):
-    """Every string or number in ``value``, as text, depth-first (bounded)."""
-    if depth > 16:
-        return
-    if isinstance(value, bool) or value is None:
-        return
-    if isinstance(value, (str, int, float)):
-        yield str(value)
-    elif isinstance(value, dict):
-        for item in value.values():
-            yield from _scalars(item, depth + 1)
-    elif isinstance(value, list):
-        for item in value:
-            yield from _scalars(item, depth + 1)
+def compensation_link(original, url, body):
+    """#1793: ``verified`` when the compensation's own request carries the original's request reference (the
+    Idempotency-Key Still sent with it), else ``declared``.
 
-
-def request_values(url, body):
-    """#1793: the identifiers one request carries: its path segments, query values and JSON body values."""
-    from urllib.parse import unquote
-    parts = urlsplit(url)
-    values = [unquote(segment) for segment in (parts.path or '').split('/') if segment]
-    values += [value for _key, value in parse_qsl(parts.query, keep_blank_values=False)]
-    if body:
-        try:
-            values += list(_scalars(json.loads(body)))
-        except (ValueError, RecursionError):
-            pass
-    low, high = REFERENCE_CHARS
-    return {value for value in values if low <= len(value) <= high}
-
-
-def response_references(store, data, sent, *, exclude=()):
-    """#1793: keyed digests of the values the provider returned for a change that its request did not carry.
-
-    Generic over services (C16): no field name is read.  A value the request already carried (``sent``: its
-    URL and body) or a value that names the slot's bound account (``exclude``) is not a reference to this
-    effect, so it never makes a later link verified.
-    """
-    low, high = REFERENCE_CHARS
-    found = []
-    for value in _scalars(data):
-        if low <= len(value) <= high and value not in sent and value not in exclude and value not in found:
-            found.append(value)
-            if len(found) >= MAX_RESPONSE_REFERENCES:
-                break
-    return reference_digests(store, found)
-
-
-def reference_digests(store, values):
-    """Installation-keyed digests (never a plain hash: an identifier can be short and guessable)."""
-    from .browser_session import keyed_step_binding, step_binding
-    return sorted({keyed_step_binding(store, step_binding('', 'effect_reference', '', value))['digest'][:32]
-                   for value in values})
-
-
-def compensation_link(store, original, url, body, *, others=()):
-    """#1793: ``verified`` when the compensation's own request carries an identifier the original's record
-    holds (its request reference, or a reference the provider returned for it), else ``declared``.
-
-    A returned value counts only when it is distinctive to the original: one the provider also returned for
-    another change on the same slot (``others``: their ``response_refs``), such as a date, a venue code or an
-    account number, never verifies a link (review on #1793).
+    Values the service returned are not used: a returned value cannot be told apart from shared metadata (a date,
+    a venue code, an echoed label) without naming fields, so it never verifies a link (Codex review on #1794).
     """
     reference = original.get('request_ref')
     if isinstance(reference, str) and len(reference) >= 16 and (reference in url or reference in (body or '')):
         return 'verified'
-    held = set(original.get('response_refs') or ()) - set(others)
-    if held and held & set(reference_digests(store, request_values(url, body))):
-        return 'verified'
     return 'declared'
+
+
+def _confirmed(evidence):
+    """Whether a status read established that a sent change took effect (not only that it was answered)."""
+    read_back = evidence.get('read_back') if isinstance(evidence.get('read_back'), dict) else {}
+    return evidence.get('resolution') == 'applied' or read_back.get('outcome') == 'applied'
 
 
 def _live(status, evidence):
@@ -227,10 +170,11 @@ def _live(status, evidence):
 def compensation_view(db, receipt):
     """#1793: the derived compensation state of one ``api_dispatch`` record, or None when it has none.
 
-    Never written on the original (design §1): ``compensated`` only when a ``verified`` linked compensation was
-    observed applied (all of the original's amount, where amounts are checkable), or when a status read of the
-    original itself read it back not in effect.  A ``declared``-only, unknown or failed compensation leaves the
-    original in effect, and says so.
+    Never written on the original (design §1): ``compensated`` only when a status read of the original itself
+    read it back not in effect, or when a ``verified`` linked compensation was confirmed applied by a status read
+    (all of the original's amount, where amounts are checkable).  A compensation the service only answered is
+    ``compensation-sent``: an HTTP answer is not a confirmed reversal (Codex review on #1794).  An unknown or
+    failed compensation leaves the original in effect, and says so.
     """
     from .owner_roots import checkable_amount
     row = db.execute("SELECT status,detail FROM tool_events WHERE id=? AND tool='api_dispatch'", (receipt,)).fetchone()
@@ -244,7 +188,7 @@ def compensation_view(db, receipt):
     if not links and read_back.get('outcome') != 'not-applied':
         return None
     applied = [evidence for _id, status, evidence in links if status == 'observed' and _live(status, evidence)]
-    verified = [evidence for evidence in applied if evidence.get('link') == 'verified']
+    verified = [evidence for evidence in applied if evidence.get('link') == 'verified' and _confirmed(evidence)]
     base = original.get('amount')
     if read_back.get('outcome') == 'not-applied':
         state = 'compensated'
@@ -256,7 +200,7 @@ def compensation_view(db, receipt):
     elif any(status == 'dispatching' for _id, status, _evidence in links):
         state = 'compensation-unknown'
     elif applied:
-        state = 'compensation-declared'
+        state = 'compensation-sent'
     else:
         state = 'compensation-failed'
     return {'state': state, 'compensations': [{'receipt': ident, 'status': status, 'link': evidence.get('link')}
@@ -1389,12 +1333,7 @@ class ApiRequests:
                 refuse(roots.COMPENSATION_EXISTS)
             if sum(Decimal(str(value)) for value in (*live, amount)) > Decimal(str(base)):
                 refuse(roots.COMPENSATION_NOT_CONTRACTION)
-        others = set()
-        for item in db.execute("SELECT detail FROM tool_events WHERE tool='api_dispatch' AND id<>? "
-                               "AND json_extract(detail,'$.evidence.identity')=?", (receipt, slot['name'])):
-            others.update((json.loads(item['detail']).get('evidence') or {}).get('response_refs') or ())
-        return (compensation_link(self.store, original, compensation['url'], compensation['body'], others=others),
-                original.get('root'))
+        return compensation_link(original, compensation['url'], compensation['body']), original.get('root')
 
     def _effect_guard(self, slot, identity, replay_keys, *, method=None, effect=None, destination=None,
                       request_ref=None, approved_next=False, check_request=None, binding=None, amount=None,
@@ -1489,7 +1428,7 @@ class ApiRequests:
         with self.store.db() as db:
             db.execute("DELETE FROM tool_events WHERE id=? AND tool='api_dispatch' AND status='dispatching'", (claim,))
 
-    def _settle_effect(self, claim, status, response_status, references=None):
+    def _settle_effect(self, claim, status, response_status):
         try:
             if claim is not None:
                 with self.store.db() as db:
@@ -1499,9 +1438,6 @@ class ApiRequests:
                         raise ApiError('API 실행 기록을 확인할 수 없어 결과를 확정하지 않았습니다.', 'effect_unknown', effect='unknown')
                     detail = json.loads(row['detail'])
                     detail['evidence']['response_status'] = response_status
-                    if references:
-                        # #1793: part of settling this effect's own fact, before anything can link to it.
-                        detail['evidence']['response_refs'] = references
                     db.execute('UPDATE tool_events SET status=?,detail=? WHERE id=?', (status, json.dumps(detail), claim))
         except Exception:
             raise ApiError(UNKNOWN_EFFECT_TEXT, 'effect_unknown', effect='unknown') from None
@@ -1542,8 +1478,10 @@ class ApiRequests:
             evidence = json.loads(row['detail']).get('evidence') or {}
             if not isinstance(evidence.get('identity'), str):
                 return None
+            # Codex P2 on #1794: checked with the claim's own recorded amount, so a root with an amount limit
+            # that covered the claim recognizes it.
             acting = self._effect_root(db, step_binding(self.work_id, 'api_request', '', 'reconcile'),
-                                       {'name': evidence['identity']}, None) or {}
+                                       {'name': evidence['identity']}, evidence.get('amount')) or {}
         root = acting.get('object')
         if acting.get('owner_typed') or (root and roots.same_root(root.get('id'), evidence.get('root'))):
             return evidence
@@ -2166,14 +2104,7 @@ class ApiRequests:
         if claim is not None and (status == 202 or subject is not None and not subject_verified):
             record.update(state='outcome-unknown', completeness='partial')
         else:
-            references = None
-            if claim is not None and data is not None and 200 <= status < 300:
-                try:
-                    references = response_references(self.store, data, url + '\n' + (body or ''),
-                                                     exclude=(str(subject['value']),) if subject else ())
-                except Exception:
-                    references = None   # a reference set is optional; its absence only leaves links declared
-            self._settle_effect(claim, 'observed', status, references)
+            self._settle_effect(claim, 'observed', status)
         if receipt is not None and self._reconcile_dispatch(slot, int(receipt), ref_field, data, record, text):
             record['reconciled_receipt'] = int(receipt)
         return {'data': data, 'provenance': record, 'sources': [f'{parts.scheme}://{named}{path}'],

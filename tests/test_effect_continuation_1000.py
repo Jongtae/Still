@@ -125,8 +125,8 @@ def test_restart_keeps_receipt_mandate_and_budget_without_resending(setup, manda
     class WorkerInterrupted(BaseException):
         pass
 
-    def settle_then_interrupt(api, claim, status, response_status, *rest):
-        settle(api, claim, status, response_status, *rest)
+    def settle_then_interrupt(api, claim, status, response_status):
+        settle(api, claim, status, response_status)
         if claim is not None:
             raise WorkerInterrupted
 

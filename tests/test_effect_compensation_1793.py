@@ -125,6 +125,10 @@ class Base(unittest.TestCase):
             detail['evidence'].update(resolution=resolution, read_digest='status-read')
             db.execute("UPDATE tool_events SET status='observed',detail=? WHERE id=?", (json.dumps(detail), receipt))
 
+    def keyed(self, args, receipt):
+        """``args`` carrying the original's own request reference (as a client order reference), in the query."""
+        return {**args, 'url': args['url'] + '?client_ref=' + self.evidence(receipt)['request_ref']}
+
     def view(self, receipt):
         with self.store.db() as db:
             return compensation_view(db, receipt)
@@ -159,13 +163,12 @@ class ACompensationIsANewLinkedEffect(Base):
                 self.assertEqual(linked[0]['status'], status)
                 evidence = json.loads(linked[0]['detail'])['evidence']
                 self.assertEqual((evidence['compensates'], evidence['link'], evidence['compensation_of_root']),
-                                 (receipt, 'verified', owner_roots.OWNER_TYPED_PREFIX + self.work))
+                                 (receipt, 'declared', owner_roots.OWNER_TYPED_PREFIX + self.work))
 
     def test_every_claim_records_its_root_and_checkable_amount(self):
         receipt, _data = self.place(amount=100)
         evidence = self.evidence(receipt)
         self.assertEqual((evidence['root'], evidence['amount']), (owner_roots.OWNER_TYPED_PREFIX + self.work, 100))
-        self.assertTrue(evidence['response_refs'], 'the provider order id is kept, as a keyed digest')
         self.assertNotIn('ORD-000001', json.dumps(evidence))
 
     def test_reason_ref_is_an_id_and_compensates_needs_a_change(self):
@@ -288,11 +291,14 @@ class ADoubleCompensation(Base):
 
     def test_8_partial_compensations_stop_at_the_originals_amount(self):
         receipt, data = self.place(amount=100)
-        self.api().call(cancel(data['order_id'], receipt, amount=40))
-        self.api().call(cancel(data['order_id'], receipt, amount=50))
+        for amount in (40, 50):
+            self.api().call(self.keyed(cancel(data['order_id'], receipt, amount=amount), receipt))
+            self.settle(self.last(), 'applied')
         self.assertEqual(self.view(receipt)['state'], 'partially-compensated')
         self.assertEqual(self.refused(cancel(data['order_id'], receipt, amount=20)), 'compensation_not_contraction')
-        self.api().call(cancel(data['order_id'], receipt, amount=10))
+        self.api().call(self.keyed(cancel(data['order_id'], receipt, amount=10), receipt))
+        self.assertEqual(self.view(receipt)['state'], 'partially-compensated', 'answered, not yet confirmed')
+        self.settle(self.last(), 'applied')
         self.assertEqual(self.view(receipt)['state'], 'compensated')
 
     def test_16_two_works_cannot_both_compensate_one_original(self):
@@ -318,44 +324,58 @@ class ADoubleCompensation(Base):
 
 
 class ADerivedView(Base):
-    def test_13_compensated_only_for_a_verified_applied_link(self):
+    def test_13_compensated_only_for_a_verified_confirmed_link(self):
         a, data_a = self.place(item='A')
         b, data_b = self.place(item='B')
         self.assertIsNone(self.view(a))
-        # A cancel whose request carries B's reference but is linked to A stays declared; A is not reversed.
+        # A cancel whose request carries B's reference but is linked to A stays declared; A is not reversed,
+        # even once a status read confirms the cancel applied.
         self.api().call(cancel(data_b['order_id'], a))
         self.assertEqual(self.evidence(self.last())['link'], 'declared')
-        self.assertEqual(self.view(a)['state'], 'compensation-declared')
+        self.assertEqual(self.view(a)['state'], 'compensation-sent')
+        self.settle(self.last(), 'applied')
+        self.assertEqual(self.view(a)['state'], 'compensation-sent')
         self.assertIsNone(self.view(b))
 
-    def test_13_verified_applied_rejected_and_unknown(self):
+    def test_13_an_answered_compensation_is_not_a_confirmed_reversal(self):
+        a, data = self.place()
+        self.api().call(self.keyed(cancel(data['order_id'], a), a))
+        self.assertEqual(self.evidence(self.last())['link'], 'verified')
+        self.assertEqual(self.view(a)['state'], 'compensation-sent')   # HTTP 200 alone (Codex P1 on #1794)
+        self.settle(self.last(), 'applied')
+        self.assertEqual(self.view(a)['state'], 'compensated')
+
+    def test_13_verified_rejected_unknown_then_confirmed(self):
         a, data_a = self.place(item='A')
         self.broker.cancel_status = 409
         with self.assertRaises(ApiError):
-            self.api().call(cancel(data_a['order_id'], a))
+            self.api().call(self.keyed(cancel(data_a['order_id'], a), a))
         self.assertEqual(self.view(a)['state'], 'compensation-failed')
         self.broker.cancel_status = 200
         self.broker.fault = 'timeout'
         other = self.store.enqueue('Cancel', 'comp-y', owner_typed=True)
         with self.assertRaises(ApiError):
-            self.api(other).call(cancel(data_a['order_id'], a))
+            self.api(other).call(self.keyed(cancel(data_a['order_id'], a), a))
         self.assertEqual(self.view(a)['state'], 'compensation-unknown')
         self.settle(self.last(), 'applied')
         self.assertEqual(self.view(a)['state'], 'compensated')
 
-    def test_13_a_value_every_order_returns_never_verifies_a_link(self):
-        self.broker.common = {'order_date': '20261210', 'venue': 'VENUE-KRX'}
+    def test_13_values_the_service_returns_never_verify_a_link(self):
+        """Codex P1 on #1794: shared metadata or an echoed label is not the original's identity."""
+        self.broker.common = {'order_date': '20261210', 'venue': 'VENUE-KRX', 'label': 'Pain au chocolat ü'}
         a, data_a = self.place(item='A')
-        b, data_b = self.place(item='B')
-        # B's cancel carries B's id and the shared date, and is linked to A: the shared date does not verify it.
-        self.api().call({**cancel(data_b['order_id'], a), 'body': json.dumps({'order_date': '20261210'})})
+        self.api().call({**cancel('ORD-999999', a), 'body': json.dumps(
+            {'order_date': '20261210', 'venue': 'VENUE-KRX', 'label': 'Pain au chocolat ü'})})
         self.assertEqual(self.evidence(self.last())['link'], 'declared')
-        self.assertEqual(self.view(a)['state'], 'compensation-declared')
+        self.settle(self.last(), 'applied')
+        self.assertEqual(self.view(a)['state'], 'compensation-sent')
+        self.assertNotIn('response_refs', self.evidence(a))
 
     def test_13_a_compensation_read_back_as_not_in_effect_leaves_the_original_in_effect(self):
         a, data = self.place()
-        self.api().call(cancel(data['order_id'], a))
+        self.api().call(self.keyed(cancel(data['order_id'], a), a))
         first = self.last()
+        self.settle(first, 'applied')
         self.assertEqual(self.view(a)['state'], 'compensated')
         with self.store.db() as db:
             detail = json.loads(db.execute('SELECT detail FROM tool_events WHERE id=?', (first,)).fetchone()['detail'])
@@ -364,7 +384,8 @@ class ADerivedView(Base):
         self.assertEqual(self.view(a)['state'], 'compensation-failed')
         # The dead cancel no longer blocks a new linked one.
         other = self.store.enqueue('Cancel again', 'comp-y', owner_typed=True)
-        self.api(other).call(cancel(data['order_id'], a))
+        self.api(other).call(self.keyed(cancel(data['order_id'], a), a))
+        self.settle(self.last(), 'applied')
         self.assertEqual(self.view(a)['state'], 'compensated')
 
     def test_13_a_status_read_back_of_the_original_as_not_in_effect_is_compensated(self):
@@ -379,7 +400,8 @@ class ADerivedView(Base):
     def test_13_the_information_use_record_shows_both_effects_and_the_derived_state(self):
         from personal_agent.information_use import work_information_use
         a, data = self.place()
-        self.api().call(cancel(data['order_id'], a))
+        self.api().call(self.keyed(cancel(data['order_id'], a), a))
+        self.settle(self.last(), 'applied')
         connections = work_information_use(self.store, self.work)['sent_to']['connections']
         phases = [row['phase'] for row in connections]
         self.assertEqual(phases.count('api-compensation'), 1)
@@ -390,6 +412,30 @@ class ADerivedView(Base):
     def last(self):
         with self.store.db() as db:
             return db.execute("SELECT id FROM tool_events WHERE tool='api_dispatch' ORDER BY id DESC").fetchone()['id']
+
+
+class ACrossWorkReadBack(Base):
+    def test_a_root_with_an_amount_limit_recognizes_its_own_unknown_claim(self):
+        """Codex P2 on #1794: the root is checked with the claim's recorded amount, not with none."""
+        root = {'id': 'r-limit', 'kind': owner_roots.KIND_STANDING, 'revoked_at': None, 'ends_at': None,
+                'effects': None, 'capabilities': None, 'amount_limit': 100}
+
+        class Limited:
+            def effect_root(self, binding, *, capability=None, amount=None, db=None):
+                code = owner_roots.refusal(root, 0, 'api_request', capability, amount)
+                return {'root': None if code else root['id'], 'owner_typed': False, 'object': None if code else root,
+                        'refused': code, 'now': 0}
+
+        first = ApiRequests(self.store, self.work, approvals=Limited(), transport=self.broker)
+        self.broker.fault = 'timeout'
+        with self.assertRaises(ApiError):
+            first.call(order(amount=50))
+        with self.store.db() as db:
+            receipt = db.execute("SELECT id FROM tool_events WHERE tool='api_dispatch'").fetchone()['id']
+        self.assertEqual((self.evidence(receipt)['root'], self.evidence(receipt)['amount']), ('r-limit', 50))
+        other = self.store.enqueue('Read it back', 'comp-y')
+        later = ApiRequests(self.store, other, approvals=Limited(), transport=self.broker)
+        self.assertEqual(later._linkable_unknown(receipt)['root'], 'r-limit')
 
 
 class ARehearsalAndNoRoot(Base):
@@ -505,7 +551,7 @@ def test_2_a_run_compensates_its_own_effect_under_its_standing_root(svc):
     api_of(c, run).call(money_cancel(order_id, receipt))   # no new approval: autonomy on, covered by the root
     linked = claim(c, max_dispatch(c))
     assert (linked['compensates'], linked['root'], linked['compensation_of_root'], linked['link']) == (
-        receipt, row['root_id'], row['root_id'], 'verified')
+        receipt, row['root_id'], row['root_id'], 'declared')
 
 
 def test_2_with_autonomy_off_the_compensation_asks_for_approval(svc):

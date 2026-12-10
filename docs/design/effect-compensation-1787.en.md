@@ -392,11 +392,13 @@ Implementation notes for the first slice (#1793):
   `compensation_outside_root`, with the reason (`root_ended`, an `owner_roots.refusal` code, or `other_root`).
 - A link needs the original to have been sent through the same connection registration (slot revision and
   registration id, as reconciliation requires); a slot saved again never reverses the old registration's change.
-- A `verified` link compares the compensation's request with the original's `request_ref`, or with keyed digests
-  of the values the provider returned for the original that its own request did not carry and that are not the
-  slot's bound account. A value the provider also returned for another change on the same slot (a date, a venue
-  code) never verifies a link. The values themselves are not stored. A value shared only with changes placed outside
-  Still could still verify a link to the wrong original; the information-use record shows both receipts.
+- A `verified` link means the compensation's own request carries the original's `request_ref` (the
+  Idempotency-Key Still sent with it, for example as a client order reference). Values the provider returned are
+  not used: without naming fields, a returned order id cannot be told apart from shared metadata (a date, a venue
+  code, an echoed label), so they never verify a link. A cancel by the provider's order id alone is `declared`.
+- "Compensated" needs a confirmed effect, not an HTTP answer. Either a status read of the original reads it back as
+  not in effect, or a `verified` compensation is confirmed applied by a status read (all of the original's amount,
+  where amounts are checkable). A compensation that was only answered is shown as `compensation-sent`.
 - A per-action approval of a linked call is bound to that link: the same request with another link, or with none,
   needs its own approval.
 - A compensation that a later status read reads back as not in effect counts as failed: the original shows as in
@@ -406,5 +408,5 @@ Implementation notes for the first slice (#1793):
   and host checks as for its own claims.
 - Condition-check runs record no root on a non-payment claim and cannot link a compensation yet (refused, so
   they fail closed); they may still send the cancel unlinked.
-- "Compensated" is derived (`api_requests.compensation_view`) and shown in the Work's information-use record. It is
+- The derived state (`api_requests.compensation_view`) is shown in the Work's information-use record. It is
   never written on the original.
