@@ -45,6 +45,8 @@ class Broker:
 
     def __init__(self):
         self.calls, self.fault, self.cancel_status, self.count = [], None, 200, 0
+        #: Values every order response carries (a date, a venue code), like real order APIs.
+        self.common = {}
 
     def __call__(self, method, url, headers, body, timeout):
         self.calls.append({'method': method, 'url': url, 'body': body, 'key': headers.get('Idempotency-Key')})
@@ -57,7 +59,8 @@ class Broker:
             if self.fault == '202':
                 self.fault = None
                 return 202, {}, json.dumps({'queued': True}).encode()
-            return 201, {}, json.dumps({'order_id': f'ORD-{self.count:06d}', 'status': 'accepted'}).encode()
+            return 201, {}, json.dumps({'order_id': f'ORD-{self.count:06d}', 'status': 'accepted',
+                                        **self.common}).encode()
         if method == 'POST' and path.endswith('/cancel'):
             if self.cancel_status >= 400:
                 return self.cancel_status, {}, json.dumps({'error': 'cannot cancel'}).encode()
@@ -332,6 +335,30 @@ class ADerivedView(Base):
             self.api(other).call(cancel(data_a['order_id'], a))
         self.assertEqual(self.view(a)['state'], 'compensation-unknown')
         self.settle(self.last(), 'applied')
+        self.assertEqual(self.view(a)['state'], 'compensated')
+
+    def test_13_a_value_every_order_returns_never_verifies_a_link(self):
+        self.broker.common = {'order_date': '20261210', 'venue': 'VENUE-KRX'}
+        a, data_a = self.place(item='A')
+        b, data_b = self.place(item='B')
+        # B's cancel carries B's id and the shared date, and is linked to A: the shared date does not verify it.
+        self.api().call({**cancel(data_b['order_id'], a), 'body': json.dumps({'order_date': '20261210'})})
+        self.assertEqual(self.evidence(self.last())['link'], 'declared')
+        self.assertEqual(self.view(a)['state'], 'compensation-declared')
+
+    def test_13_a_compensation_read_back_as_not_in_effect_leaves_the_original_in_effect(self):
+        a, data = self.place()
+        self.api().call(cancel(data['order_id'], a))
+        first = self.last()
+        self.assertEqual(self.view(a)['state'], 'compensated')
+        with self.store.db() as db:
+            detail = json.loads(db.execute('SELECT detail FROM tool_events WHERE id=?', (first,)).fetchone()['detail'])
+            detail['evidence']['read_back'] = {'outcome': 'not-applied', 'read_digest': 'x', 'at': 1.0}
+            db.execute('UPDATE tool_events SET detail=? WHERE id=?', (json.dumps(detail), first))
+        self.assertEqual(self.view(a)['state'], 'compensation-failed')
+        # The dead cancel no longer blocks a new linked one.
+        other = self.store.enqueue('Cancel again', 'comp-y', owner_typed=True)
+        self.api(other).call(cancel(data['order_id'], a))
         self.assertEqual(self.view(a)['state'], 'compensated')
 
     def test_13_a_status_read_back_of_the_original_as_not_in_effect_is_compensated(self):
@@ -642,6 +669,25 @@ def test_the_owners_typed_work_may_compensate_any_original_under_its_own_approva
     api.call(money_cancel(order_id, receipt))
     linked = claim(c, max_dispatch(c))
     assert linked['compensates'] == receipt and linked['root'].startswith(owner_roots.APPROVAL_PREFIX)
+
+
+def test_an_approval_shown_as_reversing_one_receipt_is_bound_to_that_link(svc):
+    c = svc
+    row, = commanded_run(c)
+    switch(c, True)
+    run = run_of(c, row)
+    first, first_id = place(c, run, item='A')
+    second, _second_id = place(c, run, item='B')
+    switch(c, False)
+    job = owner(c, 'Cancel that order', 'cancel-bound')
+    api = api_of(c, job)
+    with pytest.raises(ApiError):
+        api.call(money_cancel(first_id, first))
+    assert c.service._decide_browser_step(job['id'], True)['approved']
+    for other in (money_cancel(first_id, second), money_cancel(first_id)):
+        with pytest.raises(ApiError) as again:   # the approval was for the link to ``first`` only
+            api.call(other)
+        assert again.value.code == 'approval_required'
 
 
 def test_effect_root_reads_only(svc):

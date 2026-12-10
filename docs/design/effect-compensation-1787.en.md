@@ -390,8 +390,14 @@ Implementation notes for the first slice (#1793):
   `compensation_outside_root`, with the reason (`root_ended`, an `owner_roots.refusal` code, or `other_root`).
 - A `verified` link compares the compensation's request with the original's `request_ref`, or with keyed digests
   of the values the provider returned for the original that its own request did not carry and that are not the
-  slot's bound account. The values themselves are not stored. A value the provider returns for every order (for
-  example an account number the slot does not bind) could still verify a link to the wrong order; the
-  information-use record shows both receipts.
+  slot's bound account. A value the provider also returned for another change on the same slot (a date, a venue
+  code) never verifies a link. The values themselves are not stored. A value shared only with changes placed outside
+  Still could still verify a link to the wrong original; the information-use record shows both receipts.
+- A per-action approval of a linked call is bound to that link: the same request with another link, or with none,
+  needs its own approval.
+- A compensation that a later status read reads back as not in effect counts as failed: the original shows as in
+  effect, and a new linked compensation may be sent.
+- Condition-check runs record no root on a non-payment claim and cannot link a compensation yet (refused, so
+  they fail closed); they may still send the cancel unlinked.
 - "Compensated" is derived (`api_requests.compensation_view`) and shown in the Work's information-use record. It is
   never written on the original.

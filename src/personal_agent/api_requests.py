@@ -199,21 +199,29 @@ def reference_digests(store, values):
                    for value in values})
 
 
-def compensation_link(store, original, url, body):
+def compensation_link(store, original, url, body, *, others=()):
     """#1793: ``verified`` when the compensation's own request carries an identifier the original's record
-    holds (its request reference, or a reference the provider returned for it), else ``declared``."""
+    holds (its request reference, or a reference the provider returned for it), else ``declared``.
+
+    A returned value counts only when it is distinctive to the original: one the provider also returned for
+    another change on the same slot (``others``: their ``response_refs``), such as a date, a venue code or an
+    account number, never verifies a link (review on #1793).
+    """
     reference = original.get('request_ref')
     if isinstance(reference, str) and len(reference) >= 16 and (reference in url or reference in (body or '')):
         return 'verified'
-    held = set(original.get('response_refs') or ())
+    held = set(original.get('response_refs') or ()) - set(others)
     if held and held & set(reference_digests(store, request_values(url, body))):
         return 'verified'
     return 'declared'
 
 
 def _live(status, evidence):
-    """Whether a dispatch record may still have changed something (not refused, not reconciled not-applied)."""
-    return status != 'rejected' and evidence.get('resolution') != 'not-applied'
+    """Whether a dispatch record may still have changed something: not refused, not reconciled not-applied,
+    and not read back as not in effect by a later status read (review on #1793)."""
+    read_back = evidence.get('read_back') if isinstance(evidence.get('read_back'), dict) else {}
+    return (status != 'rejected' and evidence.get('resolution') != 'not-applied'
+            and read_back.get('outcome') != 'not-applied')
 
 
 def compensation_view(db, receipt):
@@ -235,8 +243,7 @@ def compensation_view(db, receipt):
     read_back = original.get('read_back') if isinstance(original.get('read_back'), dict) else {}
     if not links and read_back.get('outcome') != 'not-applied':
         return None
-    applied = [evidence for _id, status, evidence in links
-               if status == 'observed' and evidence.get('resolution') != 'not-applied']
+    applied = [evidence for _id, status, evidence in links if status == 'observed' and _live(status, evidence)]
     verified = [evidence for evidence in applied if evidence.get('link') == 'verified']
     base = original.get('amount')
     if read_back.get('outcome') == 'not-applied':
@@ -1220,7 +1227,7 @@ class ApiRequests:
         label = f"{method} {path} {sent} → {named} ({slot['name']}, {effect})"
         if compensates is not None:
             # #1793: the owner sees which earlier request this one reverses (the link is the AI's claim).
-            label += f" [되돌리기: 영수증 {compensates}]"
+            label += f" [AI가 영수증 {compensates}의 되돌리기로 연결한 요청]"
         if note:
             # #953: the AI's plain words first; the exact request below is what is approved.
             from .code_run import APPROVAL_EXACT_LABEL
@@ -1379,7 +1386,12 @@ class ApiRequests:
                 refuse(roots.COMPENSATION_EXISTS)
             if sum(Decimal(str(value)) for value in (*live, amount)) > Decimal(str(base)):
                 refuse(roots.COMPENSATION_NOT_CONTRACTION)
-        return compensation_link(self.store, original, compensation['url'], compensation['body']), original.get('root')
+        others = set()
+        for item in db.execute("SELECT detail FROM tool_events WHERE tool='api_dispatch' AND id<>? "
+                               "AND json_extract(detail,'$.evidence.identity')=?", (receipt, slot['name'])):
+            others.update((json.loads(item['detail']).get('evidence') or {}).get('response_refs') or ())
+        return (compensation_link(self.store, original, compensation['url'], compensation['body'], others=others),
+                original.get('root'))
 
     def _effect_guard(self, slot, identity, replay_keys, *, method=None, effect=None, destination=None,
                       request_ref=None, approved_next=False, check_request=None, binding=None, amount=None,
@@ -1851,6 +1863,9 @@ class ApiRequests:
             from .browser_session import step_binding
             state = (f"api-payment-v2|{slot['name']}@{slot['revision']}|{effect}"
                      if effect == 'payment' else str(slot.get('revision', '')))
+            if compensation is not None:
+                # #1793 review: an approval shown as reversing one receipt is bound to that link.
+                state += f"|compensates={compensation['receipt']}"
             binding = step_binding(self.work_id, 'api_request', url, f"{slot['name']}|{method}|{url}",
                                    argument=body or '', state=state)
             identity, replay_keys = self._effect_identities(slot, method, url, body)
