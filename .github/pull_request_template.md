@@ -78,7 +78,7 @@ Positive tests, negative authority/security tests, schema/conformance tests, rec
 
 ## Evidence class / operating validation
 
-Explicitly distinguish design, schema/static validation, mock/fixture, local deterministic operation, authenticated connection check, and live external operating observation. Do not claim a stronger class than observed.
+Name the class from [C6](../docs/development-constitution.en.md#c6-evidence-before-capability-claims): design, static/schema, mock/fixture, local deterministic, connection check, sandbox world, local operating observation, live external observation. Do not claim a stronger class than observed.
 
 ## Evidence and completion audit
 

@@ -51,7 +51,18 @@ Task Context is bounded and attributable. Complete conversation history or packa
 
 ### C6. Evidence before capability claims
 
-Designs, issues, mocks, fixtures, signatures, static scans, local tests, CI and live operating observations are different evidence classes. Claims must name the exact evidence class. A package listing, successful install, or passing mock does not prove live safe operation.
+Designs, issues, mocks, fixtures, signatures, static scans, local tests, CI and live operating observations are different evidence classes. Claims must name the exact evidence class. This is the one list other documents link to (owner decision 2026-12-10, #1799):
+
+1. **design**: an issue, plan, contract or design note;
+2. **static/schema**: schema validation, signatures, static scans, document checks;
+3. **mock/fixture**: a test against a test double or recorded fixture;
+4. **local deterministic**: a local test or CI run on a recorded revision;
+5. **connection check**: an authenticated health or connection check against a real service;
+6. **sandbox world**: a real AI against a local simulated site or service;
+7. **local operating observation**: the product running on the owner's machine, observed;
+8. **live external observation**: an observed effect at a real external service.
+
+ A package listing, successful install, or passing mock does not prove live safe operation.
 
 ### C7. Exact revision and provenance
 

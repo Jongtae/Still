@@ -119,7 +119,8 @@ fallback when it cannot.
    `pytest tests`, `python3 -m unittest discover -s tests -t tests`,
    `scripts/verify_master_plan_docs.py`, and `scripts/verify_src_layout.py`.
    **Then re-run the affected owner flows on real models** (#1212, owner
-   decision 2026-11-25). The preparing session does this on the owner's Mac;
+   decision 2026-11-25; the budgeted exception in [Development Governance,
+   *Verification depth*](development-governance.en.md#verification-depth)). The preparing session does this on the owner's Mac;
    the owner does not. List the scenarios the changes since the last tag
    select (`cd evals && PYTHONPATH=.:../src python -m agentos_eval.selection
    --diff vPREVIOUS..HEAD`) and run only those, once each, on both routes, for

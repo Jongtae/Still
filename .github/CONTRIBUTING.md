@@ -48,7 +48,7 @@ Which work is actively scheduled is decided by the maintainer in [`delivery-plan
 
 **The AI is the engine.** The owner's chosen AI (Codex, Claude Code, a local model, a model API) does the work. Still code keeps owner state, permissions, secrets, payment approval and budgets, and it removes blockers that stop the AI. It never implements one specific kind of request, and it never branches on a named site, provider or task category. See [C16](../docs/development-constitution.en.md#c16-ai-is-the-engine-still-orchestrates-it-does-not-implement-requests).
 
-**Truthful evidence.** A test, a mock, a local run and a live external run are different kinds of evidence. Never describe something as working live when only a test or fixture shows it.
+**Truthful evidence.** A test, a mock, a local run and a live external run are different kinds of evidence; the full list is in [C6](../docs/development-constitution.en.md#c6-evidence-before-capability-claims). Never describe something as working live when only a test or fixture shows it.
 
 ## Working with AI
 
@@ -57,7 +57,7 @@ Use any AI or none. You do not need a paid subscription, a particular provider, 
 - **You are accountable.** The human GitHub contributor answers for every submission, review claim and follow-up, whoever or whatever wrote it.
 - **A second model is still self-review.** Reviewing your own PR with another model, prompt or session does not make it independent. Another contributor's review is independent only if that person did not author or materially co-author the change. When the Development Constitution triggers an escalated review, it is the Codex review of the exact final head, recorded as a Codex review.
 - **Check AI output.** Treat AI-generated claims, comments and findings as untrusted until checked against code, tests and the current contracts. Cite the exact PR head for review evidence.
-- **No unattended authority.** Do not give an AI unattended merge, secret, production or release authority. A merge is not a release; see the [release policy](../docs/governance/release-policy.en.md).
+- **Bounded AI authority.** After required CI, an AI may merge a PR whose escalated review was not triggered; the owner merges a PR whose escalated review was triggered (owner decision 2026-12-10, #1799). Do not give an AI secret, production or release authority. A merge is not a release; see the [release policy](../docs/governance/release-policy.en.md).
 - **Capacity is optional.** You may mention skills, preferred tools, role interests and availability to help coordinate. These are never acceptance criteria or a ranking. Do not post API keys, quotas, spend or other personal financial details.
 
 Everyone follows the [Code of Conduct](../CODE_OF_CONDUCT.md).
