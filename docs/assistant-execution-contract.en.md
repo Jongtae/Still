@@ -244,6 +244,8 @@ Use existing pytest/unittest reports and GitHub checks. The #612-reduced `verify
 
 ## Concrete reuse decisions
 
+> Dated 2026-09-25. The internal-first order below predates C15's outside-first rule (owner direction 2026-11-03, Still#612). New reuse reviews follow [C15](development-constitution.en.md#c15-reuse-first-adopt--adapt--build); this section records the decisions made at the time.
+
 Reuse the following internal implementation first; upstream APIs are explicit comparison targets, not packages silently installed by this amendment.
 
 | Responsibility | Existing implementation | Upstream comparison / decision | Still-specific remainder |

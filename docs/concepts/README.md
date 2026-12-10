@@ -12,7 +12,7 @@ Still은 지능과 실행 도구가 바뀌어도 사용자에 대한 이해, 진
 | --- | --- | --- |
 | AI를 바꾸어도 무엇이 남아야 하는가? | [1. 소유와 연속성](ownership-and-continuity.ko.md) | [아키텍처](../personal-agentos-architecture.en.md), [사용자 통제](../owner-control-contract.en.md) |
 | 같은 현실을 어떻게 이해하고 해석하는가? | [2. 온톨로지와 역할](ontology-and-roles.ko.md) | [역할·소통](../professional-roles-and-communication-contract.en.md) |
-| 무엇을 기억하고 어떻게 고쳐 나가는가? | [3. 기억과 학습](memory-and-learning.ko.md) | [기억·사용자 모델](../secretary-agency-contract.en.md), [현재 맥락](../current-context-contract.en.md) |
+| 무엇을 기억하고 어떻게 고쳐 나가는가? | [3. 기억과 학습](memory-and-learning.ko.md) | [기억 계약](../engineering/contracts/memory.en.md), [현재 맥락](../current-context-contract.en.md) |
 | 고정 시나리오 없이 어떻게 일을 끝내는가? | [4. 판단과 실행](judgment-and-execution.ko.md) | [판단](../decision-layer.en.md), [실행](../assistant-execution-contract.en.md) |
 | 실행 중에도 어떻게 함께 일하는가? | [5. Presence와 협업](presence-and-collaboration.ko.md) | [Presence](../presence-experience-contract.en.md), [역할·소통](../professional-roles-and-communication-contract.en.md) |
 | 허용된 일과 확인된 결과를 어떻게 구분하는가? | [6. 권한과 증거](authority-and-evidence.ko.md) | [사용자 통제](../owner-control-contract.en.md), [연결·위임](../connection-delegation-contract.en.md) |
