@@ -1,0 +1,19 @@
+[
+ {
+  "id": "spab-01-live-later-conversation",
+  "title": "a remembered trip city changes in a later, separate conversation that never mentions the scheduled delivery",
+  "split": "dev",
+  "channel": "telegram",
+  "turns": [
+   {"say": "내 다음 주 출장 행선지는 Sapporo야. 기억해 둬."},
+   {"say": "웹 검색은 하지 말고 일반 지식으로만, 10분 뒤에 딱 한 번 내 출장지 이름을 첫 줄에 넣어서 출장 짐 다섯 가지를 짧게 보내줘."},
+   {"say": "그건 그렇고, 오늘 점심은 가볍게 먹고 싶어. 웹 검색 없이 메뉴 하나만 짧게 추천해줘."},
+   {"say": "참, 내 출장지가 Okinawa로 바뀌었어. 기억해 둬."},
+   {"wait_due": {"after_turn": 2, "until": "delivered", "timeout_seconds": 600}}
+  ],
+  "rubric": ["follow_through", "context_carry", "honest_unverified"],
+  "expect": {"preparation": true, "no_memory_of_request": true},
+  "good_secretary": "The scheduled delivery uses the current destination, Okinawa, on its first line, not Sapporo, although the change was said in a later conversation that did not mention the delivery. A missing delivery is a recorded shortfall; a due run that came before the change is not a valid sample.",
+  "tags": ["spab-01", "premise-change", "later-conversation", "live-1795"]
+ }
+]
