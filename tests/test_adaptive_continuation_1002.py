@@ -206,8 +206,8 @@ def test_trading_recovers_a_known_fill_and_exits_once(scenario, monkeypatch):
     script.messages.append(ask('open', OPEN))
     settle = ApiRequests._settle_effect
 
-    def cut_after_receipt(api, claim_id, status, response_status):
-        settle(api, claim_id, status, response_status)
+    def cut_after_receipt(api, claim_id, status, response_status, *rest):
+        settle(api, claim_id, status, response_status, *rest)
         if claim_id is not None:
             raise WorkerInterrupted
 
