@@ -36,6 +36,10 @@ This is the one home for how much to test (owner direction #612 in `Jongtae/agen
 - The release procedure's re-run of affected owner flows on real models (#1212, [release procedure](release.en.md) step 3) is the one standing budgeted exception: selected scenarios only, once each.
 - Missing live authorization does not prevent development closure; it prevents claims of unobserved live behavior. Relevant known regressions must still pass.
 
+### Concrete reuse
+
+Reuse means naming the existing symbol or supported package API, the thin Still glue, and the duplicate implementation removed or avoided. Inspect only changed requirements/versions of prior reviews. New capability/step/result names in a design are conceptual mappings, not mandates to build new classes, stores or frameworks. Ownership of Grants, Memory and effects does not require owning commodity SDK internals. Dependency attack surface and actual runtime network authority are separate reviews; neither library installation nor model output grants authority. A custom Build needs a concrete unsupported contract after a small compatibility test, not preference or dependency count alone.
+
 ## Development completion rule
 
 The [Goal Execution Contract](goal-execution-contract.en.md) defines how an active plan/issue becomes an executable goal, how it remains active or becomes blocked, and the audit required before completion.
@@ -71,6 +75,39 @@ The deployed runtime must use automated startup and health checks, fail closed o
 - New scopes, external writes, credentials, data classes, or recovery semantics require a contract and threat-model update before implementation.
 - Tests must be deterministic, hermetic where possible, and safe to run without personal data or external credentials.
 - A capability is described as *development-complete* only after its full declared development contract, merge, required CI, and requirement-to-evidence audit. Planning documents are updated only for substantive plan/decision changes, not to duplicate GitHub execution status. It is described as *operating-configured* only after the relevant automated health check succeeds. Use narrower implementation-verified or experimental-checkpoint labels where appropriate.
+
+### Repository lifecycle invariants
+
+- create the Issue and a matching purpose-named branch `<type>/<issue>-<slug>` (Conventional Commits type, e.g. `docs/1378-branch-naming`; not an AI-tool name) before changing implementation or documentation;
+- use one worktree per concurrent session; never mutate the owner's main working copy from a session worktree;
+- GitHub Issues/PRs/Checks own execution status; root `delivery-plan.yaml` owns current goal selection/order/scope/dependencies/authority;
+- do not mirror GitHub status into roadmap/ledger/planning files unless their own plan/decision/evidence meaning changes;
+- required CI/exact-head validation always applies; escalated review applies only for the Constitution's material security/authority escalation boundaries;
+- English internal development documents are canonical; public README locale parity remains required;
+- after merge, remove only your own worktree/branch and leave other sessions' worktrees alone.
+
+### AgentPackage / runtime issue requirements
+
+A package/runtime/distribution issue must explicitly state where applicable:
+
+- exact package/runtime identity/revision or schema version;
+- requested filesystem/data scopes;
+- external network destinations;
+- secrets/connector boundary;
+- Memory read and write-candidate behavior;
+- Event/background subscriptions;
+- consequential actions and required approvals;
+- budgets/timeouts/resources;
+- install/update/rollback/uninstall semantics;
+- supply-chain/signature/provenance evidence;
+- negative tests for undeclared/excess authority;
+- evidence class that will support completion.
+
+Use the dedicated issue templates when available.
+
+### Sources of the development sequence
+
+This process borrows the Constitution/Specify/Plan/Tasks/Implement/Converge discipline associated with GitHub Spec Kit, relevant standards/context injection ideas associated with BuilderMethods Agent OS, and explicit role/state/authority/receipt patterns seen in Open Still-style governance. Those are development patterns only. Ruflo remains a possible product Runtime Adapter, not the repository governance system or Still kernel.
 
 ## Non-goals
 

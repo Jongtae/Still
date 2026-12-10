@@ -31,12 +31,11 @@ def test_agents_declares_permanent_autonomous_delivery_guards() -> None:
     agents = _read("AGENTS.md")
     goal = _read("docs/goal-execution-contract.en.md")
 
+    # #1799: AGENTS.md is a router; it keeps the guards as short statements with links.
     _assert_all(
         agents,
-        "## Autonomous goal execution and verification",
-        "[Goal Execution Contract](docs/goal-execution-contract.en.md)",
+        "[Goal Execution](docs/goal-execution-contract.en.md)",
         "[Incremental Delivery](docs/incremental-delivery.en.md)",
-        "requirement-to-evidence audit",
         "stable-head verification budget",
         "explicitly activated goal-ready unit/program",
         "No substep completion selects an unlisted successor or widens authority",
@@ -478,6 +477,7 @@ def test_verification_budget_requires_stable_heads_and_batched_remediation() -> 
         "Required CI, exact-head validation",
         "Escalated review is risk-triggered",
     )
+    _assert_all(goal, "requirement-to-evidence audit")
     _assert_all(
         goal,
         "verification budget",
@@ -633,7 +633,10 @@ def test_claude_bootstrap_points_at_no_completed_program() -> None:
             "specific program, least of all a closed one"
         )
 
-    # Fail closed, stated rather than implied.
+    # Fail closed, stated rather than implied. #1799: CLAUDE.md imports AGENTS.md,
+    # which states it once for every tool.
+    _assert_all(claude, "@AGENTS.md")
+    claude = _read("AGENTS.md")
     _assert_all(
         claude,
         "next_goal",
@@ -718,19 +721,16 @@ def test_ai_is_the_engine_principle_is_pinned_in_governance() -> None:
         "Do not make the owner operate the machinery",
         "is this change removing a blocker or orchestrating",
     )
+    # #1799: AGENTS.md asks the C16 question and links the article instead of restating it.
     agents = _read("AGENTS.md")
     _assert_all(
         agents,
-        "## AI is the engine — Constitution C16",
-        "Still code never implements a specific owner request",
-        "removes blockers",
-        "general-purpose assisting tools",
-        "am I removing a blocker or scripting the task?",
-        "explicit, versioned skill content",
-        "core code never names a particular skill",
+        "docs/development-constitution.en.md#c16-ai-is-the-engine-still-orchestrates-it-does-not-implement-requests",
+        "removing a blocker, orchestrating, or adding a general-purpose assisting tool",
+        "or is it scripting the task?",
     )
-    assert agents.index("## AI is the engine") < agents.index("## Unit-test-first verification"), "C16 must stay near the top of AGENTS.md"
-    _assert_all(_read("CLAUDE.md"), "C16 AI is the engine", "never implements a specific owner request")
+    assert agents.index("AI is the engine") < agents.index("## Verification"), "C16 must stay near the top of AGENTS.md"
+    _assert_all(_read("CLAUDE.md"), "@AGENTS.md", "@docs/development-constitution.en.md")
 
 
 def test_owners_machine_principle_is_pinned_in_governance() -> None:
@@ -772,8 +772,9 @@ def test_owners_machine_principle_is_pinned_in_governance() -> None:
         "C4 is unchanged for packages, connectors",
         "still receive only task-required authority",
     )
-    agents = _read("AGENTS.md")
-    safety = agents.split("## Truthfulness and safety", 1)[1].split("\n## ", 1)[0]
+    # #1799: the truthfulness rules moved from AGENTS.md to the Architecture's Product invariants.
+    agents = _read("docs/personal-agentos-architecture.en.md")
+    safety = agents.split("### Truthfulness and safety", 1)[1].split("\n## ", 1)[0]
     _assert_all(
         safety,
         "Constitution C17",

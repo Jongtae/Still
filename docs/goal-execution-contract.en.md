@@ -58,6 +58,8 @@ The active issue records model-routed delegation only where it makes work indepe
 
 Escalated review is an escalation mechanism, not a default completion gate. It is required only when a change crosses a boundary listed in the Development Constitution's [*Escalated review*](development-constitution.en.md#escalated-review) section; that list is the only one. Ordinary recovery, final completion, UI/conversation/Settings work, non-authority bug fixes/refactors/docs, and tracker/ledger reconciliation do not trigger review by themselves. When review is triggered, the reviewer checks the current diff and evidence, names unresolved findings, and does not substitute a fake product success or routine owner manual test.
 
+Activation never starts a scheduler, model/provider call, live account operation, package application or deployment. External issue, discussion or pull-request submission requires separate owner approval.
+
 The single existing delivery automation reads this contract and may resume only the named active goal after checking issue, branch, plan, contract, and task state. It may advance only to an already enumerated substep, must not create another automation, and must not run concurrently with an already active task. It remains paused when there is no active top-level goal and after top-level closeout; retries require a meaningful changed condition.
 
 
