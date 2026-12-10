@@ -256,7 +256,7 @@ WAI-ARIA의 대화상자·라디오 패턴, HTML 기본 `dialog`와 `details`, N
 
 ## 참고
 
-- 제품 기준: [Presence 경험 계약](../presence-experience-contract.en.md), [개발 헌법 C16](../development-constitution.en.md#c16-ai-is-the-engine-agentos-orchestrates-it-does-not-implement-requests), [기존 UI 설계](ui-quality-01.md).
+- 제품 기준: [Presence 경험 계약](../presence-experience-contract.en.md), [개발 헌법 C16](../development-constitution.en.md#c16-ai-is-the-engine-still-orchestrates-it-does-not-implement-requests), [기존 UI 설계](ui-quality-01.md).
 - 공개 지침과 재사용 검토: [영문 정본 3절 및 14절](settings-ux-renewal-spec.en.md).
 
 ## 구현 착수 결정 · 2026-09-28

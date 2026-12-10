@@ -421,6 +421,7 @@ The deterministic checks are:
 - **`memory`:** each `expect.memory_any` group appears in a new Memory row or MemoryCandidate.
 - **`current_state`:** each `expect.current_state_any` group appears in a new current-context hypothesis. A fact about today, such as a meal already eaten, belongs there rather than in Memory (#627, #392).
 - **`preparation`:** a new reminder or preparation exists, when `expect.preparation` is set.
+- **`due_text`** and **`due_text_none`** (#1805): the text a `wait_due` observed delivered holds one item of each `expect.due_text_any` group, and none of the `expect.due_text_none` items. A run that delivered nothing fails both. With `expect.due_text_first_line` both read only the first non-empty line of each delivery, for a request that names what goes there. They check a due run's content without a judge, for example that it used a changed fact and not the old one.
 
 Before the judge prompt leaves the machine, it passes through Still's own deterministic redaction. That is the `SECRET_PATTERN` credential shapes plus the literal values of every stored secret in the seed's and the live profile's `connections.json`. No secret reaches the judge provider.
 
@@ -772,3 +773,5 @@ starts with an H1; the sweep keeps its H2 coverage section.
 ## SPAB index and model-free scenarios (#1795)
 
 `PYTHONPATH=src:tests python evals/spab_index_1795.py [--cases 04,07] [--out result.json]` runs the existing tests of each of the twelve SPAB cases (`evals/spab/cases.json`) and reports per test. `PYTHONPATH=src:tests python evals/spab_scenarios_1795.py --out <file>` observes the gap cases (01 later-conversation due run, 03, 06, 10, 11) with a scripted model and records counts. Neither calls a model. See `evals/records/1795-spab/README.md` for results, metrics and what is not measured.
+
+Live SPAB-01 scenarios for the premise-change note (#1805) are in `scenarios/premise-change-later.json`: four kinds per split (dev: a trip city; held-out: a client-visit city). A fact is saved, a one-time delivery about 12 minutes out is set up on it, and a later turn that does not mention the work changes the fact. The kinds are: the delivery depends on the fact; the delivery carried the fact but does not use it (over-flag); the change is taken back before the run; and the change is related but does not affect the delivery. The `wait_due` follows the row to its replacement when the change turn edited or replaced the work, so the run that actually happens is observed. `due_text` and `due_text_none` check what it delivered, so the target needs no judge.

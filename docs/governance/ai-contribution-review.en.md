@@ -26,12 +26,12 @@ The canonical instructions are this document and repository contracts, not provi
 4. Implementer responds with fix commit and test evidence, or evidence-backed rebuttal. Reviewer verifies the *current head*; a change invalidates affected earlier review claims.
 5. Close each finding as fixed, disproven, explicitly accepted risk by authorized maintainer, or open. Material security/authority violations cannot be waived by an AI or an unprivileged contributor.
 6. Produce one **Merge Decision Brief**: current head, check status, change summary, evidence actually inspected, escalated-review status (Codex review head and findings), unresolved findings, risks, compatibility and verdict: `ready`, `changes_required`, `needs_decision`, or `insufficient_evidence`.
-7. An authorized human maintainer uses GitHub review and branch rules to decide. Never merge based only on an AI score, number of models, or consensus.
+7. Merge follows the owner's rule (owner decision 2026-12-10, #1799): after required CI on the exact head, an AI session may merge a PR whose escalated review was not triggered; the owner merges a PR whose escalated review was triggered. Never merge based only on an AI score, number of models, or consensus.
 
 ## Risk proportion
 - Documentation/trivial change: focused checks, human maintainer judgment; no routine multi-model panel.
 - Ordinary feature/bug: relevant focused tests, CI, review proportional to affected boundaries.
-- Material security, secrets, owner authority, external effects, memory or recovery boundary: constitution-required escalated review (the Codex review of the exact final head), negative tests, the recorded threat model and the owner's merge.
+- A change that crosses a boundary listed in the Constitution's [*Escalated review*](../development-constitution.en.md#escalated-review) (that list is the only one): escalated review (the Codex review of the exact final head), negative tests, the recorded threat model and the owner's merge.
 - Constitution/product direction: owner decision under existing governance, not implicit PR approval.
 
 Do not create mandatory model evaluation, universal review quotas, duplicate evaluators or paid-model requirements. Review findings and decisions live in GitHub PR threads/checks; avoid a parallel approval database.
