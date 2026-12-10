@@ -1575,6 +1575,71 @@ class PreparationsService:
             return ''
         return '\n'.join(lines)
 
+    def work_recorded_changes(self, job):
+        """#1760: the state changes Still itself recorded for ``job``, for its outcome judgment; '' when none.
+
+        Read from the same records the continuation rule and the scheduler read, not from each tool's
+        evidence projection: the rows this Work set up (state, ``accepted_by``, whether the row acts under
+        an owner root, its line, the row it replaced), the day rules saved under this Work (line, day and
+        count) and the line brief versions this Work wrote (line, version, kind of change).  Ids, labels,
+        states, days and counts only: never a goal, rule or brief text.  '' when nothing was recorded or
+        the records cannot be read, so the judgment is given no fact rather than a wrong one.
+        """
+        from .agent_runtime import RECORDED_CHANGES_CHARS, RECORDED_CHANGES_ROWS
+        try:
+            with self.service.store.db() as db:
+                rows=[dict(item) for item in db.execute(
+                    'SELECT id,state,accepted_by,root_id,origin,line_id FROM preparations WHERE created_from=? '
+                    'ORDER BY created_at,rowid',(job['id'],))]
+                replaced={item['job_id']:item['replaces'] for item in db.execute(
+                    "SELECT job_id,json_extract(detail,'$.replaces') AS replaces FROM tool_events "
+                    "WHERE tool='preparation_lineage' AND status='replaced' AND job_id IN "
+                    "(SELECT id FROM preparations WHERE created_from=?)",(job['id'],))}
+                days={}
+                for item in db.execute("SELECT json_extract(detail,'$.line_id') AS line_id,json_extract(detail,'$.day') AS day "
+                                       "FROM tool_events WHERE job_id=? AND tool=? AND status='succeeded' ORDER BY id",
+                                       (job['id'],el.DAY_RULE_EVENT)):
+                    key=(str(item['line_id']),str(item['day']))
+                    days[key]=days.get(key,0)+1
+                versions=[dict(item) for item in db.execute(
+                    'SELECT slot,version,state,stats_json FROM procedure_versions WHERE work_id=? AND slot LIKE ? '
+                    'ORDER BY created,rowid',(job['id'],el.SLOT_PREFIX+'%'))]
+        except Exception:
+            LOG.info('work recorded changes unavailable job=%s',job.get('id'))
+            return ''
+        record={}
+        if rows:
+            listed=[]
+            for row in rows[:RECORDED_CHANGES_ROWS]:
+                entry={'id':row['id'],'state':row['state'],'accepted_by':row['accepted_by'],
+                       'owner_root':prep.has_owner_root(row)}
+                if row.get('line_id'):entry['line']=row['line_id']
+                if replaced.get(row['id']):entry['replaces']=replaced[row['id']]
+                listed.append(entry)
+            record['rows_set_up']={'count':len(rows),
+                                   'with_owner_root':sum(1 for row in rows if prep.has_owner_root(row)),
+                                   'rows':listed}
+        if days:
+            record['day_rules_saved']=[{'line':line,'day':day,'count':count}
+                                       for (line,day),count in days.items()][:RECORDED_CHANGES_ROWS]
+        if versions:
+            changes=[]
+            for row in versions:
+                try:change=json.loads(row['stats_json'] or '{}').get('change')
+                except (TypeError,ValueError):change=None
+                changes.append({'line':row['slot'][len(el.SLOT_PREFIX):],'version':row['version'],'state':row['state'],
+                                'change':change if isinstance(change,str) else None})
+            record['line_changes']=changes[:RECORDED_CHANGES_ROWS]
+        if not record:
+            return ''
+        text=json.dumps(record,ensure_ascii=False,separators=(',',':'))
+        if len(text)>RECORDED_CHANGES_CHARS:
+            # Whole JSON or nothing cut mid-value: past the bound only the counts are given.
+            text=json.dumps({key:({'count':value['count'],'with_owner_root':value['with_owner_root']}
+                                  if key=='rows_set_up' else {'count':len(value)})
+                             for key,value in record.items()},separators=(',',':'))
+        return text
+
     def preparation_history(self, job):
         """The only conversation a preparation's Work is shown (#659).
 

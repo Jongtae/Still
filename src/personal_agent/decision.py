@@ -107,10 +107,11 @@ class DecisionContext:
     """
 
     __slots__ = ('purpose', 'facts', 'work_id', 'cancelled', 'max_chars', 'admission', 'reserve', 'context_messages',
-                 'strongest', 'timeout', 'refused', 'peer_store_root', 'qualified_strongest')
+                 'strongest', 'timeout', 'refused', 'peer_store_root', 'qualified_strongest', 'host')
 
     def __init__(self, purpose, facts=None, *, work_id=None, cancelled=None, max_chars=MAX_CONTEXT_CHARS,
-                 reserve=False, context_messages=None, strongest=False, timeout=None, qualified_strongest=False):
+                 reserve=False, context_messages=None, strongest=False, timeout=None, qualified_strongest=False,
+                 host=False):
         self.context_messages = context_messages
         self.peer_store_root = None
         # A judgment that asks for the route engine's strongest model (the newest top model its own
@@ -131,6 +132,9 @@ class DecisionContext:
         self.refused = None
         # #1418: the outcome judgment may spend the turn the Work holds for it.
         self.reserve = bool(reserve)
+        # #1760: one of Still's own authority/bookkeeping judgments made while serving a tool call; it
+        # spends the Work's host-judgment counter, never the turns plans, workers and the outcome need.
+        self.host = bool(host)
         # The size bound adapters enforce before any provider call.  A caller
         # may widen it for one context whose owner-authored fact must not be
         # cut (#657: the owner's whole request); every other fact stays bounded.
@@ -378,7 +382,9 @@ class RoutedDecisionEngine(DecisionEngine):
             # #673 owner decision: a peer's planning/judgment CLI must also
             # exclude ambient instructions before it can write a worker brief.
             context.peer_store_root = getattr(budget, 'peer_store_root', None)
-            context.admission = (lambda: budget.spend_turn(reserve=True)) if context.reserve else budget.spend_turn
+            host = getattr(budget, 'spend_host_judgment', None) if context.host else None
+            context.admission = (host if host is not None else
+                                 (lambda: budget.spend_turn(reserve=True)) if context.reserve else budget.spend_turn)
             cancelled = context.cancelled
 
             def stopped():

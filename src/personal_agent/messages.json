@@ -9916,6 +9916,12 @@
   "ja": "この作業のリアクション判断の上限（{count}回）を使い切ったため、リアクションは選びませんでした。依頼の処理は続きます。",
   "zh": "此工作的反应判断额度（{count}次）已用完，因此未选择反应。请求本身继续处理。"
  },
+ "agent_runtime.host_judgments_exhausted": {
+  "ko": "이 작업에서 Still이 스스로 확인하는 판단 한도({count}회)를 다 써서 이 확인은 하지 않았어요. 확인되지 않은 일은 승인된 것으로 보지 않아요.",
+  "en": "This Work used up its allowance for Still's own checks ({count}), so this check was not made. Anything left unchecked is not treated as approved.",
+  "ja": "この作業でStillが自ら行う確認の上限（{count}回）を使い切ったため、この確認は行いませんでした。確認されていないことは承認済みとは扱いません。",
+  "zh": "此工作中 Still 自行确认的判断额度（{count}次）已用完，因此未进行这次确认。未确认的事项不会被视为已批准。"
+ },
  "agent_runtime.run_superseded": {
   "ko": "이 실행은 더 이상 이 요청의 단계·시간 한도를 갖고 있지 않아(요청이 멈춰 기다리는 중이거나 다른 실행이 재개·이어받음) 다음 단계를 실행하지 않았어요.",
   "en": "This run no longer holds this request's step and time allowance (the request was paused, or another run resumed or continued it), so the next step was not run.",

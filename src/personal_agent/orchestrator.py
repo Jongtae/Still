@@ -1202,7 +1202,7 @@ class Orchestration:
     def __init__(self, judgments, catalogue, *, request, conversation='', continues='', sections=None, budget=None,
                  record=None, state=None, work_id=None, policy=None, qualifying=None, can_ask_location=False,
                  can_preview=False, attachments='', awaiting_conversation='', awaiting_work=None, previous_route='',
-                 effort_timing='', linked_turns=(), next_start=None, schedule=None):
+                 effort_timing='', linked_turns=(), next_start=None, schedule=None, recorded_changes=None):
         self.judgments, self.catalogue = judgments, catalogue
         #: #1269: when the next run or condition check of the schedule this Work is a run of starts
         #: (``{'at': epoch, 'kind': 'run'|'check', 'local': text}``), or None.  The plan reads it as
@@ -1211,6 +1211,8 @@ class Orchestration:
         #: #1270: a reader of Still's record of the schedule this Work is a run of or set up, read at each
         #: outcome judgment ('' when none), so a later run's part is not judged as this Work's gap.
         self.schedule = schedule
+        #: #1760: a reader of the state changes Still recorded for this Work, read at each outcome judgment.
+        self.recorded_changes = recorded_changes
         # #1084: per ``conversation`` turn, whether it belongs to the followed-up topic.
         self.linked_turns = [bool(flag) for flag in linked_turns]
         self.previous_route = str(previous_route or '')
@@ -1394,6 +1396,15 @@ class Orchestration:
         what = 'condition check' if start.get('kind') == 'check' else 'run'
         at = f' (at {start["local"]})' if start.get('local') else ''
         return f'; the next {what} of the schedule this Work is a run of starts in {left} seconds{at}'
+
+    def _recorded_changes_text(self):
+        """#1760: Still's record of the state changes this Work made; '' when none or unreadable."""
+        from .agent_runtime import RECORDED_CHANGES_CHARS
+        try:
+            return (str(self.recorded_changes() or '')[:RECORDED_CHANGES_CHARS]
+                    if callable(self.recorded_changes) else '')
+        except Exception:
+            return ''
 
     def _schedule_text(self):
         """#1270: Still's record of the schedule this Work is a run of or set up; '' when none or unreadable."""
@@ -2041,6 +2052,7 @@ class Orchestration:
                                   **({'attachments': self.attachments} if getattr(self, 'attachments', '') else {}),
                                   **({'awaiting_owner': awaiting} if (awaiting := self._work_awaiting()) else {}),
                                   **({'schedule': scheduled} if (scheduled := self._schedule_text()) else {}),
+                                  **({'recorded_changes': changes} if (changes := self._recorded_changes_text()) else {}),
                                   **({'recorded_effects': tuple(effects),
                                       'may_rejudge': lambda: second_judgment_allowed(self.judgments, self.budget)}
                                      if effects else {}),

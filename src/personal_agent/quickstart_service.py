@@ -1966,6 +1966,10 @@ class AgentService:
         """#1270: the schedule ``job`` is a run of or set up, for its outcome judgment ('' when none)."""
         return self.preparations_service.work_schedule_fact(job)
 
+    def work_recorded_changes(self, job):
+        """#1760: the state changes Still recorded for ``job``, for its outcome judgment ('' when none)."""
+        return self.preparations_service.work_recorded_changes(job)
+
     def day_plan_run(self, job):
         """Whether ``job`` is a run of the daily plan itself (#780)."""
         return self.preparations_service.day_plan_run(job)
@@ -4433,6 +4437,8 @@ class AgentService:
                              next_start=self.preparation_next_start(job),
                              # #1270: the schedule this Work is a run of or set up, for its outcome judgment.
                              schedule=lambda:self.work_schedule_fact(job),
+                             # #1760: the state changes Still recorded for this Work, for its outcome judgment.
+                             recorded_changes=lambda:self.work_recorded_changes(job),
                              # #407: computed here so the early plan and the Work's own plan ask the same question.
                              can_preview=self.can_preview(job) and 'read_checkpoint_resume' not in job,
                              # #240: what waits for the owner, for the plan call and this Work's goal judgment.
