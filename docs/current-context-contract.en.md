@@ -20,7 +20,7 @@ First scope: one owner, Telegram volunteered location and conversation time, tem
 | CC-D02 | Facts, source reports, model interpretations, current hypotheses and habits differ | Preserve kind, source, time and validity; no inferred canonical Memory writes |
 | CC-D03 | Conversation may be understood across turns; external disclosure is purpose-specific | Earlier does not mean unusable; current does not mean wholly public |
 | CC-D04 | Volunteered Telegram location is an observation, not hidden GPS metadata | No location fetch from an ordinary text message; no background device tracking |
-| CC-D05 | Reuse existing stores, loop and model calls | Same QuickStore; small projection helper; no standalone extractor/graph/attention service |
+| CC-D05 | Reuse existing stores, loop and model calls | Same QuickStore; small projection helper; no standalone extractor/attention service. A graph store is no longer ruled out (owner decision 2026-12-10, [#1781](https://github.com/Jongtae/Still/issues/1781)) |
 | CC-D06 | Useful normalization is allowed, not model-certified declassification | Host-resolved eligible location/date refs may transform; a word-subset test is not universal semantics or permission |
 | CC-D07 | Current context has inspect/pause/clear/correct controls and bounded retention | Source withdrawal invalidates dependent state and future dispatch |
 | CC-D08 | Unit tests are the primary development evidence | Fake clocks/transports and one real changed-boundary integration; optional model smoke is not a blanket gate |
@@ -98,7 +98,7 @@ Revocation/current revision is checked at dispatch, serialized with local author
 
 #383 remains the continuation record for unadopted scope, not an indefinite exclusion bucket. Revisit it when #627 delivers both task families with correction/expiry and the owner selects one concrete continuing responsibility. First candidate: one observed routine, then preparation reused on request, then optionally interruption. Record selected sources, missing-observation bias, valid interval, sample support, exceptions, budget and revocation before enabling that candidate.
 
-Reconsider a temporal graph library only when a selected task requires relation/time queries that the current indexed store cannot reasonably express, or a measured retrieval problem justifies it. Do not ingest a worldwide graph or import public personal profiles by default. An ontology describes relations; it does not measure the owner's current state or authorize action.
+A graph store or temporal graph library may be proposed (owner decision 2026-12-10, [#1781](https://github.com/Jongtae/Still/issues/1781), which cancels the earlier rule to reconsider one only for a selected missing query). A proposal runs the Existing Solutions Review (C15), and Still stays the owner of canonical owner state (C1). Do not ingest a worldwide graph or import public personal profiles by default. An ontology describes relations; it does not measure the owner's current state or authorize action.
 
 ## Change ownership and definition of done
 
