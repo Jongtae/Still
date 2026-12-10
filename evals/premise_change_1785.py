@@ -16,9 +16,14 @@ exact worker requests:
 Whether a real model then drops the old premise is a live question; this script does not call a model.
 Evidence class: local model-free fixture observation of the exact checkout.
 
+#1796 ``--declared``: the scripted AI declares what each row rests on (``schedule_preparation premises``): the
+dependent row its fact, the unrelated row set up in a Work that carried the fact ``none``. Comparing the two
+modes measures how much the declaration cuts the over-flag (``carried_unrelated_told``).
+
 Usage (from the checkout)::
 
     PYTHONPATH=src:tests python evals/premise_change_1785.py --out evals/records/1785-premise-change/baseline.json
+    PYTHONPATH=src:tests python evals/premise_change_1785.py --declared --out evals/records/1796-decision-contract/declared.json
 """
 import argparse
 import json
@@ -47,7 +52,7 @@ class _Probe(_LineCase):
     def runTest(self):  # pragma: no cover - unittest needs one method name
         pass
 
-    def schedule_turn(self, words, goal, seconds, line=False):
+    def schedule_turn(self, words, goal, seconds, line=False, premises=None):
         """One owner turn in which the scripted AI schedules ``goal`` (or opens a line for it)."""
         steps = []
         if line:
@@ -56,7 +61,7 @@ class _Probe(_LineCase):
 
         def schedule(body):
             args = {'offer': '정리해 드려요.', 'kind': 'prepare', 'goal': goal, 'due': self.due_iso(seconds),
-                    'recurrence': 'daily'}
+                    'recurrence': 'daily', **({'premises': premises} if premises is not None else {})}
             if line:
                 args['line'] = self.service.lines.lines()[0]['line_id']
             return {'content': None, 'tool_calls': [call('s', 'schedule_preparation', **args)]}
@@ -97,7 +102,7 @@ def note_marker():
         return None
 
 
-def measure(scenario):
+def measure(scenario, declared=False):
     """One scenario: a dependent row, an unrelated row set up before the fact existed (it never carried the
     fact), and a row set up later in a Work that carried the fact but whose work does not use it (the
     approved rule tells it too: the visible over-flag cost)."""
@@ -106,8 +111,10 @@ def measure(scenario):
     try:
         _other, unrelated = probe.schedule_turn('관심 목록 정리 맡아 줘', UNRELATED, 3600)
         probe.store.save_memory(scenario['key'], scenario['old'])
-        _work, dependent = probe.schedule_turn('준비 맡아 줘', scenario['goal'], 3600, scenario['line'])
-        _carried, carried = probe.schedule_turn('읽을거리 정리 맡아 줘', '읽을거리 목록 정리', 3600)
+        _work, dependent = probe.schedule_turn('준비 맡아 줘', scenario['goal'], 3600, scenario['line'],
+                                               premises=scenario['key'] if declared else None)
+        _carried, carried = probe.schedule_turn('읽을거리 정리 맡아 줘', '읽을거리 목록 정리', 3600,
+                                                premises='none' if declared else None)
         probe.store.save_memory(scenario['key'], scenario['new'])
         marker = note_marker()
         first = probe.run_round()
@@ -127,12 +134,14 @@ def measure(scenario):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument('--out', required=True)
+    parser.add_argument('--declared', action='store_true', help='#1796: the scripted AI declares each row\'s premises')
     args = parser.parse_args()
-    rows = [measure(scenario) for scenario in SCENARIOS]
+    rows = [measure(scenario, args.declared) for scenario in SCENARIOS]
     head = subprocess.run(['git', 'rev-parse', 'HEAD'], capture_output=True, text=True, check=False).stdout.strip()
     summary = {key: sum(1 for row in rows if row[key]) for key in
                ('dependent_told', 'repeat_told', 'unrelated_told', 'carried_unrelated_told', 'old_premise_in_brief')}
-    record = {'issue': 1785, 'family': 'SPAB-01', 'evidence': 'model-free fixture, scripted model', 'head': head,
+    record = {'issue': 1796 if args.declared else 1785, 'family': 'SPAB-01',
+              'premises': 'declared' if args.declared else 'carried', 'evidence': 'model-free fixture, scripted model', 'head': head,
               'scenarios': len(rows), 'summary': summary, 'rows': rows}
     Path(args.out).write_text(json.dumps(record, ensure_ascii=False, indent=1) + '\n')
     print(json.dumps(summary))

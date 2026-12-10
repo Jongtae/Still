@@ -12256,6 +12256,12 @@
   "ja": "まだ確認時期を迎えていない判断が {count} 件あります。",
   "zh": "尚未到核查时间的决定有 {count} 项。"
  },
+ "lines.decisions_stale": {
+  "ko": "- 다시 볼 결정 {decision} · {about} / 기댄 사실이 바뀌었어요: {keys}. 아직 맞으면 같은 판단으로 supersedes={decision}인 decide를, 틀렸으면 invalidates={decision}인 decide를 기록하세요. 실행은 막히지 않아요.",
+  "en": "- Decision to review {decision} · {about} / a fact it rests on changed: {keys}. If it still holds, decide again with supersedes={decision}; if it no longer holds, decide with invalidates={decision}. Nothing is blocked.",
+  "ja": "- 見直す判断 {decision} · {about} / 前提にした事実が変わりました: {keys}。まだ成り立つなら supersedes={decision} で decide を、成り立たないなら invalidates={decision} で decide を記録してください。実行は止まりません。",
+  "zh": "- 需复核的决定 {decision} · {about} / 其依据的事实已变化：{keys}。若仍成立，用 supersedes={decision} 再次 decide；若不再成立，用 invalidates={decision} 记录 decide。不会阻止执行。"
+ },
  "lines.decisions_settled": {
   "ko": "- 확인한 결정 {id} · {subject} / 판단 {claim} / 결과 {outcome} / 예상과 일치 {matched}",
   "en": "- Settled decision {id} · {subject} / claim {claim} / outcome {outcome} / matched {matched}",
@@ -12657,6 +12663,12 @@
   "en": "{sent} was already closed ({state}, {at}). The recorded result is kept and nothing changed; no need to send it again. Still pending (check time): {pending}.",
   "ja": "{sent} はすでに閉じています（{state}、{at}）。記録済みの結果のまま変更はありません。再送は不要です。保留中（確認できる時刻）: {pending}。",
   "zh": "{sent} 已关闭（{state}，{at}）。保留已记录的结果，未作任何更改，无需再次发送。仍待处理（可核查时间）：{pending}。"
+ },
+ "lines.refused_line_decision_cited": {
+  "ko": "supersedes/invalidates: 이 일에서 아직 유효한(active) 결정 id 하나를 인용하고, 두 곳에 같은 id를 쓰지 마세요. 보낸 값: {sent}.",
+  "en": "supersedes/invalidates: cite the id of one active decision of this line, and not the same id in both. Sent: {sent}.",
+  "ja": "supersedes/invalidates: この仕事でまだ有効（active）な判断の id を1つ引用し、両方に同じ id を使わないでください。送信値: {sent}。",
+  "zh": "supersedes/invalidates：请引用此事项中一个仍有效（active）的决定 id，且两处不要使用同一 id。发送的值：{sent}。"
  },
  "lines.refused_line_decision_unknown": {
   "ko": "decision: 이 일에 {sent}이라는 결정은 없어요. decide가 돌려준 id를 그대로 쓰세요. 아직 남은 결정(확인 가능 시각): {pending}.",
