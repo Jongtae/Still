@@ -1,0 +1,506 @@
+"""#1758: a Work's scheduling authority is settled in one batched judgment at its boundary, fail-closed until then.
+
+After #1757 each scheduled row still blocked the worker's ``schedule_preparation`` call for one ~20 s judgment:
+6 rows put ~140 s on the worker's critical path.  With ``defer`` (the Work executor) a row nothing needs at once
+is saved in its unasked state (``owner-work``, no command root: no order or payment authority) and held by the
+scheduler; at the Work's boundary (the outcome judgment's reads, the after-work hook, the tick's recovery sweep)
+Still judges every held row of the Work in one structured call and upgrades each row atomically, through the
+same decision function the inline save uses.
+
+These tests hold: no judgment during the tool calls and one for N rows; a held row has no root, cannot pay and
+is not run; settled authority equals inline authority for the same facts; a failed, misshapen or reordered
+answer leaves every row unasked; a row changed or stopped before settlement is not upgraded; recovery settles
+held rows once; the outcome judgment's ``recorded_changes`` reads the settled authority.
+
+Evidence class: model-free unit tests with the real QuickStore, ``AgentService``, preparations, owner roots and
+standing rule, FixtureDecisionEngine scripts and a fake clock.
+"""
+import itertools
+import json
+import re
+
+import pytest
+
+from personal_agent import conversation_handoff
+from personal_agent import preparations as prep
+from personal_agent.agent_runtime import WORK_DEADLINE_SECONDS
+from personal_agent.decision import (BinaryDecision, DecisionConfidence, FixtureDecisionEngine, OUTCOME_DECIDED,
+                                     OUTCOME_UNAVAILABLE, STRUCTURED_UNSUPPORTED, StructuredDecision,
+                                     fixture_confidence)
+from personal_agent.preparations_service import (DEFER_LEAD_SECONDS, SchedulingAuthority, scheduling_decision)
+from personal_agent.conversation_handoff import JUDGMENT_NO, JUDGMENT_UNAVAILABLE, JUDGMENT_YES, Judgment
+from test_continuous_line_1218 import at, open_line, owner
+from test_one_scheduling_judgment_1757 import COMMAND, command_answer, make, together
+
+ROWS = 'scheduling-authority-rows'
+UNSUPPORTED = StructuredDecision(OUTCOME_UNAVAILABLE, confidence=DecisionConfidence(engine=STRUCTURED_UNSUPPORTED,
+                                                                                     sent=False))
+
+
+@pytest.fixture
+def cases(tmp_path):
+    made = []
+
+    def build(name):
+        c = make(tmp_path / name)
+        made.append(c)
+        return c
+    yield build
+    for c in made:
+        c.service.stop.set()
+        c.service.shutdown_work_lanes()
+
+
+def batch_engine(c, request=False, line_today=False, commanded=False, end='until_stopped', until='', broken=None):
+    """The batched judgment (``scheduling-authority-rows``); every other authority purpose is recorded too."""
+    calls = []
+
+    def structured(context, _question, schema):
+        calls.append(context.purpose)
+        if context.purpose == ROWS:
+            numbers = re.findall(r'^Row (\d+)$', context.facts['scheduled_rows'], re.M)
+            calls[-1] = (ROWS, len(numbers))
+            if broken == 'unavailable':
+                return StructuredDecision(OUTCOME_UNAVAILABLE, confidence=DecisionConfidence(failure='timeout'))
+            rows = [{'row': int(number), 'requested': request, 'line_today': line_today,
+                     **command_answer(commanded, end, until)} for number in numbers]
+            if broken == 'misshapen':
+                rows = rows[:-1]
+            if broken == 'reordered':
+                rows = rows[::-1]
+            if broken == 'typed':
+                rows[0]['requested'] = 'yes'
+            return StructuredDecision(OUTCOME_DECIDED, {'rows': rows}, fixture_confidence())
+        if context.purpose == 'scheduling-authority':
+            data = {}
+            if 'requested' in schema['properties']:
+                data['requested'] = request
+            if 'line_today' in schema['properties']:
+                data['line_today'] = line_today
+            if 'commanded' in schema['properties']:
+                data.update(command_answer(commanded, end, until))
+            return StructuredDecision(OUTCOME_DECIDED, data, fixture_confidence())
+        return UNSUPPORTED
+
+    def judge(context, _proposition):
+        calls.append(context.purpose)
+        return None
+
+    c.service.use_decision_engine(FixtureDecisionEngine(judge=judge, structured=structured))
+    return calls
+
+
+def per_question_engine(c, request, line_today, commanded):
+    """An engine without structured answers: every question is asked alone (the pre-#1757 path)."""
+    calls = []
+
+    def judge(context, _proposition):
+        calls.append(context.purpose)
+        if context.purpose == 'explicit-preparation-request':
+            text = context.facts['proposed_preparation']
+            return BinaryDecision(OUTCOME_DECIDED, line_today if 'Continue the line' in text else request,
+                                  fixture_confidence())
+        if context.purpose == 'commanded-action-run':
+            return BinaryDecision(OUTCOME_DECIDED, commanded, fixture_confidence())
+        return None
+
+    c.service.use_decision_engine(FixtureDecisionEngine(judge=judge, structured=lambda *_: UNSUPPORTED))
+    return calls
+
+
+def tool(c, job, defer=True):
+    return c.service.preparation_scheduler(job, '', defer=defer)
+
+
+def trade_args(c, step=0, **overrides):
+    return {'kind': 'prepare', 'offer': f'Trade step {step}', 'line': 'none',
+            'goal': f'Check the price and place the limit order the rules allow, step {step}',
+            'due': at(c.clock[0] + 600 + step * 3600), 'every_minutes': '5',
+            'until': at(c.clock[0] + 600 + step * 3600 + 1800), **overrides}
+
+
+def line_args(c, line_id):
+    today_end = c.preps.owner_day_end(c.clock[0])
+    return {'kind': 'prepare', 'offer': 'Work on incoming reports', 'goal': 'Process the next report',
+            'line': line_id, 'due': at(today_end + 8 * 3600), 'every_minutes': '30', 'until': at(today_end + 15 * 3600)}
+
+
+def authority(c, row):
+    row = c.preps.get(row.get('preparation_id') or row['id'])
+    root = c.service.row_root(row)
+    return (row['accepted_by'], row['standing_end'], root and (root['kind'], root['ends_at']),
+            c.service.row_standing_refusal(row))
+
+
+def held(c, work_id=None):
+    with c.store.db() as db:
+        return [item['preparation_id'] for item in db.execute(
+            f'SELECT preparation_id FROM {prep.PENDING_TABLE}' + (' WHERE work_id=?' if work_id else ''),
+            (work_id,) if work_id else ())]
+
+
+def settle(c, job):
+    """The outcome judgment's read of Still's record, which settles first (as ``judge_goal`` reads it)."""
+    return c.service.work_recorded_changes(job)
+
+
+def due_ids(c):
+    return {row['id'] for row in c.preps.due(c.clock[0] + 10 * 24 * 3600, limit=200)}
+
+
+# -- the one batched judgment, off the worker's calls ----------------------------------------------------------
+
+def test_n_rows_make_no_judgment_during_the_calls_and_one_at_the_boundary(cases):
+    c = cases('six')
+    calls = batch_engine(c, commanded=True)
+    job = owner(c, COMMAND, 'six')
+    schedule = tool(c, job)
+    results = [schedule(trade_args(c, step)) for step in range(6)]
+    assert calls == []
+    assert all(result['authority'] == 'pending' and 'payment' not in result for result in results)
+    assert len(held(c, job['id'])) == 6
+    settle(c, job)
+    assert calls == [(ROWS, 6)]
+    assert held(c) == []
+    for result in results:
+        row = c.preps.get(result['preparation_id'])
+        assert row['accepted_by'] == prep.ACCEPTED_OWNER_REQUEST
+        assert c.service.row_standing_refusal(row) is None
+    settle(c, job)
+    assert calls == [(ROWS, 6)]  # idempotent: nothing held, nothing asked
+
+
+def test_a_held_row_has_no_root_cannot_pay_and_is_not_run(cases):
+    c = cases('held')
+    batch_engine(c, commanded=True)
+    job = owner(c, COMMAND, 'held')
+    row = c.preps.get(tool(c, job)(trade_args(c))['preparation_id'])
+    assert row['accepted_by'] == prep.ACCEPTED_OWNER_WORK and row['root_id'] is None
+    assert c.service.row_root(row) is None
+    assert c.service.row_standing_refusal(row) == 'payment_autonomy.changed'
+    assert row['id'] not in due_ids(c)
+    settle(c, job)
+    assert row['id'] in due_ids(c)
+
+
+def test_a_held_check_row_is_not_claimed(cases):
+    c = cases('check')
+    batch_engine(c, commanded=True)
+    job = owner(c, COMMAND, 'check')
+    row = c.preps.get(tool(c, job)(trade_args(c))['preparation_id'])
+    with c.store.db() as db:
+        db.execute("UPDATE preparations SET check_spec='{}',check_next_at=? WHERE id=?", (c.clock[0], row['id']))
+        assert c.service.condition_checks._due(db, c.clock[0] + 1) is None
+        db.execute(f'DELETE FROM {prep.PENDING_TABLE}')
+        assert c.service.condition_checks._due(db, c.clock[0] + 1)['id'] == row['id']
+
+
+def test_the_outcome_judgments_record_reads_the_settled_authority(cases):
+    c = cases('record')
+    batch_engine(c, commanded=True)
+    job = owner(c, COMMAND, 'record')
+    schedule = tool(c, job)
+    for step in range(3):
+        schedule(trade_args(c, step))
+    record = json.loads(settle(c, job))
+    assert record['rows_set_up']['with_owner_root'] == 3
+    assert {row['accepted_by'] for row in record['rows_set_up']['rows']} == {prep.ACCEPTED_OWNER_REQUEST}
+
+
+def test_the_work_schedule_fact_and_the_after_work_hook_settle_too(cases):
+    c = cases('boundary')
+    calls = batch_engine(c, commanded=True)
+    first, second = owner(c, COMMAND, 'fact'), owner(c, COMMAND, 'finish')
+    tool(c, first)(trade_args(c))
+    tool(c, second)(trade_args(c, 1))
+    c.service.work_schedule_fact(first)
+    assert held(c) == held(c, second['id']) and calls == [(ROWS, 1)]
+    c.service.queue_preparation_proposal(second)
+    assert held(c) == [] and calls == [(ROWS, 1), (ROWS, 1)]
+
+
+# -- settled authority equals inline authority -----------------------------------------------------------------
+
+FACTS = list(itertools.product((True, False), repeat=3))
+
+
+@pytest.mark.parametrize('request_, line_today, commanded', FACTS)
+def test_a_line_row_settles_to_its_inline_authority(cases, request_, line_today, commanded):
+    inline, deferred = cases('inline'), cases('deferred')
+    together(inline, request_, line_today, commanded)
+    expected = authority(inline, tool(inline, owner(inline, 'Turn Incoming reports back on', 'i'), defer=False)(
+        line_args(inline, open_line(inline))))
+    calls = batch_engine(deferred, request_, line_today, commanded)
+    job = owner(deferred, 'Turn Incoming reports back on', 'd')
+    row = tool(deferred, job)(line_args(deferred, open_line(deferred)))
+    assert row['authority'] == 'pending'
+    settle(deferred, job)
+    assert authority(deferred, row) == expected
+    assert calls == [(ROWS, 1)]
+
+
+@pytest.mark.parametrize('request_, commanded, end, until', [
+    (False, True, 'until_stopped', ''), (False, True, 'owner_end', '2026-10-14T20:00'),
+    (False, True, 'not_stated', ''), (True, True, 'until_stopped', ''), (True, False, 'not_stated', ''),
+    (False, False, 'not_stated', '')])
+def test_a_commanded_row_settles_to_its_inline_authority_and_end(cases, request_, commanded, end, until):
+    inline, deferred = cases('inline'), cases('deferred')
+    together(inline, request_, False, commanded, end, until)
+    expected = authority(inline, tool(inline, owner(inline, COMMAND, 'i'), defer=False)(trade_args(inline)))
+    batch_engine(deferred, request_, False, commanded, end, until)
+    job = owner(deferred, COMMAND, 'd')
+    row = tool(deferred, job)(trade_args(deferred))
+    settle(deferred, job)
+    assert authority(deferred, row) == expected
+
+
+@pytest.mark.parametrize('request_, line_today, commanded', FACTS)
+def test_an_engine_without_structured_answers_settles_row_by_row_as_inline(cases, request_, line_today, commanded):
+    inline, deferred = cases('inline'), cases('deferred')
+    per_question_engine(inline, request_, line_today, commanded)
+    expected = authority(inline, tool(inline, owner(inline, 'Turn Incoming reports back on', 'i'), defer=False)(
+        line_args(inline, open_line(inline))))
+    calls = per_question_engine(deferred, request_, line_today, commanded)
+    job = owner(deferred, 'Turn Incoming reports back on', 'd')
+    row = tool(deferred, job)(line_args(deferred, open_line(deferred)))
+    assert calls == []
+    settle(deferred, job)
+    assert authority(deferred, row) == expected
+    assert calls  # asked at the boundary, alone
+
+
+def judged(outcome, value=None):
+    return Judgment(outcome, value=value)
+
+
+@pytest.mark.parametrize('requested, line_today, commanded', list(itertools.product(
+    (JUDGMENT_YES, JUDGMENT_NO, JUDGMENT_UNAVAILABLE), repeat=3)))
+@pytest.mark.parametrize('line_end', [None, 5000.0])
+@pytest.mark.parametrize('replacing', [False, True])
+def test_the_decision_table(requested, line_today, commanded, line_end, replacing):
+    """The pure function: unavailable is no; the command is read only when nothing else asked (or a replacement)."""
+    answers = {SchedulingAuthority.REQUEST: judged(requested), SchedulingAuthority.LINE: judged(line_today),
+               SchedulingAuthority.COMMAND: judged(commanded, {'end': 'until_stopped', 'until': ''})}
+    read = []
+
+    def answer(name):
+        read.append(name)
+        return answers[name]
+    decision = scheduling_decision(owner_work=True, answer=answer, line_end=line_end, window_end=None,
+                                   command_ready=True, replacing=replacing, command_end=lambda value: 9000.0,
+                                   declined=lambda: True)
+    by_line = line_end is not None and line_today == JUDGMENT_YES
+    by_request = requested == JUDGMENT_YES
+    asks_command = replacing or not (by_line or by_request)
+    by_command = asks_command and commanded == JUDGMENT_YES
+    assert decision['asked'] == (by_request or by_line or by_command)
+    assert decision['accepted_by'] == (prep.ACCEPTED_OWNER_REQUEST if decision['asked'] else prep.ACCEPTED_OWNER_WORK)
+    assert decision['commanded'] == by_command
+    assert decision['standing_end'] == (9000.0 if by_command else line_end if by_line else None)
+    assert decision['keep_today'] == by_line
+    assert decision['refusal'] == (None if decision['asked'] else 'declined_before')
+    assert (SchedulingAuthority.COMMAND in read) == asks_command
+
+
+# -- fail-closed: failed batches and changed rows --------------------------------------------------------------
+
+@pytest.mark.parametrize('broken', ['unavailable', 'misshapen', 'reordered', 'typed'])
+def test_a_failed_or_misshapen_batch_leaves_every_row_unasked(cases, broken):
+    c = cases(broken)
+    calls = batch_engine(c, request=True, line_today=True, commanded=True, broken=broken)
+    job = owner(c, COMMAND, broken)
+    schedule = tool(c, job)
+    rows = [schedule(trade_args(c, step))['preparation_id'] for step in range(3)]
+    settle(c, job)
+    assert calls == [(ROWS, 3)]
+    assert held(c) == []  # released: they run as unasked rows
+    for preparation_id in rows:
+        row = c.preps.get(preparation_id)
+        assert row['accepted_by'] == prep.ACCEPTED_OWNER_WORK and row['root_id'] is None
+        assert c.service.row_standing_refusal(row) == 'payment_autonomy.changed'
+        assert preparation_id in due_ids(c)
+
+
+def test_a_judgment_error_leaves_every_row_unasked(cases):
+    c = cases('error')
+    batch_engine(c, commanded=True)
+    job = owner(c, COMMAND, 'error')
+    row = tool(c, job)(trade_args(c))
+
+    def boom(*_args, **_kwargs):
+        raise RuntimeError('transport')
+    c.service.decision_judge.scheduling_authority_rows = boom
+    settle(c, job)
+    assert held(c) == []
+    assert c.preps.get(row['preparation_id'])['accepted_by'] == prep.ACCEPTED_OWNER_WORK
+
+
+@pytest.mark.parametrize('change', ['cancelled', 'edited', 'ran'])
+def test_a_row_changed_or_stopped_before_settlement_is_not_upgraded(cases, change):
+    c = cases(change)
+    batch_engine(c, commanded=True)
+    job = owner(c, COMMAND, change)
+    schedule = tool(c, job)
+    changed, kept = (schedule(trade_args(c, step))['preparation_id'] for step in range(2))
+    if change == 'cancelled':
+        c.preps.cancel(changed)
+    with c.store.db() as db:
+        if change == 'edited':
+            db.execute("UPDATE preparations SET goal_text='Something else',updated_at=updated_at+1 WHERE id=?",
+                       (changed,))
+        if change == 'ran':
+            db.execute("UPDATE preparations SET last_run_job_id='other' WHERE id=?", (changed,))
+    settle(c, job)
+    assert held(c) == []
+    row = c.preps.get(changed)
+    assert row['accepted_by'] == prep.ACCEPTED_OWNER_WORK and row['root_id'] is None
+    assert c.preps.get(kept)['accepted_by'] == prep.ACCEPTED_OWNER_REQUEST
+
+
+# -- recovery (C8) ---------------------------------------------------------------------------------------------
+
+def test_recovery_settles_the_rows_of_an_ended_work_once(cases):
+    c = cases('ended')
+    calls = batch_engine(c, commanded=True)
+    job = owner(c, COMMAND, 'ended')
+    schedule = tool(c, job)
+    rows = [schedule(trade_args(c, step))['preparation_id'] for step in range(2)]
+    sweep = c.service.preparations_service.settle_held_work_authority
+    assert sweep(c.clock[0]) == 0 and calls == []  # its Work still runs: it settles its own rows
+    with c.store.db() as db:
+        db.execute("UPDATE jobs SET status='failed' WHERE id=?", (job['id'],))
+    assert sweep(c.clock[0]) == 2 and calls == [(ROWS, 2)]
+    assert sweep(c.clock[0]) == 0 and calls == [(ROWS, 2)]
+    assert {c.preps.get(item)['accepted_by'] for item in rows} == {prep.ACCEPTED_OWNER_REQUEST}
+
+
+def test_recovery_settles_an_overrunning_works_rows(cases):
+    c = cases('overrun')
+    calls = batch_engine(c, commanded=True)
+    job = owner(c, COMMAND, 'overrun')
+    tool(c, job)(trade_args(c, 30))
+    sweep = c.service.preparations_service.settle_held_work_authority
+    assert sweep(c.clock[0] + WORK_DEADLINE_SECONDS) == 0
+    assert sweep(c.clock[0] + WORK_DEADLINE_SECONDS + 301) == 1 and calls == [(ROWS, 1)]
+
+
+def test_the_tick_runs_the_recovery_sweep(cases):
+    c = cases('tick')
+    batch_engine(c, commanded=True)
+    job = owner(c, COMMAND, 'tick')
+    tool(c, job)(trade_args(c))
+    with c.store.db() as db:
+        db.execute("UPDATE jobs SET status='succeeded' WHERE id=?", (job['id'],))
+    c.service.run_due_preparation()
+    assert held(c) == []
+
+
+# -- what still judges inline ----------------------------------------------------------------------------------
+
+def test_a_row_due_before_the_work_can_settle_is_judged_in_its_call(cases):
+    c = cases('soon')
+    calls = batch_engine(c, commanded=True)
+    job = owner(c, COMMAND, 'soon')
+    row = tool(c, job)(trade_args(c, due=at(c.clock[0] + DEFER_LEAD_SECONDS - 1)))
+    assert calls == ['scheduling-authority'] and held(c) == [] and 'authority' not in row
+    assert c.preps.get(row['preparation_id'])['accepted_by'] == prep.ACCEPTED_OWNER_REQUEST
+
+
+def test_a_replacement_is_judged_in_its_call(cases):
+    c = cases('replace')
+    calls = batch_engine(c, commanded=True)
+    job = owner(c, COMMAND, 'replace')
+    first = tool(c, job)(trade_args(c))
+    settle(c, job)
+    calls.clear()
+    second = tool(c, owner(c, COMMAND + ', and check every 10 minutes', 'again'))(
+        trade_args(c, every_minutes='10', replaces=first['preparation_id']))
+    assert calls == ['scheduling-authority'] and held(c) == []
+    assert c.preps.get(second['preparation_id'])['accepted_by'] == prep.ACCEPTED_OWNER_REQUEST
+
+
+def test_a_save_that_would_revise_another_row_is_judged_in_its_call(cases, monkeypatch):
+    c = cases('revise')
+    calls = batch_engine(c, commanded=True)
+    job = owner(c, COMMAND, 'revise')
+    original = c.preps.create
+
+    def revising(**kwargs):
+        if kwargs.get('provisional'):
+            raise prep.AnswerNeeded('reconcile')
+        return original(**kwargs)
+    monkeypatch.setattr(c.preps, 'create', revising)
+    row = tool(c, job)(trade_args(c))
+    assert calls == ['scheduling-authority'] and held(c) == [] and 'authority' not in row
+
+
+def test_a_retry_of_a_held_row_returns_it_without_judging(cases):
+    c = cases('retry')
+    calls = batch_engine(c, commanded=True)
+    job = owner(c, COMMAND, 'retry')
+    schedule = tool(c, job)
+    args = trade_args(c)
+    first, second = schedule(args), schedule(args)
+    assert first['preparation_id'] == second['preparation_id'] and second['authority'] == 'pending'
+    assert calls == [] and len(held(c)) == 1
+
+
+def test_without_defer_nothing_is_held(cases):
+    c = cases('direct')
+    calls = batch_engine(c, commanded=True)
+    tool(c, owner(c, COMMAND, 'direct'), defer=False)(trade_args(c))
+    assert calls == ['scheduling-authority'] and held(c) == []
+
+
+def test_the_held_inputs_are_redacted_and_deleted_after_settlement(cases):
+    c = cases('redacted')
+    batch_engine(c, commanded=True)
+    c.service._redact_known_secrets = lambda text: str(text).replace('hunter2', '[secret]')
+    job = owner(c, COMMAND + ' with the password hunter2', 'redacted')
+    tool(c, job)(trade_args(c))
+    with c.store.db() as db:
+        facts = db.execute(f'SELECT facts FROM {prep.PENDING_TABLE}').fetchone()['facts']
+    assert 'hunter2' not in facts and '[secret]' in facts
+    settle(c, job)
+    assert held(c) == []
+
+
+# -- the batched judgment itself -------------------------------------------------------------------------------
+
+def test_a_batch_is_bounded_and_split(cases, monkeypatch):
+    c = cases('bounded')
+    calls = batch_engine(c, commanded=True)
+    monkeypatch.setattr(conversation_handoff, 'SCHEDULING_AUTHORITY_BATCH', 2)
+    job = owner(c, COMMAND, 'bounded')
+    schedule = tool(c, job)
+    for step in range(5):
+        schedule(trade_args(c, step))
+    settle(c, job)
+    assert calls == [(ROWS, 2), (ROWS, 2), (ROWS, 1)]
+    with pytest.raises(ValueError):
+        c.service.decision_judge.scheduling_authority_rows('words', rows=[{'request': 'r', 'command': 'c'}] * 3)
+
+
+def test_the_batched_question_is_one_strict_array_under_an_object_root(cases):
+    c = cases('schema')
+    seen = []
+
+    def structured(context, question, schema):
+        seen.append((context, question, schema))
+        return StructuredDecision(OUTCOME_DECIDED, {'rows': [
+            {'row': 1, 'requested': False, 'line_today': True, **command_answer(True, 'owner_end', '2026-10-14T20:00')},
+            {'row': 2, 'requested': True, 'line_today': False, **command_answer(False, 'not_stated', '')}]},
+            fixture_confidence())
+    c.service.use_decision_engine(FixtureDecisionEngine(judge=lambda *_: None, structured=structured))
+    answers = c.service.decision_judge.scheduling_authority_rows(
+        'words', 'talk', 'clock', rows=[{'request': 'r1', 'line': 'l1', 'command': 'c1'},
+                                        {'request': 'r2', 'command': 'c2'}])
+    context, _question, schema = seen[0]
+    items = schema['properties']['rows']['items']
+    assert schema['type'] == 'object' and schema['required'] == ['rows'] and schema['additionalProperties'] is False
+    assert items['additionalProperties'] is False and set(items['required']) == set(items['properties'])
+    assert 'line_proposal: l1' in context.facts['scheduled_rows'] and context.host
+    assert [answer['commanded'].outcome for answer in answers] == [JUDGMENT_YES, JUDGMENT_NO]
+    assert answers[0]['line_today'].outcome == JUDGMENT_YES and 'line_today' not in answers[1]
+    assert answers[0]['commanded'].value == {'end': 'owner_end', 'until': '2026-10-14T20:00'}
+    assert answers[1]['requested'].outcome == JUDGMENT_YES

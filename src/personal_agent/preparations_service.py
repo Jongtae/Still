@@ -9,6 +9,7 @@ The existing preparations.Preparations store retains persistence ownership.
 
 import json
 import os
+import threading
 import uuid
 from contextlib import contextmanager, nullcontext
 from datetime import datetime, timedelta, timezone
@@ -22,7 +23,7 @@ from . import owner_model as om
 from . import work_status as ws
 from .agent_runtime import WORK_STOP_KEEP, WORK_STOP_KEY, ToolError, WorkLedger, not_run, ran_field
 from .api_credentials import CredentialError
-from .conversation_handoff import JUDGMENT_NO, JUDGMENT_YES
+from .conversation_handoff import JUDGMENT_NO, JUDGMENT_UNAVAILABLE, JUDGMENT_YES, Judgment
 from .conversation_projection import earlier_turn_line
 from .messages import LANGUAGES, msg
 from .telegram_locale import owner_language
@@ -82,12 +83,17 @@ class SchedulingAuthority:
     def __init__(self, judge, words, conversation, clock):
         self.judge, self.words, self.conversation, self.clock = judge, words, conversation, clock
         self.questions, self.answers, self.batched = {}, {}, False
+        #: #1758: while set, every answer is unavailable and nothing is asked: the row is saved in its unasked
+        #: state and its questions are settled at the Work's boundary.
+        self.withheld = False
 
     def ask(self, name, text):
         if name not in self.answers:
             self.questions[name] = text
 
     def answer(self, name):
+        if self.withheld:
+            return Judgment(JUDGMENT_UNAVAILABLE, source='withheld')
         if name in self.answers:
             return self.answers[name]
         if not self.batched:
@@ -111,6 +117,50 @@ class SchedulingAuthority:
         return self.answer(name).outcome == JUDGMENT_YES
 
 
+#: #1758: a row first due sooner than this after its save is judged in its schedule call, since its Work may not
+#: settle it in time; a later row is saved unasked and settled at the Work's boundary (held until then).
+DEFER_LEAD_SECONDS = 120
+
+
+def scheduling_decision(*, owner_work, answer, preset=None, line_end=None, window_end=None, command_ready=False,
+                        replacing=False, command_end=None, declined=None):
+    """#1758: who asked for one scheduled row, and under which authority, from the judged facts (pure).
+
+    The one decision the save path (inline) and the Work-boundary settlement (deferred) share, so the same facts
+    give the same authority.  The model answers facts; this combines them under C17:
+
+    * ``answer(name)`` -> Judgment for ``SchedulingAuthority.REQUEST``, ``LINE`` and ``COMMAND``, read only when
+      the rule needs it (so a per-question engine is asked no more than before); anything but yes is no;
+    * ``preset`` is the label a resumed, steered or day-plan row keeps; ``line_end`` the end of the line-for-the-day
+      question when it was asked (``window_end`` the row's window ``until``); ``command_ready`` whether the
+      command question was asked, ``replacing`` whether the row replaces another;
+    * ``command_end(value)`` reads a commanded answer's end (``Preparations.commanded_end``);
+    * ``declined()`` whether the owner declined this goal before, read only when the row is not asked.
+
+    Returns ``asked``, ``accepted_by``, ``standing_end``, ``commanded`` (its root is the Work's command root,
+    ending at ``command_end``; otherwise the row's default root), ``keep_today`` and ``refusal`` (None or
+    ``declined_before``).  Replacement roots, resumes and the line-parent root of an unasked row are the save
+    path's, decided in its transaction from these.
+    """
+    yes = lambda name: getattr(answer(name), 'outcome', None) == JUDGMENT_YES  # noqa: E731
+    asked = bool(owner_work and yes(SchedulingAuthority.REQUEST))
+    accepted_by = (preset if preset is not None else prep.ACCEPTED_OWNER_REQUEST if asked
+                   else prep.ACCEPTED_OWNER_WORK if owner_work else None)
+    decision = {'standing_end': None, 'commanded': False, 'command_end': None, 'keep_today': False}
+    if line_end is not None and yes(SchedulingAuthority.LINE):
+        asked, accepted_by = True, prep.ACCEPTED_OWNER_REQUEST
+        decision.update(keep_today=True, standing_end=window_end if window_end is not None else line_end)
+    if command_ready and (not asked or replacing):
+        # #1740: also when the row replaces one, asked for or not: the command now, and the end its words ask for.
+        judged = answer(SchedulingAuthority.COMMAND)
+        if getattr(judged, 'outcome', None) == JUDGMENT_YES:
+            asked, accepted_by = True, prep.ACCEPTED_OWNER_REQUEST
+            end = command_end(judged.value)
+            decision.update(commanded=True, command_end=end, standing_end=end)
+    refusal = 'declined_before' if not asked and declined is not None and declined() else None
+    return {**decision, 'asked': asked, 'accepted_by': accepted_by, 'refusal': refusal}
+
+
 #: #780: the daily plan's brief: a method for reading the day, never a topic.
 DAY_PLAN_LINES = prompt('day_plan_lines')
 DAY_PLAN_GOAL = prompt('day_plan') + '\n\n' + DAY_PLAN_LINES
@@ -131,6 +181,8 @@ class PreparationsService:
 
     def __init__(self, service):
         self.service = service
+        #: #1758: one settlement at a time in this process (a Work's boundary and the tick's recovery sweep).
+        self._settling = threading.Lock()
 
     def failed_preparation_watch_goals(self, job_id):
         """Redacted goals of this Work's failed bounded-watch attempts.
@@ -327,8 +379,11 @@ class PreparationsService:
                 if kind==prep.KIND_REMINDER or delivery in ('send',prep.DELIVERY_WHEN_NEEDED)
                 else prep.CHANNEL_WEB)
 
-    def preparation_scheduler(self, job, prompt):
+    def preparation_scheduler(self, job, prompt, *, defer=False):
         """The ``schedule_preparation`` handler bound to one Work (#659).
+
+        #1758: with ``defer`` (the Work's executor, which always reaches the Work's boundary) a row's scheduling
+        authority may be settled there instead of in this call (``settle_scheduling_authority``).
 
         #717 (owner direction 2026-11-07): what the owner's AI sets up inside a Work the owner's own
         typed message started is ``scheduled`` at once - the owner asked for it or the AI judged it
@@ -465,11 +520,8 @@ class PreparationsService:
                 held=self.held_line(job['id'])
                 if held:raise not_run(ToolError(msg('lines.refused_line_unnamed',line=held),'line_unnamed'))
             line_id=self.scheduled_line(line_arg,current,accepted=accepted,planning=planning)
-            keep_today=False
-            standing_end=None
-            # #1704: the owner root the new row points at; by default an owner-accepted row gets its own.
-            root=resume['root_id'] if resume and resume.get('root_id') else prep.AUTO_ROOT
-            commanded=False
+            # #1704: the owner root the new row points at (set per save below); by default an owner-accepted row
+            # gets its own.
             line_end=None
             if (line_id and not current and not recurrence and not resume and not planning
                     and not steered and owner_work and owner_words_work(job)):
@@ -502,142 +554,150 @@ class PreparationsService:
                     command_judged+=('\nIt replaces scheduled work; its instruction changed at these places:\n'
                                      +(prep.hunks_text(prep.changed_hunks(current.get('goal_text'),goal)) or 'none'))
                 authority.ask(authority.COMMAND,command_judged)
-            asked=bool(owner_work and authority.yes(authority.REQUEST))
-            accepted_by=(resume['accepted_by'] if resume else
-                         prep.ACCEPTED_OWNER_STEER if accepted_from else
-                         prep.ACCEPTED_DAY_PLAN if planning else
-                         prep.ACCEPTED_OWNER_REQUEST if asked else
-                         prep.ACCEPTED_OWNER_WORK if owner_work else None)
-            if line_end is not None and authority.yes(authority.LINE):
-                keep_today=True
-                asked=True
-                accepted_by=prep.ACCEPTED_OWNER_REQUEST
-                standing_end=window[1] if window else line_end
-            if command_ready and (not asked or current):
-                # #1740: also when this Work replaces a row, asked for or not: the owner's command now, and the end
-                # its words ask for, is the replacement's authority, not the replaced row's end.
-                judged_command=authority.answer(authority.COMMAND)
-                if judged_command.outcome==JUDGMENT_YES:
-                    asked=True
-                    accepted_by=prep.ACCEPTED_OWNER_REQUEST
-                    commanded=True
-                    command_end=service.preparations.commanded_end(judged_command.value,now,due_at)
-                    # Codex P2 on #1734: this action's end is the row's own; the Work's other commanded actions
-                    # share the root but keep their own ends.
-                    standing_end=command_end
-            stopped=None
-            try:
-                # #582: a goal the owner declined is not set up again unless they ask for it again.
-                if not asked and service.declined_before(job['id'],goal,now):
-                    raise not_run(prep.PreparationRefusal('declined_before'))
-                with (service.store.db() if current or line_id or commanded else nullcontext()) as db:
-                    if db is not None:
-                        db.execute('BEGIN IMMEDIATE')
-                        service.store.require_read_checkpoint_writer(db)
-                        if commanded:
-                            from . import owner_roots
-                            root=owner_roots.command_root(db,now,work_id=job['id'],ends_at=command_end)
-                        if resume:
-                            live=db.execute('SELECT * FROM preparations WHERE id=?',(resume['id'],)).fetchone()
-                            active=db.execute('SELECT status FROM jobs WHERE id=?',(job['id'],)).fetchone()
-                            end=resume['standing_end'] or service.preparations.owner_day_end(resume['created_at'],db)
-                            if (not live or not prep.Preparations.owns_running(live,job)
-                                    or not active or active['status']!='running'
-                                    or prep.Preparations.run_refusal(db,job['id'],now)
-                                    or service.stop.is_set() or service._stopped_in(db,job['id'])
-                                    or recurrence or not now<=due_at<end or (window and window[1]>end)):
-                                raise not_run(ToolError(msg('preparations.resume_followup_today'),'unattended_run'))
-                            standing_end=end
-                        if current:
-                            target=db.execute('SELECT * FROM preparations WHERE id=?',(replaces,)).fetchone()
-                            if not target or target['state'] not in prep.ACTIVE_STATES:
-                                raise not_run(prep.PreparationRefusal('replace_not_found'))
-                            if target['accepted_by']!=current['accepted_by']:
-                                raise not_run(prep.PreparationRefusal('replace_not_allowed'))
-                            target=dict(target)
-                            if not commanded:
-                                # #1416: a change never stands past the replaced row's end unless the owner's own
-                                # words in this Work commanded it (#1740): then its end is the one they asked for.
-                                standing_end=target['standing_end']
+            # #1758: a row whose questions nothing else needs at once is saved in its unasked state (no command root,
+            # so no order or payment authority) and settled with every other such row of this Work in one judgment
+            # at the Work's boundary.  A replacement, a resume, a steer, a day plan, a goal declined before and a
+            # row due before the Work can settle it are judged here, as is a save that would revise another row.
+            deferred=bool(defer and command_ready and not current and due_at-now>=DEFER_LEAD_SECONDS
+                          and not service.declined_before(job['id'],goal,now))
+            first_accepted_from=accepted_from
+            for provisional in ((True,False) if deferred else (False,)):
+                authority.withheld=provisional
+                accepted_from=first_accepted_from
+                root=resume['root_id'] if resume and resume.get('root_id') else prep.AUTO_ROOT
+                decision=scheduling_decision(
+                    owner_work=owner_work,answer=authority.answer,
+                    preset=(resume['accepted_by'] if resume else prep.ACCEPTED_OWNER_STEER if accepted_from else
+                            prep.ACCEPTED_DAY_PLAN if planning else None),
+                    line_end=line_end,window_end=window[1] if window else None,command_ready=command_ready,
+                    replacing=bool(current),command_end=lambda value:service.preparations.commanded_end(value,now,due_at),
+                    declined=(lambda:False) if deferred else (lambda:service.declined_before(job['id'],goal,now)))
+                asked,accepted_by,standing_end=decision['asked'],decision['accepted_by'],decision['standing_end']
+                commanded,command_end,keep_today=decision['commanded'],decision['command_end'],decision['keep_today']
+                stopped=None
+                try:
+                    # #582: a goal the owner declined is not set up again unless they ask for it again.
+                    if decision['refusal']:
+                        raise not_run(prep.PreparationRefusal(decision['refusal']))
+                    with (service.store.db() if current or line_id or commanded or provisional else nullcontext()) as db:
+                        if db is not None:
+                            db.execute('BEGIN IMMEDIATE')
+                            service.store.require_read_checkpoint_writer(db)
                             if commanded:
-                                pass  # #1740: the Work's command root and the end its words asked for (set above).
-                            elif prep.has_owner_root(target):
-                                # #1704: a replacement is the same derived work: it keeps the replaced row's root.
-                                if asked and line_id:
-                                    accepted_by=target['accepted_by']
-                                    accepted_from=target['accepted_from']
-                                    root=target['root_id']
-                                elif not asked and service.owner_typed_work(job) and service.row_standing_refusal(target,db=db) is None:
-                                    # #1416: the owner's own typed Work changing work the owner entrusted keeps
-                                    # the root the owner gave it, never past the replaced row's end.  A
-                                    # replacement first due after that end stays the owner's AI's own, as before.
-                                    known,cap=prep.replaced_standing_end(target)
-                                    if known and (cap is None or cap>due_at):
+                                from . import owner_roots
+                                root=owner_roots.command_root(db,now,work_id=job['id'],ends_at=command_end)
+                            if resume:
+                                live=db.execute('SELECT * FROM preparations WHERE id=?',(resume['id'],)).fetchone()
+                                active=db.execute('SELECT status FROM jobs WHERE id=?',(job['id'],)).fetchone()
+                                end=resume['standing_end'] or service.preparations.owner_day_end(resume['created_at'],db)
+                                if (not live or not prep.Preparations.owns_running(live,job)
+                                        or not active or active['status']!='running'
+                                        or prep.Preparations.run_refusal(db,job['id'],now)
+                                        or service.stop.is_set() or service._stopped_in(db,job['id'])
+                                        or recurrence or not now<=due_at<end or (window and window[1]>end)):
+                                    raise not_run(ToolError(msg('preparations.resume_followup_today'),'unattended_run'))
+                                standing_end=end
+                            if current:
+                                target=db.execute('SELECT * FROM preparations WHERE id=?',(replaces,)).fetchone()
+                                if not target or target['state'] not in prep.ACTIVE_STATES:
+                                    raise not_run(prep.PreparationRefusal('replace_not_found'))
+                                if target['accepted_by']!=current['accepted_by']:
+                                    raise not_run(prep.PreparationRefusal('replace_not_allowed'))
+                                target=dict(target)
+                                if not commanded:
+                                    # #1416: a change never stands past the replaced row's end unless the owner's own
+                                    # words in this Work commanded it (#1740): then its end is the one they asked for.
+                                    standing_end=target['standing_end']
+                                if commanded:
+                                    pass  # #1740: the Work's command root and the end its words asked for (set above).
+                                elif prep.has_owner_root(target):
+                                    # #1704: a replacement is the same derived work: it keeps the replaced row's root.
+                                    if asked and line_id:
                                         accepted_by=target['accepted_by']
                                         accepted_from=target['accepted_from']
-                                        standing_end=cap
                                         root=target['root_id']
-                                    else:
-                                        accepted_by=prep.ACCEPTED_OWNER_WORK
-                            elif not asked and target['accepted_by'] not in (*prep.OWNER_ACCEPTED,prep.ACCEPTED_LINE_PIECE_OWNER,
-                                                                             prep.ACCEPTED_LINE_INHERIT):
-                                # A replacement keeps a self-set row's label unless the owner's own
-                                # words asked for this work, judged as a new schedule (#1259).
-                                accepted_by=target['accepted_by'] or prep.ACCEPTED_OWNER_WORK
-                            if not asked and root is prep.AUTO_ROOT:
-                                # #1704: a replacement the owner did not ask for gets only a root it kept above.
-                                root=None
-                        if (not current and not asked and line_id and accepted_by==prep.ACCEPTED_OWNER_WORK
-                                and service.owner_typed_work(job)):
-                            # #1568, #1704: work the owner's AI sets up in the owner's own conversation for a line the
-                            # owner entrusted is derived work of the line's root: the root of a current row of the
-                            # line that stands, never past that row's end.  It stays labelled the AI's own.
-                            for parent in db.execute('SELECT * FROM preparations WHERE line_id=? AND state IN (?,?,?,?) '
-                                                     'ORDER BY updated_at DESC',(line_id,*prep.ACTIVE_STATES)).fetchall():
-                                parent=dict(parent)
-                                if not prep.has_owner_root(parent) or service.row_standing_refusal(parent,db=db):
-                                    continue
-                                known,cap=prep.replaced_standing_end(parent)
-                                if known and (cap is None or cap>due_at):
-                                    root,standing_end=parent['root_id'],cap
-                                    break
-                                # #1568 review P2: a row whose authority ends before this work runs leaves the others to try.
-                        if line_id and prep.line_refusal(db,line_id):
-                            raise not_run(prep.PreparationRefusal('line_inactive'))
-                    row=service.preparations.create(kind=kind,goal=goal,due_at=due_at,timezone=timezone,recurrence=recurrence,
-                                                 channel=channel,created_from=job['id'],
-                                                 state=prep.STATE_SCHEDULED if accepted else prep.STATE_PROPOSED,
-                                                 accepted_by=accepted_by,accepted_from=accepted_from,
-                                                 window=window,delivery_mode=delivery_mode,title=title,offer=offer,
-                                                 report_every_minutes=fields['report_every_minutes'],report_times=fields['report_times'],line_id=line_id,
-                                                 requested_until=fields['requested_until'],check=spec,db=db,replaces=replaces,
-                                                 standing_end=standing_end,root_id=root,
-                                                 # #1710: a later owner-typed Work about the same command revises its rows.
-                                                 reconcile=bool(service.owner_typed_work(job) and not planning and not alongside))
-                    # #574: another Work's identical proposal is this one; the owner's own Work accepts it.
-                    already=bool(row.get('already_proposed'))
-                    if already and accepted:
-                        row=service.preparations.accept(row['id'],accepted_by,accepted_from=accepted_from,db=db,
-                                                        replaces=replaces,standing_end=standing_end,root_id=root)
-                    if replaces and row['state']==prep.STATE_SCHEDULED and replaces!=row['id']:
-                        current_target=dict(db.execute('SELECT * FROM preparations WHERE id=?',(replaces,)).fetchone())
-                        if asked:
-                            checks.clear_line_plans(service.store,db,line_id)
-                        # #1704: a replacement that took the replaced row's root takes over its acceptance too.
-                        stopped=service.preparations.cancel(replaces,db=db,successor=(
-                            row['id'] if row.get('root_id') and row['root_id']==current.get('root_id') else None))
-                        if stopped['changed']:
-                            # Keep the dispatch lineage even if either row is later deleted.
-                            db.execute('INSERT INTO tool_events(job_id,tool,status,detail,created) VALUES (?,?,?,?,?)',
-                                       (row['id'],'preparation_lineage','replaced',json.dumps({'replaces':replaces,'replaces_root':current_target.get('root_id')}),now))
-                            # #1616: the replacement is the commitment's next brief version; its promises carry over.
-                            version=service.preparations.revised(db,current_target,row['id'],work_id=job['id'])
-                            row={**row,**dict(db.execute('SELECT * FROM preparations WHERE id=?',(row['id'],)).fetchone()),
-                                 'brief_versions':version}
-                    if keep_today and row['state']==prep.STATE_SCHEDULED and row['accepted_by'] in prep.OWNER_ACCEPTED:
-                        self.today_notice(job,row,db)
-            except prep.PreparationRefusal as exc:
-                raise ToolError(str(exc),exc.code,**ran_field(exc)) from None
+                                    elif not asked and service.owner_typed_work(job) and service.row_standing_refusal(target,db=db) is None:
+                                        # #1416: the owner's own typed Work changing work the owner entrusted keeps
+                                        # the root the owner gave it, never past the replaced row's end.  A
+                                        # replacement first due after that end stays the owner's AI's own, as before.
+                                        known,cap=prep.replaced_standing_end(target)
+                                        if known and (cap is None or cap>due_at):
+                                            accepted_by=target['accepted_by']
+                                            accepted_from=target['accepted_from']
+                                            standing_end=cap
+                                            root=target['root_id']
+                                        else:
+                                            accepted_by=prep.ACCEPTED_OWNER_WORK
+                                elif not asked and target['accepted_by'] not in (*prep.OWNER_ACCEPTED,prep.ACCEPTED_LINE_PIECE_OWNER,
+                                                                                 prep.ACCEPTED_LINE_INHERIT):
+                                    # A replacement keeps a self-set row's label unless the owner's own
+                                    # words asked for this work, judged as a new schedule (#1259).
+                                    accepted_by=target['accepted_by'] or prep.ACCEPTED_OWNER_WORK
+                                if not asked and root is prep.AUTO_ROOT:
+                                    # #1704: a replacement the owner did not ask for gets only a root it kept above.
+                                    root=None
+                            if (not current and not asked and line_id and accepted_by==prep.ACCEPTED_OWNER_WORK
+                                    and service.owner_typed_work(job)):
+                                # #1568, #1704: work the owner's AI sets up in the owner's own conversation for a line the
+                                # owner entrusted is derived work of the line's root: the root of a current row of the
+                                # line that stands, never past that row's end.  It stays labelled the AI's own.
+                                for parent in db.execute('SELECT * FROM preparations WHERE line_id=? AND state IN (?,?,?,?) '
+                                                         'ORDER BY updated_at DESC',(line_id,*prep.ACTIVE_STATES)).fetchall():
+                                    parent=dict(parent)
+                                    if not prep.has_owner_root(parent) or service.row_standing_refusal(parent,db=db):
+                                        continue
+                                    known,cap=prep.replaced_standing_end(parent)
+                                    if known and (cap is None or cap>due_at):
+                                        root,standing_end=parent['root_id'],cap
+                                        break
+                                    # #1568 review P2: a row whose authority ends before this work runs leaves the others to try.
+                            if line_id and prep.line_refusal(db,line_id):
+                                raise not_run(prep.PreparationRefusal('line_inactive'))
+                        row=service.preparations.create(kind=kind,goal=goal,due_at=due_at,timezone=timezone,recurrence=recurrence,
+                                                     channel=channel,created_from=job['id'],
+                                                     state=prep.STATE_SCHEDULED if accepted else prep.STATE_PROPOSED,
+                                                     accepted_by=accepted_by,accepted_from=accepted_from,
+                                                     window=window,delivery_mode=delivery_mode,title=title,offer=offer,
+                                                     report_every_minutes=fields['report_every_minutes'],report_times=fields['report_times'],line_id=line_id,
+                                                     requested_until=fields['requested_until'],check=spec,db=db,replaces=replaces,
+                                                     standing_end=standing_end,root_id=root,
+                                                     # #1710: a later owner-typed Work about the same command revises its rows.
+                                                     reconcile=bool(service.owner_typed_work(job) and not planning and not alongside),
+                                                     provisional=provisional)
+                        # #574: another Work's identical proposal is this one; the owner's own Work accepts it.
+                        already=bool(row.get('already_proposed'))
+                        if already and accepted:
+                            row=service.preparations.accept(row['id'],accepted_by,accepted_from=accepted_from,db=db,
+                                                            replaces=replaces,standing_end=standing_end,root_id=root)
+                        if replaces and row['state']==prep.STATE_SCHEDULED and replaces!=row['id']:
+                            current_target=dict(db.execute('SELECT * FROM preparations WHERE id=?',(replaces,)).fetchone())
+                            if asked:
+                                checks.clear_line_plans(service.store,db,line_id)
+                            # #1704: a replacement that took the replaced row's root takes over its acceptance too.
+                            stopped=service.preparations.cancel(replaces,db=db,successor=(
+                                row['id'] if row.get('root_id') and row['root_id']==current.get('root_id') else None))
+                            if stopped['changed']:
+                                # Keep the dispatch lineage even if either row is later deleted.
+                                db.execute('INSERT INTO tool_events(job_id,tool,status,detail,created) VALUES (?,?,?,?,?)',
+                                           (row['id'],'preparation_lineage','replaced',json.dumps({'replaces':replaces,'replaces_root':current_target.get('root_id')}),now))
+                                # #1616: the replacement is the commitment's next brief version; its promises carry over.
+                                version=service.preparations.revised(db,current_target,row['id'],work_id=job['id'])
+                                row={**row,**dict(db.execute('SELECT * FROM preparations WHERE id=?',(row['id'],)).fetchone()),
+                                     'brief_versions':version}
+                        if keep_today and row['state']==prep.STATE_SCHEDULED and row['accepted_by'] in prep.OWNER_ACCEPTED:
+                            self.today_notice(job,row,db)
+                        if provisional:
+                            # #1758: settled at this Work's boundary; held by the scheduler until then.
+                            self.hold_for_settlement(db,job,row,authority,now=now,due_at=due_at,line_end=line_end,
+                                                     window_end=window[1] if window else None)
+
+                    break
+                except prep.AnswerNeeded:
+                    LOG.info('preparation authority judged inline work=%s',job['id'])
+                    continue
+                except prep.PreparationRefusal as exc:
+                    raise ToolError(str(exc),exc.code,**ran_field(exc)) from None
+            pending=bool(provisional and row['state']==prep.STATE_SCHEDULED)
             LOG.info('preparation %s id=%s work=%s kind=%s already_proposed=%s',row['state'],row['id'],job['id'],kind,already)
             scheduled=row['state']==prep.STATE_SCHEDULED
             when=prep.local_text(row['due_at'],row['timezone'])
@@ -658,7 +718,11 @@ class PreparationsService:
                     'due':prep.iso(row['due_at'],row['timezone']),'due_local':when,'now_local':prep.local_text(now,row['timezone']),
                     'recurrence':row['recurrence'] or 'none','delivery':service.preparation_delivery(row),
                     'accepted_by':row['accepted_by'],'accepted_from':row.get('accepted_from'),'next_step':next_step}
-            if scheduled and not planning and service.row_standing_refusal(row):
+            if pending:
+                # #1758: who asked, and the row's standing, are settled at this Work's boundary, not here.
+                result['authority']='pending'
+                result['next_step']+=' '+msg('preparations.authority_pending')
+            elif scheduled and not planning and service.row_standing_refusal(row):
                 # #1480: told when it is set up, so the owner learns in this reply that its runs cannot pay.
                 result['payment']=msg('preparations.payment_not_entrusted',standing=msg(service.row_payment_standing(row)))
             if row.get('line_id'):
@@ -720,6 +784,165 @@ class PreparationsService:
                 if terms.get('report_times'):result['report_times']=terms['report_times']
             return result
         return schedule
+
+    # -- #1758: scheduling authority settled at the Work's boundary -------------------------------------------
+    #: A pending record older than a Work's whole deadline plus this is settled by the tick whatever its Work's state.
+    STALE_PENDING_MARGIN = 300
+
+    def hold_for_settlement(self, db, job, row, authority, *, now, due_at, line_end, window_end):
+        """Record ``row`` (just saved unasked, in the caller's transaction) for its Work's settlement.
+
+        The frozen judgment inputs are the ones the inline save would have judged, stored secrets redacted as
+        the judgment's facts are; with the row's provisional authority, so settlement upgrades only that row.
+        Kept in the private store only until the row is settled; never in evidence or a tool result.
+        """
+        redact=self.service._redact_known_secrets
+        facts={'words':redact(authority.words or ''),'conversation':redact(authority.conversation or ''),
+               'clock':authority.clock or '','questions':{name:redact(text) for name,text in authority.questions.items()},
+               'now':now,'due_at':due_at,'line_end':line_end,'window_end':window_end,
+               'accepted_by':row['accepted_by'],'root_id':row.get('root_id'),'standing_end':row.get('standing_end')}
+        db.execute(f'INSERT OR IGNORE INTO {prep.PENDING_TABLE}(preparation_id,work_id,facts,revision,created) VALUES (?,?,?,?,?)',
+                   (row['id'],job['id'],json.dumps(facts,ensure_ascii=False),row['updated_at'],now))
+
+    def settled_decision(self, facts, answer):
+        """The shared decision (``scheduling_decision``) for one held row, as its inline save would have made it."""
+        preparations=self.service.preparations
+        return scheduling_decision(owner_work=True,answer=answer,line_end=facts.get('line_end'),
+                                   window_end=facts.get('window_end'),command_ready=True,replacing=False,
+                                   command_end=lambda value:preparations.commanded_end(value,facts['now'],facts['due_at']),
+                                   declined=lambda:False)
+
+    def settle_scheduling_authority(self, work_id):
+        """Settle every held row of one Work: one structured judgment, then one atomic upgrade (#1758).
+
+        The Work's rows share one principal, its owner's command, so they are judged together
+        (``ConversationJudgments.scheduling_authority_rows``, at most ``SCHEDULING_AUTHORITY_BATCH`` rows a call;
+        rows saved on another owner-local day, or over other words, are another call).  An engine that cannot
+        answer structured questions is asked row by row as the inline save asks (``SchedulingAuthority``).  A
+        failed or misshapen answer leaves every row of the call unasked.  Then, under ``BEGIN IMMEDIATE``, each
+        record is taken once (idempotent: a second settlement finds none) and its row is upgraded only while
+        it is still scheduled, never run, and exactly as it was saved; the root is the inline save's (the Work's
+        command root ending at ``commanded_end``, or the row's own acceptance root).  Returns the rows upgraded.
+        """
+        from .conversation_handoff import SCHEDULING_AUTHORITY_BATCH
+        service=self.service
+        with self._settling:
+            with service.store.db() as db:
+                records=[dict(item) for item in db.execute(
+                    f'SELECT * FROM {prep.PENDING_TABLE} WHERE work_id=? ORDER BY created,rowid',(work_id,))]
+            if not records:
+                return 0
+            judge=service.decision_judge
+            groups,decisions={},{}
+            for record in records:
+                try:facts=json.loads(record['facts'])
+                except (TypeError,ValueError):facts=None
+                questions=facts.get('questions') if isinstance(facts,dict) else None
+                if not (isinstance(questions,dict) and questions.get(SchedulingAuthority.REQUEST)
+                        and questions.get(SchedulingAuthority.COMMAND)):
+                    continue  # unreadable: the row stays unasked
+                record['parsed']=facts
+                key=(facts['words'],facts['conversation'],str(facts['clock'])[:10])
+                groups.setdefault(key,[]).append(record)
+            for (words,conversation,_day),members in groups.items():
+                for start in range(0,len(members),SCHEDULING_AUTHORITY_BATCH):
+                    chunk=members[start:start+SCHEDULING_AUTHORITY_BATCH]
+                    try:
+                        answers=judge.scheduling_authority_rows(
+                            words,conversation,chunk[0]['parsed']['clock'],
+                            rows=[{'request':item['parsed']['questions'][SchedulingAuthority.REQUEST],
+                                   'line':item['parsed']['questions'].get(SchedulingAuthority.LINE),
+                                   'command':item['parsed']['questions'][SchedulingAuthority.COMMAND]} for item in chunk])
+                    except Exception as exc:  # noqa: BLE001 - a failed call leaves its rows unasked
+                        LOG.warning('scheduling authority batch failed work=%s kind=%s',work_id,type(exc).__name__)
+                        answers=[{} for _ in chunk]
+                    for position,record in enumerate(chunk):
+                        facts=record['parsed']
+                        try:
+                            if answers is None:
+                                # The engine cannot answer structured questions: each row as its inline save asks.
+                                alone=SchedulingAuthority(judge,words,conversation,facts['clock'])
+                                for name,text in facts['questions'].items():alone.ask(name,text)
+                                answer=alone.answer
+                            else:
+                                given=answers[position]
+                                answer=lambda name,given=given:given.get(name) or Judgment(JUDGMENT_UNAVAILABLE)
+                            decisions[record['preparation_id']]=self.settled_decision(facts,answer)
+                        except Exception as exc:  # noqa: BLE001 - one row's failure leaves it unasked
+                            LOG.warning('scheduling authority not settled row=%s kind=%s',
+                                        record['preparation_id'],type(exc).__name__)
+            upgraded=0
+            with service.store.db() as db:
+                db.execute('BEGIN IMMEDIATE')
+                service.store.require_read_checkpoint_writer(db)
+                for record in records:
+                    taken=db.execute(f'DELETE FROM {prep.PENDING_TABLE} WHERE preparation_id=? AND revision=? AND created=?',
+                                     (record['preparation_id'],record['revision'],record['created'])).rowcount
+                    decision=decisions.get(record['preparation_id'])
+                    if taken and decision and decision['asked']:
+                        upgraded+=self._upgrade_settled(db,record,decision)
+            LOG.info('scheduling authority settled work=%s rows=%s upgraded=%s',work_id,len(records),upgraded)
+            return upgraded
+
+    def _upgrade_settled(self, db, record, decision):
+        """Give one held row the authority its settlement decided, in the caller's transaction; 1 if it did."""
+        from . import owner_roots
+        service=self.service
+        facts=record['parsed']
+        row=db.execute('SELECT * FROM preparations WHERE id=?',(record['preparation_id'],)).fetchone()
+        row=dict(row) if row is not None else None
+        if (row is None or row['state']!=prep.STATE_SCHEDULED or row['last_run_job_id'] is not None
+                or row['updated_at']!=record['revision'] or row['created_from']!=record['work_id']
+                or row['accepted_by']!=facts.get('accepted_by') or row.get('root_id')!=facts.get('root_id')
+                or row.get('standing_end')!=facts.get('standing_end')
+                or (row.get('line_id') and prep.line_refusal(db,row['line_id']))):
+            # Changed, stopped, run or its line stopped since it was saved: it stays as saved, unasked.
+            LOG.info('scheduling authority not applied row=%s (changed since saved)',record['preparation_id'])
+            return 0
+        now=service.preparations.clock()
+        settled={**row,'accepted_by':decision['accepted_by'],'standing_end':decision['standing_end'],'root_id':None}
+        if decision['commanded']:
+            root=owner_roots.command_root(db,now,work_id=record['work_id'],ends_at=decision['command_end'])
+        else:
+            root=prep.Preparations._row_root(db,settled,now,prep.AUTO_ROOT)
+        settled.update(root_id=root,updated_at=now)
+        db.execute('UPDATE preparations SET accepted_by=?,standing_end=?,root_id=?,updated_at=? '
+                   'WHERE id=? AND updated_at=? AND state=?',
+                   (settled['accepted_by'],settled['standing_end'],root,now,row['id'],record['revision'],
+                    prep.STATE_SCHEDULED))
+        if decision['keep_today'] and settled['accepted_by'] in prep.OWNER_ACCEPTED:
+            job=service.store.job(record['work_id'])
+            if job:self.today_notice(job,settled,db)
+        return 1
+
+    def settle_held_work_authority(self, now):
+        """C8: settle the held rows of a Work that ended, crashed or overran without settling them (the tick).
+
+        A Work still in its lane settles its own rows at its boundary, unless its record is older than a whole
+        Work's deadline.  Nothing held: one indexed read.
+        """
+        from .agent_runtime import WORK_DEADLINE_SECONDS
+        service=self.service
+        with service.store.db() as db:
+            held=[dict(item) for item in db.execute(
+                f'SELECT a.work_id AS work_id,MIN(a.created) AS created,j.status AS status FROM {prep.PENDING_TABLE} a '
+                'LEFT JOIN jobs j ON j.id=a.work_id GROUP BY a.work_id')]
+        if not held:
+            return 0
+        busy=set(service.lane_work_ids())
+        settled=0
+        for item in held:
+            stale=item['created']<now-WORK_DEADLINE_SECONDS-self.STALE_PENDING_MARGIN
+            if stale or (item['work_id'] not in busy and item['status'] not in ws.ACTIVE_PREPARATION):
+                settled+=self.settle_scheduling_authority(item['work_id'])
+        return settled
+
+    def settle_before_reading(self, job):
+        """Settle ``job``'s held rows before a reader that states their authority; never fails the reader."""
+        try:
+            self.settle_scheduling_authority(job['id'])
+        except Exception as exc:  # noqa: BLE001 - the rows stay held and unasked; the tick settles them later
+            LOG.warning('scheduling authority settlement deferred work=%s kind=%s',job.get('id'),type(exc).__name__)
 
     def offer_line_resume(self, job, line_id, fields, channel):
         """#1027: make an offer through #659 without scheduling or changing the line."""
@@ -1213,6 +1436,10 @@ class PreparationsService:
         service.preparations.expire_suggestions(now)
         # #1413: a paused row whose time has run out can never run again; it ends.
         service.preparations.expire_ended_paused(now)
+        # #1758 (C8): rows held for a Work that ended or overran without settling them are settled now.
+        try:self.settle_held_work_authority(now)
+        except Exception as exc:  # noqa: BLE001 - the rows stay held; settlement never stops the tick
+            LOG.warning('held scheduling authority not settled kind=%s',type(exc).__name__)
         # Tell each untold dream row in waking hours, without waiting for another owner Work.
         try:service.offer_one_off_suggestion(now)
         except Exception as exc:  # noqa: BLE001 - an offer never stops the preparations tick
@@ -1548,6 +1775,8 @@ class PreparationsService:
         and times only, no goal text.  '' when there is none or the rows cannot be read.
         """
         service=self.service
+        # #1758: read first of the two records, so the held rows are settled before either is read.
+        self.settle_before_reading(job)
         lines=[]
         try:
             preparation_id=prep.preparation_of(job.get('request_key'))
@@ -1587,6 +1816,8 @@ class PreparationsService:
         the records cannot be read, so the judgment is given no fact rather than a wrong one.
         """
         from .agent_runtime import RECORDED_CHANGES_CHARS, RECORDED_CHANGES_ROWS
+        # #1758: the rows' authority is settled first, so the judgment reads the settled record.
+        self.settle_before_reading(job)
         try:
             with self.service.store.db() as db:
                 rows=[dict(item) for item in db.execute(
@@ -1775,6 +2006,8 @@ class PreparationsService:
         so a reservation is managed in the conversation, not in Settings first.
         """
         service=self.service
+        # #1758: the Work's boundary: rows held for settlement are settled before the owner is told of them.
+        self.settle_before_reading(job)
         rows=service.preparations.proposed_from(job['id'])
         if rows:
             target=job

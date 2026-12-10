@@ -1433,7 +1433,8 @@ class WorkExecutor:
                                       'history_reader':service.chrome_history.search,
                                       # CONN-API: Still-held connections through api_request.
                                       'connections':lambda job=job:service.connection_slots(job),
-                                      'preparations':service.preparation_scheduler(job,run.prompt),
+                                      # #1758: authority settled at this Work's boundary (after_work, judgment reads).
+                                      'preparations':service.preparation_scheduler(job,run.prompt,defer=True),
                                       'check_state_update':lambda args:service.condition_checks.update_state(job['id'], args),
                                       # #798: entrusted lines, relayed like preparations.
                                       'lines':service.line_handler(job),
@@ -1958,7 +1959,8 @@ class WorkExecutor:
                                   browser_unavailable=service.browser_profile.unavailable_message(),
                                   current_context=service.current_state,
                                   # #659: owner-accepted preparations (proposal or owner-request acceptance).
-                                  preparations=service.preparation_scheduler(job,run.prompt),
+                                  # #1758: authority settled at this Work's boundary (after_work, judgment reads).
+                                  preparations=service.preparation_scheduler(job,run.prompt,defer=True),
                                   check_state_update=lambda args:service.condition_checks.update_state(job['id'], args),
                                   # #798: the owner's entrusted lines, and a changed brief for a running line's next step.
                                   lines=service.line_handler(job),line_note=lambda:service.line_note(job),

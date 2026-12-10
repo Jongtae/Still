@@ -248,7 +248,20 @@ CREATE TABLE IF NOT EXISTS preparations(id TEXT PRIMARY KEY, owner TEXT NOT NULL
     last_run_job_id TEXT, last_outcome TEXT, prepared_result_ref TEXT, prepared_at REAL, prepared_text TEXT, created_from TEXT,
     accepted_by TEXT, created_at REAL NOT NULL, updated_at REAL NOT NULL);
 CREATE INDEX IF NOT EXISTS preparations_state_due ON preparations(state, due_at);
+CREATE TABLE IF NOT EXISTS preparation_authority_pending(preparation_id TEXT PRIMARY KEY, work_id TEXT NOT NULL,
+    facts TEXT NOT NULL, revision REAL NOT NULL, created REAL NOT NULL);
+CREATE INDEX IF NOT EXISTS preparation_authority_pending_work ON preparation_authority_pending(work_id);
 '''
+#: #1758: a row saved in its unasked state whose scheduling authority Still settles at its Work's boundary
+#: (``PreparationsService.settle_scheduling_authority``).  ``facts`` are the frozen judgment inputs (owner words,
+#: conversation, clock, the proposal texts, save time), stored secrets redacted; the record is deleted when the
+#: row is settled, either way.  The scheduler holds a row while its record exists (``PENDING_HELD``).
+PENDING_TABLE = 'preparation_authority_pending'
+PENDING_HELD = 'NOT EXISTS (SELECT 1 FROM preparation_authority_pending a WHERE a.preparation_id=p.id)'
+
+
+class AnswerNeeded(Exception):
+    """#1758: a provisional (unasked) save would do something an asked save would not; judge it inline."""
 #: Columns added after #659 (``ALTER TABLE`` on an existing store, in order).
 COLUMN_MIGRATIONS = (('prepared_text', 'TEXT'),
                      # #719: the watch window and its bound.
@@ -2431,8 +2444,13 @@ class Preparations:
                accepted_by=None, owner=OWNER, window=None, delivery_mode=None, title=None, offer=None, origin=None,
                report_every_minutes=None, line_id=None, max_runs=None, requested_until=None, bundle_channel=None, accepted_from=None,
                report_times=None,
-               piece_of=None, db=None, check=None, replaces=None, standing_end=None, root_id=AUTO_ROOT, reconcile=False):
+               piece_of=None, db=None, check=None, replaces=None, standing_end=None, root_id=AUTO_ROOT, reconcile=False,
+               provisional=False):
         """One new row (idempotent for the same Work, kind, goal and slot).
+
+        #1758: ``provisional`` is a save in the unasked state whose authority is settled later: it raises
+        ``AnswerNeeded`` (nothing written) instead of returning an existing row, taking up another Work's
+        proposal or revising another row, since an asked save could differ there; the caller judges inline.
 
         #574: when another Work already proposed the same kind, goal, due and
         recurrence (and window) and the owner has not answered it yet, that row
@@ -2541,6 +2559,10 @@ class Preparations:
                               'AND state IN (?,?,?,?) AND check_spec IS ? AND line_id IS ? AND origin IS NOT ? AND origin IS NOT ?',
                               (created_from, kind, goal, due_at, *ACTIVE_STATES, check_spec, line_id,
                                ORIGIN_LINE_RESUME, ORIGIN_LINE_ACCOUNT)).fetchone()
+            if same and provisional and not db.execute(f'SELECT 1 FROM {PENDING_TABLE} WHERE preparation_id=?',
+                                                       (same['id'],)).fetchone():
+                # A retry of a row still held returns it (it is settled once); one already settled is judged.
+                raise AnswerNeeded('same')
             if same:
                 # A retry cannot add or widen standing on a row it already scheduled.
                 if ((standing_end is not None or replaces) and same['standing_end'] != standing_end
@@ -2556,6 +2578,8 @@ class Preparations:
                                   'AND check_spec IS ? AND line_id IS ? AND origin IS NOT ? ORDER BY created_at LIMIT 1',
                                   (STATE_PROPOSED, created_from, kind, goal, due_at, recurrence,
                                    every_seconds, window_end, max_runs, terms, check_spec, line_id, ORIGIN_LINE_RESUME)).fetchone()
+            if proposed and provisional:
+                raise AnswerNeeded('already_proposed')
             if proposed:
                 return {**dict(proposed), 'already_proposed': True}
             if origin == ORIGIN_LINE_ACCOUNT:
@@ -2600,6 +2624,8 @@ class Preparations:
                     raise not_run(PreparationRefusal('reconcile_ambiguous', ', '.join(
                         f"{other['id']} ({owner_title(dict(other))!r})" for other in candidates)))
                 revision = dict(candidates[0]) if candidates else None
+                if revision is not None and provisional:
+                    raise AnswerNeeded('reconcile')
                 if revision is not None:
                     # The revision is the same derived work: it keeps the provenance the target had (as an
                     # explicit replacement does, #1416) and never a later standing end than the target's.
@@ -4004,7 +4030,7 @@ class Preparations:
             return [dict(row) for row in db.execute(
                 'SELECT p.*, j.status AS job_status, j.delivery AS job_delivery FROM preparations p '
                 'LEFT JOIN jobs j ON j.id=p.last_run_job_id '
-                "WHERE ((p.state='scheduled' AND p.due_at<=? AND p.check_spec IS NULL) OR p.state='running') "
+                "WHERE ((p.state='scheduled' AND p.due_at<=? AND p.check_spec IS NULL AND "+PENDING_HELD+") OR p.state='running') "
                 f"AND (p.state='scheduled' OR j.id IS NULL OR j.id NOT IN ({','.join('?'*len(busy))})) "
                 "AND (p.state='scheduled' OR j.id IS NULL OR (p.recurrence='window' AND p.window_end<=?) "
                 f"OR (j.status NOT IN {ws.sql_in(ws.ACTIVE_PREPARATION)} "

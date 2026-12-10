@@ -1655,8 +1655,8 @@ class AgentService:
         """
         return self.preparations_service.preparation_channel(job, kind, delivery)
 
-    def preparation_scheduler(self, job, prompt):
-        """The ``schedule_preparation`` handler bound to one Work (#659).
+    def preparation_scheduler(self, job, prompt, *, defer=False):
+        """The ``schedule_preparation`` handler bound to one Work (#659); ``defer`` as in ``PreparationsService``.
 
         #717 (owner direction 2026-11-07): what the owner's AI sets up inside a Work the owner's own
         typed message started is ``scheduled`` at once - the owner asked for it or the AI judged it
@@ -1667,7 +1667,7 @@ class AgentService:
         it is refused, as before.  A Work the owner did not type - a continuation, a retry, a
         replayed turn - still only proposes; a scheduled run proposes nothing.
         """
-        return self.preparations_service.preparation_scheduler(job, prompt)
+        return self.preparations_service.preparation_scheduler(job, prompt, defer=defer)
 
     def line_handler(self, job):
         """#798: the ``entrusted_line`` handler bound to one Work (``PreparationsService.line_handler``)."""

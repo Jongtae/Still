@@ -702,6 +702,15 @@ COMMANDED_ACTION_SCHEMA = {
 #: #1757: the framing of the one structured scheduling-authority judgment; each field's statement is the
 #: existing proposition above, unchanged.
 SCHEDULING_AUTHORITY_INTRO = prompt('scheduling_authority')
+#: #1758: the same questions for every row one Work set up, answered in one call (an array of rows).
+SCHEDULING_AUTHORITY_ROWS_INTRO = prompt('scheduling_authority_rows')
+#: #1758: rows one batched call answers at most, as AWS Verified Permissions ``BatchIsAuthorized`` caps a batch.
+SCHEDULING_AUTHORITY_BATCH = 30
+SCHEDULING_AUTHORITY_ROW_SCHEMA = {
+    'type': 'object', 'additionalProperties': False,
+    'properties': {'row': {'type': 'integer'}, 'requested': {'type': 'boolean'}, 'line_today': {'type': 'boolean'},
+                   **COMMANDED_ACTION_SCHEMA['properties']},
+    'required': ['row', 'requested', 'line_today', 'commanded', 'end', 'until']}
 
 
 def _commanded_shape(data):
@@ -1549,6 +1558,75 @@ class ConversationJudgments:
             answers['commanded'] = Judgment(JUDGMENT_YES if data['commanded'] else JUDGMENT_NO,
                                             value={'end': data['end'], 'until': data['until']} if data['commanded'] else None,
                                             source=source)
+        return answers
+
+    def scheduling_authority_rows(self, utterance, conversation='', clock='', rows=()):
+        """#1758: the scheduling-authority questions of every row one Work set up, answered in one structured call.
+
+        ``rows`` is a sequence of ``{'request': text, 'line': text or None, 'command': text}``, at most
+        ``SCHEDULING_AUTHORITY_BATCH``; each row is judged as ``scheduling_authority`` judges one row, over the
+        same owner words, conversation and clock (one owner command per Work is the batch's shared principal).
+        Returns one ``{'requested'|'line_today'|'commanded': Judgment}`` per row, in order (``line_today`` only
+        for a row with a line text), or None when the engine cannot answer a structured question, so the caller
+        asks row by row.  An undecided answer, or one that is not the declared shape for every row in order,
+        leaves every field of every row unavailable.
+        """
+        from .decision import STRUCTURED_UNSUPPORTED
+        rows = list(rows)
+        if not rows:
+            return []
+        if len(rows) > SCHEDULING_AUTHORITY_BATCH:
+            raise ValueError(f'a scheduling-authority batch is at most {SCHEDULING_AUTHORITY_BATCH} rows')
+        method = getattr(self.engine, 'structured', None)
+        if method is None:
+            return None
+        listed = []
+        for number, row in enumerate(rows, 1):
+            parts = [f'Row {number}', 'request_proposal: ' + row['request']]
+            if row.get('line') is not None:
+                parts.append('line_proposal: ' + row['line'])
+            parts.append('command_proposal: ' + row['command'])
+            listed.append('\n'.join(parts))
+        facts = {'owner_message': utterance, 'recent_conversation': conversation or 'none',
+                 'owner_clock': clock or 'unknown', 'scheduled_rows': '\n\n'.join(listed)}
+        question = '\n\n'.join((SCHEDULING_AUTHORITY_ROWS_INTRO,
+                                'Field requested, over request_proposal: whether this statement is true.\n'
+                                + PREPARATION_REQUEST_PROPOSITION,
+                                'Field line_today, over line_proposal: whether this statement is true.\n'
+                                + PREPARATION_REQUEST_PROPOSITION,
+                                'Fields commanded, end and until, over command_proposal.\n' + COMMANDED_ACTION_QUESTION))
+        schema = {'type': 'object', 'additionalProperties': False,
+                  'properties': {'rows': {'type': 'array', 'items': SCHEDULING_AUTHORITY_ROW_SCHEMA}},
+                  'required': ['rows']}
+
+        def shape(data):
+            answered = data.get('rows') if isinstance(data, dict) else None
+            return (isinstance(answered, list) and len(answered) == len(rows)
+                    and all(isinstance(item, dict) and type(item.get('row')) is int and item['row'] == number
+                            and isinstance(item.get('requested'), bool) and isinstance(item.get('line_today'), bool)
+                            and _commanded_shape(item)
+                            for number, item in enumerate(answered, 1)))
+        decision = method(self._context('scheduling-authority-rows', facts,
+                                        uncut=('owner_message', 'recent_conversation', 'scheduled_rows'), host=True),
+                          question, schema, shape)
+        if (not decision.decided and decision.confidence.engine == STRUCTURED_UNSUPPORTED
+                and decision.confidence.failure in (None, '')):
+            return None
+        source = decision.confidence.provider or decision.outcome
+        data = self.policy.structured(decision)
+        if data is None or not shape(data):
+            return [{name: Judgment(JUDGMENT_UNAVAILABLE, source=source)
+                     for name in ('requested', *(('line_today',) if row.get('line') is not None else ()), 'commanded')}
+                    for row in rows]
+        answers = []
+        for row, item in zip(rows, data['rows']):
+            answer = {'requested': Judgment(JUDGMENT_YES if item['requested'] else JUDGMENT_NO, source=source)}
+            if row.get('line') is not None:
+                answer['line_today'] = Judgment(JUDGMENT_YES if item['line_today'] else JUDGMENT_NO, source=source)
+            answer['commanded'] = Judgment(JUDGMENT_YES if item['commanded'] else JUDGMENT_NO,
+                                           value={'end': item['end'], 'until': item['until']} if item['commanded'] else None,
+                                           source=source)
+            answers.append(answer)
         return answers
 
     def explicit_settings_request(self, utterance, change, conversation='', work_id=None):

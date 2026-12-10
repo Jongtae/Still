@@ -11980,6 +11980,12 @@
   "ja": "{standing} この作業が注文や決済をするべきものなら、この返答でオーナーにそのことと、会話で注文まで任せると伝えればよいことを知らせてください。",
   "zh": "{standing} 如果这项工作需要下单或付款，请在本次回复中告诉主人这一点，并说明在对话中说把下单也交给AI即可。"
  },
+ "preparations.authority_pending": {
+  "ko": "누가 이 일을 요청했는지와 이 일의 실행이 주문이나 결제를 할 수 있는지는 Still이 이 작업을 마칠 때 소유자의 말로 정해요. 그 전까지 이 일은 주문이나 결제를 하지 않아요. 답에서 이것을 이미 정해진 것처럼 말하지 마세요.",
+  "en": "Still settles who asked for this work, and whether its runs may place orders or payments, from the owner's words when this Work ends. Until then it places none. Do not state either as already settled in the reply.",
+  "ja": "誰がこの作業を頼んだか、その実行が注文や決済をできるかは、この作業の終わりにStillがオーナーの言葉から決めます。それまでは注文も決済もしません。返答でこれを決まったこととして言わないでください。",
+  "zh": "谁要求了这项工作、它的运行能否下单或付款，由Still在本次工作结束时根据主人的话确定。在此之前它不会下单或付款。回复中不要把这些说成已经确定。"
+ },
  "preparations.replaced_stops": {
   "ko": "이 준비가 대신하는 {id}({title})는 더 실행되지 않아요. 답에서 무엇을 멈추고 무엇으로 바꿨는지 그 이름으로 한 줄로 말하세요.",
   "en": "{id} ({title}), which this preparation replaces, will not run again. Say in one line of the reply, by name, what was stopped and what replaced it.",

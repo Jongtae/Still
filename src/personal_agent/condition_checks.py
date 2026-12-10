@@ -732,8 +732,10 @@ class ConditionChecks:
         return dropped
 
     def _due(self, db, now):
-        row = db.execute("SELECT * FROM preparations WHERE state='scheduled' AND check_spec IS NOT NULL "
-                         'AND check_next_at<=? ORDER BY check_next_at,id LIMIT 1', (now,)).fetchone()
+        # #1758: a row whose scheduling authority is not settled yet waits (``prep.PENDING_HELD``).
+        row = db.execute("SELECT * FROM preparations p WHERE state='scheduled' AND check_spec IS NOT NULL "
+                         'AND check_next_at<=? AND ' + prep.PENDING_HELD + ' ORDER BY check_next_at,id LIMIT 1',
+                         (now,)).fetchone()
         return dict(row) if row else None
 
     @staticmethod
