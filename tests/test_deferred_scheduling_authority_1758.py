@@ -453,6 +453,49 @@ def test_an_inherited_root_with_two_same_shape_rows_is_judged_not_refused(cases)
     assert row['accepted_by'] == prep.ACCEPTED_OWNER_REQUEST and root['source_work'] == job['id']
 
 
+def inheritance_engine(c):
+    """Commands only the row whose goal says ``buy``; every other row is unasked (structured per-row and batched)."""
+    def answer_for(text):
+        return {'requested': False, 'line_today': False, **command_answer('buy' in text, 'until_stopped', '')}
+
+    def structured(context, _question, schema):
+        if context.purpose == ROWS:
+            rows = context.facts['scheduled_rows'].split('\n\n')
+            return StructuredDecision(OUTCOME_DECIDED, {'rows': [
+                {'row': number, **answer_for(text)} for number, text in enumerate(rows, 1)]}, fixture_confidence())
+        if context.purpose == 'scheduling-authority':
+            data = answer_for(context.facts['command_proposal'])
+            return StructuredDecision(OUTCOME_DECIDED, {name: data[name] for name in schema['properties']},
+                                      fixture_confidence())
+        return UNSUPPORTED
+    c.service.use_decision_engine(FixtureDecisionEngine(judge=lambda *_: None, structured=structured))
+
+
+@pytest.mark.parametrize('order', ['commanded_first', 'follow_up_first'])
+def test_an_unasked_follow_up_inherits_the_same_works_commanded_line_root_as_inline(cases, order):
+    """Codex P2 on #1778: inline, an unasked row of a line inherits the root of a row of that line saved before it
+    (#1568), including this Work's commanded row; settlement gives it the same, and only from a row saved before it."""
+    goals = ['Process the next report and buy', 'Process the next report and summarise']
+    if order == 'follow_up_first':
+        goals.reverse()
+    results = {}
+    for name, defer in (('inline', False), ('deferred', True)):
+        c = cases(name)
+        inheritance_engine(c)
+        line_id = open_line(c)
+        job = owner(c, 'Trade on incoming reports until I stop you', name)
+        schedule = tool(c, job, defer=defer)
+        rows = [schedule({**line_args(c, line_id), 'goal': goal, 'replaces': 'none'})['preparation_id']
+                for goal in goals]
+        if defer:
+            settle(c, job)
+        results[name] = [authority(c, {'id': item}) for item in rows]
+    assert results['deferred'] == results['inline']
+    follow_up = results['inline'][goals.index('Process the next report and summarise')]
+    assert follow_up[0] == prep.ACCEPTED_OWNER_WORK
+    assert (follow_up[2] is not None) == (order == 'commanded_first')
+
+
 def test_a_retry_of_a_held_row_returns_it_without_judging(cases):
     c = cases('retry')
     calls = batch_engine(c, commanded=True)

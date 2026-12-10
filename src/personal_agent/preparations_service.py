@@ -645,16 +645,8 @@ class PreparationsService:
                                 # #1568, #1704: work the owner's AI sets up in the owner's own conversation for a line the
                                 # owner entrusted is derived work of the line's root: the root of a current row of the
                                 # line that stands, never past that row's end.  It stays labelled the AI's own.
-                                for parent in db.execute('SELECT * FROM preparations WHERE line_id=? AND state IN (?,?,?,?) '
-                                                         'ORDER BY updated_at DESC',(line_id,*prep.ACTIVE_STATES)).fetchall():
-                                    parent=dict(parent)
-                                    if not prep.has_owner_root(parent) or service.row_standing_refusal(parent,db=db):
-                                        continue
-                                    known,cap=prep.replaced_standing_end(parent)
-                                    if known and (cap is None or cap>due_at):
-                                        root,standing_end=parent['root_id'],cap
-                                        break
-                                    # #1568 review P2: a row whose authority ends before this work runs leaves the others to try.
+                                inherited=self.line_parent_root(db,line_id,due_at)
+                                if inherited:root,standing_end=inherited
                             if line_id and prep.line_refusal(db,line_id):
                                 raise not_run(prep.PreparationRefusal('line_inactive'))
                         row=service.preparations.create(kind=kind,goal=goal,due_at=due_at,timezone=timezone,recurrence=recurrence,
@@ -809,6 +801,28 @@ class PreparationsService:
         db.execute(f'INSERT OR IGNORE INTO {prep.PENDING_TABLE}(preparation_id,work_id,facts,revision,created) VALUES (?,?,?,?,?)',
                    (row['id'],job['id'],json.dumps(facts,ensure_ascii=False),row['updated_at'],now))
 
+    def line_parent_root(self, db, line_id, due_at, *, saved_before=None):
+        """#1568, #1704: the ``(root_id, standing_end)`` an unasked row of ``line_id`` inherits, or None.
+
+        Work the owner's AI sets up in the owner's own conversation for a line the owner entrusted is derived work of
+        the line's root: the root of a current row of the line that stands, never past that row's end.  #1758: the
+        settlement passes ``saved_before`` (the held row's id), so only a row inserted before it is its parent, as
+        at an inline save.
+        """
+        service=self.service
+        for parent in db.execute('SELECT * FROM preparations WHERE line_id=? AND state IN (?,?,?,?) '
+                                 'AND (? IS NULL OR rowid<(SELECT rowid FROM preparations WHERE id=?)) '
+                                 'ORDER BY updated_at DESC',
+                                 (line_id,*prep.ACTIVE_STATES,saved_before,saved_before)).fetchall():
+            parent=dict(parent)
+            if not prep.has_owner_root(parent) or service.row_standing_refusal(parent,db=db):
+                continue
+            known,cap=prep.replaced_standing_end(parent)
+            if known and (cap is None or cap>due_at):
+                return parent['root_id'],cap
+            # #1568 review P2: a row whose authority ends before this work runs leaves the others to try.
+        return None
+
     def settled_decision(self, facts, answer):
         """The shared decision (``scheduling_decision``) for one held row, as its inline save would have made it."""
         preparations=self.service.preparations
@@ -880,12 +894,19 @@ class PreparationsService:
             with service.store.db() as db:
                 db.execute('BEGIN IMMEDIATE')
                 service.store.require_read_checkpoint_writer(db)
+                unasked=[]
                 for record in records:
                     taken=db.execute(f'DELETE FROM {prep.PENDING_TABLE} WHERE preparation_id=? AND revision=? AND created=?',
                                      (record['preparation_id'],record['revision'],record['created'])).rowcount
                     decision=decisions.get(record['preparation_id'])
                     if taken and decision and decision['asked']:
                         upgraded+=self._upgrade_settled(db,record,decision)
+                    elif taken and 'parsed' in record:
+                        unasked.append(record)
+                # Codex P2 on #1778: an unasked line row inherits the root of a row of its line that stood when it was
+                # saved (#1568), including a row of this Work settled just above, as at an inline save.
+                for record in unasked:
+                    upgraded+=self._inherit_settled(db,record)
             LOG.info('scheduling authority settled work=%s rows=%s upgraded=%s',work_id,len(records),upgraded)
             return upgraded
 
@@ -893,14 +914,9 @@ class PreparationsService:
         """Give one held row the authority its settlement decided, in the caller's transaction; 1 if it did."""
         from . import owner_roots
         service=self.service
-        facts=record['parsed']
         row=db.execute('SELECT * FROM preparations WHERE id=?',(record['preparation_id'],)).fetchone()
         row=dict(row) if row is not None else None
-        if (row is None or row['state']!=prep.STATE_SCHEDULED or row['last_run_job_id'] is not None
-                or row['updated_at']!=record['revision'] or row['created_from']!=record['work_id']
-                or row['accepted_by']!=facts.get('accepted_by') or row.get('root_id')!=facts.get('root_id')
-                or row.get('standing_end')!=facts.get('standing_end')
-                or (row.get('line_id') and prep.line_refusal(db,row['line_id']))):
+        if row is None or not self._unchanged(db,row,record):
             # Changed, stopped, run or its line stopped since it was saved: it stays as saved, unasked.
             LOG.info('scheduling authority not applied row=%s (changed since saved)',record['preparation_id'])
             return 0
@@ -920,6 +936,32 @@ class PreparationsService:
             job=service.store.job(record['work_id'])
             if job:self.today_notice(job,settled,db)
         return 1
+
+    def _inherit_settled(self, db, record):
+        """An unasked held row saved without a parent root takes its line's (``line_parent_root``); 1 if it did."""
+        facts=record['parsed']
+        row=db.execute('SELECT * FROM preparations WHERE id=?',(record['preparation_id'],)).fetchone()
+        row=dict(row) if row is not None else None
+        if (row is None or not row.get('line_id') or facts.get('root_id') is not None
+                or row['accepted_by']!=prep.ACCEPTED_OWNER_WORK or not self._unchanged(db,row,record)):
+            return 0
+        inherited=self.line_parent_root(db,row['line_id'],row['due_at'],saved_before=row['id'])
+        if not inherited:
+            return 0
+        root,cap=inherited
+        return db.execute('UPDATE preparations SET root_id=?,standing_end=?,updated_at=? WHERE id=? AND updated_at=? AND state=?',
+                          (root,cap,self.service.preparations.clock(),row['id'],record['revision'],
+                           prep.STATE_SCHEDULED)).rowcount
+
+    @staticmethod
+    def _unchanged(db, row, record):
+        """The held row is still scheduled, never run, and exactly as it was saved (its line not stopped)."""
+        facts=record['parsed']
+        return not (row['state']!=prep.STATE_SCHEDULED or row['last_run_job_id'] is not None
+                    or row['updated_at']!=record['revision'] or row['created_from']!=record['work_id']
+                    or row['accepted_by']!=facts.get('accepted_by') or row.get('root_id')!=facts.get('root_id')
+                    or row.get('standing_end')!=facts.get('standing_end')
+                    or (row.get('line_id') and prep.line_refusal(db,row['line_id'])))
 
     def settle_held_work_authority(self, now):
         """C8: settle the held rows of a Work that ended, crashed or overran without settling them (the tick).
