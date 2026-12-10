@@ -32,8 +32,10 @@ class RelinkedEarlyPlan(fixtures.Harness):
                 self.assertNotIn('early_missed', planned[0][1])
                 calls = self.plan_calls(second)
                 self.assertEqual(len(calls), 2, 'no third plan call in line after routing')
-                self.assertEqual(calls[0].facts.get('continues'), 'none')
-                self.assertNotEqual(calls[1].facts.get('continues'), 'none')
+                # #1759: routing no longer waits for the speculative plan before recording the link,
+                # so it may already have read the link; the plan used (``early``, no ``early_missed``)
+                # was asked over the link either way.
+                self.assertTrue(any(call.facts.get('continues') != 'none' for call in calls))
 
     def test_a_work_that_wanted_no_plan_starts_none_after_its_link(self):
         """An explicit command asks no speculative plan (#1389); recording a link starts none either."""

@@ -77,6 +77,8 @@ class WorkRun:
         self.early_intent = None
         #: #970 D4: this Work's speculative plan (#969), on its own run so concurrent Works never share one.
         self.early_plan = None
+        #: #1759: speculative plans a recorded link made stale, still running; settled when the Work ends.
+        self.unread_plans = []
         # Set by ``_route_work``.
         self.prompt = None
         #: The Work whose message is ``prompt`` (a retry replays another's).
