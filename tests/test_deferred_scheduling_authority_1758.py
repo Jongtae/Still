@@ -613,6 +613,52 @@ def test_a_held_row_never_inherits_from_a_row_saved_after_it(cases):
                                                        'payment_autonomy.changed')
 
 
+def test_a_replacement_of_a_held_row_derives_from_its_settled_authority_as_inline(cases):
+    """Codex P2 on #1778: a Work schedules a commanded row, then replaces it with an adjustment its words did not ask
+    for.  Inline, the replacement keeps the commanded row's root and cutoff (#1416); the held target is settled first."""
+    results = {}
+    for name, defer in (('inline', False), ('deferred', True)):
+        c = cases(name)
+
+        def structured(context, _question, schema):
+            def commanded(text):
+                return command_answer('buy' in text and 'replaces scheduled work' not in text, 'owner_end', LONG_END)
+            if context.purpose == ROWS:
+                rows = context.facts['scheduled_rows'].split('\n\n')
+                return StructuredDecision(OUTCOME_DECIDED, {'rows': [
+                    {'row': number, 'requested': False, 'line_today': False, **commanded(text)}
+                    for number, text in enumerate(rows, 1)]}, fixture_confidence())
+            if context.purpose == 'scheduling-authority':
+                data = {'requested': False, 'line_today': False, **commanded(context.facts['command_proposal'])}
+                return StructuredDecision(OUTCOME_DECIDED, {key: data[key] for key in schema['properties']},
+                                          fixture_confidence())
+            return UNSUPPORTED
+        c.service.use_decision_engine(FixtureDecisionEngine(judge=lambda *_: None, structured=structured))
+        job = owner(c, 'Buy the stock with limit orders until the 18th', name)
+        schedule = tool(c, job, defer=defer)
+        first = schedule(trade_args(c, goal='Check the price and buy with a limit order'))
+        c.clock[0] += 5
+        second = schedule(trade_args(c, goal='Check the price and adjust the limit', replaces=first['preparation_id']))
+        assert 'code' not in second, second
+        if defer:
+            settle(c, job)
+        results[name] = authority(c, second)
+    assert results['deferred'] == results['inline']
+    assert results['inline'][0] == prep.ACCEPTED_OWNER_REQUEST and results['inline'][2] is not None
+
+
+def test_the_tick_settles_a_running_works_held_row_before_it_is_due(cases):
+    """Codex P2 on #1778: a long Work never makes its held row late; the tick settles it as it comes due."""
+    c = cases('due')
+    calls = batch_engine(c, commanded=True)
+    job = owner(c, COMMAND, 'due')
+    row = tool(c, job)(trade_args(c, due=at(c.clock[0] + 180)))
+    sweep = c.service.preparations_service.settle_held_work_authority
+    assert sweep(c.clock[0] + 10) == 0 and calls == []  # its Work runs, and the row is not due soon
+    assert sweep(c.clock[0] + 180 - DEFER_LEAD_SECONDS) == 1 and calls == [(ROWS, 1)]
+    assert held(c) == [] and row['preparation_id'] in due_ids(c)
+
+
 def test_a_retry_of_a_held_row_returns_it_without_judging(cases):
     c = cases('retry')
     calls = batch_engine(c, commanded=True)

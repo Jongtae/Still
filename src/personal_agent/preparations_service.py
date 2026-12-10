@@ -401,6 +401,11 @@ class PreparationsService:
         service=self.service
         def schedule(args):
             if args.get('line'):args={**args,'line':el.line_id_of(args['line'])}
+            holder=self.held(args['replaces']) if isinstance(args.get('replaces'),str) else None
+            if holder:
+                # #1758 (Codex P2 on #1778): a replacement derives its authority from the row it replaces, so a row still
+                # held is settled first (with its Work's other held rows), as it would have been at its own inline save.
+                self.settle_scheduling_authority(holder)
             # #1710: ``replaces: none`` adds work alongside the command's rows instead of revising one of them.
             alongside=args.get('replaces')=='none'
             if alongside:args={**args,'replaces':None}
@@ -974,23 +979,33 @@ class PreparationsService:
         """C8: settle the held rows of a Work that ended, crashed or overran without settling them (the tick).
 
         A Work still in its lane settles its own rows at its boundary, unless its record is older than a whole
-        Work's deadline.  Nothing held: one indexed read.
+        Work's deadline, or one of its held rows is due within ``DEFER_LEAD_SECONDS`` (Codex P2 on #1778): a long
+        Work never makes a held row late.  Nothing held: one indexed read.
         """
         from .agent_runtime import WORK_DEADLINE_SECONDS
         service=self.service
         with service.store.db() as db:
             held=[dict(item) for item in db.execute(
-                f'SELECT a.work_id AS work_id,MIN(a.created) AS created,j.status AS status FROM {prep.PENDING_TABLE} a '
-                'LEFT JOIN jobs j ON j.id=a.work_id GROUP BY a.work_id')]
+                f'SELECT a.work_id AS work_id,MIN(a.created) AS created,j.status AS status,'
+                'MIN(MIN(p.due_at,COALESCE(p.check_next_at,p.due_at))) AS first_due '
+                f'FROM {prep.PENDING_TABLE} a LEFT JOIN jobs j ON j.id=a.work_id '
+                'LEFT JOIN preparations p ON p.id=a.preparation_id GROUP BY a.work_id')]
         if not held:
             return 0
         busy=set(service.lane_work_ids())
         settled=0
         for item in held:
             stale=item['created']<now-WORK_DEADLINE_SECONDS-self.STALE_PENDING_MARGIN
-            if stale or (item['work_id'] not in busy and item['status'] not in ws.ACTIVE_PREPARATION):
+            due=item['first_due'] is not None and item['first_due']<=now+DEFER_LEAD_SECONDS
+            if stale or due or (item['work_id'] not in busy and item['status'] not in ws.ACTIVE_PREPARATION):
                 settled+=self.settle_scheduling_authority(item['work_id'])
         return settled
+
+    def held(self, preparation_id):
+        """The Work whose settlement ``preparation_id`` waits for (saved unasked, #1758), or None."""
+        with self.service.store.db() as db:
+            found=db.execute(f'SELECT work_id FROM {prep.PENDING_TABLE} WHERE preparation_id=?',(preparation_id,)).fetchone()
+        return found['work_id'] if found else None
 
     def settle_before_reading(self, job):
         """Settle ``job``'s held rows before a reader that states their authority; never fails the reader."""
