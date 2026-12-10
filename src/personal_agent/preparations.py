@@ -2366,22 +2366,28 @@ class Preparations:
             for row in rows:
                 if row.get('state') not in ACTIVE_STATES or not row.get('root_id'):
                     continue
-                ids, frontier = [], [row['id']]
+                ids, frontier, found_roots = [], [row['id']], []
                 while frontier:
                     # Effective ancestry: follow each row to the row it replaced, never an undo (a restore stops
                     # the successor, which then is no earlier work), so an abandoned branch is not an ancestor.
+                    # The replaced row's root is read from the event, so clearing finished rows keeps it (a
+                    # record from before the event carried it falls back to the row, if it is still listed).
                     marks = ','.join('?' * len(frontier))
-                    frontier = [item['target'] for item in db.execute(
-                        "SELECT json_extract(detail,'$.replaces') AS target FROM tool_events WHERE tool='preparation_lineage' "
-                        f"AND status='replaced' AND job_id IN ({marks}) AND json_extract(detail,'$.undo') IS NULL", tuple(frontier))
+                    steps = [(item['target'], item['root']) for item in db.execute(
+                        "SELECT json_extract(detail,'$.replaces') AS target, json_extract(detail,'$.replaces_root') AS root "
+                        f"FROM tool_events WHERE tool='preparation_lineage' AND status='replaced' AND job_id IN ({marks}) "
+                        "AND json_extract(detail,'$.undo') IS NULL ORDER BY id", tuple(frontier))
                         if item['target'] and item['target'] not in ids and item['target'] != row['id']]
+                    frontier = list(dict.fromkeys(target for target, _ in steps))
                     ids.extend(frontier)
+                    found_roots.extend(root for _, root in steps if root)
                 if not ids:
                     continue
-                earlier = db.execute(
+                earlier = [{'root_id': root} for root in found_roots]
+                earlier += db.execute(
                     f"SELECT root_id FROM preparations WHERE id IN ({','.join('?' * len(ids))}) AND state=? "
-                    'AND root_id IS NOT NULL AND root_id<>? ORDER BY rowid', (*ids, STATE_CANCELLED, row['root_id']))
-                roots = list(dict.fromkeys(item['root_id'] for item in earlier))
+                    'AND root_id IS NOT NULL ORDER BY rowid', (*ids, STATE_CANCELLED)).fetchall()
+                roots = list(dict.fromkeys(item['root_id'] for item in earlier if item['root_id'] != row['root_id']))
                 if roots:
                     found[row['id']] = roots
         return found
@@ -2599,7 +2605,7 @@ class Preparations:
                 stopped = self.cancel(target, db=db, successor=row['id'])
                 db.execute('INSERT INTO tool_events(job_id,tool,status,detail,created) VALUES (?,?,?,?,?)',
                            (row['id'], 'preparation_lineage', 'replaced',
-                            json.dumps({'replaces': target, 'reconciled': True}), now))
+                            json.dumps({'replaces': target, 'replaces_root': revision.get('root_id'), 'reconciled': True}), now))
                 version = self.revised(db, revision, row['id'], work_id=created_from)
                 row.update(dict(db.execute('SELECT * FROM preparations WHERE id=?', (row['id'],)).fetchone()))
                 row['revised'] = {'preparation_id': target, 'title': owner_title(stopped), 'state': stopped['state'],

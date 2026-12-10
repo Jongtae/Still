@@ -628,7 +628,7 @@ class PreparationsService:
                         if stopped['changed']:
                             # Keep the dispatch lineage even if either row is later deleted.
                             db.execute('INSERT INTO tool_events(job_id,tool,status,detail,created) VALUES (?,?,?,?,?)',
-                                       (row['id'],'preparation_lineage','replaced',json.dumps({'replaces':replaces}),now))
+                                       (row['id'],'preparation_lineage','replaced',json.dumps({'replaces':replaces,'replaces_root':current_target.get('root_id')}),now))
                             # #1616: the replacement is the commitment's next brief version; its promises carry over.
                             version=service.preparations.revised(db,current_target,row['id'],work_id=job['id'])
                             row={**row,**dict(db.execute('SELECT * FROM preparations WHERE id=?',(row['id'],)).fetchone()),

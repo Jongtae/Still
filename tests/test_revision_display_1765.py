@@ -100,3 +100,14 @@ def test_an_abandoned_branch_is_not_an_ancestor_of_a_later_revision(case):  # no
     _, rows, roots = status(c)
     assert rows[third['id']]['revised_from'] == [{'id': first['root_id'], 'name': FIRST}]
     assert [item['id'] for item in roots[third['root_id']]['revises']] == [first['root_id']]
+
+
+def test_clearing_finished_rows_keeps_the_revision_shown(case):  # noqa: F811
+    """Codex P2 on #1766: deleting the cancelled earlier row does not turn the revision back into a plain command."""
+    c = case
+    first, second = revised_pair(c)
+    c.preps.delete_finished()
+    assert c.preps.get(first['id']) is None
+    _, rows, roots = status(c)
+    assert [item['id'] for item in rows[second['id']]['revised_from']] == [first['root_id']]
+    assert roots[second['root_id']]['revision_only'] is True
