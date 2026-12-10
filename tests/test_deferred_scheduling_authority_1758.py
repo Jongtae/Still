@@ -434,6 +434,25 @@ def test_a_save_that_would_revise_another_row_is_judged_in_its_call(cases, monke
     assert calls == ['scheduling-authority'] and held(c) == [] and 'authority' not in row
 
 
+def test_an_inherited_root_with_two_same_shape_rows_is_judged_not_refused(cases):
+    """Codex P2 on #1778: the unasked save inherits the line's root, under which two earlier rows of the same shape
+    would make it ``reconcile_ambiguous``; the judged command gives it this Work's own root, so it is saved."""
+    c = cases('ambiguous')
+    calls = batch_engine(c, commanded=True)
+    line_id = open_line(c)
+    earlier = owner(c, 'Trade on incoming reports until I stop you', 'earlier')
+    for goal in ('Process the next report and buy', 'Process the next report and sell'):
+        tool(c, earlier, defer=False)({**line_args(c, line_id), 'goal': goal, 'replaces': 'none'})
+    calls.clear()
+    job = owner(c, 'Also hold the reports line steady tomorrow', 'now')
+    result = tool(c, job)({**line_args(c, line_id), 'goal': 'Process the next report and hold'})
+    assert 'code' not in result and 'authority' not in result
+    assert calls == ['scheduling-authority'] and held(c) == []
+    row = c.preps.get(result['preparation_id'])
+    root = c.service.row_root(row)
+    assert row['accepted_by'] == prep.ACCEPTED_OWNER_REQUEST and root['source_work'] == job['id']
+
+
 def test_a_retry_of_a_held_row_returns_it_without_judging(cases):
     c = cases('retry')
     calls = batch_engine(c, commanded=True)

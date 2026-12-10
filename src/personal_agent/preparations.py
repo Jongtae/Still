@@ -2618,14 +2618,16 @@ class Preparations:
                     (row['root_id'], line_id, kind, STATE_SCHEDULED, STATE_PAUSED, STATE_RUNNING, recurrence,
                      check_spec is None, check_spec, created_from, STATE_RUNNING, created_from,
                      row['root_id'])).fetchall()
+                if candidates and provisional:
+                    # #1758 (Codex P2 on #1778): the unasked save's inherited root is what made these candidates; the
+                    # judged authority may give another root, under which they are not, so judge before refusing.
+                    raise AnswerNeeded('reconcile')
                 if len(candidates) > 1:
                     # Several rows of this shape (say a stop-loss and a take-profit watch): which one this work
                     # changes is not guessed.  The worker names it with ``replaces``, or ``replaces: none`` adds.
                     raise not_run(PreparationRefusal('reconcile_ambiguous', ', '.join(
                         f"{other['id']} ({owner_title(dict(other))!r})" for other in candidates)))
                 revision = dict(candidates[0]) if candidates else None
-                if revision is not None and provisional:
-                    raise AnswerNeeded('reconcile')
                 if revision is not None:
                     # The revision is the same derived work: it keeps the provenance the target had (as an
                     # explicit replacement does, #1416) and never a later standing end than the target's.
