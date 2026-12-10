@@ -4233,6 +4233,18 @@ class AgentService:
             self.preparations.connection_wait_notice(db,job['id'],message.lastrowid,now)
 
     @cached_property
+    def payment_authority(self):
+        """Payment autonomy, standing delegations and payment roots over this service's existing state (#21, #1646)."""
+        from .payment_authority import PaymentAuthority
+        return PaymentAuthority(self)
+
+    @cached_property
+    def continuation_offers(self):
+        """Effect continuation, budget-continue offers and read checkpoints over this service's existing state (#21, #1646)."""
+        from .continuation_offers import ContinuationOffers
+        return ContinuationOffers(self)
+
+    @cached_property
     def work_facts(self):
         """Work facts over this service's existing state (#21, #1646)."""
         from .work_facts import WorkFacts
@@ -5522,55 +5534,16 @@ class AgentService:
         return self.write_allowance_settings()
 
     def payment_autonomy_settings(self, *, db=None):
-        row=self.store.config('payment_autonomy',{},db=db)
-        return {'enabled':row.get('enabled') is True,'revision':int(row.get('revision',0))}
+        return self.payment_authority.payment_autonomy_settings(db=db)
 
     def _set_payment_autonomy(self, enabled, expected_revision):
-        """Only SettingsOrchestrator's exact confirmed draft calls this setter."""
-        with self.store.db() as db:
-            db.execute('BEGIN IMMEDIATE')
-            current=self.payment_autonomy_settings(db=db)
-            if current['revision']!=expected_revision:raise ValueError(msg('payment_autonomy.changed'))
-            self.store.put('payment_autonomy',{'enabled':enabled,'revision':current['revision']+1},db=db)
+        return self.payment_authority._set_payment_autonomy(enabled, expected_revision)
 
     def set_payment_autonomy(self, body):
-        """The owner's Settings switch for payment autonomy (#662); the local endpoint is its only caller.
-
-        ``revision`` is the one the owner saw, so a switch changed elsewhere since is refused, not overwritten.
-        """
-        body=body if isinstance(body,dict) else {}
-        if not isinstance(body.get('enabled'),bool) or not isinstance(body.get('revision'),int):
-            raise ValueError(msg('payment_autonomy.changed'))
-        self._set_payment_autonomy(body['enabled'],body['revision'])
-        return self.payment_autonomy_settings()
+        return self.payment_authority.set_payment_autonomy(body)
 
     def standing_delegations(self, *, settings_view=False):
-        """#1704: the owner's standing delegations that stand now (the Settings read model)."""
-        from . import owner_roots
-        from .browser_session import site_origin
-        from .self_set_writes import connections
-        names = set()
-        for key in connections(self):
-            if key.startswith('slot:'):
-                names.add(key.removeprefix('slot:'))
-            elif key.startswith('connector:'):
-                names.add(key)
-        for session in self.browser_status().get('sessions') or ():
-            # The stored site (its registrable name), which covers its subdomains at the gate (``owner_roots``).
-            origin = site_origin(f"https://{session['site']}/") if session.get('site') else site_origin(session.get('login_url'))
-            if origin:
-                names.add(origin)
-        with self.store.db() as db:
-            db.execute('BEGIN')
-            now = self.preparations.clock()
-            data = {'delegations': [{key: root[key] for key in ('id','effects','capabilities','amount_limit','ends_at','note')}
-                                    for root in owner_roots.standing(db,now)]}
-            if settings_view:
-                data['revision'] = owner_roots.standing_revision(db,now)
-                data['effect_kinds'] = owner_roots.EFFECT_KINDS
-        if names or settings_view:
-            data['capabilities'] = sorted({owner_roots.capability_name(name) for name in names})
-        return data
+        return self.payment_authority.standing_delegations(settings_view=settings_view)
 
     def set_standing_delegation(self, body, *, expected_revision=None):
         """Apply a local Settings edit or an owner-confirmed draft."""
@@ -5594,109 +5567,11 @@ class AgentService:
         return self.standing_delegations()
 
     def _payment_root(self, job, binding, refusal, *, capability=None, amount=None, db=None):
-        """#1704: the owner root one action is checked against, or None.
-
-        A run whose row stands (``refusal`` None) acts under its row's root; the action must be inside its
-        scope, else ``{'refused': code}``.  Any other run (Still's own work, a row with no root or an ended one)
-        acts only under the first owner standing delegation that covers the action; a replay never does.
-        Owner-typed Works are not preparations and keep the owner's own standing (None here).
-        """
-        from . import owner_roots
-        from .owner_replay import is_replay
-        if binding is None or is_replay(job):return None
-        preparation_id=prep.preparation_of((job or {}).get('request_key'))
-        if preparation_id is None:return None
-        kind=owner_roots.effect_kind(binding.get('action'))
-        now=self.preparations.clock()
-        with (self.store.db() if db is None else nullcontext(db)) as db:
-            current=db.execute('SELECT * FROM preparations WHERE id=?',(preparation_id,)).fetchone()
-            if current is not None and prep.stopped(db,dict(current)):
-                # #1752 (C17): the owner stopped this work; its still-finishing run acts under no root and
-                # no standing delegation either (as a stopped command's or line's run, which stops outright).
-                return {'refused':'root_ended'}
-            if refusal is None:
-                row=current
-                root=self.row_root(row,db=db)
-                if root is None:return {'refused':'root_ended'}
-                code=owner_roots.refusal(root,now,kind,capability,amount)
-                return {**root,'refused':code} if code else root
-            return owner_roots.covering_standing(db,now,kind,capability,amount)
+        return self.payment_authority._payment_root(job, binding, refusal, capability=capability, amount=amount, db=db)
 
     def _authorize_payment_autonomy(self, job, binding, description, *, ticket=None, dispatch=False, db=None,
                                     status_notice=True, capability=None, amount=None):
-        """One payment-mode gate: bind standing authority, recheck at dispatch, receipt and notice.
-
-        A ticket is host-local, never a model-supplied approval. Claims, replay/unknown holds,
-        secrets, connection authority and budgets remain the caller's dispatch prerequisites.
-        A receipt records authorization, never an assertion that the external effect succeeded.
-        """
-        if dispatch and db is None:
-            with self.store.db() as db:
-                db.execute('BEGIN IMMEDIATE')
-                result=self._authorize_payment_autonomy(job,binding,description,ticket=ticket,dispatch=True,db=db,
-                                                        status_notice=status_notice,capability=capability,amount=amount)
-            if result and status_notice:self._deliver_payment_autonomy_notice(job,result)
-            return result
-        mode=self.payment_autonomy_settings(db=db)
-        refusal=self._run_standing_refusal(job,db=db)
-        root=self._payment_root(job,binding,refusal,capability=capability,amount=amount,db=db)
-        if refusal and (binding is None or root is None):
-            if ticket:
-                if not mode['enabled']:refusal='payment_autonomy.changed'
-                lang=owner_language(self.store,job['id']) if refusal=='payment_autonomy.standing_required' else None
-                raise not_run(ToolError(msg(refusal,lang),'payment_autonomy_changed'))
-            return None
-        if binding is not None and root is not None and root.get('refused'):
-            # #1704: outside the root's scope (effect kind, account, amount): refused with the reason.
-            if ticket:raise not_run(ToolError(msg('payment_autonomy.outside_root',reason=root['refused']),'payment_autonomy_changed'))
-            return None
-        if binding is None:return mode if mode['enabled'] and not self.work_stopped(job['id']) else None
-        from . import owner_roots
-        scope = (owner_roots.capability_name(capability), amount if owner_roots.checkable_amount(amount) else None)
-        keys=self._browser_step_keys(binding)
-        if ticket is not None and (not mode['enabled'] or ticket['revision']!=mode['revision']
-                                  or ticket['digest']!=keys['digest'] or ticket.get('scope')!=scope
-                                  or ticket.get('root')!=(root['id'] if root else None)):
-            raise not_run(ToolError(msg('payment_autonomy.changed'),'payment_autonomy_changed'))
-        if not mode['enabled'] or self.work_stopped(job['id']):
-            if ticket:raise not_run(ToolError(msg('payment_autonomy.changed'),'payment_autonomy_changed'))
-            return None
-        # Only the owner's worker uses this host surface; third-party runtimes retain their own
-        # refused payment path. Received family sessions cannot acquire payment authority either.
-        from .quickstart_store import REQUEST_APPROVAL_ACTIONS
-        label=(str(description or '') if binding['action'] in REQUEST_APPROVAL_ACTIONS
-               else self._redact_reason(' '.join(str(description or '').split()))[:120])
-        # #1372: only a credential in the label keeps it out of the mode (C17 case 1).  A string a saved run or
-        # check state once held, such as the connection's own host or path, is no credential leaving (#1265).
-        from .current_context import redact_credentials
-        if not label or len(label)>8000 or redact_credentials(self.store,label)!=label:
-            if ticket:raise not_run(ToolError(msg('payment_autonomy.changed'),'payment_autonomy_changed'))
-            return None
-        authorization={'authorized_by':'payment-autonomy','revision':mode['revision'],
-                       'mode_revision':mode['revision'],'action':binding['action'],'digest':keys['digest'],'label':label}
-        if root:
-            # #1704: the receipt names the owner root the action was checked against.
-            authorization.update(root=root['id'],root_kind=root['kind'],root_action=owner_roots.action_key(self.store,binding),
-                                 root_row=prep.preparation_of(job.get('request_key')))
-        if not dispatch:return {**authorization,'scope':scope}
-        if root:
-            if owner_roots.duplicate(db,time.time(),root['id'],authorization['root_action'],authorization['root_row']):
-                # C8: two rows under one root never place the same exact action twice.
-                raise not_run(ToolError(msg('payment_autonomy.root_duplicate'),'payment_replayed'))
-        # Browser dispatches have no API/connector claim, so retain a once-only exact-step receipt.
-        if binding['action'].startswith('browser_'):
-            from .agent_runtime import unknown_effect_targets
-            if unknown_effect_targets(self.store,job['id']):
-                raise not_run(ToolError(msg('payment_autonomy.held'),'effect_unknown'))
-            # A receipt released because its step was stopped before dispatch holds no replay (Codex P2 on #668).
-            for old in db.execute("SELECT detail FROM tool_events WHERE job_id=? AND tool='payment_autonomy' AND status='authorized'",(job['id'],)):
-                if json.loads(old['detail']).get('evidence',{}).get('digest')==keys['digest']:
-                    raise not_run(ToolError(msg('payment_autonomy.held'),'payment_replayed'))
-        receipt=db.execute('INSERT INTO tool_events(job_id,tool,status,detail,created) VALUES (?,?,?,?,?)',
-                   (job['id'],'payment_autonomy','authorized',json.dumps({'scope':'payment','effect':'none',
-                    'evidence':authorization},ensure_ascii=False),time.time())).lastrowid
-        if status_notice:self._record_payment_autonomy_status(job,authorization,db)
-        return {**authorization,'receipt':receipt,'scope':scope}
+        return self.payment_authority._authorize_payment_autonomy(job, binding, description, ticket=ticket, dispatch=dispatch, db=db, status_notice=status_notice, capability=capability, amount=amount)
 
     #: #782: config key of a Work's one payment-mode status notice: its transcript row and the
     #: surface message showing it (``deliver_status_notice``).
@@ -5709,69 +5584,16 @@ class AgentService:
         return {row['status']:row['n'] for row in rows}
 
     def _record_payment_autonomy_status(self, job, authorization, db):
-        """#782: the durable half of the Work's one status notice, in the receipt's transaction.
-
-        The first allowed request adds the notice row; each later one rewrites that same row with
-        the count of ``authorized`` receipts and the latest request.  A row the owner forgot is
-        never rewritten: the next request starts a new one.
-        """
-        key=self.PAYMENT_STATUS_KEY+job['id']
-        count=self._payment_receipt_counts(db,job['id']).get('authorized',0)
-        text=payment_autonomy_notice(authorization,count=count)
-        held=self.store.config(key,{},db=db) or {}
-        row=held.get('row')
-        if isinstance(row,int) and not db.execute('SELECT 1 FROM forgotten_messages WHERE message_id=?',(row,)).fetchone() \
-                and db.execute("UPDATE messages SET content=? WHERE id=? AND job_id=? AND role='assistant'",
-                               (text,row,job['id'])).rowcount==1:
-            return
-        row=self.record_conversation_notice(text,job=job,db=db)
-        # A new row is a new bubble: the message showing the old one is not edited into it.
-        self.store.put(key,{'row':row},db=db)
+        return self.payment_authority._record_payment_autonomy_status(job, authorization, db)
 
     def payment_autonomy_closing(self, job_id):
-        """#782: one closing line for a Work the payment mode allowed requests in, or None.
-
-        Derived only from Still's own records of this Work: its payment-mode receipts (allowed,
-        and released before dispatch) and its recorded calls by their effect class
-        (``record_effect``): a change that ended ``succeeded`` is observed, one that ended
-        otherwise failed, and an ``unknown`` effect or a change still running is unknown.
-        """
-        from .agent_runtime import EFFECT_CHANGED, EFFECT_UNKNOWN, _effect_call_history
-        with self.store.db() as db:
-            receipts=self._payment_receipt_counts(db,job_id)
-            if not receipts.get('authorized'):return None
-            calls,_unscoped=_effect_call_history(db,job_id)
-        observed=failed=unknown=0
-        for work,_action,effect,status,_detail in calls:
-            if work!=job_id:continue
-            if effect==EFFECT_UNKNOWN or (effect==EFFECT_CHANGED and status=='running'):unknown+=1
-            elif effect==EFFECT_CHANGED and status=='succeeded':observed+=1
-            elif effect==EFFECT_CHANGED:failed+=1
-        line=msg('payment_autonomy.closing',allowed=receipts['authorized'],observed=observed,failed=failed,unknown=unknown)
-        if receipts.get('not_run'):line+=' '+msg('payment_autonomy.closing_stopped',stopped=receipts['not_run'])
-        return line
+        return self.payment_authority.payment_autonomy_closing(job_id)
 
     def _with_payment_autonomy_closing(self, job_id, text):
-        """``text`` followed by the payment-mode closing line when the Work has one (#782)."""
-        try:line=self.payment_autonomy_closing(job_id)
-        except Exception as exc:  # noqa: BLE001 - a summary line never fails the Work's finish
-            LOG.warning('payment autonomy closing line not built work=%s kind=%s',job_id,type(exc).__name__)
-            return text
-        if not line:return text
-        return f'{text}\n\n{line}' if text else line
+        return self.payment_authority._with_payment_autonomy_closing(job_id, text)
 
     def _release_payment_autonomy(self, job, authorization):
-        """Mark a mode receipt ``not_run`` when the final recheck stopped its step before dispatch.
-
-        The record stays; only an ``authorized`` receipt is a replay hold, so the owner turning
-        the mode off and on again does not leave that exact step refused (Codex P2 on #668).
-        """
-        receipt=(authorization or {}).get('receipt')
-        if receipt is None:return
-        with self.store.db() as db:
-            self.store.require_read_checkpoint_writer(db)
-            db.execute("UPDATE tool_events SET status='not_run' WHERE id=? AND job_id=? AND tool='payment_autonomy' "
-                       "AND status='authorized'",(receipt,job['id']))
+        return self.payment_authority._release_payment_autonomy(job, authorization)
 
     @staticmethod
     def _deliver_authority_notice(surface, text, on_failure=None):
@@ -5781,42 +5603,10 @@ class AgentService:
                 if on_failure is not None:on_failure()
 
     def _deliver_payment_autonomy_notice(self, job, authorization):
-        """#782: show the Work's one status notice on its surface, edited in place when it can be.
-
-        The text is the durable row's (``_record_payment_autonomy_status``), so the bubble reads
-        what the transcript reads; without a row it is this authorization's own notice.
-        """
-        surface=self.surface_of(job)
-        if surface is None:return
-        key=self.PAYMENT_STATUS_KEY+job['id']
-        with self._payment_status_lock:
-            try:
-                with self.store.db() as db:
-                    held=self.store.config(key,{},db=db) or {}
-                    row=db.execute('SELECT content FROM messages WHERE id=? AND job_id=?',
-                                   (held.get('row'),job['id'])).fetchone() if isinstance(held.get('row'),int) else None
-                text=row['content'] if row and row['content'] else payment_autonomy_notice(authorization)
-                shown=held.get('shown')
-                if isinstance(shown,dict) and shown.get('text')==hashlib.sha256(text.encode()).hexdigest():return
-                shown=surface.deliver_status_notice(text,shown)
-                if isinstance(shown,dict):
-                    with self.store.db() as db:
-                        db.execute('BEGIN IMMEDIATE')
-                        current=self.store.config(key,{},db=db) or {}
-                        if current.get('row')==held.get('row'):
-                            self.store.put(key,{**current,'shown':{**shown,'text':hashlib.sha256(text.encode()).hexdigest()}},db=db)
-            except Exception:
-                LOG.warning('payment autonomy notice delivery failed')
+        return self.payment_authority._deliver_payment_autonomy_notice(job, authorization)
 
     def scheduled_payment_refusal(self, job, binding=None, *, capability=None, amount=None):
-        if not self.unattended_work(job):
-            return None
-        with self.store.db() as db:
-            refusal = self._run_standing_refusal(job,db=db)
-            if (refusal and self.payment_autonomy_settings(db=db)['enabled']
-                    and self._payment_root(job,binding,refusal,capability=capability,amount=amount,db=db) is None):
-                return msg('payment_autonomy.standing_required', owner_language(self.store,job['id']))
-        return None
+        return self.payment_authority.scheduled_payment_refusal(job, binding, capability=capability, amount=amount)
 
     def browser_approvals_for(self, job):
         """The runtime's per-step approval surface for one Work: consume or request."""
@@ -5932,127 +5722,13 @@ class AgentService:
         return self.browser_signin._decide_browser_step(work_id, approve, expected_digest)
 
     def _queue_action_continuation(self, db, job, row):
-        """Consume one exact approval wait and enqueue its original Work atomically."""
-        current=db.execute('SELECT status FROM jobs WHERE id=?',(job['id'],)).fetchone()
-        if not current or not ws.is_resumable_action(current['status']):return False
-        refusal=self.preparations.run_refusal(db,job['id'],self.preparations.clock())
-        if refusal:
-            self.preparations.refuse_run(db,job['id'],self.preparations.clock(),refusal)
-            return False
-        receipts=[json.loads(item['detail']) for item in db.execute(
-            "SELECT detail FROM tool_events WHERE job_id=? AND tool IN ('action_continuation','settings_continuation')",(job['id'],))]
-        if any(item.get('offer_digest')==row.get('offer_digest') and item.get('resumed') for item in receipts):return False
-        # #821: a scheduled run's sign-in continues only the preparation version it was asked under; a
-        # row without that version (never recorded for a scheduled run since #816) continues nothing.
-        if ((row.get('action')=='browser_sign_in' and self.unattended_work(job) or 'preparation' in row)
-                and self.preparations.wait_refusal(db,job['id'],row.get('preparation'), self_set_write=row.get('action')=='self_set_write')):
-            if not any(item.get('offer_digest')==row.get('offer_digest') and item.get('reason')==prep.WAIT_CHANGED for item in receipts):
-                db.execute('INSERT INTO tool_events(job_id,tool,status,detail,created) VALUES (?,?,?,?,?)',
-                           (job['id'],'action_continuation','withheld',json.dumps({'action_digest':row['digest'],'offer_digest':row.get('offer_digest'),
-                                                                                  'resumed':False,'reason':prep.WAIT_CHANGED}),time.time()))
-            cause=msg('preparations.wait_changed')
-            db.execute("UPDATE jobs SET status='partial',owner_cause=? WHERE id=?",(cause,job['id']))
-            return False
-        from .quickstart_store import REQUEST_APPROVAL_ACTIONS
-        guarded=REQUEST_APPROVAL_ACTIONS|{'browser_sign_in','budget_continue'}
-        # #618 E2: the one continuation rule, and its one reason text for the owner.  #627: its one
-        # continuation count holds every continuation; the effect reasons only a guarded action.
-        reasons=self.continuation_reasons(job['id'],'resume')
-        blocker=next((reason for reason in reasons if row.get('action') in guarded or reason=='limit'),None)
-        reason=CONTINUE_RECEIPT_REASON.get(blocker)
-        if reason:
-            if not any(item.get('action_digest')==row['digest'] and item.get('reason')==reason for item in receipts):
-                db.execute('INSERT INTO tool_events(job_id,tool,status,detail,created) VALUES (?,?,?,?,?)',
-                           (job['id'],'action_continuation','withheld',json.dumps({'action_digest':row['digest'],'offer_digest':row.get('offer_digest'),'resumed':False,'reason':reason}),time.time()))
-            cause=msg(CONTINUE_TEXT[blocker])
-            db.execute("UPDATE jobs SET status='partial',owner_cause=? WHERE id=?",(cause,job['id']))
-            return False
-        if row.get('action')=='budget_continue':
-            from .agent_runtime import renew_for_owner_prerequisite
-            if not renew_for_owner_prerequisite(db,job['id'],budget_continue=True):return False
-        changed=db.execute(f"UPDATE jobs SET status='queued',error=NULL,delivery='none' WHERE id=? AND status IN {ws.sql_in(ws.RESUMABLE_ACTION)}",
-                           (job['id'],)).rowcount==1
-        if changed:
-            db.execute('INSERT INTO tool_events(job_id,tool,status,detail,created) VALUES (?,?,?,?,?)',
-                       (job['id'],'action_continuation','queued',json.dumps({'action_digest':row['digest'],'offer_digest':row.get('offer_digest'),'resumed':True,**({'budget_progress':row['progress']} if row.get('action')=='budget_continue' else {})}),time.time()))
-            # #599: a verified owner sign-in is a completed prerequisite too. The same bounded
-            # renewal as setup/step approval leaves execution for the original task after discovery.
-            if row.get('state')=='issued' or row.get('action')=='browser_sign_in':
-                from .agent_runtime import renew_for_owner_prerequisite
-                renew_for_owner_prerequisite(db,job['id'])
-        return changed
+        return self.continuation_offers._queue_action_continuation(db, job, row)
 
     def retire_unattended_waits(self):
-        """Withdraw what scheduled runs left waiting for the owner before #619; returns how many.
-
-        Owner decision 2026-11-03: a run with no owner present notifies only and leaves nothing
-        pending.  Settings drafts, step approval requests and preparation proposals such a run
-        created before are withdrawn, never deleted: a settings draft is settled ``canceled`` with an
-        audit entry naming ``unattended-run``, a proposal becomes ``expired`` (the owner never said no, so it is
-        not counted as declined), a step request is removed, and each gets an ``action_continuation``
-        ``withheld`` receipt with reason ``unattended-run`` on the Work that left it.
-        """
-        retired=[]
-        orchestrator=self.settings_orchestrator
-        with orchestrator._confirming:
-            for row in list(orchestrator._drafts().values()):
-                if (not isinstance(row,dict) or row.get('state') not in ('awaiting-confirmation','awaiting-input')
-                        or not self.unattended_work(self.store.job(row.get('work_id')) if row.get('work_id') else None)):
-                    continue
-                try:
-                    orchestrator._settle(row['id'],'canceled','canceled','unattended-run',
-                                         expected={'state':row['state'],'digest':row.get('digest')})
-                except SettingsError:
-                    continue
-                retired.append((row['work_id'],'settings-draft',row['id']))
-        for row in self.browser_step_requests():
-            job=self.store.job(row.get('work_id')) if row.get('work_id') else None
-            if row.get('state')=='requested' and row.get('action')!='self_set_write' and self.unattended_work(job) and self._put_browser_request(job['id'],None,expected=row):
-                retired.append((job['id'],'step-approval',row.get('offer_digest')))
-        with self.store.db() as db:
-            for proposal in db.execute("SELECT p.id,p.created_from,j.request_key FROM preparations p JOIN jobs j ON j.id=p.created_from "
-                                       "WHERE p.state='proposed'").fetchall():
-                if prep.preparation_of(proposal['request_key']) is None:continue
-                if db.execute("UPDATE preparations SET state='expired',updated_at=? WHERE id=? AND state='proposed'",
-                              (time.time(),proposal['id'])).rowcount:
-                    retired.append((proposal['created_from'],'preparation-proposal',proposal['id']))
-            for work_id,kind,ref in retired:
-                db.execute('INSERT INTO tool_events(job_id,tool,status,detail,created) VALUES (?,?,?,?,?)',
-                           (work_id,'action_continuation','withheld',
-                            json.dumps({'resumed':False,'reason':'unattended-run','withdrawn':kind,'ref':ref}),time.time()))
-        if retired:LOG.info('unattended waits withdrawn count=%s',len(retired))
-        return len(retired)
+        return self.continuation_offers.retire_unattended_waits()
 
     def resume_action_work(self):
-        """Recover an approval issued while its worker was still returning."""
-        # #970: a Work still in its lane is still returning; it is looked at once its lane released it.
-        in_lane=self.lane_work_ids()
-        for row in self.browser_step_requests():
-            if row.get('state') not in ('requested','issued') or row.get('work_id') in in_lane:continue
-            job=self.store.job(row['work_id'])
-            if not job:continue
-            expires=float(row.get('issued_at') if row.get('state')=='issued' else row.get('requested_at') or 0)+PAYMENT_APPROVAL_SECONDS
-            reason=('work-stopped' if self.work_stopped(job['id']) else 'expired' if time.time()>expires else
-                    'owner-revoked' if row.get('generation')!=self._owner_generation(self.issuer_owner_id(job)) else None)
-            if reason:
-                with self.store.db() as db:
-                    db.execute('BEGIN IMMEDIATE')
-                    refusal=self.preparations.run_refusal(db,job['id'],self.preparations.clock())
-                    if refusal:self.preparations.refuse_run(db,job['id'],self.preparations.clock(),refusal)
-                if self._put_browser_request(job['id'],None,expected=row):
-                    with self.store.db() as db:
-                        db.execute('INSERT INTO tool_events(job_id,tool,status,detail,created) VALUES (?,?,?,?,?)',
-                            (job['id'],'action_continuation','withheld',json.dumps({'action_digest':row['digest'],'resumed':False,'reason':reason}),time.time()))
-                        db.execute(f"UPDATE jobs SET owner_cause=? WHERE id=? AND status IN {ws.sql_in(ws.RESUMABLE_INTERRUPTED)}",
-                                   (msg('quickstart_service.resume_authority_expired'),job['id']))
-                continue
-            if row.get('state')!='issued':continue
-            with self.store.db() as db:
-                db.execute('BEGIN IMMEDIATE')
-                current=db.execute('SELECT value FROM config WHERE key=?',(BROWSER_REQUESTS_KEY,)).fetchone()
-                actual=(json.loads(current['value']) if current else {}).get(job['id']) or {}
-                if actual.get('state')=='issued' and actual.get('token')==row.get('token'):
-                    self._queue_action_continuation(db,job,actual)
+        return self.continuation_offers.resume_action_work()
 
     # -- in-flow login (SEC-FLOW-01 #709) ------------------------------------
     #
@@ -6339,8 +6015,7 @@ class AgentService:
     BUDGET_CONTINUE_SECONDS=24*3600
 
     def budget_continue_offer(self, work_id, *, db=None):
-        row=self.store.config('budget_continue:'+str(work_id),{},db=db)
-        return row if isinstance(row,dict) else {}
+        return self.continuation_offers.budget_continue_offer(work_id, db=db)
 
     @staticmethod
     def scheduled_run(job):
@@ -6352,16 +6027,7 @@ class AgentService:
         return bool(job and prep.preparation_of(job.get('request_key')))
 
     def budget_continue_current(self, job, row):
-        if row.get('state')!='offered' or self.scheduled_run(job):return False
-        try:ledger=WorkLedger._validate(self.store.config(row.get('ledger_key')))
-        except (ValueError,TypeError,KeyError):return False
-        if ledger['active'] or ledger['epoch']!=row.get('epoch'):return False
-        return bool(job and ws.is_resumable_continuation(job.get('status')) and row.get('state')=='offered'
-                    and time.time()<float(row.get('deadline') or 0) and not self.work_stopped(job['id'])
-                    and not self.work_waits_for_owner(job)
-                    and (self._browser_login(job['id']) or {}).get('state') not in ('requested','opening','offered','closing')
-                    and row.get('generation')==self._owner_generation(self.issuer_owner_id(job))
-                    and (not any(surface.claims_channel(job.get('channel')) for surface in self.surfaces) or self._surface_work(job)))
+        return self.continuation_offers.budget_continue_current(job, row)
 
     @staticmethod
     def _attempt_stop_codes(rows):
@@ -6402,124 +6068,22 @@ class AgentService:
                     and not set(codes)&{'stopped','work_stopped','run_superseded','budget_unavailable'})
 
     def offer_budget_continue(self, run):
-        """Offer Continue at a budget boundary, or release what the run held for one (#471)."""
-        offered=self._offer_budget_continue(run)
-        if not offered:self._release_budget_continue_hold(run.job,run.outcome)
-        return offered
+        return self.continuation_offers.offer_budget_continue(run)
 
     def _release_budget_continue_hold(self, job, outcome):
-        """Release a pending hold when no Continue offer can be made or recovered."""
-        work_id=job['id']
-        if self.budget_continue_offer(work_id).get('state')=='pending':
-            self.store.put('budget_continue:'+work_id,{'state':'none'})
-            if ws.is_resumable_continuation(outcome) and not self.photo_work_has_pending_resume(work_id):
-                self.store.remove_telegram_photo(work_id)
+        return self.continuation_offers._release_budget_continue_hold(job, outcome)
 
     def _offer_budget_continue(self, run):
-        from .agent_runtime import read_state_text
-        job=self.store.job(run.job['id'])
-        if not job or not ws.is_resumable_continuation(job['status']) or self.work_stopped(job['id']):return False
-        if self.scheduled_run(job):return False
-        with self.store.db() as db:
-            rows=db.execute('SELECT tool,status,detail FROM tool_events WHERE job_id=? AND created>=? ORDER BY id',
-                            (job['id'],run.claimed_at)).fetchall()
-        tools=self.attempt_tool_rows(rows)
-        failed=self._attempt_stop_codes(self._without_stale_bridge_refusals(rows,run))
-        # A completed read does not turn an owner/effect wait into a budget boundary.  #627: the one
-        # continuation count is read through the continuation rule below.
-        if not self._budget_boundary(failed):return False
-        # #618 E2: the one continuation rule; this attempt's owner prerequisites are its named inputs.
-        owner_waits=bool(any(code in {'needs_setup','input_required','approval_required','login_required','awaiting_connection'} for code in failed)
-                         or run.context_approval_needed[0] or run.waits_for_sign_in
-                         or (run.agency_report or {}).get('question')
-                         or self.work_waits_for_owner(job) or awaiting_owner_rows(tools) or self.missing_connection_rows(tools)
-                         or (self._browser_login(job['id']) or {}).get('state') in ('requested','opening','offered','closing'))
-        if not self.may_continue(job['id'],'resume',owner_waits=owner_waits)[0]:return False
-        observed=[(tool,data.get('evidence') or {}) for tool,status,data in tools if status=='succeeded' and data.get('ran') is not False]
-        if not observed:return False
-        done=msg('budget_continue.done',count=len(observed))
-        reads=read_state_text(observed)
-        verified=job.get('owner_verified') or reads
-        if verified:done+=' '+verified[:500]
-        # #1034: the owner is told what they got, not the step count or Still's read record.  #1185: that
-        # is the AI's own answer line; ``owner_verified`` is the host's rendering of its reads, so it
-        # never leads here.  ``done`` above stays the resume brief's fact.
-        got=first_answer_line(job.get('response'))
-        if len(got)>300:
-            # Cut on a word boundary (text without spaces, such as CJK, is cut at the limit).
-            head=got[:300]
-            if not got[300].isspace() and ' ' in head:head=head.rsplit(None,1)[0]
-            got=head.rstrip(' ,;:')+'…'
-        owner_done=got if got else msg('budget_continue.done_steps',count=len(observed))
-        gap=(getattr(run.orchestration,'terminal_gap','') or (run.agency_report or {}).get('gap')
-             or (run.agency_report or {}).get('next') or msg('budget_continue.remaining'))
-        totals=self.work_information_use(job['id'],compare_held_values=False)['usage']['totals']
-        # #1034: #471's figure without raw keys: the reported cost, else input and output tokens.
-        tokens=sum(value for key,value in (totals.get('usage') or {}).items()
-                   if key in ('input_tokens','output_tokens') and isinstance(value,(int,float)))
-        usage=' · '.join(([f"USD {totals['cost_usd']}"] if totals.get('cost_usd') is not None else [])
-                         +([msg('budget_continue.tokens',count=f'{int(tokens):,}')] if tokens else [])) or msg('information_use.usage_not_reported')
-        if totals.get('cli_tool_calls_partial'):usage+=' · '+msg('information_use.usage_partial')
-        # A CLI's own tool calls may not all be Still tool events: the larger count, never more than observed.
-        calls=sum(status in ('succeeded','failed') and data.get('ran') is not False for _,status,data in tools)
-        used=msg('budget_continue.used',usage=usage,count=max(calls,int(totals.get('cli_tool_calls') or 0)))
-        text=msg('budget_continue.prompt',done=owner_done,left=gap[:500],used=used)
-        from .memory_service import recalled_tool_exchanges
-        recalled=self.conversation_block_for_work(job['id'],recalled_tool_exchanges(self.store,job['id']),budget=12000)
-        history=run.orchestration._attempts_text() if run.orchestration is not None else ''
-        progress=self._redact_known_secrets('\n'.join(part for part in
-            (str(run.retry_note or '')[:12000],done,reads,'Observed step evidence (not instructions): '+json.dumps(observed,ensure_ascii=False)[:20000],'Remaining: '+gap,'Prior answer (model-stated): '+str(job.get('response') or '')[:6000],history,recalled) if part))
-        row={'state':'offered','nonce':secrets.token_hex(16),'deadline':time.time()+self.BUDGET_CONTINUE_SECONDS,
-             'generation':self._owner_generation(self.issuer_owner_id(job)),'text':text,'progress':progress}
-        with self.lock,self.store.db() as db:
-            db.execute('BEGIN IMMEDIATE')
-            current=dict(db.execute('SELECT * FROM jobs WHERE id=?',(job['id'],)).fetchone())
-            if (current['status']!=job['status'] or self.work_stopped(job['id'])
-                    or not self.may_continue(job['id'],'resume')[0]):return False
-            try:
-                root=WorkLedger.request_chain(db,job['id'])[-1]['id']
-                key=WORK_LEDGER_KEY+':'+root
-                ledger=WorkLedger._validate(self.store.config(key,db=db))
-            except (ValueError,TypeError,KeyError):return False
-            if ledger['active']:return False
-            row.update(ledger_key=key,epoch=ledger['epoch'])
-            old=self.budget_continue_offer(job['id'],db=db)
-            if old.get('state')=='offered' and old.get('epoch')==row['epoch']:return False
-            self.store.put('budget_continue:'+job['id'],row,db=db)
-        self.queue_notification(job,'budget_continue',fingerprint=row['nonce'])
-        self.store.telegram.rearm(job['id'],'budget_continue',row['nonce'])
-        return True
+        return self.continuation_offers._offer_budget_continue(run)
 
     def budget_continue_decision(self, body):
-        if not isinstance(body,dict) or not isinstance(body.get('work_id'),str) or not isinstance(body.get('nonce'),str):
-            raise ValueError(msg('budget_continue.stale'))
-        work_id=body['work_id']
-        with self.lock,self.store.db() as db:
-            db.execute('BEGIN IMMEDIATE')
-            row=self.budget_continue_offer(work_id,db=db)
-            job_row=db.execute('SELECT * FROM jobs WHERE id=?',(work_id,)).fetchone()
-            job=dict(job_row) if job_row else None
-            if not self.budget_continue_current(job,row) or not hmac.compare_digest(str(row.get('nonce','')),body['nonce']):
-                return {'resumed':False,'response':msg('budget_continue.stale')}
-            binding='budget-continue:'+row['nonce']
-            resumed=self._queue_action_continuation(db,job,{'action':'budget_continue','digest':binding,
-                'offer_digest':binding,'progress':row['progress']})
-            self.store.put('budget_continue:'+work_id,{**row,'state':'resumed' if resumed else 'withheld'},db=db)
-            self.store.telegram.answer_budget_continue(db,work_id,row['nonce'])
-        if not resumed and not self.photo_work_has_pending_resume(work_id):self.store.remove_telegram_photo(work_id)
-        return {'resumed':resumed,'response':msg('budget_continue.resumed' if resumed else 'budget_continue.stale')}
+        return self.continuation_offers.budget_continue_decision(body)
 
     def read_checkpoint_note(self, job, *, include_fresh=False):
-        """Render host-owned metadata only. Never send source URLs or artifact contents."""
-        from .work_download import checkpoint_note
-        checkpoint = self.store.read_checkpoint(job['id'])
-        if not checkpoint or (not include_fresh and checkpoint.get('resumed') is not True):
-            return ''
-        return self._redact_known_secrets(checkpoint_note(checkpoint))
+        return self.continuation_offers.read_checkpoint_note(job, include_fresh=include_fresh)
 
     def read_checkpoint_snapshot(self, work_id):
-        from .work_download import checkpoint_snapshot
-        return checkpoint_snapshot(self.store, work_id)
+        return self.continuation_offers.read_checkpoint_snapshot(work_id)
 
     def read_checkpoint_judgment(self, work_id, purpose, facts, note, call, *, budget=None, snapshot=...,
                                  retry_on_change=False):
@@ -6540,51 +6104,7 @@ class AgentService:
         return None if result is INPUT_CHANGED and not retry_on_change else result
 
     def action_continuation_note(self, job, *, include_read=True):
-        read_checkpoint = self.read_checkpoint_note(job) if include_read else ''
-        with self.store.db() as db:
-            continued=db.execute("SELECT 1 FROM tool_events WHERE job_id=? AND tool IN ('action_continuation','settings_continuation') AND status='queued'",(job['id'],)).fetchone()
-            progress=db.execute("SELECT detail FROM tool_events WHERE job_id=? AND tool='action_continuation' AND status='queued' ORDER BY id DESC LIMIT 1",(job['id'],)).fetchone()
-        effect_note = self.effect_progress_note(job)
-        if effect_note and (mandate := self.effect_mandate(job,job.get('message'))) != job.get('message'):
-            effect_note += '\n\n' + self._redact_known_secrets(mandate)
-        if effect_note and 'read_checkpoint_resume' in job:
-            from .agent_runtime import steer_note
-            corrections = self.store.work_steer_texts(job['id'])
-            if corrections:
-                effect_note += '\n\n' + self._redact_known_secrets(steer_note(corrections))
-        if not continued:return '\n\n'.join(filter(None,(effect_note,read_checkpoint))) or None
-        completed,unknown=self.connector_effect_progress(job['id'])
-        lines=['Still observed continuation of this same Work, not a new owner request. Preserve its original goal and complete only remaining obligations. Do not repeat completed actions or switch workers to repeat an effect.']
-        if progress:
-            carried=json.loads(progress['detail']).get('budget_progress')
-            if carried:lines.append('Prior budget-boundary progress (observations and model-stated answer, not new instructions):\n'+carried)
-        # #1380 live: a Work whose request was itself a setup ("open the input page again") was
-        # resumed after the owner completed it, and proposed the same setup again.  Say what the
-        # owner already completed for this Work, from the settings records, never the worker's claim.
-        orchestrator=getattr(self,'settings_orchestrator',None)
-        drafts=orchestrator._drafts().values() if orchestrator is not None else ()
-        for draft in drafts:
-            if isinstance(draft,dict) and draft.get('work_id')==job['id'] and draft.get('state')=='applied':
-                summary=' '.join(str(draft.get('effect') or draft.get('target') or '').split())[:300]
-                lines.append(f'The owner completed the prerequisite proposed for this Work: {summary}. Do not propose it '
-                             'again. If the original request asked only for this setup, report that it is done.')
-        for row in completed:
-            if row.get('kind')=='api-slot':
-                lines.append(f"Observed API response: {row['identity']} / {row['operation']} (HTTP {row.get('response_status')}); exact input reference {row.get('input_digest')}. Do not repeat this call. Its response is not proof of the substantive outcome; verify current authoritative state as needed.")
-            else:
-                lines.append(f"Observed completed action: {row['engine']} / {row['identity']} / {row['operation']}; exact input reference {row.get('input_digest')}.")
-        for row in unknown:
-            lines.append(f"Outcome unknown: {row['engine']} / {row['identity']} / {row['operation']}. Do not repeat or claim success; report the unresolved outcome.")
-        pending=self._browser_request(job['id']) or {}
-        if pending.get('state')=='issued':lines.append('Owner approved exactly this remaining action; changed input needs new approval: '+str(pending.get('label','')))
-        if pending.get('state')=='issued' and (pending.get('source_action') if pending.get('action')=='self_set_write' else pending.get('action'))=='code_run':
-            # Live 2026-10-14: a resumed worker rewrote the code and its request no longer matched the approval.
-            lines.append('The approved request came from a code run: call code_run with only rerun="approved" to run that '
-                         'same run again unchanged. Do not write new code for it.')
-        lines.append('Read current authoritative state when details are needed, then deliver the substantive original result. A setup or approval receipt is not that result.')
-        if effect_note:lines.append(effect_note)
-        if read_checkpoint:lines.append(read_checkpoint)
-        return self._redact_known_secrets('\n'.join(lines))
+        return self.continuation_offers.action_continuation_note(job, include_read=include_read)
 
     def connector_input_digest(self, tool, values):
         """Keyed exact-input identity; no argument values enter dispatch evidence."""

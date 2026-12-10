@@ -67,6 +67,8 @@ SRC = Path(__file__).resolve().parents[1] / 'src' / 'personal_agent'
 SCANNED_MODULES = ('agent_runtime.py', 'conversation_handoff.py', 'current_context.py', 'browser_session.py',
                    'browser_worker.py', 'browser_jar.py', 'browser_worker_chromium.py', 'chromium_runtime.py', 'browser_signin.py',
                    'preparations.py', 'preparations_service.py', 'local_tools.py', 'quickstart_service.py', 'settings_continuation.py', 'memory_prompts.py', 'google_connections.py', 'work_executor.py', 'telegram_delivery.py', 'telegram_store.py', 'orchestrator.py', 'owner_model.py',
+                   # #1646: methods moved out of quickstart_service.py keep its scan.
+                   'continuation_offers.py', 'payment_authority.py',
                    # SKILL-SUPPLY-02 (#961): the skill-supply glue stays free of site/category branches;
                    # skill content is data in packages, not scanned (#960 section 8).
                    'skills.py',
@@ -211,8 +213,8 @@ CLASSIFIED_TABLES = {
     ('preparations.py', 'COLUMN_MIGRATIONS'): (
         'adapter', 'SQL column definitions of the preparations store migration'),
     # --- own-text ------------------------------------------------------------
-    ('quickstart_service.py', 'lines'): (
-        'own-text', 'deduplicates footer and status lines Still itself wrote'),
+    ('continuation_offers.py', 'lines'): (
+        'own-text', 'deduplicates footer and status lines Still itself wrote (moved from quickstart_service.py, #1646)'),
     ('decision_routes.py', 'DecisionRoutes._first_qualified'): (
         'own-text', 'the "not reported" sentinel Still writes when a model does not report its identity'),
     ('information_use.py', 'BROWSER_SIGNINS_PREFIX'): (
