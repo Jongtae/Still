@@ -3913,7 +3913,7 @@ class PreparationsService:
         if scope=='today':
             brief,today_rules=service.lines.add_day_rule(line_id,job['id'],expected,day,
                                                          [{'text':text,'from':source,'at':now} for text in today_rules])
-            return {**el.public_brief(brief,day=day),'today_rules':today_rules,'restated':False,'money_rules':money,
+            return {**el.public_brief(brief,day=day),'today_rules':today_rules,'day':day,'restated':False,'money_rules':money,
                     'next_step':msg('lines.today_rule_saved',date=day)}
         def update(brief):
             if replace is not None:
