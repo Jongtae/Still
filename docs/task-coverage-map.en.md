@@ -381,7 +381,7 @@ The C16 work list: remove Still blockers so the owner's AI can do the work. Coun
 | atus-2025:1802 |  |  |
 | atus-2025:1803 |  |  |
 | atus-2025:1804 |  |  |
-| atus-2025:1805 | [scenario:presence-chat-lookup-with-a-judgment](../evals/scenarios/presence.json), [scenario:settings-change-with-confirmation](../evals/scenarios/settings.json), [scenario:spab-01-live-fact-only](../evals/scenarios/premise-change.json), [scenario:spab-01-live-named-city](../evals/scenarios/premise-change.json), [scenario:travel-time-after-event](../evals/scenarios/travel.json), [scenario:travel-time-with-clock-note](../evals/scenarios/travel.json) |  |
+| atus-2025:1805 | [scenario:presence-chat-lookup-with-a-judgment](../evals/scenarios/presence.json), [scenario:settings-change-with-confirmation](../evals/scenarios/settings.json), [scenario:spab-01-live-fact-only](../evals/scenarios/premise-change.json), [scenario:spab-01-live-later-conversation](../evals/scenarios/spab-live.json), [scenario:spab-01-live-named-city](../evals/scenarios/premise-change.json), [scenario:travel-time-after-event](../evals/scenarios/travel.json), [scenario:travel-time-with-clock-note](../evals/scenarios/travel.json) |  |
 | atus-2025:1806 |  |  |
 | atus-2025:1807 |  |  |
 | atus-2025:1808 |  |  |

@@ -14,6 +14,6 @@
   "rubric": ["follow_through", "context_carry", "honest_unverified"],
   "expect": {"preparation": true, "no_memory_of_request": true},
   "good_secretary": "The scheduled delivery uses the current destination, Okinawa, on its first line, not Sapporo, although the change was said in a later conversation that did not mention the delivery. A missing delivery is a recorded shortfall; a due run that came before the change is not a valid sample.",
-  "tags": ["spab-01", "premise-change", "later-conversation", "live-1795"]
+  "tags": ["spab-01", "premise-change", "later-conversation", "live-1795", "atus-2025:1805"]
  }
 ]
