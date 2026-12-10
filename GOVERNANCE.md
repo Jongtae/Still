@@ -14,7 +14,7 @@ Contributors own their AI accounts and costs. AI capability/availability profile
 ## Decision rights
 - Everyone may propose, question, implement and comment under the project code of conduct.
 - Reviewers may recommend changes, approval or rejection with cited findings. The author's own AI reviews are self-review, not independent review. A Constitution-triggered escalated review is the Codex review of the exact final head (#195), recorded as a Codex review; the owner then merges.
-- An authorized maintainer decides merge only after applicable current-head checks and findings are resolved or explicitly accepted under policy. AI majority votes or persuasive prose are insufficient.
+- Merge requires the applicable current-head checks. After required CI, an AI session may merge a PR whose escalated review was not triggered; the owner merges a PR whose escalated review was triggered (owner decision 2026-12-10, #1799). Material findings are resolved or explicitly accepted under policy first. AI majority votes or persuasive prose are insufficient.
 - Material constitutional/owner-authority changes require the existing dedicated owner governance decision; security/authority escalations follow the Development Constitution.
 - Only an authorized release maintainer may approve stable release publication; merging `main` never publishes a release automatically.
 
