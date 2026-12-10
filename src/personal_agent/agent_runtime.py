@@ -2064,11 +2064,19 @@ WORK_JUDGMENT_RESERVE=1
 #: #1418: optional start/progress/closing reaction judgments of one request spend their
 #: own small counter in the same ledger row, never the work turns.
 WORK_PRESENTATION_TURNS=6
+#: #1760: Still's own authority and bookkeeping judgments made while serving a tool call (whether a
+#: scheduled row is the owner's request or command, whether a line change follows the owner's words)
+#: spend their own counter in the same ledger row, as #1418's reaction judgments do, never the
+#: work turns.  48 covers a Work that sets up sixteen rows on an engine that answers each of a row's
+#: three scheduling questions alone (one structured call per row otherwise, #1757), plus line changes;
+#: an exhausted counter leaves the judgment unavailable, which every reader treats as no.
+WORK_HOST_JUDGMENT_TURNS=48
 WORK_STOPPED=msg('agent_runtime.work_stopped')
 WORK_DEADLINE=msg('agent_runtime.work_deadline')
 WORK_TURNS_EXHAUSTED=msg('agent_runtime.model_turns_exhausted', count=WORK_MODEL_TURNS)
 WORK_ATTEMPTS_EXHAUSTED=msg('agent_runtime.tool_attempts_exhausted', count=WORK_TOOL_ATTEMPTS)
 PRESENTATION_TURNS_EXHAUSTED=msg('agent_runtime.presentation_turns_exhausted', count=WORK_PRESENTATION_TURNS)
+HOST_JUDGMENTS_EXHAUSTED=msg('agent_runtime.host_judgments_exhausted', count=WORK_HOST_JUDGMENT_TURNS)
 #: #617: the text of each reason a run may take no further step (``WorkBudget.check``).
 BUDGET_LAPSE_TEXTS={'deadline_exceeded':WORK_DEADLINE,'run_superseded':msg('agent_runtime.run_superseded'),
                     'budget_unavailable':msg('agent_runtime.budget_unavailable')}
@@ -2396,7 +2404,7 @@ def renew_for_owner_prerequisite(db,job_id,*,budget_continue=False):
  # The exact owner offer is enforced by the queue transaction.
  if budget_continue and row.get('active_work_id',root)!=job_id:return False
  row.pop('renewals',None)  # the pre-#627 separate renewal cap
- row.update(attempts=0,turns=0,nudges=0,presentation=0,remaining_seconds=WORK_DEADLINE_SECONDS,epoch=row['epoch']+1)
+ row.update(dict.fromkeys(LEDGER_COUNTERS,0),remaining_seconds=WORK_DEADLINE_SECONDS,epoch=row['epoch']+1)
  db.execute('UPDATE config SET value=? WHERE key=?',(json.dumps(row),key))
  return True
 
@@ -2406,6 +2414,8 @@ class LedgerSuperseded(ValueError):
 #: #617: why a ledger refuses a step (``WorkLedger.lapse``/``refusal``), as the code and text a
 #: refused step reports; a fault reading the record is not the deadline, a newer run is not either.
 BUDGET_LAPSES={'deadline':'deadline_exceeded','superseded':'run_superseded','unavailable':'budget_unavailable'}
+#: The integer counters one request's ledger row keeps; #1760 added ``host_judgments``.
+LEDGER_COUNTERS=('attempts','turns','nudges','presentation','host_judgments')
 
 class WorkLedger:
  """Cumulative counters and remaining active time in the existing Work row.
@@ -2505,7 +2515,7 @@ class WorkLedger:
   if old:
    remaining=lambda value:value['remaining_seconds'] if not value['active'] else max(0,value['deadline']-self.wall())
    left=min([remaining(row)]+[remaining(value) for _,value in old])
-   for key in ('attempts','turns','nudges','presentation'):row[key]+=sum(value[key] for _,value in old)
+   for key in LEDGER_COUNTERS:row[key]+=sum(value[key] for _,value in old)
    row.update(active=False,remaining_seconds=left,epoch=max([row['epoch']]+[value['epoch'] for _,value in old])+1)
    for work_id,_ in old:db.execute('DELETE FROM config WHERE key=?',(WORK_LEDGER_KEY+':'+work_id,))
 
@@ -2514,9 +2524,10 @@ class WorkLedger:
   if not isinstance(row,dict):raise ValueError('corrupt work budget')
   # Legacy rows retain their spent attempts and absolute deadline. Missing
   # counters were not recorded historically; do not invent past measurements.
-  for key,value in (('turns',0),('nudges',0),('presentation',0),('epoch',0),('active',True)):
+  # #1760: a row written before the host-judgment counter existed starts it at 0.
+  for key,value in (('turns',0),('nudges',0),('presentation',0),('host_judgments',0),('epoch',0),('active',True)):
    row.setdefault(key,value)
-  if any(type(row.get(key)) is not int or row[key]<0 for key in ('attempts','turns','nudges','presentation','epoch')):
+  if any(type(row.get(key)) is not int or row[key]<0 for key in LEDGER_COUNTERS+('epoch',)):
    raise ValueError('corrupt work budget')
   if (type(row.get('active')) is not bool or type(row.get('deadline')) not in (int,float)
       or not math.isfinite(row['deadline'])):raise ValueError('corrupt work budget')
@@ -2538,7 +2549,7 @@ class WorkLedger:
     if existing_only or self.epoch is not None:raise ValueError('missing work budget')
     seconds=WORK_DEADLINE_SECONDS if open_seconds is None else open_seconds
     if len(chain)>1 and not fresh:raise ValueError('continuation host has not admitted its budget')
-    row={'attempts':0,'turns':0,'nudges':0,'presentation':0,'deadline':self.wall()+seconds,'active':True,'epoch':0}
+    row={**dict.fromkeys(LEDGER_COUNTERS,0),'deadline':self.wall()+seconds,'active':True,'epoch':0}
     # Waiting and completed Works may still have a bounded continuation. Only
     # delete orphan budgets when their canonical Work was actually removed.
     db.execute("DELETE FROM config WHERE key LIKE ? AND substr(key,?) NOT IN (SELECT id FROM jobs)",
@@ -2605,7 +2616,7 @@ class WorkLedger:
   ``deadline``, ``superseded`` or ``unavailable`` (``lapse``) - so a refused
   step reports the true reason instead of the counter's limit.
   """
-  if counter not in ('attempts','turns','nudges','presentation'):return 'unavailable'
+  if counter not in LEDGER_COUNTERS:return 'unavailable'
   if self.opened:return self.opened
   def change(row):
    if not row['active']:return 'superseded'
@@ -2643,7 +2654,7 @@ class WorkBudget:
   self.turn_deadline,self.wall=turn_deadline,wall
   # #16: reads of one model turn may spend from several threads; each spend is one step.
   self._spending=threading.RLock()
-  self.deadline=clock()+seconds;self.turns_used=0;self.attempts_used=0
+  self.deadline=clock()+seconds;self.turns_used=0;self.attempts_used=0;self.host_judgments_used=0
   if ledger is not None:
    self.turns_used=ledger.used('turns')
    self.attempts_used=ledger.used()
@@ -2693,6 +2704,17 @@ class WorkBudget:
    if self.turns_used>=limit:raise ToolError(WORK_TURNS_EXHAUSTED,'turn_budget')
    self._refused(limit,'turns',WORK_TURNS_EXHAUSTED,'turn_budget')
    self.turns_used+=1
+ def spend_host_judgment(self):
+  """#1760: one of Still's own authority/bookkeeping judgments, from its own counter, never the work turns.
+
+  Its Stop, deadline and run are the Work's; only the counter differs (#1418's pattern).  A
+  refusal keeps its code, so the judgment is unavailable and its reader answers no.
+  """
+  self.check()
+  with self._spending:
+   if self.host_judgments_used>=WORK_HOST_JUDGMENT_TURNS:raise ToolError(HOST_JUDGMENTS_EXHAUSTED,'host_judgment_budget')
+   self._refused(WORK_HOST_JUDGMENT_TURNS,'host_judgments',HOST_JUDGMENTS_EXHAUSTED,'host_judgment_budget')
+   self.host_judgments_used+=1
  def spend_attempt(self):
   self.check()
   with self._spending:
@@ -7276,6 +7298,19 @@ def work_schedule_text(capabilities):
  try:return str(reader() or '') if callable(reader) else ''
  except Exception:return ''
 
+#: #1760: the bound on the record of the state changes Still recorded for a Work (``work_recorded_changes``):
+#: the rows listed one by one, and the characters of the whole record, past which only counts are given.
+RECORDED_CHANGES_ROWS=16
+RECORDED_CHANGES_CHARS=3000
+
+def work_recorded_changes_text(capabilities):
+ """#1760: the state changes Still recorded for this Work, as its goal judgment reads them; '' when none or unreadable.
+
+ Read at judgment time from the reader the service bound to this Work (``work_recorded_changes``)."""
+ reader=getattr(capabilities,'work_recorded_changes',None)
+ try:return str(reader() or '')[:RECORDED_CHANGES_CHARS] if callable(reader) else ''
+ except Exception:return ''
+
 def work_awaiting_owner_text(capabilities):
  """#240: this Work's typed "awaiting the owner" items as its goal judgment reads them; '' when none or unreadable.
 
@@ -7285,7 +7320,7 @@ def work_awaiting_owner_text(capabilities):
  try:return awaiting_owner_text(work_awaiting_owner(capabilities.store,capabilities.job_id))[:AWAITING_OWNER_CHARS]
  except Exception:return ''
 
-def goal_judgment(judgments,goal,claim,observations,failures,work_id=None,redact=None,conversation='',owner_context=None,*,budget=None,attachments='',read_state='',awaiting='',conversation_turns=None,effects=(),reply_source='worker',reply_delivery='to_owner',plan_reading='',continues='',read_snapshot=None,retry_on_read_change=False,effect_facts='',earlier_reads=(),schedule='',grants=()):
+def goal_judgment(judgments,goal,claim,observations,failures,work_id=None,redact=None,conversation='',owner_context=None,*,budget=None,attachments='',read_state='',awaiting='',conversation_turns=None,effects=(),reply_source='worker',reply_delivery='to_owner',plan_reading='',continues='',read_snapshot=None,retry_on_read_change=False,effect_facts='',earlier_reads=(),schedule='',grants=(),recorded_changes=''):
  """``yes`` / ``no`` / ``unavailable``: did the reply serve the owner's message ``goal``?
 
  The one outcome judgment (#657, #820): one ``ConversationJudgments.goal_reached``
@@ -7298,7 +7333,8 @@ def goal_judgment(judgments,goal,claim,observations,failures,work_id=None,redact
  (``work_awaiting_owner_text``) is what this Work showed for the owner's own approval.  #674: ``effects``
  (``recorded_effects``) are the calls whose own record shows them completed; a judgment denying one is asked once more.
  #1453: ``grants`` (``missing_grants``) are the calls that found a local grant missing; a no whose
- ``not_done`` names one sets ``grant_gap``.  No judgments, an engine error or a non-answer is
+ ``not_done`` names one sets ``grant_gap``.  #1760: ``recorded_changes`` (``work_recorded_changes_text``)
+ is Still's own record of the state changes this Work made.  No judgments, an engine error or a non-answer is
  ``unavailable``, which never yields ``succeeded``.  ``redact(text)``
  (``Capabilities.judgment_text``) runs on every fact before it is
  bounded, so a cut can never leave part of a secret; the owner's request is
@@ -7364,6 +7400,7 @@ def goal_judgment(judgments,goal,claim,observations,failures,work_id=None,redact
                                    **({'attachments':attachments} if attachments else {}),
                                    **({'awaiting_owner':clean(awaiting)} if awaiting else {}),
                                    **({'schedule':clean(schedule)} if schedule else {}),
+                                   **({'recorded_changes':str(recorded_changes)[:RECORDED_CHANGES_CHARS]} if recorded_changes else {}),
                                    **({'recorded_effects':tuple(effects),
                                        'may_rejudge':lambda:second_judgment_allowed(judgments,budget)} if effects else {}),
                                    **({'missing_grants':tuple(grants)} if grants else {}))
@@ -7650,6 +7687,7 @@ def run_agent(adapter,config,key,history,system,capabilities,record,scope='main'
                         attachments=attachment_facts(images=len(images)) if images else '',read_state=steps_read_state(steps),
                         awaiting=work_awaiting_owner_text(capabilities),conversation_turns=conversation_turns,
                         schedule=work_schedule_text(capabilities),
+                        recorded_changes=work_recorded_changes_text(capabilities),
                         effect_facts=receipt_note,effects=recorded_effects(steps),grants=missing_grants(steps),
                         reply_source=reply_source,reply_delivery=reply_delivery,
                         plan_reading=capabilities.plan_reading,continues=note,read_snapshot=read_snapshot,

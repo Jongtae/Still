@@ -1968,6 +1968,8 @@ class WorkExecutor:
         run.work_capabilities[0]=run.capabilities
         # #1270: the schedule this Work is a run of or set up, read when its goal is judged.
         run.capabilities.work_schedule=lambda:service.work_schedule_fact(job)
+        # #1760: the state changes Still recorded for this Work, read when its goal is judged.
+        run.capabilities.work_recorded_changes=lambda:service.work_recorded_changes(job)
         run.work_sources|=run.capabilities.private_provenance
         # Recorded before model use.
         service.record_work_sources(job['id'],run.work_sources)
