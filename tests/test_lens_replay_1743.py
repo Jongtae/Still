@@ -63,7 +63,7 @@ class Paired(unittest.TestCase):
         self.assertEqual(out['paired']['signal']['B'], {'for': 2, 'against': 1, 'p': 1.0})
         self.assertEqual(out['paired']['signal']['C'], {'for': 1, 'against': 1, 'p': 1.0})
         self.assertIn('signal_B_share', out['criterion'])  # rounds 1-2 keep their criterion
-        self.assertIsNone(run(plan, arms=('A', 'D'))['criterion'])  # a new arm is pre-registered first
+        self.assertIsNone(run(plan, arms=('A', 'E'))['criterion'])  # a new arm is pre-registered first
 
 
 class BlindFit(unittest.TestCase):
@@ -148,6 +148,51 @@ class PreferenceVariants(unittest.TestCase):
         self.assertEqual(lr.VARIANTS['original'], {'delegation', 'report'})
         self.assertEqual(lr.VARIANTS['none'], set())
         self.assertEqual(lr.VARIANTS['delegation'], {'delegation'})
+
+
+class RoundThreeOf1680(unittest.TestCase):
+    """#1680 round 3: arm D's pre-registered criterion (README-3.md)."""
+
+    @staticmethod
+    def out(sig_a, sig_d, pair, fit_sig=(0.5, 0.5), fit_ctl=(0.5, 0.5), scored=20):
+        return {'summary': {'signal': {'A': {'pass_without_direct': sig_a, 'fit': fit_sig[0], 'scored_points': scored},
+                                       'D': {'pass_without_direct': sig_d, 'fit': fit_sig[1], 'scored_points': scored}},
+                            'control': {'A': {'fit': fit_ctl[0]}, 'D': {'fit': fit_ctl[1]}}},
+                'paired': {'signal': {'D': {'for': pair[0], 'against': pair[1], 'p': lr.sign_test(*pair)}}}}
+
+    def test_passes_only_with_share_gain_paired_signal_and_no_fit_loss(self):
+        self.assertTrue(lr.criterion_d(self.out(0.35, 0.65, (6, 0)))['pass'])
+        self.assertFalse(lr.criterion_d(self.out(0.35, 0.55, (6, 0)))['pass'])  # under 60%
+        self.assertFalse(lr.criterion_d(self.out(0.45, 0.60, (6, 0)))['pass'])  # +15 pp
+        self.assertFalse(lr.criterion_d(self.out(0.35, 0.65, (7, 2)))['pass'])  # p = 0.18
+        self.assertFalse(lr.criterion_d(self.out(0.35, 0.65, (6, 0), fit_sig=(0.6, 0.55)))['pass'])
+        self.assertFalse(lr.criterion_d(self.out(0.35, 0.65, (6, 0), fit_ctl=(0.7, 0.55)))['pass'])
+        self.assertTrue(lr.criterion_d(self.out(0.35, 0.65, (6, 0), fit_ctl=(0.7, 0.6)))['pass'])
+        self.assertTrue(lr.criterion_d(self.out(0.35, 0.65, (6, 0), fit_ctl=(0.8, 0.7)))['pass'])  # exactly -10 pp
+        self.assertFalse(lr.criterion_d(self.out(0.35, 0.65, (6, 0), scored=0))['pass'])
+
+    def test_failed_plans_stay_failures_and_missing_fit_never_passes(self):
+        class Unplanned:
+            planned, fallback, lens, reply = False, 'error', '', ''
+        groups = {'signal': list(range(20)), 'control': list(range(20, 40))}
+
+        def plan(orch, arm):
+            job_id = orch[0]
+            if arm == 'A':
+                return Attempt('a trading desk')
+            return Attempt('an adviser') if job_id < 6 or job_id >= 20 else Unplanned()
+        out = run(plan, arms=('A', 'D'), fit=lambda job_id, lens: 'fits', groups=groups)
+        self.assertEqual(out['summary']['signal']['D']['pass_without_direct'], 0.3)  # 6 of 20, not 6 of 6
+        self.assertFalse(out['criterion']['pass'])
+        no_fit = run(lambda orch, arm: Attempt('an adviser' if arm == 'D' else 'a trading desk'), arms=('A', 'D'),
+                     groups=groups)
+        self.assertFalse(no_fit['criterion']['measured'])
+        self.assertFalse(no_fit['criterion']['pass'])
+
+    def test_replay_uses_it_for_arm_d(self):
+        out = run(lambda orch, arm: Attempt('an adviser' if arm == 'D' else 'a trading desk'), arms=('A', 'D'),
+                  fit=lambda job_id, lens: 'fits')
+        self.assertIn('signal_D_share', out['criterion'])
 
 
 if __name__ == '__main__':
