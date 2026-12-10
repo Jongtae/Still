@@ -1,5 +1,8 @@
 # Frontier delivery specification
 
+> **Historical (2026-12-10, #1799).** FRONTIER-01 is closed ([#822](https://github.com/Jongtae/Still/issues/822); `delivery-plan.yaml` `next_goal`). This document records that program's requirements, lanes and merge order; "current" below means current at the time. It selects nothing. Current contribution rules: [Development Governance](development-governance.en.md), [Goal Execution](goal-execution-contract.en.md), [Incremental Delivery](incremental-delivery.en.md).
+
+
 Parent [#822](https://github.com/Jongtae/Still/issues/822), specification [#823](https://github.com/Jongtae/Still/issues/823). Owner direction dated 2026-11-14 selects issue-based development with Codex and Claude. Baseline `be1323a0b9ca2e071f8a676a1b2910b291702de4` was inspected against the current contracts and open issues. This document defines requirements and work boundaries. Root [delivery-plan.yaml](../delivery-plan.yaml) selects the finite wave; GitHub owns execution status.
 
 ## Outcome and capacity
