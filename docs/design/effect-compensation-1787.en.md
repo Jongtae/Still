@@ -375,7 +375,9 @@ implements this note:
    original whose outcome is unknown is refused (`compensation_target_unknown`) until a status read settles it.
 3. **Per-action approval for a cancel that moves no money.** With payment autonomy off, a compensation that moves no
    money (an unfilled order, a void before capture) still needs per-action owner approval, as an irreversible
-   external effect (C17 case 2). This is unchanged from today.
+   external effect (C17 case 2). This is unchanged from today: on a connection marked as moving money, every
+   change, a cancel included, is a payment and is asked per action while autonomy is off; a compensation on any
+   other connection is asked exactly when its original was (§2 rule 7).
 
 Implementation notes for the first slice (#1793):
 
@@ -397,6 +399,9 @@ Implementation notes for the first slice (#1793):
   needs its own approval.
 - A compensation that a later status read reads back as not in effect counts as failed: the original shows as in
   effect, and a new linked compensation may be sent.
+- A Work that may link a compensation to another Work's unknown claim (the owner's typed Work, or a run under the
+  root the claim was placed under) may also settle that claim with a status read, under the same reference, slot
+  and host checks as for its own claims.
 - Condition-check runs record no root on a non-payment claim and cannot link a compensation yet (refused, so
   they fail closed); they may still send the cancel unlinked.
 - "Compensated" is derived (`api_requests.compensation_view`) and shown in the Work's information-use record. It is

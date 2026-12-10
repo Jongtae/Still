@@ -712,3 +712,79 @@ def test_a_compensation_refusal_is_a_pre_dispatch_refusal():
     assert classify_failure(error, 'api_request') == ('compensation_exists', 'permanent', 'none')
     assert {'compensation_target_unknown', 'compensation_target_not_applied', 'compensation_not_contraction',
             'compensation_exists', 'compensation_outside_root'} <= PRE_DISPATCH_CODES
+
+
+def test_owner_decision_3_a_money_slot_cancel_declared_mutate_is_a_payment_and_asks(svc):
+    """Codex P1 on #1794: a cancel that moves no money, on a money slot, is still asked per action (decision 3)."""
+    c = svc
+    row, = commanded_run(c)
+    switch(c, True)
+    receipt, order_id = place(c, run_of(c, row))
+    switch(c, False)
+    job = owner(c, 'Cancel that unfilled order', 'cancel-mutate')
+    error = refused(c, job, {**cancel(order_id, receipt), 'approval_note': 'Cancel the unfilled order'})
+    assert error.code == 'approval_required'
+
+
+# --- Codex P2 on #1794: a Work that may link to another Work's unknown original may also settle it ----------
+
+from test_effect_continuation_1000 import CLOSE, READ, Wire, interrupted_dispatch  # noqa: E402
+from test_effect_continuation_1000 import claim as claim_work, setup  # noqa: E402,F401 - fixture
+from personal_agent.agent_runtime import external_effect_events  # noqa: E402
+from personal_agent.conversation_handoff import ConversationJudgments  # noqa: E402
+from personal_agent.decision import (FixtureDecisionEngine, OUTCOME_DECIDED, SelectionDecision,  # noqa: E402
+                                     fixture_confidence)
+
+
+def _status_judgment():
+    def choose(context, candidates, _question):
+        response = json.loads(context.facts['authoritative_service_response'])
+        return SelectionDecision(OUTCOME_DECIDED, response['status'], candidates, fixture_confidence())
+    return ConversationJudgments(FixtureDecisionEngine(choose=choose)).effect_reconciled
+
+
+def _lost_original(setup):  # noqa: F811
+    store, service, wire, _ = setup
+    job, _budget, api = claim_work(setup, 'Open the position.')
+    wire.lost = True
+    with pytest.raises(ApiError):
+        interrupted_dispatch(store, job, api)
+    _, [(receipt, _)] = external_effect_events(store, job['id'])
+    wire.lost = False
+    with store.db() as db:
+        db.execute("UPDATE jobs SET status='failed' WHERE id=?", (job['id'],))
+    return receipt
+
+
+def _second_work(setup, owner_typed):  # noqa: F811
+    store, service, wire, _ = setup
+    work_id = store.enqueue('Cancel the earlier position', 'fixture-cancel', owner_typed=owner_typed)
+    job = service._claim_queued_work()
+    assert job['id'] == work_id
+    return job, ApiRequests(store, work_id, ledger=service.work_budget(work_id).ledger, transport=wire,
+                            clock=lambda: wire.now, approvals=service.browser_approvals_for(job),
+                            reconcile=_status_judgment())
+
+
+def test_an_owner_typed_work_settles_another_works_unknown_original_then_compensates(setup):  # noqa: F811
+    store, _service, wire, _ = setup
+    receipt = _lost_original(setup)
+    _job, api = _second_work(setup, owner_typed=True)
+    linked = {**CLOSE, 'compensates': str(receipt)}
+    with pytest.raises(ApiError) as held:
+        api.call(linked)
+    assert held.value.code == 'compensation_target_unknown'
+    result = api.call({**READ, 'reconcile_receipt': str(receipt), 'receipt_ref_field': '$.request_ref'})
+    assert result['provenance'].get('reconciled_receipt') == receipt
+    api.call(linked)
+    assert wire.state == 'closed'
+
+
+def test_a_work_with_no_root_cannot_settle_another_works_claim(setup):  # noqa: F811
+    store, _service, _wire, _ = setup
+    receipt = _lost_original(setup)
+    _job, api = _second_work(setup, owner_typed=False)
+    result = api.call({**READ, 'reconcile_receipt': str(receipt), 'receipt_ref_field': '$.request_ref'})
+    assert 'reconciled_receipt' not in result['provenance']
+    with store.db() as db:
+        assert db.execute('SELECT status FROM tool_events WHERE id=?', (receipt,)).fetchone()['status'] == 'dispatching'

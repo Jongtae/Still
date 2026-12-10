@@ -1522,6 +1522,30 @@ class ApiRequests:
             observed, _ = classify_effect_rows(effect_rows(db, [*works, *checks]))
         return dict(observed).get(receipt)
 
+    def _linkable_unknown(self, receipt):
+        """#1793: another Work's unknown ``api_dispatch`` claim this Work may settle by a status read, or None.
+
+        Exactly the Works that may link a compensation to it (design §2): the owner's own typed Work, or a run
+        whose own standing root is the root the claim was placed under.  Settlement still needs the same
+        authoritative read, request reference, slot and host as for the Work's own claim.
+        """
+        from . import owner_roots as roots
+        from .browser_session import step_binding
+        with self.store.db() as db:
+            row = db.execute("SELECT detail FROM tool_events WHERE id=? AND tool='api_dispatch' AND status='dispatching'",
+                             (receipt,)).fetchone()
+            if row is None:
+                return None
+            evidence = json.loads(row['detail']).get('evidence') or {}
+            if not isinstance(evidence.get('identity'), str):
+                return None
+            acting = self._effect_root(db, step_binding(self.work_id, 'api_request', '', 'reconcile'),
+                                       {'name': evidence['identity']}, None) or {}
+        root = acting.get('object')
+        if acting.get('owner_typed') or (root and roots.same_root(root.get('id'), evidence.get('root'))):
+            return evidence
+        return None
+
     def _reconcile_dispatch(self, slot, receipt, ref_field, data, record, text):
         """Settle only the claim the authoritative response identifies, under the current epoch."""
         from .agent_runtime import external_effect_events
@@ -1540,6 +1564,10 @@ class ApiRequests:
             claim = sent
         else:
             sent = None
+            if claim is None:
+                # #1793 (Codex P2): a compensation waits for its unknown original to be settled, and the
+                # original may be another Work's; a Work that may link to it may also read it back.
+                claim = self._linkable_unknown(receipt)
         # #1446: a claim with a service-visible request reference (an Idempotency-Key) is matched by it, as
         # payment APIs reconcile.  A code-run claim has none: the sandbox's request carried no key Still
         # set.  It is matched as an order API without a client order id is: by the dispatched request
