@@ -126,4 +126,4 @@ The code uses [AGPL-3.0-only](../LICENSE). The name and logo follow the [tradema
 <!-- readme-section:development -->
 ## Development and verification
 
-Repository issue/branch/PR automation builds Still; it is not an end-user runtime capability. Start with [contributor onboarding](contributor-onboarding.en.md) and [CONTRIBUTING](../.github/CONTRIBUTING.md). CI establishes the checks it ran on its recorded revision, not the success of an unobserved owner task. Update this page from named implementation and evidence records. Keep the Korean edition close; translation parity is not a merge gate.
+Repository issue/branch/PR automation builds Still; it is not an end-user runtime capability. Start with [contributor onboarding](contributor-onboarding.en.md) and [CONTRIBUTING](../.github/CONTRIBUTING.md). CI establishes the checks it ran on its recorded revision, not the success of an unobserved owner task. Update this page from named implementation and evidence records, and update the Korean edition in the same change.
