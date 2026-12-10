@@ -116,6 +116,27 @@ class SharedChecks:
         self.adapter._acp_turn = capture
         return results
 
+    def test_the_works_owner_steers_reach_the_acp_turn_and_one_not_taken_goes_back(self):
+        # #1774: the turn gets the Work's own claim, the bridge's; a released steer is unclaimed again.
+        from personal_agent import acp_client
+        real, seen = acp_client.run_turn, []
+
+        def run_turn(*args, steers=None, **kwargs):
+            seen.append(steers)
+            with self.store.db() as db:
+                [running] = [row['id'] for row in db.execute("SELECT id FROM jobs WHERE status='running'")]
+            source = self.store.enqueue('also the evening price', self.engine + '-steer-source')
+            self.assertTrue(self.store.add_steer(running, source, 'also the evening price'))
+            self.assertIn('- also the evening price', steers.claim())
+            self.assertIsNone(steers.claim())
+            steers.release(0, 1)
+            self.assertEqual(self.store.unanswered_steers(running, time.time()), ['also the evening price'])
+            return real(*args, steers=steers, **kwargs)
+        with patch.object(acp_client, 'run_turn', run_turn):
+            self.run_work('say done', self.engine + '-steered')
+        [steers] = seen
+        self.assertIsInstance(steers, acp_client.Steers)
+
     def test_its_web_search_is_a_search_for_steer_continuation_and_the_stall_watch_not_a_host_action(self):
         results = self.captured()
         # A local search command the adapter reports as a search is still the CLI's own action.  (First: the

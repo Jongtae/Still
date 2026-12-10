@@ -27,6 +27,12 @@ messages and the process lifecycle are the official SDK's
 * the agent's reported sign-in state (the ACP ``auth/status_update``
   notification, and its ``_auth/status_update`` extension form) is kept on the
   turn, and on an error, so a signed-out agent reads as signed out;
+* a caller that gives ``steers`` (#1774) has each owner message it claims
+  while the prompt runs sent to the running turn with the ACP steering wire
+  protocol (``_session/steering``, ``idleBehavior: promptRequired``), only to
+  an agent whose ``initialize`` answer advertises ``_meta.steering.supported``.
+  One the agent did not answer ``injected``, or still on its way when the
+  turn ended, is handed back to the caller (``release``);
 * the turn ends on its result, on ``timeout`` or when ``stopped()`` turns
   true.  The agent is started in its own process group with exactly the
   environment the caller gave, and on the way out the whole group is ended:
@@ -55,6 +61,10 @@ STOP_POLL_SECONDS = 0.2
 EXIT_GRACE_SECONDS = 2
 #: Line buffer for the agent's JSON-RPC stream (the SDK's own default for an agent).
 STREAM_LIMIT_BYTES = 50 * 1024 * 1024
+#: #1774: how often a running prompt looks for owner messages to steer it with.
+STEER_POLL_SECONDS = 0.5
+#: #1774: the ACP steering wire protocol's request (the SDK adds the extension's leading ``_``).
+STEERING_METHOD = 'session/steering'
 #: How many times one turn tells the agent that a refused call did not run.
 REFUSAL_FOLLOW_UPS = 3
 #: What the agent is told then.  It names no tool: the agent knows which call it made.
@@ -146,6 +156,72 @@ def current_option(options, config_id):
             value = getattr(root, 'current_value', None)
             return value if isinstance(value, (str, bool)) else None
     return None
+
+
+@dataclass
+class Steers:
+    """#1774: where a running turn's owner steers come from and what becomes of each.
+
+    ``claim()`` returns the text of the owner messages not handed to any worker
+    yet (marking them handed), or None; ``accepted()`` is told when the agent
+    took one into its running turn; ``release(since, count)`` gets back the ones
+    claimed from ``since`` (wall-clock time) that it did not take.
+    """
+    claim: object
+    accepted: object = None
+    release: object = None
+
+
+def steering_supported(initialized):
+    """Whether an ``initialize`` answer advertises the steering wire protocol (``_meta.steering.supported``)."""
+    meta = getattr(initialized, 'field_meta', None)
+    steering = meta.get('steering') if isinstance(meta, dict) else None
+    return isinstance(steering, dict) and steering.get('supported') is True
+
+
+async def _pump_steers(connection, session_id, steers, held, wall=None):
+    """#1774: hand each newly claimed owner steer to the running turn until one is not taken.
+
+    ``held`` holds the claim time of each steer on its way or not taken; one
+    leaves it once the agent took it, so whatever is left when the turn ends is
+    released.
+    """
+    import time
+    wall = wall or time.time
+    while True:
+        await asyncio.sleep(STEER_POLL_SECONDS)
+        claimed_at = wall()
+        try:
+            text = await asyncio.to_thread(steers.claim)
+        except Exception:
+            text = None
+        if not text:
+            continue
+        held.append(claimed_at)
+        try:
+            answer = await connection.ext_method(STEERING_METHOD, {
+                'sessionId': session_id, 'prompt': [{'type': 'text', 'text': text}],
+                '_meta': {'steering': {'idleBehavior': 'promptRequired'}}})
+        except Exception:
+            answer = None
+        if not (isinstance(answer, dict) and answer.get('outcome') == 'injected'):
+            # Not taken (no running turn, or it failed): the caller keeps it, and no more are sent.
+            return
+        held.remove(claimed_at)
+        if steers.accepted is not None:
+            try:
+                steers.accepted()
+            except Exception:
+                pass
+
+
+def _release_steers(steers, held):
+    if held and steers is not None and steers.release is not None:
+        try:
+            steers.release(min(held), len(held))
+        except Exception:
+            pass
+    held.clear()
 
 
 class _Client:
@@ -373,7 +449,7 @@ async def _end_tree(process, graceful):
 
 
 async def _run(command, args, cwd, env, prompt, servers, decide, auth_method, timeout, stopped, session_meta,
-               idle_timeout, on_tool, session_config=(), mode=None, agent=None, client_meta=None):
+               idle_timeout, on_tool, session_config=(), mode=None, agent=None, client_meta=None, steers=None):
     import acp
     from acp import schema
     if stopped is not None and stopped():
@@ -395,10 +471,19 @@ async def _run(command, args, cwd, env, prompt, servers, decide, auth_method, ti
     sessions = []
     prompted = []
     finished = False
+    #: #1774: whether the agent takes steers, the pump while a prompt runs, and a steer on its way.
+    steerable, held = [], []
 
     async def ask(text):
         prompted.append(True)
-        return await connection.prompt(session_id=sessions[0], prompt=[schema.TextContentBlock(type='text', text=text)])
+        pump = (asyncio.ensure_future(_pump_steers(connection, sessions[0], steers, held))
+                if steers is not None and steerable else None)
+        try:
+            return await connection.prompt(session_id=sessions[0], prompt=[schema.TextContentBlock(type='text', text=text)])
+        finally:
+            if pump is not None:
+                pump.cancel()
+                await asyncio.gather(pump, return_exceptions=True)
 
     async def configure():
         """#1475: the session's options, then its permission mode, confirmed from the agent's own answer."""
@@ -424,6 +509,8 @@ async def _run(command, args, cwd, env, prompt, servers, decide, auth_method, ti
             info = getattr(initialized, 'agent_info', None)
             if (getattr(info, 'name', None), getattr(info, 'version', None)) != tuple(agent):
                 raise AcpError('identity', 'the agent is not the expected one')
+        if steering_supported(initialized):
+            steerable.append(True)
         if auth_method:
             offered = [getattr(method, 'id', None) for method in getattr(initialized, 'auth_methods', None) or ()]
             if auth_method not in offered:
@@ -512,6 +599,8 @@ async def _run(command, args, cwd, env, prompt, servers, decide, auth_method, ti
             if task is not None and not task.done():
                 task.cancel()
         await asyncio.gather(talking, *(task for task in (watcher, silence, moved) if task), return_exceptions=True)
+        # #1774: a steer the turn did not take goes back to the caller.
+        await asyncio.to_thread(_release_steers, steers, held)
         try:
             await asyncio.wait_for(connection.close(), EXIT_GRACE_SECONDS)
         except Exception:
@@ -521,7 +610,7 @@ async def _run(command, args, cwd, env, prompt, servers, decide, auth_method, ti
 
 def run_turn(command, args=(), *, cwd, env, prompt, decide, servers=(), auth_method=None, timeout, stopped=None,
              session_meta=None, idle_timeout=None, on_tool=None, session_config=(), mode=None, agent=None,
-             client_meta=None):
+             client_meta=None, steers=None):
     """Run one prompt turn with the agent started by ``command`` and return its ``Turn``.
 
     ``decide(call)`` receives ``{'title', 'kind', 'input'}`` for each permission
@@ -540,7 +629,8 @@ def run_turn(command, args=(), *, cwd, env, prompt, decide, servers=(), auth_met
     ``(name, version)`` the agent must report in ``initialize``
     (``AcpError('identity')`` otherwise); ``client_meta`` the ``_meta`` of the
     client capabilities sent in ``initialize`` (none when not given), passed
-    through as given.  Raises ``AcpError`` when no
+    through as given; ``steers`` a ``Steers`` whose owner messages reach the
+    running prompt (#1774).  Raises ``AcpError`` when no
     result was produced.  Must not be called from a running event loop.
     """
     if not isinstance(prompt, str) or not prompt:
@@ -548,7 +638,8 @@ def run_turn(command, args=(), *, cwd, env, prompt, decide, servers=(), auth_met
     if not callable(decide):
         raise ValueError('decide')
     return asyncio.run(_run(command, tuple(args), cwd, env, prompt, tuple(servers), decide, auth_method, timeout, stopped,
-                            session_meta, idle_timeout, on_tool, tuple(session_config), mode, agent, client_meta))
+                            session_meta, idle_timeout, on_tool, tuple(session_config), mode, agent, client_meta,
+                            steers))
 
 
 async def _identify(command, args, cwd, env, timeout, stopped):
