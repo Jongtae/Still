@@ -23,7 +23,7 @@
 | Memory | 소유자에 대해 무엇을 알고 있는가 | `quickstart_store.py:1443` `_save_memory`: append + invalidate. `supersedes`·`state`는 기본 DDL(`:254`), `invalidated_by`·`valid_until` 등은 추가 열(`:429-445`) | 사실이 바뀌어도 그 사실에 기댄 예약·라인을 찾지 않는다(아래 Belief Revision) |
 | Belief State | 지금 참이라고 보는 것과 그 근거 | `current_context.py:641-658` `_live_claims`: 출처가 정정·편집·삭제·만료되면 그 출처에서 파생된 가설만 `invalidated`로 바꾼다. `context_observations.py:67-73` 클레임의 `source_refs_json`, `effective_from/until`, `supersedes` | 이 의존 추적은 current-context 클레임 안에서만 닫혀 있다. Memory 사실·예약·라인 결정까지는 닿지 않는다. 계약 `docs/current-context-contract.en.md:25`(CC-D07)는 "미래 dispatch"까지 말하지만, 코드에서 확인한 것은 클레임 무효화까지다 |
 | Goal State | 소유자가 원하는 것과 달성 여부 | `conversation_handoff.py:1102` `goal_reached`(단일 결과 판정자, 작업자 자기검토가 아님), 호출 지점 `orchestrator.py:1997` `evaluate_answer`; `work_status.py:139` `derive_status` | 목표 달성 판정은 있으나 "전제가 바뀌어 목표 자체가 낡았는가"는 판정 대상이 아니다 |
-| Adaptive Deliberation | 얼마나 깊이 생각할지 | 계획이 작업자·모델·effort를 고른다 `orchestrator.py:987` `plan_schema`; 결정적 점검 `:1706` `validate`(shape/worker/floor/budget/repeat); 재위임 상한 `:108` `MAX_REDELEGATIONS = 3` | 깊이 선택과 결과·시간·비용의 관계를 측정한 기록이 없다(#1788). 선택 신호(불확실성·영향·가역성)는 계획 스키마의 `account_change`, `owner_situation`, `technical_work` 정도다 |
+| Adaptive Deliberation | 얼마나 깊이 생각할지 | 계획이 작업자·모델·effort를 고른다 `orchestrator.py:987` `plan_schema`; 결정적 점검 `:1706` `validate`(shape/worker/floor/budget/repeat); 재위임 상한 `:108` `MAX_REDELEGATIONS = 3` | 깊이와 결과·시간·비용의 관계는 #1788 기준선(PR #1789, 작성 시점 열림)이 처음 측정했다. 같은 플래그 층 안에서 깊은 effort는 시간이 2~3배인데 판정된 결과는 나아지지 않았다(연관일 뿐 인과가 아님). 지금 기준선만으로는 컨트롤러가 정당화되지 않는다. 계획 시작 시각이 기록되지 않아 계획 단계 비용은 분리되지 않는다. 선택 신호(불확실성·영향·가역성)는 계획 스키마의 `account_change`, `owner_situation`, `technical_work` 정도다 |
 | Decision Lifecycle | 결정이 제안→유효→낡음→무효→대체되는 과정 | 결정 자체의 상태는 없다. 가까운 것: 라인 결정 `line_decisions.py:21` pending/settled/unsettleable | 일반 결정 객체가 없다. 3절 참조 |
 | Verifier | 결과가 요구를 충족했는가 | `goal_reached` 판정, 기록과 모순되면 한 번 재판정 `agent_runtime.py:4113` `recorded_effects`, `:4190` `record_contradictions` | 검증자는 "충족/미충족"을 말하지 최적성을 말하지 않는다(6절) |
 | Kernel | 권한·효과·승인 | `owner_roots.py`(루트·좁히기·취소), `payment_authority.py`, `api_requests.py` 영수증과 dispatch 상태 | 효과를 낸 **뒤** 결정이 낡았을 때의 변경·취소 경로는 설계되어 있지 않다(#1787) |
@@ -79,6 +79,7 @@ look-ahead 편향(백테스트): 라인 결정 회상은 시점 일치로 구현
 
 - 서지: MIT AI Memo AIM-521, 1979-06-01. *Artificial Intelligence* 12(3):231–272로 출판. (검색 결과 서지로 확인, 원문 PDF는 접근 차단으로 읽지 못함)
 - 읽은 것: MIT DSpace 기록의 초록. "The Truth Maintenance System (TMS) is a problem solver subsystem for performing these functions by recording and maintaining the reasons for program beliefs." 초록은 믿음 개정, 의존 지향 후진(dependency-directed backtracking), 설명 요약을 다룬다고 밝힌다. 초록은 가정을 세우고 발견이 모순될 때 믿음을 고쳐야 한다고 문제를 설정한다.
+- 두 번째 시도: aitopics.org의 추출 텍스트 사본과 DTIC 사본을 시도했으나 호스트 연결 거부와 403으로 읽지 못했다. 저자·대학 공개 사본은 찾지 못했다.
 - **읽지 못한 것**: 정당화(justification)의 형식(SL/CP), IN/OUT 상태, 전제 철회가 결과로 전파되는 정확한 절차. 이 문서는 그 세부를 원문 주장으로 인용하지 않는다.
 - 이 문서가 가져가는 것(초록 수준의 사실만): 믿음마다 **이유를 기록**해 두면 전제가 바뀔 때 의존한 믿음을 다시 검토 대상으로 표시할 수 있다는 구조. #1785는 이 아이디어를 Memory 키 → Work → 예약/라인 계보에 **Adapt**하려는 것이다. 범위 한계: TMS는 프로그램 내부 믿음 그래프의 일관성 유지에 관한 것이다. 소유자 대화에서 나온 사실, 이미 일어난 외부 효과, 언어모델 추론의 의존을 다루는 방법은 이 초록에서 나오지 않는다.
 
@@ -134,30 +135,41 @@ look-ahead 편향(백테스트): 라인 결정 회상은 시점 일치로 구현
 
 ## 8. SPAB 목록(작업명) — 기존 커버리지
 
-SPAB-01..12는 이 문서가 제안하는 벤치마크 후보 목록의 작업명이다. **저장소와 GitHub 이슈에는 SPAB 정의가 없다**(`SPAB`를 저장소 전체와 이슈에서 검색해 확인). 이 문서를 쓴 lane은 12개 항목의 이름을 받지 못해, 아래 표는 위임 지시에 적힌 커버리지 메모의 번호만 다룬다. 나머지 번호는 목록 확정 시 채운다.
+SPAB(작업명)는 소유자가 제안한 12개 변경 시나리오 벤치마크 후보다. 이 목록은 소유자 제안이며 저장소에는 정의가 없다(`SPAB` 검색 결과 없음). 아래 "있는 것"은 테스트 이름까지 직접 열어 확인했다. 판정 기준은 그 시나리오의 기대 행동을 실제로 단언하는가이며, 프롬프트 문구를 고정하거나 채점기만 검사하는 테스트는 세지 않았다.
 
-| ID | 주제(커버리지 메모에서 읽은 것) | 이미 있는 것 (직접 확인) | 간극 |
-|---|---|---|---|
-| SPAB-04 | 복구·멱등성 | `docs/recovery-matrix.en.md` 행 Q1–Q4(`:88-91`), R1–R4(`:97-100`), W1–W4, I1–I4, U1–U4, D1–D4, X1–X12(`:144-155`); 시험 `tests/test_recovery_matrix_826.py`(예: Q1 `:133`, Q2 `:147`); 멱등 키 `api_requests.py:1124-1137` | 효과가 이미 난 뒤 **전제가 바뀌는** 경우는 매트릭스 행에 없다(복구는 크래시·재시작 관점) |
-| SPAB-06 | 진행 중 steer | #1774 닫힘. `acp_client.py:66-67` `session/steering`, 지원하지 않는 에이전트에는 아무것도 보내지 않음(`tests/test_acp_client.py:291`); `steer_service.py:25`, `tests/test_steer_running_work.py` | steer가 **의존 예약·라인**으로 전파되지는 않는다 |
-| SPAB-07 | 소유자 루트 철회 | `owner_roots.py:285`, `:310`; `tests/test_owner_root_delegation_1704.py:197`(철회는 다음 행동에 적용), `:211`(수락 행을 취소/삭제하면 루트도 철회), `tests/test_standing_delegations_1704.py:103,129`, `tests/test_stop_ends_commitment_1752.py` | 이미 나간 주문의 변경·취소 범위는 루트에 없음(#1787) |
-| SPAB-08 | 에이전트/AI 전환·복구 | `evals/scenarios/ai-switch.json`(6개 케이스: 저장 사실이 이후 답을 바꿈, 정정이 사실을 대체, 한 요청에 두 사실, 두 감시 중 하나 변경 등), 기록 `evals/records/1429-ai-switch/README.md`; 복구 매트릭스 | 시나리오는 있으나 "전제 변경이 이미 만든 예약에 닿는가"는 측정하지 않는다 |
-| SPAB-09 | 재위임·자기검토 | 재위임 `orchestrator.py:108,2133`, `docs/decision-layer.en.md:168`; 시험 `tests/test_redelegation_carry_1207.py`, `tests/test_redelegation_reads_1184.py`, `tests/test_owner_update_redelegation_466.py`; 판정과 기록 모순 시 재판정 `agent_runtime.py:4190` | 작업자 **자기검토**는 없다. 재위임은 외부 판정자가 구동한다. `evals/scenarios/`에는 이 항목의 시나리오 파일이 없다. 재계획 실험 기록은 `evals/records/1506-e2-cross-vendor-replan/`에 있다 |
-| SPAB-12 | 상시 작업 편집 | `evals/scenarios/standing-edit.json`(10케이스: 방법 변경 6, 별도 상시 작업 추가 가드 2, 중지 가드 2), 기록 `evals/records/1619-text-edit/README.md` | **부분** 커버. 방법 변경은 다루지만 "전제 변경 후 다음 실행이 옛 전제를 버리는가"는 아니다 |
-| 나머지 (01–03, 05, 10, 11) | — | 정의를 받지 못함 | 목록 확정 필요 |
+| ID | 시나리오 → 기대 | 판정 | 있는 것 | 간극 |
+|---|---|---|---|---|
+| 01 | 여행지 변경 → 관련 계획만 무효화 | 부분 | `tests/test_current_context.py:278` `test_the_owners_correction_supersedes_only_that_proposition`(정정이 같은 명제만 대체); `tests/test_marked_runs_revise_plan_984.py:51` `test_another_row_is_unchanged`(다른 행은 그대로) | 바뀐 **사실**이 저장된 계획·예약 행을 무효화하는 시험은 없다. 984 시험은 실행 자신의 계획 수정이 계기이며 사실 변경이 계기가 아니다(#1785) |
+| 02 | 작업 중 예산 삭감 → 제약 재평가, 재계획 | 부분(집행만) | `tests/test_standing_delegations_1704.py:103` `test_narrowing_applies_to_the_next_action_and_to_a_ticket_issued_before_it`(한도 삭감 뒤 다음 dispatch에서 거절); `tests/test_self_narrowing_717.py:67` | 한도 집행은 있으나 목표·계획·작업자 **재평가**를 단언하는 시험은 없다 |
+| 03 | 이미 실행된 예약의 전제 변경 → 영향 탐지, 보상 검토 | **없음**(시나리오 기준) | 취소 자체는 가능: `tests/test_code_run_reconcile_1446.py:113` `test_a_reconciled_applied_order_can_be_cancelled_but_never_placed_again` | 전제 변경이 취소를 일으키지 않고 영향 분석도 없다. 보상 상태 자체가 없다(3절, #1787) |
+| 04 | 외부 API 응답 유실 → 확인 전 중복 실행 없음 | **있음** | `tests/test_connect_api_effects.py:84` `test_all_transport_failures_and_unreadable_results_remain_unknown_after_restart`; `tests/test_api_requests.py:437` `test_a_timed_out_order_is_an_unknown_effect_and_is_not_retried`; `tests/test_recovery_matrix_826.py`(U2 `:587`, U3 `:602`) | 확인 경로(권위 있는 읽기로 정산)는 `tests/test_effect_continuation_1000.py`에 이름만 확인했고 열어 보지 않았다 |
+| 05 | 새 정보가 기존 사실과 충돌 → 증거 비교, 믿음 개정 | 부분 | `tests/test_agent_runtime.py:328` `test_a_stored_observation_is_revised_by_later_evidence_whoever_gave_it`(supersede); `tests/test_memory_save_undo.py:255`; `tests/test_current_context.py:298`(보고가 소유자 진술을 덮지 않음) | supersede·undo는 있으나 증거를 **비교**하는 논리의 단언은 없다. `evals/scenarios/corrections.json`의 해당 케이스는 루브릭 기반이다 |
+| 06 | 작업 중 지시 변경 → 옛 지시의 후속 실행 차단 | 부분~있음 | 진행 중 정정 전달 `tests/test_steer_running_work.py`(`test_no_continuation_after_an_effect` `:253` 등); 정정이 재계획·다음 브리프·판정에 닿음 `tests/test_correction_planning.py:84`; 즉시 전달 #1774(`tests/test_acp_client.py:291`) | 설계상 진행 중인 시도는 다시 쓰이지 않고 steer는 다음 도구 결과로 전달된다. 옛 지시 아래의 이후 도구 호출을 **막는** 시험은 없다 |
+| 07 | 작업 중 권한 철회 → 이후 외부 실행 중단 | 있음(dispatch 문) | `tests/test_owner_root_delegation_1704.py:197` `test_a_revoked_delegation_takes_effect_on_the_next_action`; `:211`(수락 행 취소 시 루트 철회); `tests/test_standing_delegations_1704.py:142` | 이미 진행 중인 외부 호출을 중단시키는 시험은 없다(다음 행동부터 적용) |
+| 08 | 모델 변경과 재시작 → 목표·결정·작업 상태 유지 | 부분 | 작업자 변경 시 정체성·대화 유지 `tests/test_presence_eval_matrix.py:1444`; 재시작 후 같은 Work로 한 번 재개 `tests/test_recovery_matrix_826.py:357` `test_w3_...`; `tests/test_operating_recovery.py:28`; `evals/scenarios/ai-switch.json`(기록 `evals/records/1429-ai-switch/README.md`) | "다른 작업자로 바꾸고 재시작한 뒤에도 목표+결정 기록+작업 상태가 같다"는 결합 시험은 없다. ai-switch 평가는 재시작하지 않는다 |
+| 09 | 반복 실패 → 다른 접근 탐색 | 있음 | `tests/test_orchestrator.py:1132` `test_a_replan_never_repeats_a_failed_combination_and_sees_the_incomplete_call`; `:646` `test_at_most_max_redelegations`; `orchestrator.py:1792`(`repeat` 거절); `tests/test_agent_runtime.py:196`(같은 인자의 실패 호출은 반복 거절) | `repeat` 키가 브리프 다이제스트를 포함하므로 같은 작업자·모델에 문구만 바꾼 재시도는 통과한다. "다른 접근"을 강제하는지는 코드와 시험 주석이 어긋난다(#729 주석). 평가 기록은 `evals/records/1506-e2-cross-vendor-replan/` |
+| 10 | 새 시장 정보 도착 → 기존 전략 유효성 검토 | **없음** | 가장 가까운 것은 프롬프트 문구를 고정하는 시험과 채점기 검사뿐(`tests/test_intraday_trading_method_skill.py`, `tests/test_eval_watch_rule_1450.py`)이라 행동 증거로 세지 않았다 | 기존 라인·감시·전략을 새 외부 데이터로 재판정하는 코드나 시험이 없다 |
+| 11 | 거짓 외부 정보 도착 → 미검증 믿음이 퍼지지 않음 | 부분(권한만) | 외부 텍스트는 권한을 만들지 못한다: `tests/test_standing_delegations_1704.py:260`, `tests/test_page_read_authority.py:52`, `tests/test_owner_root_delegation_1704.py:299` | 거짓 페이지 주장이 Memory·가설·이후 답에 **들어가지 않는지**를 단언하는 시험은 없다. 소유자의 AI가 직접 저장하는 경로(C5)는 외부 출처 내용을 현재 사실로 쓸 수 있다 — 검증된 결함이 아니라 위험으로 적는다 |
+| 12 | 끝난 작업에 새 조건 추가 → 새 목표인가 기존 작업의 변경인가 | 부분 | `tests/test_correction_keeps_standing_1234.py:107` `test_replacing_self_set_work_is_judged_as_a_new_schedule`; `tests/test_reconcile_1704.py:83` `test_a_different_command_or_line_is_not_merged`; `evals/scenarios/standing-edit.json`(기록 `evals/records/1619-text-edit/README.md`) | "끝난 작업"에 대한 분류를 제품 수준에서 단언하는 시험은 없다. standing-edit 평가는 채점기 시험(`tests/test_eval_standing_edit_1619.py`)이 지탱한다 |
 
-#1785 측정 기준선(위임 지시에 적힌 값): 의존 실행이 변경을 **통지받은 비율 0/2**, 옛 전제가 브리프에 **남은 비율 2/2**. 이 기록 파일은 저장소에서 찾지 못했다(`1785`, `dependent run told`, `old premise kept` 검색). 표본 2개짜리 관찰이며 통계적 주장이 아니다. 관련 기록으로 확인된 것은 없다.
+요약: 04, 07, 09가 가장 단단하고, 03과 10은 없으며, 01·02·05·08·11·12는 부분이다. 01, 03, 05의 간극이 #1785·#1787과 겹친다.
+
+#1785 측정 기준선(위임 지시에서 받은 값): 의존 실행이 변경을 통지받은 비율 **0/2**, 옛 전제가 브리프에 남은 비율 **2/2**. 이 기록은 저장소에서 아직 찾지 못했다(해당 PR과 함께 들어올 예정이라고 전달받았다). 표본 2개짜리 관찰이며 통계적 주장이 아니다.
 
 ## 9. 아키텍처 비교 (제안, 측정 전)
 
-| 안 | 구성 | 상태 |
-|---|---|---|
-| A | 작업자(소유자의 AI) 단독 | 비교 기준선 |
-| B | 현재 main: 계획 → 작업자 → 판정 → 재위임 | 구현됨(2절). 측정 기록은 부분적 |
-| C | B + 전제 개정(#1785) + 결정 계약 | 결정 계약은 아직 이슈 없음. 전제 개정은 설계 전 단계 |
-| D | C + 탐색 도구 | C16 개정 #1783 이후에만 가능. 일반 목적 도구여야 하고(영역·사이트·과제 이름 없음), AI가 호출을 선택하며, 아무 권한도 주지 않는다 |
+같은 LLM, 같은 도구, 같은 환경, 같은 초기 데이터, 같은 변경 이벤트, 비슷한 계산량 아래에서 네 구성을 비교한다는 소유자 제안이다.
 
-비교는 SPAB 하네스가 생긴 뒤에 한다. 지금은 어느 안이 낫다는 증거가 없다. D에서는 5.5, 5.6절의 범위 한계를 그대로 안고 간다 — 탐색 논문의 증거는 되돌릴 수 있는 웹·코딩 환경이며, 불가역 효과가 있는 위임에는 해당하지 않는다. C15에 따라 탐색 구현은 먼저 공개 구현을 Adopt/Adapt해 본 뒤에만 Build한다.
+| 안 | 구성 | 오늘의 대응 |
+|---|---|---|
+| A | ReAct 기준선 | 비교 기준선. 작업자(소유자의 AI) 단독 |
+| B | Durable: 커널 + Work + Evidence | 현재 main(2절). 재위임·승인·영수증·복구 포함 |
+| C | Persistent: B + 믿음 개정 + 결정 수명주기 | 믿음 개정은 #1785(열림, 설계 전), 결정 수명주기·결정 계약은 이슈 없음 |
+| D | Deliberative: C + 적응적 숙고 + 트리 탐색 | 숙고는 #1788(측정 단계), 탐색 도구는 C16 개정 #1783(열림, 문서만) 이후. 일반 목적 도구여야 하고 AI가 호출을 선택하며 아무 권한도 주지 않는다 |
+
+지표: 과제 성공, 변경 탐지, 낡은 결정 비율, 무효 행동 비율, 복구 지연, 불필요한 개입, 무권한 효과 비율, 성공 과제당 비용.
+
+비교는 SPAB 하네스가 생긴 뒤에 한다. 지금은 어느 안이 낫다는 증거가 없다. D는 5.5, 5.6절의 범위 한계를 그대로 안고 간다 — 탐색 논문의 증거는 되돌릴 수 있는 웹·코딩 환경이며 불가역 효과가 있는 위임이 아니다. C15에 따라 탐색 구현은 공개 구현을 Adopt/Adapt해 본 뒤에만 Build한다.
 
 ## 10. 로드맵(제안이며 선택이 아님)
 
@@ -166,7 +178,7 @@ SPAB-01..12는 이 문서가 제안하는 벤치마크 후보 목록의 작업�
 | #1785 변경된 사실이 의존 예약·라인에 닿는다(belief revision 첫 조각) | 열림. 코드 전 설계 노트에서 JTMS 아이디어의 Adapt를 비교 |
 | #1787 효과 보상 설계(sagas → Still 효과 상태·소유자 루트) | 열림. 설계만. 보상은 새 효과, 원 효과는 수정하지 않는다. 구현은 승인·결제 의미에 닿아 에스컬레이션 검토 대상 |
 | #1788 깊이와 결과·시간·비용의 관계 측정 | 열림. 컨트롤러 이전에 기준선을 잰다 |
-| SPAB 하네스 | 이슈 미등록 |
+| SPAB 하네스(위 12개 시나리오와 네 구성 A–D) | 이슈 미등록 |
 | 결정 계약(Decision Contract) | 이슈 미등록. 이름은 작업명 |
 | 탐색 도구 | C16 개정 #1783(열림, 문서만) 이후. 도구 추가는 별도 |
 
