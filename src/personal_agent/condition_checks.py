@@ -1042,7 +1042,9 @@ class ConditionChecks:
                 result = {'pause': 'setup_missing', 'host_requests': (result or {}).get('host_requests', {})}
         status_destination = self.service.preparations_service.notice_destination(preparations.notice_channel(row))
         surface = next((item for item in self.service.surfaces if item.name == row['channel']), None)
-        can_wake = result and result.get('kind') in ('hit', 'failure')
+        # #1779: a quiet run of a check that rides on a row's regular runs can be that row's regular run.
+        can_wake = result and (result.get('kind') in ('hit', 'failure')
+                               or bool(row['slot_seconds']) and result.get('kind') == 'quiet')
         pairing = surface.pairing() if can_wake and surface and row['delivery_mode'] != prep.DELIVERY_WHEN_NEEDED else None
         budget_destinations = self.service.preparations_service.budget_notice_destinations() if can_wake else ()
         expected_due = row['check_next_at'] if claimed_at is None else claimed_at
@@ -1100,18 +1102,38 @@ class ConditionChecks:
             failed = status['failures'] >= FAILURE_LIMIT
             # Whether this result is kept: counted, handed off, or held for a retry (``_commit_state``).
             accepted = True
-            if not pause and (kind == 'hit' or failed or result.get('dispatched')):
+            # #1779: a check a run added to its timed row works between the row's regular runs. When a regular
+            # slot has come and the check has nothing, the row's regular run starts as a wake of its own.
+            regular = False
+            if row['slot_seconds'] and not pause:
+                status.setdefault('slot_at', prep.check_slot_after(row, now))
+                regular = (kind == 'quiet' and not pending and not result.get('dispatched')
+                           and now >= status['slot_at'])
+            if not pause and (kind == 'hit' or failed or result.get('dispatched') or regular):
                 slot = pending['slot'] if pending else row['check_next_at']
-                wake = {'handoff': {key: value for key, value in result.items() if key != 'outside'},
+                handoff = {key: value for key, value in result.items() if key != 'outside'}
+                if regular:
+                    handoff['output'] = msg('checks.regular_run', minutes=max(1, row['slot_seconds'] // 60))
+                wake = {'handoff': handoff,
                         'outside': result['outside'], 'slot': slot, 'title': title,
                         'budget_destinations': budget_destinations, 'return_state': prep.STATE_PAUSED if failed else None}
-                if status['wakes'] < DAILY_WAKES and preparations.start(
+                # A regular run is one the row had before its check, so it does not spend the check's wakes.
+                if (regular or status['wakes'] < DAILY_WAKES) and preparations.start(
                         row, channel=pairing.channel if pairing else 'web', chat_id=pairing.owner if pairing else None,
                         now=now, db=db, wake=wake):
-                    status['wakes'] += 1
-                    counts['wakes'] += 1
+                    if regular:
+                        status['regular_runs'] = status.get('regular_runs', 0) + 1
+                    else:
+                        status['wakes'] += 1
+                        counts['wakes'] += 1
+                    if row['slot_seconds']:
+                        status['slot_at'] = prep.check_slot_after(row, now)
                     if failed:
                         self._pause_for_failures(row, status, now)
+                elif regular:
+                    # A full queue tries again on the next check run; a refused budget waits for the next slot.
+                    if not wake.get('queue_refused'):
+                        status['slot_at'] = prep.check_slot_after(row, now)
                 elif failed:
                     pause = 'failures'
                 elif wake.get('queue_refused'):

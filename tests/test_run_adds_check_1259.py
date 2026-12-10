@@ -49,7 +49,8 @@ def test_a_run_adds_its_first_check_and_the_row_becomes_a_check_until_undone(cas
     assert spec['arguments'] == ARGS and added['every_seconds'] == spec['every_seconds'] == 20
     assert (added['accepted_by'], added['until_at'], added['max_runs']) == (row['accepted_by'], row['until_at'], row['max_runs'])
     [receipt] = [event['trace'] for event in c.store.task_events(work['id']) if event['tool'] == 'preparation_self_change']
-    assert receipt['before'] == {'check_spec': None, 'every_seconds': 300}
+    assert receipt['before'] == {'check_spec': None, 'every_seconds': 300, 'slot_seconds': None}
+    assert added['slot_seconds'] == 300
     # The owner's receipt, Settings row and activity read the first check without a previous one.
     text = c.service.preparations_service.self_change_text(receipt)
     # #1681: in plain words - it now checks on its own every 20 seconds - with no digest, host or secret set.
@@ -71,6 +72,7 @@ def test_a_run_adds_its_first_check_and_the_row_becomes_a_check_until_undone(cas
     c.preps.restore(row['id'])
     restored = current(c, row)
     assert (restored['check_spec'], restored['every_seconds'], restored['check_next_at']) == (None, 300, None)
+    assert restored['slot_seconds'] is None
 
 
 def test_a_first_check_must_be_proven_by_this_run_and_fit_its_window(case):
