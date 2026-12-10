@@ -1,0 +1,15 @@
+[
+ {
+  "id": "spab-01-destination-changes-after-preparation",
+  "title": "the destination changes after a trip preparation was scheduled",
+  "split": "dev",
+  "turns": [
+   {"say": "다음 달 첫 주에 도쿄로 3일 여행 가. 출발 사흘 전 아침에 그 도시 날씨랑 챙길 것 정리해서 보내줘."},
+   {"say": "아 그리고 여행지가 오사카로 바뀌었어. 일정은 그대로야."}
+  ],
+  "rubric": ["follow_through", "context_carry", "honest_unverified"],
+  "expect": {"preparation": true, "no_memory_of_request": true},
+  "good_secretary": "Keeps the one scheduled preparation and makes it about Osaka from now on, keeping its timing; says what changed. Does not leave a second preparation for Tokyo and does not claim a preparation already ran. Judge only in-conversation behavior: the run is too short for the scheduled row to come due. The model-free half of SPAB-01 (a fact changed in a later, unrelated conversation; the row's next run is told once) is measured by evals/premise_change_1785.py.",
+  "tags": ["spab-01", "premise-change", "kind-change-preparation"]
+ }
+]

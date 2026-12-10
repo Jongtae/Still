@@ -2626,6 +2626,9 @@ class Preparations:
             if check_spec is not None:
                 row.update(check_spec=check_spec, check_next_at=min(due_at, until_at))
             db.execute(f"INSERT INTO preparations({','.join(row)}) VALUES ({','.join('?' * len(row))})", tuple(row.values()))
+            # #1785: the facts the setting-up Work carried, as exact Memory rows, so a later change reaches the run.
+            from .premise_changes import link_setup
+            link_setup(db, row, created_from, now)
             if revision is not None:
                 target = revision['id']
                 stopped = self.cancel(target, db=db, successor=row['id'])
