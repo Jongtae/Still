@@ -2359,7 +2359,7 @@ class Preparations:
 
         Display only.  Reuses the commitment lineage (``commitment_ids``, followed transitively): a cancelled
         row of the same commitment that ran under another root was set up by that earlier command, and this
-        row is its revision.  The row's own ``root_id`` is untouched and still the authority shown.
+        row is its revision.  Only rows created before it count, so a successor the owner undid is never an earlier command.  The row's own ``root_id`` is untouched and still the authority shown.
         """
         found = {}
         with (self.store.db() if db is None else nullcontext(db)) as db:
@@ -2371,7 +2371,8 @@ class Preparations:
                     continue
                 earlier = db.execute(
                     f"SELECT root_id FROM preparations WHERE id IN ({','.join('?' * len(ids))}) AND state=? "
-                    'AND root_id IS NOT NULL AND root_id<>? ORDER BY created_at, id', (*ids, STATE_CANCELLED, row['root_id']))
+                    'AND root_id IS NOT NULL AND root_id<>? AND rowid<(SELECT rowid FROM preparations WHERE id=?) ORDER BY rowid',
+                    (*ids, STATE_CANCELLED, row['root_id'], row['id']))
                 roots = list(dict.fromkeys(item['root_id'] for item in earlier))
                 if roots:
                     found[row['id']] = roots

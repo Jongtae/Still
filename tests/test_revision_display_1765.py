@@ -76,3 +76,14 @@ def test_the_cancelled_earlier_version_is_not_live_and_the_earlier_command_has_n
     live = {row_id for root in roots.values() for row_id in root['rows'] if rows[row_id]['state'] in prep.ACTIVE_STATES}
     assert live == {second['id']}  # the cancelled first version is listed under no live group
     assert rows[first['id']]['state'] == prep.STATE_CANCELLED and 'revised_from' not in rows[first['id']]
+
+
+def test_an_undone_revision_does_not_make_the_original_look_revised(case):  # noqa: F811
+    """Codex P2 on #1766: restoring A's row after B revised it must not show A's work as B's revision."""
+    c = case
+    first, second = revised_pair(c)
+    c.preps.restore(first['id'])
+    _, rows, roots = status(c)
+    assert rows[first['id']]['state'] in prep.ACTIVE_STATES and rows[second['id']]['state'] == prep.STATE_CANCELLED
+    assert 'revised_from' not in rows[first['id']]
+    assert roots[first['root_id']]['revises'] == [] and roots[first['root_id']]['revision_only'] is False
