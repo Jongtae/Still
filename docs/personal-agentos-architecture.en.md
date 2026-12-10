@@ -264,9 +264,9 @@ Owner decision 2026-12-10 (D4 on [#1799](https://github.com/Jongtae/Still/issues
 | Agent identity and continuity | Still | Build (thin): a presentation rule in the [Presence contract](presence-experience-contract.en.md); no identity store | Partial |
 | Owner goals and intent | Still | Build: owner roots and per-Work goal verdicts (C17, #1703) | Shipped; durable goal state is research |
 | Memory and belief validity | Still | Build on stdlib `sqlite3`; Adapt `portable-memory` for interchange ([Memory contract](engineering/contracts/memory.en.md)) | Shipped, including premise changes (#1785) |
-| Decision validity | Still | Build: declared premises and a validity state on line decisions ([#1796](https://github.com/Jongtae/Still/issues/1796), PR #1802) | Shipped 2026-12-10 with a design note only; contract adoption waits for an owner decision |
+| Decision validity | Still | Build: declared premises and a validity state on line decisions ([#1796](https://github.com/Jongtae/Still/issues/1796), PR #1802) | Shipped; adopted in the [Secretary Agency Contract](secretary-agency-contract.en.md#decisions-declared-premises-and-validity-1796) |
 | Authority and delegation | Still | Build; Adopt `oauthlib` for OAuth | Shipped |
-| Work and external effects | Still | Build on stdlib `sqlite3` (receipt pattern, [recovery matrix](recovery-matrix.en.md)) | Shipped; compensation is design only (#1787) |
+| Work and external effects | Still | Build on stdlib `sqlite3` (receipt pattern, [recovery matrix](recovery-matrix.en.md)) | Shipped, including linked compensation ([Owner Control](owner-control-contract.en.md#effects-and-approvals), #1793) |
 | Evidence and truthful outcomes | Still | Build | Shipped |
 | Presence | Still | Build; Adopt terminal and chat transports (`rich`, `prompt_toolkit`, `slack_sdk`, `httpx2`) | Shipped |
 | Adaptive deliberation | Still (orchestration, C16) | Build (thin): the plan chooses worker, model and effort | Depth control is research (#1788) |
