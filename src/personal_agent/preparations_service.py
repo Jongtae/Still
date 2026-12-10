@@ -559,6 +559,10 @@ class PreparationsService:
                     command_judged+=('\nIt replaces scheduled work; its instruction changed at these places:\n'
                                      +(prep.hunks_text(prep.changed_hunks(current.get('goal_text'),goal)) or 'none'))
                 authority.ask(authority.COMMAND,command_judged)
+            # #1758 (narrowed after Codex review of #1778): a row on an entrusted line is always judged here.  A line
+            # row's authority can come from its line's other rows (#1568, newest standing parent first), so holding it,
+            # or a parent it reads, makes the order rows are settled in part of who gets which root and cutoff; every
+            # interleaving the review found was of that kind.  Rows with no line never read another row's authority.
             # #1758: a row whose questions nothing else needs at once is saved in its unasked state (no command root,
             # so no order or payment authority) and settled with every other such row of this Work in one judgment
             # at the Work's boundary.  A replacement, a resume, a steer, a day plan, a goal declined before and a
@@ -568,7 +572,8 @@ class PreparationsService:
                 # Asked at most once per call: by the deferral check, or by the decision for an unasked row.
                 if not declined_known:declined_known.append(service.declined_before(job['id'],goal,now))
                 return declined_known[0]
-            deferred=bool(defer and command_ready and not current and due_at-now>=DEFER_LEAD_SECONDS and not declined())
+            deferred=bool(defer and command_ready and not current and not line_id and due_at-now>=DEFER_LEAD_SECONDS
+                          and not declined())
             first_accepted_from=accepted_from
             for provisional in ((True,False) if deferred else (False,)):
                 if not provisional and self.work_holds(job['id']):

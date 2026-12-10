@@ -230,13 +230,12 @@ def test_a_line_row_settles_to_its_inline_authority(cases, request_, line_today,
     together(inline, request_, line_today, commanded)
     expected = authority(inline, tool(inline, owner(inline, 'Turn Incoming reports back on', 'i'), defer=False)(
         line_args(inline, open_line(inline))))
-    calls = batch_engine(deferred, request_, line_today, commanded)
+    together(deferred, request_, line_today, commanded)
     job = owner(deferred, 'Turn Incoming reports back on', 'd')
     row = tool(deferred, job)(line_args(deferred, open_line(deferred)))
-    assert row['authority'] == 'pending'
-    settle(deferred, job)
+    # Narrowed after the Codex review of #1778: a line row is judged in its call, never held.
+    assert row.get('authority') != 'pending' and held(deferred) == []
     assert authority(deferred, row) == expected
-    assert calls == [(ROWS, 1)]
 
 
 @pytest.mark.parametrize('request_, commanded, end, until', [
@@ -263,10 +262,8 @@ def test_an_engine_without_structured_answers_settles_row_by_row_as_inline(cases
     calls = per_question_engine(deferred, request_, line_today, commanded)
     job = owner(deferred, 'Turn Incoming reports back on', 'd')
     row = tool(deferred, job)(line_args(deferred, open_line(deferred)))
-    assert calls == []
-    settle(deferred, job)
+    assert calls and held(deferred) == []  # a line row is asked in its call, alone
     assert authority(deferred, row) == expected
-    assert calls  # asked at the boundary, alone
 
 
 def judged(outcome, value=None):
@@ -533,7 +530,7 @@ def test_a_follow_up_saved_under_an_older_line_root_takes_this_works_command_roo
             c.clock[0] += 5  # a Work's saves happen at increasing times
             rows.append(schedule({**once, 'goal': goal, 'replaces': 'none'})['preparation_id'])
         if defer:
-            assert sorted(held(c, job['id'])) == sorted(rows)
+            assert held(c, job['id']) == []  # line rows are judged in their calls
             c.clock[0] += 5
             settle(c, job)
         works = {earlier['id']: 'earlier', job['id']: 'now'}
@@ -607,7 +604,7 @@ def test_a_held_row_never_inherits_from_a_row_saved_after_it(cases):
                                              'replaces': 'none', 'due': at(c.clock[0] + 60)})
         assert 'authority' not in soon
         if defer:
-            assert follow_up['authority'] == 'pending'
+            assert follow_up.get('authority') != 'pending'
             settle(c, job)
         results[name] = authority(c, follow_up)
     assert results['deferred'] == results['inline'] == (prep.ACCEPTED_OWNER_WORK, None, None,
@@ -709,7 +706,7 @@ def test_an_inline_follow_up_after_a_held_parent_inherits_its_root_as_inline(cas
     root and cutoff, as with every save inline."""
     results, pending = mixed_saves(cases, [('Process the next report and buy long', False),
                                            ('Process the next report and summarise', True)])
-    assert pending == [True, False]
+    assert pending == [False, False]  # line rows are judged in their calls
     assert results['deferred'] == results['inline']
     assert results['inline'][1][1] == results['inline'][0][1] is not None
 
@@ -720,7 +717,7 @@ def test_an_inline_row_between_held_rows_keeps_the_save_order(cases):
     results, pending = mixed_saves(cases, [('Process the next report and buy long', False),
                                            ('Process the next report and buy short', True),
                                            ('Process the next report and note', False)])
-    assert pending == [True, False, True]
+    assert pending == [False, False, False]  # line rows are judged in their calls
     assert results['deferred'] == results['inline']
     a, c_, d = results['inline']
     assert d[1] == c_[1] != a[1]
@@ -742,7 +739,7 @@ def test_another_works_inline_row_keeps_its_place_among_line_parents(cases):
                                     (first, 'Process the next report and note', defer)):
             c.clock[0] += 5
             result = tool(c, job, defer=held_now)({**line_args(c, line_id), 'goal': goal, 'replaces': 'none'})
-            assert (result.get('authority') == 'pending') == held_now, result
+            assert result.get('authority') != 'pending', result  # line rows are judged in their calls
             rows.append(result['preparation_id'])
         if defer:
             c.clock[0] += 5
