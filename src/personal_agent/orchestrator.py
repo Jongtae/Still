@@ -1565,9 +1565,9 @@ class Orchestration:
             facts['current_context'] = without_moving_clock(facts['current_context'])
         return {'facts': facts, 'question': self._question(), 'schema': self._schema(candidates)}
 
-    def _input_digests(self, candidates):
+    def _input_digests(self, candidates, inputs=None):
         """#1293: one digest per plan input (fact keys, question, schema), so a miss can name what changed."""
-        inputs = self._plan_inputs(candidates)
+        inputs = self._plan_inputs(candidates) if inputs is None else inputs
         return {**{key: digest(value) for key, value in inputs['facts'].items()},
                 'question': digest(inputs['question']), 'schema': digest(inputs['schema'])}
 
@@ -1576,15 +1576,27 @@ class Orchestration:
 
         Records nothing; ``first(early=...)`` uses the answer only when the
         inputs it would ask over are the same.
+
+        #1759: the digest names the inputs the call was actually asked over (``sent_inputs``),
+        not a reading taken after the answer came back.  So a link the follow-up judgment
+        records while this call runs can never make an answer asked over the unlinked state
+        look current, and routing need not wait for it before recording the link.  A call
+        that never built its question (no structured answers, budget stop) reads the inputs
+        after the call, as before.
         """
         candidates = self.catalogue.available()
         snapshot = self.read_snapshot
+        self.sent_inputs = None
         inputs = self._input_digests(candidates)
         data, failure = self._ask(candidates)
-        if self.read_snapshot is not snapshot:
+        sent = self.sent_inputs
+        if sent is not None:
+            inputs = self._input_digests(candidates, sent)
+        elif self.read_snapshot is not snapshot:
             inputs = self._input_digests(candidates)
         inventory = tuple(dict(item) for item in getattr(self, 'plan_inventory', ()))
-        return {'digest': self.plan_digest(candidates), 'data': data, 'failure': failure, 'cause': self.plan_cause,
+        asked = digest(sent) if sent is not None else self.plan_digest(candidates)
+        return {'digest': asked, 'data': data, 'failure': failure, 'cause': self.plan_cause,
                 'inputs': inputs, 'profile_items': inventory}
 
     def _ask(self, candidates):
@@ -1597,6 +1609,7 @@ class Orchestration:
             def ask():
                 context = self._plan_context(candidates)
                 inputs = self._plan_inputs(candidates, context)
+                self.sent_inputs = inputs
                 self.plan_inventory = self._context_inventory
                 self.context_sent = False
 
@@ -1634,6 +1647,8 @@ class Orchestration:
             return None, FALLBACK_BUDGET
         if context is None:
             context = self._plan_context(candidates)
+        # #1759: what this call is asked over, read once with the question it is sent in.
+        self.sent_inputs = self._plan_inputs(candidates, context)
         self.plan_inventory = self._context_inventory
         try:
             if self.budget is not None and getattr(getattr(self.judgments, 'engine', None), 'work_budget', None) is not self.budget:

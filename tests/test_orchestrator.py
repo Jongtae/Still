@@ -409,7 +409,10 @@ class EarlyPlanContinuity(Harness):
             return future
 
         def record_continuity(*args, **kwargs):
-            self.assertTrue(futures[0].done(), 'settle before changing the relation or migrating the budget')
+            # #1759: only a retry (which migrates the budget) or a cancel waits for the speculative plan;
+            # a reference or correction link is recorded without waiting (test_routing_stale_plan_1759).
+            if relation in ('retry', 'cancel'):
+                self.assertTrue(futures[0].done(), 'settle before migrating the budget or ending the turn')
             return record(*args, **kwargs)
 
         runs, route = [], self.service._route_work
