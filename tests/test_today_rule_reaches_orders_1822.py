@@ -90,3 +90,36 @@ class TodayRuleDuringRunTests(_LineCase):
         bodies = self.run_line(row, [{'content': None, 'tool_calls': [call('notes', 'list_notes')]},
                                      {'content': '정리했습니다.'}])
         self.assertFalse([body for body in bodies if msg('lines.changed_during_run') in text_of(body)])
+
+
+def test_a_today_rule_landing_while_a_read_is_built_is_still_told(case, monkeypatch):
+    """Codex P1 on #1823: the mark is bound to the text given, not to the moment the read is recorded."""
+    c = case
+    line_id = open_line(c)
+    work = owner(c, 'Read the line', 'read')
+    service = c.service.preparations_service
+    built = service.line_read
+
+    def read_then_rule_lands(line):
+        result = built(line)
+        day = c.service.preparations.budget_day(c.service.preparations.clock())
+        c.service.lines.add_day_rule(line_id, 'owner-work', 1, day, {'text': LIMIT, 'from': 'owner-work', 'at': c.clock[0]})
+        return result
+    monkeypatch.setattr(service, 'line_read', read_then_rule_lands)
+    result = service.line_handler(work)({'action': 'read', 'line': line_id})
+    assert LIMIT not in result['text']
+    note = service.line_note(work)
+    assert note and LIMIT in note
+    assert service.line_note(work) is None, 'told once'
+
+
+def test_a_judgment_block_read_never_hides_a_today_rule(case):
+    c = case
+    line_id = open_line(c)
+    work = owner(c, 'Plan the day', 'plan')
+    block = json.dumps({'lines': [{'line_id': line_id, 'version': 1}]})
+    day = c.service.preparations.budget_day(c.service.preparations.clock())
+    c.service.lines.add_day_rule(line_id, 'owner-work', 1, day, {'text': LIMIT, 'from': 'owner-work', 'at': c.clock[0]})
+    c.service.preparations_service.record_line_judgment_reads(work['id'], block)
+    note = c.service.preparations_service.line_note(work)
+    assert note and LIMIT in note
