@@ -1,0 +1,92 @@
+"""#1822: a today-only line rule takes effect like a standing one.
+
+The owner's today limit withdraws a check's orders planned under the earlier rules (no order planned before the
+limit is sent after it), and a line run already in flight is told the rule at its next step.
+
+Evidence class: local deterministic, fixture transports (as ``test_continuous_line_1218`` and
+``test_entrusted_lines_798``).  No live model, broker or order is contacted, and none is claimed.
+"""
+import json
+
+from personal_agent.messages import msg
+from test_condition_check_state_972 import saved
+from test_condition_checks_972 import case  # noqa: F401
+from test_continuous_line_1218 import POST, at, install_plan, open_line, owner, receipts, run_due, setup_check, switch
+from test_entrusted_lines_798 import _LineCase, call, text_of
+
+LIMIT = '1회 주문은 10만 원까지'
+ORDER = {**POST, 'path': '/orders/1', 'headers': [['Idempotency-Key', 'send-1']]}
+
+
+def revise_today(c, line_id, rule, key):
+    work = owner(c, f'오늘은 {rule}', key)
+    version = str(c.service.lines.current(line_id)['version'])
+    return c.service.preparations_service.line_handler(work)(
+        {'action': 'revise', 'line': line_id, 'expected_version': version, 'rule': rule, 'rule_scope': 'today'})
+
+
+def test_a_today_rule_withdraws_the_checks_planned_orders(case):
+    c = case
+    line_id = open_line(c)
+    row = setup_check(c, line=line_id)
+    switch(c, True)
+    install_plan(c, row, expires=at(c.clock[0] + 600))
+    result = revise_today(c, line_id, LIMIT, 'limit')
+    assert result.get('today_rules') == [LIMIT], result
+    assert c.service.lines.current(line_id)['version'] == 1, 'a today rule writes no brief version'
+    assert json.loads(saved(c, row)) == {'calls': [], 'count': 1}
+    sent = []
+    assert not run_due(c, sent, request=ORDER)['allow']
+    assert not sent and not receipts(c, row)
+
+
+def test_a_plan_made_after_the_today_rule_still_sends(case):
+    c = case
+    line_id = open_line(c)
+    row = setup_check(c, line=line_id)
+    switch(c, True)
+    revise_today(c, line_id, LIMIT, 'limit')
+    install_plan(c, row, expires=at(c.clock[0] + 600))
+    sent = []
+    assert run_due(c, sent, request=ORDER)['allow']
+    assert sent == [ORDER] and len(receipts(c, row)) == 1
+
+
+def test_a_day_rule_already_recorded_withdraws_nothing_again(case):
+    c = case
+    line_id = open_line(c)
+    day = c.service.preparations.budget_day(c.service.preparations.clock())
+    entry = {'text': LIMIT, 'from': 'owner-work', 'at': c.clock[0]}
+    added = []
+    c.service.lines.add_day_rule(line_id, 'owner-work', 1, day, dict(entry), on_added=added.append)
+    c.service.lines.add_day_rule(line_id, 'owner-work', 1, day, dict(entry), on_added=added.append)
+    assert len(added) == 1
+
+
+class TodayRuleDuringRunTests(_LineCase):
+    def test_a_today_rule_during_a_run_reaches_that_runs_next_step(self):
+        brief, _work = self.open_line()
+        line_id = brief['line_id']
+        [row] = self.work_rows(line_id)
+        today = '오늘 1회 주문은 10만 원까지'
+
+        def first_step(body):
+            # The owner's today-only limit lands (in another Work) while this run works.
+            day = self.service.preparations.budget_day(self.service.preparations.clock())
+            self.service.lines.add_day_rule(line_id, 'owner-work', 1, day,
+                                            {'text': today, 'from': 'owner-work', 'at': self.now})
+            return {'content': None, 'tool_calls': [call('notes', 'list_notes')]}
+        bodies = self.run_line(row, [first_step, {'content': None, 'tool_calls': [call('notes', 'list_notes')]},
+                                     {'content': '오늘 한도대로 정리했습니다.'}])
+        notes = [message for message in bodies[-1]['messages']
+                 if msg('lines.changed_during_run') in json.dumps(message, ensure_ascii=False)]
+        self.assertEqual(len(notes), 1, 'told once, at the step after the rule')
+        self.assertIn(today, json.dumps(notes[0], ensure_ascii=False))
+        self.assertEqual(self.service.lines.current(line_id)['version'], 1)
+
+    def test_a_run_without_a_change_gets_no_note(self):
+        brief, _work = self.open_line()
+        [row] = self.work_rows(brief['line_id'])
+        bodies = self.run_line(row, [{'content': None, 'tool_calls': [call('notes', 'list_notes')]},
+                                     {'content': '정리했습니다.'}])
+        self.assertFalse([body for body in bodies if msg('lines.changed_during_run') in text_of(body)])
