@@ -13,6 +13,7 @@ from test_condition_check_state_972 import saved
 from test_condition_checks_972 import case  # noqa: F401
 from test_continuous_line_1218 import POST, at, install_plan, open_line, owner, receipts, run_due, setup_check, switch
 from test_entrusted_lines_798 import _LineCase, call, text_of
+from test_run_revises_own_plan_968 import _RunCase
 
 LIMIT = '1회 주문은 10만 원까지'
 ORDER = {**POST, 'path': '/orders/1', 'headers': [['Idempotency-Key', 'send-1']]}
@@ -123,3 +124,23 @@ def test_a_judgment_block_read_never_hides_a_today_rule(case):
     c.service.preparations_service.record_line_judgment_reads(work['id'], block)
     note = c.service.preparations_service.line_note(work)
     assert note and LIMIT in note
+
+
+class OwnRevisionKeepsTheSeenMark(_RunCase):
+    """Codex P1 on #1823 (abf2e51): a run's own brief revision does not mark an unseen today rule as read."""
+
+    def test_a_today_rule_before_the_runs_own_revision_is_still_told(self):
+        brief = self.line()
+        _row, run = self.running(line=brief['line_id'], window=(600, self.clock[0] + 7200, 8))
+        service = self.service.preparations_service
+        service._record_line_read(run['id'], brief)
+        day = self.service.preparations.budget_day(self.service.preparations.clock())
+        self.service.lines.add_day_rule(brief['line_id'], 'owner-work', 1, day,
+                                        {'text': LIMIT, 'from': 'owner-work', 'at': self.clock[0]})
+        result = self.line_call(run, action='revise', line=brief['line_id'], expected_version='1',
+                                open_matters='second check pending')
+        self.assertEqual(result['version'], 2, result)
+        self.assertNotIn(LIMIT, json.dumps(result, ensure_ascii=False))
+        note = service.line_note(self.store.job(run['id']))
+        self.assertTrue(note and LIMIT in note, note)
+        self.assertIsNone(service.line_note(self.store.job(run['id'])), 'told once')

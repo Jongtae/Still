@@ -4077,7 +4077,9 @@ class PreparationsService:
         changed=after['version']!=before['version']
         if authority!='owner' and changed and (self.line_version_read(job['id']) or (None,))[0]==line_id:
             # The run's own write is not a change made during the run for its next step (``line_note``).
-            self._record_line_read(job['id'],after)
+            # Its result shows no day rules, so the day-rule mark stays the one the run had seen (Codex P1 on #1823).
+            seen=(self._line_read(job['id']) or {}).get('day_rule')
+            self._record_line_read(job['id'],after,day_rule=seen if isinstance(seen,int) else None)
         # #1227: any change to the rules is told (a dropped rule too), once per owner Work.
         restated=changed and [item['text'] for item in before['rules']]!=[item['text'] for item in after['rules']]
         untold=self.line_rule_notice(job,line_id,after['version']) if restated else ''
