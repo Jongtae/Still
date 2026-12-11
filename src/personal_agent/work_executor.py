@@ -2268,7 +2268,8 @@ class WorkExecutor:
         ran elsewhere, so today's usage-limit message stands.
         """
         orchestration,attempt=run.orchestration,run.attempt
-        if orchestration is None or attempt is None or not getattr(orchestration,'orchestrated',False):return ''
+        # A plan fallback that ran another AI because the Main AI rests is told the same way.
+        if orchestration is None or attempt is None or not (getattr(orchestration,'orchestrated',False) or attempt.fallback):return ''
         if getattr(run,'outcome',None)=='failed':return ''
         catalogue=orchestration.catalogue
         main=catalogue.default
