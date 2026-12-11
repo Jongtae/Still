@@ -895,6 +895,20 @@ class Catalogue:
         own = [worker for worker in offered if worker['id'] == self.default and worker['id'] not in self.unrunnable]
         return own or offered
 
+    def fallback_worker(self):
+        """The worker a Work runs when no plan could be made: the Main AI, unless it cannot run now.
+
+        The same fallback as ``available`` (#1431, the LiteLLM Router cooldown pattern of #1426):
+        while the Main AI's subscription rests after a usage limit, or its own run failed in this
+        Work, the Work goes to an AI the owner combined with it, else any other available AI,
+        instead of running the resting one and failing.  With no other AI it stays the Main AI.
+        """
+        if any(worker['id'] == self.default for worker in self.available()):
+            return self.default
+        offered = [worker for worker in self.available() if worker['id'] not in self.unrunnable]
+        combined = [worker for worker in offered if worker['id'] in self.together]
+        return (combined or offered or [{'id': self.default}])[0]['id']
+
 
 def one_line_description(text, limit=180):
     """The first sentence of a tool description, on one line (#729)."""
@@ -1948,14 +1962,14 @@ class Orchestration:
         failure = failure or FALLBACK_INVALID
         if failure == FALLBACK_UNAVAILABLE and self._qualifying():
             failure = FALLBACK_QUALIFYING
-        attempt = Attempt(1, self.catalogue.default, fallback=failure)
+        attempt = Attempt(1, self.catalogue.fallback_worker(), fallback=failure)
         if (getattr(self, 'account_change', False) or getattr(self, 'owner_situation', False)
                 or getattr(self, 'technical_work', False)):
             # #948 review: an invalid plan that still said account_change (or, #1008,
             # owner_situation; #1380, technical_work) keeps the floor.
-            lifted = lift_model(self.catalogue.worker(self.catalogue.default) or {}, '')
+            lifted = lift_model(self.catalogue.worker(attempt.worker) or {}, '')
             if lifted is not None:
-                default = self.catalogue.worker(self.catalogue.default) or {}
+                default = self.catalogue.worker(attempt.worker) or {}
                 attempt.model, attempt.lifted_from = lifted, default.get('default_model') or ''
             attempt.account_change = getattr(self, 'account_change', False)
             attempt.owner_situation = getattr(self, 'owner_situation', False)

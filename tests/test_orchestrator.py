@@ -920,6 +920,28 @@ class UsageLimitCooldown(Harness):
         # The Judgment AI's route is not the worker catalogue's: the cooldown never moved it.
         self.assertEqual(self.service.decision_routes.active(), judgment_route)
 
+    def test_a_plan_fallback_skips_the_resting_main_ai(self):
+        """Live 2026-12-10: the Judgment AI could not plan, and the fallback ran the Main AI whose
+        subscription was resting, so every Work failed with "tell me to switch".  The fallback now
+        takes the same other AI a plan would have been offered, and says which AI did the Work."""
+        from personal_agent.orchestrator import remember_usage_limit
+        remember_usage_limit(self.store, 'codex', '')
+        job, row = self.run_work('알려줘')
+        [(status, detail)] = [event for event in self.events(job) if event[0] == 'fallback']
+        self.assertEqual((detail['code'], detail['worker']), ('judgment_unavailable', 'openai'))
+        self.assertNotIn('codex', [turn.get('engine') for turn in self.engine.turns])
+        self.assertEqual(row['status'], 'succeeded')
+        self.assertEqual(row['response'], msg('work_executor.usage_cooldown_other_ai', main='Codex',
+                                               worker=self.openai_name()) + '\n\napi answer')
+        self.assertNotIn('말씀해 주세요', row['response'])
+
+    def test_a_plan_fallback_keeps_the_main_ai_when_it_can_run(self):
+        job, row = self.run_work('알려줘')
+        [(status, detail)] = [event for event in self.events(job) if event[0] == 'fallback']
+        self.assertEqual(detail['worker'], 'codex')
+        self.assertEqual([turn['engine'] for turn in self.engine.turns], ['codex'])
+        self.assertNotIn('작업은', row['response'] or '')
+
     def test_a_cooldown_ends_at_its_time_on_the_fake_clock(self):
         from personal_agent.orchestrator import remember_usage_limit, usage_cooldowns
         from zoneinfo import ZoneInfo
@@ -3876,6 +3898,7 @@ class AccountChangeFloor(unittest.TestCase):
         from personal_agent.orchestrator import Orchestration
         worker = {**self.worker(default_model='haiku'), 'id': 'claude-code', 'available': True}
         catalogue = type('Catalogue', (), {'default': 'claude-code', 'available': lambda self: [worker],
+                                           'fallback_worker': lambda self: 'claude-code',
                                            'worker': lambda self, wid: worker if wid == 'claude-code' else None})()
         orchestration = Orchestration(None, None, request='')
         orchestration.failed, orchestration.budget_allows, orchestration.attempts = set(), (lambda: True), []
@@ -3953,6 +3976,7 @@ class OwnerSituationFloor(unittest.TestCase):
         from personal_agent.orchestrator import Orchestration
         worker = {**self.worker(default_model='haiku'), 'id': 'claude-code', 'available': True}
         catalogue = type('Catalogue', (), {'default': 'claude-code', 'available': lambda self: [worker],
+                                           'fallback_worker': lambda self: 'claude-code',
                                            'worker': lambda self, wid: worker if wid == 'claude-code' else None})()
         orchestration = self.orchestration()
         orchestration.attempts, orchestration.catalogue, orchestration.notice = [], catalogue, None
