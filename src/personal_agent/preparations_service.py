@@ -133,6 +133,12 @@ class PreparationsService:
     def __init__(self, service):
         self.service = service
 
+    @property
+    def terms_service(self):
+        """#1838: an entrusted line's terms (draft, owner confirmation, reviews)."""
+        from .line_terms_service import TermsService
+        return TermsService(self)
+
     def failed_preparation_watch_goals(self, job_id):
         """Redacted goals of this Work's failed bounded-watch attempts.
 
@@ -3115,6 +3121,8 @@ class PreparationsService:
                 'outcomes':outcomes,
                 'text':el.brief_text(brief,day=day,day_rules=day_rules)+'\n'+el.outcomes_text(outcomes,service.home_zone())}
         if day_rules:result['today_rules']=day_rules
+        terms=self.terms_service.read_part(line_id)
+        if terms:result={**result,'terms':terms['terms'],'text':result['text']+'\n'+terms['terms_text']}
         return result
 
     def line_touches_money(self, line_id):
@@ -3844,6 +3852,9 @@ class PreparationsService:
                     # #1830: only the owner's own typed message sets a line's pace; no run, continuation or replay does.
                     if not service.owner_typed_work(job):raise refused('unattended_run')
                     return self._line_pace(job,args)
+                # #1838: terms are drafted by the owner's AI or the line's own run, confirmed only by the owner.
+                if action in ('draft_terms','confirm_terms','continue_terms'):
+                    return self.terms_service.handle(job,action,args)
                 if action not in ('open','revise','undo','stop','restart'):raise el.LineRefusal('line_invalid_action')
                 if service.owner_typed_work(job):return getattr(self,'_line_'+action)(job,args)
                 # #968: a scheduled run writes only its own line: as the owner's steer asks, or its open matters.
@@ -4131,6 +4142,9 @@ class PreparationsService:
         # Said after ``told``, which replaces the next step when Still could not send the notice itself.
         effects=self.line_effects(line_id)
         next_step=self.told(msg(next_key),untold)
+        # #1838: with confirmed terms, unwinding what is open is asked, never assumed.
+        unwind=self.terms_service.stop_note(line_id)
+        if unwind:next_step+=' '+unwind
         if effects['unconfirmed']:
             next_step+=' '+msg('lines.stopped_unconfirmed',count=effects['unconfirmed'])
         day=service.preparations.budget_day(service.preparations.clock())
@@ -4228,6 +4242,9 @@ class PreparationsService:
             if effects:lead+='\n'+effects
         clock=service.preparations.clock
         recall=LineDecisions(service.store,clock).recall_text(row['line_id'],as_of=clock())
+        # #1838: the line's terms as judgment and reporting criteria; an account run is also their review.
+        terms=self.terms_service.run_text(job,row)
+        if terms:lead+='\n'+terms
         return lead+'\n'+self.current_line_text(brief)+'\n'+el.outcomes_text(outcomes,row.get('timezone'))+'\n'+recall
 
     def line_carry(self, job, row, brief=None):
@@ -4467,6 +4484,7 @@ class PreparationsService:
         service=self.service
         kind=notification['kind']
         fingerprint=str(notification.get('fingerprint') or '')
+        if kind.startswith(el.NOTICE_TERMS):return self.terms_service.notice_text(notification)
         if kind.startswith(el.NOTICE_ENTRUSTED):
             parts=fingerprint.split(':',2)
             if len(parts)!=3 or not parts[1].isdigit():return None

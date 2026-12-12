@@ -1142,13 +1142,13 @@ def test_steward_is_the_owner_activated_goal_with_parallel_spec_and_pace():
     invariants.assert_activation_record(TestCase(), "STEWARD-01 activation", program["activated_by"])
     assert program["ordered_substeps"] == STEWARD_ORDER
     assert program["active_substeps"] == []
-    assert program["completed_substeps"] == ["STEWARD-SPEC-01", "STEWARD-PACE-01"]
+    assert program["completed_substeps"] == ["STEWARD-SPEC-01", "STEWARD-PACE-01", "STEWARD-TERMS-01"]
     assert program["parallel_eligible_substeps"] == ["STEWARD-SPEC-01", "STEWARD-PACE-01"]
     assert set(program["decisions"]) == {"D1", "D2", "D3", "D4", "D5", "D6", "D7"}
     assert {name: items[name]["issue"] for name in STEWARD_ORDER} == STEWARD_ISSUES
     for name in STEWARD_ORDER:
         assert items[name]["program"] == "STEWARD-01"
-        expected = "complete-on-merge" if name in ("STEWARD-SPEC-01", "STEWARD-PACE-01") else "parent-controlled"
+        expected = "complete-on-merge" if name in ("STEWARD-SPEC-01", "STEWARD-PACE-01", "STEWARD-TERMS-01") else "parent-controlled"
         assert items[name]["activation_status"] == expected
     # The order is a dependency chain after the two parallel units; D7 put TERMS before LEDGER.
     for before, after in zip(STEWARD_ORDER[2:], STEWARD_ORDER[3:]):

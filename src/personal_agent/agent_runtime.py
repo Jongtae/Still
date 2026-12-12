@@ -220,7 +220,9 @@ SCRUBBED_ARGUMENTS={'schedule_preparation':('goal','title','offer'),
                     'entrusted_line':('title','task','report_promise','rules','rule','open_matters',
                                      'about','claim','expectation','settle_after','check','lessons_applied',
                                      'decision','outcome','matched','observed_at','unsettleable',
-                                     'valid_while','review_when'),
+                                     'valid_while','review_when',
+                                     # #1838: a line's terms are the owner's own words too.
+                                     'target','largest_loss','constraints','defaults','summary'),
                     # Memory queries are model-authored owner text and may
                     # contain a stored credential; scrub every durable call record.
                     'search_memory':'query',
@@ -547,10 +549,13 @@ ENTRUSTED_LINE_DESCRIPTION=(
  'as last read. '
  'Use read_back to report a sent connector or browser change’s outcome after reading it again through the same connection or on the same site.')
 ENTRUSTED_LINE_ARGUMENTS={
- 'action':('list, read, open, revise, undo, stop, restart, decide, settle, learn, read_back, pace. A scheduled run can record decisions, '
+ 'action':('list, read, open, revise, undo, stop, restart, decide, settle, learn, read_back, pace, draft_terms, confirm_terms, continue_terms. A scheduled run can record decisions, '
            'outcomes, lessons and read-backs on its own line. It may revise its own open_matters, '
            'or revise or stop its line as the owner steered it. If more than one active line could be meant, use list '
-           'and read, then ask which title and include a recognizable detail for each. Wait for the answer and omit IDs.'),
+           'and read, then ask which title and include a recognizable detail for each. Wait for the answer and omit IDs. '
+           'draft_terms saves the owner\'s terms for the line as a draft (a run of the line may propose one); it never '
+           'applies until the owner confirms that version, by Still\'s button or in their own words, recorded with '
+           'confirm_terms. continue_terms records the owner keeping running terms at a review. Terms grant nothing.'),
  'line':'The line id (from list, read or open), for every action but list and open.',
  # #1830: generic; a pace is not authority.
  'pace_model':('For pace, only when the owner asks how the line\'s routine runs should go: the model id they run '
@@ -615,6 +620,18 @@ ENTRUSTED_LINE_ARGUMENTS={
             'Include text (at most 200 characters) for add or edit, an existing lesson id for edit, agree or downvote, '
             'and optional why (at most 200 characters). '
             'Every operation needs a decisions array citing settled decisions of this line.'),
+ # #1838: a line's terms; generic, they name no task, site or amount Still reads.
+ 'target':'For draft_terms: the outcome wanted, in the owner\'s words and units (at most 300 characters).',
+ 'largest_loss':'For draft_terms: the largest loss the owner accepts, in their words (at most 300 characters).',
+ 'horizon':'For draft_terms: the end date, YYYY-MM-DD.',
+ 'review_every_days':'For draft_terms: review cadence, 1-12 days or whole weeks up to 84 days.',
+ 'constraints':'For draft_terms, optional: constraints the owner named (at most 1000 characters).',
+ 'defaults':('For draft_terms, optional: what you filled in for liquidity, tax, legal limits and preferences '
+             '(at most 1000 characters).'),
+ 'summary':('For draft_terms: the one-screen summary the owner confirms: the terms, the defaults, the risk the target '
+            'implies and any conflict between terms (at most 2000 characters).'),
+ 'terms_version':('For draft_terms, the terms version you last read (omit for the first); for confirm_terms, the '
+                  'version the owner confirmed.'),
 }
 #: #774 step 2: ask the owner, in the paired Telegram chat, for a current position.
 ASK_LOCATION_DESCRIPTION=('Ask the owner through their paired Telegram chat to share their current location for this request. Use it only when the answer depends on where the owner is now and the current context does not already hold a fresh position. '
@@ -791,7 +808,8 @@ DEFINITIONS=[
                            'idempotency_header, name it and send action_id as its value. Keep action_id for the same action.'}),
         ['patch']),
  schema('entrusted_line',ENTRUSTED_LINE_DESCRIPTION,described({
-        'action':{'type':'string','enum':['list','read','open','revise','undo','stop','restart','decide','settle','learn','read_back','pace']},
+        'action':{'type':'string','enum':['list','read','open','revise','undo','stop','restart','decide','settle','learn','read_back',
+                                          'pace','draft_terms','confirm_terms','continue_terms']},
         'pace_model':STRING,'pace_effort':STRING,'pace_seconds':STRING,
         'line':STRING,'scope':{'type':'string','enum':['work','line']},'title':STRING,'task':STRING,
         'report_promise':STRING,'rules':STRING,'rule':STRING,'rule_scope':{'type':'string','enum':['today','standing']},
@@ -799,7 +817,9 @@ DEFINITIONS=[
         'about':STRING,'claim':STRING,'expectation':STRING,'settle_after':STRING,'check':STRING,
         'lessons_applied':STRING,'premises':STRING,'valid_while':STRING,'review_when':STRING,'supersedes':STRING,
         'invalidates':STRING,'decision':STRING,'receipt':STRING,'outcome':STRING,'matched':{'type':'string','enum':['yes','no','unclear']},
-        'observed_at':STRING,'unsettleable':STRING,'lessons':STRING,'rehearsal':{'type':'boolean'}},ENTRUSTED_LINE_ARGUMENTS),['action']),
+        'observed_at':STRING,'unsettleable':STRING,'lessons':STRING,'rehearsal':{'type':'boolean'},
+        'target':STRING,'largest_loss':STRING,'horizon':STRING,'review_every_days':STRING,'constraints':STRING,
+        'defaults':STRING,'summary':STRING,'terms_version':STRING},ENTRUSTED_LINE_ARGUMENTS),['action']),
  schema('tell_owner',TELL_OWNER_DESCRIPTION,{'text':STRING},['text']),
  schema('ask_location',ASK_LOCATION_DESCRIPTION,described({'reason':STRING,'button_label':STRING,'mode':{'type':'string','enum':['ask','with_answer']}},ASK_LOCATION_ARGUMENTS),['reason']),
  schema('skill_load',SKILL_LOAD_DESCRIPTION,{'skill':STRING,'part':{'type':'string','enum':['full','header']}},['skill']),
@@ -6708,7 +6728,7 @@ def _evidence_detail(name,result):
   # #798: which line, its version and state; never the brief's text.
   # #1767: a today-scope rule save leaves the version alone; its evidence is the day and a count, never the rule text.
   today=result.get('today_rules') if isinstance(result.get('today_rules'),list) else None
-  return {key:result.get(key) for key in ('line_id','version','state','restated','changed','money_rules','receipt','read_back','line_record','pace') if key in result}|(
+  return {key:result.get(key) for key in ('line_id','version','state','restated','changed','money_rules','receipt','read_back','line_record','pace','terms_state') if key in result}|(
    {'today_rules':len(today),'today_rule_day':result.get('day'),'changed':True} if today is not None else {})|(
    {'lines':len(result.get('lines') or [])} if 'lines' in result else {})
  if name=='tell_owner':return {'sent':bool(result.get('sent')),'channel':result.get('channel')}
