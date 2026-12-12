@@ -1672,6 +1672,121 @@
       ],
       "summary": "#919 within #822: one generic planner line makes recall_query also give base or dictionary forms and usual names in the request's and the saved fact's languages, covering #919 and #921's cross-language gap. Dev: two live runs under frozen rules. Held-out once on 24 fresh Claude-written pairs (recall-heldout/1, #827): needed rows at the final answerer 22/23 against 13/23 for the old prompt, particles 6/6, cross-language 8/8, noise-only withholds 0. The #921 regression recording is re-recorded on the fresh composition. Complete on the merge of its own PR.",
       "depends_on": []
+    },
+    {
+      "id": "STEWARD-01",
+      "issue": 1828,
+      "milestone": "stewardship",
+      "kind": "implementation",
+      "activation_status": "owner-activated-goal-ready",
+      "contract": "goal-execution-contract.en.md",
+      "tests": [
+        "PYTHONPATH=src python3 -m pytest -q tests/test_fresh_delivery_plan.py"
+      ],
+      "summary": "Entrusted stewardship program (#1828, research #1826/#1827): an entrusted line with owner-confirmed outcome terms linked to a capped standing delegation, so the owner states outcomes and the owner's AI designs, runs, settles and learns. Seven ordered units; SPEC and PACE run in parallel, then LEDGER, MANDATE, WORKSPACE, SKILL, EVAL.",
+      "depends_on": []
+    },
+    {
+      "id": "STEWARD-SPEC-01",
+      "program": "STEWARD-01",
+      "issue": 1829,
+      "milestone": "stewardship",
+      "kind": "documentation",
+      "activation_status": "parent-controlled",
+      "tests": [
+        "python3 scripts/verify_master_plan_docs.py",
+        "PYTHONPATH=src python3 -m pytest -q tests/test_docs_concepts.py tests/test_fresh_delivery_plan.py"
+      ],
+      "summary": "Canonical stewardship contract (D1 A, D2 A, D3 A+B): an entrusted line carries owner-confirmed terms (target, largest accepted loss, horizon, review cadence; optional constraints, other IPS items defaulted and shown), confirmed by a summary and a button bound to the exact scope, versioned, with review and one-message stop; linked to a capped standing delegation and the line ledger. No code, no trading content, no new kernel concept. Complete on the merge of its own PR.",
+      "depends_on": []
+    },
+    {
+      "id": "STEWARD-PACE-01",
+      "program": "STEWARD-01",
+      "issue": 1830,
+      "milestone": "stewardship",
+      "kind": "implementation",
+      "activation_status": "parent-controlled",
+      "tests": [
+        "PYTHONPATH=src python3 -m pytest -q tests/test_entrusted_lines_798.py tests/test_condition_checks_972.py tests/test_fresh_delivery_plan.py"
+      ],
+      "summary": "A line run finishes within its stated pace: owner-stated model/effort and time budget for routine runs, no queueing behind unrelated work, context of the last deep run carried forward instead of re-reading skill and settings, orders still executed by condition checks. Generic for every line (C16). Complete on the merge of its own PR.",
+      "depends_on": []
+    },
+    {
+      "id": "STEWARD-LEDGER-01",
+      "program": "STEWARD-01",
+      "issue": 1831,
+      "milestone": "stewardship",
+      "kind": "implementation",
+      "activation_status": "parent-controlled",
+      "tests": [
+        "PYTHONPATH=src python3 -m pytest -q tests/test_entrusted_lines_798.py tests/test_fresh_delivery_plan.py"
+      ],
+      "summary": "A line with terms keeps a thin ledger from the destination's own balance and executions (never an AI-declared figure): daily settlement, per-layer P&L when named, progress against the terms told in conversation; the input to MANDATE's loss caps. Escalation decided in SPEC. Complete on the merge of its own PR.",
+      "depends_on": [
+        "STEWARD-SPEC-01"
+      ]
+    },
+    {
+      "id": "STEWARD-MANDATE-01",
+      "program": "STEWARD-01",
+      "issue": 1832,
+      "milestone": "stewardship",
+      "kind": "implementation",
+      "activation_status": "parent-controlled",
+      "tests": [
+        "PYTHONPATH=src python3 -m pytest -q tests/test_owner_root_delegation_1704.py tests/test_condition_check_orders_1194.py tests/test_fresh_delivery_plan.py"
+      ],
+      "summary": "Escalated (money/authority). Standing delegations enforce daily and cumulative loss caps measured from the linked ledger (new state-changing actions refused when reached, owner told once and asked about unwinding) and a per-order size check computed generically from an owner-reviewed price/quantity field map in the connection settings; without a map the #1709 fail-closed rule stands; AI-declared amounts stay unread; one-message stop. Complete on the merge of its own PR under D6.",
+      "depends_on": [
+        "STEWARD-LEDGER-01"
+      ]
+    },
+    {
+      "id": "STEWARD-WORKSPACE-01",
+      "program": "STEWARD-01",
+      "issue": 1833,
+      "milestone": "stewardship",
+      "kind": "implementation",
+      "activation_status": "parent-controlled",
+      "tests": [
+        "PYTHONPATH=src python3 -m pytest -q tests/test_code_run.py tests/test_code_run_secrets.py tests/test_fresh_delivery_plan.py"
+      ],
+      "summary": "Escalated (filesystem/runtime authority). A per-line persistent, size-bounded research workspace that code_run reads and writes, long background code runs with their own budget, cancellation and Evidence, and pinned open-source analysis libraries per workspace. Generic for any research line. Complete on the merge of its own PR under D6.",
+      "depends_on": [
+        "STEWARD-MANDATE-01"
+      ]
+    },
+    {
+      "id": "STEWARD-SKILL-01",
+      "program": "STEWARD-01",
+      "issue": 1834,
+      "milestone": "stewardship",
+      "kind": "implementation",
+      "activation_status": "parent-controlled",
+      "tests": [
+        "PYTHONPATH=src python3 -m pytest -q tests/test_fresh_delivery_plan.py"
+      ],
+      "summary": "Bundled trading method v12 (skill content only): target and loss tolerance as a risk level, daily trend (lookback of 20+ sessions) with volatility sizing traded on signal change and settled on paper daily, a small exploration layer whose filters set size, a workspace validation gate, never raising risk to catch up with a target, aggregate #1826 lessons with sources. Bundled-skill review; switchable on its own. Complete on the merge of its own PR.",
+      "depends_on": [
+        "STEWARD-WORKSPACE-01"
+      ]
+    },
+    {
+      "id": "STEWARD-EVAL-01",
+      "program": "STEWARD-01",
+      "issue": 1835,
+      "milestone": "stewardship",
+      "kind": "implementation",
+      "activation_status": "parent-controlled",
+      "tests": [
+        "PYTHONPATH=src python3 -m pytest -q tests/test_fresh_delivery_plan.py"
+      ],
+      "summary": "Sandbox-world replay (C6 class 6) of a stewardship week and month against a local simulated broker fed recorded bars, scoring kept terms and caps, bets placed, daily settlement, truthful progress and no risk raised after a loss. Recorded data stays on the owner's machine. Complete on the merge of its own PR.",
+      "depends_on": [
+        "STEWARD-SKILL-01"
+      ]
     }
   ],
   "milestones": {
@@ -1701,6 +1816,9 @@
     },
     "frontier-delivery": {
       "title": "Frontier delivery foundations (FRONTIER-01)"
+    },
+    "stewardship": {
+      "title": "Entrusted stewardship (STEWARD-01)"
     }
   },
   "programs": {
@@ -2347,12 +2465,48 @@
       },
       "closeout": "Closed out 2026-11-25 (#822) on the owner's instruction. Every child linked from #822 is closed: M0 #823, #824, #825, #885, #896, #897, #902; M1 #826, #841, #842, #843, #722, #813, #814, #898 and #817-#821; M2 #827, #403, #883, #919, #921; the later units #202 phase 2 and #744 phase 2. Each completed substep records its own issue, pull request, merge commit and decision above. Evidence classes: unit, fixture and model-free integration tests with required CI; live local observation of the eval sandbox, judge-scored, only where a child says so. The last acceptance item (held-out outcome evidence for later milestones) was settled by the owner accepting the scenario measurements; no held-out live run was made, so no frontier or live-performance claim is established. full-validate passed on main at 199c43cd (run 45408291336). No successor is selected by this closeout; the delivery heartbeat stayed paused throughout.",
       "selection_record": "Owner-authorized FRONTIER-01 (#822): the first wave (#823, #824) and #825\u2013#827 are complete-on-merge. M1 wave 2 selects #841 (F-X4 recovery fence), #722 (judgment scope for relayed calls), #842 (F-P4/F-D3 Telegram delivery) and #843 (F-W4 Mattermost/Slack) as parent-controlled parallel lanes under the owner's 2026-11-14 direct instruction; each unit's own PR records it complete on merge. This checked-in resting selection starts no heartbeat. #883 (FRONTIER-CONTEXT-02) is selected inside #822 by owner direction on 2026-11-15 and is complete on the merge of its own PR. #885 (FRONTIER-EVAL-JUDGE-01) is selected inside #822 by owner direction on 2026-11-15 and is complete on the merge of its own PR. #887 (FRONTIER-C2-DUE-01) is selected inside #822 by owner direction on 2026-11-15 and is complete on the merge of its own PR. #896 and #897 (FRONTIER-EVAL-TOKENS-01) are selected inside #822 by owner direction on 2026-11-15 and are complete on the merge of its own PR. #898 (FRONTIER-RECEIPT-JUDGE-01) is selected inside #822 by owner direction on 2026-11-15 and is complete on the merge of its own PR. #902 (FRONTIER-EVAL-FALLBACK-01) is selected inside #822 by owner direction on 2026-11-15 and is complete on the merge of its own PR. #202 phase 2 (FRONTIER-JUDGMENT-TEXT-01) is selected inside #822 by owner direction on 2026-11-16 and is complete on the merge of its own PR. #202 phase 2 (FRONTIER-COMPLETION-BAR-01) is selected inside #822 by owner direction on 2026-11-16 and is complete on the merge of its own PR. #744 phase 2 PR-2 (FRONTIER-UNTRUSTED-ECHO-01; items 3, 4d) is selected inside #822 by owner disposition on 2026-11-16 and is complete on the merge of its own PR. #202 phase 2 (FRONTIER-PLAN-READING-01) is selected inside #822 by owner direction on 2026-11-16 and is complete on the merge of its own PR. #403 (FRONTIER-RECALL-V3-01) is selected inside #822 by owner direction on 2026-11-16 and is complete on the merge of its own PR. #744 (FRONTIER-UNTRUSTED-01, phase 2 PR-1 items 5, 1, 2) is selected inside #822 by owner disposition on 2026-11-16 and is complete on the merge of its own PR. #744 phase 2 (PR-3 (items 4a, 4b), FRONTIER-UNTRUSTED-PREVIEW-01) is selected inside #822 by owner disposition on 2026-11-16 and is complete on the merge of its own PR. #202 phase 2 (FRONTIER-PLAN-READING-02) is selected inside #822 by owner direction on 2026-11-16 and is complete on the merge of its own PR. #921 PR-1 (FRONTIER-RECALL-TERMS-01) is selected inside #822 by owner decision on 2026-11-17 and is complete on the merge of its own PR. #921 PR-4 (FRONTIER-RECALL-FILL-01) is selected inside #822 by owner direction on 2026-11-17 and is complete on the merge of its own PR. #921 PR-7 (FRONTIER-RECALL-THREADS-01) is selected inside #822 by owner direction on 2026-11-17 and is complete on the merge of its own PR. #921 PR-6 (FRONTIER-RECALL-SAVE-TERMS-01) is selected inside #822 by owner direction on 2026-11-17 and is complete on the merge of its own PR. #921 PR-3 (FRONTIER-RECALL-TERMS-PASS-01) is selected inside #822 by owner direction on 2026-11-17 and is complete on the merge of its own PR. #921 PR-5 (FRONTIER-RECALL-REPLY-01) is selected inside #822 by owner direction on 2026-11-17 and is complete on the merge of its own PR. #921 PR-8 (FRONTIER-RECALL-REGRESSION-01) is selected inside #822 by owner direction on 2026-11-18 and is complete on the merge of its own PR. #921 gate follow-up (FRONTIER-RECALL-REPLY-02) is selected inside #822 by owner direction on 2026-11-18 and is complete on the merge of its own PR. #919 request-side recall (FRONTIER-RECALL-QUERY-FORMS-01) is selected inside #822 by owner decision on 2026-11-18 and is complete on the merge of its own PR. No other successor is selected; no live-model authority is added."
+    },
+    "STEWARD-01": {
+      "status": "owner-activated-goal-ready",
+      "issue": 1828,
+      "activated_by": {
+        "issue": 1828,
+        "date": "2026-12-12",
+        "reason": "The owner accepted the stewardship proposal (#1826, research document #1827) and decided D1 A, D2 A, D3 A+B, D4 A, D5 A and D6 (the AI merges escalated units when the conditions are met) in conversation on 2026-12-12, activating STEWARD-01 with SPEC and PACE first."
+      },
+      "ordered_substeps": [
+        "STEWARD-SPEC-01",
+        "STEWARD-PACE-01",
+        "STEWARD-LEDGER-01",
+        "STEWARD-MANDATE-01",
+        "STEWARD-WORKSPACE-01",
+        "STEWARD-SKILL-01",
+        "STEWARD-EVAL-01"
+      ],
+      "active_substeps": [],
+      "completed_substeps": [],
+      "parallel_eligible_substeps": [
+        "STEWARD-SPEC-01",
+        "STEWARD-PACE-01"
+      ],
+      "decisions": {
+        "D1": "Model A: no new concept; an entrusted line (#798) carries owner-confirmed terms and links to a standing delegation (#1703) whose caps code enforces.",
+        "D2": "Terms A: target, largest accepted loss, horizon, review cadence, plus optional constraints; other IPS items defaulted and shown in the confirmation summary.",
+        "D3": "Money check A+B: loss caps measured from the line ledger with the broker balance as source; per-order size from an owner-reviewed price/quantity field map in connection settings; AI-declared amounts stay unread (#1709).",
+        "D4": "Order A: SPEC and PACE in parallel, then LEDGER, MANDATE, WORKSPACE, SKILL, EVAL.",
+        "D5": "The live trading line keeps its current limits during development; from the next week its instructions apply size-instead-of-refuse and switching on regime change; its results are comparison evidence.",
+        "D6": "Escalated units of STEWARD-01 are merged by the AI session when the Codex review of the exact final head has every finding fixed or answered, required validate and full-validate pass on that head including the negative tests holding the boundary, and the PR records the trigger and threat model; standing for STEWARD-01 only (as with #822 on 2026-11-15)."
+      },
+      "allowed_authority": "Repository code, contracts, skills, evals and tests for the seven units; one issue-linked PR per unit from its own branch and worktree; focused model-free tests and required validate plus full-validate on each final head; normal squash merge of non-escalated units after required checks, and of escalated units under D6. Live account orders, credential changes, releases, deployment and the delivery heartbeat are outside this authority.",
+      "non_goals": "Trading logic, site, broker, provider or field names in Still code (C16); return guarantees; managing other people's assets; any widening of a delegation by Still or the owner's AI; live-account experiments started by this program; a new kernel concept (C2); automatic successor selection.",
+      "escalated_review": "Risk-triggered. MANDATE (money and authority) and WORKSPACE (filesystem and runtime authority) are escalated; LEDGER is assessed in SPEC; each unit's PR names whether it crosses a Constitution escalation boundary. Escalated units merge under D6.",
+      "completion_rule": "Every ordered unit merged on its own PR with its issue's acceptance criteria mapped to focused tests, required validate and full-validate passing on its final head, and its own PR recording it complete on merge; then a closeout entry. Completing the program selects no successor."
     }
   },
   "completion_claims": {},
   "next_goal": {
-    "id": null,
-    "status": "complete",
-    "action": "FRONTIER-01 closed out (#822). No goal is selected; the owner activates the next one explicitly, for example from the curated backlog (#44). The delivery heartbeat stays paused."
+    "id": "STEWARD-01",
+    "status": "owner-activated-goal-ready",
+    "action": "Owner decision 2026-12-12 (#1828) selects STEWARD-01: SPEC (#1829) and PACE (#1830) in parallel lanes, then LEDGER (#1831), MANDATE (#1832), WORKSPACE (#1833), SKILL (#1834) and EVAL (#1835). Scoped PRs and normal merge after required checks are authorized; escalated units merge under D6. Live account orders, releases and deployment are not. The delivery heartbeat stays paused, and no successor is selected on completion."
   }
 }
