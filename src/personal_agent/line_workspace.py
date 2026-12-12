@@ -908,11 +908,18 @@ def _tail(text):
     return text if len(text) <= JOB_TOLD_CHARS else '…' + text[-JOB_TOLD_CHARS:]
 
 
+def line_usage(base):
+    """``(bytes, entries)`` a line's cap counts: its shared files and every sealed folder (Codex P2 on #1848)."""
+    used, entries, _marks = walk(Path(base) / FILES)
+    sealed_bytes, sealed_entries, _marks = walk(Path(base) / SEALED)
+    return used + sealed_bytes, entries + sealed_entries
+
+
 def run_text(store, line_id, work_id, lang='ko'):
     """What run ``work_id`` of the line reads about its workspace and its background jobs (each ended job in one run)."""
     try:
         base = Path(os.path.realpath(store.root)) / ROOT / line_id
-        used, entries, _marks = walk(base / FILES)
+        used, entries = line_usage(base)
         jobs = Jobs(store)
         jobs.reconcile()
         told = jobs.take_untold(line_id, work_id)
@@ -935,7 +942,7 @@ def read_part(store, line_id):
     """The line read's view: the workspace size and the latest jobs (no output)."""
     try:
         base = Path(os.path.realpath(store.root)) / ROOT / line_id
-        used, entries, _marks = walk(base / FILES)
+        used, entries = line_usage(base)
         jobs = Jobs(store)
         jobs.reconcile()
         rows = jobs.jobs(line_id)

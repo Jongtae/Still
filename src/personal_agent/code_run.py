@@ -728,6 +728,8 @@ class CodeRunner:
             # #1324: an optional field sent blank, as tool callers commonly do, names no download.
             args = {key: value for key, value in args.items() if key != 'download_artifact'}
         self._run_sandbox = None
+        #: #1833: the run's workspace and base interpreter, so its library-check sessions keep the same limits.
+        self._run_workspace = self._run_python = None
         if isinstance(args, dict) and _flag(args.get('background')):
             # #1833: a long job of an entrusted line, with its own budget, no network and no secret.
             return self._background(args)
@@ -783,6 +785,7 @@ class CodeRunner:
                     resources.enter_context(SecretRun(self.store, workspace.line_id))
                 workspace.start()
                 self._run_sandbox = workspace.sandbox(sealed=sealed)
+                self._run_workspace, self._run_python = workspace, python
             if packages and workspace is not None:
                 # #1833: pinned packages are installed once per workspace (same install rules) and kept read-only.
                 env_dir, setup = self._workspace_env(workspace, packages, node, runtime, python, roots, requests)
@@ -1258,10 +1261,15 @@ class CodeRunner:
             'except BaseException:\n'
             '    pass\n', encoding='utf-8')
         recorded = []
+        argv, workspace = [*prefix, script], getattr(self, '_run_workspace', None)
+        if workspace is not None:
+            # Codex P2 on #1848: a check session writes under the same per-file limit and size watch as the run.
+            argv = [self._run_python, '-I', '-S', '-c', LIMIT_LAUNCHER, str(workspace.file_limit()), *argv]
         try:
-            self._session(node, runtime, workdir, [*prefix, script], policy, roots,
+            self._session(node, runtime, workdir, argv, policy, roots,
                           max(1, min(CHECK_SESSION_SECONDS, int(seconds))), [], 'check',
-                          masked=masked, plain=plain, recorded=recorded, sandbox=getattr(self, '_run_sandbox', None))
+                          masked=masked, plain=plain, recorded=recorded, sandbox=getattr(self, '_run_sandbox', None),
+                          watch=workspace.watch if workspace is not None else None)
         except CodeRunError as exc:
             if exc.code == 'code_run_interrupted':
                 raise

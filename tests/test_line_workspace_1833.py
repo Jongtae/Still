@@ -507,8 +507,26 @@ class Secrets(_Case):
         renewed = workspace.sealed({'set-a': '9999'})
         self.assertEqual(sorted(os.listdir(Path(renewed).parent)),
                          ['example-set@aaaa', f'{first}@{"f" * 16}', 'set-a@9999'])
+        # The size a run and the owner are told counts the sealed folders too.
+        told = lw.read_part(self.store, self.line)['workspace']
+        self.assertEqual(told['bytes'], lw.Workspace(self.store, self.line).start().before_bytes)
+        self.assertGreaterEqual(told['bytes'], 100)
         lw.remove(self.store, self.line)
         self.assertFalse(Path(workspace.sealed_root).exists())
+
+    def test_library_check_sessions_keep_the_workspace_limits(self):
+        # Codex P2 on #1848: a proposed library's checks write under the same per-file limit and size watch.
+        process = Process()
+        run = self.runner(Popen(process))
+        run._run_workspace, run._run_python = lw.Workspace(self.store, self.line).start(), '/usr/bin/python3'
+        run._run_sandbox = run._run_workspace.sandbox()
+        with mock.patch.object(CodeRunner, '_session', wraps=run._session) as session:
+            run._check_call('lib_x', 'f', {}, tempfile.mkdtemp(), ('/usr/bin/node', self.root, ['py', '-I'], {}, [], [], {}),
+                            '0_0', 10)
+        argv, kwargs = session.call_args.args[3], session.call_args.kwargs
+        self.assertEqual(argv[4:6], [code_run.LIMIT_LAUNCHER, str(run._run_workspace.file_limit())])
+        self.assertIsNotNone(kwargs['watch'])
+        self.assertEqual(kwargs['sandbox'], run._run_sandbox)
 
     def test_a_run_without_secrets_is_not_scanned(self):
         process = Process(act=lambda config: Path(workspace_of(config), 'note.txt').write_text(SECRET))
