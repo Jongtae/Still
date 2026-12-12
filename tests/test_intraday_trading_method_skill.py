@@ -18,7 +18,7 @@ from pathlib import Path
 from personal_agent.agent_runtime import Capabilities, ToolError
 from personal_agent.plugins import PluginRegistry
 from personal_agent.quickstart_store import QuickStore
-from personal_agent.skills import SkillLibrary, inspect_skill, parse_frontmatter, reference_skills, usage_header
+from personal_agent.skills import MAX_BODY_BYTES, SkillLibrary, inspect_skill, parse_frontmatter, reference_skills, usage_header
 from test_agency_loop import CFG
 from test_no_scenario_code import CATEGORY_TOKENS, SITE_TOKENS
 from test_skill_shop import COMMIT, REPO, archive
@@ -49,7 +49,7 @@ class IntradayMethodContent(unittest.TestCase):
         self.assertEqual((record['status'], record['licence']), (['supported_as_is'], 'AGPL-3.0-only'))
         self.assertEqual(sorted(record['files']), ['SKILL.md', GATE], 'text only: no scripts Still would refuse')
         frontmatter, _body = parse_frontmatter(self.text)
-        self.assertEqual(frontmatter['metadata']['version'], '11')
+        self.assertEqual(frontmatter['metadata']['version'], '12')
         listed = {row['name']: row for row in reference_skills()}
         # #1291: pinned to one exact commit and its content digest.
         self.assertRegex(listed[NAME]['address'], rf'^github\.com/{REPO}/tree/[0-9a-f]{{40}}/skills/{NAME}$')
@@ -97,6 +97,23 @@ class IntradayMethodContent(unittest.TestCase):
             self.assertIn(phrase, part)
         self.assertIn("read it from the owner's words", self.text)
         self.assertIn('unless the owner says to hold past it', self.text)
+
+    def test_inside_an_exploration_budget_filters_set_the_size(self):
+        # #1834 (v12): a live entry gate of 4-5 conditions left a line in cash for most decisions; a portfolio
+        # method's exploration budget scales size instead, while the owner's limits and hard stops stay.
+        part = self.text.split('**Inside an exploration budget, filters set the size.**', 1)[1].split('## 2.', 1)[0]
+        for phrase in ('`portfolio-stewardship-method`', 'halves its size, down to the smallest lot', 'instead of standing aside',
+                       "Only the owner's limits and caps, stale data, the spent budget",
+                       'a cost of half the expected move or more stop a bet', 'Record every bet (section 11)'):
+            self.assertIn(phrase, part)
+        # Relative volume chooses candidates only, and cost is compared with the move, not the nearest resistance.
+        self.assertIn('never add a volume multiple as an entry condition', self.text)
+        self.assertIn('never with the distance to the nearest resistance', self.text)
+        gate = self.text[self.text.index('## 9. Backtest gate'):self.text.index('## 10.')]
+        self.assertIn('0 and 1 of 84 rules on two pairs over 248 sessions; local deterministic', gate)
+        # The body stays inside the loader's limit, so a full load is never cut (skills.MAX_BODY_BYTES).
+        _frontmatter, body = parse_frontmatter(self.text)
+        self.assertLessEqual(len(body.encode()), MAX_BODY_BYTES)
 
     def test_exits_are_set_where_they_can_fill_in_the_session_left(self):
         # #1682: a take profit was placed mechanically in a thin after-market session with no fill basis.
