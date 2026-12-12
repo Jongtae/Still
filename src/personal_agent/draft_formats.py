@@ -116,7 +116,7 @@ class LedgerRead(BaseModel):
     params: dict[Annotated[str, Field(pattern=LEDGER_PARAM)], Annotated[str, Field(max_length=200)]] = Field(
         default_factory=dict, max_length=MAX_LEDGER_PARAMS,
         description='query parameters the GET must carry with exactly these values; "{{ENV}}" stands for a value of '
-                    'this set by its code_run name')
+                    'this set (one whose use is in_code) by its code_run name')
     values: dict[Literal[LEDGER_VALUES], Annotated[str, BeforeValidator(_json_path)]] = Field(
         min_length=1, description='JSONPath ($, .name, [n], [*]) of each figure in the response; executions counts '
                                   'the records its path reaches')
@@ -162,7 +162,10 @@ class CodeValues(BaseModel):
             if host not in hosts:
                 raise ValueError(f'reads[{index}]: 호스트 {host}가 이 묶음의 hosts에 없습니다.')
         self.reads = sorted(set(self.reads))
-        named, envs = set(), {f'{{{{{api_requests.env_name(getattr(self, "name", "") or "", field)}}}}}' for field in names}
+        # #1843: a fixed parameter's ``{{ENV}}`` names an ``in_code`` value, the only kind a run's query carries
+        # as the value itself (a masked value is a placeholder there, which would never match).
+        named, envs = set(), {f'{{{{{api_requests.env_name(getattr(self, "name", "") or "", item.name)}}}}}'
+                              for item in self.fields if item.use == 'in_code'}
         for index, read in enumerate(self.ledger_reads):
             if read.host not in hosts:
                 raise ValueError(f'ledger_reads[{index}]: 호스트 {read.host}가 이 묶음의 hosts에 없습니다.')
@@ -171,7 +174,7 @@ class CodeValues(BaseModel):
             named |= set(read.values)
             for key, value in read.params.items():
                 if '{{' in value and getattr(self, 'name', None) and value not in envs:
-                    raise ValueError(f'ledger_reads[{index}].params.{key}: {{{{ENV}}}}는 이 묶음의 값 이름이어야 합니다.')
+                    raise ValueError(f'ledger_reads[{index}].params.{key}: {{{{ENV}}}}는 이 묶음의 in_code 값 이름이어야 합니다.')
         return self
 
     @model_validator(mode='after')

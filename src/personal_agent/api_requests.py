@@ -284,6 +284,10 @@ def code_set(value, hosts):
     return out
 
 
+#: #1843: a masked value's placeholder as a code run sees it (``{{ENV}}``).
+PLACEHOLDER = re.compile(r'\{\{[A-Za-z0-9_]+\}\}')
+
+
 def env_name(set_name, field):
     """The environment variable a code run sees for one value of one secret set (#1380)."""
     return re.sub(r'[^A-Z0-9]', '_', set_name.upper()) + '_' + field
@@ -352,7 +356,7 @@ def dispatch_slot_matches(slot, receipt):
 
 def save_slot(store, name, hosts, secret, *, header='Authorization', scheme='Bearer', subject_field=None,
               subject_value=None, max_age_seconds=None, note='', money=None, encrypted=False,
-              _verify=None, _publish=None, oauth=None, code=None):
+              _verify=None, _publish=None, oauth=None, code=None, _expected=None):
     """Register or replace one slot; returns its owner-readable summary (no secret).
 
     Host-only hooks let the contextual input path check a staged credential and
@@ -360,6 +364,9 @@ def save_slot(store, name, hosts, secret, *, header='Authorization', scheme='Bea
     is a tool parameter. Verification publishes no slot and returns no payload.
     ``code`` (#1380) makes the slot a code-run secret set: ``{'fields', 'reads'}``
     with ``secret`` an encrypted ``{FIELD: value}`` mapping of exactly those fields.
+    ``_expected`` (#1843, host-only) is the exact stored row a caller read kept values from: the
+    metadata transaction publishes only while that row is still the stored one, so a set removed
+    or re-saved in between is never brought back with the earlier values.
     """
     if not isinstance(name, str) or not NAME.match(name) or len(name) > 40:
         raise ApiError('슬롯 이름은 소문자·숫자·하이픈 40자 이하입니다.', 'api_slot_invalid')
@@ -402,6 +409,11 @@ def save_slot(store, name, hosts, secret, *, header='Authorization', scheme='Bea
     if name not in rows and len(rows) >= MAX_SLOTS:
         raise ApiError(f'슬롯은 {MAX_SLOTS}개까지입니다.', 'api_slot_invalid')
     previous = rows.get(name) if isinstance(rows.get(name), dict) else {}
+    if _expected is not None:
+        if not encrypted or not isinstance(_expected, dict) or not _expected.get('credential_ref'):
+            raise ApiError('API 연결이 그사이 바뀌어 저장하지 않았습니다.', 'api_slot_changed')
+        # The compare-and-swap below then holds the stored row to the one the kept values came from.
+        previous = _expected
     if not isinstance(encrypted, bool) or previous.get('credential_ref') and not encrypted:
         raise ApiError('암호화된 API 인증 정보는 비밀 입력 경로로만 바꿀 수 있습니다.', 'api_slot_invalid')
     if (_verify is not None or _publish is not None) and not encrypted:
@@ -1648,7 +1660,12 @@ class ApiRequests:
         #1446 sent it to reconcile a claim (``code_status_read``); #1831 sends it for a line's ledger.  The
         sandbox shows Still each request, never its response, so only this copy is a response Still itself
         received.  ``required_query`` (#1831) is the owner-reviewed fixed parameters the URL must carry, where
-        ``{{ENV}}`` stands for one of the set's values; a URL without them is not sent.
+        ``{{ENV}}`` stands for one of the set's ``in_code`` values; a URL without them is not sent.
+
+        #1843: a ledger copy (``required_query`` given) measures only the set's own pinned account.  The run's
+        query must be exactly those parameters (any other parameter refuses the copy) and Still sends exactly
+        them; only this set's masked values are filled, and a header that carries another set's placeholder or
+        value refuses the copy.  A status read (#1446) is unchanged.
         """
         from . import intranet
         from .api_credentials import ApiCredentials
@@ -1675,19 +1692,33 @@ class ApiRequests:
             values.update({f"{each['name']}:{key}": value for key, value in found.items()})
             fills.extend(('{{' + env_name(each['name'], item['name']) + '}}', found[item['name']])
                          for item in each['fields'] if item['use'] != 'in_code')
+        others = []
         if required_query is not None:
             own = {'{{' + env_name(slot['name'], item['name']) + '}}': values[f"{slot['name']}:{item['name']}"]
-                   for item in slot['fields']}
-            sent = parse_qsl(parts.query, keep_blank_values=True)
+                   for item in slot['fields'] if item['use'] == 'in_code'}
+            expected = []
             for key, wanted in required_query.items():
-                for placeholder, secret in own.items():
-                    wanted = wanted.replace(placeholder, secret)
-                if [value for name_, value in sent if name_ == key] != [wanted]:
+                if wanted in own:
+                    wanted = own[wanted]
+                elif '{{' in wanted:
                     return None
+                expected.append((key, wanted))
+            # Exactly the pinned parameters, each once: an unpinned one could name another account.
+            if sorted(parse_qsl(parts.query, keep_blank_values=True)) != sorted(expected):
+                return None
+            url = urlunsplit(('https', parts.netloc, parts.path or '/', urlencode(expected), ''))
+            parts = urlsplit(url)
+            placeholders = {'{{' + env_name(slot['name'], item['name']) + '}}' for item in slot['fields']}
+            fills = [(placeholder, secret) for placeholder, secret in fills if placeholder in placeholders]
+            others = [value for key, value in values.items() if not key.startswith(slot['name'] + ':')
+                      and isinstance(value, str) and len(value) >= _min_redacted_chars()]
         filled = {}
         for header, value in headers:
             for placeholder, secret in fills:
                 value = value.replace(placeholder, secret)
+            if required_query is not None and (PLACEHOLDER.search(value) or any(other in value for other in others)):
+                # #1843: a header that names another set's value would measure another account.
+                return None
             filled[header] = value
         checked = intranet_addresses(self.store, url, self.resolver)
         if checked is None:

@@ -7,6 +7,7 @@ transport, and the clock is fixed.  No live call is made.  No service is named: 
 """
 import json
 import re
+import time
 import uuid
 from datetime import timezone
 from decimal import Decimal
@@ -161,7 +162,70 @@ def test_a_read_off_its_fixed_parameters_or_outside_a_line_is_not_sent(book):
     assert remote.sent == []
 
 
-def test_no_new_destination_secret_or_approval_path_is_used(book):
+def test_an_unpinned_query_parameter_refuses_the_copy_and_still_sends_exactly_the_pinned_query(book):
+    # #1843: an extra, repeated or missing parameter could name another account or sub-account.
+    store, _, _, remote = book
+    for query in (f'acct={ACCOUNT}&view=summary&sub=02', f'acct={ACCOUNT}&acct=99990000-01&view=summary',
+                  f'acct={ACCOUNT}', f'acct={ACCOUNT}&view=summary&view=detail'):
+        allowed, output = run(store, line_work(store), [{**BALANCE, 'query': query}])
+        assert allowed == [True], query
+        assert (output['ledger_reads_recorded'], output['ledger_reads_unrecorded']) == (0, 1), query
+    assert remote.sent == [] and recorded(store) == []
+    # The pinned parameters in another order are the same read; Still sends exactly the spec's query.
+    _allowed, output = run(store, line_work(store), [{**BALANCE, 'query': f'view=summary&acct={ACCOUNT}'}])
+    assert output['ledger_reads_recorded'] == 1
+    assert [entry[1] for entry in remote.sent] == [f'https://{HOST}/balance?acct={ACCOUNT}&view=summary']
+
+
+OTHER_KEY = 'fixture-other-key-9876543210'
+OTHER_ACCOUNT = '77770000-09'
+
+
+def test_only_this_sets_values_are_filled_and_another_sets_in_a_header_refuse_the_copy(book):
+    # #1843: another set named by the same run on the same host could switch the measured account.
+    store, _, _, remote = book
+    save_slot(store, 'other', [HOST], {'KEY': OTHER_KEY, 'ACCOUNT': OTHER_ACCOUNT}, money=True, encrypted=True,
+              code={'fields': [{'name': 'KEY', 'use': 'header_or_body'}, {'name': 'ACCOUNT', 'use': 'in_code'}],
+                    'reads': []})
+    for header in (['authorization', 'Bearer {{OTHER_KEY}}'], ['x-account', OTHER_ACCOUNT],
+                   ['x-unknown', '{{NOT_A_SET_VALUE}}']):
+        request = {**BALANCE, 'headers': [BALANCE['headers'][1], header]}
+        _allowed, output = run(store, line_work(store), [request], secrets='book,other')
+        assert (output['ledger_reads_recorded'], output['ledger_reads_unrecorded']) == (0, 1), header
+    assert remote.sent == []
+    _allowed, output = run(store, line_work(store), [BALANCE], secrets='book,other')
+    assert output['ledger_reads_recorded'] == 1
+    [(_method, _url, headers, _body)] = remote.sent
+    assert headers == {'authorization': f'Bearer {KEY}', 'x-session': 'run-token-abc'}
+
+
+def test_a_failed_ledger_read_leaves_the_runs_result_and_counts_as_unrecorded(book, monkeypatch):
+    # #1843 (C8): the run's effects already happened; a locked database or an unexpected error in Still's own
+    # ledger read must not turn it into a failed run that invites a retry.
+    import sqlite3
+    store, _, _, remote = book
+
+    def locked(*_args, **_kwargs):
+        raise sqlite3.OperationalError('database is locked')
+
+    def unexpected(*_args, **_kwargs):
+        raise RuntimeError('unexpected')
+
+    plain = run(store, line_work(store), [BALANCE], result={'stdout': 'order sent'})[1]
+    monkeypatch.setattr(ll.LineLedger, 'record', locked)
+    allowed, output = run(store, line_work(store), [BALANCE], result={'stdout': 'order sent'})
+    assert allowed == [True]
+    assert (output['ledger_reads_recorded'], output['ledger_reads_unrecorded']) == (0, 1)
+    same = {key: value for key, value in output.items() if not key.startswith('ledger_reads')}
+    assert same == {key: value for key, value in plain.items() if not key.startswith('ledger_reads')}
+    monkeypatch.setattr(api_requests.ApiRequests, 'code_own_read', unexpected)
+    _allowed, output = run(store, line_work(store), [BALANCE], result={'stdout': 'order sent'})
+    assert (output['ledger_reads_recorded'], output['ledger_reads_unrecorded']) == (0, 1)
+    assert {key: value for key, value in output.items() if not key.startswith('ledger_reads')} == same
+    assert len(recorded(store)) == 1
+
+
+def test_no_new_destination_secret_or_approval_path_is_used(book, monkeypatch):
     store, _, _, remote = book
     work = line_work(store)
     other_path = {**BALANCE, 'path': '/orders'}
@@ -176,15 +240,30 @@ def test_no_new_destination_secret_or_approval_path_is_used(book):
     with store.db() as db:
         dumped = json.dumps([dict(row) for row in db.execute('SELECT * FROM line_ledger_reads')])
     assert KEY not in dumped and ACCOUNT not in dumped
-    # The ledger code adds no transport, credential or approval of its own.
-    for name in ('line_ledger.py', 'line_ledger_service.py'):
-        code = [line for line in (ROOT / 'src/personal_agent' / name).read_text().splitlines()
-                if line.strip() and not line.strip().startswith('#')]
-        imports = [line for line in code if re.match(r'\s*(from|import) ', line)]
-        assert not any(re.search(r'urllib|http|socket|api_credentials|approval|self_set_writes|owner_roots', line)
-                       for line in imports), name
-        assert not any(re.search(r'transport\(|ApiCredentials\(|set_allowance\(|\.secret\(|\.call\(', line)
-                       for line in code), name
+    # #1843: the ledger's own reads, settlement and reports send nothing, open no credential and change no
+    # connection or approval: every network and credential path fails the test if it is reached.
+    def refused(*_args, **_kwargs):
+        pytest.fail('the ledger reached a network or credential path')
+
+    from personal_agent.api_credentials import ApiCredentials
+    for target in ('personal_agent.api_requests.pinned_http_request', 'personal_agent.api_requests.http_request',
+                   'personal_agent.local_tools._bounded_system_resolver'):
+        monkeypatch.setattr(target, refused)
+    for method in ('resolve', 'read', 'stage'):
+        monkeypatch.setattr(ApiCredentials, method, refused)
+    connections = store.config(api_requests.SLOTS_KEY, {})
+    clock = Clock(time.time() + 2 * DAY)
+    ledger = ll.LineLedger(store, clock)
+    assert ledger.settle('line-a', UTC_CUT) >= 1
+    assert ledger.settle('line-a', UTC_CUT) == 0
+    assert set(ledger.losses('line-a', UTC_CUT)) == {'book'}
+    with store.db() as db:
+        assert ledger.summary(ledger.reads('line-a', db))['closing_value'] == '1012345.50'
+        assert ledger.days('line-a', db)
+    assert store.config(api_requests.SLOTS_KEY, {}) == connections
+    with store.db() as db:
+        tools = {row[0] for row in db.execute('SELECT DISTINCT tool FROM tool_events')}
+    assert not tools & {'api_dispatch', 'approval_requested', 'payment_approval'}
 
 
 # -- settlement --------------------------------------------------------------------------------------------------
@@ -279,11 +358,13 @@ def test_progress_is_numeric_only_where_the_terms_state_one_percentage():
 # -- the read spec is owner-reviewed data ---------------------------------------------------------------------------
 
 def test_the_read_spec_is_validated_against_the_sets_hosts_and_fields():
-    base = {'name': 'book', 'hosts': [HOST], 'fields': ['KEY', 'ACCOUNT']}
+    base = {'name': 'book', 'hosts': [HOST], 'fields': ['KEY', {'name': 'ACCOUNT', 'use': 'in_code'}]}
     assert validate(CodeSetDraft, {**base, 'ledger_reads': [READ]}).ledger_reads[0].values['executions'] == '$.fills[*]'
     for bad in ({**READ, 'host': 'elsewhere.example'}, {**READ, 'values': {'total_value': 'summary.total'}},
                 {**READ, 'values': {'balance_of_xyz': '$.a'}}, {**READ, 'params': {'acct': '{{OTHER_ACCOUNT}}'}},
-                {**READ, 'path': '/balance?acct=1'}, {**READ, 'values': {}}):
+                {**READ, 'path': '/balance?acct=1'}, {**READ, 'values': {}},
+                # #1843: a masked value is a placeholder in the run's query, so naming one could never match.
+                {**READ, 'params': {'acct': '{{BOOK_KEY}}'}}, {**READ, 'params': {'acct': 'x{{BOOK_ACCOUNT}}'}}):
         with pytest.raises(FormatError):
             validate(CodeSetDraft, {**base, 'ledger_reads': [bad]})
     with pytest.raises(FormatError):
@@ -332,6 +413,56 @@ class OwnerPath(PhoneInputServiceCase):
         self.assertEqual(after['revision'], before['revision'] + 1)
         self.assertNotIn('ledger_reads', json.dumps(api_requests.describe(before)))
         self.assertIn('ledger_reads', api_requests.describe(after))
+
+    def _confirm_racing(self, during):
+        """Confirm a ledger-read draft while ``during`` changes the set right after its stored values were read."""
+        from unittest import mock
+        from personal_agent.api_credentials import ApiCredentials
+        self._saved()
+        draft = self.service.settings_tools(self.job)('settings_change', {
+            'category': 'api_connections', 'setting': 'connect',
+            'value': json.dumps({**CODE_SET, 'ledger_reads': [self.LEDGER]}), 'continue_work': 'yes'})
+        row = self.settings._drafts()[draft['draft_id']]
+        with self.store.db() as db:
+            db.execute("UPDATE jobs SET status='partial' WHERE id=?", (self.job['id'],))
+        real, raced = ApiCredentials.read, []
+
+        def read(credentials, name, slot):
+            values = real(credentials, name, slot)
+            if not raced:
+                raced.append(True)
+                during()
+            return values
+
+        with mock.patch.object(ApiCredentials, 'read', read):
+            try:
+                result = self.settings.confirm(self.service.settings_owner(self.job), self.job['channel'],
+                                               draft['draft_id'], row['digest'])
+            except Exception as exc:  # the refusal may surface as the confirmation's error
+                result = {'state': 'refused', 'error': str(exc)}
+        self.assertEqual(raced, [True])
+        self.assertNotEqual(result.get('state'), 'applied')
+        self.assertIn(msg('api_input.connection_changed'), json.dumps(result, ensure_ascii=False))
+        return result
+
+    def test_a_set_removed_while_its_ledger_read_is_applied_is_not_resurrected(self):
+        # #1843: the old values must not come back under the confirmed metadata.
+        self._confirm_racing(lambda: api_requests.remove_slot(self.store, CODE_SET['name']))
+        self.assertNotIn(CODE_SET['name'], slots(self.store))
+        self.assertNotIn(CODE_SET['name'], self.store.config(api_requests.SLOTS_KEY, {}))
+
+    def test_rotated_keys_saved_meanwhile_are_kept_and_the_old_values_do_not_come_back(self):
+        rotated = {**VALUES, 'APP_KEY': 'key-value-rotated-9', 'APP_SECRET': 'secret-value-rotated-8'}
+
+        def rotate():
+            api_requests.save_slot(self.store, CODE_SET['name'], CODE_SET['hosts'], dict(rotated),
+                                   note=CODE_SET['note'], money=True, encrypted=True,
+                                   code={'fields': CODE_SET['fields'], 'reads': CODE_SET['reads']})
+
+        self._confirm_racing(rotate)
+        after = slots(self.store)[CODE_SET['name']]
+        self.assertNotIn('ledger_reads', after)
+        self.assertEqual(ApiCredentialsRead(self.store, after), rotated)
 
     def test_no_other_writer_sets_a_ledger_read(self):
         # The set row is normalized in ``code_set`` (inside ``save_slot``) and saved only from the confirmed draft.

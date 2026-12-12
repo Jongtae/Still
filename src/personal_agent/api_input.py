@@ -111,12 +111,35 @@ def kept_fields(store, data):
     return frozenset(stored)
 
 
-def before(store, text):
-    name = json.loads(text)['name']
-    row = store.config(api_requests.SLOTS_KEY, {}).get(name)
+def row_digest(row):
     if isinstance(row, dict):
         row = {key: item for key, item in row.items() if key != 'token_cache'}
     return hashlib.sha256(json.dumps(row, sort_keys=True).encode()).hexdigest()
+
+
+def before(store, text):
+    name = json.loads(text)['name']
+    return row_digest(store.config(api_requests.SLOTS_KEY, {}).get(name))
+
+
+def kept_values(store, name, slot, expected_before):
+    """``(values, row)``: a code-run set's stored values and the exact stored row they belong to (#1843).
+
+    The row must still be the one the owner's draft was made against (``expected_before``) and the one ``slot``
+    was read from; ``save_slot(_expected=row)`` then publishes only while it is still stored, in the same
+    transaction as the receipt, so a set removed or re-saved meanwhile is refused, never resurrected.
+    """
+    from .api_credentials import ApiCredentials
+    row = store.config(api_requests.SLOTS_KEY, {}).get(name)
+    if (not isinstance(row, dict) or not isinstance(slot, dict) or not row.get('credential_ref')
+            or row.get('credential_ref') != slot.get('credential_ref') or row.get('revision') != slot.get('revision')
+            or row_digest(row) != expected_before):
+        raise ValueError(msg('api_input.connection_changed'))
+    try:
+        values = ApiCredentials(store).read(name, slot)
+    except ValueError:
+        raise ValueError(msg('api_input.connection_changed')) from None
+    return values, row
 
 
 def guard(service, draft):
@@ -159,7 +182,7 @@ def reads_update(service, draft):
     data = json.loads(draft['after'])
     if not code_draft(data):
         return False
-    current(service, draft)
+    confirmed = current(service, draft)
     slot = api_requests.slots(service.store).get(data['name'])
     if (not isinstance(slot, dict) or slot.get('kind') != api_requests.CODE_KIND
             or sorted(slot['hosts']) != sorted(data['hosts']) or bool(slot.get('money')) != bool(data['money'])
@@ -168,11 +191,11 @@ def reads_update(service, draft):
             == (sorted(data['reads']), data.get('ledger_reads') or [])):
         return False
     orchestrator = service.settings_orchestrator
-    from .api_credentials import ApiCredentials
     # #1831: the stored values are sealed to the set's exact metadata (``fingerprint``), reads included, so the
     # set is saved again with the same values under the new metadata, as an add-only redraft is (#1566); writing
-    # the reads into the row alone left the values unreadable.
-    values = ApiCredentials(service.store).read(data['name'], slot)
+    # the reads into the row alone left the values unreadable.  #1843: only while the stored row is still the one
+    # the owner confirmed against, checked again inside the publishing transaction (``_expected``).
+    values, row = kept_values(service.store, data['name'], slot, confirmed['before'])
 
     def publish(db, candidate):
         found = db.execute("SELECT value FROM config WHERE key='settings_change_drafts'").fetchone()
@@ -187,7 +210,7 @@ def reads_update(service, draft):
 
     try:
         api_requests.save_slot(service.store, data['name'], data['hosts'], values, note=data['note'],
-                               money=data['money'], encrypted=True, _publish=publish,
+                               money=data['money'], encrypted=True, _publish=publish, _expected=row,
                                code={'fields': data['fields'], 'reads': data['reads'],
                                      'ledger_reads': data.get('ledger_reads') or []})
     except ApiError as exc:
@@ -391,14 +414,15 @@ def submit(service, session, body):
             # #1380: no probe can know the API's shape; the stored values are the readiness,
             # and the original Work's own code run shows whether they work.
             observed['stored'] = True
-            values = dict(body)
+            values, expected = dict(body), None
             if kept:
-                # current() above proved the stored set unchanged since the draft.
-                from .api_credentials import ApiCredentials
-                stored = ApiCredentials(service.store).read(data['name'], api_requests.slots(service.store)[data['name']])
+                # current() above proved the stored set unchanged since the draft; #1843: the kept values are
+                # published only while their exact row is still stored, in the same transaction.
+                stored, expected = kept_values(service.store, data['name'],
+                                               api_requests.slots(service.store).get(data['name']), row['before'])
                 values.update({name: stored[name] for name in kept})
             api_requests.save_slot(service.store, data['name'], data['hosts'], values,
-                note=data['note'], money=data['money'], encrypted=True, _publish=publish,
+                note=data['note'], money=data['money'], encrypted=True, _publish=publish, _expected=expected,
                 code={'fields': data['fields'], 'reads': data['reads'], 'ledger_reads': data.get('ledger_reads') or []})
             response = msg('api_input.values_saved')
         else:
