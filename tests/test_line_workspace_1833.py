@@ -415,7 +415,7 @@ class Secrets(_Case):
         with mock.patch.object(CodeRunner, 'secret_sets', return_value=([], {'EXAMPLE_SET_ACCOUNT': SECRET}, {})):
             run.run({'code': 'print(1)', 'secrets': 'example-set'})
         config = process.config
-        sealed = str(self.files().parent / lw.SEALED / 'example-set')
+        sealed = str(self.files().parent / lw.SEALED / 'example-set' / 'unbound')
         self.assertEqual(config['allowWrite'], [sealed])
         self.assertIn(str(self.files()), config['allowRead'])          # shared files: read-only
         self.assertEqual(config['env']['EXAMPLE_SET_SEALED_DIR'], sealed)
@@ -433,12 +433,37 @@ class Secrets(_Case):
             self.runner(Popen(masked)).run({'code': 'print(1)', 'secrets': 'example-set'})
         self.assertEqual(masked.config['allowWrite'], [str(self.files())])
 
+    def test_the_sealed_folder_is_bound_to_the_sets_exact_authority(self):
+        from personal_agent import api_requests
+        from personal_agent.api_credentials import fingerprint
+        from personal_agent.browser_jar import MemoryKey
+        from test_code_run_secrets import CODE_SET, VALUES
+        self.store.api_slot_key = MemoryKey()
+
+        def save(money):
+            api_requests.save_slot(self.store, CODE_SET['name'], CODE_SET['hosts'], dict(VALUES), note=CODE_SET['note'],
+                                   money=money, encrypted=True, code={'fields': CODE_SET['fields'], 'reads': CODE_SET['reads']})
+            return fingerprint(CODE_SET['name'], api_requests.slots(self.store)[CODE_SET['name']])[:16]
+        first = save(False)
+        run = CodeRunner(self.store, 'w')
+        run.secret_sets([CODE_SET['name']], [])
+        self.assertEqual(run._in_code_sets, {CODE_SET['name']: first})
+        second = save(True)   # re-registered with other authority
+        run.secret_sets([CODE_SET['name']], [])
+        self.assertEqual(run._in_code_sets, {CODE_SET['name']: second})
+        self.assertNotEqual(first, second)
+
     def test_sealed_folders_count_to_the_cap_and_go_with_the_line(self):
         workspace = lw.Workspace(self.store, self.line)
-        Path(workspace.sealed('example-set'), 'account.json').write_text('x' * 100)
+        Path(workspace.sealed('example-set', 'aaaa'), 'account.json').write_text('x' * 100)
         self.assertEqual(workspace.start().before_bytes, 100)
-        with self.assertRaises(CodeRunError):
-            workspace.sealed('../escape')
+        for name, binding in (('../escape', 'aaaa'), ('example-set', '../x'), ('example-set', '')):
+            with self.assertRaises(CodeRunError):
+                workspace.sealed(name, binding)
+        # Codex P1 on #1848: a set replaced under the same name (a new binding) never sees the earlier folder.
+        renewed = workspace.sealed('example-set', 'bbbb')
+        self.assertEqual(os.listdir(renewed), [])
+        self.assertEqual(os.listdir(Path(renewed).parent), ['bbbb'])
         lw.remove(self.store, self.line)
         self.assertFalse(Path(workspace.sealed_root).exists())
 

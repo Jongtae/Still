@@ -387,11 +387,27 @@ class Workspace:
         sealed_bytes, sealed_entries, _marks = walk(self.sealed_root, limit=limit)
         return used + sealed_bytes, entries + sealed_entries, marks
 
-    def sealed(self, set_name):
-        """The folder only runs holding ``set_name``'s in-code values reach; created on first use."""
-        if not isinstance(set_name, str) or not SET_NAME.match(set_name):
+    def sealed(self, set_name, binding):
+        """The folder only runs holding ``set_name``'s in-code values reach; created on first use.
+
+        ``binding`` (Codex P1 on #1848) is the set's authority fingerprint, as its saved state is bound: a set
+        replaced or re-registered under the same name (other values, other hosts) gets a new folder, and the
+        folders of earlier bindings are erased, so nothing an earlier set's run kept reaches the new set's hosts.
+        """
+        if not isinstance(set_name, str) or not SET_NAME.match(set_name) \
+                or not isinstance(binding, str) or not re.fullmatch(r'[a-z0-9]{1,64}', binding):
             raise _refuse('code_run.workspace_unavailable', 'code_run_workspace_unavailable')
-        path = Path(self.sealed_root) / set_name
+        parent = Path(self.sealed_root) / set_name
+        parent.mkdir(mode=0o700, exist_ok=True)
+        _real_dir(parent)
+        for entry in parent.iterdir():
+            if entry.name != binding:
+                if entry.is_symlink() or not entry.is_dir():
+                    entry.unlink()
+                else:
+                    walk(entry, repair=True)
+                    shutil.rmtree(entry, ignore_errors=True)
+        path = parent / binding
         path.mkdir(mode=0o700, exist_ok=True)
         _real_dir(path)
         return str(path)
@@ -474,7 +490,7 @@ class Workspace:
         holding that set's in-code values (so confined the same way) reaches.  No scan can find every encoding of a
         value (another encoding, an extended attribute, a timestamp), so the boundary is where the run can write.
         """
-        sealed_dirs = {name: self.sealed(name) for name in sorted(set(sealed))}
+        sealed_dirs = {name: self.sealed(name, binding) for name, binding in sorted(dict(sealed).items())}
         read = [self.files, *sealed_dirs.values(), *([str(env_dir)] if env_dir else [])]
         env = {'STILL_WORKSPACE': self.files}
         from .api_requests import env_name
