@@ -95,6 +95,13 @@ class _Case(unittest.TestCase):
             time.sleep(0.02)
         self.fail(f'job {job_id} still running')
 
+    def started(self, process, seconds=5):
+        """Wait until the job's runner has its configuration (the job checks its stop before it starts)."""
+        deadline = time.monotonic() + seconds
+        while process.config is None and time.monotonic() < deadline:
+            time.sleep(0.01)
+        self.assertIsNotNone(process.config)
+
     def events(self):
         with self.store.db() as db:
             return [(row['status'], json.loads(row['detail'])) for row in
@@ -154,6 +161,13 @@ class Reach(_Case):
         second = Process()
         self.runner(Popen(second)).run({'code': 'print(open("x").read())'})
         self.assertEqual(Path(workspace_of(second.config), 'kept.csv').read_text(), 'a,b\n1,2\n')
+
+    def test_code_using_the_workspace_proves_no_condition_check(self):
+        # Codex P2 on #1848: a scheduled check runs without a workspace, so such code cannot pass its preflight.
+        uses = self.runner(Popen(Process())).run({'code': 'import os; print(os.environ["STILL_WORKSPACE"])'})
+        self.assertNotIn('check_proof', uses)
+        plain = self.runner(Popen(Process())).run({'code': 'print(1)'})
+        self.assertIn('check_proof', plain)
 
     def test_another_line_run_gets_its_own_workspace(self):
         mine, theirs = Process(), Process()
@@ -632,6 +646,7 @@ class Background(_Case):
     def test_the_owner_cancels_a_job(self):
         process = Process(hang=True)
         job = self.start(Popen(process))['background_job']
+        self.started(process)
         cancelled = lw.Jobs(self.store).cancel(self.line, job['id'], reason='owner', work_id='owner-work')
         self.assertEqual(cancelled['state'], 'cancelling')
         row = self.wait(job['id'])
@@ -644,6 +659,7 @@ class Background(_Case):
     def test_the_lines_stop_cancels_its_job(self):
         process = Process(hang=True)
         job = self.start(Popen(process))['background_job']
+        self.started(process)
         self.lines.write(self.line, 'work-0', None, 'stopped', lambda brief: {**brief, 'state': el.STATE_STOPPED})
         row = self.wait(job['id'])
         self.assertEqual((row['state'], row['reason']), (lw.CANCELLED, 'line-stopped'))
@@ -675,8 +691,10 @@ class Background(_Case):
         self.assertIn(first['id'], str(caught.exception))
 
     def test_a_restart_marks_a_running_job_interrupted_and_never_starts_it_again(self):
-        popen = Popen(Process(hang=True))
+        process = Process(hang=True)
+        popen = Popen(process)
         job = self.start(popen)['background_job']
+        self.started(process)
         with mock.patch.object(lw, 'PROCESS', 'a-later-still-process'):
             # The same Work, retried after the restart with the same arguments, gets the same job back.
             again = self.start(popen)['background_job']
@@ -717,6 +735,7 @@ class ForgetAndDelete(_Case):
     def test_forget_cancels_jobs_keeps_files_for_undo_and_delete_erases_them(self):
         process = Process(hang=True, act=lambda config: Path(workspace_of(config), 'data.csv').write_text('1'))
         job = self.runner(Popen(process)).run({'code': 'print(1)', 'background': True})['background_job']
+        self.started(process)
         forget = OwnerForget(self.store)
         receipt = forget.forget('local-owner', 'line:' + self.line)
         row = self.wait(job['id'])

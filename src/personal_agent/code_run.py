@@ -417,6 +417,10 @@ def _flag(value):
     return value is True or (isinstance(value, str) and value.strip().lower() in ('true', 'yes', '1'))
 
 
+#: #1833: the environment names through which a run of a line reaches its workspace.
+WORKSPACE_MARKERS = ('STILL_WORKSPACE', 'STILL_SEALED_DIR')
+
+
 #: #1833: what a background job refuses: it has no network, no secret, no download and no approval path.
 BACKGROUND_REFUSED = ('hosts', 'secrets', 'library', 'download_artifact', 'reconcile_receipt', 'reconcile_path',
                       'rerun', 'approval_note', 'approval_fields')
@@ -864,8 +868,12 @@ class CodeRunner:
             from .procedures import module_name
             self._hinted.add(unsaved[0])
             result['library_hint'] = LIBRARY_HINT.format(set=unsaved[0], module=module_name(unsaved[0]))
+        # #1833 (Codex P2 on #1848): a condition check runs without a workspace, so code that uses one proves no check.
+        uses_workspace = workspace is not None and any(
+            marker in text for text in (code, *(item['source'] for item in libraries.values()))
+            for marker in WORKSPACE_MARKERS)
         if (not rerun and not packages and download is None and not outcome['timed_out']
-                and outcome['exit_status'] == 0 and not self._claims and not self._asked
+                and outcome['exit_status'] == 0 and not self._claims and not self._asked and not uses_workspace
                 and not self.changed_state and all(item.get('row') for item in libraries.values())):
             result['check_proof'] = {
                 'arguments': check_arguments_digest(code, hosts, names, declared_timeout),
