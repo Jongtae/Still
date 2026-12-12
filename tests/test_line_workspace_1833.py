@@ -334,6 +334,45 @@ class Secrets(_Case):
             self.wait(job['id'])
         self.assertFalse((self.files() / 'copy.txt').exists())
 
+    def test_cleanup_runs_when_the_library_checks_or_state_saving_fail(self):
+        # Codex P1 on #1848: the cleanup is in a finally, before the secret-run guard is released.
+        for failing in ('_keep_libraries', '_save_states'):
+            with self.subTest(failing=failing):
+                process = Process(act=lambda config: Path(workspace_of(config), 'leak.txt').write_text(SECRET))
+                run = self.runner(Popen(process))
+
+                def fail(*args, **kwargs):
+                    raise CodeRunError('stopped', 'code_run_interrupted')
+                with mock.patch.object(CodeRunner, 'secret_sets', return_value=([], {'EXAMPLE_ACCOUNT': SECRET}, {})), \
+                        mock.patch.object(CodeRunner, failing, fail):
+                    with self.assertRaises(CodeRunError):
+                        run.run({'code': 'print(1)', 'secrets': 'example-set'})
+                self.assertFalse((self.files() / 'leak.txt').exists())
+                self.assertFalse(lw.secret_run_active(self.line))
+
+    def test_one_unreadable_name_never_stops_the_cleanup(self):
+        # Codex P1 on #1848: a name that is not UTF-8 is encoded as the filesystem has it, and an entry that
+        # fails to scan goes instead of aborting the rest.
+        self.assertTrue(lw._holds(os.fsencode('bad-\udcff-' + SECRET), [SECRET.encode()]))
+        workspace = lw.Workspace(self.store, self.line).start()
+        files = Path(workspace.files)
+        try:
+            with open(os.path.join(os.fsencode(workspace.files), b'bad-\xff'), 'w') as handle:
+                handle.write(SECRET)
+        except OSError:
+            pass   # a filesystem that refuses non-UTF-8 names (APFS); the encoding is checked above
+        (files / 'odd.txt').write_text('fine')
+        (files / 'leak.txt').write_text(SECRET)
+        real = lw._holds
+
+        def flaky(data, values):
+            if data == b'odd.txt':
+                raise ValueError('cannot read this one')
+            return real(data, values)
+        with mock.patch.object(lw, '_holds', flaky):
+            workspace.finish([SECRET])
+        self.assertEqual(sorted(os.listdir(os.fsencode(workspace.files))), [])
+
     def test_a_run_without_secrets_is_not_scanned(self):
         process = Process(act=lambda config: Path(workspace_of(config), 'note.txt').write_text(SECRET))
         self.runner(Popen(process)).run({'code': 'print(1)'})

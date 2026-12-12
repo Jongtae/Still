@@ -216,7 +216,7 @@ def remove_secret_entries(path, rels, values, *, everything=False):
     Read through descriptors that never follow a link; a file is read in chunks that overlap by the longest value.
     ``everything``: the values are not known, so every entry in ``rels`` goes.
     """
-    values = sorted({value.encode() for value in values if isinstance(value, str) and len(value) >= MIN_SECRET_CHARS},
+    values = sorted({value.encode('utf-8', 'surrogateescape') for value in values if isinstance(value, str) and len(value) >= MIN_SECRET_CHARS},
                     key=len, reverse=True)
     if not rels or not (values or everything):
         return []
@@ -232,7 +232,8 @@ def remove_secret_entries(path, rels, values, *, everything=False):
                 continue
             name = parts[-1]
             try:
-                hit = everything or _holds(rel.encode(), values)
+                # Codex P1 on #1848: a name that is not UTF-8 (surrogate escapes) is encoded as the filesystem has it.
+                hit = everything or _holds(os.fsencode(rel), values)
                 info = os.stat(name, dir_fd=parent, follow_symlinks=False)
                 if not hit and stat.S_ISLNK(info.st_mode):
                     hit = _holds(os.fsencode(os.readlink(name, dir_fd=parent)), values)
@@ -254,13 +255,17 @@ def remove_secret_entries(path, rels, values, *, everything=False):
                     removed.append(rel)
             except FileNotFoundError:
                 continue
-            except OSError:
+            except Exception:  # noqa: BLE001 - one entry never stops the rest of the cleanup
                 # Unreadable as a plain file: it cannot be shown to hold nothing, so it goes too.
                 try:
                     os.unlink(name, dir_fd=parent)
                     removed.append(rel)
                 except OSError:
-                    pass
+                    try:
+                        _remove_tree_at(parent, name)
+                        removed.append(rel)
+                    except OSError:
+                        pass
             finally:
                 os.close(parent)
     finally:

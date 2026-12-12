@@ -808,26 +808,28 @@ class CodeRunner:
                 path.chmod(0o400)
                 download_options['download_file'] = str(path)
             try:
-                outcome = self._session(node, runtime, workdir, command, policy, roots, timeout, requests, 'run',
-                                        masked=masked, plain=plain, sandbox=self._run_sandbox,
-                                        watch=workspace.watch if workspace is not None else None, **download_options)
-            except Exception as exc:
-                self.scratch_secrets = self._scratch_values(states)
+                try:
+                    outcome = self._session(node, runtime, workdir, command, policy, roots, timeout, requests, 'run',
+                                            masked=masked, plain=plain, sandbox=self._run_sandbox,
+                                            watch=workspace.watch if workspace is not None else None, **download_options)
+                except Exception as exc:
+                    self.scratch_secrets = self._scratch_values(states)
+                    self._record_claim_requests()
+                    # #1250 review: a run cut off after Still refused a change still reports that refusal.  Its
+                    # state values may not be known, so the records are withheld unless they are.
+                    if self._refused or self._refused_overflow:
+                        exc.refused_effects = self._redacted_refusals(unknown=self.scratch_secrets is None)
+                        self._refused, self._refused_overflow = [], False
+                    raise
+                saved, scratch_secrets = self._save_states(states)
+                self.scratch_secrets = None if self._state_unknown else scratch_secrets
+                kept = self._keep_libraries(libraries, workdir, outcome, (node, runtime, prefix, policy, roots, masked, plain))
+            finally:
+                # Codex P1 on #1848: the workspace is cleaned however the run, its state saving or its library
+                # checks ended, before the secret-run guard is released; unknown state values remove everything
+                # the run changed.
                 if workspace is not None:
-                    self._workspace_finish(workspace, names, in_code, self.scratch_secrets)
-                self._record_claim_requests()
-                # #1250 review: a run cut off after Still refused a change still reports that refusal.  Its
-                # state values may not be known, so the records are withheld unless they are.
-                if self._refused or self._refused_overflow:
-                    exc.refused_effects = self._redacted_refusals(unknown=self.scratch_secrets is None)
-                    self._refused, self._refused_overflow = [], False
-                raise
-            saved, scratch_secrets = self._save_states(states)
-            self.scratch_secrets = None if self._state_unknown else scratch_secrets
-            kept = self._keep_libraries(libraries, workdir, outcome, (node, runtime, prefix, policy, roots, masked, plain))
-            if workspace is not None:
-                workspace_summary = self._workspace_finish(workspace, names, in_code,
-                                                           None if self._state_unknown else scratch_secrets)
+                    workspace_summary = self._workspace_finish(workspace, names, in_code, self.scratch_secrets)
         result = self._result(code, packages, hosts, outcome, requests, names, scratch_secrets=scratch_secrets)
         if workspace_summary is not None:
             result['workspace'] = workspace_summary
@@ -947,7 +949,12 @@ class CodeRunner:
                 pass
         try:
             return workspace.finish(values, everything=bool(names) and scratch is None)
-        except OSError:
+        except Exception:  # noqa: BLE001 - a cleanup that failed for a run holding secrets falls back to removing all it changed
+            if names:
+                try:
+                    return workspace.finish((), everything=True)
+                except Exception:  # noqa: BLE001
+                    pass
             return {'line': workspace.line_id, 'unmeasured': True}
 
     def _background(self, args):
