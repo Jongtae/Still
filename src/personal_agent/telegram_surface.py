@@ -346,7 +346,8 @@ class TelegramSurface(ConversationSurface):
         if kind.startswith(entrusted_lines.NOTICE_TERMS):
             return {'inline_keyboard':[[{'text':msg('button.terms_confirm'),'callback_data':f"p7k:{nid}:confirm"}]]}
         # #1849: a line's reached loss cap asks the owner; its button continues past that one cap for that day only.
-        if kind==prep.LOSS_CAP_NOTICE_KIND:
+        # A notice written while the settlement day could not be measured has nothing to continue: no button.
+        if kind==prep.LOSS_CAP_NOTICE_KIND and not str(notification.get('job_id') or '').endswith(':day:unknown'):
             return {'inline_keyboard':[[{'text':msg('button.cap_continue_today'),'callback_data':f"p7k:{nid}:continue"}]]}
         # #1097: a preparation's self-change receipt carries its undo, as a line's restatement does.
         if kind.startswith(prep.SELF_CHANGE_NOTICE_PREFIX):

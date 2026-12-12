@@ -123,6 +123,8 @@ class LedgerRead(BaseModel):
 
 
 MAX_ORDER_FIELDS = 8
+#: #1849: the most fields one order form may pin.
+MAX_ORDER_PINS = 8
 ORDER_METHODS = ('POST', 'PUT', 'PATCH', 'DELETE')
 
 
@@ -148,6 +150,27 @@ class OrderFields(BaseModel):
     path: str = Field(pattern=LEDGER_PATH, description='exact path, no query')
     price: Annotated[str, BeforeValidator(_concrete_path)] = Field(description='JSONPath of the unit price')
     quantity: Annotated[str, BeforeValidator(_concrete_path)] = Field(description='JSONPath of the quantity')
+    # #1849: fields this order form pins to one exact value in the sent body (JSONPath -> value), so two forms of one
+    # request can be told apart; and whether the owner reviewed this form as one that only reduces exposure (an exit),
+    # which still goes through at a line's reached loss cap.  Data the owner confirms, never a name in code (C16).
+    fixed: dict[Annotated[str, BeforeValidator(_concrete_path)], str | bool | int | float] = Field(
+        default_factory=dict, max_length=MAX_ORDER_PINS,
+        description='JSONPath -> the exact value this form pins in the body sent (for example the field telling '
+                    'two forms of one request apart)')
+    reduces_exposure: bool = Field(
+        default=False, description="true only for a form that can only reduce the line's exposure (an exit); the "
+                                   "owner reviews it; at a reached loss cap such an order still goes through")
+
+    @model_serializer(mode='wrap')
+    def _without_defaults(self, handler):
+        # #1849: a form without pins or the exit mark keeps its #1832 canonical form (and the set's digest).
+        data = handler(self)
+        if isinstance(data, dict):
+            if not data.get('fixed'):
+                data.pop('fixed', None)
+            if not data.get('reduces_exposure'):
+                data.pop('reduces_exposure', None)
+        return data
 
 
 class CodeValues(BaseModel):
@@ -214,11 +237,18 @@ class CodeValues(BaseModel):
         for index, order in enumerate(self.order_fields):
             if order.host not in hosts:
                 raise ValueError(f'order_fields[{index}]: 호스트 {order.host}가 이 묶음의 hosts에 없습니다.')
-            if (order.method, order.host, order.path) in seen:
+            # #1849: one request may have several forms only when each pins fields to values (exactly one form can
+            # then match a sent body); the same pins twice, or an unpinned form beside another, is ambiguous.
+            request = (order.method, order.host, order.path)
+            pins = tuple(sorted((path, json.dumps(value)) for path, value in order.fixed.items()))
+            if (request, pins) in seen or (request, ()) in seen or (seen and not pins and any(
+                    item[0] == request for item in seen)):
                 raise ValueError(f'order_fields[{index}]: 같은 요청에 가격·수량 위치를 두 번 둘 수 없습니다.')
             if order.price == order.quantity:
                 raise ValueError(f'order_fields[{index}]: 가격과 수량은 서로 다른 필드여야 합니다.')
-            seen.add((order.method, order.host, order.path))
+            if {order.price, order.quantity} & set(order.fixed):
+                raise ValueError(f'order_fields[{index}]: 고정 값 필드는 가격·수량과 달라야 합니다.')
+            seen.add((request, pins))
         return self
 
     @model_validator(mode='after')

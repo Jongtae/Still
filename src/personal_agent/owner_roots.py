@@ -343,16 +343,16 @@ def line_delegations(db, now, line_id):
 
 
 def continued(db, root_id, window):
-    """#1849: the caps of delegation ``root_id`` (or a root it replaced) the owner continued past for the day ``window``.
+    """#1849: the caps of delegation ``root_id`` the owner continued past for the day ``window``.
 
     A continue is bound to the exact delegation whose cap was reached (Codex P1 on #1850): another delegation's cap
-    of the same kind on the same line is not lifted by it.
+    of the same kind on the same line is not lifted by it, and neither is the delegation a narrowing puts in its
+    place (its caps may be stricter; the owner continued past the caps they saw).
     """
     if not root_id or not window:
         return set()
-    ids = lineage(db, root_id)
-    return {row[0] for row in db.execute(
-        f"SELECT cap FROM line_cap_continues WHERE root_id IN ({','.join('?' * len(ids))}) AND win=?", (*ids, window))}
+    return {row[0] for row in db.execute('SELECT cap FROM line_cap_continues WHERE root_id=? AND win=?',
+                                         (root_id, window))}
 
 
 def record_continue(db, now, line_id, caps, window, via, source):

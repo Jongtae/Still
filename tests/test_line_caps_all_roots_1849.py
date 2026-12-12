@@ -10,6 +10,7 @@ cap and that settlement day only.
 Evidence class: model-free unit tests (local deterministic) with the real QuickStore, ``AgentService``, payment gate,
 condition-check runner, line handler and ledger, a FixtureDecisionEngine and a fake clock.  No network, no model.
 """
+import json
 import threading
 
 import pytest
@@ -109,21 +110,6 @@ def test_a_command_root_order_in_a_capped_line_is_refused_at_the_cap_and_allowed
     assert gate(c, run, argument='buy 2') is None
     refused_with(c, run, owner_roots.LOSS_CAP_DAY)
     assert [(trip['root_id'], trip['cap']) for trip in trips(c)] == [(capping, owner_roots.LOSS_CAP_DAY)]
-
-
-def test_before_1849_the_same_command_root_order_was_not_capped(case):
-    """The regression: without the line's caps applied to it, the command root alone would allow the order."""
-    c = case
-    line = open_line(c, 'Account')
-    observe(c, line, 1000)
-    observe(c, line, 800)
-    row, root, _capping, _asked = commanded(c, line, day_loss_limit=100)
-    run = run_of(c, row)
-    with c.store.db() as db:
-        assert owner_roots.refusal(root, c.clock[0], 'api_request', None, None) is None
-        assert c.service.payment_authority._root_bounds(root, None, db) is None  # the command root has no line
-        assert c.service.payment_authority.bounds_refusal(root, dict(current(c, row)), db) == owner_roots.LOSS_CAP_DAY
-    assert gate(c, run) is None
 
 
 def test_an_unknown_loss_refuses_a_command_root_order(case):
@@ -536,3 +522,269 @@ def test_only_the_owners_settings_change_lifts_a_cumulative_latch(case):
     c.service.set_standing_delegation({'revoke': capping})
     receipt = gate(c, run, argument='buy 2')
     assert receipt and receipt['root'] == root['id']
+
+
+# --- coordinator review: exits the owner reviewed still go through at a cap ------------------------------------------
+
+from personal_agent.api_requests import order_form, save_slot, slots  # noqa: E402
+from personal_agent.draft_formats import CodeSetDraft, FormatError, validate  # noqa: E402
+from test_condition_checks_972 import HOST, SECRET  # noqa: E402
+
+# The field names and values below are test data only: Still code names no side or field (C16).
+SELL = {'method': 'POST', 'host': HOST, 'path': '/orders', 'price': '$.order.price', 'quantity': '$.order.qty',
+        'fixed': {'$.order.side': 'sell'}, 'reduces_exposure': True}
+BUY = {'method': 'POST', 'host': HOST, 'path': '/orders', 'price': '$.order.price', 'quantity': '$.order.qty',
+       'fixed': {'$.order.side': 'buy'}}
+SELL_UNMARKED = {key: value for key, value in SELL.items() if key != 'reduces_exposure'}
+
+
+def order(side, price=10, qty=2, **extra):
+    return json.dumps({'order': {'side': side, 'price': price, 'qty': qty, **extra}})
+
+
+def test_an_order_form_marks_an_exit_only_when_exactly_one_reviewed_form_matches():
+    forms = {'order_fields': [SELL, BUY]}
+    assert order_form([forms], 'POST', HOST, '/orders', order('sell')) == (20.0, True)
+    assert order_form([forms], 'POST', HOST, '/orders', order('buy')) == (20.0, False)
+    # Off every form (another value, a missing or a non-exact pinned field): no amount, not an exit.
+    assert order_form([forms], 'POST', HOST, '/orders', order('short')) == (None, False)
+    assert order_form([forms], 'POST', HOST, '/orders', json.dumps({'order': {'price': 10, 'qty': 2}})) == (None, False)
+    assert order_form([forms], 'POST', HOST, '/orders', json.dumps({'order': {'side': ['sell'], 'price': 1, 'qty': 1}})) == (None, False)
+    # An unmarked form, another request, or no map at all is never an exit.
+    assert order_form([{'order_fields': [SELL_UNMARKED, BUY]}], 'POST', HOST, '/orders', order('sell'))[1] is False
+    assert order_form([forms], 'POST', HOST, '/other', order('sell'))[1] is False
+    assert order_form([{}], 'POST', HOST, '/orders', order('sell'))[1] is False
+    # Two sets that could map the request: ambiguous, not an exit.
+    assert order_form([forms, forms], 'POST', HOST, '/orders', order('sell')) == (None, False)
+
+
+def test_order_forms_of_one_request_must_be_told_apart_by_their_pins():
+    base = {'name': 'broker', 'hosts': [HOST], 'fields': ['TOKEN']}
+    checked = validate(CodeSetDraft, {**base, 'order_fields': [SELL, BUY]}).model_dump()
+    assert checked['order_fields'][0]['reduces_exposure'] is True and checked['order_fields'][1]['fixed'] == {'$.order.side': 'buy'}
+    unpinned = {key: value for key, value in BUY.items() if key != 'fixed'}
+    for bad in ([SELL, SELL], [SELL, unpinned], [unpinned, SELL], [{**SELL, 'fixed': {'$.order.price': 1}}]):
+        with pytest.raises(FormatError):
+            validate(CodeSetDraft, {**base, 'order_fields': bad})
+    # A #1832 map without pins or the mark keeps its canonical form.
+    plain = {key: value for key, value in unpinned.items()}
+    assert validate(CodeSetDraft, {**base, 'order_fields': [plain]}).model_dump()['order_fields'] == [plain]
+
+
+def exit_check(c, forms, body):
+    """A check under the owner's acceptance root in a line at its day cap, with the order forms ``forms``."""
+    line = open_line(c, 'Account')
+    row = setup_check(c, line=line)
+    save_slot(c.store, 'fixture', [HOST], {'TOKEN': SECRET}, encrypted=True, money=True,
+              code={'fields': ['TOKEN'], 'order_fields': forms})
+    observe(c, line, 1000)
+    observe(c, line, 850)
+    delegate(c, line, effects=['browser'], day_loss_limit=100)
+    switch(c, True)
+    c.clock[0] = max(c.clock[0], current(c, row)['check_next_at'])
+    return row, dict(POST, bodyText=body)
+
+
+@pytest.mark.parametrize('forms,side,allowed', [
+    ([SELL, BUY], 'sell', True),            # a reviewed exit goes through at the cap
+    ([SELL, BUY], 'buy', False),            # new risk is refused
+    ([SELL_UNMARKED, BUY], 'sell', False),  # a sell the owner did not mark as an exit is capped
+    ([], 'sell', False),                    # no map: capped, as before (fail closed)
+])
+def test_at_a_cap_only_an_order_the_owner_reviewed_as_an_exit_goes_through(case, forms, side, allowed):
+    c = case
+    row, request = exit_check(c, forms, order(side))
+    sent = []
+    decision = run_due(c, sent, request=request)
+    assert decision['allow'] is allowed and (sent == [request]) is allowed
+    if allowed:
+        payment, = receipts(c, row, 'payment_autonomy')
+        assert payment['trace']['evidence']['reduces_exposure'] is True  # the receipt says why it passed the cap
+    else:
+        assert msg('owner_roots.refusal_loss_cap_day') in decision['reason']
+
+
+def test_an_exit_keeps_every_other_check(case):
+    """An exit passes the caps only: a stopped line, payment autonomy off and the root's own scope still refuse."""
+    c = case
+    line = open_line(c, 'Account')
+    observe(c, line, 1000)
+    observe(c, line, 850)
+    row, _root, _capping, _asked = commanded(c, line, day_loss_limit=100)
+    run = run_of(c, row)
+    assert gate(c, run, reduces=True)  # the gate lets a reviewed exit through at the cap
+    assert gate(c, run, argument='buy 2') is None
+    switch(c, False)
+    assert gate(c, run, argument='sell 3', reduces=True) is None
+    switch(c, True)
+    c.service.lines.write(line, c.owner, None, 'stopped', lambda brief: {**brief, 'state': 'stopped'})
+    assert gate(c, run, argument='sell 4', reduces=True) is None
+
+
+def test_a_ticket_issued_for_an_exit_is_not_spent_on_another_order(case):
+    c = case
+    line = open_line(c, 'Account')
+    observe(c, line, 1000)
+    row, _root, _capping, _asked = commanded(c, line, day_loss_limit=100)
+    run = run_of(c, row)
+    exit_ticket = c.service._authorize_payment_autonomy(run, binding(run), 'sell', status_notice=False, reduces=True)
+    assert exit_ticket['reduces_exposure'] is True
+    with pytest.raises(ToolError):
+        authorize(c, run, binding(run), ticket=exit_ticket)  # the dispatch is not the exit the ticket was for
+
+
+from test_delegation_caps_1832 import OrderMapOwnerPath  # noqa: E402
+
+
+class ExitMarkOwnerPath(OrderMapOwnerPath):
+    """The exit mark is part of the order map: only the settings draft the owner confirms sets it (#1832's path)."""
+    EXIT = {**OrderMapOwnerPath.ORDER, 'fixed': {'$.side': 'sell'}, 'reduces_exposure': True}
+
+    def test_a_drafted_exit_mark_applies_only_on_the_owners_confirmation(self):
+        from test_code_run_secrets import CODE_SET
+        draft = self.service.settings_tools(self.job)('settings_change', {
+            'category': 'api_connections', 'setting': 'connect',
+            'value': json.dumps({**CODE_SET, 'order_fields': [self.EXIT]}), 'continue_work': 'yes'})
+        row = self.settings._drafts()[draft['draft_id']]
+        self.assertIn(msg('settings_orchestrator.api_order_reduces', request=f"POST {self.EXIT['host']}/v1/orders ($.side = \"sell\")"),
+                      row['effect'])
+        self.assertNotIn('order_fields', slots(self.store)[CODE_SET['name']])  # the AI's draft sets nothing
+        with self.store.db() as db:
+            db.execute("UPDATE jobs SET status='partial' WHERE id=?", (self.job['id'],))
+        result = self.settings.confirm(self.service.settings_owner(self.job), self.job['channel'],
+                                       draft['draft_id'], row['digest'])
+        self.assertEqual(result['state'], 'applied')
+        self.assertEqual(slots(self.store)[CODE_SET['name']]['order_fields'], [self.EXIT])
+
+    def test_no_code_path_writes_the_exit_mark(self):
+        import pathlib
+        import re
+        src = pathlib.Path(__file__).resolve().parents[1] / 'src' / 'personal_agent'
+        writers = sorted(path.name for path in src.glob('*.py')
+                         if re.search(r"""['"]reduces_exposure['"]\s*:\s*True|\[['"]reduces_exposure['"]\]\s*=""",
+                                      path.read_text()))
+        # Only the payment receipt records that an exit passed a cap; no code sets the mark on an order form.
+        self.assertEqual(writers, ['payment_authority.py'])
+
+
+# --- coordinator review: a typed continue is pinned to its day; attribution by holding; exact root ----------------
+
+def set_created(c, job, at):
+    with c.store.db() as db:
+        db.execute('UPDATE jobs SET created=? WHERE id=?', (at, job['id']))
+    return c.store.job(job['id'])
+
+
+def test_a_typed_continue_works_only_on_the_settlement_day_it_was_typed(case):
+    c = case
+    line = open_line(c, 'Account')
+    observe(c, line, 1000)
+    observe(c, line, 850)
+    row, _root, _capping, _asked = commanded(c, line, cumulative_loss_limit=100)
+    run = run_of(c, row)
+    assert gate(c, run) is None
+    # The owner's message is from the day before this settlement day: it never continues today.
+    earlier = set_created(c, owner(c, '오늘은 한도 넘어도 계속해', 'continue-early'), c.preps.owner_day_end(c.clock[0]) - 2 * 86400)
+    with pytest.raises(ToolError) as refused:
+        c.service.preparations_service.line_handler(earlier)({'action': 'continue_past_cap', 'line': line})
+    assert str(refused.value).startswith(msg('lines.refused_cap_day_passed'))
+    # A message typed today whose call comes after the day ended (a slow run) does not continue the next day.
+    today = set_created(c, owner(c, '오늘은 한도 넘어도 계속해', 'continue-late'), c.clock[0])
+    next_day(c, line, 850)
+    with pytest.raises(ToolError) as refused:
+        c.service.preparations_service.line_handler(today)({'action': 'continue_past_cap', 'line': line})
+    assert str(refused.value).startswith(msg('lines.refused_cap_day_passed'))
+    assert continues(c) == [] and gate(c, run, argument='buy 2') is None
+
+
+def test_work_from_a_capped_line_cannot_leave_the_line_out(case):
+    from test_continuous_line_1218 import schedule
+    c = case
+    line = open_line(c, 'Account')
+    observe(c, line, 1000)
+    observe(c, line, 850)
+    _row, _root, _capping, _asked = commanded(c, line, day_loss_limit=100)
+    job = owner(c, 'Watch the account and sell on the stop rule', 'read-then-schedule')
+    c.service.preparations_service.line_handler(job)({'action': 'read', 'line': line})
+    for named in (None, 'none'):
+        with pytest.raises(ToolError) as refused:
+            schedule(c, job, named, offer='Watch the account', goal='Sell on the stop rule')
+        assert refused.value.code in ('line_capped_unnamed', 'line_unnamed')
+    with pytest.raises(ToolError) as refused:
+        schedule(c, job, 'none', offer='Watch the account', goal='Sell on the stop rule')
+    assert refused.value.code == 'line_capped_unnamed'
+    # Naming the line keeps the new row inside the caps.
+    inside = schedule(c, job, line, offer='Watch the account', goal='Sell on the stop rule')
+    assert inside['line_id'] == line
+    assert gate(c, run_of(c, inside), argument='buy 1') is None
+
+
+def test_an_uncapped_line_may_still_be_left_out_with_none(case):
+    from test_continuous_line_1218 import schedule
+    c = case
+    judges(c)
+    line = open_line(c, 'Notes')
+    job = owner(c, 'Remind me to check the notes', 'uncapped')
+    c.service.preparations_service.line_handler(job)({'action': 'read', 'line': line})
+    assert schedule(c, job, 'none', offer='Remind me', goal='Remind the owner')['line_id'] is None
+
+
+def test_a_continue_does_not_carry_over_to_a_narrowed_delegation(case):
+    c = case
+    line = open_line(c, 'Account')
+    observe(c, line, 1000)
+    observe(c, line, 880)
+    row, _root, capping, _asked = commanded(c, line, cumulative_loss_limit=100)
+    run = run_of(c, row)
+    assert gate(c, run) is None
+    continue_words(c, line)
+    assert gate(c, run, argument='buy 2')
+    c.service.set_standing_delegation({'narrow': capping, 'cumulative_loss_limit': 50})  # the owner tightens it
+    refused_with(c, run, owner_roots.LOSS_CAP_CUMULATIVE, argument='buy 3')
+
+
+def test_a_continue_records_a_latch_still_pending_and_the_owner_is_told_at_most_once(case):
+    c = case
+    line = open_line(c, 'Account')
+    observe(c, line, 1000)
+    observe(c, line, 850)
+    row, _root, capping, _asked = commanded(c, line, cumulative_loss_limit=100)
+    authority = c.service.payment_authority
+    with c.store.db() as db:
+        db.execute('BEGIN IMMEDIATE')  # a dispatch's transaction notes the latch; its write waits for the flush
+        delegation = owner_roots.get(db, capping)
+        assert authority._root_bounds(delegation, dict(current(c, row)), db) == owner_roots.LOSS_CAP_CUMULATIVE
+    assert trips(c) == [] and c.service.__dict__['_cap_trips_pending']
+    observe(c, line, 1000)  # the value recovers before the latch is written: only the pending latch holds
+    continue_words(c, line)
+    assert [(trip['root_id'], trip['cap']) for trip in trips(c)] == [(capping, owner_roots.LOSS_CAP_CUMULATIVE)]
+    authority.flush_cap_trips()
+    assert len(cap_messages(c)) <= 1
+    next_day(c, line, 1000)
+    refused_with(c, run_of(c, row), owner_roots.LOSS_CAP_CUMULATIVE)
+
+
+# --- coordinator review: an unmeasurable settlement day has nothing to continue -------------------------------------
+
+def test_with_no_measurable_day_there_is_no_continue(case, monkeypatch):
+    c = case
+    line = open_line(c, 'Account')
+    observe(c, line, 1000)
+    row, _root, _capping, _asked = commanded(c, line, day_loss_limit=100)
+    run = run_of(c, row)
+
+    def unreadable(*_args, **_kwargs):
+        raise RuntimeError('ledger unreadable')
+    from personal_agent.line_ledger_service import LedgerService
+    monkeypatch.setattr(LedgerService, 'losses_in', unreadable)
+    refused_with(c, run, owner_roots.LOSS_UNKNOWN)
+    told, = cap_messages(c)
+    assert told == msg('owner_roots.cap_notice_unknown_unmeasured', line='Account')
+    trip, = trips(c)
+    notice = {'kind': prep.LOSS_CAP_NOTICE_KIND, 'id': 'n1', 'job_id': f"cap:{trip['root_id']}:{trip['cap']}:{trip['win']}"}
+    assert trip['win'] == 'day:unknown'
+    assert c.service.telegram_surface._notice_markup(notice, {}) is None
+    with pytest.raises(ToolError) as refused:
+        continue_words(c, line)
+    assert str(refused.value).startswith(msg('lines.refused_cap_unmeasured'))
+    assert continues(c) == []

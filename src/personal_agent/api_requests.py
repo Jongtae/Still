@@ -645,8 +645,12 @@ def describe(slot):
 
 
 def order_text(order):
-    """#1832: one reviewed order map as the owner and the AI read it."""
-    return f"{order['method']} {order['host']}{order['path']}: price {order['price']} x quantity {order['quantity']}"
+    """#1832: one reviewed order map as the owner and the AI read it (#1849: with its pins and exit mark)."""
+    text = f"{order['method']} {order['host']}{order['path']}"
+    if order.get('fixed'):
+        text += ' where ' + ', '.join(f'{path} = {json.dumps(value)}' for path, value in order['fixed'].items())
+    text += f": price {order['price']} x quantity {order['quantity']}"
+    return text + ('; reduces exposure (goes through at a reached loss cap)' if order.get('reduces_exposure') else '')
 
 
 #: The current-context line naming the registered slots (names and hosts only).
@@ -768,38 +772,66 @@ def order_amount(candidates, method, host, path, body):
     stands (``owner_roots.action_amount``).  Nothing the AI declares is read; an ``amount`` beside a mapped
     price and quantity is ignored.  Generic: the map is data, and code names no field, site or provider (C16).
     """
+    return order_form(candidates, method, host, path, body)[0]
+
+
+def order_form(candidates, method, host, path, body):
+    """#1832, #1849: ``(amount, reduces)`` of one state-changing request, from the owner-reviewed order map only.
+
+    The forms mapped for exactly this method, host and path are matched against the body sent: a form matches when
+    every field it pins (``fixed``) is in the body as exactly that one value.  Exactly one form must match (a body
+    two forms could match, or none, gives ``(None, False)``); its price times quantity is the amount
+    (``order_amount``), and ``reduces`` is True only when the owner marked that form ``reduces_exposure``.  Without
+    a map: the #1709 amount and never ``reduces`` (fail closed: an unmapped order is capped as any other).
+    """
     from .owner_roots import action_amount, checkable_amount
     candidates = [slot for slot in candidates or () if isinstance(slot, dict)]
-    maps = [order for slot in candidates for order in slot.get('order_fields') or ()
-            if order.get('method') == method and order.get('host') == host and order.get('path') == path]
-    if not maps:
-        return action_amount(body)
-    if len(maps) != 1 or len(candidates) != 1:
-        return None
+    forms = [order for slot in candidates for order in slot.get('order_fields') or ()
+             if order.get('method') == method and order.get('host') == host and order.get('path') == path]
+    if not forms:
+        return action_amount(body), False
+    if len(candidates) != 1:
+        return None, False
     if isinstance(body, (str, bytes)):
         try:
             body = json.loads(body)
         except (ValueError, RecursionError):
-            return None
+            return None, False
     if not isinstance(body, dict):
-        return None
+        return None, False
 
-    def one(path):
+    def found(path):
         try:
-            found = select(body, path)
+            values = select(body, path)
         except ApiError:
             return None
-        if len(found) != 1 or found[0] is MISSING:
-            return None
-        return decimal_of(found[0])
-    price, quantity = one(maps[0]['price']), one(maps[0]['quantity'])
+        return values if len(values) == 1 and values[0] is not MISSING else None
+
+    def pinned(form):
+        for path, value in (form.get('fixed') or {}).items():
+            values = found(path)
+            # The exact JSON value: a pinned true is not 1, a pinned "1" is not 1.
+            if values is None or type(values[0]) is not type(value) or values[0] != value:
+                return False
+        return True
+    matched = [form for form in forms if pinned(form)]
+    if len(matched) != 1:
+        return None, False
+    form = matched[0]
+
+    def one(path):
+        values = found(path)
+        return decimal_of(values[0]) if values is not None else None
+    price, quantity = one(form['price']), one(form['quantity'])
     if price is None or quantity is None or price < 0 or quantity <= 0:
-        return None
+        return None, False
     try:
         amount = float(price * quantity)
     except (OverflowError, InvalidOperation):
-        return None
-    return amount if checkable_amount(amount) else None
+        return None, False
+    if not checkable_amount(amount):
+        return None, False
+    return amount, form.get('reduces_exposure') is True
 
 
 def decimal_of(value):
@@ -1268,7 +1300,9 @@ class ApiRequests:
             raise ApiError('실행 내용을 비밀값 없이 온전히 확인할 수 없어 승인을 요청하지 않았습니다.',
                            'api_approval_unrepresentable')
         mode = getattr(approvals, 'payment_autonomy', None)
-        scope = {'capability': slot['name'], 'amount': order_amount([slot], method, named, path, body)}
+        amount, reduces = order_form([slot], method, named, path, body)
+        # #1849: an order the owner reviewed as an exit (``reduces_exposure``) still goes through at a loss cap.
+        scope = {'capability': slot['name'], 'amount': amount, **({'reduces': True} if reduces else {})}
         ticket = mode(binding, label, **scope) if callable(mode) else None
         self._payment_ticket = (binding, label, ticket, scope) if ticket else None
         exact = not ticket and approvals is not None and approvals.consume(binding)
@@ -1359,12 +1393,16 @@ class ApiRequests:
             return False
         return True
 
-    def _effect_root(self, db, binding, slot, amount):
-        """#1793: the authority this call acts under (``effect_root`` of the owner's surface), or None."""
+    def _effect_root(self, db, binding, slot, amount, *, reduces=False):
+        """#1793: the authority this call acts under (``effect_root`` of the owner's surface), or None.
+
+        #1849: ``reduces`` (an order form the owner reviewed as an exit) is passed only when set, so the claim records
+        the root the payment gate allowed the exit under.
+        """
         hook = getattr(self.approvals, 'effect_root', None)
         if binding is None or not callable(hook):
             return None
-        return hook(binding, capability=slot['name'], amount=amount, db=db)
+        return hook(binding, capability=slot['name'], amount=amount, db=db, **({'reduces': True} if reduces else {}))
 
     def _compensation_check(self, db, compensation, acting, slot):
         """#1793: refuse a linked compensation the design does not allow; else ``(link, original's root)``.
@@ -1436,7 +1474,7 @@ class ApiRequests:
 
     def _guard_and_reserve(self, slot, identity, replay_keys, *, method=None, effect=None, destination=None,
                            request_ref=None, approved_next=False, check_request=None, binding=None, amount=None,
-                           compensation=None):
+                           compensation=None, reduces=False):
         """Recheck current authority and atomically reserve an exact dispatch.
 
         The preflight (no method) also refuses replay before requesting payment
@@ -1476,7 +1514,7 @@ class ApiRequests:
             # #1274: a line in rehearsal records the change instead of sending it, before any approval is asked.
             if line_rehearsal(db, self.work_id):
                 raise ApiError(msg('lines.rehearsal_not_sent'), EFFECT_REHEARSAL, ran=False)
-            acting = self._effect_root(db, binding, slot, amount)
+            acting = self._effect_root(db, binding, slot, amount, reduces=reduces)
             link = self._compensation_check(db, compensation, acting, slot) if compensation is not None else None
             if method is None:
                 return None
@@ -1986,7 +2024,8 @@ class ApiRequests:
             if redact_credentials(self.store, compensation['reason_ref']) != compensation['reason_ref']:
                 raise ApiError('reason_ref에 인증 정보로 보이는 값이 있어 보내지 않았습니다. 기록 id만 넘기세요.',
                                'api_argument_invalid')
-        amount = order_amount([slot], method, named, path, body) if effect in STATE_CHANGING_EFFECTS else None
+        amount, reduces = (order_form([slot], method, named, path, body) if effect in STATE_CHANGING_EFFECTS
+                           else (None, False))
         if compensation is not None:
             compensation.update(effect=effect, host=named, url=url, body=body, amount=amount)
         if effect in STATE_CHANGING_EFFECTS:
@@ -2000,7 +2039,7 @@ class ApiRequests:
                                    argument=body or '', state=state)
             identity, replay_keys = self._effect_identities(slot, method, url, body)
             self._effect_guard(slot, identity, replay_keys, approved_next=self._exact_step_ready(binding, effect),
-                               binding=binding, amount=amount, compensation=compensation)
+                               binding=binding, amount=amount, compensation=compensation, reduces=reduces)
         from .code_run import approval_note_text
         note = approval_note_text(args.get('approval_note'))
         if effect == 'payment':
@@ -2078,7 +2117,8 @@ class ApiRequests:
                     claim = self._effect_guard(slot, identity, replay_keys, method=method, effect=effect,
                                                destination=named, request_ref=idempotency, approved_next=(
                                                    exact_payment or bool(write_ticket and write_ticket.get('authorized_by') == 'owner-step')),
-                                               binding=binding, amount=amount, compensation=compensation)
+                                               binding=binding, amount=amount, compensation=compensation,
+                                               reduces=reduces)
                     self._local.dispatch_event = claim
                 except Exception:
                     if write_ticket:self.approvals.self_set_write_release(write_ticket)

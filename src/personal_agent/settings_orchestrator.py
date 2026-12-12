@@ -1420,9 +1420,18 @@ class SettingsOrchestrator:
                                      values=', '.join(f'{key} {path}' for key, path in read['values'].items())))
                 for order in data.get('order_fields') or ():
                     # #1832: the owner reviews where an order's price and quantity are read from.
+                    # #1849: the fields a form pins are part of the request the owner reviews, and an exit form says
+                    # plainly that it still goes through at a reached loss cap.
+                    pins = ', '.join(f'{path} = {json.dumps(value, ensure_ascii=False)}'
+                                     for path, value in (order.get('fixed') or {}).items())
                     lines.append(msg('settings_orchestrator.api_order_fields',
-                                     request=f"{order['method']} {order['host']}{order['path']}",
+                                     request=f"{order['method']} {order['host']}{order['path']}"
+                                             + (f' ({pins})' if pins else ''),
                                      price=order['price'], quantity=order['quantity']))
+                    if order.get('reduces_exposure'):
+                        lines.append(msg('settings_orchestrator.api_order_reduces',
+                                         request=f"{order['method']} {order['host']}{order['path']}"
+                                                 + (f' ({pins})' if pins else '')))
                 lines.append(msg('settings_orchestrator.api_money' if data['money'] else 'settings_orchestrator.api_no_money'))
                 summary = '\n'.join(lines)
             else:

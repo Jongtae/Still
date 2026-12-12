@@ -5581,12 +5581,13 @@ class AgentService:
             raise ValueError(msg('owner_roots.refused',code=exc.code)) from None
         return self.standing_delegations()
 
-    def _payment_root(self, job, binding, refusal, *, capability=None, amount=None, db=None):
-        return self.payment_authority._payment_root(job, binding, refusal, capability=capability, amount=amount, db=db)
+    def _payment_root(self, job, binding, refusal, *, capability=None, amount=None, db=None, reduces=False):
+        return self.payment_authority._payment_root(job, binding, refusal, capability=capability, amount=amount, db=db,
+                                                    reduces=reduces)
 
     def _authorize_payment_autonomy(self, job, binding, description, *, ticket=None, dispatch=False, db=None,
-                                    status_notice=True, capability=None, amount=None):
-        return self.payment_authority._authorize_payment_autonomy(job, binding, description, ticket=ticket, dispatch=dispatch, db=db, status_notice=status_notice, capability=capability, amount=amount)
+                                    status_notice=True, capability=None, amount=None, reduces=False):
+        return self.payment_authority._authorize_payment_autonomy(job, binding, description, ticket=ticket, dispatch=dispatch, db=db, status_notice=status_notice, capability=capability, amount=amount, reduces=reduces)
 
     #: #782: config key of a Work's one payment-mode status notice: its transcript row and the
     #: surface message showing it (``deliver_status_notice``).
@@ -5620,8 +5621,9 @@ class AgentService:
     def _deliver_payment_autonomy_notice(self, job, authorization):
         return self.payment_authority._deliver_payment_autonomy_notice(job, authorization)
 
-    def scheduled_payment_refusal(self, job, binding=None, *, capability=None, amount=None):
-        return self.payment_authority.scheduled_payment_refusal(job, binding, capability=capability, amount=amount)
+    def scheduled_payment_refusal(self, job, binding=None, *, capability=None, amount=None, reduces=False):
+        return self.payment_authority.scheduled_payment_refusal(job, binding, capability=capability, amount=amount,
+                                                                reduces=reduces)
 
     def browser_approvals_for(self, job):
         """The runtime's per-step approval surface for one Work: consume or request."""
@@ -5643,7 +5645,8 @@ class AgentService:
             def payment_autonomy(self,binding,description,*,capability=None,amount=None,**kwargs):
                 authorization=service._authorize_payment_autonomy(job,binding,description,capability=capability,amount=amount,**kwargs)
                 if binding is not None and not authorization and not kwargs.get('dispatch'):
-                    refusal=service.scheduled_payment_refusal(job,binding,capability=capability,amount=amount)
+                    refusal=service.scheduled_payment_refusal(job,binding,capability=capability,amount=amount,
+                                                              reduces=kwargs.get('reduces') is True)
                     if refusal:raise not_run(ToolError(refusal,'unattended_run'))
                 return authorization
             def request(self,binding,description):return service._request_browser_step(job,binding,description)

@@ -478,6 +478,12 @@ class PreparationsService:
                 held=self.held_line(job['id'])
                 if held:raise not_run(ToolError(msg('lines.refused_line_unnamed',line=held),'line_unnamed'))
             line_id=self.scheduled_line(line_arg,current,accepted=accepted,planning=planning)
+            if line_id is None:
+                # #1849 (D9): work set up from a Work or run that belongs to a line with loss caps (its run, or a Work
+                # that read it) names a line: leaving it out, or 'none', would put the new row outside the caps.
+                capped=self.capped_line_of(job)
+                if capped:
+                    raise not_run(ToolError(msg('lines.refused_line_capped_unnamed',line=capped),'line_capped_unnamed'))
             keep_today=False
             standing_end=None
             # #1704: the owner root the new row points at; by default an owner-accepted row gets its own.
@@ -3834,7 +3840,14 @@ class PreparationsService:
         authority=service.payment_authority
         with service.store.db() as db:
             caps,day=authority.line_cap_hold(line_id,db)
-        if not caps or day is None:raise el.LineRefusal('cap_not_reached')
+        if not caps:raise el.LineRefusal('cap_not_reached')
+        # #1849: without a measurable settlement day there is no "today" to continue for.
+        if day is None or day=='day:unknown':raise el.LineRefusal('cap_unmeasured')
+        # #1849: the owner's message must be from the settlement day it continues: a call made later (a slow run, the
+        # next day) never continues another day than the one the owner typed in.
+        created=job.get('created')
+        if not isinstance(created,(int,float)) or created<float(day.split(':',1)[1]):
+            raise el.LineRefusal('cap_day_passed')
         # #1850: each cap is named with its own limit; the continue covers exactly those delegations' caps.
         named=', '.join(self.CAP_NAMES[code]+(f' of {limit:g}' if isinstance(limit,(int,float)) else '')
                         for _root,code,limit in caps)
@@ -3847,7 +3860,8 @@ class PreparationsService:
             if words else None)
         if verdict is None or verdict.outcome!=JUDGMENT_YES:raise el.LineRefusal('cap_owner_only')
         continued=authority.continue_line(line_id,via=owner_roots.VIA_TYPED,source=job['id'],
-                                          caps=[(root,code) for root,code,_limit in caps],notice_window=day)
+                                          caps=[(root,code) for root,code,_limit in caps],notice_window=day,
+                                          notice_at=created)
         if not continued:raise el.LineRefusal('cap_not_reached')
         continued=list(dict.fromkeys(code for _root,code in continued))
         name=service._redact_known_secrets(el.line_name(brief))
@@ -4474,6 +4488,26 @@ class PreparationsService:
                        # #802: as Evidence, so the information-use audit lists the line the run was given.
                        (work_id,el.READ_EVENT,'succeeded',json.dumps({'evidence':{'line_id':brief['line_id'],'version':brief['version'],**({'held':True} if held else {})}}),
                         self.service.preparations.clock()))
+
+    def capped_line_of(self, job):
+        """#1849: a line with loss caps that ``job`` belongs to or holds, or None.
+
+        A run (or continuation) of a row of the line belongs to it; any Work that read the line itself holds it
+        (``held_line``).  A line has caps while a standing delegation naming it carries one.
+        """
+        from . import owner_roots
+        service=self.service
+        candidates=[]
+        held=self.held_line(job['id'])
+        if held:candidates.append(held)
+        preparation_id=prep.preparation_of(job.get('request_key'))
+        with service.store.db() as db:
+            lineage=prep.preparation_lineage(db,preparation_id) if preparation_id else None
+            if lineage and lineage['line_id']:candidates.insert(0,lineage['line_id'])
+            now=service.preparations.clock()
+            for line_id in candidates:
+                if owner_roots.line_delegations(db,now,line_id):return line_id
+        return None
 
     def held_line(self, work_id):
         """#1169: the active line this Work itself read through ``entrusted_line``, or None.
