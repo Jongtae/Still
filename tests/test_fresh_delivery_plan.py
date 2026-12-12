@@ -1145,7 +1145,7 @@ def test_steward_is_the_owner_activated_goal_with_parallel_spec_and_pace():
     assert program["completed_substeps"] == ["STEWARD-SPEC-01", "STEWARD-PACE-01", "STEWARD-TERMS-01",
                                              "STEWARD-LEDGER-01"]
     assert program["parallel_eligible_substeps"] == ["STEWARD-SPEC-01", "STEWARD-PACE-01"]
-    assert set(program["decisions"]) == {"D1", "D2", "D3", "D4", "D5", "D6", "D7"}
+    assert set(program["decisions"]) == {"D1", "D2", "D3", "D4", "D5", "D6", "D7", "D8"}
     assert {name: items[name]["issue"] for name in STEWARD_ORDER} == STEWARD_ISSUES
     for name in STEWARD_ORDER:
         assert items[name]["program"] == "STEWARD-01"
