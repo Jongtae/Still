@@ -769,6 +769,10 @@ class CodeRunner:
                     item['source'] + LIBRARY_FOOTER.replace('@REPORT@', repr(item['report'])), encoding='utf-8')
             prefix = [python, '-I', '-S']
             if workspace is not None:
+                if names:
+                    # Codex P1 on #1848: no background job of the line runs beside a run holding secret values.
+                    from .line_workspace import SecretRun
+                    resources.enter_context(SecretRun(self.store, workspace.line_id))
                 workspace.start()
                 self._run_sandbox = workspace.sandbox()
             if packages and workspace is not None:
@@ -904,23 +908,28 @@ class CodeRunner:
         ready = workspace.env(packages)
         if ready is not None:
             return ready, None
-        staging = workspace.staging()
-        script = (f'{shlex.quote(python)} -I -m venv {shlex.quote(str(staging))} && {shlex.quote(str(staging))}/bin/python '
-                  '-m pip install --no-input --disable-pip-version-check --no-cache-dir --only-binary=:all: '
-                  + ' '.join(shlex.quote(item) for item in packages))
-        try:
-            with tempfile.TemporaryDirectory(prefix='agentos-install-') as directory:
-                setup = self._session(node, runtime, os.path.realpath(directory), ['/bin/sh', '-c', script],
-                                      {host: set() for host in PACKAGE_INDEX}, roots, INSTALL_SECONDS, requests, 'install',
-                                      sandbox={'read': [str(staging)], 'write': [str(staging)], 'deny': [workspace.root]},
-                                      watch=workspace.install_watch(staging))
-        except BaseException:
-            shutil.rmtree(staging, ignore_errors=True)
-            raise
-        if setup['timed_out'] or setup['exit_status'] != 0:
-            shutil.rmtree(staging, ignore_errors=True)
-            return None, setup
-        return workspace.adopt(packages, staging), None
+        with workspace.env_lock(packages):
+            ready = workspace.env(packages)
+            if ready is not None:
+                return ready, None
+            # Codex P2 on #1848: installed at its final path, so console-script shebangs stay valid.
+            target = workspace.fresh_env(packages)
+            script = (f'{shlex.quote(python)} -I -m venv {shlex.quote(str(target))} && {shlex.quote(str(target))}/bin/python '
+                      '-m pip install --no-input --disable-pip-version-check --no-cache-dir --only-binary=:all: '
+                      + ' '.join(shlex.quote(item) for item in packages))
+            try:
+                with tempfile.TemporaryDirectory(prefix='agentos-install-') as directory:
+                    setup = self._session(node, runtime, os.path.realpath(directory), ['/bin/sh', '-c', script],
+                                          {host: set() for host in PACKAGE_INDEX}, roots, INSTALL_SECONDS, requests, 'install',
+                                          sandbox={'read': [str(target)], 'write': [str(target)], 'deny': [workspace.root]},
+                                          watch=workspace.install_watch(target))
+            except BaseException:
+                shutil.rmtree(target, ignore_errors=True)
+                raise
+            if setup['timed_out'] or setup['exit_status'] != 0:
+                shutil.rmtree(target, ignore_errors=True)
+                return None, setup
+            return workspace.adopt(packages, target), None
 
     def _workspace_finish(self, workspace, names, in_code, scratch):
         """After a run: what it left that holds a secret value goes (C17 case 1); the size, numbers only.
@@ -1042,7 +1051,13 @@ class CodeRunner:
             state, reason = lw.FAILED, 'job-error'
         finally:
             try:
-                summary = workspace.finish(()) if workspace is not None else None
+                # Defence in depth: a job holds no secret, but what it changed is checked against the stored values.
+                from .current_context import stored_secret_values
+                try:
+                    values = stored_secret_values(self.store)
+                except Exception:  # noqa: BLE001
+                    values = []
+                summary = workspace.finish(values) if workspace is not None else None
             except OSError:
                 summary = None
             try:

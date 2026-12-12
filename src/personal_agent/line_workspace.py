@@ -83,6 +83,10 @@ CREATE TABLE IF NOT EXISTS line_workspace_envs(
 
 _events, _events_lock = {}, threading.Lock()
 _env_lock = threading.Lock()
+_env_locks = {}
+#: #1833 (Codex P1): lines with a run holding secret values in progress, in this process.  A background job of
+#: the line neither starts nor runs beside one, so it never reads a value before that run's cleanup.
+_secret_runs, _secret_lock = {}, threading.Lock()
 #: The databases whose tables exist already (created once per process and database file).
 _schemas = set()
 
@@ -163,7 +167,7 @@ def _open_dir(top, parts):
 def walk(path, limit=None):
     """``(bytes, entries, marks)`` under ``path``, read through descriptors that never follow a link.
 
-    ``marks`` maps each entry's relative path to ``(kind, size, mtime_ns, inode)``.  A regular file counts its
+    ``marks`` maps each entry's relative path to ``(kind, size, mtime_ns, inode, ctime_ns)``.  A regular file counts its
     apparent size (a sparse file counts in full).  The walk stops past ``limit`` entries.
     """
     try:
@@ -187,7 +191,8 @@ def walk(path, limit=None):
                         rel = '/'.join((*parts, entry.name))
                         kind = 'd' if stat.S_ISDIR(info.st_mode) else 'f' if stat.S_ISREG(info.st_mode) \
                             else 'l' if stat.S_ISLNK(info.st_mode) else 'o'
-                        marks[rel] = (kind, info.st_size, info.st_mtime_ns, info.st_ino)
+                        # ctime too: code can restore a file's mtime, never its ctime (Codex P1 on #1848).
+                        marks[rel] = (kind, info.st_size, info.st_mtime_ns, info.st_ino, info.st_ctime_ns)
                         if kind == 'f':
                             total += info.st_size
                         elif kind == 'd':
@@ -386,18 +391,25 @@ class Workspace:
             db.execute('UPDATE line_workspace_envs SET used=? WHERE line_id=? AND digest=?', (time.time(), self.line_id, digest))
         return path
 
-    def staging(self):
-        """An empty directory the install phase alone may write; stale ones of cut-off installs are removed first."""
-        for entry in Path(self.envs).iterdir():
-            if entry.name.startswith('.staging-'):
-                try:
-                    if time.time() - entry.lstat().st_mtime > 3600:
-                        shutil.rmtree(entry, ignore_errors=True) if entry.is_dir() and not entry.is_symlink() else entry.unlink()
-                except OSError:
-                    pass
-        path = Path(self.envs) / f'.staging-{uuid.uuid4().hex[:12]}'
-        path.mkdir(mode=0o700)
-        return path
+    def env_lock(self, packages):
+        """One install at a time for one environment, in this process."""
+        key = str(Path(self.envs) / self.env_digest(packages))
+        with _env_lock:
+            return _env_locks.setdefault(key, threading.Lock())
+
+    def fresh_env(self, packages):
+        """The empty directory these pins are installed into, at its final path.
+
+        Installed where it stays, so the interpreter paths an install writes (console-script shebangs) remain
+        valid.  Without its database row an environment is incomplete (a cut-off install); it is removed first.
+        """
+        target = Path(self.envs) / self.env_digest(packages)
+        if os.path.islink(target) or (os.path.lexists(target) and not os.path.isdir(target)):
+            os.unlink(target)
+        elif os.path.isdir(target):
+            shutil.rmtree(target, ignore_errors=True)
+        target.mkdir(mode=0o700)
+        return target
 
     def install_watch(self, staging):
         """Stops an install whose environment grew past ``ENV_MAX_BYTES``."""
@@ -412,38 +424,28 @@ class Workspace:
                 raise _refuse('code_run.workspace_env_too_large', 'code_run_workspace_full', cap=_mb(ENV_MAX_BYTES))
         return watch
 
-    def adopt(self, packages, staging):
+    def adopt(self, packages, target):
         """Keep a finished install as this workspace's environment for these pins; the oldest beyond ``MAX_ENVS`` go."""
         digest = self.env_digest(packages)
-        used = walk(staging)[0]
+        used = walk(target)[0]
         if used > ENV_MAX_BYTES:
-            shutil.rmtree(staging, ignore_errors=True)
+            shutil.rmtree(target, ignore_errors=True)
             raise _refuse('code_run.workspace_env_too_large', 'code_run_workspace_full', cap=_mb(ENV_MAX_BYTES))
-        target = Path(self.envs) / digest
         ensure_schema(self.store)
-        with _env_lock:
-            if os.path.islink(target) or (os.path.lexists(target) and not os.path.isdir(target)):
-                os.unlink(target)
-            if os.path.isdir(target):
-                # Another install of the same pins finished first; a run may be using it, so it is kept.
-                shutil.rmtree(staging, ignore_errors=True)
-                used = walk(target)[0]
-            else:
-                os.rename(staging, target)
-            now = time.time()
-            with self.store.db() as db:
-                db.execute('INSERT OR REPLACE INTO line_workspace_envs VALUES (?,?,?,?,?,?)',
-                           (self.line_id, digest, json.dumps(sorted(packages)), used, now, now))
-                busy = {Workspace.env_digest(json.loads(row['packages'])) for row in db.execute(
-                    'SELECT packages FROM line_jobs WHERE line_id=? AND state=?', (self.line_id, RUNNING))} \
-                    if _has_jobs(db) else set()
-                old = [row['digest'] for row in db.execute(
-                    'SELECT digest FROM line_workspace_envs WHERE line_id=? ORDER BY used DESC', (self.line_id,))][MAX_ENVS:]
-                for name in old:
-                    if name in busy or name == digest:
-                        continue
-                    db.execute('DELETE FROM line_workspace_envs WHERE line_id=? AND digest=?', (self.line_id, name))
-                    shutil.rmtree(Path(self.envs) / name, ignore_errors=True)
+        now = time.time()
+        with _env_lock, self.store.db() as db:
+            db.execute('INSERT OR REPLACE INTO line_workspace_envs VALUES (?,?,?,?,?,?)',
+                       (self.line_id, digest, json.dumps(sorted(packages)), used, now, now))
+            busy = {Workspace.env_digest(json.loads(row['packages'])) for row in db.execute(
+                'SELECT packages FROM line_jobs WHERE line_id=? AND state=?', (self.line_id, RUNNING))} \
+                if _has_jobs(db) else set()
+            old = [row['digest'] for row in db.execute(
+                'SELECT digest FROM line_workspace_envs WHERE line_id=? ORDER BY used DESC', (self.line_id,))][MAX_ENVS:]
+            for name in old:
+                if name in busy or name == digest:
+                    continue
+                db.execute('DELETE FROM line_workspace_envs WHERE line_id=? AND digest=?', (self.line_id, name))
+                shutil.rmtree(Path(self.envs) / name, ignore_errors=True)
         return target
 
     def environments(self):
@@ -454,6 +456,39 @@ class Workspace:
 
 
 # -- background jobs -------------------------------------------------------------------------------------------
+
+def secret_run_active(line_id):
+    with _secret_lock:
+        return _secret_runs.get(line_id, 0) > 0
+
+
+class SecretRun:
+    """Held by a line run that holds secret values, from before its sandbox starts until its cleanup ends.
+
+    Refused while a background job of the line runs: the job shares the workspace and could read a value
+    before the cleanup removes it, then write it back after.
+    """
+
+    def __init__(self, store, line_id):
+        self.store, self.line_id = store, line_id
+
+    def __enter__(self):
+        with _secret_lock:
+            ensure_schema(self.store)
+            with self.store.db() as db:
+                running = db.execute('SELECT id FROM line_jobs WHERE line_id=? AND state=?', (self.line_id, RUNNING)).fetchone()
+            if running is not None:
+                raise _refuse('code_run.workspace_secret_beside_job', 'code_run_background_busy', job=running['id'])
+            _secret_runs[self.line_id] = _secret_runs.get(self.line_id, 0) + 1
+        return self
+
+    def __exit__(self, *exc):
+        with _secret_lock:
+            _secret_runs[self.line_id] -= 1
+            if not _secret_runs[self.line_id]:
+                del _secret_runs[self.line_id]
+        return False
+
 
 def job_event(job_id):
     with _events_lock:
@@ -529,6 +564,8 @@ class Jobs:
         if db is None:
             with self.store.db() as db:
                 return self.capacity_refusal(line_id, db)
+        if secret_run_active(line_id):
+            return _refuse('code_run.background_secret_run', 'code_run_background_busy')
         running = db.execute('SELECT id FROM line_jobs WHERE line_id=? AND state=?', (line_id, RUNNING)).fetchall()
         if len(running) >= MAX_RUNNING_PER_LINE:
             return _refuse('code_run.background_busy', 'code_run_background_busy', job=running[0]['id'])

@@ -257,6 +257,18 @@
   "ja": "作業スペースにインストールしたパッケージが {cap} MB を超えたため、インストールを破棄しました。パッケージを減らして再試行してください。",
   "zh": "工作区中安装的软件包超过 {cap} MB，安装已丢弃。请减少软件包后重试。"
  },
+ "code_run.background_secret_run": {
+  "ko": "이 일의 다른 실행이 지금 비밀값을 쓰고 있어서 백그라운드 작업을 시작하지 않았어요. 그 실행이 끝난 뒤 다시 시작하세요.",
+  "en": "Another run of this line is using secret values right now, so the background job was not started. Start it after that run ends.",
+  "ja": "この仕事の別の実行がいま秘密値を使っているため、バックグラウンドジョブを開始しませんでした。その実行が終わってから開始してください。",
+  "zh": "此事项的另一次运行正在使用密钥，因此未启动后台作业。请在该运行结束后再启动。"
+ },
+ "code_run.workspace_secret_beside_job": {
+  "ko": "이 일의 백그라운드 작업({job})이 작업 공간을 쓰는 동안에는 비밀값 묶음을 쓰는 실행을 하지 않아요. 작업이 끝나거나 entrusted_line cancel_job으로 멈춘 뒤 다시 실행하세요.",
+  "en": "While this line's background job ({job}) uses the workspace, a run with a secret set does not start. Run it again after the job ends or after stopping it with entrusted_line cancel_job.",
+  "ja": "この仕事のバックグラウンドジョブ（{job}）が作業スペースを使っている間は、秘密値セットを使う実行は開始しません。ジョブが終わるか entrusted_line cancel_job で止めてから再実行してください。",
+  "zh": "在此事项的后台作业（{job}）使用工作区期间，不会启动使用密钥集的运行。请在作业结束或用 entrusted_line cancel_job 停止后再运行。"
+ },
  "code_run.background_arguments": {
   "ko": "백그라운드 작업에는 네트워크와 비밀값이 없어요. 다음 항목을 빼고 effect는 read로 두세요: {fields}. 데이터는 먼저 일반 code_run으로 받아 STILL_WORKSPACE에 저장하세요.",
   "en": "A background job has no network and no secrets. Leave these out and keep effect read: {fields}. Fetch data first with an ordinary code_run and save it in STILL_WORKSPACE.",

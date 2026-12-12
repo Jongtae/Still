@@ -294,6 +294,46 @@ class Secrets(_Case):
             run.run({'code': 'print(1)', 'secrets': 'example-set'})
         self.assertEqual(sorted(path.name for path in self.files().iterdir()), ['before.txt'])
 
+    def test_a_rewritten_file_with_its_old_mtime_restored_is_still_scanned(self):
+        # Codex P1 on #1848: code can restore size and mtime, never ctime.
+        self.files().mkdir(parents=True)
+        original = self.files() / 'old.txt'
+        original.write_text('x' * len(SECRET))
+        info = original.stat()
+        time.sleep(0.01)
+
+        def act(config):
+            path = Path(workspace_of(config), 'old.txt')
+            path.write_text(SECRET)
+            os.utime(path, ns=(info.st_atime_ns, info.st_mtime_ns))
+        _process, result = self.secret_run(act)
+        self.assertFalse(original.exists())
+        self.assertEqual(result['workspace']['removed_secret_entries'], 1)
+
+    def test_a_secret_run_and_a_background_job_never_share_the_workspace(self):
+        # Codex P1 on #1848: a job could read a value before the run's cleanup and write it back after.
+        job = self.runner(Popen(Process(hang=True))).run({'code': 'print(1)', 'background': True})['background_job']
+        with mock.patch.object(CodeRunner, 'secret_sets', return_value=([], {'EXAMPLE_ACCOUNT': SECRET}, {})):
+            with self.assertRaises(CodeRunError) as caught:
+                self.runner(Popen()).run({'code': 'print(1)', 'secrets': 'example-set'})
+        self.assertEqual(caught.exception.code, 'code_run_background_busy')
+        self.assertIn(job['id'], str(caught.exception))
+        lw.job_event(job['id']).set()
+        self.wait(job['id'])
+        # And no job starts while a run holding secret values is going.
+        with lw.SecretRun(self.store, self.line):
+            with self.assertRaises(CodeRunError) as caught:
+                self.runner(Popen()).run({'code': 'print(2)', 'background': True})
+            self.assertEqual(caught.exception.code, 'code_run_background_busy')
+        self.assertFalse(lw.secret_run_active(self.line))
+
+    def test_what_a_job_changed_is_checked_against_stored_values(self):
+        process = Process(act=lambda config: Path(workspace_of(config), 'copy.txt').write_text(SECRET))
+        with mock.patch('personal_agent.current_context.stored_secret_values', return_value=[SECRET]):
+            job = self.runner(Popen(process)).run({'code': 'print(1)', 'background': True})['background_job']
+            self.wait(job['id'])
+        self.assertFalse((self.files() / 'copy.txt').exists())
+
     def test_a_run_without_secrets_is_not_scanned(self):
         process = Process(act=lambda config: Path(workspace_of(config), 'note.txt').write_text(SECRET))
         self.runner(Popen(process)).run({'code': 'print(1)'})
@@ -321,7 +361,8 @@ class Packages(_Case):
         self.assertEqual(config['masked'], [])
         env = Path(first.config['argv'][6]).parent.parent
         self.assertEqual(env.parent.name, lw.ENVS)
-        self.assertFalse(Path(staging).exists())
+        # Codex P2 on #1848: installed where it stays, so console-script shebangs keep pointing at it.
+        self.assertEqual(Path(staging), env)
         self.assertIn(str(env), first.config['allowRead'])
         self.assertNotIn(str(env), first.config['allowWrite'])
         # The same pins in another order: no second install.
