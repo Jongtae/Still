@@ -77,6 +77,7 @@
       "FRONTIER-RECALL-REPLY-01",
       "FRONTIER-RECALL-REGRESSION-01",
       "FRONTIER-RECALL-REPLY-02",
+      "STEWARD-SPEC-01",
       "FRONTIER-RECALL-QUERY-FORMS-01",
       "FRONTIER-01"
     ]
@@ -1692,7 +1693,7 @@
       "issue": 1829,
       "milestone": "stewardship",
       "kind": "documentation",
-      "activation_status": "parent-controlled",
+      "activation_status": "complete-on-merge",
       "tests": [
         "python3 scripts/verify_master_plan_docs.py",
         "PYTHONPATH=src python3 -m pytest -q tests/test_docs_concepts.py tests/test_fresh_delivery_plan.py"
@@ -2484,7 +2485,9 @@
         "STEWARD-EVAL-01"
       ],
       "active_substeps": [],
-      "completed_substeps": [],
+      "completed_substeps": [
+        "STEWARD-SPEC-01"
+      ],
       "parallel_eligible_substeps": [
         "STEWARD-SPEC-01",
         "STEWARD-PACE-01"
