@@ -345,6 +345,9 @@ class TelegramSurface(ConversationSurface):
         # #1838: a terms version's confirmation, bound to that version and its digest (C17 owner path).
         if kind.startswith(entrusted_lines.NOTICE_TERMS):
             return {'inline_keyboard':[[{'text':msg('button.terms_confirm'),'callback_data':f"p7k:{nid}:confirm"}]]}
+        # #1849: a line's reached loss cap asks the owner; its button continues past that one cap for that day only.
+        if kind==prep.LOSS_CAP_NOTICE_KIND:
+            return {'inline_keyboard':[[{'text':msg('button.cap_continue_today'),'callback_data':f"p7k:{nid}:continue"}]]}
         # #1097: a preparation's self-change receipt carries its undo, as a line's restatement does.
         if kind.startswith(prep.SELF_CHANGE_NOTICE_PREFIX):
             return {'inline_keyboard':[[{'text':msg('button.undo'),'callback_data':f"p7k:{nid}:undo"}]]}
@@ -989,6 +992,22 @@ class TelegramSurface(ConversationSurface):
                         changed=True
                     else:
                         alert=(msg('lines.terms_stale_button'),False)
+                elif exact and parts[2]=='continue' and notification['kind']==prep.LOSS_CAP_NOTICE_KIND:
+                    # #1849 (D9, C17): the owner continues the line past exactly the cap this notice named, for the
+                    # settlement day it was sent in; a later day, or a cap no longer reached, continues nothing.
+                    continued=service.payment_authority.continue_by_button(notification)
+                    if continued:
+                        LOG.info('line cap continued by owner button caps=%s',','.join(continued['caps']))
+                        service.store.update_notification(notification['id'],'cap_continued')
+                        try:service.telegram.edit_message_text(sender,notification['message_id'],
+                                                               service._redact_known_secrets(msg('owner_roots.cap_continued',
+                                                                   line=continued['line'],caps=', '.join(
+                                                                       msg('owner_roots.cap_which_'+code) for code in continued['caps']))),
+                                                               {'inline_keyboard':[]})
+                        except ProviderError:pass
+                        changed=True
+                    else:
+                        alert=(msg('owner_roots.cap_continue_stale'),False)
                 elif exact and parts[2]=='stop' and notification['kind'].startswith(entrusted_lines.NOTICE_OPENED):
                     try:
                         brief,stopped=service.preparations_service.stop_line(line_id)

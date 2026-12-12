@@ -65,6 +65,16 @@ TRIPS_SQL = '''
 CREATE TABLE IF NOT EXISTS owner_root_cap_trips(root_id TEXT NOT NULL, cap TEXT NOT NULL, win TEXT NOT NULL,
     line_id TEXT, loss TEXT, cap_limit REAL, created_at REAL NOT NULL, PRIMARY KEY(root_id, cap, win));
 '''
+#: #1849 (D9): the owner's continue past a reached loss cap of a line, one row per line, cap and settlement day.
+#: Only the authenticated owner-interaction path writes it (the owner's own typed words judged to ask for exactly
+#: this, or the cap notice's button); it lifts that one cap of that line for that one day and nothing else.  The
+#: row is the owner evidence: which path (``via``) and which Work or notice (``source``).
+CONTINUES_SQL = '''
+CREATE TABLE IF NOT EXISTS line_cap_continues(line_id TEXT NOT NULL, cap TEXT NOT NULL, win TEXT NOT NULL,
+    via TEXT NOT NULL, source TEXT, created_at REAL NOT NULL, PRIMARY KEY(line_id, cap, win));
+'''
+#: How an owner continue reached Still: the owner's typed words, or the cap notice's button.
+CONTINUE_VIA = (VIA_TYPED, 'owner-button')
 
 
 def migrate(db):
@@ -75,6 +85,7 @@ def migrate(db):
         if column not in present:
             db.execute(f'ALTER TABLE owner_roots ADD COLUMN {column} {kind}')
     db.executescript(TRIPS_SQL)
+    db.executescript(CONTINUES_SQL)
 
 
 class RootRefusal(ValueError):
@@ -310,6 +321,51 @@ def tripped(db, root_id, windows):
         f"AND win IN ({','.join('?' * len(windows))}) ORDER BY created_at LIMIT 1",
         (*ids, LOSS_CAP_DAY, LOSS_CAP_CUMULATIVE, *windows)).fetchone()
     return found[0] if found else None
+
+
+def tripped_codes(db, root_id, windows):
+    """#1849: every reached cap whose latch holds for ``root_id`` (or a root it replaced) in ``windows``, oldest first."""
+    ids = lineage(db, root_id)
+    return [row[0] for row in db.execute(
+        f"SELECT cap FROM owner_root_cap_trips WHERE root_id IN ({','.join('?' * len(ids))}) AND cap IN (?,?) "
+        f"AND win IN ({','.join('?' * len(windows))}) GROUP BY cap ORDER BY min(created_at)",
+        (*ids, LOSS_CAP_DAY, LOSS_CAP_CUMULATIVE, *windows))]
+
+
+def line_delegations(db, now, line_id):
+    """#1849 (D9): the standing delegations that set loss caps for ``line_id`` now, oldest first.
+
+    A line's caps are the owner's: today a standing delegation naming the line carries them.  They apply to every
+    state-changing action attributed to the line, whatever root authorizes it.  A delegation that ended or that
+    the owner revoked sets no cap any more (the owner's own setting ended it).
+    """
+    return [root for root in standing(db, now) if root.get('line_id') == line_id and capped(root)]
+
+
+def continued(db, line_id, window):
+    """#1849: the caps of ``line_id`` the owner continued past for the settlement day ``window``."""
+    if not line_id or not window:
+        return set()
+    return {row[0] for row in db.execute('SELECT cap FROM line_cap_continues WHERE line_id=? AND win=?',
+                                         (line_id, window))}
+
+
+def record_continue(db, now, line_id, caps, window, via, source):
+    """#1849: record the owner's continue past ``caps`` of ``line_id`` for the day ``window``; the caps written.
+
+    Only the owner-interaction paths call this (``PaymentAuthority.continue_line``).  ``window`` is a settlement
+    day (``day:<start>``); a continue never covers a later day, and nothing here touches a root, a line or a cap.
+    """
+    if via not in CONTINUE_VIA or not isinstance(window, str) or not window.startswith('day:'):
+        raise RootRefusal('continue_invalid')
+    written = []
+    for cap in caps:
+        if cap not in (LOSS_CAP_DAY, LOSS_CAP_CUMULATIVE, LOSS_UNKNOWN):
+            raise RootRefusal('continue_invalid')
+        if db.execute('INSERT OR IGNORE INTO line_cap_continues(line_id,cap,win,via,source,created_at) '
+                      'VALUES (?,?,?,?,?,?)', (line_id, cap, window, via, source, now)).rowcount == 1:
+            written.append(cap)
+    return written
 
 
 def record_trip(db, now, root_id, cap, window, line_id, loss, limit):

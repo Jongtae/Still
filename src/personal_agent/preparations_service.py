@@ -3814,6 +3814,43 @@ class PreparationsService:
             return 'steer' if action in ('revise','stop') else None
         return 'self' if action=='revise' and self.line_run_row(job) else None
 
+    #: #1849: how the judgment reads each cap a continue covers (Still's own words, never the AI's).
+    CAP_NAMES={'loss_cap_day':'the day loss limit','loss_cap_cumulative':'the cumulative loss limit',
+               'loss_unknown':'the loss limit whose loss cannot be measured now'}
+
+    def continue_past_cap(self, job, line_id):
+        """#1849 (D9, C17): the owner's own typed words continue ``line_id`` past its reached loss caps, today only.
+
+        Still writes the whole proposed change (the line, the caps that refuse it now, today's settlement day) and
+        the existing explicit line-change judgment reads it against the owner's own message, as terms are confirmed
+        (#1838); the AI names only the line.  A yes records the continue (``PaymentAuthority.continue_line``) for
+        exactly those caps and that day; no or unavailable refuses.  The command root, the line, the delegation and
+        its caps stay as they are, and a later settlement day is capped again.
+        """
+        from . import owner_roots
+        service=self.service
+        brief=service.lines.current(line_id) if isinstance(line_id,str) and line_id else None
+        if brief is None:raise el.LineRefusal('line_not_found')
+        authority=service.payment_authority
+        with service.store.db() as db:
+            caps,day=authority.line_cap_hold(line_id,db)
+        if not caps or day is None:raise el.LineRefusal('cap_not_reached')
+        change=(f"continue the entrusted line {el.line_name(brief)!r} past "
+                f"{', '.join(self.CAP_NAMES[code] for code in caps)} the owner set for it, for today's settlement day "
+                'only: new orders and changes of this line may be sent again today. The limits, the line and the '
+                'delegation stay unchanged, and the limits apply again from the next settlement day.')
+        words=service.owner_request_words(job)
+        verdict=(service.decision_judge.explicit_line_change_request(
+            words,change,self.line_owner_rules(brief),service.preparation_conversation(job),work_id=job['id'])
+            if words else None)
+        if verdict is None or verdict.outcome!=JUDGMENT_YES:raise el.LineRefusal('cap_owner_only')
+        continued=authority.continue_line(line_id,via=owner_roots.VIA_TYPED,source=job['id'],caps=caps,notice_window=day)
+        if not continued:raise el.LineRefusal('cap_not_reached')
+        name=service._redact_known_secrets(el.line_name(brief))
+        return {'line_id':line_id,'continued':continued,
+                'next_step':msg('owner_roots.cap_continued',line=name,
+                                caps=', '.join(msg('owner_roots.cap_which_'+code) for code in continued))}
+
     def line_handler(self, job):
         """The ``entrusted_line`` handler bound to one Work (#798).
 
@@ -3861,6 +3898,11 @@ class PreparationsService:
                     # #1830: only the owner's own typed message sets a line's pace; no run, continuation or replay does.
                     if not service.owner_typed_work(job):raise refused('unattended_run')
                     return self._line_pace(job,args)
+                if action=='continue_past_cap':
+                    # #1849 (D9, C17): only the owner's own typed message continues a line past its reached loss cap;
+                    # no run, continuation, replay or the AI on its own does.
+                    if not service.owner_typed_work(job):raise el.LineRefusal('cap_owner_only')
+                    return self.continue_past_cap(job,args.get('line'))
                 # #1838: terms are drafted by the owner's AI or the line's own run, confirmed only by the owner.
                 if action in ('draft_terms','confirm_terms','continue_terms'):
                     return self.terms_service.handle(job,action,args)

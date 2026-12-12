@@ -549,13 +549,15 @@ ENTRUSTED_LINE_DESCRIPTION=(
  'as last read. '
  'Use read_back to report a sent connector or browser change’s outcome after reading it again through the same connection or on the same site.')
 ENTRUSTED_LINE_ARGUMENTS={
- 'action':('list, read, open, revise, undo, stop, restart, decide, settle, learn, read_back, pace, draft_terms, confirm_terms, continue_terms. A scheduled run can record decisions, '
+ 'action':('list, read, open, revise, undo, stop, restart, decide, settle, learn, read_back, pace, draft_terms, confirm_terms, continue_terms, continue_past_cap. A scheduled run can record decisions, '
            'outcomes, lessons and read-backs on its own line. It may revise its own open_matters, '
            'or revise or stop its line as the owner steered it. If more than one active line could be meant, use list '
            'and read, then ask which title and include a recognizable detail for each. Wait for the answer and omit IDs. '
            'draft_terms saves the owner\'s terms for the line as a draft (a run of the line may propose one); it never '
            'applies until the owner confirms that version, by Still\'s button or in their own words, recorded with '
-           'confirm_terms. continue_terms records the owner keeping running terms at a review. Terms grant nothing.'),
+           'confirm_terms. continue_terms records the owner keeping running terms at a review. Terms grant nothing. '
+           'continue_past_cap: only when the owner\'s own message asks to continue a line past its reached loss limit; '
+           'Still judges those words and it covers today only.'),
  'line':'The line id (from list, read or open), for every action but list and open.',
  # #1830: generic; a pace is not authority.
  'pace_model':('For pace, only when the owner asks how the line\'s routine runs should go: the model id they run '
@@ -809,7 +811,7 @@ DEFINITIONS=[
         ['patch']),
  schema('entrusted_line',ENTRUSTED_LINE_DESCRIPTION,described({
         'action':{'type':'string','enum':['list','read','open','revise','undo','stop','restart','decide','settle','learn','read_back',
-                                          'pace','draft_terms','confirm_terms','continue_terms']},
+                                          'pace','draft_terms','confirm_terms','continue_terms','continue_past_cap']},
         'pace_model':STRING,'pace_effort':STRING,'pace_seconds':STRING,
         'line':STRING,'scope':{'type':'string','enum':['work','line']},'title':STRING,'task':STRING,
         'report_promise':STRING,'rules':STRING,'rule':STRING,'rule_scope':{'type':'string','enum':['today','standing']},

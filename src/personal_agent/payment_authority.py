@@ -108,8 +108,13 @@ class PaymentAuthority:
                 code=(owner_roots.refusal(root,now,kind,capability,amount)
                       or self.bounds_refusal(root,current,db))
                 return {**root,'refused':code} if code else root
+            if current is None:
+                # #1849: a run whose row is gone is still attributed to the row's line (its recorded lineage).
+                lineage=prep.preparation_lineage(db,preparation_id)
+                current={'id':preparation_id,'line_id':lineage['line_id']} if lineage and lineage['line_id'] else None
             # #1832: a delegation bound to a line covers nothing while that line is stopped or its loss cap is
-            # reached (or unmeasurable); another delegation the owner set may still cover the action.
+            # reached (or unmeasurable); another delegation the owner set may still cover the action.  #1849: the
+            # loss caps of the run's own line refuse whichever delegation would cover it.
             bounded=None
             for root in owner_roots.standing(db,now):
                 if owner_roots.refusal(root,now,kind,capability,amount) is not None:continue
@@ -119,6 +124,55 @@ class PaymentAuthority:
             return {'refused':bounded} if bounded else None
 
     def bounds_refusal(self, root, row, db):
+        """#1832 (D3 A, stop), #1849 (D9): why ``root`` does not cover a new state-changing action of ``row`` now.
+
+        ``root``'s own line binding first (``_root_bounds``), then the loss caps the owner set for ``row``'s own line
+        (``line_caps_refusal``): those apply to every action attributed to that line, whatever root authorizes it,
+        an owner command root included.  ``None`` when neither refuses.
+        """
+        return self._root_bounds(root,row,db) or self.line_caps_refusal(row,db,skip=root)
+
+    def line_caps_refusal(self, row, db, *, skip=None):
+        """#1849 (D9): why the loss caps the owner set for ``row``'s line refuse a new state-changing action, or None.
+
+        A row (a line run, piece, check or the line's account) is attributed to the line its ``line_id`` names.  Each
+        standing delegation naming that line with a cap (``owner_roots.line_delegations``) is judged as in #1832:
+        latched caps hold, the ledger is measured on ``db``, an unmeasurable loss refuses, the owner is told once.
+        Nothing is cancelled, narrowed or unwound: the command root, the line and the delegation stay as they are; only
+        new state-changing actions of the line pause.  ``skip`` is a root already judged by ``_root_bounds``.
+        """
+        from . import owner_roots
+        line_id=(dict(row).get('line_id') if row is not None else None)
+        if not line_id:return None
+        now=self.service.preparations.clock()
+        for delegation in owner_roots.line_delegations(db,now,line_id):
+            if skip is not None and delegation['id']==skip.get('id'):continue
+            code=self._root_bounds(delegation,row,db)
+            if code:return code
+        return None
+
+    def _cap_state(self, root, db):
+        """The loss-cap state of a capped ``root``: ``(held, reached, day, lifted)``.
+
+        ``held`` are its latched caps (written, or noted and being written) in the current windows, ``reached`` the
+        caps the ledger measured on ``db`` refuses now (``owner_roots.reached_caps``), ``day`` the settlement day's
+        window and ``lifted`` the caps the owner continued past for that day (#1849).
+        """
+        from . import owner_roots
+        line_id=root['line_id']
+        try:
+            losses,window=self.service.preparations_service.ledger_service.losses_in(line_id,db)
+        except Exception as exc:  # noqa: BLE001 - an unreadable ledger is an unknown loss (fail closed)
+            LOG.warning('delegation loss not measured root=%s kind=%s',root['id'],type(exc).__name__)
+            losses,window=None,None
+        day=f'day:{window:.0f}' if window is not None else None
+        windows=[owner_roots.CUMULATIVE_WINDOW,*([day] if day else [])]
+        held=list(dict.fromkeys([*owner_roots.tripped_codes(db,root['id'],windows),
+                                 *self._pending_latches(db,root['id'],windows)]))
+        reached=owner_roots.reached_caps(root,losses)
+        return held,reached,day,owner_roots.continued(db,line_id,day)
+
+    def _root_bounds(self, root, row, db):
         """#1832 (D3 A, stop): why a delegation bound to a line does not cover a new state-changing action now.
 
         ``None`` for a root with no line.  The line's stop ends every action under it (``line_not_active``).  With
@@ -127,44 +181,118 @@ class PaymentAuthority:
         orders near the cap are judged one after the other against what is recorded); an unmeasurable loss refuses
         (fail closed).  The owner is told once per reached cap and window, and once a day while the loss is
         unknown; nothing is unwound (``flush_cap_trips``).  Only measures from the destination's own answers are
-        read: never an AI-declared figure or a terms target.
+        read: never an AI-declared figure or a terms target.  #1849: a cap the owner continued past for today
+        (``continue_line``) does not refuse today; it is neither re-latched nor told again.
         """
         from . import owner_roots
         if not owner_roots.bounded(root):return None
         line_id=root['line_id']
         if prep.line_refusal(db,line_id):return owner_roots.LINE_NOT_ACTIVE
         if not owner_roots.capped(root):return None
-        service=self.service
-        try:
-            losses,window=service.preparations_service.ledger_service.losses_in(line_id,db)
-        except Exception as exc:  # noqa: BLE001 - an unreadable ledger is an unknown loss (fail closed)
-            LOG.warning('delegation loss not measured root=%s kind=%s',root['id'],type(exc).__name__)
-            losses,window=None,None
-        day=f'day:{window:.0f}' if window is not None else None
-        windows=[owner_roots.CUMULATIVE_WINDOW,*([day] if day else [])]
-        latched=owner_roots.tripped(db,root['id'],windows) or self._pending_latch(db,root['id'],windows)
-        reached=owner_roots.reached_caps(root,losses)
+        held,reached,day,lifted=self._cap_state(root,db)
+        holding=[code for code in held if code not in lifted]
+        refusing=[item for item in reached if item[0] not in lifted]
         # Every reached cap is latched, even while another one already holds: a cumulative breach must not
         # lapse with a day latch (Codex P1 on #1845).  An unmeasurable loss is told only when nothing holds.
-        for code,loss,limit in reached:
-            if code==owner_roots.LOSS_UNKNOWN and (latched or any(item[0]!=code for item in reached)):
+        for code,loss,limit in refusing:
+            if code==owner_roots.LOSS_UNKNOWN and (holding or any(item[0]!=code for item in refusing)):
                 continue
             win=owner_roots.CUMULATIVE_WINDOW if code==owner_roots.LOSS_CAP_CUMULATIVE else (day or 'day:unknown')
             self._note_cap_trip(db,{'root':root['id'],'line':line_id,'code':code,'window':win,
                                     'loss':str(loss) if loss is not None else None,'limit':limit,
                                     'row':(row['id'] if row is not None else None)})
-        return latched or (reached[0][0] if reached else None)
+        return (holding[0] if holding else None) or (refusing[0][0] if refusing else None)
+
+    def line_cap_hold(self, line_id, db):
+        """#1849: ``(caps, day)``: the caps of ``line_id`` that refuse its new actions now, and today's window.
+
+        Read-only (nothing is latched or told here); used to name exactly what an owner continue covers.
+        """
+        from . import owner_roots
+        now=self.service.preparations.clock()
+        caps,day=[],None
+        if prep.line_refusal(db,line_id):return caps,day
+        for delegation in owner_roots.line_delegations(db,now,line_id):
+            held,reached,window,lifted=self._cap_state(delegation,db)
+            day=day or window
+            for code in [*held,*(item[0] for item in reached)]:
+                if code not in lifted and code not in caps:caps.append(code)
+        return caps,day
+
+    def continue_line(self, line_id, *, via, source, caps=None, notice_window=None, notice_at=None):
+        """#1849 (D9): the owner continues ``line_id`` past its reached caps for today; the caps continued, or [].
+
+        Called only from the authenticated owner-interaction path: the owner's own typed words judged to ask for
+        exactly this (``via`` owner-typed), or the cap notice's button bound to its cap and window (owner-button).
+        ``caps`` are the caps the owner was asked about; only those that still refuse today are continued, so a
+        continue never covers a cap reached after it was asked, or a later day.  A notice's button works only on the
+        settlement day it was written (``notice_at``), and a day notice only for its own day (``notice_window``).
+        The command root, the line and every delegation and cap stay exactly as they are; nothing is unwound.
+        """
+        from . import owner_roots
+        service=self.service
+        with service.store.db() as db:
+            db.execute('BEGIN IMMEDIATE')
+            service.store.require_read_checkpoint_writer(db)
+            held,day=self.line_cap_hold(line_id,db)
+            if day is None or day=='day:unknown':return []
+            start=float(day.split(':',1)[1])
+            if notice_at is not None and notice_at<start:return []
+            if notice_window is not None and notice_window.startswith('day:') and notice_window!=day:return []
+            chosen=[code for code in held if caps is None or code in caps]
+            if not chosen:return []
+            now=service.preparations.clock()
+            written=owner_roots.record_continue(db,now,line_id,chosen,day,via,source)
+            if written:
+                db.execute('INSERT INTO tool_events(job_id,tool,status,detail,created) VALUES (?,?,?,?,?)',
+                           (source or f'line:{line_id}','line_cap_continue','recorded',
+                            json.dumps({'line_id':line_id,'caps':written,'window':day,'via':via},ensure_ascii=False),
+                            time.time()))
+        LOG.info('line caps continued by owner line=%s caps=%s via=%s',line_id,','.join(chosen),via)
+        return chosen
+
+    def continue_by_button(self, notification):
+        """#1849: the cap notice's button: continue exactly the cap it named, on the day it was sent; or None.
+
+        The notice is bound to one delegation, cap and window (``cap:<root>:<cap>:<window>``, written only by
+        ``_tell_cap_trip``); the button continues that cap of the delegation's line for the settlement day the notice
+        was sent in.  Returns ``{'line': name, 'caps': [...]}``, or None when nothing applies any more.
+        """
+        from . import entrusted_lines as el
+        from . import owner_roots
+        service=self.service
+        parts=str((notification or {}).get('job_id') or '').split(':')
+        if len(parts)<4 or parts[0]!='cap' or parts[2] not in (owner_roots.LOSS_CAP_DAY,owner_roots.LOSS_CAP_CUMULATIVE,
+                                                                 owner_roots.LOSS_UNKNOWN):
+            return None
+        root_id,code,window=parts[1],parts[2],':'.join(parts[3:])
+        with service.store.db() as db:
+            root=owner_roots.get(db,root_id)
+            line_id=(root or {}).get('line_id')
+            brief=service.lines.readable(line_id,db) if line_id else None
+        if not line_id:return None
+        created=notification.get('created')
+        continued=self.continue_line(line_id,via='owner-button',source=f"notice:{notification.get('id')}",caps=[code],
+                                     notice_window=window,notice_at=created if isinstance(created,(int,float)) else 0)
+        if not continued:return None
+        return {'line':service._redact_known_secrets(el.line_name(brief)) if brief else line_id,'caps':continued}
 
     def _pending_latch(self, db, root_id, windows):
-        """A reached cap noted but not yet written (its dispatch's transaction is still open) holds as a latch."""
+        """The first noted but unwritten latch of ``root_id`` in ``windows``, or None (``_pending_latches``)."""
+        found=self._pending_latches(db,root_id,windows)
+        return found[0] if found else None
+
+    def _pending_latches(self, db, root_id, windows):
+        """Reached caps noted but not yet written (their dispatch's transaction is still open) hold as latches."""
         from . import owner_roots
         pending=self.service.__dict__.get('_cap_trips_pending') or ()
         ids=None
+        found=[]
         for trip in list(pending):
             if trip['code']==owner_roots.LOSS_UNKNOWN or trip['window'] not in windows:continue
             ids=ids if ids is not None else set(owner_roots.lineage(db,root_id))
-            if trip['root'] in ids:return trip['code']
-        return None
+            if trip['root'] in ids and trip['code'] not in found:found.append(trip['code'])
+        return found
 
     #: #1832: the refusal codes a delegation's line binding gives (``bounds_refusal``).
     @staticmethod
@@ -210,7 +338,7 @@ class PaymentAuthority:
         from . import owner_roots
         service=self.service
         lock=_CAP_TRIPS_LOCK
-        # A trip stays in the shared pending list, where ``_pending_latch`` sees it, until its write has committed
+        # A trip stays in the shared pending list, where ``_pending_latches`` sees it, until its write has committed
         # (or found it already written): an in-flight latch is never invisible to a concurrent dispatch (Codex P1
         # on #1845).  On a failure this and every later trip simply stay for the next flush.
         with lock:
