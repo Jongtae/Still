@@ -152,6 +152,9 @@ def reads_update(service, draft):
     The owner's confirmation of the draft is the review; the stored values, hosts, fields and
     money flag stay as they are.  The receipt binds the draft to the new revision, so the
     original Work continues as after an input page.
+
+    #1831: the set's ledger reads (``ledger_reads``) are reviewed the same way: a draft that changes only
+    them, or them and the reads, is applied in place on the owner's confirmation.
     """
     data = json.loads(draft['after'])
     if not code_draft(data):
@@ -161,27 +164,36 @@ def reads_update(service, draft):
     if (not isinstance(slot, dict) or slot.get('kind') != api_requests.CODE_KIND
             or sorted(slot['hosts']) != sorted(data['hosts']) or bool(slot.get('money')) != bool(data['money'])
             or [(item['name'], item['use']) for item in slot['fields']] != [(item['name'], item['use']) for item in data['fields']]
-            or sorted(slot['reads']) == sorted(data['reads'])):
+            or (sorted(slot['reads']), slot.get('ledger_reads') or [])
+            == (sorted(data['reads']), data.get('ledger_reads') or [])):
         return False
     orchestrator = service.settings_orchestrator
-    with service.store.db() as db:
-        db.execute('BEGIN IMMEDIATE')
-        found = db.execute('SELECT value FROM config WHERE key=?', (api_requests.SLOTS_KEY,)).fetchone()
-        rows = json.loads(found['value']) if found else {}
-        row = rows.get(data['name'])
-        if not isinstance(row, dict) or row.get('credential_ref') != slot.get('credential_ref'):
-            raise ValueError(msg('api_input.connection_changed'))
-        revision = hashlib.sha256(json.dumps([row.get('revision'), sorted(data['reads'])]).encode()).hexdigest()[:16]
-        row.update(reads=sorted(data['reads']), revision=revision)
-        db.execute('UPDATE config SET value=? WHERE key=?', (json.dumps(rows), api_requests.SLOTS_KEY))
+    from .api_credentials import ApiCredentials
+    # #1831: the stored values are sealed to the set's exact metadata (``fingerprint``), reads included, so the
+    # set is saved again with the same values under the new metadata, as an add-only redraft is (#1566); writing
+    # the reads into the row alone left the values unreadable.
+    values = ApiCredentials(service.store).read(data['name'], slot)
+
+    def publish(db, candidate):
         found = db.execute("SELECT value FROM config WHERE key='settings_change_drafts'").fetchone()
         drafts = json.loads(found['value']) if found else {}
         latest = drafts.get(draft['id']) or {}
         if latest.get('state') != 'applying' or latest.get('digest') != draft['digest'] \
                 or orchestrator._digest(latest) != draft['digest']:
             raise ValueError(msg('api_input.confirmation_changed'))
-        latest['api_receipt'] = {'reference': row['credential_ref'], 'revision': revision, 'readiness': {'stored': True}}
+        latest['api_receipt'] = {'reference': candidate['credential_ref'], 'revision': candidate['revision'],
+                                 'readiness': {'stored': True}}
         db.execute("UPDATE config SET value=? WHERE key='settings_change_drafts'", (json.dumps(drafts),))
+
+    try:
+        api_requests.save_slot(service.store, data['name'], data['hosts'], values, note=data['note'],
+                               money=data['money'], encrypted=True, _publish=publish,
+                               code={'fields': data['fields'], 'reads': data['reads'],
+                                     'ledger_reads': data.get('ledger_reads') or []})
+    except ApiError as exc:
+        if exc.code == 'api_slot_changed':
+            raise ValueError(msg('api_input.connection_changed')) from None
+        raise
     return True
 
 
@@ -387,7 +399,7 @@ def submit(service, session, body):
                 values.update({name: stored[name] for name in kept})
             api_requests.save_slot(service.store, data['name'], data['hosts'], values,
                 note=data['note'], money=data['money'], encrypted=True, _publish=publish,
-                code={'fields': data['fields'], 'reads': data['reads']})
+                code={'fields': data['fields'], 'reads': data['reads'], 'ledger_reads': data.get('ledger_reads') or []})
             response = msg('api_input.values_saved')
         else:
             api_requests.save_slot(service.store, data['name'], data['hosts'], body if data.get('oauth') else body['secret'],

@@ -139,6 +139,12 @@ class PreparationsService:
         from .line_terms_service import TermsService
         return TermsService(self)
 
+    @property
+    def ledger_service(self):
+        """#1831: an entrusted line's ledger (daily settlement from Still's own reads, progress, losses)."""
+        from .line_ledger_service import LedgerService
+        return LedgerService(self)
+
     def failed_preparation_watch_goals(self, job_id):
         """Redacted goals of this Work's failed bounded-watch attempts.
 
@@ -3123,6 +3129,9 @@ class PreparationsService:
         if day_rules:result['today_rules']=day_rules
         terms=self.terms_service.read_part(line_id)
         if terms:result={**result,'terms':terms['terms'],'text':result['text']+'\n'+terms['terms_text']}
+        # #1831: the line's ledger, as the destination reported it to Still's own reads.
+        ledger=self.ledger_service.read_part(line_id)
+        if ledger:result={**result,'ledger_text':ledger['ledger_text'],'text':result['text']+'\n'+ledger['ledger_text']}
         return result
 
     def line_touches_money(self, line_id):
@@ -4245,6 +4254,9 @@ class PreparationsService:
         # #1838: the line's terms as judgment and reporting criteria; an account run is also their review.
         terms=self.terms_service.run_text(job,row)
         if terms:lead+='\n'+terms
+        # #1831: the ledger's settled days and cumulative change; an account run also reads progress against the terms.
+        ledger=self.ledger_service.run_text(job,row)
+        if ledger:lead+='\n'+ledger
         return lead+'\n'+self.current_line_text(brief)+'\n'+el.outcomes_text(outcomes,row.get('timezone'))+'\n'+recall
 
     def line_carry(self, job, row, brief=None):

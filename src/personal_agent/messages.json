@@ -14295,5 +14295,95 @@
   "en": "No terms are running, so there is nothing to continue.",
   "ja": "適用中の条件がないため、続けるものがありません。",
   "zh": "当前没有生效的条款，因此无可继续。"
+ },
+ "settings_orchestrator.api_ledger_read": {
+  "ko": "일 맡김 장부 조회: {read} (고정 조건: {params}); 읽는 값: {values}. 이 일을 하는 실행이 이 조회를 보내면 Still이 같은 조회를 직접 한 번 더 보내 서비스의 답에서 값을 읽어요.",
+  "en": "Line ledger read: {read} (fixed parameters: {params}); figures read: {values}. When a run of a line sends this read, Still sends its own copy and takes the figures from the service's answer.",
+  "ja": "任せた仕事の帳簿の照会: {read}（固定条件: {params}）; 読む値: {values}。仕事の実行がこの照会を送ると、Still が同じ照会を自分で一度送り、サービスの答えから値を読みます。",
+  "zh": "委托事项账本查询：{read}（固定参数：{params}）；读取的数值：{values}。事项的运行发送此查询时，Still 会自己再发送一次同样的查询，并从服务的回答中读取数值。"
+ },
+ "lines.ledger_none": {
+  "ko": "장부: 아직 기록된 잔고 조회가 없어요. 이 일의 실행이 확인된 장부 조회({reads})를 보내면 Still이 서비스의 답에서 직접 기록해요.",
+  "en": "Ledger: no balance read is recorded yet. When a run of this line sends a reviewed ledger read ({reads}), Still records the figures from the service's own answer.",
+  "ja": "帳簿: まだ記録された残高照会はありません。この仕事の実行が確認済みの帳簿照会（{reads}）を送ると、Still がサービスの答えから直接記録します。",
+  "zh": "账本：还没有记录的余额查询。此事项的运行发送已审核的账本查询（{reads}）时，Still 会直接从服务的回答中记录数值。"
+ },
+ "lines.ledger_today_unread": {
+  "ko": "장부({source}): {since} 이후 기록된 잔고 조회가 없어요. 확인된 장부 조회({reads})를 보내면 오늘 값이 기록돼요.",
+  "en": "Ledger ({source}): no balance read recorded since {since}. Sending the reviewed ledger read ({reads}) records today's figures.",
+  "ja": "帳簿（{source}）: {since} 以降、記録された残高照会はありません。確認済みの帳簿照会（{reads}）を送ると今日の値が記録されます。",
+  "zh": "账本（{source}）：自 {since} 以来没有记录的余额查询。发送已审核的账本查询（{reads}）即可记录今天的数值。"
+ },
+ "lines.ledger_day": {
+  "ko": "장부 정산 {day}({source}, 조회 {reads}번): 평가액 {opening} → {closing}, 현금 {cash}, 실현 손익 {realised}, 평가 손익 {open}, 체결 {executions}건.",
+  "en": "Ledger settled {day} ({source}, {reads} reads): value {opening} → {closing}, cash {cash}, realised P&L {realised}, open P&L {open}, executions {executions}.",
+  "ja": "帳簿の精算 {day}（{source}、照会 {reads} 回）: 評価額 {opening} → {closing}、現金 {cash}、実現損益 {realised}、評価損益 {open}、約定 {executions} 件。",
+  "zh": "账本结算 {day}（{source}，查询 {reads} 次）：估值 {opening} → {closing}，现金 {cash}，已实现盈亏 {realised}，持仓盈亏 {open}，成交 {executions} 笔。"
+ },
+ "lines.ledger_unknown": {
+  "ko": "모름",
+  "en": "unknown",
+  "ja": "不明",
+  "zh": "未知"
+ },
+ "lines.ledger_unknown_named": {
+  "ko": "서비스가 알려 주지 않아 모르는 값: {names}. 추정하지 마세요.",
+  "en": "Unknown because the service did not report them: {names}. Do not estimate them.",
+  "ja": "サービスが知らせなかったため不明な値: {names}。推定しないでください。",
+  "zh": "因服务未报告而未知的数值：{names}。请勿估算。"
+ },
+ "lines.ledger_change": {
+  "ko": "장부({source}) 누적: {since}부터 평가액 {baseline} → {latest}, 변화 {change}.",
+  "en": "Ledger ({source}) cumulative: since {since}, value {baseline} → {latest}, change {change}.",
+  "ja": "帳簿（{source}）の累計: {since} から評価額 {baseline} → {latest}、変化 {change}。",
+  "zh": "账本（{source}）累计：自 {since} 起估值 {baseline} → {latest}，变化 {change}。"
+ },
+ "lines.ledger_change_percent": {
+  "ko": "조건 시작 이후 평가액 변화: {percent}%.",
+  "en": "Change in value since the terms started: {percent}%.",
+  "ja": "条件開始以降の評価額の変化: {percent}%。",
+  "zh": "条款开始以来的估值变化：{percent}%。"
+ },
+ "lines.ledger_progress_unknown": {
+  "ko": "조건 시작 이후 평가액을 서비스가 알려 주지 않아 진척을 숫자로 말할 수 없어요. 그렇다고 알리세요.",
+  "en": "The service has not reported the value since the terms started, so progress cannot be stated in numbers. Say so.",
+  "ja": "条件開始以降の評価額をサービスが知らせていないため、進み具合を数字で言えません。そう伝えてください。",
+  "zh": "服务未报告条款开始以来的估值，因此无法用数字说明进展。请如实说明。"
+ },
+ "lines.ledger_target_progress": {
+  "ko": "목표 '{target}' 대비 {share}%.",
+  "en": "Against the target '{target}': {share}% of it.",
+  "ja": "目標「{target}」に対して {share}%。",
+  "zh": "相对目标“{target}”：已达 {share}%。"
+ },
+ "lines.ledger_loss_progress": {
+  "ko": "허용한 최대 손실 '{loss}' 중 {share}%를 쓴 상태예요.",
+  "en": "Of the largest accepted loss '{loss}', {share}% is used.",
+  "ja": "許容した最大損失「{loss}」のうち {share}% を使った状態です。",
+  "zh": "可接受的最大亏损“{loss}”已用去 {share}%。"
+ },
+ "lines.ledger_not_numeric": {
+  "ko": "조건의 {which} '{words}'는 하나의 퍼센트로 적혀 있지 않아 숫자 진척을 계산하지 않았어요. 위의 값과 소유자의 말을 나란히 보여 주세요.",
+  "en": "The terms' {which} '{words}' is not written as a single percentage, so no numeric progress is computed against it. Show the figures above beside the owner's words.",
+  "ja": "条件の{which}「{words}」は一つのパーセントで書かれていないため、数字の進み具合は計算していません。上の値とオーナーの言葉を並べて示してください。",
+  "zh": "条款的{which}“{words}”不是以单一百分比写的，因此没有计算数字进展。请把上面的数值与所有者的原话并列展示。"
+ },
+ "lines.ledger_which_target": {
+  "ko": "목표",
+  "en": "target",
+  "ja": "目標",
+  "zh": "目标"
+ },
+ "lines.ledger_which_loss": {
+  "ko": "허용한 최대 손실",
+  "en": "largest accepted loss",
+  "ja": "許容する最大損失",
+  "zh": "可接受的最大亏损"
+ },
+ "lines.ledger_note": {
+  "ko": "장부 값은 Still이 직접 보낸 조회에 서비스가 답한 그대로예요(연결 확인 수준의 근거). 어떤 행동이 의도대로 됐다는 증거는 아니고, 서비스가 알려 주지 않은 값은 모름으로 두며, 평가액 변화에는 입출금도 섞여 있을 수 있어요.",
+  "en": "Ledger figures are what the service answered to Still's own read (connection-check evidence). They do not show that any action had its intended effect; a figure the service did not report stays unknown, and a change in value may include deposits or withdrawals.",
+  "ja": "帳簿の値は Still が自分で送った照会にサービスが答えたとおりです（接続確認の水準の根拠）。何かの行動が意図どおりになった証拠ではなく、サービスが知らせなかった値は不明のままにし、評価額の変化には入出金が混ざることがあります。",
+  "zh": "账本数值是服务对 Still 自己发出的查询的原样回答（连接检查级别的证据）。它不证明任何行动达到了预期效果；服务未报告的数值保持未知，估值变化可能包含存取款。"
  }
 }

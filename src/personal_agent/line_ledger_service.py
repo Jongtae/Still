@@ -1,0 +1,151 @@
+"""The service side of an entrusted line's ledger (#1831; Secretary Agency Contract, *Line ledger*).
+
+- **Settlement time.** The daily cut is the time of day of the line's review (its periodic account, which the
+  terms' review cadence sets, #1838), in that row's zone; a line without one settles at the owner's midnight.
+  Settlement is computed from the recorded reads whenever the ledger is read (a run, a line read, ``losses``), so
+  it needs no row of its own and a restart or rerun settles each day once (``LineLedger.settle``).
+- **Progress.** Runs of the line read the settled days and the cumulative change; an account run (the review)
+  reports progress against the running terms.  Numbers are compared with the terms only where their words state a
+  single percentage; otherwise the text says so and shows the figures beside the owner's words.
+- **MANDATE (#1832).** ``losses`` is the day's and the cumulative loss measured from the ledger.  No cap is
+  enforced here.
+
+Nothing here writes a figure: only ``CodeRunner._ledger_observe`` records one, from Still's own read.
+"""
+from datetime import datetime
+
+from . import api_requests
+from . import entrusted_lines as el
+from . import line_ledger as ll
+from . import preparations as prep
+from .messages import msg
+
+
+class LedgerService:
+    def __init__(self, preparations_service):
+        self.ps = preparations_service
+        self.service = preparations_service.service
+
+    @property
+    def ledger(self):
+        service = self.service
+        return ll.LineLedger(service.store, lambda: service.preparations.clock())
+
+    def cut(self, line_id):
+        """``(tzinfo, hour, minute)`` of the line's daily settlement."""
+        account = self.ps.line_account_row(line_id)
+        if account is not None:
+            zone = prep.zone(account.get('timezone'))
+            anchor = account.get('rule_start') or account.get('due_at')
+            if zone is not None and anchor:
+                local = datetime.fromtimestamp(anchor, zone)
+                return zone, local.hour, local.minute
+        return self.service.preparations._owner_zone(), 0, 0
+
+    def reviewed_reads(self):
+        """Every code-run set's owner-reviewed ledger reads, as ``GET host/path`` (no values)."""
+        return [f"{name}: GET {read['host']}{read['path']}" for name, slot in sorted(api_requests.slots(self.service.store).items())
+                for read in slot.get('ledger_reads') or ()]
+
+    def since(self, line_id):
+        """Where cumulative progress starts: when the running terms were confirmed, else the first read."""
+        status = self.ps.terms_service.status(line_id)
+        running = status and status.get('running')
+        return (running or {}).get('confirmed_at'), running
+
+    def settle(self, line_id):
+        ledger = self.ledger
+        ledger.settle(line_id, self.cut(line_id))
+        return ledger
+
+    def losses(self, line_id):
+        """MANDATE's read (#1832): ``LineLedger.losses`` for the line, measured from the running terms' start."""
+        since, _running = self.since(line_id)
+        ledger = self.settle(line_id)
+        return ledger.losses(line_id, self.cut(line_id), since=since)
+
+    # -- what runs and reads are told ------------------------------------------------------------------------
+
+    def text(self, line_id, *, review=False):
+        """The ledger part of a line's run input or read; '' for a line with no ledger and no reviewed read."""
+        service = self.service
+        ledger = self.settle(line_id)
+        cut = self.cut(line_id)
+        with service.store.db() as db:
+            sources = ledger.sources(line_id, db)
+            days = {source: ledger.days(line_id, db, source=source, limit=1) for source in sources}
+            today = {source: ledger.reads(line_id, db, source=source, since=ll.cut_at_or_before(ledger.clock(), cut))
+                     for source in sources}
+        since, running = self.since(line_id)
+        reviewed = self.reviewed_reads()
+        if not sources:
+            if not reviewed or running is None:
+                return ''
+            return msg('lines.ledger_none', reads='; '.join(reviewed))
+        zone = cut[0]
+        parts = []
+        measures = ledger.losses(line_id, cut, since=since)
+        for source in sources:
+            for day in days[source]:
+                parts.append(self.day_text(source, day))
+            if not today[source]:
+                parts.append(msg('lines.ledger_today_unread', source=source,
+                                 since=prep.local_text(ll.cut_at_or_before(ledger.clock(), cut), getattr(zone, 'key', None)),
+                                 reads='; '.join(item for item in reviewed if item.startswith(source + ':')) or '-'))
+            cumulative = measures[source]['cumulative']
+            if cumulative['baseline'] is not None:
+                parts.append(msg('lines.ledger_change', source=source,
+                                 since=prep.local_text(cumulative['since'], getattr(zone, 'key', None)),
+                                 baseline=ll.amount(cumulative['baseline']), latest=ll.amount(cumulative['latest']),
+                                 change=ll.amount(cumulative['change'])))
+            if review and running is not None:
+                parts.extend(self.progress_lines(running, cumulative))
+        parts.append(msg('lines.ledger_note'))
+        return '\n'.join(parts)
+
+    @staticmethod
+    def day_text(source, day):
+        unknown = msg('lines.ledger_unknown')
+
+        def shown(value):
+            return value if value is not None else unknown
+        text = msg('lines.ledger_day', source=source, day=day['day'], reads=day['reads'],
+                   opening=shown(day['opening_value']), closing=shown(day['closing_value']), cash=shown(day['cash']),
+                   realised=shown(day['realised_pnl']), open=shown(day['open_pnl']), executions=shown(day['executions']))
+        if day['unknown']:
+            text += ' ' + msg('lines.ledger_unknown_named', names=', '.join(day['unknown']))
+        return text
+
+    @staticmethod
+    def progress_lines(running, cumulative):
+        found = ll.progress(running, cumulative)
+        lines = []
+        if found['change_percent'] is None:
+            return [msg('lines.ledger_progress_unknown')]
+        lines.append(msg('lines.ledger_change_percent', percent=ll.rounded(found['change_percent'])))
+        if found['target_percent'] is not None:
+            lines.append(msg('lines.ledger_target_progress', target=running['target'],
+                             share=ll.rounded(found['target_share'], 1)))
+        else:
+            lines.append(msg('lines.ledger_not_numeric', which=msg('lines.ledger_which_target'), words=running['target']))
+        if found['loss_percent'] is not None:
+            lines.append(msg('lines.ledger_loss_progress', loss=running['largest_loss'],
+                             share=ll.rounded(found['loss_share'], 1)))
+        else:
+            lines.append(msg('lines.ledger_not_numeric', which=msg('lines.ledger_which_loss'),
+                             words=running['largest_loss']))
+        return lines
+
+    def run_text(self, job, row):
+        """What a run of the line reads about its ledger; an account run with running terms also gets progress."""
+        line_id = row.get('line_id')
+        if not line_id:
+            return ''
+        brief = self.service.lines.readable(line_id)
+        if brief is None or brief['state'] != el.STATE_ACTIVE:
+            return ''
+        return self.text(line_id, review=row.get('origin') == prep.ORIGIN_LINE_ACCOUNT)
+
+    def read_part(self, line_id):
+        text = self.text(line_id, review=True)
+        return {'ledger_text': text} if text else {}
