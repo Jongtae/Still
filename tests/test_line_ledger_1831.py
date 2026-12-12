@@ -199,6 +199,22 @@ def test_only_this_sets_values_are_filled_and_another_sets_in_a_header_refuse_th
     assert headers == {'authorization': f'Bearer {KEY}', 'x-session': 'run-token-abc'}
 
 
+def test_an_application_key_shared_with_another_accounts_set_is_still_this_sets_own(book):
+    # #1843 Codex review: two accounts' sets on one host may share an application key; only the account differs.
+    store, _, _, remote = book
+    save_slot(store, 'other', [HOST], {'KEY': KEY, 'ACCOUNT': OTHER_ACCOUNT}, money=True, encrypted=True,
+              code={'fields': [{'name': 'KEY', 'use': 'header_or_body'}, {'name': 'ACCOUNT', 'use': 'in_code'}],
+                    'reads': []})
+    _allowed, output = run(store, line_work(store), [BALANCE], secrets='book,other')
+    assert output['ledger_reads_recorded'] == 1
+    assert [entry[1] for entry in remote.sent] == [f'https://{HOST}/balance?acct={ACCOUNT}&view=summary']
+    # The other account in a header still refuses the copy.
+    request = {**BALANCE, 'headers': [*BALANCE['headers'], ['x-account', OTHER_ACCOUNT]]}
+    _allowed, output = run(store, line_work(store), [request], secrets='book,other')
+    assert (output['ledger_reads_recorded'], output['ledger_reads_unrecorded']) == (0, 1)
+    assert len(remote.sent) == 1
+
+
 def test_a_failed_ledger_read_leaves_the_runs_result_and_counts_as_unrecorded(book, monkeypatch):
     # #1843 (C8): the run's effects already happened; a locked database or an unexpected error in Still's own
     # ledger read must not turn it into a failed run that invites a retry.

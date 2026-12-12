@@ -1710,15 +1710,23 @@ class ApiRequests:
             parts = urlsplit(url)
             placeholders = {'{{' + env_name(slot['name'], item['name']) + '}}' for item in slot['fields']}
             fills = [(placeholder, secret) for placeholder, secret in fills if placeholder in placeholders]
+            # A value this set also holds (an application key shared by two accounts' sets) is its own, not
+            # another set's (#1843 Codex review).
+            mine = sorted({value for key, value in values.items() if key.startswith(slot['name'] + ':')
+                           and isinstance(value, str) and value}, key=len, reverse=True)
             others = [value for key, value in values.items() if not key.startswith(slot['name'] + ':')
-                      and isinstance(value, str) and len(value) >= _min_redacted_chars()]
+                      and isinstance(value, str) and len(value) >= _min_redacted_chars() and value not in mine]
         filled = {}
         for header, value in headers:
             for placeholder, secret in fills:
                 value = value.replace(placeholder, secret)
-            if required_query is not None and (PLACEHOLDER.search(value) or any(other in value for other in others)):
-                # #1843: a header that names another set's value would measure another account.
-                return None
+            if required_query is not None:
+                rest = value
+                for own in mine:
+                    rest = rest.replace(own, '')
+                if PLACEHOLDER.search(value) or any(other in rest for other in others):
+                    # #1843: a header that names another set's value would measure another account.
+                    return None
             filled[header] = value
         checked = intranet_addresses(self.store, url, self.resolver)
         if checked is None:
