@@ -503,9 +503,10 @@ def test_frontier_declares_completed_units_and_owner_authorized_wave_2():
     current = plan()
     program = current["programs"]["FRONTIER-01"]
     items = items_of(current)
-    # #822 closed out on 2026-11-25 on the owner's acceptance of the scenario measurements.
-    assert invariants.assert_declared_goal_shape(TestCase(), plan=current) == "terminal"
-    assert current["next_goal"]["id"] is None
+    # #822 closed out on 2026-11-25 on the owner's acceptance of the scenario measurements;
+    # STEWARD-01 (#1828) holds the declared goal since 2026-12-12.
+    assert invariants.assert_declared_goal_shape(TestCase(), plan=current) == "goal-ready"
+    assert current["next_goal"]["id"] == "STEWARD-01"
     assert "heartbeat stays paused" in current["next_goal"]["action"]
     assert program["status"] == "complete"
     assert "FRONTIER-01" in invariants.closed_out_programs(current)
@@ -590,7 +591,7 @@ def test_frontier_declares_completed_units_and_owner_authorized_wave_2():
 def test_frontier_historical_programs_and_completed_units_stay_unselectable(tmp_path):
     current = plan()
     closed = set(invariants.closed_out_programs(current))
-    assert set(current["programs"]) - {"FRONTIER-01"} <= closed | invariants.LEGACY_CLOSED_PROGRAMS
+    assert set(current["programs"]) - {"FRONTIER-01", "STEWARD-01"} <= closed | invariants.LEGACY_CLOSED_PROGRAMS
     invariants.assert_completed_work_is_unselectable(TestCase(), current)
     path = tmp_path / "delivery-plan.yaml"
     completed = current["history"]["documented_completed_iterations"]
@@ -1121,3 +1122,32 @@ def test_frontier_919_records_request_side_recall():
     assert unit['summary'].endswith('Complete on the merge of its own PR.')
     assert ('#919 request-side recall (FRONTIER-RECALL-QUERY-FORMS-01) is selected inside #822 by owner decision on 2026-11-18 '
             'and is complete on the merge of its own PR.') in frontier_selection(current)
+
+
+STEWARD_ORDER = ["STEWARD-SPEC-01", "STEWARD-PACE-01", "STEWARD-LEDGER-01", "STEWARD-MANDATE-01",
+                 "STEWARD-WORKSPACE-01", "STEWARD-SKILL-01", "STEWARD-EVAL-01"]
+
+
+def test_steward_is_the_owner_activated_goal_with_parallel_spec_and_pace():
+    """#1828: owner decisions D1-D6 of 2026-12-12 select STEWARD-01; nothing runs that was not listed."""
+    current = plan()
+    program = current["programs"]["STEWARD-01"]
+    items = items_of(current)
+    assert invariants.assert_declared_goal_shape(TestCase(), plan=current) == "goal-ready"
+    assert current["next_goal"] == {**current["next_goal"], "id": "STEWARD-01", "status": invariants.GOAL_READY}
+    assert "heartbeat stays paused" in current["next_goal"]["action"]
+    invariants.assert_activation_record(TestCase(), "STEWARD-01 activation", program["activated_by"])
+    assert program["ordered_substeps"] == STEWARD_ORDER
+    assert program["active_substeps"] == [] and program["completed_substeps"] == []
+    assert program["parallel_eligible_substeps"] == ["STEWARD-SPEC-01", "STEWARD-PACE-01"]
+    assert set(program["decisions"]) == {"D1", "D2", "D3", "D4", "D5", "D6"}
+    issues = [items[name]["issue"] for name in STEWARD_ORDER]
+    assert issues == list(range(1829, 1836))
+    for name in STEWARD_ORDER:
+        assert items[name]["program"] == "STEWARD-01"
+        assert items[name]["activation_status"] == "parent-controlled"
+    # The order is a dependency chain after the two parallel units.
+    for before, after in zip(STEWARD_ORDER[2:], STEWARD_ORDER[3:]):
+        assert items[after]["depends_on"] == [before]
+    assert items["STEWARD-LEDGER-01"]["depends_on"] == ["STEWARD-SPEC-01"]
+    assert items["STEWARD-SPEC-01"]["depends_on"] == items["STEWARD-PACE-01"]["depends_on"] == []
