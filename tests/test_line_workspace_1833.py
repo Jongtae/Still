@@ -495,9 +495,18 @@ class Secrets(_Case):
         self.assertNotEqual(both, other)
         self.assertEqual(os.listdir(other), [])
         self.assertEqual(os.listdir(both), ['b-token'])
+        # A long combination is named by its digest and still retired when one of its sets is re-registered.
+        long_names = {f'{"n" * 60}-{index}': f'{index}' * 16 for index in range(4)}
+        hashed = workspace.sealed(long_names)
+        self.assertTrue(Path(hashed).name.startswith('h@'))
+        first = next(iter(long_names))
+        workspace.sealed({first: 'f' * 16})
+        self.assertFalse(Path(hashed).exists())
+        self.assertFalse(Path(hashed + lw.SEALED_SETS).exists())
         # A set replaced under the same name (a new binding) erases every folder of its earlier binding.
         renewed = workspace.sealed({'set-a': '9999'})
-        self.assertEqual(sorted(os.listdir(Path(renewed).parent)), ['example-set@aaaa', 'set-a@9999'])
+        self.assertEqual(sorted(os.listdir(Path(renewed).parent)),
+                         ['example-set@aaaa', f'{first}@{"f" * 16}', 'set-a@9999'])
         lw.remove(self.store, self.line)
         self.assertFalse(Path(workspace.sealed_root).exists())
 

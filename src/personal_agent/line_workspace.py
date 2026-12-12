@@ -42,6 +42,8 @@ from .messages import msg
 
 ROOT = 'line-workspaces'
 FILES, ENVS, SEALED = 'files', 'envs', 'sealed'
+#: The record of a long combination's sets beside its digest-named sealed folder.
+SEALED_SETS = '.sets.json'
 #: A secret set's name as a directory name (``api_requests.NAME``).
 SET_NAME = re.compile(r'[a-z0-9]+(-[a-z0-9]+)*\Z')
 MAX_BYTES = 1024 ** 3
@@ -465,22 +467,47 @@ class Workspace:
                                       and re.fullmatch(r'[a-z0-9]{1,64}', binding) for name, binding in combination.items()):
             raise _refuse('code_run.workspace_unavailable', 'code_run_workspace_unavailable')
         name = '+'.join(f'{set_name}@{combination[set_name]}' for set_name in sorted(combination))
-        if len(name) > 240:
-            name = 'h@' + hashlib.sha256(name.encode()).hexdigest()
         root = Path(self.sealed_root)
+        hashed = len(name) > 240
+        if hashed:
+            # A long combination is named by its digest; its sets and bindings are kept beside it (Codex P2 on #1848),
+            # where only Still writes (the sandbox may write inside the folder, never in the sealed root).
+            name = 'h@' + hashlib.sha256(name.encode()).hexdigest()
         for entry in root.iterdir():
-            if entry.name == name:
+            if entry.name == name or entry.name.endswith(SEALED_SETS):
                 continue
-            others = dict(part.split('@', 1) for part in entry.name.split('+') if '@' in part)
-            if any(others.get(set_name) not in (None, binding) for set_name, binding in combination.items()):
+            others = self._sealed_combination(root, entry.name)
+            if others is None or any(others.get(set_name) not in (None, binding)
+                                     for set_name, binding in combination.items()):
                 if entry.is_symlink() or not entry.is_dir():
                     entry.unlink()
                 else:
                     erase(entry)
+                try:
+                    os.unlink(root / (entry.name + SEALED_SETS))
+                except FileNotFoundError:
+                    pass
+        if hashed and not os.path.lexists(root / (name + SEALED_SETS)):
+            fd = os.open(root / (name + SEALED_SETS), os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+            with os.fdopen(fd, 'w') as handle:
+                json.dump(combination, handle, sort_keys=True)
         path = root / name
         path.mkdir(mode=0o700, exist_ok=True)
         _real_dir(path)
         return str(path)
+
+    @staticmethod
+    def _sealed_combination(root, name):
+        """``{set: binding}`` of an existing sealed folder, or None when it cannot be told (it is then retired)."""
+        if name.startswith('h@'):
+            try:
+                with open(root / (name + SEALED_SETS), encoding='utf-8') as handle:
+                    found = json.load(handle)
+            except (OSError, ValueError):
+                return None
+            return found if isinstance(found, dict) else None
+        parts = [part.split('@', 1) for part in name.split('+')]
+        return dict(parts) if all(len(part) == 2 for part in parts) else None
 
     def start(self):
         """Measure before the run: a full workspace may shrink, never grow (the run's budget)."""

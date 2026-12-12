@@ -41,8 +41,11 @@ process.on('SIGTERM', () => {
   if (child) { try { process.kill(-child.pid, 'SIGKILL') } catch {} }
   process.exit(143)
 })
-// #1833: a host that went away (a restart) closes this pipe; no run outlives the host that decides its requests.
+// #1833: a host that went away (a restart) closes this pipe; no run outlives the host that decides its requests,
+// and none starts after it went (Codex review on #1848: the pipe may close while the sandbox is still starting).
+let hostGone = false
 process.stdin.on('end', () => {
+  hostGone = true
   if (child && child.exitCode === null && child.signalCode === null) {
     try { process.kill(-child.pid, 'SIGKILL') } catch {}
   }
@@ -122,6 +125,7 @@ async function run () {
   const wrapped = await SandboxManager.wrapWithSandbox(command)
   // Masked values reach the child only as the sentinels srt puts on the command line.
   const env = { ...config.env }
+  if (hostGone) throw new Error('the host went away before the run started')
   child = spawn(wrapped, { shell: '/bin/sh', env, detached: true, stdio: ['ignore', 'pipe', 'pipe'] })
   const limit = config.outputBytes
   const out = { stdout: Buffer.alloc(0), stderr: Buffer.alloc(0) }
