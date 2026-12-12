@@ -342,6 +342,9 @@ class TelegramSurface(ConversationSurface):
             return {'inline_keyboard':[[{'text':msg('button.line_stop'),'callback_data':f"p7k:{nid}:stop"}]]}
         if kind.startswith(entrusted_lines.NOTICE_RULE):
             return {'inline_keyboard':[[{'text':msg('button.undo'),'callback_data':f"p7k:{nid}:undo"}]]}
+        # #1838: a terms version's confirmation, bound to that version and its digest (C17 owner path).
+        if kind.startswith(entrusted_lines.NOTICE_TERMS):
+            return {'inline_keyboard':[[{'text':msg('button.terms_confirm'),'callback_data':f"p7k:{nid}:confirm"}]]}
         # #1097: a preparation's self-change receipt carries its undo, as a line's restatement does.
         if kind.startswith(prep.SELF_CHANGE_NOTICE_PREFIX):
             return {'inline_keyboard':[[{'text':msg('button.undo'),'callback_data':f"p7k:{nid}:undo"}]]}
@@ -971,7 +974,22 @@ class TelegramSurface(ConversationSurface):
                 line_id,_sep,version=str((notification or {}).get('fingerprint') or '').partition(':')
                 rule_range=(entrusted_lines.rule_notice_range(version)
                             if exact and notification['kind'].startswith(entrusted_lines.NOTICE_RULE) else None)
-                if exact and parts[2]=='stop' and notification['kind'].startswith(entrusted_lines.NOTICE_OPENED):
+                if exact and parts[2]=='confirm' and notification['kind'].startswith(entrusted_lines.NOTICE_TERMS):
+                    # #1838: the owner confirms exactly the terms version this notice was bound to; a newer or
+                    # already confirmed version, or a stopped line, confirms nothing.
+                    confirmed=service.preparations_service.terms_service.confirm_by_button(notification)
+                    if confirmed is not None:
+                        LOG.info('line terms confirmed by owner button id=%s version=%s',line_id,confirmed['version'])
+                        service.store.update_notification(notification['id'],'terms_confirmed')
+                        try:service.telegram.edit_message_text(sender,notification['message_id'],
+                                                               service._redact_known_secrets(msg('lines.terms_confirmed',
+                                                                   version=confirmed['version'],days=confirmed['review_every_days'])),
+                                                               {'inline_keyboard':[]})
+                        except ProviderError:pass
+                        changed=True
+                    else:
+                        alert=(msg('lines.terms_stale_button'),False)
+                elif exact and parts[2]=='stop' and notification['kind'].startswith(entrusted_lines.NOTICE_OPENED):
                     try:
                         brief,stopped=service.preparations_service.stop_line(line_id)
                     except entrusted_lines.LineRefusal:

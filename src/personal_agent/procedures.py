@@ -34,6 +34,9 @@ same ``settle``, so a skill becomes current only when the Work that wrote it rea
 #1616: the reserved prefix ``COMMITMENT_PREFIX`` holds the brief versions of a standing commitment
 (``commitment_briefs``): one version per revision of the preparation rows that carry it, saved through
 ``commit_version`` inside the revision's own transaction and never proposed.
+
+#1838: the reserved prefix ``TERMS_PREFIX`` holds the terms versions of an entrusted line (``line_terms``),
+saved through ``commit_version`` and never proposed.
 """
 import hashlib
 import json
@@ -68,6 +71,8 @@ LINE_PREFIX = 'line:'
 SKILL_PREFIX = 'skill:'
 #: #1616: the reserved prefix of a standing commitment's brief versions (``commitment_briefs``).
 COMMITMENT_PREFIX = 'commitment:'
+#: #1838: the reserved prefix of an entrusted line's terms versions (``line_terms``).
+TERMS_PREFIX = 'terms:'
 IDENTIFIER = re.compile(r'^[A-Za-z][A-Za-z0-9_]{0,63}$')
 
 
@@ -199,7 +204,7 @@ class ProcedureLibrary:
         ``stats`` is the candidate's small metadata (an owner skill's provenance).
         """
         if (slot == NOTES_SLOT or str(slot).startswith(LINE_PREFIX) or str(slot).startswith(COMMITMENT_PREFIX)
-                or str(slot).startswith(SKILL_PREFIX) != owner_skill):
+                or str(slot).startswith(TERMS_PREFIX) or str(slot).startswith(SKILL_PREFIX) != owner_skill):
             raise ValueError('reserved procedure slot')
         now = self.clock()
         row_id = str(uuid.uuid4())

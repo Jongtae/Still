@@ -1,0 +1,292 @@
+"""The service side of an entrusted line's terms (#1838; Secretary Agency Contract, *Entrusted stewardship*).
+
+Who may do what:
+
+- **Draft or propose** (``draft_terms``): the owner's AI in a Work the owner typed, or a run of the same line
+  (an amendment it proposes, for example at review).  A draft never runs.
+- **Confirm** (``confirm_terms`` or the confirmation notice's button): only through the authenticated
+  owner-interaction path of C17.  The button is bound to the exact version and digest
+  (``confirm_by_button``); typed words count when the owner's own message in a Work the owner typed is judged
+  to ask for exactly that version (the existing ``explicit_line_change_request`` judgment).  An unattended run,
+  a continuation or the AI on its own is refused.
+- **Answer a review with continue** (``continue_terms``): the owner's own words, judged the same way.
+- **Stop**: the line's existing stop (one owner message); the reply asks about unwinding, never assumes it.
+
+Code reads terms only to schedule reviews (the line's periodic account follows the review cadence) and to report
+the lifecycle.  Nothing here touches Grants, approvals, owner roots, payment autonomy or a row's acceptance.
+"""
+from . import entrusted_lines as el
+from . import line_terms as lt
+from . import preparations as prep
+from .agent_runtime import ToolError, not_run
+from .conversation_handoff import JUDGMENT_YES
+from .messages import msg
+from .quickstart_service import LOG
+
+ACTIONS = ('draft_terms', 'confirm_terms', 'continue_terms')
+#: Refusal codes of the terms format, each about one argument.
+FIELD_OF = {'terms_invalid_target': 'target', 'terms_invalid_loss': 'largest_loss', 'terms_invalid_horizon': 'horizon',
+            'terms_invalid_review': 'review_every_days', 'terms_invalid_constraints': 'constraints',
+            'terms_invalid_defaults': 'defaults', 'terms_invalid_summary': 'summary'}
+
+
+def refusal(exc):
+    """A ``LineRefusal`` for a ``TermsRefusal``, so the line handler reports it the same way."""
+    if exc.code in FIELD_OF:
+        return el.LineRefusal('terms_invalid', fields=(FIELD_OF[exc.code],))
+    if exc.code in ('terms_version_conflict', 'terms_stale'):
+        return el.LineRefusal(exc.code, message='lines.refused_' + exc.code, values={'detail': str(exc)})
+    return el.LineRefusal('terms_invalid' if exc.code in ('terms_invalid', 'terms_unknown_field') else exc.code)
+
+
+class TermsService:
+    def __init__(self, preparations_service):
+        self.ps = preparations_service
+        self.service = preparations_service.service
+
+    @property
+    def terms(self):
+        service = self.service
+        return lt.LineTerms(service.store, lambda: service.preparations.clock())
+
+    def today(self, db=None):
+        return self.service.preparations.budget_day(self.service.preparations.clock(), db)
+
+    def status(self, line_id, db=None):
+        """The line's terms status (``LineTerms.status``), or None when it has none."""
+        if db is None:
+            with self.service.store.db() as db:
+                return self.status(line_id, db)
+        brief = self.service.lines.readable(line_id, db)
+        return self.terms.status(line_id, db, today=self.today(db),
+                                 line_active=bool(brief and brief['state'] == el.STATE_ACTIVE))
+
+    # -- the tool --------------------------------------------------------------------------------------------
+
+    def handle(self, job, action, args):
+        service = self.service
+        line_id = args.get('line')
+        brief = service.lines.current(line_id) if isinstance(line_id, str) and line_id else None
+        if brief is None:
+            raise el.LineRefusal('line_not_found')
+        try:
+            if action == 'draft_terms':
+                return self.draft(job, brief, args)
+            if not service.owner_typed_work(job):
+                # C17: only the owner confirms or answers; a run, a continuation or the AI on its own may propose.
+                raise el.LineRefusal('terms_owner_only')
+            if action == 'confirm_terms':
+                return self.confirm_by_words(job, brief, args)
+            return self.continue_by_words(job, brief)
+        except lt.TermsRefusal as exc:
+            raise refusal(exc) from None
+
+    def draft(self, job, brief, args):
+        service = self.service
+        line_id = brief['line_id']
+        if not service.owner_typed_work(job):
+            own = self.ps.own_running_row(job)
+            if not own or own.get('line_id') != line_id:
+                raise not_run(ToolError(msg('lines.refused_unattended_run'), 'unattended_run'))
+        if brief['state'] != el.STATE_ACTIVE:
+            raise el.LineRefusal('line_stopped')
+        fields = {key: service._redact_known_secrets(args[key]) if isinstance(args.get(key), str) else args.get(key)
+                  for key in lt.FIELDS if args.get(key) not in (None, '')}
+        expected = el.whole_days(args.get('terms_version')) if args.get('terms_version') not in (None, '', '0', 0) else None
+        if args.get('terms_version') not in (None, '', '0', 0) and expected is None:
+            raise el.LineRefusal('terms_invalid', fields=('terms_version',))
+        with service.store.db() as db:
+            db.execute('BEGIN IMMEDIATE')
+            service.store.require_read_checkpoint_writer(db)
+            saved = self.terms.draft(line_id, job['id'], expected, fields, db)
+        untold = self.queue_confirmation(job, brief, saved)
+        LOG.info('line terms drafted id=%s version=%s work=%s', line_id, saved['version'], job['id'])
+        next_step = msg('lines.terms_drafted_next', version=saved['version'])
+        if untold:
+            next_step = msg('lines.say_in_reply', text=untold)
+        return {'line_id': line_id, 'terms': lt.public_terms(saved), 'terms_state': self.status(line_id)['state'],
+                'next_step': next_step}
+
+    def queue_confirmation(self, job, brief, terms):
+        """One confirmation notice bound to exactly this version; '' when a surface took it, else its text."""
+        service = self.service
+        kind = f"{el.NOTICE_TERMS}{brief['line_id']}:{terms['version']}"
+        fingerprint = f"{brief['line_id']}:{terms['version']}:{terms['digest']}"
+        service.queue_notification(job, kind, fingerprint=fingerprint)
+        if service.store.notification_of(job['id'], kind):
+            return ''
+        return self.notice_text({'kind': kind, 'fingerprint': fingerprint, 'job_id': job['id']}) or ''
+
+    def judged(self, job, brief, change):
+        service = self.service
+        words = service.owner_request_words(job)
+        if not words:
+            return False
+        verdict = service.decision_judge.explicit_line_change_request(
+            words, change, self.ps.line_owner_rules(brief), service.preparation_conversation(job), work_id=job['id'])
+        return verdict.outcome == JUDGMENT_YES
+
+    @staticmethod
+    def change_text(brief, terms):
+        return (f"confirm the terms of the entrusted line {el.line_name(brief)!r}, version {terms['version']}, exactly as "
+                f"follows. Summary: {terms['summary']} Target: {terms['target']}. Largest accepted loss: "
+                f"{terms['largest_loss']}. Horizon: {terms['horizon']}. Review every {terms['review_every_days']} days. "
+                f"Constraints: {terms['constraints'] or 'none'}. Defaults: {terms['defaults'] or 'none'}.")
+
+    def confirm_by_words(self, job, brief, args):
+        version = el.whole_days(args.get('terms_version'))
+        if version is None:
+            raise el.LineRefusal('terms_invalid', fields=('terms_version',))
+        with self.service.store.db() as db:
+            terms = self.terms.version(brief['line_id'], version, db)
+        if terms is None:
+            raise el.LineRefusal('terms_not_found')
+        if not self.judged(job, brief, self.change_text(brief, terms)):
+            raise el.LineRefusal('terms_owner_only')
+        confirmed, changed = self.confirm(brief['line_id'], version, terms['digest'], by=lt.BY_WORDS, job=job)
+        return {'line_id': brief['line_id'], 'terms': lt.public_terms(confirmed), 'terms_state': self.status(brief['line_id'])['state'],
+                'changed': changed, 'next_step': msg('lines.terms_confirmed_next', version=confirmed['version'],
+                                                     days=confirmed['review_every_days'])}
+
+    def continue_by_words(self, job, brief):
+        line_id = brief['line_id']
+        status = self.status(line_id)
+        if not status or status['state'] not in (lt.RUNNING, lt.REVIEW):
+            raise el.LineRefusal('terms_not_running')
+        running = status['running']
+        change = (f"keep the confirmed terms of the entrusted line {el.line_name(brief)!r} (version {running['version']}) "
+                  f"unchanged and continue")
+        if not self.judged(job, brief, change):
+            raise el.LineRefusal('terms_owner_only')
+        with self.service.store.db() as db:
+            db.execute('BEGIN IMMEDIATE')
+            self.service.store.require_read_checkpoint_writer(db)
+            self.terms.record(db, lt.ANSWERED_EVENT, line_id, job['id'], version=running['version'], answer='continue')
+        return {'line_id': line_id, 'terms': lt.public_terms(running), 'terms_state': self.status(line_id)['state'],
+                'next_step': msg('lines.terms_continued_next', version=running['version'])}
+
+    # -- the owner-interaction path -------------------------------------------------------------------------
+
+    def confirm(self, line_id, version, terms_digest, *, by, job):
+        """Record the owner's confirmation and schedule reviews from the confirmed cadence.
+
+        ``by`` is the owner-interaction path that called it.  The line's periodic account follows the review
+        cadence from here (``account_every_days``), and is set up if the line has none.
+        """
+        service = self.service
+        with service.store.db() as db:
+            db.execute('BEGIN IMMEDIATE')
+            service.store.require_read_checkpoint_writer(db)
+            brief = service.lines.current(line_id, db)
+            if brief is None:
+                raise el.LineRefusal('line_not_found')
+            if brief['state'] != el.STATE_ACTIVE:
+                raise el.LineRefusal('line_stopped')
+            terms, changed = self.terms.confirm(line_id, version, terms_digest, by=by, work_id=job['id'] if job else None, db=db)
+            before = after = brief
+            if changed and brief['account_every_days'] != terms['review_every_days']:
+                before, after = service.lines.write(
+                    line_id, job['id'] if job else None, None, 'revised',
+                    lambda current: {**current, 'account_every_days': terms['review_every_days']}, db=db)
+        if after['account_every_days'] != before['account_every_days']:
+            self.ps.retime_line_account(before, after)
+        if changed and job is not None and self.ps.line_account_row(line_id) is None:
+            try:
+                self.ps.ensure_line_account(job, after)
+            except prep.PreparationRefusal as exc:
+                LOG.warning('line review not scheduled id=%s code=%s', line_id, exc.code)
+        LOG.info('line terms confirmed id=%s version=%s by=%s changed=%s', line_id, terms['version'], by, changed)
+        return terms, changed
+
+    def confirm_by_button(self, notification):
+        """The confirmation notice's button: exactly the version and digest the notice was bound to.
+
+        Returns the confirmed terms, or None when the notice no longer applies (a newer version, a stopped line).
+        """
+        parts = str(notification.get('fingerprint') or '').split(':')
+        if len(parts) != 3 or not parts[1].isdecimal():
+            return None
+        line_id, version, terms_digest = parts
+        job = self.service.store.job(notification['job_id']) if notification.get('job_id') else None
+        try:
+            terms, _changed = self.confirm(line_id, int(version), terms_digest, by=lt.BY_BUTTON, job=job)
+        except (lt.TermsRefusal, el.LineRefusal):
+            return None
+        return terms
+
+    def notice_text(self, notification):
+        """The confirmation notice's text while its version is still the latest, unconfirmed one; else None."""
+        service = self.service
+        parts = str(notification.get('fingerprint') or '').split(':')
+        if len(parts) != 3 or not parts[1].isdecimal():
+            return None
+        line_id, version, terms_digest = parts
+        brief = service.lines.readable(line_id)
+        if brief is None or brief['state'] != el.STATE_ACTIVE:
+            return None
+        with service.store.db() as db:
+            latest = self.terms.latest(line_id, db)
+            running = self.terms.confirmed(line_id, db)
+        if (latest is None or latest['version'] != int(version) or latest['digest'] != terms_digest
+                or running and running['version'] == latest['version']):
+            return None
+        previous = (msg('lines.terms_previous_applies', version=running['version']) if running
+                    else msg('lines.terms_none_applies'))
+        return service._redact_known_secrets(msg(
+            'lines.terms_notice', title=el.line_name(brief), version=latest['version'], summary=latest['summary'],
+            target=latest['target'], loss=latest['largest_loss'], horizon=latest['horizon'],
+            days=latest['review_every_days'], constraints=latest['constraints'] or msg('label.none'),
+            defaults=latest['defaults'] or msg('label.none'), previous=previous))
+
+    # -- what runs, reads and stops are told -----------------------------------------------------------------
+
+    def read_part(self, line_id):
+        """``entrusted_line`` read: the terms status and its text, or {} for a line without terms."""
+        status = self.status(line_id)
+        if status is None:
+            return {}
+        return {'terms': lt.public_status(status), 'terms_text': self.text(status)}
+
+    @staticmethod
+    def terms_line(terms):
+        return msg('lines.terms_running', version=terms['version'], target=terms['target'], loss=terms['largest_loss'],
+                   horizon=terms['horizon'], days=terms['review_every_days'],
+                   constraints=terms['constraints'] or msg('label.none'), defaults=terms['defaults'] or msg('label.none'))
+
+    def text(self, status):
+        parts = []
+        if status['running'] is not None:
+            parts.append(self.terms_line(status['running']))
+        if status['state'] == lt.ENDED:
+            parts.append(msg('lines.terms_ended', horizon=status['running']['horizon']))
+        if status['pending'] is not None:
+            parts.append(msg('lines.terms_pending', version=status['pending']['version']))
+        return '\n'.join(parts)
+
+    def run_text(self, job, row):
+        """What a run of the line reads about its terms; an account run with running terms is also the review.
+
+        A review is opened once per run; the previous review's missing answer is told once.
+        """
+        line_id = row['line_id']
+        service = self.service
+        with service.store.db() as db:
+            db.execute('BEGIN IMMEDIATE')
+            service.store.require_read_checkpoint_writer(db)
+            brief = service.lines.readable(line_id, db)
+            status = self.terms.status(line_id, db, today=self.today(db),
+                                       line_active=bool(brief and brief['state'] == el.STATE_ACTIVE))
+            if status is None:
+                return ''
+            text = self.text(status)
+            if row.get('origin') == prep.ORIGIN_LINE_ACCOUNT and status['running'] is not None:
+                text += '\n' + msg('lines.terms_review')
+                if status['state'] != lt.ENDED and self.terms.open_review_once(line_id, job['id'],
+                                                                               status['running']['version'], db):
+                    text += '\n' + msg('lines.terms_unanswered', version=status['running']['version'])
+        return text
+
+    def stop_note(self, line_id):
+        """After a stop of a line with confirmed terms: ask about unwinding what is open, never assume it."""
+        status = self.status(line_id)
+        return msg('lines.terms_stop_unwind') if status and status['running'] is not None else ''

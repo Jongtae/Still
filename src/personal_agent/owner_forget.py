@@ -308,6 +308,10 @@ class OwnerForget:
                           (slot(line_id), CURRENT, KEPT)).fetchall()
         if not rows:
             raise _refuse('stale')
+        # #1838: the line's terms versions leave with its brief, and come back with it on undo.
+        from .line_terms import slot as terms_slot
+        rows = [*rows, *db.execute('SELECT id,state FROM procedure_versions WHERE slot=? AND state IN (?,?) ORDER BY version',
+                                   (terms_slot(line_id), CURRENT, KEPT)).fetchall()]
         for row in rows:
             db.execute('UPDATE procedure_versions SET state=? WHERE id=?', (FORGOTTEN, row['id']))
         self.lines.suppress_pending_bundles(line_id, db)

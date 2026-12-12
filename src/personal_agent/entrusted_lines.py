@@ -501,7 +501,10 @@ NOTICE_OPENED, NOTICE_RULE, NOTICE_STOPPED = 'line_opened:', 'line_rule:', 'line
 NOTICE_PLAN = 'line_plan:'
 NOTICE_WORK_STOPPED = 'line_work_stopped:'
 NOTICE_ENTRUSTED = 'line_entrusted:'
-NOTICE_KINDS = (NOTICE_OPENED, NOTICE_RULE, NOTICE_STOPPED, NOTICE_PLAN, NOTICE_WORK_STOPPED, NOTICE_ENTRUSTED)
+#: #1838: a terms version waiting for the owner's confirmation; its button is bound to the version and digest.
+NOTICE_TERMS = 'line_terms:'
+NOTICE_KINDS = (NOTICE_OPENED, NOTICE_RULE, NOTICE_STOPPED, NOTICE_PLAN, NOTICE_WORK_STOPPED, NOTICE_ENTRUSTED,
+                NOTICE_TERMS)
 #: The Evidence row recording which brief version a Work read.
 READ_EVENT = 'entrusted_line_read'
 OUTCOME_DELIVERED, OUTCOME_KEPT, OUTCOME_FAILED, OUTCOME_OPEN = 'delivered', 'kept', 'failed', 'open'
@@ -542,7 +545,7 @@ def held_text(briefs, clean=lambda text: text):
 #: #1660: refusals only the owner's own words can lift.  Another attempt by any worker meets the same
 #: refusal, so a Work whose attempt ended on one stops for the owner instead of being re-delegated
 #: (``classify_failure`` gives them the ``owner`` retry class; the one continuation rule reads it).
-OWNER_WORD_CODES = frozenset({'line_change_needs_owner', 'line_rehearsal_owner_only'})
+OWNER_WORD_CODES = frozenset({'line_change_needs_owner', 'line_rehearsal_owner_only', 'terms_owner_only'})
 
 #: #1384: the argument(s) each argument-form refusal is about. The refusal says what was sent for them, beside
 #: the accepted form its message states, so the next call can be right.

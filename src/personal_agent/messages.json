@@ -14169,5 +14169,131 @@
   "en": "Re-tries per night must be an integer from 0 to {limit}. Nothing was changed.",
   "ja": "1 晩の試行回数は 0～{limit} の整数で指定してください。何も変更していません。",
   "zh": "每晚重试次数需为 0 至 {limit} 的整数。未作任何更改。"
+ },
+ "button.terms_confirm": {
+  "ko": "이 조건으로 확정",
+  "en": "Confirm these terms",
+  "ja": "この条件で確定",
+  "zh": "确认这些条款"
+ },
+ "lines.terms_drafted_next": {
+  "ko": "조건 {version}판을 초안으로 저장했어요. 소유자가 바로 이 판을 확정하기 전에는 적용되지 않아요. 요약을 보여 주고 확정할지 물어보세요. Still이 보낼 수 있는 곳에는 확정 버튼을 따로 보내요.",
+  "en": "Terms version {version} was saved as a draft. It does not apply until the owner confirms this exact version: show the owner the summary and ask. Where it can, Still sends a confirm button itself.",
+  "ja": "条件の第{version}版を下書きとして保存しました。オーナーがこの版そのものを確定するまで適用されません。要約を見せて確定するか尋ねてください。送れる場所には Still が確定ボタンを送ります。",
+  "zh": "条款第 {version} 版已保存为草稿。在所有者确认这一版之前不会生效：请向所有者展示摘要并询问。可以发送的地方，Still 会自行发送确认按钮。"
+ },
+ "lines.terms_notice": {
+  "ko": "확정을 기다리는 조건 {version}판: {title}\n{summary}\n목표: {target}\n감수할 최대 손실: {loss}\n기한: {horizon}\n점검 주기: {days}일마다\n제약: {constraints}\n기본값으로 채운 항목: {defaults}\n조건은 권한을 주지 않아요. {previous}",
+  "en": "Terms version {version} waiting for your confirmation: {title}\n{summary}\nTarget: {target}\nLargest accepted loss: {loss}\nHorizon: {horizon}\nReview: every {days} days\nConstraints: {constraints}\nDefaults filled in: {defaults}\nTerms grant nothing. {previous}",
+  "ja": "確定待ちの条件 第{version}版: {title}\n{summary}\n目標: {target}\n許容できる最大損失: {loss}\n期限: {horizon}\n点検: {days}日ごと\n制約: {constraints}\n既定値で埋めた項目: {defaults}\n条件は権限を与えません。{previous}",
+  "zh": "等待你确认的条款第 {version} 版：{title}\n{summary}\n目标：{target}\n可接受的最大损失：{loss}\n期限：{horizon}\n回顾：每 {days} 天\n约束：{constraints}\n以默认值填写的项目：{defaults}\n条款不授予任何权限。{previous}"
+ },
+ "lines.terms_previous_applies": {
+  "ko": "확정하기 전까지는 지금의 {version}판이 계속 적용돼요.",
+  "en": "Until you confirm, version {version} keeps applying.",
+  "ja": "確定するまでは現在の第{version}版が引き続き適用されます。",
+  "zh": "在你确认之前，第 {version} 版继续适用。"
+ },
+ "lines.terms_none_applies": {
+  "ko": "확정하기 전에는 아무 조건도 적용되지 않아요.",
+  "en": "Until you confirm, no terms apply.",
+  "ja": "確定するまでは、どの条件も適用されません。",
+  "zh": "在你确认之前，没有任何条款适用。"
+ },
+ "lines.terms_confirmed": {
+  "ko": "조건 {version}판을 확정했어요. {days}일마다 점검해서 알려 드릴게요.",
+  "en": "Terms version {version} confirmed. A review comes every {days} days.",
+  "ja": "条件の第{version}版を確定しました。{days}日ごとに点検してお知らせします。",
+  "zh": "条款第 {version} 版已确认。每 {days} 天回顾一次。"
+ },
+ "lines.terms_confirmed_next": {
+  "ko": "소유자가 조건 {version}판을 확정해서 이제 적용돼요. 점검은 {days}일마다 정기 보고로 와요.",
+  "en": "The owner confirmed terms version {version}; it applies now. Reviews come every {days} days with the periodic account.",
+  "ja": "オーナーが条件の第{version}版を確定し、今から適用されます。点検は{days}日ごとの定期報告で行われます。",
+  "zh": "所有者已确认条款第 {version} 版，现在生效。回顾随定期汇报每 {days} 天进行。"
+ },
+ "lines.terms_continued_next": {
+  "ko": "기록했어요. 소유자가 조건 {version}판을 바꾸지 않고 계속하기로 했어요.",
+  "en": "Recorded: the owner keeps terms version {version} unchanged and continues.",
+  "ja": "記録しました。オーナーは条件の第{version}版を変えずに続けます。",
+  "zh": "已记录：所有者保持条款第 {version} 版不变并继续。"
+ },
+ "lines.terms_stale_button": {
+  "ko": "이 메시지 뒤에 조건이 바뀌었거나 일이 끝나서 확정하지 않았어요.",
+  "en": "The terms changed after this message, or the work ended, so nothing was confirmed.",
+  "ja": "このメッセージの後に条件が変わったか仕事が終わったため、確定しませんでした。",
+  "zh": "此消息之后条款已更改或事情已结束，因此未确认任何内容。"
+ },
+ "lines.terms_running": {
+  "ko": "소유자가 확정한 조건 {version}판(판단과 보고의 기준이고 권한은 주지 않아요): 목표 {target}; 감수할 최대 손실 {loss}; 기한 {horizon}; {days}일마다 점검; 제약 {constraints}; 기본값 {defaults}.",
+  "en": "Terms the owner confirmed, version {version} (criteria for judgment and reporting; they grant nothing): target {target}; largest accepted loss {loss}; horizon {horizon}; review every {days} days; constraints {constraints}; defaults {defaults}.",
+  "ja": "オーナーが確定した条件 第{version}版（判断と報告の基準で、権限は与えません）: 目標 {target}; 許容できる最大損失 {loss}; 期限 {horizon}; {days}日ごとに点検; 制約 {constraints}; 既定値 {defaults}。",
+  "zh": "所有者确认的条款第 {version} 版（判断与汇报的标准，不授予任何权限）：目标 {target}；可接受的最大损失 {loss}；期限 {horizon}；每 {days} 天回顾；约束 {constraints}；默认值 {defaults}。"
+ },
+ "lines.terms_pending": {
+  "ko": "조건 {version}판은 소유자의 확정을 기다리는 초안이라 아직 적용되지 않아요.",
+  "en": "Terms version {version} is a draft waiting for the owner's confirmation; it does not apply yet.",
+  "ja": "条件の第{version}版はオーナーの確定を待つ下書きで、まだ適用されません。",
+  "zh": "条款第 {version} 版是等待所有者确认的草稿，尚未生效。"
+ },
+ "lines.terms_ended": {
+  "ko": "조건이 끝났어요(기한 {horizon}이 지났거나 일이 끝났어요). 그렇다고 알리고, 새 조건을 정할지, 조건 없이 계속할지, 그만할지 소유자에게 물어보세요.",
+  "en": "The terms have ended (the horizon {horizon} passed or the work ended). Say so and ask the owner whether to set new terms, continue without them, or stop.",
+  "ja": "条件は終了しました（期限 {horizon} を過ぎたか、仕事が終わりました）。そう伝え、新しい条件を決めるか、条件なしで続けるか、やめるかをオーナーに尋ねてください。",
+  "zh": "条款已结束（期限 {horizon} 已过或事情已结束）。请说明，并询问所有者是设定新条款、无条款继续，还是停止。"
+ },
+ "lines.terms_review": {
+  "ko": "이 보고는 조건 점검이기도 해요. 조건에 비춘 진척을 알리고, 계속할지, 바꿀지, 그만할지 소유자에게 물어보세요. 목표를 따라잡으려고 스스로 위험을 키우지 마세요. 모자라면 선택지와 함께 알리고, 위험을 바꾸는 건 소유자가 확정하는 조건 변경이에요.",
+  "en": "This account is also the review of the terms: report progress against them and ask the owner whether to continue, change or stop. Never raise risk on your own to catch up with the target; report a shortfall with options, since changing risk is a terms amendment the owner confirms.",
+  "ja": "この報告は条件の点検でもあります。条件に照らした進み具合を伝え、続けるか、変えるか、やめるかをオーナーに尋ねてください。目標に追いつくために自分で危険を大きくしないでください。足りなければ選択肢とともに伝え、危険を変えるのはオーナーが確定する条件の変更です。",
+  "zh": "本次汇报也是条款回顾：请对照条款汇报进展，并询问所有者是继续、修改还是停止。不要为了追上目标而自行加大风险；不足时附上选项汇报，改变风险属于需所有者确认的条款修订。"
+ },
+ "lines.terms_unanswered": {
+  "ko": "지난 점검에 답이 없었어요. 이번 한 번만, 그동안 이 일은 조건 {version}판과 한도 안에서 계속 돌았고 답이 없다고 바뀐 것은 없다고 알려 주세요.",
+  "en": "The last review got no answer. Say once, in this report, that the work kept running within terms version {version} and its limits, and that silence changed nothing.",
+  "ja": "前回の点検に返事がありませんでした。今回一度だけ、その間この仕事は条件の第{version}版と上限の範囲で続いていたこと、返事がないことで何も変わっていないことを伝えてください。",
+  "zh": "上次回顾没有得到答复。请在本次汇报中说明一次：这段时间此事在条款第 {version} 版及其限额内继续运行，没有答复并未改变任何内容。"
+ },
+ "lines.terms_stop_unwind": {
+  "ko": "아직 열려 있는 것을 정리(되돌리기)할지는 소유자에게 물어보세요. 스스로 정리하지 마세요.",
+  "en": "Ask the owner whether to unwind what is still open under it; do not unwind on your own.",
+  "ja": "まだ開いているものを整理（巻き戻し）するかはオーナーに尋ねてください。自分で整理しないでください。",
+  "zh": "是否撤回或了结仍未完成的部分，请询问所有者；不要自行处理。"
+ },
+ "lines.refused_terms_invalid": {
+  "ko": "조건 형식이 맞지 않아요. target, largest_loss, summary는 글로, horizon은 YYYY-MM-DD 날짜로, review_every_days는 1-12일이나 84일까지의 주 단위로 주세요. 저장하지 않았어요.",
+  "en": "The terms are not in the accepted form: target, largest_loss and summary as text, horizon as a YYYY-MM-DD date, review_every_days as 1-12 days or whole weeks up to 84 days. Nothing was saved.",
+  "ja": "条件の形式が合っていません。target、largest_loss、summary は文で、horizon は YYYY-MM-DD の日付で、review_every_days は1-12日か84日までの週単位で指定してください。保存していません。",
+  "zh": "条款格式不符合：target、largest_loss、summary 为文字，horizon 为 YYYY-MM-DD 日期，review_every_days 为 1-12 天或不超过 84 天的整周。未保存。"
+ },
+ "lines.refused_terms_version_conflict": {
+  "ko": "조건이 그사이 바뀌었어요. 지금 최신은 {detail}판이에요. read로 다시 읽고 그 판을 terms_version으로 주세요.",
+  "en": "The terms changed meanwhile; the latest is version {detail}. Read again and pass that version as terms_version.",
+  "ja": "条件がその間に変わりました。最新は第{detail}版です。read で読み直し、その版を terms_version に指定してください。",
+  "zh": "条款在此期间已更改，最新为第 {detail} 版。请重新 read，并将该版本作为 terms_version 传入。"
+ },
+ "lines.refused_terms_stale": {
+  "ko": "확정하려는 판이 최신 조건이 아니에요. 지금 최신은 {detail}판이에요. 확정하지 않았어요.",
+  "en": "The version to confirm is not the latest terms; the latest is version {detail}. Nothing was confirmed.",
+  "ja": "確定しようとした版は最新の条件ではありません。最新は第{detail}版です。確定していません。",
+  "zh": "要确认的版本不是最新条款，最新为第 {detail} 版。未确认任何内容。"
+ },
+ "lines.refused_terms_not_found": {
+  "ko": "그 조건 판을 찾지 못했어요.",
+  "en": "That terms version was not found.",
+  "ja": "その条件の版が見つかりません。",
+  "zh": "未找到该条款版本。"
+ },
+ "lines.refused_terms_owner_only": {
+  "ko": "조건을 확정하거나 점검에 답하는 건 소유자만 해요. 버튼이나 소유자가 직접 쓴 말로만 돼요. 바꾸지 않았어요. 소유자에게 요약을 보여 주고 물어보세요.",
+  "en": "Only the owner confirms terms or answers a review, by the button or in their own words. Nothing changed; show the owner the summary and ask.",
+  "ja": "条件の確定や点検への返事はオーナーだけが、ボタンかオーナー自身の言葉でします。変更していません。要約を見せて尋ねてください。",
+  "zh": "只有所有者才能确认条款或答复回顾，方式是按钮或所有者本人的话。未作更改；请向所有者展示摘要并询问。"
+ },
+ "lines.refused_terms_not_running": {
+  "ko": "지금 적용 중인 조건이 없어서 계속할 것이 없어요.",
+  "en": "No terms are running, so there is nothing to continue.",
+  "ja": "適用中の条件がないため、続けるものがありません。",
+  "zh": "当前没有生效的条款，因此无可继续。"
  }
 }
