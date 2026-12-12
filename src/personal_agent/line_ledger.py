@@ -23,6 +23,7 @@ Grant, secret, destination or approval semantics.
 """
 import json
 import re
+import unicodedata
 from datetime import datetime, time as dt_time, timedelta
 from decimal import Decimal, InvalidOperation
 
@@ -271,23 +272,24 @@ class LineLedger:
 
 # -- progress against the terms ------------------------------------------------------------------------------
 
-_PERCENT = re.compile(r'([-+−]?\d[\d,]*(?:\.\d+)?)\s*(?:%|％|percent\b|퍼센트)', re.IGNORECASE)
+#: A number followed by the percent sign; no words of any language (C16).
+_PERCENT = re.compile(r'(\d[\d,]*(?:\.\d+)?)\s*%')
 
 
 def percent(words):
     """The one percentage the owner's words state, as a positive ``Decimal``, or None.
 
-    Only words with exactly one number written as a percentage parse (other numbers, such as a duration, are
-    words).  An amount, a unit or several percentages stay the owner's words: the ledger shows figures beside
-    them but no numeric progress, and the terms are never rewritten.
+    Only words with exactly one number written with a percent sign parse (other numbers, such as a duration,
+    are words; a full-width sign is normalized).  An amount, a unit or several percentages stay the owner's
+    words: the ledger shows figures beside them but no numeric progress, and the terms are never rewritten.
     """
     if not isinstance(words, str):
         return None
-    found = _PERCENT.findall(words)
+    found = _PERCENT.findall(unicodedata.normalize('NFKC', words))
     if len(found) != 1:
         return None
     try:
-        value = abs(Decimal(found[0].replace(',', '').replace('−', '-')))
+        value = Decimal(found[0].replace(',', ''))
     except InvalidOperation:
         return None
     return value if value > 0 else None

@@ -262,7 +262,7 @@ def test_losses_for_mandate_measure_from_the_ledger_and_stay_unknown_without_a_v
 def test_progress_is_numeric_only_where_the_terms_state_one_percentage():
     assert ll.percent('1년 동안 원금 대비 8% 늘리기') == Decimal('8')
     assert ll.percent('원금의 10 %') == Decimal('10')
-    assert ll.percent('lose no more than 12.5 percent') == Decimal('12.5')
+    assert ll.percent('lose no more than 12.5％') == Decimal('12.5')
     assert ll.percent('2027년까지 10%') == Decimal('10')
     for words in ('100,000원 넘게 잃지 않기', '8% 또는 10%', '조금 늘리기', '0%', '', None):
         assert ll.percent(words) is None, words
