@@ -170,6 +170,56 @@ def test_a_cap_reached_between_the_ticket_and_the_dispatch_refuses_the_dispatch(
     assert [trip['cap'] for trip in trips(c)] == [owner_roots.LOSS_CAP_DAY] and len(cap_messages(c)) == 1
 
 
+def test_both_reached_caps_are_latched_so_the_cumulative_stop_outlives_the_day(case):
+    """Codex P1 on #1845: a day latch must not hide a reached cumulative cap that then lapses with it."""
+    c = case
+    line, _root, run = capped_run(c, day=50, cumulative=100, totals=(1000, 880))
+    assert gate(c, run) is None
+    assert sorted(trip['cap'] for trip in trips(c)) == [owner_roots.LOSS_CAP_CUMULATIVE, owner_roots.LOSS_CAP_DAY]
+    c.clock[0] = c.preps.owner_day_end(c.clock[0]) + 60  # the day latch lapses; the value recovers
+    observe(c, line, 1000)
+    observe(c, line, 1000)
+    ticket = {'revision': c.service.payment_autonomy_settings()['revision'], 'digest': 'x'}
+    with pytest.raises(ToolError) as refused:
+        gate(c, run, argument='buy 2', ticket=ticket)
+    assert str(refused.value) == msg('owner_roots.refusal_loss_cap_cumulative')
+
+
+def test_a_cumulative_cap_reached_while_the_day_latch_holds_is_latched_too(case):
+    c = case
+    line, _root, run = capped_run(c, day=50, cumulative=100, totals=(1000, 940))
+    assert gate(c, run) is None  # only the day cap is reached (loss 60)
+    observe(c, line, 880)  # now the cumulative cap is reached as well, while the day latch holds
+    assert gate(c, run, argument='buy 2') is None
+    assert sorted(trip['cap'] for trip in trips(c)) == [owner_roots.LOSS_CAP_CUMULATIVE, owner_roots.LOSS_CAP_DAY]
+
+
+def test_a_cap_reached_inside_an_ai_runs_own_dispatch_transaction_is_latched_and_told(case, monkeypatch):
+    """Codex P1 on #1845: the api/code-run reservation owns its transaction; the latch is written after it."""
+    from personal_agent.api_requests import ApiRequests
+    from test_condition_check_orders_1194 import run_work
+    c = case
+    setup_check(c, owner_accepted=False)  # the fixture set and its sandbox wiring
+    line = open_line(c, 'Account')
+    observe(c, line, 1000)
+    delegate(c, line, effects=['code_run'], capabilities=['fixture'], day_loss_limit=100)
+    switch(c, True)
+    run = run_of(c, still_row(c))
+    reserve = ApiRequests._guard_and_reserve
+
+    def loss_before_reserving(self, *args, **kwargs):
+        if kwargs.get('method') is not None:
+            observe(c, line, 850)  # the destination reports the loss after the ticket, before the dispatch
+        return reserve(self, *args, **kwargs)
+    monkeypatch.setattr(ApiRequests, '_guard_and_reserve', loss_before_reserving)
+    sent = []
+    decision = run_work(c, run, sent)
+    assert not decision['allow'] and sent == []
+    assert [trip['cap'] for trip in trips(c)] == [owner_roots.LOSS_CAP_DAY] and len(cap_messages(c)) == 1
+    pending = c.service.__dict__.get('_cap_trips_pending')
+    assert not pending
+
+
 def test_losses_of_several_sources_add_up_and_a_gain_never_offsets_one(case):
     c = case
     line = open_line(c, 'Account')

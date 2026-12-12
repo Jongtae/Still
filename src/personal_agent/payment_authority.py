@@ -141,16 +141,30 @@ class PaymentAuthority:
             LOG.warning('delegation loss not measured root=%s kind=%s',root['id'],type(exc).__name__)
             losses,window=None,None
         day=f'day:{window:.0f}' if window is not None else None
-        latched=owner_roots.tripped(db,root['id'],[owner_roots.CUMULATIVE_WINDOW,*([day] if day else [])])
-        if latched:return latched
-        code,loss=owner_roots.loss_refusal(root,losses)
-        if code:
-            limit=root['day_loss_limit'] if code==owner_roots.LOSS_CAP_DAY else root['cumulative_loss_limit']
+        windows=[owner_roots.CUMULATIVE_WINDOW,*([day] if day else [])]
+        latched=owner_roots.tripped(db,root['id'],windows) or self._pending_latch(db,root['id'],windows)
+        reached=owner_roots.reached_caps(root,losses)
+        # Every reached cap is latched, even while another one already holds: a cumulative breach must not
+        # lapse with a day latch (Codex P1 on #1845).  An unmeasurable loss is told only when nothing holds.
+        for code,loss,limit in reached:
+            if code==owner_roots.LOSS_UNKNOWN and (latched or any(item[0]!=code for item in reached)):
+                continue
             win=owner_roots.CUMULATIVE_WINDOW if code==owner_roots.LOSS_CAP_CUMULATIVE else (day or 'day:unknown')
             self._note_cap_trip(db,{'root':root['id'],'line':line_id,'code':code,'window':win,
                                     'loss':str(loss) if loss is not None else None,'limit':limit,
                                     'row':(row['id'] if row is not None else None)})
-        return code
+        return latched or (reached[0][0] if reached else None)
+
+    def _pending_latch(self, db, root_id, windows):
+        """A reached cap noted but not yet written (its dispatch's transaction is still open) holds as a latch."""
+        from . import owner_roots
+        pending=self.service.__dict__.get('_cap_trips_pending') or ()
+        ids=None
+        for trip in list(pending):
+            if trip['code']==owner_roots.LOSS_UNKNOWN or trip['window'] not in windows:continue
+            ids=ids if ids is not None else set(owner_roots.lineage(db,root_id))
+            if trip['root'] in ids:return trip['code']
+        return None
 
     #: #1832: the refusal codes a delegation's line binding gives (``bounds_refusal``).
     @staticmethod
@@ -184,7 +198,10 @@ class PaymentAuthority:
         service=self.service
         lock=_CAP_TRIPS_LOCK
         with lock:
-            service.__dict__.setdefault('_cap_trips_pending',[]).append(trip)
+            pending=service.__dict__.setdefault('_cap_trips_pending',[])
+            if not any((item['root'],item['code'],item['window'])==(trip['root'],trip['code'],trip['window'])
+                       for item in pending):
+                pending.append(trip)
         if not db.in_transaction:
             self.flush_cap_trips()
 

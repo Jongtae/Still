@@ -1421,9 +1421,22 @@ class ApiRequests:
                 refuse(roots.COMPENSATION_NOT_CONTRACTION)
         return compensation_link(original, compensation['url'], compensation['body']), original.get('root')
 
-    def _effect_guard(self, slot, identity, replay_keys, *, method=None, effect=None, destination=None,
-                      request_ref=None, approved_next=False, check_request=None, binding=None, amount=None,
-                      compensation=None):
+    def _effect_guard(self, slot, identity, replay_keys, **kwargs):
+        """``_guard_and_reserve``, then (committed or rolled back) the latches its gate noted (#1832).
+
+        A standing delegation's loss cap reached inside the reservation's transaction is latched and told once
+        that transaction has ended, so a refused dispatch still leaves a durable latch (Codex P1 on #1845).
+        """
+        try:
+            return self._guard_and_reserve(slot, identity, replay_keys, **kwargs)
+        finally:
+            flush = getattr(self.approvals, 'flush_cap_trips', None)
+            if callable(flush):
+                flush()
+
+    def _guard_and_reserve(self, slot, identity, replay_keys, *, method=None, effect=None, destination=None,
+                           request_ref=None, approved_next=False, check_request=None, binding=None, amount=None,
+                           compensation=None):
         """Recheck current authority and atomically reserve an exact dispatch.
 
         The preflight (no method) also refuses replay before requesting payment

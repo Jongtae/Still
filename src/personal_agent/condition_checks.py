@@ -424,6 +424,10 @@ class CheckApprovals:
                     raise ApiError(authority.refusal_text(reason), 'payment_autonomy_changed', ran=False)
             return result
 
+    def flush_cap_trips(self):
+        # #1832: a cap reached inside the reservation's transaction is latched once it ended.
+        return self.service.payment_authority.flush_cap_trips()
+
     def payment_autonomy_notice(self, ticket):
         # Authorizing a request precedes dispatch. Checks use the preparation's status channel.
         pass

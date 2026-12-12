@@ -267,18 +267,29 @@ def loss_refusal(root, losses):
     offsets a loss in another.  Nothing the AI declares and no terms target enters here, so neither can raise a
     cap.  ``loss`` is the measured loss (a ``Decimal``) or None.
     """
+    found = reached_caps(root, losses)
+    return found[0][:2] if found else (None, None)
+
+
+def reached_caps(root, losses):
+    """#1832: every cap of ``root`` that refuses now, as ``(code, loss, limit)``: reached caps, and ``LOSS_UNKNOWN``
+    for a cap whose loss cannot be measured.  Each cap is judged on its own, so a reached cumulative cap is found
+    (and latched) even while the day cap is also reached or unmeasurable (Codex P1 on #1845)."""
     from decimal import Decimal
+    found = []
     for key, measure, code in (('day_loss_limit', 'day', LOSS_CAP_DAY),
                                ('cumulative_loss_limit', 'cumulative', LOSS_CAP_CUMULATIVE)):
         cap = root.get(key)
         if cap is None:
             continue
         if not losses or any(item[measure]['unknown'] or item[measure]['loss'] is None for item in losses.values()):
-            return LOSS_UNKNOWN, None
+            found.append((LOSS_UNKNOWN, None, cap))
+            continue
         loss = sum((item[measure]['loss'] for item in losses.values()), Decimal(0))
         if loss >= Decimal(str(cap)):
-            return code, loss
-    return None, None
+            found.append((code, loss, cap))
+    # A reached cap is the reason given first; an unmeasurable one only when nothing is reached.
+    return sorted(found, key=lambda item: item[0] == LOSS_UNKNOWN)
 
 
 def lineage(db, root_id):
