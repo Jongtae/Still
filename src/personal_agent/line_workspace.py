@@ -422,9 +422,14 @@ class Workspace:
         target = Path(self.envs) / digest
         ensure_schema(self.store)
         with _env_lock:
-            if os.path.lexists(target):
-                shutil.rmtree(target, ignore_errors=True) if not os.path.islink(target) else os.unlink(target)
-            os.rename(staging, target)
+            if os.path.islink(target) or (os.path.lexists(target) and not os.path.isdir(target)):
+                os.unlink(target)
+            if os.path.isdir(target):
+                # Another install of the same pins finished first; a run may be using it, so it is kept.
+                shutil.rmtree(staging, ignore_errors=True)
+                used = walk(target)[0]
+            else:
+                os.rename(staging, target)
             now = time.time()
             with self.store.db() as db:
                 db.execute('INSERT OR REPLACE INTO line_workspace_envs VALUES (?,?,?,?,?,?)',

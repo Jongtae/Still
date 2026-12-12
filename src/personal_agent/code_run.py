@@ -1046,12 +1046,18 @@ class CodeRunner:
             except OSError:
                 summary = None
             try:
-                jobs.finish(job_id, state, exit_status=outcome.get('exit_status'), timed_out=outcome.get('timed_out'),
-                            stdout=redact_known_secrets(self.store, outcome.get('stdout') or ''),
-                            stderr=redact_known_secrets(self.store, outcome.get('stderr') or ''),
-                            reason=reason, workspace=summary, seconds=time.monotonic() - started)
-            except Exception:  # noqa: BLE001 - unrecorded here, the next restart marks it interrupted
-                pass
+                stdout = redact_known_secrets(self.store, outcome.get('stdout') or '')
+                stderr = redact_known_secrets(self.store, outcome.get('stderr') or '')
+            except Exception:  # noqa: BLE001 - output that cannot be redacted is not kept
+                stdout, stderr = '', '[output withheld: it could not be redacted]'
+            for attempt in range(3):
+                try:
+                    jobs.finish(job_id, state, exit_status=outcome.get('exit_status'), timed_out=outcome.get('timed_out'),
+                                stdout=stdout, stderr=stderr, reason=reason, workspace=summary,
+                                seconds=time.monotonic() - started)
+                    break
+                except Exception:  # noqa: BLE001 - a busy store is tried again; unrecorded, a restart marks it interrupted
+                    time.sleep(1 + attempt)
             lw.drop_event(job_id)
 
     def _approval_runs(self):
