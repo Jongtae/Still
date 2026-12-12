@@ -78,6 +78,7 @@
       "FRONTIER-RECALL-REGRESSION-01",
       "FRONTIER-RECALL-REPLY-02",
       "STEWARD-SPEC-01",
+      "STEWARD-PACE-01",
       "FRONTIER-RECALL-QUERY-FORMS-01",
       "FRONTIER-01"
     ]
@@ -1707,9 +1708,9 @@
       "issue": 1830,
       "milestone": "stewardship",
       "kind": "implementation",
-      "activation_status": "parent-controlled",
+      "activation_status": "complete-on-merge",
       "tests": [
-        "PYTHONPATH=src python3 -m pytest -q tests/test_entrusted_lines_798.py tests/test_condition_checks_972.py tests/test_fresh_delivery_plan.py"
+        "PYTHONPATH=src python3 -m pytest -q tests/test_line_pace_1830.py tests/test_line_pieces_938.py tests/test_work_lanes_970.py tests/test_orchestrator.py tests/test_entrusted_lines_798.py tests/test_condition_checks_972.py tests/test_fresh_delivery_plan.py"
       ],
       "summary": "A line run finishes within its stated pace: owner-stated model/effort and time budget for routine runs, no queueing behind unrelated work, context of the last deep run carried forward instead of re-reading skill and settings, orders still executed by condition checks. Generic for every line (C16). Complete on the merge of its own PR.",
       "depends_on": []
@@ -2486,7 +2487,8 @@
       ],
       "active_substeps": [],
       "completed_substeps": [
-        "STEWARD-SPEC-01"
+        "STEWARD-SPEC-01",
+        "STEWARD-PACE-01"
       ],
       "parallel_eligible_substeps": [
         "STEWARD-SPEC-01",

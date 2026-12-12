@@ -1598,10 +1598,16 @@ LINE_STOPPED, LINE_UNREADABLE = 'line-stopped', 'line-unreadable'
 #: covers.  The line runs one Work at a time, so when runs take longer than the pieces' spacing they
 #: wait in a queue; only the newest waiting one runs, as a scheduler that coalesces missed runs does.
 LINE_RUN_SUPERSEDED = 'line-run-superseded'
+#: #1830: the Evidence row of a piece whose slot came due while a later round of its line was running.
+LINE_RUN_COVERED_EVENT = 'line_run_covered'
+LINE_RUN_COVERED = 'line-run-covered'
 
 
 def line_run_superseded(db, line_id, work_id, now):
-    """Whether queued Work ``work_id`` waits behind a newer queued run of the routine work of ``line_id``.
+    """Why queued Work ``work_id`` is skipped as an older run of the routine work of ``line_id``, or None.
+
+    ``LINE_RUN_SUPERSEDED``: it waits behind a newer queued run.  ``LINE_RUN_COVERED`` (#1830): a later
+    round of the line was running when it came due (``line_round_running``).
 
     Routine work is the line's pieces and its repeating rows; a one-time row (a stop at a set time,
     a settlement), the line's report-only account and a window run that may no longer run (its
@@ -1611,14 +1617,18 @@ def line_run_superseded(db, line_id, work_id, now):
     """
     work = db.execute('SELECT status,created,rowid FROM jobs WHERE id=?', (work_id,)).fetchone()
     if not work or work['status'] != 'queued':
-        return False
+        return None
     from .agent_runtime import EFFECT_CONTINUATION
     if (db.execute("SELECT 1 FROM messages WHERE job_id=? LIMIT 1", (work_id,)).fetchone()
             or db.execute("SELECT 1 FROM tool_events WHERE job_id=? AND tool=? LIMIT 1",
                           (work_id, EFFECT_CONTINUATION)).fetchone()
             or db.execute('SELECT 1 FROM work_read_checkpoints WHERE job_id=? LIMIT 1', (work_id,)).fetchone()):
-        return False
-    return db.execute(
+        return None
+    # #1830: a later round of the line was running when this piece came due (``line_round_running``).
+    if db.execute("SELECT 1 FROM tool_events WHERE job_id=? AND tool=? AND status='covered' LIMIT 1",
+                  (work_id, LINE_RUN_COVERED_EVENT)).fetchone():
+        return LINE_RUN_COVERED
+    return LINE_RUN_SUPERSEDED if db.execute(
         "SELECT 1 FROM preparations p JOIN jobs j ON j.id=p.last_run_job_id "
         "WHERE p.line_id=? AND p.state=? AND j.status='queued' AND j.id!=? "
         "AND (j.created>? OR (j.created=? AND j.rowid>?)) "
@@ -1626,7 +1636,38 @@ def line_run_superseded(db, line_id, work_id, now):
         "AND NOT (p.recurrence=? AND (?>=COALESCE(p.window_end,?) OR COALESCE(p.run_count,0)>COALESCE(p.max_runs,p.run_count,0))) "
         "LIMIT 1",
         (line_id, STATE_RUNNING, work_id, work['created'], work['created'], work['rowid'],
-         ORIGIN_LINE_PIECE, ORIGIN_LINE_ACCOUNT, RECURRENCE_WINDOW, now, math.inf)).fetchone() is not None
+         ORIGIN_LINE_PIECE, ORIGIN_LINE_ACCOUNT, RECURRENCE_WINDOW, now, math.inf)).fetchone() is not None else None
+
+
+def line_round_running(db, piece, work_id):
+    """#1830: the id of a running later round of ``piece``'s line that covers the piece now coming due, or None.
+
+    A piece is the next step its parent run scheduled.  When the piece comes due while a routine run of the
+    same line is running that was queued after that parent run started (so not the parent, nor one of its
+    continuations), that run is the line's newer round: the piece would only wait behind it and repeat it.
+    As a scheduler with one running instance per job skips a fire time that arrives while it runs
+    (``max_instances=1``, a CronJob's ``concurrencyPolicy: Forbid``), the piece is then skipped.  A piece
+    whose parent is still running waits for it as before, so a chain of pieces never breaks; one-time rows,
+    the line's account and other lines never cover a piece.  Order is by insertion (``rowid``), not clocks.
+    """
+    parent_slot, line_id = piece.get('piece_of'), piece.get('line_id')
+    if piece.get('origin') != ORIGIN_LINE_PIECE or not parent_slot or not line_id:
+        return None
+    parent = db.execute('SELECT MIN(rowid) AS first FROM jobs WHERE request_key=? OR request_key LIKE ?',
+                        (parent_slot, parent_slot + CONTINUATION_SEPARATOR + '%')).fetchone()
+    if parent is None or parent['first'] is None:
+        return None
+    for row in db.execute(
+            "SELECT j.id,j.request_key FROM jobs j WHERE j.status='running' AND j.id<>? AND j.rowid>? "
+            "AND j.request_key<>? AND j.request_key NOT LIKE ? ORDER BY j.rowid DESC",
+            (work_id, parent['first'], parent_slot, parent_slot + CONTINUATION_SEPARATOR + '%')).fetchall():
+        preparation_id = preparation_of(row['request_key'])
+        other = preparation_id and db.execute('SELECT line_id,origin,recurrence FROM preparations WHERE id=?',
+                                              (preparation_id,)).fetchone()
+        if (other and other['line_id'] == line_id and other['origin'] != ORIGIN_LINE_ACCOUNT
+                and (other['origin'] == ORIGIN_LINE_PIECE or other['recurrence'] is not None)):
+            return row['id']
+    return None
 
 
 def line_refusal(db, line_id):
@@ -4027,8 +4068,9 @@ class Preparations:
             return refusal
         if not row or row['state'] != STATE_RUNNING or row['last_run_job_id'] != work_id:
             return 'preparation-inactive'
-        if row['origin'] == ORIGIN_LINE_PIECE and row['line_id'] and line_run_superseded(db, row['line_id'], work_id, now):
-            return LINE_RUN_SUPERSEDED
+        skipped = row['origin'] == ORIGIN_LINE_PIECE and row['line_id'] and line_run_superseded(db, row['line_id'], work_id, now)
+        if skipped:
+            return skipped
         # The current run already consumed its count; equality is allowed.
         if row['recurrence'] == RECURRENCE_WINDOW and row['run_count'] > row['max_runs']:
             return 'preparation-run-limit'
@@ -4066,6 +4108,7 @@ class Preparations:
         Already running Work is stopped through the existing budget callback.
         """
         cause = ('같은 일의 더 최근 실행이 기다리고 있어서 이 실행은 건너뛰었어요.' if reason == LINE_RUN_SUPERSEDED
+                 else '같은 일의 더 최근 실행이 이미 진행 중이어서 이 실행은 건너뛰었어요.' if reason == LINE_RUN_COVERED
                  else '예약된 작업의 실행 기간이나 조건이 끝나 원래 요청을 계속 실행하지 않았습니다.')
         changed = db.execute("UPDATE jobs SET status='failed',error=?,owner_cause=? WHERE id=? "
                              f"AND status IN {ws.sql_in(ws.REFUSABLE_PREPARATION)} "
@@ -4229,6 +4272,14 @@ class Preparations:
                 # #938 (D5): a piece's run starts with its parent run's outside-content marks, so a chain
                 # never carries outside text into an unmarked run.  Same transaction as the Work.
                 self._inherit_piece_marks(db, current['piece_of'], job_id, now)
+                if not immediate and not wake:
+                    covering = line_round_running(db, current, job_id)
+                    if covering:
+                        # #1830: a later round of the line is running as this piece comes due; it covers the
+                        # piece, which is skipped at its claim (``line_run_superseded``) instead of running after it.
+                        db.execute('INSERT INTO tool_events(job_id,tool,status,detail,created) VALUES (?,?,?,?,?)',
+                                   (job_id, LINE_RUN_COVERED_EVENT, 'covered',
+                                    json.dumps({'preparation_id': current['id'], 'covered_by': covering}), now))
             if counted:
                 # As in cloud daily_calls, charge admission, even if the engine later fails.
                 # Enqueue, counter and evidence commit together; queue-full charges nothing.

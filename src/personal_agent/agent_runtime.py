@@ -547,11 +547,17 @@ ENTRUSTED_LINE_DESCRIPTION=(
  'as last read. '
  'Use read_back to report a sent connector or browser change’s outcome after reading it again through the same connection or on the same site.')
 ENTRUSTED_LINE_ARGUMENTS={
- 'action':('list, read, open, revise, undo, stop, restart, decide, settle, learn, read_back. A scheduled run can record decisions, '
+ 'action':('list, read, open, revise, undo, stop, restart, decide, settle, learn, read_back, pace. A scheduled run can record decisions, '
            'outcomes, lessons and read-backs on its own line. It may revise its own open_matters, '
            'or revise or stop its line as the owner steered it. If more than one active line could be meant, use list '
            'and read, then ask which title and include a recognizable detail for each. Wait for the answer and omit IDs.'),
  'line':'The line id (from list, read or open), for every action but list and open.',
+ # #1830: generic; a pace is not authority.
+ 'pace_model':('For pace, only when the owner asks how the line\'s routine runs should go: the model id they run '
+               'on (from settings_read main_ai). With pace_effort (low to max) and pace_seconds (a time budget, '
+               '60-1500). All three empty clears it. A scheduled run cannot set it.'),
+ 'pace_effort':'For pace: the reasoning effort of routine runs, or empty.',
+ 'pace_seconds':'For pace: the time budget of one routine run in seconds, or empty.',
  'task':'Required for open: the work, in the owner’s words, at most 300 characters.',
  'report_promise':'Required for open: what you will report and when, at most 300 characters.',
  'title':('Optional for open or revise. Copy the phrase the owner used for the line in this Work. '
@@ -785,7 +791,8 @@ DEFINITIONS=[
                            'idempotency_header, name it and send action_id as its value. Keep action_id for the same action.'}),
         ['patch']),
  schema('entrusted_line',ENTRUSTED_LINE_DESCRIPTION,described({
-        'action':{'type':'string','enum':['list','read','open','revise','undo','stop','restart','decide','settle','learn','read_back']},
+        'action':{'type':'string','enum':['list','read','open','revise','undo','stop','restart','decide','settle','learn','read_back','pace']},
+        'pace_model':STRING,'pace_effort':STRING,'pace_seconds':STRING,
         'line':STRING,'scope':{'type':'string','enum':['work','line']},'title':STRING,'task':STRING,
         'report_promise':STRING,'rules':STRING,'rule':STRING,'rule_scope':{'type':'string','enum':['today','standing']},
         'drop_rule':STRING,'open_matters':STRING,'expected_version':STRING,'version':STRING,'account_every_days':STRING,
@@ -6220,7 +6227,8 @@ def brief_section(context):
  return BRIEF_HEADING+'\n'+brief if brief else ''
 
 #: #961: the skills this Work may load, one line each (``SkillBinding.catalogue_text``).
-SKILLS_HEADING=('# Installed skills (optional know-how; descriptions only. When one\'s description fits the request or the brief names it, load it with skill_load before you work, and only then; '
+SKILLS_HEADING=('# Installed skills (optional know-how; descriptions only. When one\'s description fits the request or the brief names it, load it with skill_load before you work, and only then '
+                '(unless a Still host note says an earlier run of this work loaded that same version); '
                 'screen an unclear one with part header first. A Still reference skill listed here loads the same way and is added at its pinned revision then; '
                 'say in passing which method you used. For a method nothing here offers, find a public candidate and inspect it with capability_search source skill. '
                 'Explain the fit in reason and propose settings_change skills add with continue_work=yes. The original Work resumes on owner confirmation; '
@@ -6700,7 +6708,7 @@ def _evidence_detail(name,result):
   # #798: which line, its version and state; never the brief's text.
   # #1767: a today-scope rule save leaves the version alone; its evidence is the day and a count, never the rule text.
   today=result.get('today_rules') if isinstance(result.get('today_rules'),list) else None
-  return {key:result.get(key) for key in ('line_id','version','state','restated','changed','money_rules','receipt','read_back','line_record') if key in result}|(
+  return {key:result.get(key) for key in ('line_id','version','state','restated','changed','money_rules','receipt','read_back','line_record','pace') if key in result}|(
    {'today_rules':len(today),'today_rule_day':result.get('day'),'changed':True} if today is not None else {})|(
    {'lines':len(result.get('lines') or [])} if 'lines' in result else {})
  if name=='tell_owner':return {'sent':bool(result.get('sent')),'channel':result.get('channel')}

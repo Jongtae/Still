@@ -38,6 +38,7 @@ from .conversation_handoff import JUDGMENT_YES, FOLLOWUP_CANCEL, FOLLOWUP_CORREC
 from . import owner_mcp
 from .context_observations import continuation_request
 from . import preparations as prep
+from . import line_pace
 from . import owner_model as om
 from .owner_replay import is_replay
 from . import information_use
@@ -376,6 +377,8 @@ class WorkExecutor:
             occupied=set()
             counts={LANE_COMMAND:0,LANE_WORK:0}
             background=0
+            #: #1830: background Works running that are not a line's runs.
+            unrelated=0
             commands=service.lane_work_ids(LANE_COMMAND)
             for active in running:
                 active_chain=WorkLedger.request_chain(db,active['id'])
@@ -383,8 +386,11 @@ class WorkExecutor:
                 active_lane=LANE_COMMAND if command else LANE_WORK
                 counts[active_lane]+=1
                 active_owner=active_chain[-1].get('owner_typed')==1
-                if not command and not active_owner:background+=1
-                occupied.update(self._admission_keys(db,active,active_chain,active_lane,active_owner))
+                active_keys=self._admission_keys(db,active,active_chain,active_lane,active_owner)
+                if not command and not active_owner:
+                    background+=1
+                    if not self._line_run(active_keys):unrelated+=1
+                occupied.update(active_keys)
             rows=db.execute("SELECT j.* FROM jobs j WHERE j.status='queued' ORDER BY j.created").fetchall()
             candidates=[]
             for row in rows:
@@ -399,9 +405,15 @@ class WorkExecutor:
                     return True
                 lane=LANE_COMMAND if self._command_work(db,job,chain) else LANE_WORK
                 owner=chain[-1].get('owner_typed')==1
-                candidates.append((0 if lane==LANE_COMMAND else 1 if owner else 2,len(candidates),job,chain,lane,owner))
+                # #1830: a line's own runs come before other background Works (each oldest first), so a
+                # line's next round never waits in the queue behind unrelated scheduled work.
+                line_run=lane==LANE_WORK and not owner and self._line_run(self._admission_keys(db,job,chain,lane,owner))
+                candidates.append((0 if lane==LANE_COMMAND else 1 if owner else 2 if line_run else 3,len(candidates),job,chain,lane,owner))
+            # #1830: while the owner has set a pace for a line, unrelated background Works leave one
+            # background lane for line runs (with three lanes or more, so one still stays the owner's).
+            reserve=service.work_lanes>2 and line_pace.any_paced(service.store,db)
             waiting=set()
-            for _rank,_order,job,chain,lane,owner in sorted(candidates,key=lambda item:item[:2]):
+            for rank,_order,job,chain,lane,owner in sorted(candidates,key=lambda item:item[:2]):
                 conversation=(job['channel'],job.get('chat_id'))
                 beside=(service.work_lanes>1 and owner and lane==LANE_WORK and len(chain)==1
                         and db.execute("SELECT 1 FROM tool_events WHERE job_id=? AND tool='owner_steer' AND status='beside' LIMIT 1",
@@ -418,6 +430,7 @@ class WorkExecutor:
                 capacity=counts[lane]<limit
                 if lane==LANE_WORK and not owner and service.work_lanes>1:
                     capacity=capacity and background<service.work_lanes-1
+                    if reserve and rank==3:capacity=capacity and unrelated<service.work_lanes-2
                 keys=self._admission_keys(db,job,chain,lane,owner)
                 # Only this first claim releases conv:. Once running, a beside
                 # Work holds it for subsequent messages like every owner Work.
@@ -491,6 +504,11 @@ class WorkExecutor:
                 keys.add(('line',row['line_id']) if row and row['line_id'] else ('prep',preparation_id))
         if owner:keys.add(('conv',job['channel'],job.get('chat_id')))
         return keys
+
+    @staticmethod
+    def _line_run(keys):
+        """#1830: whether admission ``keys`` are a run of an entrusted line's rows."""
+        return any(key[0]=='line' for key in keys)
 
     def _command_work(self, db, job, chain, claimed=False):
         """Whether this queued Work is a command Still answers itself (#970 D2a), read in the claim.
