@@ -1131,27 +1131,30 @@ class CodeRunner:
         line_id = self._ledger_line
         if not requests or line_id is None:
             return
-        from .api_requests import ApiError, ApiRequests
+        from .api_requests import ApiRequests
         from .line_ledger import LineLedger
         recorded = unrecorded = 0
         scratch = self.scratch_secrets
         for (name, _index), (under, read, request) in sorted(requests.items(), key=lambda item: item[0]):
-            owners = dict(self._owners.get(under, ()))
-            slot = owners.get(name)
-            copy = self._own_copy(request, under) if scratch is not None and slot is not None else None
-            observed = None
-            if copy is not None and name in self._named:
-                try:
+            # #1843 (C8): the run's effects already happened; a failed ledger read (a locked database, an
+            # unexpected answer) is only an unrecorded read, never a failed run that invites a retry.
+            try:
+                owners = dict(self._owners.get(under, ()))
+                slot = owners.get(name)
+                copy = self._own_copy(request, under) if scratch is not None and slot is not None else None
+                observed = None
+                if copy is not None and name in self._named:
                     observed = ApiRequests(self.store, self.work_id).code_own_read(
                         slot, copy[0], copy[1], host=under, extra_values=tuple(scratch),
                         covering=list(owners.values()), required_query=read['params'])
-                except (ApiError, ValueError):
-                    observed = None
-            if observed is None:
+                if observed is None:
+                    unrecorded += 1
+                    continue
+                data, provenance, _text = observed
+                LineLedger(self.store, time.time).record(line_id, name, read, data, provenance, work_id=self.work_id)
+            except Exception:
                 unrecorded += 1
                 continue
-            data, provenance, _text = observed
-            LineLedger(self.store, time.time).record(line_id, name, read, data, provenance, work_id=self.work_id)
             recorded += 1
         result['ledger_reads_recorded'] = recorded
         if unrecorded:
