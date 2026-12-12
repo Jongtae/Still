@@ -1715,6 +1715,21 @@
       "depends_on": []
     },
     {
+      "id": "STEWARD-TERMS-01",
+      "program": "STEWARD-01",
+      "issue": 1838,
+      "milestone": "stewardship",
+      "kind": "implementation",
+      "activation_status": "parent-controlled",
+      "tests": [
+        "PYTHONPATH=src python3 -m pytest -q tests/test_entrusted_lines_798.py tests/test_fresh_delivery_plan.py"
+      ],
+      "summary": "A line's terms (target, largest accepted loss, horizon, review cadence, optional constraints; other IPS items defaulted) are drafted by the owner's AI and run only once the owner confirms that exact version through the C17 owner-interaction path; versioned amendments, scheduled reviews that ask continue/change/stop, and a one-message stop of new actions. Terms grant nothing and code reads them only for scheduling and reporting (C16). Complete on the merge of its own PR.",
+      "depends_on": [
+        "STEWARD-SPEC-01"
+      ]
+    },
+    {
       "id": "STEWARD-LEDGER-01",
       "program": "STEWARD-01",
       "issue": 1831,
@@ -1726,7 +1741,7 @@
       ],
       "summary": "A line with terms keeps a thin ledger from the destination's own balance and executions (never an AI-declared figure): daily settlement, per-layer P&L when named, progress against the terms told in conversation; the input to MANDATE's loss caps. Escalation decided in SPEC. Complete on the merge of its own PR.",
       "depends_on": [
-        "STEWARD-SPEC-01"
+        "STEWARD-TERMS-01"
       ]
     },
     {
@@ -2478,6 +2493,7 @@
       "ordered_substeps": [
         "STEWARD-SPEC-01",
         "STEWARD-PACE-01",
+        "STEWARD-TERMS-01",
         "STEWARD-LEDGER-01",
         "STEWARD-MANDATE-01",
         "STEWARD-WORKSPACE-01",
@@ -2498,7 +2514,8 @@
         "D3": "Money check A+B: loss caps measured from the line ledger with the broker balance as source; per-order size from an owner-reviewed price/quantity field map in connection settings; AI-declared amounts stay unread (#1709).",
         "D4": "Order A: SPEC and PACE in parallel, then LEDGER, MANDATE, WORKSPACE, SKILL, EVAL.",
         "D5": "The live trading line keeps its current limits during development; from the next week its instructions apply size-instead-of-refuse and switching on regime change; its results are comparison evidence.",
-        "D6": "Escalated units of STEWARD-01 are merged by the AI session when the Codex review of the exact final head has every finding fixed or answered, required validate and full-validate pass on that head including the negative tests holding the boundary, and the PR records the trigger and threat model; standing for STEWARD-01 only (as with #822 on 2026-11-15)."
+        "D6": "Escalated units of STEWARD-01 are merged by the AI session when the Codex review of the exact final head has every finding fixed or answered, required validate and full-validate pass on that head including the negative tests holding the boundary, and the PR records the trigger and threat model; standing for STEWARD-01 only (as with #822 on 2026-11-15).",
+        "D7": "Owner decision 2026-12-12 (#1838): add STEWARD-TERMS-01 before LEDGER, because the contract merged in #1837 specifies terms, confirmation and lifecycle and no listed unit implemented them; LEDGER now depends on it."
       },
       "allowed_authority": "Repository code, contracts, skills, evals and tests for the seven units; one issue-linked PR per unit from its own branch and worktree; focused model-free tests and required validate plus full-validate on each final head; normal squash merge of non-escalated units after required checks, and of escalated units under D6. Live account orders, credential changes, releases, deployment and the delivery heartbeat are outside this authority.",
       "non_goals": "Trading logic, site, broker, provider or field names in Still code (C16); return guarantees; managing other people's assets; any widening of a delegation by Still or the owner's AI; live-account experiments started by this program; a new kernel concept (C2); automatic successor selection.",
@@ -2510,6 +2527,6 @@
   "next_goal": {
     "id": "STEWARD-01",
     "status": "owner-activated-goal-ready",
-    "action": "Owner decision 2026-12-12 (#1828) selects STEWARD-01: SPEC (#1829) and PACE (#1830) in parallel lanes, then LEDGER (#1831), MANDATE (#1832), WORKSPACE (#1833), SKILL (#1834) and EVAL (#1835). Scoped PRs and normal merge after required checks are authorized; escalated units merge under D6. Live account orders, releases and deployment are not. The delivery heartbeat stays paused, and no successor is selected on completion."
+    "action": "Owner decision 2026-12-12 (#1828) selects STEWARD-01: SPEC (#1829) and PACE (#1830) in parallel lanes, then TERMS (#1838, added by D7), LEDGER (#1831), MANDATE (#1832), WORKSPACE (#1833), SKILL (#1834) and EVAL (#1835). Scoped PRs and normal merge after required checks are authorized; escalated units merge under D6. Live account orders, releases and deployment are not. The delivery heartbeat stays paused, and no successor is selected on completion."
   }
 }
