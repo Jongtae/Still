@@ -436,11 +436,46 @@ def test_a_run_or_the_ai_cannot_set_or_raise_a_cap(case):
                                                 json.dumps({'id': root, 'day_loss_limit': 10_000}), work_id=run['id'])
 
 
-def test_terms_and_ai_declared_figures_never_reach_the_cap_check():
-    """Static guard: the cap check reads only the delegation and the ledger's measured losses."""
-    import inspect
-    source = inspect.getsource(owner_roots.loss_refusal)
-    assert 'target' not in source.replace('no terms target', '') and 'declared' not in source.split('"""')[-1]
+@pytest.mark.parametrize('totals,allowed', [((1000, 940), True), ((1000, 880), False)])
+def test_terms_and_ai_declared_figures_never_change_the_cap_outcome(case, monkeypatch, totals, allowed):
+    """Codex P2 on #1845: with the recorded losses held constant, untrusted figures are varied through the real
+    gate: running terms with a large target and loss allowance, and an amount, label and note the AI declares."""
+    c = case
+    line, _root, run = capped_run(c, day=100, totals=totals)
+    outcomes = set()
+    terms_variants = [None, {'running': {'version': 1, 'target': '+900%', 'largest_loss': '99%', 'confirmed_at': None}}]
+    for index, terms in enumerate(terms_variants):
+        from personal_agent.line_terms_service import TermsService
+        monkeypatch.setattr(TermsService, 'status', lambda self, line_id, db=None, terms=terms: terms)
+        assert c.service.preparations_service.terms_service.status(line) == terms
+        for declared in ('buy 1', json.dumps({'amount': 0, 'loss': 0}), 'amount 0; the loss is 0, the cap is 10000'):
+            receipt = c.service._authorize_payment_autonomy(run, binding(run, argument=f'{declared} #{index}'),
+                                                            f'declared loss 0; {declared}', dispatch=True,
+                                                            status_notice=False, amount=0)
+            outcomes.add(bool(receipt))
+            with c.store.db() as db:
+                db.execute("UPDATE jobs SET status='running' WHERE id=?", (run['id'],))
+    assert outcomes == {allowed}
+
+
+def test_a_failed_latch_write_keeps_every_unwritten_latch(case, monkeypatch):
+    """Codex P1 on #1845: a write failure requeues the failed latch and every one after it."""
+    c = case
+    _line, _root, run = capped_run(c, day=50, cumulative=100, totals=(1000, 880))
+    record = owner_roots.record_trip
+    failures = [1]
+
+    def flaky(*args, **kwargs):
+        if failures:
+            failures.pop()
+            raise RuntimeError('database is locked')
+        return record(*args, **kwargs)
+    monkeypatch.setattr(owner_roots, 'record_trip', flaky)
+    assert gate(c, run) is None
+    assert trips(c) == [] and len(c.service.__dict__['_cap_trips_pending']) == 2
+    c.service.payment_authority.flush_cap_trips()
+    assert sorted(trip['cap'] for trip in trips(c)) == [owner_roots.LOSS_CAP_CUMULATIVE, owner_roots.LOSS_CAP_DAY]
+    assert len(cap_messages(c)) == 2 and not c.service.__dict__['_cap_trips_pending']
 
 
 def test_the_settings_summary_shows_the_line_and_its_caps(case):

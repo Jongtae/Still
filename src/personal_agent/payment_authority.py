@@ -213,7 +213,7 @@ class PaymentAuthority:
         lock=_CAP_TRIPS_LOCK
         with lock:
             pending,service.__dict__['_cap_trips_pending']=service.__dict__.get('_cap_trips_pending') or [],[]
-        for trip in pending:
+        for index,trip in enumerate(pending):
             try:
                 with service.store.db() as db:
                     db.execute('BEGIN IMMEDIATE')
@@ -235,10 +235,11 @@ class PaymentAuthority:
                     if row is not None:
                         service.preparations._queue_status_notice(db,row,notice,prep.LOSS_CAP_NOTICE_KIND,now)
                     LOG.info('delegation cap refused root=%s cap=%s window=%s',trip['root'],trip['code'],trip['window'])
-            except Exception as exc:  # noqa: BLE001 - the refusal stands; only the latch's notice is retried later
+            except Exception as exc:  # noqa: BLE001 - the refusal stands; the latch and its notice are retried later
                 LOG.warning('delegation cap notice not recorded root=%s kind=%s',trip['root'],type(exc).__name__)
                 with lock:
-                    service.__dict__.setdefault('_cap_trips_pending',[]).append(trip)
+                    # This trip and every one not yet written go back, ahead of any noted since (Codex P1 on #1845).
+                    service.__dict__['_cap_trips_pending']=[*pending[index:],*(service.__dict__.get('_cap_trips_pending') or [])]
                 return
 
     def effect_root(self, job, binding, *, capability=None, amount=None, db=None):
