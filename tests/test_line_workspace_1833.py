@@ -404,8 +404,43 @@ class Secrets(_Case):
         self.assertTrue(result['workspace']['quarantined'])
         self.assertEqual(list(self.files().iterdir()), [])
         # Whatever stays of it is under the line's read-denied directory, never the workspace a run reaches.
-        self.assertTrue(all(path.name.startswith('.quarantine-') or path.name in (lw.FILES, lw.ENVS)
+        self.assertTrue(all(path.name.startswith('.quarantine-') or path.name in (lw.FILES, lw.ENVS, lw.SEALED)
                             for path in self.files().parent.iterdir()))
+
+    def test_a_run_holding_in_code_values_writes_only_its_sets_sealed_folder(self):
+        # Codex P1 on #1848: no scan finds every encoding of a value (an extended attribute, another encoding), so a
+        # run holding in-code values cannot write where a run reaching other hosts reads.
+        process = Process()
+        run = self.runner(Popen(process))
+        with mock.patch.object(CodeRunner, 'secret_sets', return_value=([], {'EXAMPLE_SET_ACCOUNT': SECRET}, {})):
+            run.run({'code': 'print(1)', 'secrets': 'example-set'})
+        config = process.config
+        sealed = str(self.files().parent / lw.SEALED / 'example-set')
+        self.assertEqual(config['allowWrite'], [sealed])
+        self.assertIn(str(self.files()), config['allowRead'])          # shared files: read-only
+        self.assertEqual(config['env']['EXAMPLE_SET_SEALED_DIR'], sealed)
+        # A later run without that set, and a background job, never reach the sealed folder.
+        plain, job = Process(), Process()
+        self.runner(Popen(plain)).run({'code': 'print(1)', 'hosts': 'example.com'})
+        self.runner(Popen(job)).run({'code': 'print(1)', 'background': True})
+        time.sleep(0.2)
+        for other in (plain, job):
+            self.assertNotIn(sealed, other.config['allowRead'] + other.config['allowWrite'])
+            self.assertIn(str(self.files().parent.parent), other.config['denyRead'])
+        # A run with only placeholder (masked) values writes the shared files as before; its leftovers are scanned.
+        masked = Process()
+        with mock.patch.object(CodeRunner, 'secret_sets', return_value=([{'name': 'X', 'value': 'v', 'injectHosts': []}], {}, {})):
+            self.runner(Popen(masked)).run({'code': 'print(1)', 'secrets': 'example-set'})
+        self.assertEqual(masked.config['allowWrite'], [str(self.files())])
+
+    def test_sealed_folders_count_to_the_cap_and_go_with_the_line(self):
+        workspace = lw.Workspace(self.store, self.line)
+        Path(workspace.sealed('example-set'), 'account.json').write_text('x' * 100)
+        self.assertEqual(workspace.start().before_bytes, 100)
+        with self.assertRaises(CodeRunError):
+            workspace.sealed('../escape')
+        lw.remove(self.store, self.line)
+        self.assertFalse(Path(workspace.sealed_root).exists())
 
     def test_a_run_without_secrets_is_not_scanned(self):
         process = Process(act=lambda config: Path(workspace_of(config), 'note.txt').write_text(SECRET))

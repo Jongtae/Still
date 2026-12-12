@@ -670,6 +670,8 @@ class CodeRunner:
         self._claim_requests, self._status_read = {}, None
         self._ledger_line, self._ledger_requests = None, {}
         self._refused_overflow = False
+        #: #1833: the sets whose in-code values this run holds as real values (their sealed workspace folders).
+        self._in_code_sets = set()
         for name in names:
             slot = current.get(name)
             if slot is None or slot.get('kind') != CODE_KIND:
@@ -688,6 +690,7 @@ class CodeRunner:
                 env = env_name(name, item['name'])
                 if item['use'] == 'in_code':
                     plain[env] = values[item['name']]
+                    self._in_code_sets.add(name)
                 else:
                     masked.append({'name': env, 'value': values[item['name']],
                                    'injectHosts': sorted({_hostname(host) for host in slot['hosts']})})
@@ -741,6 +744,7 @@ class CodeRunner:
         masked, plain, set_hosts = self.secret_sets(names, hosts)
         #: #1833: the real values this run holds, before the state file paths join its environment.
         in_code = list(plain.values())
+        sealed = sorted(getattr(self, '_in_code_sets', None) or names) if in_code else []
         self._named = frozenset(names)
         if any(slot.get('ledger_reads') for owners in self._owners.values() for _name, slot in owners):
             self._ledger_line = self._line_of_work()
@@ -774,13 +778,13 @@ class CodeRunner:
                     from .line_workspace import SecretRun
                     resources.enter_context(SecretRun(self.store, workspace.line_id))
                 workspace.start()
-                self._run_sandbox = workspace.sandbox()
+                self._run_sandbox = workspace.sandbox(sealed=sealed)
             if packages and workspace is not None:
                 # #1833: pinned packages are installed once per workspace (same install rules) and kept read-only.
                 env_dir, setup = self._workspace_env(workspace, packages, node, runtime, python, roots, requests)
                 if setup is not None:
                     return self._result(code, packages, hosts, setup, requests, names, failed='install')
-                self._run_sandbox = workspace.sandbox(env_dir)
+                self._run_sandbox = workspace.sandbox(env_dir, sealed=sealed)
                 prefix = [str(Path(env_dir, 'bin', 'python')), '-I']
             elif packages:
                 script = (f'{shlex.quote(python)} -I -m venv .venv && .venv/bin/python -m pip install --no-input '

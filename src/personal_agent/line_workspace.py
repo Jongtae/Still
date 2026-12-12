@@ -40,7 +40,9 @@ from .code_run import CodeRunError
 from .messages import msg
 
 ROOT = 'line-workspaces'
-FILES, ENVS = 'files', 'envs'
+FILES, ENVS, SEALED = 'files', 'envs', 'sealed'
+#: A secret set's name as a directory name (``api_requests.NAME``).
+SET_NAME = re.compile(r'[a-z0-9]+(-[a-z0-9]+)*\Z')
 MAX_BYTES = 1024 ** 3
 MAX_ENTRIES = 50_000
 #: A per-file write limit is never set below this, so a run of a full workspace can still write small files
@@ -144,7 +146,7 @@ def _line_dir(store, line_id, create=True):
     if create:
         base.mkdir(mode=0o700, exist_ok=True)
         _real_dir(base)
-        for name in (FILES, ENVS):
+        for name in (FILES, ENVS, SEALED):
             (base / name).mkdir(mode=0o700, exist_ok=True)
             _real_dir(base / name)
     return base
@@ -374,14 +376,29 @@ class Workspace:
         self.store, self.line_id, self.clock = store, line_id, clock
         base = _line_dir(store, line_id)
         self.root = str(base.parent)
-        self.files, self.envs = str(base / FILES), str(base / ENVS)
+        self.files, self.envs, self.sealed_root = str(base / FILES), str(base / ENVS), str(base / SEALED)
         self.before_bytes = self.before_entries = 0
         self._marks, self._next = {}, 0.0
         self.budget_bytes, self.budget_entries = MAX_BYTES, MAX_ENTRIES
 
+    def _usage(self, limit=None):
+        """``(bytes, entries, marks of the shared files)``: the shared files and every sealed folder count to the cap."""
+        used, entries, marks = walk(self.files, limit=limit)
+        sealed_bytes, sealed_entries, _marks = walk(self.sealed_root, limit=limit)
+        return used + sealed_bytes, entries + sealed_entries, marks
+
+    def sealed(self, set_name):
+        """The folder only runs holding ``set_name``'s in-code values reach; created on first use."""
+        if not isinstance(set_name, str) or not SET_NAME.match(set_name):
+            raise _refuse('code_run.workspace_unavailable', 'code_run_workspace_unavailable')
+        path = Path(self.sealed_root) / set_name
+        path.mkdir(mode=0o700, exist_ok=True)
+        _real_dir(path)
+        return str(path)
+
     def start(self):
         """Measure before the run: a full workspace may shrink, never grow (the run's budget)."""
-        self.before_bytes, self.before_entries, self._marks = walk(self.files)
+        self.before_bytes, self.before_entries, self._marks = self._usage()
         self.budget_bytes = max(MAX_BYTES, self.before_bytes)
         self.budget_entries = max(MAX_ENTRIES, self.before_entries)
         self._next = self.clock() + POLL_SECONDS
@@ -403,7 +420,7 @@ class Workspace:
         if self.clock() < self._next:
             return
         self._next = self.clock() + POLL_SECONDS
-        used, entries, _marks = walk(self.files, limit=self.budget_entries)
+        used, entries, _marks = self._usage(limit=self.budget_entries)
         if used > self.budget_bytes or entries > self.budget_entries:
             raise self._full_error(used, entries)
 
@@ -414,7 +431,7 @@ class Workspace:
         """
         checking = bool(everything or any(isinstance(value, str) and len(value) >= MIN_SECRET_CHARS
                                           for value in secret_values))
-        used, entries, marks = walk(self.files)
+        used, entries, marks = self._usage()
         # A directory that only had its entries changed counts by those entries, not as a whole.
         changed = [rel for rel, mark in marks.items() if self._marks.get(rel) != mark
                    and not (mark[0] == 'd' and self._marks.get(rel, ('',))[0] == 'd')]
@@ -426,7 +443,7 @@ class Workspace:
             # Fail closed: what could not be checked or removed leaves the workspace with everything in it.
             self._quarantine()
         if removed or quarantined:
-            used, entries, _marks = walk(self.files)
+            used, entries, _marks = self._usage()
         summary = {'line': self.line_id, 'bytes': used, 'entries': entries, 'cap_bytes': MAX_BYTES,
                    'cap_entries': MAX_ENTRIES, 'changed': len(changed)}
         if removed:
@@ -448,10 +465,21 @@ class Workspace:
         walk(aside, repair=True)
         shutil.rmtree(aside, ignore_errors=True)
 
-    def sandbox(self, env_dir=None):
-        """What the sandbox adds for this run: this workspace read-write, its environment read-only, the rest denied."""
-        read = [self.files, *([str(env_dir)] if env_dir else [])]
-        return {'read': read, 'write': [self.files], 'deny': [self.root], 'env': {'STILL_WORKSPACE': self.files}}
+    def sandbox(self, env_dir=None, sealed=()):
+        """What the sandbox adds for this run: this workspace, its environment read-only, everything else denied.
+
+        ``sealed`` (Codex P1 on #1848): the secret sets whose in-code values this run holds as real values.  Such a
+        run reaches only those sets' hosts, so it must not leave anything where a run reaching other hosts reads:
+        the shared files are read-only to it, and it writes only each set's sealed folder, which only a later run
+        holding that set's in-code values (so confined the same way) reaches.  No scan can find every encoding of a
+        value (another encoding, an extended attribute, a timestamp), so the boundary is where the run can write.
+        """
+        sealed_dirs = {name: self.sealed(name) for name in sorted(set(sealed))}
+        read = [self.files, *sealed_dirs.values(), *([str(env_dir)] if env_dir else [])]
+        env = {'STILL_WORKSPACE': self.files}
+        from .api_requests import env_name
+        env.update({env_name(name, 'SEALED_DIR'): path for name, path in sealed_dirs.items()})
+        return {'read': read, 'write': list(sealed_dirs.values()) or [self.files], 'deny': [self.root], 'env': env}
 
     # -- pinned packages per workspace ----------------------------------------------------------------------
 
