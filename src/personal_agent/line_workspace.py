@@ -363,8 +363,46 @@ def remove(store, line_id):
         os.unlink(base)
         return 1
     entries = walk(base)[1]
-    shutil.rmtree(base, ignore_errors=True)
+    left = erase(base)
+    if left:
+        # Codex P1 on #1848: what could not be erased is reported, never counted as erased.
+        raise WorkspaceNotErased(entries - left, left)
     return entries
+
+
+class WorkspaceNotErased(OSError):
+    """Erasing a workspace left entries behind; ``erased`` and ``left`` count them."""
+
+    def __init__(self, erased, left):
+        super().__init__(f'{left} workspace entries could not be erased')
+        self.erased, self.left = erased, left
+
+
+def erase(path):
+    """Remove the directory ``path`` and everything in it, never through a link; the entries left behind.
+
+    Each directory gets its owner's permissions back before its entries go (the code may have made it read-only
+    or untraversable), and the result is verified rather than assumed.
+    """
+    path = Path(path)
+    try:
+        info = os.lstat(path)
+    except FileNotFoundError:
+        return 0
+    try:
+        if not stat.S_ISDIR(info.st_mode):
+            os.unlink(path)
+        else:
+            parent = os.open(path.parent, _DIR_FLAGS)
+            try:
+                _remove_tree_at(parent, path.name)
+            finally:
+                os.close(parent)
+    except OSError:
+        pass
+    if not os.path.lexists(path):
+        return 0
+    return max(1, walk(path)[1])
 
 
 # -- one run's view of the workspace ----------------------------------------------------------------------------
@@ -405,8 +443,7 @@ class Workspace:
                 if entry.is_symlink() or not entry.is_dir():
                     entry.unlink()
                 else:
-                    walk(entry, repair=True)
-                    shutil.rmtree(entry, ignore_errors=True)
+                    erase(entry)
         path = parent / binding
         path.mkdir(mode=0o700, exist_ok=True)
         _real_dir(path)
@@ -478,8 +515,7 @@ class Workspace:
         aside = Path(self.files).parent / f'.quarantine-{uuid.uuid4().hex[:12]}'
         os.rename(self.files, aside)
         Path(self.files).mkdir(mode=0o700)
-        walk(aside, repair=True)
-        shutil.rmtree(aside, ignore_errors=True)
+        erase(aside)
 
     def sandbox(self, env_dir=None, sealed=()):
         """What the sandbox adds for this run: this workspace, its environment read-only, everything else denied.
@@ -575,7 +611,7 @@ class Workspace:
                 if name in busy or name == digest:
                     continue
                 db.execute('DELETE FROM line_workspace_envs WHERE line_id=? AND digest=?', (self.line_id, name))
-                shutil.rmtree(Path(self.envs) / name, ignore_errors=True)
+                erase(Path(self.envs) / name)
         return target
 
     def environments(self):

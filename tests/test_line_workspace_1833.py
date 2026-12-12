@@ -666,9 +666,35 @@ class ForgetAndDelete(_Case):
         deleted = forget.forget('local-owner', 'line:' + self.line, delete=True)
         self.assertFalse(self.files().parent.exists())
         self.assertGreaterEqual(deleted['counts']['workspace_entries'], 3)
+        self.assertNotIn('workspace_entries_left', deleted['counts'])
         # Another line's workspace is untouched.
         lw.Workspace(self.store, self.other)
         self.assertTrue(self.files(self.other).exists())
+
+
+class Erase(_Case):
+    def test_read_only_and_untraversable_directories_are_erased_and_verified(self):
+        # Codex P1 on #1848: a directory the code made read-only (0500) or untraversable (0) is still erased.
+        workspace = lw.Workspace(self.store, self.line)
+        files = Path(workspace.files)
+        (files / 'ro').mkdir()
+        (files / 'ro' / 'owner.csv').write_text('data')
+        (files / 'ro' / 'deep').mkdir()
+        (files / 'ro' / 'deep' / 'more.csv').write_text('data')
+        os.chmod(files / 'ro' / 'deep', 0)
+        os.chmod(files / 'ro', 0o500)
+        self.assertGreaterEqual(lw.remove(self.store, self.line), 5)
+        self.assertFalse(files.parent.exists())
+
+    def test_what_cannot_be_erased_is_reported_not_counted(self):
+        workspace = lw.Workspace(self.store, self.line)
+        Path(workspace.files, 'kept.csv').write_text('data')
+        with mock.patch.object(lw, '_remove_tree_at', side_effect=PermissionError('immutable')):
+            with self.assertRaises(lw.WorkspaceNotErased) as caught:
+                lw.remove(self.store, self.line)
+            self.assertGreater(caught.exception.left, 0)
+            receipt = OwnerForget(self.store).forget('local-owner', 'line:' + self.line, delete=True)
+        self.assertGreater(receipt['counts']['workspace_entries_left'], 0)
 
 
 @unittest.skipUnless(os.environ.get('AGENTOS_REAL_SANDBOX_TESTS') == '1', 'starts a real sandbox and proxy')

@@ -522,8 +522,12 @@ class OwnerForget:
                     'DELETE FROM current_context_exposures WHERE source_ref=?', (ref + row['id'],)).rowcount
         if receipt['kind'] == 'line':
             # #1833: deleting a line erases its workspace and installed packages.
-            from .line_workspace import remove
-            counts['workspace_entries'] = remove(self.store, json.loads(receipt['items_json']).get('line'))
+            from .line_workspace import WorkspaceNotErased, remove
+            try:
+                counts['workspace_entries'] = remove(self.store, json.loads(receipt['items_json']).get('line'))
+            except WorkspaceNotErased as exc:
+                # Truthful: the receipt says what is left; the line stays out of use and unreachable.
+                counts['workspace_entries'], counts['workspace_entries_left'] = exc.erased, exc.left
         db.execute('UPDATE owner_state_receipts SET state=?,settled=?,counts_json=? WHERE id=?',
                    (final, now, json.dumps(counts, sort_keys=True), receipt_id))
 
