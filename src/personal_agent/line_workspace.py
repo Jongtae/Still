@@ -150,36 +150,79 @@ def _line_dir(store, line_id, create=True):
     return base
 
 
-def _open_dir(top, parts):
-    """A directory descriptor for ``parts`` under descriptor ``top``, never through a link; None when gone."""
+#: ``_open_dir``'s answer for a directory that exists but cannot be opened.
+BLOCKED = -1
+_DIR_FLAGS = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
+
+
+def _open_child(fd, part, repair):
+    """Open directory ``part`` under ``fd`` without following a link.
+
+    ``repair`` (Codex P1 on #1848): a directory the code made untraversable (``chmod 0``) is given its owner's
+    permissions back first, so cleanup sees inside it.  Only a real directory is changed, checked without
+    following a link; the code that made it has ended.
+    """
+    try:
+        return os.open(part, _DIR_FLAGS, dir_fd=fd)
+    except PermissionError:
+        if not repair:
+            raise
+        if not stat.S_ISDIR(os.stat(part, dir_fd=fd, follow_symlinks=False).st_mode):
+            raise
+        os.chmod(part, 0o700, dir_fd=fd)
+        return os.open(part, _DIR_FLAGS, dir_fd=fd)
+
+
+def _open_dir(top, parts, repair=False):
+    """A directory descriptor for ``parts`` under descriptor ``top``, never through a link.
+
+    None when gone (or not a directory), ``BLOCKED`` when it exists but cannot be opened.
+    """
     fd = os.dup(top)
     try:
         for part in parts:
-            child = os.open(part, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=fd)
+            child = _open_child(fd, part, repair)
             os.close(fd)
             fd = child
         return fd
-    except OSError:
+    except (FileNotFoundError, NotADirectoryError):
         os.close(fd)
         return None
+    except OSError:
+        os.close(fd)
+        return BLOCKED
 
 
-def walk(path, limit=None):
+def walk(path, limit=None, repair=True):
     """``(bytes, entries, marks)`` under ``path``, read through descriptors that never follow a link.
 
     ``marks`` maps each entry's relative path to ``(kind, size, mtime_ns, inode, ctime_ns)``.  A regular file counts its
-    apparent size (a sparse file counts in full).  The walk stops past ``limit`` entries.
+    apparent size (a sparse file counts in full).  The walk stops past ``limit`` entries.  ``repair`` gives a
+    directory the code made untraversable its owner's permissions back, so neither the size watch nor the cleanup
+    can be hidden from; one that still cannot be opened is marked ``('x', ...)``, never equal to an earlier mark,
+    so it always counts as changed.
     """
     try:
-        top = os.open(path, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+        top = os.open(path, _DIR_FLAGS)
+    except PermissionError:
+        if not repair or not stat.S_ISDIR(os.lstat(path).st_mode):
+            return 0, 1, {'.': ('x', object())}
+        os.chmod(path, 0o700)
+        try:
+            top = os.open(path, _DIR_FLAGS)
+        except OSError:
+            return 0, 1, {'.': ('x', object())}
     except OSError:
         return 0, 0, {}
     total, marks, pending = 0, {}, [()]
     try:
         while pending:
             parts = pending.pop()
-            fd = _open_dir(top, parts)
+            fd = _open_dir(top, parts, repair)
             if fd is None:
+                continue
+            if fd == BLOCKED:
+                marks['/'.join(parts) or '.'] = ('x', object())
                 continue
             try:
                 with os.scandir(fd) as entries:
@@ -210,11 +253,12 @@ def _holds(data, values):
     return any(value in data for value in values)
 
 
-def remove_secret_entries(path, rels, values, *, everything=False):
+def remove_secret_entries(path, rels, values, *, everything=False, failed=None):
     """Remove each entry in ``rels`` whose name, link target or content holds one of ``values``; the removed ones.
 
     Read through descriptors that never follow a link; a file is read in chunks that overlap by the longest value.
-    ``everything``: the values are not known, so every entry in ``rels`` goes.
+    ``everything``: the values are not known, so every entry in ``rels`` goes.  ``failed`` collects the entries
+    that had to go and could not be removed.
     """
     values = sorted({value.encode('utf-8', 'surrogateescape') for value in values if isinstance(value, str) and len(value) >= MIN_SECRET_CHARS},
                     key=len, reverse=True)
@@ -227,8 +271,12 @@ def remove_secret_entries(path, rels, values, *, everything=False):
         # Deepest first, so a directory's entries go before the directory itself.
         for rel in sorted(rels, key=lambda item: item.count('/'), reverse=True):
             parts = rel.split('/')
-            parent = _open_dir(top, parts[:-1])
+            parent = _open_dir(top, parts[:-1], repair=True)
             if parent is None:
+                continue
+            if parent == BLOCKED:
+                if failed is not None:
+                    failed.append(rel)
                 continue
             name = parts[-1]
             try:
@@ -248,24 +296,25 @@ def remove_secret_entries(path, rels, values, *, everything=False):
                             hit = _holds(tail + chunk, values)
                             tail = (tail + chunk)[-overlap:]
                 if hit:
-                    if stat.S_ISDIR(info.st_mode):
-                        _remove_tree_at(parent, name)
-                    else:
-                        os.unlink(name, dir_fd=parent)
+                    try:
+                        _remove_at(parent, name, info)
+                    except PermissionError:
+                        # The code may have made the directory read-only; it is given its owner's permissions back.
+                        os.fchmod(parent, 0o700)
+                        _remove_at(parent, name, info)
                     removed.append(rel)
             except FileNotFoundError:
                 continue
             except Exception:  # noqa: BLE001 - one entry never stops the rest of the cleanup
                 # Unreadable as a plain file: it cannot be shown to hold nothing, so it goes too.
                 try:
-                    os.unlink(name, dir_fd=parent)
+                    _remove_at(parent, name, os.stat(name, dir_fd=parent, follow_symlinks=False))
                     removed.append(rel)
-                except OSError:
-                    try:
-                        _remove_tree_at(parent, name)
-                        removed.append(rel)
-                    except OSError:
-                        pass
+                except FileNotFoundError:
+                    pass
+                except Exception:  # noqa: BLE001 - left for the caller to take out of reach
+                    if failed is not None:
+                        failed.append(rel)
             finally:
                 os.close(parent)
     finally:
@@ -273,8 +322,19 @@ def remove_secret_entries(path, rels, values, *, everything=False):
     return removed
 
 
+def _remove_at(parent, name, info):
+    if stat.S_ISDIR(info.st_mode):
+        _remove_tree_at(parent, name)
+    else:
+        os.unlink(name, dir_fd=parent)
+
+
 def _remove_tree_at(parent, name):
-    fd = os.open(name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=parent)
+    fd = _open_child(parent, name, True)
+    try:
+        os.fchmod(fd, 0o700)
+    except OSError:
+        pass
     try:
         with os.scandir(fd) as entries:
             children = [(entry.name, entry.is_dir(follow_symlinks=False)) for entry in entries]
@@ -352,20 +412,41 @@ class Workspace:
 
         ``everything``: the run held secret values Still cannot name now, so every entry it changed goes.
         """
+        checking = bool(everything or any(isinstance(value, str) and len(value) >= MIN_SECRET_CHARS
+                                          for value in secret_values))
         used, entries, marks = walk(self.files)
         # A directory that only had its entries changed counts by those entries, not as a whole.
         changed = [rel for rel, mark in marks.items() if self._marks.get(rel) != mark
                    and not (mark[0] == 'd' and self._marks.get(rel, ('',))[0] == 'd')]
-        removed = remove_secret_entries(self.files, changed, secret_values, everything=everything)
-        if removed:
+        failed = []
+        removed = remove_secret_entries(self.files, [rel for rel in changed if marks[rel][0] != 'x'], secret_values,
+                                        everything=everything, failed=failed)
+        quarantined = checking and (failed or any(marks[rel][0] == 'x' for rel in changed))
+        if quarantined:
+            # Fail closed: what could not be checked or removed leaves the workspace with everything in it.
+            self._quarantine()
+        if removed or quarantined:
             used, entries, _marks = walk(self.files)
         summary = {'line': self.line_id, 'bytes': used, 'entries': entries, 'cap_bytes': MAX_BYTES,
                    'cap_entries': MAX_ENTRIES, 'changed': len(changed)}
         if removed:
             summary['removed_secret_entries'] = len(removed)
+        if quarantined:
+            summary['quarantined'] = True
         if used > MAX_BYTES or entries > MAX_ENTRIES:
             summary['over_cap'] = True
         return summary
+
+    def _quarantine(self):
+        """Move the whole workspace out of reach and start an empty one; what can be erased is erased.
+
+        The moved directory stays under the line's read-denied directory, so no run reaches what remains of it.
+        """
+        aside = Path(self.files).parent / f'.quarantine-{uuid.uuid4().hex[:12]}'
+        os.rename(self.files, aside)
+        Path(self.files).mkdir(mode=0o700)
+        walk(aside, repair=True)
+        shutil.rmtree(aside, ignore_errors=True)
 
     def sandbox(self, env_dir=None):
         """What the sandbox adds for this run: this workspace read-write, its environment read-only, the rest denied."""

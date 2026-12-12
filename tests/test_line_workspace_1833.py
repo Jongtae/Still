@@ -373,6 +373,40 @@ class Secrets(_Case):
             workspace.finish([SECRET])
         self.assertEqual(sorted(os.listdir(os.fsencode(workspace.files))), [])
 
+    def test_a_directory_made_untraversable_is_opened_and_cleaned(self):
+        # Codex P1 on #1848: chmod 0 on a directory does not hide a value from the cleanup or the size watch.
+        def act(config):
+            workspace = Path(workspace_of(config))
+            (workspace / 'hidden').mkdir()
+            (workspace / 'hidden' / 'token.txt').write_text(SECRET)
+            (workspace / 'hidden' / 'data.csv').write_text('1,2')
+            os.chmod(workspace / 'hidden', 0)
+            (workspace / 'locked').mkdir()
+            (workspace / 'locked' / 'copy.txt').write_text(SECRET)
+            os.chmod(workspace / 'locked', 0o500)
+            os.chmod(workspace, 0o500)
+        _process, result = self.secret_run(act)
+        self.assertFalse((self.files() / 'hidden' / 'token.txt').exists())
+        self.assertTrue((self.files() / 'hidden' / 'data.csv').exists())
+        self.assertFalse((self.files() / 'locked' / 'copy.txt').exists())
+        self.assertEqual(result['workspace']['removed_secret_entries'], 2)
+        self.assertEqual(lw.walk(self.files())[0], 3)   # the size counts what was hidden
+
+    def test_what_cannot_be_checked_or_removed_takes_the_workspace_out_of_reach(self):
+        def act(config):
+            Path(workspace_of(config), 'keep.csv').write_text('1')
+            Path(workspace_of(config), 'stuck.txt').write_text(SECRET)
+
+        def refuse(parent, name, info):
+            raise PermissionError('immutable')
+        with mock.patch.object(lw, '_remove_at', refuse):
+            _process, result = self.secret_run(act)
+        self.assertTrue(result['workspace']['quarantined'])
+        self.assertEqual(list(self.files().iterdir()), [])
+        # Whatever stays of it is under the line's read-denied directory, never the workspace a run reaches.
+        self.assertTrue(all(path.name.startswith('.quarantine-') or path.name in (lw.FILES, lw.ENVS)
+                            for path in self.files().parent.iterdir()))
+
     def test_a_run_without_secrets_is_not_scanned(self):
         process = Process(act=lambda config: Path(workspace_of(config), 'note.txt').write_text(SECRET))
         self.runner(Popen(process)).run({'code': 'print(1)'})
