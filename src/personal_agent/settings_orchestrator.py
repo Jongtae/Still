@@ -1406,6 +1406,11 @@ class SettingsOrchestrator:
                     lines.append(msg('settings_orchestrator.api_values_in_code', labels=labels(in_code)))
                 if data['reads']:
                     lines.append(msg('settings_orchestrator.api_reads', reads=', '.join(data['reads'])))
+                for read in data.get('ledger_reads') or ():
+                    # #1831: the owner reviews where a line's ledger takes its figures from.
+                    lines.append(msg('settings_orchestrator.api_ledger_read', read=f"GET {read['host']}{read['path']}",
+                                     params=', '.join(f'{key}={value}' for key, value in read['params'].items()) or '-',
+                                     values=', '.join(f'{key} {path}' for key, path in read['values'].items())))
                 lines.append(msg('settings_orchestrator.api_money' if data['money'] else 'settings_orchestrator.api_no_money'))
                 summary = '\n'.join(lines)
             else:

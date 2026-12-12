@@ -277,7 +277,11 @@ def code_set(value, hosts):
         checked = validate(CodeValues, value if isinstance(value, dict) else {}, hosts=list(hosts))
     except FormatError as exc:
         raise ApiError(str(exc), 'api_slot_invalid') from None
-    return {'fields': [item.model_dump() for item in checked.fields], 'reads': checked.reads}
+    out = {'fields': [item.model_dump() for item in checked.fields], 'reads': checked.reads}
+    if checked.ledger_reads:
+        # #1831: the owner-reviewed balance reads of an entrusted line's ledger, as data.
+        out['ledger_reads'] = [item.model_dump() for item in checked.ledger_reads]
+    return out
 
 
 def env_name(set_name, field):
@@ -618,6 +622,8 @@ def describe(slot):
         # #1380: the names a code run sees and the owner-reviewed reads; never a value.
         described.update({'kind': CODE_KIND, 'reads': list(slot['reads']),
                           'env': {env_name(slot['name'], item['name']): item['use'] for item in slot['fields']}})
+        if slot.get('ledger_reads'):
+            described['ledger_reads'] = [f"GET {read['host']}{read['path']}" for read in slot['ledger_reads']]
     return described
 
 
@@ -660,6 +666,9 @@ def context_line(store, connections=None):
         env = ', '.join(f"{env_name(name, item['name'])} [{item['use']}]" for item in slot['fields'])
         reads = f"; reviewed reads: {', '.join(slot['reads'])}" if slot['reads'] else ''
         # #1566: an add-only redraft keeps the stored values only with the same money flag.
+        if slot.get('ledger_reads'):
+            # #1831: a line run's GET here is copied by Still for the line's ledger.
+            reads += '; ledger reads: ' + ', '.join(f"GET {read['host']}{read['path']}" for read in slot['ledger_reads'])
         reads += f"; money: {'true' if slot.get('money') else 'false'}"
         # #1486: the functions saved from earlier requests that this set's runs can import.
         saved = library.listing(name) if library is not None else ''
@@ -1627,31 +1636,54 @@ class ApiRequests:
         public addresses only, pinned for the connection (#1446 review).  ``covering`` is every other set the
         run named on that host: the sandbox filled their masked values for it as well, so Still does too.
         """
+        read = self.code_own_read(slot, url, headers, host=host, extra_values=extra_values, covering=covering)
+        if read is None:
+            return False
+        data, record, text = read
+        return self._reconcile_dispatch(slot, int(receipt), None, data, record, text)
+
+    def code_own_read(self, slot, url, headers, *, host, extra_values=(), covering=(), required_query=None):
+        """Still's own copy of a code run's GET to a set's host: ``(data, provenance, text)``, or None.
+
+        #1446 sent it to reconcile a claim (``code_status_read``); #1831 sends it for a line's ledger.  The
+        sandbox shows Still each request, never its response, so only this copy is a response Still itself
+        received.  ``required_query`` (#1831) is the owner-reviewed fixed parameters the URL must carry, where
+        ``{{ENV}}`` stands for one of the set's values; a URL without them is not sent.
+        """
         from . import intranet
         from .api_credentials import ApiCredentials
         if slot.get('kind') != CODE_KIND or host not in slot['hosts']:
-            return False
+            return None
         parts = urlsplit(url)
         try:
             port = parts.port
         except ValueError:
-            return False
+            return None
         name = (parts.hostname or '').lower()
         named = f'{name}:{port}' if port else name
         if parts.scheme != 'https' or parts.username or parts.password or host not in (named, name):
-            return False
+            return None
         refuse_in_work_mode(self.store, url)
         fills, values = [], {}
         for each in (slot, *(other for other in covering if other.get('name') != slot['name'])):
             if each.get('kind') != CODE_KIND or not ({named, name} & set(each.get('hosts') or ())):
-                return False
+                return None
             try:
                 found, _finish = ApiCredentials(self.store).resolve(each['name'], each)
             except Exception:
-                return False
+                return None
             values.update({f"{each['name']}:{key}": value for key, value in found.items()})
             fills.extend(('{{' + env_name(each['name'], item['name']) + '}}', found[item['name']])
                          for item in each['fields'] if item['use'] != 'in_code')
+        if required_query is not None:
+            own = {'{{' + env_name(slot['name'], item['name']) + '}}': values[f"{slot['name']}:{item['name']}"]
+                   for item in slot['fields']}
+            sent = parse_qsl(parts.query, keep_blank_values=True)
+            for key, wanted in required_query.items():
+                for placeholder, secret in own.items():
+                    wanted = wanted.replace(placeholder, secret)
+                if [value for name_, value in sent if name_ == key] != [wanted]:
+                    return None
         filled = {}
         for header, value in headers:
             for placeholder, secret in fills:
@@ -1665,28 +1697,28 @@ class ApiRequests:
                 if not checked or not all(intranet.address_admitted(ipaddress.ip_address(address))
                                           and not intranet.private_use(ipaddress.ip_address(address))
                                           for address in checked):
-                    return False
+                    return None
             except (OSError, ValueError, TimeoutError, IndexError, TypeError):
-                return False
+                return None
         self._pins[url] = checked
         try:
             status, response_headers, raw = self.transport('GET', url, filled, None, TIMEOUT)
         except Exception:
-            return False
+            return None
         if status != 200 or len(raw) > MAX_RESPONSE_BYTES:
-            return False
+            return None
         try:
             private = [value for value in (*encrypted_secret_values(self.store, fresh=True), *values.values(), *extra_values)
                        if isinstance(value, str) and len(value) >= _min_redacted_chars()]
         except Exception:
-            return False
+            return None
         text = raw.decode('utf-8', 'replace')
         for value in private:
             text = text.replace(value, '[redacted]')
         try:
             data = json.loads(text) if text.strip() else None
         except ValueError:
-            return False
+            return None
         for value in private:
             data = scrub(data, value)
         retrieved = datetime.fromtimestamp(self.clock(), timezone.utc)
@@ -1695,7 +1727,7 @@ class ApiRequests:
         record.update({'source': {'slot': slot['name'], 'host': host, 'path': parts.path or '/', 'method': 'GET',
                                   **({'query': parts.query[:200]} if parts.query else {})},
                        'status': status, 'effect': 'read'})
-        return self._reconcile_dispatch(slot, int(receipt), None, data, record, text)
+        return data, record, text
 
     def call(self, args):
         slot = self.slots().get(args.get('slot'))

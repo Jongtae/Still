@@ -15,7 +15,8 @@ import json
 import re
 from typing import Annotated, Literal
 
-from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, ValidationError, ValidationInfo, model_validator
+from pydantic import (BaseModel, BeforeValidator, ConfigDict, Field, ValidationError, ValidationInfo, model_serializer,
+                      model_validator)
 
 from . import api_requests
 from .api_credentials import FIELD, MAX_FIELDS, MAX_VALUE_CHARS
@@ -86,6 +87,41 @@ class SecretField(BaseModel):
                 'use': item.get('use') or 'header_or_body'}
 
 
+#: #1831: the figures a ledger read may name; ``executions`` counts the records its path reaches.
+LEDGER_VALUES = ('total_value', 'cash', 'realised_pnl', 'open_pnl', 'executions')
+MAX_LEDGER_READS, MAX_LEDGER_PARAMS = 4, 8
+LEDGER_PATH = r'^/[^\s?#]{0,300}$'
+LEDGER_PARAM = r'^[A-Za-z0-9_.-]{1,64}$'
+
+
+def _json_path(value):
+    if isinstance(value, str):
+        try:
+            api_requests.parse_path(value)
+        except api_requests.ApiError as exc:
+            raise ValueError(str(exc)) from None
+    return value
+
+
+class LedgerRead(BaseModel):
+    """One owner-reviewed balance read (#1831): a GET the set's runs send, and where its figures are.
+
+    Still sends its own copy of a run's GET to exactly this host and path, when every fixed parameter
+    matches, and takes the figures from the response it received itself.
+    """
+    model_config = ConfigDict(strict=True, extra='forbid')
+
+    host: str = Field(pattern=HOST_PATTERN, max_length=259, description="one of the set's hosts")
+    path: str = Field(pattern=LEDGER_PATH, description='the GET path, without the query')
+    params: dict[Annotated[str, Field(pattern=LEDGER_PARAM)], Annotated[str, Field(max_length=200)]] = Field(
+        default_factory=dict, max_length=MAX_LEDGER_PARAMS,
+        description='query parameters the GET must carry with exactly these values; "{{ENV}}" stands for a value of '
+                    'this set by its code_run name')
+    values: dict[Literal[LEDGER_VALUES], Annotated[str, BeforeValidator(_json_path)]] = Field(
+        min_length=1, description='JSONPath ($, .name, [n], [*]) of each figure in the response; executions counts '
+                                  'the records its path reaches')
+
+
 class CodeValues(BaseModel):
     """The values and reviewed reads of a code-run secret set, checked against the set's hosts."""
     model_config = ConfigDict(strict=True, extra='ignore')
@@ -103,6 +139,19 @@ class CodeValues(BaseModel):
         description='"METHOD host/path" (POST, PUT or PATCH, no query) of non-GET requests that only read, for '
                     "example a token request; each host is one of the set's hosts; the owner reviews them on "
                     'confirmation')
+    ledger_reads: list[LedgerRead] = Field(
+        default_factory=list, max_length=MAX_LEDGER_READS,
+        description="balance reads an entrusted line's ledger takes its figures from (#1831): Still sends its own "
+                    "copy of a line run's matching GET and reads the figures from the service's answer; each figure "
+                    'in one read only; the owner reviews them on confirmation')
+
+    @model_serializer(mode='wrap')
+    def _without_empty_ledger(self, handler):
+        # #1831: a set without ledger reads keeps its earlier canonical form (and draft digest).
+        data = handler(self)
+        if isinstance(data, dict) and not data.get('ledger_reads'):
+            data.pop('ledger_reads', None)
+        return data
 
     def _checked(self, hosts):
         names = [item.name for item in self.fields]
@@ -113,6 +162,16 @@ class CodeValues(BaseModel):
             if host not in hosts:
                 raise ValueError(f'reads[{index}]: 호스트 {host}가 이 묶음의 hosts에 없습니다.')
         self.reads = sorted(set(self.reads))
+        named, envs = set(), {f'{{{{{api_requests.env_name(getattr(self, "name", "") or "", field)}}}}}' for field in names}
+        for index, read in enumerate(self.ledger_reads):
+            if read.host not in hosts:
+                raise ValueError(f'ledger_reads[{index}]: 호스트 {read.host}가 이 묶음의 hosts에 없습니다.')
+            if named & set(read.values):
+                raise ValueError(f'ledger_reads[{index}]: 같은 값을 두 조회에서 읽을 수 없습니다.')
+            named |= set(read.values)
+            for key, value in read.params.items():
+                if '{{' in value and getattr(self, 'name', None) and value not in envs:
+                    raise ValueError(f'ledger_reads[{index}].params.{key}: {{{{ENV}}}}는 이 묶음의 값 이름이어야 합니다.')
         return self
 
     @model_validator(mode='after')

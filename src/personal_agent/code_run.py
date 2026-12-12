@@ -567,6 +567,9 @@ class CodeRunner:
         self._claim_requests = {}
         #: #1446: ``(receipt, path)`` a run reads status for, and the last such GET it sent.
         self._reconcile, self._status_read = None, None
+        #: #1831: the line a run of an entrusted line belongs to (when a named set has ledger reads), and the
+        #: run's GETs matching a set's owner-reviewed ledger read, ``{(set, read index): (under, read, request)}``.
+        self._ledger_line, self._ledger_requests = None, {}
         self._named = frozenset()
         #: Per run: host -> [(set name, slot), ...] of every named secret set on it (#619: all of them, so a
         #: money set is never hidden behind another set on the same host), approval requests, dispatch claims.
@@ -631,6 +634,7 @@ class CodeRunner:
         # #1456: each run starts with no set hosts, approval requests or dispatch claims of an earlier run.
         self._owners, self._asked, self._claims, self._refused, self._claim_digests = {}, [], [], [], {}
         self._claim_requests, self._status_read = {}, None
+        self._ledger_line, self._ledger_requests = None, {}
         self._refused_overflow = False
         for name in names:
             slot = current.get(name)
@@ -698,6 +702,8 @@ class CodeRunner:
             timeout = max(1, min(timeout, int(seconds)))
         masked, plain, set_hosts = self.secret_sets(names, hosts)
         self._named = frozenset(names)
+        if any(slot.get('ledger_reads') for owners in self._owners.values() for _name, slot in owners):
+            self._ledger_line = self._line_of_work()
         # #209: a run that reaches a declared intranet host reaches only declared hosts, so the sandbox can
         # refuse private-use addresses to every run that names none (``_session``).
         intranet = {host for host in [*hosts, *set_hosts] if self._intranet_host(host)}
@@ -788,6 +794,7 @@ class CodeRunner:
             }
         self._settle(outcome, result)
         self._reconcile_status(result)
+        self._ledger_observe(result)
         return result
 
     def _download(self, artifact):
@@ -1057,22 +1064,11 @@ class CodeRunner:
             slot = slots(self.store).get(claim.get('identity')) if isinstance(claim, dict) else None
             scratch = self.scratch_secrets
             if request is not None and slot is not None and scratch is not None and claim.get('kind') == 'api-slot':
-                destination = _host(request.get('host'))
-                port = request.get('port')
-                if destination == _hostname(destination) and isinstance(port, int) and port != 443:
-                    destination = f'{destination}:{port}'
-                pairs = request.get('headers') if isinstance(request.get('headers'), list) else []
-                headers = [(pair[0], pair[1]) for pair in pairs if isinstance(pair, list) and len(pair) == 2
-                           and isinstance(pair[0], str) and isinstance(pair[1], str)
-                           and pair[0].lower() not in UNFORWARDED_HEADERS]
-                # The runner bounds what it reports; a header list or value at its bound may be cut.
-                whole = len(pairs) < RUNNER_HEADER_COUNT and all(
-                    len(str(pair[1])) < RUNNER_HEADER_CHARS for pair in pairs if isinstance(pair, list) and len(pair) == 2)
-                query = str(request.get('query') or '')
                 # The receipt names the set's host the request went under: a bare set host covers its ports.
                 under = claim.get('host')
-                if whole and under in (destination, _hostname(destination)) and claim['identity'] in self._named:
-                    url = f"https://{destination}{request.get('path') or '/'}" + (f'?{query}' if query else '')
+                copy = self._own_copy(request, under)
+                if copy is not None and claim['identity'] in self._named:
+                    url, headers = copy
                     api = ApiRequests(self.store, self.work_id, ledger=getattr(self.download_budget, 'ledger', None),
                                       reconcile=self.reconcile)
                     # Every set this run named on that host: the sandbox filled each one's masked values there.
@@ -1082,6 +1078,84 @@ class CodeRunner:
         except (ApiError, ValueError):
             settled = False
         result['reconciled_receipt' if settled else 'unreconciled_receipt'] = receipt
+
+    def _line_of_work(self):
+        """#1831: the entrusted line this Work runs for, or None."""
+        from .agent_runtime import WorkLedger
+        from .preparations import line_of_works
+        try:
+            with self.store.db() as db:
+                return line_of_works(db, WorkLedger.request_chain(db, self.work_id))
+        except Exception:
+            return None
+
+    def _note_ledger_read(self, message):
+        """#1831: keep a line run's GET that matches a named set's owner-reviewed ledger read (the last one per read)."""
+        from .line_ledger import matching_reads
+        destination = _host(message.get('host'))
+        path = str(message.get('path') or '/')
+        for under in dict.fromkeys((destination, _hostname(destination))):
+            for name, slot in self._owners.get(under, ()):
+                for read in matching_reads(slot, under, path):
+                    self._ledger_requests[(name, slot['ledger_reads'].index(read))] = (under, read, message)
+
+    def _own_copy(self, request, under):
+        """#1446/#1831: ``(url, headers)`` of Still's own copy of a run's GET under the set host ``under``, or None.
+
+        None when the runner may have cut the request's headers, or it did not go to that set host.
+        """
+        destination = _host(request.get('host'))
+        port = request.get('port')
+        if destination == _hostname(destination) and isinstance(port, int) and port != 443:
+            destination = f'{destination}:{port}'
+        pairs = request.get('headers') if isinstance(request.get('headers'), list) else []
+        headers = [(pair[0], pair[1]) for pair in pairs if isinstance(pair, list) and len(pair) == 2
+                   and isinstance(pair[0], str) and isinstance(pair[1], str)
+                   and pair[0].lower() not in UNFORWARDED_HEADERS]
+        # The runner bounds what it reports; a header list or value at its bound may be cut.
+        whole = len(pairs) < RUNNER_HEADER_COUNT and all(
+            len(str(pair[1])) < RUNNER_HEADER_CHARS for pair in pairs if isinstance(pair, list) and len(pair) == 2)
+        if not whole or under not in (destination, _hostname(destination)):
+            return None
+        query = str(request.get('query') or '')
+        return f"https://{destination}{request.get('path') or '/'}" + (f'?{query}' if query else ''), headers
+
+    def _ledger_observe(self, result):
+        """#1831: record a line's ledger figures from Still's own copy of each matching GET this run sent.
+
+        The figures come only from the response Still received (``ApiRequests.code_own_read``), for the set's
+        owner-reviewed read and fixed parameters; nothing the run printed or returned is read.  The run is told
+        only how many were recorded.
+        """
+        requests, self._ledger_requests = self._ledger_requests, {}
+        line_id = self._ledger_line
+        if not requests or line_id is None:
+            return
+        from .api_requests import ApiError, ApiRequests
+        from .line_ledger import LineLedger
+        recorded = unrecorded = 0
+        scratch = self.scratch_secrets
+        for (name, _index), (under, read, request) in sorted(requests.items(), key=lambda item: item[0]):
+            owners = dict(self._owners.get(under, ()))
+            slot = owners.get(name)
+            copy = self._own_copy(request, under) if scratch is not None and slot is not None else None
+            observed = None
+            if copy is not None and name in self._named:
+                try:
+                    observed = ApiRequests(self.store, self.work_id).code_own_read(
+                        slot, copy[0], copy[1], host=under, extra_values=tuple(scratch),
+                        covering=list(owners.values()), required_query=read['params'])
+                except (ApiError, ValueError):
+                    observed = None
+            if observed is None:
+                unrecorded += 1
+                continue
+            data, provenance, _text = observed
+            LineLedger(self.store, time.time).record(line_id, name, read, data, provenance, work_id=self.work_id)
+            recorded += 1
+        result['ledger_reads_recorded'] = recorded
+        if unrecorded:
+            result['ledger_reads_unrecorded'] = unrecorded
 
     def _note_refused(self, message, reason):
         """#1250: keep a state-changing request to a secret set's host that Still refused before sending it.
@@ -1485,6 +1559,9 @@ class CodeRunner:
                             and str(message.get('method') or '').upper() == 'GET'
                             and str(message.get('path') or '/') == self._reconcile[1]):
                         self._status_read = message
+                    if (allow and phase == 'run' and recorded is None and self._ledger_line is not None
+                            and str(message.get('method') or '').upper() == 'GET'):
+                        self._note_ledger_read(message)
                     if callable(on_claim) and len(self._claims) > claims:
                         receipt, method, host, path = self._claims[-1]
                         # Rendered after the run, once its state values are known (#1195 review).
