@@ -14183,10 +14183,10 @@
   "zh": "条款第 {version} 版已保存为草稿。在所有者确认这一版之前不会生效：请向所有者展示摘要并询问。可以发送的地方，Still 会自行发送确认按钮。"
  },
  "lines.terms_notice": {
-  "ko": "{title}의 조건 {version}판, 확정을 기다려요.\n{summary}\n목표: {target}\n감수할 최대 손실: {loss}\n기한: {horizon}\n점검 주기: {days}일마다\n제약: {constraints}\n기본값으로 채운 항목: {defaults}\n조건은 권한을 주지 않아요. {previous}",
-  "en": "Terms for {title}, version {version}, waiting for your confirmation.\n{summary}\nTarget: {target}\nLargest accepted loss: {loss}\nHorizon: {horizon}\nReview: every {days} days\nConstraints: {constraints}\nDefaults filled in: {defaults}\nTerms grant nothing. {previous}",
-  "ja": "{title}の条件 第{version}版、確定待ちです。\n{summary}\n目標: {target}\n許容できる最大損失: {loss}\n期限: {horizon}\n点検: {days}日ごと\n制約: {constraints}\n既定値で埋めた項目: {defaults}\n条件は権限を与えません。{previous}",
-  "zh": "{title} 的条款第 {version} 版，等待你确认。\n{summary}\n目标：{target}\n可接受的最大损失：{loss}\n期限：{horizon}\n回顾：每 {days} 天\n约束：{constraints}\n以默认值填写的项目：{defaults}\n条款不授予任何权限。{previous}"
+  "ko": "확정을 기다리는 조건 {version}판: {title}\n{summary}\n목표: {target}\n감수할 최대 손실: {loss}\n기한: {horizon}\n점검 주기: {days}일마다\n제약: {constraints}\n기본값으로 채운 항목: {defaults}\n조건은 권한을 주지 않아요. {previous}",
+  "en": "Terms version {version} waiting for your confirmation: {title}\n{summary}\nTarget: {target}\nLargest accepted loss: {loss}\nHorizon: {horizon}\nReview: every {days} days\nConstraints: {constraints}\nDefaults filled in: {defaults}\nTerms grant nothing. {previous}",
+  "ja": "確定待ちの条件 第{version}版: {title}\n{summary}\n目標: {target}\n許容できる最大損失: {loss}\n期限: {horizon}\n点検: {days}日ごと\n制約: {constraints}\n既定値で埋めた項目: {defaults}\n条件は権限を与えません。{previous}",
+  "zh": "等待你确认的条款第 {version} 版：{title}\n{summary}\n目标：{target}\n可接受的最大损失：{loss}\n期限：{horizon}\n回顾：每 {days} 天\n约束：{constraints}\n以默认值填写的项目：{defaults}\n条款不授予任何权限。{previous}"
  },
  "lines.terms_previous_applies": {
   "ko": "확정하기 전까지는 지금의 {version}판이 계속 적용돼요.",
