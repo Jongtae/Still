@@ -25,6 +25,7 @@ nothing between runs and could not run longer than ``code_run.MAX_SECONDS``.
 """
 from __future__ import annotations
 
+import errno
 import hashlib
 import json
 import os
@@ -169,10 +170,32 @@ def _open_child(fd, part, repair):
     except PermissionError:
         if not repair:
             raise
-        if not stat.S_ISDIR(os.stat(part, dir_fd=fd, follow_symlinks=False).st_mode):
-            raise
-        os.chmod(part, 0o700, dir_fd=fd)
+        _chmod_dir_nofollow(fd, part)
         return os.open(part, _DIR_FLAGS, dir_fd=fd)
+
+
+def _chmod_dir_nofollow(fd, part):
+    """Give directory ``part`` under ``fd`` its owner's permissions back, never through a link (Codex P1 on #1848).
+
+    The code may still be running and may swap the directory for a link at any moment, so the change itself must
+    not follow one: ``fchmodat(AT_SYMLINK_NOFOLLOW)`` where the platform has it (macOS), else the directory is
+    opened with ``O_PATH | O_NOFOLLOW | O_DIRECTORY`` (which needs no permission and can only be that directory)
+    and changed through its descriptor (Linux).  Where neither exists the directory is left as it is.
+    """
+    try:
+        os.chmod(part, 0o700, dir_fd=fd, follow_symlinks=False)
+        return
+    except (NotImplementedError, OSError) as exc:
+        if isinstance(exc, OSError) and exc.errno not in (errno.ENOTSUP, errno.EOPNOTSUPP, errno.EINVAL):
+            raise
+    o_path = getattr(os, 'O_PATH', None)
+    if o_path is None:
+        raise PermissionError(errno.EACCES, 'cannot repair the directory without following a link')
+    handle = os.open(part, o_path | os.O_NOFOLLOW | os.O_DIRECTORY, dir_fd=fd)
+    try:
+        os.chmod(f'/proc/self/fd/{handle}', 0o700)
+    finally:
+        os.close(handle)
 
 
 def _open_dir(top, parts, repair=False):
@@ -207,10 +230,14 @@ def walk(path, limit=None, repair=True):
     try:
         top = os.open(path, _DIR_FLAGS)
     except PermissionError:
-        if not repair or not stat.S_ISDIR(os.lstat(path).st_mode):
+        if not repair:
             return 0, 1, {'.': ('x', object())}
-        os.chmod(path, 0o700)
         try:
+            parent = os.open(os.path.dirname(os.path.abspath(path)), _DIR_FLAGS)
+            try:
+                _chmod_dir_nofollow(parent, os.path.basename(os.path.abspath(path)))
+            finally:
+                os.close(parent)
             top = os.open(path, _DIR_FLAGS)
         except OSError:
             return 0, 1, {'.': ('x', object())}

@@ -392,6 +392,32 @@ class Secrets(_Case):
         self.assertEqual(result['workspace']['removed_secret_entries'], 2)
         self.assertEqual(lw.walk(self.files())[0], 3)   # the size counts what was hidden
 
+    def test_permission_repair_never_follows_a_link_swapped_in(self):
+        # Codex P1 on #1848: the code may swap a locked directory for a link between the check and the change.
+        outside = Path(tempfile.mkdtemp()) / 'owner.txt'
+        outside.write_text('owner')
+        os.chmod(outside, 0o600)
+        workspace = lw.Workspace(self.store, self.line)
+        files = Path(workspace.files)
+        os.symlink(outside, files / 'swapped')
+        top = os.open(files, os.O_RDONLY | os.O_DIRECTORY)
+        try:
+            lw._chmod_dir_nofollow(top, 'swapped')   # changes the link itself (macOS) or refuses it (Linux)
+        except OSError:
+            pass
+        finally:
+            os.close(top)
+        self.assertEqual(outside.stat().st_mode & 0o777, 0o600)
+        # A real locked directory is repaired.
+        (files / 'locked').mkdir()
+        os.chmod(files / 'locked', 0)
+        top = os.open(files, os.O_RDONLY | os.O_DIRECTORY)
+        try:
+            lw._chmod_dir_nofollow(top, 'locked')
+        finally:
+            os.close(top)
+        self.assertEqual((files / 'locked').stat().st_mode & 0o777, 0o700)
+
     def test_what_cannot_be_checked_or_removed_takes_the_workspace_out_of_reach(self):
         def act(config):
             Path(workspace_of(config), 'keep.csv').write_text('1')
