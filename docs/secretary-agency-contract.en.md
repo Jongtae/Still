@@ -14,7 +14,7 @@ Current selection belongs to root [delivery-plan.yaml](../delivery-plan.yaml); G
 | Private context, public lookup and audit | [Pilot posture](#pilot-posture) and [information-use audit](#information-use-audit), consolidating #826 and later audit fixes |
 | Connections, browser mediation and peer delegation | [Connection and Delegation](connection-delegation-contract.en.md); platform coverage is separately recorded |
 | Accepted reminders, preparations and watches | [Attention](#attention-in-this-program), existing preparation state and the owner's acceptance |
-| Continuing responsibilities across schedules | [Entrusted lines](#entrusted-lines-798); a line grants nothing |
+| Continuing responsibilities across schedules | [Entrusted lines](#entrusted-lines-798); a line grants nothing; [stewardship terms, confirmation, lifecycle and ledger](#entrusted-stewardship-terms-confirmation-lifecycle-and-ledger-1829) |
 | Owner-facing communication and intervention | [Presence](presence-experience-contract.en.md) and the roles/communication contract |
 
 Where older Owner Control or Assistant Execution clauses describe restrictions explicitly removed for the pilot, the pilot posture governs that scope. Other authority, secret, owner-state, exact-effect and recovery invariants remain in force. The two source/text discrepancies found in dream timing and daily-record size are disclosed in the memory contract; this edit does not settle them by changing runtime or policy.
@@ -170,6 +170,38 @@ Each line has a **brief**, stored as versions in the existing `procedure_version
 - **Work in pieces (#938, [design](design/line-pieces-938.en.md)).** The run of a qualifying row (a `prepare` row of a line the owner set up, not a look-back line, accepted by the owner, set up in an owner-typed Work, or itself a piece; never the look back's, the daily plan's or a periodic account's row) may schedule the next piece of its line: one `prepare` of the same line, no recurrence, window or `replaces`, due at least five minutes ahead. Its goal is the handoff. One run has one child (a second call or a continuation changes the pending child), a line has at most 24 pieces per owner-local day and the store at most 10 pending pieces, whatever the shared daily budget. The line is checked again inside the creating transaction, so a stop at that moment wins. A piece inherits the parent's delivery and its outside-content mark. Its payment standing comes from the chain's root (owner decision 2026-11-18, #973): a chain from a row the owner accepted follows payment autonomy like that row, and a chain from a row Still set up on its own never pays.
 
 **A line is not an authority.** The brief has no authority, rung, amount or subject field, and an unknown field is refused. No authorizing path reads it: Grants, the trust rungs, per-action approval and payment autonomy decide exactly as before. A standing rule is not consent. Each row keeps its own `accepted_by`, so a run Still set up itself still never pays (#717), and a money-marked connection still cannot reach `mandate`. A line unlocks no Grant, approval or payment. It only lets its own runs continue it in pieces within the #938 bounds, and a piece carries the payment standing of its chain's root, never more.
+
+### Entrusted stewardship: terms, confirmation, lifecycle and ledger (#1829)
+
+Owner decisions D1–D3 of 2026-12-12 ([#1828](https://github.com/Jongtae/Still/issues/1828)); research source [Entrusted stewardship](research/entrusted-stewardship-2026-12-12.ko.md) (stage A). This adds no kernel concept (C2): it extends an entrusted line with **terms**, a link to a standing delegation, and a ledger. The implementation units are tracked in #1828; this text specifies behaviour only, and a unit that builds it cites it. Asset management is only an example of work a line can carry.
+
+**Terms.** A line may carry owner-confirmed terms: a **target** (the outcome wanted, in the owner's words and units), the **largest accepted loss**, a **horizon**, and a **review cadence**, plus optional constraints the owner names. The other items of an investment policy statement (liquidity needs, tax, legal limits, preferences) are defaulted and shown in the confirmation summary, where the owner can change them. Terms are judgment and reporting criteria. They never grant authority and never widen a delegation. Code reads them only to schedule reviews and settlement times and to report progress. It never reads them to decide what the line is about (C16).
+
+**Confirmation.** The owner's AI writes a one-screen summary: the terms, the defaults it filled in, the risk the target implies, and any conflict between terms (for example a target that needs more risk than the accepted loss allows). The owner confirms through a button bound to the exact terms version (the authenticated owner-interaction path of C17); words typed in a message that name the same scope also count as that path. Terms are **versioned**. Only the owner amends them, and every amendment is confirmed again on a fresh summary. The owner's AI may propose an amendment, never apply one. An unconfirmed or stale version is not running terms.
+
+**Lifecycle.** `draft → confirmed → running → review → amended → ended`.
+
+- `confirmed`: the owner confirmed a version; `running`: the line acts under that version and its linked delegation.
+- `review`: at the review cadence the owner's AI reports progress against the terms and asks whether to continue, change or stop. An unanswered review leaves the line running within its caps and says so once; silence is not consent to widen anything.
+- `amended`: a new version awaits or has received confirmation; the previous confirmed version applies until the new one is confirmed.
+- `ended`: the horizon passed, the owner ended it, or the loss cap was reached.
+- **Stop.** One owner message stops new actions under the line. Unwinding what is open is asked, not assumed (an irreversible effect still needs the owner's approval or covering root, C17).
+
+**Link to authority (D3).** Terms grant nothing. A line that may spend or move money links to a standing delegation ([#1703](https://github.com/Jongtae/Still/issues/1703)) the owner set through the authenticated path. Code enforces that delegation's caps from two measures:
+
+- **(A) Loss caps.** The daily and cumulative loss caps are measured from the line ledger, whose source is the destination's own balance.
+- **(B) Per-order size.** Each order's size is computed from the destination's price and quantity fields, mapped by an owner-reviewed field map kept in the connection settings as data, so no site, broker or field names appear in Still code (C16). An order whose size cannot be computed from that map is not placed.
+- Amounts the owner's AI declares are never read for authority (#1709).
+
+Neither measure may exceed the delegation. A target never raises a cap.
+
+**Line ledger.** The ledger takes the destination's own balance and executions as its source. It is never an AI-declared figure. It settles daily (at a time derived from the terms' cadence), records opening and closing balances and executions, and tracks progress against the terms. A figure the destination cannot confirm is shown as unknown, not estimated. Ledger records are evidence of what the destination reported (connection check class, C6), not a claim that an action had its intended effect.
+
+**No flags.** "Important" and "long-term" are not flags. They follow from what exists: a linked delegation with money effects makes a line consequential, and the terms' horizon and cadence make it long-lived. Code branches on those facts, never on a label.
+
+**Risk rule.** The owner's AI never raises risk on its own to catch up with a target. A shortfall is reported at review with options; changing risk is a terms amendment the owner confirms.
+
+**Escalated review decision for the ledger unit (#1831).** The ledger records facts about owner-controlled state but is not the owner's canonical state: the destination remains the source of truth and the ledger only reads it through an already-granted connection, adding no Grant, secret, network destination or approval semantics. It is therefore not an escalated-review boundary by itself. The unit that enforces caps and the field map (#1832) changes approval semantics for consequential effects and is escalated; the program record already says so.
 
 ### Decisions: declared premises and validity (#1796)
 

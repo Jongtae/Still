@@ -35,7 +35,7 @@ The [Engineering hub](https://jongtae.github.io/Still/engineering/) is the publi
 | Meaning, roles and mandates | [Professional Roles and Communication](professional-roles-and-communication-contract.en.md) |
 | Memory and learning | [Memory contract](engineering/contracts/memory.en.md): saves, correction, upkeep, working notes and dream |
 | Temporary present context | [Current Context](current-context-contract.en.md), [implementation reference](current-context-implementation.en.md) |
-| Pilot policy and accepted preparations | [Secretary Agency](secretary-agency-contract.en.md); Memory details live in the shared contract above |
+| Pilot policy and accepted preparations | [Secretary Agency](secretary-agency-contract.en.md), including [entrusted stewardship](secretary-agency-contract.en.md#entrusted-stewardship-terms-confirmation-lifecycle-and-ledger-1829); Memory details live in the shared contract above |
 | Judgment and execution | [Decision Layer](decision-layer.en.md), [Assistant Execution](assistant-execution-contract.en.md) |
 | Relationship and collaboration | [Presence](presence-experience-contract.en.md), [local web presentation](web-management-contract.en.md) |
 | Connections, skills and delegation | [Connection and Delegation](connection-delegation-contract.en.md), [connection support](connection-support.en.md) |
