@@ -126,6 +126,7 @@ MAX_ORDER_FIELDS = 8
 #: #1849: the most fields one order form may pin.
 MAX_ORDER_PINS = 8
 ORDER_METHODS = ('POST', 'PUT', 'PATCH', 'DELETE')
+ORDER_HEADER = r'^[A-Za-z0-9-]{1,64}$'
 
 
 def _concrete_path(value):
@@ -158,18 +159,39 @@ class OrderFields(BaseModel):
         description='JSONPath -> the exact value this form pins in the body sent (for example the field telling '
                     'two forms of one request apart)')
     reduces_exposure: bool = Field(
-        default=False, description="true only for a form that can only reduce the line's exposure (an exit); the "
-                                   "owner reviews it; at a reached loss cap such an order still goes through")
+        default=False, description="true only for a form that can only reduce the line's exposure (an exit); it "
+                                   "must pin at least one field; the owner reviews it; at a reached loss cap only an "
+                                   "order that is exactly this form still goes through")
+    # #1849 review: an exit is exactly its form.  ``allowed`` lists the other body fields (JSONPath; a listed path
+    # allows what is under it) an exit may carry besides the pinned ones, the price and the quantity; ``headers``
+    # pins request headers a code run must send with exactly these values (any other header naming one of the
+    # form's fields makes the order not an exit).
+    allowed: list[Annotated[str, BeforeValidator(_concrete_path)]] = Field(
+        default_factory=list, max_length=MAX_ORDER_PINS,
+        description='for an exit form: the other body fields (JSONPath) the order may carry; any other field makes '
+                    'it not an exit')
+    headers: dict[Annotated[str, Field(pattern=ORDER_HEADER)], Annotated[str, Field(max_length=200)]] = Field(
+        default_factory=dict, max_length=MAX_ORDER_PINS,
+        description='for an exit form: request header -> the exact value a code run sends with it')
+
+    @model_validator(mode='after')
+    def _exit_pinned(self):
+        # #1849 review: an exit the owner reviews is told apart from an entry by at least one pinned field.
+        if self.reduces_exposure and not self.fixed:
+            raise ValueError('reduces_exposure 형태는 고정 값(fixed) 필드를 하나 이상 가져야 합니다.')
+        if len({name.lower() for name in self.headers}) != len(self.headers):
+            raise ValueError('headers의 이름은 대소문자를 빼고도 서로 달라야 합니다.')
+        self.headers = {name.lower(): value for name, value in self.headers.items()}
+        return self
 
     @model_serializer(mode='wrap')
     def _without_defaults(self, handler):
         # #1849: a form without pins or the exit mark keeps its #1832 canonical form (and the set's digest).
         data = handler(self)
         if isinstance(data, dict):
-            if not data.get('fixed'):
-                data.pop('fixed', None)
-            if not data.get('reduces_exposure'):
-                data.pop('reduces_exposure', None)
+            for key in ('fixed', 'reduces_exposure', 'allowed', 'headers'):
+                if not data.get(key):
+                    data.pop(key, None)
         return data
 
 

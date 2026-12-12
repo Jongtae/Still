@@ -26,7 +26,7 @@ from personal_agent.owner_replay import KEY_PREFIX as REPLAY_PREFIX
 from test_commanded_standing_1678 import COMMAND
 from test_condition_check_orders_1194 import POST, receipts, run_due, setup_check, switch
 from test_condition_checks_972 import case, current  # noqa: F401 - fixture
-from test_continuous_line_1218 import open_line, owner
+from test_continuous_line_1218 import at, open_line, owner
 from test_delegation_caps_1832 import cap_messages, delegate, gate, observe, trips
 from test_owner_root_delegation_1704 import authorize, binding, follow_up, run_of
 
@@ -646,8 +646,8 @@ class ExitMarkOwnerPath(OrderMapOwnerPath):
             'category': 'api_connections', 'setting': 'connect',
             'value': json.dumps({**CODE_SET, 'order_fields': [self.EXIT]}), 'continue_work': 'yes'})
         row = self.settings._drafts()[draft['draft_id']]
-        self.assertIn(msg('settings_orchestrator.api_order_reduces', request=f"POST {self.EXIT['host']}/v1/orders ($.side = \"sell\")"),
-                      row['effect'])
+        self.assertIn(msg('settings_orchestrator.api_order_reduces', request=f"POST {self.EXIT['host']}/v1/orders ($.side = \"sell\")",
+                          fields='-'), row['effect'])
         self.assertNotIn('order_fields', slots(self.store)[CODE_SET['name']])  # the AI's draft sets nothing
         with self.store.db() as db:
             db.execute("UPDATE jobs SET status='partial' WHERE id=?", (self.job['id'],))
@@ -788,3 +788,137 @@ def test_with_no_measurable_day_there_is_no_continue(case, monkeypatch):
         continue_words(c, line)
     assert str(refused.value).startswith(msg('lines.refused_cap_unmeasured'))
     assert continues(c) == []
+
+
+# --- blind re-review: an exit is exactly its reviewed form ---------------------------------------------------------
+
+EXITS = {'order_fields': [SELL, BUY]}
+
+
+def test_a_repeated_key_is_never_an_exit_and_carries_no_amount():
+    """P1: Python keeps the last of two keys, a provider may act on the first: a buy must not pass as a sell."""
+    two_sides = '{"order":{"side":"buy","price":10,"qty":2,"side":"sell"}}'
+    assert order_form([EXITS], 'POST', HOST, '/orders', two_sides) == (None, False)
+    # The amount is read the same way: two prices or quantities give no amount, whichever the provider reads.
+    two_qty = '{"order":{"side":"buy","price":10,"qty":2000,"qty":2}}'
+    assert order_form([EXITS], 'POST', HOST, '/orders', two_qty) == (None, False)
+    two_tops = '{"order":{"side":"sell","price":10,"qty":2},"order":{"side":"sell","price":10,"qty":2}}'
+    assert order_form([EXITS], 'POST', HOST, '/orders', two_tops) == (None, False)
+
+
+def test_an_exit_with_another_query_or_header_is_not_an_exit():
+    sell = order('sell')
+    assert order_form([EXITS], 'POST', HOST, '/orders', sell, query='') == (20.0, True)
+    assert order_form([EXITS], 'POST', HOST, '/orders', sell, query='side=buy') == (20.0, False)
+    # Exactly the connection's own forced parameters are no deviation; anything beside them is.
+    forced = {**EXITS, 'write_query': {'mode': 'live'}}
+    assert order_form([forced], 'POST', HOST, '/orders', sell, query='mode=live')[1] is True
+    assert order_form([forced], 'POST', HOST, '/orders', sell, query='mode=live&side=buy')[1] is False
+    # A header the code sets that names one of the form's fields can override it.
+    plain = {'content-type': 'application/json', 'authorization': 'Bearer {{FIXTURE_TOKEN}}'}
+    assert order_form([EXITS], 'POST', HOST, '/orders', sell, headers=plain)[1] is True
+    for extra in ({'x-order-side': 'buy'}, {'x-override': 'side=buy'}, {'x-qty': '900'}):
+        assert order_form([EXITS], 'POST', HOST, '/orders', sell, headers={**plain, **extra}) == (20.0, False)
+    # Headers the form pins must carry exactly their values; Still's own headers cannot send them.
+    pinned = {'order_fields': [{**SELL, 'headers': {'x-order-side': 'sell'}}, BUY]}
+    assert order_form([pinned], 'POST', HOST, '/orders', sell, headers={**plain, 'x-order-side': 'sell'})[1] is True
+    assert order_form([pinned], 'POST', HOST, '/orders', sell, headers={**plain, 'x-order-side': 'buy'})[1] is False
+    assert order_form([pinned], 'POST', HOST, '/orders', sell, headers=plain)[1] is False
+    assert order_form([pinned], 'POST', HOST, '/orders', sell)[1] is False
+
+
+def test_an_exit_with_a_field_the_form_does_not_list_is_not_an_exit():
+    assert order_form([EXITS], 'POST', HOST, '/orders', order('sell', leverage=5)) == (20.0, False)
+    extra_top = json.dumps({'order': {'side': 'sell', 'price': 10, 'qty': 2}, 'then': {'side': 'buy'}})
+    assert order_form([EXITS], 'POST', HOST, '/orders', extra_top) == (20.0, False)
+    # A key no JSONPath names exactly ("order.side") could pass for a reviewed field.
+    dotted = json.dumps({'order': {'side': 'sell', 'price': 10, 'qty': 2}, 'order.side': 'buy'})
+    assert order_form([EXITS], 'POST', HOST, '/orders', dotted)[1] is False
+    listed = {'order_fields': [{**SELL, 'allowed': ['$.order.note']}, BUY]}
+    assert order_form([listed], 'POST', HOST, '/orders', order('sell', note={'tag': 'stop'}))[1] is True
+    assert order_form([listed], 'POST', HOST, '/orders', order('sell', note='x', leverage=5))[1] is False
+
+
+def test_an_exit_form_must_pin_a_field():
+    base = {'name': 'broker', 'hosts': [HOST], 'fields': ['TOKEN']}
+    unpinned_exit = {key: value for key, value in SELL.items() if key != 'fixed'}
+    with pytest.raises(FormatError):
+        validate(CodeSetDraft, {**base, 'order_fields': [unpinned_exit]})
+    # A stored form without pins (written before this rule) is never treated as an exit.
+    assert order_form([{'order_fields': [unpinned_exit]}], 'POST', HOST, '/orders', order('buy')) == (20.0, False)
+    # The new fields keep the canonical form when empty, and are kept when the owner sets them.
+    full = {**SELL, 'allowed': ['$.order.note'], 'headers': {'X-Order-Side': 'sell'}}
+    dumped = validate(CodeSetDraft, {**base, 'order_fields': [full]}).model_dump()['order_fields'][0]
+    assert dumped['allowed'] == ['$.order.note'] and dumped['headers'] == {'x-order-side': 'sell'}
+
+
+@pytest.mark.parametrize('request_change', [
+    {'bodyText': '{"order":{"side":"buy","price":10,"qty":2,"side":"sell"}}'},
+    {'bodyText': order('sell', leverage=5)},
+    {'bodyText': order('sell'), 'query': 'side=buy'},
+    {'bodyText': order('sell'), 'headers': [['X-Order-Side', 'buy']]},
+])
+def test_at_a_cap_an_order_off_its_exact_exit_form_is_capped(case, request_change):
+    c = case
+    row, request = exit_check(c, [SELL, BUY], order('sell'))
+    request = {**request, **request_change}
+    sent = []
+    decision = run_due(c, sent, request=request)
+    assert decision['allow'] is False and sent == []
+    assert msg('owner_roots.refusal_loss_cap_day') in decision['reason']
+
+
+# --- blind re-review: every line a Work knows, and a line run, keep the caps ----------------------------------------
+
+def test_a_work_that_read_a_capped_line_and_then_another_must_still_name_a_line(case):
+    from test_continuous_line_1218 import schedule
+    c = case
+    capped = open_line(c, 'Account')
+    observe(c, capped, 1000)
+    commanded(c, capped, day_loss_limit=100)
+    other = open_line(c, 'Notes')
+    job = owner(c, 'Watch the account and my notes', 'read-two-lines')
+    handler = c.service.preparations_service.line_handler(job)
+    handler({'action': 'read', 'line': capped})
+    handler({'action': 'read', 'line': other})  # the newest line read has no caps
+    with pytest.raises(ToolError) as refused:
+        schedule(c, job, 'none', offer='Watch the account', goal='Sell on the stop rule')
+    assert refused.value.code == 'line_capped_unnamed'
+
+
+def test_a_line_known_from_a_handed_brief_or_revision_counts_too(case):
+    from test_continuous_line_1218 import schedule
+    c = case
+    capped = open_line(c, 'Account')
+    observe(c, capped, 1000)
+    commanded(c, capped, day_loss_limit=100)
+    job = owner(c, 'Keep an eye on things', 'handed-brief')
+    # Not the model's own read (no ``held``): a brief or revision handed to the Work, or its judgment input.
+    c.service.preparations_service._record_line_read(job['id'], c.service.lines.readable(capped))
+    with pytest.raises(ToolError) as refused:
+        schedule(c, job, 'none', offer='Watch the account', goal='Sell on the stop rule')
+    assert refused.value.code == 'line_capped_unnamed'
+
+
+@pytest.mark.parametrize('named', [None, 'none'])
+def test_an_unattended_run_of_a_capped_lines_row_cannot_leave_the_line_out(case, named):
+    """Not the owner-typed #1169 refusal: a line's own scheduled run, with nothing read, is held to its line's caps.
+
+    An unsteered run only schedules its line's next piece (#938), which stays in the line.  A run the owner steered
+    may start other work (#984); leaving its line out of that work is refused.
+    """
+    from test_continuous_line_1218 import schedule
+    c = case
+    line = open_line(c, 'Account')
+    observe(c, line, 1000)
+    row, _root, _capping, _asked = commanded(c, line, day_loss_limit=100)
+    run = run_of(c, row)
+    source = c.store.enqueue('also watch it hourly', 'owner-steer', 'telegram:g', '1', owner_typed=True, owner_words=True)
+    assert c.store.add_steer(run['id'], source, 'also watch it hourly')
+    assert c.store.claim_steers(run['id']) == ['also watch it hourly']
+    assert c.service.owner_steer_words(run) and not c.service.owner_typed_work(run)
+    assert c.service.preparations_service.held_line(run['id']) is None  # nothing read: not the #1169 path
+    with pytest.raises(ToolError) as refused:
+        schedule(c, run, named, offer='Watch the account hourly', goal='Sell on the stop rule', every_minutes='60',
+                 until=at(c.preps.owner_day_end(c.clock[0]) + 6 * 3600))
+    assert refused.value.code == 'line_capped_unnamed'

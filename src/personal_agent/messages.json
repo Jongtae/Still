@@ -14483,10 +14483,10 @@
   "zh": "只有主人自己的消息要求今天继续时，才会越过亏损上限继续。没有做任何更改。"
  },
  "settings_orchestrator.api_order_reduces": {
-  "ko": "줄이는 주문: {request} 요청은 맡긴 일의 위험을 줄이기만 하는 주문(정리·손절)으로 표시돼요. 손실 한도에 닿아도 이 형태의 주문은 보내요. 다른 검사(위임 범위, 금액 상한, 결제 자율 설정)는 그대로 적용돼요.",
-  "en": "Exit order: {request} is marked as an order that only reduces the line's exposure (closing or a stop-loss). It is still sent when a loss limit is reached. Every other check (the delegation's scope, its amount limit, payment autonomy) still applies.",
-  "ja": "減らす注文: {request} は任せた仕事のリスクを減らすだけの注文（手仕舞い・損切り）として示されます。損失上限に達してもこの形の注文は送信します。ほかの確認（委任の範囲、金額上限、支払いの自動設定）はそのまま適用されます。",
-  "zh": "减仓订单：{request} 被标记为只会降低该事项风险的订单（平仓或止损）。即使达到亏损上限，这种形式的订单仍会发送。其他检查（委托范围、金额上限、支付自主设置）照常适用。"
+  "ko": "줄이는 주문: {request} 요청은 맡긴 일의 위험을 줄이기만 하는 주문(정리·손절)으로 표시돼요. 손실 한도에 닿아도 정확히 이 형태인 주문만 보내요. 고정 값, 가격, 수량과 허용한 다른 필드({fields}) 말고 다른 필드가 있거나, 같은 키가 두 번 있거나, 쿼리나 다른 헤더가 다르면 줄이는 주문으로 보지 않아요. 수량은 보유 수량과 비교하지 않아요. 다른 검사(위임 범위, 금액 상한, 결제 자율 설정)는 그대로 적용돼요.",
+  "en": "Exit order: {request} is marked as an order that only reduces the line's exposure (closing or a stop-loss). When a loss limit is reached, only an order that is exactly this form is still sent. An order with any field besides the pinned ones, the price, the quantity and the other fields allowed ({fields}), with a repeated key, or with a different query or another header is not treated as an exit. The quantity is not checked against what is held. Every other check (the delegation's scope, its amount limit, payment autonomy) still applies.",
+  "ja": "減らす注文: {request} は任せた仕事のリスクを減らすだけの注文（手仕舞い・損切り）として示されます。損失上限に達しても、送信するのはこの形とまったく同じ注文だけです。固定値、価格、数量、許可したほかの項目（{fields}）以外の項目がある注文、同じキーが二度ある注文、クエリやほかのヘッダーが違う注文は減らす注文とみなしません。数量は保有数量と照らし合わせません。ほかの確認（委任の範囲、金額上限、支払いの自動設定）はそのまま適用されます。",
+  "zh": "减仓订单：{request} 被标记为只会降低该事项风险的订单（平仓或止损）。达到亏损上限时，只有与此形式完全一致的订单仍会发送。如果订单含有固定值、价格、数量和允许的其他字段（{fields}）之外的字段、有重复的键，或查询参数或其他请求头不同，就不视为减仓订单。数量不会与持仓数量核对。其他检查（委托范围、金额上限、支付自主设置）照常适用。"
  },
  "lines.refused_cap_unmeasured": {
   "ko": "지금은 이 맡긴 일의 결산일을 잴 수 없어서 오늘 계속하기를 정할 수 없어요. 잔고를 읽은 뒤에 다시 알려 주세요. 아무것도 바꾸지 않았어요.",

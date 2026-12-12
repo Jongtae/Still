@@ -4492,18 +4492,27 @@ class PreparationsService:
     def capped_line_of(self, job):
         """#1849: a line with loss caps that ``job`` belongs to or holds, or None.
 
-        A run (or continuation) of a row of the line belongs to it; any Work that read the line itself holds it
-        (``held_line``).  A line has caps while a standing delegation naming it carries one.
+        A run (or continuation) of a row of the line belongs to it; any Work that knows the line holds it: every line
+        this Work has a read recorded for (``READ_EVENT``), whether the model read it itself, was handed its brief or
+        a revision, or got its history as judgment input, not only the newest one (#1849 review).  A line has caps
+        while a standing delegation naming it carries one.
         """
         from . import owner_roots
         service=self.service
         candidates=[]
-        held=self.held_line(job['id'])
-        if held:candidates.append(held)
         preparation_id=prep.preparation_of(job.get('request_key'))
         with service.store.db() as db:
             lineage=prep.preparation_lineage(db,preparation_id) if preparation_id else None
-            if lineage and lineage['line_id']:candidates.insert(0,lineage['line_id'])
+            if lineage and lineage['line_id']:candidates.append(lineage['line_id'])
+            for row in db.execute('SELECT detail FROM tool_events WHERE job_id=? AND tool=? ORDER BY id',
+                                  (job['id'],el.READ_EVENT)):
+                try:detail=json.loads(row['detail'])
+                except (TypeError,ValueError):continue
+                if not isinstance(detail,dict):continue
+                # A read recorded before #802 kept its fields at the top level.
+                read=detail.get('evidence') if isinstance(detail.get('evidence'),dict) else detail
+                line_id=read.get('line_id')
+                if isinstance(line_id,str) and line_id and line_id not in candidates:candidates.append(line_id)
             now=service.preparations.clock()
             for line_id in candidates:
                 if owner_roots.line_delegations(db,now,line_id):return line_id

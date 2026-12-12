@@ -1406,7 +1406,9 @@ class CodeRunner:
             # #1832: an owner-reviewed order map of the one set this request goes through computes its amount
             # from the sent body; two sets on one host, or a body off the map, leave it uncomputed (fail closed).
             # #1849: a form the owner reviewed as an exit (``reduces_exposure``) still goes through at a loss cap.
-            amount, reduces = order_form([owner[1] for owner in owners], method, host, path, body)
+            # The query and the headers this code sent are part of the exact exit form (#1849 review).
+            amount, reduces = order_form([owner[1] for owner in owners], method, host, path, body, query=query,
+                                         headers=headers)
             scope = {'capability': check_request[0], 'amount': amount, **({'reduces': True} if reduces else {})}
             if callable(getattr(self.approvals, 'api_effect_evidence', None)):
                 scope['check_request'] = check_request
