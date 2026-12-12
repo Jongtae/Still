@@ -452,26 +452,32 @@ class Workspace:
         sealed_bytes, sealed_entries, _marks = walk(self.sealed_root, limit=limit)
         return used + sealed_bytes, entries + sealed_entries, marks
 
-    def sealed(self, set_name, binding):
-        """The folder only runs holding ``set_name``'s in-code values reach; created on first use.
+    def sealed(self, combination):
+        """The one folder of exactly this combination of secret sets, each at its exact authority; created on first use.
 
-        ``binding`` (Codex P1 on #1848) is the set's authority fingerprint, as its saved state is bound: a set
-        replaced or re-registered under the same name (other values, other hosts) gets a new folder, and the
-        folders of earlier bindings are erased, so nothing an earlier set's run kept reaches the new set's hosts.
+        ``combination`` maps every set a run named to its authority fingerprint (Codex P1 on #1848, twice).  Only a
+        run naming exactly the same sets, each as it is now, reaches the folder, and such a run reaches exactly the
+        same hosts, so nothing written there can travel to a host the writing run could not reach.  A folder whose
+        combination names one of these sets at another binding (the set was replaced or re-registered) is erased.
         """
-        if not isinstance(set_name, str) or not SET_NAME.match(set_name) \
-                or not isinstance(binding, str) or not re.fullmatch(r'[a-z0-9]{1,64}', binding):
+        combination = dict(combination)
+        if not combination or not all(isinstance(name, str) and SET_NAME.match(name) and isinstance(binding, str)
+                                      and re.fullmatch(r'[a-z0-9]{1,64}', binding) for name, binding in combination.items()):
             raise _refuse('code_run.workspace_unavailable', 'code_run_workspace_unavailable')
-        parent = Path(self.sealed_root) / set_name
-        parent.mkdir(mode=0o700, exist_ok=True)
-        _real_dir(parent)
-        for entry in parent.iterdir():
-            if entry.name != binding:
+        name = '+'.join(f'{set_name}@{combination[set_name]}' for set_name in sorted(combination))
+        if len(name) > 240:
+            name = 'h@' + hashlib.sha256(name.encode()).hexdigest()
+        root = Path(self.sealed_root)
+        for entry in root.iterdir():
+            if entry.name == name:
+                continue
+            others = dict(part.split('@', 1) for part in entry.name.split('+') if '@' in part)
+            if any(others.get(set_name) not in (None, binding) for set_name, binding in combination.items()):
                 if entry.is_symlink() or not entry.is_dir():
                     entry.unlink()
                 else:
                     erase(entry)
-        path = parent / binding
+        path = root / name
         path.mkdir(mode=0o700, exist_ok=True)
         _real_dir(path)
         return str(path)
@@ -547,18 +553,21 @@ class Workspace:
     def sandbox(self, env_dir=None, sealed=()):
         """What the sandbox adds for this run: this workspace, its environment read-only, everything else denied.
 
-        ``sealed`` (Codex P1 on #1848): the secret sets whose in-code values this run holds as real values.  Such a
-        run reaches only those sets' hosts, so it must not leave anything where a run reaching other hosts reads:
-        the shared files are read-only to it, and it writes only each set's sealed folder, which only a later run
-        holding that set's in-code values (so confined the same way) reaches.  No scan can find every encoding of a
+        ``sealed`` (Codex P1 on #1848): for a run holding some set's in-code values as real values, every set it
+        named and that set's authority fingerprint.  Such a run reaches only those sets' hosts, so it must not leave
+        anything where a run reaching other hosts reads: the shared files are read-only to it, and it writes only
+        the sealed folder of exactly that combination (``STILL_SEALED_DIR``).  No scan can find every encoding of a
         value (another encoding, an extended attribute, a timestamp), so the boundary is where the run can write.
         """
-        sealed_dirs = {name: self.sealed(name, binding) for name, binding in sorted(dict(sealed).items())}
-        read = [self.files, *sealed_dirs.values(), *([str(env_dir)] if env_dir else [])]
-        env = {'STILL_WORKSPACE': self.files}
-        from .api_requests import env_name
-        env.update({env_name(name, 'SEALED_DIR'): path for name, path in sealed_dirs.items()})
-        return {'read': read, 'write': list(sealed_dirs.values()) or [self.files], 'deny': [self.root], 'env': env}
+        read, write, env = [self.files], [self.files], {'STILL_WORKSPACE': self.files}
+        if sealed:
+            folder = self.sealed(sealed)
+            read.append(folder)
+            write = [folder]
+            env['STILL_SEALED_DIR'] = folder
+        if env_dir:
+            read.append(str(env_dir))
+        return {'read': read, 'write': write, 'deny': [self.root], 'env': env}
 
     # -- pinned packages per workspace ----------------------------------------------------------------------
 

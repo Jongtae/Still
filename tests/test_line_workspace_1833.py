@@ -441,10 +441,10 @@ class Secrets(_Case):
         with mock.patch.object(CodeRunner, 'secret_sets', return_value=([], {'EXAMPLE_SET_ACCOUNT': SECRET}, {})):
             run.run({'code': 'print(1)', 'secrets': 'example-set'})
         config = process.config
-        sealed = str(self.files().parent / lw.SEALED / 'example-set' / 'unbound')
+        sealed = str(self.files().parent / lw.SEALED / 'example-set@unbound')
         self.assertEqual(config['allowWrite'], [sealed])
         self.assertIn(str(self.files()), config['allowRead'])          # shared files: read-only
-        self.assertEqual(config['env']['EXAMPLE_SET_SEALED_DIR'], sealed)
+        self.assertEqual(config['env']['STILL_SEALED_DIR'], sealed)
         # A later run without that set, and a background job, never reach the sealed folder.
         plain, job = Process(), Process()
         self.runner(Popen(plain)).run({'code': 'print(1)', 'hosts': 'example.com'})
@@ -473,23 +473,30 @@ class Secrets(_Case):
         first = save(False)
         run = CodeRunner(self.store, 'w')
         run.secret_sets([CODE_SET['name']], [])
-        self.assertEqual(run._in_code_sets, {CODE_SET['name']: first})
+        self.assertEqual(run._set_bindings, {CODE_SET['name']: first})
         second = save(True)   # re-registered with other authority
         run.secret_sets([CODE_SET['name']], [])
-        self.assertEqual(run._in_code_sets, {CODE_SET['name']: second})
+        self.assertEqual(run._set_bindings, {CODE_SET['name']: second})
         self.assertNotEqual(first, second)
 
     def test_sealed_folders_count_to_the_cap_and_go_with_the_line(self):
         workspace = lw.Workspace(self.store, self.line)
-        Path(workspace.sealed('example-set', 'aaaa'), 'account.json').write_text('x' * 100)
+        Path(workspace.sealed({'example-set': 'aaaa'}), 'account.json').write_text('x' * 100)
         self.assertEqual(workspace.start().before_bytes, 100)
-        for name, binding in (('../escape', 'aaaa'), ('example-set', '../x'), ('example-set', '')):
+        for combination in ({'../escape': 'aaaa'}, {'example-set': '../x'}, {'example-set': ''}, {}):
             with self.assertRaises(CodeRunError):
-                workspace.sealed(name, binding)
-        # Codex P1 on #1848: a set replaced under the same name (a new binding) never sees the earlier folder.
-        renewed = workspace.sealed('example-set', 'bbbb')
-        self.assertEqual(os.listdir(renewed), [])
-        self.assertEqual(os.listdir(Path(renewed).parent), ['bbbb'])
+                workspace.sealed(combination)
+        # Codex P1 on #1848: each combination of sets has its own folder, so what a run naming A and B kept never
+        # reaches a run naming A and C.
+        both = workspace.sealed({'set-a': '1111', 'set-b': '2222'})
+        Path(both, 'b-token').write_text('kept')
+        other = workspace.sealed({'set-a': '1111', 'set-c': '3333'})
+        self.assertNotEqual(both, other)
+        self.assertEqual(os.listdir(other), [])
+        self.assertEqual(os.listdir(both), ['b-token'])
+        # A set replaced under the same name (a new binding) erases every folder of its earlier binding.
+        renewed = workspace.sealed({'set-a': '9999'})
+        self.assertEqual(sorted(os.listdir(Path(renewed).parent)), ['example-set@aaaa', 'set-a@9999'])
         lw.remove(self.store, self.line)
         self.assertFalse(Path(workspace.sealed_root).exists())
 

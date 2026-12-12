@@ -670,9 +670,9 @@ class CodeRunner:
         self._claim_requests, self._status_read = {}, None
         self._ledger_line, self._ledger_requests = None, {}
         self._refused_overflow = False
-        #: #1833: set -> authority binding, for the sets whose in-code values this run holds as real values (their
-        #: sealed workspace folders, bound like the set's saved state to its exact metadata).
-        self._in_code_sets = {}
+        #: #1833: set -> authority binding of every set this run names (its sealed workspace folder is bound to the
+        #: whole combination, like a set's saved state to its exact metadata).
+        self._set_bindings = {}
         for name in names:
             slot = current.get(name)
             if slot is None or slot.get('kind') != CODE_KIND:
@@ -687,12 +687,12 @@ class CodeRunner:
             except ValueError:
                 raise CodeRunError(f"비밀값 묶음 '{name}'을 지금 쓸 수 없어요. 연결을 다시 확인해 주세요.", 'needs_setup',
                                    requires=f'api-slot:{name}') from None
+            from .api_credentials import fingerprint
+            self._set_bindings[name] = fingerprint(name, slot)[:16]
             for item in slot['fields']:
                 env = env_name(name, item['name'])
                 if item['use'] == 'in_code':
                     plain[env] = values[item['name']]
-                    from .api_credentials import fingerprint
-                    self._in_code_sets[name] = fingerprint(name, slot)[:16]
                 else:
                     masked.append({'name': env, 'value': values[item['name']],
                                    'injectHosts': sorted({_hostname(host) for host in slot['hosts']})})
@@ -746,7 +746,7 @@ class CodeRunner:
         masked, plain, set_hosts = self.secret_sets(names, hosts)
         #: #1833: the real values this run holds, before the state file paths join its environment.
         in_code = list(plain.values())
-        sealed = (dict(getattr(self, '_in_code_sets', None) or {name: 'unbound' for name in names})
+        sealed = (dict(getattr(self, '_set_bindings', None) or {name: 'unbound' for name in names})
                   if in_code else {})
         self._named = frozenset(names)
         if any(slot.get('ledger_reads') for owners in self._owners.values() for _name, slot in owners):
