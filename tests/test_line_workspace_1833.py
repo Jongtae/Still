@@ -433,7 +433,7 @@ class Secrets(_Case):
         self.assertTrue(all(path.name.startswith('.quarantine-') or path.name in (lw.FILES, lw.ENVS, lw.SEALED)
                             for path in self.files().parent.iterdir()))
 
-    def test_a_run_holding_in_code_values_writes_only_its_sets_sealed_folder(self):
+    def test_a_run_naming_a_secret_set_writes_only_its_sealed_folder(self):
         # Codex P1 on #1848: no scan finds every encoding of a value (an extended attribute, another encoding), so a
         # run holding in-code values cannot write where a run reaching other hosts reads.
         process = Process()
@@ -453,11 +453,12 @@ class Secrets(_Case):
         for other in (plain, job):
             self.assertNotIn(sealed, other.config['allowRead'] + other.config['allowWrite'])
             self.assertIn(str(self.files().parent.parent), other.config['denyRead'])
-        # A run with only placeholder (masked) values writes the shared files as before; its leftovers are scanned.
+        # Codex P1 on #1848: a run with only placeholder values still holds the set's saved state token, so it is
+        # sealed the same way.
         masked = Process()
         with mock.patch.object(CodeRunner, 'secret_sets', return_value=([{'name': 'X', 'value': 'v', 'injectHosts': []}], {}, {})):
             self.runner(Popen(masked)).run({'code': 'print(1)', 'secrets': 'example-set'})
-        self.assertEqual(masked.config['allowWrite'], [str(self.files())])
+        self.assertEqual(masked.config['allowWrite'], [sealed])
 
     def test_the_sealed_folder_is_bound_to_the_sets_exact_authority(self):
         from personal_agent import api_requests

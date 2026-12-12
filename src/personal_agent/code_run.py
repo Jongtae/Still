@@ -746,8 +746,9 @@ class CodeRunner:
         masked, plain, set_hosts = self.secret_sets(names, hosts)
         #: #1833: the real values this run holds, before the state file paths join its environment.
         in_code = list(plain.values())
-        sealed = (dict(getattr(self, '_set_bindings', None) or {name: 'unbound' for name in names})
-                  if in_code else {})
+        # Codex P1 on #1848: any run naming a set holds secret material (its in-code values or its saved state token),
+        # so its writes are sealed to exactly its combination of sets.
+        sealed = dict(getattr(self, '_set_bindings', None) or {name: 'unbound' for name in names}) if names else {}
         self._named = frozenset(names)
         if any(slot.get('ledger_reads') for owners in self._owners.values() for _name, slot in owners):
             self._ledger_line = self._line_of_work()
