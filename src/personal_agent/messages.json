@@ -14399,13 +14399,13 @@
   "zh": "委托事项 {line} · 单日亏损上限 {day} · 累计亏损上限 {cumulative}"
  },
  "owner_roots.refusal_loss_cap_day": {
-  "ko": "이 상시 위임의 하루 손실 한도에 닿아 오늘은 새 주문이나 변경을 보내지 않았어요. 정리는 사장님이 직접 말씀하실 때만 해요.",
+  "ko": "이 상시 위임의 하루 손실 한도에 닿아 오늘은 새 주문이나 변경을 보내지 않았어요. 정리는 사장님이 직접 요청하실 때만 해요.",
   "en": "This standing delegation's day loss limit was reached, so no new order or change is sent under it today. Unwinding happens only when the owner asks for it.",
   "ja": "この継続委任の1日の損失上限に達したため、今日は新しい注文や変更を送信しません。手仕舞いはオーナーが指示したときだけ行います。",
   "zh": "此常设委托已达到单日亏损上限，今天不再在其下发送新订单或变更。只有在主人要求时才会平仓。"
  },
  "owner_roots.refusal_loss_cap_cumulative": {
-  "ko": "이 상시 위임의 누적 손실 한도에 닿아 새 주문이나 변경을 보내지 않았어요. 사장님이 위임을 새로 정할 때까지 그대로예요. 정리는 사장님이 직접 말씀하실 때만 해요.",
+  "ko": "이 상시 위임의 누적 손실 한도에 닿아 새 주문이나 변경을 보내지 않았어요. 사장님이 위임을 새로 정할 때까지 그대로예요. 정리는 사장님이 직접 요청하실 때만 해요.",
   "en": "This standing delegation's cumulative loss limit was reached, so no new order or change is sent under it until the owner sets a new delegation. Unwinding happens only when the owner asks for it.",
   "ja": "この継続委任の累積損失上限に達したため、新しい注文や変更を送信しません。オーナーが新しく委任を設定するまでこのままです。手仕舞いはオーナーが指示したときだけ行います。",
   "zh": "此常设委托已达到累计亏损上限，在主人重新设定委托之前不再在其下发送新订单或变更。只有在主人要求时才会平仓。"
@@ -14435,7 +14435,7 @@
   "zh": "累计"
  },
  "owner_roots.cap_notice_reached": {
-  "ko": "{line}: 상시 위임의 {which} 손실 한도 {limit}에 닿았어요(장부의 손실 {loss}). 이 위임으로는 새 주문이나 변경을 보내지 않아요. 아무것도 정리하지 않았어요. 열려 있는 것을 정리할까요? 원하시면 무엇을 정리할지 직접 말씀해 주세요.",
+  "ko": "{line}: 상시 위임의 {which} 손실 한도 {limit}에 닿았어요(장부의 손실 {loss}). 이 위임으로는 새 주문이나 변경을 보내지 않아요. 아무것도 정리하지 않았어요. 열려 있는 것을 정리할까요? 원하시면 무엇을 정리할지 직접 알려 주세요.",
   "en": "{line}: the standing delegation's {which} loss limit of {limit} was reached (ledger loss {loss}). No new order or change is sent under it. Nothing has been unwound. Should what is open be unwound? If so, say in your own words what to close.",
   "ja": "{line}: 継続委任の{which}損失上限 {limit} に達しました（帳簿の損失 {loss}）。この委任では新しい注文や変更を送信しません。何も手仕舞いしていません。開いているものを手仕舞いしますか？その場合は、何を閉じるかご自身の言葉で伝えてください。",
   "zh": "{line}：常设委托的{which}亏损上限 {limit} 已达到（账本亏损 {loss}）。此委托下不再发送新订单或变更。没有平仓任何东西。要平掉未平的部分吗？如果要，请用您自己的话说明要平掉什么。"
