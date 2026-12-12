@@ -734,6 +734,38 @@ class ForgetAndDelete(_Case):
 
 
 class Erase(_Case):
+    def test_deleting_a_line_waits_for_its_job_and_the_job_never_recreates_it(self):
+        # Codex P1 on #1848: a job registered but not yet started when its line is deleted launches nothing.
+        gate, popen = threading.Event(), Popen(Process(hang=True))
+        real = CodeRunner._job_thread
+
+        def delayed(runner, *args):
+            gate.wait(5)
+            return real(runner, *args)
+        with mock.patch.object(CodeRunner, '_job_thread', delayed):
+            job = self.runner(popen).run({'code': 'print(1)', 'background': True})['background_job']
+            done = []
+            deleter = threading.Thread(target=lambda: done.append(
+                OwnerForget(self.store).forget('local-owner', 'line:' + self.line, delete=True)))
+            deleter.start()
+            time.sleep(0.2)
+            gate.set()
+            deleter.join(10)
+        self.assertEqual(popen.started, [])                     # nothing was launched
+        self.assertFalse(self.files().parent.exists())          # and nothing was recreated
+        self.assertNotIn('workspace_entries_left', done[0]['counts'])
+        self.assertEqual(self.wait(job['id'])['state'], lw.CANCELLED)
+
+    def test_a_run_stopped_before_its_sandbox_starts_is_never_handed_over(self):
+        process = Process()
+        run = CodeRunner(self.store, 'w', popen=lambda *a, **k: process, node='/usr/bin/node',
+                         install=lambda s, n: s.root, interrupted=lambda: True)
+        with mock.patch.object(CodeRunner, '_line_of_work', return_value=None):
+            with self.assertRaises(CodeRunError) as caught:
+                run.run({'code': 'print(1)'})
+        self.assertEqual(caught.exception.code, 'code_run_interrupted')
+        self.assertIsNone(process.config)
+
     def test_read_only_and_untraversable_directories_are_erased_and_verified(self):
         # Codex P1 on #1848: a directory the code made read-only (0500) or untraversable (0) is still erased.
         workspace = lw.Workspace(self.store, self.line)

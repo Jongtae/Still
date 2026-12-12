@@ -1003,6 +1003,7 @@ class CodeRunner:
         row, created = jobs.start(workspace.line_id, self.work_id, key, hashlib.sha256(code.encode()).hexdigest()[:16],
                                   packages, timeout, lw.JOB_OUTPUT_BYTES)
         if created:
+            lw.job_registered(row['id'], workspace.line_id)
             interpreter_argv = [str(Path(env_dir, 'bin', 'python')), '-I'] if env_dir else [python, '-I', '-S']
             argv = [python, '-I', '-S', '-c', LIMIT_LAUNCHER, str(workspace.file_limit()), *interpreter_argv, 'main.py']
             threading.Thread(target=self._job_thread, name=f"line-job-{row['id']}", daemon=True,
@@ -1052,7 +1053,11 @@ class CodeRunner:
         started = time.monotonic()
         state, outcome, reason, summary, workspace = lw.FAILED, {}, None, None, None
         try:
-            workspace = lw.Workspace(self.store, line_id, clock=self.clock).start()
+            # Codex P1 on #1848: a job stopped before it began (its line deleted, stopped or forgotten) launches nothing
+            # and never recreates an erased workspace.
+            if stopped():
+                raise CodeRunError('the job was stopped before it began', 'code_run_interrupted')
+            workspace = lw.Workspace(self.store, line_id, clock=self.clock, create=False).start()
             with tempfile.TemporaryDirectory(prefix='agentos-job-') as directory:
                 workdir = os.path.realpath(directory)
                 Path(workdir, 'main.py').write_text(code, encoding='utf-8')
@@ -1078,6 +1083,7 @@ class CodeRunner:
                 summary = workspace.finish(values) if workspace is not None else None
             except OSError:
                 summary = None
+            lw.job_quiet(job_id)
             try:
                 stdout = redact_known_secrets(self.store, outcome.get('stdout') or '')
                 stderr = redact_known_secrets(self.store, outcome.get('stderr') or '')
@@ -1821,6 +1827,9 @@ class CodeRunner:
         deadline = self.clock() + timeout + RUNNER_GRACE
         on_claim = getattr(self.approvals, 'api_effect_claimed', None)
         try:
+            # Codex P1 on #1848: a run stopped while it was being prepared is never handed to the runner.
+            if self.interrupted is not None and self.interrupted():
+                raise CodeRunError('작업이 중단되어 코드 실행을 멈췄어요.', 'code_run_interrupted')
             process.stdin.write(json.dumps(config) + '\n')
             # #233: the runner process exists and has its configuration, so the code may run and send from
             # here; a failure to start it (``popen``) or to hand it the configuration let nothing out.  The

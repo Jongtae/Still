@@ -87,6 +87,8 @@ CREATE TABLE IF NOT EXISTS line_workspace_envs(
 '''
 
 _events, _events_lock = {}, threading.Lock()
+#: job -> (line, Event set once the job's sandbox has ended and its workspace cleanup is done), in this process.
+_quiet = {}
 _env_lock = threading.Lock()
 _env_locks = {}
 #: #1833 (Codex P1): lines with a run holding secret values in progress, in this process.  A background job of
@@ -146,6 +148,9 @@ def _line_dir(store, line_id, create=True):
     if not isinstance(line_id, str) or not LINE_ID.match(line_id):
         raise _refuse('code_run.workspace_unavailable', 'code_run_workspace_unavailable')
     base = root(store) / line_id
+    if not create:
+        for path in (base, base / FILES, base / ENVS, base / SEALED):
+            _real_dir(path)
     if create:
         base.mkdir(mode=0o700, exist_ok=True)
         _real_dir(base)
@@ -392,6 +397,9 @@ def remove(store, line_id):
         os.unlink(base)
         return 1
     entries = walk(base)[1]
+    # Codex P1 on #1848: the line's jobs were told to stop; erase only once none of them can write again.
+    if not wait_quiet(line_id):
+        raise WorkspaceNotErased(0, entries)
     left = erase(base)
     if left:
         # Codex P1 on #1848: what could not be erased is reported, never counted as erased.
@@ -439,9 +447,10 @@ def erase(path):
 class Workspace:
     """One line's workspace as one sandboxed run (or job) uses it."""
 
-    def __init__(self, store, line_id, clock=time.monotonic):
+    def __init__(self, store, line_id, clock=time.monotonic, *, create=True):
         self.store, self.line_id, self.clock = store, line_id, clock
-        base = _line_dir(store, line_id)
+        # ``create=False`` (a background job): an erased workspace is never brought back (Codex P1 on #1848).
+        base = _line_dir(store, line_id, create=create)
         self.root = str(base.parent)
         self.files, self.envs, self.sealed_root = str(base / FILES), str(base / ENVS), str(base / SEALED)
         self.before_bytes = self.before_entries = 0
@@ -719,6 +728,28 @@ class SecretRun:
         return False
 
 
+def job_registered(job_id, line_id):
+    """A job thread of this process is about to start for ``line_id``; erasing that line waits for it to be quiet."""
+    with _events_lock:
+        _quiet[job_id] = (line_id, threading.Event())
+
+
+def job_quiet(job_id):
+    """The job's sandbox has ended and its workspace cleanup is done; nothing of it writes the workspace again."""
+    with _events_lock:
+        entry = _quiet.get(job_id)
+    if entry:
+        entry[1].set()
+
+
+def wait_quiet(line_id, timeout=60):
+    """Wait until every job thread of ``line_id`` in this process is quiet; whether all are."""
+    deadline = time.monotonic() + timeout
+    with _events_lock:
+        waits = [event for line, event in _quiet.values() if line == line_id]
+    return all(event.wait(max(0.0, deadline - time.monotonic())) for event in waits)
+
+
 def job_event(job_id):
     with _events_lock:
         return _events.setdefault(job_id, threading.Event())
@@ -727,6 +758,9 @@ def job_event(job_id):
 def drop_event(job_id):
     with _events_lock:
         _events.pop(job_id, None)
+        entry = _quiet.pop(job_id, None)
+    if entry:
+        entry[1].set()
 
 
 def _evidence(db, work_id, state, detail, now):
