@@ -3835,17 +3835,21 @@ class PreparationsService:
         with service.store.db() as db:
             caps,day=authority.line_cap_hold(line_id,db)
         if not caps or day is None:raise el.LineRefusal('cap_not_reached')
-        change=(f"continue the entrusted line {el.line_name(brief)!r} past "
-                f"{', '.join(self.CAP_NAMES[code] for code in caps)} the owner set for it, for today's settlement day "
-                'only: new orders and changes of this line may be sent again today. The limits, the line and the '
-                'delegation stay unchanged, and the limits apply again from the next settlement day.')
+        # #1850: each cap is named with its own limit; the continue covers exactly those delegations' caps.
+        named=', '.join(self.CAP_NAMES[code]+(f' of {limit:g}' if isinstance(limit,(int,float)) else '')
+                        for _root,code,limit in caps)
+        change=(f"continue the entrusted line {el.line_name(brief)!r} past {named} the owner set for it, for today's "
+                'settlement day only: new orders and changes of this line may be sent again today. The limits, the '
+                'line and the delegation stay unchanged, and the limits apply again from the next settlement day.')
         words=service.owner_request_words(job)
         verdict=(service.decision_judge.explicit_line_change_request(
             words,change,self.line_owner_rules(brief),service.preparation_conversation(job),work_id=job['id'])
             if words else None)
         if verdict is None or verdict.outcome!=JUDGMENT_YES:raise el.LineRefusal('cap_owner_only')
-        continued=authority.continue_line(line_id,via=owner_roots.VIA_TYPED,source=job['id'],caps=caps,notice_window=day)
+        continued=authority.continue_line(line_id,via=owner_roots.VIA_TYPED,source=job['id'],
+                                          caps=[(root,code) for root,code,_limit in caps],notice_window=day)
         if not continued:raise el.LineRefusal('cap_not_reached')
+        continued=list(dict.fromkeys(code for _root,code in continued))
         name=service._redact_known_secrets(el.line_name(brief))
         return {'line_id':line_id,'continued':continued,
                 'next_step':msg('owner_roots.cap_continued',line=name,

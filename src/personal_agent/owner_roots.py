@@ -65,13 +65,13 @@ TRIPS_SQL = '''
 CREATE TABLE IF NOT EXISTS owner_root_cap_trips(root_id TEXT NOT NULL, cap TEXT NOT NULL, win TEXT NOT NULL,
     line_id TEXT, loss TEXT, cap_limit REAL, created_at REAL NOT NULL, PRIMARY KEY(root_id, cap, win));
 '''
-#: #1849 (D9): the owner's continue past a reached loss cap of a line, one row per line, cap and settlement day.
-#: Only the authenticated owner-interaction path writes it (the owner's own typed words judged to ask for exactly
-#: this, or the cap notice's button); it lifts that one cap of that line for that one day and nothing else.  The
-#: row is the owner evidence: which path (``via``) and which Work or notice (``source``).
+#: #1849 (D9): the owner's continue past a reached loss cap of a line, one row per delegation, cap and settlement
+#: day.  Only the authenticated owner-interaction path writes it (the owner's own typed words judged to ask for
+#: exactly this, or the cap notice's button); it lifts that one delegation's cap for that one day and nothing else.
+#: The row is the owner evidence: which path (``via``) and which Work or notice (``source``).
 CONTINUES_SQL = '''
-CREATE TABLE IF NOT EXISTS line_cap_continues(line_id TEXT NOT NULL, cap TEXT NOT NULL, win TEXT NOT NULL,
-    via TEXT NOT NULL, source TEXT, created_at REAL NOT NULL, PRIMARY KEY(line_id, cap, win));
+CREATE TABLE IF NOT EXISTS line_cap_continues(line_id TEXT NOT NULL, root_id TEXT NOT NULL, cap TEXT NOT NULL,
+    win TEXT NOT NULL, via TEXT NOT NULL, source TEXT, created_at REAL NOT NULL, PRIMARY KEY(root_id, cap, win));
 '''
 #: How an owner continue reached Still: the owner's typed words, or the cap notice's button.
 CONTINUE_VIA = (VIA_TYPED, 'owner-button')
@@ -342,29 +342,35 @@ def line_delegations(db, now, line_id):
     return [root for root in standing(db, now) if root.get('line_id') == line_id and capped(root)]
 
 
-def continued(db, line_id, window):
-    """#1849: the caps of ``line_id`` the owner continued past for the settlement day ``window``."""
-    if not line_id or not window:
+def continued(db, root_id, window):
+    """#1849: the caps of delegation ``root_id`` (or a root it replaced) the owner continued past for the day ``window``.
+
+    A continue is bound to the exact delegation whose cap was reached (Codex P1 on #1850): another delegation's cap
+    of the same kind on the same line is not lifted by it.
+    """
+    if not root_id or not window:
         return set()
-    return {row[0] for row in db.execute('SELECT cap FROM line_cap_continues WHERE line_id=? AND win=?',
-                                         (line_id, window))}
+    ids = lineage(db, root_id)
+    return {row[0] for row in db.execute(
+        f"SELECT cap FROM line_cap_continues WHERE root_id IN ({','.join('?' * len(ids))}) AND win=?", (*ids, window))}
 
 
 def record_continue(db, now, line_id, caps, window, via, source):
-    """#1849: record the owner's continue past ``caps`` of ``line_id`` for the day ``window``; the caps written.
+    """#1849: record the owner's continue past ``caps`` (``(root_id, cap)`` pairs of ``line_id``) for the day ``window``.
 
-    Only the owner-interaction paths call this (``PaymentAuthority.continue_line``).  ``window`` is a settlement
-    day (``day:<start>``); a continue never covers a later day, and nothing here touches a root, a line or a cap.
+    Returns the pairs written.  Only the owner-interaction paths call this (``PaymentAuthority.continue_line``).
+    ``window`` is a settlement day (``day:<start>``); a continue never covers a later day or another delegation, and
+    nothing here touches a root, a line or a cap.
     """
     if via not in CONTINUE_VIA or not isinstance(window, str) or not window.startswith('day:'):
         raise RootRefusal('continue_invalid')
     written = []
-    for cap in caps:
-        if cap not in (LOSS_CAP_DAY, LOSS_CAP_CUMULATIVE, LOSS_UNKNOWN):
+    for root_id, cap in caps:
+        if cap not in (LOSS_CAP_DAY, LOSS_CAP_CUMULATIVE, LOSS_UNKNOWN) or not isinstance(root_id, str):
             raise RootRefusal('continue_invalid')
-        if db.execute('INSERT OR IGNORE INTO line_cap_continues(line_id,cap,win,via,source,created_at) '
-                      'VALUES (?,?,?,?,?,?)', (line_id, cap, window, via, source, now)).rowcount == 1:
-            written.append(cap)
+        if db.execute('INSERT OR IGNORE INTO line_cap_continues(line_id,root_id,cap,win,via,source,created_at) '
+                      'VALUES (?,?,?,?,?,?,?)', (line_id, root_id, cap, window, via, source, now)).rowcount == 1:
+            written.append((root_id, cap))
     return written
 
 

@@ -496,6 +496,32 @@ def test_a_continue_before_any_order_tripped_the_cap_still_latches_it(case):
     refused_with(c, run, owner_roots.LOSS_CAP_CUMULATIVE)
 
 
+@pytest.mark.parametrize('path', ['words', 'button'])
+def test_a_continue_lifts_only_the_delegation_whose_cap_was_reached(case, path):
+    """Codex P1 on #1850: continuing past one delegation's cumulative cap never lifts another delegation's."""
+    c = case
+    line = open_line(c, 'Account')
+    observe(c, line, 1000)
+    row, _root, lower, asked = commanded(c, line, cumulative_loss_limit=50)
+    c.clock[0] += 1  # the listing orders delegations by creation time
+    higher = delegate(c, line, effects=['browser'], cumulative_loss_limit=100)
+    run = run_of(c, row)
+    observe(c, line, 940)  # loss 60: only the lower cap is reached
+    assert gate(c, run) is None
+    if path == 'words':
+        assert continue_words(c, line)['continued'] == [owner_roots.LOSS_CAP_CUMULATIVE]
+        assert 'the cumulative loss limit of 50' in asked[-1][1] and 'of 100' not in asked[-1][1]
+    else:
+        trip, = trips(c)
+        notice = {'id': 'n1', 'job_id': f"cap:{trip['root_id']}:{trip['cap']}:{trip['win']}", 'created': trip['created_at']}
+        assert c.service.payment_authority.continue_by_button(notice)['caps'] == [owner_roots.LOSS_CAP_CUMULATIVE]
+    assert [(item['root_id'], item['cap']) for item in continues(c)] == [(lower, owner_roots.LOSS_CAP_CUMULATIVE)]
+    assert gate(c, run, argument='buy 2')
+    observe(c, line, 880)  # loss 120: the higher cap is now reached too, the same day
+    refused_with(c, run, owner_roots.LOSS_CAP_CUMULATIVE, argument='buy 3')
+    assert (higher, owner_roots.LOSS_CAP_CUMULATIVE) in {(trip['root_id'], trip['cap']) for trip in trips(c)}
+
+
 def test_only_the_owners_settings_change_lifts_a_cumulative_latch(case):
     """A new delegation beside the capped one does not lift the line's cap; the owner revoking the capped one does."""
     c = case
