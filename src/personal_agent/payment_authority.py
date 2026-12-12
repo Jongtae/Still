@@ -130,7 +130,11 @@ class PaymentAuthority:
         (``line_caps_refusal``): those apply to every action attributed to that line, whatever root authorizes it,
         an owner command root included.  ``None`` when neither refuses.
         """
-        return self._root_bounds(root,row,db) or self.line_caps_refusal(row,db,skip=root)
+        # Both are judged before either refusal is returned, so every reached cap of the line is latched (Codex P1
+        # on #1850): a cumulative breach seen by one delegation must not go unlatched behind another's refusal.
+        own=self._root_bounds(root,row,db)
+        line=self.line_caps_refusal(row,db,skip=root)
+        return own or line
 
     def line_caps_refusal(self, row, db, *, skip=None):
         """#1849 (D9): why the loss caps the owner set for ``row``'s line refuse a new state-changing action, or None.
@@ -145,11 +149,14 @@ class PaymentAuthority:
         line_id=(dict(row).get('line_id') if row is not None else None)
         if not line_id:return None
         now=self.service.preparations.clock()
+        found=None
         for delegation in owner_roots.line_delegations(db,now,line_id):
             if skip is not None and delegation['id']==skip.get('id'):continue
+            # Every capped delegation is judged (and its reached caps latched) before the first refusal is returned
+            # (Codex P1 on #1850).
             code=self._root_bounds(delegation,row,db)
-            if code:return code
-        return None
+            found=found or code
+        return found
 
     def _cap_state(self, root, db):
         """The loss-cap state of a capped ``root``: ``(held, reached, day, lifted)``.
@@ -242,6 +249,16 @@ class PaymentAuthority:
             chosen=[code for code in held if caps is None or code in caps]
             if not chosen:return []
             now=service.preparations.clock()
+            # A reached cap no order has tripped yet is latched first, in this transaction (Codex P1 on #1850): the
+            # continue lifts it for today only, so a later day (even after a recovery) is capped again.  The owner,
+            # who is continuing past it, is not told again.
+            for delegation in owner_roots.line_delegations(db,now,line_id):
+                _held,reached,_window,_lifted=self._cap_state(delegation,db)
+                for code,loss,limit in reached:
+                    if code in chosen and code in (owner_roots.LOSS_CAP_DAY,owner_roots.LOSS_CAP_CUMULATIVE):
+                        win=owner_roots.CUMULATIVE_WINDOW if code==owner_roots.LOSS_CAP_CUMULATIVE else day
+                        owner_roots.record_trip(db,now,delegation['id'],code,win,line_id,
+                                                str(loss) if loss is not None else None,limit)
             written=owner_roots.record_continue(db,now,line_id,chosen,day,via,source)
             if written:
                 db.execute('INSERT INTO tool_events(job_id,tool,status,detail,created) VALUES (?,?,?,?,?)',

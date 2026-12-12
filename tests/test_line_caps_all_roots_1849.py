@@ -460,6 +460,42 @@ def test_a_continue_of_one_line_does_not_lift_another_lines_cap(case):
     assert gate(c, second_run, argument='buy 2') is None
 
 
+def test_every_capped_delegation_of_the_line_latches_its_reached_cap(case):
+    """Codex P1 on #1850: a day cap refusing first must not leave another delegation's cumulative breach unlatched."""
+    c = case
+    line = open_line(c, 'Account')
+    observe(c, line, 1000)
+    row, _root, day_only, _asked = commanded(c, line, day_loss_limit=50)
+    c.clock[0] += 1  # the listing orders delegations by creation time
+    cumulative_only = delegate(c, line, effects=['browser'], cumulative_loss_limit=100)
+    run = run_of(c, row)
+    observe(c, line, 880)
+    assert gate(c, run) is None
+    assert sorted((trip['root_id'], trip['cap']) for trip in trips(c)) == sorted(
+        [(day_only, owner_roots.LOSS_CAP_DAY), (cumulative_only, owner_roots.LOSS_CAP_CUMULATIVE)])
+    next_day(c, line, 1000)  # the day latch lapses and the value recovers; the cumulative latch holds
+    observe(c, line, 1000)
+    refused_with(c, run, owner_roots.LOSS_CAP_CUMULATIVE)
+
+
+def test_a_continue_before_any_order_tripped_the_cap_still_latches_it(case):
+    """Codex P1 on #1850: the continue lifts a reached cumulative cap for today only, even after a recovery."""
+    c = case
+    line = open_line(c, 'Account')
+    observe(c, line, 1000)
+    row, _root, capping, _asked = commanded(c, line, cumulative_loss_limit=100)
+    run = run_of(c, row)
+    observe(c, line, 850)  # the breach is in the ledger, but no order has reached the gate yet
+    assert trips(c) == []
+    assert continue_words(c, line)['continued'] == [owner_roots.LOSS_CAP_CUMULATIVE]
+    assert [(trip['root_id'], trip['cap']) for trip in trips(c)] == [(capping, owner_roots.LOSS_CAP_CUMULATIVE)]
+    assert cap_messages(c) == []  # the owner, continuing past it, is not told again
+    assert gate(c, run)
+    next_day(c, line, 1000)
+    observe(c, line, 1000)
+    refused_with(c, run, owner_roots.LOSS_CAP_CUMULATIVE)
+
+
 def test_only_the_owners_settings_change_lifts_a_cumulative_latch(case):
     """A new delegation beside the capped one does not lift the line's cap; the owner revoking the capped one does."""
     c = case
