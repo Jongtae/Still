@@ -170,6 +170,24 @@ def test_a_cap_reached_between_the_ticket_and_the_dispatch_refuses_the_dispatch(
     assert [trip['cap'] for trip in trips(c)] == [owner_roots.LOSS_CAP_DAY] and len(cap_messages(c)) == 1
 
 
+def test_a_breach_on_one_source_is_latched_even_while_another_source_is_unknown(case):
+    """Codex P1 on #1845: an unmeasurable source does not hide a breach the measured sources already show."""
+    c = case
+    line = open_line(c, 'Account')
+    observe(c, line, 1000, 'one')
+    observe(c, line, 850, 'one')
+    ll.LineLedger(c.store, lambda: c.clock[0]).record(line, 'two', READ, {'other': 1}, {'content_digest': 'x'})
+    delegate(c, line, cumulative_loss_limit=100)
+    switch(c, True)
+    run = run_of(c, still_row(c))
+    assert gate(c, run) is None
+    assert [trip['cap'] for trip in trips(c)] == [owner_roots.LOSS_CAP_CUMULATIVE]
+    # Unknown alone (no breach among the known sources) is still refused, as unknown.
+    assert owner_roots.reached_caps({'cumulative_loss_limit': 100}, {
+        'one': {'cumulative': {'unknown': False, 'loss': ll.Decimal(10)}},
+        'two': {'cumulative': {'unknown': True, 'loss': None}}}) == [(owner_roots.LOSS_UNKNOWN, None, 100)]
+
+
 def test_both_reached_caps_are_latched_so_the_cumulative_stop_outlives_the_day(case):
     """Codex P1 on #1845: a day latch must not hide a reached cumulative cap that then lapses with it."""
     c = case

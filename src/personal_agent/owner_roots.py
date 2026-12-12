@@ -282,12 +282,15 @@ def reached_caps(root, losses):
         cap = root.get(key)
         if cap is None:
             continue
-        if not losses or any(item[measure]['unknown'] or item[measure]['loss'] is None for item in losses.values()):
-            found.append((LOSS_UNKNOWN, None, cap))
-            continue
-        loss = sum((item[measure]['loss'] for item in losses.values()), Decimal(0))
-        if loss >= Decimal(str(cap)):
+        # Source losses are never negative and a gain never offsets one, so the known sources' subtotal alone
+        # can show a breach; an unmeasurable source refuses only when that subtotal does not (Codex P1 on #1845).
+        known = [item[measure]['loss'] for item in (losses or {}).values()
+                 if not item[measure]['unknown'] and item[measure]['loss'] is not None]
+        loss = sum(known, Decimal(0))
+        if known and loss >= Decimal(str(cap)):
             found.append((code, loss, cap))
+        elif not losses or len(known) < len(losses):
+            found.append((LOSS_UNKNOWN, None, cap))
     # A reached cap is the reason given first; an unmeasurable one only when nothing is reached.
     return sorted(found, key=lambda item: item[0] == LOSS_UNKNOWN)
 
