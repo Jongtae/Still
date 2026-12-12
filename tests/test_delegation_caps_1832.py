@@ -476,6 +476,25 @@ def test_terms_and_ai_declared_figures_never_change_the_cap_outcome(case, monkey
     assert outcomes == {allowed}
 
 
+def test_a_latch_being_written_stays_visible_to_a_concurrent_dispatch(case, monkeypatch):
+    """Codex P1 on #1845: until its write commits, a flushing latch still holds for every other authorization."""
+    c = case
+    _line, root, run = capped_run(c, day=50, totals=(1000, 900))
+    record = owner_roots.record_trip
+    seen = []
+
+    def concurrent_dispatch_meanwhile(db, *args, **kwargs):
+        # Another lane's gate looks while this latch is being written (not yet committed).
+        with c.store.db() as other:
+            seen.append(c.service.payment_authority._pending_latch(other, root, [args[3]]))
+        return record(db, *args, **kwargs)
+    monkeypatch.setattr(owner_roots, 'record_trip', concurrent_dispatch_meanwhile)
+    assert gate(c, run) is None
+    assert seen == [owner_roots.LOSS_CAP_DAY]
+    assert [trip['cap'] for trip in trips(c)] == [owner_roots.LOSS_CAP_DAY]
+    assert not c.service.__dict__['_cap_trips_pending']
+
+
 def test_a_failed_latch_write_keeps_every_unwritten_latch(case, monkeypatch):
     """Codex P1 on #1845: a write failure requeues the failed latch and every one after it."""
     c = case

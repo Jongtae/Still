@@ -207,40 +207,51 @@ class PaymentAuthority:
 
     def flush_cap_trips(self):
         """Write the pending reached-cap latches; tell the owner once for each newly written one."""
-        from . import entrusted_lines as el
         from . import owner_roots
         service=self.service
         lock=_CAP_TRIPS_LOCK
+        # A trip stays in the shared pending list, where ``_pending_latch`` sees it, until its write has committed
+        # (or found it already written): an in-flight latch is never invisible to a concurrent dispatch (Codex P1
+        # on #1845).  On a failure this and every later trip simply stay for the next flush.
         with lock:
-            pending,service.__dict__['_cap_trips_pending']=service.__dict__.get('_cap_trips_pending') or [],[]
-        for index,trip in enumerate(pending):
+            pending=list(service.__dict__.get('_cap_trips_pending') or [])
+
+        def written(trip):
+            with lock:
+                kept=service.__dict__.get('_cap_trips_pending') or []
+                service.__dict__['_cap_trips_pending']=[item for item in kept if item is not trip]
+        for trip in pending:
             try:
                 with service.store.db() as db:
                     db.execute('BEGIN IMMEDIATE')
                     now=service.preparations.clock()
-                    if not owner_roots.record_trip(db,now,trip['root'],trip['code'],trip['window'],trip['line'],
-                                                   trip['loss'],trip['limit']):
-                        continue
-                    brief=service.lines.readable(trip['line'],db)
-                    line=service._redact_known_secrets(el.line_name(brief)) if brief else trip['line']
-                    if trip['code']==owner_roots.LOSS_UNKNOWN:
-                        text=msg('owner_roots.cap_notice_unknown',line=line)
-                    else:
-                        text=msg('owner_roots.cap_notice_reached',line=line,limit=trip['limit'],loss=trip['loss'],
-                                 which=msg('owner_roots.cap_which_'+trip['code']))
-                    notice=f"cap:{trip['root']}:{trip['code']}:{trip['window']}"
-                    db.execute('INSERT INTO messages(role,content,channel,created,job_id) VALUES (?,?,?,?,?)',
-                               ('assistant',text,prep.CHANNEL_WEB,now,notice))
-                    row=db.execute('SELECT * FROM preparations WHERE id=?',(trip['row'],)).fetchone() if trip['row'] else None
-                    if row is not None:
-                        service.preparations._queue_status_notice(db,row,notice,prep.LOSS_CAP_NOTICE_KIND,now)
-                    LOG.info('delegation cap refused root=%s cap=%s window=%s',trip['root'],trip['code'],trip['window'])
+                    if owner_roots.record_trip(db,now,trip['root'],trip['code'],trip['window'],trip['line'],
+                                               trip['loss'],trip['limit']):
+                        self._tell_cap_trip(db,trip,now)
+                written(trip)
             except Exception as exc:  # noqa: BLE001 - the refusal stands; the latch and its notice are retried later
                 LOG.warning('delegation cap notice not recorded root=%s kind=%s',trip['root'],type(exc).__name__)
-                with lock:
-                    # This trip and every one not yet written go back, ahead of any noted since (Codex P1 on #1845).
-                    service.__dict__['_cap_trips_pending']=[*pending[index:],*(service.__dict__.get('_cap_trips_pending') or [])]
                 return
+
+    def _tell_cap_trip(self, db, trip, now):
+        """The one owner notice of a newly written latch, in the latch's own transaction."""
+        from . import entrusted_lines as el
+        from . import owner_roots
+        service=self.service
+        brief=service.lines.readable(trip['line'],db)
+        line=service._redact_known_secrets(el.line_name(brief)) if brief else trip['line']
+        if trip['code']==owner_roots.LOSS_UNKNOWN:
+            text=msg('owner_roots.cap_notice_unknown',line=line)
+        else:
+            text=msg('owner_roots.cap_notice_reached',line=line,limit=trip['limit'],loss=trip['loss'],
+                     which=msg('owner_roots.cap_which_'+trip['code']))
+        notice=f"cap:{trip['root']}:{trip['code']}:{trip['window']}"
+        db.execute('INSERT INTO messages(role,content,channel,created,job_id) VALUES (?,?,?,?,?)',
+                   ('assistant',text,prep.CHANNEL_WEB,now,notice))
+        row=db.execute('SELECT * FROM preparations WHERE id=?',(trip['row'],)).fetchone() if trip['row'] else None
+        if row is not None:
+            service.preparations._queue_status_notice(db,row,notice,prep.LOSS_CAP_NOTICE_KIND,now)
+        LOG.info('delegation cap refused root=%s cap=%s window=%s',trip['root'],trip['code'],trip['window'])
 
     def effect_root(self, job, binding, *, capability=None, amount=None, db=None):
         """#1793: the authority one effect acts under, as its claim records it (design §1, "every claim records its root").
