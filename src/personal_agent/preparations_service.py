@@ -125,6 +125,8 @@ BUNDLE_CHARS = el.BUNDLE_CHARS
 
 #: #1270 review: the states whose row the scheduler still runs (a run's own row is running).
 LIVE_SCHEDULE_STATES=(prep.STATE_RUNNING,prep.STATE_SCHEDULED)
+#: ``_record_line_read``: take the day-rule mark at the moment of recording.
+CURRENT_MARK=object()
 
 class PreparationsService:
     """Preparation operations over one owning service's existing state."""
@@ -3819,8 +3821,10 @@ class PreparationsService:
                     raise el.LineRefusal('line_invalid_rule_scope',fields=('rule_scope','action'))
                 if action=='list':return self.lines_listing()
                 if action=='read':
+                    # The mark is taken before the brief text is built (Codex P1 on #1823).
+                    mark=service.lines.day_rule_mark(args['line']) if isinstance(args.get('line'),str) and args['line'] else None
                     result=self.line_read(args.get('line'))
-                    self._record_line_read(job['id'],result,held=True)
+                    self._record_line_read(job['id'],result,held=True,day_rule=mark)
                     return result
                 if action in ('decide','settle','learn','read_back'):
                     line=args.get('line')
@@ -4018,8 +4022,20 @@ class PreparationsService:
         source=service.owner_steer_words(job)[-1][0] if authority=='steer' else job['id']
         rule_entry={'text':rule,'from':source,'at':now}
         if scope=='today':
+            # A today-only rule changes what the line may do now, exactly as a standing rule does: a check's
+            # planned calls made under the earlier rules are withdrawn with it, so no order planned before the
+            # owner's new limit or condition is sent after it (one transaction, as for a standing change).
+            added={}
+            def withdraw(db):
+                checks.clear_line_plans(service.store,db,line_id)
+                # The mark as of this write, whose result lists every day rule up to it.
+                added['mark']=service.lines.day_rule_mark(line_id,db=db)
             brief,today_rules=service.lines.add_day_rule(line_id,job['id'],expected,day,
-                                                         [{'text':text,'from':source,'at':now} for text in today_rules])
+                                                         [{'text':text,'from':source,'at':now} for text in today_rules],
+                                                         on_added=withdraw)
+            if 'mark' in added and authority!='owner' and (self.line_version_read(job['id']) or (None,))[0]==line_id:
+                # As for a standing change: the run's own write is not a change made during it (``line_note``).
+                self._record_line_read(job['id'],brief,day_rule=added['mark'])
             return {**el.public_brief(brief,day=day),'today_rules':today_rules,'day':day,'restated':False,'money_rules':money,
                     'next_step':msg('lines.today_rule_saved',date=day)}
         def update(brief):
@@ -4061,7 +4077,9 @@ class PreparationsService:
         changed=after['version']!=before['version']
         if authority!='owner' and changed and (self.line_version_read(job['id']) or (None,))[0]==line_id:
             # The run's own write is not a change made during the run for its next step (``line_note``).
-            self._record_line_read(job['id'],after)
+            # Its result shows no day rules, so the day-rule mark stays the one the run had seen (Codex P1 on #1823).
+            seen=(self._line_read(job['id']) or {}).get('day_rule')
+            self._record_line_read(job['id'],after,day_rule=seen if isinstance(seen,int) else None)
         # #1227: any change to the rules is told (a dropped rule too), once per owner Work.
         restated=changed and [item['text'] for item in before['rules']]!=[item['text'] for item in after['rules']]
         untold=self.line_rule_notice(job,line_id,after['version']) if restated else ''
@@ -4249,7 +4267,8 @@ class PreparationsService:
     def record_line_judgment_reads(self, work_id, text):
         """Record only briefs retained in the bounded block, after its call went out."""
         for brief in json.loads(text or '{}').get('lines',[]):
-            self._record_line_read(work_id,brief,once=True)
+            # The block was built earlier with no mark: any day rule counts as unread (Codex P1 on #1823).
+            self._record_line_read(work_id,brief,once=True,day_rule=None)
 
     def record_plan_line_reads(self, work_id, rows, request):
         """A prepared history is not a read until a worker receives that exact block."""
@@ -4261,7 +4280,15 @@ class PreparationsService:
         except Exception as exc:  # noqa: BLE001 - the audit record must not fail or mask the run's own outcome
             LOG.warning('line read record failed work=%s kind=%s',work_id,type(exc).__name__)
 
-    def _record_line_read(self, work_id, brief, *, once=False, held=False):
+    def _record_line_read(self, work_id, brief, *, once=False, held=False, day_rule=CURRENT_MARK):
+        """Record that ``work_id`` was given ``brief``.
+
+        ``day_rule`` is the day-rule mark (``EntrustedLines.day_rule_mark``) taken no later than the day rules in
+        the text the Work was given; ``line_note`` compares it, since a day rule writes no version.  The default
+        takes it now, which is right only when the text is built after this call; a caller whose text was
+        built earlier passes the mark it took before building it, or None when it has none (then any day rule
+        counts as unread, so the next step is told the current brief: an extra note, never a missed rule).
+        """
         with self.service.store.db() as db:
             db.execute('BEGIN IMMEDIATE')
             self.service.store.require_read_checkpoint_writer(db)
@@ -4269,9 +4296,12 @@ class PreparationsService:
                     "SELECT 1 FROM tool_events WHERE job_id=? AND tool=? AND "
                     "COALESCE(json_extract(detail,'$.evidence.line_id'),json_extract(detail,'$.line_id'))=? LIMIT 1",
                     (work_id,el.READ_EVENT,brief['line_id'])).fetchone():return
+            mark=self.service.lines.day_rule_mark(brief['line_id'],db=db) if day_rule is CURRENT_MARK else day_rule
             db.execute('INSERT INTO tool_events(job_id,tool,status,detail,created) VALUES (?,?,?,?,?)',
                        # #802: as Evidence, so the information-use audit lists the line the run was given.
-                       (work_id,el.READ_EVENT,'succeeded',json.dumps({'evidence':{'line_id':brief['line_id'],'version':brief['version'],**({'held':True} if held else {})}}),
+                       (work_id,el.READ_EVENT,'succeeded',json.dumps({'evidence':{'line_id':brief['line_id'],'version':brief['version'],
+                                                                                 **({'day_rule':mark} if isinstance(mark,int) and mark else {}),
+                                                                                 **({'held':True} if held else {})}}),
                         self.service.preparations.clock()))
 
     def held_line(self, work_id):
@@ -4290,28 +4320,38 @@ class PreparationsService:
                 if brief and brief['state']==el.STATE_ACTIVE:return read['line_id']
         return None
 
-    def line_version_read(self, work_id):
-        """The newest brief version this Work recorded reading, as ``(line_id, version)``, or None."""
+    def _line_read(self, work_id):
+        """The newest line read this Work recorded, as its Evidence fields, or None."""
         with self.service.store.db() as db:
             row=db.execute('SELECT detail FROM tool_events WHERE job_id=? AND tool=? ORDER BY id DESC LIMIT 1',
                            (work_id,el.READ_EVENT)).fetchone()
         if row is None:return None
         detail=json.loads(row['detail'])
         # A read recorded before #802 kept its fields at the top level.
-        read=detail.get('evidence') if isinstance(detail.get('evidence'),dict) else detail
-        return read.get('line_id'),read.get('version')
+        return detail.get('evidence') if isinstance(detail.get('evidence'),dict) else detail
+
+    def line_version_read(self, work_id):
+        """The newest brief version this Work recorded reading, as ``(line_id, version)``, or None."""
+        read=self._line_read(work_id)
+        return (read.get('line_id'),read.get('version')) if read is not None else None
 
     def line_note(self, job):
         """A changed brief for a running line's next step, once per change, or None.
 
+        A change is a new brief version or a day rule recorded after the read: a today-only rule (a limit
+        or condition for today) writes no version, and a run in flight must still act under it.
         A stop needs no note: the run's own stop check ends it (``run_refusal``).
         """
         service=self.service
         try:
-            read=self.line_version_read(job['id'])
-            if not read:return None
-            brief=service.lines.current(read[0])
-            if brief is None or brief['state']!=el.STATE_ACTIVE or brief['version']==read[1]:return None
+            read=self._line_read(job['id'])
+            if not read or not read.get('line_id'):return None
+            brief=service.lines.current(read['line_id'])
+            if brief is None or brief['state']!=el.STATE_ACTIVE:return None
+            # A read without a mark saw no day rule (none existed, or it was recorded before the mark).
+            day_rule=read.get('day_rule') if isinstance(read.get('day_rule'),int) else 0
+            if brief['version']==read.get('version') and service.lines.day_rule_mark(brief['line_id'])<=day_rule:
+                return None
             self._record_line_read(job['id'],brief)
             return msg('lines.changed_during_run')+'\n'+self.current_line_text(brief)
         except Exception:
