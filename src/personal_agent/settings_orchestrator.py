@@ -539,10 +539,17 @@ class SettingsOrchestrator:
         except (ValueError, OverflowError, OSError):
             end = str(scope['ends_at'])
         amount = scope['amount_limit']
-        return msg('owner_roots.standing_scope', effects=', '.join(scope['effects']),
+        text = msg('owner_roots.standing_scope', effects=', '.join(scope['effects']),
                    capabilities=', '.join(scope['capabilities'] or ()) or msg('owner_roots.standing_any'),
                    amount=amount if amount is not None else msg('owner_roots.standing_any'),
                    end=end, note=scope.get('note') or msg('label.none'))
+        if scope.get('line_id'):
+            # #1832: the line whose ledger measures the loss caps, and the caps the owner sets.
+            def cap(key):
+                return scope.get(key) if scope.get(key) is not None else msg('owner_roots.standing_any')
+            text += ' · ' + msg('owner_roots.standing_scope_line', line=scope['line_id'], day=cap('day_loss_limit'),
+                                cumulative=cap('cumulative_loss_limit'))
+        return text
 
     def _standing_value(self, setting, value, row):
         from . import owner_roots
@@ -1411,6 +1418,11 @@ class SettingsOrchestrator:
                     lines.append(msg('settings_orchestrator.api_ledger_read', read=f"GET {read['host']}{read['path']}",
                                      params=', '.join(f'{key}={value}' for key, value in read['params'].items()) or '-',
                                      values=', '.join(f'{key} {path}' for key, path in read['values'].items())))
+                for order in data.get('order_fields') or ():
+                    # #1832: the owner reviews where an order's price and quantity are read from.
+                    lines.append(msg('settings_orchestrator.api_order_fields',
+                                     request=f"{order['method']} {order['host']}{order['path']}",
+                                     price=order['price'], quantity=order['quantity']))
                 lines.append(msg('settings_orchestrator.api_money' if data['money'] else 'settings_orchestrator.api_no_money'))
                 summary = '\n'.join(lines)
             else:

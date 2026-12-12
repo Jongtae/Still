@@ -5569,10 +5569,14 @@ class AgentService:
                     raise owner_roots.RootRefusal('standing_changed')
                 if body.get('revoke') is not None:
                     owner_roots.revoke_standing(db,now,body['revoke'])
-                elif body.get('narrow') is not None:
-                    owner_roots.narrow_standing(db,now,body['narrow'],body)
                 else:
-                    owner_roots.set_standing(db,now,body)
+                    # #1832: a delegation bound to a line names a line the owner has (its ledger measures the caps).
+                    if isinstance(body.get('line_id'),str) and self.lines.readable(body['line_id'],db) is None:
+                        raise owner_roots.RootRefusal('standing_line')
+                    if body.get('narrow') is not None:
+                        owner_roots.narrow_standing(db,now,body['narrow'],body)
+                    else:
+                        owner_roots.set_standing(db,now,body)
         except owner_roots.RootRefusal as exc:
             raise ValueError(msg('owner_roots.refused',code=exc.code)) from None
         return self.standing_delegations()
@@ -5647,6 +5651,7 @@ class AgentService:
             def payment_autonomy_notice(self,ticket):return service._deliver_payment_autonomy_notice(job,ticket)
             # #1793: the authority an effect acts under, recorded on its claim and checked for a linked compensation.
             def effect_root(self,binding,**kwargs):return service.payment_authority.effect_root(job,binding,**kwargs)
+            def flush_cap_trips(self):return service.payment_authority.flush_cap_trips()  # #1832
             def payment_autonomy_release(self,authorization):return service._release_payment_autonomy(job,authorization)
             def api_effect_current(self):return not service.work_stopped(job['id'])
             # #709: a login page during this Work asks the owner in-flow.

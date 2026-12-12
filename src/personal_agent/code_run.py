@@ -1402,8 +1402,11 @@ class CodeRunner:
                 lines.append(self._exact_request_label(method, host, path, query, body))
             label = '\n\n'.join(lines)
             mode = getattr(self.approvals, 'payment_autonomy', None)
-            from .owner_roots import action_amount
-            scope = {'capability': check_request[0], 'amount': action_amount(body)}
+            from .api_requests import order_amount
+            # #1832: an owner-reviewed order map of the one set this request goes through computes its amount
+            # from the sent body; two sets on one host, or a body off the map, leave it uncomputed (fail closed).
+            scope = {'capability': check_request[0],
+                     'amount': order_amount([owner[1] for owner in owners], method, host, path, body)}
             if callable(getattr(self.approvals, 'api_effect_evidence', None)):
                 scope['check_request'] = check_request
             try:

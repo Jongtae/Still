@@ -122,6 +122,34 @@ class LedgerRead(BaseModel):
                                   'the records its path reaches')
 
 
+MAX_ORDER_FIELDS = 8
+ORDER_METHODS = ('POST', 'PUT', 'PATCH', 'DELETE')
+
+
+def _concrete_path(value):
+    """A JSONPath that reaches one member: ``$``, ``.name`` and ``[n]`` only, never ``[*]``."""
+    value = _json_path(value)
+    if isinstance(value, str) and (api_requests.WILDCARD in api_requests.parse_path(value) or value == '$'):
+        raise ValueError(f'가격·수량 경로는 값 하나를 가리켜야 합니다([*] 없이): {value[:60]}')
+    return value
+
+
+class OrderFields(BaseModel):
+    """#1832 (D3 B): which sent fields of one state-changing request are its price and its quantity.
+
+    Owner-reviewed data in the connection settings: Still computes one order's amount as price × quantity from
+    exactly the body it sends, before sending, and checks it against a standing delegation's amount limit.  A body
+    that does not carry each field as exactly one number is not computed (the order is not covered by a limit).
+    """
+    model_config = ConfigDict(strict=True, extra='forbid')
+
+    method: Literal[ORDER_METHODS]
+    host: str = Field(pattern=HOST_PATTERN, max_length=259)
+    path: str = Field(pattern=LEDGER_PATH, description='exact path, no query')
+    price: Annotated[str, BeforeValidator(_concrete_path)] = Field(description='JSONPath of the unit price')
+    quantity: Annotated[str, BeforeValidator(_concrete_path)] = Field(description='JSONPath of the quantity')
+
+
 class CodeValues(BaseModel):
     """The values and reviewed reads of a code-run secret set, checked against the set's hosts."""
     model_config = ConfigDict(strict=True, extra='ignore')
@@ -144,13 +172,20 @@ class CodeValues(BaseModel):
         description="balance reads an entrusted line's ledger takes its figures from (#1831): Still sends its own "
                     "copy of a line run's matching GET and reads the figures from the service's answer; each figure "
                     'in one read only; the owner reviews them on confirmation')
+    order_fields: list[OrderFields] = Field(
+        default_factory=list, max_length=MAX_ORDER_FIELDS,
+        description="where an order's price and quantity are in the JSON body sent; Still checks price x quantity "
+                    "against a standing delegation's amount limit; the owner reviews them")
 
     @model_serializer(mode='wrap')
     def _without_empty_ledger(self, handler):
-        # #1831: a set without ledger reads keeps its earlier canonical form (and draft digest).
+        # #1831: a set without ledger reads keeps its earlier canonical form (and draft digest); #1832 the same
+        # for order fields.
         data = handler(self)
-        if isinstance(data, dict) and not data.get('ledger_reads'):
-            data.pop('ledger_reads', None)
+        if isinstance(data, dict):
+            for key in ('ledger_reads', 'order_fields'):
+                if not data.get(key):
+                    data.pop(key, None)
         return data
 
     def _checked(self, hosts):
@@ -175,6 +210,15 @@ class CodeValues(BaseModel):
             for key, value in read.params.items():
                 if '{{' in value and getattr(self, 'name', None) and value not in envs:
                     raise ValueError(f'ledger_reads[{index}].params.{key}: {{{{ENV}}}}는 이 묶음의 in_code 값 이름이어야 합니다.')
+        seen = set()
+        for index, order in enumerate(self.order_fields):
+            if order.host not in hosts:
+                raise ValueError(f'order_fields[{index}]: 호스트 {order.host}가 이 묶음의 hosts에 없습니다.')
+            if (order.method, order.host, order.path) in seen:
+                raise ValueError(f'order_fields[{index}]: 같은 요청에 가격·수량 위치를 두 번 둘 수 없습니다.')
+            if order.price == order.quantity:
+                raise ValueError(f'order_fields[{index}]: 가격과 수량은 서로 다른 필드여야 합니다.')
+            seen.add((order.method, order.host, order.path))
         return self
 
     @model_validator(mode='after')

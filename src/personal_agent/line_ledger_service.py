@@ -64,6 +64,21 @@ class LedgerService:
         ledger = self.settle(line_id)
         return ledger.losses(line_id, self.cut(line_id), since=since)
 
+    def losses_in(self, line_id, db):
+        """#1832: ``(losses, day_window)`` measured on ``db`` (a dispatch's transaction), without settling.
+
+        Settling writes rows in a transaction of its own, so it is left to the next ledger read; the losses read
+        the recorded reads directly.  A store whose ledger was never created has no source: every cap is unknown.
+        """
+        cut = self.cut(line_id)
+        clock = self.service.preparations.clock
+        window = ll.cut_at_or_before(clock(), cut)
+        if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='line_ledger_reads'").fetchone() is None:
+            return {}, window
+        status = self.ps.terms_service.status(line_id, db)
+        since = ((status and status.get('running')) or {}).get('confirmed_at')
+        return ll.LineLedger(self.service.store, clock, ensure=False).losses(line_id, cut, since=since, db=db), window
+
     # -- what runs and reads are told ------------------------------------------------------------------------
 
     def text(self, line_id, *, review=False):

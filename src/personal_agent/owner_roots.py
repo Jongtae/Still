@@ -40,20 +40,41 @@ COMPENSATION_OUTSIDE_ROOT = 'compensation_outside_root'
 #: The reason ``compensation_refusal`` gives when the run's own root covers the call but the original was not
 #: placed under it (design §2 rule 6): the call may go unlinked, judged as an order under the run's root.
 OTHER_ROOT = 'other_root'
+#: #1832 (D3 A): the loss caps a standing delegation may carry, measured from its linked line's ledger.
+LOSS_CAPS = ('day_loss_limit', 'cumulative_loss_limit')
+LINE_ID_MAX_CHARS = 64
+#: Why a delegation bound to a line does not cover a new state-changing action now (``bounds_refusal``).
+LOSS_CAP_DAY, LOSS_CAP_CUMULATIVE = 'loss_cap_day', 'loss_cap_cumulative'
+LOSS_UNKNOWN, LINE_NOT_ACTIVE = 'loss_unknown', 'line_not_active'
+#: The window a cumulative cap's trip is kept for: it holds until the owner sets a new delegation.
+CUMULATIVE_WINDOW = 'cumulative'
 
 TABLE_SQL = '''
 CREATE TABLE IF NOT EXISTS owner_roots(id TEXT PRIMARY KEY, kind TEXT NOT NULL, via TEXT NOT NULL,
     source_work TEXT, source_row TEXT, effects TEXT, capabilities TEXT, amount_limit REAL, ends_at REAL,
-    revoked_at REAL, revoked_reason TEXT, note TEXT, created_at REAL NOT NULL, replaces TEXT);
+    revoked_at REAL, revoked_reason TEXT, note TEXT, created_at REAL NOT NULL, replaces TEXT, line_id TEXT,
+    day_loss_limit REAL, cumulative_loss_limit REAL);
 CREATE INDEX IF NOT EXISTS owner_roots_source_row ON owner_roots(source_row);
 CREATE INDEX IF NOT EXISTS owner_roots_kind ON owner_roots(kind, revoked_at);
+'''
+#: #1832: one row per delegation, cap and window the cap was reached in (or the loss was unknown in).  A reached
+#: cap is a latch, the kill switch of broker pre-trade controls: it holds for the rest of its window (the day, or
+#: for a cumulative cap until the owner sets a new delegation) even if the measured loss recovers, across restarts.
+#: The row is also the "told once" record: the owner is told when it is first written.
+TRIPS_SQL = '''
+CREATE TABLE IF NOT EXISTS owner_root_cap_trips(root_id TEXT NOT NULL, cap TEXT NOT NULL, win TEXT NOT NULL,
+    line_id TEXT, loss TEXT, cap_limit REAL, created_at REAL NOT NULL, PRIMARY KEY(root_id, cap, win));
 '''
 
 
 def migrate(db):
     """Add the columns a store created before them lacks."""
-    if 'replaces' not in {row[1] for row in db.execute('PRAGMA table_info(owner_roots)')}:
-        db.execute('ALTER TABLE owner_roots ADD COLUMN replaces TEXT')
+    present = {row[1] for row in db.execute('PRAGMA table_info(owner_roots)')}
+    for column, kind in (('replaces', 'TEXT'), ('line_id', 'TEXT'), ('day_loss_limit', 'REAL'),
+                         ('cumulative_loss_limit', 'REAL')):
+        if column not in present:
+            db.execute(f'ALTER TABLE owner_roots ADD COLUMN {column} {kind}')
+    db.executescript(TRIPS_SQL)
 
 
 class RootRefusal(ValueError):
@@ -228,6 +249,76 @@ def compensation_refusal(root, placed, now, kind, capability=None, amount=None):
     return None if same_root(root.get('id'), placed) else OTHER_ROOT
 
 
+def bounded(root):
+    """#1832: whether ``root`` is bound to a line (the line's stop and its loss caps apply to it)."""
+    return bool(root) and root.get('line_id') is not None
+
+
+def capped(root):
+    return bool(root) and any(root.get(key) is not None for key in LOSS_CAPS)
+
+
+def loss_refusal(root, losses):
+    """#1832 (D3 A): ``(code, loss)``: why ``root``'s loss caps refuse a new state-changing action, or ``(None, None)``.
+
+    ``losses`` is ``LedgerService.losses_in`` for the root's line (``{source: {'day', 'cumulative'}}``), or None
+    when it could not be read.  Fail closed: a cap whose loss the ledger cannot measure (no source, or no value
+    the destination reported in the window) refuses.  Losses of several sources add up; a gain in one never
+    offsets a loss in another.  Nothing the AI declares and no terms target enters here, so neither can raise a
+    cap.  ``loss`` is the measured loss (a ``Decimal``) or None.
+    """
+    found = reached_caps(root, losses)
+    return found[0][:2] if found else (None, None)
+
+
+def reached_caps(root, losses):
+    """#1832: every cap of ``root`` that refuses now, as ``(code, loss, limit)``: reached caps, and ``LOSS_UNKNOWN``
+    for a cap whose loss cannot be measured.  Each cap is judged on its own, so a reached cumulative cap is found
+    (and latched) even while the day cap is also reached or unmeasurable (Codex P1 on #1845)."""
+    from decimal import Decimal
+    found = []
+    for key, measure, code in (('day_loss_limit', 'day', LOSS_CAP_DAY),
+                               ('cumulative_loss_limit', 'cumulative', LOSS_CAP_CUMULATIVE)):
+        cap = root.get(key)
+        if cap is None:
+            continue
+        # Source losses are never negative and a gain never offsets one, so the known sources' subtotal alone
+        # can show a breach; an unmeasurable source refuses only when that subtotal does not (Codex P1 on #1845).
+        known = [item[measure]['loss'] for item in (losses or {}).values()
+                 if not item[measure]['unknown'] and item[measure]['loss'] is not None]
+        loss = sum(known, Decimal(0))
+        if known and loss >= Decimal(str(cap)):
+            found.append((code, loss, cap))
+        elif not losses or len(known) < len(losses):
+            found.append((LOSS_UNKNOWN, None, cap))
+    # A reached cap is the reason given first; an unmeasurable one only when nothing is reached.
+    return sorted(found, key=lambda item: item[0] == LOSS_UNKNOWN)
+
+
+def lineage(db, root_id):
+    """``root_id`` and every root it replaced (a narrowing keeps its predecessor's reached caps)."""
+    return [row[0] for row in db.execute(
+        'WITH RECURSIVE lineage(id) AS (SELECT ? UNION SELECT r.replaces FROM owner_roots r JOIN lineage l '
+        'ON r.id=l.id WHERE r.replaces IS NOT NULL) SELECT id FROM lineage', (root_id,))]
+
+
+def tripped(db, root_id, windows):
+    """#1832: the reached cap whose latch holds for ``root_id`` (or a root it replaced) in ``windows``, or None."""
+    ids = lineage(db, root_id)
+    found = db.execute(
+        f"SELECT cap FROM owner_root_cap_trips WHERE root_id IN ({','.join('?' * len(ids))}) AND cap IN (?,?) "
+        f"AND win IN ({','.join('?' * len(windows))}) ORDER BY created_at LIMIT 1",
+        (*ids, LOSS_CAP_DAY, LOSS_CAP_CUMULATIVE, *windows)).fetchone()
+    return found[0] if found else None
+
+
+def record_trip(db, now, root_id, cap, window, line_id, loss, limit):
+    """Record one reached cap (or unknown loss) once; True when this call wrote it (the owner is told then)."""
+    return db.execute('INSERT OR IGNORE INTO owner_root_cap_trips(root_id,cap,win,line_id,loss,cap_limit,created_at) '
+                      'VALUES (?,?,?,?,?,?,?)', (root_id, cap, window, line_id,
+                                                 str(loss) if loss is not None else None, limit, now)).rowcount == 1
+
+
 def _insert(db, now, **fields):
     root = {'id': uuid.uuid4().hex[:16], 'created_at': now, **fields}
     for key in ('effects', 'capabilities'):
@@ -305,8 +396,23 @@ def validated_scope(body):
     note = body.get('note')
     if note is not None and (not isinstance(note, str) or len(note) > NOTE_MAX_CHARS):
         raise RootRefusal('standing_note')
+    # #1832 (D3 A): a delegation may name the line whose ledger measures its loss caps.  A cap is a positive
+    # amount in the destination's reported value; a cap with no line could never be measured, so it is refused.
+    line_id = body.get('line_id')
+    if line_id is not None and (not isinstance(line_id, str) or not line_id.strip()
+                                or len(line_id) > LINE_ID_MAX_CHARS or line_id != line_id.strip()):
+        raise RootRefusal('standing_line')
+    caps = {}
+    for key in LOSS_CAPS:
+        value = body.get(key)
+        if value is not None and (not checkable_amount(value) or value <= 0):
+            raise RootRefusal('standing_loss_limit')
+        caps[key] = float(value) if value is not None else None
+    if line_id is None and any(value is not None for value in caps.values()):
+        raise RootRefusal('standing_loss_line')
     return {'effects': sorted(set(effects)), 'capabilities': capabilities,
-            'amount_limit': float(amount) if amount is not None else None, 'ends_at': float(ends_at), 'note': note}
+            'amount_limit': float(amount) if amount is not None else None, 'ends_at': float(ends_at), 'note': note,
+            'line_id': line_id, **caps}
 
 
 def set_standing(db, now, body):
@@ -337,9 +443,13 @@ def narrower_scope(root, now, body):
     for key in ('effects', 'capabilities'):
         if root[key] is not None and (scope[key] is None or not set(scope[key]) <= set(root[key])):
             raise RootRefusal('standing_widen')
-    for key in ('amount_limit', 'ends_at'):
-        if root[key] is not None and (scope[key] is None or scope[key] > root[key]):
+    for key in ('amount_limit', 'ends_at', *LOSS_CAPS):
+        if root.get(key) is not None and (scope[key] is None or scope[key] > root[key]):
             raise RootRefusal('standing_widen')
+    # #1832: the line a delegation's caps are measured from never changes (another line's ledger could show less
+    # loss); a delegation with no line may gain one, which only adds refusals.
+    if root.get('line_id') is not None and scope['line_id'] != root['line_id']:
+        raise RootRefusal('standing_widen')
     if scope['ends_at'] <= now:
         raise RootRefusal('standing_end')
     return scope

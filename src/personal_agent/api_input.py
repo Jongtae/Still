@@ -177,7 +177,8 @@ def reads_update(service, draft):
     original Work continues as after an input page.
 
     #1831: the set's ledger reads (``ledger_reads``) are reviewed the same way: a draft that changes only
-    them, or them and the reads, is applied in place on the owner's confirmation.
+    them, or them and the reads, is applied in place on the owner's confirmation.  #1832: so is the set's order
+    map (``order_fields``, where an order's price and quantity are in the body sent).
     """
     data = json.loads(draft['after'])
     if not code_draft(data):
@@ -187,8 +188,8 @@ def reads_update(service, draft):
     if (not isinstance(slot, dict) or slot.get('kind') != api_requests.CODE_KIND
             or sorted(slot['hosts']) != sorted(data['hosts']) or bool(slot.get('money')) != bool(data['money'])
             or [(item['name'], item['use']) for item in slot['fields']] != [(item['name'], item['use']) for item in data['fields']]
-            or (sorted(slot['reads']), slot.get('ledger_reads') or [])
-            == (sorted(data['reads']), data.get('ledger_reads') or [])):
+            or (sorted(slot['reads']), slot.get('ledger_reads') or [], slot.get('order_fields') or [])
+            == (sorted(data['reads']), data.get('ledger_reads') or [], data.get('order_fields') or [])):
         return False
     orchestrator = service.settings_orchestrator
     # #1831: the stored values are sealed to the set's exact metadata (``fingerprint``), reads included, so the
@@ -212,7 +213,8 @@ def reads_update(service, draft):
         api_requests.save_slot(service.store, data['name'], data['hosts'], values, note=data['note'],
                                money=data['money'], encrypted=True, _publish=publish, _expected=row,
                                code={'fields': data['fields'], 'reads': data['reads'],
-                                     'ledger_reads': data.get('ledger_reads') or []})
+                                     'ledger_reads': data.get('ledger_reads') or [],
+                                     'order_fields': data.get('order_fields') or []})
     except ApiError as exc:
         if exc.code == 'api_slot_changed':
             raise ValueError(msg('api_input.connection_changed')) from None
@@ -423,7 +425,8 @@ def submit(service, session, body):
                 values.update({name: stored[name] for name in kept})
             api_requests.save_slot(service.store, data['name'], data['hosts'], values,
                 note=data['note'], money=data['money'], encrypted=True, _publish=publish, _expected=expected,
-                code={'fields': data['fields'], 'reads': data['reads'], 'ledger_reads': data.get('ledger_reads') or []})
+                code={'fields': data['fields'], 'reads': data['reads'], 'ledger_reads': data.get('ledger_reads') or [],
+                      'order_fields': data.get('order_fields') or []})
             response = msg('api_input.values_saved')
         else:
             api_requests.save_slot(service.store, data['name'], data['hosts'], body if data.get('oauth') else body['secret'],

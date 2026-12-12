@@ -1163,7 +1163,7 @@ class PreparationsService:
                              (notification['fingerprint'],)).fetchone()
             if not row or service.preparations.notice_channel(row, db) != notification['surface']:
                 return None
-            if kind == prep.CHECK_DISPATCH_NOTICE_KIND:
+            if kind in (prep.CHECK_DISPATCH_NOTICE_KIND, prep.LOSS_CAP_NOTICE_KIND):
                 record = db.execute('SELECT content FROM messages WHERE job_id=?', (notification['job_id'],)).fetchone()
                 return record['content'] if record else None
             if row['state'] == prep.STATE_CANCELLED:

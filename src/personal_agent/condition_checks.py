@@ -386,9 +386,15 @@ class CheckApprovals:
                 evidence['logical_action_digest'] = keyed_step_binding(self.service.store, binding)['digest']
         # A state change needs the row's root to stand now (revoked or ended roots change nothing), not merely a
         # root id on the row (slice-1 review on #1717).
-        if effect == 'mutate' and (self.service.row_root(current, db=db) is None
-                                   or not self.service.payment_autonomy_settings(db=db)['enabled']):
-            raise ApiError(msg('payment_autonomy.changed'), 'payment_autonomy_changed', ran=False)
+        if effect == 'mutate':
+            root = self.service.row_root(current, db=db)
+            if root is None or not self.service.payment_autonomy_settings(db=db)['enabled']:
+                raise ApiError(msg('payment_autonomy.changed'), 'payment_autonomy_changed', ran=False)
+            # #1832: a root bound to a line stops with the line and at its loss caps, on this path too.
+            authority = self.service.payment_authority
+            code = authority.bounds_refusal(root, current, db)
+            if code:
+                raise ApiError(authority.refusal_text(code), 'payment_autonomy_changed', ran=False)
         return evidence
 
     def unattended(self):
@@ -406,9 +412,21 @@ class CheckApprovals:
                 # The planned call's connection names the account; the amount stays the sent body's (#1709):
                 # the plan is the AI's own text and never vouches for an amount.
                 capability = action['connection']
-            return self.service._authorize_payment_autonomy(self.job, binding, description, ticket=ticket,
-                                                            dispatch=dispatch, db=connection, status_notice=False,
-                                                            capability=capability, amount=amount)
+            result = self.service._authorize_payment_autonomy(self.job, binding, description, ticket=ticket,
+                                                              dispatch=dispatch, db=connection, status_notice=False,
+                                                              capability=capability, amount=amount)
+            if result is None and ticket is None and binding is not None:
+                # #1832: a delegation bound to a line refused (its stop, a reached or unmeasurable loss cap): the
+                # check's result says why rather than the generic unattended refusal.
+                authority = self.service.payment_authority
+                reason = authority.bound_refusal(self.job, binding, capability=capability, amount=amount, db=connection)
+                if reason:
+                    raise ApiError(authority.refusal_text(reason), 'payment_autonomy_changed', ran=False)
+            return result
+
+    def flush_cap_trips(self):
+        # #1832: a cap reached inside the reservation's transaction is latched once it ended.
+        return self.service.payment_authority.flush_cap_trips()
 
     def payment_autonomy_notice(self, ticket):
         # Authorizing a request precedes dispatch. Checks use the preparation's status channel.
@@ -775,7 +793,9 @@ class ConditionChecks:
         # own sets (the amount is known only when a request is sent, so it is checked there).
         now = self.preparations.clock()
         names = json.loads(row['check_spec'])['arguments']['secrets']
+        # #1832: a delegation bound to a stopped line keeps no check running (its caps are checked at dispatch).
         return any(owner_roots.refusal({**root, 'amount_limit': None}, now, 'code_run', name) is None
+                   and not (owner_roots.bounded(root) and prep.line_refusal(db, root['line_id']))
                    for root in owner_roots.standing(db, now) for name in names)
 
     def run_due(self):
@@ -784,7 +804,13 @@ class ConditionChecks:
             if self._due(db, now) is None and not self._cooled(db, now):
                 return False
         with self._scheduler_lock() as acquired:
-            return self._run_due() if acquired else False
+            try:
+                return self._run_due() if acquired else False
+            finally:
+                # #1832: a loss cap reached inside a dispatch's transaction is latched and told once it ended.
+                flush = getattr(getattr(self.service, 'payment_authority', None), 'flush_cap_trips', None)
+                if acquired and callable(flush):
+                    flush()
 
     def _run_due(self):
         now = self.preparations.clock()

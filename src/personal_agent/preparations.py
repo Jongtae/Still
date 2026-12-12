@@ -94,6 +94,8 @@ BLOCKED_NOTICE_PREFIX = 'preparation_blocked:'
 SELF_CHANGE_NOTICE_PREFIX = BLOCKED_NOTICE_PREFIX + 'self-change:'
 CHECK_RECORD_PREFIX = 'check:'
 CHECK_DISPATCH_NOTICE_KIND = BLOCKED_NOTICE_PREFIX + 'check-dispatch'
+#: #1832: told once when a standing delegation's loss cap is reached (or its loss cannot be measured).
+LOSS_CAP_NOTICE_KIND = BLOCKED_NOTICE_PREFIX + 'loss-cap'
 #: #717, #968: what a run may change of its own preparation, each undone by the owner's restore.
 SELF_CHANGE_OPERATIONS = ('edit', 'pause', 'cancel', 'goal', 'check')
 EXPIRED_NOTICE_KIND = 'preparation_window_elapsed'
