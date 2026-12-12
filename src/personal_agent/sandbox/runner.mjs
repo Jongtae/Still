@@ -4,8 +4,9 @@
 // sandbox, asks the host about each outbound HTTP request and reports what
 // ran. Protocol (one JSON object per line):
 //   host -> runner, first line: {workdir, argv, allowedDomains, deniedResolvedAddresses, denyRead,
-//                                allowRead, env, masked: [{name, value, injectHosts}],
+//                                allowRead, allowWrite, denyWrite, env, masked: [{name, value, injectHosts}],
 //                                timeoutMs, outputBytes}
+//     allowWrite (#1833): directories writable besides the workdir (an entrusted line's workspace).
 //     deniedResolvedAddresses (#209): ranges an allowed name may not resolve to, besides
 //     sandbox-runtime's own loopback, link-local, metadata and local-interface set.
 //   runner -> host: {type: "request", id, method, host, port, path, query, bodyBytes, bodyDigest, bodyText, headers}
@@ -39,6 +40,12 @@ const HEADER_CHARS = 2048
 process.on('SIGTERM', () => {
   if (child) { try { process.kill(-child.pid, 'SIGKILL') } catch {} }
   process.exit(143)
+})
+// #1833: a host that went away (a restart) closes this pipe; no run outlives the host that decides its requests.
+process.stdin.on('end', () => {
+  if (child && child.exitCode === null && child.signalCode === null) {
+    try { process.kill(-child.pid, 'SIGKILL') } catch {}
+  }
 })
 
 const quote = value => "'" + String(value).replace(/'/g, "'\\''") + "'"
@@ -101,7 +108,7 @@ async function run () {
       // Explicit paths from the host: '~' would follow this process's HOME, which is the run directory.
       denyRead: config.denyRead,
       allowRead: [config.workdir, ...(config.allowRead || [])],
-      allowWrite: [config.workdir],
+      allowWrite: [config.workdir, ...(config.allowWrite || [])],
       denyWrite: config.denyWrite || []
     },
     credentials: {

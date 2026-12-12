@@ -1,0 +1,674 @@
+"""STEWARD-WORKSPACE-01 (#1833): an entrusted line's research workspace and its background code jobs.
+
+Secretary Agency Contract, *Entrusted stewardship*, As built (#1833).  C16: nothing here knows what a line
+is about.  The owner's AI writes the code; Still only removes the blocker that a run of a line could keep
+nothing between runs and could not run longer than ``code_run.MAX_SECONDS``.
+
+- **Workspace.** Each line has one directory in Still's own data area (``<store root>/line-workspaces/<line>/files``).
+  Only a ``code_run`` of that line's own Work may read and write it (the sandbox's ``allowRead``/``allowWrite``);
+  the parent directory, and so every other line's workspace, stays read-denied.  It is bounded: ``MAX_BYTES``
+  and ``MAX_ENTRIES``, checked every ``POLL_SECONDS`` while a run goes and after it, plus a per-file size limit
+  (``RLIMIT_FSIZE``) on the run's process.  A run that would grow a full workspace is stopped with a clear refusal;
+  a run may always shrink it.
+- **Host reads never follow a link.** Still walks, scans and removes the directory through file descriptors
+  opened with ``O_NOFOLLOW``; it never writes into it.
+- **Secrets stay where the set allows them (C17 case 1).** A run that named a secret set has the set's
+  ``in_code`` values as real values.  A file that run left with such a value, or a stored state value, is
+  removed after the run, so a later run that reaches other hosts cannot carry it out.
+- **Packages.** A run's pinned packages are installed once per workspace through the existing install path
+  (wheels only, PyPI only, ``INSTALL_SECONDS``), kept as a read-only environment (``ENV_MAX_BYTES``, at most
+  ``MAX_ENVS`` per line, least recently used first out).
+- **Background jobs.** A run of an active line may start one job (``code_run background``): its own time and
+  output budget, no network, no secret, the same workspace.  The owner, the line's stop and forgetting the
+  line cancel it; a restart marks it interrupted and never runs it again.  Each state is Evidence
+  (``tool_events`` ``line_job``), never with code or output.  The line's next run is told how it ended.
+"""
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import shutil
+import stat
+import threading
+import time
+import uuid
+
+from .code_run import CodeRunError
+from .messages import msg
+
+ROOT = 'line-workspaces'
+FILES, ENVS = 'files', 'envs'
+MAX_BYTES = 1024 ** 3
+MAX_ENTRIES = 50_000
+#: A per-file write limit is never set below this, so a run of a full workspace can still write small files
+#: elsewhere (its own temporary folder) while it deletes.
+MIN_FILE_LIMIT = 1024 ** 2
+ENV_MAX_BYTES = 2 * 1024 ** 3
+MAX_ENVS = 3
+JOB_MAX_SECONDS = 2 * 3600
+JOB_DEFAULT_SECONDS = 1800
+JOB_OUTPUT_BYTES = 64 * 1024
+#: What a job row keeps of each output stream (its end), and what a run is told of it.
+JOB_KEPT_CHARS, JOB_TOLD_CHARS = 8000, 1500
+MAX_RUNNING_PER_LINE, MAX_RUNNING = 1, 2
+MAX_JOBS_KEPT = 50
+POLL_SECONDS = 2
+STATE_SECONDS = 5
+SCAN_CHUNK = 1024 ** 2
+MIN_SECRET_CHARS = 8
+LINE_ID = re.compile(r'[A-Za-z0-9_-]{1,64}\Z')
+RUNNING, FINISHED, FAILED, TIMED_OUT, CANCELLED, INTERRUPTED = (
+    'running', 'finished', 'failed', 'timed_out', 'cancelled', 'interrupted')
+ENDED = (FINISHED, FAILED, TIMED_OUT, CANCELLED, INTERRUPTED)
+#: Evidence rows (``tool_events.tool``) of a job's start and end.
+EVENT = 'line_job'
+#: This Still process.  A job row another process left ``running`` was cut off by a restart (C8).
+PROCESS = uuid.uuid4().hex
+
+DDL = '''
+CREATE TABLE IF NOT EXISTS line_jobs(
+  id TEXT PRIMARY KEY, line_id TEXT NOT NULL, work_id TEXT NOT NULL, start_key TEXT NOT NULL UNIQUE,
+  state TEXT NOT NULL, code_digest TEXT NOT NULL, packages TEXT NOT NULL, timeout_seconds INTEGER NOT NULL,
+  output_bytes INTEGER NOT NULL, process TEXT NOT NULL, created REAL NOT NULL, finished REAL,
+  exit_status INTEGER, timed_out INTEGER, stdout TEXT, stderr TEXT, reason TEXT, cancel_reason TEXT,
+  told TEXT);
+CREATE INDEX IF NOT EXISTS line_jobs_line ON line_jobs(line_id, state);
+CREATE TABLE IF NOT EXISTS line_workspace_envs(
+  line_id TEXT NOT NULL, digest TEXT NOT NULL, packages TEXT NOT NULL, bytes INTEGER NOT NULL,
+  created REAL NOT NULL, used REAL NOT NULL, PRIMARY KEY(line_id, digest));
+'''
+
+_events, _events_lock = {}, threading.Lock()
+_env_lock = threading.Lock()
+#: The databases whose tables exist already (created once per process and database file).
+_schemas = set()
+
+
+def _refuse(key, code, **values):
+    return CodeRunError(msg(key, **values), code)
+
+
+def ensure_schema(store):
+    path = getattr(store, 'path', None)
+    try:
+        # The file's identity too: a database replaced at the same path (a restore) has its tables created again.
+        key = (str(path), os.stat(path).st_ino) if path else None
+    except OSError:
+        key = None
+    if key is not None and key in _schemas:
+        return
+    with store.db() as db:
+        db.executescript(DDL)
+    if key is not None:
+        _schemas.add(key)
+
+
+def _has_jobs(db):
+    return db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='line_jobs'").fetchone() is not None
+
+
+def _mb(value):
+    return round(value / 1024 ** 2, 1)
+
+
+# -- directories -----------------------------------------------------------------------------------------------
+
+def root(store):
+    """Still's own directory of line workspaces, created owner-only; a link or a file there is refused."""
+    path = Path(os.path.realpath(store.root)) / ROOT
+    path.mkdir(mode=0o700, exist_ok=True)
+    _real_dir(path)
+    return path
+
+
+def _real_dir(path):
+    try:
+        info = os.lstat(path)
+    except OSError:
+        raise _refuse('code_run.workspace_unavailable', 'code_run_workspace_unavailable') from None
+    if not stat.S_ISDIR(info.st_mode):
+        raise _refuse('code_run.workspace_unavailable', 'code_run_workspace_unavailable')
+
+
+def _line_dir(store, line_id, create=True):
+    if not isinstance(line_id, str) or not LINE_ID.match(line_id):
+        raise _refuse('code_run.workspace_unavailable', 'code_run_workspace_unavailable')
+    base = root(store) / line_id
+    if create:
+        base.mkdir(mode=0o700, exist_ok=True)
+        _real_dir(base)
+        for name in (FILES, ENVS):
+            (base / name).mkdir(mode=0o700, exist_ok=True)
+            _real_dir(base / name)
+    return base
+
+
+def _open_dir(top, parts):
+    """A directory descriptor for ``parts`` under descriptor ``top``, never through a link; None when gone."""
+    fd = os.dup(top)
+    try:
+        for part in parts:
+            child = os.open(part, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=fd)
+            os.close(fd)
+            fd = child
+        return fd
+    except OSError:
+        os.close(fd)
+        return None
+
+
+def walk(path, limit=None):
+    """``(bytes, entries, marks)`` under ``path``, read through descriptors that never follow a link.
+
+    ``marks`` maps each entry's relative path to ``(kind, size, mtime_ns, inode)``.  A regular file counts its
+    apparent size (a sparse file counts in full).  The walk stops past ``limit`` entries.
+    """
+    try:
+        top = os.open(path, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    except OSError:
+        return 0, 0, {}
+    total, marks, pending = 0, {}, [()]
+    try:
+        while pending:
+            parts = pending.pop()
+            fd = _open_dir(top, parts)
+            if fd is None:
+                continue
+            try:
+                with os.scandir(fd) as entries:
+                    for entry in entries:
+                        try:
+                            info = entry.stat(follow_symlinks=False)
+                        except OSError:
+                            continue
+                        rel = '/'.join((*parts, entry.name))
+                        kind = 'd' if stat.S_ISDIR(info.st_mode) else 'f' if stat.S_ISREG(info.st_mode) \
+                            else 'l' if stat.S_ISLNK(info.st_mode) else 'o'
+                        marks[rel] = (kind, info.st_size, info.st_mtime_ns, info.st_ino)
+                        if kind == 'f':
+                            total += info.st_size
+                        elif kind == 'd':
+                            pending.append((*parts, entry.name))
+                        if limit is not None and len(marks) > limit:
+                            return total, len(marks), marks
+            finally:
+                os.close(fd)
+    finally:
+        os.close(top)
+    return total, len(marks), marks
+
+
+def _holds(data, values):
+    return any(value in data for value in values)
+
+
+def remove_secret_entries(path, rels, values, *, everything=False):
+    """Remove each entry in ``rels`` whose name, link target or content holds one of ``values``; the removed ones.
+
+    Read through descriptors that never follow a link; a file is read in chunks that overlap by the longest value.
+    ``everything``: the values are not known, so every entry in ``rels`` goes.
+    """
+    values = sorted({value.encode() for value in values if isinstance(value, str) and len(value) >= MIN_SECRET_CHARS},
+                    key=len, reverse=True)
+    if not rels or not (values or everything):
+        return []
+    overlap = len(values[0]) if values else 0
+    removed = []
+    top = os.open(path, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    try:
+        # Deepest first, so a directory's entries go before the directory itself.
+        for rel in sorted(rels, key=lambda item: item.count('/'), reverse=True):
+            parts = rel.split('/')
+            parent = _open_dir(top, parts[:-1])
+            if parent is None:
+                continue
+            name = parts[-1]
+            try:
+                hit = everything or _holds(rel.encode(), values)
+                info = os.stat(name, dir_fd=parent, follow_symlinks=False)
+                if not hit and stat.S_ISLNK(info.st_mode):
+                    hit = _holds(os.fsencode(os.readlink(name, dir_fd=parent)), values)
+                elif not hit and stat.S_ISREG(info.st_mode):
+                    fd = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=parent)
+                    with os.fdopen(fd, 'rb') as source:
+                        tail = b''
+                        while not hit:
+                            chunk = source.read(SCAN_CHUNK)
+                            if not chunk:
+                                break
+                            hit = _holds(tail + chunk, values)
+                            tail = (tail + chunk)[-overlap:]
+                if hit:
+                    if stat.S_ISDIR(info.st_mode):
+                        _remove_tree_at(parent, name)
+                    else:
+                        os.unlink(name, dir_fd=parent)
+                    removed.append(rel)
+            except FileNotFoundError:
+                continue
+            except OSError:
+                # Unreadable as a plain file: it cannot be shown to hold nothing, so it goes too.
+                try:
+                    os.unlink(name, dir_fd=parent)
+                    removed.append(rel)
+                except OSError:
+                    pass
+            finally:
+                os.close(parent)
+    finally:
+        os.close(top)
+    return removed
+
+
+def _remove_tree_at(parent, name):
+    fd = os.open(name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=parent)
+    try:
+        with os.scandir(fd) as entries:
+            children = [(entry.name, entry.is_dir(follow_symlinks=False)) for entry in entries]
+        for child, is_dir in children:
+            if is_dir:
+                _remove_tree_at(fd, child)
+            else:
+                os.unlink(child, dir_fd=fd)
+    finally:
+        os.close(fd)
+    os.rmdir(name, dir_fd=parent)
+
+
+def remove(store, line_id):
+    """Erase one line's workspace and installed packages (the owner deleted the line); the entries removed."""
+    if not isinstance(line_id, str) or not LINE_ID.match(line_id):
+        return 0
+    base = Path(os.path.realpath(store.root)) / ROOT / line_id
+    try:
+        info = os.lstat(base)
+    except FileNotFoundError:
+        return 0
+    if not stat.S_ISDIR(info.st_mode):
+        os.unlink(base)
+        return 1
+    entries = walk(base)[1]
+    shutil.rmtree(base, ignore_errors=True)
+    return entries
+
+
+# -- one run's view of the workspace ----------------------------------------------------------------------------
+
+class Workspace:
+    """One line's workspace as one sandboxed run (or job) uses it."""
+
+    def __init__(self, store, line_id, clock=time.monotonic):
+        self.store, self.line_id, self.clock = store, line_id, clock
+        base = _line_dir(store, line_id)
+        self.root = str(base.parent)
+        self.files, self.envs = str(base / FILES), str(base / ENVS)
+        self.before_bytes = self.before_entries = 0
+        self._marks, self._next = {}, 0.0
+        self.budget_bytes, self.budget_entries = MAX_BYTES, MAX_ENTRIES
+
+    def start(self):
+        """Measure before the run: a full workspace may shrink, never grow (the run's budget)."""
+        self.before_bytes, self.before_entries, self._marks = walk(self.files)
+        self.budget_bytes = max(MAX_BYTES, self.before_bytes)
+        self.budget_entries = max(MAX_ENTRIES, self.before_entries)
+        self._next = self.clock() + POLL_SECONDS
+        return self
+
+    def full(self):
+        return self.before_bytes >= MAX_BYTES or self.before_entries >= MAX_ENTRIES
+
+    def file_limit(self):
+        """The largest file this run may write (``RLIMIT_FSIZE``): what the workspace has left."""
+        return max(MIN_FILE_LIMIT, self.budget_bytes - self.before_bytes)
+
+    def _full_error(self, used, entries):
+        return _refuse('code_run.workspace_full', 'code_run_workspace_full', used=_mb(used), cap=_mb(MAX_BYTES),
+                       files=entries, max_files=MAX_ENTRIES)
+
+    def watch(self):
+        """Called while the run goes; stops it once the workspace grew past its budget."""
+        if self.clock() < self._next:
+            return
+        self._next = self.clock() + POLL_SECONDS
+        used, entries, _marks = walk(self.files, limit=self.budget_entries)
+        if used > self.budget_bytes or entries > self.budget_entries:
+            raise self._full_error(used, entries)
+
+    def finish(self, secret_values=(), *, everything=False):
+        """After the run: remove what holds a secret value, then report the size (numbers only).
+
+        ``everything``: the run held secret values Still cannot name now, so every entry it changed goes.
+        """
+        used, entries, marks = walk(self.files)
+        # A directory that only had its entries changed counts by those entries, not as a whole.
+        changed = [rel for rel, mark in marks.items() if self._marks.get(rel) != mark
+                   and not (mark[0] == 'd' and self._marks.get(rel, ('',))[0] == 'd')]
+        removed = remove_secret_entries(self.files, changed, secret_values, everything=everything)
+        if removed:
+            used, entries, _marks = walk(self.files)
+        summary = {'line': self.line_id, 'bytes': used, 'entries': entries, 'cap_bytes': MAX_BYTES,
+                   'cap_entries': MAX_ENTRIES, 'changed': len(changed)}
+        if removed:
+            summary['removed_secret_entries'] = len(removed)
+        if used > MAX_BYTES or entries > MAX_ENTRIES:
+            summary['over_cap'] = True
+        return summary
+
+    def sandbox(self, env_dir=None):
+        """What the sandbox adds for this run: this workspace read-write, its environment read-only, the rest denied."""
+        read = [self.files, *([str(env_dir)] if env_dir else [])]
+        return {'read': read, 'write': [self.files], 'deny': [self.root], 'env': {'STILL_WORKSPACE': self.files}}
+
+    # -- pinned packages per workspace ----------------------------------------------------------------------
+
+    @staticmethod
+    def env_digest(packages):
+        return hashlib.sha256('\n'.join(sorted(packages)).encode()).hexdigest()[:16]
+
+    def env(self, packages):
+        """The installed environment of exactly these pins, or None."""
+        digest = self.env_digest(packages)
+        path = Path(self.envs) / digest
+        ensure_schema(self.store)
+        with self.store.db() as db:
+            row = db.execute('SELECT packages FROM line_workspace_envs WHERE line_id=? AND digest=?',
+                             (self.line_id, digest)).fetchone()
+            if row is None or json.loads(row['packages']) != sorted(packages):
+                return None
+            try:
+                _real_dir(path)
+            except CodeRunError:
+                db.execute('DELETE FROM line_workspace_envs WHERE line_id=? AND digest=?', (self.line_id, digest))
+                return None
+            db.execute('UPDATE line_workspace_envs SET used=? WHERE line_id=? AND digest=?', (time.time(), self.line_id, digest))
+        return path
+
+    def staging(self):
+        """An empty directory the install phase alone may write; stale ones of cut-off installs are removed first."""
+        for entry in Path(self.envs).iterdir():
+            if entry.name.startswith('.staging-'):
+                try:
+                    if time.time() - entry.lstat().st_mtime > 3600:
+                        shutil.rmtree(entry, ignore_errors=True) if entry.is_dir() and not entry.is_symlink() else entry.unlink()
+                except OSError:
+                    pass
+        path = Path(self.envs) / f'.staging-{uuid.uuid4().hex[:12]}'
+        path.mkdir(mode=0o700)
+        return path
+
+    def install_watch(self, staging):
+        """Stops an install whose environment grew past ``ENV_MAX_BYTES``."""
+        state = {'next': self.clock() + POLL_SECONDS}
+
+        def watch():
+            if self.clock() < state['next']:
+                return
+            state['next'] = self.clock() + POLL_SECONDS
+            used = walk(staging)[0]
+            if used > ENV_MAX_BYTES:
+                raise _refuse('code_run.workspace_env_too_large', 'code_run_workspace_full', cap=_mb(ENV_MAX_BYTES))
+        return watch
+
+    def adopt(self, packages, staging):
+        """Keep a finished install as this workspace's environment for these pins; the oldest beyond ``MAX_ENVS`` go."""
+        digest = self.env_digest(packages)
+        used = walk(staging)[0]
+        if used > ENV_MAX_BYTES:
+            shutil.rmtree(staging, ignore_errors=True)
+            raise _refuse('code_run.workspace_env_too_large', 'code_run_workspace_full', cap=_mb(ENV_MAX_BYTES))
+        target = Path(self.envs) / digest
+        ensure_schema(self.store)
+        with _env_lock:
+            if os.path.lexists(target):
+                shutil.rmtree(target, ignore_errors=True) if not os.path.islink(target) else os.unlink(target)
+            os.rename(staging, target)
+            now = time.time()
+            with self.store.db() as db:
+                db.execute('INSERT OR REPLACE INTO line_workspace_envs VALUES (?,?,?,?,?,?)',
+                           (self.line_id, digest, json.dumps(sorted(packages)), used, now, now))
+                busy = {Workspace.env_digest(json.loads(row['packages'])) for row in db.execute(
+                    'SELECT packages FROM line_jobs WHERE line_id=? AND state=?', (self.line_id, RUNNING))} \
+                    if _has_jobs(db) else set()
+                old = [row['digest'] for row in db.execute(
+                    'SELECT digest FROM line_workspace_envs WHERE line_id=? ORDER BY used DESC', (self.line_id,))][MAX_ENVS:]
+                for name in old:
+                    if name in busy or name == digest:
+                        continue
+                    db.execute('DELETE FROM line_workspace_envs WHERE line_id=? AND digest=?', (self.line_id, name))
+                    shutil.rmtree(Path(self.envs) / name, ignore_errors=True)
+        return target
+
+    def environments(self):
+        ensure_schema(self.store)
+        with self.store.db() as db:
+            return [json.loads(row['packages']) for row in db.execute(
+                'SELECT packages FROM line_workspace_envs WHERE line_id=? ORDER BY used DESC', (self.line_id,))]
+
+
+# -- background jobs -------------------------------------------------------------------------------------------
+
+def job_event(job_id):
+    with _events_lock:
+        return _events.setdefault(job_id, threading.Event())
+
+
+def drop_event(job_id):
+    with _events_lock:
+        _events.pop(job_id, None)
+
+
+def _evidence(db, work_id, state, detail, now):
+    db.execute('INSERT INTO tool_events(job_id,tool,status,detail,created) VALUES (?,?,?,?,?)',
+               (work_id, EVENT, state, json.dumps(detail, sort_keys=True), now))
+
+
+def _detail(row, **extra):
+    """What Evidence keeps of a job: never its code or output."""
+    return {'line': row['line_id'], 'job': row['id'], 'code_digest': row['code_digest'],
+            'packages': json.loads(row['packages']), 'timeout_seconds': row['timeout_seconds'],
+            'output_bytes': row['output_bytes'], 'network': 'none', 'secrets': 'none', **extra}
+
+
+def cancel_jobs_in(db, line_id, reason, now=None):
+    """Ask every running job of ``line_id`` to stop, inside the caller's transaction; the job ids.
+
+    The running thread stops at once (its event) or, from another process, on its next state check.
+    """
+    if not _has_jobs(db):
+        return []
+    ids = [row['id'] for row in db.execute('SELECT id FROM line_jobs WHERE line_id=? AND state=?', (line_id, RUNNING))]
+    for job_id in ids:
+        db.execute('UPDATE line_jobs SET cancel_reason=coalesce(cancel_reason,?) WHERE id=?', (reason, job_id))
+        job_event(job_id).set()
+    return ids
+
+
+class Jobs:
+    """The background jobs of every line in one owner store."""
+
+    def __init__(self, store, clock=time.time):
+        self.store, self.clock = store, clock
+        ensure_schema(store)
+
+    def reconcile(self):
+        """C8: a job another Still process left running was cut off by a restart; it is marked, never rerun."""
+        now = self.clock()
+        with self.store.db() as db:
+            if db.execute('SELECT 1 FROM line_jobs WHERE state=? AND process<>? LIMIT 1', (RUNNING, PROCESS)).fetchone() is None:
+                return 0
+        with self.store.db() as db:
+            db.execute('BEGIN IMMEDIATE')
+            rows = db.execute('SELECT * FROM line_jobs WHERE state=? AND process<>?', (RUNNING, PROCESS)).fetchall()
+            for row in rows:
+                db.execute("UPDATE line_jobs SET state=?,finished=?,reason='still-restarted' WHERE id=? AND state=?",
+                           (INTERRUPTED, now, row['id'], RUNNING))
+                _evidence(db, row['work_id'], INTERRUPTED, _detail(row, reason='still-restarted'), now)
+        return len(rows)
+
+    def get(self, job_id, db=None):
+        if db is None:
+            with self.store.db() as db:
+                return self.get(job_id, db)
+        row = db.execute('SELECT * FROM line_jobs WHERE id=?', (job_id,)).fetchone()
+        return dict(row) if row else None
+
+    def by_key(self, start_key):
+        with self.store.db() as db:
+            row = db.execute('SELECT * FROM line_jobs WHERE start_key=?', (start_key,)).fetchone()
+        return dict(row) if row else None
+
+    def capacity_refusal(self, line_id, db=None):
+        if db is None:
+            with self.store.db() as db:
+                return self.capacity_refusal(line_id, db)
+        running = db.execute('SELECT id FROM line_jobs WHERE line_id=? AND state=?', (line_id, RUNNING)).fetchall()
+        if len(running) >= MAX_RUNNING_PER_LINE:
+            return _refuse('code_run.background_busy', 'code_run_background_busy', job=running[0]['id'])
+        if db.execute('SELECT count(*) FROM line_jobs WHERE state=?', (RUNNING,)).fetchone()[0] >= MAX_RUNNING:
+            return _refuse('code_run.background_busy_all', 'code_run_background_busy', limit=MAX_RUNNING)
+        return None
+
+    def start(self, line_id, work_id, start_key, code_digest, packages, timeout, output_bytes):
+        """``(row, created)``: the job this Work already started with exactly these arguments, or a new running one."""
+        now = self.clock()
+        with self.store.db() as db:
+            db.execute('BEGIN IMMEDIATE')
+            row = db.execute('SELECT * FROM line_jobs WHERE start_key=?', (start_key,)).fetchone()
+            if row is not None:
+                return dict(row), False
+            refusal = self.capacity_refusal(line_id, db)
+            if refusal is not None:
+                raise refusal
+            job_id = uuid.uuid4().hex[:16]
+            db.execute('INSERT INTO line_jobs(id,line_id,work_id,start_key,state,code_digest,packages,timeout_seconds,'
+                       'output_bytes,process,created) VALUES (?,?,?,?,?,?,?,?,?,?,?)',
+                       (job_id, line_id, work_id, start_key, RUNNING, code_digest, json.dumps(sorted(packages)),
+                        timeout, output_bytes, PROCESS, now))
+            row = dict(db.execute('SELECT * FROM line_jobs WHERE id=?', (job_id,)).fetchone())
+            _evidence(db, work_id, RUNNING, _detail(row), now)
+            # Bounded: the line's oldest ended jobs beyond ``MAX_JOBS_KEPT`` leave (their Evidence stays).
+            db.execute(f"DELETE FROM line_jobs WHERE line_id=? AND state IN ({','.join('?' * len(ENDED))}) AND id NOT IN "
+                       f"(SELECT id FROM line_jobs WHERE line_id=? ORDER BY created DESC LIMIT {MAX_JOBS_KEPT})",
+                       (line_id, *ENDED, line_id))
+        job_event(job_id)
+        return row, True
+
+    def cancel_reason(self, job_id):
+        with self.store.db() as db:
+            row = db.execute('SELECT state,cancel_reason FROM line_jobs WHERE id=?', (job_id,)).fetchone()
+        if row is None:
+            return 'job-removed'
+        if row['state'] != RUNNING:
+            return row['cancel_reason'] or row['state']
+        return row['cancel_reason']
+
+    def finish(self, job_id, state, *, exit_status=None, timed_out=False, stdout='', stderr='', reason=None,
+               workspace=None, seconds=None):
+        """Record how a job of this process ended, once; a row a restart or a cancel already settled is kept."""
+        now = self.clock()
+        with self.store.db() as db:
+            db.execute('BEGIN IMMEDIATE')
+            row = db.execute('SELECT * FROM line_jobs WHERE id=? AND state=? AND process=?',
+                             (job_id, RUNNING, PROCESS)).fetchone()
+            if row is None:
+                return False
+            # Inside this write transaction, so a stop or forget that cancelled the job has committed its reason.
+            reason = reason or row['cancel_reason'] or ('cancelled' if state == CANCELLED else None)
+            db.execute('UPDATE line_jobs SET state=?,finished=?,exit_status=?,timed_out=?,stdout=?,stderr=?,reason=? WHERE id=?',
+                       (state, now, exit_status, int(bool(timed_out)), stdout[-JOB_KEPT_CHARS:], stderr[-JOB_KEPT_CHARS:],
+                        reason, job_id))
+            extra = {'exit_status': exit_status, 'timed_out': bool(timed_out), 'reason': reason,
+                     'seconds': round(seconds) if seconds is not None else None}
+            if workspace:
+                extra['workspace'] = {key: workspace[key] for key in ('bytes', 'entries', 'over_cap') if key in workspace}
+            _evidence(db, row['work_id'], state, _detail(row, **{key: value for key, value in extra.items() if value is not None}), now)
+        return True
+
+    def cancel(self, line_id, job_id, *, reason, work_id=None):
+        """Ask one running job of ``line_id`` to stop; the job as it stands.  Cancelling grants and widens nothing."""
+        now = self.clock()
+        with self.store.db() as db:
+            db.execute('BEGIN IMMEDIATE')
+            row = db.execute('SELECT * FROM line_jobs WHERE id=? AND line_id=?', (str(job_id or ''), line_id)).fetchone()
+            if row is None:
+                return None
+            if row['state'] == RUNNING:
+                db.execute('UPDATE line_jobs SET cancel_reason=coalesce(cancel_reason,?) WHERE id=?', (reason, row['id']))
+                _evidence(db, work_id or row['work_id'], 'cancel_requested', _detail(row, reason=reason), now)
+                job_event(row['id']).set()
+                return {**dict(row), 'state': 'cancelling', 'cancel_reason': reason}
+            return dict(row)
+
+    def jobs(self, line_id, limit=5):
+        with self.store.db() as db:
+            return [dict(row) for row in db.execute('SELECT * FROM line_jobs WHERE line_id=? ORDER BY created DESC LIMIT ?',
+                                                    (line_id, limit))]
+
+    def take_untold(self, line_id, work_id):
+        """The line's ended jobs no other run was told about, marked told to ``work_id`` (its input may be built twice)."""
+        with self.store.db() as db:
+            db.execute('BEGIN IMMEDIATE')
+            rows = [dict(row) for row in db.execute(
+                f"SELECT * FROM line_jobs WHERE line_id=? AND (told IS NULL OR told=?) AND state IN ({','.join('?' * len(ENDED))}) "
+                'ORDER BY created', (line_id, work_id, *ENDED))]
+            for row in rows:
+                db.execute('UPDATE line_jobs SET told=? WHERE id=?', (work_id, row['id']))
+        return rows
+
+
+def public_job(row):
+    """A job as a run or the owner's AI sees it: no code, output only where told."""
+    keys = ('id', 'state', 'timeout_seconds', 'output_bytes', 'exit_status', 'reason', 'cancel_reason')
+    out = {key: row.get(key) for key in keys if row.get(key) is not None}
+    out['packages'] = json.loads(row.get('packages') or '[]')
+    out['started_at'] = row.get('created')
+    if row.get('finished'):
+        out['finished_at'] = row['finished']
+    if row.get('timed_out'):
+        out['timed_out'] = True
+    return out
+
+
+def _tail(text):
+    text = str(text or '')
+    return text if len(text) <= JOB_TOLD_CHARS else '…' + text[-JOB_TOLD_CHARS:]
+
+
+def run_text(store, line_id, work_id, lang='ko'):
+    """What run ``work_id`` of the line reads about its workspace and its background jobs (each ended job in one run)."""
+    try:
+        base = Path(os.path.realpath(store.root)) / ROOT / line_id
+        used, entries, _marks = walk(base / FILES)
+        jobs = Jobs(store)
+        jobs.reconcile()
+        told = jobs.take_untold(line_id, work_id)
+        running = [row for row in jobs.jobs(line_id, limit=MAX_RUNNING_PER_LINE + 2) if row['state'] == RUNNING]
+    except Exception:  # noqa: BLE001 - a workspace that cannot be read leaves the run's input as before
+        return ''
+    lines = [msg('lines.workspace_run', lang, used=_mb(used), cap=_mb(MAX_BYTES), entries=entries,
+                 hours=JOB_MAX_SECONDS // 3600)]
+    for row in running:
+        lines.append(msg('lines.workspace_job_running', lang, job=row['id'],
+                         minutes=max(0, round((time.time() - row['created']) / 60))))
+    for row in told:
+        lines.append(msg('lines.workspace_job_ended', lang, job=row['id'], state=row['state'],
+                         exit=row['exit_status'] if row['exit_status'] is not None else '-',
+                         reason=row['reason'] or '-', stdout=_tail(row['stdout']) or '-', stderr=_tail(row['stderr']) or '-'))
+    return '\n'.join(lines)
+
+
+def read_part(store, line_id):
+    """The line read's view: the workspace size and the latest jobs (no output)."""
+    try:
+        base = Path(os.path.realpath(store.root)) / ROOT / line_id
+        used, entries, _marks = walk(base / FILES)
+        jobs = Jobs(store)
+        jobs.reconcile()
+        rows = jobs.jobs(line_id)
+    except Exception:  # noqa: BLE001
+        return {}
+    return {'workspace': {'bytes': used, 'entries': entries, 'cap_bytes': MAX_BYTES, 'cap_entries': MAX_ENTRIES,
+                          'jobs': [public_job(row) for row in rows]}}

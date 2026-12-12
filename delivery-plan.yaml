@@ -82,6 +82,7 @@
       "STEWARD-TERMS-01",
       "STEWARD-LEDGER-01",
       "STEWARD-MANDATE-01",
+      "STEWARD-WORKSPACE-01",
       "FRONTIER-RECALL-QUERY-FORMS-01",
       "FRONTIER-01"
     ]
@@ -1769,13 +1770,14 @@
       "issue": 1833,
       "milestone": "stewardship",
       "kind": "implementation",
-      "activation_status": "parent-controlled",
+      "activation_status": "complete-on-merge",
       "tests": [
-        "PYTHONPATH=src python3 -m pytest -q tests/test_code_run.py tests/test_code_run_secrets.py tests/test_fresh_delivery_plan.py"
+        "PYTHONPATH=src python3 -m pytest -q tests/test_line_workspace_1833.py tests/test_code_run.py tests/test_code_run_secrets.py tests/test_code_run_call_record_1463.py tests/test_code_run_reconcile_1446.py tests/test_line_ledger_1831.py tests/test_entrusted_lines_798.py tests/test_fresh_delivery_plan.py",
+        "AGENTOS_REAL_SANDBOX_TESTS=1 PYTHONPATH=src python3 -m pytest -q tests/test_line_workspace_1833.py -k RealSandbox"
       ],
       "summary": "Escalated (filesystem/runtime authority). A per-line persistent, size-bounded research workspace that code_run reads and writes, long background code runs with their own budget, cancellation and Evidence, and pinned open-source analysis libraries per workspace. Generic for any research line. Complete on the merge of its own PR under D6.",
       "depends_on": [
-        "STEWARD-MANDATE-01"
+        "STEWARD-LEDGER-01"
       ]
     },
     {
@@ -2510,7 +2512,8 @@
         "STEWARD-PACE-01",
         "STEWARD-TERMS-01",
         "STEWARD-LEDGER-01",
-        "STEWARD-MANDATE-01"
+        "STEWARD-MANDATE-01",
+        "STEWARD-WORKSPACE-01"
       ],
       "parallel_eligible_substeps": [
         "STEWARD-SPEC-01",

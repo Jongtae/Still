@@ -320,6 +320,9 @@ class OwnerForget:
         from . import preparations as prep
         from .condition_checks import clear_line_plans
         clear_line_plans(self.store, db, line_id)
+        # #1833: its background jobs stop; its workspace leaves use with the line (kept for an undo, erased by a delete).
+        from .line_workspace import cancel_jobs_in
+        cancel_jobs_in(db, line_id, 'line-forgotten')
         db.execute(f"UPDATE preparations SET state=?,updated_at=? WHERE line_id=? AND origin=? "
                    f"AND state IN ({','.join('?' * len(prep.PIECE_PENDING_STATES))})",
                    (prep.STATE_CANCELLED, now, line_id, prep.ORIGIN_LINE_PIECE, *prep.PIECE_PENDING_STATES))
@@ -517,6 +520,10 @@ class OwnerForget:
                 # Strings this item exposed to earlier Works are a derived copy of it.
                 counts['exposures'] = counts.get('exposures', 0) + db.execute(
                     'DELETE FROM current_context_exposures WHERE source_ref=?', (ref + row['id'],)).rowcount
+        if receipt['kind'] == 'line':
+            # #1833: deleting a line erases its workspace and installed packages.
+            from .line_workspace import remove
+            counts['workspace_entries'] = remove(self.store, json.loads(receipt['items_json']).get('line'))
         db.execute('UPDATE owner_state_receipts SET state=?,settled=?,counts_json=? WHERE id=?',
                    (final, now, json.dumps(counts, sort_keys=True), receipt_id))
 

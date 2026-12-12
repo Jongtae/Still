@@ -384,7 +384,12 @@ class EntrustedLines:
             if json.loads(source) == {key: before[key] for key in FIELDS}:
                 return before, before
             row = self.library.commit(slot(line_id), source, work_id=work_id, stats={'change': change}, db=db)
-            return before, decode(row)
+            after = decode(row)
+            if after is not None and after['state'] == STATE_STOPPED and before['state'] != STATE_STOPPED:
+                # #1833: the line's stop stops its background jobs too.
+                from .line_workspace import cancel_jobs_in
+                cancel_jobs_in(db, line_id, 'line-stopped')
+            return before, after
 
     def _current_for_write(self, line_id, expected_version, db):
         brief = self.current(line_id, db)
