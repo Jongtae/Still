@@ -132,10 +132,11 @@ def _decimal(text):
 class LineLedger:
     """The ledger rows of one owner store.  No model and no network: reads come in already observed."""
 
-    def __init__(self, store, clock):
+    def __init__(self, store, clock, *, ensure=True):
         self.store, self.clock = store, clock
-        with store.db() as db:
-            db.executescript(DDL)
+        if ensure:
+            with store.db() as db:
+                db.executescript(DDL)
 
     # -- the one writer of figures -----------------------------------------------------------------------------
 
@@ -236,7 +237,7 @@ class LineLedger:
 
     # -- the read MANDATE (#1832) uses -----------------------------------------------------------------------
 
-    def losses(self, line_id, cut, *, since=None, now=None):
+    def losses(self, line_id, cut, *, since=None, now=None, db=None):
         """``{source: {'day': ..., 'cumulative': ...}}``: the day's and the cumulative change in reported value.
 
         ``day`` covers the current window (from the last cut to now); ``cumulative`` runs from the first read at or
@@ -245,18 +246,21 @@ class LineLedger:
         ``Decimal`` or None; ``unknown`` is true when the destination did not report a value to measure from.
         Value changes include any deposit or withdrawal; the destination's figures are taken as reported.
         """
+        if db is None:
+            with self.store.db() as db:
+                return self.losses(line_id, cut, since=since, now=now, db=db)
         now = self.clock() if now is None else now
         out = {}
-        with self.store.db() as db:
-            for source in self.sources(line_id, db):
-                window = cut_at_or_before(now, cut)
-                day = self._measure(self.reads(line_id, db, source=source, since=window, until=now + 1))
-                total = self._measure(self.reads(line_id, db, source=source, since=since, until=now + 1))
-                out[source] = {'day': {'since': window, 'opening': day['first'], 'latest': day['last'],
-                                       'change': day['change'], 'loss': day['loss'], 'unknown': day['change'] is None},
-                               'cumulative': {'since': total['first_at'], 'baseline': total['first'],
-                                              'latest': total['last'], 'change': total['change'], 'loss': total['loss'],
-                                              'unknown': total['change'] is None}}
+        # #1832: ``db`` may be a dispatch's own transaction, so the cap is measured where the order is reserved.
+        for source in self.sources(line_id, db):
+            window = cut_at_or_before(now, cut)
+            day = self._measure(self.reads(line_id, db, source=source, since=window, until=now + 1))
+            total = self._measure(self.reads(line_id, db, source=source, since=since, until=now + 1))
+            out[source] = {'day': {'since': window, 'opening': day['first'], 'latest': day['last'],
+                                   'change': day['change'], 'loss': day['loss'], 'unknown': day['change'] is None},
+                           'cumulative': {'since': total['first_at'], 'baseline': total['first'],
+                                          'latest': total['last'], 'change': total['change'], 'loss': total['loss'],
+                                          'unknown': total['change'] is None}}
         return out
 
     @staticmethod

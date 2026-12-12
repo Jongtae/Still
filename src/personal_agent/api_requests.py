@@ -281,6 +281,9 @@ def code_set(value, hosts):
     if checked.ledger_reads:
         # #1831: the owner-reviewed balance reads of an entrusted line's ledger, as data.
         out['ledger_reads'] = [item.model_dump() for item in checked.ledger_reads]
+    if checked.order_fields:
+        # #1832: the owner-reviewed price and quantity fields of the set's orders, as data.
+        out['order_fields'] = [item.model_dump() for item in checked.order_fields]
     return out
 
 
@@ -636,7 +639,14 @@ def describe(slot):
                           'env': {env_name(slot['name'], item['name']): item['use'] for item in slot['fields']}})
         if slot.get('ledger_reads'):
             described['ledger_reads'] = [f"GET {read['host']}{read['path']}" for read in slot['ledger_reads']]
+        if slot.get('order_fields'):
+            described['order_fields'] = [order_text(order) for order in slot['order_fields']]
     return described
+
+
+def order_text(order):
+    """#1832: one reviewed order map as the owner and the AI read it."""
+    return f"{order['method']} {order['host']}{order['path']}: price {order['price']} x quantity {order['quantity']}"
 
 
 #: The current-context line naming the registered slots (names and hosts only).
@@ -681,6 +691,9 @@ def context_line(store, connections=None):
         if slot.get('ledger_reads'):
             # #1831: a line run's GET here is copied by Still for the line's ledger.
             reads += '; ledger reads: ' + ', '.join(f"GET {read['host']}{read['path']}" for read in slot['ledger_reads'])
+        if slot.get('order_fields'):
+            # #1832: Still computes these orders' amount itself for a standing delegation's amount limit.
+            reads += '; order amount from: ' + ', '.join(order_text(order) for order in slot['order_fields'])
         reads += f"; money: {'true' if slot.get('money') else 'false'}"
         # #1486: the functions saved from earlier requests that this set's runs can import.
         saved = library.listing(name) if library is not None else ''
@@ -742,6 +755,51 @@ def select(data, path):
 
 
 _NUMBER = re.compile(r'^-?\d+(\.\d+)?([eE][-+]?\d+)?$')
+
+
+def order_amount(candidates, method, host, path, body):
+    """#1832 (D3 B): the amount one state-changing request carries, computed only from what is sent, or None.
+
+    ``candidates`` are the secret sets (or slots) the request may go through.  When one of them has an
+    owner-reviewed order map (``order_fields``) for exactly this method, host and path, the amount is the sent
+    body's price times its quantity, each read at its mapped path as exactly one number (price at least 0,
+    quantity above 0).  A body that does not match the map that way, or a request two sets could map, gives
+    None: the order is not covered by a delegation's amount limit (fail closed).  Without a map the #1709 rule
+    stands (``owner_roots.action_amount``).  Nothing the AI declares is read; an ``amount`` beside a mapped
+    price and quantity is ignored.  Generic: the map is data, and code names no field, site or provider (C16).
+    """
+    from .owner_roots import action_amount, checkable_amount
+    candidates = [slot for slot in candidates or () if isinstance(slot, dict)]
+    maps = [order for slot in candidates for order in slot.get('order_fields') or ()
+            if order.get('method') == method and order.get('host') == host and order.get('path') == path]
+    if not maps:
+        return action_amount(body)
+    if len(maps) != 1 or len(candidates) != 1:
+        return None
+    if isinstance(body, (str, bytes)):
+        try:
+            body = json.loads(body)
+        except (ValueError, RecursionError):
+            return None
+    if not isinstance(body, dict):
+        return None
+
+    def one(path):
+        try:
+            found = select(body, path)
+        except ApiError:
+            return None
+        if len(found) != 1 or found[0] is MISSING:
+            return None
+        return decimal_of(found[0])
+    price, quantity = one(maps[0]['price']), one(maps[0]['quantity'])
+    if price is None or quantity is None or price < 0 or quantity <= 0:
+        return None
+    try:
+        amount = float(price * quantity)
+    except (OverflowError, InvalidOperation):
+        return None
+    return amount if checkable_amount(amount) else None
 
 
 def decimal_of(value):
@@ -1210,8 +1268,7 @@ class ApiRequests:
             raise ApiError('실행 내용을 비밀값 없이 온전히 확인할 수 없어 승인을 요청하지 않았습니다.',
                            'api_approval_unrepresentable')
         mode = getattr(approvals, 'payment_autonomy', None)
-        from .owner_roots import action_amount
-        scope = {'capability': slot['name'], 'amount': action_amount(body)}
+        scope = {'capability': slot['name'], 'amount': order_amount([slot], method, named, path, body)}
         ticket = mode(binding, label, **scope) if callable(mode) else None
         self._payment_ticket = (binding, label, ticket, scope) if ticket else None
         exact = not ticket and approvals is not None and approvals.consume(binding)
@@ -1916,8 +1973,7 @@ class ApiRequests:
             if redact_credentials(self.store, compensation['reason_ref']) != compensation['reason_ref']:
                 raise ApiError('reason_ref에 인증 정보로 보이는 값이 있어 보내지 않았습니다. 기록 id만 넘기세요.',
                                'api_argument_invalid')
-        from .owner_roots import action_amount
-        amount = action_amount(body) if effect in STATE_CHANGING_EFFECTS else None
+        amount = order_amount([slot], method, named, path, body) if effect in STATE_CHANGING_EFFECTS else None
         if compensation is not None:
             compensation.update(effect=effect, host=named, url=url, body=body, amount=amount)
         if effect in STATE_CHANGING_EFFECTS:

@@ -5569,10 +5569,14 @@ class AgentService:
                     raise owner_roots.RootRefusal('standing_changed')
                 if body.get('revoke') is not None:
                     owner_roots.revoke_standing(db,now,body['revoke'])
-                elif body.get('narrow') is not None:
-                    owner_roots.narrow_standing(db,now,body['narrow'],body)
                 else:
-                    owner_roots.set_standing(db,now,body)
+                    # #1832: a delegation bound to a line names a line the owner has (its ledger measures the caps).
+                    if isinstance(body.get('line_id'),str) and self.lines.readable(body['line_id'],db) is None:
+                        raise owner_roots.RootRefusal('standing_line')
+                    if body.get('narrow') is not None:
+                        owner_roots.narrow_standing(db,now,body['narrow'],body)
+                    else:
+                        owner_roots.set_standing(db,now,body)
         except owner_roots.RootRefusal as exc:
             raise ValueError(msg('owner_roots.refused',code=exc.code)) from None
         return self.standing_delegations()

@@ -425,7 +425,7 @@ class TelegramSurface(ConversationSurface):
                                     f'telegram_surface.{heading}_part', lang, index=index, total=len(parts), part=part)))
                                 sent_part=True
                             text=ai_text(msg(f'telegram_surface.{heading}_final', lang, total=len(parts), part=parts[-1]))
-                        elif (notification['kind'] in (om.RESTORED_NOTICE_KIND, prep.CHECK_DISPATCH_NOTICE_KIND)
+                        elif (notification['kind'] in (om.RESTORED_NOTICE_KIND, prep.CHECK_DISPATCH_NOTICE_KIND, prep.LOSS_CAP_NOTICE_KIND)
                               # #1227: one Work's rule changes can be long; Undo goes on the last part.
                               or notification['kind'].startswith((prep.SELF_CHANGE_NOTICE_PREFIX, entrusted_lines.NOTICE_RULE))):
                             # Full lessons and receipts can exceed a Telegram message.

@@ -14385,5 +14385,65 @@
   "en": "Ledger figures are what the service answered to Still's own read (connection-check evidence). They do not show that any action had its intended effect; a figure the service did not report stays unknown, and a change in value may include deposits or withdrawals.",
   "ja": "帳簿の値は Still が自分で送った照会にサービスが答えたとおりです（接続確認の水準の根拠）。何かの行動が意図どおりになった証拠ではなく、サービスが知らせなかった値は不明のままにし、評価額の変化には入出金が混ざることがあります。",
   "zh": "账本数值是服务对 Still 自己发出的查询的原样回答（连接检查级别的证据）。它不证明任何行动达到了预期效果；服务未报告的数值保持未知，估值变化可能包含存取款。"
+ },
+ "settings_orchestrator.api_order_fields": {
+  "ko": "주문 금액 계산: {request} 요청의 본문에서 가격 {price} × 수량 {quantity}. 보내기 전에 Still이 이 값으로 한 건의 금액을 계산해 상시 위임의 금액 상한과 비교하고, 본문이 이 위치와 맞지 않으면 보내지 않아요.",
+  "en": "Order amount: price {price} × quantity {quantity} in the body of {request}. Before sending, Still computes one order's amount from these fields and checks it against a standing delegation's amount limit; a body that does not match them is not sent.",
+  "ja": "注文金額の計算: {request} の本文の価格 {price} × 数量 {quantity}。送信前に Still がこの値で1件の金額を計算して継続委任の金額上限と比べ、本文がこの位置と合わなければ送信しません。",
+  "zh": "订单金额计算：{request} 请求正文中的价格 {price} × 数量 {quantity}。发送前 Still 用这些字段计算单笔金额并与常设委托的金额上限比较；正文与这些位置不符则不发送。"
+ },
+ "owner_roots.standing_scope_line": {
+  "ko": "맡긴 일 {line} · 하루 손실 한도 {day} · 누적 손실 한도 {cumulative}",
+  "en": "Line {line} · Day loss limit {day} · Cumulative loss limit {cumulative}",
+  "ja": "任せた仕事 {line} · 1日の損失上限 {day} · 累積損失上限 {cumulative}",
+  "zh": "委托事项 {line} · 单日亏损上限 {day} · 累计亏损上限 {cumulative}"
+ },
+ "owner_roots.refusal_loss_cap_day": {
+  "ko": "이 상시 위임의 하루 손실 한도에 닿아 오늘은 새 주문이나 변경을 보내지 않았어요. 정리는 사장님이 직접 말씀하실 때만 해요.",
+  "en": "This standing delegation's day loss limit was reached, so no new order or change is sent under it today. Unwinding happens only when the owner asks for it.",
+  "ja": "この継続委任の1日の損失上限に達したため、今日は新しい注文や変更を送信しません。手仕舞いはオーナーが指示したときだけ行います。",
+  "zh": "此常设委托已达到单日亏损上限，今天不再在其下发送新订单或变更。只有在主人要求时才会平仓。"
+ },
+ "owner_roots.refusal_loss_cap_cumulative": {
+  "ko": "이 상시 위임의 누적 손실 한도에 닿아 새 주문이나 변경을 보내지 않았어요. 사장님이 위임을 새로 정할 때까지 그대로예요. 정리는 사장님이 직접 말씀하실 때만 해요.",
+  "en": "This standing delegation's cumulative loss limit was reached, so no new order or change is sent under it until the owner sets a new delegation. Unwinding happens only when the owner asks for it.",
+  "ja": "この継続委任の累積損失上限に達したため、新しい注文や変更を送信しません。オーナーが新しく委任を設定するまでこのままです。手仕舞いはオーナーが指示したときだけ行います。",
+  "zh": "此常设委托已达到累计亏损上限，在主人重新设定委托之前不再在其下发送新订单或变更。只有在主人要求时才会平仓。"
+ },
+ "owner_roots.refusal_loss_unknown": {
+  "ko": "이 상시 위임에는 손실 한도가 있는데, 맡긴 일의 장부에 지금 손실을 잴 잔고 값이 없어 새 주문이나 변경을 보내지 않았어요. 서비스가 알려 준 잔고를 읽은 뒤에 다시 판단해요.",
+  "en": "This standing delegation has a loss limit, but the line's ledger has no reported balance to measure the loss now, so no new order or change was sent. It is judged again once a balance the service reported has been read.",
+  "ja": "この継続委任には損失上限がありますが、任せた仕事の帳簿に今の損失を測る残高がないため、新しい注文や変更を送信しませんでした。サービスが返した残高を読んだ後にもう一度判断します。",
+  "zh": "此常设委托设有亏损上限，但委托事项的账本目前没有可用于衡量亏损的余额，因此没有发送新订单或变更。读取到服务报告的余额后会再次判断。"
+ },
+ "owner_roots.refusal_line_not_active": {
+  "ko": "이 상시 위임이 묶인 맡긴 일이 멈춰 있어 새 주문이나 변경을 보내지 않았어요.",
+  "en": "The line this standing delegation is bound to is stopped, so no new order or change was sent under it.",
+  "ja": "この継続委任が結び付いた任せた仕事は停止しているため、新しい注文や変更を送信しませんでした。",
+  "zh": "此常设委托所绑定的委托事项已停止，因此没有在其下发送新订单或变更。"
+ },
+ "owner_roots.cap_which_loss_cap_day": {
+  "ko": "하루",
+  "en": "day",
+  "ja": "1日の",
+  "zh": "单日"
+ },
+ "owner_roots.cap_which_loss_cap_cumulative": {
+  "ko": "누적",
+  "en": "cumulative",
+  "ja": "累積",
+  "zh": "累计"
+ },
+ "owner_roots.cap_notice_reached": {
+  "ko": "{line}: 상시 위임의 {which} 손실 한도 {limit}에 닿았어요(장부의 손실 {loss}). 이 위임으로는 새 주문이나 변경을 보내지 않아요. 아무것도 정리하지 않았어요. 열려 있는 것을 정리할까요? 원하시면 무엇을 정리할지 직접 말씀해 주세요.",
+  "en": "{line}: the standing delegation's {which} loss limit of {limit} was reached (ledger loss {loss}). No new order or change is sent under it. Nothing has been unwound. Should what is open be unwound? If so, say in your own words what to close.",
+  "ja": "{line}: 継続委任の{which}損失上限 {limit} に達しました（帳簿の損失 {loss}）。この委任では新しい注文や変更を送信しません。何も手仕舞いしていません。開いているものを手仕舞いしますか？その場合は、何を閉じるかご自身の言葉で伝えてください。",
+  "zh": "{line}：常设委托的{which}亏损上限 {limit} 已达到（账本亏损 {loss}）。此委托下不再发送新订单或变更。没有平仓任何东西。要平掉未平的部分吗？如果要，请用您自己的话说明要平掉什么。"
+ },
+ "owner_roots.cap_notice_unknown": {
+  "ko": "{line}: 상시 위임에 손실 한도가 있는데 장부에 손실을 잴 잔고 값이 없어, 값을 읽을 때까지 새 주문이나 변경을 보내지 않아요. 아무것도 정리하지 않았어요.",
+  "en": "{line}: the standing delegation has a loss limit, but the ledger has no reported balance to measure the loss, so no new order or change is sent until one is read. Nothing has been unwound.",
+  "ja": "{line}: 継続委任には損失上限がありますが、帳簿に損失を測る残高がないため、値を読むまで新しい注文や変更を送信しません。何も手仕舞いしていません。",
+  "zh": "{line}：常设委托设有亏损上限，但账本没有可用于衡量亏损的余额，因此在读取到之前不发送新订单或变更。没有平仓任何东西。"
  }
 }
