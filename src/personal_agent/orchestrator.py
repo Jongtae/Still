@@ -1165,7 +1165,8 @@ class Attempt:
                          'bring up.')
         if self.skills:
             # #1503: only the worker's skill_load brings method text into the Work.
-            lines.append('Methods the plan judged fit this message (load each with skill_load before you work. '
+            lines.append('Methods the plan judged fit this message (load each with skill_load before you work, unless '
+                         'a Still host note says an earlier run of this work loaded that same version. '
                          'Skip any whose header shows it does not fit. A method never grants a permission): '
                          + ', '.join(self.skills))
         if self.corrections and not self.steer:
@@ -1298,6 +1299,10 @@ class Orchestration:
         #: the code the Work stopped on (``terminal_code``), and each budget-stopped attempt's code.
         self.budget_stop = None
         self.terminal_code = None
+        #: #1830: the owner-stated pace of a line's routine run (``{'model', 'effort', 'seconds'}``), or None,
+        #: and what of it the latest planned attempt runs (recorded with the plan).
+        self.pace = None
+        self.pace_applied = None
         self.stop_codes = {}
         #: #1451: the last outcome judgment's gap (what the reply left unserved, owner words), and
         #: each short attempt's gap by attempt number, read by the next plan call.
@@ -1740,6 +1745,7 @@ class Orchestration:
             self.technical_work = True
         if not isinstance(data, dict) or not plan_shape(data):
             return None, 'shape'
+        data = self.paced(data, candidates)
         worker = next((row for row in candidates if row['id'] == data['worker']), None)
         if worker is None or not worker['available']:
             return None, 'worker'
@@ -1812,6 +1818,37 @@ class Orchestration:
         if (attempt.signature, attempt.digest, attempt.context_digest) in self.failed:
             return None, 'repeat'
         return attempt, ''
+
+    def paced(self, data, candidates):
+        """#1830: the plan with the owner-stated pace of this line run (``self.pace``) applied, else unchanged.
+
+        The pace names a model and an effort for the line's routine runs.  The model replaces the plan's
+        when the plan's worker lists it, or moves the attempt to the first available worker that lists it;
+        a model no worker offers leaves the plan's choice.  The effort replaces the plan's and, like any
+        effort, runs only where the model declares it.  ``validate`` then applies every floor as before, so
+        a pace never runs account-changing work below its floor.  The outcome is recorded with the plan.
+        """
+        pace = getattr(self, 'pace', None)
+        if not isinstance(pace, dict) or not (pace.get('model') or pace.get('effort')):
+            return data
+        data = dict(data)
+        applied = {}
+        model = pace.get('model') or ''
+        if model:
+            def offers(row):
+                return row['available'] and (model in (row.get('models') or ()) or model == row.get('default_model'))
+            chosen = next((row for row in candidates if row['id'] == data.get('worker')), None)
+            target = chosen if chosen is not None and offers(chosen) else next((row for row in candidates if offers(row)), None)
+            if target is not None:
+                data['worker'], data['model'] = target['id'], model
+                applied['model'] = model
+            else:
+                applied['model_unavailable'] = model
+        if pace.get('effort'):
+            data['effort'] = pace['effort']
+            applied['effort'] = pace['effort']
+        self.pace_applied = applied
+        return data
 
     def owner_corrected(self, texts):
         """#428: the owner's messages that steered this Work so far, for every later plan, brief and judgment.
@@ -1894,6 +1931,8 @@ class Orchestration:
                               # #1469: the professional lens the plan named, so a Work's framing can be checked afterwards.
                               **({'lens': self._redact(attempt.lens)} if getattr(attempt, 'lens', '') else {}),
                               **({'skills': list(attempt.skills)} if attempt.skills else {}),
+                              # #1830: the owner-stated pace of a line run and what of it this attempt runs.
+                              **({'pace': dict(self.pace_applied)} if getattr(self, 'pace_applied', None) else {}),
                               'brief_digest': attempt.digest, 'sections': sorted(attempt.sections),
                               'reason': self._redact(attempt.reason),
                               'text': f'{attempt.number}번째 시도: {self._worker_label(attempt)} — {self._redact(attempt.reason)}'})
@@ -1963,6 +2002,15 @@ class Orchestration:
         if failure == FALLBACK_UNAVAILABLE and self._qualifying():
             failure = FALLBACK_QUALIFYING
         attempt = Attempt(1, self.catalogue.fallback_worker(), fallback=failure)
+        pace = getattr(self, 'pace', None)
+        if isinstance(pace, dict) and (pace.get('model') or pace.get('effort')):
+            # #1830: the default worker runs the line's pace where it offers that model and effort.
+            default = self.catalogue.worker(attempt.worker) or {}
+            model = pace.get('model') or ''
+            if model and model in (default.get('models') or ()):
+                attempt.model = model
+            if pace.get('effort') in ((default.get('model_efforts') or {}).get(attempt.model or default.get('default_model') or '') or ()):
+                attempt.effort = pace['effort']
         if (getattr(self, 'account_change', False) or getattr(self, 'owner_situation', False)
                 or getattr(self, 'technical_work', False)):
             # #948 review: an invalid plan that still said account_change (or, #1008,

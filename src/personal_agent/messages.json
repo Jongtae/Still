@@ -12898,6 +12898,12 @@
   "ja": "account_every_days は1〜12日、または84日までの週単位です。",
   "zh": "account_every_days 为 1-12 天，或不超过 84 天的整周。"
  },
+ "lines.refused_line_invalid_pace": {
+  "ko": "pace_model은 모델 이름, pace_effort는 low·medium·high·xhigh·max·ultra 중 하나, pace_seconds는 60~1500초예요.",
+  "en": "pace_model is a model id, pace_effort one of low, medium, high, xhigh, max or ultra, and pace_seconds 60-1500 seconds.",
+  "ja": "pace_model はモデル名、pace_effort は low・medium・high・xhigh・max・ultra のいずれか、pace_seconds は60〜1500秒です。",
+  "zh": "pace_model 为模型名称，pace_effort 为 low、medium、high、xhigh、max 或 ultra 之一，pace_seconds 为 60-1500 秒。"
+ },
  "lines.refused_line_too_many": {
   "ko": "맡은 일이 너무 많아서 더 열지 않았어요.",
   "en": "Too many lines; none was opened.",

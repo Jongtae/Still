@@ -4257,10 +4257,16 @@ class AgentService:
         # #1301: resume the original request's counters and remaining active
         # time. The CLI bridge inherits this run; owner waiting adds no time.
         seconds=WORK_DEADLINE_SECONDS
-        preparation_id=prep.preparation_of((self.store.job(job_id) or {}).get('request_key'))
+        job=self.store.job(job_id) or {}
+        preparation_id=prep.preparation_of(job.get('request_key'))
         row=self.preparations.get(preparation_id) if preparation_id else None
         if row and row['recurrence']==prep.RECURRENCE_WINDOW:
             seconds=min(seconds,max(0,row['window_end']-self.preparations.clock()))
+        if row and row.get('line_id'):
+            # #1830: a routine line run's owner-stated time budget shortens its deadline (a finite budget, not authority).
+            try:pace=self.preparations_service.line_pace_for(job)
+            except Exception:pace=None
+            if pace and pace.get('seconds'):seconds=min(seconds,pace['seconds'])
         return WorkBudget(seconds=seconds,stop=lambda:self.work_stopped(job_id),
                           ledger=WorkLedger(self.store,job_id,fresh=True,seconds=seconds))
 
@@ -4457,6 +4463,9 @@ class AgentService:
                              awaiting_conversation=self.awaiting_in_conversation(job),
                              awaiting_work=lambda:om.awaiting_owner_text(om.work_awaiting_owner(self.store,job['id'])))
         orchestration.read_snapshot = read_snapshot
+        # #1830: a routine line run plans on the pace the owner stated for its line (never authority).
+        try:orchestration.pace=self.preparations_service.line_pace_for(job)
+        except Exception:orchestration.pace=None
         orchestration.read_progress = self.read_checkpoint_note(job)
         if orchestration.read_progress:
             orchestration.can_ask_location = False

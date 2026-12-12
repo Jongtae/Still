@@ -18,6 +18,7 @@ from . import condition_checks as checks
 from .line_decisions import LineDecisions
 from . import preparations as prep
 from . import premise_changes
+from . import line_pace
 from . import owner_model as om
 from . import work_status as ws
 from .agent_runtime import WORK_STOP_KEEP, WORK_STOP_KEY, ToolError, WorkLedger, not_run, ran_field
@@ -3839,6 +3840,10 @@ class PreparationsService:
                     if action=='learn':return {**decisions.learn(line,job['id'],args),'line_id':line,'line_record':action}
                     return {**getattr(decisions,action)(line,job['id'],args,service._redact_known_secrets),'line_id':line,
                             'line_record':action}
+                if action=='pace':
+                    # #1830: only the owner's own typed message sets a line's pace; no run, continuation or replay does.
+                    if not service.owner_typed_work(job):raise refused('unattended_run')
+                    return self._line_pace(job,args)
                 if action not in ('open','revise','undo','stop','restart'):raise el.LineRefusal('line_invalid_action')
                 if service.owner_typed_work(job):return getattr(self,'_line_'+action)(job,args)
                 # #968: a scheduled run writes only its own line: as the owner's steer asks, or its open matters.
@@ -4215,12 +4220,133 @@ class PreparationsService:
                 note=self.line_schedule_note(brief,row)
                 if note:lead+='\n'+note
                 lead+=self.plan_execute_note(row)
+                # #1830: what the line's earlier run loaded and read, as facts; or what changed since (a deep run).
+                carried=self.line_carry_note(job,row,brief)
+                if carried:lead+='\n'+carried
             # #1252: a run that continues the line reconciles an open change before acting again.
             effects=self.line_effects_text(self.line_effects(row['line_id']))
             if effects:lead+='\n'+effects
         clock=service.preparations.clock
         recall=LineDecisions(service.store,clock).recall_text(row['line_id'],as_of=clock())
         return lead+'\n'+self.current_line_text(brief)+'\n'+el.outcomes_text(outcomes,row.get('timezone'))+'\n'+recall
+
+    def line_carry(self, job, row, brief=None):
+        """#1830: what this routine run of a line can carry from the line's earlier finished runs.
+
+        ``{'previous': Work or None, 'loads': [(skill, same|newer|gone)], 'settings': [category], 'changes': [label]}``,
+        from Still's own records only: the earlier runs' ``skill_load`` and ``settings_read`` events (ids, versions
+        and categories, never a skill's text) and the brief version the previous run read.  ``changes`` lists what
+        makes this run a deep one: no earlier finished run with a recorded brief read, a changed task or standing
+        rule, a day rule recorded since the previous run read the brief, or a newer installed version of a method
+        it loaded.
+        """
+        service=self.service
+        line_id=row.get('line_id')
+        first={'previous':None,'loads':[],'settings':[],'changes':[line_pace.CHANGE_FIRST]}
+        if not line_id or row.get('origin')==prep.ORIGIN_LINE_ACCOUNT:return first
+        brief=brief or service.lines.readable(line_id)
+        if brief is None:return first
+        finished=tuple(sorted(ws.DELIVERED_RESULT))
+        marks=','.join('?'*len(finished))
+        with service.store.db() as db:
+            candidates=[dict(item) for item in db.execute(
+                f"SELECT id,request_key,created FROM jobs WHERE id<>? AND created<=? AND status IN ({marks}) "
+                f"AND ({prep.line_works_sql('request_key')}) ORDER BY created DESC,rowid DESC LIMIT 10",
+                (job['id'],job.get('created') or float('inf'),*finished,line_id))]
+            previous=None
+            for item in candidates:
+                lineage=prep.preparation_lineage(db,prep.preparation_of(item['request_key']))
+                if lineage is not None and dict(lineage).get('origin')!=prep.ORIGIN_LINE_ACCOUNT:
+                    previous=item
+                    break
+            if previous is None:return first
+            read=db.execute('SELECT id,detail FROM tool_events WHERE job_id=? AND tool=? ORDER BY id DESC LIMIT 1',
+                            (previous['id'],el.READ_EVENT)).fetchone()
+            events=db.execute(
+                "SELECT e.tool,e.detail FROM tool_events e JOIN jobs j ON j.id=e.job_id "
+                "WHERE e.tool IN ('skill_load','settings_read') AND e.status='succeeded' "
+                f"AND j.id<>? AND j.status IN ({marks}) AND ({prep.line_works_sql('j.request_key')}) "
+                "ORDER BY e.id DESC LIMIT ?",
+                (job['id'],*finished,line_id,line_pace.CARRY_EVENTS)).fetchall()
+            day_rule=read is not None and db.execute(
+                "SELECT 1 FROM tool_events WHERE tool=? AND status='succeeded' "
+                "AND json_extract(detail,'$.line_id')=? AND id>? LIMIT 1",
+                (el.DAY_RULE_EVENT,line_id,read['id'])).fetchone() is not None
+        changes=[]
+        version=line_pace.evidence(read['detail']).get('version') if read is not None else None
+        earlier=service.lines.version(line_id,version) if isinstance(version,int) and not isinstance(version,bool) else None
+        def method(value):
+            return value['task'],[rule['text'] for rule in value['rules']]
+        if earlier is None:changes.append(line_pace.CHANGE_FIRST)
+        elif method(earlier)!=method(brief):changes.append(line_pace.CHANGE_RULES)
+        if day_rule:changes.append(line_pace.CHANGE_DAY_RULE)
+        loaded,categories={},[]
+        for event in events:
+            detail=line_pace.evidence(event['detail'])
+            if event['tool']=='skill_load':
+                skill=detail.get('skill')
+                if isinstance(skill,str) and skill and detail.get('part')!='header' and skill not in loaded:
+                    loaded[skill]=detail.get('digest')
+            else:
+                category=detail.get('category')
+                if isinstance(category,str) and category and category not in categories:
+                    categories.append(category)
+        binding=service.skill_binding() if loaded else None
+        current={skill:entry.get('digest') for skill,entry in (getattr(binding,'entries',None) or {}).items()}
+        loads=[(skill,'gone' if skill not in current else 'same' if current[skill]==digest else 'newer')
+               for skill,digest in sorted(loaded.items())]
+        if any(state=='newer' for _skill,state in loads):changes.append(line_pace.CHANGE_METHOD_VERSION)
+        return {'previous':previous,'loads':loads,'settings':sorted(categories),'changes':changes}
+
+    def line_carry_note(self, job, row, brief=None):
+        """#1830: the run's carried-forward facts, or a deep run's note naming what changed; '' when none apply."""
+        try:
+            carry=self.line_carry(job,row,brief)
+        except Exception as exc:  # noqa: BLE001 - a run without the note works as before
+            LOG.warning('line carry unavailable job=%s kind=%s',job.get('id'),type(exc).__name__)
+            return ''
+        if carry['previous'] is None:return ''
+        if carry['changes']:
+            return line_pace.DEEP_NOTE.format(changes=', '.join(carry['changes']))
+        text=line_pace.carry_text(prep.local_text(carry['previous']['created'],row.get('timezone')),
+                                  carry['loads'],carry['settings'])
+        pace=line_pace.pace_of(self.service.store,row.get('line_id'))
+        if pace and pace.get('seconds'):
+            text=(text+'\n' if text else '')+line_pace.PACE_NOTE.format(seconds=pace['seconds'])
+        return text
+
+    def line_pace_for(self, job):
+        """#1830: the owner-stated pace of the routine run ``job``, or None.
+
+        Only a run of a line's work row (not its periodic account), only when the owner set a pace for that
+        line, and only when nothing in the line's method changed since its last finished run (``line_carry``):
+        a deep run plans as before.  Never authority: it names only a model, an effort and a time budget.
+        """
+        service=self.service
+        preparation_id=prep.preparation_of((job or {}).get('request_key'))
+        if not preparation_id:return None
+        row=service.preparations.get(preparation_id)
+        if not row or not row.get('line_id') or row.get('origin')==prep.ORIGIN_LINE_ACCOUNT:return None
+        pace=line_pace.pace_of(service.store,row['line_id'])
+        if not pace:return None
+        try:
+            if self.line_carry(job,row)['changes']:return None
+        except Exception:  # noqa: BLE001 - an unreadable record makes a deep run, never a paced one
+            return None
+        return pace
+
+    def _line_pace(self, job, args):
+        """#1830: set or clear a line's pace in a Work the owner's own typed message started (the caller checked)."""
+        service=self.service
+        line=args.get('line')
+        if not isinstance(line,str) or not line or service.lines.current(line) is None:
+            raise el.LineRefusal('line_not_found')
+        try:
+            pace=line_pace.validate(args.get('pace_model'),args.get('pace_effort'),args.get('pace_seconds'))
+        except line_pace.PaceRefusal as exc:
+            raise el.LineRefusal(exc.code,fields=('pace_model','pace_effort','pace_seconds')) from None
+        line_pace.write(service.store,line,pace,work_id=job['id'],now=service.preparations.clock())
+        return {'line_id':line,'pace':pace,'changed':True}
 
     def plan_execute_note(self, row):
         """#1253: a line that acts on time between runs is told the plan-then-execute split, whatever the owner's words.
