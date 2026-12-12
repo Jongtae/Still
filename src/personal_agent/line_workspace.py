@@ -192,7 +192,8 @@ def _chmod_dir_nofollow(fd, part):
     try:
         os.chmod(part, 0o700, dir_fd=fd, follow_symlinks=False)
         return
-    except (NotImplementedError, OSError) as exc:
+    except (NotImplementedError, ValueError, OSError) as exc:
+        # Linux has no fchmodat(AT_SYMLINK_NOFOLLOW): Python refuses the combination (ValueError) or the call fails.
         if isinstance(exc, OSError) and exc.errno not in (errno.ENOTSUP, errno.EOPNOTSUPP, errno.EINVAL):
             raise
     o_path = getattr(os, 'O_PATH', None)
