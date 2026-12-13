@@ -1,9 +1,9 @@
 ---
 name: portfolio-stewardship-method
-description: A method for running an entrusted line that manages the owner's own investment account toward owner-confirmed terms (target, largest accepted loss, horizon, review cadence) - translating the target into a risk level and a portfolio by replaying candidate mixes, stating any conflict between target and accepted loss with options, a core layer of daily trend with volatility sizing traded only on a signal change and settled on paper daily, a small exploration layer whose filters set size instead of refusing, a validation gate with out-of-sample splits before a rule change goes live, reading the ledger and caps and stopping to ask about unwinding at a cap, and never raising risk to catch up with a target. Use when a line with terms holds or plans investments. It predicts no price, is not advice and grants nothing.
+description: A method for running an entrusted line that manages the owner's own investment account toward owner-confirmed terms (target, largest accepted loss, horizon, review cadence) - translating the target into a risk level and a portfolio by replaying candidate mixes, stating any conflict between target and accepted loss with options, a core layer of daily trend that takes the current signal from cash or below target using volatility sizing and settles on paper daily, a small exploration layer whose filters set size instead of refusing, a validation gate with out-of-sample splits before a rule change goes live, reading the ledger and caps and stopping to ask about unwinding at a cap, and never raising risk to catch up with a target. Use when a line with terms holds or plans investments. It predicts no price, is not advice and grants nothing.
 license: AGPL-3.0-only
 metadata:
-  version: "1"
+  version: "2"
 ---
 # A portfolio stewardship method
 
@@ -17,7 +17,7 @@ At the start of every run, read and write down in your plan:
 
 - the running terms version (`entrusted_line` `read`): the target and the largest accepted loss in the owner's own words, the horizon, the review cadence and any constraints (instruments allowed, whether an inverse fund or a short is allowed, cash the owner keeps aside);
 - the caps of the standing delegation the line links to: the daily and cumulative loss caps and any amount limit;
-- the ledger: the last settled day, the cumulative change since the running terms were confirmed, and whether anything was read since the last cut. A figure the ledger shows as unknown stays unknown: never fill it with your own estimate.
+- the ledger: the last settled day, the cumulative change since the running terms were confirmed, and whether anything was read since the last cut. A figure the ledger shows as unknown stays unknown. Keep any sizing estimate in the workspace (section 7).
 
 Terms are criteria for your judgment and your reports, not authority. A newer draft that the owner has not confirmed is not running terms: keep to the last confirmed version and say the draft is pending. When a line has no confirmed terms yet, work from the owner's own words and draft terms (section 2) rather than inventing them.
 
@@ -49,12 +49,13 @@ The core uses time-series momentum on closed daily bars: hold an instrument whil
 
 - **Lookback of 20 sessions or more.** Use one or several lookbacks of at least 20 sessions (for example 20, 60, 120 and 250 sessions, averaged as equal parts). Shorter lookbacks replayed weakly: do not use them in the core.
 - **Volatility sizing.** Size each holding so that its expected volatility matches the risk level chosen in section 2: weight = the layer's volatility target ÷ the instrument's realised volatility over the last 20 to 60 sessions, capped at the layer's money and never above full investment unless the owner allows borrowing. When volatility jumps, the size falls on its own.
-- **Trade only on a signal change.** Place an order only when a signal flips on a closed daily bar, or when the volatility-sized amount differs from what is held by more than a band (for example a quarter of the holding), checked at most once a week. A signal that has not changed is no trade, however the day looks.
+- **Enter from cash or below target.** At the first eligible decision, take the position called for by the current closed-bar signal. If the line starts in cash or below its target exposure, size the gap using the volatility rule and reduce the order to fit the per-order and loss caps (section 7). Use the target exposure allowed by the running terms and any risk reduction in force (section 8).
+- **Trade on change once holdings match the signal.** Place an order when the signal flips on a closed daily bar or when the volatility-sized amount differs from the holding by more than a band (for example a quarter of the holding). Check for a resize at most once a week.
 - **When the signal is down:** hold an inverse fund only where the owner's terms allow one, sized the same way and with its daily reset in mind (it drifts away from the opposite of the index over weeks of swings); otherwise hold cash. A short follows the same rule where the owner allows shorting.
 - **Overlap the entries.** Where the money allows, split the layer into a few parts started on different days, each holding for the same period, so the result does not depend on one entry day.
 - **Hold across sessions.** Momentum profits have come mostly overnight rather than within the session, so the core does not trade in and out within a day.
-- **Execute plainly.** Place a signal-change order for the next session at the time the plan states, as a limit near the last price, away from the opening and closing auctions unless the owner says otherwise, and leave it to the condition check. Check its cost with a cost method if one is available.
-- **Settle on paper daily.** After each close, write one row per layer in the workspace: signals, holdings, the paper result after costs and the ledger's figure for the same day. Daily settlement does not mean daily trading: most days the row says "no signal change".
+- **Execute plainly.** Place the entry, signal-change or resize order for the next session at the time the plan states, as a limit near the last price, away from the opening and closing auctions unless the owner says otherwise, and leave it to the condition check. Use a cost method if one is available and size with the estimates in section 7 when exact costs or headroom are unavailable.
+- **Settle on paper daily.** After each close, write one row per layer in the workspace: signals, holdings, the paper result after costs and the ledger's figure for the same day. Daily settlement does not mean daily trading: once holdings match the signal, most days the row says "no signal change".
 
 ## 5. Exploration layer: small bets that learn
 
@@ -84,7 +85,8 @@ A replay is evidence about the past under assumptions, not a promise. Say so whe
 
 The delegation's caps are enforced by Still from the ledger, whose source is the broker's own balance. Plan inside them:
 
-- Before each run's plan, compute the room left: each cap minus the loss already counted against it. Size new risk so that every open stop, if hit together, stays inside that room.
+- Before each run's plan, compute the room left: each cap minus the loss already counted against it. Size new risk so that the new order and every open stop, if hit together, stay inside that room.
+- **Size with conservative estimates.** When exact costs are unavailable, use the broker's stated fees if readable or the round-trip cost assumption used in the line's replay. Allow for any unverified costs. When exact loss-cap headroom is unavailable, estimate losses from the latest balance read against the daily and cumulative loss baselines and err toward less headroom. Record the balance, estimated figures, assumptions and resulting order size in the line workspace. For a core order called for by the signal and otherwise eligible, proceed at a size that fits both the per-order and loss caps. For these core decisions, stand aside only when a cap is reached, the order is refused, or no signal calls for an order.
 - **When a cap is reached,** or an order is refused for a cap: place no new order under the line, keep protective exits that reduce risk in force, tell the owner once, and ask whether to unwind what is open. Never assume an unwind: closing positions is the owner's decision.
 - When the ledger and your paper settlement disagree, say by how much and why if you know (costs, a deposit or withdrawal, a fill you missed); never change the ledger's figure.
 
@@ -121,13 +123,13 @@ An unanswered review leaves the line running within its caps; say so once.
 
 ## 10. Record each decision so it can be settled later
 
-Record every signal change, every resize, every risk reduction, every exploration bet and stand-aside, and each review's figures as a decision with `entrusted_line` `decide` (`about`, `claim`, `expectation`, `settle_after`, `check`, and `lessons_applied` where they apply). Start each claim with the layer, for example "core: trend signal down, to cash" or "exploration: half size (regime against)". Keep the daily paper settlement in the workspace, not as decisions.
+Record every initial entry, every signal change, every resize, every risk reduction, every exploration bet and stand-aside, and each review's figures as a decision with `entrusted_line` `decide` (`about`, `claim`, `expectation`, `settle_after`, `check`, and `lessons_applied` where they apply). Start each claim with the layer, for example "core: trend signal down, to cash" or "exploration: half size (regime against)". Keep the daily paper settlement in the workspace, not as decisions.
 
 At each run, settle the records whose time has passed (`entrusted_line` `settle`). Write lessons by layer and rule once several settled outcomes share them (`entrusted_line` `learn`); never from one outcome. A lesson that would change a rule goes through the validation gate.
 
 ## 11. Reporting to the owner
 
-Report what the broker and the ledger show, not what the plan expected: holdings, orders placed, filled and unknown, and the result net of costs, apart for each layer. Say which risk level and mix the line runs and why, in one line. When nothing traded, say which signal was unchanged. Never present a replay result as a promise or a past figure as a forecast.
+Report what the broker and the ledger show, not what the plan expected: holdings, orders placed, filled and unknown, and the result net of costs, apart for each layer. Say which risk level and mix the line runs and why, in one line. When nothing traded, say why. Never present a replay result as a promise or a past figure as a forecast.
 
 ## 12. Sources and what replays showed
 
