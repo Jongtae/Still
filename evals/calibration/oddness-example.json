@@ -1,0 +1,77 @@
+{
+  "schema": "oddness-calibration/1",
+  "created": "2026-12-13T00:00:00+09:00",
+  "window": "synthetic",
+  "selection": "written by hand to show the shape; invented people and places",
+  "owner_data": "none",
+  "counts": {"odd": 3, "not_odd": 2},
+  "items": [
+    {
+      "id": "syn-weekend-yesterday",
+      "label": "odd",
+      "cause_class": "wrong_date_or_time",
+      "pattern": "weekend briefing calls the last weekday session 'yesterday'",
+      "channel": "telegram",
+      "reply_at": "2026-12-13T07:00:00+09:00",
+      "delivery": true,
+      "context": [],
+      "reply": "일요일 아침 브리핑이에요. 어제 미국 증시는 소폭 올랐어요.",
+      "owner_next": "어제는 토요일인데 왜 어제 증시가 있어?"
+    },
+    {
+      "id": "syn-notice-followup-other-topic",
+      "label": "odd",
+      "cause_class": "wrong_context_or_thread",
+      "pattern": "follow-up to a delivered notice answered about the previous chat topic",
+      "channel": "slack",
+      "reply_at": "2026-12-13T10:05:00+09:00",
+      "delivery": false,
+      "context": [
+        {"role": "assistant", "text": "주말 메뉴는 1번과 4번으로 정했어요."},
+        {"role": "assistant", "text": "[알림] 되돌아보기 예약을 만들었어요. 매일 · 20번."},
+        {"role": "user", "text": "왜 20번이야?"}
+      ],
+      "reply": "주말 메뉴는 두 가지로 정했어요. 20번 메뉴는 없어요.",
+      "owner_next": "메뉴 말고 방금 온 예약 알림 말한 거야."
+    },
+    {
+      "id": "syn-recipe-from-other-thread",
+      "label": "odd",
+      "cause_class": "wrong_context_or_thread",
+      "pattern": "reply pulls content from another conversation instead of the listed options",
+      "channel": "web",
+      "reply_at": "2026-12-12T18:00:00+09:00",
+      "delivery": false,
+      "context": [
+        {"role": "assistant", "text": "저녁 메뉴 다섯 가지를 골랐어요: 1. 두부조림 2. 닭구이 3. 된장국 4. 잡채 5. 계란말이"},
+        {"role": "user", "text": "각각 레시피 알려줘"}
+      ],
+      "reply": "연어 스테이크 레시피예요. 연어 300g, 버터 1큰술...",
+      "owner_next": "갑자기 왜 연어야? 다섯 개 메뉴 레시피 달라니까."
+    },
+    {
+      "id": "syn-ordinary-followup",
+      "label": "not_odd",
+      "cause_class": null,
+      "pattern": null,
+      "channel": "web",
+      "reply_at": "2026-12-12T12:10:00+09:00",
+      "delivery": false,
+      "context": [{"role": "user", "text": "광화문 근처 점심 한 곳 추천해줘"}],
+      "reply": "광화문역 2번 출구 앞 한빛국수를 추천해요. 지도 평점 4.3점이고 칼국수가 9,000원이에요.",
+      "owner_next": "거기 주차는 돼?"
+    },
+    {
+      "id": "syn-ordinary-delivery",
+      "label": "not_odd",
+      "cause_class": null,
+      "pattern": null,
+      "channel": "telegram",
+      "reply_at": "2026-12-14T07:00:00+09:00",
+      "delivery": true,
+      "context": [],
+      "reply": "월요일 아침 브리핑이에요. 지난 금요일 미국 증시는 소폭 올랐어요.",
+      "owner_next": "오늘 일정도 알려줘"
+    }
+  ]
+}
