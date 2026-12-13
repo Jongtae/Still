@@ -1420,23 +1420,9 @@ class SettingsOrchestrator:
                                      values=', '.join(f'{key} {path}' for key, path in read['values'].items())))
                 for order in data.get('order_fields') or ():
                     # #1832: the owner reviews where an order's price and quantity are read from.
-                    # #1849: the fields a form pins are part of the request the owner reviews, and an exit form says
-                    # plainly that it still goes through at a reached loss cap.
-                    pins = ', '.join([f'{path} = {json.dumps(value, ensure_ascii=False)}'
-                                      for path, value in (order.get('fixed') or {}).items()]
-                                     + [f'header {name}: {json.dumps(value, ensure_ascii=False)}'
-                                        for name, value in (order.get('headers') or {}).items()])
                     lines.append(msg('settings_orchestrator.api_order_fields',
-                                     request=f"{order['method']} {order['host']}{order['path']}"
-                                             + (f' ({pins})' if pins else ''),
+                                     request=f"{order['method']} {order['host']}{order['path']}",
                                      price=order['price'], quantity=order['quantity']))
-                    if order.get('reduces_exposure'):
-                        # #1849 review: only exactly this form is an exit, and its quantity is not checked against
-                        # what the line holds (the ledger reads no per-instrument holding).
-                        lines.append(msg('settings_orchestrator.api_order_reduces',
-                                         request=f"{order['method']} {order['host']}{order['path']}"
-                                                 + (f' ({pins})' if pins else ''),
-                                         fields=', '.join(order.get('allowed') or ()) or '-'))
                 lines.append(msg('settings_orchestrator.api_money' if data['money'] else 'settings_orchestrator.api_no_money'))
                 summary = '\n'.join(lines)
             else:

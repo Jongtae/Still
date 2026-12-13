@@ -524,55 +524,22 @@ def test_only_the_owners_settings_change_lifts_a_cumulative_latch(case):
     assert receipt and receipt['root'] == root['id']
 
 
-# --- coordinator review: exits the owner reviewed still go through at a cap ------------------------------------------
+# --- D10 (owner decision 2026-12-13, #1851): at a reached cap every order of the line is refused ----------------------
 
-from personal_agent.api_requests import order_form, save_slot, slots  # noqa: E402
-from personal_agent.draft_formats import CodeSetDraft, FormatError, validate  # noqa: E402
+from personal_agent.api_requests import order_amount, save_slot  # noqa: E402
+from personal_agent.draft_formats import CodeSetDraft, validate  # noqa: E402
 from test_condition_checks_972 import HOST, SECRET  # noqa: E402
 
 # The field names and values below are test data only: Still code names no side or field (C16).
-SELL = {'method': 'POST', 'host': HOST, 'path': '/orders', 'price': '$.order.price', 'quantity': '$.order.qty',
-        'fixed': {'$.order.side': 'sell'}, 'reduces_exposure': True}
-BUY = {'method': 'POST', 'host': HOST, 'path': '/orders', 'price': '$.order.price', 'quantity': '$.order.qty',
-       'fixed': {'$.order.side': 'buy'}}
-SELL_UNMARKED = {key: value for key, value in SELL.items() if key != 'reduces_exposure'}
+ORDER_MAP = {'method': 'POST', 'host': HOST, 'path': '/orders', 'price': '$.order.price', 'quantity': '$.order.qty'}
 
 
 def order(side, price=10, qty=2, **extra):
     return json.dumps({'order': {'side': side, 'price': price, 'qty': qty, **extra}})
 
 
-def test_an_order_form_marks_an_exit_only_when_exactly_one_reviewed_form_matches():
-    forms = {'order_fields': [SELL, BUY]}
-    assert order_form([forms], 'POST', HOST, '/orders', order('sell')) == (20.0, True)
-    assert order_form([forms], 'POST', HOST, '/orders', order('buy')) == (20.0, False)
-    # Off every form (another value, a missing or a non-exact pinned field): no amount, not an exit.
-    assert order_form([forms], 'POST', HOST, '/orders', order('short')) == (None, False)
-    assert order_form([forms], 'POST', HOST, '/orders', json.dumps({'order': {'price': 10, 'qty': 2}})) == (None, False)
-    assert order_form([forms], 'POST', HOST, '/orders', json.dumps({'order': {'side': ['sell'], 'price': 1, 'qty': 1}})) == (None, False)
-    # An unmarked form, another request, or no map at all is never an exit.
-    assert order_form([{'order_fields': [SELL_UNMARKED, BUY]}], 'POST', HOST, '/orders', order('sell'))[1] is False
-    assert order_form([forms], 'POST', HOST, '/other', order('sell'))[1] is False
-    assert order_form([{}], 'POST', HOST, '/orders', order('sell'))[1] is False
-    # Two sets that could map the request: ambiguous, not an exit.
-    assert order_form([forms, forms], 'POST', HOST, '/orders', order('sell')) == (None, False)
-
-
-def test_order_forms_of_one_request_must_be_told_apart_by_their_pins():
-    base = {'name': 'broker', 'hosts': [HOST], 'fields': ['TOKEN']}
-    checked = validate(CodeSetDraft, {**base, 'order_fields': [SELL, BUY]}).model_dump()
-    assert checked['order_fields'][0]['reduces_exposure'] is True and checked['order_fields'][1]['fixed'] == {'$.order.side': 'buy'}
-    unpinned = {key: value for key, value in BUY.items() if key != 'fixed'}
-    for bad in ([SELL, SELL], [SELL, unpinned], [unpinned, SELL], [{**SELL, 'fixed': {'$.order.price': 1}}]):
-        with pytest.raises(FormatError):
-            validate(CodeSetDraft, {**base, 'order_fields': bad})
-    # A #1832 map without pins or the mark keeps its canonical form.
-    plain = {key: value for key, value in unpinned.items()}
-    assert validate(CodeSetDraft, {**base, 'order_fields': [plain]}).model_dump()['order_fields'] == [plain]
-
-
-def exit_check(c, forms, body):
-    """A check under the owner's acceptance root in a line at its day cap, with the order forms ``forms``."""
+def capped_check(c, forms, body):
+    """A check under the owner's acceptance root in a line at its day cap, with the order map ``forms``."""
     line = open_line(c, 'Account')
     row = setup_check(c, line=line)
     save_slot(c.store, 'fixture', [HOST], {'TOKEN': SECRET}, encrypted=True, money=True,
@@ -585,86 +552,25 @@ def exit_check(c, forms, body):
     return row, dict(POST, bodyText=body)
 
 
-@pytest.mark.parametrize('forms,side,allowed', [
-    ([SELL, BUY], 'sell', True),            # a reviewed exit goes through at the cap
-    ([SELL, BUY], 'buy', False),            # new risk is refused
-    ([SELL_UNMARKED, BUY], 'sell', False),  # a sell the owner did not mark as an exit is capped
-    ([], 'sell', False),                    # no map: capped, as before (fail closed)
-])
-def test_at_a_cap_only_an_order_the_owner_reviewed_as_an_exit_goes_through(case, forms, side, allowed):
+@pytest.mark.parametrize('forms', [[ORDER_MAP], []])
+@pytest.mark.parametrize('side', ['sell', 'buy'])
+def test_at_a_cap_a_sell_and_a_buy_of_the_line_are_both_refused(case, forms, side):
+    """D10: no order is told apart by its content at a cap; a sell (an exit) is paused as a buy is (fail closed)."""
     c = case
-    row, request = exit_check(c, forms, order(side))
+    row, request = capped_check(c, forms, order(side))
     sent = []
     decision = run_due(c, sent, request=request)
-    assert decision['allow'] is allowed and (sent == [request]) is allowed
-    if allowed:
-        payment, = receipts(c, row, 'payment_autonomy')
-        assert payment['trace']['evidence']['reduces_exposure'] is True  # the receipt says why it passed the cap
-    else:
-        assert msg('owner_roots.refusal_loss_cap_day') in decision['reason']
+    assert decision['allow'] is False and sent == []
+    assert msg('owner_roots.refusal_loss_cap_day') in decision['reason']
+    assert receipts(c, row, 'payment_autonomy') == []
 
 
-def test_an_exit_keeps_every_other_check(case):
-    """An exit passes the caps only: a stopped line, payment autonomy off and the root's own scope still refuse."""
-    c = case
-    line = open_line(c, 'Account')
-    observe(c, line, 1000)
-    observe(c, line, 850)
-    row, _root, _capping, _asked = commanded(c, line, day_loss_limit=100)
-    run = run_of(c, row)
-    assert gate(c, run, reduces=True)  # the gate lets a reviewed exit through at the cap
-    assert gate(c, run, argument='buy 2') is None
-    switch(c, False)
-    assert gate(c, run, argument='sell 3', reduces=True) is None
-    switch(c, True)
-    c.service.lines.write(line, c.owner, None, 'stopped', lambda brief: {**brief, 'state': 'stopped'})
-    assert gate(c, run, argument='sell 4', reduces=True) is None
-
-
-def test_a_ticket_issued_for_an_exit_is_not_spent_on_another_order(case):
-    c = case
-    line = open_line(c, 'Account')
-    observe(c, line, 1000)
-    row, _root, _capping, _asked = commanded(c, line, day_loss_limit=100)
-    run = run_of(c, row)
-    exit_ticket = c.service._authorize_payment_autonomy(run, binding(run), 'sell', status_notice=False, reduces=True)
-    assert exit_ticket['reduces_exposure'] is True
-    with pytest.raises(ToolError):
-        authorize(c, run, binding(run), ticket=exit_ticket)  # the dispatch is not the exit the ticket was for
-
-
-from test_delegation_caps_1832 import OrderMapOwnerPath  # noqa: E402
-
-
-class ExitMarkOwnerPath(OrderMapOwnerPath):
-    """The exit mark is part of the order map: only the settings draft the owner confirms sets it (#1832's path)."""
-    EXIT = {**OrderMapOwnerPath.ORDER, 'fixed': {'$.side': 'sell'}, 'reduces_exposure': True}
-
-    def test_a_drafted_exit_mark_applies_only_on_the_owners_confirmation(self):
-        from test_code_run_secrets import CODE_SET
-        draft = self.service.settings_tools(self.job)('settings_change', {
-            'category': 'api_connections', 'setting': 'connect',
-            'value': json.dumps({**CODE_SET, 'order_fields': [self.EXIT]}), 'continue_work': 'yes'})
-        row = self.settings._drafts()[draft['draft_id']]
-        self.assertIn(msg('settings_orchestrator.api_order_reduces', request=f"POST {self.EXIT['host']}/v1/orders ($.side = \"sell\")",
-                          fields='-'), row['effect'])
-        self.assertNotIn('order_fields', slots(self.store)[CODE_SET['name']])  # the AI's draft sets nothing
-        with self.store.db() as db:
-            db.execute("UPDATE jobs SET status='partial' WHERE id=?", (self.job['id'],))
-        result = self.settings.confirm(self.service.settings_owner(self.job), self.job['channel'],
-                                       draft['draft_id'], row['digest'])
-        self.assertEqual(result['state'], 'applied')
-        self.assertEqual(slots(self.store)[CODE_SET['name']]['order_fields'], [self.EXIT])
-
-    def test_no_code_path_writes_the_exit_mark(self):
-        import pathlib
-        import re
-        src = pathlib.Path(__file__).resolve().parents[1] / 'src' / 'personal_agent'
-        writers = sorted(path.name for path in src.glob('*.py')
-                         if re.search(r"""['"]reduces_exposure['"]\s*:\s*True|\[['"]reduces_exposure['"]\]\s*=""",
-                                      path.read_text()))
-        # Only the payment receipt records that an exit passed a cap; no code sets the mark on an order form.
-        self.assertEqual(writers, ['payment_authority.py'])
+def test_the_order_map_keeps_its_1832_shape_and_a_stored_map_still_computes_the_amount():
+    base = {'name': 'broker', 'hosts': [HOST], 'fields': ['TOKEN']}
+    assert validate(CodeSetDraft, {**base, 'order_fields': [ORDER_MAP]}).model_dump()['order_fields'] == [ORDER_MAP]
+    # A map stored by #1832 computes the amount from the sent body as before.
+    assert order_amount([{'order_fields': [ORDER_MAP]}], 'POST', HOST, '/orders', order('sell')) == 20.0
+    assert order_amount([{'order_fields': [ORDER_MAP]}], 'POST', HOST, '/orders', order('buy', 5, 3)) == 15.0
 
 
 # --- coordinator review: a typed continue is pinned to its day; attribution by holding; exact root ----------------
@@ -790,82 +696,42 @@ def test_with_no_measurable_day_there_is_no_continue(case, monkeypatch):
     assert continues(c) == []
 
 
-# --- blind re-review: an exit is exactly its reviewed form ---------------------------------------------------------
+# --- the amount is read only from a body with no repeated key -----------------------------------------------------
 
-EXITS = {'order_fields': [SELL, BUY]}
-
-
-def test_a_repeated_key_is_never_an_exit_and_carries_no_amount():
-    """P1: Python keeps the last of two keys, a provider may act on the first: a buy must not pass as a sell."""
-    two_sides = '{"order":{"side":"buy","price":10,"qty":2,"side":"sell"}}'
-    assert order_form([EXITS], 'POST', HOST, '/orders', two_sides) == (None, False)
-    # The amount is read the same way: two prices or quantities give no amount, whichever the provider reads.
-    two_qty = '{"order":{"side":"buy","price":10,"qty":2000,"qty":2}}'
-    assert order_form([EXITS], 'POST', HOST, '/orders', two_qty) == (None, False)
-    two_tops = '{"order":{"side":"sell","price":10,"qty":2},"order":{"side":"sell","price":10,"qty":2}}'
-    assert order_form([EXITS], 'POST', HOST, '/orders', two_tops) == (None, False)
+MAPPED = {'order_fields': [ORDER_MAP]}
 
 
-def test_an_exit_with_another_query_or_header_is_not_an_exit():
-    sell = order('sell')
-    assert order_form([EXITS], 'POST', HOST, '/orders', sell, query='') == (20.0, True)
-    assert order_form([EXITS], 'POST', HOST, '/orders', sell, query='side=buy') == (20.0, False)
-    # Exactly the connection's own forced parameters are no deviation; anything beside them is.
-    forced = {**EXITS, 'write_query': {'mode': 'live'}}
-    assert order_form([forced], 'POST', HOST, '/orders', sell, query='mode=live')[1] is True
-    assert order_form([forced], 'POST', HOST, '/orders', sell, query='mode=live&side=buy')[1] is False
-    # A header the code sets that names one of the form's fields can override it.
-    plain = {'content-type': 'application/json', 'authorization': 'Bearer {{FIXTURE_TOKEN}}'}
-    assert order_form([EXITS], 'POST', HOST, '/orders', sell, headers=plain)[1] is True
-    for extra in ({'x-order-side': 'buy'}, {'x-override': 'side=buy'}, {'x-qty': '900'}):
-        assert order_form([EXITS], 'POST', HOST, '/orders', sell, headers={**plain, **extra}) == (20.0, False)
-    # Headers the form pins must carry exactly their values; Still's own headers cannot send them.
-    pinned = {'order_fields': [{**SELL, 'headers': {'x-order-side': 'sell'}}, BUY]}
-    assert order_form([pinned], 'POST', HOST, '/orders', sell, headers={**plain, 'x-order-side': 'sell'})[1] is True
-    assert order_form([pinned], 'POST', HOST, '/orders', sell, headers={**plain, 'x-order-side': 'buy'})[1] is False
-    assert order_form([pinned], 'POST', HOST, '/orders', sell, headers=plain)[1] is False
-    assert order_form([pinned], 'POST', HOST, '/orders', sell)[1] is False
-
-
-def test_an_exit_with_a_field_the_form_does_not_list_is_not_an_exit():
-    assert order_form([EXITS], 'POST', HOST, '/orders', order('sell', leverage=5)) == (20.0, False)
-    extra_top = json.dumps({'order': {'side': 'sell', 'price': 10, 'qty': 2}, 'then': {'side': 'buy'}})
-    assert order_form([EXITS], 'POST', HOST, '/orders', extra_top) == (20.0, False)
-    # A key no JSONPath names exactly ("order.side") could pass for a reviewed field.
-    dotted = json.dumps({'order': {'side': 'sell', 'price': 10, 'qty': 2}, 'order.side': 'buy'})
-    assert order_form([EXITS], 'POST', HOST, '/orders', dotted)[1] is False
-    listed = {'order_fields': [{**SELL, 'allowed': ['$.order.note']}, BUY]}
-    assert order_form([listed], 'POST', HOST, '/orders', order('sell', note={'tag': 'stop'}))[1] is True
-    assert order_form([listed], 'POST', HOST, '/orders', order('sell', note='x', leverage=5))[1] is False
-
-
-def test_an_exit_form_must_pin_a_field():
-    base = {'name': 'broker', 'hosts': [HOST], 'fields': ['TOKEN']}
-    unpinned_exit = {key: value for key, value in SELL.items() if key != 'fixed'}
-    with pytest.raises(FormatError):
-        validate(CodeSetDraft, {**base, 'order_fields': [unpinned_exit]})
-    # A stored form without pins (written before this rule) is never treated as an exit.
-    assert order_form([{'order_fields': [unpinned_exit]}], 'POST', HOST, '/orders', order('buy')) == (20.0, False)
-    # The new fields keep the canonical form when empty, and are kept when the owner sets them.
-    full = {**SELL, 'allowed': ['$.order.note'], 'headers': {'X-Order-Side': 'sell'}}
-    dumped = validate(CodeSetDraft, {**base, 'order_fields': [full]}).model_dump()['order_fields'][0]
-    assert dumped['allowed'] == ['$.order.note'] and dumped['headers'] == {'x-order-side': 'sell'}
-
-
-@pytest.mark.parametrize('request_change', [
-    {'bodyText': '{"order":{"side":"buy","price":10,"qty":2,"side":"sell"}}'},
-    {'bodyText': order('sell', leverage=5)},
-    {'bodyText': order('sell'), 'query': 'side=buy'},
-    {'bodyText': order('sell'), 'headers': [['X-Order-Side', 'buy']]},
+@pytest.mark.parametrize('body', [
+    '{"order":{"side":"buy","price":10,"qty":2000,"qty":2}}',                      # an exact repeated key
+    '{"order":{"side":"buy","price":10,"qty":2},"order":{"price":10,"qty":2}}',  # a repeated key one level up
+    '{"order":{"side":"buy","price":10,"qty":2,"QTY":2000}}',                      # keys differing only by case
+    '{"order":{"side":"buy","price":10,"qty":2,"\uff51\uff54\uff59":2000}}',      # by Unicode form (NFKC)
+    '{"order":{"side":"buy","price":10,"qty":2},"ORDER":{"price":10,"qty":2000}}',  # the fold at another depth
 ])
-def test_at_a_cap_an_order_off_its_exact_exit_form_is_capped(case, request_change):
+def test_a_repeated_key_gives_no_amount_so_the_amount_limit_refuses(body):
+    """Python keeps the last of two keys; a provider may act on the first, or match keys by case or form."""
+    assert order_amount([MAPPED], 'POST', HOST, '/orders', body) is None
+
+
+def test_an_already_parsed_body_with_folded_keys_gives_no_amount():
+    assert order_amount([MAPPED], 'POST', HOST, '/orders', {'order': {'price': 10, 'qty': 2, 'QTY': 2000}}) is None
+    assert order_amount([MAPPED], 'POST', HOST, '/orders', {'order': {'price': 10, 'qty': 2}}) == 20.0
+
+
+@pytest.mark.parametrize('body,allowed', [
+    ('{"order":{"price":100,"qty":5}}', True),                  # 500 within the limit
+    ('{"order":{"price":100,"qty":5,"QTY":5000}}', False),      # a folded repeat: no amount, refused
+    ('{"order":{"price":100,"qty":5000,"qty":5}}', False),      # an exact repeat: no amount, refused
+])
+def test_a_repeated_key_order_is_refused_by_the_delegations_amount_limit(case, body, allowed):
+    """With no amount, an order is outside a delegation's per-order limit (#1832, fail closed)."""
+    from test_delegation_caps_1832 import order_check
     c = case
-    row, request = exit_check(c, [SELL, BUY], order('sell'))
-    request = {**request, **request_change}
+    _row, request = order_check(c, {'order': {'price': 1, 'qty': 1}})
+    request = {**request, 'bodyText': body}
     sent = []
     decision = run_due(c, sent, request=request)
-    assert decision['allow'] is False and sent == []
-    assert msg('owner_roots.refusal_loss_cap_day') in decision['reason']
+    assert decision['allow'] is allowed and (sent == [request]) is allowed
 
 
 # --- blind re-review: every line a Work knows, and a line run, keep the caps ----------------------------------------
@@ -893,7 +759,7 @@ def test_a_line_known_from_a_handed_brief_or_revision_counts_too(case):
     observe(c, capped, 1000)
     commanded(c, capped, day_loss_limit=100)
     job = owner(c, 'Keep an eye on things', 'handed-brief')
-    # Not the model's own read (no ``held``): a brief or revision handed to the Work, or its judgment input.
+    # Not the model's own read (no ``held``): a brief or revision handed to the Work.
     c.service.preparations_service._record_line_read(job['id'], c.service.lines.readable(capped))
     with pytest.raises(ToolError) as refused:
         schedule(c, job, 'none', offer='Watch the account', goal='Sell on the stop rule')
@@ -922,3 +788,81 @@ def test_an_unattended_run_of_a_capped_lines_row_cannot_leave_the_line_out(case,
         schedule(c, run, named, offer='Watch the account hourly', goal='Sell on the stop rule', every_minutes='60',
                  until=at(c.preps.owner_day_end(c.clock[0]) + 6 * 3600))
     assert refused.value.code == 'line_capped_unnamed'
+
+
+# --- review: a judgment's line input attributes nothing; a line run keeps its work on its line ----------------------
+
+def test_a_line_given_only_as_judgment_input_does_not_hold_the_work(case):
+    """The daily plan and the look back are shown every line's history; that call cannot act on a line."""
+    from test_continuous_line_1218 import schedule
+    c = case
+    capped = open_line(c, 'Account')
+    observe(c, capped, 1000)
+    commanded(c, capped, day_loss_limit=100)
+    job = owner(c, 'Remind me to call the dentist', 'judgment-input-only')
+    helper = c.service.preparations_service
+    helper.record_line_judgment_reads(job['id'], json.dumps({'lines': [c.service.lines.readable(capped)]}))
+    assert helper.capped_line_of(job) is None
+    assert schedule(c, job, 'none', offer='Remind me', goal='Remind the owner to call the dentist')['line_id'] is None
+    # The model's own read of the same line still holds it.
+    helper.line_handler(job)({'action': 'read', 'line': capped})
+    assert helper.capped_line_of(job) == capped
+
+
+def test_a_day_plan_proposal_for_unrelated_work_is_accepted_while_a_line_is_capped(case):
+    from personal_agent.preparations_service import DAY_PLAN_GOAL
+    from test_continuous_line_1218 import schedule
+    c = case
+    capped = open_line(c, 'Account')
+    observe(c, capped, 1000)
+    observe(c, capped, 850)
+    commanded(c, capped, day_loss_limit=100)
+    plan = c.preps.create(kind='prepare', goal=DAY_PLAN_GOAL, due_at=c.clock[0] + 60, timezone='Asia/Seoul',
+                          recurrence='daily', channel='web', created_from=None, state=prep.STATE_SCHEDULED,
+                          accepted_by=prep.ACCEPTED_DAY_PLAN, origin=prep.ORIGIN_DAY_PLAN)
+    run = run_of(c, plan)
+    helper = c.service.preparations_service
+    helper.day_plan_on = lambda: True
+    assert helper.day_plan_run(run)
+    # The plan run was given the capped line's history as judgment input (``record_plan_line_reads``).
+    helper.record_line_judgment_reads(run['id'], json.dumps({'lines': [c.service.lines.readable(capped)]}))
+    proposed = schedule(c, run, None, offer='Lunch options near the meeting', goal='Prepare lunch options')
+    assert proposed['line_id'] is None and proposed['accepted_by'] == prep.ACCEPTED_DAY_PLAN
+
+
+def steered_run(c, line):
+    row, _root, _capping, _asked = commanded(c, line, day_loss_limit=100)
+    run = run_of(c, row)
+    source = c.store.enqueue('also watch my notes', 'owner-steer', 'telegram:g', '1', owner_typed=True, owner_words=True)
+    assert c.store.add_steer(run['id'], source, 'also watch my notes')
+    assert c.store.claim_steers(run['id']) == ['also watch my notes']
+    return run
+
+
+def test_a_run_of_a_capped_lines_row_cannot_move_its_work_to_another_line(case):
+    from test_continuous_line_1218 import schedule
+    c = case
+    capped = open_line(c, 'Account')
+    observe(c, capped, 1000)
+    other = open_line(c, 'Notes')
+    run = steered_run(c, capped)
+    judges(c, words=False)  # the owner's own words in this run do not ask to move the work to another line
+    with pytest.raises(ToolError) as refused:
+        schedule(c, run, other, offer='Watch the notes hourly', goal='Sell on the stop rule', every_minutes='60',
+                 until=at(c.preps.owner_day_end(c.clock[0]) + 6 * 3600))
+    assert refused.value.code == 'line_capped_other'
+    assert str(refused.value) == msg('lines.refused_line_capped_other', line=capped)
+
+
+def test_the_owners_own_words_may_move_a_runs_work_to_another_line(case):
+    from test_continuous_line_1218 import schedule
+    c = case
+    capped = open_line(c, 'Account')
+    observe(c, capped, 1000)
+    other = open_line(c, 'Notes')
+    run = steered_run(c, capped)
+    asked = judges(c, words=True)
+    moved = schedule(c, run, other, offer='Watch the notes hourly', goal='Summarize the notes', every_minutes='60',
+                     until=at(c.preps.owner_day_end(c.clock[0]) + 6 * 3600))
+    assert moved['line_id'] == other
+    assert any(repr(capped) in change and repr(other) in change for _words, change in asked)

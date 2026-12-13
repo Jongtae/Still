@@ -14482,12 +14482,6 @@
   "ja": "損失上限を超えて続けるのは、オーナー自身のメッセージが今日続けるよう求めたときだけです。何も変えていません。",
   "zh": "只有主人自己的消息要求今天继续时，才会越过亏损上限继续。没有做任何更改。"
  },
- "settings_orchestrator.api_order_reduces": {
-  "ko": "줄이는 주문: {request} 요청은 맡긴 일의 위험을 줄이기만 하는 주문(정리·손절)으로 표시돼요. 손실 한도에 닿아도 정확히 이 형태인 주문만 보내요. 고정 값, 가격, 수량과 허용한 다른 필드({fields}) 말고 다른 필드가 있거나, 같은 키가 두 번 있거나, 쿼리나 다른 헤더가 다르면 줄이는 주문으로 보지 않아요. 수량은 보유 수량과 비교하지 않아요. 다른 검사(위임 범위, 금액 상한, 결제 자율 설정)는 그대로 적용돼요.",
-  "en": "Exit order: {request} is marked as an order that only reduces the line's exposure (closing or a stop-loss). When a loss limit is reached, only an order that is exactly this form is still sent. An order with any field besides the pinned ones, the price, the quantity and the other fields allowed ({fields}), with a repeated key, or with a different query or another header is not treated as an exit. The quantity is not checked against what is held. Every other check (the delegation's scope, its amount limit, payment autonomy) still applies.",
-  "ja": "減らす注文: {request} は任せた仕事のリスクを減らすだけの注文（手仕舞い・損切り）として示されます。損失上限に達しても、送信するのはこの形とまったく同じ注文だけです。固定値、価格、数量、許可したほかの項目（{fields}）以外の項目がある注文、同じキーが二度ある注文、クエリやほかのヘッダーが違う注文は減らす注文とみなしません。数量は保有数量と照らし合わせません。ほかの確認（委任の範囲、金額上限、支払いの自動設定）はそのまま適用されます。",
-  "zh": "减仓订单：{request} 被标记为只会降低该事项风险的订单（平仓或止损）。达到亏损上限时，只有与此形式完全一致的订单仍会发送。如果订单含有固定值、价格、数量和允许的其他字段（{fields}）之外的字段、有重复的键，或查询参数或其他请求头不同，就不视为减仓订单。数量不会与持仓数量核对。其他检查（委托范围、金额上限、支付自主设置）照常适用。"
- },
  "lines.refused_cap_unmeasured": {
   "ko": "지금은 이 맡긴 일의 결산일을 잴 수 없어서 오늘 계속하기를 정할 수 없어요. 잔고를 읽은 뒤에 다시 알려 주세요. 아무것도 바꾸지 않았어요.",
   "en": "This line's settlement day cannot be measured now, so a continue for today cannot be recorded. Ask again once a balance has been read. Nothing was changed.",
@@ -14505,6 +14499,12 @@
   "en": "This Work belongs to a line with loss limits ({line}). Name that line in line if the new schedule continues it, or another line if it does not. A schedule cannot leave the line out to escape its loss limits.",
   "ja": "この作業は損失上限のある任せた仕事（{line}）に属しています。新しい予約がその仕事を続けるなら line にその仕事を、そうでなければ別の任せた仕事を指定してください。損失上限を外れるために任せた仕事を空けておくことはできません。",
   "zh": "此工作属于设有亏损上限的委托事项（{line}）。如果新的安排延续该事项，请在 line 中指定它，否则请指定另一个委托事项。不能为了避开亏损上限而不指定委托事项。"
+ },
+ "lines.refused_line_capped_other": {
+  "ko": "이 실행은 손실 한도가 있는 맡긴 일({line})의 실행이라, 새 예약도 그 일에 두어야 해요. 다른 맡긴 일로 옮기는 것은 사장님이 직접 그렇게 말씀하셨을 때만 해요. 아무것도 예약하지 않았어요.",
+  "en": "This is a run of a line with loss limits ({line}), so new work it sets up stays on that line. It moves to another line only when the owner's own words ask for that. Nothing was scheduled.",
+  "ja": "これは損失上限のある任せた仕事（{line}）の実行なので、新しい予約もその仕事に置きます。別の任せた仕事に移すのは、オーナー自身がそう伝えたときだけです。何も予約していません。",
+  "zh": "这是设有亏损上限的委托事项（{line}）的一次运行，因此它设置的新工作仍属于该事项。只有主人亲口要求时，才会移到另一个委托事项。没有安排任何工作。"
  },
  "owner_roots.cap_notice_unknown_unmeasured": {
   "ko": "{line}: 손실 한도를 정하셨는데 장부를 읽을 수 없어, 값을 읽을 때까지 이 일의 새 주문이나 변경을 보내지 않아요. 아무것도 정리하지 않았어요. 장부를 읽을 수 있게 되면 다시 판단해요.",

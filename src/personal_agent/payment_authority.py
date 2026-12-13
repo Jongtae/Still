@@ -79,7 +79,7 @@ class PaymentAuthority:
             data['capabilities'] = sorted({owner_roots.capability_name(name) for name in names})
         return data
 
-    def _payment_root(self, job, binding, refusal, *, capability=None, amount=None, db=None, reduces=False):
+    def _payment_root(self, job, binding, refusal, *, capability=None, amount=None, db=None):
         """#1704: the owner root one action is checked against, or None.
 
         A run whose row stands (``refusal`` None) acts under its row's root; the action must be inside its
@@ -106,7 +106,7 @@ class PaymentAuthority:
                 root=service.row_root(row,db=db)
                 if root is None:return {'refused':'root_ended'}
                 code=(owner_roots.refusal(root,now,kind,capability,amount)
-                      or self.bounds_refusal(root,current,db,reduces=reduces))
+                      or self.bounds_refusal(root,current,db))
                 return {**root,'refused':code} if code else root
             if current is None:
                 # #1849: a run whose row is gone is still attributed to the row's line (its recorded lineage).
@@ -118,12 +118,12 @@ class PaymentAuthority:
             bounded=None
             for root in owner_roots.standing(db,now):
                 if owner_roots.refusal(root,now,kind,capability,amount) is not None:continue
-                code=self.bounds_refusal(root,current,db,reduces=reduces)
+                code=self.bounds_refusal(root,current,db)
                 if code is None:return root
                 bounded=bounded or code
             return {'refused':bounded} if bounded else None
 
-    def bounds_refusal(self, root, row, db, *, reduces=False):
+    def bounds_refusal(self, root, row, db):
         """#1832 (D3 A, stop), #1849 (D9): why ``root`` does not cover a new state-changing action of ``row`` now.
 
         ``root``'s own line binding first (``_root_bounds``), then the loss caps the owner set for ``row``'s own line
@@ -132,11 +132,11 @@ class PaymentAuthority:
         """
         # Both are judged before either refusal is returned, so every reached cap of the line is latched (Codex P1
         # on #1850): a cumulative breach seen by one delegation must not go unlatched behind another's refusal.
-        own=self._root_bounds(root,row,db,reduces=reduces)
-        line=self.line_caps_refusal(row,db,skip=root,reduces=reduces)
+        own=self._root_bounds(root,row,db)
+        line=self.line_caps_refusal(row,db,skip=root)
         return own or line
 
-    def line_caps_refusal(self, row, db, *, skip=None, reduces=False):
+    def line_caps_refusal(self, row, db, *, skip=None):
         """#1849 (D9): why the loss caps the owner set for ``row``'s line refuse a new state-changing action, or None.
 
         A row (a line run, piece, check or the line's account) is attributed to the line its ``line_id`` names.  Each
@@ -154,7 +154,7 @@ class PaymentAuthority:
             if skip is not None and delegation['id']==skip.get('id'):continue
             # Every capped delegation is judged (and its reached caps latched) before the first refusal is returned
             # (Codex P1 on #1850).
-            code=self._root_bounds(delegation,row,db,reduces=reduces)
+            code=self._root_bounds(delegation,row,db)
             found=found or code
         return found
 
@@ -179,7 +179,7 @@ class PaymentAuthority:
         reached=owner_roots.reached_caps(root,losses)
         return held,reached,day,owner_roots.continued(db,root['id'],day)
 
-    def _root_bounds(self, root, row, db, *, reduces=False):
+    def _root_bounds(self, root, row, db):
         """#1832 (D3 A, stop): why a delegation bound to a line does not cover a new state-changing action now.
 
         ``None`` for a root with no line.  The line's stop ends every action under it (``line_not_active``).  With
@@ -196,11 +196,6 @@ class PaymentAuthority:
         line_id=root['line_id']
         if prep.line_refusal(db,line_id):return owner_roots.LINE_NOT_ACTIVE
         if not owner_roots.capped(root):return None
-        if reduces:
-            # #1849: a cap brakes new risk only.  An order matching a form the owner reviewed as an exit
-            # (``reduces_exposure`` in the confirmed order map) passes the caps and their latch; every other check
-            # (the root's scope, its amount limit, payment autonomy, a stopped line) still applies.
-            return None
         held,reached,day,lifted=self._cap_state(root,db)
         holding=[code for code in held if code not in lifted]
         refusing=[item for item in reached if item[0] not in lifted]
@@ -343,12 +338,12 @@ class PaymentAuthority:
         return (owner_roots.LOSS_CAP_DAY, owner_roots.LOSS_CAP_CUMULATIVE, owner_roots.LOSS_UNKNOWN,
                 owner_roots.LINE_NOT_ACTIVE)
 
-    def bound_refusal(self, job, binding, *, capability=None, amount=None, db=None, reduces=False):
+    def bound_refusal(self, job, binding, *, capability=None, amount=None, db=None):
         """#1832: the bound code (line stop, loss cap) that refused this unattended action, or None."""
         service=self.service
         with (service.store.db() if db is None else nullcontext(db)) as db:
             refusal=service._run_standing_refusal(job,db=db)
-            root=service._payment_root(job,binding,refusal,capability=capability,amount=amount,db=db,reduces=reduces)
+            root=service._payment_root(job,binding,refusal,capability=capability,amount=amount,db=db)
         code=(root or {}).get('refused')
         return code if code in self.bound_codes() else None
 
@@ -426,7 +421,7 @@ class PaymentAuthority:
             service.preparations._queue_status_notice(db,row,notice,prep.LOSS_CAP_NOTICE_KIND,now)
         LOG.info('delegation cap refused root=%s cap=%s window=%s',trip['root'],trip['code'],trip['window'])
 
-    def effect_root(self, job, binding, *, capability=None, amount=None, db=None, reduces=False):
+    def effect_root(self, job, binding, *, capability=None, amount=None, db=None):
         """#1793: the authority one effect acts under, as its claim records it (design §1, "every claim records its root").
 
         ``{'root': text or None, 'owner_typed': bool, 'object': root or None, 'refused': code or None, 'now': t}``.
@@ -452,7 +447,7 @@ class PaymentAuthority:
                             'refused':None,'now':now}
                 return {'root':None,'owner_typed':False,'object':None,'refused':None,'now':now}
             refusal=service._run_standing_refusal(job,db=db)
-            root=service._payment_root(job,binding,refusal,capability=capability,amount=amount,db=db,reduces=reduces)
+            root=service._payment_root(job,binding,refusal,capability=capability,amount=amount,db=db)
         if root is None:
             return {'root':None,'owner_typed':False,'object':None,'refused':None,'now':now}
         if root.get('refused'):
@@ -460,7 +455,7 @@ class PaymentAuthority:
         return {'root':root['id'],'owner_typed':False,'object':root,'refused':None,'now':now}
 
     def _authorize_payment_autonomy(self, job, binding, description, *, ticket=None, dispatch=False, db=None,
-                                    status_notice=True, capability=None, amount=None, reduces=False):
+                                    status_notice=True, capability=None, amount=None):
         """One payment-mode gate: bind standing authority, recheck at dispatch, receipt and notice.
 
         A ticket is host-local, never a model-supplied approval. Claims, replay/unknown holds,
@@ -473,8 +468,7 @@ class PaymentAuthority:
                 with service.store.db() as db:
                     db.execute('BEGIN IMMEDIATE')
                     result=service._authorize_payment_autonomy(job,binding,description,ticket=ticket,dispatch=True,db=db,
-                                                            status_notice=status_notice,capability=capability,amount=amount,
-                                                            reduces=reduces)
+                                                            status_notice=status_notice,capability=capability,amount=amount)
             finally:
                 # #1832: a cap reached at dispatch is latched and told after the dispatch's transaction ends.
                 self.flush_cap_trips()
@@ -482,7 +476,7 @@ class PaymentAuthority:
             return result
         mode=service.payment_autonomy_settings(db=db)
         refusal=service._run_standing_refusal(job,db=db)
-        root=service._payment_root(job,binding,refusal,capability=capability,amount=amount,db=db,reduces=reduces)
+        root=service._payment_root(job,binding,refusal,capability=capability,amount=amount,db=db)
         if refusal and (binding is None or root is None):
             if ticket:
                 if not mode['enabled']:refusal='payment_autonomy.changed'
@@ -497,8 +491,7 @@ class PaymentAuthority:
         from . import owner_roots
         scope = (owner_roots.capability_name(capability), amount if owner_roots.checkable_amount(amount) else None)
         keys=service._browser_step_keys(binding)
-        reduces=reduces is True
-        if ticket is not None and (bool(ticket.get('reduces_exposure'))!=reduces or not mode['enabled'] or ticket['revision']!=mode['revision']
+        if ticket is not None and (not mode['enabled'] or ticket['revision']!=mode['revision']
                                   or ticket['digest']!=keys['digest'] or ticket.get('scope')!=scope
                                   or ticket.get('root')!=(root['id'] if root else None)):
             raise not_run(ToolError(msg('payment_autonomy.changed'),'payment_autonomy_changed'))
@@ -518,9 +511,6 @@ class PaymentAuthority:
             return None
         authorization={'authorized_by':'payment-autonomy','revision':mode['revision'],
                        'mode_revision':mode['revision'],'action':binding['action'],'digest':keys['digest'],'label':label}
-        if reduces:
-            # #1849: the receipt says the order matched a form the owner reviewed as an exit (passed a loss cap).
-            authorization['reduces_exposure']=True
         if root:
             # #1704: the receipt names the owner root the action was checked against.
             authorization.update(root=root['id'],root_kind=root['kind'],root_action=owner_roots.action_key(service.store,binding),
@@ -643,14 +633,14 @@ class PaymentAuthority:
             except Exception:
                 LOG.warning('payment autonomy notice delivery failed')
 
-    def scheduled_payment_refusal(self, job, binding=None, *, capability=None, amount=None, reduces=False):
+    def scheduled_payment_refusal(self, job, binding=None, *, capability=None, amount=None):
         service=self.service
         if not service.unattended_work(job):
             return None
         with service.store.db() as db:
             refusal = service._run_standing_refusal(job,db=db)
             if refusal and service.payment_autonomy_settings(db=db)['enabled']:
-                root=service._payment_root(job,binding,refusal,capability=capability,amount=amount,db=db,reduces=reduces)
+                root=service._payment_root(job,binding,refusal,capability=capability,amount=amount,db=db)
                 if root is None:
                     return msg('payment_autonomy.standing_required', owner_language(service.store,job['id']))
                 if root.get('refused'):

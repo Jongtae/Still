@@ -1133,7 +1133,7 @@ STEWARD_ISSUES = {"STEWARD-SPEC-01": 1829, "STEWARD-PACE-01": 1830, "STEWARD-TER
 
 
 def test_steward_is_the_owner_activated_goal_with_parallel_spec_and_pace():
-    """#1828: owner decisions D1-D9 select STEWARD-01; nothing runs that was not listed."""
+    """#1828: owner decisions D1-D10 select STEWARD-01; nothing runs that was not listed."""
     current = plan()
     program = current["programs"]["STEWARD-01"]
     items = items_of(current)
@@ -1146,7 +1146,7 @@ def test_steward_is_the_owner_activated_goal_with_parallel_spec_and_pace():
     assert program["completed_substeps"] == ["STEWARD-SPEC-01", "STEWARD-PACE-01", "STEWARD-TERMS-01",
                                              "STEWARD-LEDGER-01", "STEWARD-MANDATE-01", "STEWARD-CAPS-ALL-01"]
     assert program["parallel_eligible_substeps"] == ["STEWARD-SPEC-01", "STEWARD-PACE-01"]
-    assert set(program["decisions"]) == {"D1", "D2", "D3", "D4", "D5", "D6", "D7", "D8", "D9"}
+    assert set(program["decisions"]) == {"D1", "D2", "D3", "D4", "D5", "D6", "D7", "D8", "D9", "D10"}
     assert {name: items[name]["issue"] for name in STEWARD_ORDER} == STEWARD_ISSUES
     for name in STEWARD_ORDER:
         assert items[name]["program"] == "STEWARD-01"

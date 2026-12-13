@@ -42,6 +42,7 @@ import socket
 import ssl
 import time
 import threading
+import unicodedata
 import urllib.error
 import urllib.request
 from datetime import datetime, timezone
@@ -645,17 +646,8 @@ def describe(slot):
 
 
 def order_text(order):
-    """#1832: one reviewed order map as the owner and the AI read it (#1849: with its pins and exit mark)."""
-    text = f"{order['method']} {order['host']}{order['path']}"
-    if order.get('fixed'):
-        text += ' where ' + ', '.join(f'{path} = {json.dumps(value)}' for path, value in order['fixed'].items())
-    if order.get('headers'):
-        text += ' with headers ' + ', '.join(f'{name}: {json.dumps(value)}' for name, value in order['headers'].items())
-    text += f": price {order['price']} x quantity {order['quantity']}"
-    if order.get('allowed'):
-        text += '; other fields allowed: ' + ', '.join(order['allowed'])
-    return text + ('; reduces exposure (only exactly this form goes through at a reached loss cap; quantity is not '
-                   'checked against what the line holds)' if order.get('reduces_exposure') else '')
+    """#1832: one reviewed order map as the owner and the AI read it."""
+    return f"{order['method']} {order['host']}{order['path']}: price {order['price']} x quantity {order['quantity']}"
 
 
 #: The current-context line naming the registered slots (names and hosts only).
@@ -777,140 +769,43 @@ def order_amount(candidates, method, host, path, body):
     stands (``owner_roots.action_amount``).  Nothing the AI declares is read; an ``amount`` beside a mapped
     price and quantity is ignored.  Generic: the map is data, and code names no field, site or provider (C16).
     """
-    return order_form(candidates, method, host, path, body)[0]
-
-
-def order_form(candidates, method, host, path, body, *, query='', headers=None):
-    """#1832, #1849: ``(amount, reduces)`` of one state-changing request, from the owner-reviewed order map only.
-
-    The forms mapped for exactly this method, host and path are matched against the body sent: a form matches when
-    every field it pins (``fixed``) is in the body as exactly that one value.  Exactly one form must match (a body
-    two forms could match, or none, gives ``(None, False)``); its price times quantity is the amount
-    (``order_amount``), and ``reduces`` is True only when the owner marked that form ``reduces_exposure`` and the
-    request is exactly that form (``_exit_exact``).  The body is read with a repeated key refused at any depth
-    (``_unique_keys``): Python keeps the last of two, a provider may act on the first.  Without a map: the #1709
-    amount and never ``reduces`` (fail closed: an unmapped order is capped as any other).
-    """
     from .owner_roots import action_amount, checkable_amount
     candidates = [slot for slot in candidates or () if isinstance(slot, dict)]
-    forms = [order for slot in candidates for order in slot.get('order_fields') or ()
-             if order.get('method') == method and order.get('host') == host and order.get('path') == path]
-    if not forms:
-        return action_amount(body), False
-    if len(candidates) != 1:
-        return None, False
+    maps = [order for slot in candidates for order in slot.get('order_fields') or ()
+            if order.get('method') == method and order.get('host') == host and order.get('path') == path]
+    if not maps:
+        return action_amount(body)
+    if len(maps) != 1 or len(candidates) != 1:
+        return None
+    # #1849: the body is read with a repeated key refused at any depth, keys that differ only by case or Unicode
+    # form counted as repeated (``_unique_keys`` folded): Python keeps the last of two, a provider may act on the
+    # first or match keys case-insensitively, so the amount Still checks could differ from the order sent.
     if isinstance(body, (str, bytes)):
         try:
-            body = json.loads(body, object_pairs_hook=_unique_keys)
+            body = json.loads(body, object_pairs_hook=_unique_folded_keys)
         except (TypeError, ValueError, RecursionError):
-            return None, False
-    if not isinstance(body, dict):
-        return None, False
-
-    def found(path):
-        try:
-            values = select(body, path)
-        except ApiError:
             return None
-        return values if len(values) == 1 and values[0] is not MISSING else None
-
-    def pinned(form):
-        for path, value in (form.get('fixed') or {}).items():
-            values = found(path)
-            # The exact JSON value: a pinned true is not 1, a pinned "1" is not 1.
-            if values is None or type(values[0]) is not type(value) or values[0] != value:
-                return False
-        return True
-    matched = [form for form in forms if pinned(form)]
-    if len(matched) != 1:
-        return None, False
-    form = matched[0]
+    elif not _folded_unique(body):
+        return None
+    if not isinstance(body, dict):
+        return None
 
     def one(path):
-        values = found(path)
-        return decimal_of(values[0]) if values is not None else None
-    price, quantity = one(form['price']), one(form['quantity'])
+        try:
+            found = select(body, path)
+        except ApiError:
+            return None
+        if len(found) != 1 or found[0] is MISSING:
+            return None
+        return decimal_of(found[0])
+    price, quantity = one(maps[0]['price']), one(maps[0]['quantity'])
     if price is None or quantity is None or price < 0 or quantity <= 0:
-        return None, False
+        return None
     try:
         amount = float(price * quantity)
     except (OverflowError, InvalidOperation):
-        return None, False
-    if not checkable_amount(amount):
-        return None, False
-    reduces = (form.get('reduces_exposure') is True and bool(form.get('fixed'))
-               and _exit_exact(form, body, query, headers, candidates[0].get('write_query') or {}))
-    return amount, reduces
-
-
-_KEY = re.compile(r'[A-Za-z_][A-Za-z0-9_-]*')
-
-
-def _body_paths(value, prefix='$'):
-    """Every leaf of a JSON body as a JSONPath (``$.name``, ``[n]``); None when a key has no such path."""
-    if isinstance(value, dict) and value:
-        out = []
-        for key, member in value.items():
-            if not isinstance(key, str) or not _KEY.fullmatch(key):
-                return None  # A key ``select`` cannot name (``a.b``) could pass for another field: not exact.
-            inner = _body_paths(member, f'{prefix}.{key}')
-            if inner is None:
-                return None
-            out.extend(inner)
-        return out
-    if isinstance(value, list) and value:
-        out = []
-        for index, member in enumerate(value):
-            inner = _body_paths(member, f'{prefix}[{index}]')
-            if inner is None:
-                return None
-            out.extend(inner)
-        return out
-    return [prefix]
-
-
-def _normal(text):
-    return re.sub(r'[^a-z0-9]', '', str(text).lower())
-
-
-def _exit_exact(form, body, query, headers, forced):
-    """#1849: whether a request is exactly the exit form the owner reviewed, nothing more (fail closed).
-
-    * every body field is a pinned field, the price, the quantity, or at or under a path the form lists in
-      ``allowed``: an unlisted field could change what the provider does;
-    * the query is empty, or exactly the connection's own forced parameters (``write_query``): some providers read
-      body fields from the query;
-    * ``headers`` (the request's own, when its code sets them; None when Still sets them): every header the form
-      pins carries exactly its value, and no other header names one of the form's fields in its name or value
-      (a header can override a body field).  A form pinning headers is never an exit where Still sets the headers.
-    Generic: the form is data the owner confirmed; code names no field, site or provider (C16).
-    """
-    exact = {form['price'], form['quantity'], *(form.get('fixed') or {})}
-    allowed = tuple(form.get('allowed') or ())
-    leaves = _body_paths(body)
-    if leaves is None:
-        return False
-    for leaf in leaves:
-        if leaf in exact:
-            continue
-        if not any(leaf == root or leaf.startswith(root + '.') or leaf.startswith(root + '[') for root in allowed):
-            return False
-    pairs = parse_qsl(query or '', keep_blank_values=True)
-    if pairs and sorted(pairs) != sorted((str(key), str(value)) for key, value in forced.items()):
-        return False
-    pins = {str(name).lower(): value for name, value in (form.get('headers') or {}).items()}
-    if headers is None:
-        return not pins
-    sent = {str(name).lower(): value for name, value in headers.items()}
-    if any(sent.get(name) != value for name, value in pins.items()):
-        return False
-    named = {_normal(parse_path(path)[-1]) for path in (*exact, *allowed)} - {''}
-    for name, value in sent.items():
-        if name in pins:
-            continue
-        if any(segment in _normal(name) or segment in _normal(value) for segment in named):
-            return False
-    return True
+        return None
+    return amount if checkable_amount(amount) else None
 
 
 def decimal_of(value):
@@ -998,14 +893,42 @@ def _json_list(text, label):
     return value
 
 
-def _unique_keys(pairs):
-    """``json.loads`` hook refusing a repeated key: Python keeps the last one, a provider may keep the first."""
-    result = {}
+def _unique_keys(pairs, *, folded=False):
+    """``json.loads`` hook refusing a repeated key: Python keeps the last one, a provider may keep the first.
+
+    ``folded`` (#1849, the order map's amount): keys equal after Unicode NFKC normalisation and case folding
+    count as repeated too (``qty`` and ``QTY``), since a provider may match keys that way.
+    """
+    result, seen = {}, set()
     for key, value in pairs:
-        if key in result:
+        name = _fold(key) if folded else key
+        if key in result or name in seen:
             raise ValueError('duplicate key')
+        seen.add(name)
         result[key] = value
     return result
+
+
+def _fold(key):
+    if not isinstance(key, str):
+        return key
+    return unicodedata.normalize('NFKC', unicodedata.normalize('NFKC', key).casefold())
+
+
+def _unique_folded_keys(pairs):
+    return _unique_keys(pairs, folded=True)
+
+
+def _folded_unique(value, depth=0):
+    """#1849: an already parsed body has no two keys equal after NFKC and case folding, at any depth."""
+    if depth > 64:
+        return False
+    if isinstance(value, dict):
+        names = [_fold(key) for key in value]
+        return len(set(names)) == len(names) and all(_folded_unique(member, depth + 1) for member in value.values())
+    if isinstance(value, list):
+        return all(_folded_unique(member, depth + 1) for member in value)
+    return True
 
 
 def body_refusal(rules, method, path, query, body):
@@ -1379,9 +1302,7 @@ class ApiRequests:
             raise ApiError('실행 내용을 비밀값 없이 온전히 확인할 수 없어 승인을 요청하지 않았습니다.',
                            'api_approval_unrepresentable')
         mode = getattr(approvals, 'payment_autonomy', None)
-        amount, reduces = order_form([slot], method, named, path, body, query=query)
-        # #1849: an order the owner reviewed as an exit (``reduces_exposure``) still goes through at a loss cap.
-        scope = {'capability': slot['name'], 'amount': amount, **({'reduces': True} if reduces else {})}
+        scope = {'capability': slot['name'], 'amount': order_amount([slot], method, named, path, body)}
         ticket = mode(binding, label, **scope) if callable(mode) else None
         self._payment_ticket = (binding, label, ticket, scope) if ticket else None
         exact = not ticket and approvals is not None and approvals.consume(binding)
@@ -1472,16 +1393,12 @@ class ApiRequests:
             return False
         return True
 
-    def _effect_root(self, db, binding, slot, amount, *, reduces=False):
-        """#1793: the authority this call acts under (``effect_root`` of the owner's surface), or None.
-
-        #1849: ``reduces`` (an order form the owner reviewed as an exit) is passed only when set, so the claim records
-        the root the payment gate allowed the exit under.
-        """
+    def _effect_root(self, db, binding, slot, amount):
+        """#1793: the authority this call acts under (``effect_root`` of the owner's surface), or None."""
         hook = getattr(self.approvals, 'effect_root', None)
         if binding is None or not callable(hook):
             return None
-        return hook(binding, capability=slot['name'], amount=amount, db=db, **({'reduces': True} if reduces else {}))
+        return hook(binding, capability=slot['name'], amount=amount, db=db)
 
     def _compensation_check(self, db, compensation, acting, slot):
         """#1793: refuse a linked compensation the design does not allow; else ``(link, original's root)``.
@@ -1553,7 +1470,7 @@ class ApiRequests:
 
     def _guard_and_reserve(self, slot, identity, replay_keys, *, method=None, effect=None, destination=None,
                            request_ref=None, approved_next=False, check_request=None, binding=None, amount=None,
-                           compensation=None, reduces=False):
+                           compensation=None):
         """Recheck current authority and atomically reserve an exact dispatch.
 
         The preflight (no method) also refuses replay before requesting payment
@@ -1593,7 +1510,7 @@ class ApiRequests:
             # #1274: a line in rehearsal records the change instead of sending it, before any approval is asked.
             if line_rehearsal(db, self.work_id):
                 raise ApiError(msg('lines.rehearsal_not_sent'), EFFECT_REHEARSAL, ran=False)
-            acting = self._effect_root(db, binding, slot, amount, reduces=reduces)
+            acting = self._effect_root(db, binding, slot, amount)
             link = self._compensation_check(db, compensation, acting, slot) if compensation is not None else None
             if method is None:
                 return None
@@ -2103,8 +2020,7 @@ class ApiRequests:
             if redact_credentials(self.store, compensation['reason_ref']) != compensation['reason_ref']:
                 raise ApiError('reason_ref에 인증 정보로 보이는 값이 있어 보내지 않았습니다. 기록 id만 넘기세요.',
                                'api_argument_invalid')
-        amount, reduces = (order_form([slot], method, named, path, body, query=query)
-                           if effect in STATE_CHANGING_EFFECTS else (None, False))
+        amount = order_amount([slot], method, named, path, body) if effect in STATE_CHANGING_EFFECTS else None
         if compensation is not None:
             compensation.update(effect=effect, host=named, url=url, body=body, amount=amount)
         if effect in STATE_CHANGING_EFFECTS:
@@ -2118,7 +2034,7 @@ class ApiRequests:
                                    argument=body or '', state=state)
             identity, replay_keys = self._effect_identities(slot, method, url, body)
             self._effect_guard(slot, identity, replay_keys, approved_next=self._exact_step_ready(binding, effect),
-                               binding=binding, amount=amount, compensation=compensation, reduces=reduces)
+                               binding=binding, amount=amount, compensation=compensation)
         from .code_run import approval_note_text
         note = approval_note_text(args.get('approval_note'))
         if effect == 'payment':
@@ -2196,8 +2112,7 @@ class ApiRequests:
                     claim = self._effect_guard(slot, identity, replay_keys, method=method, effect=effect,
                                                destination=named, request_ref=idempotency, approved_next=(
                                                    exact_payment or bool(write_ticket and write_ticket.get('authorized_by') == 'owner-step')),
-                                               binding=binding, amount=amount, compensation=compensation,
-                                               reduces=reduces)
+                                               binding=binding, amount=amount, compensation=compensation)
                     self._local.dispatch_event = claim
                 except Exception:
                     if write_ticket:self.approvals.self_set_write_release(write_ticket)

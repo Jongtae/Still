@@ -404,7 +404,7 @@ class CheckApprovals:
         return False
 
     def payment_autonomy(self, binding, description, *, ticket=None, dispatch=False, db=None,
-                         capability=None, amount=None, check_request=None, reduces=False):
+                         capability=None, amount=None, check_request=None):
         with (self.service.store.db() if db is None else nullcontext(db)) as connection:
             self._current_row(connection)
             action = self._planned_action(check_request)
@@ -414,14 +414,12 @@ class CheckApprovals:
                 capability = action['connection']
             result = self.service._authorize_payment_autonomy(self.job, binding, description, ticket=ticket,
                                                               dispatch=dispatch, db=connection, status_notice=False,
-                                                              capability=capability, amount=amount,
-                                                              reduces=reduces is True)
+                                                              capability=capability, amount=amount)
             if result is None and ticket is None and binding is not None:
                 # #1832: a delegation bound to a line refused (its stop, a reached or unmeasurable loss cap): the
                 # check's result says why rather than the generic unattended refusal.
                 authority = self.service.payment_authority
-                reason = authority.bound_refusal(self.job, binding, capability=capability, amount=amount, db=connection,
-                                                 reduces=reduces is True)
+                reason = authority.bound_refusal(self.job, binding, capability=capability, amount=amount, db=connection)
                 if reason:
                     raise ApiError(authority.refusal_text(reason), 'payment_autonomy_changed', ran=False)
             return result
