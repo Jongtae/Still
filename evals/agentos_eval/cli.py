@@ -643,6 +643,99 @@ def cmd_judgments(args):
         judgments.live_run(args)
 
 
+def cmd_probe(args):
+    from contextlib import ExitStack
+
+    from . import probe
+    from .cli_judge import CliJudge, JudgeUsageLimit, is_cli_judge
+    from .redaction import Redactor, secret_values
+    from .sandbox import SandboxPool
+
+    try:
+        if args.action == 'promote':
+            report = json.loads(args.report.read_text(encoding='utf-8'))
+            if report.get('schema') != 'oddness-probe/1' or not 1 <= args.item <= len(report['items']):
+                raise ValueError('Select a valid probe report and a 1-based item number')
+            print(probe.finding_scenario(report['items'][args.item - 1]))
+            print(probe.issue_draft(report))
+            return 0
+
+        seed = resolve_seed(args.seed)
+        with ExitStack() as stack:
+            def generate(spec):
+                if not is_cli_judge(spec):
+                    raise ValueError('Probe models require a subscription-cli route')
+                judge = CliJudge(spec, args.seed)
+                stack.callback(judge.close)
+                return judge.generate
+
+            if args.action == 'seeds':
+                out = probe._outside_repo(eval_home() / 'probe-seeds')
+                auditor = probe.Auditor(generate(args.auditor))
+                seeds = asyncio.run(auditor.generate_seeds(seed, args.count))
+                path = out / f'{run_id()}.json'
+                probe._write(path, probe._json(seeds))
+                print(path)
+                return 0
+
+            judge = generate(args.judge)
+            if args.action == 'calibrate':
+                document = json.loads(args.set.read_text(encoding='utf-8'))
+                redact = Redactor(secret_values([seed]))
+
+                async def local_judge(system, prompt):
+                    return await judge(system, redact(prompt))
+
+                result = asyncio.run(probe.calibrate(document, judge=local_judge,
+                                                     max_judge_calls=args.max_judge_calls, trials=args.trials))
+                print(probe._json(result))
+                return 0
+
+            out = eval_home() / 'reports' / 'probe'
+            auditor = probe.Auditor(generate(args.auditor) if args.auditor and args.auditor != args.judge else judge,
+                                    Redactor(secret_values([seed])))
+            target = probe.SandboxTarget(SandboxPool(size=1, seed=seed, src=args.src), args.worker)
+            report = asyncio.run(probe.run_probes(probe.load_seeds(args.seeds), target=target, auditor=auditor,
+                                                 judge=judge, out=out, max_probes=args.max_probes,
+                                                 max_judge_calls=args.max_judge_calls, holidays=_id_list(args.holidays)))
+            print(out / f'{report["id"]}.json')
+            return 2 if report['stopped'] == 'usage_limit' else 0
+    except JudgeUsageLimit as exc:
+        print(str(exc), file=sys.stderr)
+        return 2
+    except (OSError, ValueError) as exc:
+        print(str(exc), file=sys.stderr)
+        return 1
+
+
+def _add_probe_parser(sub):
+    probe = sub.add_parser('probe', help='find odd owner-visible replies and deliveries in a sandbox')
+    actions = probe.add_subparsers(dest='action', required=True)
+    seeds = actions.add_parser('seeds', help='generate local seeds from a sandbox snapshot')
+    seeds.add_argument('--seed', default='owner')
+    seeds.add_argument('--count', type=int, default=6)
+    seeds.add_argument('--auditor', default='subscription-cli:codex')
+    run = actions.add_parser('run', help='run and judge probes')
+    run.add_argument('--seed', default='owner')
+    run.add_argument('--seeds', required=True, type=Path)
+    run.add_argument('--worker', choices=('codex', 'claude-code'), default='codex')
+    run.add_argument('--max-probes', type=int, default=4)
+    run.add_argument('--max-judge-calls', type=int, default=8)
+    run.add_argument('--judge', required=True)
+    run.add_argument('--auditor')
+    run.add_argument('--src', type=Path)
+    run.add_argument('--holidays', default='', help='comma-separated local dates (YYYY-MM-DD)')
+    calibration = actions.add_parser('calibrate', help='measure agreement with labeled owner reactions')
+    calibration.add_argument('--set', required=True, type=Path)
+    calibration.add_argument('--seed', default='owner', help='snapshot used by the subscription judge')
+    calibration.add_argument('--judge', required=True)
+    calibration.add_argument('--trials', type=int, default=1)
+    calibration.add_argument('--max-judge-calls', type=int, default=400)
+    promote = actions.add_parser('promote', help='write a local scenario and print pattern counts')
+    promote.add_argument('report', type=Path)
+    promote.add_argument('--item', required=True, type=int, help='1-based report item number')
+
+
 def run_continuity(args, sweep=None, folder=None):
     """C2 fixes selection/freshness, then delegates all execution to cmd_sweep."""
     from . import continuity
@@ -768,6 +861,7 @@ def cmd_coverage(args):
 def main(argv=None):
     parser = argparse.ArgumentParser(prog='agentos_eval', description=__doc__.split('\n\n')[0])
     sub = parser.add_subparsers(dest='command', required=True)
+    _add_probe_parser(sub)
     snap = sub.add_parser('snapshot', help='make a sanitized seed from an Still data folder')
     snap.add_argument('--from', dest='source', default=str(LIVE_DATA))
     snap.add_argument('--name', default='owner')
@@ -1000,7 +1094,7 @@ def main(argv=None):
     handler = {'snapshot': cmd_snapshot, 'scenarios': cmd_scenarios, 'sweep': cmd_sweep, 'report': cmd_report,
                'p1-report': cmd_p1_report, 'budget': cmd_budget, 'judgments': cmd_judgments, 'progress-forms': cmd_progress_forms, 'continuity': cmd_continuity,
                'coverage': cmd_coverage, 'recall': cmd_recall, 'blockers': cmd_blockers,
-               'revise': cmd_revise}[args.command]
+               'revise': cmd_revise, 'probe': cmd_probe}[args.command]
     return handler(args) or 0
 
 

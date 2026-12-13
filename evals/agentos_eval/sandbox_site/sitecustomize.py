@@ -143,3 +143,18 @@ if _WORKER_PIN:
         sys.stderr.write(f'{exc}\n')
         _os._exit(2)
     sys.meta_path.insert(0, _PinnedWorker)
+
+
+# Pop the setting before Still launches subprocesses so only this Python
+# server travels. The worker CLI and external services keep their own clocks.
+_EVAL_CLOCK_AT = _os.environ.pop('AGENTOS_EVAL_CLOCK_AT', None)
+if _EVAL_CLOCK_AT is not None:
+    try:
+        import time_machine as _time_machine
+        _time_machine.travel(_EVAL_CLOCK_AT, tick=True).start()
+    except ImportError:
+        sys.stderr.write('AGENTOS_EVAL_CLOCK_AT requires time-machine in the sandbox server Python\n')
+        _os._exit(2)
+    except (TypeError, ValueError) as exc:
+        sys.stderr.write(f'Invalid AGENTOS_EVAL_CLOCK_AT: {exc}\n')
+        _os._exit(2)

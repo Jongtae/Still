@@ -134,7 +134,7 @@ def run(tmp_path, **overrides):
                   max_probes=5, max_judge_calls=10)
     kwargs.update(overrides)
     report = asyncio.run(probe.run_probes(seeds(), **kwargs))
-    return report, target, judge, home
+    return report, kwargs['target'], kwargs['judge'], home
 
 
 # --- specification: probe run writes a judged report -------------------------------------------------

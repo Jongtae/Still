@@ -529,7 +529,7 @@ def _same_reply(sent, reply):
 
 
 def run_turns(client, scenario, turn_timeout=900, poll_interval=2.0, clock=time.monotonic, wall=time.time, zone=None,
-              telegram=None, data=None, before=None, sleep=time.sleep, reader=due_evidence):
+              telegram=None, data=None, before=None, sleep=time.sleep, reader=due_evidence, receipt_linked=False):
     turns = []
     captured = set()
     sample_start = None
@@ -561,7 +561,7 @@ def run_turns(client, scenario, turn_timeout=900, poll_interval=2.0, clock=time.
         if scenario.get('channel') == 'telegram' and telegram is not None:
             task_id, detail, interim, _delivered = chat_turn(client, telegram, owner_message(turn), turn_timeout,
                                                             poll_interval, wall=wall, sleep=sleep,
-                                                            data=data if has_wait else None)
+                                                            data=data if has_wait or receipt_linked else None)
             interim = [m for m in interim if m.get('sequence') is None or m['sequence'] not in captured]
             captured.update(m['sequence'] for m in interim if m.get('sequence') is not None)
             if _delivered and _delivered.get('sequence') is not None:

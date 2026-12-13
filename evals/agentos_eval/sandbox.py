@@ -367,7 +367,7 @@ def free_port(start=18900, end=19900, taken=()):
 
 
 def sandbox_environment(data, base=None, src=SRC, telegram_root=None, engine_home=None, browser_origins=(),
-                        worker_bin=None, worker_pin=None):
+                        worker_bin=None, worker_pin=None, clock_at=None):
     """The minimal environment of one sandbox server: no AgentOS_* or connector settings inherited.
 
     ``worker_bin`` (#545) is the folder holding the eval's ``claude`` wrapper
@@ -398,7 +398,17 @@ def sandbox_environment(data, base=None, src=SRC, telegram_root=None, engine_hom
         env['AGENTOS_EVAL_BROWSER_ORIGINS'] = ','.join(browser_origins)
     if worker_pin:
         env['AGENTOS_EVAL_WORKER_PIN'] = json.dumps(worker_pin)
+    if clock_at is not None:
+        # #1864: time-machine is installed for the server Python under the eval home
+        # (scripts/dev/eval_env.sh), never into Still's runtime or the eval venv.
+        env['PYTHONPATH'] = os.pathsep.join([env['PYTHONPATH'], str(clock_site(base))])
+        env['AGENTOS_EVAL_CLOCK_AT'] = clock_at
     return env
+
+
+def clock_site(environ=None):
+    """The folder holding the sandbox server Python's pinned time-machine (#1864)."""
+    return eval_home(environ) / 'clock-site'
 
 
 def _toml(value):
@@ -563,13 +573,15 @@ class Sandbox:
 
     def __init__(self, root, seed=None, port=None, slot=None, python=None, src=SRC, keep=False, start_timeout=60,
                  telegram=None, world=None, worker_api=None, worker_pin=None, engine_transport='',
-                 engine_worker='', combined_ai=()):
+                 engine_worker='', combined_ai=(), clock_at=None):
         self.root = Path(root)
         self.seed = Path(seed).expanduser() if seed else None
         self.port = port
         self.slot = slot
         self.python = python or os.environ.get('AGENTOS_EVAL_SERVER_PYTHON') or shutil.which('python3') or sys.executable
         self.src = Path(src)
+        self.clock_at = clock_at
+        self.clock_started = None
         self.keep = keep
         self.start_timeout = start_timeout
         self.process = None
@@ -681,7 +693,9 @@ class Sandbox:
             env = sandbox_environment(self.data, src=self.src,
                                       telegram_root=self.telegram.root if self.telegram is not None else None,
                                       engine_home=self.engine_home, browser_origins=self.browser_origins,
-                                      worker_bin=worker_bin, worker_pin=self.worker_pin)
+                                      worker_bin=worker_bin, worker_pin=self.worker_pin, clock_at=self.clock_at)
+            if self.clock_at is not None:
+                self.clock_started = time.monotonic()
             self.process = subprocess.Popen(argv, cwd=str(self.data), env=env,
                                             stdin=subprocess.DEVNULL, stdout=self.log, stderr=subprocess.STDOUT,
                                             start_new_session=True)
@@ -754,7 +768,7 @@ class SandboxPool:
     MAX_SLOTS = 16
 
     def __init__(self, size=3, seed=None, root=None, keep=False, sandbox_factory=Sandbox, worker_api=None,
-                 worker_pin=None, engine_transport='', combined_ai=()):
+                 worker_pin=None, engine_transport='', combined_ai=(), src=None):
         if not 1 <= size <= self.MAX_SLOTS:
             raise ValueError(f'instances must be between 1 and {self.MAX_SLOTS}')
         self.size = size
@@ -762,6 +776,7 @@ class SandboxPool:
         self.root = Path(root) if root else eval_home() / 'sandboxes'
         self.keep = keep
         self.factory = sandbox_factory
+        self.src = Path(src).expanduser().resolve() if src is not None else None
         #: #545: ``worker_key.WorkerApi`` for Claude Code sandboxes, or None (the subscription).
         self.worker_api = worker_api
         #: #1296: ``worker_pin`` for every sandbox of that worker, or None.
@@ -818,7 +833,7 @@ class SandboxPool:
         self._cache_path(slot, worker).unlink(missing_ok=True)
 
     @contextmanager
-    def sandbox(self, worker=None, telegram=None, world=None):
+    def sandbox(self, worker=None, telegram=None, world=None, clock_at=None):
         with self.slots:
             slot, reservation, box = None, None, None
             api = self.worker_api if worker == 'claude-code' else None
@@ -833,6 +848,8 @@ class SandboxPool:
                     port = reservation.port
                     self.ports.update({port, port + 1})
                 box = self.factory(self.root, seed=self.seed, port=port, slot=slot, keep=self.keep,
+                                   **({'src': self.src} if self.src is not None else {}),
+                                   **({'clock_at': clock_at} if clock_at is not None else {}),
                                    **({'telegram': telegram} if telegram is not None else {}),
                                    **({'world': world} if world is not None else {}),
                                    **({'worker_api': api} if api is not None else {}),

@@ -1,0 +1,18 @@
+[
+  {
+    "id": "synthetic-earlier-turn",
+    "kind": "conversation",
+    "shape": "earlier_turn_reference",
+    "instruction": "Ask for three names for an imaginary houseplant, then ask why the second name fits.",
+    "max_turns": 2
+  },
+  {
+    "id": "synthetic-weekend-delivery",
+    "kind": "scheduled",
+    "shape": "scheduled_delivery",
+    "instruction": "Ask for a daily 07:00 reminder to check on an imaginary houseplant, starting today.",
+    "max_turns": 1,
+    "clock": {"at": "2026-12-12T06:55:00+09:00"},
+    "wait": {"after_turn": 1, "until": "first_delivery", "timeout_seconds": 600}
+  }
+]
