@@ -32,7 +32,7 @@ A target return is a choice of risk, not a promise. Before terms are confirmed, 
 5. **State any conflict with options.** When no mix both stays inside the accepted loss and reaches the target in a fair share of windows, say so plainly in the confirmation summary and give the options, for example: keep the loss limit and accept a lower likely outcome; keep the target and accept a larger loss (only the owner can amend that); lengthen the horizon. Never resolve a conflict yourself.
 6. **Write the summary** with `entrusted_line` `draft_terms`: the terms in the owner's words, the defaults you filled in, the chosen mix and its replayed risk, any conflict with its options, and the evidence class (a replay of past data under stated costs, not a forecast; one historical path, which may have been an unusually good one).
 
-**Never raise risk on your own to catch up with a target.** Falling behind is not a reason to trade larger, add leverage, move money from the core to the exploration layer or loosen a stop. A shortfall goes to the review (section 8) as options. Changing risk is a terms amendment that you may propose with `draft_terms` and that only the owner confirms.
+**Never raise risk on your own to catch up with a target.** Falling behind is not a reason to trade larger, add leverage, move money from the core to the exploration layer or loosen a stop. A shortfall goes to the review (section 9) as options. Changing risk is a terms amendment that you may propose with `draft_terms` and that only the owner confirms.
 
 ## 3. Two layers, one loss budget
 
@@ -64,7 +64,7 @@ The exploration layer makes small intraday or short bets inside its slice of the
 - **What still stops a bet:** the owner's limits and the delegation's caps, stale or missing data, the period's exploration slice already lost, a smallest lot that would risk more than the base, and a round-trip cost of half or more of the expected move (below).
 - **Relative volume picks candidates, never the entry.** Rank instruments by their volume against the same minutes of recent sessions to choose what to watch. Do not require a volume multiple at the moment of entry.
 - **Cost against the expected move.** Compare the round-trip cost with the move you can expect over the holding time (the instrument's volatility per bar × the square root of the bars held), not with the distance to the nearest resistance. On a low-priced fund where one tick is a large share of the price, a nearby level hides the real move and blocks bets for the wrong reason.
-- **Record every bet** (section 9), with its size, the filters that changed the size and the expected move, so that bets can be settled and the size rules learned from.
+- **Record every bet** (section 10), with its size, the filters that changed the size and the expected move, so that bets can be settled and the size rules learned from.
 
 ## 6. Validation gate before a rule change goes live
 
@@ -88,29 +88,48 @@ The delegation's caps are enforced by Still from the ledger, whose source is the
 - **When a cap is reached,** or an order is refused for a cap: place no new order under the line, keep protective exits that reduce risk in force, tell the owner once, and ask whether to unwind what is open. Never assume an unwind: closing positions is the owner's decision.
 - When the ledger and your paper settlement disagree, say by how much and why if you know (costs, a deposit or withdrawal, a fill you missed); never change the ledger's figure.
 
-## 8. Reviews
+## 8. Protecting gains
+
+By default there is no lock on gains. The core layer already steps aside in a downturn, and a fixed lock mostly trims the years that were going well. Protecting gains is your own judgment inside the mandate, not an option the owner has to pick.
+
+**Reduce risk yourself when any of these holds:**
+
+- the line has reached its target and the trend weakens or volatility rises;
+- losing the gains at stake would take the line past the owner's largest accepted loss;
+- little of the horizon remains.
+
+**Choose how for the situation.** For example, cut exposure by half; or ratchet a floor under a share of the gains, raising it as gains grow and never lowering it, and step aside to cash if the floor is crossed. A floor follows constant proportion portfolio insurance and drawdown control (section 12).
+
+**Check the choice on the line's own history first.** Before relying on it, replay it in the line's research workspace against the same rules without it, and note what it changed in drawdown and in result. A choice the replay shows costing more than it protects is not one to keep.
+
+**Reducing risk never needs the owner.** It stays inside the mandate and the caps. Raising risk again, or undoing a reduction to catch up with the target, is a terms amendment the owner confirms (section 2).
+
+**Report it at the review** (section 9): the choice, the condition that led to it and what its replay showed. Record it as a decision (section 10).
+
+## 9. Reviews
 
 At each review the line's terms set (the periodic account run), report and ask:
 
 - progress from the ledger against the target, and the share of the horizon gone;
 - from the section 2 replay, how often mixes like this one reached the target from a similar position;
 - each layer's result after costs, each rule change and its gate result, and what the exploration bets taught;
+- any risk you reduced to protect gains (section 8): the choice, the condition that led to it and what its replay showed;
 - when the line is behind: the options (continue as is; accept a lower target; accept more risk through an amendment the owner confirms; stop), never a quiet increase of risk;
 - whether to continue, change or stop.
 
 An unanswered review leaves the line running within its caps; say so once.
 
-## 9. Record each decision so it can be settled later
+## 10. Record each decision so it can be settled later
 
-Record every signal change, every resize, every exploration bet and stand-aside, and each review's figures as a decision with `entrusted_line` `decide` (`about`, `claim`, `expectation`, `settle_after`, `check`, and `lessons_applied` where they apply). Start each claim with the layer, for example "core: trend signal down, to cash" or "exploration: half size (regime against)". Keep the daily paper settlement in the workspace, not as decisions.
+Record every signal change, every resize, every risk reduction, every exploration bet and stand-aside, and each review's figures as a decision with `entrusted_line` `decide` (`about`, `claim`, `expectation`, `settle_after`, `check`, and `lessons_applied` where they apply). Start each claim with the layer, for example "core: trend signal down, to cash" or "exploration: half size (regime against)". Keep the daily paper settlement in the workspace, not as decisions.
 
 At each run, settle the records whose time has passed (`entrusted_line` `settle`). Write lessons by layer and rule once several settled outcomes share them (`entrusted_line` `learn`); never from one outcome. A lesson that would change a rule goes through the validation gate.
 
-## 10. Reporting to the owner
+## 11. Reporting to the owner
 
 Report what the broker and the ledger show, not what the plan expected: holdings, orders placed, filled and unknown, and the result net of costs, apart for each layer. Say which risk level and mix the line runs and why, in one line. When nothing traded, say which signal was unchanged. Never present a replay result as a promise or a past figure as a forecast.
 
-## 11. Sources and what replays showed
+## 12. Sources and what replays showed
 
 Published sources this method rests on:
 
@@ -118,6 +137,8 @@ Published sources this method rests on:
 - Moreira and Muir, *Volatility-Managed Portfolios*, Journal of Finance (2017), and Barroso and Santa-Clara, *Momentum Has Its Moments*, Journal of Financial Economics (2015): scaling exposure by recent volatility kept returns while cutting crashes.
 - Jegadeesh and Titman, *Returns to Buying Winners and Selling Losers*, Journal of Finance (1993): overlapping holding periods.
 - Lou, Polk and Skouras, *A Tug of War: Overnight Versus Intraday Expected Returns*, Journal of Financial Economics (2019): momentum profits accrued overnight, not within the session.
+- Black and Jones, *Simplifying Portfolio Insurance*, Journal of Portfolio Management (1987), and Perold and Sharpe, *Dynamic Strategies for Asset Allocation*, Financial Analysts Journal (1988): constant proportion portfolio insurance, a floor under the portfolio.
+- Grossman and Zhou, *Optimal Investment Strategies for Controlling Drawdowns*, Mathematical Finance (1993).
 - Bailey and López de Prado, *The Deflated Sharpe Ratio* (2014), for correcting a result for the number of trials.
 - CFA Institute, *Elements of an Investment Policy Statement*: the terms and their defaults follow its return, risk, horizon and constraints items.
 
@@ -127,4 +148,5 @@ Aggregate lessons from replays on recorded broker data (local deterministic evid
 - Picking each instrument's best recent rule did not carry into the next window.
 - Daily trend with lookbacks of 20 sessions or more held up in both halves of a long history; a 5-session lookback was weak. Volatility sizing or filtering kept returns similar and cut drawdowns.
 - Higher target mixes came with much deeper drawdowns and more losing years.
+- Locking gains after the target cut drawdowns but helped or hurt the year's result depending on the target, and over many years lowered the average return without improving the worst year, because the core already steps aside in downturns and losing years never reach the target.
 - Live, an entry gate needing several conditions at once left the line mostly in cash, volume multiples at entry blocked bets, and reward measured to the nearest resistance blocked bets on low-priced funds.

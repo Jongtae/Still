@@ -116,12 +116,33 @@ class StewardshipContent(unittest.TestCase):
         for phrase in ('**When a cap is reached,**', 'place no new order under the line', 'ask whether to unwind',
                        'Never assume an unwind', "never change the ledger's figure"):
             self.assertIn(phrase, part)
-        review = section(self.text, '## 8. Reviews', '## 9.')
+        review = section(self.text, '## 9. Reviews', '## 10.')
         self.assertIn('never a quiet increase of risk', review)
         self.assertIn('continue, change or stop', review)
 
+    def test_protecting_gains_is_the_ais_own_choice_within_the_mandate(self):
+        # D12 (2026-12-13, #1828): no lock by default; the AI reduces risk on stated conditions and reports why.
+        part = section(self.text, '## 8. Protecting gains', '## 9.')
+        for phrase in ('By default there is no lock on gains', 'not an option the owner has to pick',
+                       'the line has reached its target and the trend weakens or volatility rises',
+                       "would take the line past the owner's largest accepted loss", 'little of the horizon remains',
+                       'cut exposure by half', 'ratchet a floor under a share of the gains', 'never lowering it',
+                       'step aside to cash if the floor is crossed', "replay it in the line's research workspace",
+                       '**Reducing risk never needs the owner.**', 'undoing a reduction to catch up with the target',
+                       'a terms amendment the owner confirms', '**Report it at the review**'):
+            self.assertIn(phrase, part)
+        review = section(self.text, '## 9. Reviews', '## 10.')
+        self.assertIn('any risk you reduced to protect gains (section 8)', review)
+        sources = self.text[self.text.index('## 12.'):]
+        for source in ('Black and Jones', 'Perold and Sharpe', 'Grossman and Zhou'):
+            self.assertIn(source, sources)
+        gains = self.evidence[self.evidence.index('## Protecting gains'):]
+        for figure in ('−7.7%', '−3% to −4%', '15% target', '7% target', '11.8% to 9.3–10.6%', '−3.2%',
+                       'losing years never reach the target'):
+            self.assertIn(figure, gains)
+
     def test_it_cites_published_sources_and_carries_aggregate_lessons_with_their_class(self):
-        sources = self.text[self.text.index('## 11.'):]
+        sources = self.text[self.text.index('## 12.'):]
         for source in ('Moskowitz, Ooi and Pedersen', 'Moreira and Muir', 'Barroso and Santa-Clara', 'Jegadeesh and Titman',
                        'Lou, Polk and Skouras', 'Bailey and López de Prado', 'Investment Policy Statement',
                        'local deterministic evidence, not live returns', f'`{EVIDENCE}`'):
@@ -168,7 +189,7 @@ class StewardshipLifecycle(unittest.TestCase):
         caps = self.caps()
         loaded = caps.execute('skill_load', {'skill': SKILL})
         self.assertIn('## 4. Core layer: daily trend with volatility sizing', loaded['instructions'])
-        self.assertIn('## 11. Sources and what replays showed', loaded['instructions'], 'the whole body loads')
+        self.assertIn('## 12. Sources and what replays showed', loaded['instructions'], 'the whole body loads')
         resource = caps.execute('skill_resource', {'skill': SKILL, 'path': EVIDENCE})
         self.assertIn('## Targets as risk', str(resource))
 
