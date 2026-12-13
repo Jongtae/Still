@@ -63,7 +63,12 @@ class LazyStdout:
         self.process = process
 
     def __iter__(self):
+        # A run refused before it sent its config never sends one: stop waiting once the process is killed or
+        # after a bound, so no reader thread spins on into later tests (it polluted their time.sleep mocks).
+        deadline = time.monotonic() + 5
         while self.process.config is None:
+            if self.process.terminated or time.monotonic() > deadline:
+                return
             time.sleep(0.001)
         yield from self.process._lines()
 

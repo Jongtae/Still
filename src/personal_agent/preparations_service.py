@@ -3161,7 +3161,9 @@ class PreparationsService:
         # #1831: the line's ledger, as the destination reported it to Still's own reads.
         ledger=self.ledger_service.read_part(line_id)
         if ledger:result={**result,'ledger_text':ledger['ledger_text'],'text':result['text']+'\n'+ledger['ledger_text']}
-        return result
+        # #1833: the workspace's size (numbers only).
+        from .line_workspace import read_part as workspace_part
+        return {**result,**workspace_part(service.store,line_id)}
 
     def line_touches_money(self, line_id):
         """Whether a run of this line declared or reached a payment, or called a connection the owner marked money-capable.
@@ -4389,6 +4391,11 @@ class PreparationsService:
         # #1831: the ledger's settled days and cumulative change; an account run also reads progress against the terms.
         ledger=self.ledger_service.run_text(job,row)
         if ledger:lead+='\n'+ledger
+        # #1833: the line's workspace (and, once, what Still repaired in it).
+        if brief['state']==el.STATE_ACTIVE:
+            from .line_workspace import run_text as workspace_text
+            workspace=workspace_text(service.store,row['line_id'],job['id'])
+            if workspace:lead+='\n'+workspace
         return lead+'\n'+self.current_line_text(brief)+'\n'+el.outcomes_text(outcomes,row.get('timezone'))+'\n'+recall
 
     def line_carry(self, job, row, brief=None):

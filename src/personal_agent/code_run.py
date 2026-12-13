@@ -30,6 +30,7 @@ import queue
 import re
 import shlex
 import shutil
+import sqlite3
 import stat
 import subprocess
 import sys
@@ -115,6 +116,13 @@ APPROVAL_MONEY_LINE = '돈이 오가는 요청이에요.'
 #: #1486: a run with a saved or proposed library starts here.  ``python -I`` keeps the run
 #: directory off ``sys.path``, so the launcher puts it back and runs ``main.py`` as ``__main__``.
 LAUNCHER = "import runpy,sys;sys.path.insert(0,'.');runpy.run_path('main.py',run_name='__main__')"
+#: #1833 (review fix 4 on #1848): the temporary folder sandbox-runtime would share between every sandbox.
+SHARED_TMP = ('/tmp/claude', '/private/tmp/claude')
+#: #1833: a run that writes a line's workspace starts under a per-file size limit (``RLIMIT_FSIZE``, bytes in
+#: argv[1]) and then execs the run's own command; CPython ignores SIGXFSZ, so a larger write fails as EFBIG.
+LIMIT_LAUNCHER = ('import os,resource,sys;n=int(sys.argv[1]);h=resource.getrlimit(resource.RLIMIT_FSIZE)[1];'
+                  'n=n if h==resource.RLIM_INFINITY else min(n,h);resource.setrlimit(resource.RLIMIT_FSIZE,(n,n));'
+                  'os.execv(sys.argv[2],sys.argv[2:])')
 #: #1486: appended to a library module.  It wraps each public function to count its calls and
 #: failures and, when the run ends, writes them with the functions' signatures, first docstring
 #: lines, required parameters and ``EXAMPLES`` to a report file.  The report is the AI's own
@@ -407,6 +415,10 @@ def check_arguments_digest(code, hosts, names, timeout):
     return hashlib.sha256(encoded).hexdigest()
 
 
+#: #1833: the environment names through which a run of a line reaches its workspace.
+WORKSPACE_MARKERS = ('STILL_WORKSPACE', 'STILL_SEALED_DIR')
+
+
 def _library_argument(args, names):
     """#1486: the library module a run proposes for its one named secret set, or None."""
     from .procedures import MAX_SOURCE_BYTES
@@ -548,6 +560,8 @@ class CodeRunner:
     withhold_truncated_output = False
     count_allowed_requests = False
     require_success_for_observed_effects = False
+    #: #1833: a run of an entrusted line's own Work reads and writes that line's workspace (``line_workspace``).
+    line_workspace = True
 
     def __init__(self, store, work_id, *, popen=subprocess.Popen, node=None, interrupted=None,
                  install=ensure_runtime, clock=time.monotonic, approvals=None, provide_node=node_runtime.ensure,
@@ -636,6 +650,9 @@ class CodeRunner:
         self._claim_requests, self._status_read = {}, None
         self._ledger_line, self._ledger_requests = None, {}
         self._refused_overflow = False
+        #: #1833: set -> authority binding of every set this run names (its sealed workspace folder is bound to the
+        #: whole combination, like a set's saved state to its exact metadata).
+        self._set_bindings = {}
         for name in names:
             slot = current.get(name)
             if slot is None or slot.get('kind') != CODE_KIND:
@@ -650,6 +667,8 @@ class CodeRunner:
             except ValueError:
                 raise CodeRunError(f"비밀값 묶음 '{name}'을 지금 쓸 수 없어요. 연결을 다시 확인해 주세요.", 'needs_setup',
                                    requires=f'api-slot:{name}') from None
+            from .api_credentials import fingerprint
+            self._set_bindings[name] = fingerprint(name, slot)[:16]
             for item in slot['fields']:
                 env = env_name(name, item['name'])
                 if item['use'] == 'in_code':
@@ -688,6 +707,9 @@ class CodeRunner:
         if isinstance(args, dict) and isinstance(args.get('download_artifact'), str) and not args['download_artifact'].strip():
             # #1324: an optional field sent blank, as tool callers commonly do, names no download.
             args = {key: value for key, value in args.items() if key != 'download_artifact'}
+        self._run_sandbox = None
+        #: #1833: the run's workspace and base interpreter, so its library-check sessions keep the same limits.
+        self._run_workspace = self._run_python = None
         code, packages, hosts, names, timeout = _arguments(args if isinstance(args, dict) else {}, self._intranet_host)
         download = self._download(args['download_artifact']) if 'download_artifact' in args else None
         self._reconcile = _reconcile_argument(args, names)
@@ -701,6 +723,11 @@ class CodeRunner:
         if seconds is not None:
             timeout = max(1, min(timeout, int(seconds)))
         masked, plain, set_hosts = self.secret_sets(names, hosts)
+        #: #1833: the real values this run holds, before the state file paths join its environment.
+        in_code = list(plain.values())
+        # Codex P1 on #1848: any run naming a set holds secret material (its in-code values or its saved state token),
+        # so its writes are sealed to exactly its combination of sets.
+        sealed = dict(getattr(self, '_set_bindings', None) or {name: 'unbound' for name in names}) if names else {}
         self._named = frozenset(names)
         if any(slot.get('ledger_reads') for owners in self._owners.values() for _name, slot in owners):
             self._ledger_line = self._line_of_work()
@@ -711,11 +738,14 @@ class CodeRunner:
             raise CodeRunError(msg('intranet.code_run_mixed'), 'code_run_argument_invalid')
         self._intranet_hosts = frozenset(_hostname(host) for host in intranet)
         libraries = self._libraries(names, proposed)
+        # #1833: a run of an entrusted line's own Work has that line's workspace; any other run has none.
+        workspace = self._line_workspace()
         # #593: provided only once the run's arguments and secret sets were accepted.
         node = self._provided_node()
         runtime = self.install(self.store, node)
         python, roots = interpreter()
         requests = []
+        workspace_summary = None
         with ExitStack() as resources:
             directory = resources.enter_context(tempfile.TemporaryDirectory(prefix='agentos-run-'))
             workdir = os.path.realpath(directory)
@@ -725,7 +755,20 @@ class CodeRunner:
                 Path(workdir, item['module'] + '.py').write_text(
                     item['source'] + LIBRARY_FOOTER.replace('@REPORT@', repr(item['report'])), encoding='utf-8')
             prefix = [python, '-I', '-S']
-            if packages:
+            if workspace is not None:
+                workspace.start()
+                # Task 2 on #1848: however the run ends, it leaves the line's runs in flight.
+                resources.callback(workspace.release)
+                self._run_sandbox = workspace.sandbox(sealed=sealed, resources=resources)
+                self._run_workspace, self._run_python = workspace, python
+            if packages and workspace is not None:
+                # #1833: pinned packages are installed once per workspace (same install rules) and kept read-only.
+                env_dir, setup = self._workspace_env(workspace, packages, node, runtime, python, roots, requests)
+                if setup is not None:
+                    return self._result(code, packages, hosts, setup, requests, names, failed='install')
+                self._run_sandbox = workspace.sandbox(env_dir, sealed=sealed, resources=resources)
+                prefix = [str(Path(env_dir, 'bin', 'python')), '-I']
+            elif packages:
                 script = (f'{shlex.quote(python)} -I -m venv .venv && .venv/bin/python -m pip install --no-input '
                           '--disable-pip-version-check --no-cache-dir --only-binary=:all: '
                           + ' '.join(shlex.quote(item) for item in packages))
@@ -736,6 +779,8 @@ class CodeRunner:
                     return self._result(code, packages, hosts, setup, requests, names, failed='install')
                 prefix = ['.venv/bin/python', '-I']
             command = prefix + (['-c', LAUNCHER] if libraries else ['main.py'])
+            if workspace is not None:
+                command = [python, '-I', '-S', '-c', LIMIT_LAUNCHER, str(workspace.file_limit()), *command]
             # A set's bare host covers every port; a ported entry beside it would hide its reviewed reads.
             policy = {**{host: set() for host in hosts if _hostname(host) not in set_hosts}, **set_hosts}
             self._state_before = {}
@@ -749,21 +794,36 @@ class CodeRunner:
                 path.chmod(0o400)
                 download_options['download_file'] = str(path)
             try:
-                outcome = self._session(node, runtime, workdir, command, policy, roots, timeout, requests, 'run',
-                                        masked=masked, plain=plain, **download_options)
-            except Exception as exc:
-                self.scratch_secrets = self._scratch_values(states)
-                self._record_claim_requests()
-                # #1250 review: a run cut off after Still refused a change still reports that refusal.  Its
-                # state values may not be known, so the records are withheld unless they are.
-                if self._refused or self._refused_overflow:
-                    exc.refused_effects = self._redacted_refusals(unknown=self.scratch_secrets is None)
-                    self._refused, self._refused_overflow = [], False
-                raise
-            saved, scratch_secrets = self._save_states(states)
-            self.scratch_secrets = None if self._state_unknown else scratch_secrets
-            kept = self._keep_libraries(libraries, workdir, outcome, (node, runtime, prefix, policy, roots, masked, plain))
+                try:
+                    outcome = self._session(node, runtime, workdir, command, policy, roots, timeout, requests, 'run',
+                                            masked=masked, plain=plain, sandbox=self._run_sandbox,
+                                            watch=workspace.watch if workspace is not None else None, **download_options)
+                except Exception as exc:
+                    self.scratch_secrets = self._scratch_values(states)
+                    self._record_claim_requests()
+                    # #1250 review: a run cut off after Still refused a change still reports that refusal.  Its
+                    # state values may not be known, so the records are withheld unless they are.
+                    if self._refused or self._refused_overflow:
+                        exc.refused_effects = self._redacted_refusals(unknown=self.scratch_secrets is None)
+                        self._refused, self._refused_overflow = [], False
+                    raise
+                saved, scratch_secrets = self._save_states(states)
+                self.scratch_secrets = None if self._state_unknown else scratch_secrets
+                kept = self._keep_libraries(libraries, workdir, outcome, (node, runtime, prefix, policy, roots, masked, plain))
+            finally:
+                # Codex P1 on #1848: the workspace is cleaned however the run, its state saving or its library
+                # checks ended; unknown state values remove everything the run changed.
+                if workspace is not None:
+                    workspace_summary = self._workspace_finish(workspace, names, in_code, self.scratch_secrets)
         result = self._result(code, packages, hosts, outcome, requests, names, scratch_secrets=scratch_secrets)
+        if workspace_summary is not None:
+            result['workspace'] = workspace_summary
+            if workspace_summary.get('tell_owner'):
+                # Task 2 on #1848: what was there before is never removed for size, so the owner is told once.
+                from .line_workspace import MAX_BYTES, MAX_ENTRIES, _mb
+                result['workspace_notice'] = msg('code_run.workspace_over_cap', used=_mb(workspace_summary['bytes']),
+                                                 cap=_mb(MAX_BYTES), files=workspace_summary['entries'],
+                                                 max_files=MAX_ENTRIES)
         if getattr(self, '_state_unknown', False):
             result.update(stdout='', stderr=msg('code_run.state_withheld'), output_withheld=True)
         if download is not None:
@@ -784,8 +844,15 @@ class CodeRunner:
             from .procedures import module_name
             self._hinted.add(unsaved[0])
             result['library_hint'] = LIBRARY_HINT.format(set=unsaved[0], module=module_name(unsaved[0]))
+        # #1833 (Codex P2 on #1848): a condition check runs without a workspace, so code that uses one proves no check.
+        # Review r5 on #1848: decided by what the run did, not only by its text: a workspace that changed while it
+        # went (or whose finish could not measure it) proves no check, however the code spelled the name.
+        uses_workspace = workspace is not None and (
+            not isinstance(workspace_summary, dict) or workspace_summary.get('touched', True) or any(
+                marker in text for text in (code, *(item['source'] for item in libraries.values()))
+                for marker in WORKSPACE_MARKERS))
         if (not rerun and not packages and download is None and not outcome['timed_out']
-                and outcome['exit_status'] == 0 and not self._claims and not self._asked
+                and outcome['exit_status'] == 0 and not self._claims and not self._asked and not uses_workspace
                 and not self.changed_state and all(item.get('row') for item in libraries.values())):
             result['check_proof'] = {
                 'arguments': check_arguments_digest(code, hosts, names, declared_timeout),
@@ -808,6 +875,101 @@ class CodeRunner:
             return code_artifact_bytes(self.store, data)
         except WorkDownloadError as exc:
             raise CodeRunError(str(exc), exc.code) from None
+
+    # -- #1833: an entrusted line's workspace ------------------------------------------------------------------
+
+    def _line_workspace(self):
+        """The workspace of the entrusted line this Work runs for, or None (no line, a scratch or check runner)."""
+        if not self.line_workspace or not self.persist_states or not callable(getattr(self.store, 'db', None)):
+            return None
+        line = self._line_of_work()
+        if line is None:
+            return None
+        from .entrusted_lines import line_state
+        from .line_workspace import Workspace, line_lock
+        from .owner_forget import workspace_erase_pending
+        # Review r5 on #1848: the line is checked and its workspace made under the line's lock, which a settle holds
+        # while it erases a deleted line, so a run never brings back the files of a line deleted meanwhile.
+        # Review r6 on #1848: across processes too, the check and the folders' making hold the database's write
+        # lock (``BEGIN IMMEDIATE``), which a line's delete needs to commit, so a delete committed before the check
+        # is seen (its erase pending) and one committed after it finds the folders made and erases them.
+        with line_lock(self.store, line):
+            with ExitStack() as held:
+                try:
+                    db = held.enter_context(self.store.db())
+                    db.execute('BEGIN IMMEDIATE')
+                    state = line_state(db, line)
+                    pending = workspace_erase_pending(db, line)
+                except sqlite3.Error:
+                    # Review r7 on #1848: a busy or failing database never makes a line's run go on without its
+                    # workspace (its kept files silently missing); the run is refused and may be tried again.
+                    raise CodeRunError(msg('code_run.workspace_unavailable'), 'code_run_workspace_unavailable') from None
+                except Exception:
+                    return None
+                if state is None or pending:
+                    return None
+                return Workspace(self.store, line, clock=self.clock)
+
+    def _workspace_env(self, workspace, packages, node, runtime, python, roots, requests):
+        """``(environment, None)`` with these pins installed in the workspace, or ``(None, failed install outcome)``.
+
+        The install is the existing one (wheels only, the package index only, no secret, ``INSTALL_SECONDS``),
+        into a directory only the install phase may write; the run reads it and cannot change it.
+        """
+        ready = workspace.env(packages)
+        if ready is not None:
+            return ready, None
+        with workspace.env_lock(packages):
+            ready = workspace.env(packages)
+            if ready is not None:
+                return ready, None
+            # Codex P2 on #1848: installed at its final path, so console-script shebangs stay valid.
+            target = workspace.fresh_env(packages)
+            from .line_workspace import PIN, hold_identities, identity as lw_identity
+            script = (f'{shlex.quote(python)} -I -m venv {shlex.quote(str(target))} && {shlex.quote(str(target))}/bin/python '
+                      '-m pip install --no-input --disable-pip-version-check --no-cache-dir --only-binary=:all: '
+                      + ' '.join(shlex.quote(item) for item in packages))
+            try:
+                with tempfile.TemporaryDirectory(prefix='agentos-install-') as directory, ExitStack() as held:
+                    pinned = [[str(target), *lw_identity(target)]]
+                    hold_identities(pinned, held)
+                    setup = self._session(node, runtime, os.path.realpath(directory), ['/bin/sh', '-c', script],
+                                          {host: set() for host in PACKAGE_INDEX}, roots, INSTALL_SECONDS, requests, 'install',
+                                          sandbox={'read': [str(target)], 'write': [str(target)], 'deny': [workspace.root],
+                                                   'pinned': pinned,
+                                                   'pins': [str(Path(target, PIN))]},
+                                          watch=workspace.install_watch(target))
+            except BaseException:
+                shutil.rmtree(target, ignore_errors=True)
+                raise
+            if setup['timed_out'] or setup['exit_status'] != 0:
+                shutil.rmtree(target, ignore_errors=True)
+                return None, setup
+            return workspace.adopt(packages, target), None
+
+    def _workspace_finish(self, workspace, names, in_code, scratch):
+        """After a run: what it left that holds a secret value goes (C17 case 1); the size, numbers only.
+
+        Only a run that named a secret set held real values.  When its state values are unknown, every entry it
+        changed goes, as its output is withheld then.
+        """
+        values = []
+        if names:
+            from .current_context import stored_secret_values
+            values = [*in_code, *(scratch or ())]
+            try:
+                values += stored_secret_values(self.store)
+            except Exception:  # noqa: BLE001 - unreadable stored values: the run's own values are still checked
+                pass
+        try:
+            return workspace.finish(values, everything=bool(names) and scratch is None)
+        except Exception:  # noqa: BLE001 - a cleanup that failed for a run holding secrets falls back to removing all it changed
+            if names:
+                try:
+                    return workspace.finish((), everything=True)
+                except Exception:  # noqa: BLE001
+                    pass
+            return {'line': workspace.line_id, 'unmeasured': True}
 
     def _approval_runs(self):
         try:
@@ -977,10 +1139,15 @@ class CodeRunner:
             'except BaseException:\n'
             '    pass\n', encoding='utf-8')
         recorded = []
+        argv, workspace = [*prefix, script], getattr(self, '_run_workspace', None)
+        if workspace is not None:
+            # Codex P2 on #1848: a check session writes under the same per-file limit and size watch as the run.
+            argv = [self._run_python, '-I', '-S', '-c', LIMIT_LAUNCHER, str(workspace.file_limit()), *argv]
         try:
-            self._session(node, runtime, workdir, [*prefix, script], policy, roots,
+            self._session(node, runtime, workdir, argv, policy, roots,
                           max(1, min(CHECK_SESSION_SECONDS, int(seconds))), [], 'check',
-                          masked=masked, plain=plain, recorded=recorded)
+                          masked=masked, plain=plain, recorded=recorded, sandbox=getattr(self, '_run_sandbox', None),
+                          watch=workspace.watch if workspace is not None else None)
         except CodeRunError as exc:
             if exc.code == 'code_run_interrupted':
                 raise
@@ -1496,7 +1663,7 @@ class CodeRunner:
         return True, ''
 
     def _session(self, node, runtime, workdir, argv, policy, roots, timeout, requests, phase,
-                 masked=(), plain=None, recorded=None, download_file=None):
+                 masked=(), plain=None, recorded=None, download_file=None, sandbox=None, watch=None):
         # #209: sandbox-runtime refuses loopback, link-local, metadata and this Mac's own addresses for every
         # allowed name; a session that reaches no declared intranet host is refused private-use space too.
         from . import intranet
@@ -1514,9 +1681,38 @@ class CodeRunner:
             config['allowRead'] = [*roots, download_file]
             config['denyWrite'] = [os.path.dirname(download_file)]
             config['env']['STILL_DOWNLOAD_FILE'] = download_file
+        # #1833 (review fix 4 on #1848): sandbox-runtime makes /tmp/claude writable for every sandbox and hands it to
+        # the code as TMPDIR, so one run could leave a value there for another.  The run's own directory is its
+        # TMPDIR instead (``CLAUDE_CODE_TMPDIR`` below, an empty folder Still owns), and every run is read-denied
+        # /tmp/claude; on macOS none may write it either.  Review r5 on #1848: Still never removes /tmp/claude
+        # (another tool, Claude Code, keeps its own live files there).  Linux limit, stated in the Secretary Agency
+        # Contract: sandbox-runtime 0.0.79 grants /tmp/claude as its own write path whatever ``CLAUDE_CODE_TMPDIR``
+        # says (only ``TMPDIR`` follows it), and on Linux binds it back writable over the read-deny when it exists.
+        config['denyRead'] = [*config['denyRead'], *SHARED_TMP]
+        if sys.platform == 'darwin':
+            config['denyWrite'] = [*config.get('denyWrite', ()), *SHARED_TMP]
+        if sandbox:
+            # #1833: one line's workspace (read-write) and its package environment (read-only); every other
+            # line's workspace stays read-denied with their common parent.
+            config['allowRead'] = [*config['allowRead'], *sandbox.get('read', ())]
+            config['denyRead'] = [*config['denyRead'], *sandbox.get('deny', ())]
+            if sandbox.get('write'):
+                config['allowWrite'] = list(sandbox['write'])
+            if sandbox.get('pins') and sys.platform == 'darwin':
+                # Review fix 1(a) on #1848: a write-denied name inside each writable directory, so the directory
+                # itself (and each of its parents) can be neither removed, renamed nor replaced from inside.
+                config['denyWrite'] = [*config.get('denyWrite', ()), *sandbox['pins']]
+            if sandbox.get('write') and sys.platform == 'darwin':
+                # Review r7 on #1848: the writable directories' own inodes keep their attributes, flags, mode and
+                # ACL (the runner adds a literal deny to the profile), so code can grow or lock only what is inside.
+                config['lockedRoots'] = list(sandbox['write'])
+            config['env'].update(sandbox.get('env') or {})
+            # Review fix 1(b,c) on #1848: the runner checks again, after it resolved the paths, right before it starts.
+            config['pinned'] = [[path, str(dev), str(ino)] for path, dev, ino in sandbox.get('pinned') or ()]
         process = self.popen([node, str(Path(runtime) / 'runner.mjs')], cwd=str(runtime), stdin=subprocess.PIPE,
                              stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, bufsize=1,
-                             env={'PATH': f'{Path(node).parent}:/usr/bin:/bin', 'HOME': workdir})
+                             env={'PATH': f'{Path(node).parent}:/usr/bin:/bin', 'HOME': workdir,
+                                  'CLAUDE_CODE_TMPDIR': workdir})
         lines = queue.Queue()
 
         def pump():
@@ -1527,6 +1723,13 @@ class CodeRunner:
         deadline = self.clock() + timeout + RUNNER_GRACE
         on_claim = getattr(self.approvals, 'api_effect_claimed', None)
         try:
+            # Codex P1 on #1848: a run stopped while it was being prepared is never handed to the runner.
+            if self.interrupted is not None and self.interrupted():
+                raise CodeRunError('작업이 중단되어 코드 실행을 멈췄어요.', 'code_run_interrupted')
+            if sandbox and sandbox.get('pinned'):
+                # Review fix 1(b,c) on #1848: every granted directory is still the one Still made, right before start.
+                from .line_workspace import verify_identities
+                verify_identities(sandbox['pinned'])
             process.stdin.write(json.dumps(config) + '\n')
             # #233: the runner process exists and has its configuration, so the code may run and send from
             # here; a failure to start it (``popen``) or to hand it the configuration let nothing out.  The
@@ -1538,6 +1741,8 @@ class CodeRunner:
             while True:
                 if self.interrupted is not None and self.interrupted():
                     raise CodeRunError('작업이 중단되어 코드 실행을 멈췄어요.', 'code_run_interrupted')
+                if watch is not None:
+                    watch()
                 if self.clock() > deadline:
                     raise CodeRunError('코드 실행 환경이 제때 끝나지 않아 멈췄어요.', 'code_run_timeout')
                 try:
@@ -1641,7 +1846,8 @@ def evidence(result):
     and the ones waiting for the owner (``refused_because``), by method, host and path only.
     """
     kept = {key: result.get(key) for key in ('exit_status', 'timed_out', 'packages', 'hosts', 'secrets', 'sandbox', 'code_digest',
-                                             'failed_phase', 'effects', 'effect_digests', 'effect', 'download_artifact', 'check_proof')
+                                             'failed_phase', 'effects', 'effect_digests', 'effect', 'download_artifact', 'check_proof',
+                                             'workspace')
             if key in result}
     if result.get('approval_requested'):
         kept['refused_because'] = 'owner-approval-requested'

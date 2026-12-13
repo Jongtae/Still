@@ -7579,7 +7579,20 @@ class AgentService:
             LOG.warning('forgotten owner state purge failed (%s)',type(exc).__name__)
             return 0
         if purged:LOG.info('purged forgotten owner state receipts=%s',purged)
+        self.recover_line_workspaces()
         return purged
+
+    def recover_line_workspaces(self):
+        """#1833 (review fix 6 on #1848): finish erasing the workspaces of deleted lines."""
+        from . import line_workspace
+        try:
+            done=line_workspace.recover(self.store)
+        except Exception as exc:
+            LOG.warning('line workspace recovery failed (%s)',type(exc).__name__)
+            return None
+        if done['erased']:
+            LOG.info('line workspaces recovered erased=%s',done['erased'])
+        return done
 
     def _work_iteration(self, next_purge_check, next_unknown_check):
         """One worker tick: each independent step survives another step's failure (#893)."""

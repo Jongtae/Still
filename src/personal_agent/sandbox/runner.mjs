@@ -4,8 +4,11 @@
 // sandbox, asks the host about each outbound HTTP request and reports what
 // ran. Protocol (one JSON object per line):
 //   host -> runner, first line: {workdir, argv, allowedDomains, deniedResolvedAddresses, denyRead,
-//                                allowRead, env, masked: [{name, value, injectHosts}],
+//                                allowRead, allowWrite, denyWrite, env, masked: [{name, value, injectHosts}],
 //                                timeoutMs, outputBytes}
+//     allowWrite (#1833): directories writable besides the workdir (an entrusted line's workspace).
+//     pinned (#1833): [[path, dev, inode]] of each granted workspace directory, checked again before the start.
+//     lockedRoots (#1833, macOS): writable directories whose own inode keeps its attributes, flags, mode and ACL.
 //     deniedResolvedAddresses (#209): ranges an allowed name may not resolve to, besides
 //     sandbox-runtime's own loopback, link-local, metadata and local-interface set.
 //   runner -> host: {type: "request", id, method, host, port, path, query, bodyBytes, bodyDigest, bodyText, headers}
@@ -21,6 +24,7 @@
 import { SandboxManager } from '@anthropic-ai/sandbox-runtime'
 import { spawn } from 'node:child_process'
 import { createHash } from 'node:crypto'
+import { lstatSync, realpathSync } from 'node:fs'
 import { createInterface } from 'node:readline'
 
 const send = message => process.stdout.write(JSON.stringify(message) + '\n')
@@ -87,6 +91,34 @@ async function filterRequest (request) {
   return decision.allow ? { action: 'allow' } : { action: 'deny', reason: String(decision.reason || 'denied by Still') }
 }
 
+// #1833 (review r7 on #1848): sandbox-runtime grants a write root as `(subpath root)`, which covers the root's own
+// inode, and its config has no deny for only that inode (every deny is a subpath).  So code could put extended
+// attributes (bytes beside the workspace's measured size), flags, a mode, an ACL or Finder info (setattrlist, review r8) on the root itself.  This adds,
+// last in the profile (the last matching rule wins), a literal deny of exactly those operations on each root; writes
+// beneath it are unchanged.  The profile is the one quoted argument after `sandbox-exec -p`, quoted by the library's
+// own quote() (single quotes, a quote inside as '"'"'); anything else found there refuses the run.
+const LOCK_MARKER = " /usr/bin/sandbox-exec -p '"
+const QUOTED_QUOTE = `'"'"'`
+
+function lockRoots (wrapped, roots) {
+  if (!roots || roots.length === 0) return wrapped
+  const refused = () => new Error('the sandbox profile could not be found to lock the workspace')
+  const start = wrapped.indexOf(LOCK_MARKER)
+  if (start < 0) throw refused()
+  let end = start + LOCK_MARKER.length
+  for (;;) {
+    end = wrapped.indexOf("'", end)
+    if (end < 0) throw refused()
+    if (!wrapped.startsWith(QUOTED_QUOTE, end)) break
+    end += QUOTED_QUOTE.length
+  }
+  if (wrapped[end + 1] !== ' ') throw refused()
+  const filters = roots.map(root => `  (literal ${JSON.stringify(String(root))})`).join('\n')
+  const rule = '\n; Still: the write roots themselves keep their attributes, flags, mode and ACL\n' +
+    `(deny file-write-xattr file-write-flags file-write-mode file-write-acl file-write-finderinfo\n${filters})\n`
+  return wrapped.slice(0, end) + rule.replace(/'/g, QUOTED_QUOTE) + wrapped.slice(end)
+}
+
 async function run () {
   for (const item of config.masked || []) process.env[item.name] = item.value
   await SandboxManager.initialize({
@@ -101,7 +133,7 @@ async function run () {
       // Explicit paths from the host: '~' would follow this process's HOME, which is the run directory.
       denyRead: config.denyRead,
       allowRead: [config.workdir, ...(config.allowRead || [])],
-      allowWrite: [config.workdir],
+      allowWrite: [config.workdir, ...(config.allowWrite || [])],
       denyWrite: config.denyWrite || []
     },
     credentials: {
@@ -112,9 +144,18 @@ async function run () {
   const registry = SandboxManager.getSentinelRegistry()
   sentinels = (config.masked || []).map(item => [registry.register(item.name, item.value, item.injectHosts), item.name])
   const command = `cd ${quote(config.workdir)} && ${config.argv.map(quote).join(' ')}`
-  const wrapped = await SandboxManager.wrapWithSandbox(command)
+  const wrapped = lockRoots(await SandboxManager.wrapWithSandbox(command), config.lockedRoots)
   // Masked values reach the child only as the sentinels srt puts on the command line.
   const env = { ...config.env }
+  // #1833 (review fix 1 on #1848): sandbox-runtime resolved each granted path to its real path above.  Each is still
+  // the very directory the host made (device and inode), with no link on the way, or nothing starts.
+  for (const [path, dev, ino] of config.pinned || []) {
+    let info = null
+    try { info = lstatSync(path, { bigint: true }) } catch {}
+    if (!info || !info.isDirectory() || String(info.dev) !== dev || String(info.ino) !== ino || realpathSync(path) !== path) {
+      throw new Error('a workspace directory changed before the run started')
+    }
+  }
   child = spawn(wrapped, { shell: '/bin/sh', env, detached: true, stdio: ['ignore', 'pipe', 'pipe'] })
   const limit = config.outputBytes
   const out = { stdout: Buffer.alloc(0), stderr: Buffer.alloc(0) }

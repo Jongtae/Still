@@ -104,8 +104,8 @@ CODE_ACTIONS=frozenset({'code_run'})
 #: (``TOOL_DESCRIPTION_LIMIT``); guidance about one argument is that argument's schema ``description``.
 CODE_RUN_DESCRIPTION=('Run Python code you wrote in an isolated sandbox on the owner\'s Mac, when an API or data source is easier '
  'to use with code than with the other tools (for example a documented API whose requests need several steps or fields). '
- 'The sandbox cannot read the owner\'s files, can write only its own temporary folder, and reaches only the hosts you '
- 'list. GET and HEAD requests, and the non-GET requests the owner reviewed as reads for a secret set, go through. '
+ 'The sandbox cannot read the owner\'s files, can write only its own temporary folder (and its line\'s '
+ 'workspace), and reaches only the hosts you list. GET and HEAD requests, and the non-GET requests the owner reviewed as reads for a secret set, go through. '
  'Any other request to a secret set\'s host changes state (an order, a transfer, a form) and needs the owner\'s '
  'approval of exactly that request: the first run is refused with a note in stderr and Still asks the owner in '
  'their chat; end that attempt and tell the owner what is waiting; after the owner approves, run the same code again '
