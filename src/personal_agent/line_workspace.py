@@ -999,22 +999,39 @@ def _unlink_at(parent, name, directory=False):
 
 
 def _remove_tree_at(parent, name):
-    fd = _open_child(parent, name, True)
+    top = _open_child(parent, name, True)
     try:
-        unlock(fd)
-        os.fchmod(fd, 0o700)
-    except OSError:
-        pass
-    try:
-        with os.scandir(fd) as entries:
-            children = [(entry.name, entry.is_dir(follow_symlinks=False)) for entry in entries]
-        for child, is_dir in children:
-            if is_dir:
-                _remove_tree_at(fd, child)
-            else:
-                _unlink_at(fd, child)
+        # Reopen each directory from the pinned root, as walk does, to keep descriptor use independent of depth.
+        pending = [((), None)]
+        while pending:
+            parts, remove_name = pending.pop()
+            fd = _open_dir(top, parts, repair=True)
+            if fd is None:
+                continue
+            if fd == BLOCKED:
+                raise PermissionError(errno.EACCES, 'cannot open directory for removal', '/'.join(parts))
+            try:
+                if remove_name is not None:
+                    _unlink_at(fd, remove_name, directory=True)
+                    continue
+                try:
+                    unlock(fd)
+                    os.fchmod(fd, 0o700)
+                except OSError:
+                    pass
+                if parts:
+                    pending.append((parts[:-1], parts[-1]))
+                with os.scandir(fd) as entries:
+                    children = [(entry.name, entry.is_dir(follow_symlinks=False)) for entry in entries]
+                for child, is_dir in children:
+                    if is_dir:
+                        pending.append(((*parts, child), None))
+                    else:
+                        _unlink_at(fd, child)
+            finally:
+                os.close(fd)
     finally:
-        os.close(fd)
+        os.close(top)
     _unlink_at(parent, name, directory=True)
 
 
@@ -1118,9 +1135,8 @@ class Workspace:
         ``combination`` maps every set a run named to its authority fingerprint (Codex P1 on #1848, twice).  Only a
         run naming exactly the same sets, each as it is now, reaches the folder, and such a run reaches exactly the
         same hosts, so nothing written there can travel to a host the writing run could not reach.  A folder whose
-        combination names one of these sets at another binding (the set was replaced, re-registered or its key
-        rotated) is erased: a re-saved set starts with an empty sealed folder.  Review r6 on #1848: under the line's
-        lock, never while another run of the line is using that folder, and the line's next run is told once.
+        combination names one of these sets at a binding other than its current registration is erased. Retirement
+        holds the line's lock, skips folders in use, and is reported once to the line's next run.
         """
         combination = dict(combination)
         if not combination or not all(isinstance(name, str) and SET_NAME.match(name) and isinstance(binding, str)
@@ -1143,15 +1159,18 @@ class Workspace:
 
     def _sealed(self, root, name, hashed, combination):
         self._migrate_hashed(root)
+        # Snapshot candidates before reading registrations so a newly created folder cannot enter a stale scan.
+        entries = sorted(root.iterdir())
+        current = self._registered_bindings(combination)
         # Review r6 on #1848: a folder another run of the line is using now is never retired under it.
         in_use = {os.path.basename(other._sealed_folder) for other in self._others() if other._sealed_folder}
         retired = []
-        for entry in sorted(root.iterdir()):
+        for entry in entries:
             if entry.name == name or entry.name.endswith(SEALED_SETS) or entry.name in in_use:
                 continue
             others = self._sealed_combination(root, entry.name)
             if others is None or any(others.get(set_name) not in (None, binding)
-                                     for set_name, binding in combination.items()):
+                                     for set_name, binding in current.items()):
                 erase(entry)
                 try:
                     os.unlink(root / (entry.name + SEALED_SETS))
@@ -1170,6 +1189,13 @@ class Workspace:
         self._identities[str(path)] = identity(path)
         self._sealed_folder = str(path)
         return str(path)
+
+    def _registered_bindings(self, names):
+        """Read the bindings for retirement while holding the line lock, including after a package install."""
+        from .api_credentials import fingerprint
+        from .api_requests import CODE_KIND, slots
+        return {name: fingerprint(name, slot)[:16] for name, slot in slots(self.store).items()
+                if name in names and slot.get('kind') == CODE_KIND}
 
     @staticmethod
     def _migrate_hashed(root):
@@ -1256,8 +1282,14 @@ class Workspace:
         return self.before_bytes >= MAX_BYTES or self.before_entries >= MAX_ENTRIES
 
     def file_limit(self):
-        """The largest file this run may write (``RLIMIT_FSIZE``): what the workspace has left."""
-        return max(MIN_FILE_LIMIT, self.budget_bytes - self.before_bytes)
+        """Cap the resulting file size, allowing an existing writable file to use the remaining budget."""
+        if self._sealed_folder is None:
+            marks = self._marks.values()
+        else:
+            prefix = os.path.basename(self._sealed_folder) + '/'
+            marks = (mark for rel, mark in self._sealed_marks.items() if rel.startswith(prefix))
+        largest = max((mark[1] for mark in marks if mark[0] == 'f'), default=0)
+        return max(MIN_FILE_LIMIT, largest + self.budget_bytes - self.before_bytes)
 
     def _full_error(self, used, entries):
         return _refuse('code_run.workspace_full', 'code_run_workspace_full', used=_mb(used), cap=_mb(MAX_BYTES),

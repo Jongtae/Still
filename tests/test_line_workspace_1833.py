@@ -8,6 +8,7 @@ import json
 import os
 import shutil
 import stat
+import subprocess
 import sys
 import tempfile
 import threading
@@ -273,6 +274,25 @@ class SizeCap(_Case):
         with self.assertRaises(CodeRunError) as caught:
             self.runner(Popen(process)).run({'code': 'print(1)'})
         self.assertEqual(caught.exception.code, 'code_run_workspace_full')
+
+    def test_file_limit_allows_appending_and_rewriting_existing_file(self):
+        self.files().mkdir(parents=True)
+        kept = self.files() / 'kept.bin'
+        kept.write_bytes(b'a' * 600)
+        outputs = []
+
+        def launch(config):
+            outputs.append(subprocess.run(config['argv'], cwd=config['workdir'], capture_output=True, text=True))
+
+        code = (f'from pathlib import Path\np = Path({str(kept)!r})\n'
+                'with p.open("ab") as f:\n    f.write(b"b")\n'
+                'assert p.read_bytes() == b"a" * 600 + b"b"\n'
+                'p.write_bytes(b"c" * 602)\n')
+        with mock.patch.object(lw, 'MIN_FILE_LIMIT', 1):
+            self.runner(Popen(Process(act=launch))).run({'code': code})
+        [outcome] = outputs
+        self.assertEqual(outcome.returncode, 0, outcome.stderr)
+        self.assertEqual(kept.read_bytes(), b'c' * 602)
 
     def test_a_full_workspace_may_shrink_and_never_grow(self):
         self.files().mkdir(parents=True)
@@ -753,11 +773,15 @@ class Secrets(_Case):
         hashed = workspace.sealed(long_names)
         self.assertTrue(Path(hashed).name.startswith(lw.HASHED))
         first = next(iter(long_names))
-        workspace.sealed({first: 'f' * 16})
+        rotated = {first: 'f' * 16}
+        with mock.patch.object(workspace, '_registered_bindings', return_value=rotated):
+            workspace.sealed(rotated)
         self.assertFalse(Path(hashed).exists())
         self.assertFalse(Path(hashed + lw.SEALED_SETS).exists())
         # A set replaced under the same name (a new binding) erases every folder of its earlier binding.
-        renewed = workspace.sealed({'set-a': '9999'})
+        rotated = {'set-a': '9999'}
+        with mock.patch.object(workspace, '_registered_bindings', return_value=rotated):
+            renewed = workspace.sealed(rotated)
         self.assertEqual(sorted(os.listdir(Path(renewed).parent)),
                          ['example-set@aaaa', f'{first}@{"f" * 16}', 'set-a@9999'])
         # The size a run and the owner are told counts the sealed folders too.
@@ -883,6 +907,26 @@ class Erase(_Case):
             self.assertGreater(caught.exception.left, 0)
             receipt = OwnerForget(self.store).forget('local-owner', 'line:' + self.line, delete=True)
         self.assertGreater(receipt['counts']['workspace_entries_left'], 0)
+
+    def test_remove_accepts_a_tree_deeper_than_the_recursion_limit(self):
+        workspace = lw.Workspace(self.store, self.line)
+        self.addCleanup(shutil.rmtree, workspace.base, ignore_errors=True)
+        outside = Path(self.root, 'outside.txt')
+        outside.write_text('kept')
+        deep = Path(workspace.files)
+        for _ in range(180):
+            deep /= 'd'
+            deep.mkdir()
+        (deep / 'link').symlink_to(outside)
+
+        previous = sys.getrecursionlimit()
+        try:
+            sys.setrecursionlimit(150)
+            self.assertEqual(lw.remove(self.store, self.line), 184)
+        finally:
+            sys.setrecursionlimit(previous)
+        self.assertFalse(Path(workspace.base).exists())
+        self.assertEqual(outside.read_text(), 'kept')
 
 
 class Pinned(_Case):
@@ -1589,19 +1633,59 @@ class SealedRetirement(_Case):
     """Review r6 on #1848: a sealed folder is retired under the line's lock, never under a run using it, and the
     line's next run is told once."""
 
+    def setUp(self):
+        super().setUp()
+        from personal_agent.browser_jar import MemoryKey
+        self.store.api_slot_key = MemoryKey()
+
+    def register(self):
+        from personal_agent import api_requests
+        from personal_agent.api_credentials import fingerprint
+        from test_code_run_secrets import CODE_SET, VALUES
+        name = CODE_SET['name']
+        api_requests.save_slot(self.store, name, CODE_SET['hosts'], dict(VALUES), note=CODE_SET['note'],
+                               money=CODE_SET['money'], encrypted=True,
+                               code={'fields': CODE_SET['fields'], 'reads': CODE_SET['reads']})
+        return {name: fingerprint(name, api_requests.slots(self.store)[name])[:16]}
+
+    def test_installing_run_cannot_retire_the_newly_registered_folder(self):
+        initial = self.register()
+        [name] = initial
+        current_state = []
+
+        def write_state(config):
+            state = Path(sealed_of(config), 'state.json')
+            state.write_text('current data')
+            current_state.append(state)
+
+        def install(config):
+            [target] = config['allowWrite']
+            Path(target, 'bin').mkdir()
+            Path(target, 'bin', 'python').write_text('#!')
+            self.assertNotEqual(initial, self.register())
+            self.runner(Popen(Process(act=write_state))).run({'code': 'print(1)', 'secrets': name})
+
+        self.runner(Popen(Process(act=install), Process())).run(
+            {'code': 'print(1)', 'secrets': name, 'packages': 'a==1.0'})
+        [state] = current_state
+        self.assertEqual(state.read_text(), 'current data')
+
     def test_a_folder_in_use_is_never_retired_and_the_next_run_is_told_once(self):
+        initial = self.register()
+        [name] = initial
         first = lw.Workspace(self.store, self.line).start()
-        old = first.sandbox(sealed={'example-set': 'aaaa'})['env']['STILL_SEALED_DIR']
+        old = first.sandbox(sealed=initial)['env']['STILL_SEALED_DIR']
         Path(old, 'state.json').write_text('kept')
+        rotated = self.register()
         second = lw.Workspace(self.store, self.line).start()
-        second.sandbox(sealed={'example-set': 'bbbb'})           # the set was saved again (a rotated key)
+        second.sandbox(sealed=rotated)
         self.assertEqual(Path(old, 'state.json').read_text(), 'kept')
         first.finish(['abcdefghij-not-present'])
         second.finish(['abcdefghij-not-present'])
-        told = msg('lines.workspace_sealed_retired', 'en', sets='example-set')
+        told = msg('lines.workspace_sealed_retired', 'en', sets=name)
         self.assertNotIn(told, lw.run_text(self.store, self.line, lang='en'))
         third = lw.Workspace(self.store, self.line).start()
-        third.sandbox(sealed={'example-set': 'bbbb'})
+        third.sandbox(sealed=rotated)
         third.finish(['abcdefghij-not-present'])
         self.assertFalse(os.path.lexists(old))
         self.assertIn(told, lw.run_text(self.store, self.line, lang='en'))
@@ -1609,7 +1693,8 @@ class SealedRetirement(_Case):
 
     def test_retirement_waits_for_the_lines_lock(self):
         workspace = lw.Workspace(self.store, self.line)
-        old = workspace.sealed({'example-set': 'aaaa'})
+        old = workspace.sealed(self.register())
+        rotated = self.register()
         held, release = threading.Event(), threading.Event()
 
         def hold():
@@ -1619,7 +1704,7 @@ class SealedRetirement(_Case):
         holder = threading.Thread(target=hold)
         holder.start()
         held.wait(5)
-        retiring = threading.Thread(target=workspace.sealed, args=({'example-set': 'bbbb'},))
+        retiring = threading.Thread(target=workspace.sealed, args=(rotated,))
         retiring.start()
         retiring.join(0.5)
         self.assertTrue(os.path.lexists(old))
