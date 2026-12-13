@@ -1961,6 +1961,15 @@ class Worker:
     def live_network_view(self, view):
         return view is self.view or any(view is entry[0] for entry in self.popups)
 
+    def enable_network_caps(self, *, redirects_held):
+        enabled = getattr(self, 'network_caps', False)
+        changed = redirects_held != getattr(self, 'network_redirects_held', False)
+        self.network_caps, self.network_redirects_held = True, redirects_held
+        if not enabled:
+            self._install_guard_scripts()
+        if not enabled or changed:
+            self.push_network_state()
+
     def push_network_state(self, view=None):
         """The main frame and registered live child frames, including cross-origin frames."""
         from .browser_network_webkit import NETWORK_SCRIPT, NETWORK_STATE_SCRIPT
@@ -2321,14 +2330,7 @@ class Worker:
             if self.handle_network_cap(command):
                 return
             if command.get('check_network_caps') is True and command.get('network_cap_exempt') is not True:
-                held = command.get('network_redirects_held') is not False
-                enabled = getattr(self, 'network_caps', False)
-                changed = held != getattr(self, 'network_redirects_held', False)
-                self.network_caps, self.network_redirects_held = True, held
-                if not enabled:
-                    self._install_guard_scripts()
-                if not enabled or changed:
-                    self.push_network_state()
+                self.enable_network_caps(redirects_held=command.get('network_redirects_held') is not False)
             if 'provider_sign_in_policy' in command:
                 self.provider_sign_in_policy = command['provider_sign_in_policy']
             if 'intranet' in command:

@@ -863,12 +863,14 @@ class Worker(shared.Worker):
         try:
             if self.handle_network_cap(command):
                 return
-            if command.get('check_network_caps') is True and command.get('network_cap_exempt') is not True:
-                self.network_caps = True
             self.expiry[ident] = time.monotonic() + max(.5, float(command.get('timeout') or 20))
             super().handle(command)
         except Exception:
             self.fail(ident, 'worker_error')
+
+    def enable_network_caps(self, *, redirects_held):
+        # CDP Fetch already pauses each redirect hop for its own destination check.
+        self.network_caps = True
 
     def check_network_cap(self, request, proceed, refuse, target, *, allow_exact=True):
         url, method = request['url'], request['method']

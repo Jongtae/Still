@@ -2209,6 +2209,22 @@ console.log(JSON.stringify({prevented,held}));
     assert json.loads(result.stdout) == {'prevented': True, 'held': 1}
 
 
+def test_chromium_first_command_with_network_redirects_held(worker):
+    result = command(worker, 'snapshot', check_network_caps=True, network_cap_exempt=False,
+                     network_redirects_held=True)
+    assert result['ok'], result
+
+    worker.main_target.receive({'method': 'Fetch.requestPaused', 'params': {
+        'requestId': 'redirect', 'redirectedRequestId': 'initial', 'resourceType': 'Fetch',
+        'request': {'url': 'https://destination.test/pay', 'method': 'POST'}}})
+    check = worker.messages[-1]
+    assert check['event'] == 'network_cap_check'
+    assert check['origin'] == 'https://destination.test'
+    assert not packets(worker, 'Fetch.continueRequest')
+    command(worker, 'network_cap_decision', check=check['check'], allowed=False, refusal='Cap reached')
+    assert packets(worker, 'Fetch.failRequest')[-1]['requestId'] == 'redirect'
+
+
 @pytest.mark.parametrize('case', ['fetch', 'xhr', 'iframe_form', 'existing_popup', '307', '308'])
 @pytest.mark.parametrize('held', [False, True])
 def test_work_network_caps_hold_the_destination_before_settling(worker, case, held):

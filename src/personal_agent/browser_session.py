@@ -2888,6 +2888,10 @@ class WebKitWorkerDriver:
     session text into a log.
     """
 
+    # Transport defaults before instance setup. Live drivers use their own stdin locks.
+    _stdin_lock = threading.Lock()
+    _network_cap_check = None
+
     def __init__(self, profile_id='default', *, seed=None, command=None, start_seconds=WORKER_START_SECONDS,
                  grace_seconds=WORKER_GRACE_SECONDS, cwd=None, allowed_origins_for_tests=(), intranet=None,
                  before_start=None, locale=None, timezone=None):
@@ -2906,7 +2910,6 @@ class WebKitWorkerDriver:
         self.start_seconds, self.grace_seconds = start_seconds, grace_seconds
         self._lock = threading.RLock()
         self._stdin_lock = threading.Lock()
-        self._network_cap_check = None
         self._network_cap_approvable = self._network_cap_redirects_held = self._network_cap_exempt = None
         self._proc = None
         self._queue = None
@@ -3323,7 +3326,10 @@ class WebKitWorkerDriver:
         self._network_cap_exempt = exempt
 
     def network_hold(self):
-        with self._observation_lock:
+        lock = getattr(self, '_observation_lock', None)
+        if lock is None:
+            return None
+        with lock:
             return self._observations.get('network_hold') if self._observations['alive'] else None
 
     def release_network_hold(self, nonce, *, approved, timeout=CHECK_NETWORK_RELEASE_SECONDS):
@@ -3336,7 +3342,10 @@ class WebKitWorkerDriver:
             return reply.get('released') is True
 
     def take_network_refusal(self):
-        with self._observation_lock:
+        lock = getattr(self, '_observation_lock', None)
+        if lock is None:
+            return None
+        with lock:
             return self._observations.pop('network_refusal', None)
 
     def set_self_set_writes(self, enabled):
