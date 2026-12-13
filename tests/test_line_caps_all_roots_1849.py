@@ -1899,3 +1899,30 @@ console.log(JSON.stringify([sameOrigin, uncheckedOrigin, heldPost, allowedGet, o
     result = subprocess.run([node, '-e', script], capture_output=True, text=True, timeout=30)
     assert result.returncode == 0, result.stderr
     assert json.loads(result.stdout) == [True, False, False, True, True]
+
+
+def test_cap_recheck_judges_every_account_so_each_reached_cap_latches():
+    """Codex review 4902530495: a change through two accounts judges both, not only the first that refuses."""
+    from personal_agent import self_set_writes as ssw
+
+    judged = []
+
+    class Authority:
+        def account_caps_refusal(self, job, account, db):
+            judged.append(account)
+            return {'page': 'loss_cap_day', 'action': 'loss_cap_cumulative'}[account]
+
+        def refusal_text(self, code):
+            return code
+
+    class Service:
+        payment_authority = Authority()
+
+    try:
+        ssw.cap_recheck(Service(), {'id': 'w'}, {'authorized_by': 'reversible', 'account': 'page',
+                                                 'accounts': ['page', 'action']}, None)
+    except Exception as exc:  # noqa: BLE001 - the refusal names the first cap
+        assert 'loss_cap_day' in str(exc)
+    else:
+        raise AssertionError('a reached cap must refuse')
+    assert judged == ['page', 'action']

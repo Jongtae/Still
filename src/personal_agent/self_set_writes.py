@@ -240,7 +240,8 @@ def cap_recheck(service, job, ticket, db):
                 else [cap_account(ticket.get('connection'), None, False)])
     code = None
     for account in accounts:  # every account the change goes through (a submit's page and action origins)
-        code = code or authority.account_caps_refusal(job, account, db)
+        found = authority.account_caps_refusal(job, account, db)  # every account is judged, so each reached cap latches
+        code = code or found
     if code:
         raise not_run(ToolError(authority.refusal_text(code), 'payment_autonomy_changed'))
 
@@ -297,7 +298,8 @@ def authorize(service, job, binding, connection, operation, target, names=(), *,
         if holding and not (browser_press and effect in ('read', 'navigate')):
             with service.store.db() as db:
                 for item in held:
-                    cap_code = cap_code or authority.account_caps_refusal(job, item, db)
+                    found = authority.account_caps_refusal(job, item, db)  # judge every account: each reached cap latches
+                    cap_code = cap_code or found
             authority.flush_cap_trips()
         if cap_code and not service._exact_effect_step_ready(job, scoped_binding(binding)) and not (
                 request and not service.unattended_work(job)):
