@@ -514,20 +514,41 @@ const roleOf = (el) => {
   return tag;
 };
 const NO_VALUE = ['submit', 'button', 'image', 'reset', 'checkbox', 'radio', 'file', 'password', 'hidden'];
+const LANDMARK_ROLES = ['banner', 'complementary', 'contentinfo', 'form', 'main', 'navigation', 'region', 'search'];
+const LANDMARK_TAGS = ['aside', 'main', 'nav', 'search'];
+const SECTIONING = 'article, aside, main, nav, section, [role="article"], [role="complementary"], [role="main"], [role="navigation"], [role="region"]';
+const containerOf = (el) => {
+  const dialog = el.parentElement?.closest('dialog, [role~="dialog"], [role~="alertdialog"], [aria-modal="true"]');
+  if (dialog) return dialog;
+  for (let node = el.parentElement; node; node = node.parentElement) {
+    const role = (attr(node, 'role') || '').trim().split(/\s+/)[0];
+    const tag = node.localName;
+    const named = () => labelledBy(node) || (attr(node, 'aria-label') || '').trim() || (attr(node, 'title') || '').trim();
+    if (role) {
+      if (LANDMARK_ROLES.includes(role) && (!['form', 'region'].includes(role) || named())) return node;
+    } else if (LANDMARK_TAGS.includes(tag) || (tag === 'section' && named()) ||
+        (['header', 'footer'].includes(tag) && !node.parentElement?.closest(SECTIONING))) return node;
+  }
+  return null;
+};
 const forms = new Map();
-const idOf = (f) => { if (!f) return null; if (!forms.has(f)) forms.set(f, forms.size + 1); return forms.get(f); };
+const containers = new Map();
+const idOf = (nodes, node) => { if (!node) return null;
+  if (!nodes.has(node)) nodes.set(node, nodes.size + 1); return nodes.get(node); };
 const elements = [];
 Array.from(document.querySelectorAll(SELECTOR)).forEach((el, index) => {
   if (!visible(el)) return;
   const tag = el.tagName.toLowerCase();
   const form = formOf(el);
-  const formId = idOf(form);
+  const formId = idOf(forms, form);
+  const container = form || elements.length >= 300 ? null : containerOf(el);
   const control = labelControl(el);
   const type = typeOf(el);
   const takesValue = (tag === 'input' && !NO_VALUE.includes(type)) || tag === 'textarea' || tag === 'select';
   elements.push({index, fieldName: attr(el, 'name'), role: well(roleOf(el)), name: nameOf(el), href: tag === 'a' ? cut(el.href, 2000) : null, tag, type: well(type),
     autocomplete: well(autocompleteOf(el)), value: takesValue ? cut(el.value || '', 200) : null, form: formId,
-    label_form: idOf(control ? formOf(control) : null), own_text: ownText(el), label_name: labelName(el),
+    container: idOf(containers, container), label_form: idOf(forms, control ? formOf(control) : null),
+    own_text: ownText(el), label_name: labelName(el),
     ancestor_text: ancestorText(el), pressable: buttonish(el), nav_link: navLink(el), context: contextOf(el),
     disabled: !!el.disabled, offscreen: offscreen(el)});
 });
@@ -535,6 +556,7 @@ return JSON.stringify({url: cut(location.href, 4000), title: cut(document.title,
   text: cut(document.body ? document.body.innerText : '', 20000), elements: elements.slice(0, 300),
   forms: Array.from(forms.entries()).map(([form, id]) => ({id, text: cut(textOf.call(form) || '', 6000), ...formRecord(form),
     basis: formState(form, null), payment: holdsPayment(form)})),
+  containers: Array.from(containers, ([node, id]) => ({id, text: cut(node.innerText || '', 6000)})),
   cancelled: takeCancelled()});
 """
 

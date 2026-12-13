@@ -5750,6 +5750,9 @@ class AgentService:
     def browser_step_prompt_html(self, work_id):
         return self.browser_signin.browser_step_prompt_html(work_id)
 
+    def browser_step_message(self, work_id, *, limit, lang):
+        return self.browser_signin.browser_step_message(work_id,limit=limit,lang=lang)
+
     def browser_step_decision(self, body):
         return self.browser_signin.browser_step_decision(body)
 

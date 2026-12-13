@@ -8,6 +8,7 @@ set; it only asks the question with the press target's kind (#971's first propos
 No live account, model or site is contacted.
 """
 import json
+from types import SimpleNamespace
 from unittest import mock
 
 import pytest
@@ -17,6 +18,7 @@ from personal_agent.agent_runtime import Capabilities, ToolError
 from personal_agent.decision import OUTCOME_UNAVAILABLE, SelectionDecision
 from personal_agent.quickstart_service import AgentService
 from personal_agent.quickstart_store import QuickStore
+from personal_agent.self_set_writes import PRESS_REQUESTED_VALUES_LIMIT
 
 import test_scheduled_runs_ask_821 as scheduled
 from test_browser_session import FakeDriver
@@ -92,6 +94,31 @@ def test_payment_press_still_refused_in_an_owner_work(work):
         with pytest.raises(ToolError) as refusal:
             caps.execute('browser_click', {'target': number('More actions'), 'effect': 'read'})
     assert refusal.value.ran is False and presses(driver) == []
+
+
+def test_dialog_press_reaches_owner_request_judgment_on_a_long_page(work):
+    service, job, driver, caps, number = work
+    target = number('More actions')
+    original_snapshot = driver.snapshot
+
+    def snapshot():
+        page = original_snapshot()
+        page['text'] += '\n' + 'Unrelated page text. ' * 145
+        page['containers'] = [{'id': 1, 'text': 'Choose an option\nMore actions'}]
+        next(e for e in page['elements'] if e['name'] == 'More actions')['container'] = 1
+        return page
+
+    with mock.patch.object(driver, 'snapshot', side_effect=snapshot), \
+         mock.patch.object(service.decision_judge, 'connector_effect', return_value=None), \
+         mock.patch.object(service.decision_judge, 'press_requested',
+                           return_value=SimpleNamespace(outcome=ch.JUDGMENT_YES)) as judge:
+        caps.execute('browser_click', {'target': target, 'effect': 'mutate'})
+    judge.assert_called_once()
+    values = judge.call_args.kwargs['values']
+    assert len(values) <= PRESS_REQUESTED_VALUES_LIMIT
+    assert 'Choose an option' in values and 'Unrelated page text' not in values
+    assert len(presses(driver)) == 1
+    assert service._browser_request(job['id']) is None
 
 
 class _Engine:

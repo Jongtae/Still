@@ -18,7 +18,7 @@ independently of anything the model says (pilot posture, #653):
   URL digest, target element) and verified at execution.  The model's
   ``effect`` label can only add a requirement (``payment`` always needs
   approval), never remove one.  Every step's approval is bound to the
-  target's own form or page state, the state of the form its label forwards
+  target's own form, container or page state, the state of the form its label forwards
   to, and the state of every payment form on the page, each with that form's
   identity (position, method, action).  The worker also cancels, for a page's
   whole life, any submit of such a form that no approval lets through,
@@ -765,7 +765,7 @@ def mediate_snapshot(raw, requested_url=None):
             row['_near'] = near
         visible.append(row)
         internal.append({**{key: element.get(key) for key in ('index', 'role', 'name', 'tag', 'type', 'autocomplete', 'form',
-                                                             'label_form')},
+                                                             'label_form', 'container')},
                          'n': row['n'], 'guarded': guarded_field(element), 'payment': payment_field(element),
                          'commit': commit_control(element), 'detail': commit_detail(element),
                          # #971: the worker's own measurement and the unmediated address, for ``link_address``.
@@ -856,12 +856,13 @@ def bind_form_state(state, form):
 
 
 def page_states(raw, elements, text):
-    """``({form id: state, None: page state}, {form id: identity})`` approvals are bound to.
+    """Mediated page, container and form states, plus form identities.
 
     A form's state is its identity (``form_identity``), its mediated visible
     text (price, quantity, terms) and the mediated values of its non-guarded
     fields; guarded values (card, code, password) are never part of it.  A
-    target outside any form is bound to the mediated page text.
+    non-payment press outside any form uses its dialog or landmark's text
+    when present, with the mediated page text as fallback.
     """
     forms, identities = {}, {}
     for form in raw.get('forms') or []:
@@ -869,6 +870,9 @@ def page_states(raw, elements, text):
             forms[form['id']] = scrub(str(form.get('text') or '')[:TEXT_LIMIT])[0]
             identities[form['id']] = form_identity(form)
     states = {None: text}
+    for container in raw.get('containers') or []:
+        if isinstance(container, dict) and container.get('id') is not None:
+            states['container', container['id']] = scrub(str(container.get('text') or '')[:TEXT_LIMIT])[0]
     referenced = {element.get(key) for element in elements for key in ('form', 'label_form')}
     for form_id in referenced - {None}:
         identities.setdefault(form_id, f'form ?{form_id}')
@@ -2044,14 +2048,13 @@ class BrowserSession:
                 return self._follow_link(element, snapshot)
             raise effect_fence_error(refusal)
         key = target_key(element)
-        state, summary, exact = self._click_preview(snapshot, element)
-        description = f'{summary}\n{exact}'
         # #758: a control whose name commits a purchase needs approval whatever form it
         # is in (a stored payment method or a fetch charge leaves no card field to see).
         # #619: this deterministic floor, the payment form and the worker's ``payment``
         # declaration remain the payment floor; self-set non-payment presses also
         # receive the minimized reversibility judgment below (#717).
         required = bool(element['submit_guarded'] or element['commit'] or effect == 'payment')
+        state, summary, exact = self._click_preview(snapshot, element, scope=not required)
         form = self._press_form(snapshot, element)
         binding = step_binding(self.work_id, 'browser_click', snapshot['_page'], key, key, bind_form_state(state, form))
         write_ticket=None
@@ -2064,7 +2067,8 @@ class BrowserSession:
             href = link_address(element)
             link = bool(href) and effect in ('read', 'navigate')
             write_ticket=gate(binding,None,'browser_click',page_reference(snapshot['_page']),
-                 self._write_metadata(snapshot, element),description=description,
+                 self._write_metadata(snapshot, element),description=exact,
+                 note=' '.join(summary.splitlines()),
                  values=self._press_values(snapshot, element, url=snapshot['_page'], target=key, state=state),
                  form_method=self._form_method(snapshot, element),
                  **({'link': True} if link else {}), **({'href': href} if href else {}))
@@ -2077,7 +2081,7 @@ class BrowserSession:
                 current = self._snapshot()
                 current_element = resolve_target(current, args.get('target'))
                 current_key = target_key(current_element)
-                current_state = bind_form_state(self._click_preview(current, current_element)[0],
+                current_state = bind_form_state(self._click_preview(current, current_element, scope=True)[0],
                                                 self._press_form(current, current_element))
                 current_binding = step_binding(self.work_id, 'browser_click', current['_page'],
                                                current_key, current_key, current_state)
@@ -2130,9 +2134,9 @@ class BrowserSession:
             page['navigated'] = True
         return page
 
-    def _click_preview(self, snapshot, element):
+    def _click_preview(self, snapshot, element, *, scope):
         """Readable input and binding share one source, before secret redaction (#744)."""
-        state = self._state_of(snapshot, element)
+        state = self._state_of(snapshot, element, scope=scope)
         name = str(element.get('name') or element.get('role') or '')
         description = msg('browser.click_summary', name=name)
         if element.get('commit'):
@@ -2282,16 +2286,20 @@ class BrowserSession:
 
 
     @staticmethod
-    def _state_of(snapshot, element):
+    def _state_of(snapshot, element, *, scope=False):
         """The state a step on ``element`` is bound to (#698).
 
-        Its own form's state (else the page text), the state of the form its
+        Its own form's state (else its scoped container or the page text), the state of the form its
         label forwards a press to, and every payment form's state, each with
         the form's identity: a changed non-card value of the payment form, or
         a label pointed at another identical form, asks again.
         """
         states = snapshot.get('_states') or {}
-        parts = [states.get(element.get('form'), states.get(None, ''))]
+        key = element.get('form')
+        # A payment-floor press keeps the page binding, including amounts or terms outside its container.
+        if key is None and scope and element.get('container') is not None:
+            key = ('container', element['container'])
+        parts = [states.get(key, states.get(None, ''))]
         if element.get('label_form') is not None:
             parts.append('label -> ' + states.get(element['label_form'], ''))
         payment = snapshot.get('_payment_states') or {}
