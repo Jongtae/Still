@@ -403,7 +403,34 @@ def sandbox_environment(data, base=None, src=SRC, telegram_root=None, engine_hom
         # (scripts/dev/eval_env.sh), never into Still's runtime or the eval venv.
         env['PYTHONPATH'] = os.pathsep.join([env['PYTHONPATH'], str(clock_site(base))])
         env['AGENTOS_EVAL_CLOCK_AT'] = clock_at
+        env['AGENTOS_EVAL_CLOCK_FILE'] = str(clock_file(data))
     return env
+
+
+def clock_file(data):
+    """The file a probe writes to re-anchor a running sandbox server's simulated clock (#1864).
+
+    Server start, login and the Judgment AI qualification take minutes; the probe writes the seed's
+    time here just before the owner's first turn, so a 06:55 seed is 06:55 when the owner speaks.
+    """
+    return Path(data).parent / (Path(data).name + '.clock')
+
+
+def reanchor_clock(data, at, timeout=10.0):
+    """Ask the server to travel to ``at`` now; True once its clock thread confirms."""
+    path = clock_file(data)
+    token = uuid.uuid4().hex
+    path.write_text(json.dumps({'at': at, 'token': token}))
+    done = path.with_name(path.name + '.applied')
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        try:
+            if done.read_text() == token:
+                return True
+        except OSError:
+            pass
+        time.sleep(0.1)
+    return False
 
 
 def clock_site(environ=None):

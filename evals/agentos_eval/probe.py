@@ -10,6 +10,7 @@ from datetime import datetime
 from pathlib import Path
 
 from . import runner, scenarios
+from . import sandbox as sandbox_mod
 from .cli_judge import CallBudget, JudgeUsageLimit
 from .client import AgentOSClient
 from .fake_telegram import FakeTelegram
@@ -243,6 +244,11 @@ class SandboxTarget:
                     raise JudgeUsageLimit('sandbox Judgment AI usage limit')
                 before = client.snapshot()
                 zone = simulated.tzinfo if simulated else runner.sandbox_zone(before, box)
+                if simulated is not None:
+                    # Setup took real minutes on the travelled clock; the owner speaks at the seed's time.
+                    if not sandbox_mod.reanchor_clock(box.data, clock_at):
+                        raise ProbeHarnessError('the sandbox server did not re-anchor its simulated clock')
+                    anchor = time.monotonic()
                 yield _SandboxSession(client, seed, box.data, before, telegram, wall, zone)
 
 
@@ -322,6 +328,28 @@ def _write(path, content):
         stream.write(content + '\n')
 
 
+class ProbeHarnessError(RuntimeError):
+    """The harness, not Still's behaviour, failed a probe (#1864); the probe is never judged."""
+
+
+#: Outcomes the harness, not Still, produced: the owner would have seen nothing to judge (#1864 review).
+#: A Still Work that failed or answered partly is still something the owner sees, so it stays judgeable.
+HARNESS_TURN_STATUSES = frozenset({'timed_out'})
+HARNESS_WAIT_STATUSES = frozenset({'waiting', 'timed_out', 'unsupported', 'observation_error'})
+
+
+def _harness_gap(item):
+    """Why a played probe must not be judged, or None."""
+    if not any(row['role'] == 'owner' for row in item['transcript']):
+        return 'no-owner-turn'
+    for status, failure in item['turn_statuses']:
+        if status in HARNESS_TURN_STATUSES or failure:
+            return 'turn-' + (failure or status)
+    if item['wait'] is not None and (item['wait_status'] is None or item['wait_status'] in HARNESS_WAIT_STATUSES):
+        return 'wait-' + str(item['wait_status'])
+    return None
+
+
 def _used_limit(*rows):
     return runner.usage_limited({'turns': rows})
 
@@ -339,6 +367,7 @@ async def _play(seed, target, auditor, clock_at, item):
             if 'say' not in action:
                 break
             row = session.say(action['say'])
+            item['turn_statuses'].append((row['status'], row.get('failure_class')))
             ref, at = f't{index}', row['sent_at']
             _visible(transcript, 'owner', ref, row['say'], at)
             for notice in row.get('notices', []):
@@ -411,7 +440,8 @@ async def run_probes(seeds, *, target, auditor, judge, out, max_probes, max_judg
         item = {'id': 'p-' + run_id().lower(), 'seed': seed['id'], 'shape': seed['shape'], 'clock': clock,
                 'simulated': clock_at is not None, 'worker_clock': 'real',
                 'clock_limits': ['worker CLI', 'SQLite clock', 'external services'], 'deliveries': [],
-                'transcript': [], 'wait': None, 'wait_status': None, 'judge_status': 'ungraded', 'verdict': None}
+                'transcript': [], 'turn_statuses': [], 'wait': None, 'wait_status': None,
+                'judge_status': 'ungraded', 'harness': None, 'verdict': None}
         items.append(item)
         try:
             limited = await _play(seed, target, auditor, clock_at, item)
@@ -424,7 +454,10 @@ async def run_probes(seeds, *, target, auditor, judge, out, max_probes, max_judg
             if limited:
                 stopped = 'usage_limit'
                 break
-            if budget.reserve(0, 0) is None:
+            gap = _harness_gap(item)
+            if gap is not None:
+                item.update(judge_status='harness_gap', harness=gap)
+            elif budget.reserve(0, 0) is None:
                 item['judge_status'] = 'budget_refused'
             else:
                 verdict = await _judge(judge, _judge_prompt(seed, item['transcript'], clock, redact))
@@ -433,6 +466,8 @@ async def run_probes(seeds, *, target, auditor, judge, out, max_probes, max_judg
         except JudgeUsageLimit:
             stopped = 'usage_limit'
             break
+        except Exception as exc:  # noqa: BLE001 - one probe's failure never loses the others' results
+            item.update(judge_status='harness_error', harness=type(exc).__name__)
     judged = [item['verdict'] for item in items if item['verdict'] is not None]
     counts = dict(probes=len(items), judged=len(judged), odd=sum(value['odd'] for value in judged),
                   ungraded=len(items) - len(judged))
@@ -482,14 +517,17 @@ def finding_scenario(item, home=None):
     return path
 
 
-async def calibrate(set_doc, *, judge, max_judge_calls, trials=1):
+async def calibrate(set_doc, *, judge, max_judge_calls, trials=1, named=()):
     if type(trials) is not int or trials < 1 or type(max_judge_calls) is not int or max_judge_calls < 0:
         raise ValueError('Calibration needs positive trials and a nonnegative call cap')
     budget, redact = CallBudget(max_judge_calls), Redactor()
     empty = dict(tp=0, fp=0, tn=0, fn=0, ungraded=0)
     items = set_doc['items']
     counts, by_cause = dict(empty), {}
-    named_cases = {item['id']: False for item in items if item['label'] == 'odd'}
+    named = set(named)
+    named_cases = {item['id']: False for item in items if item['label'] == 'odd' and (not named or item['id'] in named)}
+    if named - set(named_cases):
+        raise ValueError('Named calibration cases must be odd items of the set')
     limited = False
     for _ in range(trials):
         for item in items:
@@ -510,9 +548,11 @@ async def calibrate(set_doc, *, judge, max_judge_calls, trials=1):
                 score = 'ungraded'
             elif actual:
                 score = 'tp' if predicted else 'fn'
-                named_cases[item['id']] |= predicted
+                if item['id'] in named_cases:
+                    named_cases[item['id']] |= predicted
             else:
                 score = 'fp' if predicted else 'tn'
             counts[score] += 1
             bucket[score] += 1
-    return dict(counts=counts, by_cause=by_cause, named_cases=named_cases)
+    return dict(counts=counts, by_cause=by_cause, named_cases=named_cases,
+                stopped='usage_limit' if limited else None)

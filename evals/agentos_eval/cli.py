@@ -686,10 +686,10 @@ def cmd_probe(args):
                 async def local_judge(system, prompt):
                     return await judge(system, redact(prompt))
 
-                result = asyncio.run(probe.calibrate(document, judge=local_judge,
+                result = asyncio.run(probe.calibrate(document, judge=local_judge, named=_id_list(args.named),
                                                      max_judge_calls=args.max_judge_calls, trials=args.trials))
                 print(probe._json(result))
-                return 0
+                return 2 if result['stopped'] == 'usage_limit' else 0
 
             out = eval_home() / 'reports' / 'probe'
             auditor = probe.Auditor(generate(args.auditor) if args.auditor and args.auditor != args.judge else judge,
@@ -703,7 +703,7 @@ def cmd_probe(args):
     except JudgeUsageLimit as exc:
         print(str(exc), file=sys.stderr)
         return 2
-    except (OSError, ValueError) as exc:
+    except (OSError, ValueError, RuntimeError) as exc:
         print(str(exc), file=sys.stderr)
         return 1
 
@@ -731,6 +731,7 @@ def _add_probe_parser(sub):
     calibration.add_argument('--judge', required=True)
     calibration.add_argument('--trials', type=int, default=1)
     calibration.add_argument('--max-judge-calls', type=int, default=400)
+    calibration.add_argument('--named', default='', help='comma-separated odd item ids that must all be flagged')
     promote = actions.add_parser('promote', help='write a local scenario and print pattern counts')
     promote.add_argument('report', type=Path)
     promote.add_argument('--item', required=True, type=int, help='1-based report item number')

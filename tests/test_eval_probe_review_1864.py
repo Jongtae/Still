@@ -1,0 +1,157 @@
+"""#1864 review regressions: harness artifacts are never findings, one probe's error keeps the others,
+the simulated clock is re-anchored after setup, and calibration names its required cases."""
+import asyncio
+import json
+import os
+import subprocess
+import sys
+import textwrap
+import time
+
+import pytest
+
+from test_eval_probe_1864 import FakeAuditor, FakeJudge, FakeTarget, probe, run, seeds
+
+pytestmark = pytest.mark.skipif(probe is None, reason='agentos_eval.probe not importable')
+
+
+def _target_saying(status, failure_class=None, wait_status='delivered', answer='답변'):
+    class Target(FakeTarget):
+        def session(self, seed, clock_at=None):
+            session = super().session(seed, clock_at)
+            session.say = lambda text: {'say': text, 'answer': answer, 'status': status, 'failure_class': failure_class,
+                                        'sent_at': self.now(), 'task_id': 't'}
+            session.wait_delivery = lambda spec: {'status': wait_status, 'deliveries': []}
+            return session
+    return Target
+
+
+def test_a_timed_out_turn_is_a_harness_gap_not_a_finding(tmp_path):
+    target = _target_saying('timed_out')(tmp_path / 'boxes')
+    report, _, judge, _ = run(tmp_path, target=target)
+    assert judge.prompts == []
+    assert {item['judge_status'] for item in report['items']} == {'harness_gap'}
+    assert report['counts']['odd'] == 0
+
+
+def test_a_harness_failure_class_is_not_judged(tmp_path):
+    target = _target_saying('failed', failure_class='judgment-ai')(tmp_path / 'boxes')
+    report, _, judge, _ = run(tmp_path, target=target)
+    assert judge.prompts == [] and report['items'][0]['harness'] == 'turn-judgment-ai'
+
+
+def test_a_failed_still_reply_the_owner_saw_is_still_judged(tmp_path):
+    target = _target_saying('failed', answer='처리하지 못했어요')(tmp_path / 'boxes')
+    report, _, judge, _ = run(tmp_path, target=target)
+    assert report['items'][0]['judge_status'] == 'judged'
+
+
+def test_an_unobserved_delivery_wait_is_not_judged(tmp_path):
+    target = _target_saying('succeeded', wait_status='timed_out')(tmp_path / 'boxes')
+    report, _, judge, _ = run(tmp_path, target=target)
+    scheduled = report['items'][1]
+    assert scheduled['judge_status'] == 'harness_gap' and scheduled['harness'] == 'wait-timed_out'
+    assert len(judge.prompts) == 1  # only the conversation probe
+
+
+def test_an_auditor_that_ends_at_once_is_not_judged(tmp_path):
+    report, _, judge, _ = run(tmp_path, auditor=FakeAuditor(turns=()))
+    assert judge.prompts == [] and {item['harness'] for item in report['items']} == {'no-owner-turn'}
+
+
+def test_one_probe_error_keeps_the_others_and_writes_the_report(tmp_path):
+    class Flaky(FakeJudge):
+        async def __call__(self, system, prompt):
+            if not self.prompts:
+                self.prompts.append(prompt)
+                raise RuntimeError('subscription-CLI judge gave no reply')
+            return await super().__call__(system, prompt)
+
+    report, _, judge, home = run(tmp_path, judge=Flaky())
+    first, second = report['items']
+    assert first['judge_status'] == 'harness_error' and first['harness'] == 'RuntimeError'
+    assert second['judge_status'] == 'judged'
+    assert (home / 'reports' / 'probe' / f'{report["id"]}.json').exists()
+
+
+def _calibration_set():
+    def item(ident, label):
+        return {'id': ident, 'label': label, 'context': [{'role': 'owner', 'text': '질문'}], 'reply': '답',
+                'owner_next': '다음 말'}
+    return {'items': [item('a', 'odd'), item('b', 'odd'), item('c', 'not_odd')]}
+
+
+def test_calibration_reports_only_the_named_cases():
+    result = asyncio.run(probe.calibrate(_calibration_set(), judge=FakeJudge(), max_judge_calls=10, named=['b']))
+    assert result['named_cases'] == {'b': True} and result['stopped'] is None
+    with pytest.raises(ValueError):
+        asyncio.run(probe.calibrate(_calibration_set(), judge=FakeJudge(), max_judge_calls=10, named=['c']))
+
+
+def test_calibration_says_it_stopped_at_a_usage_limit():
+    from agentos_eval.cli_judge import JudgeUsageLimit
+
+    class Limited(FakeJudge):
+        async def __call__(self, system, prompt):
+            raise JudgeUsageLimit('limit')
+
+    result = asyncio.run(probe.calibrate(_calibration_set(), judge=Limited(), max_judge_calls=10))
+    assert result['stopped'] == 'usage_limit' and result['counts']['ungraded'] == 3
+
+
+def test_clock_site_and_control_file_only_with_a_simulated_clock(tmp_path):
+    from agentos_eval import sandbox
+    base = {'PATH': '/usr/bin', 'HOME': str(tmp_path), 'AGENTOS_EVAL_HOME': str(tmp_path / 'eval-home')}
+    plain = sandbox.sandbox_environment(tmp_path / 'data', base=base)
+    assert 'AGENTOS_EVAL_CLOCK_FILE' not in plain and 'clock-site' not in plain['PYTHONPATH']
+    timed = sandbox.sandbox_environment(tmp_path / 'data', base=base, clock_at='2026-12-12T06:55:00+09:00')
+    assert timed['PYTHONPATH'].split(os.pathsep)[-1] == str(sandbox.clock_site(base))
+    assert timed['AGENTOS_EVAL_CLOCK_FILE'] == str(sandbox.clock_file(tmp_path / 'data'))
+
+
+STUB_TIME_MACHINE = '''
+import json, os
+LOG = os.environ['STUB_TM_LOG']
+class travel:
+    def __init__(self, at, tick=True):
+        self.at = at
+    def start(self):
+        with open(LOG, 'a') as handle:
+            handle.write(json.dumps(['start', self.at]) + '\\n')
+    def stop(self):
+        with open(LOG, 'a') as handle:
+            handle.write(json.dumps(['stop', self.at]) + '\\n')
+'''
+
+
+def test_sandbox_server_pops_clock_settings_and_reanchors_on_request(tmp_path):
+    """The hook itself, with a stub time-machine: no dependency, so CI runs it."""
+    from agentos_eval import sandbox
+    from agentos_eval.paths import SANDBOX_SITE
+    stub = tmp_path / 'stub'
+    stub.mkdir()
+    (stub / 'time_machine.py').write_text(STUB_TIME_MACHINE)
+    data = tmp_path / 'data'
+    log = tmp_path / 'travel.log'
+    child = 'import os,sys;print(sorted(k for k in os.environ if k.startswith("AGENTOS_EVAL_CLOCK")))'
+    script = textwrap.dedent(f'''
+        import os, subprocess, sys, time
+        print(sorted(k for k in os.environ if k.startswith("AGENTOS_EVAL_CLOCK")))
+        print(subprocess.run([sys.executable, "-S", "-c", {child!r}], capture_output=True, text=True,
+                             env=dict(os.environ)).stdout.strip())
+        deadline = time.time() + 15
+        while time.time() < deadline and not os.path.exists({str(sandbox.clock_file(data)) + '.applied'!r}):
+            time.sleep(0.1)
+    ''')
+    env = {'PATH': os.environ.get('PATH', ''), 'STUB_TM_LOG': str(log),
+           'PYTHONPATH': os.pathsep.join([str(SANDBOX_SITE), str(stub)]),
+           'AGENTOS_EVAL_CLOCK_AT': '2026-12-12T06:00:00+09:00',
+           'AGENTOS_EVAL_CLOCK_FILE': str(sandbox.clock_file(data))}
+    server = subprocess.Popen([sys.executable, '-c', script], env=env, stdout=subprocess.PIPE, text=True)
+    time.sleep(0.5)
+    assert sandbox.reanchor_clock(data, '2026-12-12T06:55:00+09:00', timeout=10)
+    out, _ = server.communicate(timeout=20)
+    assert out.splitlines()[:2] == ['[]', '[]']  # popped before Still or any subprocess reads them
+    calls = [json.loads(line) for line in log.read_text().splitlines()]
+    assert calls == [['start', '2026-12-12T06:00:00+09:00'], ['stop', '2026-12-12T06:00:00+09:00'],
+                     ['start', '2026-12-12T06:55:00+09:00']]
