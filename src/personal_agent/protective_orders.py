@@ -195,7 +195,7 @@ class ProtectiveOrders:
             preview = msg('lines.protective_preview', id=order_id, line=line_id, delegation=delegation,
                           horizon=terms['horizon'], header=slot['header'], **{
                               key: json.dumps(fields[key], ensure_ascii=True) if key == 'body' else fields[key]
-                              for key in FIELDS - {'delegation'}})
+                              for key in FIELDS - {'delegation'}}, level=fields['price'])
             preview += '\n' + msg('lines.protective_preview_words',
                                     confirm=msg('lines.protective_confirm_words', id=order_id),
                                     revoke=msg('lines.protective_revoke_words', id=order_id))
