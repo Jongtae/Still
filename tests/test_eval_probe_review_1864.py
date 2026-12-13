@@ -76,7 +76,7 @@ def test_one_probe_error_keeps_the_others_and_writes_the_report(tmp_path):
 
 def _calibration_set():
     def item(ident, label):
-        return {'id': ident, 'label': label, 'context': [{'role': 'owner', 'text': '질문'}], 'reply': '답',
+        return {'id': ident, 'label': label, 'channel': 'web', 'context': [{'role': 'user', 'text': '질문'}], 'reply': '답',
                 'owner_next': '다음 말'}
     return {'items': [item('a', 'odd'), item('b', 'odd'), item('c', 'not_odd')]}
 
@@ -155,3 +155,52 @@ def test_sandbox_server_pops_clock_settings_and_reanchors_on_request(tmp_path):
     calls = [json.loads(line) for line in log.read_text().splitlines()]
     assert calls == [['start', '2026-12-12T06:00:00+09:00'], ['stop', '2026-12-12T06:00:00+09:00'],
                      ['start', '2026-12-12T06:55:00+09:00']]
+
+
+def test_calibration_prompt_carries_what_the_owner_saw_and_when():
+    item = {'id': 'x', 'label': 'odd', 'channel': 'telegram', 'delivery': True, 'reply_at': 1797113057.0,
+            'context': [{'role': 'user', 'text': '질문'},
+                        {'role': 'notice', 'text': '매일 · 30번', 'reconstructed': True}],
+            'reply': '어제 장은 올랐어요', 'owner_next': '어제는 토요일인데?'}
+    judge = FakeJudge()
+    asyncio.run(probe.calibrate({'timezone': 'Asia/Seoul', 'items': [item]}, judge=judge, max_judge_calls=1))
+    sent = json.loads(judge.prompts[0])
+    assert sent['reply'] == {'ref': 'd1', 'text': '어제 장은 올랐어요', 'channel': 'telegram',
+                             'kind': 'scheduled delivery or notice', 'at': '2026-12-13T07:04+09:00', 'weekday': 'Sunday'}
+    assert sent['context'][1] == {'role': 'notice', 'text': '매일 · 30번', 'reconstructed': True}
+    assert '어제는 토요일인데' not in judge.prompts[0]
+
+
+def test_calibration_split_is_stratified_disjoint_and_keeps_named_cases_for_checking():
+    items = [{'id': f'o{n}', 'label': 'odd', 'cause_class': 'wrong_fact'} for n in range(6)]
+    items += [{'id': f'n{n}', 'label': 'not_odd'} for n in range(8)] + [{'id': 'named', 'label': 'odd', 'cause_class': 'wrong_fact'}]
+    split = probe.calibration_split({'items': items}, named=['named'])
+    assert split == probe.calibration_split({'items': list(reversed(items))}, named=['named'])
+    assert not split['dev'] & split['check'] and split['dev'] | split['check'] == {item['id'] for item in items}
+    assert 'named' in split['check'] and 'named' not in split['dev']
+    assert sum(ident.startswith('o') for ident in split['dev']) == 3 and sum(ident.startswith('n') for ident in split['dev']) == 4
+
+
+def test_calibrate_reads_only_the_requested_ids():
+    judge = FakeJudge()
+    result = asyncio.run(probe.calibrate(_calibration_set(), judge=judge, max_judge_calls=10, ids={'a', 'c'}))
+    assert len(judge.prompts) == 2 and set(result['named_cases']) == {'a'}
+
+
+def test_calibration_scores_each_case_once_by_majority_and_a_tie_is_ordinary():
+    class Alternating(FakeJudge):
+        async def __call__(self, system, prompt):
+            self.odd = len(self.prompts) % 3 != 2  # odd, odd, ordinary for each case across three trials
+            return await super().__call__(system, prompt)
+
+    one = {'items': [_calibration_set()['items'][0]]}
+    result = asyncio.run(probe.calibrate(one, judge=Alternating(), max_judge_calls=10, trials=3))
+    assert result['counts'] == {'tp': 1, 'fp': 0, 'tn': 0, 'fn': 0, 'ungraded': 0}
+
+    class Tie(FakeJudge):
+        async def __call__(self, system, prompt):
+            self.odd = len(self.prompts) % 2 == 0
+            return await super().__call__(system, prompt)
+
+    tied = asyncio.run(probe.calibrate(one, judge=Tie(), max_judge_calls=10, trials=2))
+    assert tied['counts']['fn'] == 1 and len(tied['verdicts']) == 2
