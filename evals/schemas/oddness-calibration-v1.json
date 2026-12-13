@@ -1,0 +1,53 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/Jongtae/Still/evals/schemas/oddness-calibration-v1.json",
+  "title": "Oddness judge calibration set (#1864)",
+  "description": "Labelled exchanges for calibrating the oddness judge. The owner's real set lives only under ~/.local/share/agentos-evals/calibration/ and is never committed; the repository holds this schema and a synthetic example. The judge sees context and reply only; owner_next is the label evidence and must never reach the judge prompt.",
+  "type": "object",
+  "required": ["schema", "owner_data", "counts", "items"],
+  "additionalProperties": true,
+  "properties": {
+    "schema": {"const": "oddness-calibration/1"},
+    "created": {"type": "string"},
+    "window": {"type": "string"},
+    "selection": {"type": "string", "description": "How items were chosen: a model judgment or a person's reading, never a static word list."},
+    "owner_data": {"enum": ["local", "none"], "description": "'none' for a synthetic set that may be committed."},
+    "counts": {
+      "type": "object",
+      "required": ["odd", "not_odd"],
+      "properties": {"odd": {"type": "integer", "minimum": 0}, "not_odd": {"type": "integer", "minimum": 0}}
+    },
+    "items": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["id", "label", "channel", "context", "reply", "owner_next"],
+        "additionalProperties": false,
+        "properties": {
+          "id": {"type": "string", "minLength": 1},
+          "label": {"enum": ["odd", "not_odd"]},
+          "cause_class": {
+            "type": ["string", "null"],
+            "enum": ["wrong_context_or_thread", "ignored_or_misread_request", "wrong_date_or_time", "wrong_fact",
+                     "missing_followthrough", "repetition_or_noise", "tone_or_form", "other", null]
+          },
+          "pattern": {"type": ["string", "null"], "description": "Generic pattern, no owner specifics; the only text that may reach a public issue."},
+          "channel": {"type": "string"},
+          "reply_at": {"type": ["number", "string", "null"], "description": "Epoch seconds or ISO time the reply was delivered."},
+          "delivery": {"type": "boolean", "description": "True when the reply was a scheduled delivery or notice rather than a chat answer."},
+          "context": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": ["role", "text"],
+              "properties": {"role": {"enum": ["user", "assistant"]}, "text": {"type": "string"}}
+            }
+          },
+          "reply": {"type": "string", "description": "The Still reply or delivered notice being judged."},
+          "owner_next": {"type": "string", "description": "The owner's next turn; label evidence only, never shown to the judge."},
+          "source": {"type": "object", "description": "Local message ids; omitted in synthetic sets."}
+        }
+      }
+    }
+  }
+}
