@@ -326,10 +326,11 @@ class SizeCap(_Case):
             with open(workspace / 'log.csv', 'ab') as handle:          # appended past the cap
                 handle.write(b'a' * 600)
             (workspace / 'tmp-model').write_bytes(b'M' * 600)         # atomic rewrite of a file that was there
-            os.replace(workspace / 'tmp-model', workspace / 'model.bin')
             (workspace / 'new').mkdir()                                 # an old file moved into a new folder
             os.rename(workspace / 'keep' / 'old.txt', workspace / 'new' / 'old.txt')
             (workspace / 'scratch.bin').write_bytes(b's' * 200)       # this run's own new file
+            # Allocate the new entries before freeing the old model's inode, which the filesystem could reuse.
+            os.replace(workspace / 'tmp-model', workspace / 'model.bin')
         with mock.patch.object(lw.Workspace, 'watch', lambda self: None):
             result = self.runner(Popen(Process(act=act))).run({'code': 'print(1)'})
         self.assertEqual((self.files() / 'log.csv').read_bytes(), b'a' * 700)
@@ -1237,9 +1238,9 @@ class SettleRace(_Case):
         self.assertFalse(self.files().parent.exists())
 
 
-def set_xattr(path, name, size):
+def set_xattr(path, name, size_or_value):
     """Test helper: one extended attribute of ``path`` (Python has no xattr calls on macOS)."""
-    value = b'y' * size
+    value = b'y' * size_or_value if isinstance(size_or_value, int) else size_or_value
     if hasattr(os, 'setxattr'):
         os.setxattr(path, name, value, follow_symlinks=False)
         return
@@ -1259,6 +1260,43 @@ def xattr_names(path):
         return sorted(name for name in lw.fd_xattrs(fd) if not name.startswith('com.apple.'))
     finally:
         os.close(fd)
+
+
+def test_secret_xattr_names_and_values_are_removed():
+    with tempfile.TemporaryDirectory(dir='/tmp') as root:
+        store = QuickStore(root)
+        line = el.EntrustedLines(store).open('work-0', task='Study a public dataset',
+                                            report_promise='Report weekly')['line_id']
+        workspace = lw.Workspace(store, line)
+        sealed = Path(workspace.sealed({'example-set': 'unbound'}))
+        old = sealed / 'old.txt'
+        old.write_text('keep')
+        folder = sealed / 'folder'
+        folder.mkdir()
+        try:
+            set_xattr(old, 'user.safe', b'keep')
+            set_xattr(folder, 'user.token', b'x' * len(SECRET))
+        except (OSError, AttributeError) as exc:
+            raise unittest.SkipTest(f'no extended attributes here: {exc}') from exc
+
+        workspace.start()
+        workspace.sandbox(sealed={'example-set': 'unbound'})
+        fresh = sealed / 'fresh.txt'
+        fresh.write_text('keep too')
+        set_xattr(fresh, 'user.token', b'token=' + SECRET.encode())
+        set_xattr(old, f'user.{SECRET}', b'innocent value')
+        set_xattr(folder, 'user.token', SECRET.encode())
+        set_xattr(sealed, 'user.token', SECRET.encode())
+
+        summary = workspace.finish([SECRET])
+
+        assert xattr_names(fresh) == []
+        assert xattr_names(old) == ['user.safe']
+        assert xattr_names(folder) == []
+        assert xattr_names(sealed) == []
+        assert old.read_text() == 'keep'
+        assert fresh.read_text() == 'keep too'
+        assert summary['removed_secret_attributes'] == 4
 
 
 class ExtendedAttributes(_Case):

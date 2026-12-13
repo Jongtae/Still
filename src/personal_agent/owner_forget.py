@@ -76,14 +76,10 @@ OUTSIDE_SCOPE = ('the Telegram app\'s own copy of the conversation, copies alrea
 
 def workspace_erase_pending(db, line_id):
     """Whether a deletion of ``line_id`` committed and its workspace still waits to be erased (review r5 on #1848)."""
-    import sqlite3
-    try:
-        rows = db.execute("SELECT items_json FROM owner_state_receipts WHERE kind='line' AND state='deleted' "
-                          'AND counts_json LIKE ?', ('%' + WORKSPACE_PENDING + '%',)).fetchall()
-    except sqlite3.OperationalError as exc:
-        if 'no such table' in str(exc):
-            return False   # nothing was ever forgotten or deleted in this store
-        raise
+    if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='owner_state_receipts'").fetchone() is None:
+        return False
+    rows = db.execute("SELECT items_json FROM owner_state_receipts WHERE kind='line' AND state='deleted' "
+                      'AND counts_json LIKE ?', ('%' + WORKSPACE_PENDING + '%',)).fetchall()
     for row in rows:
         try:
             if json.loads(row['items_json']).get('line') == line_id:
@@ -602,10 +598,10 @@ class OwnerForget:
         import sqlite3
         try:
             with self.store.db() as db:
-                db.execute('DELETE FROM line_workspace_envs WHERE line_id=?', (line_id,))
+                if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='line_workspace_envs'").fetchone():
+                    db.execute('DELETE FROM line_workspace_envs WHERE line_id=?', (line_id,))
         except sqlite3.OperationalError as exc:
-            if 'no such table' not in str(exc):
-                raise OSError(str(exc)) from None   # the claim is released; a later settle tries again
+            raise OSError(str(exc)) from None   # the claim is released; a later settle tries again
 
     def _settle_workspace(self, row, counts, line_id, remove, not_erased):
         claim = counts.get(WORKSPACE_CLAIM)

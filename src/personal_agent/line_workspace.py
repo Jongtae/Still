@@ -24,8 +24,9 @@ nothing between runs.  Background jobs are deferred to #1852 (OS-level isolation
   append-only flag) is undone, flags first, whenever Still measures, trims, cleans or erases.
 - **Secrets stay where the set allows them (C17 case 1).** A run that named a secret set has the set's
   ``in_code`` values as real values; it writes only the sealed folder of exactly its sets.  A file it left there
-  with such a value, or a stored state value, is removed after the run; the shared files, which it could not
-  write, are never scanned, removed or moved after it (review r5 on #1848).
+  with such a value, or a stored state value, is removed after the run. Extended attributes with those values in
+  their names or contents are removed too. The shared files, which it could not write, are never scanned,
+  removed or moved after it (review r5 on #1848).
 - **Packages.** A run's pinned packages are installed once per workspace through the existing install path
   (wheels only, PyPI only, ``INSTALL_SECONDS``), kept as a read-only environment (``ENV_MAX_BYTES``, at most
   ``MAX_ENVS`` per line, least recently used first out, never one a run of the line in flight uses).
@@ -806,8 +807,73 @@ def _holds(data, values):
     return any(value in data for value in values)
 
 
-def remove_secret_entries(path, rels, values, *, everything=False, failed=None):
-    """Remove each entry in ``rels`` whose name, link target or content holds one of ``values``; the removed ones.
+def _darwin_xattr_holds(fd, attribute, values):
+    ctypes, _listing, getting, _removing = _darwin_calls()
+    name = os.fsencode(attribute)
+    size = getting(fd, name, None, 0, 0, 0)
+    if size < 0:
+        code = ctypes.get_errno()
+        raise OSError(code, os.strerror(code))
+    if size == 0:
+        return False
+    # Only the resource fork accepts a read offset. Read it in chunks like the data fork.
+    step = SCAN_CHUNK if name == b'com.apple.ResourceFork' else size
+    buffer = ctypes.create_string_buffer(min(step, size))
+    overlap = len(values[0])
+    tail = b''
+    for offset in range(0, size, step):
+        count = getting(fd, name, buffer, min(step, size - offset), offset, 0)
+        if count < 0:
+            code = ctypes.get_errno()
+            raise OSError(code, os.strerror(code))
+        chunk = tail + buffer[:count]
+        if _holds(chunk, values):
+            return True
+        tail = chunk[-overlap:]
+    return False
+
+
+def _remove_secret_xattrs(parent, name, mark, values):
+    """Strip matching attributes using the same no-follow reads and removals as size accounting."""
+    kind, _, _, inode, _, _, attributes = mark
+    darwin = sys.platform == 'darwin'
+    if not darwin and not hasattr(os, 'getxattr'):
+        return 0
+    fd = _entry_fd(parent, name, kind)
+    path = _proc_path(parent, name) if fd is None and kind != 'l' else None
+    missing = {getattr(errno, 'ENOATTR', 0), getattr(errno, 'ENODATA', 0), errno.ENOTSUP, errno.EOPNOTSUPP}
+    removed = 0
+    try:
+        if fd is not None and os.fstat(fd).st_ino != inode:
+            raise FileNotFoundError(errno.ENOENT, 'the entry changed')
+        if path is not None and os.stat(path, follow_symlinks=False).st_ino != inode:
+            raise FileNotFoundError(errno.ENOENT, 'the entry changed')
+        for attribute in attributes:
+            try:
+                hit = _holds(os.fsencode(attribute), values)
+                if not hit:
+                    if fd is None and path is None:
+                        raise PermissionError(errno.EACCES, 'the attributes cannot be read')
+                    if darwin:
+                        hit = _darwin_xattr_holds(fd, attribute, values)
+                    elif fd is not None:
+                        hit = _holds(os.getxattr(fd, attribute), values)
+                    else:
+                        hit = _holds(os.getxattr(path, attribute, follow_symlinks=False), values)
+                if hit:
+                    remove_entry_xattr(parent, name, kind, attribute, inode=inode)
+                    removed += 1
+            except OSError as exc:
+                if exc.errno not in missing:
+                    raise
+    finally:
+        if fd is not None:
+            os.close(fd)
+    return removed
+
+
+def remove_secret_entries(path, rels, values, *, attribute_marks=None, everything=False, failed=None):
+    """Remove matching entries in ``rels`` and matching attributes in ``attribute_marks``; the removed entries and attribute count.
 
     Read through descriptors that never follow a link; a file is read in chunks that overlap by the longest value.
     ``everything``: the values are not known, so every entry in ``rels`` goes.  ``failed`` collects the entries
@@ -815,14 +881,16 @@ def remove_secret_entries(path, rels, values, *, everything=False, failed=None):
     """
     values = sorted({value.encode('utf-8', 'surrogateescape') for value in values if isinstance(value, str) and len(value) >= MIN_SECRET_CHARS},
                     key=len, reverse=True)
-    if not rels or not (values or everything):
-        return []
+    rels = set(rels)
+    attribute_marks = (attribute_marks or {}) if values and not everything else {}
+    if not (rels or attribute_marks) or not (values or everything):
+        return [], 0
     overlap = len(values[0]) if values else 0
-    removed = []
+    removed, stripped = [], 0
     top = os.open(path, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
     try:
         # Deepest first, so a directory's entries go before the directory itself.
-        for rel in sorted(rels, key=lambda item: item.count('/'), reverse=True):
+        for rel in sorted(rels | attribute_marks.keys(), key=lambda item: item.count('/'), reverse=True):
             parts = rel.split('/')
             parent = _open_dir(top, parts[:-1], repair=True)
             if parent is None:
@@ -833,6 +901,9 @@ def remove_secret_entries(path, rels, values, *, everything=False, failed=None):
                 continue
             name = parts[-1]
             try:
+                if rel not in rels:
+                    stripped += _remove_secret_xattrs(parent, name, attribute_marks[rel], values)
+                    continue
                 # Codex P1 on #1848: a name that is not UTF-8 (surrogate escapes) is encoded as the filesystem has it.
                 hit = everything or _holds(os.fsencode(rel), values)
                 try:
@@ -865,9 +936,15 @@ def remove_secret_entries(path, rels, values, *, everything=False, failed=None):
                         os.fchmod(parent, 0o700)
                         _remove_at(parent, name, info)
                     removed.append(rel)
+                elif rel in attribute_marks:
+                    stripped += _remove_secret_xattrs(parent, name, attribute_marks[rel], values)
             except FileNotFoundError:
                 continue
             except Exception:  # noqa: BLE001 - one entry never stops the rest of the cleanup
+                if rel not in rels:
+                    if failed is not None:
+                        failed.append(rel)
+                    continue
                 # Unreadable as a plain file: it cannot be shown to hold nothing, so it goes too.
                 try:
                     _remove_at(parent, name, os.stat(name, dir_fd=parent, follow_symlinks=False))
@@ -881,7 +958,7 @@ def remove_secret_entries(path, rels, values, *, everything=False, failed=None):
                 os.close(parent)
     finally:
         os.close(top)
-    return removed
+    return removed, stripped
 
 
 def _remove_at(parent, name, info):
@@ -1338,24 +1415,34 @@ class Workspace:
         changed = self._changed(self._marks, marks)
         sealed_changed = self._changed(self._sealed_marks, sealed_marks)
         touched = self._touched(marks, sealed_marks)
-        removed, quarantined, unchecked = [], False, 0
+        removed, stripped, quarantined, unchecked = [], 0, False, 0
         if checking:
             # Review r5 on #1848: a run that named a secret set could write only its own sealed folder (``sandbox``),
             # so only that folder is scanned and cleaned; the shared files, which it could not change, are left
             # exactly as they are (whatever other runs of the line did to them).
             if self._sealed_folder is not None:
-                prefix = os.path.basename(self._sealed_folder) + '/'
-                path, tree, now = self.sealed_root, 1, sealed_marks
+                top = os.path.basename(self._sealed_folder)
+                prefix = top + '/'
+                path, tree, before, now = self.sealed_root, 1, self._sealed_marks, sealed_marks
                 scope = [rel for rel in sealed_changed if rel.startswith(prefix)]
+                attribute_scope = (rel for rel in now if rel == top or rel.startswith(prefix))
             else:
-                path, tree, now, scope = self.files, 0, marks, changed
+                path, tree, before, now, scope = self.files, 0, self._marks, marks, changed
+                attribute_scope = iter(now)
             targets = [rel for rel in scope if now[rel][0] != UNMEASURED]
+            attribute_marks = {}
+            if not everything:
+                # Existing directories and the write root also carry attributes. Scan those without treating the
+                # directory itself as new or scanning/removing it by name.
+                attribute_marks = {rel: now[rel] for rel in attribute_scope if now[rel][0] != UNMEASURED
+                                   and now[rel][6] and before.get(rel) != now[rel]}
             if everything:
                 # The values are unknown, so only what this run surely made goes: never an entry of its start
                 # snapshot (an appended or rewritten file that was there before), nor one another run may have made.
                 targets = [rel for rel in targets if self._surely_mine(('e', tree, now[rel][3]), others)]
             failed = []
-            removed = remove_secret_entries(path, targets, secret_values, everything=everything, failed=failed)
+            removed, stripped = remove_secret_entries(path, targets, secret_values, attribute_marks=attribute_marks,
+                                                       everything=everything, failed=failed)
             blocked = [rel for rel in scope if now[rel][0] == UNMEASURED]
             if self._sealed_folder is not None:
                 # What could not be checked stays in the sealed folder, which only a run naming exactly the same
@@ -1366,7 +1453,7 @@ class Workspace:
                 # a set is sealed) fails closed: the shared files leave reach.
                 quarantined = True
                 self._quarantine()
-        if removed or quarantined:
+        if removed or stripped or quarantined:
             used, entries, marks, sealed_marks = self._usage()
         trimmed = 0
         # Review r6 on #1848: what could not be measured counts as over the cap, but nothing is trimmed for it: only
@@ -1392,6 +1479,8 @@ class Workspace:
             summary['unchecked'] = unchecked
         if removed:
             summary['removed_secret_entries'] = len(removed)
+        if stripped:
+            summary['removed_secret_attributes'] = stripped
         if trimmed:
             summary['removed_over_cap'] = trimmed
         if quarantined:
