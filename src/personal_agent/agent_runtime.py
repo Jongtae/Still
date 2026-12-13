@@ -1795,9 +1795,22 @@ HELD_MARKED_WORD=4
 HELD_COVERAGE=0.8
 HELD_JAMO_SPAN=7
 _HELD_JOINED=re.compile(r'[^\W_][-_.@/][^\W_]|_')
-#: #1875: one joined name inside a held chunk, the letters and digits of its parts and its joiners.
-#: Underscores may also open or close it (``_johndoe``, ``__jhlee__``); a run without any joiner is a word.
-_HELD_NAME=re.compile(r'_*[^\W_]+(?:[-_.@/+]+[^\W_]+)*_*')
+#: #1875: the characters that join the parts of one name (``jhlee-dev``, ``jh.lee@x.example``, ``__jhlee__``).
+_NAME_JOINERS='-_.@/+'
+
+
+def _held_names(chunk):
+ """The joined names in one held chunk, as written: split only at punctuation, symbols and spaces that
+ are not joiners (Unicode categories, so a name's combining marks stay in it), joiners other than ``_``
+ trimmed from the ends (``jhlee-dev.``), and only pieces that still contain a joiner."""
+ pieces,piece=[],''
+ for ch in chunk:
+  if ch not in _NAME_JOINERS and unicodedata.category(ch)[0] in 'PSZ':
+   pieces.append(piece);piece=''
+  else:piece+=ch
+ pieces.append(piece)
+ return [piece for piece in (piece.strip('-.@/+') for piece in pieces)
+         if any(ch in _NAME_JOINERS for ch in piece) and any(ch.isalnum() for ch in piece)]
 
 
 def _held_name_forms(run):
@@ -1879,8 +1892,7 @@ def carries_held_value(text,value,view=None):
   # delimiters ignored, or by a whole side of an ``@``/``/`` - as exact data match does - never by one
   # of its words (``trading`` of ``intraday-trading-method``), which the word rules above already judge.
   if not mixed and _HELD_JOINED.search(chunk.strip('\'"()[]{}.,;:!?')):
-   for run in _HELD_NAME.findall(chunk):
-    if not re.search('[-_.@/+]',run):continue
+   for run in _held_names(chunk):
     for whole in {part for form in _held_name_forms(run) for part in (form,*re.split('[@/]+',form))}:
      whole=''.join(lookup_words(whole))
      if len(whole)>=HELD_IDENTIFIER_SPAN and whole in view['joined']:return True

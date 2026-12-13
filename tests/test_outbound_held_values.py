@@ -149,7 +149,10 @@ class MultilingualMemory(unittest.TestCase):
                       ('contact.double', 'Personal account handle is john__doe for private correspondence'),
                       ('contact.mixed', 'Personal account handle is abcd-東京 for private correspondence'),
                       ('contact.leading', 'Personal account handle is _johndoe for private correspondence'),
-                      ('contact.both', '예전 아이디 __jhlee__ 였어요'))
+                      ('contact.both', '예전 아이디 __jhlee__ 였어요'),
+                      ('contact.devanagari', 'Personal account handle is अमित-शर्मा for private correspondence'),
+                      ('contact.arabic', 'الحساب مُحَمَّد-عَلِي للمراسلات'),
+                      ('work.team', '팀 계정(id:ops-team.lead)이에요'))
         for text in ('/uapi/domestic-stock/v1/trading/inquire-balance', '/api/v2/method/list', 'dev tools trading desk',
                      'private correspondence account'):  # words around a handle are not the handle
             with self.subTest(text=text):
@@ -168,7 +171,11 @@ class MultilingualMemory(unittest.TestCase):
                           ('john__doe', 'contact.double'),
                           ('abcd-東京', 'contact.mixed'),
                           ('_johndoe', 'contact.leading'),
-                          ('__jhlee__ 계정', 'contact.both')):
+                          ('__jhlee__ 계정', 'contact.both'),
+                          # A name's combining marks stay in it; a colon or bracket before it is not part of it.
+                          ('अमित-शर्मा', 'contact.devanagari'),
+                          ('مُحَمَّد-عَلِي', 'contact.arabic'),
+                          ('id ops-team.lead', 'work.team')):
             with self.subTest(text=text):
                 self.assertIn(key, self.keys(text, record))
 
