@@ -15,9 +15,9 @@ nothing between runs.  Background jobs are deferred to #1852 (OS-level isolation
   set record, and nothing is trimmed for an entry that could not be measured.  A workspace still over the cap stays
   so: it may only shrink, and the owner is told once.
 - **The directory itself stays Still's.** A run can change the directory's contents, never the directory: the
-  sandbox protects it from removal, rename and replacement (``PIN``), and every granted directory is checked by
-  device and inode right before a sandbox starts.  A Still-owned directory that is not a real one is replaced and
-  the line's next run is told once.
+  sandbox protects it from removal, rename and replacement (``PIN``). Open descriptors keep each granted directory's
+  inode allocated while the host and runner check its path. A Still-owned directory that is not a real one is replaced
+  and the line's next run is told once.
 - **Host reads never follow a link.** Still walks, scans and removes the directory through file descriptors
   opened with ``O_NOFOLLOW``, and reads and removes extended attributes through descriptors too; it never
   writes into it.  What code put on an entry to stop its owner (a mode, a macOS ACL or an immutable or
@@ -282,6 +282,19 @@ def clear_pin(directory):
 #: ``_open_dir``'s answer for a directory that exists but cannot be opened.
 BLOCKED = -1
 _DIR_FLAGS = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
+
+
+def hold_identities(pinned, resources):
+    """Keep each checked directory's inode allocated until the sandbox sessions are done."""
+    for path, dev, ino in pinned:
+        try:
+            fd = os.open(path, _DIR_FLAGS)
+            resources.callback(os.close, fd)
+            info = os.fstat(fd)
+        except OSError:
+            raise _refuse('code_run.workspace_unavailable', 'code_run_workspace_unavailable') from None
+        if (info.st_dev, info.st_ino) != (dev, ino):
+            raise _refuse('code_run.workspace_unavailable', 'code_run_workspace_unavailable')
 
 
 def _open_child(fd, part, repair):
@@ -1505,7 +1518,7 @@ class Workspace:
         self._identities[self.files] = identity(self.files)
         erase(aside)
 
-    def sandbox(self, env_dir=None, sealed=()):
+    def sandbox(self, env_dir=None, sealed=(), *, resources=None):
         """What the sandbox adds for this run: this workspace, its environment read-only, everything else denied.
 
         ``sealed`` (Codex P1 on #1848): for a run holding some set's in-code values as real values, every set it
@@ -1516,8 +1529,9 @@ class Workspace:
 
         ``pinned`` (review fix 1 on #1848): every granted directory with the device and inode Still made it with;
         the session checks them again right before the sandbox starts, and the runner once more after it resolved
-        the paths.  ``pins``: one name inside each writable directory that the sandbox protects, so the directory
-        itself can be neither removed nor swapped for a link from inside.
+        the paths. The runner's ``resources`` stack keeps the referenced inodes allocated through both checks.
+        ``pins``: one name inside each writable directory that the sandbox protects, so the directory itself can be
+        neither removed nor swapped for a link from inside.
         """
         read, write, env = [self.files], [self.files], {'STILL_WORKSPACE': self.files}
         if sealed:
@@ -1533,6 +1547,8 @@ class Workspace:
         for directory in write:
             clear_pin(directory)
         pinned = [[path, *self._identities[path]] for path in dict.fromkeys([self.base, *read, *write])]
+        if resources is not None:
+            hold_identities(pinned, resources)
         return {'read': read, 'write': write, 'deny': [self.root], 'env': env, 'pinned': pinned,
                 'pins': [os.path.join(directory, PIN) for directory in write]}
 

@@ -923,6 +923,51 @@ class Pinned(_Case):
                 if os.path.islink(self.files()):
                     os.unlink(self.files())
 
+    def test_a_directory_swap_with_inode_reuse_is_refused(self):
+        sandbox = lw.Workspace.sandbox
+        real_open, real_lstat = os.open, os.lstat
+        files = str(self.files())
+        opened = []
+
+        def track_open(path, *args, **kwargs):
+            fd = real_open(path, *args, **kwargs)
+            if os.fspath(path) == files:
+                opened.append(fd)
+            return fd
+
+        def swapped(workspace, *args, **kwargs):
+            with mock.patch.object(os, 'open', track_open):
+                granted = sandbox(workspace, *args, **kwargs)
+            original = real_lstat(files)
+            replacement = self.files().with_name('replacement')
+            replacement.mkdir()
+            os.rmdir(files)
+            os.rename(replacement, files)
+            for fd in opened:
+                try:
+                    if os.path.samestat(os.fstat(fd), original):
+                        return granted  # The original inode is still allocated.
+                except OSError:
+                    pass  # The descriptor was already closed.
+
+            def reused_inode(path, *a, **kw):
+                if os.fspath(path) == files:
+                    return original
+                return real_lstat(path, *a, **kw)
+
+            self.enterContext(mock.patch.object(os, 'lstat', reused_inode))
+            return granted
+
+        process = Process()
+        with mock.patch.object(lw.Workspace, 'sandbox', swapped):
+            with self.assertRaises(CodeRunError) as caught:
+                self.runner(Popen(process)).run({'code': 'print(1)'})
+        self.assertEqual(caught.exception.code, 'code_run_workspace_unavailable')
+        self.assertIsNone(process.config)
+        for fd in opened:
+            with self.assertRaises(OSError):
+                os.fstat(fd)
+
     def test_an_entry_at_the_pin_is_cleared_before_a_run(self):
         workspace = lw.Workspace(self.store, self.line)
         outside = tempfile.mkdtemp()

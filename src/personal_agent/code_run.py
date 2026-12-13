@@ -759,14 +759,14 @@ class CodeRunner:
                 workspace.start()
                 # Task 2 on #1848: however the run ends, it leaves the line's runs in flight.
                 resources.callback(workspace.release)
-                self._run_sandbox = workspace.sandbox(sealed=sealed)
+                self._run_sandbox = workspace.sandbox(sealed=sealed, resources=resources)
                 self._run_workspace, self._run_python = workspace, python
             if packages and workspace is not None:
                 # #1833: pinned packages are installed once per workspace (same install rules) and kept read-only.
                 env_dir, setup = self._workspace_env(workspace, packages, node, runtime, python, roots, requests)
                 if setup is not None:
                     return self._result(code, packages, hosts, setup, requests, names, failed='install')
-                self._run_sandbox = workspace.sandbox(env_dir, sealed=sealed)
+                self._run_sandbox = workspace.sandbox(env_dir, sealed=sealed, resources=resources)
                 prefix = [str(Path(env_dir, 'bin', 'python')), '-I']
             elif packages:
                 script = (f'{shlex.quote(python)} -I -m venv .venv && .venv/bin/python -m pip install --no-input '
@@ -925,16 +925,18 @@ class CodeRunner:
                 return ready, None
             # Codex P2 on #1848: installed at its final path, so console-script shebangs stay valid.
             target = workspace.fresh_env(packages)
-            from .line_workspace import PIN, identity as lw_identity
+            from .line_workspace import PIN, hold_identities, identity as lw_identity
             script = (f'{shlex.quote(python)} -I -m venv {shlex.quote(str(target))} && {shlex.quote(str(target))}/bin/python '
                       '-m pip install --no-input --disable-pip-version-check --no-cache-dir --only-binary=:all: '
                       + ' '.join(shlex.quote(item) for item in packages))
             try:
-                with tempfile.TemporaryDirectory(prefix='agentos-install-') as directory:
+                with tempfile.TemporaryDirectory(prefix='agentos-install-') as directory, ExitStack() as held:
+                    pinned = [[str(target), *lw_identity(target)]]
+                    hold_identities(pinned, held)
                     setup = self._session(node, runtime, os.path.realpath(directory), ['/bin/sh', '-c', script],
                                           {host: set() for host in PACKAGE_INDEX}, roots, INSTALL_SECONDS, requests, 'install',
                                           sandbox={'read': [str(target)], 'write': [str(target)], 'deny': [workspace.root],
-                                                   'pinned': [[str(target), *lw_identity(target)]],
+                                                   'pinned': pinned,
                                                    'pins': [str(Path(target, PIN))]},
                                           watch=workspace.install_watch(target))
             except BaseException:
