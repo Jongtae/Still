@@ -181,36 +181,32 @@ class PaymentAuthority:
             if code:return code
         return None
 
-    def any_cap_holds(self, job):
-        """#1849 review: whether any standing delegation's loss cap would pause a state change ``job`` sends now.
-
-        Read-only.  The browser worker then holds every non-GET form submit of the Work, so the write gate judges the
-        submit's page and action origins however the page started it.  An unreadable cap state holds (fail closed).
-        """
+    def has_capped_delegation(self, job, capabilities=(None,)):
+        """Hold browser submits while a standing cap can trip, even between tool steps."""
         from . import owner_roots
-        if job is None or self.service.owner_typed_work(job):return False
+        if job is None or self.service.owner_typed_work(job):
+            return False
         try:
             with self.service.store.db() as db:
-                now=self.service.preparations.clock()
-                for delegation in owner_roots.capped_delegations(db,now):
-                    held,reached,_day,lifted=self._cap_state(delegation,db)
-                    if any(code not in lifted for code in held) or any(item[0] not in lifted for item in reached):
-                        return True
-        except Exception:  # noqa: BLE001 - fail closed: the gate still judges every held submit
+                caps = owner_roots.capped_delegations(db, self.service.preparations.clock())
+                return any(owner_roots.account_covers(cap, capability) for cap in caps for capability in capabilities)
+        except Exception:  # noqa: BLE001 - an unreadable delegation list also requires the submit gate
             return True
-        return False
+
+    def caps_blocking_payment(self, job, capabilities, *, db=None, latch=False):
+        """Return a cap refusal code, including LOSS_UNKNOWN when the state cannot be read."""
+        from . import owner_roots
+        try:
+            with (self.service.store.db() if db is None else nullcontext(db)) as db:
+                check = self.account_caps_refusal if latch else self.account_caps_hold
+                codes = [check(job, capability, db) for capability in capabilities]
+        except Exception:  # noqa: BLE001 - an unreadable cap cannot authorize autonomy
+            return owner_roots.LOSS_UNKNOWN
+        return next((code for code in codes if code), None)
 
     def cap_hold_text(self, job, capability):
-        """#1849 review: the cap refusal text an exact-approval label carries while a cap on ``capability`` holds, else ''.
-
-        An owner asked to approve one exact action at a reached (or unmeasurable) cap is told why: the approval is the
-        only thing that sends it through that account now.  Read-only.
-        """
-        try:
-            with self.service.store.db() as db:
-                code=self.account_caps_hold(job,capability,db)
-        except Exception:  # noqa: BLE001 - an unreadable cap state names no cap on the card; the gates still judge it
-            return ''
+        """Cap refusal text for the owner approving one exact action."""
+        code = self.caps_blocking_payment(job, (capability,))
         return self.refusal_text(code) if code else ''
 
     def bounds_refusal(self, root, row, db):
@@ -542,7 +538,7 @@ class PaymentAuthority:
         return {'root':root['id'],'owner_typed':False,'object':root,'refused':None,'now':now}
 
     def _authorize_payment_autonomy(self, job, binding, description, *, ticket=None, dispatch=False, db=None,
-                                    status_notice=True, capability=None, amount=None):
+                                    status_notice=True, capability=None, amount=None, also=()):
         """One payment-mode gate: bind standing authority, recheck at dispatch, receipt and notice.
 
         A ticket is host-local, never a model-supplied approval. Claims, replay/unknown holds,
@@ -555,12 +551,18 @@ class PaymentAuthority:
                 with service.store.db() as db:
                     db.execute('BEGIN IMMEDIATE')
                     result=service._authorize_payment_autonomy(job,binding,description,ticket=ticket,dispatch=True,db=db,
-                                                            status_notice=status_notice,capability=capability,amount=amount)
+                                                            status_notice=status_notice,capability=capability,amount=amount,also=also)
             finally:
                 # #1832: a cap reached at dispatch is latched and told after the dispatch's transaction ends.
                 self.flush_cap_trips()
             if result and status_notice:service._deliver_payment_autonomy_notice(job,result)
             return result
+        if dispatch and also:
+            code = self.caps_blocking_payment(job, also, db=db, latch=True)
+            if code:
+                if ticket:
+                    raise not_run(ToolError(self.refusal_text(code), 'payment_autonomy_changed'))
+                return None
         mode=service.payment_autonomy_settings(db=db)
         refusal=service._run_standing_refusal(job,db=db)
         root=service._payment_root(job,binding,refusal,capability=capability,amount=amount,db=db)

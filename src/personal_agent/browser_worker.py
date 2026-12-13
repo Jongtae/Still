@@ -437,8 +437,10 @@ const keeps = (entry, form) => { const now = approvedState(form);
 // or after the first submit of one of them that goes ahead (``spent``).
 const allowFor = (forms, until) => ({forms: forms.map((form) => ({record: formRecord(form), state: approvedState(form)})),
   until, spent: false});
-const allows = (g, form) => { const a = g.allow; if (!a || a.spent || Date.now() > a.until) return null;
+const allows = (g, form, destination = formRecord(form)) => { const a = g.allow; if (!a || a.spent || Date.now() > a.until) return null;
   if (a.nonPayment && holdsPayment(form)) return null;
+  if (a.paymentScope && ((a.paymentScope.hold_posts && destination.method !== 'get') ||
+      !a.paymentScope.origins.includes(new URL(destination.action).origin))) return null;
   const record = formRecord(form);
   return a.forms.some((entry) => sameForm(entry.record, record) && keeps(entry, form)) ? a : null; };
 // A submit the guard let through (``payment``: of a payment form, by an allowance):
@@ -466,10 +468,11 @@ const armSubmitGuard = () => { const s = state(); if (s.submitListening) return;
     if (!(form instanceof HTMLFormElement)) return;
     try {
       const submitter = event.submitter || null;
-      if (!holdsPayment(form) && !(g.selfSetWrites && effective(form, submitter).method !== 'get')) { vet(g, effective(form, submitter), false); return; }
-      const allowance = allows(g, form);
+      const destination = effective(form, submitter);
+      if (!holdsPayment(form) && !(g.selfSetWrites && destination.method !== 'get')) { vet(g, destination, false); return; }
+      const allowance = allows(g, form, destination);
       if (allowance) {
-        const entry = vet(g, effective(form, submitter));
+        const entry = vet(g, destination);
         // Spent once the submit goes ahead: at once for ``form.submit()``, after the
         // event for a ``submit`` event no page handler prevented.  A prevented one
         // vouches for no navigation either (#758 item 10).
@@ -531,7 +534,7 @@ Array.from(document.querySelectorAll(SELECTOR)).forEach((el, index) => {
 return JSON.stringify({url: cut(location.href, 4000), title: cut(document.title, 400),
   text: cut(document.body ? document.body.innerText : '', 20000), elements: elements.slice(0, 300),
   forms: Array.from(forms.entries()).map(([form, id]) => ({id, text: cut(textOf.call(form) || '', 6000), ...formRecord(form),
-    basis: formState(form, null)})),
+    basis: formState(form, null), payment: holdsPayment(form)})),
   cancelled: takeCancelled()});
 """
 
@@ -599,6 +602,7 @@ if (approved === true) {
       .filter((form) => form instanceof HTMLFormElement);
   }
   s.allow = allowFor(forms, Date.now() + lasts);
+  s.allow.paymentScope = typeof paymentSubmitScope === 'undefined' ? null : paymentSubmitScope;
 }
 const tag = el.tagName.toLowerCase();
 // #12: a text-entry widget (role textbox/searchbox) may become editable only once it
@@ -2563,7 +2567,8 @@ class Worker:
                 return self.finish_input(ident, error=value['error'], cover=value.get('cover'))
             then(value, nonce, expect, tokens)
         self.run(LOCATE_SCRIPT, {'index': index, 'expect': expect, 'tokens': tokens, 'nonce': nonce,
-                                 'approved': approved, 'lasts': int(lasts * 1000)}, located)
+                                 'approved': approved, 'paymentSubmitScope': command.get('payment_submit_scope'),
+                                 'lasts': int(lasts * 1000)}, located)
 
     def op_click(self, ident, command, timeout):
         self.deadline(ident, timeout, on_timeout=self.end_step, observed=self.step_posted_field)

@@ -5585,8 +5585,10 @@ class AgentService:
         return self.payment_authority._payment_root(job, binding, refusal, capability=capability, amount=amount, db=db)
 
     def _authorize_payment_autonomy(self, job, binding, description, *, ticket=None, dispatch=False, db=None,
-                                    status_notice=True, capability=None, amount=None):
-        return self.payment_authority._authorize_payment_autonomy(job, binding, description, ticket=ticket, dispatch=dispatch, db=db, status_notice=status_notice, capability=capability, amount=amount)
+                                    status_notice=True, capability=None, amount=None, also=()):
+        return self.payment_authority._authorize_payment_autonomy(
+            job, binding, description, ticket=ticket, dispatch=dispatch, db=db, status_notice=status_notice,
+            capability=capability, amount=amount, also=also)
 
     #: #782: config key of a Work's one payment-mode status notice: its transcript row and the
     #: surface message showing it (``deliver_status_notice``).
@@ -5629,11 +5631,11 @@ class AgentService:
         class Approvals:
             def exact_step_ready(self,binding):return service._exact_effect_step_ready(job,binding)
             def self_set_writes_required(self):return service.self_set_run(job)
-            # #1849 review: the worker holds every non-GET form submit in a self-set run, and in any Work a loss cap
-            # may pause (not the owner's own typed Work) while a cap holds, so the write gate judges both its page's
-            # and its action's origin, however the page started the submit.
+            # Hold non-GET submits while a delegation can trip so even a timer between steps reaches the gate.
             def submits_held(self):
-                return service.self_set_run(job) or service.payment_authority.any_cap_holds(job)
+                return service.self_set_run(job) or service.payment_authority.has_capped_delegation(job)
+            def payment_posts_held(self,origins):
+                return service.payment_authority.has_capped_delegation(job,origins)
             def self_set_write(self,binding,connection,operation,target,names=(),**kwargs):
                 return service.self_set_write(job,binding,connection,operation,target,names,**kwargs)
             def self_set_write_check(self,ticket):return service.self_set_write_check(job,ticket)
@@ -5646,19 +5648,17 @@ class AgentService:
             def self_set_write_finished(self,ticket,**kwargs):return service.self_set_write_finished(job,ticket,**kwargs)
             def consume(self,binding):return service._consume_browser_step(job,binding)
             def payment_autonomy(self,binding,description,*,capability=None,amount=None,also=(),**kwargs):
-                # #1849 review: a step also going through other origins (a form's action origin) gets no autonomy
-                # ticket while a loss cap holds on any of them; an unattended run is refused, naming the cap.
                 authority=service.payment_authority
-                held=[other for other in dict.fromkeys(also) if other!=capability and authority.cap_hold_text(job,other)]
-                if held:
-                    if binding is not None and not kwargs.get('dispatch') and service.unattended_work(job):
-                        with service.store.db() as db:
-                            codes=[authority.account_caps_refusal(job,other,db) for other in held]
+                also=tuple(other for other in dict.fromkeys(also) if other!=capability)
+                if also and not kwargs.get('dispatch'):
+                    unattended=binding is not None and service.unattended_work(job)
+                    code=authority.caps_blocking_payment(job,also,latch=unattended)
+                    if unattended:
                         authority.flush_cap_trips()
-                        code=next((code for code in codes if code),None)
                         if code:raise not_run(ToolError(authority.refusal_text(code),'unattended_run'))
-                    return None
-                authorization=service._authorize_payment_autonomy(job,binding,description,capability=capability,amount=amount,**kwargs)
+                    if code:return None
+                authorization=service._authorize_payment_autonomy(job,binding,description,capability=capability,
+                                                                  amount=amount,also=also,**kwargs)
                 if binding is not None and not authorization and not kwargs.get('dispatch'):
                     refusal=service.scheduled_payment_refusal(job,binding,capability=capability,amount=amount)
                     if refusal:raise not_run(ToolError(refusal,'unattended_run'))

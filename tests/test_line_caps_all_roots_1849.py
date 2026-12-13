@@ -1313,11 +1313,12 @@ def test_a_get_form_submit_is_a_navigation_and_never_capped(case):
                             {'action': SITE + '/orders', 'method': 'post'}) == [ELSEWHERE, SITE]
 
 
-def test_the_worker_holds_non_get_submits_whenever_a_cap_holds(case):
-    """Review finding 1: while a cap holds for a Work, not only in a self-set run, the session asks the worker to hold
-    every non-GET submit, so one a script starts is judged on both its origins too.  The owner's own typed Work is
-    not held, and neither is any Work once no cap holds."""
+def test_the_worker_holds_non_get_submits_when_a_delegation_can_trip(case):
+    """A standing cap arms the worker for non-GET submits, with the owner's typed Work exempt."""
     c = case
+    driver, caps = form_browser(c, attended(c, 'no-cap-flag'))
+    caps.execute('browser_open', {'url': ELSEWHERE + '/form', 'effect': 'read'})
+    assert set(driver.held_flags) == {False}
     line, _capping = capped_site(c, capabilities=[SITE])
     run = run_of(c, command_row(c, line))
     assert not c.service.self_set_run(run)
@@ -1325,10 +1326,6 @@ def test_the_worker_holds_non_get_submits_whenever_a_cap_holds(case):
         driver, caps = form_browser(c, work)
         caps.execute('browser_open', {'url': ELSEWHERE + '/form', 'effect': 'read'})
         assert driver.held_flags and set(driver.held_flags) == {held}
-    with mock.patch.object(c.service.payment_authority, 'any_cap_holds', return_value=False):
-        driver, caps = form_browser(c, attended(c, 'no-cap-flag'))
-        caps.execute('browser_open', {'url': ELSEWHERE + '/form', 'effect': 'read'})
-    assert set(driver.held_flags) == {False}
 
 
 def held_submit(page, action, method='post', *, dom=0, state='qty=1', basis=None):
@@ -1603,7 +1600,8 @@ def test_a_submit_held_for_a_cap_resumes_as_the_approved_non_payment_submit_afte
     c.service.browser_step_decision({'work_id': work['id'], 'decision': 'approve', 'digest': pending['offer_digest']})
     judges(c)
     assert continue_words(c, line)['continued']  # the owner lifts the cap before the run resumes
-    assert not c.service.payment_authority.any_cap_holds(work)
+    with c.store.db() as db:
+        assert not c.service.payment_authority.account_caps_hold(work, SITE, db)
     caps.execute('browser_open', {'url': ELSEWHERE + '/local', 'effect': 'read'})
     assert releases(driver) == [SITE + '/orders']
     assert payment_receipts(c) == 0
@@ -1617,13 +1615,12 @@ def test_a_payment_false_submit_never_gets_a_payment_autonomy_ticket(case):
     """Round 9, finding 1: with no cap holding and no self-set run, a submit the worker reports as no payment is
     released as one (caps only, none holding), never through the payment-autonomy path."""
     c = case
-    capped_site(c, capabilities=[SITE])
+    capped_account(c, account=SITE, totals=(1000, 950))
     work = attended(c, 'no-cap-payment-false')
-    with mock.patch.object(c.service.payment_authority, 'any_cap_holds', return_value=False):
-        driver, caps = form_browser(c, work)
-        caps.execute('browser_open', {'url': ELSEWHERE + '/form', 'effect': 'read'})
-        driver.cancelled = held_submit(ELSEWHERE + '/form', ELSEWHERE + '/saved', basis=driver.basis(0))
-        caps.execute('browser_open', {'url': ELSEWHERE + '/local', 'effect': 'read'})
+    driver, caps = form_browser(c, work)
+    caps.execute('browser_open', {'url': ELSEWHERE + '/form', 'effect': 'read'})
+    driver.cancelled = held_submit(ELSEWHERE + '/form', ELSEWHERE + '/saved', basis=driver.basis(0))
+    caps.execute('browser_open', {'url': ELSEWHERE + '/local', 'effect': 'read'})
     assert releases(driver) == [ELSEWHERE + '/saved'] and payment_receipts(c) == 0
 
 
@@ -1704,7 +1701,7 @@ def test_one_browser_step_evaluates_the_caps_once(case):
     work = attended(c, 'one-evaluation')
     authority = c.service.payment_authority
     driver, caps = form_browser(c, work)
-    with mock.patch.object(authority, 'any_cap_holds', wraps=authority.any_cap_holds) as evaluated:
+    with mock.patch.object(authority, 'has_capped_delegation', wraps=authority.has_capped_delegation) as evaluated:
         caps.execute('browser_open', {'url': ELSEWHERE + '/form', 'effect': 'read'})
         assert evaluated.call_count == 1
         caps.execute('browser_open', {'url': ELSEWHERE + '/local', 'effect': 'read'})
@@ -1746,3 +1743,159 @@ def test_the_worker_reports_a_forms_state_only_as_its_digest():
                            'state': raw, 'basis': raw, 'payment': False, 'fieldNames': ['qty']})
     assert record['basis'] == form_basis(raw) and raw not in json.dumps(record)
     assert 'basis' not in _form_record({'dom': 0, 'method': 'post', 'action': '', 'page': '', 'state': raw})
+
+
+@pytest.mark.parametrize('unattended', [True, False])
+def test_outside_payment_button_checks_all_allowed_form_origins(case, unattended):
+    c = case
+    line, _capping = capped_site(c, capabilities=[SITE])
+    work = run_of(c, command_row(c, line)) if unattended else attended(c, 'outside-payment')
+    driver, caps = form_browser(c, work)
+    driver.pages = {**driver.pages, '/outside-pay': (
+        '<title>Checkout</title><form action="/saved" method="post">'
+        '<input aria-label="Card number" autocomplete="cc-number" name="card"></form>'
+        f'<form id="order" action="{SITE}/pay" method="post">'
+        '<input aria-label="Other card number" autocomplete="cc-number" name="card"></form>'
+        '<button type="button" onclick="order.requestSubmit()">Pay now</button>')}
+    page = caps.execute('browser_open', {'url': ELSEWHERE + '/outside-pay', 'effect': 'read'})
+    with pytest.raises(ToolError) as refused:
+        caps.execute('browser_click', {'target': numbered(page, 'Pay now'), 'effect': 'payment'})
+    cap = msg('owner_roots.refusal_loss_cap_day')
+    if unattended:
+        assert str(refused.value) == cap
+    else:
+        assert refused.value.code == 'approval_required'
+        assert cap in c.service._browser_request(work['id'])['label']
+    assert not clicks(driver) and not driver.posts and payment_receipts(c) == 0
+
+
+def test_timer_post_is_held_when_cap_trips_between_steps(case):
+    c = case
+    line, _capping = capped_account(c, account=SITE, totals=(1000, 950))
+    work = run_of(c, command_row(c, line))
+    driver, caps = form_browser(c, work)
+    caps.execute('browser_open', {'url': ELSEWHERE + '/form', 'effect': 'read'})
+    with c.store.db() as db:
+        assert not c.service.payment_authority.account_caps_hold(work, SITE, db)
+    observe(c, line, 850)
+
+    # A timer fires with the worker's last policy, before the session can refresh it.
+    parser = driver._parse()[2]
+    if driver.held_flags[-1]:
+        driver.cancelled = held_submit(ELSEWHERE + '/form', SITE + '/orders', basis=driver.basis(0))
+    else:
+        driver._post(parser.forms[0], 10)
+    assert not driver.posts
+    with pytest.raises(ToolError) as refused:
+        caps.execute('browser_open', {'url': ELSEWHERE + '/local', 'effect': 'read'})
+    assert str(refused.value) == msg('owner_roots.refusal_loss_cap_day')
+    assert not releases(driver)
+
+
+def test_approved_press_cannot_rebind_to_changed_hidden_amount(case):
+    c = case
+    capped_site(c, capabilities=[SITE])
+    work = attended(c, 'hidden-amount')
+    with mock.patch.dict(FORM_PAGES, {'/hidden-amount': FORM_PAGES['/form'].replace(
+            '<button', '<input type="hidden" name="amount" value="10"><button')}):
+        driver, click = approved_send(c, work, '/hidden-amount')
+        pending = c.service._browser_request(work['id'])
+        original_basis = driver.basis(0)
+        hidden = next(element for element in driver._parse()[2].elements if element['type'] == 'hidden')
+        driver.values.setdefault(driver.url, {})[hidden['index']] = '9999'
+        changed_basis = driver.basis(0)
+        assert changed_basis != original_basis
+
+        def held_click(index, timeout, **_kwargs):
+            driver.log.append(('click', index, timeout))
+            refusal = ToolError('held', 'approval_required')
+            refusal.cancelled_form = held_submit(driver.url, SITE + '/orders', state=changed_basis, basis=changed_basis)
+            raise refusal
+
+        driver.click = held_click
+        with pytest.raises(ToolError) as asked:
+            click()
+        assert asked.value.code == 'approval_required'
+        assert not clicks(driver) and not releases(driver)
+        assert c.service._browser_request(work['id'])['offer_digest'] != pending['offer_digest']
+
+
+@pytest.mark.parametrize('dispatch', [False, True])
+def test_unreadable_action_origin_cap_disallows_payment_autonomy(case, dispatch):
+    from personal_agent.browser_session import step_binding
+
+    c = case
+    capped_account(c, account=SITE, totals=(1000, 950))
+    work = attended(c, 'unreadable-cap')
+    approvals = c.service.browser_approvals_for(work)
+    bound = step_binding(work['id'], 'browser_submit', ELSEWHERE + '/pay', 'form#1', '', 'card')
+    scope = {'capability': ELSEWHERE, 'also': (SITE,)}
+    ticket = approvals.payment_autonomy(bound, 'Pay', **scope)
+    assert ticket
+    with mock.patch.object(c.service.payment_authority, '_cap_state', side_effect=OSError('unreadable')):
+        if dispatch:
+            with pytest.raises(ToolError) as refused:
+                approvals.payment_autonomy(bound, 'Pay', ticket=ticket, dispatch=True, **scope)
+            assert str(refused.value) == msg('owner_roots.refusal_loss_unknown')
+        else:
+            assert approvals.payment_autonomy(bound, 'Pay', **scope) is None
+    assert payment_receipts(c) == 0
+
+
+def test_exact_approval_dispatches_reversible_write_once_at_cap(case):
+    from personal_agent.browser_session import step_binding
+
+    c = case
+    capped_account(c)
+    work = attended(c, 'reversible-at-cap')
+    bound = step_binding(work['id'], 'api_request', '', '/orders', 'PATCH', 'qty=1')
+
+    def authorize():
+        return c.service.self_set_write(work, bound, 'slot:' + ACCOUNT, 'PATCH', '/orders', effect='reversible')
+
+    with pytest.raises(ToolError) as asked:
+        authorize()
+    assert asked.value.code == 'approval_required'
+    pending = c.service._browser_request(work['id'])
+    assert msg('owner_roots.refusal_loss_cap_day') in pending['label']
+    c.service.browser_step_decision({'work_id': work['id'], 'decision': 'approve', 'digest': pending['offer_digest']})
+    ticket = authorize()
+    c.service.self_set_write_check(work, ticket)
+    assert ticket['authorized_by'] == 'owner-step'
+    c.service.self_set_write_finished(work, ticket)
+    with pytest.raises(ToolError) as replay:
+        authorize()
+    assert replay.value.code == 'effect_replayed'
+
+
+def test_worker_payment_allowance_cannot_post_to_unchecked_origin_or_past_a_standing_cap():
+    import shutil
+    import subprocess
+
+    from personal_agent.browser_worker import PRELUDE
+
+    node = shutil.which('node')
+    if not node:
+        pytest.skip('Node unavailable for worker JavaScript boundary')
+    allowance = PRELUDE[PRELUDE.index('const allows ='):PRELUDE.index('// A submit the guard let through')]
+    script = r'''
+const form = {dom: 0, action: 'https://elsewhere.test/pay', method: 'post'};
+const formRecord = (form) => form;
+const sameForm = (a, b) => a === b;
+const keeps = () => true;
+''' + allowance + r'''
+const gate = {allow: {forms: [{record: form}], until: Date.now() + 5000,
+  paymentScope: {origins: ['https://elsewhere.test'], hold_posts: false}}};
+const accepts = (action, method) => !!allows(gate, form, {action, method});
+const sameOrigin = accepts(form.action, 'post');
+const uncheckedOrigin = accepts('https://shop.test/pay', 'post');
+gate.allow.paymentScope.hold_posts = true;
+const heldPost = accepts(form.action, 'post');
+const allowedGet = accepts(form.action, 'get');
+gate.allow.paymentScope = null;
+const ownerApproved = accepts(form.action, 'post');
+console.log(JSON.stringify([sameOrigin, uncheckedOrigin, heldPost, allowedGet, ownerApproved]));
+'''
+    result = subprocess.run([node, '-e', script], capture_output=True, text=True, timeout=30)
+    assert result.returncode == 0, result.stderr
+    assert json.loads(result.stdout) == [True, False, False, True, True]

@@ -255,7 +255,7 @@ PRESS_REQUESTED_VALUES_LIMIT = 2000
 
 def authorize(service, job, binding, connection, operation, target, names=(), *, effect=None, description=None, request=True, values=None,
               note='', require_note=False, link=False, form_method='', href='', caps_only=False):
-    """``caps_only`` (#1849 review): the worker held this submit only because a loss cap holds for the Work (not a
+    """``caps_only`` (#1849 review): the worker held this submit because a standing delegation has a cap for the Work (not a
     self-set run); only the caps are judged, and with none holding on its origins it goes ahead as before (None).
     ``link`` (#971): the browser session's own snapshot found the press target a plain
     link (``browser_session.link_address``) under no payment/commit/submit floor, and the
@@ -437,8 +437,8 @@ def authorize(service, job, binding, connection, operation, target, names=(), *,
                   'revision': next(iter(modes.values()))['revision'] if allowed and len(modes)==1 else None,
                   'allowances': {key: value['revision'] for key,value in modes.items()} if allowed else {},
                   'connection_revisions': {key: value['connection_revision'] for key,value in modes.items()} if allowed else {},
-                  'authorized_by': ('connection-allowance' if allowed else 'reversible' if reversible
-                                    else 'owner-request' if requested else 'owner-step'),
+                  'authorized_by': ('connection-allowance' if allowed else 'reversible' if covered and reversible
+                                    else 'owner-request' if covered and requested else 'owner-step'),
                   'authorized_at': time.time(), 'account': account, 'accounts': accounts,
                   **({'owner_steers': owner_steers} if owner_steers is not None else {})}
         ticket['event'] = db.execute('INSERT INTO tool_events(job_id,tool,status,detail,created) VALUES (?,?,?,?,?)',
