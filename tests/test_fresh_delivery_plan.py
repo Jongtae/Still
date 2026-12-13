@@ -1145,15 +1145,16 @@ def test_steward_is_the_owner_activated_goal_with_parallel_spec_and_pace():
     assert program["active_substeps"] == []
     assert program["completed_substeps"] == ["STEWARD-SPEC-01", "STEWARD-PACE-01", "STEWARD-TERMS-01",
                                              "STEWARD-LEDGER-01", "STEWARD-MANDATE-01", "STEWARD-CAPS-ALL-01",
-                                             "STEWARD-WORKSPACE-01"]
+                                             "STEWARD-WORKSPACE-01", "STEWARD-SKILL-01"]
     assert program["parallel_eligible_substeps"] == ["STEWARD-SPEC-01", "STEWARD-PACE-01"]
-    assert set(program["decisions"]) == {"D1", "D2", "D3", "D4", "D5", "D6", "D7", "D8", "D9", "D10", "D11"}
+    assert set(program["decisions"]) == {"D1", "D2", "D3", "D4", "D5", "D6", "D7", "D8", "D9", "D10", "D11", "D12"}
     assert {name: items[name]["issue"] for name in STEWARD_ORDER} == STEWARD_ISSUES
     for name in STEWARD_ORDER:
         assert items[name]["program"] == "STEWARD-01"
         expected = "complete-on-merge" if name in ("STEWARD-SPEC-01", "STEWARD-PACE-01", "STEWARD-TERMS-01",
                                                    "STEWARD-LEDGER-01", "STEWARD-MANDATE-01",
-                                                   "STEWARD-CAPS-ALL-01", "STEWARD-WORKSPACE-01") else "parent-controlled"
+                                                   "STEWARD-CAPS-ALL-01", "STEWARD-WORKSPACE-01",
+                                                   "STEWARD-SKILL-01") else "parent-controlled"
         assert items[name]["activation_status"] == expected
     assert "per account" in program["decisions"]["D11"] and "owner's own typed conversation Work" in program["decisions"]["D11"]
     # The order is a dependency chain after the two parallel units; D7 put TERMS before LEDGER.  D8: WORKSPACE no
