@@ -279,7 +279,8 @@ def prepared_refs(text):
             if isinstance(item, dict) and item.get('ref')][:MAX_ITEMS]
 
 
-def section_references(profile=None, current_context=None, prepared=None, spliced=(), *, lesson_key=None):
+def section_references(profile=None, current_context=None, prepared=None, spliced=(), *, lesson_key=None,
+                       profile_items=None):
     """What the owner-model sections of a turn referred to: keys, refs and labels, never values.
 
     Recorded on the Work's ``turn_provenance`` at send time
@@ -290,7 +291,22 @@ def section_references(profile=None, current_context=None, prepared=None, splice
     return {'earlier_exchanges': conversation_block_refs(profile), 'profile_keys': profile_keys(profile, lesson_key=lesson_key), 'current_context': context_claims(current_context),
             'prepared': prepared_refs(prepared),
             'spliced': [{key: _text(value) for key, value in item.items() if key in ('kind', 'ref', 'label')}
-                        for item in spliced or () if isinstance(item, dict)][:MAX_ITEMS]}
+                        for item in spliced or () if isinstance(item, dict)][:MAX_ITEMS],
+            # #1876: the profile rows the request's search selected, apart from the newest-first fill that pads
+            # the brief to its budget; what a row set up by this Work rests on when it declares nothing (#1785).
+            **({'profile_matched': matched_profile_keys(profile_items)} if profile_items is not None else {})}
+
+
+def matched_profile_keys(items):
+    """Memory keys of the profile lines a brief carried because the request's search matched them."""
+    keys = []
+    for item in items or ():
+        if isinstance(item, dict) and item.get('kind') == 'profile' and item.get('matched'):
+            key, sep, _rest = str(item.get('line') or '').partition(':')
+            key = key.strip()[:80]
+            if sep and key and ' ' not in key and key not in keys:
+                keys.append(key)
+    return keys[:MAX_ITEMS]
 
 
 #: #279: the most references one section keeps across a Work's calls (early plan, plan, worker).

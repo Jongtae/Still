@@ -215,7 +215,8 @@ class TurnRecords:
                 row=service.store.memory(memory_id,MEMORY_OWNER,current_only=False)
                 return row['memory_key'] if row and row['memory_key'].startswith(om.LESSONS_PREFIX) else None
             refs=information_use.section_references(sections.get('profile'),sections.get('current_context'),
-                                                    sections.get('prepared'),spliced,lesson_key=lesson_key)
+                                                    sections.get('prepared'),spliced,lesson_key=lesson_key,
+                                                    profile_items=sections.get('profile_items'))
             def clean(value):
                 if isinstance(value,str):return service._redact_known_secrets(value)
                 if isinstance(value,list):return [clean(item) for item in value]

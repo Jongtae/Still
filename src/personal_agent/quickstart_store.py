@@ -1899,7 +1899,10 @@ class QuickStore:
                 # Each token is quoted and escaped before it enters MATCH. The
                 # worker may expand synonyms in its query, but cannot inject
                 # FTS operators or alter the owner/state filter.
-                match=' OR '.join('"'+term.replace('"','""')+'"*' for term in terms)
+                # #1876: a minimum prefix length, as Lucene's prefix_length: a one- or two-digit term is an
+                # exact token, since its prefix matches the year, month and day of nearly every row.
+                match=' OR '.join('"'+term.replace('"','""')+'"'+('' if term.isdigit() and len(term)<=2 else '*')
+                                  for term in terms)
                 rank = 'bm25(memories_search, 1.0, 1.0, 0.5)' if self.memory_search_version == 2 else 'bm25(memories_search)'
                 try:
                     rows=db.execute('''SELECT m.* FROM memories_search
