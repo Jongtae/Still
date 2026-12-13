@@ -603,24 +603,40 @@ def test_a_typed_continue_works_only_on_the_settlement_day_it_was_typed(case):
     assert continues(c) == [] and gate(c, run, argument='buy 2') is None
 
 
+def steered_lineless_run(c, words='also watch it hourly'):
+    """A run of a lineless owner-command row that the owner steered: not the owner's own typed Work."""
+    judges(c)
+    row = follow_up(c, owner(c, COMMAND, f'trade-plain-{c.clock[0]}'), None)
+    assert row['line_id'] is None
+    run = run_of(c, row)
+    source = c.store.enqueue(words, f'owner-steer-{c.clock[0]}', 'telegram:g', '1', owner_typed=True, owner_words=True)
+    assert c.store.add_steer(run['id'], source, words)
+    assert c.store.claim_steers(run['id']) == [words]
+    assert not c.service.owner_typed_work(run)
+    return run
+
+
+def hourly(c, **extra):
+    return {'offer': 'Watch the account hourly', 'goal': 'Sell on the stop rule', 'every_minutes': '60',
+            'until': at(c.preps.owner_day_end(c.clock[0]) + 6 * 3600), **extra}
+
+
 def test_work_from_a_capped_line_cannot_leave_the_line_out(case):
+    """A Work that is not the owner's own typed Work (here a steered run) holding a capped line names a line."""
     from test_continuous_line_1218 import schedule
     c = case
     line = open_line(c, 'Account')
     observe(c, line, 1000)
     observe(c, line, 850)
-    _row, _root, _capping, _asked = commanded(c, line, day_loss_limit=100)
-    job = owner(c, 'Watch the account and sell on the stop rule', 'read-then-schedule')
-    c.service.preparations_service.line_handler(job)({'action': 'read', 'line': line})
+    commanded(c, line, day_loss_limit=100)
+    run = steered_lineless_run(c)
+    c.service.preparations_service.line_handler(run)({'action': 'read', 'line': line})
     for named in (None, 'none'):
         with pytest.raises(ToolError) as refused:
-            schedule(c, job, named, offer='Watch the account', goal='Sell on the stop rule')
-        assert refused.value.code in ('line_capped_unnamed', 'line_unnamed')
-    with pytest.raises(ToolError) as refused:
-        schedule(c, job, 'none', offer='Watch the account', goal='Sell on the stop rule')
-    assert refused.value.code == 'line_capped_unnamed'
+            schedule(c, run, named, **hourly(c))
+        assert refused.value.code == 'line_capped_unnamed'
     # Naming the line keeps the new row inside the caps.
-    inside = schedule(c, job, line, offer='Watch the account', goal='Sell on the stop rule')
+    inside = schedule(c, run, line, **hourly(c))
     assert inside['line_id'] == line
     assert gate(c, run_of(c, inside), argument='buy 1') is None
 
@@ -743,12 +759,12 @@ def test_a_work_that_read_a_capped_line_and_then_another_must_still_name_a_line(
     observe(c, capped, 1000)
     commanded(c, capped, day_loss_limit=100)
     other = open_line(c, 'Notes')
-    job = owner(c, 'Watch the account and my notes', 'read-two-lines')
-    handler = c.service.preparations_service.line_handler(job)
+    run = steered_lineless_run(c)
+    handler = c.service.preparations_service.line_handler(run)
     handler({'action': 'read', 'line': capped})
     handler({'action': 'read', 'line': other})  # the newest line read has no caps
     with pytest.raises(ToolError) as refused:
-        schedule(c, job, 'none', offer='Watch the account', goal='Sell on the stop rule')
+        schedule(c, run, 'none', **hourly(c))
     assert refused.value.code == 'line_capped_unnamed'
 
 
@@ -758,11 +774,11 @@ def test_a_line_known_from_a_handed_brief_or_revision_counts_too(case):
     capped = open_line(c, 'Account')
     observe(c, capped, 1000)
     commanded(c, capped, day_loss_limit=100)
-    job = owner(c, 'Keep an eye on things', 'handed-brief')
-    # Not the model's own read (no ``held``): a brief or revision handed to the Work.
-    c.service.preparations_service._record_line_read(job['id'], c.service.lines.readable(capped))
+    run = steered_lineless_run(c)
+    # Not the model's own read (no ``held``): a brief or revision handed to the run.
+    c.service.preparations_service._record_line_read(run['id'], c.service.lines.readable(capped))
     with pytest.raises(ToolError) as refused:
-        schedule(c, job, 'none', offer='Watch the account', goal='Sell on the stop rule')
+        schedule(c, run, 'none', **hourly(c))
     assert refused.value.code == 'line_capped_unnamed'
 
 
@@ -866,3 +882,158 @@ def test_the_owners_own_words_may_move_a_runs_work_to_another_line(case):
                      until=at(c.preps.owner_day_end(c.clock[0]) + 6 * 3600))
     assert moved['line_id'] == other
     assert any(repr(capped) in change and repr(other) in change for _words, change in asked)
+
+
+# --- blind re-review at 009fc74e: attribution at the payment gate, owner-typed Works, proposals, steers, the query ---
+
+def test_a_lineless_command_rows_run_that_reads_a_capped_line_is_capped_at_the_payment_gate(case):
+    """Item 1: the row names no line, but its run read the capped line: the run's actions are that line's."""
+    c = case
+    line = open_line(c, 'Account')
+    observe(c, line, 1000)
+    observe(c, line, 850)
+    commanded(c, line, day_loss_limit=100)
+    plain = follow_up(c, owner(c, COMMAND, 'trade-plain'), None)
+    assert plain['line_id'] is None
+    run = run_of(c, plain)
+    c.service.preparations_service.line_handler(run)({'action': 'read', 'line': line})
+    assert gate(c, run, argument='buy 9') is None
+    refused_with(c, run, owner_roots.LOSS_CAP_DAY)
+
+
+def test_a_lineless_row_under_an_unbounded_delegation_is_capped_by_the_line_its_run_read(case):
+    from test_owner_root_delegation_1704 import still_row
+    c = case
+    line = open_line(c, 'Account')
+    observe(c, line, 1000)
+    observe(c, line, 850)
+    delegate(c, line, effects=['browser'], day_loss_limit=100)
+    delegate(c)  # uncapped, bound to no line, covers api_request
+    switch(c, True)
+    run = run_of(c, still_row(c))
+    assert gate(c, run, argument='buy 1')  # nothing attributes it to the line yet: the delegation covers it
+    c.service.preparations_service._record_line_read(run['id'], c.service.lines.readable(line))
+    assert gate(c, run, argument='buy 9') is None
+    refused_with(c, run, owner_roots.LOSS_CAP_DAY, argument='buy 2')
+
+
+def test_a_check_attributed_to_a_capped_line_is_refused_on_the_mutate_path(case):
+    c = case
+    line = open_line(c, 'Account')
+    row = setup_check(c, line=None)  # the owner accepted it: an owner command root, no line of its own
+    observe(c, line, 1000)
+    observe(c, line, 880)
+    delegate(c, line, effects=['browser'], day_loss_limit=100)
+    switch(c, True)
+    with c.store.db() as db:
+        prep.record_line_attribution(db, row['id'], [line], 'source-work', c.clock[0])
+    c.clock[0] = max(c.clock[0], current(c, row)['check_next_at'])
+    sent = []
+    decision = run_due(c, sent)
+    assert not decision['allow'] and sent == [] and receipts(c, row) == []
+    assert msg('owner_roots.refusal_loss_cap_day') in decision['reason']
+
+
+def test_the_owners_own_typed_work_sets_up_unrelated_work_after_reading_a_capped_line(case):
+    """Item 2: the owner's own typed Work is the owner present; its reads do not hold it to the line."""
+    from test_continuous_line_1218 import schedule
+    c = case
+    line = open_line(c, 'Account')
+    observe(c, line, 1000)
+    observe(c, line, 850)
+    commanded(c, line, day_loss_limit=100)
+    job = owner(c, 'Remind me to call the dentist at 3', 'dentist')
+    c.service.preparations_service.line_handler(job)({'action': 'read', 'line': line})
+    reminder = schedule(c, job, 'none', kind='reminder', offer='Call the dentist', goal='Remind the owner to call the dentist')
+    assert reminder['line_id'] is None and reminder['state'] == prep.STATE_SCHEDULED
+    with c.store.db() as db:
+        assert prep.attributed_lines(db, reminder['id']) == []  # the owner's own Work attributes nothing
+
+
+def test_a_scheduled_unwind_the_owner_typed_runs_and_pauses_at_the_cap_until_the_owner_continues(case):
+    """Option (b): an unwind scheduled in the line runs as the line's work; at a reached cap it pauses like every
+    order of the line (D10: no content-based exit), and the owner continues at that time."""
+    from test_continuous_line_1218 import schedule
+    c = case
+    line = open_line(c, 'Account')
+    observe(c, line, 1000)
+    commanded(c, line, day_loss_limit=100)
+    job = owner(c, 'Sell everything at 9 tomorrow', 'scheduled-unwind')
+    c.service.preparations_service.line_handler(job)({'action': 'read', 'line': line})
+    unwind = schedule(c, job, line, offer='Sell everything', goal='Sell every held position of the account')
+    assert unwind['state'] == prep.STATE_SCHEDULED and unwind['line_id'] == line
+    run = run_of(c, unwind)
+    observe(c, line, 850)
+    refused_with(c, run, owner_roots.LOSS_CAP_DAY, argument='sell all')
+    continue_words(c, line)
+    assert gate(c, run, argument='sell all')
+
+
+def test_a_proposal_from_a_work_holding_a_capped_line_stays_capped_once_accepted(case):
+    """Item 4: a proposal acts under no root until accepted; once the owner accepts it, it runs as the line's work."""
+    from test_continuous_line_1218 import schedule
+    c = case
+    line = open_line(c, 'Account')
+    observe(c, line, 1000)
+    observe(c, line, 850)
+    commanded(c, line, day_loss_limit=100)
+    # A Work the owner's own typed message did not start (here a message that is not the owner's words): what it
+    # sets up is a proposal.
+    work_id = c.store.enqueue('Rebalance the account', 'not-owner-typed')
+    with c.store.db() as db:
+        db.execute("UPDATE jobs SET status='running' WHERE id=?", (work_id,))
+    work = c.store.job(work_id)
+    assert not c.service.owner_typed_work(work)
+    c.service.preparations_service.line_handler(work)({'action': 'read', 'line': line})
+    proposal = schedule(c, work, None, offer='Rebalance the account', goal='Buy back the position')
+    assert proposal['state'] == prep.STATE_PROPOSED and proposal['line_id'] is None
+    accepted = c.preps.accept(proposal['id'], prep.ACCEPTED_OWNER_REQUEST)
+    assert accepted['state'] == prep.STATE_SCHEDULED and accepted['line_id'] is None
+    later = run_of(c, accepted)
+    assert gate(c, later, argument='buy 9') is None
+    refused_with(c, later, owner_roots.LOSS_CAP_DAY)
+
+
+def test_moving_work_to_another_line_judges_only_the_steers_this_run_received(case):
+    """Item 5: a steer an earlier Work of the slot received does not move this Work's new work off its line."""
+    from test_continuous_line_1218 import schedule
+    c = case
+    capped = open_line(c, 'Account')
+    observe(c, capped, 1000)
+    other = open_line(c, 'Notes')
+    run = steered_run(c, capped)
+    asked = judges(c, words=True)
+    later_key = prep.slot_key(run['request_key']) + prep.CONTINUATION_SEPARATOR + 'later-work'
+    later = c.store.job(c.store.enqueue('continue the run', later_key))
+    with c.store.db() as db:  # the later Work now runs the slot (as a continuation does)
+        db.execute("UPDATE jobs SET status='running' WHERE id=?", (later['id'],))
+        db.execute('UPDATE preparations SET last_run_job_id=? WHERE last_run_job_id=?', (later['id'], run['id']))
+    later = c.store.job(later['id'])
+    assert c.service.owner_steer_words(later)  # the slot's earlier Work received a steer; this one received none
+    with pytest.raises(ToolError) as refused:
+        schedule(c, later, other, offer='Watch the notes hourly', goal='Summarize the notes', every_minutes='60',
+                 until=at(c.preps.owner_day_end(c.clock[0]) + 6 * 3600))
+    assert refused.value.code == 'line_capped_other'
+    assert not any(repr(other) in change for _words, change in asked)
+
+
+@pytest.mark.parametrize('query', ['qty=1000', 'QTY=1000', 'order=1', 'ｑｔｙ=1000', 'price=1&ref=x'])
+def test_an_order_field_in_the_query_gives_no_amount(query):
+    """Item 3: a provider may read the quantity from the query; the amount is not one of two values."""
+    body = '{"order":{"price":10,"qty":1}}'
+    assert order_amount([MAPPED], 'POST', HOST, '/orders', body) == 10.0
+    assert order_amount([MAPPED], 'POST', HOST, '/orders', body, query) is None
+    assert order_amount([MAPPED], 'POST', HOST, '/orders', body, 'ref=x&page=2') == 10.0
+
+
+@pytest.mark.parametrize('query,allowed', [('', True), ('ref=x', True), ('qty=5000', False), ('QTY=5000', False)])
+def test_a_check_order_with_its_quantity_in_the_query_is_refused_by_the_amount_limit(case, query, allowed):
+    """Item 3 on the check path: body qty 5 (500, within the limit) with a quantity in the query has no amount."""
+    from test_delegation_caps_1832 import order_check
+    c = case
+    _row, request = order_check(c, {'order': {'price': 100, 'qty': 5}})
+    if query:
+        request = {**request, 'query': query}
+    sent = []
+    decision = run_due(c, sent, request=request)
+    assert decision['allow'] is allowed and (sent == [request]) is allowed

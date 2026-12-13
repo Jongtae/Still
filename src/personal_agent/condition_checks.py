@@ -392,7 +392,7 @@ class CheckApprovals:
                 raise ApiError(msg('payment_autonomy.changed'), 'payment_autonomy_changed', ran=False)
             # #1832: a root bound to a line stops with the line and at its loss caps, on this path too.
             authority = self.service.payment_authority
-            code = authority.bounds_refusal(root, current, db)
+            code = authority.bounds_refusal(root, current, db, job=self.job)
             if code:
                 raise ApiError(authority.refusal_text(code), 'payment_autonomy_changed', ran=False)
         return evidence

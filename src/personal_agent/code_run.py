@@ -1406,7 +1406,7 @@ class CodeRunner:
             # #1832: an owner-reviewed order map of the one set this request goes through computes its amount
             # from the sent body; two sets on one host, or a body off the map, leave it uncomputed (fail closed).
             scope = {'capability': check_request[0],
-                     'amount': order_amount([owner[1] for owner in owners], method, host, path, body)}
+                     'amount': order_amount([owner[1] for owner in owners], method, host, path, body, query)}
             if callable(getattr(self.approvals, 'api_effect_evidence', None)):
                 scope['check_request'] = check_request
             try:

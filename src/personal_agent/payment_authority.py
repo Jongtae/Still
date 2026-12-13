@@ -106,7 +106,7 @@ class PaymentAuthority:
                 root=service.row_root(row,db=db)
                 if root is None:return {'refused':'root_ended'}
                 code=(owner_roots.refusal(root,now,kind,capability,amount)
-                      or self.bounds_refusal(root,current,db))
+                      or self.bounds_refusal(root,current,db,job=job))
                 return {**root,'refused':code} if code else root
             if current is None:
                 # #1849: a run whose row is gone is still attributed to the row's line (its recorded lineage).
@@ -118,44 +118,58 @@ class PaymentAuthority:
             bounded=None
             for root in owner_roots.standing(db,now):
                 if owner_roots.refusal(root,now,kind,capability,amount) is not None:continue
-                code=self.bounds_refusal(root,current,db)
+                code=self.bounds_refusal(root,current,db,job=job)
                 if code is None:return root
                 bounded=bounded or code
             return {'refused':bounded} if bounded else None
 
-    def bounds_refusal(self, root, row, db):
+    def bounds_refusal(self, root, row, db, *, job=None):
         """#1832 (D3 A, stop), #1849 (D9): why ``root`` does not cover a new state-changing action of ``row`` now.
 
         ``root``'s own line binding first (``_root_bounds``), then the loss caps the owner set for ``row``'s own line
         (``line_caps_refusal``): those apply to every action attributed to that line, whatever root authorizes it,
-        an owner command root included.  ``None`` when neither refuses.
+        an owner command root included.  ``job`` is the run acting (``attributed_lines``).  ``None`` when neither
+        refuses.
         """
         # Both are judged before either refusal is returned, so every reached cap of the line is latched (Codex P1
         # on #1850): a cumulative breach seen by one delegation must not go unlatched behind another's refusal.
         own=self._root_bounds(root,row,db)
-        line=self.line_caps_refusal(row,db,skip=root)
+        line=self.line_caps_refusal(row,db,skip=root,job=job)
         return own or line
 
-    def line_caps_refusal(self, row, db, *, skip=None):
+    def attributed_lines(self, job, row, db):
+        """#1849: the lines a new state-changing action of ``row``'s run ``job`` is attributed to.
+
+        A row of a line is that line's (its ``line_id``).  A lineless row's run is attributed to every line it
+        belongs to or holds (#1849 review, ``PreparationsService.known_lines``): its row's lineage, the lines its row
+        was set up from, and every line the run read or was handed, judgment inputs excluded.  The owner's own typed
+        Work is the owner present and is attributed to no line.
+        """
+        line_id=(dict(row).get('line_id') if row is not None else None)
+        if line_id:return [line_id]
+        if job is None or self.service.owner_typed_work(job):return []
+        return [line for line,_belongs in self.service.preparations_service.known_lines(job,db=db)]
+
+    def line_caps_refusal(self, row, db, *, skip=None, job=None):
         """#1849 (D9): why the loss caps the owner set for ``row``'s line refuse a new state-changing action, or None.
 
-        A row (a line run, piece, check or the line's account) is attributed to the line its ``line_id`` names.  Each
+        A row (a line run, piece, check or the line's account) is attributed to the line its ``line_id`` names, a
+        lineless row's run ``job`` to every line it knows (``attributed_lines``, #1849 review).  Each
         standing delegation naming that line with a cap (``owner_roots.line_delegations``) is judged as in #1832:
         latched caps hold, the ledger is measured on ``db``, an unmeasurable loss refuses, the owner is told once.
         Nothing is cancelled, narrowed or unwound: the command root, the line and the delegation stay as they are; only
         new state-changing actions of the line pause.  ``skip`` is a root already judged by ``_root_bounds``.
         """
         from . import owner_roots
-        line_id=(dict(row).get('line_id') if row is not None else None)
-        if not line_id:return None
         now=self.service.preparations.clock()
         found=None
-        for delegation in owner_roots.line_delegations(db,now,line_id):
-            if skip is not None and delegation['id']==skip.get('id'):continue
-            # Every capped delegation is judged (and its reached caps latched) before the first refusal is returned
-            # (Codex P1 on #1850).
-            code=self._root_bounds(delegation,row,db)
-            found=found or code
+        for line_id in self.attributed_lines(job,row,db):
+            for delegation in owner_roots.line_delegations(db,now,line_id):
+                if skip is not None and delegation['id']==skip.get('id'):continue
+                # Every capped delegation is judged (and its reached caps latched) before the first refusal is
+                # returned (Codex P1 on #1850).
+                code=self._root_bounds(delegation,row,db)
+                found=found or code
         return found
 
     def _cap_state(self, root, db):

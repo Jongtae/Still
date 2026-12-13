@@ -758,7 +758,7 @@ def select(data, path):
 _NUMBER = re.compile(r'^-?\d+(\.\d+)?([eE][-+]?\d+)?$')
 
 
-def order_amount(candidates, method, host, path, body):
+def order_amount(candidates, method, host, path, body, query=''):
     """#1832 (D3 B): the amount one state-changing request carries, computed only from what is sent, or None.
 
     ``candidates`` are the secret sets (or slots) the request may go through.  When one of them has an
@@ -789,6 +789,15 @@ def order_amount(candidates, method, host, path, body):
         return None
     if not isinstance(body, dict):
         return None
+    # #1849 review: a provider may read an order field from the query as well as from the body.  A query key that
+    # folds equal to any body key or to the mapped price or quantity key gives no amount, so the amount Still checks
+    # is never one of two values the provider could act on.  A form-encoded body is not JSON and gives None above.
+    if query:
+        if isinstance(query, bytes):
+            query = query.decode('utf-8', 'replace')
+        sent = {_fold(key) for key, _value in parse_qsl(str(query), keep_blank_values=True)}
+        if sent & (_folded_keys(body) | _mapped_keys(maps[0])):
+            return None
 
     def one(path):
         try:
@@ -907,6 +916,30 @@ def _unique_keys(pairs, *, folded=False):
         seen.add(name)
         result[key] = value
     return result
+
+
+def _folded_keys(value, depth=0):
+    """Every key of a parsed body at any depth, folded (``_fold``)."""
+    if depth > 64:
+        return set()
+    if isinstance(value, dict):
+        return {_fold(key) for key in value}.union(*(_folded_keys(member, depth + 1) for member in value.values()))
+    if isinstance(value, list):
+        return set().union(*(_folded_keys(member, depth + 1) for member in value))
+    return set()
+
+
+def _mapped_keys(order):
+    """The folded last member names of an order map's price and quantity paths."""
+    names = set()
+    for field in ('price', 'quantity'):
+        try:
+            segments = [segment for segment in parse_path(order[field]) if isinstance(segment, str)]
+        except (ApiError, KeyError, TypeError):
+            continue
+        if segments:
+            names.add(_fold(segments[-1]))
+    return names
 
 
 def _fold(key):
@@ -1302,7 +1335,7 @@ class ApiRequests:
             raise ApiError('실행 내용을 비밀값 없이 온전히 확인할 수 없어 승인을 요청하지 않았습니다.',
                            'api_approval_unrepresentable')
         mode = getattr(approvals, 'payment_autonomy', None)
-        scope = {'capability': slot['name'], 'amount': order_amount([slot], method, named, path, body)}
+        scope = {'capability': slot['name'], 'amount': order_amount([slot], method, named, path, body, query)}
         ticket = mode(binding, label, **scope) if callable(mode) else None
         self._payment_ticket = (binding, label, ticket, scope) if ticket else None
         exact = not ticket and approvals is not None and approvals.consume(binding)
@@ -2020,7 +2053,7 @@ class ApiRequests:
             if redact_credentials(self.store, compensation['reason_ref']) != compensation['reason_ref']:
                 raise ApiError('reason_ref에 인증 정보로 보이는 값이 있어 보내지 않았습니다. 기록 id만 넘기세요.',
                                'api_argument_invalid')
-        amount = order_amount([slot], method, named, path, body) if effect in STATE_CHANGING_EFFECTS else None
+        amount = order_amount([slot], method, named, path, body, query) if effect in STATE_CHANGING_EFFECTS else None
         if compensation is not None:
             compensation.update(effect=effect, host=named, url=url, body=body, amount=amount)
         if effect in STATE_CHANGING_EFFECTS:
