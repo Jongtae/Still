@@ -21,7 +21,8 @@ WAIT = 5
 class NetworkFixture(ThreadingHTTPServer):
     def __init__(self):
         super().__init__(('127.0.0.1', 0), NetworkHandler)
-        self.origin = f'http://127.0.0.1:{self.server_port}'
+        self.host_port = f'127.0.0.1:{self.server_port}'
+        self.origin = f'http://{self.host_port}'
         self.pages = {}
         self.requests = []
         self.changed = threading.Condition()
@@ -110,7 +111,7 @@ class RealWebKitNetworkTests(unittest.TestCase):
         cwd = stack.enter_context(tempfile.TemporaryDirectory())
         self.worker = WebKitWorkerDriver(
             'network-test', cwd=cwd, start_seconds=10, grace_seconds=1,
-            allowed_origins_for_tests=(self.capped.origin, self.uncapped.origin),
+            allowed_origins_for_tests=(self.capped.host_port, self.uncapped.host_port),
         )
         stack.callback(self.worker.close)
         self.held = True
