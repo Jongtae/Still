@@ -1160,7 +1160,7 @@ class PreparationsService:
                 return None
             event = json.loads(receipt['detail'])
             return self.self_change_text(event)
-        if kind == prep.SCHEDULED_BUDGET_NOTICE:
+        if kind in (prep.SCHEDULED_BUDGET_NOTICE, prep.LEDGER_FLOWS_NOTICE_KIND):
             with service.store.db() as db:
                 notice = db.execute('SELECT content FROM messages WHERE job_id IN (?,?) ORDER BY id LIMIT 1',
                                     (notification.get('fingerprint'), notification['job_id'])).fetchone()
@@ -3885,7 +3885,7 @@ class PreparationsService:
             named=[]
             for delegation,code,limit in caps:
                 account,name=authority.cap_names(delegation,db)
-                named.append(f"{self.CAP_NAMES[code]}"+(f' of {limit:g}' if isinstance(limit,(int,float)) else '')
+                named.append(f"{self.CAP_NAMES[code]}"+(f' of {limit}' if limit is not None else '')
                              +f" of the standing delegation {name!r} on the account {account!r}")
         candidates=[index for index,(delegation,_code,_limit) in enumerate(caps)
                     if not line_id or delegation['line_id']==line_id]

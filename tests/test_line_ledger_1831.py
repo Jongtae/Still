@@ -146,7 +146,7 @@ def test_a_missing_or_unconfirmable_figure_is_unknown_never_estimated(book):
     with store.db() as db:
         summary = ledger.summary(ledger.reads('line-a', db)[1:])
     assert summary['opening_value'] is None and summary['closing_value'] is None
-    assert summary['unknown'] == sorted(ll.FIGURES)
+    assert summary['unknown'] == sorted(READ['values'])
 
 
 def test_a_read_off_its_fixed_parameters_or_outside_a_line_is_not_sent(book):
@@ -292,10 +292,13 @@ class Clock:
         return self.now
 
 
+FLOW_READ = {**READ, 'values': {'total_value': '$.summary.total', 'net_external_flow': '$.summary.transfers'}}
+
+
 def observe(ledger, clock, at, total, **more):
     clock.now = at
-    answer = {'summary': {'total': total, **more}, 'fills': []}
-    return ledger.record('line-a', 'book', READ, answer, {'content_digest': api_requests.content_digest(answer)})
+    answer = {'summary': {'total': total, 'transfers': 0, **more}, 'fills': []}
+    return ledger.record('line-a', 'book', FLOW_READ, answer, {'content_digest': api_requests.content_digest(answer)})
 
 
 UTC_CUT = (timezone.utc, 15, 30)
@@ -513,9 +516,9 @@ class ToldInConversation(_TermsCase):
 
     def observe(self, line, total):
         self.now += 60
-        answer = {'summary': {'total': total, 'cash': '100'}, 'fills': [{}]}
+        answer = {'summary': {'total': total, 'cash': '100', 'transfers': 0}, 'fills': [{}]}
         ll.LineLedger(self.store, lambda: self.now).record(
-            line, 'book', READ, answer, {'content_digest': api_requests.content_digest(answer)})
+            line, 'book', FLOW_READ, answer, {'content_digest': api_requests.content_digest(answer)})
 
     def test_the_review_reports_progress_against_the_terms_from_the_ledger(self):
         line = self.running_line()

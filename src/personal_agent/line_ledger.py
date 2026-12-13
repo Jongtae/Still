@@ -30,7 +30,8 @@ from decimal import Decimal, InvalidOperation
 from .api_requests import MISSING, WILDCARD, content_digest, decimal_of, parse_path, select
 
 VALUE, CASH, REALISED, OPEN_PNL, EXECUTIONS = 'total_value', 'cash', 'realised_pnl', 'open_pnl', 'executions'
-FIGURES = (VALUE, CASH, REALISED, OPEN_PNL, EXECUTIONS)
+NET_EXTERNAL_FLOW = 'net_external_flow'
+FIGURES = (VALUE, CASH, REALISED, OPEN_PNL, EXECUTIONS, NET_EXTERNAL_FLOW)
 #: C6: what a ledger row is evidence of.
 EVIDENCE_CLASS = 'connection-check'
 #: A bound on the windows one settlement call writes (a long gap leaves the rest to the next call).
@@ -237,41 +238,88 @@ class LineLedger:
 
     # -- the read MANDATE (#1832) uses -----------------------------------------------------------------------
 
-    def losses(self, line_id, cut, *, since=None, now=None, db=None):
-        """``{source: {'day': ..., 'cumulative': ...}}``: the day's and the cumulative change in reported value.
+    def losses(self, line_id, cut, *, since=None, share_since=None, now=None, db=None):
+        """Each source's settlement-day and cumulative loss, adjusted for external flows when possible.
 
-        ``day`` covers the current window (from the last cut to now); ``cumulative`` runs from the first read at or
-        after ``since`` (for example when the running terms were confirmed).  Each has ``opening`` (or
-        ``baseline``), ``latest``, ``change`` and ``loss`` (the change's negative part, as a positive amount), all
-        ``Decimal`` or None; ``unknown`` is true when the destination did not report a value to measure from.
-        Value changes include any deposit or withdrawal; the destination's figures are taken as reported.
+        An explicit ``share_since`` supplies the cumulative share's start when no running terms set it.
+        The amount cap keeps its original window. A window with one complete observation starts at zero loss.
         """
         if db is None:
             with self.store.db() as db:
-                return self.losses(line_id, cut, since=since, now=now, db=db)
+                db.execute('BEGIN')
+                return self.losses(line_id, cut, since=since, share_since=share_since, now=now, db=db)
         now = self.clock() if now is None else now
+        window = cut_at_or_before(now, cut)
         out = {}
-        # #1832: ``db`` may be a dispatch's own transaction, so the cap is measured where the order is reserved.
+        # ``db`` may be the dispatch's own transaction so a cap is measured where the order is reserved.
         for source in self.sources(line_id, db):
-            window = cut_at_or_before(now, cut)
-            day = self._measure(self.reads(line_id, db, source=source, since=window, until=now + 1))
-            total = self._measure(self.reads(line_id, db, source=source, since=since, until=now + 1))
-            out[source] = {'day': {'since': window, 'opening': day['first'], 'latest': day['last'],
-                                   'change': day['change'], 'loss': day['loss'], 'unknown': day['change'] is None},
-                           'cumulative': {'since': total['first_at'], 'baseline': total['first'],
-                                          'latest': total['last'], 'change': total['change'], 'loss': total['loss'],
-                                          'unknown': total['change'] is None}}
+            rows = self.reads(line_id, db, source=source)
+            # A full retention buffer cannot prove that its first remaining read opened an earlier window.
+            earliest = rows[0]['read_at'] if len(rows) == MAX_READS_KEPT else None
+
+            def measure(start, *, day=False):
+                clipped = earliest is not None and (start is None or start <= earliest)
+                selected = [row for row in rows if (start is None or row['read_at'] >= start)
+                            and row['read_at'] <= now] if not clipped else []
+                return self._measure(selected, day=day, start=start)
+
+            out[source] = {'day': measure(window, day=True), 'cumulative': measure(since)}
+            if share_since is not None and share_since != since:
+                out[source]['cumulative_pct'] = measure(share_since)
         return out
 
     @staticmethod
-    def _measure(rows):
-        known = [(row['read_at'], _decimal(row['figures'].get(VALUE))) for row in rows]
-        known = [(at, value) for at, value in known if value is not None]
-        if not known:
-            return {'first': None, 'last': None, 'first_at': None, 'change': None, 'loss': None}
-        (first_at, first), (_, last) = known[0], known[-1]
-        change = last - first
-        return {'first': first, 'last': last, 'first_at': first_at, 'change': change, 'loss': max(Decimal(0), -change)}
+    def _delta(first, last, names):
+        """Change in the sum of the named figures, when both endpoints report them."""
+        opening = [_decimal(first.get(name)) for name in names]
+        closing = [_decimal(last.get(name)) for name in names]
+        return sum(closing) - sum(opening) if None not in opening and None not in closing else None
+
+    @classmethod
+    def _measure(cls, rows, *, day, start):
+        names = (VALUE, REALISED, OPEN_PNL, NET_EXTERNAL_FLOW)
+        rows = [row for row in rows if any(name in row['figures'] for name in names)]
+        # The opening is the first reported valuation or P&L observation. An empty read cannot open the window.
+        for index, row in enumerate(rows):
+            figures = row['figures']
+            if _decimal(figures.get(VALUE)) is not None or cls._delta(figures, figures, (REALISED, OPEN_PNL)) is not None:
+                rows = rows[index:]
+                break
+        else:
+            rows = []
+        opening = latest = basis = change = None
+        flows_unadjusted = False
+        comparable = rows and all(row['spec_digest'] == rows[0]['spec_digest'] for row in rows)
+        if comparable:
+            first, last = rows[0]['figures'], rows[-1]['figures']
+            opening = _decimal(first.get(VALUE))
+            latest = _decimal(last.get(VALUE))
+            flow = cls._delta(first, last, (NET_EXTERNAL_FLOW,))
+            change = cls._delta(first, last, (REALISED, OPEN_PNL))
+            if opening is not None and latest is not None:
+                if change is not None and flow is None:
+                    # Change in value equals change in P&L plus external flow.
+                    flow = latest - opening - change
+                elif change is None and flow is not None:
+                    change = latest - opening - flow
+            if opening is not None:
+                # A share of cumulative capital includes flows; a share of the day's opening does not.
+                basis = opening if day else opening + flow if flow is not None else None
+        # Value-only maps keep the original series, even across an edit of the value path.
+        # A window spanning an adjustment-map change still needs comparable observations.
+        value_only = all(not any(name in row['figures'] for name in names[1:]) for row in rows)
+        if change is None and (comparable or value_only):
+            known = [row for row in rows if _decimal(row['figures'].get(VALUE)) is not None]
+            if known:
+                rows = known
+                opening = basis = _decimal(rows[0]['figures'][VALUE])
+                latest = _decimal(rows[-1]['figures'][VALUE])
+                change = latest - opening
+                flows_unadjusted = True
+        return {'since': rows[0]['read_at'] if rows and not day else start,
+                ('opening' if day else 'baseline'): opening, 'latest': latest, 'basis': basis,
+                'change': change, 'loss': max(Decimal(0), -change) if change is not None else None,
+                'unknown': change is None, 'flows_unadjusted': flows_unadjusted}
 
 
 # -- progress against the terms ------------------------------------------------------------------------------

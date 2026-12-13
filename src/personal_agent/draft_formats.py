@@ -88,7 +88,7 @@ class SecretField(BaseModel):
 
 
 #: #1831: the figures a ledger read may name; ``executions`` counts the records its path reaches.
-LEDGER_VALUES = ('total_value', 'cash', 'realised_pnl', 'open_pnl', 'executions')
+LEDGER_VALUES = ('total_value', 'cash', 'realised_pnl', 'open_pnl', 'executions', 'net_external_flow')
 MAX_LEDGER_READS, MAX_LEDGER_PARAMS = 4, 8
 LEDGER_PATH = r'^/[^\s?#]{0,300}$'
 LEDGER_PARAM = r'^[A-Za-z0-9_.-]{1,64}$'
@@ -119,7 +119,9 @@ class LedgerRead(BaseModel):
                     'this set (one whose use is in_code) by its code_run name')
     values: dict[Literal[LEDGER_VALUES], Annotated[str, BeforeValidator(_json_path)]] = Field(
         min_length=1, description='JSONPath ($, .name, [n], [*]) of each figure in the response; executions counts '
-                                  'the records its path reaches')
+                                  'the records its path reaches. realised_pnl and net_external_flow are '
+                                  'cumulative; net_external_flow is deposits minus withdrawals. Map these figures '
+                                  'in the same response as the account value for share caps.')
 
 
 MAX_ORDER_FIELDS = 8
