@@ -1814,7 +1814,7 @@ def _held_names(chunk):
 
 
 def _held_name_forms(run):
- """``run`` itself, and without a tail of another script on its last part (``method로``: a particle
+ """``run`` itself, and without a tail of another script on its last part (``report로``: a particle
  written onto a name).  A last part wholly in another script (``abcd-東京``) is part of the name, never cut."""
  last=re.split(r'[-_.@/+]+',run)[-1]
  scripts=[_script_class(ch) for ch in last if ch.isalpha()]
@@ -1890,7 +1890,7 @@ def carries_held_value(text,value,view=None):
    return True
   # #1875: a letters-only joined name (``jhlee-dev``, ``jh.lee@greenfactory.example``) is carried whole,
   # delimiters ignored, or by a whole side of an ``@``/``/`` - as exact data match does - never by one
-  # of its words (``trading`` of ``intraday-trading-method``), which the word rules above already judge.
+  # of its words (``build`` of ``nightly-build-report``), which the word rules above already judge.
   if not mixed and _HELD_JOINED.search(chunk.strip('\'"()[]{}.,;:!?')):
    for run in _held_names(chunk):
     for whole in {part for form in _held_name_forms(run) for part in (form,*re.split('[@/]+',form))}:
