@@ -7,7 +7,7 @@
 # Install into a separate virtualenv with `sh scripts/dev/eval_env.sh` (#1297), which adds
 # Still's runtime dependencies from uv.lock. Do not list them here.
 inspect-ai==0.3.297
-openai==3.19.2
+openai==3.68.0
 # #1297: inspect-ai asks only for >=0.12.0; 1.x removed acp.helpers, which every eval imports.
 # Agent Client Protocol Python SDK, Apache-2.0.
 agent-client-protocol==0.12.1
