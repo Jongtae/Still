@@ -248,9 +248,14 @@ class TelegramStore:
                            (surface,*busy,SELF_CHANGE_NOTICE_PREFIX+'*',SELF_CHANGE_NOTICE_PREFIX+'*')).fetchone()
             return dict(row) if row else None
 
-    def update_notification(self, notification_id, state, message_id=None, fingerprint=None, delivered=False):
+    def update_notification(self, notification_id, state, message_id=None, fingerprint=None, delivered=False,
+                            said=None, channel=None):
         """``delivered``: this call records a completed Telegram send, or a confirmed edit that
         added something the owner can answer, so its time becomes ``sent_at`` (#188).
+
+        ``said`` / ``channel`` (#1853): with ``delivered``, the text the send delivered and the
+        surface's conversation channel; it becomes one assistant transcript row in the same
+        transaction (``QuickStore.record_delivered_notice``), so the next turn reads what the owner read.
 
         Every other call - a memory notice kept ``sent`` after a partial decision, withdrawal,
         a refused edit or one that only removed items - leaves ``sent_at`` as it was.
@@ -268,6 +273,8 @@ class TelegramStore:
             if delivered:
                 # #188: recorded once the send returned; an owner act dated before it never answers it.
                 db.execute('UPDATE telegram_notifications SET sent_at=? WHERE id=?',(time.time(),notification_id))
+                if said is not None:
+                    store.record_delivered_notice(db,notification_id,said,channel)
 
     # -- statements the Telegram surface runs, some inside its own transaction (``db``) --
 

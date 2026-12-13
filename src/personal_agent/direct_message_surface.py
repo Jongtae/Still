@@ -718,7 +718,7 @@ class DirectMessageSurface(ConversationSurface):
                 memory_prompt = bound.get('memory_prompt')
                 shown = json.dumps(memory_prompt) if kind in MEMORY_PROMPT_KINDS else None
                 if self.NOTICE_CONFIRMED_ON_POST:
-                    self.notice_delivered(notification, post_id, shown, memory_prompt=memory_prompt)
+                    self.notice_delivered(notification, post_id, shown, memory_prompt=memory_prompt, said=text)
                 elif shown is not None:
                     # Still in flight: record what the send showed, settle nothing until it is observed.
                     service.store.update_notification(notification['id'], 'sending', None, shown)
@@ -728,11 +728,12 @@ class DirectMessageSurface(ConversationSurface):
                 service.store.update_notification(notification['id'], 'unknown')
         return True
 
-    def notice_delivered(self, notification, post_id, shown=None, *, memory_prompt=None):
+    def notice_delivered(self, notification, post_id, shown=None, *, memory_prompt=None, said=None):
         """Everything that holds only once the owner was actually sent ``notification``: its state,
         message id and ``sent_at``, and for a watch result what the owner was last told.
 
         ``shown``: the JSON binding a memory notice displayed (None leaves the stored one).
+        ``said`` (#1853): the delivered text, recorded once in this surface's conversation.
         """
         from . import preparations as prep
         from .quickstart_service import MEMORY_PROMPT_KINDS
@@ -746,7 +747,8 @@ class DirectMessageSurface(ConversationSurface):
         else:
             listed = False
         service.store.update_notification(notification['id'], 'memory_listed' if listed else 'sent', post_id,
-                                          shown, delivered=True)
+                                          shown, delivered=True, said=said,
+                                          channel=f"{self.channel_prefix}{notification['generation']}")
         if kind != prep.NOTIFY_KIND:
             return
         # #306 review: as on Telegram (#719), only a confirmed send is what the owner was last

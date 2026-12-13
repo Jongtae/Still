@@ -194,7 +194,8 @@ class WorkFacts:
         service=self.service
         pending=service.pending_candidate_works()
         def view(row):
-            if row.get('role')!='assistant':return row
+            # #1853: a delivered notice is not the Work's answer; the line belongs below the answer only.
+            if row.get('role')!='assistant' or row.get('notice'):return row
             if row.get('content') and pending(row.get('job_id')):return {**row,'content':row['content']+'\n\n'+MEMORY_PENDING_WEB_NOTE}
             return row
         return [view(row) for row in messages]

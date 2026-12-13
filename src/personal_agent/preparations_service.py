@@ -126,6 +126,8 @@ BUNDLE_CHARS = el.BUNDLE_CHARS
 
 #: #1270 review: the states whose row the scheduler still runs (a run's own row is running).
 LIVE_SCHEDULE_STATES=(prep.STATE_RUNNING,prep.STATE_SCHEDULED)
+#: ``_record_line_read``: take the day-rule mark at the moment of recording.
+CURRENT_MARK=object()
 
 class PreparationsService:
     """Preparation operations over one owning service's existing state."""
@@ -1158,6 +1160,11 @@ class PreparationsService:
                 notice = db.execute('SELECT content FROM messages WHERE job_id IN (?,?) ORDER BY id LIMIT 1',
                                     (notification.get('fingerprint'), notification['job_id'])).fetchone()
             return notice['content'] if notice else None
+        if kind == prep.LOSS_CAP_NOTICE_KIND and str(notification.get('fingerprint') or '').startswith('cap:'):
+            # #1849 review: an owner-wide loss-cap notice (no acting row): the notice's own recorded text.
+            with service.store.db() as db:
+                record = db.execute('SELECT content FROM messages WHERE job_id=?', (notification['fingerprint'],)).fetchone()
+            return record['content'] if record else None
         with service.store.db() as db:
             row = db.execute('SELECT * FROM preparations WHERE id=?',
                              (notification['fingerprint'],)).fetchone()
@@ -1836,24 +1843,46 @@ class PreparationsService:
         """
         service=self.service
         now=service.preparations.clock()
-        anchor=service.store.job(anchor_id)
-        with service.store.db() as db:
-            offered = db.execute("SELECT 1 FROM telegram_notifications n JOIN preparations p "
-                                 "ON n.job_id=p.created_from || '/dream:' || p.id "
-                                 "WHERE p.created_from=? AND n.kind='preparation_scheduled' LIMIT 1",
-                                 (anchor_id,)).fetchone()
-        if (not anchor or offered or service.preparations.proposed_from(anchor_id)
-                or service.store.notification_of(anchor_id,'preparation_proposed')
-                or service.store.notification_of(anchor_id,'preparation_scheduled')):
+        dream_anchor=service.store.job(anchor_id)
+
+        def offered(work_id):
+            with service.store.db() as db:
+                told=db.execute("SELECT 1 FROM telegram_notifications n JOIN preparations p "
+                                "ON n.job_id=p.created_from || '/dream:' || p.id "
+                                "WHERE p.created_from=? AND n.kind='preparation_scheduled' LIMIT 1",
+                                (work_id,)).fetchone()
+            return bool(told or service.preparations.proposed_from(work_id)
+                        or service.store.notification_of(work_id,'preparation_proposed')
+                        or service.store.notification_of(work_id,'preparation_scheduled'))
+
+        def source_anchor(item):
+            """#1854: the newest cited Work that is a real Work on a conversation surface, else None."""
+            cited=item.get('source_works')
+            found=[]
+            for work_id in (cited if isinstance(cited,list) else []):
+                job=service.store.job(work_id) if isinstance(work_id,str) else None
+                if job and service.surface_of(job) is not None:found.append(job)
+            return max(found,key=lambda job:(job.get('created') or '',job['id'])) if found else None
+
+        anchors=[source_anchor(item) or dream_anchor for item in items]
+        verdicts={}
+        for job in anchors:
+            if job and job['id'] not in verdicts:
+                verdicts[job['id']]='anchor-offered' if offered(job['id']) else ('no-surface' if service.surface_of(job) is None else None)
+        if not dream_anchor or all(not job or verdicts[job['id']] for job in anchors):
             return [{'reason':'anchor-offered'} for _item in items],0
-        if service.surface_of(anchor) is None:
-            return [{'reason':'no-surface'} for _item in items],0
         outcomes,calls=[],0
-        for item in items:
+        for item,anchor in zip(items,anchors):
+            if not anchor or verdicts[anchor['id']]:
+                outcomes.append({'reason':verdicts[anchor['id']] if anchor else 'anchor-offered'})
+                continue
             args={name:item.get(name) for name in ('kind','goal','due','recurrence','delivery','title','offer')}
             once=args['recurrence']==om.SUGGESTION_ONCE
             if once:args['recurrence']=None
             try:
+                if args['delivery']=='keep':raise prep.PreparationRefusal('invalid_delivery')
+                runs=item.get('runs')
+                if not once and (type(runs) is not int):raise prep.PreparationRefusal('invalid_max_runs')
                 line=item.get('line')
                 if line:
                     brief=service.lines.readable(line)
@@ -1878,10 +1907,10 @@ class PreparationsService:
                 row=service.preparations.create(kind=fields['kind'],goal=goal,due_at=fields['due_at'],timezone=fields['timezone'],
                                              recurrence=fields['recurrence'],
                                              channel=service.preparation_channel(anchor,fields['kind'],args['delivery']),
-                                             created_from=anchor_id,state=prep.STATE_SCHEDULED,accepted_by=prep.ACCEPTED_DREAM,
+                                             created_from=anchor['id'],state=prep.STATE_SCHEDULED,accepted_by=prep.ACCEPTED_DREAM,
                                              delivery_mode=fields['delivery_mode'],title=fields['title'],offer=fields['offer'],
                                              origin=prep.ORIGIN_DREAM,line_id=line or None,
-                                             max_runs=None if once else prep.DREAM_MAX_RUNS)
+                                             max_runs=None if once else max(1,min(runs,prep.DREAM_MAX_RUNS)))
             except prep.PreparationRefusal as exc:
                 outcomes.append({'reason':exc.code})
                 continue
@@ -1889,7 +1918,7 @@ class PreparationsService:
                 outcomes.append({'reason':'active'})
                 continue
             outcomes.append({'preparation_id':row['id'],'kind':row['kind'],'recurrence':row['recurrence']})
-            LOG.info('preparation scheduled by look back id=%s work=%s kind=%s',row['id'],anchor_id,row['kind'])
+            LOG.info('preparation scheduled by look back id=%s work=%s kind=%s',row['id'],anchor['id'],row['kind'])
         return outcomes,calls
 
     def queue_preparation_suggestion(self, job, one_off=False):
@@ -3816,6 +3845,88 @@ class PreparationsService:
             return 'steer' if action in ('revise','stop') else None
         return 'self' if action=='revise' and self.line_run_row(job) else None
 
+    #: #1849: how the judgment reads each cap a continue covers (Still's own words, never the AI's).
+    CAP_NAMES={'loss_cap_day':'the day loss limit','loss_cap_cumulative':'the cumulative loss limit',
+               'loss_unknown':'the loss limit whose loss cannot be measured now'}
+
+    def continue_past_cap(self, job, line_id=None):
+        """#1849 (D11, C17): the owner's own typed words continue past reached loss caps of standing delegations, today only.
+
+        Still writes the whole proposed change (each delegation whose cap refuses now, its account, the cap and its
+        limit, today's settlement day) and the existing explicit line-change judgment reads it against the owner's own
+        message, as terms are confirmed (#1838).  The AI names at most the line whose ledger measures the caps, which
+        only narrows the delegations shown.  A yes records the continue (``PaymentAuthority.continue_caps``): each row
+        lifts exactly one delegation's one cap for its settlement day; no or unavailable refuses.  The delegations,
+        their caps, every root and line stay as they are, and a later settlement day is capped again.
+
+        With one refusing cap, the owner's generic "continue today" covers it.  With several (two delegations, or two
+        caps of one), each ``(delegation, cap)`` pair is judged on its own against the owner's words, its text naming
+        that delegation and account and listing the others; only the pairs the words name or clearly cover are lifted.
+        """
+        from . import owner_roots
+        service=self.service
+        brief=None
+        if line_id:
+            brief=service.lines.current(line_id) if isinstance(line_id,str) else None
+            if brief is None:raise el.LineRefusal('line_not_found')
+        authority=service.payment_authority
+        with service.store.db() as db:
+            # #1849 review: single or per-pair is decided from every refusing pair, never from the AI's line: a
+            # named line only narrows which pairs are candidates, so it cannot turn a generic "continue" into one.
+            caps,day=authority.cap_hold(db)
+            named=[]
+            for delegation,code,limit in caps:
+                account,name=authority.cap_names(delegation,db)
+                named.append(f"{self.CAP_NAMES[code]}"+(f' of {limit:g}' if isinstance(limit,(int,float)) else '')
+                             +f" of the standing delegation {name!r} on the account {account!r}")
+        candidates=[index for index,(delegation,_code,_limit) in enumerate(caps)
+                    if not line_id or delegation['line_id']==line_id]
+        if not candidates:raise el.LineRefusal('cap_not_reached')
+        # #1849: without a measurable settlement day there is no "today" to continue for.
+        if day is None or day=='day:unknown':raise el.LineRefusal('cap_unmeasured')
+        # #1849: the owner's message must be from the settlement day it continues: a call made later (a slow run, the
+        # next day) never continues another day than the one the owner typed in.
+        created=job.get('created')
+        if not isinstance(created,(int,float)) or created<float(day.split(':',1)[1]):
+            raise el.LineRefusal('cap_day_passed')
+        words=service.owner_request_words(job)
+        if not words:raise el.LineRefusal('cap_owner_only')
+        rules=self.line_owner_rules(brief) if brief else msg('lines.no_rules')
+        conversation=service.preparation_conversation(job)
+
+        def judged(change):
+            verdict=service.decision_judge.explicit_line_change_request(words,change,rules,conversation,work_id=job['id'])
+            return verdict is not None and verdict.outcome==JUDGMENT_YES
+        tail=('for today\'s settlement day only: new orders and changes through that account may be sent again today. '
+              'The limit and the delegation stay unchanged, and the limit applies again from the next settlement day.')
+        if len(caps)==1:
+            # One refusing cap: the owner's generic "continue today" can only mean it.
+            chosen=[(caps[0][0]['id'],caps[0][1])] if judged(f'continue past {named[0]}, {tail}') else []
+        else:
+            # #1849 review: several delegations' (or caps') limits refuse now.  Each is judged on its own, naming the
+            # others, and only a pair the owner's words name or clearly cover is lifted: one generic "continue"
+            # never lifts every account at once.
+            chosen=[]
+            for index in candidates:
+                delegation,code,_limit=caps[index]
+                others='; '.join(text for other,text in enumerate(named) if other!=index)
+                change=(f'continue past {named[index]} only, {tail} Other limits also refuse now ({others}); they are '
+                        'separate decisions. Answer yes only if the owner\'s words name this delegation, its account or '
+                        'this limit, answer a notice in the conversation about this limit alone, or clearly cover every '
+                        'limit listed; generic words that do not say which limit are not enough.')
+                if judged(change):chosen.append((delegation['id'],code))
+        if not chosen:raise el.LineRefusal('cap_owner_only')
+        continued=authority.continue_caps(chosen,via=owner_roots.VIA_TYPED,source=job['id'],notice_at=created)
+        if not continued:raise el.LineRefusal('cap_not_reached')
+        lines=[]
+        with service.store.db() as db:
+            for root_id in dict.fromkeys(root for root,_code in continued):
+                account,name=authority.cap_names(owner_roots.get(db,root_id),db)
+                codes=[code for root,code in continued if root==root_id]
+                lines.append(msg('owner_roots.cap_continued',account=account,delegation=name,
+                                 caps=', '.join(msg('owner_roots.cap_which_'+code) for code in codes)))
+        return {'continued':[{'delegation':root,'cap':code} for root,code in continued],'next_step':' '.join(lines)}
+
     def line_handler(self, job):
         """The ``entrusted_line`` handler bound to one Work (#798).
 
@@ -3839,8 +3950,10 @@ class PreparationsService:
                     raise el.LineRefusal('line_invalid_rule_scope',fields=('rule_scope','action'))
                 if action=='list':return self.lines_listing()
                 if action=='read':
+                    # The mark is taken before the brief text is built (Codex P1 on #1823).
+                    mark=service.lines.day_rule_mark(args['line']) if isinstance(args.get('line'),str) and args['line'] else None
                     result=self.line_read(args.get('line'))
-                    self._record_line_read(job['id'],result,held=True)
+                    self._record_line_read(job['id'],result,held=True,day_rule=mark)
                     return result
                 if action in ('decide','settle','learn','read_back'):
                     line=args.get('line')
@@ -3863,6 +3976,11 @@ class PreparationsService:
                     # #1830: only the owner's own typed message sets a line's pace; no run, continuation or replay does.
                     if not service.owner_typed_work(job):raise refused('unattended_run')
                     return self._line_pace(job,args)
+                if action=='continue_past_cap':
+                    # #1849 (D11, C17): only the owner's own typed message continues past a delegation's reached loss
+                    # cap; no run, continuation, replay or the AI on its own does.
+                    if not service.owner_typed_work(job):raise el.LineRefusal('cap_owner_only')
+                    return self.continue_past_cap(job,args.get('line'))
                 # #1838: terms are drafted by the owner's AI or the line's own run, confirmed only by the owner.
                 if action in ('draft_terms','confirm_terms','continue_terms'):
                     return self.terms_service.handle(job,action,args)
@@ -4045,8 +4163,20 @@ class PreparationsService:
         source=service.owner_steer_words(job)[-1][0] if authority=='steer' else job['id']
         rule_entry={'text':rule,'from':source,'at':now}
         if scope=='today':
+            # A today-only rule changes what the line may do now, exactly as a standing rule does: a check's
+            # planned calls made under the earlier rules are withdrawn with it, so no order planned before the
+            # owner's new limit or condition is sent after it (one transaction, as for a standing change).
+            added={}
+            def withdraw(db):
+                checks.clear_line_plans(service.store,db,line_id)
+                # The mark as of this write, whose result lists every day rule up to it.
+                added['mark']=service.lines.day_rule_mark(line_id,db=db)
             brief,today_rules=service.lines.add_day_rule(line_id,job['id'],expected,day,
-                                                         [{'text':text,'from':source,'at':now} for text in today_rules])
+                                                         [{'text':text,'from':source,'at':now} for text in today_rules],
+                                                         on_added=withdraw)
+            if 'mark' in added and authority!='owner' and (self.line_version_read(job['id']) or (None,))[0]==line_id:
+                # As for a standing change: the run's own write is not a change made during it (``line_note``).
+                self._record_line_read(job['id'],brief,day_rule=added['mark'])
             return {**el.public_brief(brief,day=day),'today_rules':today_rules,'day':day,'restated':False,'money_rules':money,
                     'next_step':msg('lines.today_rule_saved',date=day)}
         def update(brief):
@@ -4088,7 +4218,9 @@ class PreparationsService:
         changed=after['version']!=before['version']
         if authority!='owner' and changed and (self.line_version_read(job['id']) or (None,))[0]==line_id:
             # The run's own write is not a change made during the run for its next step (``line_note``).
-            self._record_line_read(job['id'],after)
+            # Its result shows no day rules, so the day-rule mark stays the one the run had seen (Codex P1 on #1823).
+            seen=(self._line_read(job['id']) or {}).get('day_rule')
+            self._record_line_read(job['id'],after,day_rule=seen if isinstance(seen,int) else None)
         # #1227: any change to the rules is told (a dropped rule too), once per owner Work.
         restated=changed and [item['text'] for item in before['rules']]!=[item['text'] for item in after['rules']]
         untold=self.line_rule_notice(job,line_id,after['version']) if restated else ''
@@ -4411,7 +4543,8 @@ class PreparationsService:
     def record_line_judgment_reads(self, work_id, text):
         """Record only briefs retained in the bounded block, after its call went out."""
         for brief in json.loads(text or '{}').get('lines',[]):
-            self._record_line_read(work_id,brief,once=True)
+            # The block was built earlier with no mark: any day rule counts as unread (Codex P1 on #1823).
+            self._record_line_read(work_id,brief,once=True,day_rule=None)
 
     def record_plan_line_reads(self, work_id, rows, request):
         """A prepared history is not a read until a worker receives that exact block."""
@@ -4423,7 +4556,15 @@ class PreparationsService:
         except Exception as exc:  # noqa: BLE001 - the audit record must not fail or mask the run's own outcome
             LOG.warning('line read record failed work=%s kind=%s',work_id,type(exc).__name__)
 
-    def _record_line_read(self, work_id, brief, *, once=False, held=False):
+    def _record_line_read(self, work_id, brief, *, once=False, held=False, day_rule=CURRENT_MARK):
+        """Record that ``work_id`` was given ``brief``.
+
+        ``day_rule`` is the day-rule mark (``EntrustedLines.day_rule_mark``) taken no later than the day rules in
+        the text the Work was given; ``line_note`` compares it, since a day rule writes no version.  The default
+        takes it now, which is right only when the text is built after this call; a caller whose text was
+        built earlier passes the mark it took before building it, or None when it has none (then any day rule
+        counts as unread, so the next step is told the current brief: an extra note, never a missed rule).
+        """
         with self.service.store.db() as db:
             db.execute('BEGIN IMMEDIATE')
             self.service.store.require_read_checkpoint_writer(db)
@@ -4431,9 +4572,12 @@ class PreparationsService:
                     "SELECT 1 FROM tool_events WHERE job_id=? AND tool=? AND "
                     "COALESCE(json_extract(detail,'$.evidence.line_id'),json_extract(detail,'$.line_id'))=? LIMIT 1",
                     (work_id,el.READ_EVENT,brief['line_id'])).fetchone():return
+            mark=self.service.lines.day_rule_mark(brief['line_id'],db=db) if day_rule is CURRENT_MARK else day_rule
             db.execute('INSERT INTO tool_events(job_id,tool,status,detail,created) VALUES (?,?,?,?,?)',
                        # #802: as Evidence, so the information-use audit lists the line the run was given.
-                       (work_id,el.READ_EVENT,'succeeded',json.dumps({'evidence':{'line_id':brief['line_id'],'version':brief['version'],**({'held':True} if held else {})}}),
+                       (work_id,el.READ_EVENT,'succeeded',json.dumps({'evidence':{'line_id':brief['line_id'],'version':brief['version'],
+                                                                                 **({'day_rule':mark} if isinstance(mark,int) and mark else {}),
+                                                                                 **({'held':True} if held else {})}}),
                         self.service.preparations.clock()))
 
     def held_line(self, work_id):
@@ -4452,28 +4596,38 @@ class PreparationsService:
                 if brief and brief['state']==el.STATE_ACTIVE:return read['line_id']
         return None
 
-    def line_version_read(self, work_id):
-        """The newest brief version this Work recorded reading, as ``(line_id, version)``, or None."""
+    def _line_read(self, work_id):
+        """The newest line read this Work recorded, as its Evidence fields, or None."""
         with self.service.store.db() as db:
             row=db.execute('SELECT detail FROM tool_events WHERE job_id=? AND tool=? ORDER BY id DESC LIMIT 1',
                            (work_id,el.READ_EVENT)).fetchone()
         if row is None:return None
         detail=json.loads(row['detail'])
         # A read recorded before #802 kept its fields at the top level.
-        read=detail.get('evidence') if isinstance(detail.get('evidence'),dict) else detail
-        return read.get('line_id'),read.get('version')
+        return detail.get('evidence') if isinstance(detail.get('evidence'),dict) else detail
+
+    def line_version_read(self, work_id):
+        """The newest brief version this Work recorded reading, as ``(line_id, version)``, or None."""
+        read=self._line_read(work_id)
+        return (read.get('line_id'),read.get('version')) if read is not None else None
 
     def line_note(self, job):
         """A changed brief for a running line's next step, once per change, or None.
 
+        A change is a new brief version or a day rule recorded after the read: a today-only rule (a limit
+        or condition for today) writes no version, and a run in flight must still act under it.
         A stop needs no note: the run's own stop check ends it (``run_refusal``).
         """
         service=self.service
         try:
-            read=self.line_version_read(job['id'])
-            if not read:return None
-            brief=service.lines.current(read[0])
-            if brief is None or brief['state']!=el.STATE_ACTIVE or brief['version']==read[1]:return None
+            read=self._line_read(job['id'])
+            if not read or not read.get('line_id'):return None
+            brief=service.lines.current(read['line_id'])
+            if brief is None or brief['state']!=el.STATE_ACTIVE:return None
+            # A read without a mark saw no day rule (none existed, or it was recorded before the mark).
+            day_rule=read.get('day_rule') if isinstance(read.get('day_rule'),int) else 0
+            if brief['version']==read.get('version') and service.lines.day_rule_mark(brief['line_id'])<=day_rule:
+                return None
             self._record_line_read(job['id'],brief)
             return msg('lines.changed_during_run')+'\n'+self.current_line_text(brief)
         except Exception:

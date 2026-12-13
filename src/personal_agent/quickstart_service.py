@@ -32,7 +32,7 @@ from .agent_runtime import (Capabilities, ToolError, not_run, cut_to_fit, run_ag
                             backfill_work_sources, recorded_private_sources, NOTES_SUMMARY_COMMANDS, WORK_SOURCES_BACKFILL_KEY, WORK_SOURCES_BACKFILL_VERSION,
                             progress_step, OWNER_LOCAL_ACTIONS, CONNECTOR_APPROVAL_NOTE)
 from .plugins import PluginRegistry
-from .quickstart_store import INTERIM_PROJECTIONS, PREVIEW_PROJECTION, UPDATE_PROJECTION, QuickStore, copy_read_checkpoint_context, owner_words_work
+from .quickstart_store import NON_REPLY_PROJECTIONS, PREVIEW_PROJECTION, UPDATE_PROJECTION, QuickStore, copy_read_checkpoint_context, owner_words_work
 from .providers import NOT_REPORTED, ModelAdapter, ProviderError, request_json, validate_model
 from .decision import DEFAULT_DECISION_PROVIDER, OUTCOME_DECIDED, RoutedDecisionEngine
 from .decision_routes import ROUTE_NAMES, DecisionRoutes
@@ -4578,9 +4578,10 @@ class AgentService:
         """
         with self.store.db() as db:
             # #407: a plan preview or an interim message is not an answer; the Work has not spoken until it replies.
+            # #1853: nor a notice a surface delivered about it.
             return db.execute("SELECT 1 FROM messages WHERE job_id=? AND role='assistant' "
-                              "AND COALESCE(delivery_projection,'') NOT IN (?,?) LIMIT 1",
-                              (job_id,*INTERIM_PROJECTIONS)).fetchone() is not None
+                              f"AND COALESCE(delivery_projection,'') NOT IN ({','.join('?' * len(NON_REPLY_PROJECTIONS))}) LIMIT 1",
+                              (job_id,*NON_REPLY_PROJECTIONS)).fetchone() is not None
 
     def supersede_pending_handoffs(self, except_work_id=None, owner_id=None):
         """Drop this owner's pending resume paths because the owner corrected course."""
@@ -5478,10 +5479,10 @@ class AgentService:
             return self.preparations.wait_refusal(db,job['id'],stamp,self_set_write=True) is None
 
     def self_set_write(self, job, binding, connection, operation, target, names=(), *, effect=None, description=None, request=True, values=None,
-                       note='', require_note=False, link=False, form_method=''):
+                       note='', require_note=False, link=False, form_method='', href='', caps_only=False):
         from .self_set_writes import authorize
         return authorize(self,job,binding,connection,operation,target,names,effect=effect,description=description,request=request,values=values,
-                         note=note,require_note=require_note,link=link,form_method=form_method)
+                         note=note,require_note=require_note,link=link,form_method=form_method,href=href,caps_only=caps_only)
 
     def self_set_write_check(self, job, ticket, *, db=None):
         from .self_set_writes import recheck
@@ -5585,8 +5586,10 @@ class AgentService:
         return self.payment_authority._payment_root(job, binding, refusal, capability=capability, amount=amount, db=db)
 
     def _authorize_payment_autonomy(self, job, binding, description, *, ticket=None, dispatch=False, db=None,
-                                    status_notice=True, capability=None, amount=None):
-        return self.payment_authority._authorize_payment_autonomy(job, binding, description, ticket=ticket, dispatch=dispatch, db=db, status_notice=status_notice, capability=capability, amount=amount)
+                                    status_notice=True, capability=None, amount=None, also=()):
+        return self.payment_authority._authorize_payment_autonomy(
+            job, binding, description, ticket=ticket, dispatch=dispatch, db=db, status_notice=status_notice,
+            capability=capability, amount=amount, also=also)
 
     #: #782: config key of a Work's one payment-mode status notice: its transcript row and the
     #: surface message showing it (``deliver_status_notice``).
@@ -5629,6 +5632,11 @@ class AgentService:
         class Approvals:
             def exact_step_ready(self,binding):return service._exact_effect_step_ready(job,binding)
             def self_set_writes_required(self):return service.self_set_run(job)
+            # Hold non-GET submits while a delegation can trip so even a timer between steps reaches the gate.
+            def submits_held(self):
+                return service.self_set_run(job) or service.payment_authority.has_capped_delegation(job)
+            def payment_posts_held(self,origins):
+                return service.payment_authority.has_capped_delegation(job,origins)
             def self_set_write(self,binding,connection,operation,target,names=(),**kwargs):
                 return service.self_set_write(job,binding,connection,operation,target,names,**kwargs)
             def self_set_write_check(self,ticket):return service.self_set_write_check(job,ticket)
@@ -5640,8 +5648,18 @@ class AgentService:
             def self_set_write_release(self,ticket):return service.self_set_write_release(job,ticket)
             def self_set_write_finished(self,ticket,**kwargs):return service.self_set_write_finished(job,ticket,**kwargs)
             def consume(self,binding):return service._consume_browser_step(job,binding)
-            def payment_autonomy(self,binding,description,*,capability=None,amount=None,**kwargs):
-                authorization=service._authorize_payment_autonomy(job,binding,description,capability=capability,amount=amount,**kwargs)
+            def payment_autonomy(self,binding,description,*,capability=None,amount=None,also=(),**kwargs):
+                authority=service.payment_authority
+                also=tuple(other for other in dict.fromkeys(also) if other!=capability)
+                if also and not kwargs.get('dispatch'):
+                    unattended=binding is not None and service.unattended_work(job)
+                    code=authority.caps_blocking_payment(job,also,latch=unattended)
+                    if unattended:
+                        authority.flush_cap_trips()
+                        if code:raise not_run(ToolError(authority.refusal_text(code),'unattended_run'))
+                    if code:return None
+                authorization=service._authorize_payment_autonomy(job,binding,description,capability=capability,
+                                                                  amount=amount,also=also,**kwargs)
                 if binding is not None and not authorization and not kwargs.get('dispatch'):
                     refusal=service.scheduled_payment_refusal(job,binding,capability=capability,amount=amount)
                     if refusal:raise not_run(ToolError(refusal,'unattended_run'))
@@ -5652,6 +5670,14 @@ class AgentService:
             # #1793: the authority an effect acts under, recorded on its claim and checked for a linked compensation.
             def effect_root(self,binding,**kwargs):return service.payment_authority.effect_root(job,binding,**kwargs)
             def flush_cap_trips(self):return service.payment_authority.flush_cap_trips()  # #1832
+            # #1849 review: the cap named on an exact-approval card.
+            def cap_text(self,capability):return service.payment_authority.cap_hold_text(job,capability)
+            def account_cap_refusal(self,capability,db,request=None):
+                # #1849 (D11): a reached loss cap on the account pauses every state change sent through it.  The
+                # acting run's row is resolved there, so its channel is told with the Continue button.
+                authority=service.payment_authority
+                code=authority.account_caps_refusal(job,capability,db)
+                return authority.refusal_text(code) if code else None
             def payment_autonomy_release(self,authorization):return service._release_payment_autonomy(job,authorization)
             def api_effect_current(self):return not service.work_stopped(job['id'])
             # #709: a login page during this Work asks the owner in-flow.
@@ -6371,6 +6397,9 @@ class AgentService:
                         return refused(self.scheduled_payment_refusal(job,binding,**payment_scope) or UNATTENDED_APPROVAL_TEXT)
                     if not note:return refused(note_required)
                     approval_label=f'{note}\n\n{APPROVAL_EXACT_LABEL} {label}'
+                    # #1849 review: while a loss cap holds on the connection's account, the card names it.
+                    held=self.payment_authority.cap_hold_text(job,payment_scope['capability'])
+                    if held:approval_label+=f'\n\n{held}'
                     if len(approval_label)>8000 or self._redact_known_secrets(approval_label)!=approval_label:
                         return {'behavior':'deny','message':'실행 내용을 비밀값 없이 온전히 확인할 수 없어 승인을 요청하지 않았습니다.'}
                     self._request_browser_step(job,binding,approval_label)
@@ -6398,12 +6427,24 @@ class AgentService:
                 db.execute('BEGIN IMMEDIATE')
                 self.store.require_read_checkpoint_writer(db)
                 allow=allow and self._connector_authority_current(job,target,binding,effect,operation)
+                if allow and not (effect=='payment' and not autonomy or exact_write):
+                    # #1849 (D11): a loss cap on the connection's account, judged in the dispatch's own transaction
+                    # (a ledger read since the write gate may have reached it).  The owner's exact per-action approval,
+                    # consumed above, passes; the owner's own typed Work is not held (``account_caps_refusal``).
+                    cap=self.payment_authority.account_caps_refusal(job,payment_scope['capability'],db)
+                    if cap:
+                        allow=False
+                        detail['evidence']['cap']=cap
                 if allow and autonomy:
                     try:allow=bool(self._authorize_payment_autonomy(job,binding,label,ticket=autonomy,dispatch=True,db=db,**payment_scope))
                     except ToolError:allow=False
                 if not allow:detail['evidence'].update(decision='deny',effect='none',refused=effect)
                 db.execute('UPDATE tool_events SET status=?,detail=? WHERE id=?',
                            ('allowed' if allow else 'denied',json.dumps(detail,ensure_ascii=False),event_id))
+            self.payment_authority.flush_cap_trips()  # #1849: a cap reached at the dispatch is latched and told
+            if detail['evidence'].get('cap'):
+                self.self_set_write_release(job,write_ticket)
+                return {'behavior':'deny','message':self.payment_authority.refusal_text(detail['evidence']['cap'])}
         else:
             # Permission is not an effect: only the worker stream proves a call.
             with self.store.db() as db:
@@ -6433,6 +6474,8 @@ class AgentService:
                     detail['evidence'].update(decision='deny',effect='none',refused=effect)
                     db.execute('UPDATE tool_events SET status=?,detail=? WHERE id=?',
                                ('denied',json.dumps(detail,ensure_ascii=False),event_id))
+            # #1849 review: a cap the recheck reached in that transaction is latched and told now, not on another path.
+            self.payment_authority.flush_cap_trips()
         if not allow:self.self_set_write_release(job,write_ticket)
         if allow:
             if effect=='read':

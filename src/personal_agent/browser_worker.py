@@ -437,8 +437,10 @@ const keeps = (entry, form) => { const now = approvedState(form);
 // or after the first submit of one of them that goes ahead (``spent``).
 const allowFor = (forms, until) => ({forms: forms.map((form) => ({record: formRecord(form), state: approvedState(form)})),
   until, spent: false});
-const allows = (g, form) => { const a = g.allow; if (!a || a.spent || Date.now() > a.until) return null;
+const allows = (g, form, destination = formRecord(form)) => { const a = g.allow; if (!a || a.spent || Date.now() > a.until) return null;
   if (a.nonPayment && holdsPayment(form)) return null;
+  if (a.paymentScope && ((a.paymentScope.hold_posts && destination.method !== 'get') ||
+      !a.paymentScope.origins.includes(new URL(destination.action).origin))) return null;
   const record = formRecord(form);
   return a.forms.some((entry) => sameForm(entry.record, record) && keeps(entry, form)) ? a : null; };
 // A submit the guard let through (``payment``: of a payment form, by an allowance):
@@ -453,7 +455,7 @@ const effective = (form, submitter) => { const record = formRecord(form);
 // A held submit is recorded where it would go (the submitter's overrides included).
 const hold = (g, form, submitter, kind) => {
   const record = {...effective(form, submitter), id: Math.random().toString(36).slice(2) + Date.now().toString(36),
-    page: cut(location.href, 2000), state: formState(form, submitter), payment: holdsPayment(form),
+    page: cut(location.href, 2000), state: formState(form, submitter), basis: formState(form, null), payment: holdsPayment(form),
     fieldNames: formFields(form).map((field) => String(attr(field, 'name') || ''))};
   g.held = {id: record.id, form: new WeakRef(form), submitter: submitter ? new WeakRef(submitter) : null, kind,
     payment: record.payment, state: record.state, record: {dom: record.dom, method: record.method, action: record.action}};
@@ -466,10 +468,11 @@ const armSubmitGuard = () => { const s = state(); if (s.submitListening) return;
     if (!(form instanceof HTMLFormElement)) return;
     try {
       const submitter = event.submitter || null;
-      if (!holdsPayment(form) && !(g.selfSetWrites && effective(form, submitter).method !== 'get')) { vet(g, effective(form, submitter), false); return; }
-      const allowance = allows(g, form);
+      const destination = effective(form, submitter);
+      if (!holdsPayment(form) && !(g.selfSetWrites && destination.method !== 'get')) { vet(g, destination, false); return; }
+      const allowance = allows(g, form, destination);
       if (allowance) {
-        const entry = vet(g, effective(form, submitter));
+        const entry = vet(g, destination);
         // Spent once the submit goes ahead: at once for ``form.submit()``, after the
         // event for a ``submit`` event no page handler prevented.  A prevented one
         // vouches for no navigation either (#758 item 10).
@@ -530,7 +533,8 @@ Array.from(document.querySelectorAll(SELECTOR)).forEach((el, index) => {
 });
 return JSON.stringify({url: cut(location.href, 4000), title: cut(document.title, 400),
   text: cut(document.body ? document.body.innerText : '', 20000), elements: elements.slice(0, 300),
-  forms: Array.from(forms.entries()).map(([form, id]) => ({id, text: cut(textOf.call(form) || '', 6000), ...formRecord(form)})),
+  forms: Array.from(forms.entries()).map(([form, id]) => ({id, text: cut(textOf.call(form) || '', 6000), ...formRecord(form),
+    basis: formState(form, null), payment: holdsPayment(form)})),
   cancelled: takeCancelled()});
 """
 
@@ -598,6 +602,7 @@ if (approved === true) {
       .filter((form) => form instanceof HTMLFormElement);
   }
   s.allow = allowFor(forms, Date.now() + lasts);
+  s.allow.paymentScope = typeof paymentSubmitScope === 'undefined' ? null : paymentSubmitScope;
 }
 const tag = el.tagName.toLowerCase();
 // #12: a text-entry widget (role textbox/searchbox) may become editable only once it
@@ -1954,7 +1959,8 @@ class Worker:
         self.reported = (self.reported + [found['id']])[-64:]
         self.held = found
         self._held_until = time.monotonic() + 600 if found.get('payment') is False else float('inf')
-        return {key: found[key] for key in ('dom', 'method', 'action', 'page', 'state', 'payment', 'fieldNames') if key in found}
+        return {key: found[key] for key in ('dom', 'method', 'action', 'page', 'state', 'basis', 'payment', 'fieldNames')
+                if key in found}
 
     def check_form_navigation(self, url, method, then, into_frame=False):
         """A form-submission navigation from or into the main frame while the guard is armed (#700).
@@ -2323,6 +2329,11 @@ class Worker:
                 return
             if error or not isinstance(value, dict):
                 return then(None, error or 'script_failed')
+            # #1849 review: each form's state (``formState`` with no submitter) leaves the worker only as its digest,
+            # comparable with a held submit's ``basis``.
+            for form in value.get('forms') or []:
+                if isinstance(form, dict) and 'basis' in form:
+                    form['basis'] = form_basis(form.get('basis'))
             # A payment-form submit cancelled since the last report (#698).
             cancelled = self.take_cancelled(value.pop('cancelled', None))
             if cancelled is not None:
@@ -2556,7 +2567,8 @@ class Worker:
                 return self.finish_input(ident, error=value['error'], cover=value.get('cover'))
             then(value, nonce, expect, tokens)
         self.run(LOCATE_SCRIPT, {'index': index, 'expect': expect, 'tokens': tokens, 'nonce': nonce,
-                                 'approved': approved, 'lasts': int(lasts * 1000)}, located)
+                                 'approved': approved, 'paymentSubmitScope': command.get('payment_submit_scope'),
+                                 'lasts': int(lasts * 1000)}, located)
 
     def op_click(self, ident, command, timeout):
         self.deadline(ident, timeout, on_timeout=self.end_step, observed=self.step_posted_field)
@@ -3372,20 +3384,30 @@ def _press_record(value):
         return None
 
 
+def form_basis(text):
+    """#1849 review: the digest of a form's state with no submitter (``formState(form, null)``).
+
+    A snapshot's form and a held submit carry it, so the session can tell whether the submit the worker held is the
+    form, in the state, of the press the owner approved; the values themselves stop inside the worker.
+    """
+    return hashlib.sha256(str(text or '').encode('utf-8', 'replace')).hexdigest()
+
+
 def _form_record(value):
     """A cancelled submit's form, from page data, or None.
 
-    ``{id, dom, method, action, page, state}`` of bounded plain values.
+    ``{id, dom, method, action, page, state, basis}`` of bounded plain values (``basis``: ``form_basis``).
     ``state`` is the SHA-256 of what the submit would have sent (#700); the
     field values themselves stop here, inside the worker.
     """
     try:
         get = value.get if isinstance(value, dict) else value.objectForKey_
         dom, method, action, ident = get('dom'), get('method'), get('action'), get('id')
-        page, state = get('page'), get('state')
+        page, state, basis = get('page'), get('state'), get('basis')
         return {'id': str(ident or '')[:64] or uuid.uuid4().hex, 'dom': int(dom) if dom is not None else -1,
                 'method': str(method or '')[:16], 'action': str(action or '')[:2000], 'page': str(page or '')[:2000],
                 'state': hashlib.sha256(str(state or '').encode('utf-8', 'replace')).hexdigest(),
+                **({'basis': form_basis(basis)} if basis is not None else {}),
                 **({'payment': get('payment'), 'fieldNames': [str(name)[:200] for name in (get('fieldNames') or [])[:100]]}
                    if isinstance(get('payment'),bool) else {})}
     except Exception:

@@ -190,6 +190,10 @@ PREVIEW_PROJECTION = 'preview'
 UPDATE_PROJECTION = 'update'
 #: Rows a Work showed the owner before its reply; none of them is the reply.
 INTERIM_PROJECTIONS = (PREVIEW_PROJECTION, UPDATE_PROJECTION)
+#: #1853: the transcript row of a notice a surface delivered to the owner (``messages.notification_id``).
+NOTICE_PROJECTION = 'notice'
+#: Rows a Work's transcript holds that are not its reply.
+NON_REPLY_PROJECTIONS = (*INTERIM_PROJECTIONS, NOTICE_PROJECTION)
 
 
 class QuickStore:
@@ -389,6 +393,10 @@ class QuickStore:
             # index that check scanned every message per part and held the store for seconds on every tick.
             db.execute('CREATE INDEX IF NOT EXISTS messages_job ON messages(job_id)')
             if 'delivery_projection' not in columns: db.execute('ALTER TABLE messages ADD COLUMN delivery_projection TEXT')
+            # #1853: a delivered notice's row names its notification, so a resend or retry records it once.
+            if 'notification_id' not in columns: db.execute('ALTER TABLE messages ADD COLUMN notification_id TEXT')
+            db.execute('CREATE UNIQUE INDEX IF NOT EXISTS messages_notification ON messages(notification_id) '
+                       'WHERE notification_id IS NOT NULL')
             columns={row['name'] for row in db.execute('PRAGMA table_info(jobs)')}
             if 'workspace_id' not in columns: db.execute('ALTER TABLE jobs ADD COLUMN workspace_id TEXT')
             if 'relation_kind' not in columns: db.execute('ALTER TABLE jobs ADD COLUMN relation_kind TEXT')
@@ -1205,9 +1213,12 @@ class QuickStore:
     #: every reader can qualify unverified text (#494).  Read-time only: the
     #: stored message text and schema are unchanged.
     TRANSCRIPT_COLUMNS=('m.id,m.role,m.content,m.channel,m.created,m.workspace_id,m.job_id,j.request_key,'
-                        'j.status AS work_outcome,j.error AS work_error,'
+                        # #1853: a delivered notice is Still's own text, not its Work's claim or reply.
+                        f"CASE WHEN m.delivery_projection='{NOTICE_PROJECTION}' THEN NULL ELSE j.status END AS work_outcome,"
+                        f"CASE WHEN m.delivery_projection='{NOTICE_PROJECTION}' THEN NULL ELSE j.error END AS work_error,"
                         # #997: whether the reply reached the owner's Telegram (what they saw).
-                        'j.delivery AS work_delivery,'
+                        f"CASE WHEN m.delivery_projection='{NOTICE_PROJECTION}' THEN NULL ELSE j.delivery END AS work_delivery,"
+                        f"(COALESCE(m.delivery_projection,'')='{NOTICE_PROJECTION}') AS notice,"
                         # #626: the owner turn's source time, if known.
                         "CASE WHEN m.role='user' THEN j.source_at END AS source_at,"
                         "CASE WHEN m.role='user' THEN j.source_edited_at END AS source_edited_at,"
@@ -1259,10 +1270,42 @@ class QuickStore:
     def last_reply(self, job_id, *, with_created=False):
         """#367: a Work's last assistant transcript row an AI reader may see (``None`` when absent or forgotten)."""
         with self.db() as db:
-            # #407: a plan preview or an interim message the owner was shown is not the Work's reply.
+            # #407: a plan preview or an interim message the owner was shown is not the Work's reply (#1853: nor a notice).
             return db.execute(f"SELECT content{',created' if with_created else ''} FROM messages WHERE job_id=? AND role='assistant' "
-                              f"AND COALESCE(delivery_projection,'') NOT IN (?,?) AND id NOT IN ({FORGOTTEN_MESSAGE_IDS}) "
-                              "ORDER BY id DESC LIMIT 1",(job_id,*INTERIM_PROJECTIONS)).fetchone()
+                              f"AND COALESCE(delivery_projection,'') NOT IN ({','.join('?' * len(NON_REPLY_PROJECTIONS))}) "
+                              f"AND id NOT IN ({FORGOTTEN_MESSAGE_IDS}) "
+                              "ORDER BY id DESC LIMIT 1",(job_id,*NON_REPLY_PROJECTIONS)).fetchone()
+
+    def record_delivered_notice(self, db, notification_id, text, channel):
+        """#1853: a notice a surface delivered, as one assistant row of that surface's conversation.
+
+        Called in the transaction that marks the send delivered, so only a confirmed send is recorded.
+        The row names its notification, so a resend or retry adds nothing.  A notice that mostly repeats
+        a row its Work (or the notice's own record) already has in the transcript, forgotten or not,
+        adds nothing either.  Stored secrets are redacted as for any transcript row.  Returns the row id
+        or None.
+        """
+        from .current_context import redact_known_secrets
+        said = str(text or '').strip()
+        if not said or not channel:
+            return None
+        notice = db.execute('SELECT job_id,fingerprint FROM telegram_notifications WHERE id=?',
+                            (notification_id,)).fetchone()
+        if notice is None:
+            return None
+        redacted = redact_known_secrets(self, said).strip()
+        owners = [key for key in dict.fromkeys((notice['job_id'], notice['fingerprint'])) if key]
+        for row in db.execute(f"SELECT content FROM messages WHERE role='assistant' "
+                              f"AND job_id IN ({','.join('?' * len(owners))})", owners):
+            kept = str(row['content'] or '').strip()
+            if kept and any(kept in candidate and 2 * len(kept) >= len(candidate) for candidate in (said, redacted)):
+                return None
+        self.require_read_checkpoint_writer(db)
+        cursor = db.execute('INSERT OR IGNORE INTO messages(role,content,channel,created,job_id,delivery_projection,'
+                            'notification_id) VALUES (?,?,?,?,?,?,?)',
+                            ('assistant', redacted, channel, time.time(), notice['job_id'], NOTICE_PROJECTION,
+                             notification_id))
+        return cursor.lastrowid if cursor.rowcount else None
 
     def shown_preview(self, job_id):
         """#407: the plan preview this Work showed the owner before its worker ran ("" when none or forgotten)."""
@@ -2967,8 +3010,10 @@ class QuickStore:
     def next_notification(self, surface='telegram', busy=()):
         return self.telegram.next_notification(surface, busy)
 
-    def update_notification(self, notification_id, state, message_id=None, fingerprint=None, delivered=False):
-        return self.telegram.update_notification(notification_id, state, message_id, fingerprint, delivered=delivered)
+    def update_notification(self, notification_id, state, message_id=None, fingerprint=None, delivered=False,
+                            said=None, channel=None):
+        return self.telegram.update_notification(notification_id, state, message_id, fingerprint, delivered=delivered,
+                                                 said=said, channel=channel)
 
     def record_read_result(self, job_id, *, tool, text, source_kind, epoch=None, call_id=None,
                            tool_event_id=None, now=None, db=None, page_url=None, page_title=None,

@@ -130,6 +130,11 @@ class Base(unittest.TestCase):
         """``args`` carrying the original's own request reference (as a client order reference), in the query."""
         return {**args, 'url': args['url'] + '?client_ref=' + self.evidence(receipt)['request_ref']}
 
+    def keyed_body(self, args, receipt):
+        """``args`` carrying the original's request reference in the body: a query with a digit gives no amount (#1849)."""
+        body = {**json.loads(args['body'] or '{}'), 'client_ref': self.evidence(receipt)['request_ref']}
+        return {**args, 'body': json.dumps(body)}
+
     def view(self, receipt):
         with self.store.db() as db:
             return compensation_view(db, receipt)
@@ -296,14 +301,25 @@ class ADoubleCompensation(Base):
     def test_8_partial_compensations_stop_at_the_originals_amount(self):
         receipt, data = self.place(amount=100)
         for amount in (40, 50):
-            self.api().call(self.keyed(cancel(data['order_id'], receipt, amount=amount), receipt))
+            self.api().call(self.keyed_body(cancel(data['order_id'], receipt, amount=amount), receipt))
             self.settle(self.last(), 'applied')
         self.assertEqual(self.view(receipt)['state'], 'partially-compensated')
         self.assertEqual(self.refused(cancel(data['order_id'], receipt, amount=20)), 'compensation_not_contraction')
-        self.api().call(self.keyed(cancel(data['order_id'], receipt, amount=10), receipt))
+        self.api().call(self.keyed_body(cancel(data['order_id'], receipt, amount=10), receipt))
         self.assertEqual(self.view(receipt)['state'], 'partially-compensated', 'answered, not yet confirmed')
         self.settle(self.last(), 'applied')
         self.assertEqual(self.view(receipt)['state'], 'compensated')
+
+    def test_8_a_query_keyed_partial_unwind_counts_as_the_whole_unwind(self):
+        """#1849: a query with a digit gives no amount, so a partial cancel keyed in the query reads as unwinding the
+        whole original; a second partial cancel of it is refused.  The cost of the digit rule is deliberate: an API
+        that puts ids in the query cannot unwind one original in parts (the contract says so)."""
+        receipt, data = self.place(amount=100)
+        self.api().call(self.keyed(cancel(data['order_id'], receipt, amount=40), receipt))
+        self.settle(self.last(), 'applied')
+        self.assertEqual(self.view(receipt)['state'], 'compensated')
+        self.assertEqual(self.refused(self.keyed(cancel(data['order_id'], receipt, amount=50), receipt)),
+                         'compensation_exists')
 
     def test_16_two_works_cannot_both_compensate_one_original(self):
         receipt, data = self.place()

@@ -904,7 +904,8 @@ class IMessageSurface(DirectMessageSurface):
             db.execute("UPDATE imessage_sends SET state='delivered',settled=? WHERE id=?", (now, send['id']))
             self._set_send_failure(db, False)
         if notice is not None:
-            self.notice_delivered(dict(notice), guid)
+            # #1853: the echo is the text Messages delivered.
+            self.notice_delivered(dict(notice), guid, said=event.get('text'))
         if send['job_id']:
             try:
                 job = store.job(send['job_id'])

@@ -42,12 +42,13 @@ import socket
 import ssl
 import time
 import threading
+import unicodedata
 import urllib.error
 import urllib.request
 from datetime import datetime, timezone
 from collections import OrderedDict
 from decimal import Decimal, InvalidOperation, ROUND_FLOOR
-from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
+from urllib.parse import parse_qsl, unquote_plus, urlencode, urlsplit, urlunsplit
 
 #: Owner config row: ``{name: slot}`` (never the secret).
 SLOTS_KEY = 'api_slots'
@@ -757,7 +758,13 @@ def select(data, path):
 _NUMBER = re.compile(r'^-?\d+(\.\d+)?([eE][-+]?\d+)?$')
 
 
-def order_amount(candidates, method, host, path, body):
+def cap_account_of(slot, check_request=None):
+    """#1849 (D11): the account a request's loss caps are judged on: the one set a code-run request goes through
+    (``check_request[0]``, None when it goes through several: every capped delegation takes it in), else the set."""
+    return check_request[0] if check_request is not None else slot['name']
+
+
+def order_amount(candidates, method, host, path, body, query=''):
     """#1832 (D3 B): the amount one state-changing request carries, computed only from what is sent, or None.
 
     ``candidates`` are the secret sets (or slots) the request may go through.  When one of them has an
@@ -772,15 +779,15 @@ def order_amount(candidates, method, host, path, body):
     candidates = [slot for slot in candidates or () if isinstance(slot, dict)]
     maps = [order for slot in candidates for order in slot.get('order_fields') or ()
             if order.get('method') == method and order.get('host') == host and order.get('path') == path]
+    if maps and (len(maps) != 1 or len(candidates) != 1):
+        return None
+    # #1849: the body is read once, strictly, on both branches (``_order_body``): a repeated key, a key repeated after
+    # case or Unicode folding, or a query key colliding with a body or mapped key gives no amount.
+    body = _order_body(body, query, _mapped_keys(maps[0]) if maps else set())
+    if body is _UNREADABLE:
+        return None
     if not maps:
         return action_amount(body)
-    if len(maps) != 1 or len(candidates) != 1:
-        return None
-    if isinstance(body, (str, bytes)):
-        try:
-            body = json.loads(body)
-        except (ValueError, RecursionError):
-            return None
     if not isinstance(body, dict):
         return None
 
@@ -887,14 +894,111 @@ def _json_list(text, label):
     return value
 
 
-def _unique_keys(pairs):
-    """``json.loads`` hook refusing a repeated key: Python keeps the last one, a provider may keep the first."""
-    result = {}
+def _unique_keys(pairs, *, folded=False):
+    """``json.loads`` hook refusing a repeated key: Python keeps the last one, a provider may keep the first.
+
+    ``folded`` (#1849, the order map's amount): keys equal after Unicode NFKC normalisation and case folding
+    count as repeated too (``qty`` and ``QTY``), since a provider may match keys that way.
+    """
+    result, seen = {}, set()
     for key, value in pairs:
-        if key in result:
+        name = _fold(key) if folded else key
+        if key in result or name in seen:
             raise ValueError('duplicate key')
+        seen.add(name)
         result[key] = value
     return result
+
+
+def _folded_keys(value, depth=0):
+    """Every key of a parsed body at any depth, folded (``_fold``)."""
+    if depth > 64:
+        return set()
+    if isinstance(value, dict):
+        return {_fold(key) for key in value}.union(*(_folded_keys(member, depth + 1) for member in value.values()))
+    if isinstance(value, list):
+        return set().union(*(_folded_keys(member, depth + 1) for member in value))
+    return set()
+
+
+def _mapped_keys(order):
+    """The folded last member names of an order map's price and quantity paths."""
+    names = set()
+    for field in ('price', 'quantity'):
+        try:
+            segments = [segment for segment in parse_path(order[field]) if isinstance(segment, str)]
+        except (ApiError, KeyError, TypeError):
+            continue
+        if segments:
+            names.add(_fold(segments[-1]))
+    return names
+
+
+def _fold(key):
+    if not isinstance(key, str):
+        return key
+    return unicodedata.normalize('NFKC', unicodedata.normalize('NFKC', key).casefold())
+
+
+#: ``_order_body``'s answer for a body (or query) whose amount Still cannot read unambiguously.
+_UNREADABLE = object()
+
+
+def _order_body(body, query, mapped):
+    """#1849: the sent body as the amount is read from it, or ``_UNREADABLE``.
+
+    The body is read with a repeated key refused at any depth, keys that differ only by case or Unicode form counted
+    as repeated (``_unique_folded_keys``): Python keeps the last of two, a provider may act on the first or match keys
+    case-insensitively, so the amount Still checks could differ from the order sent.  A provider may also read an
+    order field from the query: a query key that folds equal to any body key or to a ``mapped`` key, whole or by its
+    first bracket or dot segment (``order[price]``, ``price[]``, ``order.price``), gives no amount either, and so does
+    any query with a digit anywhere, in a key or a value (the query is split on ``&`` and ``;``).  A body that is not JSON (form-encoded, say) is returned as it was sent; it carries no amount.
+    """
+    if isinstance(body, (str, bytes)):
+        try:
+            body = json.loads(body, object_pairs_hook=_unique_folded_keys)
+        except (TypeError, ValueError, RecursionError):
+            return _UNREADABLE
+    elif not _folded_unique(body):
+        return _UNREADABLE
+    if query:
+        from .owner_roots import _carries_number
+        if isinstance(query, bytes):
+            query = query.decode('utf-8', 'replace')
+        # #1849 review: a digit anywhere in the query (a key, a value, a value carrying JSON or a word with a number
+        # in it), as sent or once percent-decoded and NFKC-normalized, may be what the provider acts on: no amount.
+        if any(re.search(r'\d', unicodedata.normalize('NFKC', text))
+               for text in (str(query), unquote_plus(str(query)))):
+            return _UNREADABLE
+        sent = set()
+        # #1849 review: a provider may split the query on ``;`` as well as ``&``; both are read as separators.
+        pairs = [pair for piece in re.split(r'[&;]', str(query)) for pair in parse_qsl(piece, keep_blank_values=True)]
+        for key, value in pairs:
+            # A number sent in the query may be the quantity or price the provider acts on: the order map gives
+            # no amount, and without a map the #1709 rule holds (anything else sent that is a number: no amount).
+            if _carries_number(value):
+                return _UNREADABLE
+            sent.add(_fold(key))
+            sent.add(_fold(re.split(r'[\[.]', key, maxsplit=1)[0]))
+        if sent & (_folded_keys(body) | set(mapped)):
+            return _UNREADABLE
+    return body
+
+
+def _unique_folded_keys(pairs):
+    return _unique_keys(pairs, folded=True)
+
+
+def _folded_unique(value, depth=0):
+    """#1849: an already parsed body has no two keys equal after NFKC and case folding, at any depth."""
+    if depth > 64:
+        return False
+    if isinstance(value, dict):
+        names = [_fold(key) for key in value]
+        return len(set(names)) == len(names) and all(_folded_unique(member, depth + 1) for member in value.values())
+    if isinstance(value, list):
+        return all(_folded_unique(member, depth + 1) for member in value)
+    return True
 
 
 def body_refusal(rules, method, path, query, body):
@@ -1246,7 +1350,7 @@ class ApiRequests:
                            'api_host_not_allowed')
         return parts, named
 
-    def _approve(self, slot, method, url, body, effect, named, path, binding, note='', compensates=None):
+    def _approve(self, slot, method, url, body, effect, named, path, binding, note='', compensates=None, check_request=None):
         """Consume the owner's approval of exactly this call, or request it and refuse."""
         from .browser_session import binding_digest, action_input_safe
         if not action_input_safe(self.store, {'connection': slot['name'], 'url': url, 'body': body or ''}):
@@ -1268,7 +1372,7 @@ class ApiRequests:
             raise ApiError('실행 내용을 비밀값 없이 온전히 확인할 수 없어 승인을 요청하지 않았습니다.',
                            'api_approval_unrepresentable')
         mode = getattr(approvals, 'payment_autonomy', None)
-        scope = {'capability': slot['name'], 'amount': order_amount([slot], method, named, path, body)}
+        scope = {'capability': slot['name'], 'amount': order_amount([slot], method, named, path, body, query)}
         ticket = mode(binding, label, **scope) if callable(mode) else None
         self._payment_ticket = (binding, label, ticket, scope) if ticket else None
         exact = not ticket and approvals is not None and approvals.consume(binding)
@@ -1280,7 +1384,12 @@ class ApiRequests:
             from .code_run import APPROVAL_NOTE_REQUIRED
             raise ApiError(APPROVAL_NOTE_REQUIRED, 'approval_note_required')
         if approvals is not None:
-            approvals.request(binding, label)
+            # #1849 review: while a loss cap holds on the request's account, the card names it: the same account the
+            # gate judges (``cap_account_of``; a request through several sets has none known, so every capped
+            # delegation's cap is named).
+            cap_text = getattr(approvals, 'cap_text', None)
+            held = cap_text(cap_account_of(slot, check_request)) if callable(cap_text) else ''
+            approvals.request(binding, f'{label}\n\n{held}' if held else label)
         raise ApiError(APPROVAL_TEXT, 'approval_required', requires='api-step-approval')
 
     def _attempt_key(self, key, replay_keys):
@@ -1476,6 +1585,21 @@ class ApiRequests:
             # #1274: a line in rehearsal records the change instead of sending it, before any approval is asked.
             if line_rehearsal(db, self.work_id):
                 raise ApiError(msg('lines.rehearsal_not_sent'), EFFECT_REHEARSAL, ran=False)
+            # #1849 (D11): a standing delegation's reached (or unmeasurable) loss cap pauses every state change sent
+            # through its account, mutate and payment alike, whatever Work sends it; the owner's own typed Work
+            # excepted (the hook says).  The account is the one set the request goes through; a request through
+            # several sets has none known, and every capped delegation applies (fail closed).  The owner's exact
+            # per-action approval of this request (``approved_next``: consumed at the dispatch, issued at the
+            # preflight) is the owner's own act and passes; an autonomy ticket never sets it.  An attended Work's
+            # preflight leaves the cap to the approval gate after it, which asks the owner for exactly this request;
+            # the dispatch is judged again either way.
+            account_caps = getattr(self.approvals, 'account_cap_refusal', None)
+            unattended = getattr(self.approvals, 'unattended', None)
+            asks = method is None and callable(unattended) and not unattended()
+            if callable(account_caps) and not approved_next and not asks:
+                reason = account_caps(cap_account_of(slot, check_request), db, request=check_request)
+                if reason:
+                    raise ApiError(reason, 'payment_autonomy_changed', ran=False)
             acting = self._effect_root(db, binding, slot, amount)
             link = self._compensation_check(db, compensation, acting, slot) if compensation is not None else None
             if method is None:
@@ -1986,7 +2110,7 @@ class ApiRequests:
             if redact_credentials(self.store, compensation['reason_ref']) != compensation['reason_ref']:
                 raise ApiError('reason_ref에 인증 정보로 보이는 값이 있어 보내지 않았습니다. 기록 id만 넘기세요.',
                                'api_argument_invalid')
-        amount = order_amount([slot], method, named, path, body) if effect in STATE_CHANGING_EFFECTS else None
+        amount = order_amount([slot], method, named, path, body, query) if effect in STATE_CHANGING_EFFECTS else None
         if compensation is not None:
             compensation.update(effect=effect, host=named, url=url, body=body, amount=amount)
         if effect in STATE_CHANGING_EFFECTS:
