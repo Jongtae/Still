@@ -1426,8 +1426,9 @@ class CodeRunner:
             if not note:
                 return False, APPROVAL_NOTE_REQUIRED
             # #1849 review: while a loss cap holds on the set's account, the card names it.
+            from .api_requests import cap_account_of
             cap_text = getattr(self.approvals, 'cap_text', None)
-            held = cap_text(check_request[0]) if callable(cap_text) else ''
+            held = cap_text(cap_account_of(slot, check_request)) if callable(cap_text) else ''
             try:
                 self.approvals.request(binding, f'{label}\n\n{held}' if held else label)
             except ValueError as exc:

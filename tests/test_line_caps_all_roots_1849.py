@@ -792,13 +792,13 @@ def test_a_number_in_the_query_gives_no_amount(candidates, body, query):
 SITE = 'https://shop.test'
 
 
-def press(c, job, *, judged='irreversible', target=SITE + '/cart', link=False):
+def press(c, job, *, judged='irreversible', target=SITE + '/cart', link=False, href=''):
     """One browser press through the real write gate, with the press-effect judgment answering ``judged``."""
     from personal_agent.browser_session import step_binding
     bound = step_binding(job['id'], 'browser_click', target, 'Place order', argument='')
     with mock.patch.object(c.service.decision_judge, 'connector_effect', return_value=judged) as judge:
         result = c.service.self_set_write(job, bound, None, 'browser_click', target, ('Place order', 'button'),
-                                          note='주문 버튼을 눌러요', link=link)
+                                          note='주문 버튼을 눌러요', link=link, href=href)
     return result, judge
 
 
@@ -823,13 +823,11 @@ def test_a_change_press_on_a_capped_site_is_refused_for_a_line_run_and_its_conti
         assert refused.value.code == 'payment_autonomy_changed'
     # A press judged a read is no change: it proceeds as before.
     assert press(c, run, judged='read')[0] is None
-    # #1849 review: a plain link is followed (navigation only), never pressed: no page handler runs.
+    # #1849: every link press is followed (a GET navigation, no page handler runs), never pressed, whatever its
+    # query, the step's declared effect or the press judgment.
     assert press(c, run, link=True)[0] == FOLLOW_LINK
-    assert press(c, run, link=SITE + '/orders')[0] == FOLLOW_LINK
-    # A link whose address is not a plain page load is judged as any press.
-    with pytest.raises(ToolError):
-        press(c, run, link=SITE + '/orders?qty=100')
-    assert press(c, run, link=SITE + '/orders?view=all', judged='navigate')[0] is None
+    assert press(c, run, link=True, href=SITE + '/orders?qty=100')[0] == FOLLOW_LINK
+    assert press(c, run, href=SITE + '/buy?qty=100', judged='payment')[0] == FOLLOW_LINK
     # An unanswered judgment is a change (fail closed).
     with pytest.raises(ToolError):
         press(c, run, judged=None)
@@ -1053,7 +1051,8 @@ def test_naming_a_line_does_not_turn_a_generic_continue_into_one_for_its_delegat
 
 
 SHOP_PAGES = {
-    '/home': '<title>Shop</title><a href="/orders">Orders</a><a href="/buy?qty=100">Buy now</a>',
+    '/home': ('<title>Shop</title><a href="/orders">Orders</a><a href="/buy?qty=100">Quantity view</a>'
+              '<button>Save settings</button>'),
     '/orders': '<title>Orders</title><p>No open orders.</p>',
     '/buy': '<title>Bought</title>',
 }
@@ -1081,50 +1080,90 @@ def gotos(driver):
 
 
 @pytest.mark.parametrize('narrowed', [True, False])
-def test_a_plain_link_press_at_a_cap_is_followed_never_pressed(case, narrowed):
-    """Finding 2: at a cap a plain link opens its address (no page handler runs); it is never a real click, also
-    in a Work whose presses are not otherwise narrowed (an attended Work the owner did not type)."""
+def test_a_link_press_at_a_cap_is_followed_never_pressed(case, narrowed):
+    """At a cap every link press opens its address (a GET navigation, no page handler runs), its query included and
+    whatever the step declares; it is never a real click, also in a Work whose presses are not otherwise narrowed (an
+    attended Work the owner did not type)."""
     c = case
     line, _capping = capped_site(c, capabilities=[SITE])
     run = run_of(c, command_row(c, line)) if narrowed else attended(c, 'link-press')
     driver, caps = shop_browser(c, run)
-    page = caps.execute('browser_open', {'url': SITE + '/home', 'effect': 'read'})  # a plain page load reads
+    page = caps.execute('browser_open', {'url': SITE + '/home', 'effect': 'read'})
     with mock.patch.object(c.service.decision_judge, 'connector_effect', return_value='irreversible'):
         opened = caps.execute('browser_click', {'target': numbered(page, 'Orders'), 'effect': 'read'})
         assert opened['link_opened'] is True and opened['title'] == 'Orders'
-        assert clicks(driver) == []
-        page = caps.execute('browser_open', {'url': SITE + '/home', 'effect': 'read'})
-        # A link whose address carries a query is judged as any press: a change, refused at the cap (an attended
-        # Work is asked for the owner's exact approval instead).
-        with pytest.raises(ToolError) as refused:
-            caps.execute('browser_click', {'target': numbered(page, 'Buy now'), 'effect': 'navigate'})
-        if narrowed:
-            assert str(refused.value) == msg('owner_roots.refusal_loss_cap_day')
-        else:
-            assert refused.value.code == 'approval_required'
-    assert clicks(driver) == [] and SITE + '/buy?qty=100' not in gotos(driver)
+        for effect in ('navigate', 'mutate'):
+            page = caps.execute('browser_open', {'url': SITE + '/home', 'effect': 'read'})
+            opened = caps.execute('browser_click', {'target': numbered(page, "Quantity view"), 'effect': effect})
+            assert opened['link_opened'] is True and opened['title'] == 'Bought'
+    assert clicks(driver) == [] and gotos(driver).count(SITE + '/buy?qty=100') == 2
 
 
 @pytest.mark.parametrize('url,effect', [(SITE + '/buy?qty=100', 'navigate'), (SITE + '/home', 'mutate')])
-def test_a_navigation_that_is_not_a_plain_page_load_is_refused_on_a_capped_site(case, url, effect):
-    """Finding 2: ``browser_open`` with a query, or declared a change, to a capped origin at a cap is a change."""
+def test_an_open_at_a_cap_is_a_read_and_proceeds_unattended(case, url, effect):
+    """Coordinator decision 2026-12-13: a navigation is a read.  ``browser_open`` on a capped origin at a cap, with a
+    query or declared a change, proceeds in an unattended run; nothing is asked or refused."""
+    c = case
+    line, _capping = capped_site(c, capabilities=[SITE])
+    run = run_of(c, command_row(c, line))
+    assert c.service.unattended_work(run)
+    driver, caps = shop_browser(c, run)
+    caps.execute('browser_open', {'url': url, 'effect': effect})
+    assert gotos(driver) == [url] and c.service._browser_request(run['id']) is None
+
+
+def test_a_non_link_press_on_the_capped_site_is_refused_at_a_cap(case):
+    """A press that is not a link follow stays capped on its page's site."""
     c = case
     line, _capping = capped_site(c, capabilities=[SITE])
     run = run_of(c, command_row(c, line))
     driver, caps = shop_browser(c, run)
-    with pytest.raises(ToolError) as refused:
-        caps.execute('browser_open', {'url': url, 'effect': effect})
+    page = caps.execute('browser_open', {'url': SITE + '/home', 'effect': 'read'})
+    with mock.patch.object(c.service.decision_judge, 'connector_effect', return_value='irreversible'):
+        with pytest.raises(ToolError) as refused:
+            caps.execute('browser_click', {'target': numbered(page, "Save settings"), 'effect': 'mutate'})
     assert str(refused.value) == msg('owner_roots.refusal_loss_cap_day')
-    assert gotos(driver) == []
-    caps.execute('browser_open', {'url': SITE + '/orders', 'effect': 'read'})  # a plain page load still reads
-    assert gotos(driver) == [SITE + '/orders']
+    assert clicks(driver) == []
 
 
-def submit(c, work, page):
+def test_a_nameless_delegations_cap_lets_reads_on_other_sites_proceed(case):
+    """A delegation naming no account caps every account, but opening pages and following links are reads: an
+    unattended run still reads every site, the capped one included."""
+    c = case
+    line, _capping = capped_site(c)
+    run = run_of(c, command_row(c, line))
+    driver, caps = shop_browser(c, run)
+    for url in ('https://elsewhere.test/home?q=positions', SITE + '/orders?view=all'):
+        caps.execute('browser_open', {'url': url, 'effect': 'read'})
+    page = caps.execute('browser_open', {'url': 'https://elsewhere.test/home', 'effect': 'navigate'})
+    with mock.patch.object(c.service.decision_judge, 'connector_effect', return_value='irreversible'):
+        opened = caps.execute('browser_click', {'target': numbered(page, 'Orders'), 'effect': 'read'})
+    assert opened['link_opened'] is True and clicks(driver) == []
+    assert c.service._browser_request(run['id']) is None
+
+
+def test_an_unattended_run_that_may_wait_is_refused_at_a_cap_never_asked(case):
+    """Every cap path for a browser action raises for an unattended run, one that may wait for the owner included:
+    nothing ends in ``approval_required`` there."""
+    c = case
+    line, _capping = capped_site(c, capabilities=[SITE])
+    run = run_of(c, command_row(c, line))
+    with mock.patch.object(type(c.service), 'self_set_write_wait', return_value=True):
+        with pytest.raises(ToolError) as refused:
+            press(c, run)
+        assert refused.value.code == 'payment_autonomy_changed'
+        with pytest.raises(ToolError) as refused:
+            submit(c, run, SITE + '/cart')
+        assert refused.value.code == 'payment_autonomy_changed'
+    assert c.service._browser_request(run['id']) is None
+
+
+def submit(c, work, page, action=None):
     from personal_agent.browser_session import step_binding
     bound = step_binding(work['id'], 'browser_submit', page, 'form#order', '', 'qty=1')
     return c.service.self_set_write(work, bound, None, 'browser_submit', page, ('qty',), description='Submit the form',
-                                    values={'page': page, 'state': 'qty=1'}, form_method='post', note='양식을 보내요')
+                                    values={'page': page, 'state': 'qty=1', 'action': action or page},
+                                    form_method='post', note='양식을 보내요')
 
 
 def test_a_held_submit_goes_through_its_site_origin_at_the_cap(case):
@@ -1142,6 +1181,21 @@ def test_a_held_submit_goes_through_its_site_origin_at_the_cap(case):
         submit(c, work, SITE + '/cart')
     assert asked.value.code == 'approval_required'
     assert msg('owner_roots.refusal_loss_cap_day') in c.service._browser_request(work['id'])['label']
+
+
+def test_a_submit_from_an_uncapped_page_to_a_capped_origin_is_refused(case):
+    """A form submit goes through its page's origin and its form's action origin: either held holds it."""
+    c = case
+    line, _capping = capped_site(c, capabilities=[SITE])
+    run = run_of(c, command_row(c, line))
+    with pytest.raises(ToolError) as refused:
+        submit(c, run, 'https://elsewhere.test/form', action=SITE + '/orders')
+    assert str(refused.value) == msg('owner_roots.refusal_loss_cap_day')
+    work = continuation_of(c, owner(c, 'Send the form', 'send-form'))
+    assert submit(c, work, 'https://elsewhere.test/form', action='https://elsewhere.test/post') is None
+    with pytest.raises(ToolError) as asked:
+        submit(c, work, 'https://elsewhere.test/form', action=SITE + '/orders')
+    assert asked.value.code == 'approval_required'
 
 
 def test_a_web_lines_cap_notice_reaches_telegram_with_its_button_once(case):
@@ -1184,9 +1238,11 @@ def test_a_browser_approval_card_at_a_cap_names_the_cap(case):
     work = attended(c, 'browser-card')
     _driver, caps = shop_browser(c, work)
     with pytest.raises(ToolError) as asked:
-        caps.execute('browser_open', {'url': SITE + '/home', 'effect': 'payment'})
+        caps.execute('browser_open', {'url': SITE + '/home?item=7', 'effect': 'payment'})
     assert asked.value.code == 'approval_required'
-    assert msg('owner_roots.refusal_loss_cap_day') in c.service._browser_request(work['id'])['label']
+    label = c.service._browser_request(work['id'])['label']
+    assert msg('owner_roots.refusal_loss_cap_day') in label
+    assert SITE + '/home?item=7' in label  # an open's card shows the exact address it would open
 
 
 def test_a_connector_payment_approval_card_at_a_cap_names_the_cap(case):
@@ -1217,6 +1273,26 @@ def test_an_api_payment_approval_card_at_a_cap_names_the_cap(case):
                      bound, note='Buy one')
     assert asked.value.code == 'approval_required'
     assert msg('owner_roots.refusal_loss_cap_day') in c.service._browser_request(work['id'])['label']
+
+
+@pytest.mark.parametrize('sent_through,named', [(None, True), (OTHER, False), (ACCOUNT, True)])
+def test_an_api_approval_card_names_the_cap_of_the_account_the_gate_judges(case, sent_through, named):
+    """The card's account is the gate's (``check_request[0]``): a request through several sets (None) is taken in by
+    every capped delegation, so the cap is named even though the set itself is not the capped account."""
+    from personal_agent.api_requests import ApiError
+    from personal_agent.browser_session import step_binding
+    c = case
+    capped_account(c)
+    switch(c, False)  # no autonomy ticket: the owner is asked
+    work = attended(c, f'api-card-{sent_through}')
+    api = ApiRequests(c.store, work['id'], approvals=c.service.browser_approvals_for(work))
+    bound = step_binding(work['id'], 'api_request', '', 'orders', argument='buy 1')
+    with pytest.raises(ApiError) as asked:
+        api._approve({'name': OTHER}, 'POST', f'https://{HOST}/orders', '{"amount": 5}', 'payment', HOST, '/orders',
+                     bound, note='Buy one', check_request=(sent_through, 'POST', HOST, '/orders', {}))
+    assert asked.value.code == 'approval_required'
+    label = c.service._browser_request(work['id'])['label']
+    assert (msg('owner_roots.refusal_loss_cap_day') in label) is named
 
 
 def test_a_code_run_payment_approval_card_at_a_cap_names_the_cap(case):

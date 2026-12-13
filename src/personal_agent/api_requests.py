@@ -758,6 +758,12 @@ def select(data, path):
 _NUMBER = re.compile(r'^-?\d+(\.\d+)?([eE][-+]?\d+)?$')
 
 
+def cap_account_of(slot, check_request=None):
+    """#1849 (D11): the account a request's loss caps are judged on: the one set a code-run request goes through
+    (``check_request[0]``, None when it goes through several: every capped delegation takes it in), else the set."""
+    return check_request[0] if check_request is not None else slot['name']
+
+
 def order_amount(candidates, method, host, path, body, query=''):
     """#1832 (D3 B): the amount one state-changing request carries, computed only from what is sent, or None.
 
@@ -1344,7 +1350,7 @@ class ApiRequests:
                            'api_host_not_allowed')
         return parts, named
 
-    def _approve(self, slot, method, url, body, effect, named, path, binding, note='', compensates=None):
+    def _approve(self, slot, method, url, body, effect, named, path, binding, note='', compensates=None, check_request=None):
         """Consume the owner's approval of exactly this call, or request it and refuse."""
         from .browser_session import binding_digest, action_input_safe
         if not action_input_safe(self.store, {'connection': slot['name'], 'url': url, 'body': body or ''}):
@@ -1378,9 +1384,11 @@ class ApiRequests:
             from .code_run import APPROVAL_NOTE_REQUIRED
             raise ApiError(APPROVAL_NOTE_REQUIRED, 'approval_note_required')
         if approvals is not None:
-            # #1849 review: while a loss cap holds on the set's account, the card names it.
+            # #1849 review: while a loss cap holds on the request's account, the card names it: the same account the
+            # gate judges (``cap_account_of``; a request through several sets has none known, so every capped
+            # delegation's cap is named).
             cap_text = getattr(approvals, 'cap_text', None)
-            held = cap_text(slot['name']) if callable(cap_text) else ''
+            held = cap_text(cap_account_of(slot, check_request)) if callable(cap_text) else ''
             approvals.request(binding, f'{label}\n\n{held}' if held else label)
         raise ApiError(APPROVAL_TEXT, 'approval_required', requires='api-step-approval')
 
@@ -1589,8 +1597,7 @@ class ApiRequests:
             unattended = getattr(self.approvals, 'unattended', None)
             asks = method is None and callable(unattended) and not unattended()
             if callable(account_caps) and not approved_next and not asks:
-                account = check_request[0] if check_request is not None else slot['name']
-                reason = account_caps(account, db, request=check_request)
+                reason = account_caps(cap_account_of(slot, check_request), db, request=check_request)
                 if reason:
                     raise ApiError(reason, 'payment_autonomy_changed', ran=False)
             acting = self._effect_root(db, binding, slot, amount)

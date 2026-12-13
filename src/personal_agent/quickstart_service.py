@@ -5478,10 +5478,10 @@ class AgentService:
             return self.preparations.wait_refusal(db,job['id'],stamp,self_set_write=True) is None
 
     def self_set_write(self, job, binding, connection, operation, target, names=(), *, effect=None, description=None, request=True, values=None,
-                       note='', require_note=False, link=False, form_method=''):
+                       note='', require_note=False, link=False, form_method='', href=''):
         from .self_set_writes import authorize
         return authorize(self,job,binding,connection,operation,target,names,effect=effect,description=description,request=request,values=values,
-                         note=note,require_note=require_note,link=link,form_method=form_method)
+                         note=note,require_note=require_note,link=link,form_method=form_method,href=href)
 
     def self_set_write_check(self, job, ticket, *, db=None):
         from .self_set_writes import recheck
@@ -5652,10 +5652,7 @@ class AgentService:
             # #1793: the authority an effect acts under, recorded on its claim and checked for a linked compensation.
             def effect_root(self,binding,**kwargs):return service.payment_authority.effect_root(job,binding,**kwargs)
             def flush_cap_trips(self):return service.payment_authority.flush_cap_trips()  # #1832
-            # #1849 review: a navigation to a capped site at a cap, and the cap named on an exact-approval card.
-            def navigation_cap(self,url,effect,binding):
-                from .self_set_writes import navigation_cap
-                return navigation_cap(service,job,url,effect,binding)
+            # #1849 review: the cap named on an exact-approval card.
             def cap_text(self,capability):return service.payment_authority.cap_hold_text(job,capability)
             def account_cap_refusal(self,capability,db,request=None):
                 # #1849 (D11): a reached loss cap on the account pauses every state change sent through it.  The

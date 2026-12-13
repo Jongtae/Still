@@ -310,6 +310,17 @@ class ADoubleCompensation(Base):
         self.settle(self.last(), 'applied')
         self.assertEqual(self.view(receipt)['state'], 'compensated')
 
+    def test_8_a_query_keyed_partial_unwind_counts_as_the_whole_unwind(self):
+        """#1849: a query with a digit gives no amount, so a partial cancel keyed in the query reads as unwinding the
+        whole original; a second partial cancel of it is refused.  The cost of the digit rule is deliberate: an API
+        that puts ids in the query cannot unwind one original in parts (the contract says so)."""
+        receipt, data = self.place(amount=100)
+        self.api().call(self.keyed(cancel(data['order_id'], receipt, amount=40), receipt))
+        self.settle(self.last(), 'applied')
+        self.assertEqual(self.view(receipt)['state'], 'compensated')
+        self.assertEqual(self.refused(self.keyed(cancel(data['order_id'], receipt, amount=50), receipt)),
+                         'compensation_exists')
+
     def test_16_two_works_cannot_both_compensate_one_original(self):
         receipt, data = self.place()
         self.api().call(cancel(data['order_id'], receipt))

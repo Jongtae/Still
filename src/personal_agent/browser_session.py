@@ -1740,13 +1740,9 @@ class BrowserSession:
             state = f'locale={locale or ""};timezone={timezone or ""}'
             description += ' (' + ', '.join(value for value in (locale, timezone) if value) + ')'
         binding = step_binding(self.work_id, 'browser_open', url, url, url, state=state)
-        # #1849 review (D11): at a reached loss cap on this site, a navigation that is not a plain page load is a
-        # state change through the capped account: an unattended run is refused there; an attended Work is asked
-        # for the owner's exact approval of exactly this open (``self_set_writes.navigation_cap``).
-        navigation_cap = getattr(self.approvals, 'navigation_cap', None)
-        if callable(navigation_cap) and navigation_cap(url, effect, binding) and not self.approvals.consume(binding):
-            self._refuse(binding, description, url=url)
-        self._guard(binding, description, effect == 'payment', url=url)
+        # #1849 (coordinator decision 2026-12-13): a navigation is a read; no loss cap holds an open on any origin.
+        # A payment-declared open's card shows the exact address it would open (its query included).
+        self._guard(binding, description, effect == 'payment', url=url, exact=login_window_url(url))
         self._last_input = None   # a submit cancelled on the new page is not that step's (#700)
         # A failed navigation must not leave old element numbers actionable.
         self.last = None
@@ -1942,14 +1938,15 @@ class BrowserSession:
         if not required and callable(gate):
             # #971: a plain link the step declares as reading or navigating is a navigation;
             # in a Work whose presses are narrowed the gate answers FOLLOW_LINK for it.
-            # #1849 review: the gate is given the link's address, so at a loss cap it can tell a plain page load
-            # (followed, never pressed) from one that is not (judged as any press).
-            link = link_address(element) if effect in ('read', 'navigate') else ''
+            # #1849: the gate is also given any plain link's address (``href``), whatever the step declares: at a
+            # loss cap on the page's site every link press is followed (a GET, no page handler), never pressed.
+            href = link_address(element)
+            link = bool(href) and effect in ('read', 'navigate')
             write_ticket=gate(binding,None,'browser_click',page_reference(snapshot['_page']),
                  self._write_metadata(snapshot, element),description=description,
                  values={'url': snapshot['_page'], 'target': key, 'state': state},
                  form_method=self._form_method(snapshot, element),
-                 **({'link': link} if link else {}))
+                 **({'link': True} if link else {}), **({'href': href} if href else {}))
             if write_ticket == FOLLOW_LINK:
                 return self._follow_link(element, snapshot)
         try:
