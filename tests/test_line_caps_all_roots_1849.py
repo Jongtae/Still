@@ -14,10 +14,11 @@ sandbox transport and a fake clock.  No network, no model.
 """
 import json
 import threading
+from unittest import mock
 
 import pytest
 
-from personal_agent import owner_roots
+from personal_agent import code_run, owner_roots
 from personal_agent import preparations as prep
 from personal_agent.agent_runtime import ToolError
 from personal_agent.api_requests import order_amount, save_slot
@@ -29,8 +30,9 @@ from personal_agent.draft_formats import CodeSetDraft, validate
 from personal_agent.messages import msg
 from personal_agent.owner_replay import KEY_PREFIX as REPLAY_PREFIX
 from test_commanded_standing_1678 import COMMAND
-from test_condition_check_orders_1194 import POST, receipts, run_due, run_work, setup_check, switch
-from test_condition_checks_972 import HOST, SECRET, case, current  # noqa: F401 - fixture
+from test_condition_check_orders_1194 import (ARGS_WITH_SET, POST, Transport, receipts, run_due, run_work, setup_check,
+                                             switch)
+from test_condition_checks_972 import HOST, SECRET, WIRE, case, current  # noqa: F401 - fixture
 from test_continuous_line_1218 import at, open_line, owner, schedule
 from test_delegation_caps_1832 import cap_messages, delegate, gate, observe, trips
 from test_owner_root_delegation_1704 import authorize, binding, follow_up, run_of, still_row
@@ -41,13 +43,15 @@ ACCOUNT, OTHER = 'fixture', 'elsewhere'
 
 def judges(c, *, words=True):
     """The #1678 action judgment says the owner's words commanded the orders; the explicit line-change judgment
-    (the owner continue) answers ``words``.  Returns the changes the continue judgment was asked about."""
+    (the owner continue) answers ``words`` (or ``words(owner_message, proposed_change)``, so it can say no).
+    Returns the changes the continue judgment was asked about."""
     asked = []
 
     def judge(context, _proposition):
         if context.purpose == 'explicit-line-change':
             asked.append((context.facts['owner_message'], context.facts['proposed_change']))
-            return BinaryDecision(OUTCOME_DECIDED, words, fixture_confidence())
+            said = words(context.facts['owner_message'], context.facts['proposed_change']) if callable(words) else words
+            return BinaryDecision(OUTCOME_DECIDED, said, fixture_confidence())
         if context.purpose in ('explicit-preparation-request', 'commanded-action-run'):
             return BinaryDecision(OUTCOME_DECIDED, context.purpose == 'commanded-action-run', fixture_confidence())
         return None
@@ -321,18 +325,29 @@ def test_an_unknown_loss_refuses_and_a_read_balance_measures_again(case):
 
 def test_the_owner_is_told_once_naming_the_account_and_the_delegation_and_nothing_is_unwound(case):
     c = case
+    telegram(c)
     line, capping = capped_account(c, cumulative_loss_limit=50, totals=(1000, 900))
-    row = command_row(c, line)
+    row = telegram_row(c, line)
     runs = [run_of(c, row), run_of(c, command_row(c, None, 'plain')), continuation_of(c, owner(c, 'Buy', 'b'))]
     with c.store.db() as db:
         before = (db.execute('SELECT count(*) FROM preparations').fetchone()[0],
                   dict(db.execute('SELECT * FROM owner_roots WHERE id=?', (capping,)).fetchone()))
+    # The first refusal is the write gate's (a change through the account's set), then the payment gate's.
+    from personal_agent.browser_session import step_binding
+    with pytest.raises(ToolError):
+        c.service.self_set_write(runs[0], step_binding(runs[0]['id'], 'api_request', '', 'orders'), 'slot:' + ACCOUNT,
+                                 'POST', 'orders', effect='irreversible')
     for run in runs:
         for argument in ('buy 1', 'sell 1'):
             assert through(c, run, argument=argument) is None
     told, = cap_messages(c)
     assert told == msg('owner_roots.cap_notice_reached', account=ACCOUNT, delegation='Account',
                        which=msg('owner_roots.cap_which_loss_cap_cumulative'), limit=50.0, loss='100')
+    # #1849 review: the run's own conversation is told too, once, with the Continue button.
+    queued, = cap_notices(c)
+    assert queued['fingerprint'] == row['id'] and queued['job_id'].startswith(f'cap:{capping}:')
+    assert_continue_button(c, queued)
+    assert c.service.preparations_service.status_notice_text(queued) == told
     with c.store.db() as db:
         after = (db.execute('SELECT count(*) FROM preparations').fetchone()[0],
                  dict(db.execute('SELECT * FROM owner_roots WHERE id=?', (capping,)).fetchone()))
@@ -756,3 +771,253 @@ def test_an_ambiguous_order_is_refused_by_the_delegations_amount_limit(case, bod
     request = dict(POST, bodyText=body, **({'query': query} if query else {}))
     decision = run_due(c, sent, request=request)
     assert bool(decision['allow']) is allowed and (sent == [request]) is allowed
+
+
+@pytest.mark.parametrize('candidates,body,query', [
+    ([{}], '{"amount": 5}', 'qty=100'),
+    (MAPPED, order(), 'shares=100'),
+    (MAPPED, order(), 'x=1;price=9'),
+    ([{}], '{"amount": 5}', 'x=a;n=3'),
+])
+def test_a_number_in_the_query_gives_no_amount(candidates, body, query):
+    """#1849 review: a number sent in the query may be what the provider acts on; ``;`` separates keys too."""
+    assert order_amount(candidates, 'POST', HOST, '/orders', body, query) is None
+    assert order_amount(candidates, 'POST', HOST, '/orders', body, 'client=x') is not None  # a word is no number
+
+
+# --- #1849 review at 05492c19 ----------------------------------------------------------------------------------------
+
+#: A capped site the browser presses below go to (test data only).
+SITE = 'https://shop.test'
+
+
+def press(c, job, *, judged='irreversible', target=SITE + '/cart', link=False):
+    """One browser press through the real write gate, with the press-effect judgment answering ``judged``."""
+    from personal_agent.browser_session import step_binding
+    bound = step_binding(job['id'], 'browser_click', target, 'Place order', argument='')
+    with mock.patch.object(c.service.decision_judge, 'connector_effect', return_value=judged) as judge:
+        result = c.service.self_set_write(job, bound, None, 'browser_click', target, ('Place order', 'button'),
+                                          note='주문 버튼을 눌러요', link=link)
+    return result, judge
+
+
+def capped_site(c, **scope):
+    line = open_line(c, 'Account')
+    observe(c, line, 1000)
+    observe(c, line, 850)
+    capping = delegate(c, line, effects=['browser'], day_loss_limit=100, **scope)
+    switch(c, True)
+    return line, capping
+
+
+@pytest.mark.parametrize('named', [True, False])
+def test_a_change_press_on_a_capped_site_is_refused_for_a_line_run_and_its_continuation(case, named):
+    c = case
+    line, _capping = capped_site(c, **({'capabilities': [SITE]} if named else {}))
+    run = run_of(c, command_row(c, line))
+    for work in (run, continuation_of(c, run)):
+        with pytest.raises(ToolError) as refused:
+            press(c, work)
+        assert str(refused.value) == msg('owner_roots.refusal_loss_cap_day')
+        assert refused.value.code == 'payment_autonomy_changed'
+    # A press judged a read, or a plain link, is no change: it proceeds as before.
+    assert press(c, run, judged='read')[0] is None
+    assert press(c, run, link=True)[0] is None
+    # An unanswered judgment is a change (fail closed).
+    with pytest.raises(ToolError):
+        press(c, run, judged=None)
+    if named:  # another site is another account
+        assert press(c, run, target='https://elsewhere.test/cart')[0] is None
+
+
+def test_an_attended_continuations_press_at_a_cap_asks_for_the_owners_exact_approval(case):
+    c = case
+    capped_site(c, capabilities=[SITE])
+    work = continuation_of(c, owner(c, 'Buy the item', 'buy-item'))
+    with pytest.raises(ToolError) as asked:
+        press(c, work)
+    assert asked.value.code == 'approval_required'
+    pending = c.service._browser_request(work['id'])
+    assert pending
+    c.service.browser_step_decision({'work_id': work['id'], 'decision': 'approve', 'digest': pending['offer_digest']})
+    ticket, _judge = press(c, work)
+    assert ticket['authorized_by'] == 'owner-step'  # the owner's exact approval passes the cap, once
+    with pytest.raises(ToolError):
+        press(c, work)
+
+
+def test_the_owners_own_typed_press_on_a_capped_site_proceeds(case):
+    c = case
+    capped_site(c, capabilities=[SITE])
+    result, judge = press(c, owner(c, 'Place the order now', 'typed-press'))
+    assert result is None and not judge.called
+
+
+def telegram(c):
+    c.store.put('telegram', {'enabled': True, 'user_id': 42, 'generation': 'fixture'})
+
+
+def cap_notices(c):
+    with c.store.db() as db:
+        return [dict(row) for row in db.execute('SELECT * FROM telegram_notifications WHERE kind=?',
+                                                (prep.LOSS_CAP_NOTICE_KIND,))]
+
+
+def telegram_row(c, line):
+    row = command_row(c, line)
+    with c.store.db() as db:
+        db.execute("UPDATE preparations SET channel='telegram' WHERE id=?", (row['id'],))
+    return c.preps.get(row['id'])
+
+
+def assert_continue_button(c, notice):
+    markup = c.service.telegram_surface._notice_markup(notice, {})
+    assert markup == {'inline_keyboard': [[{'text': msg('button.cap_continue_today'),
+                                             'callback_data': f"p7k:{notice['id']}:continue"}]]}
+
+
+@pytest.mark.parametrize('money', [True, False])
+def test_a_line_runs_code_run_order_at_a_cap_queues_the_telegram_notice_with_its_button_once(case, money):
+    c = case
+    telegram(c)
+    line, capping = capped_account(c)
+    row = telegram_row(c, line)
+    use_set(c, money=money)
+    run = run_of(c, row)
+    for _ in range(2):
+        sent = []
+        assert not run_work(c, run, sent)['allow'] and sent == []
+    notice, = cap_notices(c)
+    assert notice['fingerprint'] == row['id'] and notice['job_id'].startswith(f'cap:{capping}:')
+    assert_continue_button(c, notice)
+
+
+def test_a_line_runs_connector_write_at_a_cap_queues_the_telegram_notice_with_its_button_once(case):
+    from personal_agent.browser_session import step_binding
+    c = case
+    telegram(c)
+    connector = 'connector:fixture-engine|mcp|broker'
+    line, capping = capped_account(c, account=connector)
+    row = telegram_row(c, line)
+    run = run_of(c, row)
+    for _ in range(2):
+        with pytest.raises(ToolError):
+            c.service.self_set_write(run, step_binding(run['id'], 'connector_call', '', 'orders'), connector,
+                                     'place_order', 'orders', effect='irreversible')
+    notice, = cap_notices(c)
+    assert notice['fingerprint'] == row['id'] and notice['job_id'].startswith(f'cap:{capping}:')
+    assert_continue_button(c, notice)
+
+
+def test_a_rowless_works_cap_notice_still_reaches_telegram_with_a_button_that_continues(case):
+    c = case
+    telegram(c)
+    _line, capping = capped_account(c)
+    work = continuation_of(c, owner(c, 'Buy', 'buy-rowless'))
+    refused_with(c, work, owner_roots.LOSS_CAP_DAY)
+    refused_with(c, work, owner_roots.LOSS_CAP_DAY)
+    notice, = cap_notices(c)
+    trip, = trips(c)
+    bound = f"cap:{capping}:{trip['cap']}:{trip['win']}"
+    assert notice['fingerprint'] == bound and notice['job_id'] == bound + '@telegram'
+    assert_continue_button(c, notice)
+    told, = cap_messages(c)
+    assert c.service.preparations_service.status_notice_text(notice) == told
+    continued = c.service.payment_authority.continue_by_button(notice)
+    assert continued['caps'] == [owner_roots.LOSS_CAP_DAY]
+    assert through(c, work, argument='buy 2')
+
+
+@pytest.mark.parametrize('money', [True, False])
+def test_an_order_the_owner_approved_exactly_goes_out_once_at_a_cap(case, money):
+    """#1849 review (C17): the owner's exact per-action approval is the owner's own act and passes the cap."""
+    c = case
+    capped_account(c)
+    use_set(c, money=money)
+    # An attended Work the owner's own typed message did not start (not owner-typed, no row).
+    work = c.store.job(c.store.enqueue('Sell the position', 'not-owner-typed-sell'))
+    assert not c.service.owner_typed_work(work) and not c.service.unattended_work(work)
+    args = {**ARGS_WITH_SET, 'approval_note': '보유 주식을 팔아요'}
+
+    def run(sent):
+        with c.store.db() as db:
+            db.execute("UPDATE jobs SET status='running' WHERE id=?", (work['id'],))
+        process = Transport(sent)
+        runner = code_run.CodeRunner(c.store, work['id'], approvals=c.service.browser_approvals_for(work),
+                                     popen=lambda *args, **kwargs: process, **WIRE)
+        runner.run(args)
+        decision, = process.decisions
+        return decision
+    sent = []
+    assert not run(sent)['allow'] and sent == []  # unapproved: not sent; the owner is asked for exactly this order
+    pending = c.service._browser_request(work['id'])
+    assert pending is not None
+    with c.store.db() as db:
+        db.execute("UPDATE jobs SET status='partial' WHERE id=?", (work['id'],))
+    c.service.browser_step_decision({'work_id': work['id'], 'decision': 'approve', 'digest': pending['offer_digest']})
+    assert run(sent)['allow'] and sent == [POST]
+    assert not run(sent)['allow'] and sent == [POST]  # once
+    with c.store.db() as db:
+        assert db.execute("SELECT count(*) FROM tool_events WHERE tool='payment_autonomy'").fetchone()[0] == 0
+
+
+def test_an_autonomy_ticket_at_a_cap_is_still_refused(case):
+    c = case
+    line, _capping = capped_account(c)
+    run = run_of(c, command_row(c, line))
+    use_set(c, money=True)
+    sent = []
+    assert not run_work(c, run, sent)['allow'] and sent == []
+    refused_with(c, run, owner_roots.LOSS_CAP_DAY)
+
+
+def test_a_cap_reached_between_the_write_gate_and_the_dispatch_refuses_the_connector_write(case):
+    from personal_agent.browser_session import step_binding
+    c = case
+    connector = 'connector:fixture-engine|mcp|broker'
+    line, _capping = capped_account(c, account=connector, totals=(1000, 950))
+    run = run_of(c, still_row(c))
+    ticket = c.service.self_set_write(run, step_binding(run['id'], 'connector_call', '', 'orders'), connector,
+                                      'place_order', 'orders', effect='reversible')
+    assert ticket and ticket['authorized_by'] == 'reversible'
+    observe(c, line, 880)  # a ledger read crosses the cap before the dispatch
+    with pytest.raises(ToolError) as refused:
+        c.service.self_set_write_check(run, ticket)
+    assert str(refused.value) == msg('owner_roots.refusal_loss_cap_day')
+    assert len(cap_messages(c)) == 1
+
+
+def two_capped(c):
+    _first, one = capped_account(c, title='Account')
+    _second, two = capped_account(c, account=OTHER, title='Savings')
+    run = run_of(c, command_row(c, None))
+    assert through(c, run) is None and through(c, run, OTHER) is None
+    return run, one, two
+
+
+def names_the_delegation(owner_message, proposed_change):
+    """A fixture judge that can say no: yes only when the owner's words name the delegation the change lifts."""
+    lifted = proposed_change.split('of the standing delegation ', 1)[1].split("'")[1]
+    return lifted in owner_message
+
+
+def test_one_generic_continue_does_not_lift_two_delegations_caps(case):
+    c = case
+    run, _one, _two = two_capped(c)
+    asked = judges(c, words=names_the_delegation)
+    with pytest.raises(ToolError) as refused:
+        continue_words(c)
+    assert str(refused.value).startswith(msg('lines.refused_cap_owner_only'))
+    assert len(asked) == 2 and all('separate decisions' in change for _words, change in asked)
+    assert continues(c) == []
+    assert through(c, run, argument='buy 2') is None and through(c, run, OTHER, argument='buy 2') is None
+
+
+def test_a_continue_naming_one_delegation_lifts_only_its_cap(case):
+    c = case
+    run, _one, two = two_capped(c)
+    judges(c, words=names_the_delegation)
+    result = continue_words(c, words='Savings 계좌는 오늘 한도 넘어도 계속해')
+    assert result['continued'] == [{'delegation': two, 'cap': owner_roots.LOSS_CAP_DAY}]
+    assert through(c, run, OTHER, argument='buy 2')
+    assert through(c, run, argument='buy 2') is None

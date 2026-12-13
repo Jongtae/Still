@@ -16,6 +16,17 @@ from .quickstart_service import (LOG, ToolError, msg, not_run, owner_language, p
 #: #1832: guards each service's pending reached-cap latches (``flush_cap_trips``).
 _CAP_TRIPS_LOCK = threading.Lock()
 
+def cap_notice_id(notification):
+    """#1849: the ``cap:<root>:<cap>:<window>`` id a loss-cap notice is bound to.
+
+    A row's notice keeps it as its job id (its fingerprint is the row); an owner-wide notice, queued once per
+    surface, keeps it as its fingerprint.
+    """
+    notification=notification or {}
+    fingerprint=str(notification.get('fingerprint') or '')
+    return fingerprint if fingerprint.startswith('cap:') else str(notification.get('job_id') or '')
+
+
 class PaymentAuthority:
     """Payment autonomy, standing delegations and payment roots over one owning service's existing state."""
 
@@ -142,11 +153,32 @@ class PaymentAuthority:
         from . import owner_roots
         if job is not None and self.service.owner_typed_work(job):return None
         now=self.service.preparations.clock()
+        if row is None and job is not None:
+            # #1849 review: the acting run's own row (a line run, a check or their continuation), so its channel is
+            # told and the Telegram notice carries the Continue button; a Work with no row is told owner-wide.
+            preparation_id=prep.preparation_of(job.get('request_key'))
+            row=(db.execute('SELECT * FROM preparations WHERE id=?',(preparation_id,)).fetchone()
+                 if preparation_id is not None else None)
         found=None
         for delegation in owner_roots.account_delegations(db,now,capability):
             code=self._caps_refusal(delegation,row,db)
             found=found or code
         return found
+
+    def account_caps_hold(self, job, capability, db):
+        """#1849: whether a loss cap on the account ``capability`` would refuse ``job``'s state change now (read-only).
+
+        The same judgment as ``account_caps_refusal`` without latching or telling anything, so a caller can learn
+        whether a press it has not judged yet needs judging at all.
+        """
+        from . import owner_roots
+        if job is not None and self.service.owner_typed_work(job):return False
+        now=self.service.preparations.clock()
+        for delegation in owner_roots.account_delegations(db,now,capability):
+            held,reached,_day,lifted=self._cap_state(delegation,db)
+            if any(code not in lifted for code in held) or any(item[0] not in lifted for item in reached):
+                return True
+        return False
 
     def bounds_refusal(self, root, row, db):
         """#1832 (D3 A, stop): why a delegation bound to a line does not cover a new state-changing action now.
@@ -309,7 +341,7 @@ class PaymentAuthority:
         """
         from . import owner_roots
         service=self.service
-        parts=str((notification or {}).get('job_id') or '').split(':')
+        parts=cap_notice_id(notification).split(':')
         if len(parts)<4 or parts[0]!='cap' or parts[2] not in (owner_roots.LOSS_CAP_DAY,owner_roots.LOSS_CAP_CUMULATIVE,
                                                                  owner_roots.LOSS_UNKNOWN):
             return None
@@ -429,6 +461,13 @@ class PaymentAuthority:
         row=db.execute('SELECT * FROM preparations WHERE id=?',(trip['row'],)).fetchone() if trip['row'] else None
         if row is not None:
             service.preparations._queue_status_notice(db,row,notice,prep.LOSS_CAP_NOTICE_KIND,now)
+        else:
+            # #1849 review: no acting row (a continuation, Still's own work, a lineless Work): the notice and its
+            # Continue button still reach the owner, on every paired conversation, as the owner-wide budget notice
+            # does.  The notice id rides in the fingerprint (``cap_notice_id``); one outbox row per surface.
+            for owner,generation,surface in service.preparations_service.budget_notice_destinations():
+                service.store.telegram.queue_notification(f'{notice}@{surface}',owner,generation,
+                                                          prep.LOSS_CAP_NOTICE_KIND,notice,surface,db=db,created=now)
         LOG.info('delegation cap refused root=%s cap=%s window=%s',trip['root'],trip['code'],trip['window'])
 
     def effect_root(self, job, binding, *, capability=None, amount=None, db=None):

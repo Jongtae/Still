@@ -14399,22 +14399,22 @@
   "zh": "委托事项 {line} · 单日亏损上限 {day} · 累计亏损上限 {cumulative}"
  },
  "owner_roots.refusal_loss_cap_day": {
-  "ko": "이 계좌에 정하신 하루 손실 한도에 닿아, 어떤 맡긴 일이나 예약, 지시가 보내는 것이든 오늘은 이 계좌로 새 주문이나 변경을 보내지 않았어요. 사장님이 직접 입력하신 대화의 주문만 그대로 가요. 아무것도 취소하거나 정리하지 않았어요. 한도를 넘어 계속하는 것은 사장님만 정할 수 있어요.",
-  "en": "The day loss limit the owner set for this account was reached, so no new order or change is sent through this account today, whatever line, schedule or command sends it; only the owner's own typed conversation still goes through. Nothing was cancelled or unwound. Only the owner can continue past the limit.",
-  "ja": "この口座に設定された1日の損失上限に達したため、どの任せた仕事・予約・指示から送るものであっても、今日はこの口座で新しい注文や変更を送信しません。オーナーが自分で入力した会話の注文だけはそのまま通ります。何も取り消したり手仕舞いしたりしていません。上限を超えて続けるかはオーナーだけが決められます。",
-  "zh": "已达到主人为此账户设定的单日亏损上限，因此无论由哪个委托事项、安排或指令发送，今天都不再通过此账户发送新订单或变更；只有主人亲自输入的对话仍会执行。没有取消或平仓任何东西。只有主人可以决定越过上限继续。"
+  "ko": "이 계좌에 정하신 하루 손실 한도에 닿아, 어떤 맡긴 일이나 예약, 지시가 보내는 것이든 오늘은 이 계좌로 새 주문이나 변경을 보내지 않았어요. 사장님이 직접 입력하신 대화의 주문과, 사장님이 그 주문 하나를 직접 승인하신 것만 그대로 가요. 아무것도 취소하거나 정리하지 않았어요. 한도를 넘어 계속하는 것은 사장님만 정할 수 있어요.",
+  "en": "The day loss limit the owner set for this account was reached, so no new order or change is sent through this account today, whatever line, schedule or command sends it; only the owner's own typed conversation, and an order the owner approves exactly, still goes through. Nothing was cancelled or unwound. Only the owner can continue past the limit.",
+  "ja": "この口座に設定された1日の損失上限に達したため、どの任せた仕事・予約・指示から送るものであっても、今日はこの口座で新しい注文や変更を送信しません。オーナーが自分で入力した会話の注文と、オーナーがその注文ひとつを直接承認したものだけはそのまま通ります。何も取り消したり手仕舞いしたりしていません。上限を超えて続けるかはオーナーだけが決められます。",
+  "zh": "已达到主人为此账户设定的单日亏损上限，因此无论由哪个委托事项、安排或指令发送，今天都不再通过此账户发送新订单或变更；只有主人亲自输入的对话以及主人逐笔批准的订单仍会执行。没有取消或平仓任何东西。只有主人可以决定越过上限继续。"
  },
  "owner_roots.refusal_loss_cap_cumulative": {
-  "ko": "이 계좌에 정하신 누적 손실 한도에 닿아, 어떤 맡긴 일이나 예약, 지시가 보내는 것이든 이 계좌로 새 주문이나 변경을 보내지 않았어요. 사장님이 이 위임 대신 새 위임을 정할 때까지 그대로예요. 사장님이 직접 입력하신 대화의 주문만 그대로 가요. 아무것도 취소하거나 정리하지 않았어요. 한도를 넘어 계속하는 것은 사장님만 정할 수 있어요.",
-  "en": "The cumulative loss limit the owner set for this account was reached, so no new order or change is sent through this account, whatever line, schedule or command sends it, until the owner sets a new delegation in its place; only the owner's own typed conversation still goes through. Nothing was cancelled or unwound. Only the owner can continue past the limit.",
-  "ja": "この口座に設定された累積損失上限に達したため、どの任せた仕事・予約・指示から送るものであっても、この口座で新しい注文や変更を送信しません。オーナーがこの委任に代わる新しい委任を設定するまでこのままです。オーナーが自分で入力した会話の注文だけはそのまま通ります。何も取り消したり手仕舞いしたりしていません。上限を超えて続けるかはオーナーだけが決められます。",
-  "zh": "已达到主人为此账户设定的累计亏损上限，因此无论由哪个委托事项、安排或指令发送，在主人以新的委托取代此委托之前都不再通过此账户发送新订单或变更；只有主人亲自输入的对话仍会执行。没有取消或平仓任何东西。只有主人可以决定越过上限继续。"
+  "ko": "이 계좌에 정하신 누적 손실 한도에 닿아, 어떤 맡긴 일이나 예약, 지시가 보내는 것이든 이 계좌로 새 주문이나 변경을 보내지 않았어요. 사장님이 이 위임 대신 새 위임을 정할 때까지 그대로예요. 사장님이 직접 입력하신 대화의 주문과, 사장님이 그 주문 하나를 직접 승인하신 것만 그대로 가요. 아무것도 취소하거나 정리하지 않았어요. 한도를 넘어 계속하는 것은 사장님만 정할 수 있어요.",
+  "en": "The cumulative loss limit the owner set for this account was reached, so no new order or change is sent through this account, whatever line, schedule or command sends it, until the owner sets a new delegation in its place; only the owner's own typed conversation, and an order the owner approves exactly, still goes through. Nothing was cancelled or unwound. Only the owner can continue past the limit.",
+  "ja": "この口座に設定された累積損失上限に達したため、どの任せた仕事・予約・指示から送るものであっても、この口座で新しい注文や変更を送信しません。オーナーがこの委任に代わる新しい委任を設定するまでこのままです。オーナーが自分で入力した会話の注文と、オーナーがその注文ひとつを直接承認したものだけはそのまま通ります。何も取り消したり手仕舞いしたりしていません。上限を超えて続けるかはオーナーだけが決められます。",
+  "zh": "已达到主人为此账户设定的累计亏损上限，因此无论由哪个委托事项、安排或指令发送，在主人以新的委托取代此委托之前都不再通过此账户发送新订单或变更；只有主人亲自输入的对话以及主人逐笔批准的订单仍会执行。没有取消或平仓任何东西。只有主人可以决定越过上限继续。"
  },
  "owner_roots.refusal_loss_unknown": {
-  "ko": "이 계좌에는 손실 한도가 있는데, 장부에 지금 손실을 잴 잔고 값이 없어 이 계좌로 새 주문이나 변경을 보내지 않았어요. 사장님이 직접 입력하신 대화의 주문만 그대로 가요. 서비스가 알려 준 잔고를 읽은 뒤에 다시 판단해요.",
-  "en": "This account has a loss limit, but its ledger has no reported balance to measure the loss now, so no new order or change was sent through it; only the owner's own typed conversation still goes through. It is judged again once a balance the service reported has been read.",
-  "ja": "この口座には損失上限がありますが、帳簿に今の損失を測る残高がないため、この口座で新しい注文や変更を送信しませんでした。オーナーが自分で入力した会話の注文だけはそのまま通ります。サービスが返した残高を読んだ後にもう一度判断します。",
-  "zh": "此账户设有亏损上限，但账本目前没有可用于衡量亏损的余额，因此没有通过此账户发送新订单或变更；只有主人亲自输入的对话仍会执行。读取到服务报告的余额后会再次判断。"
+  "ko": "이 계좌에는 손실 한도가 있는데, 장부에 지금 손실을 잴 잔고 값이 없어 이 계좌로 새 주문이나 변경을 보내지 않았어요. 사장님이 직접 입력하신 대화의 주문과, 사장님이 그 주문 하나를 직접 승인하신 것만 그대로 가요. 서비스가 알려 준 잔고를 읽은 뒤에 다시 판단해요.",
+  "en": "This account has a loss limit, but its ledger has no reported balance to measure the loss now, so no new order or change was sent through it; only the owner's own typed conversation, and an order the owner approves exactly, still goes through. It is judged again once a balance the service reported has been read.",
+  "ja": "この口座には損失上限がありますが、帳簿に今の損失を測る残高がないため、この口座で新しい注文や変更を送信しませんでした。オーナーが自分で入力した会話の注文と、オーナーがその注文ひとつを直接承認したものだけはそのまま通ります。サービスが返した残高を読んだ後にもう一度判断します。",
+  "zh": "此账户设有亏损上限，但账本目前没有可用于衡量亏损的余额，因此没有通过此账户发送新订单或变更；只有主人亲自输入的对话以及主人逐笔批准的订单仍会执行。读取到服务报告的余额后会再次判断。"
  },
  "owner_roots.refusal_line_not_active": {
   "ko": "이 상시 위임이 묶인 맡긴 일이 멈춰 있어 새 주문이나 변경을 보내지 않았어요.",
@@ -14435,16 +14435,16 @@
   "zh": "累计"
  },
  "owner_roots.cap_notice_reached": {
-  "ko": "{account}: 상시 위임({delegation})에 정하신 {which} 손실 한도 {limit}에 닿았어요(장부의 손실 {loss}). 어떤 맡긴 일이나 예약, 지시가 보내는 것이든 이 계좌로 새 주문이나 변경은 보내지 않아요. 사장님이 직접 입력하시는 대화의 주문만 그대로 가요. 지시하신 일과 맡긴 일은 그대로이고 아무것도 정리하지 않았어요. 오늘은 계속할까요, 열려 있는 것을 정리할까요, 아니면 한도를 바꿀까요? 직접 알려 주시거나 '오늘은 계속' 버튼을 눌러 주세요.",
-  "en": "{account}: the {which} loss limit of {limit} you set in the standing delegation ({delegation}) was reached (ledger loss {loss}). No new order or change is sent through this account, whatever line, schedule or command sends it; only what you type in the conversation yourself still goes through. Your commands and lines stay as they are, and nothing has been unwound. Continue for today, unwind what is open, or change the limit? Say which in your own words, or press Continue today.",
-  "ja": "{account}: 継続委任（{delegation}）に設定された{which}損失上限 {limit} に達しました（帳簿の損失 {loss}）。どの任せた仕事・予約・指示から送るものであっても、この口座で新しい注文や変更は送信しません。会話でご自身が入力した注文だけはそのまま通ります。ご指示と任せた仕事はそのままで、何も手仕舞いしていません。今日は続けますか、開いているものを手仕舞いしますか、それとも上限を変えますか？ご自身の言葉で伝えるか、「今日は続ける」を押してください。",
-  "zh": "{account}：您在常设委托（{delegation}）中设定的{which}亏损上限 {limit} 已达到（账本亏损 {loss}）。无论由哪个委托事项、安排或指令发送，都不再通过此账户发送新订单或变更；只有您在对话中亲自输入的仍会执行。您的指令和委托事项保持不变，没有平仓任何东西。今天继续、平掉未平的部分，还是修改上限？请用您自己的话说明，或按“今天继续”。"
+  "ko": "{account}: 상시 위임({delegation})에 정하신 {which} 손실 한도 {limit}에 닿았어요(장부의 손실 {loss}). 어떤 맡긴 일이나 예약, 지시가 보내는 것이든 이 계좌로 새 주문이나 변경은 보내지 않아요. 사장님이 직접 입력하시는 대화의 주문과, 주문 하나를 직접 승인하신 것만 그대로 가요. 지시하신 일과 맡긴 일은 그대로이고 아무것도 정리하지 않았어요. 오늘은 계속할까요, 열려 있는 것을 정리할까요, 아니면 한도를 바꿀까요? 직접 알려 주시거나 '오늘은 계속' 버튼을 눌러 주세요.",
+  "en": "{account}: the {which} loss limit of {limit} you set in the standing delegation ({delegation}) was reached (ledger loss {loss}). No new order or change is sent through this account, whatever line, schedule or command sends it; only what you type in the conversation yourself, and an order you approve exactly, still goes through. Your commands and lines stay as they are, and nothing has been unwound. Continue for today, unwind what is open, or change the limit? Say which in your own words, or press Continue today.",
+  "ja": "{account}: 継続委任（{delegation}）に設定された{which}損失上限 {limit} に達しました（帳簿の損失 {loss}）。どの任せた仕事・予約・指示から送るものであっても、この口座で新しい注文や変更は送信しません。会話でご自身が入力した注文と、注文ひとつをご自身で承認したものだけはそのまま通ります。ご指示と任せた仕事はそのままで、何も手仕舞いしていません。今日は続けますか、開いているものを手仕舞いしますか、それとも上限を変えますか？ご自身の言葉で伝えるか、「今日は続ける」を押してください。",
+  "zh": "{account}：您在常设委托（{delegation}）中设定的{which}亏损上限 {limit} 已达到（账本亏损 {loss}）。无论由哪个委托事项、安排或指令发送，都不再通过此账户发送新订单或变更；只有您在对话中亲自输入的以及您逐笔批准的订单仍会执行。您的指令和委托事项保持不变，没有平仓任何东西。今天继续、平掉未平的部分，还是修改上限？请用您自己的话说明，或按“今天继续”。"
  },
  "owner_roots.cap_notice_unknown": {
-  "ko": "{account}: 상시 위임({delegation})에 손실 한도를 정하셨는데 장부에 손실을 잴 잔고 값이 없어, 값을 읽을 때까지 이 계좌로 새 주문이나 변경을 보내지 않아요. 사장님이 직접 입력하시는 대화의 주문만 그대로 가요. 아무것도 정리하지 않았어요. 오늘은 그래도 계속할까요? 직접 알려 주시거나 '오늘은 계속' 버튼을 눌러 주세요.",
-  "en": "{account}: you set a loss limit in the standing delegation ({delegation}), but the ledger has no reported balance to measure the loss, so no new order or change is sent through this account until one is read; only what you type in the conversation yourself still goes through. Nothing has been unwound. Continue anyway for today? Say so in your own words, or press Continue today.",
-  "ja": "{account}: 継続委任（{delegation}）に損失上限が設定されていますが、帳簿に損失を測る残高がないため、値を読むまでこの口座で新しい注文や変更を送信しません。会話でご自身が入力した注文だけはそのまま通ります。何も手仕舞いしていません。それでも今日は続けますか？ご自身の言葉で伝えるか、「今日は続ける」を押してください。",
-  "zh": "{account}：您在常设委托（{delegation}）中设定了亏损上限，但账本没有可用于衡量亏损的余额，因此在读取到之前不通过此账户发送新订单或变更；只有您在对话中亲自输入的仍会执行。没有平仓任何东西。今天仍然继续吗？请用您自己的话说明，或按“今天继续”。"
+  "ko": "{account}: 상시 위임({delegation})에 손실 한도를 정하셨는데 장부에 손실을 잴 잔고 값이 없어, 값을 읽을 때까지 이 계좌로 새 주문이나 변경을 보내지 않아요. 사장님이 직접 입력하시는 대화의 주문과, 주문 하나를 직접 승인하신 것만 그대로 가요. 아무것도 정리하지 않았어요. 오늘은 그래도 계속할까요? 직접 알려 주시거나 '오늘은 계속' 버튼을 눌러 주세요.",
+  "en": "{account}: you set a loss limit in the standing delegation ({delegation}), but the ledger has no reported balance to measure the loss, so no new order or change is sent through this account until one is read; only what you type in the conversation yourself, and an order you approve exactly, still goes through. Nothing has been unwound. Continue anyway for today? Say so in your own words, or press Continue today.",
+  "ja": "{account}: 継続委任（{delegation}）に損失上限が設定されていますが、帳簿に損失を測る残高がないため、値を読むまでこの口座で新しい注文や変更を送信しません。会話でご自身が入力した注文と、注文ひとつをご自身で承認したものだけはそのまま通ります。何も手仕舞いしていません。それでも今日は続けますか？ご自身の言葉で伝えるか、「今日は続ける」を押してください。",
+  "zh": "{account}：您在常设委托（{delegation}）中设定了亏损上限，但账本没有可用于衡量亏损的余额，因此在读取到之前不通过此账户发送新订单或变更；只有您在对话中亲自输入的以及您逐笔批准的订单仍会执行。没有平仓任何东西。今天仍然继续吗？请用您自己的话说明，或按“今天继续”。"
  },
  "button.cap_continue_today": {
   "ko": "오늘은 계속",
@@ -14495,10 +14495,10 @@
   "zh": "要求继续的主人消息来自之前的结算日，因此不会用来继续今天。如需今天继续，请再说一次。没有做任何更改。"
  },
  "owner_roots.cap_notice_unknown_unmeasured": {
-  "ko": "{account}: 상시 위임({delegation})에 손실 한도를 정하셨는데 장부를 읽을 수 없어, 값을 읽을 때까지 이 계좌로 새 주문이나 변경을 보내지 않아요. 사장님이 직접 입력하시는 대화의 주문만 그대로 가요. 아무것도 정리하지 않았어요. 장부를 읽을 수 있게 되면 다시 판단해요.",
-  "en": "{account}: you set a loss limit in the standing delegation ({delegation}), but the ledger cannot be read, so no new order or change is sent through this account until it can; only what you type in the conversation yourself still goes through. Nothing has been unwound. It is judged again once the ledger can be read.",
-  "ja": "{account}: 継続委任（{delegation}）に損失上限が設定されていますが、帳簿を読めないため、読めるようになるまでこの口座で新しい注文や変更を送信しません。会話でご自身が入力した注文だけはそのまま通ります。何も手仕舞いしていません。帳簿を読めるようになったらもう一度判断します。",
-  "zh": "{account}：您在常设委托（{delegation}）中设定了亏损上限，但无法读取账本，因此在能读取之前不通过此账户发送新订单或变更；只有您在对话中亲自输入的仍会执行。没有平仓任何东西。能读取账本后会再次判断。"
+  "ko": "{account}: 상시 위임({delegation})에 손실 한도를 정하셨는데 장부를 읽을 수 없어, 값을 읽을 때까지 이 계좌로 새 주문이나 변경을 보내지 않아요. 사장님이 직접 입력하시는 대화의 주문과, 주문 하나를 직접 승인하신 것만 그대로 가요. 아무것도 정리하지 않았어요. 장부를 읽을 수 있게 되면 다시 판단해요.",
+  "en": "{account}: you set a loss limit in the standing delegation ({delegation}), but the ledger cannot be read, so no new order or change is sent through this account until it can; only what you type in the conversation yourself, and an order you approve exactly, still goes through. Nothing has been unwound. It is judged again once the ledger can be read.",
+  "ja": "{account}: 継続委任（{delegation}）に損失上限が設定されていますが、帳簿を読めないため、読めるようになるまでこの口座で新しい注文や変更を送信しません。会話でご自身が入力した注文と、注文ひとつをご自身で承認したものだけはそのまま通ります。何も手仕舞いしていません。帳簿を読めるようになったらもう一度判断します。",
+  "zh": "{account}：您在常设委托（{delegation}）中设定了亏损上限，但无法读取账本，因此在能读取之前不通过此账户发送新订单或变更；只有您在对话中亲自输入的以及您逐笔批准的订单仍会执行。没有平仓任何东西。能读取账本后会再次判断。"
  },
  "owner_roots.cap_account_every": {
   "ko": "모든 연결",

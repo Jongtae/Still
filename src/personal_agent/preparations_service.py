@@ -1158,6 +1158,11 @@ class PreparationsService:
                 notice = db.execute('SELECT content FROM messages WHERE job_id IN (?,?) ORDER BY id LIMIT 1',
                                     (notification.get('fingerprint'), notification['job_id'])).fetchone()
             return notice['content'] if notice else None
+        if kind == prep.LOSS_CAP_NOTICE_KIND and str(notification.get('fingerprint') or '').startswith('cap:'):
+            # #1849 review: an owner-wide loss-cap notice (no acting row): the notice's own recorded text.
+            with service.store.db() as db:
+                record = db.execute('SELECT content FROM messages WHERE job_id=?', (notification['fingerprint'],)).fetchone()
+            return record['content'] if record else None
         with service.store.db() as db:
             row = db.execute('SELECT * FROM preparations WHERE id=?',
                              (notification['fingerprint'],)).fetchone()
@@ -3827,6 +3832,10 @@ class PreparationsService:
         only narrows the delegations shown.  A yes records the continue (``PaymentAuthority.continue_caps``): each row
         lifts exactly one delegation's one cap for its settlement day; no or unavailable refuses.  The delegations,
         their caps, every root and line stay as they are, and a later settlement day is capped again.
+
+        With one refusing cap, the owner's generic "continue today" covers it.  With several (two delegations, or two
+        caps of one), each ``(delegation, cap)`` pair is judged on its own against the owner's words, its text naming
+        that delegation and account and listing the others; only the pairs the words name or clearly cover are lifted.
         """
         from . import owner_roots
         service=self.service
@@ -3850,17 +3859,33 @@ class PreparationsService:
         created=job.get('created')
         if not isinstance(created,(int,float)) or created<float(day.split(':',1)[1]):
             raise el.LineRefusal('cap_day_passed')
-        change=(f"continue past {'; '.join(named)}, for today's settlement day only: new orders and changes through "
-                'those accounts may be sent again today. The limits and the delegations stay unchanged, and the limits '
-                'apply again from the next settlement day.')
         words=service.owner_request_words(job)
-        verdict=(service.decision_judge.explicit_line_change_request(
-            words,change,self.line_owner_rules(brief) if brief else msg('lines.no_rules'),
-            service.preparation_conversation(job),work_id=job['id'])
-            if words else None)
-        if verdict is None or verdict.outcome!=JUDGMENT_YES:raise el.LineRefusal('cap_owner_only')
-        continued=authority.continue_caps([(delegation['id'],code) for delegation,code,_limit in caps],
-                                          via=owner_roots.VIA_TYPED,source=job['id'],notice_at=created)
+        if not words:raise el.LineRefusal('cap_owner_only')
+        rules=self.line_owner_rules(brief) if brief else msg('lines.no_rules')
+        conversation=service.preparation_conversation(job)
+
+        def judged(change):
+            verdict=service.decision_judge.explicit_line_change_request(words,change,rules,conversation,work_id=job['id'])
+            return verdict is not None and verdict.outcome==JUDGMENT_YES
+        tail=('for today\'s settlement day only: new orders and changes through that account may be sent again today. '
+              'The limit and the delegation stay unchanged, and the limit applies again from the next settlement day.')
+        if len(caps)==1:
+            # One refusing cap: the owner's generic "continue today" can only mean it.
+            chosen=[(caps[0][0]['id'],caps[0][1])] if judged(f'continue past {named[0]}, {tail}') else []
+        else:
+            # #1849 review: several delegations' (or caps') limits refuse now.  Each is judged on its own, naming the
+            # others, and only a pair the owner's words name or clearly cover is lifted: one generic "continue"
+            # never lifts every account at once.
+            chosen=[]
+            for index,(delegation,code,_limit) in enumerate(caps):
+                others='; '.join(text for other,text in enumerate(named) if other!=index)
+                change=(f'continue past {named[index]} only, {tail} Other limits also refuse now ({others}); they are '
+                        'separate decisions. Answer yes only if the owner\'s words name this delegation, its account or '
+                        'this limit, answer a notice in the conversation about this limit alone, or clearly cover every '
+                        'limit listed; generic words that do not say which limit are not enough.')
+                if judged(change):chosen.append((delegation['id'],code))
+        if not chosen:raise el.LineRefusal('cap_owner_only')
+        continued=authority.continue_caps(chosen,via=owner_roots.VIA_TYPED,source=job['id'],notice_at=created)
         if not continued:raise el.LineRefusal('cap_not_reached')
         lines=[]
         with service.store.db() as db:

@@ -945,8 +945,8 @@ def _order_body(body, query, mapped):
     as repeated (``_unique_folded_keys``): Python keeps the last of two, a provider may act on the first or match keys
     case-insensitively, so the amount Still checks could differ from the order sent.  A provider may also read an
     order field from the query: a query key that folds equal to any body key or to a ``mapped`` key, whole or by its
-    first bracket or dot segment (``order[price]``, ``price[]``, ``order.price``), gives no amount either.  A body
-    that is not JSON (form-encoded, say) is returned as it was sent; it carries no amount.
+    first bracket or dot segment (``order[price]``, ``price[]``, ``order.price``), gives no amount either, and so does
+    any query value that is a number (the query is split on ``&`` and ``;``).  A body that is not JSON (form-encoded, say) is returned as it was sent; it carries no amount.
     """
     if isinstance(body, (str, bytes)):
         try:
@@ -956,10 +956,17 @@ def _order_body(body, query, mapped):
     elif not _folded_unique(body):
         return _UNREADABLE
     if query:
+        from .owner_roots import _carries_number
         if isinstance(query, bytes):
             query = query.decode('utf-8', 'replace')
         sent = set()
-        for key, _value in parse_qsl(str(query), keep_blank_values=True):
+        # #1849 review: a provider may split the query on ``;`` as well as ``&``; both are read as separators.
+        pairs = [pair for piece in re.split(r'[&;]', str(query)) for pair in parse_qsl(piece, keep_blank_values=True)]
+        for key, value in pairs:
+            # A number sent in the query may be the quantity or price the provider acts on: the order map gives
+            # no amount, and without a map the #1709 rule holds (anything else sent that is a number: no amount).
+            if _carries_number(value):
+                return _UNREADABLE
             sent.add(_fold(key))
             sent.add(_fold(re.split(r'[\[.]', key, maxsplit=1)[0]))
         if sent & (_folded_keys(body) | set(mapped)):
@@ -1565,9 +1572,15 @@ class ApiRequests:
             # #1849 (D11): a standing delegation's reached (or unmeasurable) loss cap pauses every state change sent
             # through its account, mutate and payment alike, whatever Work sends it; the owner's own typed Work
             # excepted (the hook says).  The account is the one set the request goes through; a request through
-            # several sets has none known, and every capped delegation applies (fail closed).
+            # several sets has none known, and every capped delegation applies (fail closed).  The owner's exact
+            # per-action approval of this request (``approved_next``: consumed at the dispatch, issued at the
+            # preflight) is the owner's own act and passes; an autonomy ticket never sets it.  An attended Work's
+            # preflight leaves the cap to the approval gate after it, which asks the owner for exactly this request;
+            # the dispatch is judged again either way.
             account_caps = getattr(self.approvals, 'account_cap_refusal', None)
-            if callable(account_caps):
+            unattended = getattr(self.approvals, 'unattended', None)
+            asks = method is None and callable(unattended) and not unattended()
+            if callable(account_caps) and not approved_next and not asks:
                 account = check_request[0] if check_request is not None else slot['name']
                 reason = account_caps(account, db, request=check_request)
                 if reason:

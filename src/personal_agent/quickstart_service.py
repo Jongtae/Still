@@ -5653,7 +5653,8 @@ class AgentService:
             def effect_root(self,binding,**kwargs):return service.payment_authority.effect_root(job,binding,**kwargs)
             def flush_cap_trips(self):return service.payment_authority.flush_cap_trips()  # #1832
             def account_cap_refusal(self,capability,db,request=None):
-                # #1849 (D11): a reached loss cap on the account pauses every state change sent through it.
+                # #1849 (D11): a reached loss cap on the account pauses every state change sent through it.  The
+                # acting run's row is resolved there, so its channel is told with the Continue button.
                 authority=service.payment_authority
                 code=authority.account_caps_refusal(job,capability,db)
                 return authority.refusal_text(code) if code else None
@@ -6403,12 +6404,24 @@ class AgentService:
                 db.execute('BEGIN IMMEDIATE')
                 self.store.require_read_checkpoint_writer(db)
                 allow=allow and self._connector_authority_current(job,target,binding,effect,operation)
+                if allow and not (effect=='payment' and not autonomy or exact_write):
+                    # #1849 (D11): a loss cap on the connection's account, judged in the dispatch's own transaction
+                    # (a ledger read since the write gate may have reached it).  The owner's exact per-action approval,
+                    # consumed above, passes; the owner's own typed Work is not held (``account_caps_refusal``).
+                    cap=self.payment_authority.account_caps_refusal(job,payment_scope['capability'],db)
+                    if cap:
+                        allow=False
+                        detail['evidence']['cap']=cap
                 if allow and autonomy:
                     try:allow=bool(self._authorize_payment_autonomy(job,binding,label,ticket=autonomy,dispatch=True,db=db,**payment_scope))
                     except ToolError:allow=False
                 if not allow:detail['evidence'].update(decision='deny',effect='none',refused=effect)
                 db.execute('UPDATE tool_events SET status=?,detail=? WHERE id=?',
                            ('allowed' if allow else 'denied',json.dumps(detail,ensure_ascii=False),event_id))
+            self.payment_authority.flush_cap_trips()  # #1849: a cap reached at the dispatch is latched and told
+            if detail['evidence'].get('cap'):
+                self.self_set_write_release(job,write_ticket)
+                return {'behavior':'deny','message':self.payment_authority.refusal_text(detail['evidence']['cap'])}
         else:
             # Permission is not an effect: only the worker stream proves a call.
             with self.store.db() as db:
