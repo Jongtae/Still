@@ -14643,5 +14643,83 @@
   "en": "Every connection",
   "ja": "すべての接続",
   "zh": "所有连接"
+ },
+ "button.protective_confirm": {
+  "ko": "보호 주문 확인",
+  "en": "Confirm protective order",
+  "ja": "保護注文を確認",
+  "zh": "确认保护性订单"
+ },
+ "lines.protective_confirmed": {
+  "ko": "보호 주문을 확인했어요.",
+  "en": "Protective order confirmed.",
+  "ja": "保護注文を確認しました。",
+  "zh": "已确认保护性订单。"
+ },
+ "lines.refused_protective_owner_only": {
+  "ko": "주문에 표시된 확인 또는 철회 문구를 소유자가 직접 입력해야 해요.",
+  "en": "The owner must type the confirmation or revocation phrase shown on the order.",
+  "ja": "注文に表示された確認または取り消しの文をオーナー自身が入力してください。",
+  "zh": "所有者必须亲自输入订单上显示的确认或撤销短语。"
+ },
+ "lines.refused_protective_invalid": {
+  "ko": "연결과 정확한 요청을 확인해 주세요. 비밀값 없이 전체 주문을 보여 줄 수 있어야 해요.",
+  "en": "Check the connection and exact request. The full order must be displayable without credentials.",
+  "ja": "接続と正確なリクエストを確認してください。認証情報なしで注文全体を表示できる必要があります。",
+  "zh": "请检查连接和准确请求。完整订单必须能够在不显示凭据的情况下展示。"
+ },
+ "lines.refused_protective_unavailable": {
+  "ko": "보호 주문이 확인되지 않았거나, 만료·철회·사용되었거나, 현재 요청의 범위와 일치하지 않아요.",
+  "en": "The protective order is unconfirmed, expired, revoked, used, or outside the scope of this request.",
+  "ja": "保護注文が未確認、有効期限切れ、取り消し済み、使用済み、またはこのリクエストの範囲外です。",
+  "zh": "保护性订单尚未确认、已过期、已撤销、已使用，或不在此请求的范围内。"
+ },
+ "lines.refused_protective_payment": {
+  "ko": "현재 결제 자율 실행 권한이 없어 보호 주문을 보내지 않았어요.",
+  "en": "The protective order requires current payment autonomy and a covering owner root.",
+  "ja": "保護注文には現在有効な支払い自律権限と、それをカバーするオーナーの権限が必要です。",
+  "zh": "保护性订单需要当前有效的自主支付授权和覆盖该请求的所有者权限。"
+ },
+ "lines.protective_confirm_words": {
+  "ko": "보호 주문 {id} 확인",
+  "en": "Confirm protective order {id}",
+  "ja": "保護注文 {id} を確認",
+  "zh": "确认保护性订单 {id}"
+ },
+ "lines.protective_revoke_words": {
+  "ko": "보호 주문 {id} 철회",
+  "en": "Revoke protective order {id}",
+  "ja": "保護注文 {id} を取り消す",
+  "zh": "撤销保护性订单 {id}"
+ },
+ "lines.protective_preview_words": {
+  "ko": "직접 입력하여 확인: {confirm}\n직접 입력하여 철회: {revoke}",
+  "en": "To confirm, type: {confirm}\nTo revoke, type: {revoke}",
+  "ja": "確認するには入力: {confirm}\n取り消すには入力: {revoke}",
+  "zh": "确认时输入：{confirm}\n撤销时输入：{revoke}"
+ },
+ "lines.refused_protective_observation": {
+  "ko": "보호 주문을 보내려면 조건을 충족했다고 판단한 관찰 내용을 적어 주세요.",
+  "en": "State what you observed that led you to conclude the trigger was met before sending the protective order.",
+  "ja": "保護注文の送信前に、条件を満たしたと判断した観察内容を記入してください。",
+  "zh": "发送保护性订单前，请说明您观察到什么并据此判断触发条件已满足。"
+ },
+ "lines.protective_observation": {
+  "ko": "라인의 AI가 보고한 관찰: {observation}",
+  "en": "Observation reported by the line’s AI: {observation}",
+  "ja": "ラインのAIが報告した観察内容: {observation}",
+  "zh": "委托任务的 AI 报告的观察：{observation}"
+ },
+ "lines.protective_revoked": {
+  "ko": "보호 주문 {id}에 대한 Still의 확인을 철회했어요.",
+  "en": "Still’s confirmation for protective order {id} was revoked.",
+  "ja": "保護注文 {id} に対するStillの確認を取り消しました。",
+  "zh": "已撤销 Still 对保护性订单 {id} 的确认。"
+ },
+ "lines.protective_preview": {
+  "ko": "보호 주문 {id} · 1회 전송\n상품: {instrument}\n방향: {side}\n수량: {quantity}\n가격: {level}\n조건: {trigger}\n라인의 AI가 조건 충족 여부를 판단해요. Still은 가격을 직접 확인하지 않아요.\n라인: {line}\n계정: {account}\n위임: {delegation}\n조건 종료일: {horizon}\n전송할 요청\n{method} {url}\n본문(UTF-8, JSON 문자열로 표시): {body}\n인증 헤더: {header} (연결에서 제공)",
+  "en": "Protective order {id} · one dispatch\nInstrument: {instrument}\nSide: {side}\nQuantity: {quantity}\nLevel: {level}\nTrigger: {trigger}\nThe line’s AI decides when the trigger is met. Still does not check the market itself.\nLine: {line}\nAccount: {account}\nDelegation: {delegation}\nTerms end: {horizon}\nExact request\n{method} {url}\nBody (UTF-8, shown as a JSON string): {body}\nCredential header: {header} (supplied by the connection)",
+  "ja": "保護注文 {id} · 送信は1回\n銘柄: {instrument}\n売買: {side}\n数量: {quantity}\n価格: {level}\n条件: {trigger}\n条件を満たしたかどうかはラインのAIが判断します。Stillは価格を直接確認しません。\nライン: {line}\n口座: {account}\n委任: {delegation}\n条件の終了日: {horizon}\n送信する正確なリクエスト\n{method} {url}\n本文 (UTF-8、JSON文字列として表示): {body}\n認証ヘッダー: {header} (接続から供給)",
+  "zh": "保护性订单 {id} · 仅发送一次\n标的：{instrument}\n方向：{side}\n数量：{quantity}\n价格：{level}\n触发条件：{trigger}\n委托任务的 AI 判断是否满足触发条件。Still 不会直接核查价格。\n委托任务：{line}\n账户：{account}\n委托授权：{delegation}\n条款到期日：{horizon}\n准确请求\n{method} {url}\n正文（UTF-8，以 JSON 字符串显示）：{body}\n凭据标头：{header}（由连接提供）"
  }
 }

@@ -345,6 +345,8 @@ class TelegramSurface(ConversationSurface):
         # #1838: a terms version's confirmation, bound to that version and its digest (C17 owner path).
         if kind.startswith(entrusted_lines.NOTICE_TERMS):
             return {'inline_keyboard':[[{'text':msg('button.terms_confirm'),'callback_data':f"p7k:{nid}:confirm"}]]}
+        if kind.startswith(entrusted_lines.NOTICE_PROTECTIVE):
+            return {'inline_keyboard':[[{'text':msg('button.protective_confirm'),'callback_data':f"p7k:{nid}:protect"}]]}
         from .payment_authority import cap_notice_id
         # #1849: a delegation's reached loss cap asks the owner; its button continues past that one cap for that day only.
         # A notice written while the settlement day could not be measured has nothing to continue: no button.
@@ -1007,6 +1009,18 @@ class TelegramSurface(ConversationSurface):
                         changed=True
                     else:
                         alert=(msg('lines.terms_stale_button'),False)
+                elif exact and parts[2]=='protect' and notification['kind'].startswith(entrusted_lines.NOTICE_PROTECTIVE):
+                    changed = service.preparations_service.protective_orders.confirm_by_button(notification)
+                    if changed:
+                        service.store.update_notification(notification['id'], 'protective_confirmed')
+                        try:
+                            service.telegram.edit_message_reply_markup(sender, notification['message_id'],
+                                                                       {'inline_keyboard': []})
+                        except ProviderError:
+                            pass
+                        alert = (msg('lines.protective_confirmed'), False)
+                    else:
+                        alert = (msg('lines.refused_protective_unavailable'), False)
                 elif exact and parts[2]=='continue' and notification['kind']==prep.LOSS_CAP_NOTICE_KIND:
                     # #1849 (D11, C17): the owner continues past exactly the delegation's cap this notice named, for
                     # the settlement day it was sent in; a later day, or a cap no longer reached, continues nothing.

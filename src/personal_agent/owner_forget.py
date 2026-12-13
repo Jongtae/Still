@@ -551,6 +551,10 @@ class OwnerForget:
                 counts['exposures'] = counts.get('exposures', 0) + db.execute(
                     'DELETE FROM current_context_exposures WHERE source_ref=?', (ref + row['id'],)).rowcount
         if receipt['kind'] == 'line':
+            line_id = json.loads(receipt['items_json']).get('line')
+            protective_orders = db.execute('DELETE FROM line_protective_orders WHERE line_id=?', (line_id,)).rowcount
+            if protective_orders:
+                counts['line_protective_orders'] = protective_orders
             # #1833: deleting a line erases its workspace and installed packages.  Review fix 6 on #1848: only once
             # this transaction has committed (``settle_workspaces``), so a delete that rolls back erases nothing and a
             # line whose files are gone is never undoable (its receipt is settled ``deleted`` first).
