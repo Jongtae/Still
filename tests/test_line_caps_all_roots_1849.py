@@ -1926,3 +1926,113 @@ def test_cap_recheck_judges_every_account_so_each_reached_cap_latches():
     else:
         raise AssertionError('a reached cap must refuse')
     assert judged == ['page', 'action']
+
+
+def test_network_cap_pipe_uses_current_account_state_and_owner_typed_exception(case):
+    import io
+    from types import SimpleNamespace
+
+    from personal_agent.browser_session import FAILED_TEXT, BrowserSession, WebKitWorkerDriver
+
+    c = case
+    line, _ = capped_account(c, account=SITE, totals=(1000, 950))
+    run = run_of(c, still_row(c))
+    owner_work = owner(c, 'Send the form', 'owner-network')
+    assert c.service.owner_typed_work(owner_work)
+
+    # Exercise BrowserSession's real configuration and the host pipe handler with
+    # a fake subprocess. The ledger can change while the same driver is in use.
+    driver = WebKitWorkerDriver.__new__(WebKitWorkerDriver)
+    driver._stdin_lock = threading.Lock()
+    driver.set_self_set_writes = lambda enabled: None
+    session = BrowserSession(lambda: driver, work_id=run['id'], approvals=c.service.browser_approvals_for(run))
+    session._driver()
+
+    def verdict(origin):
+        proc = SimpleNamespace(stdin=io.StringIO())
+        driver._answer_network_cap(proc, {'event': 'network_cap_check', 'check': 3, 'origin': origin})
+        return json.loads(proc.stdin.getvalue())
+
+    assert verdict(SITE)['allowed'] is True
+    observe(c, line, 850)
+    assert verdict(SITE) == {'op': 'network_cap_decision', 'check': 3, 'allowed': False,
+                             'refusal': msg('owner_roots.refusal_loss_cap_day')}
+    assert c.service._browser_request(run['id']) is None
+    assert verdict(ELSEWHERE)['allowed'] is True
+    with mock.patch.object(driver, '_network_cap_check', side_effect=RuntimeError('private')):
+        assert verdict(SITE)['refusal'] == FAILED_TEXT
+    owner_session = BrowserSession(lambda: driver, work_id=owner_work['id'],
+                                   approvals=c.service.browser_approvals_for(owner_work))
+    owner_session._driver()
+    assert verdict(SITE)['allowed'] is True
+
+
+def test_attended_network_hold_reuses_exact_step_approval_and_live_session(case):
+    import io
+    from types import SimpleNamespace
+
+    from personal_agent.browser_network import request_identity
+    from personal_agent.browser_session import BrowserSession, WebKitWorkerDriver
+
+    c = case
+    capped_site(c, capabilities=[SITE])
+    work = attended(c, 'network-approval')
+    driver = WebKitWorkerDriver.__new__(WebKitWorkerDriver)
+    driver._stdin_lock = threading.Lock()
+    driver._observation_lock = threading.Lock()
+    driver._observations = {'alive': True}
+    driver.set_self_set_writes = mock.Mock()
+    driver.close = mock.Mock()
+    session = BrowserSession(lambda: driver, work_id=work['id'], approvals=c.service.browser_approvals_for(work))
+    session._driver()
+
+    exact = request_identity(SITE + '/buy?private=query', 'POST', 'a' * 64)
+    check = {'event': 'network_cap_check', 'check': 1, 'origin': SITE, 'exact': exact}
+    proc = SimpleNamespace(stdin=io.StringIO())
+    driver._answer_network_cap(proc, check)
+    verdict = json.loads(proc.stdin.getvalue())
+    assert not verdict['allowed'] and verdict['hold'] is True
+    hold = {**check, 'nonce': 'original', 'text': verdict['refusal']}
+    driver._observations['network_hold'] = hold
+
+    with pytest.raises(ToolError) as asked:
+        session.run('browser_read', {})
+    assert asked.value.code == 'approval_required'
+    row = c.service._browser_request(work['id'])
+    assert f'POST {SITE}/buy' in row['label'] and exact['body_digest'] in row['label']
+    assert verdict['refusal'] in row['label'] and 'private=query' not in row['label']
+
+    session.close()
+    driver.close.assert_not_called()
+    c.service.browser_step_decision({'work_id': work['id'], 'decision': 'approve', 'digest': row['offer_digest']})
+    assert c.service._take_self_set_browser(work) is session
+
+    changed = [
+        {**hold, 'exact': {**exact, 'body_digest': 'b' * 64}},
+        {**hold, 'exact': {**exact, 'method': 'PATCH'}},
+        {**hold, 'exact': {**exact, 'path': '/other'}},
+        {**hold, 'exact': request_identity(SITE + '/buy?private=changed', 'POST', 'a' * 64)},
+        {**hold, 'origin': ELSEWHERE},
+        {**hold, 'nonce': 'second'},
+    ]
+    for other in changed:
+        binding, _ = session._network_binding(other)
+        assert not session.approvals.consume(binding)
+    released = []
+
+    def release(nonce, *, approved, timeout=None):
+        assert driver._observations.pop('network_hold')['nonce'] == nonce
+        released.append((nonce, approved))
+        return approved
+
+    driver.release_network_hold = release
+    assert session.run('browser_read', {}) == {'network_write_released': True}
+    assert released == [('original', True)]
+    assert not session.approvals.consume(session._network_binding(hold)[0])
+
+    driver._observations['network_hold'] = {**hold, 'nonce': 'second'}
+    with pytest.raises(ToolError) as asked_again:
+        session.run('browser_read', {})
+    assert asked_again.value.code == 'approval_required'
+    assert released == [('original', True)]
+    session.close(preserve=False)

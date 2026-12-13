@@ -70,6 +70,8 @@ there is no AppKit dialog sheet. Browser process crash
 is a process failure, never a successful hide.
 """
 import argparse
+import base64
+import hashlib
 import contextlib
 import ctypes
 import heapq
@@ -84,7 +86,8 @@ import time
 from urllib.parse import urlsplit
 
 from . import browser_worker as shared
-from .browser_session import registrable_domain
+from .browser_network import NetworkCaps, request_identity
+from .browser_session import FAILED_TEXT, registrable_domain
 
 WORLD = 'still'
 
@@ -503,6 +506,8 @@ class Worker(shared.Worker):
         self.blocked_reason = None
         self.hosts, self.origins, self.loading, self.stopping = set(), set(), set(), set()
         self.main_requests = {}
+        self.network_caps = False
+        self.network_cap_requests = NetworkCaps(self)
         # Lifecycle/network events can arrive before the Page.navigate reply.
         self.navigation_events = {}
         self.reading = False
@@ -626,8 +631,7 @@ class Worker(shared.Worker):
         target.post('Runtime.addBinding', {'name': BINDING, 'executionContextName': WORLD})
         self.install_scripts(target)
         # Every redirect has another requestPaused event, unlike context.route.
-        target.post('Fetch.enable', {'patterns': [{'urlPattern': '*', 'requestStage': 'Request',
-                                                  'resourceType': 'Document'}]},
+        target.post('Fetch.enable', {'patterns': [{'urlPattern': '*', 'requestStage': 'Request'}]},
                     done=lambda result, error: setattr(target, 'fetch_ready', not error))
         target.post('Target.setAutoAttach', {'autoAttach': True, 'waitForDebuggerOnStart': True,
                                             'flatten': False, 'filter': FRAME_FILTER})
@@ -857,12 +861,43 @@ class Worker(shared.Worker):
     def handle(self, command):
         ident = command.get('id')
         try:
+            if self.handle_network_cap(command):
+                return
             self.expiry[ident] = time.monotonic() + max(.5, float(command.get('timeout') or 20))
             super().handle(command)
         except Exception:
             self.fail(ident, 'worker_error')
 
-    def request_paused(self, target, event, release=None, refuse=None):
+    def enable_network_caps(self, *, redirects_held):
+        # CDP Fetch already pauses each redirect hop for its own destination check.
+        self.network_caps = True
+
+    def check_network_cap(self, request, proceed, refuse, target, *, allow_exact=True):
+        url, method = request['url'], request['method']
+        exact = None
+        if allow_exact:
+            entries = request.get('postDataEntries')
+            try:
+                headers = {key.lower(): value for key, value in request.get('headers', {}).items()}
+                length = headers.get('content-length')
+                if entries:
+                    body = hashlib.sha256()
+                    size = 0
+                    for entry in entries:
+                        data = base64.b64decode(entry['bytes'], validate=True)
+                        body.update(data)
+                        size += len(data)
+                    if length is None or int(length) == size:
+                        exact = request_identity(url, method, body.hexdigest())
+                elif not request.get('hasPostData') and 'postData' not in request:
+                    if length in (None, '0') and 'transfer-encoding' not in headers:
+                        exact = request_identity(url, method, hashlib.sha256(b'').hexdigest())
+            except (KeyError, TypeError, ValueError):
+                pass  # CDP can omit byte entries (for example for file uploads).
+        self.network_cap_requests.check(url, lambda _: proceed(), refuse, exact=exact,
+                                        current=lambda: not target.disposed and not self.closing)
+
+    def request_paused(self, target, event, release=None, refuse=None, *, allow_exact=True):
         """Check *each* Document request, including redirectedRequestId hops.
 
         ``release``/``refuse`` answer a request held elsewhere (a popup's first request, held by
@@ -924,25 +959,47 @@ class Worker(shared.Worker):
             else:
                 continue_navigation()
 
-        if counted and self.reading and not restoring:
-            self.read_navigations += 1
-            return decision(False)
-        info = self.frame_requests.pop((target.ident, frame_id), {})
-        form = info.get('reason') in ('formSubmissionGet', 'formSubmissionPost') or method.upper() != 'GET'
-        # A redirect continues a previously vetted submission; it is not another form submit.
-        if form and not event.get('redirectedRequestId') and not self.guard_off and (primary or popup or target.kind == 'iframe'):
-            if method.upper() != 'GET':
-                self.posted_submits += 1
-                self.report_step()   # #791: before releasing the paused request
-            if info.get('reason') == 'reload' and method.upper() != 'GET':
-                self.refused_submits += 1
+        def check_document():
+            nonlocal vetted_form
+            if counted and self.reading and not restoring:
+                self.read_navigations += 1
                 return decision(False)
-            vetted_form = True
-            return self.check_form_navigation(url, method, lambda allowed: self.decide(url, counted, decision)
-                                              if allowed else decision(False), into_frame=not main)
-        self.decide(url, counted, decision)
+            info = self.frame_requests.pop((target.ident, frame_id), {})
+            form = info.get('reason') in ('formSubmissionGet', 'formSubmissionPost') or method.upper() != 'GET'
+            # A redirect continues a previously vetted submission; it is not another form submit.
+            if form and not event.get('redirectedRequestId') and not self.guard_off and (primary or popup or target.kind == 'iframe'):
+                if method.upper() != 'GET':
+                    self.posted_submits += 1
+                    self.report_step()   # #791: before releasing the paused request
+                if info.get('reason') == 'reload' and method.upper() != 'GET':
+                    self.refused_submits += 1
+                    return decision(False)
+                vetted_form = True
+                return self.check_form_navigation(url, method, lambda allowed: self.decide(url, counted, decision)
+                                                  if allowed else decision(False), into_frame=not main)
+            self.decide(url, counted, decision)
+
+        if self.network_caps and method.upper() != 'GET' and (
+                event.get('redirectedRequestId') or not counted):
+            return self.check_network_cap(request, check_document, refuse, target, allow_exact=allow_exact)
+        check_document()
 
     def fetch_paused(self, target, event):
+        try:
+            self.check_fetch_request(target, event)
+        except Exception:
+            target.settle_request(event['requestId'], False)
+            self.emit({'event': 'network_cap_refused', 'text': FAILED_TEXT})
+
+    def check_fetch_request(self, target, event):
+        if self.network_caps and not event['request'].get('method'):
+            raise ValueError('missing method on an intercepted browser request')
+        if event.get('resourceType', 'Document') != 'Document':
+            request_id, request = event['requestId'], event['request']
+            if not self.network_caps or request['method'].upper() == 'GET':
+                return target.settle_request(request_id, True)
+            return self.check_network_cap(request, lambda: target.settle_request(request_id, True),
+                                          lambda: target.settle_request(request_id, False), target)
         if target.kind == 'page' and target is not self.main_target and not self.owner_popups():
             return self.request_paused(target, event)
         # Context routing and our Fetch can both hold the initial request, in
@@ -962,6 +1019,10 @@ class Worker(shared.Worker):
             return
         request = event['request']
         key = (request['url'], request.get('method', 'GET'))
+        if self.network_caps and key[1].upper() != 'GET':
+            # Playwright and Fetch do not supply a shared request ID here. A
+            # URL/method match cannot bind an approval or share a write verdict.
+            return self.request_paused(target, event, release, refuse, allow_exact=False)
         first = getattr(target, 'initial_request', None)
         if first is not None and first['key'] == key and source not in first['sources']:
             first['sources'].add(source)
@@ -1044,7 +1105,8 @@ class Worker(shared.Worker):
                 if page is not None and not page.is_closed():
                     page.close(run_before_unload=False)
                 return finish(False)
-            self.initial_popup_request(target, {'request': {'url': request.url, 'method': request.method},
+            self.initial_popup_request(target, {'request': {'url': request.url, 'method': request.method,
+                                                               'hasPostData': request.method.upper() != 'GET'},
                                                 'frameId': target.main_frame}, 'route',
                                        lambda: finish(True), lambda: finish(False))
         ready()
@@ -1894,8 +1956,9 @@ def _main(args, emit):
                     if command is None:
                         worker.AppHelper.stopEventLoop()
                         break
-                    # Only stop/dialog/end/quit can interrupt the current op.
-                    if not worker.pending or command.get('op') in ('load_more_stop', 'remote_dialog', 'remote_end', 'quit'):
+                    # A paused request may be the one an in-flight command is waiting on.
+                    interrupts = ('load_more_stop', 'remote_dialog', 'remote_end', 'network_cap_decision', 'network_cap_release', 'quit')
+                    if not worker.pending or command.get('op') in interrupts:
                         worker.handle(command)
                     else:
                         deferred.append(command)

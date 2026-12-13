@@ -93,6 +93,7 @@ jobs:
       # (tests/test_governance_contract.py keeps this list complete).
       REAL_BROWSER_TESTS: >-
         tests/test_browser_timeout_recovery.py::RealWebKitRecoveryTests
+        tests/test_browser_worker_webkit_real_network.py::RealWebKitNetworkTests
         tests/test_browser_webkit.py::KeychainIntegrationTests
         tests/test_browser_webkit.py::WebKitIntegrationTests
         tests/test_cli_route_agency.py::RealWorkerThroughTheBridge

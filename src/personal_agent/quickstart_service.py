@@ -5503,7 +5503,12 @@ class AgentService:
     def _hold_self_set_browser(self, job, session):
         from .self_set_writes import pending_submit
         pending = getattr(session, '_self_set_submit', None)
-        if not pending or not pending_submit(self, job, session._submit_binding(pending[0])):
+        hold = session._network_hold()
+        if hold and self._network_browser_pending(job, session, hold):
+            expiry = time.time() + PAYMENT_APPROVAL_SECONDS
+        elif pending and pending_submit(self, job, session._submit_binding(pending[0])):
+            expiry = pending[2]
+        else:
             return False
         # The DOM cannot be reconstructed from a digest. Retain only this Work's live
         # session, bounded by the existing approval window; no form values are persisted.
@@ -5518,7 +5523,7 @@ class AgentService:
                     if rows.get(job['id'], (None,))[0] is session:
                         rows.pop(job['id'], None)
                         session.close(preserve=False)
-            timer = threading.Timer(max(0, pending[2] - time.time()), expire)
+            timer = threading.Timer(max(0, expiry - time.time()), expire)
             timer.daemon = True
             rows[job['id']] = (session, timer)
             timer.start()
@@ -5532,10 +5537,19 @@ class AgentService:
                 session, timer = item
                 timer.cancel()
                 pending = getattr(session, '_self_set_submit', None)
-                if pending and pending_submit(self, job, session._submit_binding(pending[0])):
+                hold = session._network_hold()
+                if (hold and self._network_browser_pending(job, session, hold, issued=True)
+                        or pending and pending_submit(self, job, session._submit_binding(pending[0]))):
                     return session
                 session.close(preserve=False)
         return None
+
+    def _network_browser_pending(self, job, session, hold, *, issued=False):
+        row = self._browser_request(job['id']) or {}
+        binding, _ = session._network_binding(hold)
+        return (row.get('state') in (('issued',) if issued else ('requested', 'issued'))
+                and row.get('digest') == self._browser_step_keys(binding)['digest']
+                and not self.work_stopped(job['id']))
 
     def self_set_write_release(self, job, ticket):
         from .self_set_writes import release
@@ -5650,6 +5664,31 @@ class AgentService:
             # Hold non-GET submits while a delegation can trip so even a timer between steps reaches the gate.
             def submits_held(self):
                 return service.self_set_run(job) or service.payment_authority.has_capped_delegation(job)
+            def network_cap_refusal(self, origin):
+                authority = service.payment_authority
+                code = authority.caps_blocking_payment(job, (origin,), latch=True)
+                return authority.refusal_text(code) if code else None
+            def network_cap_approvable(self, refusal):
+                from .owner_roots import LOSS_CAP_CUMULATIVE, LOSS_CAP_DAY
+                authority = service.payment_authority
+                return not service.unattended_work(job) and refusal in (
+                    authority.refusal_text(LOSS_CAP_DAY), authority.refusal_text(LOSS_CAP_CUMULATIVE))
+            def network_cap_exempt(self):
+                return service.owner_typed_work(job)
+            def network_cap_redirects_held(self):
+                return service.payment_authority.has_capped_delegation(job)
+            def network_cap_offer(self, binding, description):
+                with service.lock:
+                    if service.work_stopped(job['id']):
+                        return False
+                    current = service._browser_request(job['id'])
+                    digest = service._browser_step_keys(binding)['digest']
+                    if current and current.get('digest') != digest:
+                        return False
+                    if not current:
+                        service._request_browser_step(job, binding, description)
+                    row = service._browser_request(job['id']) or {}
+                    return row.get('digest') == digest and row.get('state') == 'requested'
             def payment_posts_held(self,origins):
                 return service.payment_authority.has_capped_delegation(job,origins)
             def self_set_write(self,binding,connection,operation,target,names=(),**kwargs):

@@ -2343,6 +2343,8 @@ class ObservedStepTests(unittest.TestCase):
         for message, posted, code in cases:
             with self.subTest(code=code, posted=posted):
                 driver = bs.WebKitWorkerDriver.__new__(bs.WebKitWorkerDriver)
+                driver._stdin_lock = threading.Lock()
+                driver._network_cap_check = None
                 driver._proc = types.SimpleNamespace(stdin=io.StringIO())
                 driver._queue = queue_module.Queue()
                 driver._queue.put(message)
@@ -2364,6 +2366,8 @@ class ObservedStepTests(unittest.TestCase):
                                 ({'id': 1, 'ok': False, 'error': 'timeout'}, None)):
             with self.subTest(posted=posted):
                 driver = bs.WebKitWorkerDriver.__new__(bs.WebKitWorkerDriver)
+                driver._stdin_lock = threading.Lock()
+                driver._network_cap_check = None
                 driver._proc = types.SimpleNamespace(stdin=io.StringIO())
                 driver._queue = queue_module.Queue()
                 driver._queue.put(message)
