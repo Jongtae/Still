@@ -1795,6 +1795,8 @@ HELD_MARKED_WORD=4
 HELD_COVERAGE=0.8
 HELD_JAMO_SPAN=7
 _HELD_JOINED=re.compile(r'[^\W_][-_.@/][^\W_]|_')
+#: #1875: one joined name inside a held chunk, the letters and digits of its parts and its joiners.
+_HELD_NAME=re.compile(r'[^\W_]+(?:[-_.@/+][^\W_]+)+',re.ASCII)
 _BARE_JAMO=re.compile('[\u1100-\u11ff\u3130-\u318f]')
 
 def _held_words(text):
@@ -1859,9 +1861,16 @@ def carries_held_value(text,value,view=None):
  for chunk in unicodedata.normalize('NFKC',str(value or '')).split():
   ident=''.join(lookup_words(chunk))
   mixed=_MEMORY_DIGITS.search(ident) and any(ch.isalpha() for ch in ident)
-  if len(ident)>=HELD_IDENTIFIER_SPAN and (mixed or _HELD_JOINED.search(chunk.strip('\'"()[]{}.,;:!?'))) \
-     and _longest_shared(ident,view['joined'])>=HELD_IDENTIFIER_SPAN:
+  if mixed and len(ident)>=HELD_IDENTIFIER_SPAN and _longest_shared(ident,view['joined'])>=HELD_IDENTIFIER_SPAN:
    return True
+  # #1875: a letters-only joined name (``jhlee-dev``, ``jh.lee@greenfactory.example``) is carried whole,
+  # delimiters ignored, or by a whole side of an ``@``/``/`` - as exact data match does - never by one
+  # of its words (``trading`` of ``intraday-trading-method``), which the word rules above already judge.
+  if not mixed and _HELD_JOINED.search(chunk.strip('\'"()[]{}.,;:!?')):
+   for run in _HELD_NAME.findall(chunk):
+    for whole in (run,*re.split('[@/]',run)):
+     whole=''.join(lookup_words(whole))
+     if len(whole)>=HELD_IDENTIFIER_SPAN and whole in view['joined']:return True
  held=_held_words(value);words=[word for word,_marked in held]
  spans=_shared_spans(words,view['held_words'])
  uncased=[]

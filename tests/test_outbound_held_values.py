@@ -133,6 +133,28 @@ class MultilingualMemory(unittest.TestCase):
         self.assertEqual(self.keys('Chuncheon marathon October'), ['hobby.running'])
         self.assertEqual(self.keys('柊家 京都 旅館'), ['travel.ryokan'])
 
+    def test_a_word_inside_a_hyphenated_name_is_not_the_name_going_out(self):
+        """#1875: a record naming ``intraday-trading-method`` is not carried by an API path with ``/trading/``.
+
+        Exact data match (DLP EDM) matches a letters-only identifier whole, delimiters ignored, or a whole
+        side of its ``@``/``/``; a mixed letter-digit identifier keeps its distinctive fragment.
+        """
+        record = held(('diary.2026-11-30', '- 09:14 ETF 매매 실험, intraday-trading-method로 5분마다 판단하는 요청이에요.'),
+                      ('account.github', 'GitHub 아이디는 jhlee-dev'),
+                      ('contact.work-email', '회사 메일 jh.lee@greenfactory.example'),
+                      ('device.laptop', '노트북 시리얼 C02XK1ABCDEF'))
+        for text in ('/uapi/domestic-stock/v1/trading/inquire-balance', '/api/v2/method/list', 'dev tools trading desk'):
+            with self.subTest(text=text):
+                self.assertEqual(self.keys(text, record), [])
+        for text, key in (('/uapi/v1/intraday-trading-method/run', 'diary.2026-11-30'),
+                          ('github.com/jhlee-dev', 'account.github'),
+                          ('/users/jhlee.dev/repos', 'account.github'),
+                          ('to jh.lee please', 'contact.work-email'),
+                          ('greenfactory.example 채용', 'contact.work-email'),
+                          ('serial XK1ABCDE warranty', 'device.laptop')):
+            with self.subTest(text=text):
+                self.assertIn(key, self.keys(text, record))
+
     def test_hangul_spelled_in_bare_jamo_still_matches(self):
         rows = held(('name', '김철수'))
         for text in ('기ᄆ처ᄅ수님', 'ㄱㅣㅁㅊㅓㄹㅅㅜ', '김철수님 연락처'):
