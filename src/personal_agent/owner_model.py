@@ -633,11 +633,12 @@ _DREAM_SUGGESTION = {'type': 'object', 'additionalProperties': False,
                      'properties': {'kind': {'type': 'string', 'enum': list(prep.KINDS)},
                                     'goal': {'type': 'string'}, 'due': {'type': 'string'},
                                     'recurrence': {'type': 'string', 'enum': [*prep.RECURRENCES, SUGGESTION_ONCE]},
-                                    'delivery': {'type': 'string', 'enum': ['send', 'keep', prep.DELIVERY_WHEN_NEEDED]},
+                                    'delivery': {'type': 'string', 'enum': ['send', prep.DELIVERY_WHEN_NEEDED]},
+                                    'runs': {'type': 'integer'},
                                     'title': {'type': 'string'}, 'offer': {'type': 'string'},
                                     'line': {'type': 'string'},
                                     'sources': {'type': 'array', 'items': {'type': 'string'}}},
-                     'required': ['kind', 'goal', 'due', 'recurrence', 'delivery', 'title', 'offer', 'sources', 'line']}
+                     'required': ['kind', 'goal', 'due', 'recurrence', 'delivery', 'runs', 'title', 'offer', 'sources', 'line']}
 #: #799: bounded inferred writes; evidence dates are computed from the owner store.
 LINE_ACTIONS, LINE_EVIDENCE_DAYS, LINE_INPUT_CHARS, LINE_WAITING_MAX = 2, 14, 8000, 3
 _DREAM_FIRST = json.loads(json.dumps(_DREAM_SUGGESTION))
@@ -647,6 +648,8 @@ _DREAM_FIRST['required'] = [key for key in _DREAM_FIRST['required'] if key not i
 _DREAM_FIRST['properties']['kind']['enum'] = [prep.KIND_PREPARE]
 _DREAM_FIRST['properties']['recurrence']['enum'] = list(prep.RECURRENCES)
 _DREAM_FIRST['properties']['delivery']['enum'] = ['send', prep.DELIVERY_WHEN_NEEDED]
+_DREAM_FIRST['properties'].pop('runs')
+_DREAM_FIRST['required'] = [key for key in _DREAM_FIRST['required'] if key != 'runs']
 _DREAM_LINE = {'type': 'object', 'additionalProperties': False, 'properties': {
     **{key: {'type': 'string'} for key in ('line', 'task', 'report_promise', 'open_matters')},
     'action': {'type': 'string', 'enum': ['stand', 'amend']},
@@ -2261,7 +2264,7 @@ class Upkeep:
                                          judgments, stand, calls, detail, stopped, cancelled)
         if stopped != STOPPED_PAUSED:
             calls, stopped = self._suggest(job, data.get('suggestions'), refs, turn_days, judgments, suggest, calls,
-                                           detail, stopped, cancelled)
+                                           detail, stopped, cancelled, source_works or {})
         # #438: one line per event; each line's spacing is collapsed, the lines are kept.
         diary = '\n'.join(' '.join(line.split()) for line in str(data.get('diary') or '').splitlines() if line.strip())
         if diary and stopped != STOPPED_PAUSED:
@@ -2307,7 +2310,8 @@ class Upkeep:
                 {'line': item['index'], 'sources': item['sources'], **outcome})
         return calls, stopped
 
-    def _suggest(self, job, suggestions, refs, turn_days, judgments, suggest, calls, detail, stopped, cancelled):
+    def _suggest(self, job, suggestions, refs, turn_days, judgments, suggest, calls, detail, stopped, cancelled,
+                 source_works=None):
         """#583: the look back's preparation suggestions; returns ``(calls, stopped)`` and records ``detail['suggestions']``.
 
         Only what passes ``validate_suggestions`` reaches ``suggest``, and nothing does while the owner
@@ -2327,6 +2331,10 @@ class Upkeep:
         if cancelled and cancelled():
             record['dropped'].extend({'suggestion': item['index'], 'reason': STOPPED_DEADLINE} for item in kept)
             return calls, stopped
+        # #1854: the Works behind the cited turns, set here from the dream's own map and never from the answer.
+        for item in kept:
+            item['source_works'] = list(dict.fromkeys(source_works[ref] for ref in item['sources']
+                                                      if source_works and ref in source_works))
         outcomes, used = suggest(kept, judgments)
         if used:
             calls += used

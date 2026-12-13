@@ -21,9 +21,9 @@ from test_preparations import CHAT, _Case, engine
 
 
 def suggestion(goal='평일 아침 일정 요약', due=None, sources=('t1', 't2'), kind='prepare', recurrence='weekdays',
-               delivery='send', title='아침 일정 요약', offer='평일 아침 7시에 그날 일정을 정리해 둘게요.'):
+               delivery='send', runs=prep.DREAM_MAX_RUNS, title='아침 일정 요약', offer='평일 아침 7시에 그날 일정을 정리해 둘게요.'):
     due = due or (datetime.now(timezone.utc) + timedelta(days=1)).isoformat(timespec='seconds')
-    return {'kind': kind, 'goal': goal, 'due': due, 'recurrence': recurrence, 'delivery': delivery, 'title': title,
+    return {'kind': kind, 'goal': goal, 'due': due, 'recurrence': recurrence, 'delivery': delivery, 'runs': runs, 'title': title,
             'offer': offer, 'sources': list(sources)}
 
 
@@ -94,8 +94,8 @@ class LookBack(Dream):
         [(_status, detail)] = self.evidence(self.dream_rows()[0]['job_id'])
         return detail
 
-    def test_a_request_asked_on_two_days_is_scheduled_on_the_anchor(self):
-        _first, _second, newest = self.two_days()
+    def test_a_request_asked_on_two_days_is_scheduled_on_its_newest_cited_work(self):
+        _first, newest, _last = self.two_days()
         self.dreams = [{**dream(), 'suggestions': [suggestion()]}]
         self.assertTrue(self.tick())
         [row] = self.rows()
@@ -146,7 +146,7 @@ class LookBack(Dream):
                          ['due_in_past', 'invalid_delivery'])
 
     def test_a_dated_need_mentioned_once_becomes_a_scheduled_one_off(self):
-        _mention, _other, newest = self.day('다음 주 화요일까지 서류 내야 해', '다른 질문', '또 다른 질문')
+        newest, _other, _last = self.day('다음 주 화요일까지 서류 내야 해', '다른 질문', '또 다른 질문')
         self.dreams = [{**dream(), 'suggestions': [suggestion(goal='화요일 서류 제출', kind='reminder', recurrence='once',
                                                                sources=('t1',)),
                                                     suggestion(goal='매일 일정', sources=('t1',))]}]
@@ -156,6 +156,48 @@ class LookBack(Dream):
                          (prep.STATE_SCHEDULED, prep.ACCEPTED_DREAM, prep.ORIGIN_DREAM, newest, 'reminder', None))
         self.assertEqual(len(self.rows()), 2, 'the AI may also judge a standing interest from one turn')
         self.assertEqual(self.detail()['suggestions']['dropped'], [])
+
+    def test_an_older_cited_work_is_the_anchor_and_unknown_or_missing_sources_fall_back(self):
+        first, _second, newest = self.two_days()
+        service = self.service.preparations_service
+        base = suggestion()
+        older = service.suggest_preparations(newest, [{**base, 'source_works': [first, 'not-a-work']}])[0]
+        self.assertEqual([item.get('kind') for item in older], ['prepare'])
+        unknown = service.suggest_preparations(newest, [{**base, 'goal': '다른 목표', 'source_works': ['nope']}])[0]
+        none = service.suggest_preparations(newest, [{**base, 'goal': '또 다른 목표'}])[0]
+        self.assertTrue(all('preparation_id' in item for item in (unknown[0], none[0])))
+        anchors = {row['goal_text']: row['created_from'] for row in self.rows()}
+        self.assertEqual(anchors, {base['goal']: first, '다른 목표': newest, '또 다른 목표': newest})
+
+    def test_a_cited_anchor_already_told_gets_no_second_notice_but_others_still_schedule(self):
+        first, _second, newest = self.two_days()
+        service = self.service.preparations_service
+        real = self.store.notification_of
+        with mock.patch.object(self.store, 'notification_of',
+                               side_effect=lambda work, kind: True if work == first else real(work, kind)):
+            outcomes = service.suggest_preparations(newest, [{**suggestion(), 'source_works': [first]},
+                                                             suggestion(goal='다른 목표')])[0]
+        self.assertEqual(outcomes[0], {'reason': 'anchor-offered'})
+        self.assertIn('preparation_id', outcomes[1])
+        self.assertEqual([row['created_from'] for row in self.rows()], [newest])
+
+    def test_the_chosen_run_count_is_stored_clamped_and_a_one_off_has_none(self):
+        _first, _second, newest = self.two_days()
+        service = self.service.preparations_service
+        items = [suggestion(goal='가', runs=7), suggestion(goal='나', runs=500), suggestion(goal='다', runs=0),
+                 suggestion(goal='라', recurrence='once', runs=9), suggestion(goal='마', runs='7')]
+        outcomes = service.suggest_preparations(newest, items)[0]
+        runs = {row['goal_text']: row['max_runs'] for row in self.rows()}
+        self.assertEqual(runs, {'가': 7, '나': prep.DREAM_MAX_RUNS, '다': 1, '라': None})
+        self.assertEqual(outcomes[4], {'reason': 'invalid_max_runs'})
+
+    def test_keep_delivery_is_refused_and_not_in_the_schema(self):
+        _first, _second, newest = self.two_days()
+        item = om.DREAM_SCHEMA['properties']['suggestions']['items']['properties']
+        self.assertNotIn('keep', item['delivery']['enum'])
+        self.assertIn('runs', item)
+        outcomes = self.service.preparations_service.suggest_preparations(newest, [suggestion(delivery='keep')])[0]
+        self.assertEqual((outcomes, self.rows()), ([{'reason': 'invalid_delivery'}], []))
 
     def test_a_paused_owner_model_suggests_nothing(self):
         self.two_days()

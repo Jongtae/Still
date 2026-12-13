@@ -193,7 +193,7 @@ class MainMergeSemantics(_LinesCase):
 
     def test_later_line_linked_dream_keeps_thirty_runs_and_its_own_notice(self):
         brief,_rows=self.pair()
-        args={**self.item()['first'][0],'goal':'A later linked report','line':brief['line_id']}
+        args={**self.item()['first'][0],'goal':'A later linked report','line':brief['line_id'],'runs':30}
         outcomes,_calls=self.helper.suggest_preparations(self.b,[args])
         self.assertIn('preparation_id',outcomes[0],outcomes)
         row=self.service.preparations.get(outcomes[0]['preparation_id'])
@@ -470,7 +470,7 @@ class Lines(_LinesCase):
         opened=self.service.lines.open(self.b,task='Owner line',report_promise='later')
         with self.assertRaises(Exception):self.helper.scheduled_line(opened['line_id'],None,accepted=False,planning=True)
         self.helper.stop_line(brief['line_id'],self.b)
-        result,_=self.helper.suggest_preparations(self.b,[{**self.item()['first'][0],'goal':'A fresh unlinked report','line':brief['line_id']}])
+        result,_=self.helper.suggest_preparations(self.b,[{**self.item()['first'][0],'goal':'A fresh unlinked report','line':brief['line_id'],'runs':30}])
         self.assertIn('preparation_id',result[0])
         self.assertIsNone(self.service.preparations.get(result[0]['preparation_id'])['line_id'])
 
@@ -488,7 +488,7 @@ class Lines(_LinesCase):
         brief=self.stand()
         self.amend(brief,open_matters='Open question')
         self.deliver(self.announce(self.service.lines.current(brief['line_id'])))
-        args={**self.item()['first'][0],'goal':'A linked report','line':brief['line_id']}
+        args={**self.item()['first'][0],'goal':'A linked report','line':brief['line_id'],'runs':30}
         result,_=self.helper.suggest_preparations(self.b,[args])
         self.assertIn('preparation_id',result[0])
         self.assertEqual(self.service.preparations.get(result[0]['preparation_id'])['line_id'],brief['line_id'])
@@ -687,7 +687,7 @@ class Round2Tests(_LinesCase):
         args={**self.item()['first'][0],'goal':'Another read for the line','recurrence':om.SUGGESTION_ONCE,'line':brief['line_id']}
         linked,_=self.helper.suggest_preparations(owner_work,[args])
         self.assertIn('preparation_id',linked[0])
-        ordinary,_=self.helper.suggest_preparations(owner_work,[{**args,'goal':'An ordinary preparation','line':''}])
+        ordinary,_=self.helper.suggest_preparations(owner_work,[{**args,'goal':'An ordinary preparation','line':'','runs':30}])
         ordinary_id=ordinary[0]['preparation_id']
         # New schedules were not part of the original announcement, even when linked to its line.
         self.helper.queue_preparation_suggestion(None)
@@ -870,7 +870,7 @@ class Round2Tests(_LinesCase):
         stood=self.stand()
         opened=self.service.lines.open(self.b,task='Owner responsibility',report_promise='later')
         for index,line in enumerate(('missing',stood['line_id'],opened['line_id'])):
-            args={**self.item()['first'][0],'goal':f'Unlinked work {index}','line':line}
+            args={**self.item()['first'][0],'goal':f'Unlinked work {index}','line':line,'runs':30}
             out,_=self.helper.suggest_preparations(self.b,[args])
             self.assertIn('preparation_id',out[0])
             self.assertNotIn('reason',out[0])

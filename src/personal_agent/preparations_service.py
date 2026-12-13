@@ -1836,24 +1836,46 @@ class PreparationsService:
         """
         service=self.service
         now=service.preparations.clock()
-        anchor=service.store.job(anchor_id)
-        with service.store.db() as db:
-            offered = db.execute("SELECT 1 FROM telegram_notifications n JOIN preparations p "
-                                 "ON n.job_id=p.created_from || '/dream:' || p.id "
-                                 "WHERE p.created_from=? AND n.kind='preparation_scheduled' LIMIT 1",
-                                 (anchor_id,)).fetchone()
-        if (not anchor or offered or service.preparations.proposed_from(anchor_id)
-                or service.store.notification_of(anchor_id,'preparation_proposed')
-                or service.store.notification_of(anchor_id,'preparation_scheduled')):
+        dream_anchor=service.store.job(anchor_id)
+
+        def offered(work_id):
+            with service.store.db() as db:
+                told=db.execute("SELECT 1 FROM telegram_notifications n JOIN preparations p "
+                                "ON n.job_id=p.created_from || '/dream:' || p.id "
+                                "WHERE p.created_from=? AND n.kind='preparation_scheduled' LIMIT 1",
+                                (work_id,)).fetchone()
+            return bool(told or service.preparations.proposed_from(work_id)
+                        or service.store.notification_of(work_id,'preparation_proposed')
+                        or service.store.notification_of(work_id,'preparation_scheduled'))
+
+        def source_anchor(item):
+            """#1854: the newest cited Work that is a real Work on a conversation surface, else None."""
+            cited=item.get('source_works')
+            found=[]
+            for work_id in (cited if isinstance(cited,list) else []):
+                job=service.store.job(work_id) if isinstance(work_id,str) else None
+                if job and service.surface_of(job) is not None:found.append(job)
+            return max(found,key=lambda job:(job.get('created') or '',job['id'])) if found else None
+
+        anchors=[source_anchor(item) or dream_anchor for item in items]
+        verdicts={}
+        for job in anchors:
+            if job and job['id'] not in verdicts:
+                verdicts[job['id']]='anchor-offered' if offered(job['id']) else ('no-surface' if service.surface_of(job) is None else None)
+        if not dream_anchor or all(not job or verdicts[job['id']] for job in anchors):
             return [{'reason':'anchor-offered'} for _item in items],0
-        if service.surface_of(anchor) is None:
-            return [{'reason':'no-surface'} for _item in items],0
         outcomes,calls=[],0
-        for item in items:
+        for item,anchor in zip(items,anchors):
+            if not anchor or verdicts[anchor['id']]:
+                outcomes.append({'reason':verdicts[anchor['id']] if anchor else 'anchor-offered'})
+                continue
             args={name:item.get(name) for name in ('kind','goal','due','recurrence','delivery','title','offer')}
             once=args['recurrence']==om.SUGGESTION_ONCE
             if once:args['recurrence']=None
             try:
+                if args['delivery']=='keep':raise prep.PreparationRefusal('invalid_delivery')
+                runs=item.get('runs')
+                if not once and (type(runs) is not int):raise prep.PreparationRefusal('invalid_max_runs')
                 line=item.get('line')
                 if line:
                     brief=service.lines.readable(line)
@@ -1878,10 +1900,10 @@ class PreparationsService:
                 row=service.preparations.create(kind=fields['kind'],goal=goal,due_at=fields['due_at'],timezone=fields['timezone'],
                                              recurrence=fields['recurrence'],
                                              channel=service.preparation_channel(anchor,fields['kind'],args['delivery']),
-                                             created_from=anchor_id,state=prep.STATE_SCHEDULED,accepted_by=prep.ACCEPTED_DREAM,
+                                             created_from=anchor['id'],state=prep.STATE_SCHEDULED,accepted_by=prep.ACCEPTED_DREAM,
                                              delivery_mode=fields['delivery_mode'],title=fields['title'],offer=fields['offer'],
                                              origin=prep.ORIGIN_DREAM,line_id=line or None,
-                                             max_runs=None if once else prep.DREAM_MAX_RUNS)
+                                             max_runs=None if once else max(1,min(runs,prep.DREAM_MAX_RUNS)))
             except prep.PreparationRefusal as exc:
                 outcomes.append({'reason':exc.code})
                 continue
@@ -1889,7 +1911,7 @@ class PreparationsService:
                 outcomes.append({'reason':'active'})
                 continue
             outcomes.append({'preparation_id':row['id'],'kind':row['kind'],'recurrence':row['recurrence']})
-            LOG.info('preparation scheduled by look back id=%s work=%s kind=%s',row['id'],anchor_id,row['kind'])
+            LOG.info('preparation scheduled by look back id=%s work=%s kind=%s',row['id'],anchor['id'],row['kind'])
         return outcomes,calls
 
     def queue_preparation_suggestion(self, job, one_off=False):
