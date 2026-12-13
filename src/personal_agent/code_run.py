@@ -40,6 +40,7 @@ import time
 from contextlib import ExitStack
 
 from . import node_runtime
+from . import sandbox_reap
 from .messages import msg
 from .prompt_files import prompt
 
@@ -115,6 +116,8 @@ APPROVAL_MONEY_LINE = '돈이 오가는 요청이에요.'
 #: #1486: a run with a saved or proposed library starts here.  ``python -I`` keeps the run
 #: directory off ``sys.path``, so the launcher puts it back and runs ``main.py`` as ``__main__``.
 LAUNCHER = "import runpy,sys;sys.path.insert(0,'.');runpy.run_path('main.py',run_name='__main__')"
+#: #1833 (review fix 4 on #1848): the temporary folder sandbox-runtime would share between every sandbox.
+SHARED_TMP = ('/tmp/claude', '/private/tmp/claude')
 #: #1833: a run that writes a line's workspace starts under a per-file size limit (``RLIMIT_FSIZE``, bytes in
 #: argv[1]) and then execs the run's own command; CPython ignores SIGXFSZ, so a larger write fails as EFBIG.
 LIMIT_LAUNCHER = ('import os,resource,sys;n=int(sys.argv[1]);h=resource.getrlimit(resource.RLIMIT_FSIZE)[1];'
@@ -616,6 +619,8 @@ class CodeRunner:
         self._refused = []
         self._refused_overflow = False
         self._claim_digests = {}
+        #: #1833 (review fix 3 on #1848): processes of the last session's sandbox that could not be ended (0: none).
+        self.survivors = 0
         #: #1489: the sets this Work's runs were already told how to keep their steps for.
         self._hinted = set()
         #: #209: the declared intranet hosts the current run reaches (each request rechecks the list).
@@ -935,6 +940,7 @@ class CodeRunner:
                 return ready, None
             # Codex P2 on #1848: installed at its final path, so console-script shebangs stay valid.
             target = workspace.fresh_env(packages)
+            from .line_workspace import PIN, identity as lw_identity
             script = (f'{shlex.quote(python)} -I -m venv {shlex.quote(str(target))} && {shlex.quote(str(target))}/bin/python '
                       '-m pip install --no-input --disable-pip-version-check --no-cache-dir --only-binary=:all: '
                       + ' '.join(shlex.quote(item) for item in packages))
@@ -942,7 +948,9 @@ class CodeRunner:
                 with tempfile.TemporaryDirectory(prefix='agentos-install-') as directory:
                     setup = self._session(node, runtime, os.path.realpath(directory), ['/bin/sh', '-c', script],
                                           {host: set() for host in PACKAGE_INDEX}, roots, INSTALL_SECONDS, requests, 'install',
-                                          sandbox={'read': [str(target)], 'write': [str(target)], 'deny': [workspace.root]},
+                                          sandbox={'read': [str(target)], 'write': [str(target)], 'deny': [workspace.root],
+                                                   'pinned': [[str(target), *lw_identity(target)]],
+                                                   'pins': [str(Path(target, PIN))]},
                                           watch=workspace.install_watch(target))
             except BaseException:
                 shutil.rmtree(target, ignore_errors=True)
@@ -1035,16 +1043,20 @@ class CodeRunner:
         jobs = lw.Jobs(self.store)
         job_id, line_id = row['id'], row['line_id']
         event = lw.job_event(job_id)
-        why = {'reason': None, 'next': 0.0}
+        why = {'reason': None, 'next': 0.0, 'beat': time.monotonic() + lw.HEARTBEAT_SECONDS}
 
         def stopped():
-            if event.is_set():
-                # The reason is read when the end is recorded: a stop may not have committed yet.
-                return True
-            if self.clock() < why['next']:
+            # Review fix 7 on #1848: the event is only a hint to look now; the job stops on a committed stop alone,
+            # so a stop whose transaction rolled back never kills it.
+            hinted = event.is_set()
+            if not hinted and self.clock() < why['next']:
                 return False
             why['next'] = self.clock() + lw.STATE_SECONDS
             try:
+                if time.monotonic() >= why['beat']:
+                    # Review fix 8 on #1848: this process still runs the job.
+                    jobs.heartbeat(job_id)
+                    why['beat'] = time.monotonic() + lw.HEARTBEAT_SECONDS
                 reason = jobs.cancel_reason(job_id)
                 if reason is None:
                     with self.store.db() as db:
@@ -1052,6 +1064,8 @@ class CodeRunner:
                     reason = None if state == STATE_ACTIVE else ('line-stopped' if state else 'line-forgotten')
             except Exception:  # noqa: BLE001 - an unreadable store is checked again on the next round
                 return False
+            if reason is None and hinted:
+                event.clear()
             why['reason'] = reason
             return reason is not None
 
@@ -1089,9 +1103,12 @@ class CodeRunner:
                 except Exception:  # noqa: BLE001
                     values = []
                 summary = workspace.finish(values) if workspace is not None else None
-            except OSError:
+            except Exception:  # noqa: BLE001 - the end is still recorded
                 summary = None
-            lw.job_quiet(job_id)
+            # Review fix 3 on #1848: quiet only once every process of the job's sandbox is gone.
+            quiet = not runner.survivors
+            if quiet:
+                lw.job_quiet(job_id)
             try:
                 stdout = redact_known_secrets(self.store, outcome.get('stdout') or '')
                 stderr = redact_known_secrets(self.store, outcome.get('stderr') or '')
@@ -1105,7 +1122,7 @@ class CodeRunner:
                     break
                 except Exception:  # noqa: BLE001 - a busy store is tried again; unrecorded, a restart marks it interrupted
                     time.sleep(1 + attempt)
-            lw.drop_event(job_id)
+            lw.drop_event(job_id, quiet=quiet)
 
     def _approval_runs(self):
         try:
@@ -1814,6 +1831,17 @@ class CodeRunner:
             config['allowRead'] = [*roots, download_file]
             config['denyWrite'] = [os.path.dirname(download_file)]
             config['env']['STILL_DOWNLOAD_FILE'] = download_file
+        # #1833 (review fix 4 on #1848): sandbox-runtime makes /tmp/claude writable for every sandbox and hands it to
+        # the code as TMPDIR, so one run could leave a value there for another.  The run's own directory is its
+        # TMPDIR instead (``CLAUDE_CODE_TMPDIR`` below), and no run may read /tmp/claude; on macOS none may write it
+        # either (Linux binds it only when it exists, and a read-denied directory is an empty mount there).
+        config['denyRead'] = [*config['denyRead'], *SHARED_TMP]
+        if sys.platform == 'darwin':
+            config['denyWrite'] = [*config.get('denyWrite', ()), *SHARED_TMP]
+        # Review fix 3 on #1848: the marker by which every process of this sandbox is found and ended afterwards.
+        marker = sandbox_reap.prepare(workdir)
+        if marker is not None:
+            config['denyRead'].append(marker)
         if sandbox:
             # #1833: one line's workspace (read-write) and its package environment (read-only); every other
             # line's workspace stays read-denied with their common parent.
@@ -1821,10 +1849,17 @@ class CodeRunner:
             config['denyRead'] = [*config['denyRead'], *sandbox.get('deny', ())]
             if sandbox.get('write'):
                 config['allowWrite'] = list(sandbox['write'])
+            if sandbox.get('pins') and sys.platform == 'darwin':
+                # Review fix 1(a) on #1848: a write-denied name inside each writable directory, so the directory
+                # itself (and each of its parents) can be neither removed, renamed nor replaced from inside.
+                config['denyWrite'] = [*config.get('denyWrite', ()), *sandbox['pins']]
             config['env'].update(sandbox.get('env') or {})
+            # Review fix 1(b,c) on #1848: the runner checks again, after it resolved the paths, right before it starts.
+            config['pinned'] = [[path, str(dev), str(ino)] for path, dev, ino in sandbox.get('pinned') or ()]
         process = self.popen([node, str(Path(runtime) / 'runner.mjs')], cwd=str(runtime), stdin=subprocess.PIPE,
                              stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, bufsize=1,
-                             env={'PATH': f'{Path(node).parent}:/usr/bin:/bin', 'HOME': workdir})
+                             env={'PATH': f'{Path(node).parent}:/usr/bin:/bin', 'HOME': workdir,
+                                  'CLAUDE_CODE_TMPDIR': workdir})
         lines = queue.Queue()
 
         def pump():
@@ -1838,6 +1873,10 @@ class CodeRunner:
             # Codex P1 on #1848: a run stopped while it was being prepared is never handed to the runner.
             if self.interrupted is not None and self.interrupted():
                 raise CodeRunError('작업이 중단되어 코드 실행을 멈췄어요.', 'code_run_interrupted')
+            if sandbox and sandbox.get('pinned'):
+                # Review fix 1(b,c) on #1848: every granted directory is still the one Still made, right before start.
+                from .line_workspace import verify_identities
+                verify_identities(sandbox['pinned'])
             process.stdin.write(json.dumps(config) + '\n')
             # #233: the runner process exists and has its configuration, so the code may run and send from
             # here; a failure to start it (``popen``) or to hand it the configuration let nothing out.  The
@@ -1927,6 +1966,12 @@ class CodeRunner:
                     process.wait(timeout=5)
                 except subprocess.TimeoutExpired:
                     process.kill()
+            # Review fix 3 on #1848: no process of the sandbox outlives the session, whatever group it moved to.
+            if marker is not None:
+                try:
+                    self.survivors = sandbox_reap.reap(workdir)
+                except Exception:  # noqa: BLE001 - unknown: counted as left, so a job's line is not erased under it
+                    self.survivors = 1
 
     def _result(self, code, packages, hosts, outcome, requests, names=(), failed=None, *, scratch_secrets=()):
         from .current_context import redact_known_secrets

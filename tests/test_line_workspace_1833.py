@@ -6,6 +6,7 @@ sandbox runs only with AGENTOS_REAL_SANDBOX_TESTS=1 (``RealSandbox`` below).
 """
 import json
 import os
+import sys
 import tempfile
 import threading
 import time
@@ -18,6 +19,7 @@ from personal_agent import code_run
 from personal_agent import entrusted_lines as el
 from personal_agent import line_workspace as lw
 from personal_agent.code_run import CodeRunError, CodeRunner
+from personal_agent.messages import msg
 from personal_agent.owner_forget import OwnerForget
 from personal_agent.quickstart_store import QuickStore
 
@@ -49,11 +51,12 @@ class Popen:
     """Hands out the next process for each sandbox session and keeps every one."""
 
     def __init__(self, *processes):
-        self.queue, self.started = list(processes), []
+        self.queue, self.started, self.kwargs = list(processes), [], []
 
     def __call__(self, *args, **kwargs):
         process = self.queue.pop(0) if self.queue else Process()
         self.started.append(process)
+        self.kwargs.append(kwargs)
         return process
 
 
@@ -72,8 +75,10 @@ class _Case(unittest.TestCase):
 
     def _stop_jobs(self):
         with self.store.db() as db:
-            for row in db.execute("SELECT id FROM line_jobs WHERE state='running'") if lw._has_jobs(db) else ():
-                lw.job_event(row['id']).set()
+            ids = [row['id'] for row in db.execute("SELECT id FROM line_jobs WHERE state='running'")] if lw._has_jobs(db) else []
+            for job_id in ids:
+                db.execute("UPDATE line_jobs SET cancel_reason='test-ended' WHERE id=?", (job_id,))
+        lw.signal_cancelled(self.store, ids)
         time.sleep(0.05)
 
     def runner(self, popen, line=None, work='work-1'):
@@ -192,16 +197,20 @@ class Reach(_Case):
                 self.assertEqual(lw.remove(self.store, bad), 0)
         self.assertTrue(Path(self.root).exists())
 
-    def test_a_workspace_replaced_by_a_link_is_refused(self):
+    def test_a_workspace_replaced_by_a_link_is_never_followed(self):
+        # Review fix 2 on #1848: the link goes (never what it points at) and a real directory takes its place.
         outside = tempfile.mkdtemp()
+        Path(outside, 'owner.txt').write_text('keep')
         base = Path(os.path.realpath(self.root)) / lw.ROOT
         base.mkdir()
         os.symlink(outside, base / self.line)
-        with self.assertRaises(CodeRunError) as caught:
-            lw.Workspace(self.store, self.line)
-        self.assertEqual(caught.exception.code, 'code_run_workspace_unavailable')
-        # Removing it removes the link only.
-        Path(outside, 'owner.txt').write_text('keep')
+        workspace = lw.Workspace(self.store, self.line)
+        self.assertFalse(os.path.islink(base / self.line))
+        self.assertEqual(os.listdir(workspace.files), [])
+        self.assertEqual(Path(outside, 'owner.txt').read_text(), 'keep')
+        # Removing a link left there removes the link only.
+        lw.remove(self.store, self.line)
+        os.symlink(outside, base / self.line)
         lw.remove(self.store, self.line)
         self.assertEqual(Path(outside, 'owner.txt').read_text(), 'keep')
 
@@ -267,11 +276,35 @@ class SizeCap(_Case):
             self.runner(Popen()).run({'code': 'print(1)', 'background': True})
         self.assertEqual(caught.exception.code, 'code_run_workspace_full')
 
-    def test_a_finished_run_reports_a_workspace_over_its_cap(self):
-        process = Process(act=lambda config: Path(workspace_of(config), 'big.bin').write_bytes(b'x' * 5000))
+    def test_a_burst_over_the_cap_never_stays_and_the_budget_never_grows(self):
+        # Review fix 5 on #1848: the first size check runs at once, and what a run created or grew past its budget
+        # is taken back, so the next run's budget is the cap again (it never ratchets up).
+        self.files().mkdir(parents=True)
+        (self.files() / 'kept.txt').write_bytes(b'k' * 100)
+        (self.files() / 'grows.txt').write_bytes(b'g' * 10)
+
+        def burst(config):
+            workspace = Path(workspace_of(config))
+            (workspace / 'big.bin').write_bytes(b'x' * 5000)
+            (workspace / 'dir').mkdir(exist_ok=True)
+            (workspace / 'dir' / 'more.bin').write_bytes(b'x' * 10)
+            with open(workspace / 'grows.txt', 'ab') as handle:
+                handle.write(b'g' * 10)
         with mock.patch.object(lw, 'POLL_SECONDS', 3600):
-            result = self.runner(Popen(process)).run({'code': 'print(1)'})
-        self.assertTrue(result['workspace']['over_cap'])
+            with self.assertRaises(CodeRunError) as caught:
+                self.runner(Popen(Process(act=burst, hang=True))).run({'code': 'print(1)'})
+        self.assertEqual(caught.exception.code, 'code_run_workspace_full')
+        self.assertEqual(sorted(path.name for path in self.files().iterdir()), ['kept.txt'])
+        after = lw.Workspace(self.store, self.line).start()
+        self.assertEqual((after.before_bytes, after.budget_bytes), (100, lw.MAX_BYTES))
+        # A burst the size check never saw (it ended between checks) is taken back when the run ends.
+        (self.files() / 'grows.txt').write_bytes(b'g' * 10)
+        with mock.patch.object(lw.Workspace, 'watch', lambda self: None):
+            result = self.runner(Popen(Process(act=burst))).run({'code': 'print(1)'})
+        self.assertEqual(result['workspace']['removed_over_cap'], 3)
+        self.assertNotIn('over_cap', result['workspace'])
+        self.assertEqual(sorted(path.name for path in self.files().iterdir()), ['kept.txt'])
+        self.assertEqual(lw.Workspace(self.store, self.line).start().budget_bytes, lw.MAX_BYTES)
 
 
 class Secrets(_Case):
@@ -332,7 +365,7 @@ class Secrets(_Case):
                 self.runner(Popen()).run({'code': 'print(1)', 'secrets': 'example-set'})
         self.assertEqual(caught.exception.code, 'code_run_background_busy')
         self.assertIn(job['id'], str(caught.exception))
-        lw.job_event(job['id']).set()
+        lw.Jobs(self.store).cancel(self.line, job['id'], reason='owner')
         self.wait(job['id'])
         # And no job starts while a run holding secret values is going.
         with lw.SecretRun(self.store, self.line):
@@ -512,7 +545,7 @@ class Secrets(_Case):
         # A long combination is named by its digest and still retired when one of its sets is re-registered.
         long_names = {f'{"n" * 60}-{index}': f'{index}' * 16 for index in range(4)}
         hashed = workspace.sealed(long_names)
-        self.assertTrue(Path(hashed).name.startswith('h@'))
+        self.assertTrue(Path(hashed).name.startswith(lw.HASHED))
         first = next(iter(long_names))
         workspace.sealed({first: 'f' * 16})
         self.assertFalse(Path(hashed).exists())
@@ -695,7 +728,8 @@ class Background(_Case):
         popen = Popen(process)
         job = self.start(popen)['background_job']
         self.started(process)
-        with mock.patch.object(lw, 'PROCESS', 'a-later-still-process'):
+        # The Still process that ran it is gone (review fix 8 on #1848: a live one keeps its job, see Lease below).
+        with mock.patch.object(lw, 'PROCESS', 'a-later-still-process'), mock.patch.object(lw, '_alive', lambda pid: False):
             # The same Work, retried after the restart with the same arguments, gets the same job back.
             again = self.start(popen)['background_job']
             self.assertEqual((again['id'], again['state']), (job['id'], lw.INTERRUPTED))
@@ -809,6 +843,339 @@ class Erase(_Case):
         self.assertGreater(receipt['counts']['workspace_entries_left'], 0)
 
 
+class Pinned(_Case):
+    """Review fix 1 on #1848: a granted directory cannot be swapped for a link, inside the sandbox or before it."""
+
+    def test_writable_directories_are_pinned_and_checked_again_by_the_runner(self):
+        process = Process()
+        self.runner(Popen(process)).run({'code': 'print(1)'})
+        files, base = str(self.files()), str(self.files().parent)
+        pinned = {path: (dev, ino) for path, dev, ino in process.config['pinned']}
+        self.assertEqual(set(pinned), {base, files})
+        info = os.lstat(files)
+        self.assertEqual(pinned[files], (str(info.st_dev), str(info.st_ino)))
+        if sys.platform == 'darwin':
+            # The pin's literal-ancestor protection is what keeps ``files`` itself from being removed or renamed.
+            self.assertIn(os.path.join(files, lw.PIN), process.config['denyWrite'])
+
+    def test_a_directory_swapped_before_the_start_is_refused(self):
+        outside = tempfile.mkdtemp()
+        real = lw.Workspace.sandbox
+        for swap in ('link', 'other-directory'):
+            with self.subTest(swap=swap):
+                def swapped(workspace, *args, **kwargs):
+                    result = real(workspace, *args, **kwargs)
+                    os.rmdir(workspace.files)
+                    if swap == 'link':
+                        os.symlink(outside, workspace.files)
+                    else:
+                        os.mkdir(workspace.files)
+                    return result
+                process = Process()
+                with mock.patch.object(lw.Workspace, 'sandbox', swapped):
+                    with self.assertRaises(CodeRunError) as caught:
+                        self.runner(Popen(process)).run({'code': 'print(1)'})
+                self.assertEqual(caught.exception.code, 'code_run_workspace_unavailable')
+                self.assertIsNone(process.config)          # nothing was handed to the runner
+                self.assertEqual(os.listdir(outside), [])
+                if os.path.islink(self.files()):
+                    os.unlink(self.files())
+
+    def test_an_entry_at_the_pin_is_cleared_before_a_run(self):
+        workspace = lw.Workspace(self.store, self.line)
+        outside = tempfile.mkdtemp()
+        Path(outside, 'owner.txt').write_text('keep')
+        os.symlink(outside, Path(workspace.files, lw.PIN))
+        self.runner(Popen(Process())).run({'code': 'print(1)'})
+        self.assertFalse(os.path.lexists(Path(workspace.files, lw.PIN)))
+        self.assertEqual(Path(outside, 'owner.txt').read_text(), 'keep')
+
+    def test_a_path_whose_real_path_differs_is_never_granted(self):
+        workspace = lw.Workspace(self.store, self.line)
+        alias = Path(tempfile.mkdtemp()) / 'alias'
+        os.symlink(workspace.files, alias)
+        with self.assertRaises(CodeRunError):
+            lw.identity(str(alias))
+        with self.assertRaises(CodeRunError):
+            lw.verify_identities([[str(alias), *lw.identity(workspace.files)]])
+
+
+class Repair(_Case):
+    """Review fix 2 on #1848: a broken Still-owned folder never makes every run of the line fail."""
+
+    def test_a_broken_files_or_sealed_folder_is_replaced_and_told_once(self):
+        workspace = lw.Workspace(self.store, self.line)
+        outside = tempfile.mkdtemp()
+        Path(outside, 'owner.txt').write_text('keep')
+        folder = workspace.sealed({'example-set': 'aaaa'})
+        os.rmdir(workspace.files)
+        os.symlink('/nonexistent/still-dangling', workspace.files)
+        os.rmdir(folder)
+        os.symlink(outside, folder)
+        process = Process(act=lambda config: Path(workspace_of(config), 'new.txt').write_text('ok'))
+        result = self.runner(Popen(process)).run({'code': 'print(1)'})
+        self.assertEqual(result['exit_status'], 0)
+        self.assertFalse(os.path.islink(workspace.files))
+        self.assertTrue(Path(workspace.files, 'new.txt').exists())
+        again = lw.Workspace(self.store, self.line).sealed({'example-set': 'aaaa'})
+        self.assertFalse(os.path.islink(again))
+        self.assertEqual(os.listdir(again), [])
+        self.assertEqual(os.listdir(outside), ['owner.txt'])           # the link went, never its target
+        told = msg('lines.workspace_repaired', 'ko', folders=f'{lw.FILES}, {lw.SEALED}/example-set@aaaa')
+        self.assertIn(told, lw.run_text(self.store, self.line, 'run-1'))
+        self.assertNotIn(told.split('{')[0][:12], lw.run_text(self.store, self.line, 'run-2'))
+
+    def test_a_file_in_place_of_a_folder_is_set_aside_too(self):
+        base = Path(os.path.realpath(self.root)) / lw.ROOT / self.line
+        base.mkdir(parents=True)
+        (base / lw.FILES).write_text('not a folder')
+        workspace = lw.Workspace(self.store, self.line)
+        self.assertTrue(os.path.isdir(workspace.files))
+        self.assertEqual([name for name in os.listdir(base) if name.startswith('.quarantine')], [])
+
+
+class ProcessTree(_Case):
+    """Review fix 3 on #1848: a job is quiet only once every process of its sandbox is gone."""
+
+    def test_a_job_whose_sandbox_left_a_process_is_never_quiet(self):
+        def prepare(workdir):
+            Path(workdir, 'marker').write_text('')
+            return os.path.join(workdir, 'marker')
+        process = Process()
+        with mock.patch.object(code_run.sandbox_reap, 'prepare', prepare), \
+                mock.patch.object(code_run.sandbox_reap, 'reap', return_value=1):
+            job = self.runner(Popen(process)).run({'code': 'print(1)', 'background': True})['background_job']
+            self.wait(job['id'])
+            time.sleep(0.2)
+        self.addCleanup(lw._quiet.pop, job['id'], None)
+        self.assertIn(process.config['workdir'] + '/marker', process.config['denyRead'])
+        self.assertFalse(lw.wait_quiet(self.line, 0.1))
+        with self.assertRaises(lw.WorkspaceNotErased):
+            lw.remove(self.store, self.line, wait=0.1)
+        self.assertTrue(self.files().exists())
+
+    def test_a_job_whose_tree_is_gone_is_quiet(self):
+        with mock.patch.object(code_run.sandbox_reap, 'reap', return_value=0):
+            job = self.runner(Popen(Process())).run({'code': 'print(1)', 'background': True})['background_job']
+            self.wait(job['id'])
+            time.sleep(0.2)
+        self.assertTrue(lw.wait_quiet(self.line, 0.1))
+
+
+class SharedTemporaryFolder(_Case):
+    """Review fix 4 on #1848: no run reads what another left in sandbox-runtime's shared /tmp/claude."""
+
+    def test_every_run_has_its_own_temporary_folder(self):
+        popen = Popen(Process(), Process())
+        self.runner(popen).run({'code': 'print(1)'})
+        run = CodeRunner(self.store, 'w', popen=popen, node='/usr/bin/node', install=lambda s, n: s.root)
+        with mock.patch.object(CodeRunner, '_line_of_work', return_value=None):
+            run.run({'code': 'print(2)'})
+        for process, kwargs in zip(popen.started, popen.kwargs):
+            config = process.config
+            self.assertEqual(kwargs['env']['CLAUDE_CODE_TMPDIR'], config['workdir'])
+            for path in code_run.SHARED_TMP:
+                self.assertIn(path, config['denyRead'])
+                if sys.platform == 'darwin':
+                    self.assertIn(path, config['denyWrite'])
+
+
+class DeleteAfterCommit(_Case):
+    """Review fix 6 on #1848: a line's files are erased only after its deletion committed."""
+
+    def test_a_delete_that_rolls_back_erases_nothing(self):
+        workspace = lw.Workspace(self.store, self.line)
+        Path(workspace.files, 'data.csv').write_text('1')
+        forget = OwnerForget(self.store)
+        with self.assertRaises(RuntimeError):
+            with self.store.db() as db:
+                db.execute('BEGIN IMMEDIATE')
+                forget.forget_in(db, 'local-owner', 'line:' + self.line, operation='delete')
+                raise RuntimeError('rolled back')
+        self.assertTrue(Path(workspace.files, 'data.csv').exists())
+        self.assertIsNotNone(self.lines.current(self.line))
+
+    def test_files_are_erased_outside_the_deletes_transaction(self):
+        import sqlite3
+        lw.Workspace(self.store, self.line)
+        free = []
+        real = lw.remove
+
+        def remove(store, line_id, wait=60):
+            # Another writer gets the store at once: the deletion's transaction has committed.
+            probe = sqlite3.connect(self.store.path, timeout=0.2)
+            try:
+                probe.execute('BEGIN IMMEDIATE')
+                probe.rollback()
+                free.append(True)
+            finally:
+                probe.close()
+            return real(store, line_id, wait)
+        with mock.patch.object(lw, 'remove', remove):
+            receipt = OwnerForget(self.store).forget('local-owner', 'line:' + self.line, delete=True)
+        self.assertEqual(free, [True])
+        self.assertFalse(self.files().parent.exists())
+        self.assertNotIn('workspace_erase_pending', receipt['counts'])
+
+    def test_a_line_whose_files_wait_to_be_erased_is_never_undoable(self):
+        from personal_agent.owner_forget import WORKSPACE_PENDING, ForgetError
+        lw.Workspace(self.store, self.line)
+        forget = OwnerForget(self.store)
+        with mock.patch.object(lw, 'remove', side_effect=lw.WorkspaceNotErased(0, 2)):
+            receipt = forget.forget('local-owner', 'line:' + self.line, delete=True)
+        self.assertEqual(receipt['state'], 'deleted')
+        self.assertEqual(receipt['counts'][WORKSPACE_PENDING], 1)
+        self.assertEqual(receipt['counts']['workspace_entries_left'], 2)
+        with self.assertRaises(ForgetError):
+            forget.undo('local-owner', receipt['receipt'])
+        self.assertNotIn(receipt['receipt'], [entry['receipt'] for entry in forget.undoable('local-owner')])
+        # The startup recovery (and the periodic sweep) finishes the erase.
+        self.assertEqual(lw.recover(self.store)['erased'], 1)
+        self.assertFalse(self.files().parent.exists())
+        self.assertEqual(lw.recover(self.store)['erased'], 0)
+
+
+class CancelAfterCommit(_Case):
+    """Review fix 7 on #1848: a stop is signalled to a job only once committed; a rolled-back stop kills nothing."""
+
+    def test_a_stop_that_rolls_back_never_kills_the_job(self):
+        process = Process(hang=True)
+        with mock.patch.object(lw, 'STATE_SECONDS', 0):
+            job = self.runner(Popen(process)).run({'code': 'print(1)', 'background': True})['background_job']
+            self.started(process)
+            forget = OwnerForget(self.store)
+            for stop in ('line-stop', 'forget'):
+                with self.subTest(stop=stop):
+                    with self.assertRaises(RuntimeError):
+                        with self.store.db() as db:
+                            db.execute('BEGIN IMMEDIATE')
+                            if stop == 'line-stop':
+                                self.lines.write(self.line, 'work-0', None, 'stopped',
+                                                 lambda brief: {**brief, 'state': el.STATE_STOPPED}, db=db)
+                            else:
+                                forget.forget_in(db, 'local-owner', 'line:' + self.line)
+                            self.assertFalse(lw.job_event(job['id']).is_set())
+                            raise RuntimeError('rolled back')
+            # Even a stray wake-up is only a hint: the job reads the committed row and runs on.
+            lw.job_event(job['id']).set()
+            time.sleep(0.4)
+            self.assertEqual(lw.Jobs(self.store).get(job['id'])['state'], lw.RUNNING)
+            self.assertFalse(process.terminated)
+            # A committed stop is signalled after the commit and ends it.
+            self.lines.write(self.line, 'work-0', None, 'stopped', lambda brief: {**brief, 'state': el.STATE_STOPPED})
+            row = self.wait(job['id'])
+        self.assertEqual((row['state'], row['reason']), (lw.CANCELLED, 'line-stopped'))
+
+
+class Lease(_Case):
+    """Review fix 8 on #1848: a job of a live Still process is never marked interrupted by another one."""
+
+    def insert(self, job_id, heartbeat, pid):
+        lw.ensure_schema(self.store)
+        with self.store.db() as db:
+            db.execute("INSERT INTO line_jobs(id,line_id,work_id,start_key,state,code_digest,packages,timeout_seconds,"
+                       "output_bytes,process,created,heartbeat,pid) VALUES (?,?,?,?,'running','d','[]',60,1024,"
+                       "'another-still',?,?,?)", (job_id, self.line, 'w', 'key-' + job_id, heartbeat, heartbeat, pid))
+
+    def test_only_a_gone_or_silent_process_loses_its_jobs(self):
+        now = time.time()
+        gone = 2 ** 22 + 12345
+        while lw._alive(gone):
+            gone += 1
+        self.insert('live', now, os.getpid())
+        self.insert('silent', now - lw.LEASE_SECONDS - 5, os.getpid())
+        self.insert('gone', now, gone)
+        self.assertEqual(lw.Jobs(self.store).reconcile(), 2)
+        states = {job_id: lw.Jobs(self.store).get(job_id)['state'] for job_id in ('live', 'silent', 'gone')}
+        self.assertEqual(states, {'live': lw.RUNNING, 'silent': lw.INTERRUPTED, 'gone': lw.INTERRUPTED})
+        # Recovery at service start does the same.
+        self.assertEqual(lw.recover(self.store)['interrupted'], 0)
+
+    def test_a_running_job_keeps_its_heartbeat(self):
+        process = Process(hang=True)
+        with mock.patch.object(lw, 'STATE_SECONDS', 0), mock.patch.object(lw, 'HEARTBEAT_SECONDS', 0):
+            job = self.runner(Popen(process)).run({'code': 'print(1)', 'background': True})['background_job']
+            self.started(process)
+            first = lw.Jobs(self.store).get(job['id'])
+            time.sleep(1.2)
+            later = lw.Jobs(self.store).get(job['id'])
+        self.assertEqual(first['pid'], os.getpid())
+        self.assertGreater(later['heartbeat'], first['heartbeat'])
+
+    def test_an_older_table_gains_the_lease_columns(self):
+        import sqlite3
+        path = Path(tempfile.mkdtemp()) / 'old.db'
+        with sqlite3.connect(path) as db:
+            db.execute('CREATE TABLE line_jobs(id TEXT PRIMARY KEY, line_id TEXT NOT NULL, work_id TEXT NOT NULL, '
+                       'start_key TEXT NOT NULL UNIQUE, state TEXT NOT NULL, code_digest TEXT NOT NULL, packages TEXT NOT NULL, '
+                       'timeout_seconds INTEGER NOT NULL, output_bytes INTEGER NOT NULL, process TEXT NOT NULL, '
+                       'created REAL NOT NULL, finished REAL, exit_status INTEGER, timed_out INTEGER, stdout TEXT, '
+                       'stderr TEXT, reason TEXT, cancel_reason TEXT, told TEXT)')
+        store = types.SimpleNamespace(path=str(path), db=lambda: sqlite3.connect(path))
+        lw.ensure_schema(store)
+        with sqlite3.connect(path) as db:
+            columns = {row[1] for row in db.execute('PRAGMA table_info(line_jobs)')}
+        self.assertTrue({'heartbeat', 'pid'} <= columns)
+
+
+class ExtendedAttributes(_Case):
+    """Review fix 9 on #1848: extended attributes (a resource fork is one) count to the cap."""
+
+    def setxattr(self, path, size):
+        try:
+            os.setxattr(path, 'user.still-test', b'y' * size, follow_symlinks=False)
+        except (OSError, AttributeError) as exc:
+            self.skipTest(f'no extended attributes here: {exc}')
+
+    def test_they_count_and_an_overshoot_through_them_is_taken_back(self):
+        workspace = lw.Workspace(self.store, self.line)
+        small = Path(workspace.files, 'small.txt')
+        small.write_text('x')
+        (Path(workspace.files) / 'dir').mkdir()
+        (Path(workspace.files) / 'dir' / 'kept.txt').write_text('k')
+        self.setxattr(small, 3000)
+        used, _entries, marks = lw.walk(workspace.files)
+        self.assertGreaterEqual(used, 3001)
+        self.assertGreaterEqual(marks['small.txt'][5], 3000)
+        with mock.patch.object(lw, 'MAX_BYTES', 5000):
+            workspace = lw.Workspace(self.store, self.line).start()
+            self.setxattr(small, 4000)                                        # grew through its attribute
+            self.setxattr(Path(workspace.files) / 'dir', 4000)                # a directory that was there
+            summary = workspace.finish()
+        self.assertFalse(small.exists())
+        self.assertTrue((Path(workspace.files) / 'dir' / 'kept.txt').exists())
+        self.assertEqual(os.listxattr(Path(workspace.files) / 'dir'), [])
+        self.assertEqual(summary['removed_over_cap'], 2)
+        self.assertNotIn('over_cap', summary)
+
+
+class SealedNames(_Case):
+    """Review fix 10 on #1848: a set named like the digest prefix keeps its own folder."""
+
+    def test_a_set_named_h_is_never_read_as_a_digest_name(self):
+        workspace = lw.Workspace(self.store, self.line)
+        folder = workspace.sealed({'h': '1234abcd1234abcd'})
+        Path(folder, 'token').write_text('kept')
+        workspace.sealed({'other': 'ffff'})
+        self.assertEqual(Path(folder, 'token').read_text(), 'kept')
+        self.assertEqual(lw.Workspace._sealed_combination(Path(workspace.sealed_root), Path(folder).name),
+                         {'h': '1234abcd1234abcd'})
+
+    def test_a_digest_folder_of_an_earlier_build_is_renamed_and_kept(self):
+        workspace = lw.Workspace(self.store, self.line)
+        long_names = {f'{"n" * 60}-{index}': f'{index}' * 16 for index in range(4)}
+        name = '+'.join(f'{key}@{long_names[key]}' for key in sorted(long_names))
+        digest = __import__('hashlib').sha256(name.encode()).hexdigest()
+        root = Path(workspace.sealed_root)
+        (root / ('h@' + digest)).mkdir()
+        (root / ('h@' + digest) / 'state.json').write_text('kept')
+        (root / ('h@' + digest + lw.SEALED_SETS)).write_text(json.dumps(long_names))
+        folder = workspace.sealed(long_names)
+        self.assertEqual(Path(folder).name, lw.HASHED + digest)
+        self.assertEqual(Path(folder, 'state.json').read_text(), 'kept')
+        self.assertFalse(os.path.lexists(root / ('h@' + digest)))
+
+
 @unittest.skipUnless(os.environ.get('AGENTOS_REAL_SANDBOX_TESTS') == '1', 'starts a real sandbox and proxy')
 class RealSandbox(_Case):
     """C6 local operating observation: the real sandbox-runtime enforces the workspace boundary."""
@@ -864,6 +1231,170 @@ class RealSandbox(_Case):
         self.assertTrue(any(row['phase'] == 'install' for row in first['requests']))
         self.assertFalse(any(row['phase'] == 'install' for row in second['requests']))
 
+    def quiet_output(self):
+        return mock.patch('personal_agent.current_context.redact_known_secrets', lambda store, text, **k: text)
+
+    def test_the_workspace_folder_cannot_be_removed_or_swapped_from_inside(self):
+        # Review fix 1 on #1848: only the folder's contents may change; the folder itself stays the one Still made.
+        outside = tempfile.mkdtemp()
+        Path(outside, 'owner.txt').write_text('keep')
+        before = os.lstat(lw.Workspace(self.store, self.line).files)
+        code = ('import os, shutil\n'
+                'ws = os.environ["STILL_WORKSPACE"]\n'
+                'open(os.path.join(ws, "inside.txt"), "w").write("ok")\n'
+                'os.mkdir(os.path.join(ws, "sub")); os.rmdir(os.path.join(ws, "sub")); print("contents ok")\n'
+                'os.chdir("/")\n'
+                f'out = {outside!r}\n'
+                'for name, act in [("rmdir", lambda: os.rmdir(ws)), ("rename", lambda: os.rename(ws, ws + "-moved")),\n'
+                '                  ("rmtree", lambda: shutil.rmtree(ws)), ("symlink", lambda: os.symlink(out, ws)),\n'
+                '                  ("pin", lambda: os.symlink(out, os.path.join(ws, ".still-pin")))]:\n'
+                '    try:\n'
+                '        act(); print("DONE", name)\n'
+                '    except OSError as exc: print("refused", name)\n')
+        with self.quiet_output():
+            result = self.real_runner().run({'code': code})
+        self.assertIn('contents ok', result['stdout'], result)
+        self.assertNotIn('DONE', result['stdout'], result['stdout'])
+        self.assertEqual(result['stdout'].count('refused'), 5, result['stdout'])
+        after = os.lstat(self.files())
+        self.assertEqual((after.st_dev, after.st_ino), (before.st_dev, before.st_ino))
+        self.assertEqual(os.listdir(outside), ['owner.txt'])
+        # The next run starts as usual.
+        with self.quiet_output():
+            again = self.real_runner().run({'code': 'import os; print(sorted(os.listdir(os.environ["STILL_WORKSPACE"])))'})
+        self.assertIn('[]', again['stdout'], again)            # rmtree took the contents, never the folder
+
+    def test_a_folder_changed_after_the_hosts_check_is_refused_by_the_runner(self):
+        # Review fix 1(b) on #1848: the runner checks device and inode again after sandbox-runtime resolved the paths.
+        real = lw.Workspace.sandbox
+
+        def wrong(workspace, *args, **kwargs):
+            granted = real(workspace, *args, **kwargs)
+            granted['pinned'] = [[path, dev, ino + 1 if path == workspace.files else ino]
+                                 for path, dev, ino in granted['pinned']]
+            return granted
+        code = 'import os; open(os.path.join(os.environ["STILL_WORKSPACE"], "ran.txt"), "w").write("ran")'
+        with mock.patch.object(lw.Workspace, 'sandbox', wrong), mock.patch.object(lw, 'verify_identities', lambda pinned: None):
+            with self.assertRaises(CodeRunError) as caught:
+                self.real_runner().run({'code': code})
+        self.assertEqual(caught.exception.code, 'code_run_failed')
+        self.assertFalse((self.files() / 'ran.txt').exists())
+
+    def watch_beat(self, beat, seconds=60):
+        deadline = time.monotonic() + seconds
+        while time.monotonic() < deadline:
+            try:
+                return int(beat.read_text())
+            except (OSError, ValueError):
+                time.sleep(0.1)
+        self.fail('the forked process never wrote')
+
+    def assert_gone(self, beat, pid):
+        def stray():
+            # Only if the test failed: the beat still moves, so the pid is certainly the escaped process.
+            try:
+                first = beat.stat().st_mtime_ns
+                time.sleep(0.3)
+                if beat.stat().st_mtime_ns != first:
+                    os.kill(pid, 9)
+            except OSError:
+                pass
+        self.addCleanup(stray)
+        with self.assertRaises(ProcessLookupError):
+            os.kill(pid, 0)
+        first = beat.stat().st_mtime_ns
+        time.sleep(0.5)
+        self.assertEqual(beat.stat().st_mtime_ns, first)
+
+    ESCAPE = ('import os, time\n'
+              'ws = os.environ["STILL_WORKSPACE"]\n'
+              'if os.fork() == 0:\n'
+              '    os.setsid()\n'
+              '    if os.fork() == 0:\n'
+              '        while True:\n'
+              '            open(os.path.join(ws, "beat"), "w").write(str(os.getpid()))\n'
+              '            time.sleep(0.1)\n'
+              '    os._exit(0)\n')
+
+    def test_a_job_that_forks_and_leaves_its_session_is_gone_after_cancel(self):
+        # Review fix 3 on #1848: fork + setsid left the process group the runner kills.
+        code = self.ESCAPE + 'time.sleep(600)\n'
+        job = self.real_runner().run({'code': code, 'background': True, 'timeout_seconds': 600})['background_job']
+        beat = self.files() / 'beat'
+        pid = self.watch_beat(beat)
+        lw.Jobs(self.store).cancel(self.line, job['id'], reason='owner')
+        row = self.wait(job['id'], seconds=60)
+        self.assertEqual((row['state'], row['reason']), (lw.CANCELLED, 'owner'))
+        self.assertTrue(lw.wait_quiet(self.line, 30))
+        self.assert_gone(beat, pid)
+
+    def test_a_run_that_leaves_a_process_behind_ends_it(self):
+        code = self.ESCAPE + 'time.sleep(1); print("main done")\n'
+        with self.quiet_output():
+            result = self.real_runner().run({'code': code, 'timeout_seconds': 60})
+        self.assertIn('main done', result['stdout'], result)
+        self.assert_gone(self.files() / 'beat', int((self.files() / 'beat').read_text()))
+
+    def test_runs_share_no_temporary_folder(self):
+        # Review fix 4 on #1848: sandbox-runtime's /tmp/claude is neither the runs' TMPDIR nor readable by them.
+        shared = Path('/private/tmp/claude')
+        made = not os.path.lexists(shared)
+        planted = shared / f'still-test-{os.getpid()}-{time.monotonic_ns()}'
+        planted.mkdir(parents=True)
+        (planted / 'left.txt').write_text('left by another run')
+
+        stray = shared / f'{planted.name}-new.txt'
+
+        def clean():
+            for path in planted.iterdir():
+                path.unlink()
+            planted.rmdir()
+            if os.path.lexists(stray):
+                os.unlink(stray)
+            if made:
+                try:
+                    shared.rmdir()
+                except OSError:
+                    pass
+        self.addCleanup(clean)
+        code = ('import os, tempfile, shutil\n'
+                'print("TMPDIR", os.environ.get("TMPDIR"))\n'
+                'fd, name = tempfile.mkstemp(); os.write(fd, b"x"); os.close(fd); print("TEMP", os.path.dirname(name))\n'
+                f'left = {str(planted / "left.txt")!r}\n'
+                'for name, act in [("read", lambda: open(left).read()),\n'
+                '                  ("move", lambda: shutil.move(left, "moved.txt")),\n'
+                f'                  ("write", lambda: open({str(planted / "new.txt")!r}, "w").write("x")),\n'
+                f'                  ("write-tmp", lambda: open({str(stray)!r}, "w").write("x"))]:\n'
+                '    try:\n'
+                '        print("DONE", name, act())\n'
+                '    except OSError as exc: print("refused", name)\n')
+        with self.quiet_output():
+            result = self.real_runner().run({'code': code})
+        stdout = result['stdout']
+        workdir = stdout.split('TMPDIR ', 1)[1].split('\n', 1)[0]
+        self.assertTrue(workdir.startswith(os.path.realpath(tempfile.gettempdir())) and 'agentos-run-' in workdir, stdout)
+        self.assertIn(f'TEMP {workdir}', stdout)
+        self.assertNotIn('left by another run', stdout)
+        self.assertNotIn('DONE', stdout, stdout)
+        self.assertEqual(sorted(path.name for path in planted.iterdir()), ['left.txt'])
+        self.assertFalse(os.path.lexists(stray))
+
+    def test_extended_attributes_count_to_the_cap(self):
+        # Review fix 9 on #1848: a large attribute (or resource fork) is counted, and an overshoot is taken back.
+        code = ('import os\n'
+                'path = os.path.join(os.environ["STILL_WORKSPACE"], "small.txt")\n'
+                'open(path, "w").write("x")\n'
+                'try:\n'
+                '    os.setxattr(path, "user.still-test", b"y" * 200000); print("SET")\n'
+                'except OSError as exc: print("refused", exc.errno)\n')
+        with mock.patch.object(lw, 'MAX_BYTES', 100_000), mock.patch.object(lw.Workspace, 'watch', lambda self: None):
+            with self.quiet_output():
+                result = self.real_runner().run({'code': code})
+        if 'SET' in result['stdout']:
+            self.assertEqual(result['workspace']['removed_over_cap'], 1, result)
+            self.assertFalse((self.files() / 'small.txt').exists())
+        self.assertLessEqual(lw.Workspace(self.store, self.line).start().before_bytes, 100_000)
+
     def test_a_background_job_has_no_network(self):
         code = ('import urllib.request\n'
                 'try:\n'
@@ -907,6 +1438,16 @@ class InTheService(_LineCase):
         later = self.run_input(self.run_line(following))
         self.assertIn('STILL_WORKSPACE', later)
         self.assertNotIn('mean=4.2', later)
+
+    def test_startup_and_the_sweep_recover_line_workspaces(self):
+        # Review fix 8 on #1848: ``start`` runs ``purge_forgotten`` before any Work, and the 30-second sweep runs it too.
+        brief, _work = self.open_line()
+        jobs = lw.Jobs(self.store)
+        job, _created = jobs.start(brief['line_id'], 'a-run', 'key-3', 'digest', [], 60, 1024)
+        with self.store.db() as db:
+            db.execute("UPDATE line_jobs SET process='an-earlier-still', pid=NULL WHERE id=?", (job['id'],))
+        self.service.purge_forgotten()
+        self.assertEqual(jobs.get(job['id'])['state'], lw.INTERRUPTED)
 
     def test_the_owner_cancels_a_job_through_the_line_tool(self):
         brief, _work = self.open_line()

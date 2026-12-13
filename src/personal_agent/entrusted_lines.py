@@ -374,6 +374,7 @@ class EntrustedLines:
         if change not in CHANGES:
             raise ValueError('unknown line change')
         owns_transaction = db is None
+        cancelled = []
         with (self.store.db() if owns_transaction else nullcontext(db)) as db:
             if owns_transaction:db.execute('BEGIN IMMEDIATE')
             self.store.require_read_checkpoint_writer(db)
@@ -388,8 +389,12 @@ class EntrustedLines:
             if after is not None and after['state'] == STATE_STOPPED and before['state'] != STATE_STOPPED:
                 # #1833: the line's stop stops its background jobs too.
                 from .line_workspace import cancel_jobs_in
-                cancel_jobs_in(db, line_id, 'line-stopped')
-            return before, after
+                cancelled = cancel_jobs_in(db, line_id, 'line-stopped')
+        if cancelled:
+            # Review fix 7 on #1848: signalled once committed (a caller's own transaction: the job's state check finds it).
+            from .line_workspace import signal_cancelled
+            signal_cancelled(self.store, cancelled)
+        return before, after
 
     def _current_for_write(self, line_id, expected_version, db):
         brief = self.current(line_id, db)

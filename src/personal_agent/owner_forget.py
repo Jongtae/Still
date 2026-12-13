@@ -62,6 +62,8 @@ FORGOTTEN = 'forgotten'
 #: #19: the receipt operation of a Memory row Still moved into the working notes (undone like a forget).
 MIGRATE = 'migrate'
 UNDOABLE_OPERATIONS = ('forget', MIGRATE)
+#: #1833 (review fix 6 on #1848): a deleted line's receipt count while its workspace waits to be erased after commit.
+WORKSPACE_PENDING = 'workspace_erase_pending'
 #: What a result says about copies outside this store (never claimed erased).
 OUTSIDE_SCOPE = ('the Telegram app\'s own copy of the conversation, copies already sent to an AI provider, '
                  'Work records and read results already kept by other Works that quoted it, '
@@ -104,6 +106,8 @@ def _refuse(code):
 class OwnerForget:
     def __init__(self, store, clock=time.time):
         self.store, self.clock = store, clock
+        #: Review fix 7 on #1848: background jobs whose stop this object's open transaction recorded.
+        self._cancelled = []
         from .entrusted_lines import EntrustedLines
         self.lines = EntrustedLines(store, clock)
         with store.db() as db:
@@ -122,13 +126,27 @@ class OwnerForget:
     def forget(self, owner_id, ref, *, delete=False, work_id=None, expected_revision=None):
         """Exclude one item from current use now; ``delete`` also purges it now (no undo)."""
         kind, item_id = self.parse(ref)
+        self._cancelled = []
         with self.store.db() as db:
             db.execute('BEGIN IMMEDIATE')
             if kind == 'trust' and expected_revision is not None:
                 _data, current = self._trust_row(db, item_id)
                 if current.get('revision', '') != expected_revision:
                     raise _refuse('later_value')
-            return self.forget_in(db, owner_id, ref, operation='delete' if delete else 'forget', work_id=work_id)
+            receipt = self.forget_in(db, owner_id, ref, operation='delete' if delete else 'forget', work_id=work_id)
+        return self._after_commit(receipt)
+
+    def _after_commit(self, receipt):
+        """Review fixes 6 and 7 on #1848: once committed, the line's jobs are signalled and a deleted line's files go."""
+        from .line_workspace import signal_cancelled
+        signal_cancelled(self.store, self._cancelled)
+        self._cancelled = []
+        if receipt.get('kind') == 'line' and receipt.get('state') == 'deleted':
+            self.settle_workspaces(receipt['receipt'])
+            with self.store.db() as db:
+                receipt = self._receipt(db.execute('SELECT * FROM owner_state_receipts WHERE id=?',
+                                                   (receipt['receipt'],)).fetchone())
+        return receipt
 
     def forget_in(self, db, owner_id, ref, *, operation='forget', work_id=None):
         """``forget`` inside the caller's open transaction; ``operation`` is ``forget``, ``delete`` or ``migrate``."""
@@ -321,8 +339,9 @@ class OwnerForget:
         from .condition_checks import clear_line_plans
         clear_line_plans(self.store, db, line_id)
         # #1833: its background jobs stop; its workspace leaves use with the line (kept for an undo, erased by a delete).
+        # Review fix 7 on #1848: the stop is signalled to the job only after this transaction commits.
         from .line_workspace import cancel_jobs_in
-        cancel_jobs_in(db, line_id, 'line-forgotten')
+        self._cancelled.extend(cancel_jobs_in(db, line_id, 'line-forgotten'))
         db.execute(f"UPDATE preparations SET state=?,updated_at=? WHERE line_id=? AND origin=? "
                    f"AND state IN ({','.join('?' * len(prep.PIECE_PENDING_STATES))})",
                    (prep.STATE_CANCELLED, now, line_id, prep.ORIGIN_LINE_PIECE, *prep.PIECE_PENDING_STATES))
@@ -423,7 +442,8 @@ class OwnerForget:
             if receipt['state'] != FORGOTTEN:
                 raise _refuse('settled')
             self._purge(db, receipt['id'], now, final='deleted')
-            return self._receipt(db.execute('SELECT * FROM owner_state_receipts WHERE id=?', (receipt['id'],)).fetchone())
+            result = self._receipt(db.execute('SELECT * FROM owner_state_receipts WHERE id=?', (receipt['id'],)).fetchone())
+        return self._after_commit(result)
 
     def _refuse_later_value(self, db, owner_key, kind, items, rows):
         ids = [row['id'] for row in rows]
@@ -521,15 +541,49 @@ class OwnerForget:
                 counts['exposures'] = counts.get('exposures', 0) + db.execute(
                     'DELETE FROM current_context_exposures WHERE source_ref=?', (ref + row['id'],)).rowcount
         if receipt['kind'] == 'line':
-            # #1833: deleting a line erases its workspace and installed packages.
-            from .line_workspace import WorkspaceNotErased, remove
+            # #1833: deleting a line erases its workspace and installed packages.  Review fix 6 on #1848: only once
+            # this transaction has committed (``settle_workspaces``), so a delete that rolls back erases nothing and a
+            # line whose files are gone is never undoable (its receipt is settled ``deleted`` first).
+            counts[WORKSPACE_PENDING] = 1
+        db.execute('UPDATE owner_state_receipts SET state=?,settled=?,counts_json=? WHERE id=?',
+                   (final, now, json.dumps(counts, sort_keys=True), receipt_id))
+
+    def settle_workspaces(self, receipt_id=None, wait=60):
+        """Erase the workspace of each deleted line whose deletion committed; the receipts settled.
+
+        Runs after the delete's transaction (and again at service start and on the sweep, for a stop in between).
+        The erase waits for the line's jobs to be quiet, outside any transaction.  What cannot be erased stays
+        pending and is counted on the receipt, never counted as erased.
+        """
+        from .line_workspace import WorkspaceNotErased, remove
+        with self.store.db() as db:
+            query = "SELECT id,items_json,counts_json FROM owner_state_receipts WHERE kind='line' AND state='deleted' " \
+                    'AND counts_json LIKE ?'
+            args = ['%' + WORKSPACE_PENDING + '%']
+            if receipt_id is not None:
+                query += ' AND id=?'
+                args.append(receipt_id)
+            rows = db.execute(query, args).fetchall()
+        settled = 0
+        for row in rows:
+            counts = json.loads(row['counts_json'] or '{}')
+            if not counts.get(WORKSPACE_PENDING):
+                continue
+            line_id = json.loads(row['items_json']).get('line')
             try:
-                counts['workspace_entries'] = remove(self.store, json.loads(receipt['items_json']).get('line'))
+                counts['workspace_entries'] = remove(self.store, line_id, wait)
+                counts.pop(WORKSPACE_PENDING, None)
+                counts.pop('workspace_entries_left', None)
+                settled += 1
             except WorkspaceNotErased as exc:
                 # Truthful: the receipt says what is left; the line stays out of use and unreachable.
                 counts['workspace_entries'], counts['workspace_entries_left'] = exc.erased, exc.left
-        db.execute('UPDATE owner_state_receipts SET state=?,settled=?,counts_json=? WHERE id=?',
-                   (final, now, json.dumps(counts, sort_keys=True), receipt_id))
+            except OSError:
+                continue
+            with self.store.db() as db:
+                db.execute('UPDATE owner_state_receipts SET counts_json=? WHERE id=?',
+                           (json.dumps(counts, sort_keys=True), row['id']))
+        return settled
 
     # -- reads ---------------------------------------------------------------
     def undoable(self, owner_id, limit=20, *, kind=None):

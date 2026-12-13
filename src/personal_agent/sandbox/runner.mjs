@@ -7,6 +7,7 @@
 //                                allowRead, allowWrite, denyWrite, env, masked: [{name, value, injectHosts}],
 //                                timeoutMs, outputBytes}
 //     allowWrite (#1833): directories writable besides the workdir (an entrusted line's workspace).
+//     pinned (#1833): [[path, dev, inode]] of each granted workspace directory, checked again before the start.
 //     deniedResolvedAddresses (#209): ranges an allowed name may not resolve to, besides
 //     sandbox-runtime's own loopback, link-local, metadata and local-interface set.
 //   runner -> host: {type: "request", id, method, host, port, path, query, bodyBytes, bodyDigest, bodyText, headers}
@@ -22,6 +23,7 @@
 import { SandboxManager } from '@anthropic-ai/sandbox-runtime'
 import { spawn } from 'node:child_process'
 import { createHash } from 'node:crypto'
+import { lstatSync, realpathSync } from 'node:fs'
 import { createInterface } from 'node:readline'
 
 const send = message => process.stdout.write(JSON.stringify(message) + '\n')
@@ -126,6 +128,15 @@ async function run () {
   // Masked values reach the child only as the sentinels srt puts on the command line.
   const env = { ...config.env }
   if (hostGone) throw new Error('the host went away before the run started')
+  // #1833 (review fix 1 on #1848): sandbox-runtime resolved each granted path to its real path above.  Each is still
+  // the very directory the host made (device and inode), with no link on the way, or nothing starts.
+  for (const [path, dev, ino] of config.pinned || []) {
+    let info = null
+    try { info = lstatSync(path, { bigint: true }) } catch {}
+    if (!info || !info.isDirectory() || String(info.dev) !== dev || String(info.ino) !== ino || realpathSync(path) !== path) {
+      throw new Error('a workspace directory changed before the run started')
+    }
+  }
   child = spawn(wrapped, { shell: '/bin/sh', env, detached: true, stdio: ['ignore', 'pipe', 'pipe'] })
   const limit = config.outputBytes
   const out = { stdout: Buffer.alloc(0), stderr: Buffer.alloc(0) }
@@ -141,6 +152,11 @@ async function run () {
     timedOut = true
     try { process.kill(-child.pid, 'SIGKILL') } catch {}
   }, config.timeoutMs)
+  // #1833 (review fix 3 on #1848): a process that left the group may hold the output pipes open; once the started
+  // process has exited, its output gets a moment to drain and the pipes are closed (the host ends that process).
+  child.on('exit', () => setTimeout(() => {
+    for (const stream of [child.stdout, child.stderr]) { try { stream.destroy() } catch {} }
+  }, 1000).unref())
   const [exit, signal] = await new Promise(resolve => child.on('close', (code, sig) => resolve([code, sig])))
   clearTimeout(timer)
   const stderr = SandboxManager.annotateStderrWithSandboxFailures(command, out.stderr.toString('utf8'))

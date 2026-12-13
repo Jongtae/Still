@@ -86,7 +86,7 @@ def test_completed_download_reaches_code_and_authenticated_owner_only(tmp_path):
             path = Path(self.config['env']['STILL_DOWNLOAD_FILE'])
             assert str(store.private.resolve()) in self.config['denyRead']
             assert self.config['allowRead'][-1] == str(path)
-            assert self.config['denyWrite'] == [str(path.parent)]
+            assert self.config['denyWrite'][0] == str(path.parent)
             assert not path.is_relative_to(self.config['workdir'])
             assert path.stat().st_mode & 0o777 == 0o400
             done = subprocess.run(self.config['argv'], cwd=self.config['workdir'], env=self.config['env'],

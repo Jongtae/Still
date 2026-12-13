@@ -317,6 +317,12 @@
   "ja": "作業スペース: この仕事の code_run は os.environ['STILL_WORKSPACE'] のフォルダにファイルを置き、次の実行で読み直せます（この仕事の実行だけが届きます）。現在 {used} MB / {cap} MB、項目 {entries}。固定した packages は作業スペースごとに一度インストールされて残ります。時間のかかる分析は code_run background=true で開始してください（ネットワーク・秘密値なし、最長 {hours} 時間）。データは先に通常の実行で取得してください。この案内は権限を与えません。",
   "zh": "工作区：此事项的 code_run 可以把文件放在 os.environ['STILL_WORKSPACE'] 文件夹中，供之后的运行读取（只有此事项的运行能访问）。当前 {used} MB / {cap} MB，条目 {entries} 个。固定版本的 packages 在每个工作区安装一次并保留。耗时的分析请用 code_run background=true 启动（无网络、无密钥，最长 {hours} 小时）；请先在普通运行中获取数据。此说明不授予任何权限。"
  },
+ "lines.workspace_repaired": {
+  "ko": "작업 공간의 {folders} 폴더가 폴더가 아니어서(링크나 파일) Still이 치우고 빈 폴더로 다시 만들었어요. 그 안에 있던 것은 남지 않았어요.",
+  "en": "The workspace's {folders} folder was not a folder (a link or a file), so Still took it away and made an empty folder in its place. Nothing that was in it is kept.",
+  "ja": "作業スペースの {folders} フォルダがフォルダではなかった（リンクまたはファイル）ため、Still が取り除いて空のフォルダを作り直しました。中にあったものは残っていません。",
+  "zh": "工作区的 {folders} 文件夹不是文件夹（链接或文件），Still 已将其移除并重建为空文件夹。其中原有的内容没有保留。"
+ },
  "lines.workspace_job_running": {
   "ko": "백그라운드 작업 {job}: 실행 중({minutes}분째). 끝나면 다음 실행에서 알려 드려요.",
   "en": "Background job {job}: running ({minutes} min so far). The next run is told when it ends.",
