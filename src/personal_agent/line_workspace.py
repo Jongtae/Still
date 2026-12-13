@@ -82,6 +82,9 @@ LINE_ID = re.compile(r'[A-Za-z0-9_-]{1,64}\Z')
 #: Review on #1848 (task 2): the workspace was left over its cap by a run; the owner was told once, until it is
 #: under the cap again.  Kept in the line's directory, which no run may read or write.
 OVER_CAP = '.over-cap'
+#: Review r8 on #1848: where an install moves a package environment it drops before deleting it, after its commit.
+#: Kept in the line's directory, which no run may read or write.
+TRASH = '.trash'
 #: Review r5 on #1848: the mark of an entry Still could not measure even after giving its owner's permissions back
 #: and taking its ACL off.  Each counts as more than the whole cap (``unmeasured``), so the workspace is over the
 #: cap while one is there and may only shrink, and the owner is told.
@@ -1520,32 +1523,83 @@ class Workspace:
         ensure_schema(self.store)
         now = time.time()
         from .owner_forget import workspace_erase_pending
-        with _env_lock, self.store.db() as db:
-            # Review r7 on #1848: checked and recorded holding the database's write lock, which a line's delete needs
-            # to commit: an install that ends after its line was deleted (in this process or another) records
-            # nothing, so no row outlives the line's erase.
-            db.execute('BEGIN IMMEDIATE')
-            try:
-                same = identity(self.base) == self._identities.get(self.base)
-            except CodeRunError:
-                same = False
-            if not same or workspace_erase_pending(db, self.line_id):
-                shutil.rmtree(target, ignore_errors=True)
-                raise _refuse('code_run.workspace_unavailable', 'code_run_workspace_unavailable')
-            db.execute('INSERT OR REPLACE INTO line_workspace_envs VALUES (?,?,?,?,?,?)',
-                       (self.line_id, digest, json.dumps(sorted(packages)), used, now, now))
-            self._env_dir = str(target)
-            # Review r6 on #1848: an environment a run of the line in flight uses is never evicted under it; the
-            # line may then keep more than ``MAX_ENVS`` until a later install finds it unused.
-            in_use = self._envs_in_use()
-            old = [row['digest'] for row in db.execute(
-                'SELECT digest FROM line_workspace_envs WHERE line_id=? ORDER BY used DESC', (self.line_id,))][MAX_ENVS:]
-            for name in old:
-                if name == digest or name in in_use:
-                    continue
-                db.execute('DELETE FROM line_workspace_envs WHERE line_id=? AND digest=?', (self.line_id, name))
-                erase(Path(self.envs) / name)
+        # Review r8 on #1848: what goes is only moved aside under the database's write lock (a rename, which never
+        # follows the name it moves) and deleted after the commit, so a large tree never holds the lock every other
+        # write of Still waits on.  Moved, it is no longer where a later install of the same pins puts its own.
+        doomed = []
+        try:
+            with _env_lock, self.store.db() as db:
+                # Review r7 on #1848: checked and recorded holding the database's write lock, which a line's delete
+                # needs to commit: an install that ends after its line was deleted (in this process or another)
+                # records nothing, so no row outlives the line's erase.
+                db.execute('BEGIN IMMEDIATE')
+                try:
+                    same = identity(self.base) == self._identities.get(self.base)
+                except CodeRunError:
+                    same = False
+                if not same or workspace_erase_pending(db, self.line_id):
+                    # A line directory that is no longer the one checked is never written into.
+                    doomed.append(self._set_aside(target) if same else Path(target))
+                    raise _refuse('code_run.workspace_unavailable', 'code_run_workspace_unavailable')
+                db.execute('INSERT OR REPLACE INTO line_workspace_envs VALUES (?,?,?,?,?,?)',
+                           (self.line_id, digest, json.dumps(sorted(packages)), used, now, now))
+                self._env_dir = str(target)
+                # Review r6 on #1848: an environment a run of the line in flight uses is never evicted under it; the
+                # line may then keep more than ``MAX_ENVS`` until a later install finds it unused.
+                in_use = self._envs_in_use()
+                old = [row['digest'] for row in db.execute(
+                    'SELECT digest FROM line_workspace_envs WHERE line_id=? ORDER BY used DESC',
+                    (self.line_id,))][MAX_ENVS:]
+                for name in old:
+                    if name == digest or name in in_use:
+                        continue
+                    try:
+                        aside = self._set_aside(Path(self.envs) / name, fallback=False)
+                    except OSError:
+                        continue   # kept, and recorded, until a later install moves it
+                    db.execute('DELETE FROM line_workspace_envs WHERE line_id=? AND digest=?', (self.line_id, name))
+                    doomed.append(aside)
+        finally:
+            for path in doomed:
+                erase(path)
+            self._empty_trash()
         return target
+
+    def _set_aside(self, path, fallback=True):
+        """Move ``path`` into the line's trash (never following it); where it went.
+
+        ``fallback``: when it cannot be moved there (a staging directory elsewhere, a line already erased), ``path``
+        itself, deleted where it is.
+        """
+        trash = Path(self.base) / TRASH
+        try:
+            try:
+                os.mkdir(trash, 0o700)   # never brings back an erased line's directory: its parent must exist
+            except FileExistsError:
+                pass
+            _real_dir(trash)
+            aside = trash / uuid.uuid4().hex[:16]
+            os.rename(path, aside)
+            return aside
+        except (OSError, CodeRunError):
+            if fallback:
+                return Path(path)
+            raise
+
+    def _empty_trash(self):
+        """Delete what an install moved aside and could not delete (a stop between the move and the delete)."""
+        try:
+            if identity(self.base) != self._identities.get(self.base):
+                return   # not the line directory this run checked
+            fd = os.open(Path(self.base) / TRASH, _DIR_FLAGS)
+        except (OSError, CodeRunError):
+            return
+        try:
+            names = os.listdir(fd)
+        finally:
+            os.close(fd)
+        for name in names:
+            erase(Path(self.base) / TRASH / name)
 
     def environments(self):
         ensure_schema(self.store)

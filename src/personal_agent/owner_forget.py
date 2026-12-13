@@ -617,8 +617,11 @@ class OwnerForget:
             return 0
         held = json.dumps(claimed, sort_keys=True)
         final = {key: value for key, value in counts.items() if key != WORKSPACE_CLAIM}
+        # Review r8 on #1848: what an earlier settle erased and recorded before it was cut off (the record of the
+        # line's environments busy, say) is added to, never overwritten by what is left to erase now.
+        earlier = int(counts.get('workspace_entries') or 0)
         try:
-            final['workspace_entries'] = remove(self.store, line_id)
+            final['workspace_entries'] = earlier + remove(self.store, line_id)
             # Review r6 on #1848: folders another process made while this erase went (which a run's check inside a
             # write transaction should exclude) are erased again; a run that checks later sees the erase pending.
             from .line_workspace import LINE_ID, ROOT
@@ -639,7 +642,8 @@ class OwnerForget:
             final.pop('workspace_entries_left', None)
         except not_erased as exc:
             # Truthful: the receipt says what is left; the line stays out of use and unreachable.
-            final['workspace_entries'], final['workspace_entries_left'] = exc.erased, exc.left
+            final['workspace_entries'] = int(final.get('workspace_entries') or 0) + exc.erased
+            final['workspace_entries_left'] = exc.left
         except OSError:
             pass   # the claim is released; a later settle tries again
         return int(self._swap_counts(row['id'], held, final) and WORKSPACE_PENDING not in final)

@@ -93,7 +93,7 @@ async function filterRequest (request) {
 
 // #1833 (review r7 on #1848): sandbox-runtime grants a write root as `(subpath root)`, which covers the root's own
 // inode, and its config has no deny for only that inode (every deny is a subpath).  So code could put extended
-// attributes (bytes beside the workspace's measured size), flags, a mode or an ACL on the root itself.  This adds,
+// attributes (bytes beside the workspace's measured size), flags, a mode, an ACL or Finder info (setattrlist, review r8) on the root itself.  This adds,
 // last in the profile (the last matching rule wins), a literal deny of exactly those operations on each root; writes
 // beneath it are unchanged.  The profile is the one quoted argument after `sandbox-exec -p`, quoted by the library's
 // own quote() (single quotes, a quote inside as '"'"'); anything else found there refuses the run.
@@ -115,7 +115,7 @@ function lockRoots (wrapped, roots) {
   if (wrapped[end + 1] !== ' ') throw refused()
   const filters = roots.map(root => `  (literal ${JSON.stringify(String(root))})`).join('\n')
   const rule = '\n; Still: the write roots themselves keep their attributes, flags, mode and ACL\n' +
-    `(deny file-write-xattr file-write-flags file-write-mode file-write-acl\n${filters})\n`
+    `(deny file-write-xattr file-write-flags file-write-mode file-write-acl file-write-finderinfo\n${filters})\n`
   return wrapped.slice(0, end) + rule.replace(/'/g, QUOTED_QUOTE) + wrapped.slice(end)
 }
 

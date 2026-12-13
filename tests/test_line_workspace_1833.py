@@ -6,6 +6,7 @@ sandbox runs only with AGENTOS_REAL_SANDBOX_TESTS=1 (``RealSandbox`` below).
 """
 import json
 import os
+import shutil
 import stat
 import sys
 import tempfile
@@ -1806,6 +1807,183 @@ class DatabaseAndEnvironments(_Case):
         self.assertEqual(self.env_rows(), 0)
 
 
+class EraseReceiptAcrossRetries(SettleRace):
+    """Review r8 on #1848: a settle cut off after its erase never understates what the receipt says was erased."""
+
+    def test_a_busy_record_after_the_erase_adds_to_the_count_on_retry(self):
+        import sqlite3
+        from personal_agent.owner_forget import WORKSPACE_PENDING
+        receipt_id = self.pending()
+        entries = lw.walk(self.files().parent)[1]
+        forget = OwnerForget(self.store)
+        real = forget._forget_line_envs
+
+        def busy(line_id):
+            # The real code's path: the database refuses the delete of the line's environment rows.
+            with mock.patch.object(self.store, 'db', side_effect=sqlite3.OperationalError('database is locked')):
+                real(line_id)
+        with mock.patch.object(forget, '_forget_line_envs', busy):
+            self.assertEqual(forget.settle_workspaces(), 0)
+        counts = self.counts(receipt_id)
+        self.assertEqual(counts[WORKSPACE_PENDING], 1)
+        self.assertEqual(counts['workspace_entries'], entries)
+        self.assertFalse(self.files().parent.exists())
+        self.assertEqual(OwnerForget(self.store).settle_workspaces(), 1)
+        counts = self.counts(receipt_id)
+        self.assertNotIn(WORKSPACE_PENDING, counts)
+        self.assertEqual(counts['workspace_entries'], entries)
+
+    def test_entries_left_and_erased_later_are_added_up(self):
+        receipt_id = self.pending()
+        entries = lw.walk(self.files().parent)[1]
+        with mock.patch.object(lw, 'remove', side_effect=lw.WorkspaceNotErased(3, entries - 3)):
+            self.assertEqual(OwnerForget(self.store).settle_workspaces(), 0)
+        self.assertEqual(self.counts(receipt_id)['workspace_entries'], 3)
+        base = self.files().parent
+
+        def the_rest(store, line_id):
+            shutil.rmtree(base)
+            return entries - 3
+        with mock.patch.object(lw, 'remove', the_rest):
+            self.assertEqual(OwnerForget(self.store).settle_workspaces(), 1)
+        counts = self.counts(receipt_id)
+        self.assertEqual(counts['workspace_entries'], entries)
+        self.assertNotIn('workspace_entries_left', counts)
+
+
+class EnvironmentDeleteAfterCommit(_Case):
+    """Review r8 on #1848: an install deletes a dropped environment after its commit, never holding the write lock."""
+
+    def lock_free(self):
+        import sqlite3
+        conn = sqlite3.connect(self.store.path, timeout=0)
+        try:
+            conn.execute('BEGIN IMMEDIATE')
+            conn.execute('ROLLBACK')
+            return True
+        except sqlite3.OperationalError:
+            return False
+        finally:
+            conn.close()
+
+    def install(self, workspace, pins):
+        return workspace.adopt(pins, workspace.fresh_env(pins))
+
+    def test_an_evicted_environment_is_deleted_after_the_commit(self):
+        workspace = lw.Workspace(self.store, self.line)
+        with mock.patch.object(lw, 'MAX_ENVS', 1):
+            old = self.install(workspace, ['a==1'])
+            (old / 'big.bin').write_bytes(b'x' * 1000)
+            real, seen = lw.erase, []
+
+            def erase(path):
+                seen.append((Path(path).parent.name, self.lock_free(), os.path.lexists(old)))
+                return real(path)
+            with mock.patch.object(lw, 'erase', erase):
+                self.install(lw.Workspace(self.store, self.line), ['b==1'])
+        self.assertEqual(seen, [(lw.TRASH, True, False)])
+        self.assertFalse(old.exists())
+        self.assertEqual(lw.Workspace(self.store, self.line).environments(), [['b==1']])
+        self.assertEqual(list((self.files().parent / lw.TRASH).iterdir()), [])
+
+    def test_a_stop_between_the_move_and_the_delete_leaves_no_record_and_is_cleared_later(self):
+        workspace = lw.Workspace(self.store, self.line)
+        with mock.patch.object(lw, 'MAX_ENVS', 1):
+            old = self.install(workspace, ['a==1'])
+            with mock.patch.object(lw, 'erase', side_effect=KeyboardInterrupt):
+                with self.assertRaises(KeyboardInterrupt):
+                    self.install(lw.Workspace(self.store, self.line), ['b==1'])
+            # Committed without the dropped environment, which is no longer where its pins would be installed.
+            self.assertEqual(lw.Workspace(self.store, self.line).environments(), [['b==1']])
+            self.assertFalse(old.exists())
+            self.assertIsNone(lw.Workspace(self.store, self.line).env(['a==1']))
+            [left] = list((self.files().parent / lw.TRASH).iterdir())
+            self.install(lw.Workspace(self.store, self.line), ['c==1'])
+        self.assertFalse(left.exists())
+
+    def test_a_refused_install_is_moved_aside_under_the_lock_and_deleted_after(self):
+        workspace = lw.Workspace(self.store, self.line)
+        target = workspace.fresh_env(['a==1'])
+        real, seen = lw.erase, []
+
+        def erase(path):
+            seen.append((Path(path).parent.name, self.lock_free(), os.path.lexists(target)))
+            return real(path)
+        with mock.patch('personal_agent.owner_forget.workspace_erase_pending', return_value=True), \
+                mock.patch.object(lw, 'erase', erase):
+            with self.assertRaises(CodeRunError):
+                workspace.adopt(['a==1'], target)
+        self.assertEqual(seen, [(lw.TRASH, True, False)])
+        self.assertEqual(lw.Workspace(self.store, self.line).environments(), [])
+
+
+@unittest.skipUnless(shutil.which('node'), 'needs Node')
+class RunnerProfileSplice(unittest.TestCase):
+    """Review r8 on #1848: the runner's ``lockRoots`` on a command shaped as sandbox-runtime 0.0.79 wraps it
+    (``quote()`` of ``env ... /usr/bin/sandbox-exec -p <profile> <shell> -c <command>``), model-free."""
+
+    RUNNER = Path(__file__).resolve().parent.parent / 'src' / 'personal_agent' / 'sandbox' / 'runner.mjs'
+
+    @staticmethod
+    def srt_quote(args):
+        # sandbox-runtime 0.0.79 dist/utils/shell-quote.js quote().
+        import re
+        out = []
+        for arg in args:
+            if arg == '':
+                out.append("''")
+            elif re.fullmatch(r'[A-Za-z0-9_./:@+,-][A-Za-z0-9_./:=@+,-]*', arg):
+                out.append(arg)
+            else:
+                out.append("'" + arg.replace("'", "'\"'\"'") + "'")
+        return ' '.join(out)
+
+    def lock_roots(self, wrapped, roots):
+        import subprocess
+        text = self.RUNNER.read_text()
+        splice = text[text.index('const LOCK_MARKER'):text.index('async function run ()')]
+        script = splice + (
+            "\nlet input = ''\nprocess.stdin.on('data', d => { input += d }).on('end', () => {\n"
+            "  const [wrapped, roots] = JSON.parse(input)\n"
+            "  try { process.stdout.write(JSON.stringify({ ok: lockRoots(wrapped, roots) })) }\n"
+            "  catch (error) { process.stdout.write(JSON.stringify({ error: String(error.message) })) }\n})\n")
+        done = subprocess.run([shutil.which('node'), '--input-type=module', '-e', script],
+                              input=json.dumps([wrapped, roots]), capture_output=True, text=True, timeout=60)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        return json.loads(done.stdout)
+
+    def test_the_deny_is_appended_last_with_every_root_quoted(self):
+        import shlex
+        profile = "(version 1)\n(deny default)\n(allow file-write* (subpath \"/tmp/it's here\"))\n"
+        command = "cd '/tmp/run' && python3 -c 'print(1)'"
+        wrapped = self.srt_quote(['env', 'HTTP_PROXY=http://localhost:1', '/usr/bin/sandbox-exec', '-p', profile,
+                                  '/bin/sh', '-c', command])
+        roots = ["/tmp/it's here", '/tmp/a "b"\\c']
+        result = self.lock_roots(wrapped, roots)
+        self.assertNotIn('error', result)
+        argv = shlex.split(result['ok'])
+        self.assertEqual(argv[:4], ['env', 'HTTP_PROXY=http://localhost:1', '/usr/bin/sandbox-exec', '-p'])
+        self.assertEqual(argv[5:], ['/bin/sh', '-c', command])
+        spliced = argv[4]
+        self.assertTrue(spliced.startswith(profile))
+        rule = spliced[len(profile):]
+        self.assertTrue(rule.rstrip().endswith(')'))
+        self.assertEqual(rule.strip().splitlines()[-1 - len(roots):],
+                         ['(deny file-write-xattr file-write-flags file-write-mode file-write-acl '
+                          'file-write-finderinfo'] + [f'  (literal {json.dumps(root)})' for root in roots[:-1]]
+                         + [f'  (literal {json.dumps(roots[-1])}))'])
+
+    def test_a_profile_without_the_marker_is_refused(self):
+        for wrapped in ("env /usr/bin/sandbox-exec -f /tmp/profile.sb /bin/sh -c 'true'",
+                        "env /usr/bin/sandbox-exec -p '(version 1)",
+                        "env /usr/bin/sandbox-exec -p '(version 1)'x"):
+            with self.subTest(wrapped=wrapped):
+                self.assertIn('could not be found', self.lock_roots(wrapped, ['/tmp/root']).get('error', ''))
+
+    def test_no_roots_leaves_the_command_as_it_is(self):
+        self.assertEqual(self.lock_roots('anything', []), {'ok': 'anything'})
+
+
 @unittest.skipUnless(os.environ.get('AGENTOS_REAL_SANDBOX_TESTS') == '1', 'starts a real sandbox and proxy')
 class RealSandbox(_Case):
     """C6 local operating observation: the real sandbox-runtime enforces the workspace boundary."""
@@ -2012,7 +2190,17 @@ class RealSandbox(_Case):
                 '        raise OSError(ctypes.get_errno(), "setxattr")\n'
                 'os.setxattr = setxattr\n'
                 'ws = os.environ["STILL_WORKSPACE"]\n'
+                'class attrlist(ctypes.Structure):\n'
+                '    _fields_ = [("bitmapcount", ctypes.c_ushort), ("reserved", ctypes.c_uint16)]'
+                ' + [(name, ctypes.c_uint32) for name in ("common", "vol", "dir", "file", "fork")]\n'
+                'def finderinfo(path):\n'
+                '    # Review r8 on #1848: setattrlist(ATTR_CMN_FNDRINFO) writes com.apple.FinderInfo by another call.\n'
+                '    attrs = attrlist(5, 0, 0x00004000, 0, 0, 0, 0)\n'
+                '    info = ctypes.create_string_buffer(b"\\0" * 8 + b"\\x40\\0" + b"\\0" * 22, 32)\n'
+                '    if libc.setattrlist(path.encode(), ctypes.byref(attrs), info, 32, 0) != 0:\n'
+                '        raise OSError(ctypes.get_errno(), "setattrlist")\n'
                 'for name, act in [("xattr", lambda: os.setxattr(ws, "user.grow", b"y" * 200000)),\n'
+                '                  ("finderinfo", lambda: finderinfo(ws)),\n'
                 '                  ("chflags", lambda: os.chflags(ws, stat.UF_IMMUTABLE)),\n'
                 '                  ("chmod", lambda: os.chmod(ws, 0)),\n'
                 '                  ("acl", lambda: subprocess.run(["/bin/chmod", "+a", "everyone deny add_file", ws],\n'
@@ -2027,7 +2215,7 @@ class RealSandbox(_Case):
                 result = self.real_runner().run({'code': code})
         self.assertIn('inside ok', result['stdout'], result)
         self.assertNotIn('DONE', result['stdout'], result['stdout'])
-        self.assertEqual(result['stdout'].count('refused'), 4, result['stdout'])
+        self.assertEqual(result['stdout'].count('refused'), 5, result['stdout'])
         self.assertEqual(xattr_names(self.files()), [])
         self.assertFalse(os.stat(self.files()).st_flags & lw.BLOCKING_FLAGS)
         self.assertNotIn('over_cap', result['workspace'])
