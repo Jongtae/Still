@@ -1218,6 +1218,7 @@ class QuickStore:
                         f"CASE WHEN m.delivery_projection='{NOTICE_PROJECTION}' THEN NULL ELSE j.error END AS work_error,"
                         # #997: whether the reply reached the owner's Telegram (what they saw).
                         f"CASE WHEN m.delivery_projection='{NOTICE_PROJECTION}' THEN NULL ELSE j.delivery END AS work_delivery,"
+                        f"(COALESCE(m.delivery_projection,'')='{NOTICE_PROJECTION}') AS notice,"
                         # #626: the owner turn's source time, if known.
                         "CASE WHEN m.role='user' THEN j.source_at END AS source_at,"
                         "CASE WHEN m.role='user' THEN j.source_edited_at END AS source_edited_at,"

@@ -45,6 +45,7 @@ def test_a_delivered_telegram_notice_is_in_the_next_turns_history(case):
     row = rows[0]
     assert (row['role'], row['channel'], row['job_id']) == ('assistant', 'telegram:g', work)
     assert row['qualifier'] is None, 'Still\'s own notice is not its Work\'s claim'
+    assert row['notice']
     # A later Work on the same conversation reads it.
     later = c.store.enqueue('그거 몇 번이야?', 'later', channel='telegram:g', chat_id=42)
     with c.store.db() as db:
