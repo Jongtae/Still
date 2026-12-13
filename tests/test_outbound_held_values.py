@@ -133,6 +133,52 @@ class MultilingualMemory(unittest.TestCase):
         self.assertEqual(self.keys('Chuncheon marathon October'), ['hobby.running'])
         self.assertEqual(self.keys('柊家 京都 旅館'), ['travel.ryokan'])
 
+    def test_a_word_inside_a_hyphenated_name_is_not_the_name_going_out(self):
+        """#1875: a record naming ``intraday-trading-method`` is not carried by an API path with ``/trading/``.
+
+        Exact data match (DLP EDM) matches a letters-only identifier whole, delimiters ignored, or a whole
+        side of its ``@``/``/``; a mixed letter-digit identifier keeps its distinctive fragment.
+        """
+        record = held(('diary.2026-11-30', '- 09:14 ETF 매매 실험, intraday-trading-method로 5분마다 판단하는 요청이에요.'),
+                      ('account.github', 'GitHub 아이디는 jhlee-dev'),
+                      ('contact.work-email', '회사 메일 jh.lee@greenfactory.example'),
+                      ('device.laptop', '노트북 시리얼 C02XK1ABCDEF'),
+                      ('contact.handle', 'Personal account handle is алекс-иванов for private correspondence'),
+                      ('contact.alias', '별칭은 jóse-pérez이에요'),
+                      ('home.router', '공유기 이름 김민지-집'),
+                      ('contact.double', 'Personal account handle is john__doe for private correspondence'),
+                      ('contact.mixed', 'Personal account handle is abcd-東京 for private correspondence'),
+                      ('contact.leading', 'Personal account handle is _johndoe for private correspondence'),
+                      ('contact.both', '예전 아이디 __jhlee__ 였어요'),
+                      ('contact.devanagari', 'Personal account handle is अमित-शर्मा for private correspondence'),
+                      ('contact.arabic', 'الحساب مُحَمَّد-عَلِي للمراسلات'),
+                      ('work.team', '팀 계정(id:ops-team.lead)이에요'))
+        for text in ('/uapi/domestic-stock/v1/trading/inquire-balance', '/api/v2/method/list', 'dev tools trading desk',
+                     'private correspondence account'):  # words around a handle are not the handle
+            with self.subTest(text=text):
+                self.assertEqual(self.keys(text, record), [])
+        for text, key in (('/uapi/v1/intraday-trading-method/run', 'diary.2026-11-30'),
+                          ('github.com/jhlee-dev', 'account.github'),
+                          ('/users/jhlee.dev/repos', 'account.github'),
+                          ('to jh.lee please', 'contact.work-email'),
+                          ('greenfactory.example 채용', 'contact.work-email'),
+                          ('serial XK1ABCDE warranty', 'device.laptop'),
+                          # Codex review on #1877: a name in any script is carried whole, not only ASCII.
+                          ('алекс-иванов', 'contact.handle'),
+                          ('jóse-pérez 메일', 'contact.alias'),
+                          ('김민지-집 공유기', 'home.router'),
+                          # Codex review on #1877: repeated joiners, and a last part wholly in another script.
+                          ('john__doe', 'contact.double'),
+                          ('abcd-東京', 'contact.mixed'),
+                          ('_johndoe', 'contact.leading'),
+                          ('__jhlee__ 계정', 'contact.both'),
+                          # A name's combining marks stay in it; a colon or bracket before it is not part of it.
+                          ('अमित-शर्मा', 'contact.devanagari'),
+                          ('مُحَمَّد-عَلِي', 'contact.arabic'),
+                          ('id ops-team.lead', 'work.team')):
+            with self.subTest(text=text):
+                self.assertIn(key, self.keys(text, record))
+
     def test_hangul_spelled_in_bare_jamo_still_matches(self):
         rows = held(('name', '김철수'))
         for text in ('기ᄆ처ᄅ수님', 'ㄱㅣㅁㅊㅓㄹㅅㅜ', '김철수님 연락처'):
