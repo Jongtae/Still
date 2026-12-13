@@ -279,6 +279,7 @@ def approval_exact_html(exact, heading='notice.exact_values'):
 
 #: #1504: a number with its thousands separators, decimal point or time colon kept as one value.
 _REQUEST_NUMBER=re.compile(r'\d+(?:[,.:]\d+)*')
+_REQUEST_CLOCK=re.compile(r'([01]?[0-9]|2[0-3]):[0-5][0-9](?::[0-5][0-9](?:\.[0-9]+)?)?')
 
 
 def _number_value(text):
@@ -318,7 +319,16 @@ def request_prompt_parts(label):
     # 2026-10-14), a number the request does not carry is said plainly when others match; the warning
     # is for a summary none of whose numbers the request carries.
     numbers=list(dict.fromkeys(_REQUEST_NUMBER.findall(summary)))
-    carried={_number_value(item) for item in _REQUEST_NUMBER.findall(exact)}
+    exact_numbers=_REQUEST_NUMBER.findall(exact)
+    carried={_number_value(item) for item in exact_numbers}
+    # A summary can give the hour alone, including in 12-hour form.
+    for item in exact_numbers:
+        clock=_REQUEST_CLOCK.fullmatch(item)
+        if clock:
+            hour=int(clock[1])
+            carried.add(str(hour))
+            if hour>=12:
+                carried.add(str(hour-12))
     check=''
     if numbers:
         found=[item for item in numbers if _number_value(item) in carried]

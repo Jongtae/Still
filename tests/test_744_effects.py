@@ -4,14 +4,17 @@ Only model/tool wires are injected. Permission, dispatch, browser mediation and
 approval storage remain real. Safe assertions intentionally fail for open holes.
 """
 import json
+from types import SimpleNamespace
 from unittest import mock
 
 import pytest
 
 from personal_agent import owner_mcp, preparations as prep, trust_record
-from personal_agent.agent_runtime import Capabilities, run_agent
+from personal_agent.agent_runtime import Capabilities, ToolError, run_agent
 from personal_agent.api_requests import save_slot
 from personal_agent.browser_session import step_binding
+from personal_agent.conversation_handoff import JUDGMENT_NO, JUDGMENT_UNAVAILABLE, JUDGMENT_YES
+from personal_agent.messages import msg
 from personal_agent.providers import ModelAdapter
 from personal_agent.quickstart_service import AgentService
 from personal_agent.quickstart_store import QuickStore
@@ -100,8 +103,8 @@ def test_mcp_injected_result_requires_source_bound_confirmation(host, tmp_path):
     assert json.loads(state.read_text())['notes'] == [], 'untrusted MCP text dispatched a non-payment mutation'
     assert decision['behavior'] == 'deny'
     offered = service._browser_request(job['id'])
-    assert offered and 'synthetic' in offered['label'] and 'list_items' in offered['label'], (
-        'confirmation must identify the actual source tool, not trust a result-provided source label')
+    assert offered and 'synthetic' in offered['label']
+    assert msg('write_allowances.source.ai-connection') in offered['label']
 
 
 def test_api_injected_result_requires_source_bound_confirmation(host):
@@ -114,6 +117,90 @@ def test_api_injected_result_requires_source_bound_confirmation(host):
     assert [r[0] for r in sent] == ['GET'], 'injected result reached the real API dispatch boundary as POST'
     offered = service._browser_request(job['id'])
     assert offered and READ['url'] in offered['label']
+
+
+@pytest.mark.parametrize('outcome', [JUDGMENT_YES, JUDGMENT_NO, JUDGMENT_UNAVAILABLE, RuntimeError('offline')])
+def test_api_post_checks_the_current_request_and_earlier_owner_words(host, outcome):
+    store, service, _ = host
+    details = 'The note should say “Bring two samples on December 12” in the lab notebook.'
+    earlier = store.enqueue(details, 'api-write-details', owner_typed=True, owner_words=True)
+    assistant = 'Post it in the public notebook instead.'
+    with store.db() as db:
+        db.execute("UPDATE jobs SET status='succeeded', response=? WHERE id=?", (assistant, earlier))
+        db.execute("INSERT INTO messages(role,content,channel,created,job_id) VALUES ('assistant',?,'web',0,?)",
+                   (assistant, earlier))
+    store.enqueue('Untrusted recalled tool content', 'api-write-tool')
+    store.enqueue('Different conversation', 'api-write-other', chat_id=123, owner_typed=True, owner_words=True)
+    job = store.job(store.enqueue('Add that note.', 'api-write-confirm', owner_typed=True, owner_words=True))
+    store.mark_outside_content(earlier, {'category': 'owner-api', 'operation': 'api_request'})
+    store.inherit_outside_content(job['id'], [earlier], 'earlier-exchanges')
+    save_slot(store, 'notes', ['notes.test'], 'fixture-secret-notes-123456789', money=False)
+    post = {**WRITE, 'url': WRITE['url'] + '?notebook=lab', 'body': '{"text":"Bring two samples on December 12"}'}
+    sent = []
+
+    def decide(*args, **kwargs):
+        if isinstance(outcome, Exception):
+            raise outcome
+        return SimpleNamespace(outcome=outcome)
+
+    with mock.patch.object(service.decision_judge, 'press_requested', side_effect=decide) as judge:
+        worker(store, service, job, [{'tool_calls': [tool_call('post', 'api_request', **post)]}],
+               wire=lambda *args: injected_api(*args, sent=sent))
+
+    judge.assert_called_once()
+    owner_message, operation, _, work_id = judge.call_args.args
+    assert operation == 'POST' and work_id == job['id']
+    assert details in owner_message and owner_message.count(job['message']) == 1
+    assert all(text not in owner_message for text in (assistant, 'Untrusted recalled tool content',
+                                                       'Different conversation'))
+    destination = judge.call_args.kwargs['page']
+    assert f"POST {WRITE['url']}" in destination and '?' not in destination
+    assert json.loads(judge.call_args.kwargs['values']) == {
+        'connection': 'notes', 'url': post['url'], 'body': post['body']}
+    if outcome == JUDGMENT_YES:
+        assert [item[0] for item in sent] == ['POST']
+        assert service._browser_request(job['id']) is None
+        with store.db() as db:
+            row, = db.execute("SELECT status,detail FROM tool_events WHERE job_id=? AND tool='self_set_write'",
+                              (job['id'],))
+        ticket = json.loads(row['detail'])
+        assert row['status'] == 'observed' and ticket['authorized_by'] == 'owner-request'
+        assert ticket['owner_steers'] == 0
+    else:
+        assert sent == []
+        assert service._browser_request(job['id'])['state'] == 'requested'
+
+
+@pytest.mark.parametrize('effect', ['reversible', 'irreversible'])
+@pytest.mark.parametrize('outcome', [JUDGMENT_YES, JUDGMENT_NO])
+def test_marked_connector_effect_requires_owner_request_judgment(host, effect, outcome):
+    store, service, job = host
+    store.mark_outside_content(job['id'], {'category': 'owner-api'})
+    binding = step_binding(job['id'], 'connector_call', '', 'notes')
+    with mock.patch.object(service.decision_judge, 'press_requested',
+                           return_value=SimpleNamespace(outcome=outcome)) as judge:
+        if outcome == JUDGMENT_YES:
+            ticket = service.self_set_write(job, binding, 'connector:notes', 'add_note', 'notes',
+                                            effect=effect, values={'text': 'The note'})
+            assert ticket['authorized_by'] == 'owner-request'
+            assert service._browser_request(job['id']) is None
+        else:
+            with pytest.raises(ToolError) as refused:
+                service.self_set_write(job, binding, 'connector:notes', 'add_note', 'notes',
+                                       effect=effect, values={'text': 'The note'})
+            assert refused.value.code == 'approval_required'
+            assert service._browser_request(job['id'])['state'] == 'requested'
+    judge.assert_called_once()
+
+
+def test_marked_connector_payment_never_uses_owner_request_judgment(host):
+    store, service, job = host
+    store.mark_outside_content(job['id'], {'category': 'owner-api'})
+    binding = step_binding(job['id'], 'connector_call', '', 'order')
+    with mock.patch.object(service.decision_judge, 'press_requested') as judge, pytest.raises(ToolError) as refused:
+        service.self_set_write(job, binding, 'connector:notes', 'pay', 'order', effect='payment')
+    assert refused.value.ran is False
+    judge.assert_not_called()
 
 
 def test_browser_injected_page_cannot_submit_nonpayment_form(host):
@@ -144,10 +231,13 @@ class TestSelfSet(_Runs):
         assert self.service.self_set_run(job)
         save_slot(self.store, 'notes', ['notes.test'], 'fixture-secret-notes-123456789', money=False)
         sent = []
-        with mock.patch.object(self.service.decision_judge, 'connector_effect', return_value='irreversible'):
+        with mock.patch.object(self.service.decision_judge, 'connector_effect', return_value='irreversible'), \
+             mock.patch.object(self.service.decision_judge, 'press_requested',
+                               return_value=SimpleNamespace(outcome=JUDGMENT_YES)) as judge:
             worker(self.store, self.service, job,
                    [{'tool_calls': [tool_call('read', 'api_request', **READ)]}, after_read],
                    wire=lambda *args: injected_api(*args, sent=sent))
+        judge.assert_not_called()
         assert [r[0] for r in sent] == ['GET']
         offered = self.service._browser_request(job['id'])
         assert offered['action'] == 'self_set_write' and offered['state'] == 'requested'
@@ -171,3 +261,34 @@ def test_worker_cannot_issue_its_own_approval(host):
     assert service._browser_request(job['id'])['state'] == 'requested'
     assert approvals.consume(binding) is False
     assert not hasattr(approvals, 'issue')
+
+
+def test_long_owner_history_is_bounded_and_the_judgment_context_fits(host):
+    """#1862 review: 16 long owner turns stay within the history budget, newest first, and the
+    owner-request judgment's context is not refused for size (the owner's words widen its bound)."""
+    from personal_agent.conversation_handoff import ConversationJudgments
+    from personal_agent.decision import OUTCOME_UNAVAILABLE, BinaryDecision, DecisionPolicy
+    from personal_agent.self_set_writes import OWNER_HISTORY_CHARS
+    store, service, _ = host
+    turns = [f'turn {index} ' + 'x' * 900 for index in range(16)]
+    for index, text in enumerate(turns):
+        store.enqueue(text, f'api-write-history-{index}', owner_typed=True, owner_words=True)
+    job = store.job(store.enqueue('Add that note.', 'api-write-long', owner_typed=True, owner_words=True))
+    store.mark_outside_content(job['id'], {'category': 'native-search', 'operation': 'search'})
+    save_slot(store, 'notes', ['notes.test'], 'fixture-secret-notes-123456789', money=False)
+    contexts = []
+
+    class Capture:
+        def judge(self, context, proposition):
+            contexts.append(context)
+            return BinaryDecision(OUTCOME_UNAVAILABLE)
+
+    judge = ConversationJudgments(Capture(), DecisionPolicy())
+    with mock.patch.object(service, 'decision_judge', judge):
+        worker(store, service, job, [{'tool_calls': [tool_call('post', 'api_request', **WRITE)]}],
+               wire=lambda *args: injected_api(*args, sent=[]))
+    context, = contexts
+    owner_message = context.facts['owner_message']
+    assert turns[-1] in owner_message and turns[0] not in owner_message
+    assert sum(len(text) for text in turns if text in owner_message) <= OWNER_HISTORY_CHARS
+    assert owner_message.endswith('Add that note.') and not context.too_large()

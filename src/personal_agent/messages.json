@@ -13390,11 +13390,113 @@
   "ja": "自主的に準備した作業では支払いできません。",
   "zh": "自行安排的任务不能付款。"
  },
+ "write_allowances.source.ai-connection": {
+  "en": "Connected AI results",
+  "ja": "AI 連携の結果",
+  "ko": "AI 연결 결과",
+  "zh": "AI 连接结果"
+ },
+ "write_allowances.source.connected-document": {
+  "en": "Connected documents",
+  "ja": "連携した文書",
+  "ko": "연결된 문서",
+  "zh": "已连接的文档"
+ },
+ "write_allowances.source.native-search": {
+  "en": "Web search results",
+  "ja": "ウェブ検索結果",
+  "ko": "웹 검색 결과",
+  "zh": "网页搜索结果"
+ },
+ "write_allowances.source.outside-content": {
+  "en": "Other outside material",
+  "ja": "その他の外部資料",
+  "ko": "기타 외부 자료",
+  "zh": "其他外部资料"
+ },
+ "write_allowances.source.owner-api": {
+  "en": "API responses",
+  "ja": "API の応答",
+  "ko": "API 응답",
+  "zh": "API 响应"
+ },
+ "write_allowances.source.owner-browser-session": {
+  "en": "Web pages",
+  "ja": "ウェブページ",
+  "ko": "웹페이지",
+  "zh": "网页"
+ },
+ "write_allowances.source.owner-calendar": {
+  "en": "Calendar events",
+  "ja": "カレンダーの予定",
+  "ko": "캘린더 일정",
+  "zh": "日历日程"
+ },
+ "write_allowances.source.owner-chrome-history": {
+  "en": "Browsing history",
+  "ja": "閲覧履歴",
+  "ko": "브라우저 방문 기록",
+  "zh": "浏览记录"
+ },
+ "write_allowances.source.owner-conversation": {
+  "en": "Conversation history",
+  "ja": "会話履歴",
+  "ko": "대화 기록",
+  "zh": "对话记录"
+ },
+ "write_allowances.source.owner-drive": {
+  "en": "Connected drive",
+  "ja": "連携したドライブ",
+  "ko": "연결된 드라이브",
+  "zh": "已连接的云端硬盘"
+ },
+ "write_allowances.source.owner-folder-names": {
+  "en": "Folder list",
+  "ja": "フォルダー一覧",
+  "ko": "폴더 목록",
+  "zh": "文件夹列表"
+ },
+ "write_allowances.source.owner-mail": {
+  "en": "Mail",
+  "ja": "メール",
+  "ko": "메일",
+  "zh": "邮件"
+ },
+ "write_allowances.source.owner-memory": {
+  "en": "Saved memories",
+  "ja": "保存した記憶",
+  "ko": "저장된 기억",
+  "zh": "已保存的记忆"
+ },
+ "write_allowances.source.peer-message": {
+  "en": "Messages from other agents",
+  "ja": "他のエージェントからのメッセージ",
+  "ko": "다른 에이전트의 메시지",
+  "zh": "其他代理的消息"
+ },
+ "write_allowances.source.personal-space": {
+  "en": "Personal notes",
+  "ja": "個人ノート",
+  "ko": "개인 노트",
+  "zh": "个人笔记"
+ },
+ "write_allowances.source.spliced-content": {
+  "en": "Recalled material",
+  "ja": "呼び出した資料",
+  "ko": "불러온 자료",
+  "zh": "调取的资料"
+ },
+ "write_allowances.source.unattributed-tool-evidence": {
+  "en": "Other tool results",
+  "ja": "その他のツール結果",
+  "ko": "기타 도구 결과",
+  "zh": "其他工具结果"
+ },
  "write_allowances.sources": {
-  "ko": "바깥에서 읽은 내용 {count}건을 바탕으로 한 변경이에요:",
-  "en": "This change is based on {count} pieces of outside content read in this task:",
-  "ja": "この変更は、この作業で読んだ外部の内容 {count} 件に基づいています:",
-  "zh": "此更改基于本任务读取的 {count} 项外部内容："
+  "en": "This task drew on {count} kinds of outside material.",
+  "ja": "この作業では {count} 種類の外部資料を参照しました。",
+  "ko": "외부 자료 {count}종류를 참고했어요.",
+  "zh": "本任务参考了 {count} 类外部资料。"
  },
  "write_allowances.sources_more": {
   "ko": "외 {count}건 (전체 목록은 이 작업의 정보 사용 기록에 있어요)",

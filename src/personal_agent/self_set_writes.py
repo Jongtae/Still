@@ -6,10 +6,11 @@ of success: the transport observer writes the after-notice separately.
 """
 import hashlib
 import json
+import re
 import time
 
-from .agent_runtime import ToolError, not_run
-from .messages import msg
+from .agent_runtime import ToolError, base_label, not_run
+from .messages import catalog, msg
 
 KEY = 'write_allowances'
 ACTION = 'self_set_write'
@@ -137,28 +138,34 @@ def _effect_replayed(db, work_id, digest):
 
 #: #932: URLs listed per source group in an approval label; the rest are counted.
 SOURCE_URLS_SHOWN = 3
+SOURCE_GROUPS_SHOWN = 5
+_SOURCE_UUID = re.compile(r'[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}', re.IGNORECASE)
 
 
 def marked_lines(sources, values, label):
     """The readable lines a marked Work's approval label adds (#932, #744).
 
-    Every source group (all its fields but the URL) is named with its count, so the
-    owner sees which tool or connection supplied outside content; a few URLs per group
-    are listed and the rest counted (the Work's information-use record keeps them all).
+    Group by readable source kind, even when the same kind entered through several
+    recalled Works. The Work's information-use record keeps the full detail.
     Parameters already shown verbatim in ``label`` are not repeated.
     """
     groups = {}
     for source in sources:
-        source = source if isinstance(source, dict) else {'source': source}
-        key = ' / '.join(str(source[name]) for name in sorted(source) if name != 'url')
-        groups.setdefault(key, []).append(source.get('url'))
-    lines = [msg('write_allowances.sources', count=len(sources))]
-    for key, urls in groups.items():
-        lines.append(f'- {key}' + (f' ({len(urls)})' if len(urls) > 1 else ''))
-        shown = list(dict.fromkeys(url for url in urls if url))
-        lines += [f'  {url}' for url in shown[:SOURCE_URLS_SHOWN]]
-        if len(shown) > SOURCE_URLS_SHOWN:
-            lines.append('  ' + msg('write_allowances.sources_more', count=len(shown) - SOURCE_URLS_SHOWN))
+        source = source if isinstance(source, dict) else {}
+        key = 'write_allowances.source.' + base_label(source.get('category'))
+        kind = msg(key if key in catalog() else 'write_allowances.source.outside-content')
+        urls = groups.setdefault(kind, {})
+        url = source.get('url')
+        if isinstance(url, str) and url and url.isprintable():
+            urls[_SOURCE_UUID.sub('…', url)] = None
+    lines = [msg('write_allowances.sources', count=len(groups))]
+    for kind, urls in list(groups.items())[:SOURCE_GROUPS_SHOWN]:
+        lines.append(f'- {kind}')
+        lines += [f'  {url}' for url in list(urls)[:SOURCE_URLS_SHOWN]]
+        if len(urls) > SOURCE_URLS_SHOWN:
+            lines.append('  ' + msg('write_allowances.sources_more', count=len(urls) - SOURCE_URLS_SHOWN))
+    if len(groups) > SOURCE_GROUPS_SHOWN:
+        lines.append(msg('write_allowances.sources_more', count=len(groups) - SOURCE_GROUPS_SHOWN))
     lines += [line for line in value_lines(values).splitlines() if line.partition(': ')[2] not in label]
     return '\n'.join(lines)
 
@@ -250,8 +257,11 @@ def cap_recheck(service, job, ticket, db):
 BROWSER_PRESSES = ('browser_click', 'browser_type', 'browser_submit')
 
 
-#: #1158: the largest press state (typed or submitted values, as JSON) the owner-request judgment reads whole.
+#: #1158: the largest proposed write state (as JSON) the owner-request judgment reads whole.
 PRESS_REQUESTED_VALUES_LIMIT = 2000
+
+#: #1862 review: the earlier owner turns (newest first, whole turns) the owner-request judgment reads.
+OWNER_HISTORY_CHARS = 4000
 
 
 def authorize(service, job, binding, connection, operation, target, names=(), *, effect=None, description=None, request=True, values=None,
@@ -324,7 +334,7 @@ def authorize(service, job, binding, connection, operation, target, names=(), *,
         raise not_run(ToolError(msg('write_allowances.unrepresentable'), 'api_approval_unrepresentable'))
     # Browsing to read keeps its zero-question path. Use the existing minimized
     # judgment, never the owner's request/body, to classify a non-floor press.
-    # Known non-browser writes need no additional judgment in owner Works.
+    # Non-browser writes in owner Works skip this effect classification.
     if not cap_code and not prejudged and (
             (marked or awaiting) and browser_press or effect is None and service.self_set_run(job)):
         if link and connection is None and operation == 'browser_click':
@@ -357,41 +367,52 @@ def authorize(service, job, binding, connection, operation, target, names=(), *,
     # owner's request covers a reversible press even after outside content was read; that
     # content only informs which one. Irreversible and payment presses still ask.
     reversible = effect == 'reversible' and (not marked or browser_press and service.owner_typed_work(job))
-    # #1158 (owner decision 2026-11-23): an irreversible press the owner's own typed message asked
-    # for (empty the cart, delete that item) is approved by that message; the owner is not asked
-    # again.  A judgment reads the owner's words against the element, which stays untrusted page
-    # data, so a press only a page asked for, or one broader than the request, still asks.
-    # Payments never reach it (above, and the judgment's own question).
-    # #1458: a press whose effect the press judgment left unsure (no pick confident enough) is asked
-    # the same question.  Whether emptying a cart is reversible or irreversible is a close call some
-    # routes answer below the selection threshold, and that uncertainty does not change what the
-    # owner asked for.  A browser press reaches this gate only past the deterministic payment floor
-    # (purchase-committing labels, payment forms, a declared payment; #619), so an unsure press is not
-    # an unchecked payment; the judgment's own question still excludes payments.
+    # #1158/#1458/#1861: the owner's words can cover an exact non-payment write,
+    # including a browser press left unclassified or a marked reversible connector write.
+    write = (browser_press and effect in ('irreversible', None)
+             or connection is not None and effect in ('irreversible', 'reversible', None))
+    # A connection allowance the owner turned on already covers the write; it needs no judgment.
+    modes = {key: allowance(service,key) for key in scopes}
+    allowed = not cap_code and bool(scopes) and all(key in known and modes[key]['enabled'] and
+        modes[key]['connection_revision'] == known[key]['connection_revision'] for key in scopes)
     requested, steers = False, []
-    # #1159 review: the judgment sees the press's whole state or does not run; a cut value could hide the
+    # #1159 review: the judgment sees the whole state or does not run; a cut value could hide the
     # recipient or record, so a state larger than the bound falls back to the owner's explicit approval.
-    whole = json.dumps(values, ensure_ascii=False) if values else ''
-    if (effect in ('irreversible', None) and browser_press and len(whole) <= PRESS_REQUESTED_VALUES_LIMIT
+    whole = json.dumps(values, ensure_ascii=False) if values is not None else ''
+    if (write and not cap_code and not reversible and not allowed and len(whole) <= PRESS_REQUESTED_VALUES_LIMIT
             and not service.unattended_work(job) and service.owner_typed_work(job)):
         try:
+            from .browser_session import page_reference
             from .conversation_handoff import JUDGMENT_YES
-            from urllib.parse import urlsplit
-            address = urlsplit(str(target))
-            # The page and the values bind the judgment to the site and record pressed (#1159 review);
-            # they passed action_input_safe above, and known secrets are redacted again here.
-            shown = service._redact_known_secrets(whole)
+            destination = page_reference(target) if browser_press else ', '.join(connection_labels)
+            if connection is not None and str(target).lower().startswith(('https://', 'http://')):
+                destination += f' / {operation} {page_reference(target)}'
             # #1159 review: the owner's corrections while the Work runs are part of what they asked;
             # the ticket keeps their count so a newer correction voids it before dispatch.
             steers = service.store.work_steer_texts(job['id'])
             asked = (service.store.job(job['id']) or job).get('message') or ''
+            earlier = service.store.owner_fact_words(job['id'])
+            if earlier and earlier[0] == asked:
+                earlier = earlier[1:]
+            # #1862 review: earlier turns are kept whole, newest first, within an explicit budget; the
+            # current request and corrections are never cut (the judgment widens its bound for them).
+            kept, budget = [], OWNER_HISTORY_CHARS
+            for text in earlier:
+                if len(text) > budget:
+                    break
+                kept.append(text)
+                budget -= len(text)
+            earlier = kept
+            if earlier:
+                asked = ('Earlier messages typed by the owner (oldest first):\n' + '\n'.join(reversed(earlier))
+                         + '\n\nThe owner started this Work by saying:\n' + asked)
             if steers:
                 asked += '\n\nLater, while this Work ran, the owner said (oldest first; the latest wins):\n' + \
                     '\n'.join(f'- {text}' for text in steers)
             requested = service.decision_judge.press_requested(
                 asked, operation, tuple(names), job['id'],
-                page=service._redact_known_secrets(f'{address.scheme}://{address.netloc}{address.path}'),
-                values=shown).outcome == JUDGMENT_YES
+                page=service._redact_known_secrets(destination),
+                values=service._redact_known_secrets(whole)).outcome == JUDGMENT_YES
         except Exception:
             requested = False
     # #1849: at a reached cap only the owner's exact per-action approval covers the action (no allowance, request
@@ -410,9 +431,6 @@ def authorize(service, job, binding, connection, operation, target, names=(), *,
         label += '\n' + service._redact_known_secrets(marked_lines(sources, values, label))
     if cap_code:
         label += '\n\n' + authority.refusal_text(cap_code)
-    modes = {key: allowance(service,key) for key in scopes}
-    allowed = not cap_code and bool(scopes) and all(key in known and modes[key]['enabled'] and
-        modes[key]['connection_revision'] == known[key]['connection_revision'] for key in scopes)
     with service.store.db() as db:
         if _effect_replayed(db, job['id'], digest):
             raise not_run(ToolError(msg('write_allowances.replayed'), 'effect_replayed'))
