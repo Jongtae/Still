@@ -145,7 +145,9 @@ class MultilingualMemory(unittest.TestCase):
                       ('device.laptop', '노트북 시리얼 C02XK1ABCDEF'),
                       ('contact.handle', 'Personal account handle is алекс-иванов for private correspondence'),
                       ('contact.alias', '별칭은 jóse-pérez이에요'),
-                      ('home.router', '공유기 이름 김민지-집'))
+                      ('home.router', '공유기 이름 김민지-집'),
+                      ('contact.double', 'Personal account handle is john__doe for private correspondence'),
+                      ('contact.mixed', 'Personal account handle is abcd-東京 for private correspondence'))
         for text in ('/uapi/domestic-stock/v1/trading/inquire-balance', '/api/v2/method/list', 'dev tools trading desk'):
             with self.subTest(text=text):
                 self.assertEqual(self.keys(text, record), [])
@@ -158,7 +160,10 @@ class MultilingualMemory(unittest.TestCase):
                           # Codex review on #1877: a name in any script is carried whole, not only ASCII.
                           ('алекс-иванов', 'contact.handle'),
                           ('jóse-pérez 메일', 'contact.alias'),
-                          ('김민지-집 공유기', 'home.router')):
+                          ('김민지-집 공유기', 'home.router'),
+                          # Codex review on #1877: repeated joiners, and a last part wholly in another script.
+                          ('john__doe', 'contact.double'),
+                          ('abcd-東京', 'contact.mixed')):
             with self.subTest(text=text):
                 self.assertIn(key, self.keys(text, record))
 
