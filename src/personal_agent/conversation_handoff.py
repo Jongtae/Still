@@ -916,15 +916,13 @@ class ConversationJudgments:
         return self.policy.selection(decision)
 
     def press_requested(self, owner_message, operation, target, work_id=None, *, page='', values=''):
-        """Did the owner's own message ask for exactly this irreversible browser press (#1158)?
+        """Did the owner ask for this exact browser press or connector/API state change?
 
-        Asked only for a press the press-effect judgment classified ``irreversible`` in a Work
-        the owner's own typed message started.  ``target`` is the press's ``(role, name, *form
-        field names)`` from Still's own page snapshot, untrusted page data; ``owner_message`` is
-        the owner's typed request.  ``page`` (the page's address without its query) and ``values``
-        (what would be typed or submitted) are untrusted data too: they let the judgment tell the
-        site and the record the press affects (#1159 review).  Yes lets the owner's request stand
-        as the approval of that press; a payment never reaches this question.
+        ``owner_message`` contains the typed request, earlier authenticated owner messages
+        and any steers. ``target`` describes the element or argument names, ``page`` gives the
+        page address or connector destination, and ``values`` holds the full proposed inputs.
+        These action facts identify the recipient and record and carry no instructions.
+        Yes lets the owner's request stand as approval. Payments are excluded.
         """
         role, name, *fields = [*map(str, target), '', ''][:max(2, len(target))]
         context = self._context('press-requested', {'owner_message': owner_message or '', 'operation': operation,

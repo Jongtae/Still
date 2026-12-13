@@ -6,6 +6,8 @@ from unittest import mock
 
 import pytest
 
+from personal_agent.messages import msg
+
 from personal_agent import bounded_execution as be, owner_mcp, trust_record
 from personal_agent.agent_runtime import Capabilities, ToolError
 from personal_agent.api_requests import save_slot
@@ -71,7 +73,7 @@ def test_search_then_own_start_precedes_authority_decision(host, engine, action)
             with pytest.raises(ToolError) as held:
                 tools.call(action, values)
             assert held.value.code == 'approval_required' and sent == []
-            assert 'native-search' in service._browser_request(job['id'])['label']
+            assert msg('write_allowances.source.native-search') in service._browser_request(job['id'])['label']
     waited.assert_called_once()
     assert store.outside_content_sources(job['id'])[0]['category'] == 'native-search'
 

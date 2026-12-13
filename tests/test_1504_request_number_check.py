@@ -43,5 +43,12 @@ def test_separators_and_leading_zeros_do_not_hide_a_match():
         msg('notice.request_check_ok', numbers='25,900 · 1')
 
 
+def test_hour_alone_matches_a_clock_time_in_either_form():
+    assert check('12일 1시 (13시)', exact='POST /o {"start":"2026-12-12T13:00:00"}') == \
+        msg('notice.request_check_ok', numbers='12 · 1 · 13')
+    assert check('1', exact='POST /o {"start":"13:00"}') == msg('notice.request_check_ok', numbers='1')
+    assert check('1', exact='POST /o {"start":"13:70"}') == msg('notice.request_check_warn', numbers='1')
+
+
 def test_the_context_line_is_catalogued_in_every_language():
     assert set(catalog()['notice.request_check_context']) == {'ko', 'en', 'ja', 'zh'}
