@@ -84,6 +84,7 @@
       "STEWARD-MANDATE-01",
       "STEWARD-CAPS-ALL-01",
       "STEWARD-WORKSPACE-01",
+      "STEWARD-SKILL-01",
       "FRONTIER-RECALL-QUERY-FORMS-01",
       "FRONTIER-01"
     ]
@@ -1802,11 +1803,11 @@
       "issue": 1834,
       "milestone": "stewardship",
       "kind": "implementation",
-      "activation_status": "parent-controlled",
+      "activation_status": "complete-on-merge",
       "tests": [
         "PYTHONPATH=src python3 -m pytest -q tests/test_fresh_delivery_plan.py"
       ],
-      "summary": "Bundled trading method v12 (skill content only): target and loss tolerance as a risk level, daily trend (lookback of 20+ sessions) with volatility sizing traded on signal change and settled on paper daily, a small exploration layer whose filters set size, a workspace validation gate, never raising risk to catch up with a target, aggregate #1826 lessons with sources. Bundled-skill review; switchable on its own. Complete on the merge of its own PR.",
+      "summary": "Bundled trading method v12 (skill content only): target and loss tolerance as a risk level, daily trend (lookback of 20+ sessions) with volatility sizing traded on signal change and settled on paper daily, a small exploration layer whose filters set size, a workspace validation gate, never raising risk to catch up with a target, aggregate #1826 lessons with sources. Bundled-skill review; switchable on its own. Includes the D12 gain-protection section (default no lock; the AI chooses and checks it on the line's own history). Merged in #1847 ahead of WORKSPACE (skill content only, no code dependency); recorded here after the merge.",
       "depends_on": [
         "STEWARD-WORKSPACE-01"
       ]
@@ -2531,7 +2532,8 @@
         "STEWARD-LEDGER-01",
         "STEWARD-MANDATE-01",
         "STEWARD-CAPS-ALL-01",
-        "STEWARD-WORKSPACE-01"
+        "STEWARD-WORKSPACE-01",
+        "STEWARD-SKILL-01"
       ],
       "parallel_eligible_substeps": [
         "STEWARD-SPEC-01",
@@ -2548,7 +2550,8 @@
         "D8": "Owner direction 2026-12-12 (#1828 comment): parallel development of WORKSPACE, SKILL and EVAL; merges keep the dependency order; WORKSPACE no longer waits for MANDATE.",
         "D9": "Owner decision 2026-12-13 (#1849): a line's owner-set loss caps apply to every order of that line, owner command roots included; commands are never cancelled or dropped; only the owner continues past a reached cap.",
         "D10": "Owner decision 2026-12-13 (#1851): at a reached line cap only owner-confirmed exact protective orders run; the content-based exit exception is not built.",
-        "D11": "Owner decision 2026-12-13: loss caps apply per account (the capped delegation's connection); every order through it pauses at a reached cap except the owner's own typed conversation Work; per-line attribution is dropped."
+        "D11": "Owner decision 2026-12-13: loss caps apply per account (the capped delegation's connection); every order through it pauses at a reached cap except the owner's own typed conversation Work; per-line attribution is dropped.",
+        "D12": "Owner decision 2026-12-13: protecting gains once the target is reached early is the owner's AI's own choice for the owner inside the mandate, not an option the owner picks; default no lock (a 10-year replay showed a fixed lock lowering the average result); skill content only."
       },
       "allowed_authority": "Repository code, contracts, skills, evals and tests for the seven units; one issue-linked PR per unit from its own branch and worktree; focused model-free tests and required validate plus full-validate on each final head; normal squash merge of non-escalated units after required checks, and of escalated units under D6. Live account orders, credential changes, releases, deployment and the delivery heartbeat are outside this authority.",
       "non_goals": "Trading logic, site, broker, provider or field names in Still code (C16); return guarantees; managing other people's assets; any widening of a delegation by Still or the owner's AI; live-account experiments started by this program; a new kernel concept (C2); automatic successor selection.",
