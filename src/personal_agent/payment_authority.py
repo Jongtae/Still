@@ -11,6 +11,7 @@ import threading
 import time
 from contextlib import nullcontext
 
+from .messages import WEB_LANGUAGES
 from .quickstart_service import (LOG, ToolError, msg, not_run, owner_language, payment_autonomy_notice, prep)
 
 #: #1832: guards each service's pending reached-cap latches (``flush_cap_trips``).
@@ -79,13 +80,22 @@ class PaymentAuthority:
         with service.store.db() as db:
             db.execute('BEGIN')
             now = service.preparations.clock()
-            # #1832: a delegation bound to a line also shows that line and its loss caps.
-            data = {'delegations': [{key: root[key] for key in ('id','effects','capabilities','amount_limit','ends_at','note',
-                                                                *(('line_id',*owner_roots.LOSS_CAPS) if root.get('line_id') else ()))}
-                                    for root in owner_roots.standing(db,now)]}
+            data = {'delegations': []}
+            for root in owner_roots.standing(db, now):
+                keys = ('id', 'effects', 'capabilities', 'amount_limit', 'ends_at', 'note')
+                row = {key: root[key] for key in keys}
+                if root.get('line_id'):
+                    row.update({key: root[key] for key in ('line_id', *owner_roots.LOSS_CAPS)})
+                    if settings_view:
+                        amounts = self._loss_share_amounts(root, db)
+                        row['loss_scope'] = {web: self._loss_scope_text(root, amounts, lang)
+                                             for lang, web in {'ko': 'ko', **WEB_LANGUAGES}.items()}
+                data['delegations'].append(row)
             if settings_view:
                 data['revision'] = owner_roots.standing_revision(db,now)
                 data['effect_kinds'] = owner_roots.EFFECT_KINDS
+                data['lines'] = [{'id': line['line_id'], 'title': line['title'] or line['task']}
+                                 for line in service.lines.lines()]
         if names or settings_view:
             data['capabilities'] = sorted({owner_roots.capability_name(name) for name in names})
         return data
@@ -176,7 +186,7 @@ class PaymentAuthority:
         if job is not None and self.service.owner_typed_work(job):return None
         now=self.service.preparations.clock()
         for delegation in owner_roots.account_delegations(db,now,capability):
-            held,reached,_day,lifted,_loss_unknown=self._cap_state(delegation,db)
+            held,reached,_day,lifted,_loss_unknown,_losses=self._cap_state(delegation,db)
             code=(next((code for code in held if code not in lifted),None)
                   or next((item[0] for item in reached if item[0] not in lifted),None))
             if code:return code
@@ -224,27 +234,66 @@ class PaymentAuthority:
         if not owner_roots.capped(root):return None
         return self._caps_refusal(root, row, db, protective=bool(cap_exception and cap_exception[1] == root['id']))
 
+    def _cap_measurements(self, root, db):
+        from . import owner_roots
+        try:
+            start = None
+            if root.get('cumulative_loss_pct') is not None:
+                start = owner_roots.share_start(db, root)
+                if start is None:
+                    start = self.service.preparations.clock()
+            ledger = self.service.preparations_service.ledger_service
+            return ledger.losses_in(root['line_id'], db, delegation_start=start)
+        except Exception as exc:  # noqa: BLE001 - an unreadable ledger is an unknown loss (fail closed)
+            LOG.warning('delegation loss not measured root=%s kind=%s', root.get('id'), type(exc).__name__)
+            return None, None
+
+    @staticmethod
+    def _limit_text(root, window, equivalent, lang='ko'):
+        from .line_ledger import amount
+        fixed = root.get(f'{window}_loss_limit')
+        pct = root.get(f'{window}_loss_pct')
+        if pct is None:
+            return fixed if fixed is not None else msg('owner_roots.standing_any', lang)
+        share = msg('owner_roots.loss_share', lang, pct=amount(pct).removesuffix('.0'),
+                    amount=amount(equivalent) if equivalent is not None else msg('owner_roots.loss_share_unknown', lang))
+        return msg('owner_roots.loss_both', lang, fixed=fixed, share=share) if fixed is not None else share
+
+    def _loss_scope_text(self, root, amounts, lang='ko'):
+        from . import owner_roots
+        caps = {window: self._limit_text(root, window, amounts.get(window), lang)
+                for window in owner_roots.CAP_WINDOWS.values()}
+        return msg('owner_roots.standing_scope_line', lang, line=root['line_id'], **caps)
+
+    def _loss_share_amounts(self, root, db):
+        from . import owner_roots
+        if not any(root.get(key) is not None for key in owner_roots.LOSS_PCTS):
+            return {}
+        losses, _window = self._cap_measurements(root, db)
+        return {window: owner_roots.share_amount(root, losses, window)
+                for window in owner_roots.CAP_WINDOWS.values()}
+
+    def loss_scope_text(self, root):
+        with self.service.store.db() as db:
+            db.execute('BEGIN')
+            return self._loss_scope_text(root, self._loss_share_amounts(root, db))
+
     def _cap_state(self, root, db):
-        """The loss-cap state of a capped ``root``: ``(held, reached, day, lifted, loss_unknown)``.
+        """The loss-cap state of a capped ``root``: ``(held, reached, day, lifted, loss_unknown, losses)``.
 
         ``held`` are its latched caps (written, or noted and being written) in the current windows, ``reached`` the
         caps the ledger measured on ``db`` refuses now (``owner_roots.reached_caps``), ``day`` the settlement day's
         window, ``lifted`` the caps the owner continued past for that day (#1849), and ``loss_unknown`` whether any
-        configured cap lacks a measurement for any source.
+        configured cap lacks a measurement for any source. The last item is the underlying ledger measurement.
         """
         from . import owner_roots
-        line_id=root['line_id']
-        try:
-            losses,window=self.service.preparations_service.ledger_service.losses_in(line_id,db)
-        except Exception as exc:  # noqa: BLE001 - an unreadable ledger is an unknown loss (fail closed)
-            LOG.warning('delegation loss not measured root=%s kind=%s',root['id'],type(exc).__name__)
-            losses,window=None,None
+        losses,window=self._cap_measurements(root,db)
         day=f'day:{window:.0f}' if window is not None else None
         windows=[owner_roots.CUMULATIVE_WINDOW,*([day] if day else [])]
         held=list(dict.fromkeys([*owner_roots.tripped_codes(db,root['id'],windows),
                                  *self._pending_latches(db,root['id'],windows)]))
         reached,loss_unknown=owner_roots.loss_cap_state(root,losses)
-        return held,reached,day,owner_roots.continued(db,root['id'],day),loss_unknown
+        return held,reached,day,owner_roots.continued(db,root['id'],day),loss_unknown,losses
 
     def _caps_refusal(self, root, row, db, *, protective=False):
         """#1832, #1849: why capped delegation ``root``'s loss caps refuse a new state-changing action now, or None.
@@ -256,7 +305,7 @@ class PaymentAuthority:
         past for today (``continue_caps``) does not refuse today; it is neither re-latched nor told again.
         """
         from . import owner_roots
-        held,reached,day,lifted,loss_unknown=self._cap_state(root,db)
+        held,reached,day,lifted,loss_unknown,losses=self._cap_state(root,db)
         holding=[code for code in held if code not in lifted]
         refusing=[item for item in reached if item[0] not in lifted]
         # Every reached cap is latched, even while another one already holds: a cumulative breach must not
@@ -267,6 +316,8 @@ class PaymentAuthority:
             win=owner_roots.CUMULATIVE_WINDOW if code==owner_roots.LOSS_CAP_CUMULATIVE else (day or 'day:unknown')
             self._note_cap_trip(db,{'root':root['id'],'line':root['line_id'],'code':code,'window':win,
                                     'loss':str(loss) if loss is not None else None,'limit':limit,
+                                    'share_amounts': {window: owner_roots.share_amount(root, losses, window)
+                                                      for window in owner_roots.CAP_WINDOWS.values()},
                                     'row':(row['id'] if row is not None else None)})
         if protective:
             # The matched delegation's reached caps still latch. An unmeasurable loss stays fail-closed.
@@ -276,7 +327,7 @@ class PaymentAuthority:
     def cap_hold(self, db, *, line_id=None):
         """#1849: ``(caps, day)``: the delegation caps that refuse now, and today's settlement window.
 
-        ``caps`` are ``(delegation, cap, limit)`` for each capped delegation's cap that refuses now (latched or
+        ``caps`` are ``(delegation, cap, description)`` for each capped delegation's cap that refuses now (latched or
         reached, not continued); with ``line_id``, only the delegations whose ledger is that line's.  ``day`` is the
         first measurable settlement window found.  Read-only (nothing is latched or told here); used to name exactly
         what an owner continue covers: a continue is bound to the delegation whose cap was reached.
@@ -284,15 +335,22 @@ class PaymentAuthority:
         from . import owner_roots
         now=self.service.preparations.clock()
         caps,day=[],None
-        keys={owner_roots.LOSS_CAP_DAY:'day_loss_limit',owner_roots.LOSS_CAP_CUMULATIVE:'cumulative_loss_limit'}
+        windows=owner_roots.CAP_WINDOWS
         for delegation in owner_roots.standing(db,now):
             if not owner_roots.capped(delegation) or (line_id is not None and delegation['line_id']!=line_id):continue
-            held,reached,window,lifted,_loss_unknown=self._cap_state(delegation,db)
+            held,reached,window,lifted,_loss_unknown,losses=self._cap_state(delegation,db)
             day=day or window
-            found=[(code,delegation.get(keys.get(code))) for code in held]+[(code,limit) for code,_loss,limit in reached]
-            for code,limit in found:
-                if code not in lifted and all((item[0]['id'],item[1])!=(delegation['id'],code) for item in caps):
-                    caps.append((delegation,code,limit))
+            for code in dict.fromkeys([*held, *(item[0] for item in reached)]):
+                if code in lifted:
+                    continue
+                cap_window = windows.get(code)
+                description = None
+                if cap_window is not None:
+                    share = owner_roots.share_amount(delegation, losses, cap_window)
+                    description = self._limit_text(delegation, cap_window, share, 'en')
+                    if isinstance(description, (int, float)):
+                        description = f'{description:g}'
+                caps.append((delegation, code, description))
         return caps,day
 
     def continue_caps(self, caps, *, via, source, notice_window=None, notice_at=None):
@@ -320,7 +378,7 @@ class PaymentAuthority:
                 pending=list(service.__dict__.get('_cap_trips_pending') or ())
             for delegation in owner_roots.capped_delegations(db,now):
                 if not any(root_id==delegation['id'] for root_id,_code in asked):continue
-                held,reached,day,lifted,_loss_unknown=self._cap_state(delegation,db)
+                held,reached,day,lifted,_loss_unknown,_losses=self._cap_state(delegation,db)
                 if day is None or day=='day:unknown':continue
                 if notice_at is not None and notice_at<float(day.split(':',1)[1]):continue
                 if notice_window is not None and notice_window.startswith('day:') and notice_window!=day:continue
@@ -481,13 +539,22 @@ class PaymentAuthority:
         # #1849 (D11): the notice names the account the cap pauses and the delegation that set it.
         root=owner_roots.get(db,trip['root']) or {'id':trip['root'],'line_id':trip['line']}
         account,delegation=self.cap_names(root,db)
+        shares = trip.get('share_amounts', {})
         if trip['code']==owner_roots.LOSS_UNKNOWN:
             # #1849: with no measurable settlement day there is nothing to continue for today, so the notice offers
             # no continue (and the surface shows no button for it).
             text=msg('owner_roots.cap_notice_unknown_unmeasured' if trip['window']=='day:unknown'
                      else 'owner_roots.cap_notice_unknown',account=account,delegation=delegation)
+            if any(root.get(key) is not None for key in owner_roots.LOSS_PCTS):
+                text += '\n' + self._loss_scope_text(root, shares)
         else:
-            text=msg('owner_roots.cap_notice_reached',account=account,delegation=delegation,limit=trip['limit'],
+            from .line_ledger import amount
+            window=owner_roots.CAP_WINDOWS[trip['code']]
+            limit=trip['limit']
+            if root.get(f'{window}_loss_pct') is not None:
+                configured=self._limit_text(root,window,shares.get(window))
+                limit=msg('owner_roots.loss_reached_limit', settings=configured, limit=amount(limit))
+            text=msg('owner_roots.cap_notice_reached',account=account,delegation=delegation,limit=limit,
                      loss=trip['loss'],which=msg('owner_roots.cap_which_'+trip['code']))
         notice=f"cap:{trip['root']}:{trip['code']}:{trip['window']}"
         db.execute('INSERT INTO messages(role,content,channel,created,job_id) VALUES (?,?,?,?,?)',

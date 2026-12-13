@@ -1288,7 +1288,7 @@ def make_handler(service, public_hosts=(), public_access_token=''):
                     return self.reply(200,service.set_payment_autonomy(body))
                 if path=='/api/standing-delegations':
                     if self.tunneled():return self.reply(400,{'error':msg('owner_roots.standing_local_only')})
-                    try:return self.reply(200,service.set_standing_delegation(body))
+                    try:return self.reply(200,service.set_standing_delegation(body,settings_view=True))
                     except ValueError as exc:return self.reply(400,{'error':str(exc)})
                 # #208: work mode is switched in Settings on this computer only, never through a tunnel.
                 if path=='/api/work-mode':

@@ -48,11 +48,12 @@ def confirm_terms(service, line, job, horizon=None):
     terms.confirm(line, saved['version'], saved['digest'], by='owner-answer', job=job)
 
 
-def setup(c, *, totals=(1000, 850), amount=20, horizon=None, money=True):
+def setup(c, *, totals=(1000, 850), amount=20, horizon=None, money=True, pct=None):
     line = open_line(c)
     for total in totals:
         observe(c, line, total)
-    root = delegate(c, line, effects=['api_request'], capabilities=[ACCOUNT], day_loss_limit=100, amount_limit=amount)
+    cap = {'day_loss_limit': 100} if pct is None else {'day_loss_pct': pct}
+    root = delegate(c, line, effects=['api_request'], capabilities=[ACCOUNT], amount_limit=amount, **cap)
     save_slot(c.store, ACCOUNT, [HOST], SECRET, money=money)
     switch(c, True)
     work = owner(c, 'Prepare a protective order', 'protection-setup')
@@ -367,9 +368,10 @@ class TestProtectiveButton(_LineCase):
         assert [(order['id'], order['state']) for order in listed] == [(drafted['id'], 'confirmed')]
 
 
-def test_the_latch_stays_in_force_while_the_exact_order_passes(case):
+@pytest.mark.parametrize('pct', [None, 10], ids=['amount', 'percentage'])
+def test_the_latch_stays_in_force_while_the_exact_order_passes(case, pct):
     c = case
-    line, _, order, run = setup(c)
+    line, _, order, run = setup(c, pct=pct)
     words(c, line, order)
     sent = []
     with pytest.raises(ApiError, match=msg('owner_roots.refusal_loss_cap_day')):

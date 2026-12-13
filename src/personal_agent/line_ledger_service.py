@@ -64,7 +64,7 @@ class LedgerService:
         ledger = self.settle(line_id)
         return ledger.losses(line_id, self.cut(line_id), since=since)
 
-    def losses_in(self, line_id, db):
+    def losses_in(self, line_id, db, *, delegation_start=None):
         """#1832: ``(losses, day_window)`` measured on ``db`` (a dispatch's transaction), without settling.
 
         Settling writes rows in a transaction of its own, so it is left to the next ledger read; the losses read
@@ -72,12 +72,15 @@ class LedgerService:
         """
         cut = self.cut(line_id)
         clock = self.service.preparations.clock
-        window = ll.cut_at_or_before(clock(), cut)
+        now = clock()
+        window = ll.cut_at_or_before(now, cut)
         if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='line_ledger_reads'").fetchone() is None:
             return {}, window
         status = self.ps.terms_service.status(line_id, db)
         since = ((status and status.get('running')) or {}).get('confirmed_at')
-        return ll.LineLedger(self.service.store, clock, ensure=False).losses(line_id, cut, since=since, db=db), window
+        ledger = ll.LineLedger(self.service.store, clock, ensure=False)
+        return ledger.losses(line_id, cut, since=since, share_since=since if since is not None else delegation_start,
+                             now=now, db=db), window
 
     # -- what runs and reads are told ------------------------------------------------------------------------
 
@@ -111,8 +114,8 @@ class LedgerService:
             if cumulative['baseline'] is not None:
                 parts.append(msg('lines.ledger_change', source=source,
                                  since=prep.local_text(cumulative['since'], getattr(zone, 'key', None)),
-                                 baseline=ll.amount(cumulative['baseline']), latest=ll.amount(cumulative['latest']),
-                                 change=ll.amount(cumulative['change'])))
+                                 baseline=ll.amount(cumulative['baseline']), latest=ll.amount(cumulative['latest']) or msg('lines.ledger_unknown'),
+                                 change=ll.amount(cumulative['change']) or msg('lines.ledger_unknown')))
             if review and running is not None:
                 parts.extend(self.progress_lines(running, cumulative))
         parts.append(msg('lines.ledger_note'))

@@ -17,6 +17,7 @@ provider or task (C16).  No model, no network.
 import json
 import math
 import uuid
+from decimal import Decimal
 
 KIND_COMMAND, KIND_STANDING = 'command', 'standing'
 VIA_TYPED, VIA_ACCEPTANCE, VIA_SETTINGS = 'owner-typed', 'owner-acceptance', 'owner-settings'
@@ -41,10 +42,12 @@ COMPENSATION_OUTSIDE_ROOT = 'compensation_outside_root'
 #: placed under it (design §2 rule 6): the call may go unlinked, judged as an order under the run's root.
 OTHER_ROOT = 'other_root'
 #: #1832 (D3 A): the loss caps a standing delegation may carry, measured from its linked line's ledger.
-LOSS_CAPS = ('day_loss_limit', 'cumulative_loss_limit')
+LOSS_PCTS = ('day_loss_pct', 'cumulative_loss_pct')
+LOSS_CAPS = ('day_loss_limit', 'cumulative_loss_limit', *LOSS_PCTS)
 LINE_ID_MAX_CHARS = 64
 #: Why a delegation bound to a line does not cover a new state-changing action now (``bounds_refusal``).
 LOSS_CAP_DAY, LOSS_CAP_CUMULATIVE = 'loss_cap_day', 'loss_cap_cumulative'
+CAP_WINDOWS = {LOSS_CAP_DAY: 'day', LOSS_CAP_CUMULATIVE: 'cumulative'}
 LOSS_UNKNOWN, LINE_NOT_ACTIVE = 'loss_unknown', 'line_not_active'
 #: The window a cumulative cap's trip is kept for: it holds until the owner sets a new delegation.
 CUMULATIVE_WINDOW = 'cumulative'
@@ -53,7 +56,7 @@ TABLE_SQL = '''
 CREATE TABLE IF NOT EXISTS owner_roots(id TEXT PRIMARY KEY, kind TEXT NOT NULL, via TEXT NOT NULL,
     source_work TEXT, source_row TEXT, effects TEXT, capabilities TEXT, amount_limit REAL, ends_at REAL,
     revoked_at REAL, revoked_reason TEXT, note TEXT, created_at REAL NOT NULL, replaces TEXT, line_id TEXT,
-    day_loss_limit REAL, cumulative_loss_limit REAL);
+    day_loss_limit REAL, cumulative_loss_limit REAL, day_loss_pct REAL, cumulative_loss_pct REAL);
 CREATE INDEX IF NOT EXISTS owner_roots_source_row ON owner_roots(source_row);
 CREATE INDEX IF NOT EXISTS owner_roots_kind ON owner_roots(kind, revoked_at);
 '''
@@ -80,8 +83,7 @@ CONTINUE_VIA = (VIA_TYPED, 'owner-button')
 def migrate(db):
     """Add the columns a store created before them lacks."""
     present = {row[1] for row in db.execute('PRAGMA table_info(owner_roots)')}
-    for column, kind in (('replaces', 'TEXT'), ('line_id', 'TEXT'), ('day_loss_limit', 'REAL'),
-                         ('cumulative_loss_limit', 'REAL')):
+    for column, kind in (('replaces', 'TEXT'), ('line_id', 'TEXT'), *((key, 'REAL') for key in LOSS_CAPS)):
         if column not in present:
             db.execute(f'ALTER TABLE owner_roots ADD COLUMN {column} {kind}')
     db.executescript(TRIPS_SQL)
@@ -290,33 +292,59 @@ def reached_caps(root, losses):
     return reached
 
 
-def loss_cap_state(root, losses):
-    """Return ``(reached_caps, loss_unknown)`` from one ledger measurement.
+def _cap_measurements(losses, window, *, share=False):
+    return [item.get(f'{window}_pct', item[window]) if share else item[window]
+            for item in (losses or {}).values()]
 
-    A known subtotal can reach the cap even with missing data. The completeness flag covers every source
-    for each configured cap, including when the reported refusal is a reached cap.
-    """
-    from decimal import Decimal
+
+def share_amount(root, losses, window):
+    """The share's current amount, if every source has a positive, comparable capital basis."""
+    pct = root.get(f'{window}_loss_pct')
+    if pct is None:
+        return None
+    bases = [item.get('basis') for item in _cap_measurements(losses, window, share=True)]
+    if not bases or any(value is None or value <= 0 for value in bases):
+        return None
+    return sum(bases) * Decimal(str(pct)) / 100
+
+
+def loss_cap_state(root, losses):
+    """Return every reached window (or unknown loss), and whether any cap lacks data."""
     found = []
     loss_unknown = False
-    for key, measure, code in (('day_loss_limit', 'day', LOSS_CAP_DAY),
-                               ('cumulative_loss_limit', 'cumulative', LOSS_CAP_CUMULATIVE)):
-        cap = root.get(key)
-        if cap is None:
-            continue
-        # Source losses are never negative and a gain never offsets one, so the known sources' subtotal alone
-        # can show a breach; an unmeasurable source refuses only when that subtotal does not (Codex P1 on #1845).
-        known = [item[measure]['loss'] for item in (losses or {}).values()
-                 if not item[measure]['unknown'] and item[measure]['loss'] is not None]
-        incomplete = not losses or len(known) < len(losses)
-        loss_unknown = loss_unknown or incomplete
-        loss = sum(known, Decimal(0))
-        if known and loss >= Decimal(str(cap)):
-            found.append((code, loss, cap))
-        elif incomplete:
-            found.append((LOSS_UNKNOWN, None, cap))
-    # A reached cap is the reason given first; an unmeasurable one only when nothing is reached.
+    for code, window in CAP_WINDOWS.items():
+        reached = []
+        unknown = False
+        for key in (f'{window}_loss_limit', f'{window}_loss_pct'):
+            limit = root.get(key)
+            if limit is None:
+                continue
+            share = key in LOSS_PCTS
+            if share:
+                limit = share_amount(root, losses, window)
+            measurements = _cap_measurements(losses, window, share=share)
+            known = [item['loss'] for item in measurements if not item['unknown'] and item['loss'] is not None]
+            unknown |= limit is None or not measurements or len(known) < len(measurements)
+            loss = sum(known, Decimal(0))
+            # A known subtotal is a lower bound because one source's gain never offsets a loss.
+            if limit is not None and known and loss >= Decimal(str(limit)):
+                reached.append((code, loss, limit))
+        if reached:
+            found.append(min(reached, key=lambda item: Decimal(str(item[2]))))
+        elif unknown:
+            found.append((LOSS_UNKNOWN, None, root.get(f'{window}_loss_limit')))
+        loss_unknown |= unknown
     return sorted(found, key=lambda item: item[0] == LOSS_UNKNOWN), loss_unknown
+
+
+def share_start(db, root):
+    """Narrowing keeps the original delegation's start."""
+    root_id = root.get('narrow') or root.get('id')
+    if root_id is None:
+        return root.get('created_at')
+    ids = lineage(db, root_id)
+    return db.execute(f"SELECT min(created_at) FROM owner_roots WHERE id IN ({','.join('?' * len(ids))})",
+                      ids).fetchone()[0]
 
 
 def lineage(db, root_id):
@@ -408,7 +436,8 @@ def record_trip(db, now, root_id, cap, window, line_id, loss, limit):
     """Record one reached cap (or unknown loss) once; True when this call wrote it (the owner is told then)."""
     return db.execute('INSERT OR IGNORE INTO owner_root_cap_trips(root_id,cap,win,line_id,loss,cap_limit,created_at) '
                       'VALUES (?,?,?,?,?,?,?)', (root_id, cap, window, line_id,
-                                                 str(loss) if loss is not None else None, limit, now)).rowcount == 1
+                                                 str(loss) if loss is not None else None,
+                                                 str(limit) if isinstance(limit, Decimal) else limit, now)).rowcount == 1
 
 
 def _insert(db, now, **fields):
@@ -492,7 +521,7 @@ def validated_scope(body):
     if note is not None and (not isinstance(note, str) or len(note) > NOTE_MAX_CHARS):
         raise RootRefusal('standing_note')
     # #1832 (D3 A): a delegation may name the line whose ledger measures its loss caps.  A cap is a positive
-    # amount in the destination's reported value; a cap with no line could never be measured, so it is refused.
+    # amount or share; a cap with no line could never be measured.
     line_id = body.get('line_id')
     if line_id is not None and (not isinstance(line_id, str) or not line_id.strip()
                                 or len(line_id) > LINE_ID_MAX_CHARS or line_id != line_id.strip()):
@@ -500,7 +529,7 @@ def validated_scope(body):
     caps = {}
     for key in LOSS_CAPS:
         value = body.get(key)
-        if value is not None and (not checkable_amount(value) or value <= 0):
+        if value is not None and (not checkable_amount(value) or value <= 0 or (key in LOSS_PCTS and value > 100)):
             raise RootRefusal('standing_loss_limit')
         caps[key] = float(value) if value is not None else None
     if line_id is None and any(value is not None for value in caps.values()):

@@ -544,11 +544,7 @@ class SettingsOrchestrator:
                    amount=amount if amount is not None else msg('owner_roots.standing_any'),
                    end=end, note=scope.get('note') or msg('label.none'))
         if scope.get('line_id'):
-            # #1832: the line whose ledger measures the loss caps, and the caps the owner sets.
-            def cap(key):
-                return scope.get(key) if scope.get(key) is not None else msg('owner_roots.standing_any')
-            text += ' · ' + msg('owner_roots.standing_scope_line', line=scope['line_id'], day=cap('day_loss_limit'),
-                                cumulative=cap('cumulative_loss_limit'))
+            text += '\n' + self.service.payment_authority.loss_scope_text(scope)
         return text
 
     def _standing_value(self, setting, value, row):

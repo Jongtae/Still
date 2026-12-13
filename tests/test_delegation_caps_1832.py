@@ -28,13 +28,13 @@ from test_condition_checks_972 import HOST, SECRET, case, current  # noqa: F401 
 from test_continuous_line_1218 import open_line, owner
 from test_owner_root_delegation_1704 import authorize, binding, run_of, still_row
 
-READ = {'host': HOST, 'path': '/balance', 'params': {}, 'values': {'total_value': '$.total'}}
+READ = {'host': HOST, 'path': '/balance', 'params': {}, 'values': {'total_value': '$.total', 'net_external_flow': '$.capital_transfers'}}
 ORDER_MAP = {'method': 'POST', 'host': HOST, 'path': '/orders', 'price': '$.order.price', 'quantity': '$.order.qty'}
 
 
 def observe(c, line, total, source='fixture'):
     """One balance the destination reported to Still's own read (the only writer of a ledger figure)."""
-    answer = {'total': total}
+    answer = {'total': total, 'capital_transfers': 0}
     ll.LineLedger(c.store, lambda: c.clock[0]).record(line, source, READ, answer,
                                                        {'content_digest': content_digest(answer)})
     c.clock[0] += 1
@@ -543,7 +543,7 @@ def test_an_older_store_gains_the_cap_columns(tmp_path):
     owner_roots.migrate(db)
     owner_roots.migrate(db)
     columns = {row[1] for row in db.execute('PRAGMA table_info(owner_roots)')}
-    assert {'line_id', 'day_loss_limit', 'cumulative_loss_limit'} <= columns
+    assert {'line_id', 'day_loss_limit', 'cumulative_loss_limit', 'day_loss_pct', 'cumulative_loss_pct'} <= columns
     assert db.execute("SELECT 1 FROM sqlite_master WHERE name='owner_root_cap_trips'").fetchone()
 
 

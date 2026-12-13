@@ -664,8 +664,9 @@ function node(){const n={children:[],value:'',textContent:'',checked:false,disab
  append(...c){this.children.push(...c);},replaceChildren(...c){this.children=c;},remove(){},focus(){},
  querySelectorAll(){return [];},querySelector(){return null;}};return n;}
 const $=id=>{if(!nodes.has(id))nodes.set(id,node());return nodes.get(id);};
-const form=$('standing-delegation-form');form.elements={amount_limit:node(),ends_at:node(),note:node()};
-const context={$,t:s=>s,element:()=>node(),document:{createTextNode:()=>node()},settingsLines:()=>node(),
+const form=$('standing-delegation-form');form.elements={amount_limit:node(),ends_at:node(),note:node(),line_id:node(),
+ day_loss_limit:node(),day_loss_pct:node(),cumulative_loss_limit:node(),cumulative_loss_pct:node()};
+const context={$,t:s=>s,element:()=>node(),Option:function(text,value){Object.assign(this,{text,value});},document:{createTextNode:()=>node()},settingsLines:()=>node(),
  settingsRow:(_h,_f,_s,_k,actions)=>({actions}),settingsAction:(label,fn,cls)=>({label,fn,cls,dataset:{}}),
  currentLanguage:'en',setFeedback(){},setError(_i,e){throw e;},
  busy:async(_b,fn)=>fn(),api:async(_path,body)=>{if(body)posted.push(body);return saved;},Date};
@@ -673,8 +674,8 @@ const posted=[],action=label=>$('standing-delegations-list').children[0].actions
 let saved=null;
 vm.createContext(context);
 vm.runInContext(source.slice(source.indexOf('const standingEffects='),source.indexOf('standingForm.onsubmit=')),context);
-const row={id:'r1',effects:['api_request'],capabilities:['slot'],amount_limit:10,ends_at:2e9,note:''};
-const data={effect_kinds:['api_request'],capabilities:['slot'],delegations:[row]};
+const row={id:'r1',effects:['api_request'],capabilities:['slot'],amount_limit:10,ends_at:2e9,note:'',line_id:'line',day_loss_pct:5};
+const data={effect_kinds:['api_request'],capabilities:['slot'],lines:[{id:'line',title:'Account'}],delegations:[row]};
 context.renderStandingDelegations(data);
 // The owner opens a new delegation and types a note; a refresh arrives.
 $('standing-delegation-editor').open=true;form.elements.note.value='rent';form.oninput();
@@ -687,7 +688,12 @@ await context.saveStandingDelegation({revoke:'other'});
 assert.equal(form.elements.note.value,'rent','revoking another row keeps the draft');
 // Narrowing: open the row, change the amount, refresh keeps it; the row going away resets.
 context.renderStandingDelegations(data,true);
-context.editStandingDelegation(row);form.elements.amount_limit.value='5';form.oninput();
+context.editStandingDelegation(row);
+assert.equal(form.elements.line_id.value,'line');
+assert.equal(form.elements.line_id.disabled,true);
+assert.equal(form.elements.day_loss_pct.value,5);
+assert.equal(form.elements.day_loss_pct.max,5);
+form.elements.amount_limit.value='5';form.oninput();
 context.renderStandingDelegations(data);
 assert.equal(form.elements.amount_limit.value,'5','a refresh keeps the narrow draft');
 context.renderStandingDelegations({...data,delegations:[]});

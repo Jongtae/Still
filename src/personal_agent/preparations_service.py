@@ -3885,7 +3885,7 @@ class PreparationsService:
             named=[]
             for delegation,code,limit in caps:
                 account,name=authority.cap_names(delegation,db)
-                named.append(f"{self.CAP_NAMES[code]}"+(f' of {limit:g}' if isinstance(limit,(int,float)) else '')
+                named.append(f"{self.CAP_NAMES[code]}"+(f' of {limit}' if limit is not None else '')
                              +f" of the standing delegation {name!r} on the account {account!r}")
         candidates=[index for index,(delegation,_code,_limit) in enumerate(caps)
                     if not line_id or delegation['line_id']==line_id]

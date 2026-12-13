@@ -5569,7 +5569,7 @@ class AgentService:
     def standing_delegations(self, *, settings_view=False):
         return self.payment_authority.standing_delegations(settings_view=settings_view)
 
-    def set_standing_delegation(self, body, *, expected_revision=None):
+    def set_standing_delegation(self, body, *, expected_revision=None, settings_view=False):
         """Apply a local Settings edit or an owner-confirmed draft."""
         from . import owner_roots
         body=body if isinstance(body,dict) else {}
@@ -5592,7 +5592,7 @@ class AgentService:
                         owner_roots.set_standing(db,now,body)
         except owner_roots.RootRefusal as exc:
             raise ValueError(msg('owner_roots.refused',code=exc.code)) from None
-        return self.standing_delegations()
+        return self.standing_delegations(settings_view=settings_view)
 
     def _payment_root(self, job, binding, refusal, *, capability=None, amount=None, db=None, cap_exception=None):
         return self.payment_authority._payment_root(job, binding, refusal, capability=capability, amount=amount, db=db,
