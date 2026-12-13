@@ -380,6 +380,8 @@ def payment_autonomy_notice(authorization, count=1):
     label=authorization['label']
     if authorization.get('action') in REQUEST_APPROVAL_ACTIONS:
         label=_autonomy_request_text(label) or label
+    if observation := authorization.get('protective_observation'):
+        label += '\n\n' + msg('lines.protective_observation', observation=observation)
     if count>1:return msg('payment_autonomy.status',count=count,label=label)
     return msg('payment_autonomy.notice',label=label)
 
@@ -5587,10 +5589,12 @@ class AgentService:
                                                     cap_exception=cap_exception)
 
     def _authorize_payment_autonomy(self, job, binding, description, *, ticket=None, dispatch=False, db=None,
-                                    status_notice=True, capability=None, amount=None, also=(), cap_exception=None):
+                                    status_notice=True, capability=None, amount=None, also=(), cap_exception=None,
+                                    protective_observation=None):
         return self.payment_authority._authorize_payment_autonomy(
             job, binding, description, ticket=ticket, dispatch=dispatch, db=db, status_notice=status_notice,
-            capability=capability, amount=amount, also=also, cap_exception=cap_exception)
+            capability=capability, amount=amount, also=also, cap_exception=cap_exception,
+            protective_observation=protective_observation)
 
     #: #782: config key of a Work's one payment-mode status notice: its transcript row and the
     #: surface message showing it (``deliver_status_notice``).
@@ -5679,8 +5683,8 @@ class AgentService:
                 authority=service.payment_authority
                 code=authority.account_caps_refusal(job, capability, db, cap_exception=cap_exception)
                 return authority.refusal_text(code) if code else None
-            def api_protective_order(self, db, identity, amount):
-                return service.preparations_service.protective_orders.for_dispatch(job, db, *identity, amount)
+            def api_protective_order(self, db, identity, amount, *, claim=None):
+                return service.preparations_service.protective_orders.for_dispatch(job, db, *identity, amount, claim=claim)
             def payment_autonomy_release(self,authorization):return service._release_payment_autonomy(job,authorization)
             def api_effect_current(self):return not service.work_stopped(job['id'])
             # #709: a login page during this Work asks the owner in-flow.

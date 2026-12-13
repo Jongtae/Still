@@ -38,6 +38,7 @@ from .conversation_handoff import JUDGMENT_YES, FOLLOWUP_CANCEL, FOLLOWUP_CORREC
 from . import owner_mcp
 from .context_observations import continuation_request
 from . import preparations as prep
+from .entrusted_lines import LineRefusal
 from . import line_pace
 from . import owner_model as om
 from .owner_replay import is_replay
@@ -276,23 +277,34 @@ class WorkExecutor:
                             service.store.rebind_read_checkpoint(job['id'], epoch=run.work_budget.ledger.epoch)
                         writer_scope.enter_context(service.store.read_checkpoint_writer(
                             job['id'], lambda:self._read_checkpoint_epoch(run)))
-                        if service.fold_delivered_steer(job):return True
+                        protective_orders=service.preparations_service.protective_orders
+                        revoke=protective_orders.typed_revoke_id(job)
+                        if not revoke and service.fold_delivered_steer(job):return True
                         service.current_work_id=job['id']
                         service.record_stage(job['id'],'queue_wait',job.get('created') or run.claimed_at)
                         service.update_task_card(job,'running')
-                        run.retry_note=service.action_continuation_note(job, include_read=False)
-                        # #308 S4: a message meant for an earlier Work says first why it is answered on its own.
-                        notice=service.steer_disposition_notice(job)
-                        if notice:run.reply_notice=notice+'\n\n'
-                        for phase in (service._route_work,service._load_work_photos,service._run_rule_intent):
-                            step=phase(run)
-                            if step is not PROCEED:return step
-                        if not run.handled:
-                            for phase in (service._prepare_worker_turn,service._run_worker_attempts):
+                        if revoke:
+                            run.system_response=True
+                            try:
+                                protective_orders.revoke_from_message(job,revoke)
+                                run.response=msg('lines.protective_revoked',owner_language(service.store,job['id']),id=revoke)
+                            except LineRefusal as exc:
+                                run.outcome='failed'
+                                run.response=msg('lines.refused_'+exc.code,owner_language(service.store,job['id']))
+                        else:
+                            run.retry_note=service.action_continuation_note(job, include_read=False)
+                            # #308 S4: a message meant for an earlier Work says first why it is answered on its own.
+                            notice=service.steer_disposition_notice(job)
+                            if notice:run.reply_notice=notice+'\n\n'
+                            for phase in (service._route_work,service._load_work_photos,service._run_rule_intent):
                                 step=phase(run)
                                 if step is not PROCEED:return step
-                            if not self._read_checkpoint_can_settle(run):return True
-                            if not run.handled:service._settle_worker_outcome(run)
+                            if not run.handled:
+                                for phase in (service._prepare_worker_turn,service._run_worker_attempts):
+                                    step=phase(run)
+                                    if step is not PROCEED:return step
+                                if not self._read_checkpoint_can_settle(run):return True
+                                if not run.handled:service._settle_worker_outcome(run)
                         if service._finish_work(run) is False:return True
                     except Exception as exc:
                         # #893: a claimed Work must not be stranded by an untyped phase failure.
@@ -518,7 +530,9 @@ class WorkExecutor:
         exact command forms are read: the eligibility ``start_side_answer`` applies.
         """
         service=self.service
-        if job.get('owner_typed')!=1 or len(chain)!=1 or job.get('relation_kind')=='steer':return False
+        if job.get('owner_typed')!=1 or len(chain)!=1:return False
+        if service.preparations_service.protective_orders.typed_revoke_id(job):return True
+        if job.get('relation_kind')=='steer':return False
         if service.intent_classifier.explicit((job.get('message') or '').strip()) is None:return False
         if continuation_request(job.get('request_key')) is not None:return False
         # A Work claimed before (parked, then queued again) resumes on the worker's path.

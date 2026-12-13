@@ -164,7 +164,7 @@ def _live(status, evidence):
     """Whether a dispatch record may still have changed something: not refused, not reconciled not-applied,
     and not read back as not in effect by a later status read (review on #1793)."""
     read_back = evidence.get('read_back') if isinstance(evidence.get('read_back'), dict) else {}
-    return (status != 'rejected' and evidence.get('resolution') != 'not-applied'
+    return (status not in ('cancelled', 'rejected') and evidence.get('resolution') != 'not-applied'
             and read_back.get('outcome') != 'not-applied')
 
 
@@ -1651,12 +1651,14 @@ class ApiRequests:
                       'call_ref': current_effect_call_ref(), 'request_ref': request_ref,
                       'root': root, 'amount': amount if checkable_amount(amount) else None}}
             if protective:
-                detail['evidence']['protective_order'] = protective['id']
+                detail['evidence'].update(protective_order=protective['id'],
+                                          protective_observation=protective_request[2])
             if compensation is not None:
                 detail['evidence'].update(compensates=compensation['receipt'], compensation_of_root=link[1],
                                           link=link[0], reason_ref=compensation['reason_ref'])
+            status = 'claimed' if protective else 'dispatching'
             return db.execute('INSERT INTO tool_events(job_id,tool,status,detail,created) VALUES (?,?,?,?,?)',
-                              (receipt_id, 'api_dispatch', 'dispatching', json.dumps(detail), self.clock())).lastrowid
+                              (receipt_id, 'api_dispatch', status, json.dumps(detail), self.clock())).lastrowid
 
     def _require_current_slot(self, slot):
         from .api_credentials import fingerprint
@@ -1666,44 +1668,59 @@ class ApiRequests:
             raise ApiError('API 연결이 바뀌어 요청을 보내지 않았습니다.', 'needs_setup',
                            requires=f'api-slot:{name}', ran=False)
 
-    def _protective_order(self, db, slot, request, amount):
+    def _protective_order(self, db, slot, request, amount, *, claim=None):
         from .api_credentials import fingerprint
         from .messages import msg
         validate = getattr(self.approvals, 'api_protective_order', None)
         if not callable(validate):
             raise ApiError(msg('lines.refused_protective_unavailable'), 'protective_unavailable', ran=False)
-        order_id, exact = request
-        return validate(db, (order_id, slot['name'], fingerprint(slot['name'], slot), exact), amount)
+        order_id, exact, _observation = request
+        return validate(db, (order_id, slot['name'], fingerprint(slot['name'], slot), exact), amount, claim=claim)
 
     def _claim_protective_order(self, slot, request, amount, claim):
-        """Commit the single-use claim at the last dispatch check, with current owner authority."""
+        """Reserve the confirmation once before it can be handed off."""
         from .protective_orders import consume
+        with self.store.db() as db:
+            db.execute('BEGIN IMMEDIATE')
+            self._current_effect_run(db)
+            self._require_current_slot(slot)
+            order = self._protective_order(db, slot, request, amount)
+            consume(db, order, claim)
+
+    def _handoff_protective_order(self, slot, request, amount, claim):
+        """Serialize hand-off with the owner's stops and revocations."""
+        from .messages import msg
         try:
             with self.store.db() as db:
                 db.execute('BEGIN IMMEDIATE')
                 self._current_effect_run(db)
                 self._require_current_slot(slot)
-                order = self._protective_order(db, slot, request, amount)
+                self._protective_order(db, slot, request, amount, claim=claim)
+                # At this transition the claim is committed to sending. Only claims still waiting
+                # for hand-off can be cancelled. An interruption from here leaves the outcome unknown.
+                if not db.execute(
+                        "UPDATE tool_events SET status='dispatching' "
+                        "WHERE id=? AND tool='api_dispatch' AND status='claimed'", (claim,)).rowcount:
+                    raise ApiError(msg('lines.refused_protective_unavailable'), 'protective_unavailable', ran=False)
                 binding, label, ticket, scope = self._payment_ticket
-                receipt = self.approvals.payment_autonomy(binding, label, ticket=ticket, dispatch=True, db=db, **scope)
-                consume(db, order, claim)
-                return receipt
+                return self.approvals.payment_autonomy(binding, label, ticket=ticket, dispatch=True, db=db,
+                                                       protective_observation=request[2], **scope)
         except ApiError:
-            self.approvals.flush_cap_trips()
             raise
         except ValueError as exc:
-            self.approvals.flush_cap_trips()
             raise ApiError(str(exc), 'payment_autonomy_changed', ran=False) from None
 
-    def _release_effect(self, claim):
-        """Remove a reservation whose request was never handed to the transport (#208 review).
-
-        Only a row still ``dispatching`` is removed; anything else is left as it is.
-        """
+    def _release_effect(self, claim, *, protective=False):
+        """Release the pre-transport reservation, retaining any linked protective claim."""
         if claim is None:
             return
         with self.store.db() as db:
-            db.execute("DELETE FROM tool_events WHERE id=? AND tool='api_dispatch' AND status='dispatching'", (claim,))
+            if protective:
+                from .protective_orders import cancel_claims
+                db.execute('BEGIN IMMEDIATE')
+                cancel_claims(db, claim=claim)
+            db.execute("DELETE FROM tool_events WHERE id=? AND tool='api_dispatch' AND status=?",
+                       (claim, 'claimed' if protective else 'dispatching'))
 
     def _settle_effect(self, claim, status, response_status):
         try:
@@ -2139,13 +2156,18 @@ class ApiRequests:
         protective_request = None
         if 'protective_order' in args:
             from .messages import msg
+            from .browser_session import action_input_safe
             from .protective_orders import request_digest
             # Compare before urllib can normalize the authority or the target. A caller cannot supply extra
             # HTTP headers, and a connection's credential header is pinned by its registration fingerprint.
             if (args.get('method') != method or raw_url != url or effect != 'payment'
                     or 'headers' in args or not isinstance(args.get('body', ''), str)):
                 raise ApiError(msg('lines.refused_protective_unavailable'), 'protective_unavailable', ran=False)
-            protective_request = (args['protective_order'], request_digest(method, url, body or ''))
+            observation = args.get('protective_observation')
+            if (not isinstance(observation, str) or not observation.strip() or len(observation) > 1000
+                    or not action_input_safe(self.store, observation)):
+                raise ApiError(msg('lines.refused_protective_observation'), 'protective_observation_required', ran=False)
+            protective_request = (args['protective_order'], request_digest(method, url, body or ''), observation.strip())
         if body is not None and (method in READ_METHODS or len(body.encode()) > MAX_BODY_BYTES):
             raise ApiError('본문은 GET/HEAD가 아닌 요청에만, 64KB 이하로 보낼 수 있습니다.', 'api_argument_invalid')
         checks = _json_list(args.get('checks'), 'checks')
@@ -2304,7 +2326,8 @@ class ApiRequests:
                     try:self.approvals.self_set_write_check(write_ticket)
                     except ValueError as exc:raise ApiError(str(exc), 'allowance_changed') from None
                 if protective_request is not None:
-                    protective_receipt = self._claim_protective_order(slot, protective_request, amount, claim)
+                    self._claim_protective_order(slot, protective_request, amount, claim)
+                    protective_receipt = self._handoff_protective_order(slot, protective_request, amount, claim)
                 elif identity:
                     with self.store.db() as db:
                         self._current_effect_run(db)
@@ -2316,7 +2339,9 @@ class ApiRequests:
                     try:
                         if write_ticket:self.approvals.self_set_write_release(write_ticket)
                     finally:
-                        self._release_effect(claim)
+                        self._release_effect(claim, protective=protective_request is not None)
+                        if protective_request is not None:
+                            self.approvals.flush_cap_trips()
                 raise
             try:
                 handed_off()   # #233: the request leaves Still's own checks here

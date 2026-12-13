@@ -441,6 +441,9 @@ def revoke_sourced(db, now, source_row, reason, successor=None):
         return
     db.execute('UPDATE owner_roots SET revoked_at=?,revoked_reason=? WHERE source_row=? AND revoked_at IS NULL',
                (now, reason, source_row))
+    from .protective_orders import cancel_claims
+    for root in db.execute('SELECT id FROM owner_roots WHERE source_row=? AND revoked_at=?', (source_row, now)):
+        cancel_claims(db, root_id=root['id'])
 
 
 def restore_sourced(db, source_row, root_id, reasons):
@@ -512,6 +515,8 @@ def revoke_standing(db, now, root_id):
                          (now, 'owner-revoked', root_id, KIND_STANDING)).rowcount
     if not changed:
         raise RootRefusal('standing_not_found')
+    from .protective_orders import cancel_claims
+    cancel_claims(db, root_id=root_id)
 
 
 def narrower_scope(root, now, body):
@@ -538,6 +543,8 @@ def narrow_standing(db, now, root_id, body):
     """Replace the active root in the caller's write transaction, invalidating its dispatch tickets."""
     scope = narrower_scope(get(db, root_id), now, body)
     db.execute('UPDATE owner_roots SET revoked_at=?, revoked_reason=? WHERE id=?', (now, 'owner-narrowed', root_id))
+    from .protective_orders import cancel_claims
+    cancel_claims(db, root_id=root_id)
     # The new root names the one it replaces, so an order still in flight under the old root keeps holding
     # the duplicate guard (``duplicate``); the old root's own tickets still fail, as they name it.
     return _insert(db, now, kind=KIND_STANDING, via=VIA_SETTINGS, replaces=root_id, **scope)
@@ -602,6 +609,8 @@ def revoke_command(db, now, root_id):
                          (now, 'owner-stopped', root_id, KIND_COMMAND)).rowcount
     if not changed:
         raise RootRefusal('command_not_found')
+    from .protective_orders import cancel_claims
+    cancel_claims(db, root_id=root_id)
 
 
 def label(db, root, *, redact=lambda value: value):
@@ -662,6 +671,8 @@ def revoke_cancelled_command(db, now, row):
         return
     db.execute('UPDATE owner_roots SET revoked_at=?,revoked_reason=? WHERE id=? AND revoked_at IS NULL',
                (now, COMMAND_ROWS_CANCELLED, root['id']))
+    from .protective_orders import cancel_claims
+    cancel_claims(db, root_id=root['id'])
 
 
 def restore_cancelled_command(db, row):

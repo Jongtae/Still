@@ -12,6 +12,7 @@ from .api_credentials import fingerprint
 from .api_requests import CODE_KIND, ApiError, ApiRequests, METHODS, READ_METHODS
 from .browser_session import action_input_safe, keyed_step_binding, step_binding
 from .messages import LANGUAGES, msg
+from .owner_replay import is_replay
 from .quickstart_store import owner_words_work
 
 NOTICE = el.NOTICE_PROTECTIVE
@@ -40,6 +41,14 @@ def row_of(db, order_id):
         return None
     row = db.execute('SELECT * FROM line_protective_orders WHERE id=?', (order_id,)).fetchone()
     return dict(row) if row else None
+
+
+def cancel_claims(db, *, line_id=None, order_id=None, root_id=None, claim=None):
+    db.execute(
+        "UPDATE tool_events SET status='cancelled' WHERE tool='api_dispatch' AND status='claimed' AND id IN ("
+        "SELECT dispatch_event FROM line_protective_orders WHERE dispatch_event=tool_events.id "
+        "AND (line_id=? OR id=? OR delegation=? OR dispatch_event=? OR json_extract(tool_events.detail,'$.evidence.root')=?))",
+        (line_id, order_id, root_id, claim, root_id))
 
 
 def end_line(db, line_id, now):
@@ -85,6 +94,23 @@ class ProtectiveOrders:
         return bool(terms and terms_binding(terms) == order['terms_binding'] and
                     self._delegation(db, order['line_id'], order['delegation'], order['account']))
 
+    def typed_revoke_id(self, job):
+        """Recognize the exact revocation phrase shown to the owner, in their own message."""
+        if not owner_words_work(job) or is_replay(job):
+            return None
+        text = (job.get('message') or '').strip()
+        match = ORDER_ID.search(text)
+        if match and text in {msg('lines.protective_revoke_words', lang, id=match[0]) for lang in LANGUAGES}:
+            if self.service.owner_typed_work(job):
+                return match[0]
+
+    def revoke_from_message(self, job, order_id):
+        with self.service.store.db() as db:
+            order = row_of(db, order_id)
+        if not order:
+            raise el.LineRefusal('protective_unavailable')
+        return self.handle(job, REVOKE, {'line': order['line_id'], 'protective_order': order_id})
+
     def handle(self, job, action, args):
         service = self.service
         line_id = args.get('line')
@@ -113,6 +139,7 @@ class ProtectiveOrders:
             raise el.LineRefusal('protective_owner_only')
         with service.store.db() as db:
             db.execute('BEGIN IMMEDIATE')
+            service.store.require_read_checkpoint_writer(db)
             order = row_of(db, order_id)
             if not order or order['line_id'] != line_id:
                 raise el.LineRefusal('protective_unavailable')
@@ -121,6 +148,7 @@ class ProtectiveOrders:
             else:
                 db.execute('UPDATE line_protective_orders SET revoked_at=? WHERE id=? AND revoked_at IS NULL',
                            (service.preparations.clock(), order_id))
+                cancel_claims(db, order_id=order_id)
             return self._view(row_of(db, order_id), db)
 
     def _view(self, order, db):
@@ -222,14 +250,14 @@ class ProtectiveOrders:
                 return False
             return True
 
-    def for_dispatch(self, job, db, order_id, account, slot_digest, exact, amount):
+    def for_dispatch(self, job, db, order_id, account, slot_digest, exact, amount, *, claim=None):
         """Check the immutable confirmation and current scope using the API's own request bytes."""
         order = row_of(db, order_id)
         prep_id = prep.preparation_of(job.get('request_key'))
         row = db.execute('SELECT * FROM preparations WHERE id=?', (prep_id,)).fetchone() if prep_id else None
         if (not order or not row or row['line_id'] != order['line_id'] or order['account'] != account
                 or order['slot_digest'] != slot_digest or order['request_digest'] != exact
-                or not order['confirmed_by'] or order['dispatch_event'] is not None or not self._active(order, db)):
+                or not order['confirmed_by'] or order['dispatch_event'] != claim or not self._active(order, db)):
             raise ApiError(msg('lines.refused_protective_unavailable'), 'protective_unavailable', ran=False)
         now = self.service.preparations.clock()
         delegation = owner_roots.get(db, order['delegation'])

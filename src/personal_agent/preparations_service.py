@@ -3347,15 +3347,16 @@ class PreparationsService:
         with service.store.db() as db:
             db.execute('BEGIN IMMEDIATE')
             service.store.require_read_checkpoint_writer(db)
+            from .protective_orders import cancel_claims, end_line as end_protective_orders
             if end_line:
                 before,after=service.lines.write(line_id,work_id,None,'stopped',
                                                  lambda brief:{**brief,'state':el.STATE_STOPPED},db=db)
-                from .protective_orders import end_line as end_protective_orders
                 end_protective_orders(db, line_id, service.preparations.clock())
             else:
                 before=after=service.lines.current(line_id,db)
                 if after is None:raise el.LineRefusal('line_not_found')
                 if after['state']!=el.STATE_ACTIVE:return after,False
+            cancel_claims(db, line_id=line_id)
             checks.clear_line_plans(service.store,db,line_id)
             changes_before=db.total_changes
             keys=prep.line_works_sql('request_key')

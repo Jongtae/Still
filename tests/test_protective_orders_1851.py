@@ -3,11 +3,13 @@
 import json
 from concurrent.futures import ThreadPoolExecutor
 from threading import Barrier
+from types import SimpleNamespace
 
 import pytest
 
 from personal_agent import owner_roots, preparations as prep
 from personal_agent.agent_runtime import ToolError
+from personal_agent.conversation_handoff import JUDGMENT_YES
 from personal_agent.api_requests import ApiError, ApiRequests, save_slot
 from personal_agent.messages import msg
 from personal_agent.protective_orders import CONFIRM, DRAFT, LIST, REVOKE
@@ -24,6 +26,7 @@ from test_line_terms_1838 import TERMS
 ACCOUNT = 'protective-test'
 URL = f'https://{HOST}/orders?route=best&window=regular'
 BODY = '{"amount":10,"instrument":"ORD","side":"close"}'
+OBSERVATION = 'The line AI reports that its latest reading meets the trigger.'
 REQUEST = {'slot': ACCOUNT, 'method': 'POST', 'url': URL, 'body': BODY, 'effect': 'payment'}
 
 
@@ -72,8 +75,115 @@ def send(service, run, order, sent, *, failure=False, **changes):
             raise OSError('response lost')
         return 200, {}, b'{"ok":true}'
 
-    args = {**REQUEST, **({'protective_order': order} if order else {}), **changes}
+    args = {**REQUEST, **({'protective_order': order, 'protective_observation': OBSERVATION} if order else {}), **changes}
     return ApiRequests(service.store, run['id'], approvals=service.browser_approvals_for(run), transport=transport).call(args)
+
+
+def test_protective_dispatch_requires_the_runs_stated_observation(case):
+    line, _, order, run = setup(case)
+    words(case, line, order)
+    sent = []
+    for observation in (None, '  '):
+        with pytest.raises(ApiError) as denied:
+            send(case.service, run, order, sent, protective_observation=observation)
+        assert denied.value.code == 'protective_observation_required'
+    assert not sent
+
+
+def test_protective_execution_record_and_notice_show_the_ai_observation(case):
+    line, _, order, run = setup(case)
+    words(case, line, order)
+    sent = []
+    send(case.service, run, order, sent)
+    with case.store.db() as db:
+        receipt = db.execute(
+            'SELECT e.detail FROM line_protective_orders p JOIN tool_events e ON e.id=p.dispatch_event WHERE p.id=?',
+            (order,)).fetchone()
+        notices = db.execute("SELECT content FROM messages WHERE job_id=? AND role='assistant'", (run['id'],)).fetchall()
+    assert json.loads(receipt['detail'])['evidence']['protective_observation'] == OBSERVATION
+    assert any(OBSERVATION in row['content'] for row in notices)
+
+
+@pytest.mark.parametrize('change,code', [
+    ('stop_line', 'api_work_inactive'),
+    ('stop_line_work', 'api_work_inactive'),
+    ('revoke_order', 'protective_unavailable'),
+    ('revoke_delegation', 'protective_unavailable'),
+    ('revoke_command', 'payment_autonomy_changed'),
+    ('expire_order', 'protective_unavailable'),
+])
+def test_protective_claim_cancelled_before_handoff(case, monkeypatch, change, code):
+    c = case
+    line, root, order, run = setup(c, horizon=c.preps.budget_day(c.clock[0]) if change == 'expire_order' else None)
+    words(c, line, order)
+    claim = ApiRequests._claim_protective_order
+    statuses = []
+
+    def claim_then_change_authority(api, *args, **kwargs):
+        result = claim(api, *args, **kwargs)
+        if change in ('stop_line', 'stop_line_work'):
+            assert c.service.preparations_service.stop_line(line, end_line=change == 'stop_line')[1]
+        elif change == 'revoke_order':
+            assert words(c, line, order, REVOKE)['state'] == 'revoked'
+        elif change == 'revoke_delegation':
+            c.service.set_standing_delegation({'revoke': root})
+        elif change == 'revoke_command':
+            row = c.preps.get(prep.preparation_of(run['request_key']))
+            with c.store.db() as db:
+                owner_roots.revoke_command(db, c.clock[0], row['root_id'])
+        else:
+            c.clock[0] = c.preps.owner_day_end(c.clock[0]) + 60
+        statuses.append(dispatch_status())
+        return result
+
+    def dispatch_status():
+        with c.store.db() as db:
+            return db.execute(
+                'SELECT e.status FROM line_protective_orders p JOIN tool_events e ON e.id=p.dispatch_event WHERE p.id=?',
+                (order,)).fetchone()[0]
+
+    monkeypatch.setattr(ApiRequests, '_claim_protective_order', claim_then_change_authority)
+    sent = []
+    with pytest.raises(ApiError) as denied:
+        send(c.service, run, order, sent)
+    assert denied.value.code == code and not sent
+    assert dispatch_status() == 'cancelled'
+    if change != 'expire_order':
+        assert statuses == ['cancelled']
+    with c.store.db() as db:
+        assert not db.execute("SELECT 1 FROM tool_events WHERE job_id=? AND tool='payment_autonomy'",
+                              (run['id'],)).fetchone()
+
+
+def test_typed_protective_revoke_executes_while_other_work_is_active(case, monkeypatch):
+    c = case
+    line, _, order, run = setup(c)
+    words(c, line, order)
+    active = owner(c, 'Review the line', 'active-owner-work')
+    with c.store.db() as db:
+        db.execute("UPDATE jobs SET status='succeeded' WHERE status IN ('queued','running') AND id NOT IN (?,?)",
+                   (active['id'], run['id']))
+    command = msg('lines.protective_revoke_words', 'en', id=order)
+    revoke = c.store.enqueue(command, 'revoke-during-work', owner_typed=True, owner_words=True)
+    monkeypatch.setattr(c.service, 'work_lanes', 1)
+    monkeypatch.setattr(c.service, 'steer_spawn', lambda fn: fn())
+    monkeypatch.setattr(c.service.decision_judge, 'steers_running_work',
+                        lambda *a, **k: SimpleNamespace(outcome=JUDGMENT_YES))
+    if c.service.consider_steer(revoke, command):
+        # Reproduce the other Work replying to the steer without actually applying it.
+        assert c.store.claim_steers(active['id']) == [command]
+        with c.store.db() as db:
+            c.store.answer_steers(active['id'], 0, db)
+            db.execute("UPDATE jobs SET status='succeeded' WHERE id=?", (active['id'],))
+    c.service.work_lanes = 2
+    assert c.service.run_one()
+    assert c.store.job(revoke)['status'] == 'succeeded'
+    assert line_call(c, active, line, LIST)['orders'][0]['state'] == 'revoked'
+    assert c.store.job(active['id'])['status'] == 'running'
+    sent = []
+    with pytest.raises(ApiError) as denied:
+        send(c.service, run, order, sent)
+    assert denied.value.code == 'protective_unavailable' and not sent
 
 
 @pytest.mark.parametrize('changes', [
@@ -249,6 +359,7 @@ class TestProtectiveButton(_LineCase):
         ]
         preview = self.telegram[message - 9001][1]['text']
         assert URL in preview and json.dumps(BODY) in preview and '2 units' in preview and 'reaches 5' in preview
+        assert '라인의 AI가 조건 충족 여부를 판단해요. Still은 가격을 직접 확인하지 않아요.' in preview
         self.tap(data, message + 1)
         assert self.line_call('Show orders', line=line, action=LIST)['orders'][0]['state'] == 'proposed'
         self.tap(data, message)

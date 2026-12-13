@@ -30,7 +30,8 @@ class SteerService:
         # lane; a command Still answers itself is never steered, nor steered into (D2a).
         job=service.store.job(task_id)
         if not job or job.get('owner_typed')!=1:return False
-        if service.intent_classifier.has_local_candidate(job.get('message')):return False
+        if (service.intent_classifier.has_local_candidate(job.get('message'))
+                or service.preparations_service.protective_orders.typed_revoke_id(job)):return False
         commands=service.lane_work_ids(LANE_COMMAND)
         with service.store.db() as db:
             db.execute('BEGIN IMMEDIATE')

@@ -746,7 +746,10 @@ def _work_information_use(store, job_id, redact=None, *, compare_held_values=Tru
                     'engine': 'agentos', 'phase': 'condition-check-setup',
                     'destination': destination, 'state': 'configured', 'remote_receipt': ''}
         if action == 'api_dispatch':
-            evidence_state = 'response-observed' if status == 'observed' else 'authentication-refused' if status == 'rejected' else 'outcome-unknown'
+            evidence_state = {
+                'observed': 'response-observed', 'rejected': 'authentication-refused',
+                'claimed': 'awaiting-handoff', 'cancelled': 'cancelled-before-handoff',
+            }.get(status, 'outcome-unknown')
             phase = 'api-dispatch'
             if evidence.get('compensates') is not None:
                 # #1793: a compensation is its own effect; it names the receipt it reverses and how the link was shown.

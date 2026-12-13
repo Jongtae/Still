@@ -1399,7 +1399,7 @@ def row_placed_effect(db, preparation_id):
     return db.execute(
         'SELECT 1 FROM jobs j WHERE j.request_key GLOB ? AND (j.effect_state IN (?,?) OR EXISTS ('
         "SELECT 1 FROM tool_events e WHERE e.job_id=j.id AND e.tool='api_dispatch' "
-        "AND json_extract(e.detail,'$.evidence.effect') IN (?,?))) LIMIT 1",
+        "AND e.status NOT IN ('claimed','cancelled') AND json_extract(e.detail,'$.evidence.effect') IN (?,?))) LIMIT 1",
         (f'{REQUEST_KEY_PREFIX}{preparation_id}:*', *BACKOFF_EFFECT_STATES, *BACKOFF_DISPATCH_EFFECTS)).fetchone() is not None
 
 
@@ -1409,7 +1409,7 @@ def run_placed_effect(db, work_request_key):
     return db.execute(
         'SELECT 1 FROM jobs j WHERE (j.request_key=? OR j.request_key GLOB ?) AND (j.effect_state IN (?,?) OR EXISTS ('
         "SELECT 1 FROM tool_events e WHERE e.job_id=j.id AND e.tool='api_dispatch' "
-        "AND json_extract(e.detail,'$.evidence.effect') IN (?,?))) LIMIT 1",
+        "AND e.status NOT IN ('claimed','cancelled') AND json_extract(e.detail,'$.evidence.effect') IN (?,?))) LIMIT 1",
         (slot, slot + CONTINUATION_SEPARATOR + '*', *BACKOFF_EFFECT_STATES, *BACKOFF_DISPATCH_EFFECTS)).fetchone() is not None
 
 

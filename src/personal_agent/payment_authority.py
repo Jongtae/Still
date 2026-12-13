@@ -544,7 +544,8 @@ class PaymentAuthority:
         return {'root':root['id'],'owner_typed':False,'object':root,'refused':None,'now':now}
 
     def _authorize_payment_autonomy(self, job, binding, description, *, ticket=None, dispatch=False, db=None,
-                                    status_notice=True, capability=None, amount=None, also=(), cap_exception=None):
+                                    status_notice=True, capability=None, amount=None, also=(), cap_exception=None,
+                                    protective_observation=None):
         """One payment-mode gate: bind standing authority, recheck at dispatch, receipt and notice.
 
         A ticket is host-local, never a model-supplied approval. Claims, replay/unknown holds,
@@ -558,7 +559,8 @@ class PaymentAuthority:
                     db.execute('BEGIN IMMEDIATE')
                     result=service._authorize_payment_autonomy(job,binding,description,ticket=ticket,dispatch=True,db=db,
                                                             status_notice=status_notice,capability=capability,amount=amount,also=also,
-                                                            cap_exception=cap_exception)
+                                                            cap_exception=cap_exception,
+                                                            protective_observation=protective_observation)
             finally:
                 # #1832: a cap reached at dispatch is latched and told after the dispatch's transaction ends.
                 self.flush_cap_trips()
@@ -626,6 +628,8 @@ class PaymentAuthority:
             for old in db.execute("SELECT detail FROM tool_events WHERE job_id=? AND tool='payment_autonomy' AND status='authorized'",(job['id'],)):
                 if json.loads(old['detail']).get('evidence',{}).get('digest')==keys['digest']:
                     raise not_run(ToolError(msg('payment_autonomy.held'),'payment_replayed'))
+        if protective_observation is not None:
+            authorization['protective_observation'] = protective_observation
         receipt=db.execute('INSERT INTO tool_events(job_id,tool,status,detail,created) VALUES (?,?,?,?,?)',
                    (job['id'],'payment_autonomy','authorized',json.dumps({'scope':'payment','effect':'none',
                     'evidence':authorization},ensure_ascii=False),time.time())).lastrowid
