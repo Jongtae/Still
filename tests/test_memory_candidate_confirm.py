@@ -381,7 +381,7 @@ class TelegramConfirmTests(TelegramHarness):
         [served] = [item for item in self.service.owner_jobs(self.store.jobs()) if item['id'] == job['id']]
         self.assertEqual(served['response'], '기억해 두고 싶어요.\n\n' + MEMORY_PENDING_WEB_NOTE)
         [message] = [item for item in self.service.owner_messages(self.store.history())
-                     if item.get('role') == 'assistant' and item.get('job_id') == job['id']]
+                     if item.get('role') == 'assistant' and item.get('job_id') == job['id'] and not item.get('notice')]
         self.assertTrue(message['content'].endswith(MEMORY_PENDING_WEB_NOTE))
         for text in (MEMORY_PENDING_WEB_NOTE,):
             for word in ('Still', '후보', '승인', '저장'):

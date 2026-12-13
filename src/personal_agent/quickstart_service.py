@@ -32,7 +32,7 @@ from .agent_runtime import (Capabilities, ToolError, not_run, cut_to_fit, run_ag
                             backfill_work_sources, recorded_private_sources, NOTES_SUMMARY_COMMANDS, WORK_SOURCES_BACKFILL_KEY, WORK_SOURCES_BACKFILL_VERSION,
                             progress_step, OWNER_LOCAL_ACTIONS, CONNECTOR_APPROVAL_NOTE)
 from .plugins import PluginRegistry
-from .quickstart_store import INTERIM_PROJECTIONS, PREVIEW_PROJECTION, UPDATE_PROJECTION, QuickStore, copy_read_checkpoint_context, owner_words_work
+from .quickstart_store import NON_REPLY_PROJECTIONS, PREVIEW_PROJECTION, UPDATE_PROJECTION, QuickStore, copy_read_checkpoint_context, owner_words_work
 from .providers import NOT_REPORTED, ModelAdapter, ProviderError, request_json, validate_model
 from .decision import DEFAULT_DECISION_PROVIDER, OUTCOME_DECIDED, RoutedDecisionEngine
 from .decision_routes import ROUTE_NAMES, DecisionRoutes
@@ -4578,9 +4578,10 @@ class AgentService:
         """
         with self.store.db() as db:
             # #407: a plan preview or an interim message is not an answer; the Work has not spoken until it replies.
+            # #1853: nor a notice a surface delivered about it.
             return db.execute("SELECT 1 FROM messages WHERE job_id=? AND role='assistant' "
-                              "AND COALESCE(delivery_projection,'') NOT IN (?,?) LIMIT 1",
-                              (job_id,*INTERIM_PROJECTIONS)).fetchone() is not None
+                              f"AND COALESCE(delivery_projection,'') NOT IN ({','.join('?' * len(NON_REPLY_PROJECTIONS))}) LIMIT 1",
+                              (job_id,*NON_REPLY_PROJECTIONS)).fetchone() is not None
 
     def supersede_pending_handoffs(self, except_work_id=None, owner_id=None):
         """Drop this owner's pending resume paths because the owner corrected course."""

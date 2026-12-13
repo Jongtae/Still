@@ -488,7 +488,8 @@ class EntrustedLines:
             else:
                 text=self.compose_line_bundle(parts,db)
                 db.execute("UPDATE jobs SET response=? WHERE id=? AND delivery='pending'",(text,bundle['id']))
-                db.execute("UPDATE messages SET content=? WHERE job_id=? AND role='assistant'",(text,bundle['id']))
+                db.execute("UPDATE messages SET content=? WHERE job_id=? AND role='assistant' "
+                           "AND COALESCE(delivery_projection,'')<>'notice'",(text,bundle['id']))
 
 
 # -- what runs, answers and notices read (#798) -------------------------------------------------
