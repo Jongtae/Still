@@ -1211,6 +1211,19 @@ def form_browser(c, work):
         def set_self_set_writes(self, enabled):
             self.held_flags.append(enabled)
 
+        def snapshot(self):
+            # As the worker: each form carries the digest of its state with no submitter (``basis``).
+            page = super().snapshot()
+            parser = self._parse()[2]
+            for form in page['forms']:
+                form['basis'] = parser.cancelled(next(f for f in parser.forms if f['id'] == form['id']))['state']
+            return page
+
+        def basis(self, dom):
+            """The current ``basis`` of the form at position ``dom``, as a held submit of it reports."""
+            parser = self._parse()[2]
+            return parser.cancelled(next(f for f in parser.forms if parser.record(f)['dom'] == dom))['state']
+
         def release_submit(self, record, timeout):
             self.log.append(('release', dict(record)))
             return {'navigated': True}
@@ -1318,10 +1331,10 @@ def test_the_worker_holds_non_get_submits_whenever_a_cap_holds(case):
     assert set(driver.held_flags) == {False}
 
 
-def held_submit(page, action, method='post'):
+def held_submit(page, action, method='post', *, dom=0, state='qty=1', basis=None):
     """A non-payment submit the worker held (as its ``cancelled_submit`` report)."""
-    return {'dom': 0, 'method': method, 'action': action, 'page': page, 'state': 'qty=1', 'payment': False,
-            'fieldNames': ['qty']}
+    return {'dom': dom, 'method': method, 'action': action, 'page': page, 'state': state, 'payment': False,
+            'fieldNames': ['qty'], **({'basis': basis} if basis is not None else {})}
 
 
 def test_a_script_started_submit_to_a_capped_origin_is_refused_for_a_rooted_run(case):
@@ -1359,7 +1372,7 @@ def test_an_approved_press_is_not_asked_again_for_the_submit_held_for_its_cap(ca
     def held_click(index, timeout, **_kwargs):  # the worker holds the press's non-GET submit for the cap
         driver.log.append(('click', index, timeout))
         refusal = ToolError('held', 'approval_required')
-        refusal.cancelled_form = held_submit(ELSEWHERE + '/form', SITE + '/orders')
+        refusal.cancelled_form = held_submit(ELSEWHERE + '/form', SITE + '/orders', basis=driver.basis(0))
         raise refusal
     driver.click = held_click
     click()
@@ -1552,3 +1565,184 @@ def test_a_cap_the_connector_ticket_recheck_reaches_is_told_at_once(case):
         decision = call(c.service, run)
     assert crossed and decision['behavior'] == 'deny'
     assert len(cap_messages(c)) == 1 and len(trips(c)) == 1
+
+
+# --- review round 9 at 8f1e90fa ---------------------------------------------------------------------------------
+
+FORM_PAGES['/two'] = (f'<title>Two</title><form action="{SITE}/orders" method="post">'
+                      '<input name="qty" value="1" aria-label="Quantity"><button type="submit">Send</button></form>'
+                      f'<form action="{SITE}/orders" method="post">'
+                      '<input name="qty" value="1" aria-label="Other quantity"><button type="submit">Other</button></form>')
+
+
+def payment_receipts(c):
+    with c.store.db() as db:
+        return db.execute("SELECT count(*) FROM tool_events WHERE tool='payment_autonomy'").fetchone()[0]
+
+
+def test_a_submit_held_for_a_cap_resumes_as_the_approved_non_payment_submit_after_the_cap_is_lifted(case):
+    """Round 9, finding 1: a submit held only for a cap resumes for that reason, not for whatever holds now.  The owner
+    approves its card, then continues past the cap before the run resumes: the submit is released as the approved
+    non-payment submit, once.  No payment card is asked and no payment-autonomy ticket or receipt is issued, though
+    payment autonomy is on."""
+    from personal_agent.browser_session import form_identity, step_binding
+    from personal_agent.self_set_writes import scoped_binding
+    c = case
+    line, _capping = capped_site(c, capabilities=[SITE])
+    assert c.service.payment_autonomy_settings()['enabled']
+    work = attended(c, 'resume-after-continue')
+    driver, caps = form_browser(c, work)
+    caps.execute('browser_open', {'url': ELSEWHERE + '/form', 'effect': 'read'})
+    record = held_submit(ELSEWHERE + '/form', SITE + '/orders', basis=driver.basis(0))
+    driver.cancelled = record
+    with pytest.raises(ToolError) as asked:
+        caps.execute('browser_open', {'url': ELSEWHERE + '/local', 'effect': 'read'})
+    assert asked.value.code == 'approval_required' and releases(driver) == []
+    pending = c.service._browser_request(work['id'])
+    assert msg('owner_roots.refusal_loss_cap_day') in pending['label']
+    c.service.browser_step_decision({'work_id': work['id'], 'decision': 'approve', 'digest': pending['offer_digest']})
+    judges(c)
+    assert continue_words(c, line)['continued']  # the owner lifts the cap before the run resumes
+    assert not c.service.payment_authority.any_cap_holds(work)
+    caps.execute('browser_open', {'url': ELSEWHERE + '/local', 'effect': 'read'})
+    assert releases(driver) == [SITE + '/orders']
+    assert payment_receipts(c) == 0
+    after = c.service._browser_request(work['id']) or {}
+    assert after.get('state') != 'requested'  # no second (payment) card
+    bound = step_binding(work['id'], 'browser_submit', record['page'], form_identity(record), '', record['state'])
+    assert not c.service._exact_effect_step_ready(work, scoped_binding(bound))  # the approval was spent, once
+
+
+def test_a_payment_false_submit_never_gets_a_payment_autonomy_ticket(case):
+    """Round 9, finding 1: with no cap holding and no self-set run, a submit the worker reports as no payment is
+    released as one (caps only, none holding), never through the payment-autonomy path."""
+    c = case
+    capped_site(c, capabilities=[SITE])
+    work = attended(c, 'no-cap-payment-false')
+    with mock.patch.object(c.service.payment_authority, 'any_cap_holds', return_value=False):
+        driver, caps = form_browser(c, work)
+        caps.execute('browser_open', {'url': ELSEWHERE + '/form', 'effect': 'read'})
+        driver.cancelled = held_submit(ELSEWHERE + '/form', ELSEWHERE + '/saved', basis=driver.basis(0))
+        caps.execute('browser_open', {'url': ELSEWHERE + '/local', 'effect': 'read'})
+    assert releases(driver) == [ELSEWHERE + '/saved'] and payment_receipts(c) == 0
+
+
+def approved_send(c, work, path='/two'):
+    """The owner approves the attended press of ``Send`` (form 0, qty=1) exactly; returns the driver and the press."""
+    _driver, click = press_on(c, work, path)
+    with pytest.raises(ToolError):
+        click()
+    pending = c.service._browser_request(work['id'])
+    c.service.browser_step_decision({'work_id': work['id'], 'decision': 'approve', 'digest': pending['offer_digest']})
+    return press_on(c, work, path)
+
+
+@pytest.mark.parametrize('dom', [1, 0])
+def test_an_approved_press_does_not_release_a_different_or_changed_forms_submit(case, dom):
+    """Round 9, finding 2: the owner's exact approval of ``Send`` in form 0 with qty=1 covers that form in that state
+    only.  A page handler that submits another form on the same origin with qty=9999 (``dom`` 1), or changes the
+    approved form to qty=9999 and submits it (``dom`` 0), gets its own card naming the cap; nothing is released."""
+    c = case
+    capped_site(c, capabilities=[SITE])
+    work = attended(c, f'other-form-{dom}')
+    driver, click = approved_send(c, work)
+    approved = c.service._browser_request(work['id'])['offer_digest']
+
+    def handler_click(index, timeout, **_kwargs):
+        driver.log.append(('click', index, timeout))
+        parser = driver._parse()[2]
+        field = next(e for e in parser.elements if e['form'] == dom + 1 and e['tag'] == 'input')
+        driver.values.setdefault(driver.url, {})[field['index']] = '9999'
+        refusal = ToolError('held', 'approval_required')
+        refusal.cancelled_form = held_submit(ELSEWHERE + '/two', SITE + '/orders', dom=dom, state='qty=9999',
+                                             basis=driver.basis(dom))
+        raise refusal
+    driver.click = handler_click
+    with pytest.raises(ToolError) as asked:
+        click()
+    assert asked.value.code == 'approval_required'
+    assert releases(driver) == []
+    pending = c.service._browser_request(work['id'])
+    assert pending['state'] == 'requested' and pending['offer_digest'] != approved
+    assert msg('owner_roots.refusal_loss_cap_day') in pending['label']
+
+
+def test_an_approved_press_on_a_two_form_page_releases_its_own_forms_submit(case):
+    """Round 9, finding 2, the other side: the same form in the same state is released without a second card."""
+    c = case
+    capped_site(c, capabilities=[SITE])
+    work = attended(c, 'own-form')
+    driver, click = approved_send(c, work)
+
+    def held_click(index, timeout, **_kwargs):
+        driver.log.append(('click', index, timeout))
+        refusal = ToolError('held', 'approval_required')
+        refusal.cancelled_form = held_submit(ELSEWHERE + '/two', SITE + '/orders', basis=driver.basis(0))
+        raise refusal
+    driver.click = held_click
+    click()
+    assert releases(driver) == [SITE + '/orders']
+    assert (c.service._browser_request(work['id']) or {}).get('state') != 'requested'
+
+
+def test_a_held_submit_matches_an_approved_form_only_with_its_state_digest():
+    """Round 9, finding 2, fail closed: no state digest, another digest or another position is no match."""
+    from personal_agent.browser_session import form_match, same_held_form
+    record = held_submit(ELSEWHERE + '/two', SITE + '/orders', basis='b')
+    assert same_held_form(form_match(record), record)
+    assert not same_held_form(form_match({**record, 'basis': None}), {**record, 'basis': None})
+    assert not same_held_form(form_match(record), {**record, 'basis': 'other'})
+    assert not same_held_form(form_match(record), {**record, 'dom': 1})
+    assert not same_held_form(None, record)
+
+
+def test_one_browser_step_evaluates_the_caps_once(case):
+    """Round 9, finding 3: whether submits are held is judged once per tool step, however often the step uses the
+    driver; a failed evaluation holds (fail closed)."""
+    c = case
+    capped_site(c, capabilities=[SITE])
+    work = attended(c, 'one-evaluation')
+    authority = c.service.payment_authority
+    driver, caps = form_browser(c, work)
+    with mock.patch.object(authority, 'any_cap_holds', wraps=authority.any_cap_holds) as evaluated:
+        caps.execute('browser_open', {'url': ELSEWHERE + '/form', 'effect': 'read'})
+        assert evaluated.call_count == 1
+        caps.execute('browser_open', {'url': ELSEWHERE + '/local', 'effect': 'read'})
+        assert evaluated.call_count == 2
+    assert set(driver.held_flags) == {True}
+    with mock.patch.object(type(c.service), 'self_set_run', side_effect=RuntimeError('unreadable')):
+        driver, caps = form_browser(c, work)
+        caps.execute('browser_open', {'url': ELSEWHERE + '/form', 'effect': 'read'})
+    assert driver.held_flags and set(driver.held_flags) == {True}
+
+
+def test_autonomy_on_the_page_origin_from_an_uncapped_delegation_gets_no_ticket_while_the_action_origins_cap_holds(case):
+    """Round 9, finding 5: a payment step's page origin is covered by payment autonomy (an uncapped delegation names
+    it, autonomy on); its form posts to an origin whose cap holds.  The ``also`` origin's cap refuses the ticket: an
+    unattended run is refused naming the cap, and nothing is issued."""
+    from personal_agent.browser_session import step_binding
+    from test_owner_root_delegation_1704 import delegate as standing
+    c = case
+    capped_site(c, capabilities=[SITE])
+    standing(c, effects=['browser'], capabilities=[ELSEWHERE])
+    run = run_of(c, still_row(c))
+    approvals = c.service.browser_approvals_for(run)
+    bound = step_binding(run['id'], 'browser_submit', ELSEWHERE + '/pay', 'form#1', '', 'card')
+    assert approvals.payment_autonomy(bound, 'Pay', capability=ELSEWHERE, amount=None)  # the page origin alone: a ticket
+    receipts = payment_receipts(c)
+    bound = step_binding(run['id'], 'browser_submit', ELSEWHERE + '/pay', 'form#1', '', 'card 2')
+    with pytest.raises(ToolError) as refused:
+        approvals.payment_autonomy(bound, 'Pay', capability=ELSEWHERE, also=(SITE,), amount=None)
+    assert str(refused.value) == msg('owner_roots.refusal_loss_cap_day')
+    assert payment_receipts(c) == receipts
+
+
+def test_the_worker_reports_a_forms_state_only_as_its_digest():
+    """Round 9, finding 2: a held submit's ``basis`` (its form's state with no submitter) leaves the worker as a digest,
+    the same one a snapshot's form carries."""
+    from personal_agent.browser_worker import _form_record, form_basis
+    raw = '{"controls":[["qty","1","shown"]],"text":"Send"}'
+    record = _form_record({'dom': 0, 'method': 'post', 'action': SITE + '/orders', 'page': ELSEWHERE + '/form',
+                           'state': raw, 'basis': raw, 'payment': False, 'fieldNames': ['qty']})
+    assert record['basis'] == form_basis(raw) and raw not in json.dumps(record)
+    assert 'basis' not in _form_record({'dom': 0, 'method': 'post', 'action': '', 'page': '', 'state': raw})

@@ -801,6 +801,10 @@ def mediate_snapshot(raw, requested_url=None):
     # #1192: each form's method, as the press-effect judgment's evidence (HTTP GET is safe, RFC 9110 §9.2.1).
     snapshot['_form_methods'] = {form['id']: str(form.get('method') or '').lower() for form in raw.get('forms') or []
                                  if isinstance(form, dict) and 'id' in form}
+    # #1849 review: each form's record as the worker reports a held submit of it (position, method, action, and the
+    # digest of its state with no submitter), so a submit held after an approved press is matched to that press's form.
+    snapshot['_form_records'] = {form['id']: form_match(form) for form in raw.get('forms') or []
+                                 if isinstance(form, dict) and 'id' in form}
     # Internal only (never returned): the unmediated page reference the
     # approval binds to, and the page state a guarded step is bound to.
     snapshot['_page'] = page_reference(raw.get('url'))
@@ -818,6 +822,27 @@ def form_identity(form):
     """Which form: its position among the document's forms, its method and action page (no query)."""
     form = form if isinstance(form, dict) else {}
     return f"form {form.get('dom', '')}|{str(form.get('method') or '').lower()}|{page_reference(form.get('action'))}"
+
+
+#: #1849 review: what ties a held submit to the form of an approved press (``form_match``).
+FORM_MATCH_KEYS = ('dom', 'method', 'action', 'basis')
+
+
+def form_match(form):
+    """#1849 review: a form's position, method, action and state digest (``basis``), comparable across a snapshot's
+    form and the worker's held-submit record; '' for what is missing."""
+    form = form if isinstance(form, dict) else {}
+    return {key: (str(form.get(key) if form.get(key) is not None else '').lower() if key == 'method'
+                  else str(form.get(key) if form.get(key) is not None else '')) for key in FORM_MATCH_KEYS}
+
+
+def same_held_form(approved, record):
+    """#1849 review: whether the held submit ``record`` is exactly the form, in the same state, the approved press was
+    in (``approved``: ``form_match`` of it).  No state digest on either side is no match (fail closed)."""
+    if not isinstance(approved, dict) or not isinstance(record, dict):
+        return False
+    held = form_match(record)
+    return bool(approved.get('basis')) and all(approved.get(key) == held[key] for key in FORM_MATCH_KEYS)
 
 
 def page_states(raw, elements, text):
@@ -1010,11 +1035,24 @@ class BrowserSession:
     def _submits_held(self):
         """Whether the worker holds every non-GET form submit for the write gate: in a self-set run (#717), and while
         a loss cap holds for this Work (#1849 review), so a submit's page and action origins are judged however the
-        page started it (a script, a control outside the form)."""
+        page started it (a script, a control outside the form).
+
+        Judged once per tool step (``run``) and reused by every driver use in it; an unreadable answer holds (fail
+        closed).
+        """
+        cached = self.__dict__.get('_step_held')
+        if cached is not None:
+            return cached
         held = getattr(self.approvals, 'submits_held', None)
         if not callable(held):
             held = getattr(self.approvals, 'self_set_writes_required', lambda: False)
-        return bool(held())
+        try:
+            answer = bool(held())
+        except Exception:  # noqa: BLE001 - fail closed: the worker holds and the write gate judges every submit
+            answer = True
+        if self.__dict__.get('_in_step'):
+            self._step_held = answer
+        return answer
 
     def _timeout(self):
         seconds = self.action_seconds
@@ -1132,7 +1170,10 @@ class BrowserSession:
             return None
         self._check()
         self._self_set_submit = None
-        answer = self._cancelled_submit(pending[0], pending[1], resuming=True)
+        # #1849 review: resumed for the reason it was held (a self-set run, or a loss cap only), not for whatever holds
+        # now; a hold recorded before the reason was kept is judged as a self-set one only in a self-set run.
+        caps_only = pending[3] if len(pending) > 3 else not self._self_set_run()
+        answer = self._cancelled_submit(pending[0], pending[1], resuming=True, caps_only=caps_only)
         self._settle()
         return self._with_dialogs(observe_step(self._page_state(), answer, True), answer)
 
@@ -1167,7 +1208,10 @@ class BrowserSession:
         page = record.get('page') or (self.last or {}).get('_page')
         return step_binding(self.work_id, 'browser_submit', page, form_identity(record), '', str(record.get('state') or ''))
 
-    def _cancelled_submit(self, record, description, depth=0, *, resuming=False):
+    def _self_set_run(self):
+        return bool(getattr(self.approvals, 'self_set_writes_required', lambda: False)())
+
+    def _cancelled_submit(self, record, description, depth=0, *, resuming=False, caps_only=None):
         """A payment-form submit the worker cancelled and holds (#698, #700).
 
         When the owner already approved exactly that form in that state, the
@@ -1175,6 +1219,10 @@ class BrowserSession:
         the release's); otherwise the owner is asked, bound to that form's
         submitted state rather than to the step that caused it, so the
         resumed run matches however the page changed on the way to the submit.
+
+        #1849 review: a non-payment submit (``payment is False``: the worker held it for the write gate, in a self-set
+        run or for a loss cap) is always judged by the write gate, never as a payment: it gets no payment-autonomy
+        ticket or payment receipt.  ``caps_only`` is why it was held when it is resumed (``_self_set_submit``).
         """
         record = record if isinstance(record, dict) else {}
         refusal = self._mutation_refusal(record.get('page'))
@@ -1182,13 +1230,16 @@ class BrowserSession:
             raise effect_fence_error(refusal)
         binding = self._submit_binding(record)
         gate=getattr(self.approvals,'self_set_write',None)
-        if record.get('payment') is False and callable(gate) and self._submits_held():
-            caps_only = not getattr(self.approvals, 'self_set_writes_required', lambda: False)()
+        if record.get('payment') is False and callable(gate):
+            if caps_only is None or not resuming:
+                caps_only = not self._self_set_run()
             prior = getattr(self, '_input_ticket', None) or {}
             if (caps_only and prior.get('authorized_by') == 'owner-step' and not resuming
+                    and same_held_form(getattr(self, '_input_form', None), record)
                     and set(step_origins(record.get('page'), record.get('action'))) <= set(prior.get('accounts') or ())):
                 # #1849 review: held only for a loss cap, this submit is the effect of the press the owner approved
-                # exactly, through every origin it goes through; the owner is not asked a second time.
+                # exactly: the same form in the same state, through every origin it goes through; the owner is not
+                # asked a second time.  Any other submit (another form, changed values) goes through the gate.
                 release = getattr(self._driver(), 'release_submit', None)
                 if not callable(release):
                     raise ToolError(FAILED_TEXT, 'browser_failed')
@@ -1201,8 +1252,15 @@ class BrowserSession:
                             **({'effect':'irreversible','request':False} if resuming else {}))
             except ToolError as exc:
                 if exc.code == 'approval_required' and not resuming:
-                    self._self_set_submit = (dict(record), description, time.time() + 600)
+                    self._self_set_submit = (dict(record), description, time.time() + 600, caps_only)
                 raise
+            if ticket is None and resuming and caps_only:
+                # #1849 review: the cap that held it no longer holds; the owner's issued approval of exactly this
+                # submit is what releases it, spent once.
+                from .self_set_writes import scoped_binding
+                consume = getattr(self.approvals, 'consume', None)
+                if callable(consume):
+                    consume(scoped_binding(binding))
             release=getattr(self._driver(),'release_submit',None)
             if not callable(release):
                 self.approvals.self_set_write_release(ticket)
@@ -1220,7 +1278,8 @@ class BrowserSession:
         mode = getattr(self.approvals, 'payment_autonomy', None)
         # #1849 review: a payment submit goes through its page's origin and its form's action origin.
         origins = step_origins(record.get('page') or (self.last or {}).get('_page'), record.get('action'))
-        autonomous = depth < 2 and not consumed and callable(mode) and mode(
+        # #1849 review: a submit the worker reports as no payment never gets a payment-autonomy ticket.
+        autonomous = depth < 2 and not consumed and record.get('payment') is not False and callable(mode) and mode(
             binding, description + cancelled_note(record), **autonomy_scope(origins), amount=None)
         if autonomous:
             self._autonomy_payment = (binding, description + cancelled_note(record), autonomous, origins)
@@ -1637,7 +1696,7 @@ class BrowserSession:
             pass
         raise ToolError(APPROVAL_TEXT, 'approval_required', requires='browser-step-approval')
 
-    def _input(self, operation, description, write_ticket=None):
+    def _input(self, operation, description, write_ticket=None, form=None):
         """Run one click or type; a payment-form submit the worker cancelled asks the owner (#698).
 
         An approved step lets a submit of its target's payment form through;
@@ -1648,7 +1707,9 @@ class BrowserSession:
         self._driver()
         from .agent_runtime import handed_off
         handed_off()
-        self._input_ticket = write_ticket
+        # #1849 review: the approved press's ticket and its form (``form_match``), which a submit held for a cap must
+        # match exactly to be released without a second card.
+        self._input_ticket, self._input_form = write_ticket, form
         try:
             try:
                 return self._call(operation, payment=True, write_ticket=write_ticket)
@@ -1657,10 +1718,18 @@ class BrowserSession:
                     raise
                 return self._cancelled_submit(getattr(exc, 'cancelled_form', None), description)
         finally:
-            self._input_ticket = None
+            self._input_ticket = self._input_form = None
 
     # -- the tools --
     def run(self, action, args):
+        # #1849 review: whether submits are held is judged once for this step (``_submits_held``).
+        self._in_step, self._step_held = True, None
+        try:
+            return self._run_step(action, args)
+        finally:
+            self._in_step, self._step_held = False, None
+
+    def _run_step(self, action, args):
         self._submit_observation = None
         try:
             result = self._run(action, args)
@@ -2015,7 +2084,7 @@ class BrowserSession:
         try:
             answer = self._input(lambda timeout: self._driver().click(element['index'], timeout, approved=approved,
                                                                       confirm_ok=confirm_ok, effect=effect),
-                                 summary, write_ticket=write_ticket)
+                                 summary, write_ticket=write_ticket, form=self._press_form(snapshot, element))
         except ToolError as exc:
             if write_ticket:self.approvals.self_set_write_finished(write_ticket,observed=False,held=bool(getattr(self,'_self_set_submit',None)))
             raise self._named_cover(self._observed(exc, approved), snapshot) from None
@@ -2101,6 +2170,13 @@ class BrowserSession:
         form = element.get('form') if element.get('form') is not None else element.get('label_form')
         return str(snapshot.get('_form_actions', {}).get(form) or '') if form is not None else ''
 
+    @staticmethod
+    def _press_form(snapshot, element):
+        """#1849 review: the record (``form_match``) of the form ``element`` is in (or a label of it forwards to), from
+        the snapshot the step was approved on; None outside a form."""
+        form = element.get('form') if element.get('form') is not None else element.get('label_form')
+        return snapshot.get('_form_records', {}).get(form) if form is not None else None
+
     def _press_values(self, snapshot, element, **values):
         """The values a press or typing step is judged on (#1849 review), with its form's action and method, so the
         step also goes through the origin that form posts to (``self_set_writes.cap_accounts``)."""
@@ -2162,7 +2238,7 @@ class BrowserSession:
         try:
             answer = self._input(lambda timeout: self._driver().type(element['index'], text, timeout, approved=approved,
                                                                      confirm_ok=confirm_ok, effect=effect),
-                                 description, write_ticket=write_ticket)
+                                 description, write_ticket=write_ticket, form=self._press_form(snapshot, element))
         except ToolError as exc:
             if write_ticket:self.approvals.self_set_write_finished(write_ticket,observed=False,held=bool(getattr(self,'_self_set_submit',None)))
             raise self._named_cover(self._observed(exc, approved), snapshot) from None
