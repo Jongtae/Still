@@ -368,7 +368,7 @@ def test_discovery_installs_guard_without_a_second_browser_autoattach(worker):
     methods = [p['method'] for _, p in worker.engine.browser.packets]
     assert methods.index('Fetch.enable') < methods.index('Runtime.runIfWaitingForDebugger')
     assert packets(worker, 'Fetch.enable')[0]['patterns'] == [
-        {'urlPattern': '*', 'requestStage': 'Request', 'resourceType': 'Document'}]
+        {'urlPattern': '*', 'requestStage': 'Request'}]
     assert packets(worker, 'Target.setAutoAttach')[0]['filter'] == chromium.FRAME_FILTER
     assert not any(m == 'Target.detachFromTarget' for m, _ in root_calls)
 
@@ -2207,3 +2207,72 @@ console.log(JSON.stringify({prevented,held}));
     result = subprocess.run([node, '-e', script], capture_output=True, text=True, timeout=30)
     assert result.returncode == 0, result.stderr
     assert json.loads(result.stdout) == {'prevented': True, 'held': 1}
+
+
+@pytest.mark.parametrize('case', ['fetch', 'xhr', 'iframe_form', 'existing_popup', '307', '308'])
+@pytest.mark.parametrize('held', [False, True])
+def test_work_network_caps_hold_the_destination_before_settling(worker, case, held):
+    target = worker.main_target
+    event = {'requestId': 'write', 'resourceType': 'Document',
+             'request': {'url': 'https://destination.test/pay?private=query', 'method': 'POST',
+                         'postData': 'private body'}}
+    if case in ('fetch', 'xhr'):
+        event['resourceType'] = {'fetch': 'Fetch', 'xhr': 'XHR'}[case]
+    elif case == 'iframe_form':
+        target = iframe_target(worker)
+        # This test isolates cap admission. The legacy form check still needs a
+        # vetted pass and independently refuses unvetted iframe submissions.
+        worker.note_vetted({'vetted': {'method': 'post', 'action': event['request']['url'], 'payment': False}})
+    elif case == 'existing_popup':
+        _page, target = unreported_popup(worker)
+        worker.frame_navigated(target, {'id': target.main_frame, 'url': 'https://opener.test/'})
+    else:
+        # CDP exposes the successor on both a 307 and a 308 in this same shape.
+        # Prove that the initial origin's pass doesn't authorize the successor.
+        worker.network_caps = True
+        event['resourceType'] = 'Fetch'
+        target.receive({'method': 'Fetch.requestPaused', 'params': {
+            'requestId': 'initial', 'resourceType': 'Fetch',
+            'request': {'url': 'https://uncapped.test/action', 'method': 'POST'}}})
+        decision = worker.messages[-1]
+        assert decision['origin'] == 'https://uncapped.test'
+        command(worker, 'network_cap_decision', check=decision['check'], allowed=True)
+        event['redirectedRequestId'] = 'initial'
+        if case == '308':
+            event['resourceType'] = 'Document'
+    event['frameId'] = target.main_frame
+    # Enable the Work policy after all participating pages/frames exist.
+    command(worker, 'snapshot', check_network_caps=True)
+    with mock.patch.object(worker, 'decide', side_effect=lambda url, main, done: done(True)):
+        target.receive({'method': 'Fetch.requestPaused', 'params': event})
+        decision = worker.messages[-1]
+        assert decision == {'event': 'network_cap_check', 'check': decision['check'],
+                            'origin': 'https://destination.test'}
+        assert not any(p['requestId'] == 'write' for p in packets(worker, 'Fetch.continueRequest'))
+        command(worker, 'network_cap_decision', check=decision['check'], allowed=not held, refusal='Cap reached')
+    if held:
+        assert packets(worker, 'Fetch.failRequest')[-1]['requestId'] == 'write'
+        assert worker.messages[-1] == {'event': 'network_cap_refused', 'text': 'Cap reached'}
+        assert not any(p['requestId'] == 'write' for p in packets(worker, 'Fetch.continueRequest'))
+    else:
+        assert packets(worker, 'Fetch.continueRequest')[-1]['requestId'] == 'write'
+
+
+def test_work_network_cap_errors_and_late_decisions_fail_closed(worker, monkeypatch):
+    target = worker.main_target
+    worker.network_caps = True
+    monkeypatch.setattr(chromium, 'NETWORK_CAP_SECONDS', 0)
+    worker.fetch_paused(target, {'requestId': 'waiting', 'resourceType': 'XHR',
+                                 'request': {'url': 'https://destination.test/pay', 'method': 'PATCH'}})
+    check = worker.messages[-1]['check']
+    worker.AppHelper.pump()
+    command(worker, 'network_cap_decision', check=check, allowed=True)
+    with mock.patch.object(worker, 'check_network_cap', side_effect=RuntimeError):
+        worker.fetch_paused(target, {'requestId': 'broken', 'resourceType': 'Fetch',
+                                     'request': {'url': 'https://destination.test/pay', 'method': 'POST'}})
+    assert {p['requestId'] for p in packets(worker, 'Fetch.failRequest')} == {'waiting', 'broken'}
+    assert not packets(worker, 'Fetch.continueRequest')
+    assert worker.messages[-1] == {'event': 'network_cap_refused', 'text': chromium.FAILED_TEXT}
+    worker.fetch_paused(target, {'requestId': 'read', 'resourceType': 'Fetch',
+                                 'request': {'url': 'https://destination.test/pay', 'method': 'GET'}})
+    assert packets(worker, 'Fetch.continueRequest')[-1]['requestId'] == 'read'

@@ -1039,6 +1039,10 @@ class BrowserSession:
                 raise ToolError(FAILED_TEXT, 'browser_failed') from exc
             if self.driver is None:
                 raise ToolError(UNAVAILABLE_TEXT, 'needs_setup', requires='browser-profile')
+        network_check = getattr(self.approvals, 'network_cap_refusal', None)
+        configure_network_check = getattr(self.driver, 'set_network_cap_check', None)
+        if callable(network_check) and callable(configure_network_check):
+            configure_network_check(network_check)
         setter=getattr(self.driver,'set_self_set_writes',None)
         if callable(setter):setter(self._submits_held())
         policy = getattr(self.driver, 'set_provider_sign_in_policy', None)
@@ -1742,6 +1746,10 @@ class BrowserSession:
         finally:
             self._in_step, self._step_held = False, None
 
+    def _take_network_refusal(self):
+        take = getattr(self.driver, 'take_network_refusal', None)
+        return take() if callable(take) else None
+
     def _run_step(self, action, args):
         self._submit_observation = None
         try:
@@ -1749,6 +1757,9 @@ class BrowserSession:
         except ToolError as exc:
             if self._submit_observation:
                 exc.observed_step = self._submit_observation
+            network_refusal = self._take_network_refusal()
+            if network_refusal:
+                exc.args = (str(exc) + '\n' + network_refusal,)
             if getattr(exc, 'work_popup_origin', None):
                 origin = exc.work_popup_origin
                 offered = self._offer_login(page_reference(origin), explicit=True, window_url=login_window_url(origin))
@@ -1758,6 +1769,9 @@ class BrowserSession:
                                                                    'window_url': login_window_url(args.get('url'))}
                 exc.args = (str(exc) + ' ' + self._hand_off(origin),)
             raise
+        network_refusal = self._take_network_refusal()
+        if network_refusal and isinstance(result, dict):
+            result = {**result, 'network_refused': network_refusal}
         if self._submit_observation and isinstance(result, dict):
             result = {**result, 'observed_step': self._submit_observation}
         if self._pending_provider_sign_in and isinstance(result, dict):
@@ -2828,6 +2842,8 @@ class WebKitWorkerDriver:
         self._cwd = str(cwd) if cwd else os.path.expanduser('~')
         self.start_seconds, self.grace_seconds = start_seconds, grace_seconds
         self._lock = threading.RLock()
+        self._stdin_lock = threading.Lock()
+        self._network_cap_check = None
         self._proc = None
         self._queue = None
         self._ids = itertools.count(1)
@@ -2878,6 +2894,13 @@ class WebKitWorkerDriver:
                         continue
                     if message.get('event') == 'hidden':
                         self._visible = False
+                        continue
+                    if message.get('event') == 'network_cap_check':
+                        self._answer_network_cap(proc, message)
+                        continue
+                    if message.get('event') == 'network_cap_refused':
+                        with observation_lock:
+                            observations['network_refusal'] = message.get('text') or FAILED_TEXT
                         continue
                     if message.get('event') == 'delegate_error':
                         # #1579: the worker survived a failing WebKit callback; say what became of its navigation.
@@ -2957,6 +2980,27 @@ class WebKitWorkerDriver:
     def alive(self):
         return self._proc is not None and self._proc.poll() is None
 
+    def _write_command(self, proc, command):
+        with self._stdin_lock:
+            proc.stdin.write(json.dumps(command, ensure_ascii=False) + '\n')
+            proc.stdin.flush()
+
+    def _answer_network_cap(self, proc, message):
+        # The worker can pause a request between tool calls. Answer on the pipe
+        # reader without acquiring the driver lock held by an active command.
+        check = message.get('check')
+        if type(check) is not int:
+            return
+        try:
+            origin = message.get('origin')
+            if site_origin(origin) != origin or not origin:
+                raise ValueError('invalid origin')
+            refusal = self._network_cap_check(origin)
+        except Exception:
+            refusal = FAILED_TEXT
+        self._write_command(proc, {'op': 'network_cap_decision', 'check': check,
+                                   'allowed': refusal is None, 'refusal': refusal})
+
     def _send(self, op, timeout, stop=None, **arguments):
         ident = next(self._ids)
         observation_lock, observations = self._observation_lock, self._observations
@@ -2976,10 +3020,9 @@ class WebKitWorkerDriver:
         try:
             intranet = sorted(getattr(self, '_intranet', frozenset)())
             policy = getattr(self, '_provider_sign_in_policy', dict)()
-            proc.stdin.write(json.dumps({'id': ident, 'op': op, 'timeout': timeout, 'intranet': intranet,
-                                         'provider_sign_in_policy': policy, **arguments},
-                                        ensure_ascii=False) + '\n')
-            proc.stdin.flush()
+            self._write_command(proc, {'id': ident, 'op': op, 'timeout': timeout, 'intranet': intranet,
+                                       'provider_sign_in_policy': policy, **arguments,
+                                       'check_network_caps': self._network_cap_check is not None})
         except (OSError, ValueError, AttributeError):
             self._kill()
             raise WorkerError('worker_exited') from None
@@ -3000,9 +3043,8 @@ class WebKitWorkerDriver:
                 # and answers it as usual.  The stop's own answer is ignored below (another id).
                 stop_sent = True
                 try:
-                    proc.stdin.write(json.dumps({'id': next(self._ids), 'op': op + '_stop', 'target': ident,
-                                                 'timeout': 1.0}) + '\n')
-                    proc.stdin.flush()
+                    self._write_command(proc, {'id': next(self._ids), 'op': op + '_stop', 'target': ident,
+                                               'timeout': 1.0})
                 except (OSError, ValueError, AttributeError):
                     pass   # the wait below still ends at the request's own deadline
             try:
@@ -3183,6 +3225,13 @@ class WebKitWorkerDriver:
                                 payment_submit_scope=payment_submit_scope, **self._target(index))
         return {'dialogs': step_dialogs(message),
                 **({'app_link': True} if message.get('app_link') is True else {}), **step_posted(message)}
+
+    def set_network_cap_check(self, check):
+        self._network_cap_check = check
+
+    def take_network_refusal(self):
+        with self._observation_lock:
+            return self._observations.pop('network_refusal', None)
 
     def set_self_set_writes(self, enabled):
         if getattr(self,'_self_set_writes',False)==enabled:return

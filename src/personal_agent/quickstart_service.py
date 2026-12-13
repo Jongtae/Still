@@ -5650,6 +5650,10 @@ class AgentService:
             # Hold non-GET submits while a delegation can trip so even a timer between steps reaches the gate.
             def submits_held(self):
                 return service.self_set_run(job) or service.payment_authority.has_capped_delegation(job)
+            def network_cap_refusal(self, origin):
+                authority = service.payment_authority
+                code = authority.caps_blocking_payment(job, (origin,), latch=True)
+                return authority.refusal_text(code) if code else None
             def payment_posts_held(self,origins):
                 return service.payment_authority.has_capped_delegation(job,origins)
             def self_set_write(self,binding,connection,operation,target,names=(),**kwargs):
