@@ -224,6 +224,53 @@ def cap_recheck(service, job, ticket, db):
         raise not_run(ToolError(authority.refusal_text(code), 'payment_autonomy_changed'))
 
 
+#: #1849 review: the browser steps that press, type or submit on a page; each goes through its page's site origin.
+BROWSER_PRESSES = ('browser_click', 'browser_type', 'browser_submit')
+
+
+def plain_page_load(url):
+    """#1849 review: whether opening ``url`` is a plain page load: an http(s) GET carrying no query.
+
+    A link or address open with a query can carry what a GET form submits (HTML sends a GET form's values in the
+    query), so at a reached cap it is judged as a change on the capped site; a plain page load only reads.
+    """
+    from urllib.parse import urlsplit
+    try:
+        parts = urlsplit(str(url or ''))
+    except ValueError:
+        return False
+    return parts.scheme in ('http', 'https') and bool(parts.netloc) and not parts.query
+
+
+def navigation_cap(service, job, url, effect, binding):
+    """#1849 review (D11): a browser navigation (``browser_open``, a followed link) to a capped site at a cap.
+
+    A plain page load declared ``read``/``navigate`` (``plain_page_load``) reads and passes: positions and orders stay
+    readable at a cap.  Any other navigation to a site whose origin a reached (or unmeasurable) cap holds is a state
+    change through that account: the owner's exact per-action approval of it passes (None); an attended Work is asked
+    for that approval (the cap's refusal text is returned for the card); an unattended run is refused (raised).  The
+    owner's own typed Work is not held.
+    """
+    from .browser_session import site_origin
+    authority = getattr(service, 'payment_authority', None)
+    if authority is None or service.owner_typed_work(job):
+        return None
+    if effect in ('read', 'navigate') and plain_page_load(url):
+        return None
+    account = site_origin(url)
+    with service.store.db() as db:
+        if not authority.account_caps_hold(job, account, db):
+            return None
+    with service.store.db() as db:
+        code = authority.account_caps_refusal(job, account, db)
+    authority.flush_cap_trips()
+    if not code or service._exact_effect_step_ready(job, binding):
+        return None
+    if not service.unattended_work(job) or service.self_set_write_wait(job):
+        return authority.refusal_text(code)
+    raise not_run(ToolError(authority.refusal_text(code), 'payment_autonomy_changed'))
+
+
 #: #1158: the largest press state (typed or submitted values, as JSON) the owner-request judgment reads whole.
 PRESS_REQUESTED_VALUES_LIMIT = 2000
 
@@ -231,31 +278,39 @@ PRESS_REQUESTED_VALUES_LIMIT = 2000
 def authorize(service, job, binding, connection, operation, target, names=(), *, effect=None, description=None, request=True, values=None,
               note='', require_note=False, link=False, form_method=''):
     """``link`` (#971): the browser session's own snapshot found the press target a plain
-    link (``browser_session.link_address``) under no payment/commit/submit floor, and the
-    step declares reading or navigating.  Where presses are narrowed the answer is then
-    ``FOLLOW_LINK``: the session opens that address like ``browser_open``, unjudged.
+    link (``browser_session.link_address``; its address, or True) under no payment/commit/submit
+    floor, and the step declares reading or navigating.  Where presses are narrowed the answer is then
+    ``FOLLOW_LINK``: the session opens that address like ``browser_open``, unjudged.  At a reached cap
+    on the page's site (#1849 review) a link is followed too, never pressed (no page handler runs), when
+    its address is a plain page load; one that is not is judged as any press.
     ``form_method`` (#1192): the method of the press's form from the same snapshot, given to the
     press-effect judgment as evidence; it decides nothing on its own."""
     barrier = service.__dict__.get('_native_intake_barriers', {}).get(job['id'])
     awaiting = barrier is not None and barrier.pending()
     browser_press = connection is None and operation in ('browser_click', 'browser_type')
+    # #1849 review: a held form submit (``browser_submit``) goes through its page's site origin too; at a cap it is
+    # always a change (no read judgment exempts it).
+    cap_press = connection is None and operation in BROWSER_PRESSES
     # #1849 (D11): a standing delegation's reached (or unmeasurable) loss cap pauses every state change sent through
     # its account, whatever Work sends it (the owner's own typed Work excepted).  The account is the connection (one
     # names it; several leave it unknown) or, for a browser press, the page's site origin; an account Still cannot
     # name is taken in by every capped delegation (fail closed).  Checked before any early return below.  An action
     # the owner approves exactly, through the per-action approval path, is the owner's own act and passes the cap: an
     # attended Work asks for that approval instead of sending, an unattended one is refused.
-    account, cap_code, prejudged = cap_account(connection, target, browser_press), None, False
+    account, cap_code, prejudged = cap_account(connection, target, cap_press), None, False
     authority = getattr(service, 'payment_authority', None)
-    if (connection or browser_press) and authority is not None and not service.owner_typed_work(job):
+    if (connection or cap_press) and authority is not None and not service.owner_typed_work(job):
         with service.store.db() as db:
             holding = authority.account_caps_hold(job, account, db)
         if holding and browser_press:
-            # A press is a change unless it is a plain link (#971) or judged a read or navigation; an unanswered
+            # #1849 review: a plain link is followed (navigation only, no page handler runs; the open is judged
+            # against the cap again, ``navigation_cap``), never pressed.  Any other press, a link whose address is
+            # not a plain page load included, is a change unless judged a read or navigation; an unanswered
             # judgment is a change.
-            if link is True and operation == 'browser_click':
-                holding = False
-            elif effect is None:
+            if link and operation == 'browser_click' and (link is True or plain_page_load(link)):
+                from .browser_session import FOLLOW_LINK
+                return FOLLOW_LINK
+            if effect is None:
                 effect, prejudged = _judge_press(service, job, operation, target, names, form_method), True
         if holding and not (browser_press and effect in ('read', 'navigate')):
             with service.store.db() as db:
@@ -285,7 +340,7 @@ def authorize(service, job, binding, connection, operation, target, names=(), *,
     # Known non-browser writes need no additional judgment in owner Works.
     if not cap_code and not prejudged and (
             (marked or awaiting) and browser_press or effect is None and service.self_set_run(job)):
-        if link is True and connection is None and operation == 'browser_click':
+        if link and connection is None and operation == 'browser_click':
             # #971: a GET navigation, opened like browser_open; no judgment and no ticket.
             from .browser_session import FOLLOW_LINK
             return FOLLOW_LINK

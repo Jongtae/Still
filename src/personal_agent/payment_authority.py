@@ -166,19 +166,33 @@ class PaymentAuthority:
         return found
 
     def account_caps_hold(self, job, capability, db):
-        """#1849: whether a loss cap on the account ``capability`` would refuse ``job``'s state change now (read-only).
+        """#1849: the cap code that would refuse ``job``'s state change on the account ``capability`` now, or None.
 
-        The same judgment as ``account_caps_refusal`` without latching or telling anything, so a caller can learn
-        whether a press it has not judged yet needs judging at all.
+        The same judgment as ``account_caps_refusal`` without latching or telling anything (read-only), so a caller
+        can learn whether a press it has not judged yet needs judging at all, or name the cap on an approval card.
         """
         from . import owner_roots
-        if job is not None and self.service.owner_typed_work(job):return False
+        if job is not None and self.service.owner_typed_work(job):return None
         now=self.service.preparations.clock()
         for delegation in owner_roots.account_delegations(db,now,capability):
             held,reached,_day,lifted=self._cap_state(delegation,db)
-            if any(code not in lifted for code in held) or any(item[0] not in lifted for item in reached):
-                return True
-        return False
+            code=(next((code for code in held if code not in lifted),None)
+                  or next((item[0] for item in reached if item[0] not in lifted),None))
+            if code:return code
+        return None
+
+    def cap_hold_text(self, job, capability):
+        """#1849 review: the cap refusal text an exact-approval label carries while a cap on ``capability`` holds, else ''.
+
+        An owner asked to approve one exact action at a reached (or unmeasurable) cap is told why: the approval is the
+        only thing that sends it through that account now.  Read-only.
+        """
+        try:
+            with self.service.store.db() as db:
+                code=self.account_caps_hold(job,capability,db)
+        except Exception:  # noqa: BLE001 - an unreadable cap state names no cap on the card; the gates still judge it
+            return ''
+        return self.refusal_text(code) if code else ''
 
     def bounds_refusal(self, root, row, db):
         """#1832 (D3 A, stop): why a delegation bound to a line does not cover a new state-changing action now.
@@ -459,15 +473,20 @@ class PaymentAuthority:
         db.execute('INSERT INTO messages(role,content,channel,created,job_id) VALUES (?,?,?,?,?)',
                    ('assistant',text,prep.CHANNEL_WEB,now,notice))
         row=db.execute('SELECT * FROM preparations WHERE id=?',(trip['row'],)).fetchone() if trip['row'] else None
+        covered=set()
         if row is not None:
             service.preparations._queue_status_notice(db,row,notice,prep.LOSS_CAP_NOTICE_KIND,now)
-        else:
-            # #1849 review: no acting row (a continuation, Still's own work, a lineless Work): the notice and its
-            # Continue button still reach the owner, on every paired conversation, as the owner-wide budget notice
-            # does.  The notice id rides in the fingerprint (``cap_notice_id``); one outbox row per surface.
-            for owner,generation,surface in service.preparations_service.budget_notice_destinations():
-                service.store.telegram.queue_notification(f'{notice}@{surface}',owner,generation,
-                                                          prep.LOSS_CAP_NOTICE_KIND,notice,surface,db=db,created=now)
+            covered={item['surface'] for item in db.execute(
+                'SELECT surface FROM telegram_notifications WHERE job_id=? AND kind=?',(notice,prep.LOSS_CAP_NOTICE_KIND))}
+        # #1849 review: the notice and its Continue button reach the owner on every paired conversation, as the
+        # owner-wide budget notice does, whether or not an acting row was told on its own channel (a web row's channel
+        # has no outbox; a Telegram row's covers only Telegram).  A surface the row's notice already reached is not
+        # told again; the notice id rides in the fingerprint (``cap_notice_id``); one outbox row per surface.  The
+        # latch is written once, so each surface is told once.
+        for owner,generation,surface in service.preparations_service.budget_notice_destinations():
+            if surface in covered:continue
+            service.store.telegram.queue_notification(f'{notice}@{surface}',owner,generation,
+                                                      prep.LOSS_CAP_NOTICE_KIND,notice,surface,db=db,created=now)
         LOG.info('delegation cap refused root=%s cap=%s window=%s',trip['root'],trip['code'],trip['window'])
 
     def effect_root(self, job, binding, *, capability=None, amount=None, db=None):

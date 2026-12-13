@@ -3845,13 +3845,17 @@ class PreparationsService:
             if brief is None:raise el.LineRefusal('line_not_found')
         authority=service.payment_authority
         with service.store.db() as db:
-            caps,day=authority.cap_hold(db,line_id=line_id or None)
+            # #1849 review: single or per-pair is decided from every refusing pair, never from the AI's line: a
+            # named line only narrows which pairs are candidates, so it cannot turn a generic "continue" into one.
+            caps,day=authority.cap_hold(db)
             named=[]
             for delegation,code,limit in caps:
                 account,name=authority.cap_names(delegation,db)
                 named.append(f"{self.CAP_NAMES[code]}"+(f' of {limit:g}' if isinstance(limit,(int,float)) else '')
                              +f" of the standing delegation {name!r} on the account {account!r}")
-        if not caps:raise el.LineRefusal('cap_not_reached')
+        candidates=[index for index,(delegation,_code,_limit) in enumerate(caps)
+                    if not line_id or delegation['line_id']==line_id]
+        if not candidates:raise el.LineRefusal('cap_not_reached')
         # #1849: without a measurable settlement day there is no "today" to continue for.
         if day is None or day=='day:unknown':raise el.LineRefusal('cap_unmeasured')
         # #1849: the owner's message must be from the settlement day it continues: a call made later (a slow run, the
@@ -3877,7 +3881,8 @@ class PreparationsService:
             # others, and only a pair the owner's words name or clearly cover is lifted: one generic "continue"
             # never lifts every account at once.
             chosen=[]
-            for index,(delegation,code,_limit) in enumerate(caps):
+            for index in candidates:
+                delegation,code,_limit=caps[index]
                 others='; '.join(text for other,text in enumerate(named) if other!=index)
                 change=(f'continue past {named[index]} only, {tail} Other limits also refuse now ({others}); they are '
                         'separate decisions. Answer yes only if the owner\'s words name this delegation, its account or '

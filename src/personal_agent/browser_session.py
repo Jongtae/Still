@@ -1202,7 +1202,8 @@ class BrowserSession:
         self._refuse(binding, f'{description} · {CANCELLED_NOTE}', msg(
             'browser.click_preview', url=login_window_url(record.get('page')),
             target=form_identity(record), state=record.get('state') or '',
-            actions=login_window_url(record.get('action'))))
+            actions=login_window_url(record.get('action'))),
+            url=record.get('page') or (self.last or {}).get('_page'))
 
     def _settle(self):
         """Let a page that renders its content after load finish rendering, bounded (#709).
@@ -1575,17 +1576,23 @@ class BrowserSession:
             self._autonomy_payment = (binding, full_description, ticket, capability)
             return True
         if required:
-            self._refuse(binding, description, exact)
+            self._refuse(binding, description, exact, url=url)
         return False
 
 
-    def _refuse(self, binding, description, exact=''):
+    def _refuse(self, binding, description, exact='', *, url=None):
         if exact:
             from .code_run import APPROVAL_EXACT_LABEL
             # Page text can contain line breaks. Keep it inside the summary line,
             # where it cannot supply the delimiter for the exact values.
             summary = ' '.join(description.splitlines())
             description = f'{summary}\n\n{APPROVAL_EXACT_LABEL} {exact}'
+        # #1849 review: while a loss cap holds on the page's site, the card says so: the owner's exact approval is
+        # what sends this one step through the capped account now.
+        cap_text = getattr(self.approvals, 'cap_text', None)
+        held = cap_text(site_origin(url)) if callable(cap_text) and url else ''
+        if held:
+            description = f'{description}\n\n{held}'
         try:
             self.approvals.request(binding, description)
         except Exception:
@@ -1732,8 +1739,14 @@ class BrowserSession:
         if locale or timezone:
             state = f'locale={locale or ""};timezone={timezone or ""}'
             description += ' (' + ', '.join(value for value in (locale, timezone) if value) + ')'
-        self._guard(step_binding(self.work_id, 'browser_open', url, url, url, state=state), description,
-                    effect == 'payment', url=url)
+        binding = step_binding(self.work_id, 'browser_open', url, url, url, state=state)
+        # #1849 review (D11): at a reached loss cap on this site, a navigation that is not a plain page load is a
+        # state change through the capped account: an unattended run is refused there; an attended Work is asked
+        # for the owner's exact approval of exactly this open (``self_set_writes.navigation_cap``).
+        navigation_cap = getattr(self.approvals, 'navigation_cap', None)
+        if callable(navigation_cap) and navigation_cap(url, effect, binding) and not self.approvals.consume(binding):
+            self._refuse(binding, description, url=url)
+        self._guard(binding, description, effect == 'payment', url=url)
         self._last_input = None   # a submit cancelled on the new page is not that step's (#700)
         # A failed navigation must not leave old element numbers actionable.
         self.last = None
@@ -1929,12 +1942,14 @@ class BrowserSession:
         if not required and callable(gate):
             # #971: a plain link the step declares as reading or navigating is a navigation;
             # in a Work whose presses are narrowed the gate answers FOLLOW_LINK for it.
-            link = bool(link_address(element)) and effect in ('read', 'navigate')
+            # #1849 review: the gate is given the link's address, so at a loss cap it can tell a plain page load
+            # (followed, never pressed) from one that is not (judged as any press).
+            link = link_address(element) if effect in ('read', 'navigate') else ''
             write_ticket=gate(binding,None,'browser_click',page_reference(snapshot['_page']),
                  self._write_metadata(snapshot, element),description=description,
                  values={'url': snapshot['_page'], 'target': key, 'state': state},
                  form_method=self._form_method(snapshot, element),
-                 **({'link': True} if link else {}))
+                 **({'link': link} if link else {}))
             if write_ticket == FOLLOW_LINK:
                 return self._follow_link(element, snapshot)
         try:

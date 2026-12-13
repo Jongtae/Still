@@ -5652,6 +5652,11 @@ class AgentService:
             # #1793: the authority an effect acts under, recorded on its claim and checked for a linked compensation.
             def effect_root(self,binding,**kwargs):return service.payment_authority.effect_root(job,binding,**kwargs)
             def flush_cap_trips(self):return service.payment_authority.flush_cap_trips()  # #1832
+            # #1849 review: a navigation to a capped site at a cap, and the cap named on an exact-approval card.
+            def navigation_cap(self,url,effect,binding):
+                from .self_set_writes import navigation_cap
+                return navigation_cap(service,job,url,effect,binding)
+            def cap_text(self,capability):return service.payment_authority.cap_hold_text(job,capability)
             def account_cap_refusal(self,capability,db,request=None):
                 # #1849 (D11): a reached loss cap on the account pauses every state change sent through it.  The
                 # acting run's row is resolved there, so its channel is told with the Continue button.
@@ -6377,6 +6382,9 @@ class AgentService:
                         return refused(self.scheduled_payment_refusal(job,binding,**payment_scope) or UNATTENDED_APPROVAL_TEXT)
                     if not note:return refused(note_required)
                     approval_label=f'{note}\n\n{APPROVAL_EXACT_LABEL} {label}'
+                    # #1849 review: while a loss cap holds on the connection's account, the card names it.
+                    held=self.payment_authority.cap_hold_text(job,payment_scope['capability'])
+                    if held:approval_label+=f'\n\n{held}'
                     if len(approval_label)>8000 or self._redact_known_secrets(approval_label)!=approval_label:
                         return {'behavior':'deny','message':'실행 내용을 비밀값 없이 온전히 확인할 수 없어 승인을 요청하지 않았습니다.'}
                     self._request_browser_step(job,binding,approval_label)
@@ -6451,6 +6459,8 @@ class AgentService:
                     detail['evidence'].update(decision='deny',effect='none',refused=effect)
                     db.execute('UPDATE tool_events SET status=?,detail=? WHERE id=?',
                                ('denied',json.dumps(detail,ensure_ascii=False),event_id))
+            # #1849 review: a cap the recheck reached in that transaction is latched and told now, not on another path.
+            self.payment_authority.flush_cap_trips()
         if not allow:self.self_set_write_release(job,write_ticket)
         if allow:
             if effect=='read':

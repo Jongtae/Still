@@ -48,7 +48,7 @@ import urllib.request
 from datetime import datetime, timezone
 from collections import OrderedDict
 from decimal import Decimal, InvalidOperation, ROUND_FLOOR
-from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
+from urllib.parse import parse_qsl, unquote_plus, urlencode, urlsplit, urlunsplit
 
 #: Owner config row: ``{name: slot}`` (never the secret).
 SLOTS_KEY = 'api_slots'
@@ -946,7 +946,7 @@ def _order_body(body, query, mapped):
     case-insensitively, so the amount Still checks could differ from the order sent.  A provider may also read an
     order field from the query: a query key that folds equal to any body key or to a ``mapped`` key, whole or by its
     first bracket or dot segment (``order[price]``, ``price[]``, ``order.price``), gives no amount either, and so does
-    any query value that is a number (the query is split on ``&`` and ``;``).  A body that is not JSON (form-encoded, say) is returned as it was sent; it carries no amount.
+    any query with a digit anywhere, in a key or a value (the query is split on ``&`` and ``;``).  A body that is not JSON (form-encoded, say) is returned as it was sent; it carries no amount.
     """
     if isinstance(body, (str, bytes)):
         try:
@@ -959,6 +959,11 @@ def _order_body(body, query, mapped):
         from .owner_roots import _carries_number
         if isinstance(query, bytes):
             query = query.decode('utf-8', 'replace')
+        # #1849 review: a digit anywhere in the query (a key, a value, a value carrying JSON or a word with a number
+        # in it), as sent or once percent-decoded and NFKC-normalized, may be what the provider acts on: no amount.
+        if any(re.search(r'\d', unicodedata.normalize('NFKC', text))
+               for text in (str(query), unquote_plus(str(query)))):
+            return _UNREADABLE
         sent = set()
         # #1849 review: a provider may split the query on ``;`` as well as ``&``; both are read as separators.
         pairs = [pair for piece in re.split(r'[&;]', str(query)) for pair in parse_qsl(piece, keep_blank_values=True)]
@@ -1373,7 +1378,10 @@ class ApiRequests:
             from .code_run import APPROVAL_NOTE_REQUIRED
             raise ApiError(APPROVAL_NOTE_REQUIRED, 'approval_note_required')
         if approvals is not None:
-            approvals.request(binding, label)
+            # #1849 review: while a loss cap holds on the set's account, the card names it.
+            cap_text = getattr(approvals, 'cap_text', None)
+            held = cap_text(slot['name']) if callable(cap_text) else ''
+            approvals.request(binding, f'{label}\n\n{held}' if held else label)
         raise ApiError(APPROVAL_TEXT, 'approval_required', requires='api-step-approval')
 
     def _attempt_key(self, key, replay_keys):
