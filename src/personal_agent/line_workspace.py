@@ -21,8 +21,9 @@ nothing between runs.  Background jobs are deferred to #1852 (OS-level isolation
   opened with ``O_NOFOLLOW``, and reads and removes extended attributes through descriptors too; it never
   writes into it.
 - **Secrets stay where the set allows them (C17 case 1).** A run that named a secret set has the set's
-  ``in_code`` values as real values.  A file that run left with such a value, or a stored state value, is
-  removed after the run, so a later run that reaches other hosts cannot carry it out.
+  ``in_code`` values as real values; it writes only the sealed folder of exactly its sets.  A file it left there
+  with such a value, or a stored state value, is removed after the run; the shared files, which it could not
+  write, are never scanned, removed or moved after it (review r5 on #1848).
 - **Packages.** A run's pinned packages are installed once per workspace through the existing install path
   (wheels only, PyPI only, ``INSTALL_SECONDS``), kept as a read-only environment (``ENV_MAX_BYTES``, at most
   ``MAX_ENVS`` per line, least recently used first out).
@@ -77,6 +78,15 @@ LINE_ID = re.compile(r'[A-Za-z0-9_-]{1,64}\Z')
 #: Review on #1848 (task 2): the workspace was left over its cap by a run; the owner was told once, until it is
 #: under the cap again.  Kept in the line's directory, which no run may read or write.
 OVER_CAP = '.over-cap'
+#: Review r5 on #1848: the mark of an entry Still could not measure even after giving its owner's permissions back
+#: and taking its ACL off.  Each counts as more than the whole cap (``unmeasured``), so the workspace is over the
+#: cap while one is there and may only shrink, and the owner is told.
+UNMEASURED = 'x'
+
+
+def unmeasured(marks):
+    """How many entries of ``marks`` could not be measured."""
+    return sum(1 for mark in marks.values() if mark[0] == UNMEASURED)
 
 DDL = '''
 CREATE TABLE IF NOT EXISTS line_workspace_envs(
@@ -122,9 +132,12 @@ def _line_key(store, line_id):
 
 
 def line_lock(store, line_id):
-    """One run's finish (and a line's erase) at a time per line, in this process."""
+    """One run's finish, a run's workspace being made, and a line's erase at a time per line, in this process.
+
+    Re-entrant: a settle holds it around its erase (review r5 on #1848), which takes it again.
+    """
     with _lines_lock:
-        return _line_locks.setdefault(_line_key(store, line_id), threading.Lock())
+        return _line_locks.setdefault(_line_key(store, line_id), threading.RLock())
 
 
 # -- directories -----------------------------------------------------------------------------------------------
@@ -275,8 +288,59 @@ def _open_child(fd, part, repair):
     except PermissionError:
         if not repair:
             raise
+        # Review r5 on #1848 (macOS): an ACL that denies the owner is taken off first; a mode alone cannot undo it.
+        clear_acl(fd, part)
         _chmod_dir_nofollow(fd, part)
         return os.open(part, _DIR_FLAGS, dir_fd=fd)
+
+
+# -- access control lists (review r5 on #1848) -------------------------------------------------------------------
+#
+# On macOS code may put an ACL on what it writes that denies everyone, its owner included, listing, reading,
+# reading attributes or deleting; ``chmod`` does not undo it, so the size watch, the trim and the erase would not
+# see inside.  The owner may always change an entry's security, so Still takes the whole ACL off (as ``chmod -N``)
+# with ``setattrlistat(ATTR_CMN_EXTENDED_SECURITY, FSOPT_NOFOLLOW)`` on the name under a directory descriptor (a
+# name swapped for a link changes the link, never what it points at), or ``fsetattrlist`` on a descriptor.  On
+# Linux a POSIX ACL never denies an entry's owner what its mode grants, so the mode repair is enough there.
+
+_darwin_acl = None
+
+
+def _acl_calls():
+    global _darwin_acl
+    if _darwin_acl is None:
+        import ctypes
+        import ctypes.util
+        import struct
+        libc = ctypes.CDLL(ctypes.util.find_library('c') or None, use_errno=True)
+        at, on_fd = libc.setattrlistat, libc.fsetattrlist
+        at.argtypes = [ctypes.c_int, ctypes.c_char_p, ctypes.c_char_p, ctypes.c_char_p, ctypes.c_size_t,
+                       ctypes.c_uint32]
+        on_fd.argtypes = [ctypes.c_int, ctypes.c_char_p, ctypes.c_char_p, ctypes.c_size_t, ctypes.c_uint32]
+        at.restype = on_fd.restype = ctypes.c_int
+        # struct attrlist: ATTR_BIT_MAP_COUNT groups, only ATTR_CMN_EXTENDED_SECURITY.
+        attributes = struct.pack('=HHIIIII', 5, 0, 0x00400000, 0, 0, 0, 0)
+        # A kauth_filesec (its magic, no owner or group change) whose ACL entry count is KAUTH_FILESEC_NOACL.
+        filesec = struct.pack('=I16s16sII', 0x012cc16d, bytes(16), bytes(16), 0xFFFFFFFF, 0)
+        value = struct.pack('=iI', 8, len(filesec)) + filesec
+        _darwin_acl = (at, on_fd, attributes, value)
+    return _darwin_acl
+
+
+def clear_acl(fd, name=None):
+    """Take every ACL entry off ``name`` under directory descriptor ``fd`` (or off ``fd`` itself); whether it was.
+
+    Never through a link (``FSOPT_NOFOLLOW``).  Only macOS; elsewhere nothing is changed.
+    """
+    if sys.platform != 'darwin':
+        return False
+    try:
+        at, on_fd, attributes, value = _acl_calls()
+    except (OSError, AttributeError):
+        return False
+    if name is None:
+        return on_fd(fd, attributes, value, len(value), 0) == 0
+    return at(fd, os.fsencode(name), attributes, value, len(value), 0x1) == 0
 
 
 def _chmod_dir_nofollow(fd, part):
@@ -362,6 +426,8 @@ def fd_xattrs(fd):
         ctypes, listing, getting, _removing = _darwin_calls()
         for _attempt in range(3):
             size = listing(fd, None, 0, 0)
+            if size < 0 and ctypes.get_errno() in (errno.EACCES, errno.EPERM):
+                raise PermissionError(ctypes.get_errno(), 'the attributes cannot be listed')
             if size <= 0:
                 return {}
             buffer = ctypes.create_string_buffer(size)
@@ -418,12 +484,23 @@ def _proc_path(parent, name):
     return f'/proc/self/fd/{parent}/{name}'
 
 
-def entry_xattrs(parent, name, kind):
-    """``{name: size}`` of the extended attributes of entry ``name`` of directory descriptor ``parent``."""
+def entry_xattrs(parent, name, kind, repair=False):
+    """``{name: size}`` of the extended attributes of entry ``name`` of directory descriptor ``parent``.
+
+    ``repair`` (review r5 on #1848, macOS): an entry whose ACL denies opening it or listing its attributes has its
+    ACL taken off first.
+    """
     fd = _entry_fd(parent, name, kind)
+    if fd is None and repair and kind != 'l' and clear_acl(parent, name):
+        fd = _entry_fd(parent, name, kind)
     if fd is not None:
         try:
-            return fd_xattrs(fd)
+            try:
+                return fd_xattrs(fd)
+            except PermissionError:
+                if not (repair and clear_acl(fd)):
+                    raise
+                return fd_xattrs(fd)
         except (OSError, AttributeError):
             return {}
         finally:
@@ -491,25 +568,33 @@ def walk(path, limit=None, repair=True):
     ``marks`` maps each entry's relative path to ``(kind, size, mtime_ns, inode, ctime_ns, xattr_bytes,
     xattr_names)``.  A regular
     file counts its apparent size (a sparse file counts in full), and every entry its extended attributes.  The walk
-    stops past ``limit`` entries.  ``repair`` gives a
-    directory the code made untraversable its owner's permissions back, so neither the size watch nor the cleanup
-    can be hidden from; one that still cannot be opened is marked ``('x', ...)``, never equal to an earlier mark,
-    so it always counts as changed.
+    stops past ``limit`` entries.  ``repair`` gives an
+    entry the code made unreadable or untraversable its owner's permissions back and takes its ACL off (macOS), so
+    neither the size watch nor the cleanup can be hidden from.  One that still cannot be measured is marked
+    ``(UNMEASURED, inode)``: the same entry always gives the same mark (review r5 on #1848: an entry that could not
+    be opened when a run started is never that run's change), and the workspace's size counts it as over the cap
+    (``unmeasured``).
     """
+    def blocked_top():
+        try:
+            return 0, 1, {'.': (UNMEASURED, os.lstat(path).st_ino)}
+        except OSError:
+            return 0, 1, {'.': (UNMEASURED, None)}
     try:
         top = os.open(path, _DIR_FLAGS)
     except PermissionError:
         if not repair:
-            return 0, 1, {'.': ('x', object())}
+            return blocked_top()
         try:
             parent = os.open(os.path.dirname(os.path.abspath(path)), _DIR_FLAGS)
             try:
+                clear_acl(parent, os.path.basename(os.path.abspath(path)))
                 _chmod_dir_nofollow(parent, os.path.basename(os.path.abspath(path)))
             finally:
                 os.close(parent)
             top = os.open(path, _DIR_FLAGS)
         except OSError:
-            return 0, 1, {'.': ('x', object())}
+            return blocked_top()
     except OSError:
         return 0, 0, {}
     total, marks, pending = 0, {}, [()]
@@ -520,20 +605,34 @@ def walk(path, limit=None, repair=True):
             if fd is None:
                 continue
             if fd == BLOCKED:
-                marks['/'.join(parts) or '.'] = ('x', object())
+                rel = '/'.join(parts) or '.'
+                marks[rel] = (UNMEASURED, marks.get(rel, (None,) * 4)[3])
                 continue
             try:
                 with os.scandir(fd) as entries:
                     for entry in entries:
+                        rel = '/'.join((*parts, entry.name))
                         try:
                             info = entry.stat(follow_symlinks=False)
+                        except PermissionError:
+                            # Review r5 on #1848: an ACL denying its attributes hides an entry's size (macOS).
+                            info = None
+                            if repair and clear_acl(fd, entry.name):
+                                try:
+                                    info = os.stat(entry.name, dir_fd=fd, follow_symlinks=False)
+                                except OSError:
+                                    pass
+                            if info is None:
+                                marks[rel] = (UNMEASURED, entry.inode())
+                                if limit is not None and len(marks) > limit:
+                                    return total, len(marks), marks
+                                continue
                         except OSError:
                             continue
-                        rel = '/'.join((*parts, entry.name))
                         kind = 'd' if stat.S_ISDIR(info.st_mode) else 'f' if stat.S_ISREG(info.st_mode) \
                             else 'l' if stat.S_ISLNK(info.st_mode) else 'o'
                         # Task 3 on #1848: read through this directory's descriptor, never a path.
-                        attributes = entry_xattrs(fd, entry.name, kind)
+                        attributes = entry_xattrs(fd, entry.name, kind, repair)
                         extra = _xattr_total(attributes)
                         # ctime too: code can restore a file's mtime, never its ctime (Codex P1 on #1848).
                         marks[rel] = (kind, info.st_size, info.st_mtime_ns, info.st_ino, info.st_ctime_ns, extra,
@@ -585,11 +684,20 @@ def remove_secret_entries(path, rels, values, *, everything=False, failed=None):
             try:
                 # Codex P1 on #1848: a name that is not UTF-8 (surrogate escapes) is encoded as the filesystem has it.
                 hit = everything or _holds(os.fsencode(rel), values)
-                info = os.stat(name, dir_fd=parent, follow_symlinks=False)
+                try:
+                    info = os.stat(name, dir_fd=parent, follow_symlinks=False)
+                except PermissionError:
+                    # Review r5 on #1848: an ACL hiding the entry is taken off first (macOS).
+                    clear_acl(parent, name)
+                    info = os.stat(name, dir_fd=parent, follow_symlinks=False)
                 if not hit and stat.S_ISLNK(info.st_mode):
                     hit = _holds(os.fsencode(os.readlink(name, dir_fd=parent)), values)
                 elif not hit and stat.S_ISREG(info.st_mode):
-                    fd = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=parent)
+                    try:
+                        fd = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=parent)
+                    except PermissionError:
+                        clear_acl(parent, name)
+                        fd = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=parent)
                     with os.fdopen(fd, 'rb') as source:
                         tail = b''
                         while not hit:
@@ -629,12 +737,29 @@ def _remove_at(parent, name, info):
     if stat.S_ISDIR(info.st_mode):
         _remove_tree_at(parent, name)
     else:
-        os.unlink(name, dir_fd=parent)
+        _unlink_at(parent, name)
+
+
+def _unlink_at(parent, name, directory=False):
+    """Remove ``name`` under directory descriptor ``parent``, never through a link.
+
+    Review r5 on #1848: a ``delete`` deny on the entry or a ``delete_child`` deny on its directory (macOS ACLs) is
+    taken off, and a read-only directory gets its owner's permissions back, before one more try.
+    """
+    act = (lambda: os.rmdir(name, dir_fd=parent)) if directory else (lambda: os.unlink(name, dir_fd=parent))
+    try:
+        act()
+    except PermissionError:
+        clear_acl(parent)
+        clear_acl(parent, name)
+        os.fchmod(parent, 0o700)
+        act()
 
 
 def _remove_tree_at(parent, name):
     fd = _open_child(parent, name, True)
     try:
+        clear_acl(fd)
         os.fchmod(fd, 0o700)
     except OSError:
         pass
@@ -645,10 +770,10 @@ def _remove_tree_at(parent, name):
             if is_dir:
                 _remove_tree_at(fd, child)
             else:
-                os.unlink(child, dir_fd=fd)
+                _unlink_at(fd, child)
     finally:
         os.close(fd)
-    os.rmdir(name, dir_fd=parent)
+    _unlink_at(parent, name, directory=True)
 
 
 def remove(store, line_id):
@@ -730,12 +855,18 @@ class Workspace:
         #: Task 2 on #1848: what existed when this run started (``_known``), and what another run of the line made
         #: while this one was in flight (``_foreign``).  Neither is ever removed for size.
         self._known, self._foreign = frozenset(), set()
+        #: Review r5 on #1848: the one sealed folder this run may write (a run that named a secret set), or None.
+        self._sealed_folder = None
 
     def _usage(self, limit=None):
-        """``(bytes, entries, marks of the shared files, marks of the sealed folders)``: all of it counts to the cap."""
+        """``(bytes, entries, marks of the shared files, marks of the sealed folders)``: all of it counts to the cap.
+
+        An entry that could not be measured counts as more than the whole cap (review r5 on #1848).
+        """
         used, entries, marks = walk(self.files, limit=limit)
         sealed_bytes, sealed_entries, sealed_marks = walk(self.sealed_root, limit=limit)
-        return used + sealed_bytes, entries + sealed_entries, marks, sealed_marks
+        blind = unmeasured(marks) + unmeasured(sealed_marks)
+        return used + sealed_bytes + blind * (MAX_BYTES + 1), entries + sealed_entries, marks, sealed_marks
 
     def sealed(self, combination):
         """The one folder of exactly this combination of secret sets, each at its exact authority; created on first use.
@@ -818,7 +949,7 @@ class Workspace:
         keys = set()
         for tree, marks in enumerate(trees):
             for mark in marks.values():
-                if mark[0] == 'x':
+                if mark[0] == UNMEASURED:
                     continue
                 keys.add(('e', tree, mark[3]))
                 keys.update(('x', tree, mark[3], name) for name in mark[6])
@@ -912,14 +1043,8 @@ class Workspace:
             info = os.stat(name, dir_fd=parent, follow_symlinks=False)
             if info.st_ino != mark[3]:
                 return False
-            remove = (lambda: os.rmdir(name, dir_fd=parent)) if stat.S_ISDIR(info.st_mode) \
-                else (lambda: os.unlink(name, dir_fd=parent))
-            try:
-                remove()
-            except PermissionError:
-                # The run may have made the directory read-only; it gets its owner's permissions back.
-                os.fchmod(parent, 0o700)
-                remove()
+            # The run may have made the directory read-only or denied deleting by an ACL; both are undone.
+            _unlink_at(parent, name, directory=stat.S_ISDIR(info.st_mode))
             return True
         return bool(cls._at(path, rel, act))
 
@@ -945,7 +1070,7 @@ class Workspace:
         removed, files, folders, attributes = 0, [], [], []
         for tree, (path, before) in enumerate(((self.files, self._marks), (self.sealed_root, self._sealed_marks))):
             for rel, mark in walk(path)[2].items():
-                if mark[0] == 'x':
+                if mark[0] == UNMEASURED:
                     continue
                 if rel not in before and self._surely_mine(('e', tree, mark[3]), others):
                     (folders if mark[0] == 'd' else files).append((path, rel, mark))
@@ -999,25 +1124,57 @@ class Workspace:
         finally:
             self.release()
 
+    @staticmethod
+    def _changed(before, now):
+        """The entries whose mark differs from the start snapshot; a directory that only had its entries changed
+        counts by those entries, not as a whole."""
+        return [rel for rel, mark in now.items() if before.get(rel) != mark
+                and not (mark[0] == 'd' and before.get(rel, ('',))[0] == 'd')]
+
+    def _touched(self, marks, sealed_marks):
+        """Whether an entry was made, changed or removed in the shared files or inside a sealed folder since the
+        run started.  The sealed folders themselves (and their set records) are Still's: one made or retired for
+        this run is not the run's use."""
+        inside = lambda found: {rel: mark for rel, mark in found.items() if '/' in rel}  # noqa: E731
+        return any(self._changed(before, now) or set(before) - set(now)
+                   for before, now in ((self._marks, marks), (inside(self._sealed_marks), inside(sealed_marks))))
+
     def _finish(self, secret_values, everything):
         others = self._others()
         checking = bool(everything or any(isinstance(value, str) and len(value) >= MIN_SECRET_CHARS
                                           for value in secret_values))
         used, entries, marks, sealed_marks = self._usage()
-        # A directory that only had its entries changed counts by those entries, not as a whole.
-        changed = [rel for rel, mark in marks.items() if self._marks.get(rel) != mark
-                   and not (mark[0] == 'd' and self._marks.get(rel, ('',))[0] == 'd')]
-        targets = [rel for rel in changed if marks[rel][0] != 'x']
-        if everything and others:
-            # Task 2 on #1848: what another run of the line may have made is not this run's to remove.
-            targets = [rel for rel in targets if ('e', 0, marks[rel][3]) not in self._foreign
-                       and all(('e', 0, marks[rel][3]) in other._known for other in others)]
-        failed = []
-        removed = remove_secret_entries(self.files, targets, secret_values, everything=everything, failed=failed)
-        quarantined = checking and (failed or any(marks[rel][0] == 'x' for rel in changed))
-        if quarantined:
-            # Fail closed: what could not be checked or removed leaves the workspace with everything in it.
-            self._quarantine()
+        changed = self._changed(self._marks, marks)
+        sealed_changed = self._changed(self._sealed_marks, sealed_marks)
+        touched = self._touched(marks, sealed_marks)
+        removed, quarantined, unchecked = [], False, 0
+        if checking:
+            # Review r5 on #1848: a run that named a secret set could write only its own sealed folder (``sandbox``),
+            # so only that folder is scanned and cleaned; the shared files, which it could not change, are left
+            # exactly as they are (whatever other runs of the line did to them).
+            if self._sealed_folder is not None:
+                prefix = os.path.basename(self._sealed_folder) + '/'
+                path, tree, now = self.sealed_root, 1, sealed_marks
+                scope = [rel for rel in sealed_changed if rel.startswith(prefix)]
+            else:
+                path, tree, now, scope = self.files, 0, marks, changed
+            targets = [rel for rel in scope if now[rel][0] != UNMEASURED]
+            if everything:
+                # The values are unknown, so only what this run surely made goes: never an entry of its start
+                # snapshot (an appended or rewritten file that was there before), nor one another run may have made.
+                targets = [rel for rel in targets if self._surely_mine(('e', tree, now[rel][3]), others)]
+            failed = []
+            removed = remove_secret_entries(path, targets, secret_values, everything=everything, failed=failed)
+            blocked = [rel for rel in scope if now[rel][0] == UNMEASURED]
+            if self._sealed_folder is not None:
+                # What could not be checked stays in the sealed folder, which only a run naming exactly the same
+                # sets at the same authority reaches; it is counted, never moved with anything else.
+                unchecked = len(failed) + len(blocked)
+            elif failed or blocked:
+                # A finish holding values without a sealed folder (``code_run`` never makes one: every run naming
+                # a set is sealed) fails closed: the shared files leave reach.
+                quarantined = True
+                self._quarantine()
         if removed or quarantined:
             used, entries, marks, sealed_marks = self._usage()
         trimmed = 0
@@ -1030,7 +1187,15 @@ class Workspace:
         for other in others:
             other._foreign |= made
         summary = {'line': self.line_id, 'bytes': used, 'entries': entries, 'cap_bytes': MAX_BYTES,
-                   'cap_entries': MAX_ENTRIES, 'changed': len(changed)}
+                   'cap_entries': MAX_ENTRIES, 'changed': len(changed),
+                   # Review r5 on #1848: whether the workspace (shared files or a sealed folder) changed while the
+                   # run went, a runtime fact the check proof is decided by.
+                   'touched': touched}
+        blind = unmeasured(marks) + unmeasured(sealed_marks)
+        if blind:
+            summary['unmeasured'] = blind
+        if unchecked:
+            summary['unchecked'] = unchecked
         if removed:
             summary['removed_secret_entries'] = len(removed)
         if trimmed:
@@ -1074,6 +1239,7 @@ class Workspace:
         read, write, env = [self.files], [self.files], {'STILL_WORKSPACE': self.files}
         if sealed:
             folder = self.sealed(sealed)
+            self._sealed_folder = folder
             read.append(folder)
             write = [folder]
             env['STILL_SEALED_DIR'] = folder
@@ -1176,9 +1342,10 @@ class Workspace:
 
 def line_usage(base):
     """``(bytes, entries)`` a line's cap counts: its shared files and every sealed folder (Codex P2 on #1848)."""
-    used, entries, _marks = walk(Path(base) / FILES)
-    sealed_bytes, sealed_entries, _marks = walk(Path(base) / SEALED)
-    return used + sealed_bytes, entries + sealed_entries
+    used, entries, marks = walk(Path(base) / FILES)
+    sealed_bytes, sealed_entries, sealed_marks = walk(Path(base) / SEALED)
+    blind = unmeasured(marks) + unmeasured(sealed_marks)
+    return used + sealed_bytes + blind * (MAX_BYTES + 1), entries + sealed_entries
 
 
 def run_text(store, line_id, work_id=None, lang='ko'):

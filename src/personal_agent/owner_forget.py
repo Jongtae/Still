@@ -35,6 +35,7 @@ bundles and backups are outside it, and the result says so.
 """
 
 from . import work_status as ws
+import contextlib
 import json
 import time
 import uuid
@@ -70,6 +71,25 @@ WORKSPACE_CLAIM, WORKSPACE_CLAIM_SECONDS = 'workspace_erase_claim', 300
 OUTSIDE_SCOPE = ('the Telegram app\'s own copy of the conversation, copies already sent to an AI provider, '
                  'Work records and read results already kept by other Works that quoted it, '
                  'exports and backups are not affected')
+
+
+def workspace_erase_pending(db, line_id):
+    """Whether a deletion of ``line_id`` committed and its workspace still waits to be erased (review r5 on #1848)."""
+    import sqlite3
+    try:
+        rows = db.execute("SELECT items_json FROM owner_state_receipts WHERE kind='line' AND state='deleted' "
+                          'AND counts_json LIKE ?', ('%' + WORKSPACE_PENDING + '%',)).fetchall()
+    except sqlite3.OperationalError as exc:
+        if 'no such table' in str(exc):
+            return False   # nothing was ever forgotten or deleted in this store
+        raise
+    for row in rows:
+        try:
+            if json.loads(row['items_json']).get('line') == line_id:
+                return True
+        except (TypeError, ValueError, AttributeError):
+            continue
+    return False
 
 DDL = '''
 CREATE TABLE IF NOT EXISTS owner_state_receipts(
@@ -556,7 +576,7 @@ class OwnerForget:
         so of two settles at once only one erases and records the count; a claim older than
         ``WORKSPACE_CLAIM_SECONDS`` (its settle was cut off) is taken over.
         """
-        from .line_workspace import WorkspaceNotErased, remove
+        from .line_workspace import WorkspaceNotErased, line_lock, remove
         with self.store.db() as db:
             query = "SELECT id,items_json,counts_json FROM owner_state_receipts WHERE kind='line' AND state='deleted' " \
                     'AND counts_json LIKE ?'
@@ -570,28 +590,33 @@ class OwnerForget:
             counts = json.loads(row['counts_json'] or '{}')
             if not counts.get(WORKSPACE_PENDING):
                 continue
-            claim = counts.get(WORKSPACE_CLAIM)
-            now = self.clock()
-            if isinstance(claim, dict) and now - float(claim.get('at') or 0) < WORKSPACE_CLAIM_SECONDS:
-                continue
-            claimed = {**counts, WORKSPACE_CLAIM: {'by': uuid.uuid4().hex, 'at': now}}
-            if not self._swap_counts(row['id'], row['counts_json'], claimed):
-                continue
-            held = json.dumps(claimed, sort_keys=True)
-            final = {key: value for key, value in counts.items() if key != WORKSPACE_CLAIM}
             line_id = json.loads(row['items_json']).get('line')
-            try:
-                final['workspace_entries'] = remove(self.store, line_id)
-                final.pop(WORKSPACE_PENDING, None)
-                final.pop('workspace_entries_left', None)
-            except WorkspaceNotErased as exc:
-                # Truthful: the receipt says what is left; the line stays out of use and unreachable.
-                final['workspace_entries'], final['workspace_entries_left'] = exc.erased, exc.left
-            except OSError:
-                pass   # the claim is released; a later settle tries again
-            if self._swap_counts(row['id'], held, final) and WORKSPACE_PENDING not in final:
-                settled += 1
+            # Review r5 on #1848: the claim and the erase hold the line's lock, under which a run of the line checks
+            # the line and makes its workspace, so no run brings the files back between the two.
+            with line_lock(self.store, line_id) if isinstance(line_id, str) else contextlib.nullcontext():
+                settled += self._settle_workspace(row, counts, line_id, remove, WorkspaceNotErased)
         return settled
+
+    def _settle_workspace(self, row, counts, line_id, remove, not_erased):
+        claim = counts.get(WORKSPACE_CLAIM)
+        now = self.clock()
+        if isinstance(claim, dict) and now - float(claim.get('at') or 0) < WORKSPACE_CLAIM_SECONDS:
+            return 0
+        claimed = {**counts, WORKSPACE_CLAIM: {'by': uuid.uuid4().hex, 'at': now}}
+        if not self._swap_counts(row['id'], row['counts_json'], claimed):
+            return 0
+        held = json.dumps(claimed, sort_keys=True)
+        final = {key: value for key, value in counts.items() if key != WORKSPACE_CLAIM}
+        try:
+            final['workspace_entries'] = remove(self.store, line_id)
+            final.pop(WORKSPACE_PENDING, None)
+            final.pop('workspace_entries_left', None)
+        except not_erased as exc:
+            # Truthful: the receipt says what is left; the line stays out of use and unreachable.
+            final['workspace_entries'], final['workspace_entries_left'] = exc.erased, exc.left
+        except OSError:
+            pass   # the claim is released; a later settle tries again
+        return int(self._swap_counts(row['id'], held, final) and WORKSPACE_PENDING not in final)
 
     # -- reads ---------------------------------------------------------------
     def undoable(self, owner_id, limit=20, *, kind=None):

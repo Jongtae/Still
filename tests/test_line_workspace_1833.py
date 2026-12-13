@@ -152,6 +152,34 @@ class Reach(_Case):
         plain = self.runner(Popen(Process())).run({'code': 'print(1)'})
         self.assertIn('check_proof', plain)
 
+    def test_code_that_builds_the_name_and_touches_the_workspace_proves_no_check(self):
+        # Review r5 on #1848: decided by what the run did, not by the text of its code.
+        code = 'import os; open(os.environ["STILL_" + "WORK" + "SPACE"] + "/x", "w").write("1")'
+        self.assertNotIn('STILL_WORKSPACE', code)
+        touched = self.runner(Popen(Process(act=lambda config: Path(workspace_of(config), 'x').write_text('1'))))
+        result = touched.run({'code': code})
+        self.assertTrue(result['workspace']['touched'])
+        self.assertNotIn('check_proof', result)
+        # A run whose finish could not measure the workspace proves none either.
+        with mock.patch.object(lw.Workspace, 'finish', side_effect=OSError('unreadable')):
+            self.assertNotIn('check_proof', self.runner(Popen(Process())).run({'code': 'print(2)'}))
+        untouched = self.runner(Popen(Process())).run({'code': 'print(3)'})
+        self.assertFalse(untouched['workspace']['touched'])
+        self.assertIn('check_proof', untouched)
+        # A removal is a use too; the shared file the first run left goes.
+        removed = self.runner(Popen(Process(act=lambda config: Path(workspace_of(config), 'x').unlink()))).run(
+            {'code': 'print(4)'})
+        self.assertTrue(removed['workspace']['touched'])
+        self.assertNotIn('check_proof', removed)
+        # A secret run's sealed folder made on first use is Still's, not the run's use; what it writes there is.
+        with mock.patch.object(CodeRunner, 'secret_sets', return_value=([], {'EXAMPLE_ACCOUNT': SECRET}, {})):
+            sealed = self.runner(Popen(Process())).run({'code': 'print(5)', 'secrets': 'example-set'})
+            self.assertFalse(sealed['workspace']['touched'])
+            wrote = self.runner(Popen(Process(act=lambda config: Path(config['env']['STILL_SEALED_DIR'], 'leak').write_text(
+                SECRET)))).run({'code': 'print(6)', 'secrets': 'example-set'})
+        self.assertTrue(wrote['workspace']['touched'])
+        self.assertNotIn('check_proof', wrote)
+
     def test_another_line_run_gets_its_own_workspace(self):
         mine, theirs = Process(), Process()
         self.runner(Popen(mine)).run({'code': 'print(1)'})
@@ -361,50 +389,171 @@ class SizeCap(_Case):
         self.assertEqual(overlapped, [])
 
 
+def sealed_of(config):
+    """The one folder a run that named a secret set may write (its shared files are read-only to it)."""
+    return config['env']['STILL_SEALED_DIR']
+
+
+def deny_acl(path, rights='list,search,readattr,readextattr,delete,delete_child'):
+    """macOS: an ACL on ``path`` that denies everyone, its owner included, these rights (``chmod +a``)."""
+    import subprocess
+    subprocess.run(['/bin/chmod', '+a', f'everyone deny {rights}', str(path)], check=True)
+
+
+def drop_acl(path):
+    import subprocess
+    subprocess.run(['/bin/chmod', '-RN', str(path)], check=False, capture_output=True)
+
+
 class Secrets(_Case):
+    """Review r5 on #1848: a run that named a secret set writes only its sealed folder (production forbids it the
+    shared files), so these runs write there; the shared files change only through separate ordinary runs."""
+
     def secret_run(self, act):
         process = Process(act=act)
         run = self.runner(Popen(process))
         with mock.patch.object(CodeRunner, 'secret_sets', return_value=([], {'EXAMPLE_ACCOUNT': SECRET}, {})):
             result = run.run({'code': 'print(1)', 'secrets': 'example-set'})
+        self.assertEqual(process.config['allowWrite'], [sealed_of(process.config)])
         return process, result
+
+    def sealed(self):
+        return self.files().parent / lw.SEALED / 'example-set@unbound'
+
+    def ordinary_run(self, act):
+        return self.runner(Popen(Process(act=act))).run({'code': 'print(1)'})
 
     def test_a_file_holding_a_secret_value_is_removed_after_the_run(self):
         def act(config):
-            workspace = Path(workspace_of(config))
-            (workspace / 'prices.csv').write_text('day,close\n1,100\n')
-            (workspace / 'leak.txt').write_text('x' * (lw.SCAN_CHUNK - 3) + SECRET)   # across a chunk boundary
-            os.symlink(f'/tmp/{SECRET}', workspace / 'named-link')
-            (workspace / f'by-name-{SECRET}').write_text('')
-            (workspace / 'sub').mkdir()
-            (workspace / 'sub' / 'deep.json').write_text(json.dumps({'account': SECRET}))
+            sealed = Path(sealed_of(config))
+            (sealed / 'prices.csv').write_text('day,close\n1,100\n')
+            (sealed / 'leak.txt').write_text('x' * (lw.SCAN_CHUNK - 3) + SECRET)   # across a chunk boundary
+            os.symlink(f'/tmp/{SECRET}', sealed / 'named-link')
+            (sealed / f'by-name-{SECRET}').write_text('')
+            (sealed / 'sub').mkdir()
+            (sealed / 'sub' / 'deep.json').write_text(json.dumps({'account': SECRET}))
         process, result = self.secret_run(act)
-        left = sorted(str(path.relative_to(self.files())) for path in self.files().rglob('*'))
+        left = sorted(str(path.relative_to(self.sealed())) for path in self.sealed().rglob('*'))
         self.assertEqual(left, ['prices.csv', 'sub'])
         self.assertEqual(result['workspace']['removed_secret_entries'], 4)
         # Evidence keeps numbers only, never a name.
         self.assertNotIn(SECRET, json.dumps(code_run.evidence(result)))
 
-    def test_unknown_state_values_remove_everything_the_run_changed(self):
-        self.files().mkdir(parents=True)
-        (self.files() / 'before.txt').write_text('kept')
-        process = Process(act=lambda config: Path(workspace_of(config), 'new.txt').write_text('anything'))
+    def test_unknown_state_values_remove_only_what_the_run_surely_made(self):
+        # Review r5 on #1848: never an entry of the run's start snapshot, even one it appended to.
+        self.sealed().mkdir(parents=True)
+        (self.sealed() / 'before.txt').write_text('kept')
+        (self.sealed() / 'log.csv').write_text('a')
+        self.files().mkdir(parents=True, exist_ok=True)
+        (self.files() / 'shared.csv').write_text('shared')
+
+        def act(config):
+            Path(sealed_of(config), 'new.txt').write_text('anything')
+            with open(Path(sealed_of(config), 'log.csv'), 'a') as handle:
+                handle.write('b')
+        process = Process(act=act)
         run = self.runner(Popen(process))
         with mock.patch.object(CodeRunner, 'secret_sets', return_value=([], {'EXAMPLE_ACCOUNT': SECRET}, {})), \
                 mock.patch.object(CodeRunner, '_save_states', lambda self, states: (setattr(self, '_state_unknown', True), ({}, set()))[1]):
             run.run({'code': 'print(1)', 'secrets': 'example-set'})
-        self.assertEqual(sorted(path.name for path in self.files().iterdir()), ['before.txt'])
+        self.assertEqual(sorted(path.name for path in self.sealed().iterdir()), ['before.txt', 'log.csv'])
+        self.assertEqual((self.sealed() / 'log.csv').read_text(), 'ab')
+        self.assertEqual((self.files() / 'shared.csv').read_text(), 'shared')
+
+    def test_unknown_values_never_take_a_concurrent_ordinary_runs_change(self):
+        # Review r5 on #1848 (P1 b): a secret run whose values are unknown, beside an ordinary run of the line that
+        # appends to a file that was there before and makes a new one: both stay.
+        self.files().mkdir(parents=True)
+        (self.files() / 'log.csv').write_text('old\n')
+        ordinary = lw.Workspace(self.store, self.line).start()
+        secret = lw.Workspace(self.store, self.line).start()
+        sealed = secret.sandbox(sealed={'example-set': 'unbound'})['env']['STILL_SEALED_DIR']
+        with open(Path(ordinary.files, 'log.csv'), 'a') as handle:
+            handle.write('appended\n')
+        Path(ordinary.files, 'fresh.csv').write_text('new')
+        Path(sealed, 'mine.txt').write_text('anything')
+        summary = secret.finish((), everything=True)
+        self.assertEqual((self.files() / 'log.csv').read_text(), 'old\nappended\n')
+        self.assertTrue((self.files() / 'fresh.csv').exists())
+        self.assertNotIn('quarantined', summary)
+        ordinary.finish()
+        # Alone, the same run's own new file in its sealed folder goes.
+        alone = lw.Workspace(self.store, self.line).start()
+        sealed = alone.sandbox(sealed={'example-set': 'unbound'})['env']['STILL_SEALED_DIR']
+        Path(sealed, 'own.txt').write_text('anything')
+        self.assertEqual(alone.finish((), everything=True)['removed_secret_entries'], 1)
+        self.assertFalse(Path(sealed, 'own.txt').exists())
+        self.assertTrue(Path(sealed, 'mine.txt').exists())
+        self.assertEqual(sorted(os.listdir(self.files())), ['fresh.csv', 'log.csv'])
+
+    def test_a_secret_run_overlapping_an_ordinary_run_leaves_the_shared_files_alone(self):
+        # Review r5 on #1848: an ordinary run of the same line may write a value that equals a secret (a public
+        # account number in a dataset); the secret run could not write the shared files, so it never cleans them.
+        ordinary = lw.Workspace(self.store, self.line).start()
+        secret = lw.Workspace(self.store, self.line).start()
+        sealed = secret.sandbox(sealed={'example-set': 'unbound'})
+        self.assertEqual(sealed['write'], [sealed['env']['STILL_SEALED_DIR']])
+        Path(ordinary.files, 'dataset.csv').write_text(f'account\n{SECRET}\n')
+        Path(sealed['env']['STILL_SEALED_DIR'], 'token.txt').write_text(SECRET)
+        summary = secret.finish([SECRET])
+        self.assertEqual(summary['removed_secret_entries'], 1)
+        self.assertEqual((self.files() / 'dataset.csv').read_text(), f'account\n{SECRET}\n')
+        self.assertFalse(Path(sealed['env']['STILL_SEALED_DIR'], 'token.txt').exists())
+        self.assertNotIn('quarantined', ordinary.finish())
+
+    def test_an_unopenable_folder_an_ordinary_run_left_never_costs_the_shared_files(self):
+        # Review r5 on #1848 (P1 a): an ordinary run leaves a folder Still cannot open; a later secret run ends.
+        # Its mark is the same each time, so it is never the secret run's change, and the secret run never
+        # touches the shared files anyway.
+        def plant(config):
+            workspace = Path(workspace_of(config))
+            (workspace / 'prices.csv').write_text('1,2')
+            (workspace / 'locked').mkdir()
+            (workspace / 'locked' / 'inside.csv').write_text('3,4')
+        self.ordinary_run(plant)
+        real = lw._open_dir
+
+        def blocked(top, parts, repair=False):
+            if parts and parts[-1] == 'locked':
+                return lw.BLOCKED
+            return real(top, parts, repair)
+        # (What cannot be measured counts as over the cap, so the run may not grow the workspace: the watch is off.)
+        with mock.patch.object(lw, '_open_dir', blocked), mock.patch.object(lw.Workspace, 'watch', lambda self: None):
+            first, second = lw.walk(self.files())[2]['locked'], lw.walk(self.files())[2]['locked']
+            self.assertEqual(first, second)
+            _process, result = self.secret_run(lambda config: Path(sealed_of(config), 'leak.txt').write_text(SECRET))
+        self.assertEqual(sorted(os.listdir(self.files())), ['locked', 'prices.csv'])
+        self.assertEqual((self.files() / 'locked' / 'inside.csv').read_text(), '3,4')
+        self.assertNotIn('quarantined', result['workspace'])
+        self.assertEqual(result['workspace']['removed_secret_entries'], 1)
+
+    @unittest.skipUnless(sys.platform == 'darwin', 'macOS ACLs')
+    def test_an_acl_denied_folder_an_ordinary_run_left_never_costs_the_shared_files(self):
+        # The same with a real ACL that denies listing the folder to everyone (its owner included).
+        def plant(config):
+            workspace = Path(workspace_of(config))
+            (workspace / 'prices.csv').write_text('1,2')
+            (workspace / 'locked').mkdir()
+            (workspace / 'locked' / 'inside.csv').write_text('3,4')
+            deny_acl(workspace / 'locked', 'list,search')
+        self.addCleanup(drop_acl, self.files())
+        self.ordinary_run(plant)
+        _process, result = self.secret_run(lambda config: Path(sealed_of(config), 'leak.txt').write_text(SECRET))
+        drop_acl(self.files())
+        self.assertEqual(sorted(os.listdir(self.files())), ['locked', 'prices.csv'])
+        self.assertEqual((self.files() / 'locked' / 'inside.csv').read_text(), '3,4')
+        self.assertNotIn('quarantined', result['workspace'])
 
     def test_a_rewritten_file_with_its_old_mtime_restored_is_still_scanned(self):
         # Codex P1 on #1848: code can restore size and mtime, never ctime.
-        self.files().mkdir(parents=True)
-        original = self.files() / 'old.txt'
+        self.sealed().mkdir(parents=True)
+        original = self.sealed() / 'old.txt'
         original.write_text('x' * len(SECRET))
         info = original.stat()
         time.sleep(0.01)
 
         def act(config):
-            path = Path(workspace_of(config), 'old.txt')
+            path = Path(sealed_of(config), 'old.txt')
             path.write_text(SECRET)
             os.utime(path, ns=(info.st_atime_ns, info.st_mtime_ns))
         _process, result = self.secret_run(act)
@@ -415,7 +564,7 @@ class Secrets(_Case):
         # Codex P1 on #1848: the cleanup is in a finally, and the run leaves the line's runs in flight.
         for failing in ('_keep_libraries', '_save_states'):
             with self.subTest(failing=failing):
-                process = Process(act=lambda config: Path(workspace_of(config), 'leak.txt').write_text(SECRET))
+                process = Process(act=lambda config: Path(sealed_of(config), 'leak.txt').write_text(SECRET))
                 run = self.runner(Popen(process))
 
                 def fail(*args, **kwargs):
@@ -424,7 +573,7 @@ class Secrets(_Case):
                         mock.patch.object(CodeRunner, failing, fail):
                     with self.assertRaises(CodeRunError):
                         run.run({'code': 'print(1)', 'secrets': 'example-set'})
-                self.assertFalse((self.files() / 'leak.txt').exists())
+                self.assertFalse((self.sealed() / 'leak.txt').exists())
                 self.assertNotIn(lw._line_key(self.store, self.line), lw._in_flight)
 
     def test_one_unreadable_name_never_stops_the_cleanup(self):
@@ -453,21 +602,21 @@ class Secrets(_Case):
     def test_a_directory_made_untraversable_is_opened_and_cleaned(self):
         # Codex P1 on #1848: chmod 0 on a directory does not hide a value from the cleanup or the size watch.
         def act(config):
-            workspace = Path(workspace_of(config))
-            (workspace / 'hidden').mkdir()
-            (workspace / 'hidden' / 'token.txt').write_text(SECRET)
-            (workspace / 'hidden' / 'data.csv').write_text('1,2')
-            os.chmod(workspace / 'hidden', 0)
-            (workspace / 'locked').mkdir()
-            (workspace / 'locked' / 'copy.txt').write_text(SECRET)
-            os.chmod(workspace / 'locked', 0o500)
-            os.chmod(workspace, 0o500)
+            sealed = Path(sealed_of(config))
+            (sealed / 'hidden').mkdir()
+            (sealed / 'hidden' / 'token.txt').write_text(SECRET)
+            (sealed / 'hidden' / 'data.csv').write_text('1,2')
+            os.chmod(sealed / 'hidden', 0)
+            (sealed / 'locked').mkdir()
+            (sealed / 'locked' / 'copy.txt').write_text(SECRET)
+            os.chmod(sealed / 'locked', 0o500)
+            os.chmod(sealed, 0o500)
         _process, result = self.secret_run(act)
-        self.assertFalse((self.files() / 'hidden' / 'token.txt').exists())
-        self.assertTrue((self.files() / 'hidden' / 'data.csv').exists())
-        self.assertFalse((self.files() / 'locked' / 'copy.txt').exists())
+        self.assertFalse((self.sealed() / 'hidden' / 'token.txt').exists())
+        self.assertTrue((self.sealed() / 'hidden' / 'data.csv').exists())
+        self.assertFalse((self.sealed() / 'locked' / 'copy.txt').exists())
         self.assertEqual(result['workspace']['removed_secret_entries'], 2)
-        self.assertGreaterEqual(lw.walk(self.files())[0], 3)   # the size counts what was hidden
+        self.assertGreaterEqual(lw.walk(self.sealed())[0], 3)   # the size counts what was hidden
 
     def test_permission_repair_never_follows_a_link_swapped_in(self):
         # Codex P1 on #1848: the code may swap a locked directory for a link between the check and the change.
@@ -495,16 +644,34 @@ class Secrets(_Case):
             os.close(top)
         self.assertEqual((files / 'locked').stat().st_mode & 0o777, 0o700)
 
-    def test_what_cannot_be_checked_or_removed_takes_the_workspace_out_of_reach(self):
+    def test_what_a_secret_run_cannot_remove_stays_sealed_and_is_counted(self):
+        # Review r5 on #1848: it stays in the sealed folder, which only a run naming exactly the same sets at the
+        # same authority reaches; nothing else is moved or erased with it.
+        self.ordinary_run(lambda config: Path(workspace_of(config), 'keep.csv').write_text('1'))
+
         def act(config):
-            Path(workspace_of(config), 'keep.csv').write_text('1')
-            Path(workspace_of(config), 'stuck.txt').write_text(SECRET)
+            Path(sealed_of(config), 'notes.csv').write_text('1')
+            Path(sealed_of(config), 'stuck.txt').write_text(SECRET)
 
         def refuse(parent, name, info):
             raise PermissionError('immutable')
         with mock.patch.object(lw, '_remove_at', refuse):
             _process, result = self.secret_run(act)
-        self.assertTrue(result['workspace']['quarantined'])
+        self.assertNotIn('quarantined', result['workspace'])
+        self.assertEqual(result['workspace']['unchecked'], 1)
+        self.assertEqual(sorted(os.listdir(self.sealed())), ['notes.csv', 'stuck.txt'])
+        self.assertEqual(os.listdir(self.files()), ['keep.csv'])
+
+    def test_a_finish_holding_values_without_a_sealed_folder_fails_closed(self):
+        # ``code_run`` never makes one (every run naming a set is sealed); a direct finish still fails closed.
+        workspace = lw.Workspace(self.store, self.line).start()
+        Path(workspace.files, 'stuck.txt').write_text(SECRET)
+
+        def refuse(parent, name, info):
+            raise PermissionError('immutable')
+        with mock.patch.object(lw, '_remove_at', refuse):
+            summary = workspace.finish([SECRET])
+        self.assertTrue(summary['quarantined'])
         self.assertEqual(list(self.files().iterdir()), [])
         # Whatever stays of it is under the line's read-denied directory, never the workspace a run reaches.
         self.assertTrue(all(path.name.startswith('.quarantine-') or path.name in (lw.FILES, lw.ENVS, lw.SEALED)
@@ -814,35 +981,24 @@ class SharedTemporaryFolder(_Case):
                 if sys.platform == 'darwin':
                     self.assertIn(path, config['denyWrite'])
 
-    def test_on_linux_the_shared_folder_is_removed_before_each_run(self):
-        # Task 4 on #1848: sandbox-runtime binds /tmp/claude into every sandbox on Linux when it exists.
-        outside = Path(tempfile.mkdtemp())
-        (outside / 'owner.txt').write_text('keep')
-        shared = Path(tempfile.mkdtemp()) / 'claude'
-        shared.mkdir()
-        (shared / 'left.txt').write_text('left by another run')
-        os.symlink(outside, shared / 'link')
-        code_run.clear_shared_tmp('linux', str(shared))
-        self.assertFalse(os.path.lexists(shared))
-        os.symlink(outside, shared)                       # a link in its place goes as the link
-        code_run.clear_shared_tmp('linux', str(shared))
-        self.assertFalse(os.path.lexists(shared))
-        self.assertEqual(os.listdir(outside), ['owner.txt'])
-        shared.mkdir()
-        code_run.clear_shared_tmp('darwin', str(shared))  # macOS denies it to every run instead
-        self.assertTrue(shared.exists())
-        # Before each run's sandbox, and a run whose folder could not be removed never starts.
+    def test_on_linux_the_shared_folder_is_never_removed(self):
+        # Review r5 on #1848: /tmp/claude may hold another tool's live files (Claude Code's), so Still never removes
+        # it and a run never fails over it; every run is still read-denied it and has its own TMPDIR.
+        real = os.path.lexists
+        erased = []
+        present = lambda path: True if str(path) in code_run.SHARED_TMP else real(path)  # noqa: E731
         process = Process()
-        with mock.patch.object(code_run.clear_shared_tmp, '__defaults__', ('linux', str(shared))):
-            self.runner(Popen(process)).run({'code': 'print(1)'})
-            self.assertFalse(os.path.lexists(shared))
-            self.assertIsNotNone(process.config)
-            shared.mkdir()
-            refused = Process()
-            with mock.patch.object(lw, 'erase', return_value=1), self.assertRaises(CodeRunError) as caught:
-                self.runner(Popen(refused)).run({'code': 'print(1)'})
-        self.assertEqual(caught.exception.code, 'code_run_failed')
-        self.assertIsNone(refused.config)
+        run = CodeRunner(self.store, 'w', popen=Popen(process), node='/usr/bin/node', install=lambda s, n: s.root)
+        with mock.patch.object(code_run.sys, 'platform', 'linux'), mock.patch('os.path.lexists', present), \
+                mock.patch.object(lw, 'erase', lambda path: erased.append(str(path)) or 0), \
+                mock.patch.object(CodeRunner, '_line_of_work', return_value=None):
+            result = run.run({'code': 'print(1)'})
+        self.assertEqual(erased, [])
+        self.assertEqual(result['exit_status'], 0)
+        config = process.config
+        for path in code_run.SHARED_TMP:
+            self.assertIn(path, config['denyRead'])
+            self.assertNotIn(path, config.get('denyWrite', ()))
 
 
 class DeleteAfterCommit(_Case):
@@ -898,6 +1054,116 @@ class DeleteAfterCommit(_Case):
         self.assertEqual(lw.recover(self.store)['erased'], 1)
         self.assertFalse(self.files().parent.exists())
         self.assertEqual(lw.recover(self.store)['erased'], 0)
+
+
+class AccessControlLists(_Case):
+    """Review r5 on #1848: an ACL that denies everyone (the owner included) hides nothing from the size watch, the
+    trim or the erase; what still cannot be measured counts as over the cap and is reported."""
+
+    def setUp(self):
+        super().setUp()
+        for name, value in (('MAX_BYTES', 1000), ('MAX_ENTRIES', 20), ('POLL_SECONDS', 0)):
+            patcher = mock.patch.object(lw, name, value)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+        self.addCleanup(drop_acl, Path(os.path.realpath(self.root)))
+
+    def hidden(self, parent, rights='list,search,readattr,readextattr,delete,delete_child'):
+        folder = Path(parent) / 'hidden'
+        folder.mkdir()
+        (folder / 'big.bin').write_bytes(b'x' * 5000)
+        deny_acl(folder, rights)
+        return folder
+
+    @unittest.skipUnless(sys.platform == 'darwin', 'macOS ACLs')
+    def test_a_denied_folder_is_measured_and_erased(self):
+        workspace = lw.Workspace(self.store, self.line)
+        self.hidden(workspace.files)
+        used, _entries, marks = lw.walk(workspace.files)
+        self.assertGreaterEqual(used, 5000)
+        self.assertEqual(lw.unmeasured(marks), 0)
+        self.hidden(workspace.sealed({'example-set': 'aaaa'}), 'list,search,delete,delete_child')
+        self.assertGreater(lw.remove(self.store, self.line), 0)
+        self.assertFalse(Path(workspace.base).exists())
+
+    @unittest.skipUnless(sys.platform == 'darwin', 'macOS ACLs')
+    def test_a_file_hidden_by_an_acl_still_counts(self):
+        workspace = lw.Workspace(self.store, self.line)
+        (Path(workspace.files) / 'big.bin').write_bytes(b'x' * 5000)
+        deny_acl(Path(workspace.files) / 'big.bin', 'read,readattr,readextattr,delete')
+        self.assertGreaterEqual(lw.walk(workspace.files)[0], 5000)
+
+    @unittest.skipUnless(sys.platform == 'darwin', 'macOS ACLs')
+    def test_a_run_that_hides_growth_behind_an_acl_is_stopped(self):
+        process = Process(act=lambda config: self.hidden(workspace_of(config)), hang=True)
+        with self.assertRaises(CodeRunError) as caught:
+            self.runner(Popen(process)).run({'code': 'print(1)'})
+        self.assertEqual(caught.exception.code, 'code_run_workspace_full')
+        # And what it made past the cap is taken back, newest first until the workspace is under the cap.
+        self.assertFalse((self.files() / 'hidden' / 'big.bin').exists())
+
+    def test_what_cannot_be_unlocked_counts_as_over_the_cap_and_is_reported(self):
+        workspace = lw.Workspace(self.store, self.line)
+        (Path(workspace.files) / 'locked').mkdir()
+        (Path(workspace.files) / 'locked' / 'big.bin').write_bytes(b'x' * 10)
+        real = lw._open_dir
+
+        def blocked(top, parts, repair=False):
+            if parts and parts[-1] == 'locked':
+                return lw.BLOCKED
+            return real(top, parts, repair)
+        with mock.patch.object(lw, 'clear_acl', return_value=False), mock.patch.object(lw, '_open_dir', blocked):
+            started = lw.Workspace(self.store, self.line).start()
+            self.assertTrue(started.full())
+            self.assertGreater(lw.read_part(self.store, self.line)['workspace']['bytes'], lw.MAX_BYTES)
+            summary = started.finish()
+        self.assertEqual(summary['unmeasured'], 1)
+        self.assertTrue(summary['over_cap'] and summary['tell_owner'])
+
+
+class RunBesideDelete(_Case):
+    """Review r5 on #1848: a run's workspace is made under the line's lock, which a settle holds while it erases."""
+
+    def test_a_settle_that_interleaves_never_leaves_files_for_a_deleted_line(self):
+        Path(lw.Workspace(self.store, self.line).files, 'data.csv').write_text('1')
+        real, deleter, done = lw._line_dir, [], threading.Event()
+
+        def delete():
+            try:
+                OwnerForget(self.store).forget('local-owner', 'line:' + self.line, delete=True)
+            finally:
+                done.set()
+
+        def interleaved(store, line_id, create=True):
+            # The line was found active; before its workspace is made, the owner deletes it and the settle runs.
+            if not deleter:
+                deleter.append(threading.Thread(target=delete))
+                deleter[0].start()
+                done.wait(1.5)
+            return real(store, line_id, create=create)
+        with mock.patch.object(lw, '_line_dir', interleaved):
+            try:
+                self.runner(Popen(Process())).run({'code': 'print(1)'})
+            except CodeRunError:
+                pass   # the run may find its workspace erased under it: refused, never recreated
+        deleter[0].join(10)
+        self.assertTrue(done.is_set())
+        self.assertIsNone(self.lines.current(self.line))
+        self.assertFalse((Path(os.path.realpath(self.root)) / lw.ROOT / self.line).exists())
+        # A later run of the deleted line has no workspace at all.
+        process = Process()
+        self.assertNotIn('workspace', self.runner(Popen(process)).run({'code': 'print(1)'}))
+        self.assertFalse((Path(os.path.realpath(self.root)) / lw.ROOT / self.line).exists())
+
+    def test_a_line_whose_erase_is_pending_gets_no_workspace(self):
+        from personal_agent.owner_forget import workspace_erase_pending
+        with mock.patch.object(lw, 'remove', side_effect=OSError('busy')):
+            OwnerForget(self.store).forget('local-owner', 'line:' + self.line, delete=True)
+        with self.store.db() as db:
+            self.assertTrue(workspace_erase_pending(db, self.line))
+            self.assertFalse(workspace_erase_pending(db, self.other))
+        with mock.patch('personal_agent.entrusted_lines.line_state', return_value='active'):
+            self.assertNotIn('workspace', self.runner(Popen(Process())).run({'code': 'print(1)'}))
 
 
 class SettleRace(_Case):
@@ -1225,6 +1491,24 @@ class RealSandbox(_Case):
         self.assertNotIn('DONE', stdout, stdout)
         self.assertEqual(sorted(path.name for path in planted.iterdir()), ['left.txt'])
         self.assertFalse(os.path.lexists(stray))
+
+    @unittest.skipUnless(sys.platform == 'darwin', 'macOS ACLs')
+    def test_an_acl_set_from_inside_hides_nothing(self):
+        # Review r5 on #1848: code in the sandbox denies everyone listing and reading attributes of a folder it
+        # filled past the cap; the finish still measures it and takes back what the run made.
+        self.addCleanup(drop_acl, Path(os.path.realpath(self.root)))
+        code = ('import os, subprocess\n'
+                'folder = os.path.join(os.environ["STILL_WORKSPACE"], "hidden")\n'
+                'os.mkdir(folder); open(os.path.join(folder, "big.bin"), "wb").write(b"x" * 200000)\n'
+                'done = subprocess.run(["/bin/chmod", "+a", "everyone deny list,search,readattr,delete,delete_child", folder])\n'
+                'print("ACL", done.returncode)\n')
+        with mock.patch.object(lw, 'MAX_BYTES', 100_000), mock.patch.object(lw.Workspace, 'watch', lambda self: None):
+            with self.quiet_output():
+                result = self.real_runner().run({'code': code})
+        self.assertIn('ACL 0', result['stdout'], result)
+        self.assertGreaterEqual(result['workspace']['removed_over_cap'], 1, result)
+        self.assertNotIn('unmeasured', result['workspace'])
+        self.assertFalse((self.files() / 'hidden' / 'big.bin').exists())
 
     def test_extended_attributes_count_to_the_cap(self):
         # Review fix 9 on #1848: a large attribute (or resource fork) is counted, and an overshoot is taken back.

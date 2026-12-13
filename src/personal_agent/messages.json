@@ -263,12 +263,6 @@
   "ja": "この仕事の作業スペースが上限を超えたままです（{used} MB / {cap} MB、項目 {files} / {max_files}）。今回の実行が新しく作ったものだけを削除し、元からあったファイルはサイズのために削除も縮小もしていません。作業スペースは今後減らすことしかできません。オーナーに一度伝え、次の実行で STILL_WORKSPACE の不要なファイルを削除してください。",
   "zh": "此事项的工作区仍超过上限（{used} MB / {cap} MB，条目 {files} / {max_files}）。只删除了本次运行新建的内容；原有文件不会因为大小而被删除或截短。工作区现在只能缩小。请告知主人一次，并在下次运行中删除 STILL_WORKSPACE 中不需要的文件。"
  },
- "code_run.shared_tmp_left": {
-  "ko": "코드 실행 환경의 공용 임시 폴더({path})를 비우지 못해 실행을 시작하지 않았어요. 소유자에게 알려 주세요.",
-  "en": "The run did not start: the sandbox's shared temporary folder ({path}) could not be removed. Tell the owner.",
-  "ja": "サンドボックスの共有一時フォルダ（{path}）を削除できなかったため、実行を開始しませんでした。オーナーに伝えてください。",
-  "zh": "无法删除沙箱的共享临时文件夹（{path}），因此未启动运行。请告知主人。"
- },
  "lines.workspace_run": {
   "ko": "작업 공간: 이 일의 code_run은 os.environ['STILL_WORKSPACE'] 폴더에 파일을 두고 다음 실행에서 다시 읽을 수 있어요(이 일의 실행만 닿아요). 지금 {used} MB / {cap} MB, 항목 {entries}개. 고정한 packages는 작업 공간마다 한 번 설치돼 남아요. 이 안내는 권한을 주지 않아요.",
   "en": "Workspace: code_run in this line keeps files in the folder at os.environ['STILL_WORKSPACE'] for later runs (only this line's runs reach it). Now {used} MB of {cap} MB, {entries} entries. Pinned packages are installed once per workspace and kept. This grants nothing.",

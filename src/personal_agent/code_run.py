@@ -418,24 +418,6 @@ def check_arguments_digest(code, hosts, names, timeout):
 WORKSPACE_MARKERS = ('STILL_WORKSPACE', 'STILL_SEALED_DIR')
 
 
-def clear_shared_tmp(platform=None, path=SHARED_TMP[0]):
-    """Task 4 on #1848: on Linux, sandbox-runtime binds ``/tmp/claude`` writable into every sandbox when it exists.
-
-    It is sandbox-runtime's own temporary root, which Still does not use (each run's own directory is its
-    ``TMPDIR``), so before each run it is removed, never through a link (a link there is removed as the link).
-    A run does not start if it is still there afterwards.  macOS denies it to every run instead (``denyWrite``).
-    """
-    if not (platform or sys.platform).startswith('linux') or not os.path.lexists(path):
-        return
-    from .line_workspace import erase
-    try:
-        erase(path)
-    except OSError:
-        pass
-    if os.path.lexists(path):
-        raise CodeRunError(msg('code_run.shared_tmp_left', path=path), 'code_run_failed')
-
-
 def _library_argument(args, names):
     """#1486: the library module a run proposes for its one named secret set, or None."""
     from .procedures import MAX_SOURCE_BYTES
@@ -862,9 +844,12 @@ class CodeRunner:
             self._hinted.add(unsaved[0])
             result['library_hint'] = LIBRARY_HINT.format(set=unsaved[0], module=module_name(unsaved[0]))
         # #1833 (Codex P2 on #1848): a condition check runs without a workspace, so code that uses one proves no check.
-        uses_workspace = workspace is not None and any(
-            marker in text for text in (code, *(item['source'] for item in libraries.values()))
-            for marker in WORKSPACE_MARKERS)
+        # Review r5 on #1848: decided by what the run did, not only by its text: a workspace that changed while it
+        # went (or whose finish could not measure it) proves no check, however the code spelled the name.
+        uses_workspace = workspace is not None and (
+            not isinstance(workspace_summary, dict) or workspace_summary.get('touched', True) or any(
+                marker in text for text in (code, *(item['source'] for item in libraries.values()))
+                for marker in WORKSPACE_MARKERS))
         if (not rerun and not packages and download is None and not outcome['timed_out']
                 and outcome['exit_status'] == 0 and not self._claims and not self._asked and not uses_workspace
                 and not self.changed_state and all(item.get('row') for item in libraries.values())):
@@ -900,15 +885,20 @@ class CodeRunner:
         if line is None:
             return None
         from .entrusted_lines import line_state
-        try:
-            with self.store.db() as db:
-                state = line_state(db, line)
-        except Exception:
-            return None
-        if state is None:
-            return None
-        from .line_workspace import Workspace
-        return Workspace(self.store, line, clock=self.clock)
+        from .line_workspace import Workspace, line_lock
+        from .owner_forget import workspace_erase_pending
+        # Review r5 on #1848: the line is checked and its workspace made under the line's lock, which a settle holds
+        # while it erases a deleted line, so a run never brings back the files of a line deleted meanwhile.
+        with line_lock(self.store, line):
+            try:
+                with self.store.db() as db:
+                    state = line_state(db, line)
+                    pending = workspace_erase_pending(db, line)
+            except Exception:
+                return None
+            if state is None or pending:
+                return None
+            return Workspace(self.store, line, clock=self.clock)
 
     def _workspace_env(self, workspace, packages, node, runtime, python, roots, requests):
         """``(environment, None)`` with these pins installed in the workspace, or ``(None, failed install outcome)``.
@@ -1677,14 +1667,14 @@ class CodeRunner:
             config['env']['STILL_DOWNLOAD_FILE'] = download_file
         # #1833 (review fix 4 on #1848): sandbox-runtime makes /tmp/claude writable for every sandbox and hands it to
         # the code as TMPDIR, so one run could leave a value there for another.  The run's own directory is its
-        # TMPDIR instead (``CLAUDE_CODE_TMPDIR`` below), and no run may read /tmp/claude; on macOS none may write it
-        # either (Linux binds it only when it exists, and a read-denied directory is an empty mount there).
+        # TMPDIR instead (``CLAUDE_CODE_TMPDIR`` below, an empty folder Still owns), and every run is read-denied
+        # /tmp/claude; on macOS none may write it either.  Review r5 on #1848: Still never removes /tmp/claude
+        # (another tool, Claude Code, keeps its own live files there).  Linux limit, stated in the Secretary Agency
+        # Contract: sandbox-runtime 0.0.79 grants /tmp/claude as its own write path whatever ``CLAUDE_CODE_TMPDIR``
+        # says (only ``TMPDIR`` follows it), and on Linux binds it back writable over the read-deny when it exists.
         config['denyRead'] = [*config['denyRead'], *SHARED_TMP]
         if sys.platform == 'darwin':
             config['denyWrite'] = [*config.get('denyWrite', ()), *SHARED_TMP]
-        # Task 4 on #1848: on Linux it is removed before each run, so there is nothing to bind; a run whose
-        # /tmp/claude could not be removed does not start.
-        clear_shared_tmp()
         if sandbox:
             # #1833: one line's workspace (read-write) and its package environment (read-only); every other
             # line's workspace stays read-denied with their common parent.
