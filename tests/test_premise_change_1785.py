@@ -53,6 +53,35 @@ class PremiseChangeTests(_Case):
         self.assertNotIn(LEAD, self.run_input(unrelated))
         self.assertNotIn(LEAD, self.run_input(never))
 
+    def test_only_the_facts_the_request_matched_are_premises_not_the_padding(self):
+        """#1876: a brief also carries newest-first rows that pad it to its budget; they are no premise."""
+        self.store.save_memory(KEY, '도쿄')
+        self.store.save_memory('profile.coffee', '라떼')
+        self.message_id += 1
+        work = self.store.enqueue('맡아 줘', f'web-{self.message_id}', owner_typed=True)
+        self.store.put_turn_provenance(work, {'owner_information': {
+            'profile_keys': [KEY, 'profile.coffee'], 'profile_matched': [KEY]}})
+        dependent = self.row(work, '여행 준비')
+        padded = self.row(self.work([KEY, 'profile.coffee']), '오래된 기록의 준비')  # a record from before #1876
+        self.store.save_memory('profile.coffee', '아메리카노')
+        self.assertNotIn(LEAD, self.run_input(dependent))
+        self.assertIn(LEAD, self.run_input(padded))
+        self.store.save_memory(KEY, '오사카')
+        self.assertIn(LEAD, self.run_input(dependent))
+
+    def test_the_turn_record_lists_the_matched_profile_rows(self):
+        from personal_agent import information_use
+        items = [{'kind': 'profile', 'matched': True, 'line': f'{KEY}: 도쿄 (saved 2026-12-01)'},
+                 {'kind': 'profile', 'matched': False, 'line': 'profile.coffee: 라떼 (saved 2026-12-13)'},
+                 {'kind': 'record', 'matched': True, 'line': 'diary.2026-12-01: 기록'}]
+        refs = information_use.section_references(f'{KEY}: 도쿄 (saved 2026-12-01)\nprofile.coffee: 라떼 (saved 2026-12-13)',
+                                                  profile_items=items)
+        self.assertEqual(refs['profile_matched'], [KEY])
+        self.assertEqual(refs['profile_keys'], [KEY, 'profile.coffee'])
+        self.assertNotIn('profile_matched', information_use.section_references('profile.coffee: 라떼'))
+        self.assertEqual(information_use.merge_references(refs, {'profile_matched': ['profile.home']})['profile_matched'],
+                         [KEY, 'profile.home'])
+
     def test_an_undo_before_the_run_drops_the_note(self):
         self.store.save_memory(KEY, '도쿄')
         dependent = self.row(self.work([KEY]), '여행 준비')

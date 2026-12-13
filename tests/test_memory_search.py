@@ -29,6 +29,24 @@ class MemorySearchTests(unittest.TestCase):
         self.assertTrue(result['egress_guard_armed'])
         self.assertEqual(self.markers[0]['tool'], 'memory_service.search_memories')
 
+    def test_a_one_or_two_digit_term_matches_that_number_not_every_date(self):
+        """#1876: ``"2"*`` and ``"10"*`` matched the year/month/day tokens of nearly every row.
+
+        A minimum prefix length (Lucene ``prefix_length``, edge-ngram ``min_gram``): a digits-only term of
+        one or two digits is an exact token; longer numbers and words keep the prefix match.
+        """
+        # Every token of this date starts with 1 or 2; none equals 2, 10 or 15.  (unicode61 splits a date into
+        # its parts, so a date whose month is exactly 10 still matches 10: this bounds the prefix noise only.)
+        dated = self.store.save_memory('profile.food.coffee', '2026-11-21 라떼를 마심', owner_id='owner-a', work_id='w1')
+        exact = self.store.save_memory('profile.trading.goal', '하루 목표 수익 2 %, 손절 10 %', owner_id='owner-a', work_id='w2')
+        yearly = self.store.save_memory('profile.trading.capital', '자본 2026년 12월 기준', owner_id='owner-a', work_id='w3')
+
+        found = [row['id'] for row in self.service.search_memories('owner-a', '1년 15%, 하루 2%, 누적 10% 손실')['memories']]
+        self.assertEqual(found, [exact['id']])
+        self.assertNotIn(dated['id'], found)
+        self.assertIn(yearly['id'], [row['id'] for row in self.service.search_memories('owner-a', '2026')['memories']])
+        self.assertIn(exact['id'], [row['id'] for row in self.service.search_memories('owner-a', '하루')['memories']])
+
     def test_search_ignores_superseded_rows_and_falls_back_to_bounded_literal_match(self):
         self.store.save_memory('profile.preference.food', '초밥을 좋아합니다', owner_id='owner-a', work_id='old')
         current = self.store.save_memory('profile.preference.food', '김밥을 좋아합니다', owner_id='owner-a', work_id='new')

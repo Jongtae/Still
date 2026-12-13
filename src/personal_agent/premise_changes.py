@@ -54,9 +54,16 @@ def scope_of(row):
 
 
 def _carried_keys(db, work_id):
+    """The profile keys the Work's brief carried because its request's search matched them (#1876).
+
+    The newest-first fill that pads a brief to its budget is not about the request, so it is no premise. A
+    turn record from before #1876 has no ``profile_matched`` and keeps every carried key.
+    """
     found = db.execute('SELECT record FROM turn_provenance WHERE job_id=?', (work_id,)).fetchone()
     try:
-        keys = (json.loads(found['record']).get('owner_information') or {}).get('profile_keys') or () if found else ()
+        information = (json.loads(found['record']).get('owner_information') or {}) if found else {}
+        keys = information['profile_matched'] if 'profile_matched' in information else information.get('profile_keys')
+        keys = keys or ()
     except (TypeError, ValueError, AttributeError):
         return []
     return [key for key in keys if isinstance(key, str) and key and ' ' not in key and not key.startswith(LESSON_PREFIX)]
