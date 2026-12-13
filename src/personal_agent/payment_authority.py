@@ -14,7 +14,7 @@ from contextlib import nullcontext
 from .messages import WEB_LANGUAGES
 from .quickstart_service import (LOG, ToolError, msg, not_run, owner_language, payment_autonomy_notice, prep)
 
-#: #1832: guards each service's pending reached-cap latches (``flush_cap_trips``).
+#: Guards each service's pending cap latches and measurement notices.
 _CAP_TRIPS_LOCK = threading.Lock()
 
 def cap_notice_id(notification):
@@ -306,6 +306,7 @@ class PaymentAuthority:
         """
         from . import owner_roots
         held,reached,day,lifted,loss_unknown,losses=self._cap_state(root,db)
+        self._note_unadjusted_sources(db, root, losses)
         holding=[code for code in held if code not in lifted]
         refusing=[item for item in reached if item[0] not in lifted]
         # Every reached cap is latched, even while another one already holds: a cumulative breach must not
@@ -488,6 +489,48 @@ class PaymentAuthority:
             return msg('owner_roots.refusal_'+code)
         return msg('payment_autonomy.outside_root',reason=code)
 
+    def _note_unadjusted_sources(self, db, root, losses):
+        """Tell the owner when a configured cap uses value without a flow adjustment."""
+        pending = {}
+        for source, measures in (losses or {}).items():
+            windows = [measures[window] for window in ('day', 'cumulative')
+                       if root.get(f'{window}_loss_limit') is not None]
+            windows.extend(measures.get(f'{window}_pct', measures[window]) for window in ('day', 'cumulative')
+                           if root.get(f'{window}_loss_pct') is not None)
+            if any(measure['flows_unadjusted'] for measure in windows):
+                notice = f"ledger-flows-unadjusted:{hashlib.sha256(source.encode()).hexdigest()}"
+                if not db.execute('SELECT 1 FROM messages WHERE job_id=?', (notice,)).fetchone():
+                    pending[notice] = source
+        if pending:
+            with _CAP_TRIPS_LOCK:
+                self.service.__dict__.setdefault('_unadjusted_sources_pending', {}).update(pending)
+            if not db.in_transaction:
+                self.flush_cap_trips()
+
+    def _flush_unadjusted_sources(self):
+        """Write the transcript and outbox together after the dispatch transaction ends."""
+        service = self.service
+        with _CAP_TRIPS_LOCK:
+            pending = dict(service.__dict__.get('_unadjusted_sources_pending', {}))
+        for notice, source in pending.items():
+            try:
+                with service.store.db() as db:
+                    db.execute('BEGIN IMMEDIATE')
+                    if not db.execute('SELECT 1 FROM messages WHERE job_id=?', (notice,)).fetchone():
+                        now = service.preparations.clock()
+                        text = msg('lines.ledger_flows_unadjusted', source=service._redact_known_secrets(source))
+                        db.execute('INSERT INTO messages(role,content,channel,created,job_id) VALUES (?,?,?,?,?)',
+                                   ('assistant', text, prep.CHANNEL_WEB, now, notice))
+                        for owner, generation, surface in service.preparations_service.budget_notice_destinations():
+                            service.store.telegram.queue_notification(
+                                f'{notice}@{surface}', owner, generation, prep.LEDGER_FLOWS_NOTICE_KIND,
+                                notice, surface, db=db, created=now)
+                with _CAP_TRIPS_LOCK:
+                    service.__dict__['_unadjusted_sources_pending'].pop(notice, None)
+            except Exception as exc:  # noqa: BLE001 - keep the notice queued for the next flush
+                LOG.warning('ledger measurement notice not recorded kind=%s', type(exc).__name__)
+                return
+
     def _note_cap_trip(self, db, trip):
         """Record ``trip`` now when ``db`` holds no write transaction; else keep it for ``flush_cap_trips``.
 
@@ -505,7 +548,8 @@ class PaymentAuthority:
             self.flush_cap_trips()
 
     def flush_cap_trips(self):
-        """Write the pending reached-cap latches; tell the owner once for each newly written one."""
+        """Persist pending measurement notices and reached-cap latches."""
+        self._flush_unadjusted_sources()
         from . import owner_roots
         service=self.service
         lock=_CAP_TRIPS_LOCK

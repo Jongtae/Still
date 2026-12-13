@@ -1160,7 +1160,7 @@ class PreparationsService:
                 return None
             event = json.loads(receipt['detail'])
             return self.self_change_text(event)
-        if kind == prep.SCHEDULED_BUDGET_NOTICE:
+        if kind in (prep.SCHEDULED_BUDGET_NOTICE, prep.LEDGER_FLOWS_NOTICE_KIND):
             with service.store.db() as db:
                 notice = db.execute('SELECT content FROM messages WHERE job_id IN (?,?) ORDER BY id LIMIT 1',
                                     (notification.get('fingerprint'), notification['job_id'])).fetchone()

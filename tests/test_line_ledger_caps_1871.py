@@ -3,8 +3,9 @@ from decimal import Decimal
 
 import pytest
 
-from personal_agent import line_ledger as ll, owner_roots
+from personal_agent import line_ledger as ll, owner_roots, preparations as prep
 from personal_agent.draft_formats import LedgerRead
+from personal_agent.messages import msg
 from test_condition_check_orders_1194 import switch
 from test_condition_checks_972 import HOST, case  # noqa: F401
 from test_continuous_line_1218 import open_line, owner
@@ -45,6 +46,7 @@ def test_deposit_does_not_hide_loss_in_reported_pnl(case):
               {'value': 1100, 'closed': 35, 'unrealized': -105})
     assert gate(case, run(case)) is None
     assert [(row['cap'], row['loss']) for row in trips(case)] == [(owner_roots.LOSS_CAP_DAY, '100')]
+    assert unadjusted_notices(case) == ([], [])
     assert gate(case, owner(case, 'Close the whole position now', 'unwind'), argument='sell all')
 
 
@@ -76,10 +78,56 @@ def test_cumulative_share_adjusts_the_original_delegation_baseline_after_narrowi
     assert [(row['cap'], row['cap_limit']) for row in trips(case)] == [(owner_roots.LOSS_CAP_CUMULATIVE, 180)]
 
 
-def test_unmeasurable_loss_fails_closed_even_with_account_values(case):
+@pytest.mark.parametrize('window,code', [
+    ('day', owner_roots.LOSS_CAP_DAY),
+    ('cumulative', owner_roots.LOSS_CAP_CUMULATIVE),
+])
+def test_balance_only_amount_cap_uses_value_change(case, window, code):
+    line = open_line(case, 'Account')
+    root = delegate(case, line, **{f'{window}_loss_limit': 100})
+    snapshots(case, line, TOTAL, {'value': 1000}, {'value': 950}, {})
+    work = run(case)
+    receipt = gate(case, work)
+    assert receipt and receipt['root'] == root
+    assert trips(case) == []
+    snapshots(case, line, TOTAL, {'value': 900})
+    assert gate(case, work, argument='buy 2') is None
+    assert [(row['cap'], row['loss'], row['cap_limit']) for row in trips(case)] == [(code, '100', 100)]
+
+
+def unadjusted_notices(case):
+    with case.store.db() as db:
+        messages = db.execute("SELECT content FROM messages WHERE job_id LIKE 'ledger-flows-unadjusted:%'").fetchall()
+        queued = db.execute('SELECT * FROM telegram_notifications WHERE kind=?',
+                            (prep.LEDGER_FLOWS_NOTICE_KIND,)).fetchall()
+    return [row['content'] for row in messages], [dict(row) for row in queued]
+
+
+def test_balance_only_share_cap_uses_value_change_and_tells_the_owner_once(case):
+    case.store.put('telegram', {'enabled': True, 'user_id': 42, 'generation': 'fixture'})
+    line = open_line(case, 'Account')
+    delegate(case, line, cumulative_loss_pct=10)
+    snapshots(case, line, TOTAL, {'value': 1000}, {'value': 901})
+    work = run(case)
+    assert gate(case, work)
+    measures = case.service.preparations_service.ledger_service.losses(line)['fixture']
+    assert measures['cumulative']['flows_unadjusted']
+    told, [notice] = unadjusted_notices(case)
+    assert told == [msg('lines.ledger_flows_unadjusted', source='fixture')]
+    assert case.service.preparations_service.status_notice_text(notice) == told[0]
+
+    case.clock[0] = case.preps.owner_day_end(case.clock[0]) + 60
+    snapshots(case, line, TOTAL, {'value': 900})
+    assert gate(case, work, argument='buy 2') is None
+    assert gate(case, work, argument='buy 3') is None
+    assert [(row['cap'], row['cap_limit']) for row in trips(case)] == [(owner_roots.LOSS_CAP_CUMULATIVE, 100)]
+    assert unadjusted_notices(case) == (told, [notice])
+
+
+def test_unmeasurable_loss_fails_closed_without_account_values(case):
     line = open_line(case, 'Account')
     delegate(case, line, day_loss_limit=100)
-    snapshots(case, line, TOTAL, {'value': 1000}, {'value': 950})
+    snapshots(case, line, TOTAL, {}, {})
     assert gate(case, run(case)) is None
     assert [row['cap'] for row in trips(case)] == [owner_roots.LOSS_UNKNOWN]
 
@@ -111,6 +159,7 @@ def test_reported_pnl_and_value_supply_a_share_basis_without_a_flow_counter(case
               {'value': 1400, 'closed': -100, 'unrealized': 0})
     losses = case.service.preparations_service.ledger_service.losses(line)['fixture']['cumulative']
     assert (losses['loss'], losses['basis']) == (Decimal(100), Decimal(1500))
+    assert not losses['flows_unadjusted']
 
 
 def test_owner_words_draft_and_confirm_the_percentage_and_its_current_amount(case, monkeypatch):

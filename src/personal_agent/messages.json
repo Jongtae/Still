@@ -14476,6 +14476,12 @@
   "ja": "帳簿（{source}）の累計: {since} から評価額 {baseline} → {latest}、変化 {change}。",
   "zh": "账本（{source}）累计：自 {since} 起估值 {baseline} → {latest}，变化 {change}。"
  },
+ "lines.ledger_flows_unadjusted": {
+  "ko": "이 계정({source})의 손실 계산에는 입금과 출금에 따른 평가액 변화도 포함돼요. 연결의 필드 매핑에 실현·미실현 손익 또는 외부 자금 흐름을 추가하면 입출금을 제외할 수 있어요.",
+  "en": "Loss calculations for this account ({source}) count changes from deposits and withdrawals until the connection’s field map includes realised and open P&L or external flows.",
+  "ja": "この口座（{source}）の損失計算には、接続のフィールドマッピングに実現・未実現損益または外部資金フローが追加されるまで、入出金による変動も含まれます。",
+  "zh": "在连接的字段映射添加已实现和未实现损益或外部资金流之前，此账户（{source}）的亏损计算会计入存款和取款造成的变动。"
+ },
  "lines.ledger_change_percent": {
   "ko": "조건 시작 이후 평가액 변화: {percent}%.",
   "en": "Change in value since the terms started: {percent}%.",
@@ -14519,10 +14525,10 @@
   "zh": "可接受的最大亏损"
  },
  "lines.ledger_note": {
-  "ko": "장부는 Still이 직접 조회한 서비스 응답을 근거로 삼아요(연결 확인 수준). 변화는 입출금을 제외해서 계산하며, 필요한 값이 없으면 모름으로 표시해요.",
-  "en": "Ledger figures come from the service’s answers to Still’s own reads (connection-check evidence). The change excludes deposits and withdrawals. If the needed figures are missing, it is shown as unknown.",
-  "ja": "帳簿は Still 自身の照会に対するサービスの応答に基づきます（接続確認レベルの根拠）。変化は入出金を除いて計算し、必要な値がなければ不明と表示します。",
-  "zh": "账本数值来自服务对 Still 自行发出的查询的答复（连接检查级别的证据）。变化额扣除了存取款的影响，缺少所需数值时显示为未知。"
+  "ko": "장부는 Still이 직접 조회한 서비스 응답을 근거로 삼아요(연결 확인 수준). 입출금을 확인할 수 있으면 변화 계산에서 제외해요. 변화를 계산할 수 없으면 모름으로 표시해요.",
+  "en": "Ledger figures come from the service’s answers to Still’s own reads (connection-check evidence). The change excludes deposits and withdrawals when the available figures allow it. An unmeasurable change is shown as unknown.",
+  "ja": "帳簿は Still 自身の照会に対するサービスの応答に基づきます（接続確認レベルの根拠）。確認できる入出金は変化の計算から除きます。変化を計算できなければ不明と表示します。",
+  "zh": "账本数值来自服务对 Still 自行发出的查询的答复（连接检查级别的证据）。数值足够时会扣除存取款对变化额的影响，无法计算的变化额显示为未知。"
  },
  "settings_orchestrator.api_order_fields": {
   "ko": "주문 금액 계산: {request} 요청의 본문에서 가격 {price} × 수량 {quantity}. 보내기 전에 Still이 이 값으로 한 건의 금액을 계산해 상시 위임의 금액 상한과 비교하고, 본문이 이 위치와 맞지 않으면 보내지 않아요.",

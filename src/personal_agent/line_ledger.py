@@ -239,7 +239,7 @@ class LineLedger:
     # -- the read MANDATE (#1832) uses -----------------------------------------------------------------------
 
     def losses(self, line_id, cut, *, since=None, share_since=None, now=None, db=None):
-        """Each source's settlement-day and cumulative loss, net of external cash flows.
+        """Each source's settlement-day and cumulative loss, adjusted for external flows when possible.
 
         An explicit ``share_since`` supplies the cumulative share's start when no running terms set it.
         The amount cap keeps its original window. A window with one complete observation starts at zero loss.
@@ -288,7 +288,9 @@ class LineLedger:
         else:
             rows = []
         opening = latest = basis = change = None
-        if rows and all(row['spec_digest'] == rows[0]['spec_digest'] for row in rows):
+        flows_unadjusted = False
+        comparable = rows and all(row['spec_digest'] == rows[0]['spec_digest'] for row in rows)
+        if comparable:
             first, last = rows[0]['figures'], rows[-1]['figures']
             opening = _decimal(first.get(VALUE))
             latest = _decimal(last.get(VALUE))
@@ -303,10 +305,21 @@ class LineLedger:
             if opening is not None:
                 # A share of cumulative capital includes flows; a share of the day's opening does not.
                 basis = opening if day else opening + flow if flow is not None else None
+        # Value-only maps keep the original series, even across an edit of the value path.
+        # A window spanning an adjustment-map change still needs comparable observations.
+        value_only = all(not any(name in row['figures'] for name in names[1:]) for row in rows)
+        if change is None and (comparable or value_only):
+            known = [row for row in rows if _decimal(row['figures'].get(VALUE)) is not None]
+            if known:
+                rows = known
+                opening = basis = _decimal(rows[0]['figures'][VALUE])
+                latest = _decimal(rows[-1]['figures'][VALUE])
+                change = latest - opening
+                flows_unadjusted = True
         return {'since': rows[0]['read_at'] if rows and not day else start,
                 ('opening' if day else 'baseline'): opening, 'latest': latest, 'basis': basis,
                 'change': change, 'loss': max(Decimal(0), -change) if change is not None else None,
-                'unknown': change is None}
+                'unknown': change is None, 'flows_unadjusted': flows_unadjusted}
 
 
 # -- progress against the terms ------------------------------------------------------------------------------
