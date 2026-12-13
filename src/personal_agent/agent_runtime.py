@@ -556,8 +556,8 @@ ENTRUSTED_LINE_ARGUMENTS={
            'draft_terms saves the owner\'s terms for the line as a draft (a run of the line may propose one); it never '
            'applies until the owner confirms that version, by Still\'s button or in their own words, recorded with '
            'confirm_terms. continue_terms records the owner keeping running terms at a review. Terms grant nothing. '
-           'continue_past_cap: only when the owner\'s own message asks to continue a line past its reached loss limit; '
-           'Still judges those words and it covers today only.'),
+           'continue_past_cap: only when the owner\'s own message asks to continue past a reached loss limit of an '
+           'account (line optional); Still judges those words and it covers today only.'),
  'line':'The line id (from list, read or open), for every action but list and open.',
  # #1830: generic; a pace is not authority.
  'pace_model':('For pace, only when the owner asks how the line\'s routine runs should go: the model id they run '

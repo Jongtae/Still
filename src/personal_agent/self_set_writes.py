@@ -192,6 +192,18 @@ def authorize(service, job, binding, connection, operation, target, names=(), *,
     barrier = service.__dict__.get('_native_intake_barriers', {}).get(job['id'])
     awaiting = barrier is not None and barrier.pending()
     browser_press = connection is None and operation in ('browser_click', 'browser_type')
+    authority = getattr(service, 'payment_authority', None)
+    if connection and authority is not None:
+        # #1849 (D11): a standing delegation's reached (or unmeasurable) loss cap pauses every state change sent
+        # through its account, whatever Work sends it (the owner's own typed Work excepted).  One connection names
+        # the account; several leave it unknown, and every capped delegation applies (fail closed).
+        keys = list(connection) if isinstance(connection, (list, tuple)) else [connection]
+        account = str(keys[0]).removeprefix('slot:') if len(keys) == 1 else None
+        with service.store.db() as db:
+            code = authority.account_caps_refusal(job, account, db)
+        authority.flush_cap_trips()
+        if code:
+            raise not_run(ToolError(authority.refusal_text(code), 'payment_autonomy_changed'))
     if awaiting and not browser_press:
         barrier.wait()
     sources = service.store.outside_content_sources(job['id'])

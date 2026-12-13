@@ -1533,30 +1533,6 @@ def preparation_lineage(db, preparation_id):
     return json.loads(deleted['detail']) if deleted else None
 
 
-#: #1849 review: the lines a lineless row was set up from (its source Work's held lines), kept by row id.
-LINE_ATTRIBUTION = 'line_attribution'
-
-
-def record_line_attribution(db, preparation_id, lines, work_id, now):
-    """#1849 review: a lineless row set up by a Work that is not the owner's own typed Work but holds ``lines``.
-
-    The row's actions stay attributed to those lines (their loss caps apply to it, ``attributed_lines``), also once
-    the owner accepts it and after the row is deleted.  Nothing about the row, the line or a root changes.
-    """
-    for line_id in dict.fromkeys(lines):
-        if db.execute('SELECT 1 FROM tool_events WHERE job_id=? AND tool=? AND json_extract(detail,\'$.line_id\')=?',
-                      (preparation_id, LINE_ATTRIBUTION, line_id)).fetchone():
-            continue
-        db.execute('INSERT INTO tool_events(job_id,tool,status,detail,created) VALUES (?,?,?,?,?)',
-                   (preparation_id, LINE_ATTRIBUTION, 'recorded', json.dumps({'line_id': line_id, 'work_id': work_id}), now))
-
-
-def attributed_lines(db, preparation_id):
-    """#1849 review: the lines ``record_line_attribution`` kept for ``preparation_id``, oldest first."""
-    return [row[0] for row in db.execute("SELECT json_extract(detail,'$.line_id') FROM tool_events WHERE job_id=? "
-                                         'AND tool=? ORDER BY id', (preparation_id, LINE_ATTRIBUTION)) if row[0]]
-
-
 def line_works_sql(column, *, include_deleted=False):
     """#938: SQL matching Works (by ``column``, a request key) of any row of one line.
 

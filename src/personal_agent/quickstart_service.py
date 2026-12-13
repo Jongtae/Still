@@ -1084,27 +1084,22 @@ class AgentService:
         from .owner_replay import is_replay
         return prep.preparation_of((job or {}).get('request_key')) is not None or is_replay(job)
 
-    def owner_steer_words(self, job, *, current_run=False):
+    def owner_steer_words(self, job):
         """#968: the owner's own messages already handed to this scheduled run, oldest first, or [].
 
         Each is ``(source_work_id, text)``: a steer (#999) of this run's slot (the run or its
         continuation) that reached its worker, whose message is the owner's authenticated words
         (``owner_words_work``, #744) and is not forgotten.  Such a run is owner-present for its own
         preparation and line from then on (``preparations_service``); it stays a scheduled run for
-        everything else, approvals and payment included.  ``current_run`` (#1849 review): only the steers delivered
-        to ``job`` itself.
+        everything else, approvals and payment included.
         """
         if not self.unattended_work(job):return []
         slot=prep.slot_key(job.get('request_key'))
         lead=slot+prep.CONTINUATION_SEPARATOR
         with self.store.db() as db:
-            if current_run:
-                rows=db.execute('SELECT source_job_id,content FROM work_steers WHERE delivered_at IS NOT NULL AND job_id=? '
-                                'ORDER BY created',(job['id'],)).fetchall()
-            else:
-                rows=db.execute('SELECT s.source_job_id,s.content FROM work_steers s JOIN jobs j ON j.id=s.job_id '
-                                'WHERE s.delivered_at IS NOT NULL AND (j.request_key=? OR substr(j.request_key,1,?)=?) '
-                                'ORDER BY s.created',(slot,len(lead),lead)).fetchall()
+            rows=db.execute('SELECT s.source_job_id,s.content FROM work_steers s JOIN jobs j ON j.id=s.job_id '
+                            'WHERE s.delivered_at IS NOT NULL AND (j.request_key=? OR substr(j.request_key,1,?)=?) '
+                            'ORDER BY s.created',(slot,len(lead),lead)).fetchall()
         words=[]
         for row in rows:
             source=self.store.job(row['source_job_id'])
@@ -1113,10 +1108,10 @@ class AgentService:
                 words.append((source['id'],self._redact_known_secrets(row['content'])))
         return words
 
-    def owner_request_words(self, job, *, current_run=False):
+    def owner_request_words(self, job):
         """#968: the owner's own words that ask for what ``job`` does: its typed message, or the steers it received."""
         if self.owner_typed_work(job):return job['message']
-        return '\n'.join(text for _source,text in self.owner_steer_words(job,current_run=current_run))
+        return '\n'.join(text for _source,text in self.owner_steer_words(job))
 
     def work_reply_delivery(self, job):
         """#898: use the preparation's existing delivery routing facts for judgment.
@@ -5657,6 +5652,11 @@ class AgentService:
             # #1793: the authority an effect acts under, recorded on its claim and checked for a linked compensation.
             def effect_root(self,binding,**kwargs):return service.payment_authority.effect_root(job,binding,**kwargs)
             def flush_cap_trips(self):return service.payment_authority.flush_cap_trips()  # #1832
+            def account_cap_refusal(self,capability,db,request=None):
+                # #1849 (D11): a reached loss cap on the account pauses every state change sent through it.
+                authority=service.payment_authority
+                code=authority.account_caps_refusal(job,capability,db)
+                return authority.refusal_text(code) if code else None
             def payment_autonomy_release(self,authorization):return service._release_payment_autonomy(job,authorization)
             def api_effect_current(self):return not service.work_stopped(job['id'])
             # #709: a login page during this Work asks the owner in-flow.

@@ -773,31 +773,17 @@ def order_amount(candidates, method, host, path, body, query=''):
     candidates = [slot for slot in candidates or () if isinstance(slot, dict)]
     maps = [order for slot in candidates for order in slot.get('order_fields') or ()
             if order.get('method') == method and order.get('host') == host and order.get('path') == path]
+    if maps and (len(maps) != 1 or len(candidates) != 1):
+        return None
+    # #1849: the body is read once, strictly, on both branches (``_order_body``): a repeated key, a key repeated after
+    # case or Unicode folding, or a query key colliding with a body or mapped key gives no amount.
+    body = _order_body(body, query, _mapped_keys(maps[0]) if maps else set())
+    if body is _UNREADABLE:
+        return None
     if not maps:
         return action_amount(body)
-    if len(maps) != 1 or len(candidates) != 1:
-        return None
-    # #1849: the body is read with a repeated key refused at any depth, keys that differ only by case or Unicode
-    # form counted as repeated (``_unique_keys`` folded): Python keeps the last of two, a provider may act on the
-    # first or match keys case-insensitively, so the amount Still checks could differ from the order sent.
-    if isinstance(body, (str, bytes)):
-        try:
-            body = json.loads(body, object_pairs_hook=_unique_folded_keys)
-        except (TypeError, ValueError, RecursionError):
-            return None
-    elif not _folded_unique(body):
-        return None
     if not isinstance(body, dict):
         return None
-    # #1849 review: a provider may read an order field from the query as well as from the body.  A query key that
-    # folds equal to any body key or to the mapped price or quantity key gives no amount, so the amount Still checks
-    # is never one of two values the provider could act on.  A form-encoded body is not JSON and gives None above.
-    if query:
-        if isinstance(query, bytes):
-            query = query.decode('utf-8', 'replace')
-        sent = {_fold(key) for key, _value in parse_qsl(str(query), keep_blank_values=True)}
-        if sent & (_folded_keys(body) | _mapped_keys(maps[0])):
-            return None
 
     def one(path):
         try:
@@ -946,6 +932,39 @@ def _fold(key):
     if not isinstance(key, str):
         return key
     return unicodedata.normalize('NFKC', unicodedata.normalize('NFKC', key).casefold())
+
+
+#: ``_order_body``'s answer for a body (or query) whose amount Still cannot read unambiguously.
+_UNREADABLE = object()
+
+
+def _order_body(body, query, mapped):
+    """#1849: the sent body as the amount is read from it, or ``_UNREADABLE``.
+
+    The body is read with a repeated key refused at any depth, keys that differ only by case or Unicode form counted
+    as repeated (``_unique_folded_keys``): Python keeps the last of two, a provider may act on the first or match keys
+    case-insensitively, so the amount Still checks could differ from the order sent.  A provider may also read an
+    order field from the query: a query key that folds equal to any body key or to a ``mapped`` key, whole or by its
+    first bracket or dot segment (``order[price]``, ``price[]``, ``order.price``), gives no amount either.  A body
+    that is not JSON (form-encoded, say) is returned as it was sent; it carries no amount.
+    """
+    if isinstance(body, (str, bytes)):
+        try:
+            body = json.loads(body, object_pairs_hook=_unique_folded_keys)
+        except (TypeError, ValueError, RecursionError):
+            return _UNREADABLE
+    elif not _folded_unique(body):
+        return _UNREADABLE
+    if query:
+        if isinstance(query, bytes):
+            query = query.decode('utf-8', 'replace')
+        sent = set()
+        for key, _value in parse_qsl(str(query), keep_blank_values=True):
+            sent.add(_fold(key))
+            sent.add(_fold(re.split(r'[\[.]', key, maxsplit=1)[0]))
+        if sent & (_folded_keys(body) | set(mapped)):
+            return _UNREADABLE
+    return body
 
 
 def _unique_folded_keys(pairs):
@@ -1543,6 +1562,16 @@ class ApiRequests:
             # #1274: a line in rehearsal records the change instead of sending it, before any approval is asked.
             if line_rehearsal(db, self.work_id):
                 raise ApiError(msg('lines.rehearsal_not_sent'), EFFECT_REHEARSAL, ran=False)
+            # #1849 (D11): a standing delegation's reached (or unmeasurable) loss cap pauses every state change sent
+            # through its account, mutate and payment alike, whatever Work sends it; the owner's own typed Work
+            # excepted (the hook says).  The account is the one set the request goes through; a request through
+            # several sets has none known, and every capped delegation applies (fail closed).
+            account_caps = getattr(self.approvals, 'account_cap_refusal', None)
+            if callable(account_caps):
+                account = check_request[0] if check_request is not None else slot['name']
+                reason = account_caps(account, db, request=check_request)
+                if reason:
+                    raise ApiError(reason, 'payment_autonomy_changed', ran=False)
             acting = self._effect_root(db, binding, slot, amount)
             link = self._compensation_check(db, compensation, acting, slot) if compensation is not None else None
             if method is None:

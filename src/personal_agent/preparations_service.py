@@ -478,25 +478,6 @@ class PreparationsService:
                 held=self.held_line(job['id'])
                 if held:raise not_run(ToolError(msg('lines.refused_line_unnamed',line=held),'line_unnamed'))
             line_id=self.scheduled_line(line_arg,current,accepted=accepted,planning=planning)
-            # #1849 (D9): work set up from a run or Work that belongs to a line with loss caps (its run, or a Work
-            # that read it) names a line: leaving it out, or 'none', would put the new row outside the caps.  A plan
-            # run's row or a proposal acts under no root of its own until the owner accepts it: it is not refused,
-            # it keeps the lines it was set up from (``prep.record_line_attribution`` below), so once accepted it
-            # runs as that line's work and is capped (#1849 review).  The owner's own typed Work is the owner present:
-            # its reads hold nothing here, so unrelated work and an unwind the owner typed are set up (#1849 review).
-            sources=[] if service.owner_typed_work(job) else self.known_lines(job)
-            held=self.capped_lines(job) if sources else []
-            capped,belongs=held[0] if held else (None,False)
-            if capped and line_id is None and accepted and not planning:
-                raise not_run(ToolError(msg('lines.refused_line_capped_unnamed',line=capped),'line_capped_unnamed'))
-            if capped and belongs and line_id not in (None,capped) and not self.steer_asked(
-                    job,f'set up this new work under the entrusted line {line_id!r} instead of the line {capped!r} that '
-                        'this run belongs to, which has loss limits; the new work leaves that line and its limits: '+summary,
-                    current_run=True):
-                # #1849 review: a run of a capped line's row (or a steered run of it) keeps its new work on that
-                # line; only the owner's own words delivered to this run move it to another line, never a steer an
-                # earlier run of the slot received.
-                raise not_run(ToolError(msg('lines.refused_line_capped_other',line=capped),'line_capped_other'))
             keep_today=False
             standing_end=None
             # #1704: the owner root the new row points at; by default an owner-accepted row gets its own.
@@ -646,11 +627,6 @@ class PreparationsService:
                                                  standing_end=standing_end,root_id=root,
                                                  # #1710: a later owner-typed Work about the same command revises its rows.
                                                  reconcile=bool(service.owner_typed_work(job) and not planning and not alongside))
-                    if sources and not row.get('line_id'):
-                        # #1849 review: a lineless row stays attributed to the lines its source Work belongs to or
-                        # holds; their loss caps apply to its actions (``PaymentAuthority.line_caps_refusal``).
-                        with (service.store.db() if db is None else nullcontext(db)) as kept:
-                            prep.record_line_attribution(kept,row['id'],[line for line,_belongs in sources],job['id'],now)
                     # #574: another Work's identical proposal is this one; the owner's own Work accepts it.
                     already=bool(row.get('already_proposed'))
                     # #1796: what this work rests on, as the owner's AI declared it; replaces the carried keys.
@@ -3803,14 +3779,10 @@ class PreparationsService:
         if brief is None or brief['state']!=el.STATE_ACTIVE:return None
         return row
 
-    def steer_asked(self, job, change, standing='', *, current_run=False):
-        """#968: does the owner's steer into ``job`` ask for exactly ``change``?  Judged over those words only.
-
-        ``current_run`` (#1849 review): only the steers delivered to ``job`` itself count, not those an earlier
-        Work of the same slot received.
-        """
+    def steer_asked(self, job, change, standing=''):
+        """#968: does the owner's steer into ``job`` ask for exactly ``change``?  Judged over those words only."""
         service=self.service
-        words=service.owner_request_words(job,current_run=current_run)
+        words=service.owner_request_words(job)
         if not words:return False
         judged=service.decision_judge.explicit_line_change_request(words,change,standing or msg('lines.no_rules'),
                                                                    service.preparation_conversation(job),work_id=job['id'])
@@ -3846,22 +3818,30 @@ class PreparationsService:
     CAP_NAMES={'loss_cap_day':'the day loss limit','loss_cap_cumulative':'the cumulative loss limit',
                'loss_unknown':'the loss limit whose loss cannot be measured now'}
 
-    def continue_past_cap(self, job, line_id):
-        """#1849 (D9, C17): the owner's own typed words continue ``line_id`` past its reached loss caps, today only.
+    def continue_past_cap(self, job, line_id=None):
+        """#1849 (D11, C17): the owner's own typed words continue past reached loss caps of standing delegations, today only.
 
-        Still writes the whole proposed change (the line, the caps that refuse it now, today's settlement day) and
-        the existing explicit line-change judgment reads it against the owner's own message, as terms are confirmed
-        (#1838); the AI names only the line.  A yes records the continue (``PaymentAuthority.continue_line``) for
-        exactly those caps and that day; no or unavailable refuses.  The command root, the line, the delegation and
-        its caps stay as they are, and a later settlement day is capped again.
+        Still writes the whole proposed change (each delegation whose cap refuses now, its account, the cap and its
+        limit, today's settlement day) and the existing explicit line-change judgment reads it against the owner's own
+        message, as terms are confirmed (#1838).  The AI names at most the line whose ledger measures the caps, which
+        only narrows the delegations shown.  A yes records the continue (``PaymentAuthority.continue_caps``): each row
+        lifts exactly one delegation's one cap for its settlement day; no or unavailable refuses.  The delegations,
+        their caps, every root and line stay as they are, and a later settlement day is capped again.
         """
         from . import owner_roots
         service=self.service
-        brief=service.lines.current(line_id) if isinstance(line_id,str) and line_id else None
-        if brief is None:raise el.LineRefusal('line_not_found')
+        brief=None
+        if line_id:
+            brief=service.lines.current(line_id) if isinstance(line_id,str) else None
+            if brief is None:raise el.LineRefusal('line_not_found')
         authority=service.payment_authority
         with service.store.db() as db:
-            caps,day=authority.line_cap_hold(line_id,db)
+            caps,day=authority.cap_hold(db,line_id=line_id or None)
+            named=[]
+            for delegation,code,limit in caps:
+                account,name=authority.cap_names(delegation,db)
+                named.append(f"{self.CAP_NAMES[code]}"+(f' of {limit:g}' if isinstance(limit,(int,float)) else '')
+                             +f" of the standing delegation {name!r} on the account {account!r}")
         if not caps:raise el.LineRefusal('cap_not_reached')
         # #1849: without a measurable settlement day there is no "today" to continue for.
         if day is None or day=='day:unknown':raise el.LineRefusal('cap_unmeasured')
@@ -3870,26 +3850,26 @@ class PreparationsService:
         created=job.get('created')
         if not isinstance(created,(int,float)) or created<float(day.split(':',1)[1]):
             raise el.LineRefusal('cap_day_passed')
-        # #1850: each cap is named with its own limit; the continue covers exactly those delegations' caps.
-        named=', '.join(self.CAP_NAMES[code]+(f' of {limit:g}' if isinstance(limit,(int,float)) else '')
-                        for _root,code,limit in caps)
-        change=(f"continue the entrusted line {el.line_name(brief)!r} past {named} the owner set for it, for today's "
-                'settlement day only: new orders and changes of this line may be sent again today. The limits, the '
-                'line and the delegation stay unchanged, and the limits apply again from the next settlement day.')
+        change=(f"continue past {'; '.join(named)}, for today's settlement day only: new orders and changes through "
+                'those accounts may be sent again today. The limits and the delegations stay unchanged, and the limits '
+                'apply again from the next settlement day.')
         words=service.owner_request_words(job)
         verdict=(service.decision_judge.explicit_line_change_request(
-            words,change,self.line_owner_rules(brief),service.preparation_conversation(job),work_id=job['id'])
+            words,change,self.line_owner_rules(brief) if brief else msg('lines.no_rules'),
+            service.preparation_conversation(job),work_id=job['id'])
             if words else None)
         if verdict is None or verdict.outcome!=JUDGMENT_YES:raise el.LineRefusal('cap_owner_only')
-        continued=authority.continue_line(line_id,via=owner_roots.VIA_TYPED,source=job['id'],
-                                          caps=[(root,code) for root,code,_limit in caps],notice_window=day,
-                                          notice_at=created)
+        continued=authority.continue_caps([(delegation['id'],code) for delegation,code,_limit in caps],
+                                          via=owner_roots.VIA_TYPED,source=job['id'],notice_at=created)
         if not continued:raise el.LineRefusal('cap_not_reached')
-        continued=list(dict.fromkeys(code for _root,code in continued))
-        name=service._redact_known_secrets(el.line_name(brief))
-        return {'line_id':line_id,'continued':continued,
-                'next_step':msg('owner_roots.cap_continued',line=name,
-                                caps=', '.join(msg('owner_roots.cap_which_'+code) for code in continued))}
+        lines=[]
+        with service.store.db() as db:
+            for root_id in dict.fromkeys(root for root,_code in continued):
+                account,name=authority.cap_names(owner_roots.get(db,root_id),db)
+                codes=[code for root,code in continued if root==root_id]
+                lines.append(msg('owner_roots.cap_continued',account=account,delegation=name,
+                                 caps=', '.join(msg('owner_roots.cap_which_'+code) for code in codes)))
+        return {'continued':[{'delegation':root,'cap':code} for root,code in continued],'next_step':' '.join(lines)}
 
     def line_handler(self, job):
         """The ``entrusted_line`` handler bound to one Work (#798).
@@ -3939,8 +3919,8 @@ class PreparationsService:
                     if not service.owner_typed_work(job):raise refused('unattended_run')
                     return self._line_pace(job,args)
                 if action=='continue_past_cap':
-                    # #1849 (D9, C17): only the owner's own typed message continues a line past its reached loss cap;
-                    # no run, continuation, replay or the AI on its own does.
+                    # #1849 (D11, C17): only the owner's own typed message continues past a delegation's reached loss
+                    # cap; no run, continuation, replay or the AI on its own does.
                     if not service.owner_typed_work(job):raise el.LineRefusal('cap_owner_only')
                     return self.continue_past_cap(job,args.get('line'))
                 # #1838: terms are drafted by the owner's AI or the line's own run, confirmed only by the owner.
@@ -4483,13 +4463,10 @@ class PreparationsService:
         return el.brief_text(brief,day=day,day_rules=day_rules,
                              past_day_rules=service.lines.past_day_rules(brief['line_id'],day))
 
-    #: #1849: how a line read handed to a judgment as input is marked (it never attributes the Work to the line).
-    JUDGMENT_INPUT='judgment'
-
     def record_line_judgment_reads(self, work_id, text):
         """Record only briefs retained in the bounded block, after its call went out."""
         for brief in json.loads(text or '{}').get('lines',[]):
-            self._record_line_read(work_id,brief,once=True,judgment=True)
+            self._record_line_read(work_id,brief,once=True)
 
     def record_plan_line_reads(self, work_id, rows, request):
         """A prepared history is not a read until a worker receives that exact block."""
@@ -4501,7 +4478,7 @@ class PreparationsService:
         except Exception as exc:  # noqa: BLE001 - the audit record must not fail or mask the run's own outcome
             LOG.warning('line read record failed work=%s kind=%s',work_id,type(exc).__name__)
 
-    def _record_line_read(self, work_id, brief, *, once=False, held=False, judgment=False):
+    def _record_line_read(self, work_id, brief, *, once=False, held=False):
         with self.service.store.db() as db:
             db.execute('BEGIN IMMEDIATE')
             self.service.store.require_read_checkpoint_writer(db)
@@ -4511,61 +4488,8 @@ class PreparationsService:
                     (work_id,el.READ_EVENT,brief['line_id'])).fetchone():return
             db.execute('INSERT INTO tool_events(job_id,tool,status,detail,created) VALUES (?,?,?,?,?)',
                        # #802: as Evidence, so the information-use audit lists the line the run was given.
-                       (work_id,el.READ_EVENT,'succeeded',json.dumps({'evidence':{'line_id':brief['line_id'],'version':brief['version'],**({'held':True} if held else {})},
-                                                                   # #1849: a judgment's input, not a read by a Work that acts.
-                                                                   **({'input':self.JUDGMENT_INPUT} if judgment else {})}),
+                       (work_id,el.READ_EVENT,'succeeded',json.dumps({'evidence':{'line_id':brief['line_id'],'version':brief['version'],**({'held':True} if held else {})}}),
                         self.service.preparations.clock()))
-
-    def capped_line_of(self, job):
-        """#1849: a line with loss caps that ``job`` belongs to or holds, or None (``capped_line_source``)."""
-        return self.capped_line_source(job)[0]
-
-    def capped_line_source(self, job, *, db=None):
-        """#1849: ``(line, belongs)``: a line with loss caps that ``job`` belongs to or holds, or ``(None, False)``."""
-        found=self.capped_lines(job,db=db)
-        return found[0] if found else (None,False)
-
-    def capped_lines(self, job, *, db=None):
-        """#1849: ``[(line, belongs)]``: each line with loss caps that ``job`` belongs to or holds (``known_lines``).
-
-        A line has caps while a standing delegation naming it carries one.
-        """
-        from . import owner_roots
-        service=self.service
-        with (service.store.db() if db is None else nullcontext(db)) as db:
-            now=service.preparations.clock()
-            return [(line_id,belongs) for line_id,belongs in self.known_lines(job,db=db)
-                    if owner_roots.line_delegations(db,now,line_id)]
-
-    def known_lines(self, job, *, db=None):
-        """#1849: ``[(line, belongs)]``: every line ``job`` belongs to or holds, in that order.
-
-        A run (or continuation) of a row of a line belongs to it (``belongs`` True): the row's recorded lineage, and
-        the lines a lineless row was set up from (``prep.attributed_lines``, #1849 review: a proposal a capped line's
-        run made stays that line's work once accepted).  A Work that can act on a line it knows holds it: every line
-        this Work has a read recorded for (``READ_EVENT``), whether the model read it itself, was handed its brief or
-        a revision, not only the newest one (#1849 review).  A line's history given to a judgment as input
-        (``JUDGMENT_INPUT``: the daily plan, the look back) is not such a read: that call cannot act on the line.
-        """
-        service=self.service
-        found={}
-        preparation_id=prep.preparation_of(job.get('request_key'))
-        with (service.store.db() if db is None else nullcontext(db)) as db:
-            if preparation_id:
-                lineage=prep.preparation_lineage(db,preparation_id)
-                if lineage and lineage['line_id']:found[lineage['line_id']]=True
-                for line_id in prep.attributed_lines(db,preparation_id):found.setdefault(line_id,True)
-            for row in db.execute('SELECT detail FROM tool_events WHERE job_id=? AND tool=? ORDER BY id',
-                                  (job['id'],el.READ_EVENT)):
-                try:detail=json.loads(row['detail'])
-                except (TypeError,ValueError):continue
-                if not isinstance(detail,dict):continue
-                # A read recorded before #802 kept its fields at the top level.
-                if detail.get('input')==self.JUDGMENT_INPUT:continue
-                read=detail.get('evidence') if isinstance(detail.get('evidence'),dict) else detail
-                line_id=read.get('line_id')
-                if isinstance(line_id,str) and line_id:found.setdefault(line_id,False)
-        return list(found.items())
 
     def held_line(self, work_id):
         """#1169: the active line this Work itself read through ``entrusted_line``, or None.
