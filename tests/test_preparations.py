@@ -132,7 +132,7 @@ class _Case(unittest.TestCase):
     def due_iso(self, seconds):
         return datetime.fromtimestamp(self.now + seconds, SEOUL).isoformat(timespec='seconds')
 
-    def receive(self, text, owner_typed=True):
+    def receive(self, text, owner_typed=True, **metadata):
         """The owner's Telegram message, run through the ordinary worker.
 
         ``owner_typed`` False stands for a Work the owner did not type (#717: a replayed or continued
@@ -142,7 +142,7 @@ class _Case(unittest.TestCase):
         self.message_id += 1
         self.service.ingest_update({'update_id': self.update_id, 'message': {
             'message_id': self.message_id, 'from': {'id': CHAT}, 'chat': {'id': CHAT, 'type': 'private'},
-            'text': text, 'date': int(self.now)}}, GENERATION)
+            'text': text, 'date': int(self.now), **metadata}}, GENERATION)
         job_id = self.store.jobs()[0]['id']
         if not owner_typed:
             with self.store.db() as db:

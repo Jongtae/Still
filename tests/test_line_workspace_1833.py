@@ -2433,6 +2433,41 @@ class InTheService(_LineCase):
         read = self.line_call('그 일 어떻게 되고 있어?', action='read', line=line_id)
         self.assertEqual(set(read['workspace']), {'bytes', 'entries', 'cap_bytes', 'cap_entries'})
 
+    def test_the_opening_work_can_prepare_files_for_the_lines_later_runs(self):
+        brief, work = self.open_line()
+        line = brief['line_id']
+        [row] = self.work_rows(line)
+        self.now += 1
+        other, other_work = self.open_line(schedule=False, words='Please take on another piece of work.')
+
+        def run_in(work_id, act):
+            process = Process(act=act)
+            result = CodeRunner(self.store, work_id, popen=Popen(process), node='/usr/bin/node',
+                                install=lambda store, node: store.root).run({'code': 'print(1)'})
+            return process.config, result
+
+        config, result = run_in(work, lambda config: Path(workspace_of(config), 'plan.txt').write_text('setup'))
+        self.assertEqual(result['workspace']['line'], line)
+        self.assertNotIn(lw.Workspace(self.store, other['line_id']).files, config['allowWrite'])
+        self.assertIsNone(CodeRunner(self.store, work)._line_of_work())  # setup grants no ledger lineage
+
+        self.run_line(row)
+        [scheduled] = self.runs(row['id'])
+        seen = []
+        run_in(scheduled['id'], lambda config: seen.append(Path(workspace_of(config), 'plan.txt').read_text()))
+        self.assertEqual(seen, ['setup'])
+
+        self.assertEqual(run_in(other_work, lambda config: None)[1]['workspace']['line'], other['line_id'])
+        unrelated = self.store.enqueue('Read the line', 'unrelated-owner-work', owner_typed=True)
+        config, result = run_in(unrelated, lambda config: None)
+        self.assertNotIn('STILL_WORKSPACE', config['env'])
+        self.assertNotIn('workspace', result)
+
+        self.service.lines.open(work, task='Another line', report_promise='Report once.')
+        config, result = run_in(work, lambda config: None)
+        self.assertNotIn('STILL_WORKSPACE', config['env'])
+        self.assertNotIn('workspace', result)
+
     def test_startup_and_the_sweep_finish_erasing_deleted_lines(self):
         # Review fix 6 on #1848: ``start`` runs ``purge_forgotten`` before any Work, and the 30-second sweep runs it too.
         brief, _work = self.open_line()

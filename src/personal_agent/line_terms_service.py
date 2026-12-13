@@ -22,6 +22,7 @@ from .agent_runtime import ToolError, not_run
 from .conversation_handoff import JUDGMENT_YES
 from .messages import msg
 from .quickstart_service import LOG
+from .quickstart_store import owner_words_work
 
 ACTIONS = ('draft_terms', 'confirm_terms', 'continue_terms')
 #: Refusal codes of the terms format, each about one argument.
@@ -72,7 +73,7 @@ class TermsService:
         try:
             if action == 'draft_terms':
                 return self.draft(job, brief, args)
-            if not service.owner_typed_work(job):
+            if not (owner_words_work(job) and service.owner_typed_work(job)):
                 # C17: only the owner confirms or answers; a run, a continuation or the AI on its own may propose.
                 raise el.LineRefusal('terms_owner_only')
             if action == 'confirm_terms':
@@ -141,12 +142,29 @@ class TermsService:
             terms = self.terms.version(brief['line_id'], version, db)
         if terms is None:
             raise el.LineRefusal('terms_not_found')
-        if not self.judged(job, brief, self.change_text(brief, terms)):
+        if not self.offer_precedes_message(job, terms) or not self.judged(job, brief, self.change_text(brief, terms)):
             raise el.LineRefusal('terms_owner_only')
         confirmed, changed = self.confirm(brief['line_id'], version, terms['digest'], by=lt.BY_WORDS, job=job)
         return {'line_id': brief['line_id'], 'terms': lt.public_terms(confirmed), 'terms_state': self.status(brief['line_id'])['state'],
                 'changed': changed, 'next_step': msg('lines.terms_confirmed_next', version=confirmed['version'],
                                                      days=confirmed['review_every_days'])}
+
+    def offer_precedes_message(self, job, terms):
+        service = self.service
+        kind = f"{el.NOTICE_TERMS}{terms['line_id']}:{terms['version']}"
+        notice = service.store.notification_of(terms['written_in'], kind)
+        surface = service.surface_of(job)
+        if not (notice and notice['state'] == 'sent' and notice.get('sent_at') and surface
+                and notice['surface'] == surface.name and notice['chat_id'] == job.get('chat_id')
+                and notice['generation'] == surface.owner_generation()
+                and notice['fingerprint'] == f"{terms['line_id']}:{terms['version']}:{terms['digest']}"):
+            return False
+        spoke = job.get('source_at')
+        if spoke is None and surface.name == 'terminal':
+            spoke = job['created']
+        # A remote clock can be ahead of the host. Ingestion is an upper bound
+        # on when the owner could have written a message already queued here.
+        return spoke is not None and notice['sent_at'] < min(spoke, job['created'])
 
     def continue_by_words(self, job, brief):
         line_id = brief['line_id']

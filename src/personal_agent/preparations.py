@@ -750,9 +750,9 @@ def local_text(ts, timezone_name, home_zone=None):
     return local.strftime('%Y-%m-%d %H:%M') + (f' ({weekday})' if home else f" ({weekday}, {timezone_name or 'UTC'})")
 
 
-def iso(ts, timezone_name=None):
+def iso(ts, timezone_name=None, *, timespec='minutes'):
     tz = zone(timezone_name) or dt_timezone.utc
-    return datetime.fromtimestamp(ts, tz).isoformat(timespec='minutes')
+    return datetime.fromtimestamp(ts, tz).isoformat(timespec=timespec)
 
 
 def parse_due(due, timezone_name, default_timezone, now):

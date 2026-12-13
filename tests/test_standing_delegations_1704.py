@@ -205,6 +205,13 @@ def test_the_owner_creates_a_delegation_by_exactly_confirming_a_settings_draft(c
     assert (item['capabilities'], item['amount_limit']) == (['broker-a'], 100)
 
 
+def test_invalid_delegation_scope_says_how_to_send_the_caps(case):
+    with pytest.raises(SettingsError, match='standing_loss_line') as refused:
+        _draft(case, 'add', {'effects': ['api_request'], 'ends_at': case.clock[0] + 3600, 'day_loss_pct': 2})
+    assert 'line_id' in str(refused.value)
+    assert 'day_loss_pct' in str(refused.value)
+
+
 def test_a_draft_made_stale_by_a_change_since_is_not_applied(case):
     c = case
     root = delegate(c, capabilities=['broker-a'], amount_limit=100)
@@ -614,7 +621,7 @@ class OwnerOnlyDrafts(_Delegating, _Case):
                                                 owner_typed=True, owner_words=True))
         with self.assertRaises(SettingsError) as refused:
             self.propose(job, JUDGMENT_NO)
-        self.assertIn(msg_text('owner_roots.standing_owner_only'), str(refused.exception))
+        self.assertIn(msg_text('owner_roots.standing_scope_not_requested'), str(refused.exception))
         self.assertEqual(self.settings._drafts(), {})
         result, judge = self.propose(job, JUDGMENT_YES)
         judge.assert_called_once()

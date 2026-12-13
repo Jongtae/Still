@@ -410,6 +410,20 @@ class ConversationConfirmation(_Case):
         edited = [body for method, body in self.telegram if method == 'editMessageText'][-1]
         self.assertEqual(edited['text'], '이미 적용했어요.', 'the message shows what became of it')
 
+    def test_expired_telegram_apply_refuses_a_changed_draft_set(self):
+        self.change_turn()
+        work = self.receive('현재 맥락 켜 줘')
+        self.service.deliver_one()
+        self.assertTrue(self.service.deliver_notification())
+        notice = self.notification(work)
+        self.clock[0] += self.settings.TTL_SECONDS + 1
+        job = self.store.job(work)
+        newer = self.settings.propose(self.service.settings_owner(job), job['channel'],
+                                      'current_context', 'timezone', 'Asia/Tokyo', work_id=work)
+        self.tap(f"p7s:{notice['id']}:confirm", notice['message_id'])
+        self.assertEqual(self.applies, [])
+        self.assertEqual([row['id'] for row in self.settings.pending_for_work(work)], [newer['draft_id']])
+
     def test_a_timed_out_tap_does_not_apply_when_the_setting_moved_since(self):
         draft = self.settings.propose('owner', 'http', 'current_context', 'timezone', 'Asia/Seoul')
         self.service.set_current_context({'timezone': 'Europe/Paris'})   # another control moved it after the message
@@ -970,8 +984,9 @@ class TypedConfirmation(ReviewRemediation):
 
     def test_the_web_button_after_the_time_ran_out_applies_the_shown_change(self):
         work, draft = self.web_draft()
+        digest = self.service.task_progress(work)['selected']['settings_drafts_digest']
         self.clock[0] += self.settings.TTL_SECONDS + 1
-        result = self.service.work_settings_draft(work, {'action': 'confirm'})
+        result = self.service.work_settings_draft(work, {'action': 'confirm', 'digest': digest})
         self.assertEqual(self.applies, [{'enabled': True}])
         self.assertNotIn('만료', result['response'])
         self.assertEqual(self.store.config('settings_change_drafts')[draft['id']]['state'], 'renewed')
@@ -1005,11 +1020,13 @@ class TypedConfirmation(ReviewRemediation):
                 return json.load(response)
         try:
             request('/api/login', {'password': 'long-password-test'})
-            [shown] = request('/api/tasks/' + work)['selected']['settings_drafts']
+            task = request('/api/tasks/' + work)['selected']
+            [shown] = task['settings_drafts']
             self.assertEqual(shown['id'], draft['id'])
             self.assertNotIn('digest', shown)
             self.assertIn('현재 맥락 사용', shown['effect'])
-            applied = request('/api/tasks/' + work + '/settings-draft', {'action': 'confirm'})
+            applied = request('/api/tasks/' + work + '/settings-draft',
+                              {'action': 'confirm', 'digest': task['settings_drafts_digest']})
             self.assertEqual(applied['state'], 'applied')
             self.assertEqual(request('/api/tasks/' + work)['selected']['settings_drafts'], [])
         finally:
@@ -1033,7 +1050,8 @@ class TypedConfirmation(ReviewRemediation):
 
     def test_review_p2_the_web_receipt_outlives_the_buttons(self):
         work, draft = self.web_draft()
-        result = self.service.work_settings_draft(work, {'action': 'confirm'})
+        digest = self.service.task_progress(work)['selected']['settings_drafts_digest']
+        result = self.service.work_settings_draft(work, {'action': 'confirm', 'digest': digest})
         self.assertEqual(self.service.task_progress(work)['selected']['settings_drafts'], [])
         self.assertIn(result['response'], self.store.job(work)['response'])
         self.assertIn('바꿨어요', self.store.job(work)['response'])

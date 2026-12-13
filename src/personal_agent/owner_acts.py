@@ -129,7 +129,10 @@ class OwnerActs:
             notice = service.store.notification_of(work_id, 'settings_change_proposed') if conversation_of else None
             bound = (notice and notice.get('surface', 'telegram') == conversation_of[0].name
                      and notice['chat_id'] == conversation_of[1] and notice['generation'] == conversation_of[2])
-            shown_at = min(float(draft.get('created_at') or 0) for draft in rows)
+            digest = settings.drafts_digest(rows)
+            if bound and notice['state'] == 'sent' and notice.get('fingerprint') != digest:
+                continue
+            shown_at = max(float(draft.get('created_at') or 0) for draft in rows)
             # #719: a conversation's settings confirmation is shown when its send completes.
             if bound:
                 if notice.get('sent_at') is not None:
@@ -139,7 +142,7 @@ class OwnerActs:
             items.append({'kind': KIND_SETTINGS, 'shown_text': settings.confirmation_text(rows),
                           'shown_at': shown_at,
                           'expires_at': deadline, 'message_id': notice.get('message_id') if bound else None,
-                          'ref': {'owner': owner, 'channel': channel, 'rows': rows,
+                          'ref': {'owner': owner, 'channel': channel, 'rows': rows, 'digest': digest,
                                   'work_id': work_id if any(draft.get('work_id') for draft in rows) else None}})
         if conversation_of:
             items.extend(self._notification_items(*conversation_of, now, target=target))
@@ -373,7 +376,8 @@ class OwnerActs:
         """
         job = self._act_job(surface, chat, generation)
         item = next((item for item in self.open_items(job, target=message_id)
-                     if all(item['ref'].get(key) == value for key, value in ref.items())), None)
+                     if (item['kind'] != KIND_SETTINGS or ref.get('digest') == item['ref']['digest'])
+                     and all(item['ref'].get(key) == value for key, value in ref.items())), None)
         if item is None:
             return None
         self._settle_and_tell(surface, chat, generation, job, {'item': item, 'approve': approve, 'rest': ''}, by='button')

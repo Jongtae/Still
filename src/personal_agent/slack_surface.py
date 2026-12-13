@@ -45,7 +45,7 @@ import secrets
 import threading
 import time
 
-from .conversation_surface import PRESENCE_REACT, SurfaceCapabilities
+from .conversation_surface import contains_quote_entities, PRESENCE_REACT, SurfaceCapabilities
 from .direct_message_surface import (EMOJI_NAMES, DirectMessageSurface, steer_if_owner_typed,
                                      heartbeat_outbound_process)
 from .messages import msg
@@ -621,6 +621,7 @@ class SlackSurface(DirectMessageSurface):
             # A message is taken once by its request key, written with its Work in one transaction (#316 review):
             # no separate marker that could outlive a failed ingestion.
             work_id = self._ingest_owner_message(message_id(ts), text, reply_to, owner, generation, spoke=spoke,
+                                                 quoted=contains_quote_entities(event.get('blocks')),
                                                  turn_data={'thread_ts': thread if isinstance(thread, str) and thread else None})
             if work_id and self.service.is_natural_language(text):
                 steer_if_owner_typed(self.service, work_id, text)
@@ -694,7 +695,8 @@ class SlackSurface(DirectMessageSurface):
                      and self.owner_generation() == generation and self.usable())
             kind = None
             if exact:
-                ref = ({'work_id': notification['job_id']} if notification['kind'] == 'settings_change_proposed'
+                ref = ({'work_id': notification['job_id'], 'digest': notification['fingerprint']}
+                       if notification['kind'] == 'settings_change_proposed'
                        else {'notification_id': nid})
                 kind = service.owner_acts.answer_exact(self, owner, generation, pressed, ref, approve)
         if exact and kind is None:
