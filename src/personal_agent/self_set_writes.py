@@ -100,10 +100,16 @@ def recheck(service, job, ticket, *, db=None):
     if db is None:
         try:
             with service.store.db() as db:
+                # #1849: the cap is judged in the dispatch's own write transaction, after every recorded ledger read.
+                db.execute('BEGIN IMMEDIATE')
                 return recheck(service, job, ticket, db=db)
         except ToolError:
             release(service, job, ticket)
             raise
+        finally:
+            flush = getattr(getattr(service, 'payment_authority', None), 'flush_cap_trips', None)
+            if callable(flush):
+                flush()
     row = db.execute('SELECT status,detail FROM tool_events WHERE id=? AND job_id=? AND tool=?',
                      (ticket['event'], job['id'], ACTION)).fetchone()
     current = bool(row and row['status'] == 'dispatching' and json.loads(row['detail']).get('digest') == ticket['digest'])
@@ -118,6 +124,7 @@ def recheck(service, job, ticket, *, db=None):
         current = db.execute('SELECT count(*) FROM work_steers WHERE job_id=?', (job['id'],)).fetchone()[0] == ticket.get('owner_steers')
     if not current or service.work_stopped(job['id']):
         raise not_run(ToolError(msg('write_allowances.changed'), 'allowance_changed'))
+    cap_recheck(service, job, ticket, db)
 
 
 def _effect_replayed(db, work_id, digest):
@@ -177,26 +184,133 @@ def _plain_or_json(value):
     return json.dumps(value, ensure_ascii=False, sort_keys=True)
 
 
+def cap_account(connection, target, browser_press):
+    """#1849 (D11): the account a state change goes through, as a delegation's loss caps name it, or None (unknown).
+
+    One connection names it (a secret set without its ``slot:`` prefix); several leave it unknown.  A browser press
+    goes through its page's site origin.
+    """
+    if browser_press:
+        from .browser_session import site_origin
+        return site_origin(target)
+    keys = list(connection) if isinstance(connection, (list, tuple)) else [connection] if connection else []
+    return str(keys[0]).removeprefix('slot:') if len(keys) == 1 else None
+
+
+def cap_accounts(connection, target, browser_press, operation='', values=None, form_method=''):
+    """#1849: every account a state change goes through (``cap_account``), the first its own.
+
+    A browser press goes through its page's site origin and, when the pressed or typed-in element is in a form (or
+    the step is a held form submit), through that form's action origin (``values['action']``): a form on one site can
+    post to another, and the press is held when either account is.  A GET form submit is a navigation (coordinator
+    decision 2026-12-13, as a link follow or an open): its action origin is read, not changed, and is not added.
+    """
+    accounts = [cap_account(connection, target, browser_press)]
+    method = str((values or {}).get('method') or form_method or '').lower() if isinstance(values, dict) else ''
+    if browser_press and isinstance(values, dict) and values.get('action') and method != 'get':
+        from .browser_session import site_origin
+        action = site_origin(values.get('action'))
+        if action and action not in accounts:
+            accounts.append(action)
+    return accounts
+
+
+def _judge_press(service, job, operation, target, names, form_method):
+    """The press-effect judgment of one browser press (#1063), or None when it gives no answer."""
+    from urllib.parse import urlsplit
+    try:
+        page = urlsplit(target)
+        return service.decision_judge.connector_effect(f'{operation} @ {page.scheme}://{page.netloc}', sorted(names), '',
+                                                       job['id'], target=tuple(names), form_method=form_method)
+    except Exception:
+        return None
+
+
+def cap_recheck(service, job, ticket, db):
+    """#1849: the dispatch-time loss-cap check of a write ticket, in the dispatch's own transaction.
+
+    A ticket the owner's exact per-action approval authorized passes (the owner's own act), as does the owner's own
+    typed Work; any other is refused when a cap on its account refuses now (a ledger read since the ticket was issued
+    may have reached it).
+    """
+    authority = getattr(service, 'payment_authority', None)
+    if authority is None or ticket.get('authorized_by') == 'owner-step':
+        return
+    accounts = (ticket.get('accounts') or [ticket.get('account')] if 'account' in ticket
+                else [cap_account(ticket.get('connection'), None, False)])
+    code = None
+    for account in accounts:  # every account the change goes through (a submit's page and action origins)
+        found = authority.account_caps_refusal(job, account, db)  # every account is judged, so each reached cap latches
+        code = code or found
+    if code:
+        raise not_run(ToolError(authority.refusal_text(code), 'payment_autonomy_changed'))
+
+
+#: #1849 review: the browser steps that press, type or submit on a page; each goes through its page's site origin.
+BROWSER_PRESSES = ('browser_click', 'browser_type', 'browser_submit')
+
+
 #: #1158: the largest press state (typed or submitted values, as JSON) the owner-request judgment reads whole.
 PRESS_REQUESTED_VALUES_LIMIT = 2000
 
 
 def authorize(service, job, binding, connection, operation, target, names=(), *, effect=None, description=None, request=True, values=None,
-              note='', require_note=False, link=False, form_method=''):
-    """``link`` (#971): the browser session's own snapshot found the press target a plain
+              note='', require_note=False, link=False, form_method='', href='', caps_only=False):
+    """``caps_only`` (#1849 review): the worker held this submit because a standing delegation has a cap for the Work (not a
+    self-set run); only the caps are judged, and with none holding on its origins it goes ahead as before (None).
+    ``link`` (#971): the browser session's own snapshot found the press target a plain
     link (``browser_session.link_address``) under no payment/commit/submit floor, and the
     step declares reading or navigating.  Where presses are narrowed the answer is then
     ``FOLLOW_LINK``: the session opens that address like ``browser_open``, unjudged.
+    ``href`` (#1849): the same snapshot's plain-link address of the target, whatever the step declares.  At a
+    reached cap on the page's site every link press (``link`` or ``href``) is followed, never pressed: following
+    a link is a GET navigation and no page handler runs, and a navigation is a read that no cap holds.
     ``form_method`` (#1192): the method of the press's form from the same snapshot, given to the
     press-effect judgment as evidence; it decides nothing on its own."""
     barrier = service.__dict__.get('_native_intake_barriers', {}).get(job['id'])
     awaiting = barrier is not None and barrier.pending()
     browser_press = connection is None and operation in ('browser_click', 'browser_type')
+    # #1849 review: a held form submit (``browser_submit``) goes through its page's site origin too; at a cap it is
+    # always a change (no read judgment exempts it).
+    cap_press = connection is None and operation in BROWSER_PRESSES
+    # #1849 (D11): a standing delegation's reached (or unmeasurable) loss cap pauses every state change sent through
+    # its account, whatever Work sends it (the owner's own typed Work excepted).  The account is the connection (one
+    # names it; several leave it unknown) or, for a browser press, the page's site origin; a form submit goes through
+    # its form's action origin as well, and is held when either is.  An account Still cannot name is taken in by
+    # every capped delegation (fail closed).  Checked before any early return below.  An action the owner approves
+    # exactly, through the per-action approval path, is the owner's own act and passes the cap: an attended Work asks
+    # for that approval instead of sending; every unattended run is refused (one that may wait for the owner too).
+    accounts = cap_accounts(connection, target, cap_press, operation, values, form_method)
+    account, cap_code, prejudged = accounts[0], None, False
+    authority = getattr(service, 'payment_authority', None)
+    if (connection or cap_press) and authority is not None and not service.owner_typed_work(job):
+        with service.store.db() as db:
+            held = [item for item in accounts if authority.account_caps_hold(job, item, db)]
+        holding = bool(held)
+        if holding and browser_press:
+            # #1849: every link press is followed (a GET navigation, no page handler runs), never pressed.  Any other
+            # press is a change unless judged a read or navigation; an unanswered judgment is a change.
+            if (link or href) and operation == 'browser_click':
+                from .browser_session import FOLLOW_LINK
+                return FOLLOW_LINK
+            if effect is None:
+                effect, prejudged = _judge_press(service, job, operation, target, names, form_method), True
+        if holding and not (browser_press and effect in ('read', 'navigate')):
+            with service.store.db() as db:
+                for item in held:
+                    found = authority.account_caps_refusal(job, item, db)  # judge every account: each reached cap latches
+                    cap_code = cap_code or found
+            authority.flush_cap_trips()
+        if cap_code and not service._exact_effect_step_ready(job, scoped_binding(binding)) and not (
+                request and not service.unattended_work(job)):
+            raise not_run(ToolError(authority.refusal_text(cap_code), 'payment_autonomy_changed'))
+    if caps_only and not cap_code:
+        return None
     if awaiting and not browser_press:
         barrier.wait()
     sources = service.store.outside_content_sources(job['id'])
     marked = bool(sources)
-    if not marked and not awaiting and (not service.unattended_work(job) or not service.self_set_run(job)):
+    if not cap_code and not marked and not awaiting and (not service.unattended_work(job) or not service.self_set_run(job)):
         return None
     from .browser_session import action_input_safe
     scopes = list(connection) if isinstance(connection, (list, tuple)) else [connection] if connection else []
@@ -211,8 +325,9 @@ def authorize(service, job, binding, connection, operation, target, names=(), *,
     # Browsing to read keeps its zero-question path. Use the existing minimized
     # judgment, never the owner's request/body, to classify a non-floor press.
     # Known non-browser writes need no additional judgment in owner Works.
-    if (marked or awaiting) and browser_press or effect is None and service.self_set_run(job):
-        if link is True and connection is None and operation == 'browser_click':
+    if not cap_code and not prejudged and (
+            (marked or awaiting) and browser_press or effect is None and service.self_set_run(job)):
+        if link and connection is None and operation == 'browser_click':
             # #971: a GET navigation, opened like browser_open; no judgment and no ticket.
             from .browser_session import FOLLOW_LINK
             return FOLLOW_LINK
@@ -233,7 +348,7 @@ def authorize(service, job, binding, connection, operation, target, names=(), *,
         barrier.wait()
         sources = service.store.outside_content_sources(job['id'])
         marked = bool(sources)
-        if not marked and (not service.unattended_work(job) or not service.self_set_run(job)):
+        if not cap_code and not marked and (not service.unattended_work(job) or not service.self_set_run(job)):
             return None
     if effect == 'payment' and (service.unattended_work(job) or not (marked and browser_press)):
         raise not_run(ToolError(msg('write_allowances.payment'), 'unattended_run'))
@@ -279,8 +394,10 @@ def authorize(service, job, binding, connection, operation, target, names=(), *,
                 values=shown).outcome == JUDGMENT_YES
         except Exception:
             requested = False
-    covered = reversible or requested
-    owner_steers = len(steers) if requested else None
+    # #1849: at a reached cap only the owner's exact per-action approval covers the action (no allowance, request
+    # judgment or reversibility does); the owner is shown why they are asked.
+    covered = (reversible or requested) and not cap_code
+    owner_steers = len(steers) if requested and not cap_code else None
     scoped = scoped_binding(binding)
     digest = service._browser_step_keys(scoped)['digest']
     label = service._redact_known_secrets(f'{connection or "browser"} / {operation} / {target}' +
@@ -291,8 +408,10 @@ def authorize(service, job, binding, connection, operation, target, names=(), *,
         label = f'{service._redact_known_secrets(note)}\n\n{APPROVAL_EXACT_LABEL} {label}'
     if marked:
         label += '\n' + service._redact_known_secrets(marked_lines(sources, values, label))
+    if cap_code:
+        label += '\n\n' + authority.refusal_text(cap_code)
     modes = {key: allowance(service,key) for key in scopes}
-    allowed = bool(scopes) and all(key in known and modes[key]['enabled'] and
+    allowed = not cap_code and bool(scopes) and all(key in known and modes[key]['enabled'] and
         modes[key]['connection_revision'] == known[key]['connection_revision'] for key in scopes)
     with service.store.db() as db:
         if _effect_replayed(db, job['id'], digest):
@@ -320,9 +439,9 @@ def authorize(service, job, binding, connection, operation, target, names=(), *,
                   'revision': next(iter(modes.values()))['revision'] if allowed and len(modes)==1 else None,
                   'allowances': {key: value['revision'] for key,value in modes.items()} if allowed else {},
                   'connection_revisions': {key: value['connection_revision'] for key,value in modes.items()} if allowed else {},
-                  'authorized_by': ('connection-allowance' if allowed else 'reversible' if reversible
-                                    else 'owner-request' if requested else 'owner-step'),
-                  'authorized_at': time.time(),
+                  'authorized_by': ('connection-allowance' if allowed else 'reversible' if covered and reversible
+                                    else 'owner-request' if covered and requested else 'owner-step'),
+                  'authorized_at': time.time(), 'account': account, 'accounts': accounts,
                   **({'owner_steers': owner_steers} if owner_steers is not None else {})}
         ticket['event'] = db.execute('INSERT INTO tool_events(job_id,tool,status,detail,created) VALUES (?,?,?,?,?)',
             (job['id'], ACTION, 'dispatching', json.dumps(ticket), time.time())).lastrowid

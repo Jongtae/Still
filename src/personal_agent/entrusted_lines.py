@@ -329,9 +329,23 @@ class EntrustedLines:
                 (DAY_RULE_EVENT, line_id, before_day, limit)).fetchall()
         return [{'date': json.loads(row['detail'])['day'], 'text': json.loads(row['detail'])['rule']['text']} for row in rows]
 
-    def add_day_rule(self, line_id, work_id, expected_version, day, rule):
+    def day_rule_mark(self, line_id, db=None):
+        """The id of the newest day rule recorded for this line (any day), or 0.
+
+        A day rule writes no brief version, so a run that read the brief compares this mark too: a day rule
+        recorded after its read is a change for its next step (``line_note``).
+        """
+        with (self.store.db() if db is None else nullcontext(db)) as db:
+            row = db.execute("SELECT MAX(id) FROM tool_events WHERE tool=? AND status='succeeded' "
+                             "AND json_extract(detail,'$.line_id')=?", (DAY_RULE_EVENT, line_id)).fetchone()
+        return row[0] or 0
+
+    def add_day_rule(self, line_id, work_id, expected_version, day, rule, *, on_added=None):
         """Record one day rule, or a list of them in one transaction (#1367), without creating a brief version,
-        under the same version fence as revise."""
+        under the same version fence as revise.
+
+        ``on_added(db)`` runs in the same transaction when at least one new rule was recorded, so what the
+        caller withdraws for it (a check's planned calls) goes with the rule or not at all."""
         entries = rule if isinstance(rule, list) else [rule]
         with self.store.db() as db:
             db.execute('BEGIN IMMEDIATE')
@@ -340,6 +354,7 @@ class EntrustedLines:
             if brief['state'] != STATE_ACTIVE:
                 raise LineRefusal('line_stopped')
             rules = self.day_rules(line_id, day, db)
+            added = False
             for entry in entries:
                 if any((existing['from'], existing['text']) == (entry['from'], entry['text']) for existing in rules):
                     continue
@@ -347,6 +362,9 @@ class EntrustedLines:
                 detail = {'line_id': line_id, 'day': day, 'rule': rules[-1]}
                 db.execute('INSERT INTO tool_events(job_id,tool,status,detail,created) VALUES (?,?,?,?,?)',
                            (work_id, DAY_RULE_EVENT, 'succeeded', json.dumps(detail), entry['at']))
+                added = True
+            if added and on_added is not None:
+                on_added(db)
             return brief, [entry['text'] for entry in rules]
 
     def stand(self, work_id, brief, stats):

@@ -424,6 +424,20 @@ class CheckApprovals:
                     raise ApiError(authority.refusal_text(reason), 'payment_autonomy_changed', ran=False)
             return result
 
+    def account_cap_refusal(self, capability, db, request=None):
+        """#1849 (D11): a reached loss cap on the account this check's state change goes through refuses it.
+
+        Mutate and payment alike.  The planned call's connection names the account, as for the payment gate; a
+        request through several sets has none known, and every capped delegation applies (fail closed).
+        """
+        action = self._planned_action(request) if request is not None else None
+        if action:
+            capability = action['connection']
+        current = db.execute('SELECT * FROM preparations WHERE id=?', (self.row['id'],)).fetchone()
+        authority = self.service.payment_authority
+        code = authority.account_caps_refusal(self.job, capability, db, row=current)
+        return authority.refusal_text(code) if code else None
+
     def flush_cap_trips(self):
         # #1832: a cap reached inside the reservation's transaction is latched once it ended.
         return self.service.payment_authority.flush_cap_trips()

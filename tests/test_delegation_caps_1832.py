@@ -102,7 +102,8 @@ def test_an_unknown_loss_with_a_cap_fails_closed_and_is_told_once(case):
     assert gate(c, run, argument='buy 2') is None
     assert [trip['cap'] for trip in trips(c)] == [owner_roots.LOSS_UNKNOWN]
     told, = cap_messages(c)
-    assert told == msg('owner_roots.cap_notice_unknown', line='Account')
+    # #1849 (D11): the notice names the account (here every connection) and the delegation (its line, with no note).
+    assert told == msg('owner_roots.cap_notice_unknown', account=msg('owner_roots.cap_account_every'), delegation='Account')
     # Once a balance is read, the cap is measured again: no loss yet, so the action proceeds.
     observe(c, line, 1000)
     assert gate(c, run, argument='buy 3')
@@ -116,7 +117,7 @@ def test_the_owner_is_told_once_and_asked_about_unwinding_and_nothing_is_unwound
     for argument in ('buy 1', 'sell 1', 'sell 2'):  # a sell is a new action under the delegation too
         assert gate(c, run, argument=argument) is None
     told, = cap_messages(c)
-    assert told == msg('owner_roots.cap_notice_reached', line='Account', which=msg('owner_roots.cap_which_loss_cap_cumulative'),
+    assert told == msg('owner_roots.cap_notice_reached', account=msg('owner_roots.cap_account_every'), delegation='Account', which=msg('owner_roots.cap_which_loss_cap_cumulative'),
                        limit=50.0, loss='60')
     with c.store.db() as db:
         # Nothing was unwound: no row was set up, no request was claimed and no payment receipt was written.
@@ -250,12 +251,20 @@ def test_losses_of_several_sources_add_up_and_a_gain_never_offsets_one(case):
     assert gate(c, run_of(c, still_row(c))) is None
 
 
-def test_another_uncapped_delegation_the_owner_set_still_covers_the_action(case):
+def test_another_uncapped_delegation_covers_only_actions_through_another_account(case):
+    """#1849 (D11): a reached cap pauses its account whatever root would cover the action; another uncapped
+    delegation still covers an action through a different account."""
     c = case
-    _line, _capped, run = capped_run(c, day=10, totals=(1000, 900))
-    assert gate(c, run) is None
+    line = open_line(c, 'Account')
+    observe(c, line, 1000)
+    observe(c, line, 900)
+    delegate(c, line, capabilities=['fixture'], day_loss_limit=10)
+    switch(c, True)
+    run = run_of(c, still_row(c))
+    assert gate(c, run, capability='fixture') is None
     other = delegate(c)
-    assert gate(c, run, argument='buy 2')['root'] == other
+    assert gate(c, run, argument='buy 2', capability='fixture') is None
+    assert gate(c, run, argument='buy 3', capability='elsewhere')['root'] == other
 
 
 # --- the stop -----------------------------------------------------------------------------------------------------

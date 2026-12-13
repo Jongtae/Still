@@ -1,9 +1,9 @@
 ---
 name: intraday-trading-method
-description: A method for intraday trading on short closed bars within the owner's own limits, where an entry rule and a way of executing that the owner names are followed as stated - a judgment of the day's regime and macro backdrop recorded before one method is chosen and kept, closed-bar data, an in-session regime check with hysteresis, limit-only entries that never chase unless the owner says otherwise, ATR exits with the owner's stop and a time exit, stop-sized positions, a backtest gate before a rule goes live, a plan that a condition check carries out between runs, and every entry and skipped signal recorded to settle later. Use when an owner's line or request trades or plans intraday trades. It grants nothing.
+description: A method for intraday trading on short closed bars within the owner's own limits, where an entry rule and a way of executing that the owner names are followed as stated - a judgment of the day's regime and macro backdrop recorded before one method is chosen and kept, closed-bar data, an in-session regime check with hysteresis, limit-only entries that never chase unless the owner says otherwise, ATR exits with the owner's stop and a time exit, stop-sized positions, filters that set the size inside a portfolio method's exploration budget, a backtest gate before a rule goes live, a plan that a condition check carries out between runs, and every entry and skipped signal recorded to settle later. Use when an owner's line or request trades or plans intraday trades. It grants nothing.
 license: AGPL-3.0-only
 metadata:
-  version: "11"
+  version: "12"
 ---
 # An intraday trading method
 
@@ -30,6 +30,8 @@ If one is missing, read it from the owner's words ("use all of it", "no stop"); 
 
 **A way of executing the owner names is the rule too.** The execution defaults (limit orders only, no chasing or re-pricing, the ceiling, closed bars only, the time exit, standing aside) apply only when the owner says nothing about them. When the owner's words say how to execute (a market order, chasing, re-pricing, a forming bar, holding past the time exit, trading boldly or recklessly), follow them inside the owner's limits, say once which default they replaced, and do not ask again. "Boldly" alone never widens the budget, stop or daily loss stop.
 
+**Inside an exploration budget, filters set the size.** When a line's portfolio method (for example `portfolio-stewardship-method`) gives this method an exploration budget, each of the day methods, regime, ceiling and volatility rules that argues against a bet halves its size, down to the smallest lot, instead of standing aside. Only the owner's limits and caps, stale data, the spent budget and a cost of half the expected move or more stop a bet. Record every bet (section 11).
+
 ## 2. Data: closed bars only
 
 - Get bars and quotes from the owner's connected broker or market-data tool. Use a public source only for reference data the broker lacks, and say which source each figure came from.
@@ -39,22 +41,22 @@ If one is missing, read it from the owner's words ("use all of it", "no stop"); 
 - **Stale data stops the run.** If the newest closed bar is older than about two bar lengths during the session, or bars are missing, do not plan new entries. Say the data was stale and keep existing exits in force.
 - Note the instrument's tick size and lot size from the broker. Every price you plan is rounded to a valid tick (buy limits down, sell limits up).
 
-**What to read at every decision.** Read the same inputs each time, and say in the plan which ones you could not get. A decision made from a different set of inputs each run cannot be compared or learned from.
+**What to read at every decision.** Read the same inputs each time, and say in the plan which ones you could not get. Decisions from different inputs cannot be compared.
 
 - **Always:** closed short bars for every instrument the owner allows (one-minute bars where the broker gives them, covering at least the last 30 to 60 minutes); the current best bid and ask with their sizes; the session's open, high, low and VWAP; your open positions and the day's realised and open result against the owner's stops; the time and the session state (auction, continuous, near the close).
 - **For the regime (section 5):** how efficient the move since the open is (net move ÷ the sum of bar-to-bar moves); the session's volatility against its recent median; the index the instrument tracks **and** that index's future (the nearest contract: its last price and the same closed short bars), read from the owner's broker or data tool, and if neither offers the future, say so in the plan; whether the index and its future move together, and whether the future's gap to the index (the basis) widens or narrows; and, when a few names dominate that index, those names' moves, to tell a narrow move from a broad one. These describe the move. Do not treat them as a lead on the next bars.
 - **When the broker streams them:** the resting bid and ask depth on each side, the balance of recent buyer- and seller-initiated trades, and the size-weighted mid price. Use these to time or skip an entry at the decision moment (for example, skip a buy while seller-initiated trades keep printing and the bid side is not refilling). Do not use them to forecast bars ahead. Record what they showed with the decision.
 - **Once before the session:** the inputs of section 3 (the tracked index future's night or overnight session where it trades one, overnight index futures abroad, the overseas close, the exchange rate, the day's scheduled events).
-- **Cost check, per instrument, every time:** work out the round trip you would pay (one tick each way at the current price, fees, and any tax on gains) and compare it with the instrument's typical move over your intended holding time. When the cost is half of that move or more, do not use that instrument for a hold that short. This is common for low-priced funds, where one tick is a large share of the price, and it often applies to inverse or leveraged funds. Express the opposite view by selling or standing aside instead, and say so.
+- **Cost check, per instrument, every time:** work out the round trip you would pay (one tick each way at the current price, fees, and any tax on gains) and compare it with the instrument's typical move over your intended holding time, never with the distance to the nearest resistance. When the cost is half of that move or more, do not use that instrument for a hold that short. This is common for low-priced, inverse or leveraged funds. Express the opposite view by selling or standing aside instead, and say so.
 - **Do not lean on:** a forecast of the next few bars made only from the bars themselves (published tests find it no better than a no-change forecast at these horizons); minute-by-minute moves of other markets as a lead; or minute-scale tallies of investor flows, which arrive late and are estimates.
 
 ## 3. Judge the day before choosing a method
 
-A method that fits one kind of day loses on another, and a rule improvised fresh each run turns the result into a coin toss on which rule was picked. So before the first entry of a session, judge what kind of day it is, write the judgment down, and only then choose the method (section 4).
+A method that fits one kind of day loses on another, and a rule improvised each run makes the result a coin toss. So before the first entry of a session, judge what kind of day it is, write the judgment down, and only then choose the method (section 4).
 
 **Use only what was public at the decision time.** Each input carries the time it became public; an input published later cannot feed an earlier decision. When you replay a past session, this matters most: do not let later news, the session's close or later bars into the judgment. Name the source and its time for every input.
 
-1. **Macro backdrop** (before the open, by your own research with `web_search`, a public page or a connected data tool): how the main overseas markets that lead this exchange closed in their last session, and their index futures since; the exchange rate of the instrument's currency against the main reserve currency; the direction of key interest rates or bond yields; and the day's scheduled events (central-bank decisions, major economic releases, large index or derivatives expiries, holidays abroad). Note what each points to: risk-on, risk-off, or no clear lean.
+1. **Macro backdrop** (before the open, by your own research with `web_search`, a public page or a connected data tool): how the main overseas markets that lead this exchange closed in their last session, and their index futures since; the exchange rate of the instrument's currency against the main reserve currency; the direction of key interest rates or bond yields; and the day's scheduled events (central-bank decisions, major releases, large expiries, holidays abroad). Note what each points to: risk-on, risk-off, or no clear lean.
 2. **The open:** the gap between the session's first price and the previous close, against its usual size over recent sessions.
 3. **The initial range:** the high and low of the first part of the session (for example the first 30 to 60 minutes of closed bars), against the same window's usual width over recent sessions. A narrow initial range that price then leaves and holds outside for several closed bars leans to a trend day; a wide initial range that price keeps returning into leans to a range day.
 4. **The in-session regime** (section 5) once enough closed bars exist.
@@ -66,7 +68,7 @@ Classify the day as one of:
 - **High volatility:** a large gap, an initial range far wider than usual, ATR far above its recent median, or a major scheduled event inside the session;
 - **Unclear:** the inputs disagree or are missing.
 
-Before the initial range is complete, the judgment is provisional: write the backdrop's lean and place no entry that depends on the day type until the initial range is in. Write the judgment in one or two lines with its inputs and sources, for example "risk-off backdrop (overseas indices lower, local currency weaker), gap down larger than usual, narrow initial range broken lower and held: trend down, provisional until 10:00".
+Before the initial range is complete, the judgment is provisional: write the backdrop's lean and place no entry that depends on the day type until the initial range is in. Write the judgment in one or two lines with its inputs and sources.
 
 ## 4. Choose one method for the day, and keep it
 
@@ -95,7 +97,7 @@ Classify each instrument on closed bars before looking for a signal. This is the
 - **Unclear:** anything else, including ADX between 20 and 25 with no previous regime.
 - **Volatility:** ATR(14) ÷ price. Very low volatility makes costs dominate (check them with a cost method if one is available); very high volatility, such as ATR far above its recent median, means stand aside.
 
-Regimes flip back and forth when the reading sits near a threshold, and a method that flips every run trades noise. So:
+A regime that flips every run near a threshold trades noise. So:
 
 - **Hysteresis:** enter trend at ADX ≥ 25 but leave it only when ADX falls below 20; enter range below 20 but leave it only above 25.
 - **Persistence:** change the regime only after the new reading has held for 3 closed bars in a row.
@@ -114,15 +116,15 @@ Regimes flip back and forth when the reading sits near a threshold, and a method
   - **Direction:** the opening bar closed above its open gives a long setup at the bar's high. It closed below its open gives a short setup at its low; take it only when the owner's line allows shorting that stock, otherwise there is no trade.
   - **Signal:** price trades through the setup level, once per stock per day. Set the level before the break, from the opening bar alone, and leave it to the condition check (section 10). A break is not a chase when the level was fixed in advance.
   - **What to expect:** most trades stop out for a small loss, and the result comes from a few large winners held to the close. A low hit rate on its own does not show the method is failing.
-- **Candidates must be in play by relative volume, for every method.** When choosing new instruments to watch (not the owner's fixed list), compare each candidate's volume so far with its average volume over the same minutes of the session across the previous 20 sessions, leaving out half days. Watch only candidates at about twice that or more, ranked by it; a candidate that is quiet at the time you choose stays off the list. This is a practitioner rule without a published test (adapted from davdunc/davdunc-plugins, MIT): new thresholds go through the backtest gate (section 9).
+- **Candidates must be in play by relative volume, for every method.** When choosing new instruments to watch (not the owner's fixed list), compare each candidate's volume so far with its average volume over the same minutes of the session across the previous 20 sessions, leaving out half days. Watch only candidates at about twice that or more, ranked by it; a candidate that is quiet at the time you choose stays off the list. It chooses what to watch: never add a volume multiple as an entry condition. This is a practitioner rule without a published test (adapted from davdunc/davdunc-plugins, MIT): new thresholds go through the backtest gate (section 9).
 - Only one signal per instrument per bar, and no new signal while a position or an open entry order is live in that instrument.
 
 ## 7. Entries: limit orders, no chasing by default
 
-Chasing is the most common way an intraday plan turns a good idea into a bad fill: the limit is raised again and again while price runs away, and the position opens at the top.
+Chasing raises the limit while price runs away, and the position opens at the top.
 
 - Enter only with a **limit order**. Never use a market order to enter.
-- **Anchor the entry to the level the signal refers to.** For a trend pullback that is EMA(20); for range reversion it is the lower Bollinger band; for an opening-range breakout it is the opening range's high (its low for a short). VWAP stays a filter of the trend pullback signal (section 6), not its entry price: on a trend day price holds away from VWAP, so a limit or ceiling tied to VWAP would never meet the pullback the method looks for.
+- **Anchor the entry to the level the signal refers to.** For a trend pullback that is EMA(20); for range reversion it is the lower Bollinger band; for an opening-range breakout it is the opening range's high (its low for a short). VWAP stays a filter of the trend pullback signal (section 6), not its entry price: on a trend day price holds away from VWAP, so a limit tied to it never fills.
 - Set the limit at or below the lower of the last close and the anchor, minus one tick.
 - **Ceiling:** never place or move a buy limit above anchor + 1 × ATR(14) (for a sell, below anchor − 1 × ATR). If the last close is already past the ceiling, the pullback is over and there is no entry: record the skipped signal.
 - **Opening-range breakout:** the one method that buys strength, so it has its own limit. When price reaches the anchor, buy with a limit at the anchor plus at most two ticks (a stop-limit order where the broker offers one). Its ceiling is the anchor + 0.1 × the 14-day daily ATR, the same distance as its stop: if the last price is already beyond it, the break has run away, so record the skipped signal and do not enter that stock again that day.
@@ -152,7 +154,7 @@ Place the exits together with the entry, so they are in force the moment the ent
 - quantity = floor(risk per trade ÷ (entry price − stop price)), rounded down to the lot size;
 - then cap it so quantity × entry price stays within the owner's budget and the cash actually available. If the capped quantity is zero, there is no trade.
 - Count costs. Both sides' commission, taxes and the spread come out of every trade; a target smaller than the round-trip cost is no trade.
-- **Do not double one bet.** Before a new entry, check what is already open: an instrument in the same sector or theme as an open position, or whose daily returns over the last 20 sessions correlate with it above about 0.7, takes half the computed quantity or none. Two positions that move together are one risk with twice the size. This spreads the owner's risk inside the owner's limits; it never widens them.
+- **Do not double one bet.** Before a new entry, check what is already open: an instrument in the same sector or theme as an open position, or whose daily returns over the last 20 sessions correlate with it above about 0.7, takes half the computed quantity or none. This spreads the owner's risk inside the owner's limits; it never widens them.
 
 **Daily loss stop:** add realised losses, costs included, and open losses at the stop. When a new trade could take the day past the owner's daily loss stop, place no new entry for the rest of the day, keep existing exits in force and tell the owner once. The owner's maximum trades per day, if set, works the same way.
 
@@ -170,6 +172,8 @@ Before a new rule or a changed parameter (a threshold, a multiple, a bar length)
 - Report the result in the plan: the mode (full or data-limited), sessions tested, trades, win rate, average gain and loss after costs, expectancy, maximum drawdown and pass or fail. A sketch is in `references/backtest-gate.md`; read it with `skill_resource` when you run the gate.
 
 Data-limited mode lowers risk; it never widens a budget, a stop, a daily loss stop or an approval, and it grants nothing.
+
+Replays of fixed intraday rules on index funds found almost none that beat costs (0 and 1 of 84 rules on two pairs over 248 sessions; local deterministic): a new rule is a small recorded bet until it passes this gate.
 
 A backtest is evidence about the past under assumptions, not a promise. Say so when you report it.
 
@@ -196,7 +200,7 @@ Each record states:
 - **how to check:** the data and calculation that settles it (fetch the closed bars after the decision and compute the metric), as `check`;
 - **lessons used:** any earlier lesson or settled outcome you relied on, as `lessons_applied`.
 
-For the day judgment itself, the expectation is what the day type predicts, for example "the session closes outside the initial range in the judged direction" for a trend day or "the session closes inside the initial range" for a range day, settled at the close. That is how the line learns whether its judgments are right, apart from whether its trades were.
+For the day judgment itself, the expectation is what the day type predicts, for example "the session closes outside the initial range in the judged direction" for a trend day or "the session closes inside the initial range" for a range day, settled at the close.
 
 When a run starts, settle the records whose settle-by time has passed, by checking the data, before planning (`entrusted_line` `settle` on a line). State each one plainly as met, not met or unknown, and use what was learned when you plan.
 
@@ -204,8 +208,8 @@ When a run starts, settle the records whose settle-by time has passed, by checki
 
 **Check that stronger signals do better.** When signals carry a strength (relative volume, distance from the anchor, a score), compare the settled outcomes of the stronger half with the weaker half once each half has at least 20 settled decisions. If the stronger half does not do better after costs, the strength is not telling you anything: stop ranking by it and say so in the lesson.
 
-**Learn by day type and method.** After settling, when several settled decisions share a day type and method, write or update a short lesson that names both and what the settled outcomes showed, with the decisions it rests on (`entrusted_line` `learn` on a line), for example "range day, range reversion: four settled, three not met; stand aside on narrow range days". Do not write a lesson from one outcome. Read these lessons before choosing the next method (section 4). A lesson that would change a rule's thresholds or add a method goes through the backtest gate first.
+**Learn by day type and method.** After settling, when several settled decisions share a day type and method, write or update a short lesson that names both and what the settled outcomes showed, with the decisions it rests on (`entrusted_line` `learn` on a line). Do not write a lesson from one outcome. Read these lessons before choosing the next method (section 4). A lesson that would change a rule's thresholds or add a method goes through the backtest gate first.
 
 ## 12. Reporting to the owner
 
-Say in passing which day judgment and method you used, and when and why you switched if you did, for example "I judged a range day (wide initial range, no clear lead from overseas), so I used range reversion". Report what was observed, not what was planned: fills, exits, cancels and profit and loss net of costs from the account. Keep planned, placed, filled and unknown apart. When nothing was traded, say why in one line (which rule stood aside). Never claim an order was placed or filled without the broker's result.
+Say in passing which day judgment and method you used, and when and why you switched if you did. Report what was observed, not what was planned: fills, exits, cancels and profit and loss net of costs from the account. Keep planned, placed, filled and unknown apart. When nothing was traded, say why in one line (which rule stood aside). Never claim an order was placed or filled without the broker's result.
