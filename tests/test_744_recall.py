@@ -5,6 +5,8 @@ from types import SimpleNamespace
 
 import pytest
 
+from personal_agent.messages import msg
+
 from personal_agent.agent_runtime import Capabilities, ToolError, history_provenance
 from personal_agent.bounded_execution import AgentOSMcpTools
 from personal_agent.memory_service import conversation_refs
@@ -119,7 +121,8 @@ def test_recalled_answer_cannot_authorize_an_api_write(host, marked):
         assert held.value.code == 'approval_required'
         assert sent == []
         offered = service._browser_request(current)
-        assert 'search_conversation' in offered['label'] and old in offered['label']
+        # #1861: the recalled source is named by its readable kind, without the recalled Work's id.
+        assert msg('write_allowances.source.owner-api') in offered['label'] and old not in offered['label']
         assert WRITE['url'] in offered['label']
     else:
         caps.execute('api_request', WRITE)
