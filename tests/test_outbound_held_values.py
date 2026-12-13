@@ -147,8 +147,11 @@ class MultilingualMemory(unittest.TestCase):
                       ('contact.alias', '별칭은 jóse-pérez이에요'),
                       ('home.router', '공유기 이름 김민지-집'),
                       ('contact.double', 'Personal account handle is john__doe for private correspondence'),
-                      ('contact.mixed', 'Personal account handle is abcd-東京 for private correspondence'))
-        for text in ('/uapi/domestic-stock/v1/trading/inquire-balance', '/api/v2/method/list', 'dev tools trading desk'):
+                      ('contact.mixed', 'Personal account handle is abcd-東京 for private correspondence'),
+                      ('contact.leading', 'Personal account handle is _johndoe for private correspondence'),
+                      ('contact.both', '예전 아이디 __jhlee__ 였어요'))
+        for text in ('/uapi/domestic-stock/v1/trading/inquire-balance', '/api/v2/method/list', 'dev tools trading desk',
+                     'private correspondence account'):  # words around a handle are not the handle
             with self.subTest(text=text):
                 self.assertEqual(self.keys(text, record), [])
         for text, key in (('/uapi/v1/intraday-trading-method/run', 'diary.2026-11-30'),
@@ -163,7 +166,9 @@ class MultilingualMemory(unittest.TestCase):
                           ('김민지-집 공유기', 'home.router'),
                           # Codex review on #1877: repeated joiners, and a last part wholly in another script.
                           ('john__doe', 'contact.double'),
-                          ('abcd-東京', 'contact.mixed')):
+                          ('abcd-東京', 'contact.mixed'),
+                          ('_johndoe', 'contact.leading'),
+                          ('__jhlee__ 계정', 'contact.both')):
             with self.subTest(text=text):
                 self.assertIn(key, self.keys(text, record))
 

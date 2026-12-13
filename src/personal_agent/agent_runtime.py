@@ -1796,7 +1796,8 @@ HELD_COVERAGE=0.8
 HELD_JAMO_SPAN=7
 _HELD_JOINED=re.compile(r'[^\W_][-_.@/][^\W_]|_')
 #: #1875: one joined name inside a held chunk, the letters and digits of its parts and its joiners.
-_HELD_NAME=re.compile(r'[^\W_]+(?:[-_.@/+]+[^\W_]+)+')
+#: Underscores may also open or close it (``_johndoe``, ``__jhlee__``); a run without any joiner is a word.
+_HELD_NAME=re.compile(r'_*[^\W_]+(?:[-_.@/+]+[^\W_]+)*_*')
 
 
 def _held_name_forms(run):
@@ -1879,6 +1880,7 @@ def carries_held_value(text,value,view=None):
   # of its words (``trading`` of ``intraday-trading-method``), which the word rules above already judge.
   if not mixed and _HELD_JOINED.search(chunk.strip('\'"()[]{}.,;:!?')):
    for run in _HELD_NAME.findall(chunk):
+    if not re.search('[-_.@/+]',run):continue
     for whole in {part for form in _held_name_forms(run) for part in (form,*re.split('[@/]+',form))}:
      whole=''.join(lookup_words(whole))
      if len(whole)>=HELD_IDENTIFIER_SPAN and whole in view['joined']:return True
