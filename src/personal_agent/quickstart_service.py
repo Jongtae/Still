@@ -5478,10 +5478,10 @@ class AgentService:
             return self.preparations.wait_refusal(db,job['id'],stamp,self_set_write=True) is None
 
     def self_set_write(self, job, binding, connection, operation, target, names=(), *, effect=None, description=None, request=True, values=None,
-                       note='', require_note=False, link=False, form_method='', href=''):
+                       note='', require_note=False, link=False, form_method='', href='', caps_only=False):
         from .self_set_writes import authorize
         return authorize(self,job,binding,connection,operation,target,names,effect=effect,description=description,request=request,values=values,
-                         note=note,require_note=require_note,link=link,form_method=form_method,href=href)
+                         note=note,require_note=require_note,link=link,form_method=form_method,href=href,caps_only=caps_only)
 
     def self_set_write_check(self, job, ticket, *, db=None):
         from .self_set_writes import recheck
@@ -5629,6 +5629,11 @@ class AgentService:
         class Approvals:
             def exact_step_ready(self,binding):return service._exact_effect_step_ready(job,binding)
             def self_set_writes_required(self):return service.self_set_run(job)
+            # #1849 review: the worker holds every non-GET form submit in a self-set run, and in any Work a loss cap
+            # may pause (not the owner's own typed Work) while a cap holds, so the write gate judges both its page's
+            # and its action's origin, however the page started the submit.
+            def submits_held(self):
+                return service.self_set_run(job) or service.payment_authority.any_cap_holds(job)
             def self_set_write(self,binding,connection,operation,target,names=(),**kwargs):
                 return service.self_set_write(job,binding,connection,operation,target,names,**kwargs)
             def self_set_write_check(self,ticket):return service.self_set_write_check(job,ticket)
@@ -5640,7 +5645,19 @@ class AgentService:
             def self_set_write_release(self,ticket):return service.self_set_write_release(job,ticket)
             def self_set_write_finished(self,ticket,**kwargs):return service.self_set_write_finished(job,ticket,**kwargs)
             def consume(self,binding):return service._consume_browser_step(job,binding)
-            def payment_autonomy(self,binding,description,*,capability=None,amount=None,**kwargs):
+            def payment_autonomy(self,binding,description,*,capability=None,amount=None,also=(),**kwargs):
+                # #1849 review: a step also going through other origins (a form's action origin) gets no autonomy
+                # ticket while a loss cap holds on any of them; an unattended run is refused, naming the cap.
+                authority=service.payment_authority
+                held=[other for other in dict.fromkeys(also) if other!=capability and authority.cap_hold_text(job,other)]
+                if held:
+                    if binding is not None and not kwargs.get('dispatch') and service.unattended_work(job):
+                        with service.store.db() as db:
+                            codes=[authority.account_caps_refusal(job,other,db) for other in held]
+                        authority.flush_cap_trips()
+                        code=next((code for code in codes if code),None)
+                        if code:raise not_run(ToolError(authority.refusal_text(code),'unattended_run'))
+                    return None
                 authorization=service._authorize_payment_autonomy(job,binding,description,capability=capability,amount=amount,**kwargs)
                 if binding is not None and not authorization and not kwargs.get('dispatch'):
                     refusal=service.scheduled_payment_refusal(job,binding,capability=capability,amount=amount)

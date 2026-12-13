@@ -549,6 +549,20 @@ def site_origin(url):
     return f'{parts.scheme}://{_host(parts)}'
 
 
+def step_origins(url, action=''):
+    """#1849 review: every site origin a browser step goes through, the page's first, then its form's action origin.
+
+    On the payment floor the action origin counts whatever the form's method: a payment is no navigation.
+    """
+    return list(dict.fromkeys(origin for origin in (site_origin(url), site_origin(action) if action else None)
+                              if origin)) or [None]
+
+
+def autonomy_scope(origins):
+    """The ``payment_autonomy`` keywords for ``step_origins``: the page's as ``capability``, any other as ``also``."""
+    return {'capability': origins[0], **({'also': tuple(origins[1:])} if len(origins) > 1 else {})}
+
+
 def login_window_url(url):
     """#340: the in-memory window address keeps its query, never userinfo."""
     try:
@@ -987,12 +1001,20 @@ class BrowserSession:
             if self.driver is None:
                 raise ToolError(UNAVAILABLE_TEXT, 'needs_setup', requires='browser-profile')
         setter=getattr(self.driver,'set_self_set_writes',None)
-        required=getattr(self.approvals,'self_set_writes_required',lambda:False)()
-        if callable(setter):setter(required)
+        if callable(setter):setter(self._submits_held())
         policy = getattr(self.driver, 'set_provider_sign_in_policy', None)
         if callable(policy):
             policy(self._provider_sign_in_policy)
         return self.driver
+
+    def _submits_held(self):
+        """Whether the worker holds every non-GET form submit for the write gate: in a self-set run (#717), and while
+        a loss cap holds for this Work (#1849 review), so a submit's page and action origins are judged however the
+        page started it (a script, a control outside the form)."""
+        held = getattr(self.approvals, 'submits_held', None)
+        if not callable(held):
+            held = getattr(self.approvals, 'self_set_writes_required', lambda: False)
+        return bool(held())
 
     def _timeout(self):
         seconds = self.action_seconds
@@ -1028,14 +1050,15 @@ class BrowserSession:
             timeout = self._timeout()
             pending = self.__dict__.pop('_autonomy_payment', None) if payment else None
             if pending:
-                binding, description, ticket, capability = pending
+                binding, description, ticket, origins = pending
                 authorized = self.approvals.payment_autonomy(binding, description, ticket=ticket, dispatch=True,
-                                                              capability=capability, amount=None)
+                                                              **autonomy_scope(origins), amount=None)
                 if not authorized:
                     from .agent_runtime import not_run
                     raise not_run(ToolError(msg('payment_autonomy.changed'), 'payment_autonomy_changed'))
                 try:
-                    self.approvals.payment_autonomy(binding, description, ticket=ticket, capability=capability, amount=None)
+                    self.approvals.payment_autonomy(binding, description, ticket=ticket, **autonomy_scope(origins),
+                                                    amount=None)
                 except ToolError:
                     # The step does not run: its receipt no longer holds it as replayed (Codex P2 on #668).
                     release = getattr(self.approvals, 'payment_autonomy_release', None)
@@ -1159,11 +1182,22 @@ class BrowserSession:
             raise effect_fence_error(refusal)
         binding = self._submit_binding(record)
         gate=getattr(self.approvals,'self_set_write',None)
-        if record.get('payment') is False and callable(gate) and getattr(self.approvals,'self_set_writes_required',lambda:False)():
+        if record.get('payment') is False and callable(gate) and self._submits_held():
+            caps_only = not getattr(self.approvals, 'self_set_writes_required', lambda: False)()
+            prior = getattr(self, '_input_ticket', None) or {}
+            if (caps_only and prior.get('authorized_by') == 'owner-step' and not resuming
+                    and set(step_origins(record.get('page'), record.get('action'))) <= set(prior.get('accounts') or ())):
+                # #1849 review: held only for a loss cap, this submit is the effect of the press the owner approved
+                # exactly, through every origin it goes through; the owner is not asked a second time.
+                release = getattr(self._driver(), 'release_submit', None)
+                if not callable(release):
+                    raise ToolError(FAILED_TEXT, 'browser_failed')
+                return self._call(self._release_submit, release, record)
             try:
                 ticket=gate(binding,None,'browser_submit',page_reference(record.get('page')),record.get('fieldNames',()),
                             description=description+cancelled_note(record),
                             values=record,form_method=str(record.get('method') or ''),
+                            **({'caps_only': True} if caps_only else {}),
                             **({'effect':'irreversible','request':False} if resuming else {}))
             except ToolError as exc:
                 if exc.code == 'approval_required' and not resuming:
@@ -1184,11 +1218,12 @@ class BrowserSession:
         # #662: an exact owner approval is spent first; payment autonomy covers a submit with none.
         consumed = depth < 2 and self.approvals.consume(binding)
         mode = getattr(self.approvals, 'payment_autonomy', None)
-        capability = site_origin(record.get('page') or (self.last or {}).get('_page'))
+        # #1849 review: a payment submit goes through its page's origin and its form's action origin.
+        origins = step_origins(record.get('page') or (self.last or {}).get('_page'), record.get('action'))
         autonomous = depth < 2 and not consumed and callable(mode) and mode(
-            binding, description + cancelled_note(record), capability=capability, amount=None)
+            binding, description + cancelled_note(record), **autonomy_scope(origins), amount=None)
         if autonomous:
-            self._autonomy_payment = (binding, description + cancelled_note(record), autonomous, capability)
+            self._autonomy_payment = (binding, description + cancelled_note(record), autonomous, origins)
         if consumed or autonomous:
             release = getattr(self._driver(), 'release_submit', None)
             if not callable(release):
@@ -1203,7 +1238,7 @@ class BrowserSession:
             'browser.click_preview', url=login_window_url(record.get('page')),
             target=form_identity(record), state=record.get('state') or '',
             actions=login_window_url(record.get('action'))),
-            url=record.get('page') or (self.last or {}).get('_page'))
+            url=record.get('page') or (self.last or {}).get('_page'), action=record.get('action'))
 
     def _settle(self):
         """Let a page that renders its content after load finish rendering, bounded (#709).
@@ -1550,7 +1585,7 @@ class BrowserSession:
             raise ValueError('effect는 read, navigate, mutate, payment 중 하나여야 합니다.')
         return effect
 
-    def _guard(self, binding, description, required, *, url, autonomy=True, exact=''):
+    def _guard(self, binding, description, required, *, url, autonomy=True, exact='', action=''):
         """Refuse a guarded step unless an exact owner approval is consumed now.
 
         ``required`` is Still's own classification of the target, or the
@@ -1569,30 +1604,33 @@ class BrowserSession:
             return True
         mode = getattr(self.approvals, 'payment_autonomy', None)
         full_description = f'{description}\n{exact}' if exact else description
-        capability = site_origin(url)
-        ticket = (mode(binding, full_description, capability=capability, amount=None)
+        # #1849 review: a press in a form goes through its page's origin and the origin its form posts to; the
+        # autonomy ticket and the owner's card judge every one of them.
+        origins = step_origins(url, action)
+        ticket = (mode(binding, full_description, **autonomy_scope(origins), amount=None)
                   if required and autonomy and callable(mode) else None)
         if ticket:
-            self._autonomy_payment = (binding, full_description, ticket, capability)
+            self._autonomy_payment = (binding, full_description, ticket, origins)
             return True
         if required:
-            self._refuse(binding, description, exact, url=url)
+            self._refuse(binding, description, exact, url=url, action=action)
         return False
 
 
-    def _refuse(self, binding, description, exact='', *, url=None):
+    def _refuse(self, binding, description, exact='', *, url=None, action=''):
         if exact:
             from .code_run import APPROVAL_EXACT_LABEL
             # Page text can contain line breaks. Keep it inside the summary line,
             # where it cannot supply the delimiter for the exact values.
             summary = ' '.join(description.splitlines())
             description = f'{summary}\n\n{APPROVAL_EXACT_LABEL} {exact}'
-        # #1849 review: while a loss cap holds on the page's site, the card says so: the owner's exact approval is
-        # what sends this one step through the capped account now.
+        # #1849 review: while a loss cap holds on the page's site or on the origin its form posts to, the card says
+        # so, once per held cap: the owner's exact approval is what sends this one step through the capped account.
         cap_text = getattr(self.approvals, 'cap_text', None)
-        held = cap_text(site_origin(url)) if callable(cap_text) and url else ''
+        held = (list(dict.fromkeys(text for text in map(cap_text, step_origins(url, action)) if text))
+                if callable(cap_text) else [])
         if held:
-            description = f'{description}\n\n{held}'
+            description = '\n\n'.join([description, *held])
         try:
             self.approvals.request(binding, description)
         except Exception:
@@ -1610,12 +1648,16 @@ class BrowserSession:
         self._driver()
         from .agent_runtime import handed_off
         handed_off()
+        self._input_ticket = write_ticket
         try:
-            return self._call(operation, payment=True, write_ticket=write_ticket)
-        except ToolError as exc:
-            if exc.code != 'approval_required':
-                raise
-            return self._cancelled_submit(getattr(exc, 'cancelled_form', None), description)
+            try:
+                return self._call(operation, payment=True, write_ticket=write_ticket)
+            except ToolError as exc:
+                if exc.code != 'approval_required':
+                    raise
+                return self._cancelled_submit(getattr(exc, 'cancelled_form', None), description)
+        finally:
+            self._input_ticket = None
 
     # -- the tools --
     def run(self, action, args):
@@ -1944,7 +1986,7 @@ class BrowserSession:
             link = bool(href) and effect in ('read', 'navigate')
             write_ticket=gate(binding,None,'browser_click',page_reference(snapshot['_page']),
                  self._write_metadata(snapshot, element),description=description,
-                 values={'url': snapshot['_page'], 'target': key, 'state': state},
+                 values=self._press_values(snapshot, element, url=snapshot['_page'], target=key, state=state),
                  form_method=self._form_method(snapshot, element),
                  **({'link': True} if link else {}), **({'href': href} if href else {}))
             if write_ticket == FOLLOW_LINK:
@@ -1962,7 +2004,8 @@ class BrowserSession:
                         current_element.get('submit_guarded')):
                     raise ToolError(TARGET_TEXT, 'target_unavailable')
                 snapshot, element = current, current_element
-            approved = False if write_ticket else self._guard(binding, summary, required, url=snapshot['_page'], exact=exact)
+            approved = False if write_ticket else self._guard(binding, summary, required, url=snapshot['_page'], exact=exact,
+                                                              action=self._press_action(snapshot, element))
             self._spend_step()   # #620: a press held for approval, or on a missing target, spends nothing
         except Exception:
             if write_ticket:self.approvals.self_set_write_release(write_ticket)
@@ -2051,6 +2094,23 @@ class BrowserSession:
         """#1192: the method of the form ``element`` is in, from Still's own snapshot; '' outside a form."""
         return snapshot.get('_form_methods', {}).get(element.get('form'), '') if element.get('form') is not None else ''
 
+    @staticmethod
+    def _press_action(snapshot, element):
+        """#1849 review: where the form ``element`` is in (or a label of it forwards to) posts, from Still's own
+        snapshot; '' outside a form.  A press or an Enter there can submit that form."""
+        form = element.get('form') if element.get('form') is not None else element.get('label_form')
+        return str(snapshot.get('_form_actions', {}).get(form) or '') if form is not None else ''
+
+    def _press_values(self, snapshot, element, **values):
+        """The values a press or typing step is judged on (#1849 review), with its form's action and method, so the
+        step also goes through the origin that form posts to (``self_set_writes.cap_accounts``)."""
+        action = self._press_action(snapshot, element)
+        if action:
+            form = element.get('form') if element.get('form') is not None else element.get('label_form')
+            values['action'] = action
+            values['method'] = snapshot.get('_form_methods', {}).get(form, '')
+        return values
+
     def type(self, args):
         resumed = self._resume_self_set_submit()
         if resumed is not None:return resumed
@@ -2079,8 +2139,9 @@ class BrowserSession:
         if not required and callable(gate) and (effect == 'mutate' or args.get('submit') or args.get('key') == 'Enter'):
             write_ticket = gate(binding, None, 'browser_type', page_reference(snapshot['_page']),
                                 self._write_metadata(snapshot, element), description=description,
-                                values={'url': snapshot['_page'], 'target': target_key(element), 'text': text,
-                                        'state': self._state_of(snapshot, element)},
+                                values=self._press_values(snapshot, element, url=snapshot['_page'],
+                                                          target=target_key(element), text=text,
+                                                          state=self._state_of(snapshot, element)),
                                 form_method=self._form_method(snapshot, element))
         try:
             if write_ticket:
@@ -2091,7 +2152,8 @@ class BrowserSession:
                 if rebound != binding or current_element.get('payment') or current_element.get('forwards_payment'):
                     raise ToolError(TARGET_TEXT, 'target_unavailable')
                 snapshot, element = current, current_element
-            approved = self._guard(binding, description, required, url=snapshot['_page'], autonomy=not element['guarded'])
+            approved = self._guard(binding, description, required, url=snapshot['_page'], autonomy=not element['guarded'],
+                                   action=self._press_action(snapshot, element))
             self._spend_step()   # #620: typing held for approval, or into a missing field, spends nothing
         except Exception:
             if write_ticket:self.approvals.self_set_write_release(write_ticket)

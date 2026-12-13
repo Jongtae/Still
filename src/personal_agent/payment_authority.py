@@ -181,6 +181,25 @@ class PaymentAuthority:
             if code:return code
         return None
 
+    def any_cap_holds(self, job):
+        """#1849 review: whether any standing delegation's loss cap would pause a state change ``job`` sends now.
+
+        Read-only.  The browser worker then holds every non-GET form submit of the Work, so the write gate judges the
+        submit's page and action origins however the page started it.  An unreadable cap state holds (fail closed).
+        """
+        from . import owner_roots
+        if job is None or self.service.owner_typed_work(job):return False
+        try:
+            with self.service.store.db() as db:
+                now=self.service.preparations.clock()
+                for delegation in owner_roots.capped_delegations(db,now):
+                    held,reached,_day,lifted=self._cap_state(delegation,db)
+                    if any(code not in lifted for code in held) or any(item[0] not in lifted for item in reached):
+                        return True
+        except Exception:  # noqa: BLE001 - fail closed: the gate still judges every held submit
+            return True
+        return False
+
     def cap_hold_text(self, job, capability):
         """#1849 review: the cap refusal text an exact-approval label carries while a cap on ``capability`` holds, else ''.
 

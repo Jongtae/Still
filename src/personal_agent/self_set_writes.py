@@ -197,14 +197,17 @@ def cap_account(connection, target, browser_press):
     return str(keys[0]).removeprefix('slot:') if len(keys) == 1 else None
 
 
-def cap_accounts(connection, target, browser_press, operation='', values=None):
+def cap_accounts(connection, target, browser_press, operation='', values=None, form_method=''):
     """#1849: every account a state change goes through (``cap_account``), the first its own.
 
-    A form submit goes through its page's site origin and through its form's action origin: a form on one site can
-    post to another, and the submit is held when either account is.
+    A browser press goes through its page's site origin and, when the pressed or typed-in element is in a form (or
+    the step is a held form submit), through that form's action origin (``values['action']``): a form on one site can
+    post to another, and the press is held when either account is.  A GET form submit is a navigation (coordinator
+    decision 2026-12-13, as a link follow or an open): its action origin is read, not changed, and is not added.
     """
     accounts = [cap_account(connection, target, browser_press)]
-    if browser_press and operation == 'browser_submit' and isinstance(values, dict) and values.get('action'):
+    method = str((values or {}).get('method') or form_method or '').lower() if isinstance(values, dict) else ''
+    if browser_press and isinstance(values, dict) and values.get('action') and method != 'get':
         from .browser_session import site_origin
         action = site_origin(values.get('action'))
         if action and action not in accounts:
@@ -251,8 +254,10 @@ PRESS_REQUESTED_VALUES_LIMIT = 2000
 
 
 def authorize(service, job, binding, connection, operation, target, names=(), *, effect=None, description=None, request=True, values=None,
-              note='', require_note=False, link=False, form_method='', href=''):
-    """``link`` (#971): the browser session's own snapshot found the press target a plain
+              note='', require_note=False, link=False, form_method='', href='', caps_only=False):
+    """``caps_only`` (#1849 review): the worker held this submit only because a loss cap holds for the Work (not a
+    self-set run); only the caps are judged, and with none holding on its origins it goes ahead as before (None).
+    ``link`` (#971): the browser session's own snapshot found the press target a plain
     link (``browser_session.link_address``) under no payment/commit/submit floor, and the
     step declares reading or navigating.  Where presses are narrowed the answer is then
     ``FOLLOW_LINK``: the session opens that address like ``browser_open``, unjudged.
@@ -274,7 +279,7 @@ def authorize(service, job, binding, connection, operation, target, names=(), *,
     # every capped delegation (fail closed).  Checked before any early return below.  An action the owner approves
     # exactly, through the per-action approval path, is the owner's own act and passes the cap: an attended Work asks
     # for that approval instead of sending; every unattended run is refused (one that may wait for the owner too).
-    accounts = cap_accounts(connection, target, cap_press, operation, values)
+    accounts = cap_accounts(connection, target, cap_press, operation, values, form_method)
     account, cap_code, prejudged = accounts[0], None, False
     authority = getattr(service, 'payment_authority', None)
     if (connection or cap_press) and authority is not None and not service.owner_typed_work(job):
@@ -297,6 +302,8 @@ def authorize(service, job, binding, connection, operation, target, names=(), *,
         if cap_code and not service._exact_effect_step_ready(job, scoped_binding(binding)) and not (
                 request and not service.unattended_work(job)):
             raise not_run(ToolError(authority.refusal_text(cap_code), 'payment_autonomy_changed'))
+    if caps_only and not cap_code:
+        return None
     if awaiting and not browser_press:
         barrier.wait()
     sources = service.store.outside_content_sources(job['id'])

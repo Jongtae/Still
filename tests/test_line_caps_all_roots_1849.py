@@ -1086,7 +1086,9 @@ def test_a_link_press_at_a_cap_is_followed_never_pressed(case, narrowed):
     attended Work the owner did not type)."""
     c = case
     line, _capping = capped_site(c, capabilities=[SITE])
-    run = run_of(c, command_row(c, line)) if narrowed else attended(c, 'link-press')
+    # Narrowed: a self-set run (Still's own row, no owner root), whose presses are judged anyway.
+    run = run_of(c, still_row(c)) if narrowed else attended(c, 'link-press')
+    assert c.service.self_set_run(run) is narrowed
     driver, caps = shop_browser(c, run)
     page = caps.execute('browser_open', {'url': SITE + '/home', 'effect': 'read'})
     with mock.patch.object(c.service.decision_judge, 'connector_effect', return_value='irreversible'):
@@ -1183,19 +1185,239 @@ def test_a_held_submit_goes_through_its_site_origin_at_the_cap(case):
     assert msg('owner_roots.refusal_loss_cap_day') in c.service._browser_request(work['id'])['label']
 
 
-def test_a_submit_from_an_uncapped_page_to_a_capped_origin_is_refused(case):
-    """A form submit goes through its page's origin and its form's action origin: either held holds it."""
+#: Another, uncapped site whose forms post to the capped one (test data only).
+ELSEWHERE = 'https://elsewhere.test'
+FORM_PAGES = {
+    '/form': (f'<title>Form</title><form action="{SITE}/orders" method="post"><input name="qty" value="1" aria-label="Quantity">'
+              '<button type="submit">Send</button></form>'),
+    '/search': (f'<title>Search</title><form action="{SITE}/orders" method="get"><input name="q" value="open" aria-label="Query">'
+                '<button type="submit">Search</button></form>'),
+    '/local': ('<title>Local</title><form action="/saved" method="post"><input name="qty" value="1" aria-label="Quantity">'
+               '<button type="submit">Save</button></form>'),
+    '/pay': (f'<title>Pay</title><form action="{SITE}/pay" method="post">'
+             '<label>Card <input type="text" autocomplete="cc-number" name="card"></label>'
+             '<button type="submit">Pay now</button></form>'),
+    '/orders': '<title>Orders</title>', '/saved': '<title>Saved</title>',
+}
+
+
+def form_browser(c, work):
+    """A fake browser on the uncapped site that records whether the session asks the worker to hold non-GET
+    submits (``set_self_set_writes``) and releases whatever held submit it is given."""
+    from personal_agent.agent_runtime import Capabilities
+    from test_browser_session import FakeDriver
+
+    class Driver(FakeDriver):
+        def set_self_set_writes(self, enabled):
+            self.held_flags.append(enabled)
+
+        def release_submit(self, record, timeout):
+            self.log.append(('release', dict(record)))
+            return {'navigated': True}
+    driver = Driver(pages=FORM_PAGES, origin=ELSEWHERE)
+    driver.held_flags = []
+    caps = Capabilities(c.store, None, {}, '', work['id'], lambda *args: None, browser=lambda: driver,
+                        browser_approvals=c.service.browser_approvals_for(work))
+    return driver, caps
+
+
+def press_on(c, work, path='/form', name='Send', judged='irreversible'):
+    """Open ``path`` on the uncapped site; returns the driver and a press of its ``name`` button (real click path,
+    the press-effect judgment answering ``judged``)."""
+    driver, caps = form_browser(c, work)
+    page = caps.execute('browser_open', {'url': ELSEWHERE + path, 'effect': 'read'})
+
+    def click():
+        with mock.patch.object(c.service.decision_judge, 'connector_effect', return_value=judged):
+            return caps.execute('browser_click', {'target': numbered(page, name), 'effect': 'mutate'})
+    return driver, click
+
+
+def releases(driver):
+    return [row[1]['action'] for row in driver.log if row[0] == 'release']
+
+
+def test_a_submit_press_from_an_uncapped_page_to_a_capped_origin_is_refused_for_a_rooted_run(case):
+    """Review finding 1: a press on a submit button goes through its page's origin and its form's action origin.
+
+    A rooted line run (unattended, not self-set) presses a button on an uncapped site whose form posts to the capped
+    one: refused at the cap, nothing pressed or posted.  (A change press after reading a page is not run unattended
+    anyway (#744); the cap is what refuses this one, and a form posting to its own uncapped site is not capped.)"""
     c = case
     line, _capping = capped_site(c, capabilities=[SITE])
     run = run_of(c, command_row(c, line))
+    assert c.service.unattended_work(run) and not c.service.self_set_run(run)
+    driver, click = press_on(c, run)
     with pytest.raises(ToolError) as refused:
-        submit(c, run, 'https://elsewhere.test/form', action=SITE + '/orders')
+        click()
     assert str(refused.value) == msg('owner_roots.refusal_loss_cap_day')
-    work = continuation_of(c, owner(c, 'Send the form', 'send-form'))
-    assert submit(c, work, 'https://elsewhere.test/form', action='https://elsewhere.test/post') is None
+    assert refused.value.code == 'payment_autonomy_changed'
+    assert driver.posts == [] and clicks(driver) == []
+    assert c.service._browser_request(run['id']) is None
+    driver, click = press_on(c, run, '/local', 'Save')
+    with pytest.raises(ToolError) as refused:
+        click()
+    assert refused.value.code == 'unattended_run' and driver.posts == []
+
+
+def test_an_attended_submit_press_to_a_capped_origin_asks_naming_its_cap(case):
+    """Review finding 1, attended: an attended Work the owner did not type is asked, the card naming the action
+    origin's cap; nothing is pressed until the owner approves exactly that press."""
+    c = case
+    capped_site(c, capabilities=[SITE])
+    work = attended(c, 'cross-origin-submit')
+    driver, click = press_on(c, work)
     with pytest.raises(ToolError) as asked:
-        submit(c, work, 'https://elsewhere.test/form', action=SITE + '/orders')
+        click()
+    assert asked.value.code == 'approval_required' and driver.posts == [] and clicks(driver) == []
+    label = c.service._browser_request(work['id'])['label']
+    assert msg('owner_roots.refusal_loss_cap_day') in label
+
+
+def test_a_get_form_submit_is_a_navigation_and_never_capped(case):
+    """Review finding 3 (coordinator decision 2026-12-13): a GET form submit is a navigation, like a link follow or
+    an open: a read no cap holds, deliberately.  Its action origin is not judged: a press in a GET form posting to
+    the capped site is judged only as any press on its uncapped page (asked here for reading outside content,
+    #744), never as a change through the capped account; and the worker never holds a GET submit."""
+    from personal_agent.self_set_writes import cap_accounts
+    c = case
+    capped_site(c, capabilities=[SITE])
+    work = attended(c, 'get-submit')
+    driver, click = press_on(c, work, '/search', 'Search')
+    with pytest.raises(ToolError) as asked:
+        click()
     assert asked.value.code == 'approval_required'
+    assert msg('owner_roots.refusal_loss_cap_day') not in c.service._browser_request(work['id'])['label']
+    driver, click = press_on(c, attended(c, 'get-navigate'), '/search', 'Search', judged='navigate')
+    click()
+    assert driver.posts == [('get', f'{SITE}/orders')], driver.log
+    assert cap_accounts(None, ELSEWHERE + '/search', True, 'browser_submit',
+                        {'action': SITE + '/orders', 'method': 'get'}) == [ELSEWHERE]
+    assert cap_accounts(None, ELSEWHERE + '/form', True, 'browser_click', {'action': SITE + '/orders'},
+                        'get') == [ELSEWHERE]
+    for operation in ('browser_click', 'browser_type', 'browser_submit'):
+        assert cap_accounts(None, ELSEWHERE + '/form', True, operation,
+                            {'action': SITE + '/orders', 'method': 'post'}) == [ELSEWHERE, SITE]
+
+
+def test_the_worker_holds_non_get_submits_whenever_a_cap_holds(case):
+    """Review finding 1: while a cap holds for a Work, not only in a self-set run, the session asks the worker to hold
+    every non-GET submit, so one a script starts is judged on both its origins too.  The owner's own typed Work is
+    not held, and neither is any Work once no cap holds."""
+    c = case
+    line, _capping = capped_site(c, capabilities=[SITE])
+    run = run_of(c, command_row(c, line))
+    assert not c.service.self_set_run(run)
+    for work, held in ((run, True), (attended(c, 'held-flag'), True), (owner(c, 'Send it', 'typed-flag'), False)):
+        driver, caps = form_browser(c, work)
+        caps.execute('browser_open', {'url': ELSEWHERE + '/form', 'effect': 'read'})
+        assert driver.held_flags and set(driver.held_flags) == {held}
+    with mock.patch.object(c.service.payment_authority, 'any_cap_holds', return_value=False):
+        driver, caps = form_browser(c, attended(c, 'no-cap-flag'))
+        caps.execute('browser_open', {'url': ELSEWHERE + '/form', 'effect': 'read'})
+    assert set(driver.held_flags) == {False}
+
+
+def held_submit(page, action, method='post'):
+    """A non-payment submit the worker held (as its ``cancelled_submit`` report)."""
+    return {'dom': 0, 'method': method, 'action': action, 'page': page, 'state': 'qty=1', 'payment': False,
+            'fieldNames': ['qty']}
+
+
+def test_a_script_started_submit_to_a_capped_origin_is_refused_for_a_rooted_run(case):
+    """Review finding 1: a non-GET submit the worker held for a cap (a script started it; no press judged it) is
+    refused through its action origin for a rooted run; one posting to an uncapped origin is released unjudged."""
+    c = case
+    line, _capping = capped_site(c, capabilities=[SITE])
+    run = run_of(c, command_row(c, line))
+    driver, caps = form_browser(c, run)
+    caps.execute('browser_open', {'url': ELSEWHERE + '/form', 'effect': 'read'})
+    driver.cancelled = held_submit(ELSEWHERE + '/form', SITE + '/orders')
+    with pytest.raises(ToolError) as refused:
+        caps.execute('browser_open', {'url': ELSEWHERE + '/local', 'effect': 'read'})
+    assert str(refused.value) == msg('owner_roots.refusal_loss_cap_day')
+    assert releases(driver) == []
+    driver.cancelled = held_submit(ELSEWHERE + '/form', ELSEWHERE + '/saved')
+    with mock.patch.object(c.service.decision_judge, 'connector_effect', return_value='irreversible') as judge:
+        caps.execute('browser_open', {'url': ELSEWHERE + '/local', 'effect': 'read'})
+    assert releases(driver) == [ELSEWHERE + '/saved'] and not judge.called
+
+
+def test_an_approved_press_is_not_asked_again_for_the_submit_held_for_its_cap(case):
+    """Review finding 1: the owner approves the attended press exactly once; the submit the worker then holds for
+    the cap (through the same origins) is released without a second card."""
+    c = case
+    capped_site(c, capabilities=[SITE])
+    work = attended(c, 'approved-submit')
+    _driver, click = press_on(c, work)
+    with pytest.raises(ToolError):
+        click()
+    pending = c.service._browser_request(work['id'])
+    c.service.browser_step_decision({'work_id': work['id'], 'decision': 'approve', 'digest': pending['offer_digest']})
+    driver, click = press_on(c, work)
+
+    def held_click(index, timeout, **_kwargs):  # the worker holds the press's non-GET submit for the cap
+        driver.log.append(('click', index, timeout))
+        refusal = ToolError('held', 'approval_required')
+        refusal.cancelled_form = held_submit(ELSEWHERE + '/form', SITE + '/orders')
+        raise refusal
+    driver.click = held_click
+    click()
+    assert releases(driver) == [SITE + '/orders']
+    assert (c.service._browser_request(work['id']) or {}).get('state') != 'requested'
+
+
+def test_a_payment_form_posting_to_a_capped_origin_gets_no_autonomy_ticket(case):
+    """Review finding 2: the payment floor judges every origin a payment goes through.  With payment autonomy on and
+    a cap on the action origin only, a payment form on an uncapped site posting to the capped one gets no ticket: a
+    rooted unattended run is refused, and an attended Work's card names the action origin's cap."""
+    c = case
+    line, _capping = capped_site(c, capabilities=[SITE])
+    assert c.service.payment_autonomy_settings()['enabled']
+    run = run_of(c, command_row(c, line))
+    driver, click = press_on(c, run, '/pay', 'Pay now')
+    with pytest.raises(ToolError) as refused:
+        click()
+    assert str(refused.value) == msg('owner_roots.refusal_loss_cap_day')
+    assert driver.posts == [] and True not in driver.approved
+    with c.store.db() as db:
+        assert db.execute("SELECT count(*) FROM tool_events WHERE tool='payment_autonomy'").fetchone()[0] == 0
+    work = attended(c, 'pay-card')
+    driver, click = press_on(c, work, '/pay', 'Pay now')
+    with pytest.raises(ToolError) as asked:
+        click()
+    assert asked.value.code == 'approval_required' and driver.posts == [] and True not in driver.approved
+    assert msg('owner_roots.refusal_loss_cap_day') in c.service._browser_request(work['id'])['label']
+
+
+def test_a_held_payment_submit_is_judged_on_its_action_origin(case):
+    """Review finding 2: a payment-form submit the worker held (``_cancelled_submit``) is judged on its page's and its
+    action's origin: a rooted run is refused through the capped action origin, nothing released."""
+    c = case
+    line, _capping = capped_site(c, capabilities=[SITE])
+    run = run_of(c, command_row(c, line))
+    driver, caps = form_browser(c, run)
+    caps.execute('browser_open', {'url': ELSEWHERE + '/pay', 'effect': 'read'})
+    driver.cancelled = {**held_submit(ELSEWHERE + '/pay', SITE + '/pay'), 'payment': True}
+    with pytest.raises(ToolError) as refused:
+        caps.execute('browser_open', {'url': ELSEWHERE + '/local', 'effect': 'read'})
+    assert str(refused.value) == msg('owner_roots.refusal_loss_cap_day')
+    assert releases(driver) == []
+
+
+def test_the_payment_floor_scope_names_every_origin(case):
+    """Review finding 2, unit: the page's origin is the autonomy ``capability`` and the action origin is judged too."""
+    from personal_agent.browser_session import autonomy_scope, step_binding, step_origins
+    assert step_origins(ELSEWHERE + '/pay', SITE + '/pay') == [ELSEWHERE, SITE]
+    assert step_origins(SITE + '/a', SITE + '/b') == [SITE]
+    assert autonomy_scope([ELSEWHERE, SITE]) == {'capability': ELSEWHERE, 'also': (SITE,)}
+    assert autonomy_scope([ELSEWHERE]) == {'capability': ELSEWHERE}
+    c = case
+    capped_site(c, capabilities=[SITE])
+    work = attended(c, 'pay-unit')
+    bound = step_binding(work['id'], 'browser_submit', ELSEWHERE + '/pay', 'form#1', '', 'card')
+    assert c.service.browser_approvals_for(work).payment_autonomy(bound, 'Pay', capability=ELSEWHERE, also=(SITE,),
+                                                                  amount=None) is None
 
 
 def test_a_web_lines_cap_notice_reaches_telegram_with_its_button_once(case):
