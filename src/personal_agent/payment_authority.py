@@ -16,6 +16,17 @@ from .quickstart_service import (LOG, ToolError, msg, not_run, owner_language, p
 #: #1832: guards each service's pending reached-cap latches (``flush_cap_trips``).
 _CAP_TRIPS_LOCK = threading.Lock()
 
+def cap_notice_id(notification):
+    """#1849: the ``cap:<root>:<cap>:<window>`` id a loss-cap notice is bound to.
+
+    A row's notice keeps it as its job id (its fingerprint is the row); an owner-wide notice, queued once per
+    surface, keeps it as its fingerprint.
+    """
+    notification=notification or {}
+    fingerprint=str(notification.get('fingerprint') or '')
+    return fingerprint if fingerprint.startswith('cap:') else str(notification.get('job_id') or '')
+
+
 class PaymentAuthority:
     """Payment autonomy, standing delegations and payment roots over one owning service's existing state."""
 
@@ -86,21 +97,30 @@ class PaymentAuthority:
         scope, else ``{'refused': code}``.  Any other run (Still's own work, a row with no root or an ended one)
         acts only under the first owner standing delegation that covers the action; a replay never does.
         Owner-typed Works are not preparations and keep the owner's own standing (None here).
+
+        #1849 (D11): first, whatever Work sends it, the loss caps of every standing delegation whose account takes in
+        ``capability`` are judged (``account_caps_refusal``); a reached or unmeasurable cap refuses the action
+        (``{'refused': code}``), the owner's own typed Work excepted.
         """
         service=self.service
         from . import owner_roots
         from .owner_replay import is_replay
         if binding is None or is_replay(job):return None
         preparation_id=prep.preparation_of((job or {}).get('request_key'))
-        if preparation_id is None:return None
         kind=owner_roots.effect_kind(binding.get('action'))
         now=service.preparations.clock()
         with (service.store.db() if db is None else nullcontext(db)) as db:
-            current=db.execute('SELECT * FROM preparations WHERE id=?',(preparation_id,)).fetchone()
+            current=(db.execute('SELECT * FROM preparations WHERE id=?',(preparation_id,)).fetchone()
+                     if preparation_id is not None else None)
             if current is not None and prep.stopped(db,dict(current)):
                 # #1752 (C17): the owner stopped this work; its still-finishing run acts under no root and
                 # no standing delegation either (as a stopped command's or line's run, which stops outright).
                 return {'refused':'root_ended'}
+            # Every capped delegation of the account is judged (and its reached caps latched) before any refusal
+            # below is returned (Codex P1 on #1850).
+            account=self.account_caps_refusal(job,capability,db,row=current)
+            if account:return {'refused':account}
+            if preparation_id is None:return None
             if refusal is None:
                 row=current
                 root=service.row_root(row,db=db)
@@ -118,53 +138,269 @@ class PaymentAuthority:
                 bounded=bounded or code
             return {'refused':bounded} if bounded else None
 
+    def account_caps_refusal(self, job, capability, db, *, row=None):
+        """#1849 (D11): why the loss caps on the account ``capability`` refuse a new state-changing action, or None.
+
+        Owner decision 2026-12-13: a delegation's loss caps apply per account, the connection or capability the
+        delegation names (``owner_roots.account_delegations``; an action whose connection is not known is taken in by
+        every capped delegation).  At a reached cap, or when the loss cannot be measured, every state-changing action
+        sent through that account is refused, whatever line, row, Work or root sends it.  The only exception is the
+        owner's own typed conversation Work (``owner_typed_work``): the owner is present, so their typed orders and
+        unwind proceed.  Each capped delegation is judged as in #1832 (``_caps_refusal``: latched caps hold, the ledger
+        is measured on ``db``, the owner is told once), every one before the first refusal is returned.  Nothing is
+        cancelled, narrowed or unwound.  ``row`` is the acting run's row, if any (its channel is told too).
+        """
+        from . import owner_roots
+        if job is not None and self.service.owner_typed_work(job):return None
+        now=self.service.preparations.clock()
+        if row is None and job is not None:
+            # #1849 review: the acting run's own row (a line run, a check or their continuation), so its channel is
+            # told and the Telegram notice carries the Continue button; a Work with no row is told owner-wide.
+            preparation_id=prep.preparation_of(job.get('request_key'))
+            row=(db.execute('SELECT * FROM preparations WHERE id=?',(preparation_id,)).fetchone()
+                 if preparation_id is not None else None)
+        found=None
+        for delegation in owner_roots.account_delegations(db,now,capability):
+            code=self._caps_refusal(delegation,row,db)
+            found=found or code
+        return found
+
+    def account_caps_hold(self, job, capability, db):
+        """#1849: the cap code that would refuse ``job``'s state change on the account ``capability`` now, or None.
+
+        The same judgment as ``account_caps_refusal`` without latching or telling anything (read-only), so a caller
+        can learn whether a press it has not judged yet needs judging at all, or name the cap on an approval card.
+        """
+        from . import owner_roots
+        if job is not None and self.service.owner_typed_work(job):return None
+        now=self.service.preparations.clock()
+        for delegation in owner_roots.account_delegations(db,now,capability):
+            held,reached,_day,lifted=self._cap_state(delegation,db)
+            code=(next((code for code in held if code not in lifted),None)
+                  or next((item[0] for item in reached if item[0] not in lifted),None))
+            if code:return code
+        return None
+
+    def has_capped_delegation(self, job, capabilities=(None,)):
+        """Hold browser submits while a standing cap can trip, even between tool steps."""
+        from . import owner_roots
+        if job is None or self.service.owner_typed_work(job):
+            return False
+        try:
+            with self.service.store.db() as db:
+                caps = owner_roots.capped_delegations(db, self.service.preparations.clock())
+                return any(owner_roots.account_covers(cap, capability) for cap in caps for capability in capabilities)
+        except Exception:  # noqa: BLE001 - an unreadable delegation list also requires the submit gate
+            return True
+
+    def caps_blocking_payment(self, job, capabilities, *, db=None, latch=False):
+        """Return a cap refusal code, including LOSS_UNKNOWN when the state cannot be read."""
+        from . import owner_roots
+        try:
+            with (self.service.store.db() if db is None else nullcontext(db)) as db:
+                check = self.account_caps_refusal if latch else self.account_caps_hold
+                codes = [check(job, capability, db) for capability in capabilities]
+        except Exception:  # noqa: BLE001 - an unreadable cap cannot authorize autonomy
+            return owner_roots.LOSS_UNKNOWN
+        return next((code for code in codes if code), None)
+
+    def cap_hold_text(self, job, capability):
+        """Cap refusal text for the owner approving one exact action."""
+        code = self.caps_blocking_payment(job, (capability,))
+        return self.refusal_text(code) if code else ''
+
     def bounds_refusal(self, root, row, db):
         """#1832 (D3 A, stop): why a delegation bound to a line does not cover a new state-changing action now.
 
         ``None`` for a root with no line.  The line's stop ends every action under it (``line_not_active``).  With
-        a loss cap: a cap reached earlier in its window holds (a latch that survives a restart and a recovery of
-        the measured value), else the line's ledger is measured on ``db`` (the dispatch's own transaction, so two
-        orders near the cap are judged one after the other against what is recorded); an unmeasurable loss refuses
-        (fail closed).  The owner is told once per reached cap and window, and once a day while the loss is
-        unknown; nothing is unwound (``flush_cap_trips``).  Only measures from the destination's own answers are
-        read: never an AI-declared figure or a terms target.
+        a loss cap, a cap whose latch holds in its window refuses (``owner_root_cap_trips``); else the ledger is
+        measured on ``db`` (``_caps_refusal``).  Only measures from the destination's own answers are read: never an
+        AI-declared figure or a terms target.
         """
         from . import owner_roots
         if not owner_roots.bounded(root):return None
-        line_id=root['line_id']
-        if prep.line_refusal(db,line_id):return owner_roots.LINE_NOT_ACTIVE
+        if prep.line_refusal(db,root['line_id']):return owner_roots.LINE_NOT_ACTIVE
         if not owner_roots.capped(root):return None
-        service=self.service
+        return self._caps_refusal(root,row,db)
+
+    def _cap_state(self, root, db):
+        """The loss-cap state of a capped ``root``: ``(held, reached, day, lifted)``.
+
+        ``held`` are its latched caps (written, or noted and being written) in the current windows, ``reached`` the
+        caps the ledger measured on ``db`` refuses now (``owner_roots.reached_caps``), ``day`` the settlement day's
+        window and ``lifted`` the caps the owner continued past for that day (#1849).
+        """
+        from . import owner_roots
+        line_id=root['line_id']
         try:
-            losses,window=service.preparations_service.ledger_service.losses_in(line_id,db)
+            losses,window=self.service.preparations_service.ledger_service.losses_in(line_id,db)
         except Exception as exc:  # noqa: BLE001 - an unreadable ledger is an unknown loss (fail closed)
             LOG.warning('delegation loss not measured root=%s kind=%s',root['id'],type(exc).__name__)
             losses,window=None,None
         day=f'day:{window:.0f}' if window is not None else None
         windows=[owner_roots.CUMULATIVE_WINDOW,*([day] if day else [])]
-        latched=owner_roots.tripped(db,root['id'],windows) or self._pending_latch(db,root['id'],windows)
+        held=list(dict.fromkeys([*owner_roots.tripped_codes(db,root['id'],windows),
+                                 *self._pending_latches(db,root['id'],windows)]))
         reached=owner_roots.reached_caps(root,losses)
+        return held,reached,day,owner_roots.continued(db,root['id'],day)
+
+    def _caps_refusal(self, root, row, db):
+        """#1832, #1849: why capped delegation ``root``'s loss caps refuse a new state-changing action now, or None.
+
+        A cap whose latch holds in its window refuses; else the ledger of the delegation's line is measured on ``db``
+        (the dispatch's write transaction, so two orders near the cap are judged one after the other against what is
+        recorded); an unmeasurable loss refuses (fail closed).  The owner is told once per reached cap and window, and
+        once a day while the loss is unknown; nothing is unwound (``flush_cap_trips``).  A cap the owner continued
+        past for today (``continue_caps``) does not refuse today; it is neither re-latched nor told again.
+        """
+        from . import owner_roots
+        held,reached,day,lifted=self._cap_state(root,db)
+        holding=[code for code in held if code not in lifted]
+        refusing=[item for item in reached if item[0] not in lifted]
         # Every reached cap is latched, even while another one already holds: a cumulative breach must not
         # lapse with a day latch (Codex P1 on #1845).  An unmeasurable loss is told only when nothing holds.
-        for code,loss,limit in reached:
-            if code==owner_roots.LOSS_UNKNOWN and (latched or any(item[0]!=code for item in reached)):
+        for code,loss,limit in refusing:
+            if code==owner_roots.LOSS_UNKNOWN and (holding or any(item[0]!=code for item in refusing)):
                 continue
             win=owner_roots.CUMULATIVE_WINDOW if code==owner_roots.LOSS_CAP_CUMULATIVE else (day or 'day:unknown')
-            self._note_cap_trip(db,{'root':root['id'],'line':line_id,'code':code,'window':win,
+            self._note_cap_trip(db,{'root':root['id'],'line':root['line_id'],'code':code,'window':win,
                                     'loss':str(loss) if loss is not None else None,'limit':limit,
                                     'row':(row['id'] if row is not None else None)})
-        return latched or (reached[0][0] if reached else None)
+        return (holding[0] if holding else None) or (refusing[0][0] if refusing else None)
+
+    def cap_hold(self, db, *, line_id=None):
+        """#1849: ``(caps, day)``: the delegation caps that refuse now, and today's settlement window.
+
+        ``caps`` are ``(delegation, cap, limit)`` for each capped delegation's cap that refuses now (latched or
+        reached, not continued); with ``line_id``, only the delegations whose ledger is that line's.  ``day`` is the
+        first measurable settlement window found.  Read-only (nothing is latched or told here); used to name exactly
+        what an owner continue covers: a continue is bound to the delegation whose cap was reached.
+        """
+        from . import owner_roots
+        now=self.service.preparations.clock()
+        caps,day=[],None
+        keys={owner_roots.LOSS_CAP_DAY:'day_loss_limit',owner_roots.LOSS_CAP_CUMULATIVE:'cumulative_loss_limit'}
+        for delegation in owner_roots.standing(db,now):
+            if not owner_roots.capped(delegation) or (line_id is not None and delegation['line_id']!=line_id):continue
+            held,reached,window,lifted=self._cap_state(delegation,db)
+            day=day or window
+            found=[(code,delegation.get(keys.get(code))) for code in held]+[(code,limit) for code,_loss,limit in reached]
+            for code,limit in found:
+                if code not in lifted and all((item[0]['id'],item[1])!=(delegation['id'],code) for item in caps):
+                    caps.append((delegation,code,limit))
+        return caps,day
+
+    def continue_caps(self, caps, *, via, source, notice_window=None, notice_at=None):
+        """#1849 (D11): the owner continues past exactly ``caps`` for today; the ``(delegation id, cap)`` pairs continued.
+
+        Called only from the authenticated owner-interaction path: the owner's own typed words judged to ask for
+        exactly this (``via`` owner-typed), or the cap notice's button bound to its delegation, cap and window
+        (owner-button).  ``caps`` are the ``(delegation id, cap)`` pairs the owner was asked about; each continued pair
+        lifts exactly that delegation's one cap for the settlement day of its own ledger, never another delegation's
+        (not even one a narrowing put in its place), a cap reached after it was asked, or a later day.  The owner's act
+        must fall in that settlement day (``notice_at``: the notice's time, or the typed message's), and a day notice
+        only works for its own day (``notice_window``).  The delegations, their caps, every root and line stay exactly
+        as they are; nothing is unwound.
+        """
+        from . import owner_roots
+        service=self.service
+        asked={(root_id,code) for root_id,code in caps or ()}
+        chosen=[]
+        with service.store.db() as db:
+            db.execute('BEGIN IMMEDIATE')
+            service.store.require_read_checkpoint_writer(db)
+            now=service.preparations.clock()
+            latching=(owner_roots.LOSS_CAP_DAY,owner_roots.LOSS_CAP_CUMULATIVE)
+            with _CAP_TRIPS_LOCK:
+                pending=list(service.__dict__.get('_cap_trips_pending') or ())
+            for delegation in owner_roots.capped_delegations(db,now):
+                if not any(root_id==delegation['id'] for root_id,_code in asked):continue
+                held,reached,day,lifted=self._cap_state(delegation,db)
+                if day is None or day=='day:unknown':continue
+                if notice_at is not None and notice_at<float(day.split(':',1)[1]):continue
+                if notice_window is not None and notice_window.startswith('day:') and notice_window!=day:continue
+                refusing=[code for code in held if code not in lifted]+[code for code,_l,_m in reached if code not in lifted]
+                picked=[code for code in dict.fromkeys(refusing) if (delegation['id'],code) in asked]
+                if not picked:continue
+                # A reached cap no order has tripped yet is latched first, in this transaction (Codex P1 on #1850):
+                # the continue lifts it for today only, so a later day (even after a recovery) is capped again.  So is
+                # a latch noted by a dispatch and not yet written.  The owner, who is continuing past it, is not told
+                # again; a pending notice that was already written is not repeated either (``record_trip`` writes once).
+                for code,loss,limit in reached:
+                    if code in picked and code in latching:
+                        win=owner_roots.CUMULATIVE_WINDOW if code==owner_roots.LOSS_CAP_CUMULATIVE else day
+                        owner_roots.record_trip(db,now,delegation['id'],code,win,delegation['line_id'],
+                                                str(loss) if loss is not None else None,limit)
+                for trip in pending:
+                    if trip['root']==delegation['id'] and trip['code'] in picked and trip['code'] in latching:
+                        owner_roots.record_trip(db,now,trip['root'],trip['code'],trip['window'],trip['line'],
+                                                trip['loss'],trip['limit'])
+                written=owner_roots.record_continue(db,now,[(delegation['id'],code) for code in picked],day,via,source)
+                if written:
+                    db.execute('INSERT INTO tool_events(job_id,tool,status,detail,created) VALUES (?,?,?,?,?)',
+                               (source or f"delegation:{delegation['id']}",'delegation_cap_continue','recorded',
+                                json.dumps({'delegation':delegation['id'],'caps':[code for _r,code in written],
+                                            'window':day,'via':via},ensure_ascii=False),time.time()))
+                chosen+=[(delegation['id'],code) for code in picked]
+        if chosen:LOG.info('delegation caps continued by owner caps=%s via=%s',','.join(code for _r,code in chosen),via)
+        return chosen
+
+    def cap_names(self, delegation, db):
+        """#1849 (D11): ``(account, delegation)``: how the owner reads a capped delegation's account and the delegation.
+
+        The account is the connections it names (redacted), or every connection; the delegation is the owner's own
+        note for it, else the line whose ledger measures its caps.
+        """
+        from . import entrusted_lines as el
+        service=self.service
+        names=delegation.get('capabilities')
+        account=(', '.join(service._redact_known_secrets(name) for name in names) if names
+                 else msg('owner_roots.cap_account_every'))
+        if delegation.get('note'):
+            return account,service._redact_known_secrets(delegation['note'])
+        brief=service.lines.readable(delegation['line_id'],db) if delegation.get('line_id') else None
+        return account,(service._redact_known_secrets(el.line_name(brief)) if brief else delegation.get('line_id') or '')
+
+    def continue_by_button(self, notification):
+        """#1849: the cap notice's button: continue exactly the cap it named, on the day it was sent; or None.
+
+        The notice is bound to one delegation, cap and window (``cap:<root>:<cap>:<window>``, written only by
+        ``_tell_cap_trip``); the button continues that delegation's cap for the settlement day the notice was sent
+        in, and no other delegation's.  Returns ``{'account', 'delegation', 'caps'}``, or None when nothing applies.
+        """
+        from . import owner_roots
+        service=self.service
+        parts=cap_notice_id(notification).split(':')
+        if len(parts)<4 or parts[0]!='cap' or parts[2] not in (owner_roots.LOSS_CAP_DAY,owner_roots.LOSS_CAP_CUMULATIVE,
+                                                                 owner_roots.LOSS_UNKNOWN):
+            return None
+        root_id,code,window=parts[1],parts[2],':'.join(parts[3:])
+        with service.store.db() as db:
+            root=owner_roots.get(db,root_id)
+            if root is None:return None
+            account,delegation=self.cap_names(root,db)
+        created=notification.get('created')
+        continued=self.continue_caps([(root_id,code)],via='owner-button',source=f"notice:{notification.get('id')}",
+                                     notice_window=window,notice_at=created if isinstance(created,(int,float)) else 0)
+        if not continued:return None
+        return {'account':account,'delegation':delegation,'caps':list(dict.fromkeys(cap for _root,cap in continued))}
 
     def _pending_latch(self, db, root_id, windows):
-        """A reached cap noted but not yet written (its dispatch's transaction is still open) holds as a latch."""
+        """The first noted but unwritten latch of ``root_id`` in ``windows``, or None (``_pending_latches``)."""
+        found=self._pending_latches(db,root_id,windows)
+        return found[0] if found else None
+
+    def _pending_latches(self, db, root_id, windows):
+        """Reached caps noted but not yet written (their dispatch's transaction is still open) hold as latches."""
         from . import owner_roots
         pending=self.service.__dict__.get('_cap_trips_pending') or ()
         ids=None
+        found=[]
         for trip in list(pending):
             if trip['code']==owner_roots.LOSS_UNKNOWN or trip['window'] not in windows:continue
             ids=ids if ids is not None else set(owner_roots.lineage(db,root_id))
-            if trip['root'] in ids:return trip['code']
-        return None
+            if trip['root'] in ids and trip['code'] not in found:found.append(trip['code'])
+        return found
 
     #: #1832: the refusal codes a delegation's line binding gives (``bounds_refusal``).
     @staticmethod
@@ -210,7 +446,7 @@ class PaymentAuthority:
         from . import owner_roots
         service=self.service
         lock=_CAP_TRIPS_LOCK
-        # A trip stays in the shared pending list, where ``_pending_latch`` sees it, until its write has committed
+        # A trip stays in the shared pending list, where ``_pending_latches`` sees it, until its write has committed
         # (or found it already written): an in-flight latch is never invisible to a concurrent dispatch (Codex P1
         # on #1845).  On a failure this and every later trip simply stay for the next flush.
         with lock:
@@ -235,22 +471,37 @@ class PaymentAuthority:
 
     def _tell_cap_trip(self, db, trip, now):
         """The one owner notice of a newly written latch, in the latch's own transaction."""
-        from . import entrusted_lines as el
         from . import owner_roots
         service=self.service
-        brief=service.lines.readable(trip['line'],db)
-        line=service._redact_known_secrets(el.line_name(brief)) if brief else trip['line']
+        # #1849 (D11): the notice names the account the cap pauses and the delegation that set it.
+        root=owner_roots.get(db,trip['root']) or {'id':trip['root'],'line_id':trip['line']}
+        account,delegation=self.cap_names(root,db)
         if trip['code']==owner_roots.LOSS_UNKNOWN:
-            text=msg('owner_roots.cap_notice_unknown',line=line)
+            # #1849: with no measurable settlement day there is nothing to continue for today, so the notice offers
+            # no continue (and the surface shows no button for it).
+            text=msg('owner_roots.cap_notice_unknown_unmeasured' if trip['window']=='day:unknown'
+                     else 'owner_roots.cap_notice_unknown',account=account,delegation=delegation)
         else:
-            text=msg('owner_roots.cap_notice_reached',line=line,limit=trip['limit'],loss=trip['loss'],
-                     which=msg('owner_roots.cap_which_'+trip['code']))
+            text=msg('owner_roots.cap_notice_reached',account=account,delegation=delegation,limit=trip['limit'],
+                     loss=trip['loss'],which=msg('owner_roots.cap_which_'+trip['code']))
         notice=f"cap:{trip['root']}:{trip['code']}:{trip['window']}"
         db.execute('INSERT INTO messages(role,content,channel,created,job_id) VALUES (?,?,?,?,?)',
                    ('assistant',text,prep.CHANNEL_WEB,now,notice))
         row=db.execute('SELECT * FROM preparations WHERE id=?',(trip['row'],)).fetchone() if trip['row'] else None
+        covered=set()
         if row is not None:
             service.preparations._queue_status_notice(db,row,notice,prep.LOSS_CAP_NOTICE_KIND,now)
+            covered={item['surface'] for item in db.execute(
+                'SELECT surface FROM telegram_notifications WHERE job_id=? AND kind=?',(notice,prep.LOSS_CAP_NOTICE_KIND))}
+        # #1849 review: the notice and its Continue button reach the owner on every paired conversation, as the
+        # owner-wide budget notice does, whether or not an acting row was told on its own channel (a web row's channel
+        # has no outbox; a Telegram row's covers only Telegram).  A surface the row's notice already reached is not
+        # told again; the notice id rides in the fingerprint (``cap_notice_id``); one outbox row per surface.  The
+        # latch is written once, so each surface is told once.
+        for owner,generation,surface in service.preparations_service.budget_notice_destinations():
+            if surface in covered:continue
+            service.store.telegram.queue_notification(f'{notice}@{surface}',owner,generation,
+                                                      prep.LOSS_CAP_NOTICE_KIND,notice,surface,db=db,created=now)
         LOG.info('delegation cap refused root=%s cap=%s window=%s',trip['root'],trip['code'],trip['window'])
 
     def effect_root(self, job, binding, *, capability=None, amount=None, db=None):
@@ -287,7 +538,7 @@ class PaymentAuthority:
         return {'root':root['id'],'owner_typed':False,'object':root,'refused':None,'now':now}
 
     def _authorize_payment_autonomy(self, job, binding, description, *, ticket=None, dispatch=False, db=None,
-                                    status_notice=True, capability=None, amount=None):
+                                    status_notice=True, capability=None, amount=None, also=()):
         """One payment-mode gate: bind standing authority, recheck at dispatch, receipt and notice.
 
         A ticket is host-local, never a model-supplied approval. Claims, replay/unknown holds,
@@ -300,12 +551,18 @@ class PaymentAuthority:
                 with service.store.db() as db:
                     db.execute('BEGIN IMMEDIATE')
                     result=service._authorize_payment_autonomy(job,binding,description,ticket=ticket,dispatch=True,db=db,
-                                                            status_notice=status_notice,capability=capability,amount=amount)
+                                                            status_notice=status_notice,capability=capability,amount=amount,also=also)
             finally:
                 # #1832: a cap reached at dispatch is latched and told after the dispatch's transaction ends.
                 self.flush_cap_trips()
             if result and status_notice:service._deliver_payment_autonomy_notice(job,result)
             return result
+        if dispatch and also:
+            code = self.caps_blocking_payment(job, also, db=db, latch=True)
+            if code:
+                if ticket:
+                    raise not_run(ToolError(self.refusal_text(code), 'payment_autonomy_changed'))
+                return None
         mode=service.payment_autonomy_settings(db=db)
         refusal=service._run_standing_refusal(job,db=db)
         root=service._payment_root(job,binding,refusal,capability=capability,amount=amount,db=db)
@@ -471,10 +728,12 @@ class PaymentAuthority:
             return None
         with service.store.db() as db:
             refusal = service._run_standing_refusal(job,db=db)
-            if refusal and service.payment_autonomy_settings(db=db)['enabled']:
+            if service.payment_autonomy_settings(db=db)['enabled']:
                 root=service._payment_root(job,binding,refusal,capability=capability,amount=amount,db=db)
-                if root is None:
+                if refusal and root is None:
                     return msg('payment_autonomy.standing_required', owner_language(service.store,job['id']))
-                if root.get('refused'):
-                    return self.refusal_text(root['refused'])  # #1832: a bound delegation says why
+                if root is not None and root.get('refused') and (refusal or root['refused'] in self.bound_codes()):
+                    # #1832: a bound delegation says why; #1849 (D11): so does a reached cap on the account, also
+                    # for a run whose own row stands.
+                    return self.refusal_text(root['refused'])
         return None

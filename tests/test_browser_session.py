@@ -330,7 +330,7 @@ class FakeDriver:
             if target is not None:
                 self.values.setdefault(self.url, {})[target['index']] = value
 
-    def click(self, index, timeout, approved=False, confirm_ok=False, effect=None):
+    def click(self, index, timeout, approved=False, confirm_ok=False, effect=None, *, payment_submit_scope=None):
         """As the worker: a submit of a payment form is cancelled and held unless an approved
         step's allowance names that form (its own or its label's payment form, else any, #700)."""
         self.log.append(('click', index, timeout))
@@ -350,7 +350,10 @@ class FakeDriver:
             control = parser.control(element)
             own = [f for f in (element['form'], control['form'] if control else None) if f is not None and holds(f)]
             allowed = own or [f['id'] for f in parser.forms if holds(f['id'])]
-            if not approved or form['id'] not in allowed:
+            within_scope = (payment_submit_scope is None or
+                            (bs.site_origin(urljoin(self.url, form['action'])) in payment_submit_scope['origins'] and
+                             (form['method'] == 'get' or not payment_submit_scope['hold_posts'])))
+            if not approved or form['id'] not in allowed or not within_scope:
                 self.held = parser.cancelled(form)
                 refusal = ToolError(bs.APPROVAL_TEXT, 'approval_required', requires='browser-step-approval')
                 refusal.cancelled_form = dict(self.held)
@@ -377,7 +380,7 @@ class FakeDriver:
         self._post(form, timeout)
         return {'navigated': True}
 
-    def type(self, index, text, timeout, approved=False, confirm_ok=False, effect=None):
+    def type(self, index, text, timeout, approved=False, confirm_ok=False, effect=None, *, payment_submit_scope=None):
         self.log.append(('type', index, text, timeout))
         self.approved.append(approved)
         self.values.setdefault(self.url, {})[index] = text

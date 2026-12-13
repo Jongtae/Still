@@ -65,6 +65,16 @@ TRIPS_SQL = '''
 CREATE TABLE IF NOT EXISTS owner_root_cap_trips(root_id TEXT NOT NULL, cap TEXT NOT NULL, win TEXT NOT NULL,
     line_id TEXT, loss TEXT, cap_limit REAL, created_at REAL NOT NULL, PRIMARY KEY(root_id, cap, win));
 '''
+#: #1849 (D11): the owner's continue past a reached loss cap of one standing delegation, one row per delegation, cap
+#: and settlement day.  Only the authenticated owner-interaction path writes it (the owner's own typed words judged to
+#: ask for exactly this, or the cap notice's button); it lifts that one delegation's one cap for that one day and
+#: nothing else.  The row is the owner evidence: which path (``via``) and which Work or notice (``source``).
+CONTINUES_SQL = '''
+CREATE TABLE IF NOT EXISTS delegation_cap_continues(root_id TEXT NOT NULL, cap TEXT NOT NULL, win TEXT NOT NULL,
+    via TEXT NOT NULL, source TEXT, created_at REAL NOT NULL, PRIMARY KEY(root_id, cap, win));
+'''
+#: How an owner continue reached Still: the owner's typed words, or the cap notice's button.
+CONTINUE_VIA = (VIA_TYPED, 'owner-button')
 
 
 def migrate(db):
@@ -75,6 +85,7 @@ def migrate(db):
         if column not in present:
             db.execute(f'ALTER TABLE owner_roots ADD COLUMN {column} {kind}')
     db.executescript(TRIPS_SQL)
+    db.executescript(CONTINUES_SQL)
 
 
 class RootRefusal(ValueError):
@@ -310,6 +321,74 @@ def tripped(db, root_id, windows):
         f"AND win IN ({','.join('?' * len(windows))}) ORDER BY created_at LIMIT 1",
         (*ids, LOSS_CAP_DAY, LOSS_CAP_CUMULATIVE, *windows)).fetchone()
     return found[0] if found else None
+
+
+def tripped_codes(db, root_id, windows):
+    """#1849: every reached cap whose latch holds for ``root_id`` (or a root it replaced) in ``windows``, oldest first."""
+    ids = lineage(db, root_id)
+    return [row[0] for row in db.execute(
+        f"SELECT cap FROM owner_root_cap_trips WHERE root_id IN ({','.join('?' * len(ids))}) AND cap IN (?,?) "
+        f"AND win IN ({','.join('?' * len(windows))}) GROUP BY cap ORDER BY min(created_at)",
+        (*ids, LOSS_CAP_DAY, LOSS_CAP_CUMULATIVE, *windows))]
+
+
+def account_covers(root, capability):
+    """#1849 (D11): whether the account of capped delegation ``root`` takes in an action sent through ``capability``.
+
+    A delegation's account is the connection or capability it names (``capabilities``, compared as the gate compares
+    them, ``capability_covers``); a delegation naming none covers every connection, so its caps take in every one.
+    An action whose connection is not known (``capability`` None, e.g. one request through two sets) is taken in by
+    every capped delegation: fail closed.
+    """
+    names = root.get('capabilities')
+    if names is None or capability_name(capability) is None:
+        return True
+    return any(capability_covers(name, capability) for name in names)
+
+
+def account_delegations(db, now, capability):
+    """#1849 (D11): the standing delegations with loss caps whose account takes in ``capability`` now, oldest first.
+
+    A delegation that ended or that the owner revoked sets no cap any more (the owner's own setting ended it).
+    """
+    return [root for root in standing(db, now) if capped(root) and account_covers(root, capability)]
+
+
+def capped_delegations(db, now):
+    """#1849 (D11): every standing delegation that carries a loss cap now, oldest first."""
+    return [root for root in standing(db, now) if capped(root)]
+
+
+def continued(db, root_id, window):
+    """#1849: the caps of delegation ``root_id`` the owner continued past for the day ``window``.
+
+    A continue is bound to the exact delegation whose cap was reached (Codex P1 on #1850): another delegation's cap
+    of the same kind on the same account is not lifted by it, and neither is the delegation a narrowing puts in its
+    place (its caps may be stricter; the owner continued past the caps they saw).
+    """
+    if not root_id or not window:
+        return set()
+    return {row[0] for row in db.execute('SELECT cap FROM delegation_cap_continues WHERE root_id=? AND win=?',
+                                         (root_id, window))}
+
+
+def record_continue(db, now, caps, window, via, source):
+    """#1849: record the owner's continue past ``caps`` (``(root_id, cap)`` pairs) for the day ``window``.
+
+    Returns the pairs written.  Only the owner-interaction paths call this (``PaymentAuthority.continue_caps``).
+    ``window`` is a settlement day (``day:<start>``); each row lifts one delegation's one cap for that day, never a
+    later day or another delegation, and nothing here touches a root, a line or a cap.
+    """
+    if via not in CONTINUE_VIA or not isinstance(window, str) or not window.startswith('day:'):
+        raise RootRefusal('continue_invalid')
+    written = []
+    for root_id, cap in caps:
+        if cap not in (LOSS_CAP_DAY, LOSS_CAP_CUMULATIVE, LOSS_UNKNOWN) or not isinstance(root_id, str):
+            raise RootRefusal('continue_invalid')
+        if db.execute('INSERT OR IGNORE INTO delegation_cap_continues(root_id,cap,win,via,source,created_at) '
+                      'VALUES (?,?,?,?,?,?)', (root_id, cap, window, via, source, now)).rowcount == 1:
+            written.append((root_id, cap))
+    return written
 
 
 def record_trip(db, now, root_id, cap, window, line_id, loss, limit):

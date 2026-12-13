@@ -1406,7 +1406,7 @@ class CodeRunner:
             # #1832: an owner-reviewed order map of the one set this request goes through computes its amount
             # from the sent body; two sets on one host, or a body off the map, leave it uncomputed (fail closed).
             scope = {'capability': check_request[0],
-                     'amount': order_amount([owner[1] for owner in owners], method, host, path, body)}
+                     'amount': order_amount([owner[1] for owner in owners], method, host, path, body, query)}
             if callable(getattr(self.approvals, 'api_effect_evidence', None)):
                 scope['check_request'] = check_request
             try:
@@ -1425,8 +1425,12 @@ class CodeRunner:
                 return False, UNATTENDED_APPROVAL_TEXT  # #619: a run with no owner present asks nothing.
             if not note:
                 return False, APPROVAL_NOTE_REQUIRED
+            # #1849 review: while a loss cap holds on the set's account, the card names it.
+            from .api_requests import cap_account_of
+            cap_text = getattr(self.approvals, 'cap_text', None)
+            held = cap_text(cap_account_of(slot, check_request)) if callable(cap_text) else ''
             try:
-                self.approvals.request(binding, label)
+                self.approvals.request(binding, f'{label}\n\n{held}' if held else label)
             except ValueError as exc:
                 # #619: a run with no owner present (a scheduled run) asks nothing and says why.
                 return False, str(exc)
