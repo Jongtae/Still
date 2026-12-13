@@ -2011,6 +2011,7 @@ def test_attended_network_hold_reuses_exact_step_approval_and_live_session(case)
         {**hold, 'exact': {**exact, 'body_digest': 'b' * 64}},
         {**hold, 'exact': {**exact, 'method': 'PATCH'}},
         {**hold, 'exact': {**exact, 'path': '/other'}},
+        {**hold, 'exact': request_identity(SITE + '/buy?private=changed', 'POST', 'a' * 64)},
         {**hold, 'origin': ELSEWHERE},
         {**hold, 'nonce': 'second'},
     ]

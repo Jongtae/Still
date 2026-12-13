@@ -2315,6 +2315,7 @@ def test_exact_chromium_hold_releases_the_original_pause_once(worker):
     {'hasPostData': True, 'postData': 'text only'},
     {'hasPostData': True, 'postDataEntries': [{}]},
     {'headers': {'Content-Length': '10'}},
+    {'headers': {'Content-Length': '10'}, 'postDataEntries': [{'bytes': 'AQ=='}]},
 ])
 def test_chromium_unavailable_body_is_not_approved_as_empty(worker, body):
     worker.network_caps = True
@@ -2334,3 +2335,38 @@ def test_chromium_can_identify_an_empty_request_body(worker):
                          'request': {'url': 'https://destination.test/item', 'method': 'Custom'}})
     assert worker.messages[-1]['exact']['method'] == 'Custom'
     assert worker.messages[-1]['exact']['body_digest'] == hashlib.sha256(b'').hexdigest()
+
+
+def test_initial_popup_write_verdict_is_not_shared_by_url_and_method(worker):
+    _popup, target = unreported_popup(worker)
+    worker.owner_visible = worker.guard_off = worker.network_caps = True
+    settles = []
+    event = {'frameId': target.main_frame, 'request': {
+        'method': 'POST', 'url': 'https://destination.test/pay', 'postDataEntries': [{'bytes': 'AQ=='}],
+    }}
+
+    def submit(source):
+        worker.initial_popup_request(target, event, source, lambda: settles.append((source, True)),
+                                     lambda: settles.append((source, False)))
+        return worker.messages[-1]
+
+    first = submit('fetch')
+    assert 'exact' not in first
+    with mock.patch.object(worker, 'decide', side_effect=lambda url, main, done: done(True)):
+        command(worker, 'network_cap_decision', check=first['check'], allowed=True)
+    assert settles == [('fetch', True)]
+
+    second = submit('route')
+    assert second['event'] == 'network_cap_check' and second['check'] != first['check']
+    assert 'exact' not in second
+    command(worker, 'network_cap_decision', check=second['check'], hold=True, refusal='Cap reached')
+    assert settles == [('fetch', True), ('route', False)]
+
+
+def test_chromium_missing_method_cannot_be_treated_as_get_under_caps(worker):
+    worker.network_caps = True
+    target = worker.main_target
+    worker.fetch_paused(target, {'requestId': 'missing', 'resourceType': 'Document', 'frameId': target.main_frame,
+                                 'request': {'url': 'https://destination.test/pay'}})
+    assert packets(worker, 'Fetch.failRequest')[-1]['requestId'] == 'missing'
+    assert not packets(worker, 'Fetch.continueRequest')

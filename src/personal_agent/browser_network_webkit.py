@@ -15,37 +15,57 @@ NETWORK_SCRIPT = r"""
     const xhr = globalThis.XMLHttpRequest.prototype;
     const open = xhr.open, send = xhr.send, abort = xhr.abort, header = xhr.setRequestHeader;
     const beacon = Navigator.prototype.sendBeacon;
-    let held = false;
+    const call = Function.prototype.call.bind(Function.prototype.call);
+    const getter = (prototype, name) => Object.getOwnPropertyDescriptor(prototype, name).get;
+    const requestURL = getter(Request.prototype, 'url'), requestMethod = getter(Request.prototype, 'method');
+    const requestBody = getter(Request.prototype, 'body'), requestSignal = getter(Request.prototype, 'signal');
+    const requestRedirect = getter(Request.prototype, 'redirect'), urlHref = getter(URL.prototype, 'href');
+    const aborted = getter(AbortSignal.prototype, 'aborted');
+    const clone = Request.prototype.clone, getReader = ReadableStream.prototype.getReader;
+    const read = ReadableStreamDefaultReader.prototype.read, cancel = ReadableStreamDefaultReader.prototype.cancel;
+    const Bytes = Uint8Array, View = DataView, setBytes = Bytes.prototype.set;
+    const typedArray = Object.getPrototypeOf(Bytes.prototype);
+    const byteLength = getter(typedArray, 'byteLength'), buffer = getter(typedArray, 'buffer');
+    const mapGet = WeakMap.prototype.get, mapSet = WeakMap.prototype.set, mapDelete = WeakMap.prototype.delete;
+    const stringify = String, upperCase = String.prototype.toUpperCase;
+    let held = false, pushed = false;
     // Updates are a conservative hint. Only a native verdict can permit a send.
-    Object.defineProperty(globalThis, '__stillNetworkCapState', {value: value => { held = value === true; }});
-    post?.({frame: true}).then(state => { held = state === 'manual'; }).catch(() => {});
+    Object.defineProperty(globalThis, '__stillNetworkCapState', {value: value => {
+        pushed = true;
+        held = value === true;
+    }});
+    post?.({frame: true}).then(state => { if (!pushed) held = state === 'manual'; }).catch(() => {});
 
     async function digest(request) {
-        if (!request.body)
+        if (!call(requestBody, request))
             return 'e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855';
         if (!hash) return null;
-        const reader = request.clone().body.getReader();
-        const bytes = new Uint8Array(1024 * 1024);
+        const reader = call(getReader, call(requestBody, call(clone, request)));
+        const bytes = new Bytes(1024 * 1024);
         let size = 0;
         try {
             while (true) {
-                const {value, done} = await reader.read();
+                const {value, done} = await call(read, reader);
                 if (done) break;
-                if (size + value.byteLength > bytes.byteLength) return null;
-                bytes.set(value, size);
-                size += value.byteLength;
+                const length = call(byteLength, value);
+                if (size + length > call(byteLength, bytes)) return null;
+                call(setBytes, bytes, value, size);
+                size += length;
             }
-            return Array.from(new Uint8Array(await hash('SHA-256', bytes.subarray(0, size))),
-                              byte => byte.toString(16).padStart(2, '0')).join('');
+            const result = new Bytes(await hash('SHA-256', new View(call(buffer, bytes), 0, size)));
+            const digits = '0123456789abcdef';
+            let hex = '';
+            for (let i = 0; i < 32; i++) hex += digits[result[i] >> 4] + digits[result[i] & 15];
+            return hex;
         } finally {
-            reader.cancel().catch(() => {});
+            call(cancel, reader).catch(() => {});
         }
     }
 
     async function allow(request, identifiable = true) {
         const bodyDigest = identifiable ? await digest(request) : null;
-        if (request.signal.aborted) throw new DOMException('Browser write aborted', 'AbortError');
-        const verdict = await post({url: request.url, method: request.method, digest: bodyDigest});
+        if (call(aborted, call(requestSignal, request))) throw new DOMException('Browser write aborted', 'AbortError');
+        const verdict = await post({url: call(requestURL, request), method: call(requestMethod, request), digest: bodyDigest});
         if (verdict !== 'allow' && verdict !== 'manual') throw new TypeError('Browser network write refused');
         return verdict === 'manual' || held;
     }
@@ -53,13 +73,13 @@ NETWORK_SCRIPT = r"""
     function dispatch(request, manual) {
         // Retain the original method, URL, headers, credentials, signal and body.
         // A manual response is opaque. There is no safe redirect target to replay.
-        if (request.signal.aborted) throw new DOMException('Browser write aborted', 'AbortError');
-        return manual && request.redirect !== 'error' ? fetch(request, {redirect: 'manual'}) : fetch(request);
+        if (call(aborted, call(requestSignal, request))) throw new DOMException('Browser write aborted', 'AbortError');
+        return manual && call(requestRedirect, request) !== 'error' ? fetch(request, {redirect: 'manual'}) : fetch(request);
     }
 
     globalThis.fetch = async function(input, init) {
         const request = new Request(input, init);
-        return dispatch(request, request.method !== 'GET' && await allow(request));
+        return dispatch(request, call(requestMethod, request) !== 'GET' && await allow(request));
     };
 
     Navigator.prototype.sendBeacon = function(url, body) {
@@ -68,32 +88,43 @@ NETWORK_SCRIPT = r"""
         });
         // The synchronous return means queued for the guard. The native beacon
         // path survives when the Work's policy allows following redirects.
-        allow(request).then(manual => {
-            if (manual) return dispatch(request, true);
-            beacon.call(this, request.url, body);
-        }).catch(() => {});
+        (async () => {
+            try {
+                if (await allow(request)) await dispatch(request, true);
+                else call(beacon, this, call(requestURL, request), body);
+            } catch (_) {
+                // The synchronous API cannot report a later network refusal.
+            }
+        })();
         return true;
     };
 
     const states = new WeakMap();
     xhr.open = function(method, url, async = true, ...credentials) {
-        states.get(this)?.cancel?.();
-        states.get(this)?.clear?.();
-        const destination = new URL(url, document.baseURI);
-        const verb = String(method);
-        const result = open.call(this, method, destination.href, async, ...credentials);
-        states.set(this, {verb, destination, async, credentials, headers: new Headers()});
-        return result;
+        call(mapGet, states, this)?.cancel?.();
+        call(mapGet, states, this)?.clear?.();
+        const verb = stringify(method);
+        const destination = call(urlHref, new URL(url, document.baseURI));
+        const asynchronous = !!async;
+        // Native open can synchronously fire readystatechange, whose page handler can call send.
+        const next = {verb, destination, asynchronous, credentials, headers: new Headers()};
+        call(mapSet, states, this, next);
+        try {
+            return call(open, this, verb, destination, asynchronous, ...credentials);
+        } catch (error) {
+            if (call(mapGet, states, this) === next) call(mapDelete, states, this);
+            throw error;
+        }
     };
     xhr.setRequestHeader = function(name, value) {
-        const state = states.get(this);
+        const state = call(mapGet, states, this);
         if (state?.cancel) throw new DOMException('SENDING', 'InvalidStateError');
         const result = header.call(this, name, value);
         state?.headers.append(name, value);
         return result;
     };
     xhr.abort = function() {
-        const state = states.get(this);
+        const state = call(mapGet, states, this);
         if (state?.cancel) {
             state.cancel('abort');
             return;
@@ -101,9 +132,10 @@ NETWORK_SCRIPT = r"""
         return abort.call(this);
     };
     xhr.send = function(body = null) {
-        const state = states.get(this);
-        if (!state || state.verb.toUpperCase() === 'GET') return send.call(this, body);
-        if (!state.async || this.readyState !== 1 || state.cancel)
+        const state = call(mapGet, states, this);
+        if (!state) throw new DOMException('XMLHttpRequest must be opened through the guard', 'InvalidStateError');
+        if (call(upperCase, state.verb) === 'GET') return call(send, this, body);
+        if (!state.asynchronous || this.readyState !== 1 || state.cancel)
             throw new DOMException('A synchronous or already pending write cannot be held', 'InvalidStateError');
 
         const controller = new AbortController();
@@ -146,14 +178,14 @@ NETWORK_SCRIPT = r"""
         if (this.timeout) timer = setTimeout(() => state.cancel('timeout'), this.timeout);
         (async () => {
             const request = new Request(state.destination, {method: state.verb, headers: state.headers,
-                body: state.verb.toUpperCase() === 'HEAD' ? null : body, signal: controller.signal,
+                body: call(upperCase, state.verb) === 'HEAD' ? null : body, signal: controller.signal,
                 credentials: this.withCredentials ? 'include' : 'same-origin'});
             const manual = await allow(request, supported);
             if (controller.signal.aborted) return;
             if (!manual) {
                 clearTimeout(timer);
                 state.cancel = null;
-                send.call(this, body);
+                call(send, this, body);
                 return;
             }
             // Native XMLHttpRequest has no redirect mode. For supported writes

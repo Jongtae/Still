@@ -2000,7 +2000,7 @@ class Worker:
         digest = body.get('digest')
         exact = request_identity(url, method, digest if isinstance(digest, str) else None)
         self.network_cap_requests.check(
-            url, lambda manual: reply('manual' if manual else 'allow', None),
+            url, lambda manual: reply('manual' if manual or self.network_redirects_held else 'allow', None),
             lambda: reply(None, 'Browser network write refused'), exact=exact, script=True,
             current=lambda: self.live_network_view(view))
 
@@ -3644,7 +3644,7 @@ def _popup_delegate_class():
                         handler(WebKit.WKNavigationActionPolicyAllow if allowed else WebKit.WKNavigationActionPolicyCancel)
                     worker.decide(url, False, decision)
 
-                if caps and method.upper() != 'GET':
+                if caps and not work and method.upper() != 'GET':
                     return worker.check_network_navigation(view, request, url, method, proceed,
                                                            lambda: handler(WebKit.WKNavigationActionPolicyCancel))
                 return proceed()

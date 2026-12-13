@@ -863,33 +863,39 @@ class Worker(shared.Worker):
         try:
             if self.handle_network_cap(command):
                 return
-            if command.get('check_network_caps') is True:
+            if command.get('check_network_caps') is True and command.get('network_cap_exempt') is not True:
                 self.network_caps = True
             self.expiry[ident] = time.monotonic() + max(.5, float(command.get('timeout') or 20))
             super().handle(command)
         except Exception:
             self.fail(ident, 'worker_error')
 
-    def check_network_cap(self, request, proceed, refuse, target):
+    def check_network_cap(self, request, proceed, refuse, target, *, allow_exact=True):
         url, method = request['url'], request['method']
-        entries = request.get('postDataEntries')
         exact = None
-        try:
-            if entries:
-                body = hashlib.sha256()
-                for entry in entries:
-                    body.update(base64.b64decode(entry['bytes'], validate=True))
-                exact = request_identity(url, method, body.hexdigest())
-            elif not request.get('hasPostData') and 'postData' not in request:
+        if allow_exact:
+            entries = request.get('postDataEntries')
+            try:
                 headers = {key.lower(): value for key, value in request.get('headers', {}).items()}
-                if headers.get('content-length', '0') == '0' and 'transfer-encoding' not in headers:
-                    exact = request_identity(url, method, hashlib.sha256(b'').hexdigest())
-        except (KeyError, TypeError, ValueError):
-            pass  # CDP can omit byte entries (for example for file uploads).
+                length = headers.get('content-length')
+                if entries:
+                    body = hashlib.sha256()
+                    size = 0
+                    for entry in entries:
+                        data = base64.b64decode(entry['bytes'], validate=True)
+                        body.update(data)
+                        size += len(data)
+                    if length is None or int(length) == size:
+                        exact = request_identity(url, method, body.hexdigest())
+                elif not request.get('hasPostData') and 'postData' not in request:
+                    if length in (None, '0') and 'transfer-encoding' not in headers:
+                        exact = request_identity(url, method, hashlib.sha256(b'').hexdigest())
+            except (KeyError, TypeError, ValueError):
+                pass  # CDP can omit byte entries (for example for file uploads).
         self.network_cap_requests.check(url, lambda _: proceed(), refuse, exact=exact,
                                         current=lambda: not target.disposed and not self.closing)
 
-    def request_paused(self, target, event, release=None, refuse=None):
+    def request_paused(self, target, event, release=None, refuse=None, *, allow_exact=True):
         """Check *each* Document request, including redirectedRequestId hops.
 
         ``release``/``refuse`` answer a request held elsewhere (a popup's first request, held by
@@ -973,7 +979,7 @@ class Worker(shared.Worker):
 
         if self.network_caps and method.upper() != 'GET' and (
                 event.get('redirectedRequestId') or not counted):
-            return self.check_network_cap(request, check_document, refuse, target)
+            return self.check_network_cap(request, check_document, refuse, target, allow_exact=allow_exact)
         check_document()
 
     def fetch_paused(self, target, event):
@@ -984,6 +990,8 @@ class Worker(shared.Worker):
             self.emit({'event': 'network_cap_refused', 'text': FAILED_TEXT})
 
     def check_fetch_request(self, target, event):
+        if self.network_caps and not event['request'].get('method'):
+            raise ValueError('missing method on an intercepted browser request')
         if event.get('resourceType', 'Document') != 'Document':
             request_id, request = event['requestId'], event['request']
             if not self.network_caps or request['method'].upper() == 'GET':
@@ -1009,6 +1017,10 @@ class Worker(shared.Worker):
             return
         request = event['request']
         key = (request['url'], request.get('method', 'GET'))
+        if self.network_caps and key[1].upper() != 'GET':
+            # Playwright and Fetch do not supply a shared request ID here. A
+            # URL/method match cannot bind an approval or share a write verdict.
+            return self.request_paused(target, event, release, refuse, allow_exact=False)
         first = getattr(target, 'initial_request', None)
         if first is not None and first['key'] == key and source not in first['sources']:
             first['sources'].add(source)

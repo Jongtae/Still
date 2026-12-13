@@ -1,4 +1,5 @@
 """Model-free fake WebKit and JavaScript transport tests. No native view or network."""
+from hashlib import sha256
 import json
 import shutil
 import subprocess
@@ -89,6 +90,19 @@ def test_webkit_holds_original_script_request_until_one_release(worker):
     reply.assert_called_once()
 
 
+def test_script_allow_cannot_downgrade_a_new_redirect_hold(worker):
+    worker.network_redirects_held = False
+    reply = mock.Mock()
+    worker.receive_network_script(SimpleNamespace(
+        webView=lambda: worker.view,
+        body=lambda: {'url': 'https://destination.test/write', 'method': 'POST'}), reply)
+    check = worker.messages[-1]['check']
+    worker.op_snapshot = mock.Mock()
+    worker.handle({'op': 'snapshot', 'id': 1, 'check_network_caps': True, 'network_redirects_held': True})
+    worker.handle_network_cap({'op': 'network_cap_decision', 'check': check, 'allowed': True, 'manual': False})
+    reply.assert_called_once_with('manual', None)
+
+
 @pytest.mark.parametrize('factory', [webkit._delegate_class, webkit._popup_delegate_class])
 def test_webkit_native_navigation_uses_the_observed_redirect_destination(worker, monkeypatch, factory):
     class NSObject:
@@ -107,6 +121,8 @@ def test_webkit_native_navigation_uses_the_observed_redirect_destination(worker,
     delegate = factory()()
     delegate.worker = worker
     worker.reading = False
+    if factory is webkit._popup_delegate_class:
+        worker.guard_off = worker.owner_visible = True
     worker.decide = mock.Mock()
     reply = mock.Mock()
     url = SimpleNamespace(absoluteString=lambda: 'https://second.test/pay')
@@ -124,12 +140,7 @@ def test_webkit_native_navigation_uses_the_observed_redirect_destination(worker,
     reply.assert_called_once_with(0)
 
 
-@pytest.mark.parametrize('status, release_beacon', [(307, False), (308, True)])
-def test_webkit_fetch_xhr_and_beacon_guard_and_never_follow_manual_redirects(status, release_beacon):
-    node = shutil.which('node')
-    if not node:
-        pytest.skip('node is required for the page-script fixture')
-    harness = r"""
+SCRIPT_HARNESS = r"""
 const {webcrypto} = require('node:crypto');
 Object.defineProperty(globalThis, 'crypto', {value: webcrypto});
 globalThis.document = {baseURI: 'https://opener.test/'};
@@ -137,12 +148,20 @@ globalThis.Document = class {};
 globalThis.ProgressEvent = Event;
 globalThis.Navigator = class { sendBeacon() { throw Error('used native beacon'); } };
 globalThis.XMLHttpRequest = class extends EventTarget {
-    open() { this.readyState = 1; this.responseType = ''; }
+    open() {
+        this.readyState = 1;
+        this.responseType = '';
+        this.dispatchEvent(new Event('readystatechange'));
+    }
     send() { throw Error('used native XHR'); }
 };
 const requests = [], sends = [], pending = [];
+const nativeGetter = name => Object.getOwnPropertyDescriptor(Request.prototype, name).get;
+const nativeURL = nativeGetter('url'), nativeMethod = nativeGetter('method'), nativeRedirect = nativeGetter('redirect');
+const nativeText = Request.prototype.text;
 globalThis.fetch = async (request, options) => {
-    sends.push({url: request.url, redirect: options?.redirect, method: request.method, body: await request.text()});
+    sends.push({url: nativeURL.call(request), redirect: options?.redirect ?? nativeRedirect.call(request),
+                method: nativeMethod.call(request), body: await nativeText.call(request), keepalive: request.keepalive});
     return {type: options?.redirect === 'manual' ? 'opaqueredirect' : 'basic', status: STATUS};
 };
 globalThis.webkit = {messageHandlers: {stillNetworkCap: {
@@ -152,7 +171,15 @@ globalThis.webkit = {messageHandlers: {stillNetworkCap: {
         return new Promise((resolve, reject) => pending.push({resolve, reject}));
     }
 }}};
-""" + NETWORK_SCRIPT + r"""
+"""
+
+
+@pytest.mark.parametrize('status, release_beacon', [(307, False), (308, True)])
+def test_webkit_fetch_xhr_and_beacon_guard_and_never_follow_manual_redirects(status, release_beacon):
+    node = shutil.which('node')
+    if not node:
+        pytest.skip('node is required for the page-script fixture')
+    harness = SCRIPT_HARNESS + NETWORK_SCRIPT + r"""
 (async () => {
     const wait = async predicate => {
         while (!predicate()) await new Promise(resolve => setTimeout(resolve, 1));
@@ -188,3 +215,94 @@ globalThis.webkit = {messageHandlers: {stillNetworkCap: {
     if release_beacon:
         expected.add(('https://opener.test/beacon', 'manual', 'different'))
     assert {(row['url'], row['redirect'], row['body']) for row in data['sends']} == expected
+
+
+def test_webkit_original_request_fields_and_bytes_survive_until_exact_release():
+    node = shutil.which('node')
+    if not node:
+        pytest.skip('node is required for the page-script fixture')
+    script = SCRIPT_HARNESS.replace('STATUS', '307') + NETWORK_SCRIPT + r"""
+(async () => {
+    const form = new FormData();
+    form.append('amount', '10');
+    const request = new Request('https://opener.test/original?q=10', {
+        method: 'POST', body: form, keepalive: true
+    });
+    const original = await request.clone().text();
+    form.set('amount', '20');
+    const result = fetch(request);
+    Object.defineProperty(Request.prototype, 'url', {get: () => 'https://opener.test/other'});
+    Object.defineProperty(Request.prototype, 'method', {get: () => 'GET'});
+    Object.defineProperty(Request.prototype, 'redirect', {get: () => 'error'});
+    while (!pending.length) await new Promise(resolve => setTimeout(resolve, 1));
+    const before = sends.length;
+    pending[0].resolve('manual');
+    await result;
+    console.log(JSON.stringify({before, requests, sends, original}));
+})().catch(error => { console.error(error); process.exitCode = 1; });
+"""
+    result = subprocess.run([node, '-e', script], capture_output=True, text=True, timeout=10)
+    assert result.returncode == 0, result.stderr
+    data = json.loads(result.stdout)
+    assert data['before'] == 0
+    assert data['requests'] == [{'method': 'POST', 'url': 'https://opener.test/original?q=10',
+                                 'digest': sha256(data['original'].encode()).hexdigest()}]
+    assert data['sends'] == [{'method': 'POST', 'url': 'https://opener.test/original?q=10',
+                              'redirect': 'manual', 'body': data['original'], 'keepalive': True}]
+    assert '\r\n10\r\n' in data['original']
+
+
+def test_webkit_xhr_checks_the_method_used_by_native_open_even_during_readystatechange():
+    node = shutil.which('node')
+    if not node:
+        pytest.skip('node is required for the page-script fixture')
+    script = SCRIPT_HARNESS + NETWORK_SCRIPT + r"""
+(async () => {
+    const x = new XMLHttpRequest();
+    x.open('GET', '/read');
+    let conversions = 0;
+    x.addEventListener('readystatechange', () => x.send(new Blob(['original'])), {once: true});
+    x.open({toString: () => ++conversions === 1 ? 'POST' : 'GET'}, '/write');
+    while (!pending.length) await new Promise(resolve => setTimeout(resolve, 1));
+    const refused = new Promise(resolve => x.addEventListener('error', resolve, {once: true}));
+    pending[0].reject(new Error('cap'));
+    await refused;
+    console.log(JSON.stringify({conversions, requests, sends}));
+})().catch(error => { console.error(error); process.exitCode = 1; });
+"""
+    result = subprocess.run([node, '-e', script], capture_output=True, text=True, timeout=10)
+    assert result.returncode == 0, result.stderr
+    data = json.loads(result.stdout)
+    assert data['conversions'] == 1
+    assert data['requests'] == [{'method': 'POST', 'url': 'https://opener.test/write',
+                                 'digest': sha256(b'original').hexdigest()}]
+    assert data['sends'] == []
+
+
+def test_webkit_beacon_waits_for_the_bridge_without_page_promise_then():
+    node = shutil.which('node')
+    if not node:
+        pytest.skip('node is required for the page-script fixture')
+    script = SCRIPT_HARNESS.replace('STATUS', '307') + NETWORK_SCRIPT + r"""
+(async () => {
+    const then = Promise.prototype.then;
+    Promise.prototype.then = () => { throw new Error('page replaced then'); };
+    let queued;
+    try {
+        queued = new Navigator().sendBeacon('/beacon', 'body');
+    } finally {
+        Promise.prototype.then = then;
+    }
+    while (!pending.length) await new Promise(resolve => setTimeout(resolve, 1));
+    const before = sends.length;
+    pending[0].resolve('manual');
+    while (!sends.length) await new Promise(resolve => setTimeout(resolve, 1));
+    console.log(JSON.stringify({queued, before, sends}));
+})().catch(error => { console.error(error); process.exitCode = 1; });
+"""
+    result = subprocess.run([node, '-e', script], capture_output=True, text=True, timeout=10)
+    assert result.returncode == 0, result.stderr
+    data = json.loads(result.stdout)
+    assert data['queued'] is True and data['before'] == 0
+    assert data['sends'] == [{'method': 'POST', 'url': 'https://opener.test/beacon',
+                              'redirect': 'manual', 'body': 'body', 'keepalive': True}]
