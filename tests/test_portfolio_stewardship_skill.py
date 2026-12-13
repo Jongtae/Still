@@ -55,7 +55,7 @@ class StewardshipContent(unittest.TestCase):
         self.assertEqual((record['status'], record['licence']), (['supported_as_is'], 'AGPL-3.0-only'))
         self.assertEqual(sorted(record['files']), ['SKILL.md', EVIDENCE], 'text only: no scripts Still would refuse')
         frontmatter, body = parse_frontmatter(self.text)
-        self.assertEqual(frontmatter['metadata']['version'], '1')
+        self.assertEqual(frontmatter['metadata']['version'], '2')
         self.assertLessEqual(len(body.encode()), MAX_BODY_BYTES)
         self.assertIn(f'`{NAME}`', (ROOT / 'skills' / 'README.md').read_text())
 
@@ -77,11 +77,12 @@ class StewardshipContent(unittest.TestCase):
                        'A shortfall goes to the review', 'only the owner confirms'):
             self.assertIn(phrase, part)
 
-    def test_the_core_layer_is_daily_trend_with_volatility_sizing_traded_on_signal_change(self):
+    def test_the_core_layer_enters_on_the_current_signal_then_trades_on_change(self):
         part = section(self.text, '## 4. Core layer', '## 5.')
         for phrase in ('**Lookback of 20 sessions or more.**', 'Shorter lookbacks replayed weakly',
-                       '**Volatility sizing.**', "realised volatility", '**Trade only on a signal change.**',
-                       'A signal that has not changed is no trade', "only where the owner's terms allow one",
+                       '**Volatility sizing.**', "realised volatility", '**Enter from cash or below target.**',
+                       'At the first eligible decision', 'per-order and loss caps',
+                       '**Trade on change once holdings match the signal.**', "only where the owner's terms allow one",
                        'otherwise hold cash', '**Settle on paper daily.**',
                        'Daily settlement does not mean daily trading'):
             self.assertIn(phrase, part)
@@ -110,10 +111,12 @@ class StewardshipContent(unittest.TestCase):
     def test_it_reads_the_ledger_and_caps_and_asks_about_unwinding_at_a_cap(self):
         first = section(self.text, '## 1.', '## 2.')
         for phrase in ('the cumulative change since the running terms were confirmed', 'stays unknown',
-                       'never fill it with your own estimate', 'is not running terms'):
+                       'Keep any sizing estimate in the workspace', 'is not running terms'):
             self.assertIn(phrase, first)
         part = section(self.text, '## 7. Caps and the ledger', '## 8.')
-        for phrase in ('**When a cap is reached,**', 'place no new order under the line', 'ask whether to unwind',
+        for phrase in ('**Size with conservative estimates.**', "broker's stated fees", 'latest balance read',
+                       'Record the balance, estimated figures, assumptions and resulting order size in the line workspace',
+                       '**When a cap is reached,**', 'place no new order under the line', 'ask whether to unwind',
                        'Never assume an unwind', "never change the ledger's figure"):
             self.assertIn(phrase, part)
         review = section(self.text, '## 9. Reviews', '## 10.')
