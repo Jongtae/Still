@@ -37,6 +37,7 @@ bundles and backups are outside it, and the result says so.
 from . import work_status as ws
 import contextlib
 import json
+import os
 import time
 import uuid
 
@@ -609,6 +610,18 @@ class OwnerForget:
         final = {key: value for key, value in counts.items() if key != WORKSPACE_CLAIM}
         try:
             final['workspace_entries'] = remove(self.store, line_id)
+            # Review r6 on #1848: folders another process made while this erase went (which a run's check inside a
+            # write transaction should exclude) are erased again; a run that checks later sees the erase pending.
+            from .line_workspace import LINE_ID, ROOT
+            valid = isinstance(line_id, str) and LINE_ID.match(line_id)
+            base = os.path.join(os.path.realpath(self.store.root), ROOT, line_id) if valid else None
+            for _again in range(3):
+                if base is None or not os.path.lexists(base):
+                    break
+                final['workspace_entries'] += remove(self.store, line_id)
+            else:
+                if base is not None and os.path.lexists(base):
+                    raise OSError('the workspace came back while it was erased')
             final.pop(WORKSPACE_PENDING, None)
             final.pop('workspace_entries_left', None)
         except not_erased as exc:

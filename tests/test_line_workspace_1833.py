@@ -6,6 +6,7 @@ sandbox runs only with AGENTOS_REAL_SANDBOX_TESTS=1 (``RealSandbox`` below).
 """
 import json
 import os
+import stat
 import sys
 import tempfile
 import threading
@@ -1344,6 +1345,272 @@ class SealedNames(_Case):
         self.assertFalse(os.path.lexists(root / ('h@' + digest)))
 
 
+def unflag(path):
+    """Test cleanup: the flags and modes a test set are cleared, so its temporary folder can be removed."""
+    path = str(path)
+    if not os.path.lexists(path):
+        return
+    try:
+        os.chflags(path, 0, follow_symlinks=False)
+    except (OSError, AttributeError, NotImplementedError):
+        pass
+    if os.path.isdir(path) and not os.path.islink(path):
+        try:
+            os.chmod(path, 0o700)
+            names = os.listdir(path)
+        except OSError:
+            return
+        for name in names:
+            unflag(os.path.join(path, name))
+
+
+def blocking(name):
+    """``_open_dir`` as when the folder ``name`` stays unopenable whatever Still repairs."""
+    real = lw._open_dir
+
+    def blocked(top, parts, repair=False):
+        if parts and parts[-1] == name:
+            return lw.BLOCKED
+        return real(top, parts, repair)
+    return mock.patch.object(lw, '_open_dir', blocked)
+
+
+LONG_SETS = {f'{"n" * 60}-{index}': f'{index}' * 16 for index in range(4)}
+
+
+@unittest.skipUnless(sys.platform == 'darwin', 'macOS user file flags')
+class FileFlags(_Case):
+    """Review r6 on #1848: an immutable or append-only flag the code set (``chflags uchg``/``uappnd``) on a folder it
+    also made unopenable hides nothing from the size watch, the trim or the erase."""
+
+    def setUp(self):
+        super().setUp()
+        for name, value in (('MAX_BYTES', 1000), ('MAX_ENTRIES', 20), ('POLL_SECONDS', 0)):
+            patcher = mock.patch.object(lw, name, value)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+        self.addCleanup(unflag, os.path.realpath(self.root))
+
+    @staticmethod
+    def frozen(parent, name='frozen', size=5000):
+        folder = Path(parent) / name
+        folder.mkdir()
+        (folder / 'big.bin').write_bytes(b'x' * size)
+        (folder / 'fixed.txt').write_text('f')
+        os.chflags(folder / 'fixed.txt', stat.UF_IMMUTABLE)
+        (folder / 'log').mkdir()
+        (folder / 'log' / 'line.txt').write_text('1')
+        os.chflags(folder / 'log', stat.UF_APPEND)
+        os.chmod(folder, 0)
+        os.chflags(folder, stat.UF_IMMUTABLE)
+        return folder
+
+    def test_a_frozen_folder_is_measured_trimmed_and_erased(self):
+        workspace = lw.Workspace(self.store, self.line).start()
+        self.frozen(workspace.files)
+        first = workspace.finish()
+        self.assertNotIn('unmeasured', first)
+        self.assertGreaterEqual(first['removed_over_cap'], 1, first)
+        self.assertNotIn('over_cap', first)
+        self.assertFalse((self.files() / 'frozen' / 'big.bin').exists())
+        # The workspace is not over the cap for good: a later run's new file is kept.
+        later = lw.Workspace(self.store, self.line).start()
+        (self.files() / 'result.csv').write_text('important output')
+        second = later.finish()
+        self.assertNotIn('removed_over_cap', second)
+        self.assertNotIn('over_cap', second)
+        self.assertEqual((self.files() / 'result.csv').read_text(), 'important output')
+        # A deleted line finishes erasing, whatever was frozen in it.
+        self.frozen(self.files(), 'again', size=10)
+        self.frozen(lw.Workspace(self.store, self.line).sealed({'example-set': 'aaaa'}), size=10)
+        self.assertGreater(lw.remove(self.store, self.line), 0)
+        self.assertFalse(self.files().parent.exists())
+
+    def test_growth_through_an_open_descriptor_in_a_frozen_folder_is_taken_back(self):
+        def act(config):
+            folder = Path(workspace_of(config), 'frozen')
+            folder.mkdir()
+            fd = os.open(folder / 'big.bin', os.O_WRONLY | os.O_CREAT, 0o600)
+            os.chmod(folder, 0)
+            os.chflags(folder, stat.UF_IMMUTABLE)
+            os.write(fd, b'x' * 5000)
+            os.close(fd)
+        with self.assertRaises(CodeRunError) as caught:
+            self.runner(Popen(Process(act=act, hang=True))).run({'code': 'print(1)'})
+        self.assertEqual(caught.exception.code, 'code_run_workspace_full')
+        self.assertFalse((self.files() / 'frozen' / 'big.bin').exists())
+        self.assertLessEqual(lw.read_part(self.store, self.line)['workspace']['bytes'], lw.MAX_BYTES)
+
+
+class TrimLimits(_Case):
+    """Review r6 on #1848: the trim never takes a sealed folder or its set record, and never trims for what it could
+    not measure."""
+
+    def test_nothing_is_trimmed_for_what_could_not_be_measured(self):
+        files = Path(lw.Workspace(self.store, self.line).files)
+        (files / 'locked').mkdir()
+        (files / 'locked' / 'a.txt').write_text('1')
+        with blocking('locked'):
+            ordinary = lw.Workspace(self.store, self.line).start()
+            (files / 'result.csv').write_text('important output')
+            plain = ordinary.finish()
+            secret = lw.Workspace(self.store, self.line).start()
+            folder = secret.sandbox(sealed=LONG_SETS)['env']['STILL_SEALED_DIR']
+            Path(folder, 'research.csv').write_text('kept')
+            sealed = secret.finish(['abcdefghij-not-present'])
+        for summary in (plain, sealed):
+            self.assertEqual(summary['unmeasured'], 1)
+            self.assertTrue(summary['over_cap'])
+            self.assertNotIn('removed_over_cap', summary)
+        self.assertEqual((files / 'result.csv').read_text(), 'important output')
+        self.assertEqual(Path(folder, 'research.csv').read_text(), 'kept')
+        self.assertTrue(os.path.lexists(folder + lw.SEALED_SETS))
+
+    def test_a_sealed_folder_and_its_set_record_are_never_trimmed(self):
+        Path(lw.Workspace(self.store, self.line).files, 'old.bin').write_bytes(b'x' * 5000)
+        with mock.patch.object(lw, 'MAX_BYTES', 1000):
+            secret = lw.Workspace(self.store, self.line).start()
+            folder = secret.sandbox(sealed=LONG_SETS)['env']['STILL_SEALED_DIR']
+            summary = secret.finish(['abcdefghij-not-present'])
+        self.assertTrue(summary['over_cap'])
+        self.assertNotIn('removed_over_cap', summary)
+        self.assertTrue(os.path.isdir(folder))
+        self.assertTrue(os.path.lexists(folder + lw.SEALED_SETS))
+        self.assertTrue((self.files() / 'old.bin').exists())
+
+
+class UnmeasuredUse(_Case):
+    def test_writing_inside_an_unmeasurable_folder_proves_no_check(self):
+        # Review r6 on #1848: an entry that cannot be measured at the finish may hide what the run wrote in it.
+        files = Path(lw.Workspace(self.store, self.line).files)
+        (files / 'locked').mkdir()
+        process = Process(act=lambda config: Path(workspace_of(config), 'locked', 'inside.txt').write_text('1'))
+        with blocking('locked'):
+            result = self.runner(Popen(process)).run({'code': 'print(1)'})
+        self.assertTrue((files / 'locked' / 'inside.txt').exists())
+        self.assertTrue(result['workspace']['touched'])
+        self.assertNotIn('check_proof', result)
+
+
+class SealedRetirement(_Case):
+    """Review r6 on #1848: a sealed folder is retired under the line's lock, never under a run using it, and the
+    line's next run is told once."""
+
+    def test_a_folder_in_use_is_never_retired_and_the_next_run_is_told_once(self):
+        first = lw.Workspace(self.store, self.line).start()
+        old = first.sandbox(sealed={'example-set': 'aaaa'})['env']['STILL_SEALED_DIR']
+        Path(old, 'state.json').write_text('kept')
+        second = lw.Workspace(self.store, self.line).start()
+        second.sandbox(sealed={'example-set': 'bbbb'})           # the set was saved again (a rotated key)
+        self.assertEqual(Path(old, 'state.json').read_text(), 'kept')
+        first.finish(['abcdefghij-not-present'])
+        second.finish(['abcdefghij-not-present'])
+        told = msg('lines.workspace_sealed_retired', 'en', sets='example-set')
+        self.assertNotIn(told, lw.run_text(self.store, self.line, lang='en'))
+        third = lw.Workspace(self.store, self.line).start()
+        third.sandbox(sealed={'example-set': 'bbbb'})
+        third.finish(['abcdefghij-not-present'])
+        self.assertFalse(os.path.lexists(old))
+        self.assertIn(told, lw.run_text(self.store, self.line, lang='en'))
+        self.assertNotIn(told, lw.run_text(self.store, self.line, lang='en'))
+
+    def test_retirement_waits_for_the_lines_lock(self):
+        workspace = lw.Workspace(self.store, self.line)
+        old = workspace.sealed({'example-set': 'aaaa'})
+        held, release = threading.Event(), threading.Event()
+
+        def hold():
+            with lw.line_lock(self.store, self.line):
+                held.set()
+                release.wait(10)
+        holder = threading.Thread(target=hold)
+        holder.start()
+        held.wait(5)
+        retiring = threading.Thread(target=workspace.sealed, args=({'example-set': 'bbbb'},))
+        retiring.start()
+        retiring.join(0.5)
+        self.assertTrue(os.path.lexists(old))
+        release.set()
+        holder.join(5)
+        retiring.join(5)
+        self.assertFalse(os.path.lexists(old))
+
+    def test_a_workspace_erased_before_its_sandbox_is_refused(self):
+        workspace = lw.Workspace(self.store, self.line).start()
+        self.addCleanup(workspace.release)
+        lw.erase(workspace.base)
+        with self.assertRaises(CodeRunError) as caught:
+            workspace.sandbox(sealed={'example-set': 'aaaa'})
+        self.assertEqual(caught.exception.code, 'code_run_workspace_unavailable')
+
+
+class EnvironmentsInUse(_Case):
+    def test_an_environment_a_run_in_flight_uses_is_never_evicted(self):
+        # Review r6 on #1848.
+        def install(workspace, pins):
+            return workspace.adopt(pins, workspace.fresh_env(pins))
+        with mock.patch.object(lw, 'MAX_ENVS', 1):
+            first = lw.Workspace(self.store, self.line).start()
+            used = install(first, ['a==1'])
+            second = lw.Workspace(self.store, self.line).start()
+            install(second, ['b==1'])
+            self.assertTrue(used.is_dir())
+            first.release()
+            second.release()
+            # One a run found (not installed itself) is kept as long as that run goes, too.
+            reader = lw.Workspace(self.store, self.line).start()
+            found = reader.env(['b==1'])
+            self.assertIsNotNone(found)
+            last = lw.Workspace(self.store, self.line).start()
+            install(last, ['c==1'])
+            last.release()
+            self.assertFalse(used.exists())
+            self.assertTrue(found.is_dir())
+            reader.release()
+
+
+class AcrossProcesses(_Case):
+    """Review r6 on #1848: a line's delete in another process never leaves its folders behind."""
+
+    def test_the_folders_are_made_holding_the_databases_write_lock(self):
+        import sqlite3
+        real, seen = lw._line_dir, []
+
+        def probing(store, line_id, create=True):
+            probe = sqlite3.connect(store.path, timeout=0)
+            try:
+                probe.execute('BEGIN IMMEDIATE')
+                probe.rollback()
+                seen.append('free')
+            except sqlite3.OperationalError:
+                seen.append('locked')
+            finally:
+                probe.close()
+            return real(store, line_id, create=create)
+        with mock.patch.object(lw, '_line_dir', probing):
+            self.runner(Popen(Process())).run({'code': 'print(1)'})
+        self.assertEqual(seen[:1], ['locked'])
+
+    def test_a_folder_made_while_the_erase_went_is_erased_again(self):
+        from personal_agent.owner_forget import WORKSPACE_PENDING
+        lw.Workspace(self.store, self.line)
+        real, calls = lw.remove, []
+
+        def remove(store, line_id):
+            erased = real(store, line_id)
+            if not calls:
+                # Another process's run made the line's folders while this erase went.
+                self.files().mkdir(parents=True)
+                (self.files() / 'late.csv').write_text('1')
+            calls.append(erased)
+            return erased
+        with mock.patch.object(lw, 'remove', remove):
+            receipt = OwnerForget(self.store).forget('local-owner', 'line:' + self.line, delete=True)
+        self.assertFalse(self.files().parent.exists())
+        self.assertEqual(len(calls), 2)
+        self.assertNotIn(WORKSPACE_PENDING, receipt['counts'])
+
+
 @unittest.skipUnless(os.environ.get('AGENTOS_REAL_SANDBOX_TESTS') == '1', 'starts a real sandbox and proxy')
 class RealSandbox(_Case):
     """C6 local operating observation: the real sandbox-runtime enforces the workspace boundary."""
@@ -1509,6 +1776,35 @@ class RealSandbox(_Case):
         self.assertGreaterEqual(result['workspace']['removed_over_cap'], 1, result)
         self.assertNotIn('unmeasured', result['workspace'])
         self.assertFalse((self.files() / 'hidden' / 'big.bin').exists())
+
+    @unittest.skipUnless(sys.platform == 'darwin', 'macOS user file flags')
+    def test_flags_set_from_inside_hide_nothing(self):
+        # Review r6 on #1848: code makes a folder unopenable and immutable, then grows a file in it through a
+        # descriptor it kept; the finish still measures and trims it, a later run's file is kept, and the line erases.
+        self.addCleanup(unflag, os.path.realpath(self.root))
+
+        def freeze(name, size):
+            return (f'folder = os.path.join(os.environ["STILL_WORKSPACE"], {name!r})\n'
+                    'os.mkdir(folder); fd = os.open(os.path.join(folder, "big.bin"), os.O_WRONLY | os.O_CREAT, 0o600)\n'
+                    'os.chmod(folder, 0)\n'
+                    'try:\n'
+                    '    os.chflags(folder, stat.UF_IMMUTABLE); print("FLAGGED")\n'
+                    'except OSError as exc: print("refused", exc.errno)\n'
+                    f'os.write(fd, b"x" * {size}); os.close(fd)\n')
+        with mock.patch.object(lw, 'MAX_BYTES', 100_000), mock.patch.object(lw.Workspace, 'watch', lambda self: None):
+            with self.quiet_output():
+                result = self.real_runner().run({'code': 'import os, stat\n' + freeze('frozen', 200_000)})
+                later = self.real_runner().run({'code': 'import os, stat\n' + freeze('again', 10) + (
+                    'open(os.path.join(os.environ["STILL_WORKSPACE"], "result.csv"), "w").write("kept")\n')})
+        self.assertIn('FLAGGED', result['stdout'], result)
+        self.assertNotIn('unmeasured', result['workspace'])
+        self.assertGreaterEqual(result['workspace']['removed_over_cap'], 1, result)
+        self.assertFalse((self.files() / 'frozen' / 'big.bin').exists())
+        self.assertIn('FLAGGED', later['stdout'], later)
+        self.assertNotIn('removed_over_cap', later['workspace'])
+        self.assertEqual((self.files() / 'result.csv').read_text(), 'kept')
+        self.assertGreater(lw.remove(self.store, self.line), 0)
+        self.assertFalse(self.files().parent.exists())
 
     def test_extended_attributes_count_to_the_cap(self):
         # Review fix 9 on #1848: a large attribute (or resource fork) is counted, and an overshoot is taken back.

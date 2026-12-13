@@ -11,22 +11,24 @@ nothing between runs.  Background jobs are deferred to #1852 (OS-level isolation
   and after it, plus a per-file size limit (``RLIMIT_FSIZE``) on the run's process.  A run that would grow a full
   workspace is stopped with a clear refusal; a run may always shrink it.  A run that ends over the cap loses only
   entries it created itself, newest first, until the workspace is under the cap; nothing that was there before
-  the run (or that another run of the line made) is ever removed or truncated for size.  A workspace still over
-  the cap stays so: it may only shrink, and the owner is told once.
+  the run (or that another run of the line made) is ever removed or truncated for size, nor a sealed folder or its
+  set record, and nothing is trimmed for an entry that could not be measured.  A workspace still over the cap stays
+  so: it may only shrink, and the owner is told once.
 - **The directory itself stays Still's.** A run can change the directory's contents, never the directory: the
   sandbox protects it from removal, rename and replacement (``PIN``), and every granted directory is checked by
   device and inode right before a sandbox starts.  A Still-owned directory that is not a real one is replaced and
   the line's next run is told once.
 - **Host reads never follow a link.** Still walks, scans and removes the directory through file descriptors
   opened with ``O_NOFOLLOW``, and reads and removes extended attributes through descriptors too; it never
-  writes into it.
+  writes into it.  What code put on an entry to stop its owner (a mode, a macOS ACL or an immutable or
+  append-only flag) is undone, flags first, whenever Still measures, trims, cleans or erases.
 - **Secrets stay where the set allows them (C17 case 1).** A run that named a secret set has the set's
   ``in_code`` values as real values; it writes only the sealed folder of exactly its sets.  A file it left there
   with such a value, or a stored state value, is removed after the run; the shared files, which it could not
   write, are never scanned, removed or moved after it (review r5 on #1848).
 - **Packages.** A run's pinned packages are installed once per workspace through the existing install path
   (wheels only, PyPI only, ``INSTALL_SECONDS``), kept as a read-only environment (``ENV_MAX_BYTES``, at most
-  ``MAX_ENVS`` per line, least recently used first out).
+  ``MAX_ENVS`` per line, least recently used first out, never one a run of the line in flight uses).
 """
 from __future__ import annotations
 
@@ -62,6 +64,8 @@ HASHED, OLD_HASHED = '_h@', 'h@'
 PIN = '.still-pin'
 #: Review fix 2 on #1848: what Still repaired in a line's workspace, told once to the line's next run.
 REPAIRED = '.repaired.json'
+#: Review r6 on #1848: an entry of ``REPAIRED`` naming the sets whose sealed folder Still retired (a set re-saved).
+RETIRED = 'retired:'
 #: A secret set's name as a directory name (``api_requests.NAME``).
 SET_NAME = re.compile(r'[a-z0-9]+(-[a-z0-9]+)*\Z')
 MAX_BYTES = 1024 ** 3
@@ -289,7 +293,8 @@ def _open_child(fd, part, repair):
         if not repair:
             raise
         # Review r5 on #1848 (macOS): an ACL that denies the owner is taken off first; a mode alone cannot undo it.
-        clear_acl(fd, part)
+        # Review r6: an immutable or append-only flag before it, as neither the ACL nor the mode can change then.
+        unlock(fd, part)
         _chmod_dir_nofollow(fd, part)
         return os.open(part, _DIR_FLAGS, dir_fd=fd)
 
@@ -342,6 +347,76 @@ def clear_acl(fd, name=None):
         return on_fd(fd, attributes, value, len(value), 0) == 0
     return at(fd, os.fsencode(name), attributes, value, len(value), 0x1) == 0
 
+
+# -- file flags (review r6 on #1848) -----------------------------------------------------------------------------
+#
+# On macOS code may set a user flag on what it writes (``chflags uchg``/``uappnd``): an immutable or append-only
+# entry can be neither changed (its mode or ACL) nor removed, nor can an entry inside an immutable or append-only
+# directory be removed, so the size watch, the trim and the erase would stop at it for good.  The owner may always
+# clear a user flag, so Still clears ``UF_IMMUTABLE`` and ``UF_APPEND`` first (they are the user flags that stop a
+# change or a removal; the others, such as ``UF_HIDDEN`` or the system's ``UF_COMPRESSED``, are left as they are)
+# with ``setattrlistat(ATTR_CMN_FLAGS, FSOPT_NOFOLLOW)`` on the name under a directory descriptor, or
+# ``fsetattrlist`` on a descriptor.  On Linux the immutable and append-only attributes need ``CAP_LINUX_IMMUTABLE``,
+# which a run never has, so nothing is changed there.
+
+#: ``UF_IMMUTABLE | UF_APPEND``.
+BLOCKING_FLAGS = stat.UF_IMMUTABLE | stat.UF_APPEND
+_darwin_flags = None
+
+
+def _flag_calls():
+    global _darwin_flags
+    if _darwin_flags is None:
+        import struct
+        at, on_fd = _acl_calls()[:2]
+        # struct attrlist: only ATTR_CMN_FLAGS.
+        _darwin_flags = (at, on_fd, struct.pack('=HHIIIII', 5, 0, 0x00040000, 0, 0, 0, 0), struct)
+    return _darwin_flags
+
+
+def clear_flags(fd, name=None, blind=False):
+    """Clear ``UF_IMMUTABLE`` and ``UF_APPEND`` on ``name`` under directory descriptor ``fd`` (or on ``fd``); whether
+    a flag was cleared.  Never through a link (``FSOPT_NOFOLLOW``).  Only macOS.
+
+    ``blind``: flags that cannot be read (an ACL denying the entry's attributes, which cannot be taken off while the
+    entry is immutable) are all cleared.
+    """
+    if sys.platform != 'darwin':
+        return False
+    try:
+        info = os.fstat(fd) if name is None else os.stat(name, dir_fd=fd, follow_symlinks=False)
+        flags = info.st_flags
+    except FileNotFoundError:
+        return False
+    except OSError:
+        if not blind:
+            return False
+        flags = None
+    if flags is not None and not flags & BLOCKING_FLAGS:
+        return False
+    try:
+        at, on_fd, attributes, struct = _flag_calls()
+    except (OSError, AttributeError):
+        return False
+    value = struct.pack('=I', 0 if flags is None else flags & ~BLOCKING_FLAGS)
+    if name is None:
+        return on_fd(fd, attributes, value, len(value), 0) == 0
+    return at(fd, os.fsencode(name), attributes, value, len(value), 0x1) == 0
+
+
+def unlock(fd, name=None):
+    """Everything code may have put on an entry that stops its owner, taken off: its flags first (an immutable
+    entry's ACL cannot be changed), then its ACL.  Whether its ACL was taken off or a flag cleared."""
+    flagged = clear_flags(fd, name)
+    if clear_acl(fd, name):
+        # Its attributes may only now be readable.
+        return clear_flags(fd, name) or True
+    if sys.platform != 'darwin':
+        return flagged
+    # Unreadable flags and an ACL that could not be taken off: an immutable entry whose ACL hides its attributes.
+    if clear_flags(fd, name, blind=True):
+        return clear_acl(fd, name) or True
+    return flagged
 
 def _chmod_dir_nofollow(fd, part):
     """Give directory ``part`` under ``fd`` its owner's permissions back, never through a link (Codex P1 on #1848).
@@ -491,14 +566,14 @@ def entry_xattrs(parent, name, kind, repair=False):
     ACL taken off first.
     """
     fd = _entry_fd(parent, name, kind)
-    if fd is None and repair and kind != 'l' and clear_acl(parent, name):
+    if fd is None and repair and kind != 'l' and unlock(parent, name):
         fd = _entry_fd(parent, name, kind)
     if fd is not None:
         try:
             try:
                 return fd_xattrs(fd)
             except PermissionError:
-                if not (repair and clear_acl(fd)):
+                if not (repair and unlock(fd)):
                     raise
                 return fd_xattrs(fd)
         except (OSError, AttributeError):
@@ -588,7 +663,7 @@ def walk(path, limit=None, repair=True):
         try:
             parent = os.open(os.path.dirname(os.path.abspath(path)), _DIR_FLAGS)
             try:
-                clear_acl(parent, os.path.basename(os.path.abspath(path)))
+                unlock(parent, os.path.basename(os.path.abspath(path)))
                 _chmod_dir_nofollow(parent, os.path.basename(os.path.abspath(path)))
             finally:
                 os.close(parent)
@@ -617,7 +692,7 @@ def walk(path, limit=None, repair=True):
                         except PermissionError:
                             # Review r5 on #1848: an ACL denying its attributes hides an entry's size (macOS).
                             info = None
-                            if repair and clear_acl(fd, entry.name):
+                            if repair and unlock(fd, entry.name):
                                 try:
                                     info = os.stat(entry.name, dir_fd=fd, follow_symlinks=False)
                                 except OSError:
@@ -688,7 +763,7 @@ def remove_secret_entries(path, rels, values, *, everything=False, failed=None):
                     info = os.stat(name, dir_fd=parent, follow_symlinks=False)
                 except PermissionError:
                     # Review r5 on #1848: an ACL hiding the entry is taken off first (macOS).
-                    clear_acl(parent, name)
+                    unlock(parent, name)
                     info = os.stat(name, dir_fd=parent, follow_symlinks=False)
                 if not hit and stat.S_ISLNK(info.st_mode):
                     hit = _holds(os.fsencode(os.readlink(name, dir_fd=parent)), values)
@@ -696,7 +771,7 @@ def remove_secret_entries(path, rels, values, *, everything=False, failed=None):
                     try:
                         fd = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=parent)
                     except PermissionError:
-                        clear_acl(parent, name)
+                        unlock(parent, name)
                         fd = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=parent)
                     with os.fdopen(fd, 'rb') as source:
                         tail = b''
@@ -744,14 +819,15 @@ def _unlink_at(parent, name, directory=False):
     """Remove ``name`` under directory descriptor ``parent``, never through a link.
 
     Review r5 on #1848: a ``delete`` deny on the entry or a ``delete_child`` deny on its directory (macOS ACLs) is
-    taken off, and a read-only directory gets its owner's permissions back, before one more try.
+    taken off, and a read-only directory gets its owner's permissions back, before one more try.  Review r6: an
+    immutable or append-only flag on either is cleared first (``unlock``).
     """
     act = (lambda: os.rmdir(name, dir_fd=parent)) if directory else (lambda: os.unlink(name, dir_fd=parent))
     try:
         act()
     except PermissionError:
-        clear_acl(parent)
-        clear_acl(parent, name)
+        unlock(parent)
+        unlock(parent, name)
         os.fchmod(parent, 0o700)
         act()
 
@@ -759,7 +835,7 @@ def _unlink_at(parent, name, directory=False):
 def _remove_tree_at(parent, name):
     fd = _open_child(parent, name, True)
     try:
-        clear_acl(fd)
+        unlock(fd)
         os.fchmod(fd, 0o700)
     except OSError:
         pass
@@ -820,14 +896,14 @@ def erase(path):
     except FileNotFoundError:
         return 0
     try:
-        if not stat.S_ISDIR(info.st_mode):
-            os.unlink(path)
-        else:
-            parent = os.open(path.parent, _DIR_FLAGS)
-            try:
+        parent = os.open(path.parent, _DIR_FLAGS)
+        try:
+            if stat.S_ISDIR(info.st_mode):
                 _remove_tree_at(parent, path.name)
-            finally:
-                os.close(parent)
+            else:
+                _unlink_at(parent, path.name)
+        finally:
+            os.close(parent)
     except OSError:
         pass
     if not os.path.lexists(path):
@@ -857,6 +933,8 @@ class Workspace:
         self._known, self._foreign = frozenset(), set()
         #: Review r5 on #1848: the one sealed folder this run may write (a run that named a secret set), or None.
         self._sealed_folder = None
+        #: Review r6 on #1848: the package environment this run uses, never evicted while the run is in flight.
+        self._env_dir = None
 
     def _usage(self, limit=None):
         """``(bytes, entries, marks of the shared files, marks of the sealed folders)``: all of it counts to the cap.
@@ -874,22 +952,36 @@ class Workspace:
         ``combination`` maps every set a run named to its authority fingerprint (Codex P1 on #1848, twice).  Only a
         run naming exactly the same sets, each as it is now, reaches the folder, and such a run reaches exactly the
         same hosts, so nothing written there can travel to a host the writing run could not reach.  A folder whose
-        combination names one of these sets at another binding (the set was replaced or re-registered) is erased.
+        combination names one of these sets at another binding (the set was replaced, re-registered or its key
+        rotated) is erased: a re-saved set starts with an empty sealed folder.  Review r6 on #1848: under the line's
+        lock, never while another run of the line is using that folder, and the line's next run is told once.
         """
         combination = dict(combination)
         if not combination or not all(isinstance(name, str) and SET_NAME.match(name) and isinstance(binding, str)
                                       and re.fullmatch(r'[a-z0-9]{1,64}', binding) for name, binding in combination.items()):
             raise _refuse('code_run.workspace_unavailable', 'code_run_workspace_unavailable')
         name = '+'.join(f'{set_name}@{combination[set_name]}' for set_name in sorted(combination))
-        root = Path(self.sealed_root)
         hashed = len(name) > 240
         if hashed:
             # A long combination is named by its digest; its sets and bindings are kept beside it (Codex P2 on #1848),
             # where only Still writes (the sandbox may write inside the folder, never in the sealed root).
             name = HASHED + hashlib.sha256(name.encode()).hexdigest()
+        try:
+            # Review r6 on #1848: retiring folders and making this one hold the line's lock, beside a run's finish,
+            # another run's retirement and the line's erase.
+            with line_lock(self.store, self.line_id):
+                return self._sealed(Path(self.sealed_root), name, hashed, combination)
+        except (FileNotFoundError, NotADirectoryError):
+            # Review r6 on #1848: the workspace was erased (the line deleted) since this run's workspace was made.
+            raise _refuse('code_run.workspace_unavailable', 'code_run_workspace_unavailable') from None
+
+    def _sealed(self, root, name, hashed, combination):
         self._migrate_hashed(root)
-        for entry in root.iterdir():
-            if entry.name == name or entry.name.endswith(SEALED_SETS):
+        # Review r6 on #1848: a folder another run of the line is using now is never retired under it.
+        in_use = {os.path.basename(other._sealed_folder) for other in self._others() if other._sealed_folder}
+        retired = []
+        for entry in sorted(root.iterdir()):
+            if entry.name == name or entry.name.endswith(SEALED_SETS) or entry.name in in_use:
                 continue
             others = self._sealed_combination(root, entry.name)
             if others is None or any(others.get(set_name) not in (None, binding)
@@ -899,15 +991,18 @@ class Workspace:
                     os.unlink(root / (entry.name + SEALED_SETS))
                 except FileNotFoundError:
                     pass
+                # Told once to the line's next run: a re-saved set starts with an empty sealed folder.
+                retired.append(RETIRED + ','.join(sorted(others or ())))
         if hashed and not os.path.lexists(root / (name + SEALED_SETS)):
             fd = os.open(root / (name + SEALED_SETS), os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
             with os.fdopen(fd, 'w') as handle:
                 json.dump(combination, handle, sort_keys=True)
         repaired = []
         path = _ensure_dir(root, name, repaired)
-        if repaired:
-            _note_repaired(self.base, [f'{SEALED}/{entry}' for entry in repaired])
+        if repaired or retired:
+            _note_repaired(self.base, [*retired, *(f'{SEALED}/{entry}' for entry in repaired)])
         self._identities[str(path)] = identity(path)
+        self._sealed_folder = str(path)
         return str(path)
 
     @staticmethod
@@ -1066,11 +1161,16 @@ class Workspace:
         may have made, are candidates; anything that was there before (a file the run appended to, rewrote in place
         or atomically replaced, renamed or moved) is never removed or truncated.  Files and links first, then folders
         the run made that are empty by then (one may hold what was there before), then attributes the run added.
+        Review r6: a sealed folder itself and its set record are never taken; ``used`` is the measured size only.
         """
         removed, files, folders, attributes = 0, [], [], []
         for tree, (path, before) in enumerate(((self.files, self._marks), (self.sealed_root, self._sealed_marks))):
             for rel, mark in walk(path)[2].items():
                 if mark[0] == UNMEASURED:
+                    continue
+                # Review r6 on #1848: a sealed folder and its set record are Still's, never a run's to lose for size
+                # (nor their attributes; a run that grew one is stopped by the size watch and may then only shrink).
+                if tree == 1 and '/' not in rel:
                     continue
                 if rel not in before and self._surely_mine(('e', tree, mark[3]), others):
                     (folders if mark[0] == 'd' else files).append((path, rel, mark))
@@ -1134,7 +1234,10 @@ class Workspace:
     def _touched(self, marks, sealed_marks):
         """Whether an entry was made, changed or removed in the shared files or inside a sealed folder since the
         run started.  The sealed folders themselves (and their set records) are Still's: one made or retired for
-        this run is not the run's use."""
+        this run is not the run's use.  Review r6 on #1848: an entry that cannot be measured at the finish may hide
+        anything the run wrote inside it, so it counts as touched."""
+        if unmeasured(marks) or unmeasured(sealed_marks):
+            return True
         inside = lambda found: {rel: mark for rel, mark in found.items() if '/' in rel}  # noqa: E731
         return any(self._changed(before, now) or set(before) - set(now)
                    for before, now in ((self._marks, marks), (inside(self._sealed_marks), inside(sealed_marks))))
@@ -1178,8 +1281,11 @@ class Workspace:
         if removed or quarantined:
             used, entries, marks, sealed_marks = self._usage()
         trimmed = 0
-        if self._over_cap(used, entries):
-            trimmed = self._trim(used, entries, others)
+        # Review r6 on #1848: what could not be measured counts as over the cap, but nothing is trimmed for it: only
+        # what was measured over the cap is (the workspace is then reported over the cap and may only shrink).
+        measured = used - (unmeasured(marks) + unmeasured(sealed_marks)) * (MAX_BYTES + 1)
+        if self._over_cap(measured, entries):
+            trimmed = self._trim(measured, entries, others)
             if trimmed:
                 used, entries, marks, sealed_marks = self._usage()
         # What this run leaves made is another run's for the line's runs still in flight.
@@ -1264,7 +1370,9 @@ class Workspace:
         digest = self.env_digest(packages)
         path = Path(self.envs) / digest
         ensure_schema(self.store)
-        with self.store.db() as db:
+        # Review r6 on #1848: chosen under the lock an eviction holds, so an environment is never taken between
+        # being found here and being marked as this run's.
+        with _env_lock, self.store.db() as db:
             row = db.execute('SELECT packages FROM line_workspace_envs WHERE line_id=? AND digest=?',
                              (self.line_id, digest)).fetchone()
             if row is None or json.loads(row['packages']) != sorted(packages):
@@ -1275,7 +1383,14 @@ class Workspace:
                 db.execute('DELETE FROM line_workspace_envs WHERE line_id=? AND digest=?', (self.line_id, digest))
                 return None
             db.execute('UPDATE line_workspace_envs SET used=? WHERE line_id=? AND digest=?', (time.time(), self.line_id, digest))
+            self._env_dir = str(path)
         return path
+
+    def _envs_in_use(self):
+        """The environments (digests) this run and the line's other runs in flight use now."""
+        with _lines_lock:
+            runs = [self, *_in_flight.get(_line_key(self.store, self.line_id), ())]
+        return {os.path.basename(run._env_dir) for run in runs if run._env_dir}
 
     def env_lock(self, packages):
         """One install at a time for one environment, in this process."""
@@ -1322,10 +1437,14 @@ class Workspace:
         with _env_lock, self.store.db() as db:
             db.execute('INSERT OR REPLACE INTO line_workspace_envs VALUES (?,?,?,?,?,?)',
                        (self.line_id, digest, json.dumps(sorted(packages)), used, now, now))
+            self._env_dir = str(target)
+            # Review r6 on #1848: an environment a run of the line in flight uses is never evicted under it; the
+            # line may then keep more than ``MAX_ENVS`` until a later install finds it unused.
+            in_use = self._envs_in_use()
             old = [row['digest'] for row in db.execute(
                 'SELECT digest FROM line_workspace_envs WHERE line_id=? ORDER BY used DESC', (self.line_id,))][MAX_ENVS:]
             for name in old:
-                if name == digest:
+                if name == digest or name in in_use:
                     continue
                 db.execute('DELETE FROM line_workspace_envs WHERE line_id=? AND digest=?', (self.line_id, name))
                 erase(Path(self.envs) / name)
@@ -1352,13 +1471,20 @@ def run_text(store, line_id, work_id=None, lang='ko'):
     """What a run of the line reads about its workspace (and, once, what Still repaired in it)."""
     try:
         used, entries = line_usage(Path(os.path.realpath(store.root)) / ROOT / line_id)
-        repaired = take_repaired(store, line_id)
+        with line_lock(store, line_id):
+            notes = take_repaired(store, line_id)
     except Exception:  # noqa: BLE001 - a workspace that cannot be read leaves the run's input as before
         return ''
     lines = [msg('lines.workspace_run', lang, used=_mb(used), cap=_mb(MAX_BYTES), entries=entries)]
+    repaired = [name for name in notes if not name.startswith(RETIRED)]
+    retired = sorted({set_name for name in notes if name.startswith(RETIRED)
+                      for set_name in name[len(RETIRED):].split(',') if set_name})
     if repaired:
         # Review fix 2 on #1848: told once.
         lines.append(msg('lines.workspace_repaired', lang, folders=', '.join(repaired)))
+    if any(name.startswith(RETIRED) for name in notes):
+        # Review r6 on #1848: told once, so the AI can tell the owner why kept results are gone.
+        lines.append(msg('lines.workspace_sealed_retired', lang, sets=', '.join(retired) or '?'))
     return '\n'.join(lines)
 
 

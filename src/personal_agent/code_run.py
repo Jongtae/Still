@@ -889,16 +889,21 @@ class CodeRunner:
         from .owner_forget import workspace_erase_pending
         # Review r5 on #1848: the line is checked and its workspace made under the line's lock, which a settle holds
         # while it erases a deleted line, so a run never brings back the files of a line deleted meanwhile.
+        # Review r6 on #1848: across processes too, the check and the folders' making hold the database's write
+        # lock (``BEGIN IMMEDIATE``), which a line's delete needs to commit, so a delete committed before the check
+        # is seen (its erase pending) and one committed after it finds the folders made and erases them.
         with line_lock(self.store, line):
-            try:
-                with self.store.db() as db:
+            with ExitStack() as held:
+                try:
+                    db = held.enter_context(self.store.db())
+                    db.execute('BEGIN IMMEDIATE')
                     state = line_state(db, line)
                     pending = workspace_erase_pending(db, line)
-            except Exception:
-                return None
-            if state is None or pending:
-                return None
-            return Workspace(self.store, line, clock=self.clock)
+                except Exception:
+                    return None
+                if state is None or pending:
+                    return None
+                return Workspace(self.store, line, clock=self.clock)
 
     def _workspace_env(self, workspace, packages, node, runtime, python, roots, requests):
         """``(environment, None)`` with these pins installed in the workspace, or ``(None, failed install outcome)``.
