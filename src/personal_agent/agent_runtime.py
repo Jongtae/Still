@@ -1796,7 +1796,16 @@ HELD_COVERAGE=0.8
 HELD_JAMO_SPAN=7
 _HELD_JOINED=re.compile(r'[^\W_][-_.@/][^\W_]|_')
 #: #1875: one joined name inside a held chunk, the letters and digits of its parts and its joiners.
-_HELD_NAME=re.compile(r'[^\W_]+(?:[-_.@/+][^\W_]+)+',re.ASCII)
+_HELD_NAME=re.compile(r'[^\W_]+(?:[-_.@/+][^\W_]+)+')
+
+
+def _held_name_ends(run):
+ """``run`` without letters of another script at its ends (``method로``: a particle written onto a name)."""
+ letters=[_script_class(ch) for ch in run if ch.isalpha()]
+ if not letters:return run
+ end=len(run)
+ while end and run[end-1].isalpha() and _script_class(run[end-1])!=letters[0]:end-=1
+ return run[:end]
 _BARE_JAMO=re.compile('[\u1100-\u11ff\u3130-\u318f]')
 
 def _held_words(text):
@@ -1868,6 +1877,7 @@ def carries_held_value(text,value,view=None):
   # of its words (``trading`` of ``intraday-trading-method``), which the word rules above already judge.
   if not mixed and _HELD_JOINED.search(chunk.strip('\'"()[]{}.,;:!?')):
    for run in _HELD_NAME.findall(chunk):
+    run=_held_name_ends(run)
     for whole in (run,*re.split('[@/]',run)):
      whole=''.join(lookup_words(whole))
      if len(whole)>=HELD_IDENTIFIER_SPAN and whole in view['joined']:return True

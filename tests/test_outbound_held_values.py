@@ -142,7 +142,10 @@ class MultilingualMemory(unittest.TestCase):
         record = held(('diary.2026-11-30', '- 09:14 ETF 매매 실험, intraday-trading-method로 5분마다 판단하는 요청이에요.'),
                       ('account.github', 'GitHub 아이디는 jhlee-dev'),
                       ('contact.work-email', '회사 메일 jh.lee@greenfactory.example'),
-                      ('device.laptop', '노트북 시리얼 C02XK1ABCDEF'))
+                      ('device.laptop', '노트북 시리얼 C02XK1ABCDEF'),
+                      ('contact.handle', 'Personal account handle is алекс-иванов for private correspondence'),
+                      ('contact.alias', '별칭은 jóse-pérez이에요'),
+                      ('home.router', '공유기 이름 김민지-집'))
         for text in ('/uapi/domestic-stock/v1/trading/inquire-balance', '/api/v2/method/list', 'dev tools trading desk'):
             with self.subTest(text=text):
                 self.assertEqual(self.keys(text, record), [])
@@ -151,7 +154,11 @@ class MultilingualMemory(unittest.TestCase):
                           ('/users/jhlee.dev/repos', 'account.github'),
                           ('to jh.lee please', 'contact.work-email'),
                           ('greenfactory.example 채용', 'contact.work-email'),
-                          ('serial XK1ABCDE warranty', 'device.laptop')):
+                          ('serial XK1ABCDE warranty', 'device.laptop'),
+                          # Codex review on #1877: a name in any script is carried whole, not only ASCII.
+                          ('алекс-иванов', 'contact.handle'),
+                          ('jóse-pérez 메일', 'contact.alias'),
+                          ('김민지-집 공유기', 'home.router')):
             with self.subTest(text=text):
                 self.assertIn(key, self.keys(text, record))
 
