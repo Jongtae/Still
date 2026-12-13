@@ -384,6 +384,8 @@ class TelegramSurface(ConversationSurface):
             try:
                 text=(service.browser_login_prompt(notification.get('job_id'),preparing=True) if phone_preparing
                       else notice_text(service,notification,bound))
+                # #1853: the whole notice as the owner reads it, before it is split into parts below.
+                said=text
                 if notification['kind']==prep.NOTIFY_KIND:
                     # #719: a result bubble, rendered like deliver_one's (#581); a parse refusal is a definite non-delivery.
                     try:
@@ -445,7 +447,8 @@ class TelegramSurface(ConversationSurface):
                 service.store.update_notification(notification['id'],'memory_listed' if listed else 'sent',
                                                message_id if isinstance(message_id,int) else None,
                                                json.dumps(memory_prompt) if notification['kind'] in MEMORY_PROMPT_KINDS else None,
-                                               delivered=True)
+                                               delivered=True,said=said,
+                                               channel=f"{self.channel_prefix}{notification['generation']}")
                 if notification['kind']=='browser_login_needed' and service.AUTO_PHONE_LOGIN:
                     # #953 (owner 2026-10-01): the person on Telegram is on their phone; the one-time
                     # link follows the prompt at once instead of waiting for 휴대폰에서 로그인.
