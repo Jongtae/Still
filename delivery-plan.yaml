@@ -1775,7 +1775,7 @@
         "PYTHONPATH=src python3 -m pytest -q tests/test_line_workspace_1833.py tests/test_code_run.py tests/test_code_run_secrets.py tests/test_code_run_call_record_1463.py tests/test_code_run_reconcile_1446.py tests/test_line_ledger_1831.py tests/test_entrusted_lines_798.py tests/test_fresh_delivery_plan.py",
         "AGENTOS_REAL_SANDBOX_TESTS=1 PYTHONPATH=src python3 -m pytest -q tests/test_line_workspace_1833.py -k RealSandbox"
       ],
-      "summary": "Escalated (filesystem/runtime authority). A per-line persistent, size-bounded research workspace that code_run reads and writes, long background code runs with their own budget, cancellation and Evidence, and pinned open-source analysis libraries per workspace. Generic for any research line. Complete on the merge of its own PR under D6.",
+      "summary": "Escalated (filesystem/runtime authority). A per-line persistent, size-bounded research workspace that code_run reads and writes, with sealed folders per exact secret-set combination, swap protection (pins plus dev/inode/realpath checks in the host and the runner), broken-subfolder repair, a per-run temporary folder with /tmp/claude denied, pinned open-source analysis libraries per workspace, and forget/delete settling after commit. Background jobs and the process reaper are deferred to #1852 (OS-level isolation; coordinator decision 2026-12-13 on #1828). Generic for any research line. Complete on the merge of its own PR under D6.",
       "depends_on": [
         "STEWARD-LEDGER-01"
       ]

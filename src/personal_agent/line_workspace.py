@@ -1,34 +1,31 @@
-"""STEWARD-WORKSPACE-01 (#1833): an entrusted line's research workspace and its background code jobs.
+"""STEWARD-WORKSPACE-01 (#1833): an entrusted line's persistent research workspace.
 
 Secretary Agency Contract, *Entrusted stewardship*, As built (#1833).  C16: nothing here knows what a line
 is about.  The owner's AI writes the code; Still only removes the blocker that a run of a line could keep
-nothing between runs and could not run longer than ``code_run.MAX_SECONDS``.
+nothing between runs.  Background jobs are deferred to #1852 (OS-level isolation).
 
 - **Workspace.** Each line has one directory in Still's own data area (``<store root>/line-workspaces/<line>/files``).
   Only a ``code_run`` of that line's own Work may read and write it (the sandbox's ``allowRead``/``allowWrite``);
   the parent directory, and so every other line's workspace, stays read-denied.  It is bounded: ``MAX_BYTES``
   and ``MAX_ENTRIES`` (extended attributes count), checked when a run starts, every ``POLL_SECONDS`` while it goes
   and after it, plus a per-file size limit (``RLIMIT_FSIZE``) on the run's process.  A run that would grow a full
-  workspace is stopped with a clear refusal; a run may always shrink it; what a run created or grew past its budget
-  is taken back when it ends, so an overshoot never stays.
+  workspace is stopped with a clear refusal; a run may always shrink it.  A run that ends over the cap loses only
+  entries it created itself, newest first, until the workspace is under the cap; nothing that was there before
+  the run (or that another run of the line made) is ever removed or truncated for size.  A workspace still over
+  the cap stays so: it may only shrink, and the owner is told once.
 - **The directory itself stays Still's.** A run can change the directory's contents, never the directory: the
   sandbox protects it from removal, rename and replacement (``PIN``), and every granted directory is checked by
   device and inode right before a sandbox starts.  A Still-owned directory that is not a real one is replaced and
   the line's next run is told once.
 - **Host reads never follow a link.** Still walks, scans and removes the directory through file descriptors
-  opened with ``O_NOFOLLOW``; it never writes into it.
+  opened with ``O_NOFOLLOW``, and reads and removes extended attributes through descriptors too; it never
+  writes into it.
 - **Secrets stay where the set allows them (C17 case 1).** A run that named a secret set has the set's
   ``in_code`` values as real values.  A file that run left with such a value, or a stored state value, is
   removed after the run, so a later run that reaches other hosts cannot carry it out.
 - **Packages.** A run's pinned packages are installed once per workspace through the existing install path
   (wheels only, PyPI only, ``INSTALL_SECONDS``), kept as a read-only environment (``ENV_MAX_BYTES``, at most
   ``MAX_ENVS`` per line, least recently used first out).
-- **Background jobs.** A run of an active line may start one job (``code_run background``): its own time and
-  output budget, no network, no secret, the same workspace.  The owner, the line's stop and forgetting the
-  line cancel it, signalled once their transaction committed; every process of its sandbox ends with it
-  (``sandbox_reap``).  A restart marks it interrupted and never runs it again; a job of another live Still
-  process keeps its lease (heartbeat and process id).  Each state is Evidence
-  (``tool_events`` ``line_job``), never with code or output.  The line's next run is told how it ended.
 """
 from __future__ import annotations
 
@@ -73,50 +70,26 @@ MAX_ENTRIES = 50_000
 MIN_FILE_LIMIT = 1024 ** 2
 ENV_MAX_BYTES = 2 * 1024 ** 3
 MAX_ENVS = 3
-JOB_MAX_SECONDS = 2 * 3600
-JOB_DEFAULT_SECONDS = 1800
-JOB_OUTPUT_BYTES = 64 * 1024
-#: What a job row keeps of each output stream (its end), and what a run is told of it.
-JOB_KEPT_CHARS, JOB_TOLD_CHARS = 8000, 1500
-MAX_RUNNING_PER_LINE, MAX_RUNNING = 1, 2
-MAX_JOBS_KEPT = 50
 POLL_SECONDS = 2
-STATE_SECONDS = 5
-#: Review fix 8 on #1848: a running job's row carries a heartbeat; another Still process marks it interrupted only
-#: once the heartbeat is older than ``LEASE_SECONDS`` or the process that runs it is gone.
-HEARTBEAT_SECONDS, LEASE_SECONDS = 15, 90
 SCAN_CHUNK = 1024 ** 2
 MIN_SECRET_CHARS = 8
 LINE_ID = re.compile(r'[A-Za-z0-9_-]{1,64}\Z')
-RUNNING, FINISHED, FAILED, TIMED_OUT, CANCELLED, INTERRUPTED = (
-    'running', 'finished', 'failed', 'timed_out', 'cancelled', 'interrupted')
-ENDED = (FINISHED, FAILED, TIMED_OUT, CANCELLED, INTERRUPTED)
-#: Evidence rows (``tool_events.tool``) of a job's start and end.
-EVENT = 'line_job'
-#: This Still process.  A job row another process left ``running`` was cut off by a restart (C8).
-PROCESS = uuid.uuid4().hex
+#: Review on #1848 (task 2): the workspace was left over its cap by a run; the owner was told once, until it is
+#: under the cap again.  Kept in the line's directory, which no run may read or write.
+OVER_CAP = '.over-cap'
 
 DDL = '''
-CREATE TABLE IF NOT EXISTS line_jobs(
-  id TEXT PRIMARY KEY, line_id TEXT NOT NULL, work_id TEXT NOT NULL, start_key TEXT NOT NULL UNIQUE,
-  state TEXT NOT NULL, code_digest TEXT NOT NULL, packages TEXT NOT NULL, timeout_seconds INTEGER NOT NULL,
-  output_bytes INTEGER NOT NULL, process TEXT NOT NULL, created REAL NOT NULL, finished REAL,
-  exit_status INTEGER, timed_out INTEGER, stdout TEXT, stderr TEXT, reason TEXT, cancel_reason TEXT,
-  told TEXT, heartbeat REAL, pid INTEGER);
-CREATE INDEX IF NOT EXISTS line_jobs_line ON line_jobs(line_id, state);
 CREATE TABLE IF NOT EXISTS line_workspace_envs(
   line_id TEXT NOT NULL, digest TEXT NOT NULL, packages TEXT NOT NULL, bytes INTEGER NOT NULL,
   created REAL NOT NULL, used REAL NOT NULL, PRIMARY KEY(line_id, digest));
 '''
 
-_events, _events_lock = {}, threading.Lock()
-#: job -> (line, Event set once the job's sandbox has ended and its workspace cleanup is done), in this process.
-_quiet = {}
 _env_lock = threading.Lock()
 _env_locks = {}
-#: #1833 (Codex P1): lines with a run holding secret values in progress, in this process.  A background job of
-#: the line neither starts nor runs beside one, so it never reads a value before that run's cleanup.
-_secret_runs, _secret_lock = {}, threading.Lock()
+#: Review on #1848 (task 2): per line (store root, line id), one run's finish at a time, and the runs of the line
+#: whose sandbox may be writing now.  A run's size cleanup never takes what another of them may have made.
+_lines_lock = threading.Lock()
+_line_locks, _in_flight = {}, {}
 #: The databases whose tables exist already (created once per process and database file).
 _schemas = set()
 
@@ -136,21 +109,22 @@ def ensure_schema(store):
         return
     with store.db() as db:
         db.executescript(DDL)
-        # A table an earlier build of #1833 created has no lease columns yet.
-        columns = {row[1] for row in db.execute('PRAGMA table_info(line_jobs)')}
-        for column, kind in (('heartbeat', 'REAL'), ('pid', 'INTEGER')):
-            if column not in columns:
-                db.execute(f'ALTER TABLE line_jobs ADD COLUMN {column} {kind}')
     if key is not None:
         _schemas.add(key)
 
 
-def _has_jobs(db):
-    return db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='line_jobs'").fetchone() is not None
-
-
 def _mb(value):
     return round(value / 1024 ** 2, 1)
+
+
+def _line_key(store, line_id):
+    return (os.path.realpath(store.root), line_id)
+
+
+def line_lock(store, line_id):
+    """One run's finish (and a line's erase) at a time per line, in this process."""
+    with _lines_lock:
+        return _line_locks.setdefault(_line_key(store, line_id), threading.Lock())
 
 
 # -- directories -----------------------------------------------------------------------------------------------
@@ -175,7 +149,7 @@ def _real_dir(path):
 def _line_dir(store, line_id, create=True):
     """The line's directory, with its ``files``, ``envs`` and ``sealed`` directories as real directories.
 
-    ``create=False`` (a background job): a workspace that is gone is never brought back.  Review fix 2 on #1848:
+    ``create=False``: a workspace that is gone is never brought back.  Review fix 2 on #1848:
     a Still-owned directory that is not a real directory (a dangling or foreign link, a file) is taken out without
     following it, set aside and erased, and an empty directory takes its place; the line's next run is told once.
     """
@@ -350,54 +324,172 @@ def _open_dir(top, parts, repair=False):
         return BLOCKED
 
 
-_xattr_calls = None
+# -- extended attributes, through descriptors (review on #1848, task 3) ------------------------------------------
+#
+# Review fix 9 on #1848: code may write extended attributes (a resource fork is one) wherever it may write, so they
+# count to the cap.  They are read and removed only through a descriptor of the entry, opened without following a
+# link under a parent directory that was itself opened with ``O_NOFOLLOW | O_DIRECTORY``; a name swapped for a link
+# after the walk saw it is never followed.  Python has no extended-attribute calls on macOS, so libc's ``f*xattr``
+# calls are used there (``ctypes``); on Linux ``os.listxattr``/``os.getxattr``/``os.removexattr`` take the
+# descriptor.
+
+#: macOS ``O_SYMLINK``: opens a link itself (its own attributes), never what it points at.
+_O_SYMLINK = getattr(os, 'O_SYMLINK', 0x200000) if sys.platform == 'darwin' else None
+_darwin_xattr = None
 
 
-def _xattr_size(path, name):
-    """The size of one extended attribute of ``path`` (never following a link), without reading its value."""
-    global _xattr_calls
-    if _xattr_calls is None:
+def _darwin_calls():
+    global _darwin_xattr
+    if _darwin_xattr is None:
         import ctypes
         import ctypes.util
+        libc = ctypes.CDLL(ctypes.util.find_library('c') or None, use_errno=True)
+        listing, getting, removing = libc.flistxattr, libc.fgetxattr, libc.fremovexattr
+        listing.argtypes = [ctypes.c_int, ctypes.c_char_p, ctypes.c_size_t, ctypes.c_int]
+        listing.restype = ctypes.c_ssize_t
+        getting.argtypes = [ctypes.c_int, ctypes.c_char_p, ctypes.c_void_p, ctypes.c_size_t, ctypes.c_uint32,
+                            ctypes.c_int]
+        getting.restype = ctypes.c_ssize_t
+        removing.argtypes = [ctypes.c_int, ctypes.c_char_p, ctypes.c_int]
+        removing.restype = ctypes.c_int
+        _darwin_xattr = (ctypes, listing, getting, removing)
+    return _darwin_xattr
+
+
+def fd_xattrs(fd):
+    """``{name: size}`` of every extended attribute of the entry open on ``fd``."""
+    if sys.platform == 'darwin':
+        ctypes, listing, getting, _removing = _darwin_calls()
+        for _attempt in range(3):
+            size = listing(fd, None, 0, 0)
+            if size <= 0:
+                return {}
+            buffer = ctypes.create_string_buffer(size)
+            got = listing(fd, buffer, size, 0)
+            if got >= 0:
+                break
+        else:
+            return {}
+        return {os.fsdecode(raw): max(0, getting(fd, raw, None, 0, 0, 0))
+                for raw in buffer.raw[:got].split(b'\0') if raw}
+    found = {}
+    for name in os.listxattr(fd):
         try:
-            libc = ctypes.CDLL(ctypes.util.find_library('c') or None, use_errno=True)
-            if sys.platform == 'darwin':
-                call = libc.getxattr
-                call.argtypes = [ctypes.c_char_p, ctypes.c_char_p, ctypes.c_void_p, ctypes.c_size_t,
-                                 ctypes.c_uint32, ctypes.c_int]
-                call.restype = ctypes.c_ssize_t
-                _xattr_calls = lambda p, n: call(p, n, None, 0, 0, 0x0001)  # noqa: E731 - XATTR_NOFOLLOW
-            else:
-                call = libc.lgetxattr
-                call.argtypes = [ctypes.c_char_p, ctypes.c_char_p, ctypes.c_void_p, ctypes.c_size_t]
-                call.restype = ctypes.c_ssize_t
-                _xattr_calls = lambda p, n: call(p, n, None, 0)  # noqa: E731
-        except (OSError, AttributeError):
-            _xattr_calls = False
-    if _xattr_calls:
-        size = _xattr_calls(os.fsencode(path), os.fsencode(name))
-        if size >= 0:
-            return size
+            found[name] = len(os.getxattr(fd, name))
+        except OSError:
+            found[name] = 0
+    return found
+
+
+def _remove_fd_xattr(fd, name):
+    if sys.platform == 'darwin':
+        ctypes, _listing, _getting, removing = _darwin_calls()
+        if removing(fd, os.fsencode(name), 0) != 0:
+            code = ctypes.get_errno()
+            raise OSError(code, os.strerror(code))
+        return
+    os.removexattr(fd, name)
+
+
+def _entry_fd(parent, name, kind):
+    """A descriptor on entry ``name`` of directory descriptor ``parent`` for its attributes, never through a link.
+
+    None when it cannot be opened so: a name that became a link since it was seen fails (``O_NOFOLLOW``); a link
+    is opened as itself on macOS (``O_SYMLINK``) and carries no user attributes on Linux.
+    """
+    if kind == 'd':
+        flags = _DIR_FLAGS
+    elif kind == 'l':
+        if _O_SYMLINK is None:
+            return None
+        flags = os.O_RDONLY | _O_SYMLINK
+    else:
+        flags = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK
     try:
-        return len(os.getxattr(path, name, follow_symlinks=False))
+        return os.open(name, flags, dir_fd=parent)
     except OSError:
-        return 0
+        return None
 
 
-def xattr_bytes(path):
-    """Review fix 9 on #1848: the bytes of every extended attribute of ``path`` (a resource fork is one), never
-    following a link.  Code may write them wherever it may write, so they count to the workspace's cap."""
+def _proc_path(parent, name):
+    """Linux: ``name`` inside the directory open on ``parent``, resolved through that descriptor (never a path walk)."""
+    if not sys.platform.startswith('linux') or not os.path.isdir(f'/proc/self/fd/{parent}'):
+        return None
+    return f'/proc/self/fd/{parent}/{name}'
+
+
+def entry_xattrs(parent, name, kind):
+    """``{name: size}`` of the extended attributes of entry ``name`` of directory descriptor ``parent``."""
+    fd = _entry_fd(parent, name, kind)
+    if fd is not None:
+        try:
+            return fd_xattrs(fd)
+        except (OSError, AttributeError):
+            return {}
+        finally:
+            os.close(fd)
+    if kind == 'l':
+        return {}
+    # Not openable for reading (its mode, or a socket).  Linux: through the parent's descriptor, the last name not
+    # followed.  macOS: a regular file gets its owner's read permission for the moment it is opened (never through
+    # a link: ``fchmodat(AT_SYMLINK_NOFOLLOW)`` and ``O_NOFOLLOW``), and its mode back at once.
+    path = _proc_path(parent, name)
+    if path is not None:
+        try:
+            return {item: len(os.getxattr(path, item, follow_symlinks=False))
+                    for item in os.listxattr(path, follow_symlinks=False)}
+        except OSError:
+            return {}
+    if sys.platform != 'darwin' or kind != 'f':
+        return {}
     try:
-        names = os.listxattr(path, follow_symlinks=False)
-    except (OSError, AttributeError):
-        return 0
-    return sum(len(os.fsencode(name)) + _xattr_size(path, name) for name in names)
+        info = os.stat(name, dir_fd=parent, follow_symlinks=False)
+        if not stat.S_ISREG(info.st_mode):
+            return {}
+        os.chmod(name, stat.S_IMODE(info.st_mode) | stat.S_IRUSR, dir_fd=parent, follow_symlinks=False)
+        fd = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=parent)
+    except OSError:
+        return {}
+    try:
+        os.fchmod(fd, stat.S_IMODE(info.st_mode))
+        return fd_xattrs(fd)
+    except OSError:
+        return {}
+    finally:
+        os.close(fd)
+
+
+def remove_entry_xattr(parent, name, kind, attribute, inode=None):
+    """Remove one extended attribute of entry ``name`` of directory descriptor ``parent``, never through a link.
+
+    ``inode``: only while the entry is still that one.
+    """
+    fd = _entry_fd(parent, name, kind)
+    if fd is not None:
+        try:
+            if inode is not None and os.fstat(fd).st_ino != inode:
+                raise FileNotFoundError(errno.ENOENT, 'the entry changed')
+            _remove_fd_xattr(fd, attribute)
+        finally:
+            os.close(fd)
+        return
+    path = _proc_path(parent, name) if kind != 'l' else None
+    if path is None:
+        raise PermissionError(errno.EACCES, 'the entry cannot be opened without following a link')
+    if inode is not None and os.stat(path, follow_symlinks=False).st_ino != inode:
+        raise FileNotFoundError(errno.ENOENT, 'the entry changed')
+    os.removexattr(path, attribute, follow_symlinks=False)
+
+
+def _xattr_total(found):
+    return sum(len(os.fsencode(name)) + size for name, size in found.items())
 
 
 def walk(path, limit=None, repair=True):
     """``(bytes, entries, marks)`` under ``path``, read through descriptors that never follow a link.
 
-    ``marks`` maps each entry's relative path to ``(kind, size, mtime_ns, inode, ctime_ns, xattr_bytes)``.  A regular
+    ``marks`` maps each entry's relative path to ``(kind, size, mtime_ns, inode, ctime_ns, xattr_bytes,
+    xattr_names)``.  A regular
     file counts its apparent size (a sparse file counts in full), and every entry its extended attributes.  The walk
     stops past ``limit`` entries.  ``repair`` gives a
     directory the code made untraversable its owner's permissions back, so neither the size watch nor the cleanup
@@ -440,9 +532,12 @@ def walk(path, limit=None, repair=True):
                         rel = '/'.join((*parts, entry.name))
                         kind = 'd' if stat.S_ISDIR(info.st_mode) else 'f' if stat.S_ISREG(info.st_mode) \
                             else 'l' if stat.S_ISLNK(info.st_mode) else 'o'
-                        extra = xattr_bytes(os.path.join(path, *parts, entry.name))
+                        # Task 3 on #1848: read through this directory's descriptor, never a path.
+                        attributes = entry_xattrs(fd, entry.name, kind)
+                        extra = _xattr_total(attributes)
                         # ctime too: code can restore a file's mtime, never its ctime (Codex P1 on #1848).
-                        marks[rel] = (kind, info.st_size, info.st_mtime_ns, info.st_ino, info.st_ctime_ns, extra)
+                        marks[rel] = (kind, info.st_size, info.st_mtime_ns, info.st_ino, info.st_ctime_ns, extra,
+                                      tuple(sorted(attributes)))
                         total += extra
                         if kind == 'f':
                             total += info.st_size
@@ -556,23 +651,24 @@ def _remove_tree_at(parent, name):
     os.rmdir(name, dir_fd=parent)
 
 
-def remove(store, line_id, wait=60):
-    """Erase one line's workspace and installed packages (the owner deleted the line); the entries removed."""
+def remove(store, line_id):
+    """Erase one line's workspace and installed packages (the owner deleted the line); the entries removed.
+
+    Never beside a run's finish of the same line (``line_lock``).
+    """
     if not isinstance(line_id, str) or not LINE_ID.match(line_id):
         return 0
     base = Path(os.path.realpath(store.root)) / ROOT / line_id
-    try:
-        info = os.lstat(base)
-    except FileNotFoundError:
-        return 0
-    if not stat.S_ISDIR(info.st_mode):
-        os.unlink(base)
-        return 1
-    entries = walk(base)[1]
-    # Codex P1 on #1848: the line's jobs were told to stop; erase only once none of them can write again.
-    if not wait_quiet(line_id, wait):
-        raise WorkspaceNotErased(0, entries)
-    left = erase(base)
+    with line_lock(store, line_id):
+        try:
+            info = os.lstat(base)
+        except FileNotFoundError:
+            return 0
+        if not stat.S_ISDIR(info.st_mode):
+            os.unlink(base)
+            return 1
+        entries = walk(base)[1]
+        left = erase(base)
     if left:
         # Codex P1 on #1848: what could not be erased is reported, never counted as erased.
         raise WorkspaceNotErased(entries - left, left)
@@ -617,11 +713,11 @@ def erase(path):
 # -- one run's view of the workspace ----------------------------------------------------------------------------
 
 class Workspace:
-    """One line's workspace as one sandboxed run (or job) uses it."""
+    """One line's workspace as one sandboxed run uses it."""
 
     def __init__(self, store, line_id, clock=time.monotonic, *, create=True):
         self.store, self.line_id, self.clock = store, line_id, clock
-        # ``create=False`` (a background job): an erased workspace is never brought back (Codex P1 on #1848).
+        # ``create=False``: an erased workspace is never brought back (Codex P1 on #1848).
         base = _line_dir(store, line_id, create=create)
         self.root = str(base.parent)
         self.base = str(base)
@@ -631,6 +727,9 @@ class Workspace:
         self.before_bytes = self.before_entries = 0
         self._marks, self._sealed_marks, self._next = {}, {}, 0.0
         self.budget_bytes, self.budget_entries = MAX_BYTES, MAX_ENTRIES
+        #: Task 2 on #1848: what existed when this run started (``_known``), and what another run of the line made
+        #: while this one was in flight (``_foreign``).  Neither is ever removed for size.
+        self._known, self._foreign = frozenset(), set()
 
     def _usage(self, limit=None):
         """``(bytes, entries, marks of the shared files, marks of the sealed folders)``: all of it counts to the cap."""
@@ -711,18 +810,55 @@ class Workspace:
             return None
         return dict(parts)
 
+    # -- one run: measure, watch, finish --------------------------------------------------------------------
+
+    @staticmethod
+    def _keys(trees):
+        """What exists, by identity: ``('e', tree, inode)`` per entry and ``('x', tree, inode, name)`` per attribute."""
+        keys = set()
+        for tree, marks in enumerate(trees):
+            for mark in marks.values():
+                if mark[0] == 'x':
+                    continue
+                keys.add(('e', tree, mark[3]))
+                keys.update(('x', tree, mark[3], name) for name in mark[6])
+        return keys
+
     def start(self):
         """Measure before the run: a full workspace may shrink, never grow (the run's budget).
 
-        Review fix 5 on #1848: an overshoot never stays (``finish``), so a workspace under the cap has exactly the cap
-        as its budget; only one an earlier build left over it keeps its own size, and may only shrink.  The first size
-        check runs at once.
+        A workspace under the cap has exactly the cap as its budget; one over it keeps its own size and may only
+        shrink.  The first size check runs at once.  Task 2 on #1848: what exists now is this run's start snapshot,
+        and the run joins the line's runs in flight until it is released.
         """
-        self.before_bytes, self.before_entries, self._marks, self._sealed_marks = self._usage()
+        with line_lock(self.store, self.line_id):
+            self.before_bytes, self.before_entries, self._marks, self._sealed_marks = self._usage()
+            self._known, self._foreign = frozenset(self._keys((self._marks, self._sealed_marks))), set()
+            with _lines_lock:
+                _in_flight.setdefault(_line_key(self.store, self.line_id), set()).add(self)
         self.budget_bytes = MAX_BYTES if self.before_bytes <= MAX_BYTES else self.before_bytes
         self.budget_entries = MAX_ENTRIES if self.before_entries <= MAX_ENTRIES else self.before_entries
         self._next = self.clock()
         return self
+
+    def release(self):
+        """The run is over: it leaves the line's runs in flight (idempotent)."""
+        key = _line_key(self.store, self.line_id)
+        with _lines_lock:
+            flights = _in_flight.get(key)
+            if flights is not None:
+                flights.discard(self)
+                if not flights:
+                    del _in_flight[key]
+
+    def _others(self):
+        with _lines_lock:
+            return [other for other in _in_flight.get(_line_key(self.store, self.line_id), ()) if other is not self]
+
+    def _surely_mine(self, key, others):
+        """Whether ``key`` is surely this run's own making: absent when it started, made by no run of the line that
+        finished meanwhile, and present when every other run still in flight started (so none of them made it)."""
+        return key not in self._known and key not in self._foreign and all(key in other._known for other in others)
 
     def full(self):
         return self.before_bytes >= MAX_BYTES or self.before_entries >= MAX_ENTRIES
@@ -744,79 +880,155 @@ class Workspace:
         if used > self.budget_bytes or entries > self.budget_entries:
             raise self._full_error(used, entries)
 
-    def _over(self, used, entries):
-        return used > self.budget_bytes or entries > self.budget_entries
+    @staticmethod
+    def _over_cap(used, entries):
+        return used > MAX_BYTES or entries > MAX_ENTRIES
 
     @staticmethod
-    def _grown(before, marks):
-        """What a run created or grew: new entries, replaced ones, ones that grew, and directories it could not open.
+    def _at(path, rel, act):
+        """``act(parent_fd, name)`` on entry ``rel`` under ``path``, its parent opened without following a link."""
+        parts = rel.split('/')
+        try:
+            top = os.open(path, _DIR_FLAGS)
+        except OSError:
+            return None
+        try:
+            parent = _open_dir(top, parts[:-1], repair=True)
+            if parent is None or parent == BLOCKED:
+                return None
+            try:
+                return act(parent, parts[-1])
+            except OSError:
+                return None
+            finally:
+                os.close(parent)
+        finally:
+            os.close(top)
 
-        A directory that was there before and only gained extended attributes is listed apart (its own entries
-        stay; its attributes go).
+    @classmethod
+    def _take(cls, path, rel, mark):
+        """Remove one entry a run made, never through a link and only while it is still that entry (its inode)."""
+        def act(parent, name):
+            info = os.stat(name, dir_fd=parent, follow_symlinks=False)
+            if info.st_ino != mark[3]:
+                return False
+            remove = (lambda: os.rmdir(name, dir_fd=parent)) if stat.S_ISDIR(info.st_mode) \
+                else (lambda: os.unlink(name, dir_fd=parent))
+            try:
+                remove()
+            except PermissionError:
+                # The run may have made the directory read-only; it gets its owner's permissions back.
+                os.fchmod(parent, 0o700)
+                remove()
+            return True
+        return bool(cls._at(path, rel, act))
+
+    @classmethod
+    def _take_attribute(cls, path, rel, mark, attribute):
+        """Remove one extended attribute a run added; the bytes it took, or None."""
+        def act(parent, name):
+            size = entry_xattrs(parent, name, mark[0]).get(attribute)
+            if size is None:
+                return None
+            remove_entry_xattr(parent, name, mark[0], attribute, inode=mark[3])
+            return len(os.fsencode(attribute)) + size
+        return cls._at(path, rel, act)
+
+    def _trim(self, used, entries, others):
+        """Task 2 on #1848: what this run surely made itself goes, newest first, until the workspace is under the cap.
+
+        Only entries whose path and inode both were absent when the run started, and that no other run of the line
+        may have made, are candidates; anything that was there before (a file the run appended to, rewrote in place
+        or atomically replaced, renamed or moved) is never removed or truncated.  Files and links first, then folders
+        the run made that are empty by then (one may hold what was there before), then attributes the run added.
         """
-        entries, attributes = [], []
-        for rel, mark in marks.items():
-            old = before.get(rel)
-            if mark[0] == 'x' or old is None or old[0] != mark[0] or old[3] != mark[3]:
-                entries.append(rel)
-            elif mark[0] == 'd':
-                if mark[5] > old[5]:
-                    attributes.append(rel)
-            elif mark[1] + mark[5] > old[1] + old[5]:
-                entries.append(rel)
-        # Only the topmost of what goes: a created directory takes everything in it.
-        top = [rel for rel in entries if not any(rel.startswith(other + '/') for other in entries)]
-        return top, attributes
+        removed, files, folders, attributes = 0, [], [], []
+        for tree, (path, before) in enumerate(((self.files, self._marks), (self.sealed_root, self._sealed_marks))):
+            for rel, mark in walk(path)[2].items():
+                if mark[0] == 'x':
+                    continue
+                if rel not in before and self._surely_mine(('e', tree, mark[3]), others):
+                    (folders if mark[0] == 'd' else files).append((path, rel, mark))
+                attributes.extend((path, rel, mark, name) for name in mark[6]
+                                  if self._surely_mine(('x', tree, mark[3], name), others))
+        files.sort(key=lambda item: item[2][4], reverse=True)
+        for path, rel, mark in files:
+            if not self._over_cap(used, entries):
+                return removed
+            if self._take(path, rel, mark):
+                removed, entries = removed + 1, entries - 1
+                used -= (mark[1] if mark[0] == 'f' else 0) + mark[5]
+        folders.sort(key=lambda item: (item[1].count('/'), item[2][4]), reverse=True)
+        for path, rel, mark in folders:
+            if not self._over_cap(used, entries):
+                return removed
+            if self._take(path, rel, mark):
+                removed, entries, used = removed + 1, entries - 1, used - mark[5]
+        for path, rel, mark, name in attributes:
+            if not self._over_cap(used, entries):
+                return removed
+            taken = self._take_attribute(path, rel, mark, name)
+            if taken is not None:
+                removed, used = removed + 1, used - taken
+        return removed
 
-    def _trim(self):
-        """Review fix 5 on #1848: a run that left the workspace over its budget loses what it created or grew."""
-        removed, failed = 0, []
-        for path, before in ((self.files, self._marks), (self.sealed_root, self._sealed_marks)):
-            marks = walk(path)[2]
-            entries, attributes = self._grown(before, marks)
-            removed += len(remove_secret_entries(path, [rel for rel in entries if marks[rel][0] != 'x'], (),
-                                                 everything=True, failed=failed))
-            failed.extend(rel for rel in entries if marks[rel][0] == 'x')
-            for rel in attributes:
-                target = os.path.join(path, *rel.split('/'))
-                try:
-                    for name in os.listxattr(target, follow_symlinks=False):
-                        os.removexattr(target, name, follow_symlinks=False)
-                    removed += 1
-                except OSError:
-                    failed.append(rel)
-        return removed, failed
+    def _note_over_cap(self, over):
+        """Whether the owner is to be told now: once per stretch over the cap (a marker in the line's directory)."""
+        target = os.path.join(self.base, OVER_CAP)
+        if not over:
+            try:
+                os.unlink(target)
+            except OSError:
+                pass
+            return False
+        try:
+            os.close(os.open(target, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600))
+        except OSError:
+            return False
+        return True
 
     def finish(self, secret_values=(), *, everything=False):
-        """After the run: remove what holds a secret value, then report the size (numbers only).
+        """After the run: remove what holds a secret value, keep the size under the cap, report it (numbers only).
 
-        ``everything``: the run held secret values Still cannot name now, so every entry it changed goes.  A run that
-        left the workspace over its budget loses what it created or grew, so no overshoot stays.
+        ``everything``: the run held secret values Still cannot name now, so every entry it changed goes.  One
+        finish at a time per line; the run leaves the line's runs in flight however this ends.
         """
+        try:
+            with line_lock(self.store, self.line_id):
+                return self._finish(secret_values, everything)
+        finally:
+            self.release()
+
+    def _finish(self, secret_values, everything):
+        others = self._others()
         checking = bool(everything or any(isinstance(value, str) and len(value) >= MIN_SECRET_CHARS
                                           for value in secret_values))
-        used, entries, marks, _sealed = self._usage()
+        used, entries, marks, sealed_marks = self._usage()
         # A directory that only had its entries changed counts by those entries, not as a whole.
         changed = [rel for rel, mark in marks.items() if self._marks.get(rel) != mark
                    and not (mark[0] == 'd' and self._marks.get(rel, ('',))[0] == 'd')]
+        targets = [rel for rel in changed if marks[rel][0] != 'x']
+        if everything and others:
+            # Task 2 on #1848: what another run of the line may have made is not this run's to remove.
+            targets = [rel for rel in targets if ('e', 0, marks[rel][3]) not in self._foreign
+                       and all(('e', 0, marks[rel][3]) in other._known for other in others)]
         failed = []
-        removed = remove_secret_entries(self.files, [rel for rel in changed if marks[rel][0] != 'x'], secret_values,
-                                        everything=everything, failed=failed)
+        removed = remove_secret_entries(self.files, targets, secret_values, everything=everything, failed=failed)
         quarantined = checking and (failed or any(marks[rel][0] == 'x' for rel in changed))
         if quarantined:
             # Fail closed: what could not be checked or removed leaves the workspace with everything in it.
             self._quarantine()
         if removed or quarantined:
-            used, entries, _marks, _sealed = self._usage()
+            used, entries, marks, sealed_marks = self._usage()
         trimmed = 0
-        if self._over(used, entries):
-            trimmed, left = self._trim()
-            used, entries, _marks, _sealed = self._usage()
-            if left or self._over(used, entries):
-                # What could not be taken back leaves with the rest of the shared files (never past the cap).
-                self._quarantine()
-                quarantined = True
-                used, entries, _marks, _sealed = self._usage()
+        if self._over_cap(used, entries):
+            trimmed = self._trim(used, entries, others)
+            if trimmed:
+                used, entries, marks, sealed_marks = self._usage()
+        # What this run leaves made is another run's for the line's runs still in flight.
+        made = self._keys((marks, sealed_marks)) - self._known
+        for other in others:
+            other._foreign |= made
         summary = {'line': self.line_id, 'bytes': used, 'entries': entries, 'cap_bytes': MAX_BYTES,
                    'cap_entries': MAX_ENTRIES, 'changed': len(changed)}
         if removed:
@@ -825,8 +1037,13 @@ class Workspace:
             summary['removed_over_cap'] = trimmed
         if quarantined:
             summary['quarantined'] = True
-        if used > MAX_BYTES or entries > MAX_ENTRIES:
+        over = self._over_cap(used, entries)
+        if over:
+            # Nothing that was there before is taken for size: the workspace stays over, may only shrink, and the
+            # owner is told once.
             summary['over_cap'] = True
+        if self._note_over_cap(over):
+            summary['tell_owner'] = True
         return summary
 
     def _quarantine(self):
@@ -939,13 +1156,10 @@ class Workspace:
         with _env_lock, self.store.db() as db:
             db.execute('INSERT OR REPLACE INTO line_workspace_envs VALUES (?,?,?,?,?,?)',
                        (self.line_id, digest, json.dumps(sorted(packages)), used, now, now))
-            busy = {Workspace.env_digest(json.loads(row['packages'])) for row in db.execute(
-                'SELECT packages FROM line_jobs WHERE line_id=? AND state=?', (self.line_id, RUNNING))} \
-                if _has_jobs(db) else set()
             old = [row['digest'] for row in db.execute(
                 'SELECT digest FROM line_workspace_envs WHERE line_id=? ORDER BY used DESC', (self.line_id,))][MAX_ENVS:]
             for name in old:
-                if name in busy or name == digest:
+                if name == digest:
                     continue
                 db.execute('DELETE FROM line_workspace_envs WHERE line_id=? AND digest=?', (self.line_id, name))
                 erase(Path(self.envs) / name)
@@ -958,307 +1172,7 @@ class Workspace:
                 'SELECT packages FROM line_workspace_envs WHERE line_id=? ORDER BY used DESC', (self.line_id,))]
 
 
-# -- background jobs -------------------------------------------------------------------------------------------
-
-def secret_run_active(line_id):
-    with _secret_lock:
-        return _secret_runs.get(line_id, 0) > 0
-
-
-class SecretRun:
-    """Held by a line run that holds secret values, from before its sandbox starts until its cleanup ends.
-
-    Refused while a background job of the line runs: the job shares the workspace and could read a value
-    before the cleanup removes it, then write it back after.
-    """
-
-    def __init__(self, store, line_id):
-        self.store, self.line_id = store, line_id
-
-    def __enter__(self):
-        with _secret_lock:
-            ensure_schema(self.store)
-            with self.store.db() as db:
-                running = db.execute('SELECT id FROM line_jobs WHERE line_id=? AND state=?', (self.line_id, RUNNING)).fetchone()
-            if running is not None:
-                raise _refuse('code_run.workspace_secret_beside_job', 'code_run_background_busy', job=running['id'])
-            _secret_runs[self.line_id] = _secret_runs.get(self.line_id, 0) + 1
-        return self
-
-    def __exit__(self, *exc):
-        with _secret_lock:
-            _secret_runs[self.line_id] -= 1
-            if not _secret_runs[self.line_id]:
-                del _secret_runs[self.line_id]
-        return False
-
-
-def job_registered(job_id, line_id):
-    """A job thread of this process is about to start for ``line_id``; erasing that line waits for it to be quiet."""
-    with _events_lock:
-        _quiet[job_id] = (line_id, threading.Event())
-
-
-def job_quiet(job_id):
-    """The job's sandbox has ended and its workspace cleanup is done; nothing of it writes the workspace again."""
-    with _events_lock:
-        entry = _quiet.get(job_id)
-    if entry:
-        entry[1].set()
-
-
-def wait_quiet(line_id, timeout=60):
-    """Wait until every job of ``line_id`` in this process is quiet; whether all are.
-
-    Review fix 3 on #1848: a job is quiet only once its whole process tree is gone (the session reaps every process
-    of its sandbox), so a job that left a process it could not end keeps its line's workspace from being erased.
-    """
-    deadline = time.monotonic() + timeout
-    with _events_lock:
-        waits = [event for line, event in _quiet.values() if line == line_id]
-    return all(event.wait(max(0.0, deadline - time.monotonic())) for event in waits)
-
-
-def job_event(job_id):
-    with _events_lock:
-        return _events.setdefault(job_id, threading.Event())
-
-
-def drop_event(job_id, quiet=True):
-    """The job's thread ended.  ``quiet=False``: a process of its sandbox outlived it, so erasing waits (and fails)."""
-    with _events_lock:
-        _events.pop(job_id, None)
-        entry = _quiet.pop(job_id, None) if quiet else None
-    if entry:
-        entry[1].set()
-
-
-def _evidence(db, work_id, state, detail, now):
-    db.execute('INSERT INTO tool_events(job_id,tool,status,detail,created) VALUES (?,?,?,?,?)',
-               (work_id, EVENT, state, json.dumps(detail, sort_keys=True), now))
-
-
-def _detail(row, **extra):
-    """What Evidence keeps of a job: never its code or output."""
-    return {'line': row['line_id'], 'job': row['id'], 'code_digest': row['code_digest'],
-            'packages': json.loads(row['packages']), 'timeout_seconds': row['timeout_seconds'],
-            'output_bytes': row['output_bytes'], 'network': 'none', 'secrets': 'none', **extra}
-
-
-def cancel_jobs_in(db, line_id, reason, now=None):
-    """Record a stop for every running job of ``line_id``, inside the caller's transaction; the job ids.
-
-    Review fix 7 on #1848: nothing is signalled here.  The caller signals the ids with ``signal_cancelled`` after its
-    transaction commits; a job also finds a committed stop on its next state check, and a rolled-back one never.
-    """
-    if not _has_jobs(db):
-        return []
-    ids = [row['id'] for row in db.execute('SELECT id FROM line_jobs WHERE line_id=? AND state=?', (line_id, RUNNING))]
-    for job_id in ids:
-        db.execute('UPDATE line_jobs SET cancel_reason=coalesce(cancel_reason,?) WHERE id=?', (reason, job_id))
-    return ids
-
-
-def signal_cancelled(store, ids):
-    """Wake the threads of jobs whose stop is committed (a hint: each thread reads the committed row itself)."""
-    ids = [job_id for job_id in ids or () if isinstance(job_id, str)]
-    if not ids:
-        return
-    try:
-        with store.db() as db:
-            committed = {row['id'] for row in db.execute(
-                f"SELECT id FROM line_jobs WHERE id IN ({','.join('?' * len(ids))}) AND "
-                "(cancel_reason IS NOT NULL OR state<>?)", (*ids, RUNNING))}
-    except Exception:  # noqa: BLE001 - the job's own state check finds the stop
-        return
-    for job_id in committed:
-        job_event(job_id).set()
-
-
-def _alive(pid):
-    """Whether OS process ``pid`` exists on this machine (another Still process that runs a job)."""
-    if not isinstance(pid, int) or pid <= 0:
-        return False
-    try:
-        os.kill(pid, 0)
-    except ProcessLookupError:
-        return False
-    except OSError:
-        return True
-    return True
-
-
-class Jobs:
-    """The background jobs of every line in one owner store."""
-
-    def __init__(self, store, clock=time.time):
-        self.store, self.clock = store, clock
-        ensure_schema(store)
-
-    def _cut_off(self, row, now):
-        """Review fix 8 on #1848: a job of another Still process is cut off only when that process is gone or its
-        heartbeat is older than ``LEASE_SECONDS``; a live process's job is never marked."""
-        beat = row['heartbeat'] if row['heartbeat'] is not None else row['created']
-        return now - beat > LEASE_SECONDS or not _alive(row['pid'])
-
-    def reconcile(self):
-        """C8: a job another Still process left running was cut off by a restart; it is marked, never rerun."""
-        now = self.clock()
-        with self.store.db() as db:
-            rows = db.execute('SELECT * FROM line_jobs WHERE state=? AND process<>?', (RUNNING, PROCESS)).fetchall()
-        if not any(self._cut_off(row, now) for row in rows):
-            return 0
-        marked = 0
-        with self.store.db() as db:
-            db.execute('BEGIN IMMEDIATE')
-            rows = db.execute('SELECT * FROM line_jobs WHERE state=? AND process<>?', (RUNNING, PROCESS)).fetchall()
-            for row in rows:
-                if not self._cut_off(row, now):
-                    continue
-                db.execute("UPDATE line_jobs SET state=?,finished=?,reason='still-restarted' WHERE id=? AND state=?",
-                           (INTERRUPTED, now, row['id'], RUNNING))
-                _evidence(db, row['work_id'], INTERRUPTED, _detail(row, reason='still-restarted'), now)
-                marked += 1
-        return marked
-
-    def heartbeat(self, job_id):
-        """This process still runs the job (its lease, review fix 8 on #1848)."""
-        with self.store.db() as db:
-            db.execute('UPDATE line_jobs SET heartbeat=? WHERE id=? AND state=? AND process=?',
-                       (self.clock(), job_id, RUNNING, PROCESS))
-
-    def get(self, job_id, db=None):
-        if db is None:
-            with self.store.db() as db:
-                return self.get(job_id, db)
-        row = db.execute('SELECT * FROM line_jobs WHERE id=?', (job_id,)).fetchone()
-        return dict(row) if row else None
-
-    def by_key(self, start_key):
-        with self.store.db() as db:
-            row = db.execute('SELECT * FROM line_jobs WHERE start_key=?', (start_key,)).fetchone()
-        return dict(row) if row else None
-
-    def capacity_refusal(self, line_id, db=None):
-        if db is None:
-            with self.store.db() as db:
-                return self.capacity_refusal(line_id, db)
-        if secret_run_active(line_id):
-            return _refuse('code_run.background_secret_run', 'code_run_background_busy')
-        running = db.execute('SELECT id FROM line_jobs WHERE line_id=? AND state=?', (line_id, RUNNING)).fetchall()
-        if len(running) >= MAX_RUNNING_PER_LINE:
-            return _refuse('code_run.background_busy', 'code_run_background_busy', job=running[0]['id'])
-        if db.execute('SELECT count(*) FROM line_jobs WHERE state=?', (RUNNING,)).fetchone()[0] >= MAX_RUNNING:
-            return _refuse('code_run.background_busy_all', 'code_run_background_busy', limit=MAX_RUNNING)
-        return None
-
-    def start(self, line_id, work_id, start_key, code_digest, packages, timeout, output_bytes):
-        """``(row, created)``: the job this Work already started with exactly these arguments, or a new running one."""
-        now = self.clock()
-        with self.store.db() as db:
-            db.execute('BEGIN IMMEDIATE')
-            row = db.execute('SELECT * FROM line_jobs WHERE start_key=?', (start_key,)).fetchone()
-            if row is not None:
-                return dict(row), False
-            refusal = self.capacity_refusal(line_id, db)
-            if refusal is not None:
-                raise refusal
-            job_id = uuid.uuid4().hex[:16]
-            db.execute('INSERT INTO line_jobs(id,line_id,work_id,start_key,state,code_digest,packages,timeout_seconds,'
-                       'output_bytes,process,created,heartbeat,pid) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)',
-                       (job_id, line_id, work_id, start_key, RUNNING, code_digest, json.dumps(sorted(packages)),
-                        timeout, output_bytes, PROCESS, now, now, os.getpid()))
-            row = dict(db.execute('SELECT * FROM line_jobs WHERE id=?', (job_id,)).fetchone())
-            _evidence(db, work_id, RUNNING, _detail(row), now)
-            # Bounded: the line's oldest ended jobs beyond ``MAX_JOBS_KEPT`` leave (their Evidence stays).
-            db.execute(f"DELETE FROM line_jobs WHERE line_id=? AND state IN ({','.join('?' * len(ENDED))}) AND id NOT IN "
-                       f"(SELECT id FROM line_jobs WHERE line_id=? ORDER BY created DESC LIMIT {MAX_JOBS_KEPT})",
-                       (line_id, *ENDED, line_id))
-        job_event(job_id)
-        return row, True
-
-    def cancel_reason(self, job_id):
-        with self.store.db() as db:
-            row = db.execute('SELECT state,cancel_reason FROM line_jobs WHERE id=?', (job_id,)).fetchone()
-        if row is None:
-            return 'job-removed'
-        if row['state'] != RUNNING:
-            return row['cancel_reason'] or row['state']
-        return row['cancel_reason']
-
-    def finish(self, job_id, state, *, exit_status=None, timed_out=False, stdout='', stderr='', reason=None,
-               workspace=None, seconds=None):
-        """Record how a job of this process ended, once; a row a restart or a cancel already settled is kept."""
-        now = self.clock()
-        with self.store.db() as db:
-            db.execute('BEGIN IMMEDIATE')
-            row = db.execute('SELECT * FROM line_jobs WHERE id=? AND state=? AND process=?',
-                             (job_id, RUNNING, PROCESS)).fetchone()
-            if row is None:
-                return False
-            # Inside this write transaction, so a stop or forget that cancelled the job has committed its reason.
-            reason = reason or row['cancel_reason'] or ('cancelled' if state == CANCELLED else None)
-            db.execute('UPDATE line_jobs SET state=?,finished=?,exit_status=?,timed_out=?,stdout=?,stderr=?,reason=? WHERE id=?',
-                       (state, now, exit_status, int(bool(timed_out)), stdout[-JOB_KEPT_CHARS:], stderr[-JOB_KEPT_CHARS:],
-                        reason, job_id))
-            extra = {'exit_status': exit_status, 'timed_out': bool(timed_out), 'reason': reason,
-                     'seconds': round(seconds) if seconds is not None else None}
-            if workspace:
-                extra['workspace'] = {key: workspace[key] for key in ('bytes', 'entries', 'over_cap') if key in workspace}
-            _evidence(db, row['work_id'], state, _detail(row, **{key: value for key, value in extra.items() if value is not None}), now)
-        return True
-
-    def cancel(self, line_id, job_id, *, reason, work_id=None):
-        """Ask one running job of ``line_id`` to stop; the job as it stands.  Cancelling grants and widens nothing."""
-        now = self.clock()
-        with self.store.db() as db:
-            db.execute('BEGIN IMMEDIATE')
-            row = db.execute('SELECT * FROM line_jobs WHERE id=? AND line_id=?', (str(job_id or ''), line_id)).fetchone()
-            if row is None:
-                return None
-            if row['state'] != RUNNING:
-                return dict(row)
-            db.execute('UPDATE line_jobs SET cancel_reason=coalesce(cancel_reason,?) WHERE id=?', (reason, row['id']))
-            _evidence(db, work_id or row['work_id'], 'cancel_requested', _detail(row, reason=reason), now)
-            found = {**dict(row), 'state': 'cancelling', 'cancel_reason': reason}
-        # Review fix 7 on #1848: signalled once the stop is committed.
-        signal_cancelled(self.store, [found['id']])
-        return found
-
-    def jobs(self, line_id, limit=5):
-        with self.store.db() as db:
-            return [dict(row) for row in db.execute('SELECT * FROM line_jobs WHERE line_id=? ORDER BY created DESC LIMIT ?',
-                                                    (line_id, limit))]
-
-    def take_untold(self, line_id, work_id):
-        """The line's ended jobs no other run was told about, marked told to ``work_id`` (its input may be built twice)."""
-        with self.store.db() as db:
-            db.execute('BEGIN IMMEDIATE')
-            rows = [dict(row) for row in db.execute(
-                f"SELECT * FROM line_jobs WHERE line_id=? AND (told IS NULL OR told=?) AND state IN ({','.join('?' * len(ENDED))}) "
-                'ORDER BY created', (line_id, work_id, *ENDED))]
-            for row in rows:
-                db.execute('UPDATE line_jobs SET told=? WHERE id=?', (work_id, row['id']))
-        return rows
-
-
-def public_job(row):
-    """A job as a run or the owner's AI sees it: no code, output only where told."""
-    keys = ('id', 'state', 'timeout_seconds', 'output_bytes', 'exit_status', 'reason', 'cancel_reason')
-    out = {key: row.get(key) for key in keys if row.get(key) is not None}
-    out['packages'] = json.loads(row.get('packages') or '[]')
-    out['started_at'] = row.get('created')
-    if row.get('finished'):
-        out['finished_at'] = row['finished']
-    if row.get('timed_out'):
-        out['timed_out'] = True
-    return out
-
-
-def _tail(text):
-    text = str(text or '')
-    return text if len(text) <= JOB_TOLD_CHARS else '…' + text[-JOB_TOLD_CHARS:]
-
+# -- what a run and the owner's AI are told ---------------------------------------------------------------------
 
 def line_usage(base):
     """``(bytes, entries)`` a line's cap counts: its shared files and every sealed folder (Codex P2 on #1848)."""
@@ -1267,52 +1181,32 @@ def line_usage(base):
     return used + sealed_bytes, entries + sealed_entries
 
 
-def run_text(store, line_id, work_id, lang='ko'):
-    """What run ``work_id`` of the line reads about its workspace and its background jobs (each ended job in one run)."""
+def run_text(store, line_id, work_id=None, lang='ko'):
+    """What a run of the line reads about its workspace (and, once, what Still repaired in it)."""
     try:
-        base = Path(os.path.realpath(store.root)) / ROOT / line_id
-        used, entries = line_usage(base)
-        jobs = Jobs(store)
-        jobs.reconcile()
-        told = jobs.take_untold(line_id, work_id)
-        running = [row for row in jobs.jobs(line_id, limit=MAX_RUNNING_PER_LINE + 2) if row['state'] == RUNNING]
+        used, entries = line_usage(Path(os.path.realpath(store.root)) / ROOT / line_id)
         repaired = take_repaired(store, line_id)
     except Exception:  # noqa: BLE001 - a workspace that cannot be read leaves the run's input as before
         return ''
-    lines = [msg('lines.workspace_run', lang, used=_mb(used), cap=_mb(MAX_BYTES), entries=entries,
-                 hours=JOB_MAX_SECONDS // 3600)]
+    lines = [msg('lines.workspace_run', lang, used=_mb(used), cap=_mb(MAX_BYTES), entries=entries)]
     if repaired:
         # Review fix 2 on #1848: told once.
         lines.append(msg('lines.workspace_repaired', lang, folders=', '.join(repaired)))
-    for row in running:
-        lines.append(msg('lines.workspace_job_running', lang, job=row['id'],
-                         minutes=max(0, round((time.time() - row['created']) / 60))))
-    for row in told:
-        lines.append(msg('lines.workspace_job_ended', lang, job=row['id'], state=row['state'],
-                         exit=row['exit_status'] if row['exit_status'] is not None else '-',
-                         reason=row['reason'] or '-', stdout=_tail(row['stdout']) or '-', stderr=_tail(row['stderr']) or '-'))
     return '\n'.join(lines)
 
 
 def recover(store):
-    """At service start and on the periodic sweep (review fixes 6 and 8 on #1848): jobs a gone Still process left
-    running are marked interrupted, and a line deletion committed before its files were erased finishes erasing."""
-    ensure_schema(store)
-    marked = Jobs(store).reconcile()
+    """At service start and on the periodic sweep (review fix 6 on #1848): a line deletion committed before its
+    files were erased finishes erasing."""
     from .owner_forget import OwnerForget
-    settled = OwnerForget(store).settle_workspaces(wait=0)
-    return {'interrupted': marked, 'erased': settled}
+    return {'erased': OwnerForget(store).settle_workspaces()}
 
 
 def read_part(store, line_id):
-    """The line read's view: the workspace size and the latest jobs (no output)."""
+    """The line read's view: the workspace size (numbers only)."""
     try:
-        base = Path(os.path.realpath(store.root)) / ROOT / line_id
-        used, entries = line_usage(base)
-        jobs = Jobs(store)
-        jobs.reconcile()
-        rows = jobs.jobs(line_id)
+        used, entries = line_usage(Path(os.path.realpath(store.root)) / ROOT / line_id)
     except Exception:  # noqa: BLE001
         return {}
-    return {'workspace': {'bytes': used, 'entries': entries, 'cap_bytes': MAX_BYTES, 'cap_entries': MAX_ENTRIES,
-                          'jobs': [public_job(row) for row in rows]}}
+    return {'workspace': {'bytes': used, 'entries': entries, 'cap_bytes': MAX_BYTES, 'cap_entries': MAX_ENTRIES}}
+

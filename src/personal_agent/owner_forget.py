@@ -64,6 +64,8 @@ MIGRATE = 'migrate'
 UNDOABLE_OPERATIONS = ('forget', MIGRATE)
 #: #1833 (review fix 6 on #1848): a deleted line's receipt count while its workspace waits to be erased after commit.
 WORKSPACE_PENDING = 'workspace_erase_pending'
+#: Task 5 on #1848: the settle that is erasing a deleted line's workspace now, and how long its claim holds.
+WORKSPACE_CLAIM, WORKSPACE_CLAIM_SECONDS = 'workspace_erase_claim', 300
 #: What a result says about copies outside this store (never claimed erased).
 OUTSIDE_SCOPE = ('the Telegram app\'s own copy of the conversation, copies already sent to an AI provider, '
                  'Work records and read results already kept by other Works that quoted it, '
@@ -106,8 +108,6 @@ def _refuse(code):
 class OwnerForget:
     def __init__(self, store, clock=time.time):
         self.store, self.clock = store, clock
-        #: Review fix 7 on #1848: background jobs whose stop this object's open transaction recorded.
-        self._cancelled = []
         from .entrusted_lines import EntrustedLines
         self.lines = EntrustedLines(store, clock)
         with store.db() as db:
@@ -126,7 +126,6 @@ class OwnerForget:
     def forget(self, owner_id, ref, *, delete=False, work_id=None, expected_revision=None):
         """Exclude one item from current use now; ``delete`` also purges it now (no undo)."""
         kind, item_id = self.parse(ref)
-        self._cancelled = []
         with self.store.db() as db:
             db.execute('BEGIN IMMEDIATE')
             if kind == 'trust' and expected_revision is not None:
@@ -137,10 +136,7 @@ class OwnerForget:
         return self._after_commit(receipt)
 
     def _after_commit(self, receipt):
-        """Review fixes 6 and 7 on #1848: once committed, the line's jobs are signalled and a deleted line's files go."""
-        from .line_workspace import signal_cancelled
-        signal_cancelled(self.store, self._cancelled)
-        self._cancelled = []
+        """Review fix 6 on #1848: once the deletion committed, a deleted line's files go."""
         if receipt.get('kind') == 'line' and receipt.get('state') == 'deleted':
             self.settle_workspaces(receipt['receipt'])
             with self.store.db() as db:
@@ -338,10 +334,7 @@ class OwnerForget:
         from . import preparations as prep
         from .condition_checks import clear_line_plans
         clear_line_plans(self.store, db, line_id)
-        # #1833: its background jobs stop; its workspace leaves use with the line (kept for an undo, erased by a delete).
-        # Review fix 7 on #1848: the stop is signalled to the job only after this transaction commits.
-        from .line_workspace import cancel_jobs_in
-        self._cancelled.extend(cancel_jobs_in(db, line_id, 'line-forgotten'))
+        # #1833: its workspace leaves use with the line (kept for an undo, erased by a delete).
         db.execute(f"UPDATE preparations SET state=?,updated_at=? WHERE line_id=? AND origin=? "
                    f"AND state IN ({','.join('?' * len(prep.PIECE_PENDING_STATES))})",
                    (prep.STATE_CANCELLED, now, line_id, prep.ORIGIN_LINE_PIECE, *prep.PIECE_PENDING_STATES))
@@ -548,12 +541,20 @@ class OwnerForget:
         db.execute('UPDATE owner_state_receipts SET state=?,settled=?,counts_json=? WHERE id=?',
                    (final, now, json.dumps(counts, sort_keys=True), receipt_id))
 
-    def settle_workspaces(self, receipt_id=None, wait=60):
+    def _swap_counts(self, receipt_id, expected, counts):
+        """Write ``counts`` only while the receipt's counts are still ``expected`` (as read); whether it was written."""
+        with self.store.db() as db:
+            return db.execute('UPDATE owner_state_receipts SET counts_json=? WHERE id=? AND counts_json=?',
+                              (json.dumps(counts, sort_keys=True), receipt_id, expected)).rowcount == 1
+
+    def settle_workspaces(self, receipt_id=None):
         """Erase the workspace of each deleted line whose deletion committed; the receipts settled.
 
-        Runs after the delete's transaction (and again at service start and on the sweep, for a stop in between).
-        The erase waits for the line's jobs to be quiet, outside any transaction.  What cannot be erased stays
-        pending and is counted on the receipt, never counted as erased.
+        Runs after the delete's transaction (and again at service start and on the sweep, for a stop in between),
+        outside any transaction.  What cannot be erased stays pending and is counted on the receipt, never counted
+        as erased.  Task 5 on #1848: each receipt is first claimed by a conditional update on its pending counts,
+        so of two settles at once only one erases and records the count; a claim older than
+        ``WORKSPACE_CLAIM_SECONDS`` (its settle was cut off) is taken over.
         """
         from .line_workspace import WorkspaceNotErased, remove
         with self.store.db() as db:
@@ -569,20 +570,27 @@ class OwnerForget:
             counts = json.loads(row['counts_json'] or '{}')
             if not counts.get(WORKSPACE_PENDING):
                 continue
+            claim = counts.get(WORKSPACE_CLAIM)
+            now = self.clock()
+            if isinstance(claim, dict) and now - float(claim.get('at') or 0) < WORKSPACE_CLAIM_SECONDS:
+                continue
+            claimed = {**counts, WORKSPACE_CLAIM: {'by': uuid.uuid4().hex, 'at': now}}
+            if not self._swap_counts(row['id'], row['counts_json'], claimed):
+                continue
+            held = json.dumps(claimed, sort_keys=True)
+            final = {key: value for key, value in counts.items() if key != WORKSPACE_CLAIM}
             line_id = json.loads(row['items_json']).get('line')
             try:
-                counts['workspace_entries'] = remove(self.store, line_id, wait)
-                counts.pop(WORKSPACE_PENDING, None)
-                counts.pop('workspace_entries_left', None)
-                settled += 1
+                final['workspace_entries'] = remove(self.store, line_id)
+                final.pop(WORKSPACE_PENDING, None)
+                final.pop('workspace_entries_left', None)
             except WorkspaceNotErased as exc:
                 # Truthful: the receipt says what is left; the line stays out of use and unreachable.
-                counts['workspace_entries'], counts['workspace_entries_left'] = exc.erased, exc.left
+                final['workspace_entries'], final['workspace_entries_left'] = exc.erased, exc.left
             except OSError:
-                continue
-            with self.store.db() as db:
-                db.execute('UPDATE owner_state_receipts SET counts_json=? WHERE id=?',
-                           (json.dumps(counts, sort_keys=True), row['id']))
+                pass   # the claim is released; a later settle tries again
+            if self._swap_counts(row['id'], held, final) and WORKSPACE_PENDING not in final:
+                settled += 1
         return settled
 
     # -- reads ---------------------------------------------------------------

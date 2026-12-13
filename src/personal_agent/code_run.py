@@ -40,7 +40,6 @@ import time
 from contextlib import ExitStack
 
 from . import node_runtime
-from . import sandbox_reap
 from .messages import msg
 from .prompt_files import prompt
 
@@ -415,35 +414,26 @@ def check_arguments_digest(code, hosts, names, timeout):
     return hashlib.sha256(encoded).hexdigest()
 
 
-def _flag(value):
-    """An optional boolean argument as tool callers send it (true, "true", "yes", "1")."""
-    return value is True or (isinstance(value, str) and value.strip().lower() in ('true', 'yes', '1'))
-
-
 #: #1833: the environment names through which a run of a line reaches its workspace.
 WORKSPACE_MARKERS = ('STILL_WORKSPACE', 'STILL_SEALED_DIR')
 
 
-#: #1833: what a background job refuses: it has no network, no secret, no download and no approval path.
-BACKGROUND_REFUSED = ('hosts', 'secrets', 'library', 'download_artifact', 'reconcile_receipt', 'reconcile_path',
-                      'rerun', 'approval_note', 'approval_fields')
+def clear_shared_tmp(platform=None, path=SHARED_TMP[0]):
+    """Task 4 on #1848: on Linux, sandbox-runtime binds ``/tmp/claude`` writable into every sandbox when it exists.
 
-
-def _background_arguments(args):
-    """``(code, packages, timeout)`` of a background job (#1833), or a refusal naming what it cannot carry."""
-    from . import line_workspace as lw
-    carried = [name for name in BACKGROUND_REFUSED if args.get(name) not in (None, '', [], False)]
-    if carried or (args.get('effect') or 'read') != 'read':
-        raise CodeRunError(msg('code_run.background_arguments', fields=', '.join(carried or ['effect'])),
-                           'code_run_argument_invalid')
-    code, packages, _hosts, _names, _timeout = _arguments({key: args.get(key) for key in ('code', 'packages')})
+    It is sandbox-runtime's own temporary root, which Still does not use (each run's own directory is its
+    ``TMPDIR``), so before each run it is removed, never through a link (a link there is removed as the link).
+    A run does not start if it is still there afterwards.  macOS denies it to every run instead (``denyWrite``).
+    """
+    if not (platform or sys.platform).startswith('linux') or not os.path.lexists(path):
+        return
+    from .line_workspace import erase
     try:
-        timeout = int(args.get('timeout_seconds') or lw.JOB_DEFAULT_SECONDS)
-    except (TypeError, ValueError):
-        timeout = 0
-    if not 1 <= timeout <= lw.JOB_MAX_SECONDS:
-        raise CodeRunError(msg('code_run.background_timeout', maximum=lw.JOB_MAX_SECONDS), 'code_run_argument_invalid')
-    return code, packages, timeout
+        erase(path)
+    except OSError:
+        pass
+    if os.path.lexists(path):
+        raise CodeRunError(msg('code_run.shared_tmp_left', path=path), 'code_run_failed')
 
 
 def _library_argument(args, names):
@@ -619,8 +609,6 @@ class CodeRunner:
         self._refused = []
         self._refused_overflow = False
         self._claim_digests = {}
-        #: #1833 (review fix 3 on #1848): processes of the last session's sandbox that could not be ended (0: none).
-        self.survivors = 0
         #: #1489: the sets this Work's runs were already told how to keep their steps for.
         self._hinted = set()
         #: #209: the declared intranet hosts the current run reaches (each request rechecks the list).
@@ -739,9 +727,6 @@ class CodeRunner:
         self._run_sandbox = None
         #: #1833: the run's workspace and base interpreter, so its library-check sessions keep the same limits.
         self._run_workspace = self._run_python = None
-        if isinstance(args, dict) and _flag(args.get('background')):
-            # #1833: a long job of an entrusted line, with its own budget, no network and no secret.
-            return self._background(args)
         code, packages, hosts, names, timeout = _arguments(args if isinstance(args, dict) else {}, self._intranet_host)
         download = self._download(args['download_artifact']) if 'download_artifact' in args else None
         self._reconcile = _reconcile_argument(args, names)
@@ -788,11 +773,9 @@ class CodeRunner:
                     item['source'] + LIBRARY_FOOTER.replace('@REPORT@', repr(item['report'])), encoding='utf-8')
             prefix = [python, '-I', '-S']
             if workspace is not None:
-                if names:
-                    # Codex P1 on #1848: no background job of the line runs beside a run holding secret values.
-                    from .line_workspace import SecretRun
-                    resources.enter_context(SecretRun(self.store, workspace.line_id))
                 workspace.start()
+                # Task 2 on #1848: however the run ends, it leaves the line's runs in flight.
+                resources.callback(workspace.release)
                 self._run_sandbox = workspace.sandbox(sealed=sealed)
                 self._run_workspace, self._run_python = workspace, python
             if packages and workspace is not None:
@@ -846,13 +829,18 @@ class CodeRunner:
                 kept = self._keep_libraries(libraries, workdir, outcome, (node, runtime, prefix, policy, roots, masked, plain))
             finally:
                 # Codex P1 on #1848: the workspace is cleaned however the run, its state saving or its library
-                # checks ended, before the secret-run guard is released; unknown state values remove everything
-                # the run changed.
+                # checks ended; unknown state values remove everything the run changed.
                 if workspace is not None:
                     workspace_summary = self._workspace_finish(workspace, names, in_code, self.scratch_secrets)
         result = self._result(code, packages, hosts, outcome, requests, names, scratch_secrets=scratch_secrets)
         if workspace_summary is not None:
             result['workspace'] = workspace_summary
+            if workspace_summary.get('tell_owner'):
+                # Task 2 on #1848: what was there before is never removed for size, so the owner is told once.
+                from .line_workspace import MAX_BYTES, MAX_ENTRIES, _mb
+                result['workspace_notice'] = msg('code_run.workspace_over_cap', used=_mb(workspace_summary['bytes']),
+                                                 cap=_mb(MAX_BYTES), files=workspace_summary['entries'],
+                                                 max_files=MAX_ENTRIES)
         if getattr(self, '_state_unknown', False):
             result.update(stdout='', stderr=msg('code_run.state_withheld'), output_withheld=True)
         if download is not None:
@@ -902,25 +890,22 @@ class CodeRunner:
         except WorkDownloadError as exc:
             raise CodeRunError(str(exc), exc.code) from None
 
-    # -- #1833: an entrusted line's workspace and background jobs -------------------------------------------
+    # -- #1833: an entrusted line's workspace ------------------------------------------------------------------
 
-    def _line_workspace(self, *, active=False):
-        """The workspace of the entrusted line this Work runs for, or None (no line, a scratch or check runner).
-
-        ``active``: only a line that is running (a background job starts only there).
-        """
+    def _line_workspace(self):
+        """The workspace of the entrusted line this Work runs for, or None (no line, a scratch or check runner)."""
         if not self.line_workspace or not self.persist_states or not callable(getattr(self.store, 'db', None)):
             return None
         line = self._line_of_work()
         if line is None:
             return None
-        from .entrusted_lines import STATE_ACTIVE, line_state
+        from .entrusted_lines import line_state
         try:
             with self.store.db() as db:
                 state = line_state(db, line)
         except Exception:
             return None
-        if state is None or (active and state != STATE_ACTIVE):
+        if state is None:
             return None
         from .line_workspace import Workspace
         return Workspace(self.store, line, clock=self.clock)
@@ -983,146 +968,6 @@ class CodeRunner:
                 except Exception:  # noqa: BLE001
                     pass
             return {'line': workspace.line_id, 'unmeasured': True}
-
-    def _background(self, args):
-        """#1833: start one background job of this Work's entrusted line; it runs after this call returns.
-
-        Its own budget (``timeout_seconds`` up to ``JOB_MAX_SECONDS``, ``JOB_OUTPUT_BYTES``), no network (an
-        empty allow list and every request refused), no secret, the line's workspace.  A retried call of the same
-        Work with the same arguments returns the job it started (C8), whatever became of it.
-        """
-        from . import line_workspace as lw
-        code, packages, timeout = _background_arguments(args)
-        workspace = self._line_workspace(active=True)
-        if workspace is None:
-            raise CodeRunError(msg('code_run.background_no_line'), 'code_run_background_unavailable')
-        jobs = lw.Jobs(self.store)
-        jobs.reconcile()
-        key = hashlib.sha256(json.dumps([self.work_id, code, packages, timeout], separators=(',', ':')).encode()).hexdigest()
-        existing = jobs.by_key(key)
-        if existing is not None:
-            return self._job_result(existing, workspace, code, packages, already=True)
-        workspace.start()
-        if workspace.full():
-            raise workspace._full_error(workspace.before_bytes, workspace.before_entries)
-        refusal = jobs.capacity_refusal(workspace.line_id)
-        if refusal is not None:
-            raise refusal
-        node = self._provided_node()
-        runtime = self.install(self.store, node)
-        python, roots = interpreter()
-        env_dir, requests = None, []
-        if packages:
-            env_dir, setup = self._workspace_env(workspace, packages, node, runtime, python, roots, requests)
-            if setup is not None:
-                return self._result(code, packages, [], setup, requests, failed='install')
-        row, created = jobs.start(workspace.line_id, self.work_id, key, hashlib.sha256(code.encode()).hexdigest()[:16],
-                                  packages, timeout, lw.JOB_OUTPUT_BYTES)
-        if created:
-            lw.job_registered(row['id'], workspace.line_id)
-            interpreter_argv = [str(Path(env_dir, 'bin', 'python')), '-I'] if env_dir else [python, '-I', '-S']
-            argv = [python, '-I', '-S', '-c', LIMIT_LAUNCHER, str(workspace.file_limit()), *interpreter_argv, 'main.py']
-            threading.Thread(target=self._job_thread, name=f"line-job-{row['id']}", daemon=True,
-                             args=(row, code, argv, node, runtime, roots, env_dir)).start()
-        return self._job_result(row, workspace, code, packages, already=not created)
-
-    def _job_result(self, row, workspace, code, packages, *, already):
-        from .line_workspace import public_job
-        job = public_job(row)
-        job['network'], job['secrets'] = 'none', 'none'
-        return {'background_job': job, 'packages': packages, 'hosts': [], 'secrets': [], 'requests': [],
-                'sandbox': f'sandbox-runtime {RUNTIME_VERSION}', 'code_digest': hashlib.sha256(code.encode()).hexdigest()[:16],
-                'workspace': {'line': workspace.line_id}, 'stdout': '', 'stderr': '',
-                'note': msg('code_run.background_already' if already else 'code_run.background_started', job=row['id'])}
-
-    def _job_thread(self, row, code, argv, node, runtime, roots, env_dir):
-        """One background job, in its own thread and runner: cancelled by its event, a cancel row or the line's state."""
-        from . import line_workspace as lw
-        from .current_context import redact_known_secrets
-        from .entrusted_lines import STATE_ACTIVE, line_state
-        jobs = lw.Jobs(self.store)
-        job_id, line_id = row['id'], row['line_id']
-        event = lw.job_event(job_id)
-        why = {'reason': None, 'next': 0.0, 'beat': time.monotonic() + lw.HEARTBEAT_SECONDS}
-
-        def stopped():
-            # Review fix 7 on #1848: the event is only a hint to look now; the job stops on a committed stop alone,
-            # so a stop whose transaction rolled back never kills it.
-            hinted = event.is_set()
-            if not hinted and self.clock() < why['next']:
-                return False
-            why['next'] = self.clock() + lw.STATE_SECONDS
-            try:
-                if time.monotonic() >= why['beat']:
-                    # Review fix 8 on #1848: this process still runs the job.
-                    jobs.heartbeat(job_id)
-                    why['beat'] = time.monotonic() + lw.HEARTBEAT_SECONDS
-                reason = jobs.cancel_reason(job_id)
-                if reason is None:
-                    with self.store.db() as db:
-                        state = line_state(db, line_id)
-                    reason = None if state == STATE_ACTIVE else ('line-stopped' if state else 'line-forgotten')
-            except Exception:  # noqa: BLE001 - an unreadable store is checked again on the next round
-                return False
-            if reason is None and hinted:
-                event.clear()
-            why['reason'] = reason
-            return reason is not None
-
-        runner = CodeRunner(self.store, self.work_id, popen=self.popen, node=node, install=self.install,
-                            clock=self.clock, interrupted=stopped)
-        runner.persist_states = False
-        started = time.monotonic()
-        state, outcome, reason, summary, workspace = lw.FAILED, {}, None, None, None
-        try:
-            # Codex P1 on #1848: a job stopped before it began (its line deleted, stopped or forgotten) launches nothing
-            # and never recreates an erased workspace.
-            if stopped():
-                raise CodeRunError('the job was stopped before it began', 'code_run_interrupted')
-            workspace = lw.Workspace(self.store, line_id, clock=self.clock, create=False).start()
-            with tempfile.TemporaryDirectory(prefix='agentos-job-') as directory:
-                workdir = os.path.realpath(directory)
-                Path(workdir, 'main.py').write_text(code, encoding='utf-8')
-                outcome = runner._session(node, runtime, workdir, argv, {}, roots, row['timeout_seconds'], [], 'job',
-                                          sandbox=workspace.sandbox(env_dir), output_bytes=row['output_bytes'],
-                                          watch=workspace.watch)
-            state = lw.TIMED_OUT if outcome.get('timed_out') else lw.FINISHED if outcome.get('exit_status') == 0 else lw.FAILED
-        except CodeRunError as exc:
-            if exc.code == 'code_run_interrupted':
-                state, reason = lw.CANCELLED, why['reason']
-            else:
-                state, reason = lw.FAILED, exc.code
-        except Exception:  # noqa: BLE001 - a job always ends with a recorded state
-            state, reason = lw.FAILED, 'job-error'
-        finally:
-            try:
-                # Defence in depth: a job holds no secret, but what it changed is checked against the stored values.
-                from .current_context import stored_secret_values
-                try:
-                    values = stored_secret_values(self.store)
-                except Exception:  # noqa: BLE001
-                    values = []
-                summary = workspace.finish(values) if workspace is not None else None
-            except Exception:  # noqa: BLE001 - the end is still recorded
-                summary = None
-            # Review fix 3 on #1848: quiet only once every process of the job's sandbox is gone.
-            quiet = not runner.survivors
-            if quiet:
-                lw.job_quiet(job_id)
-            try:
-                stdout = redact_known_secrets(self.store, outcome.get('stdout') or '')
-                stderr = redact_known_secrets(self.store, outcome.get('stderr') or '')
-            except Exception:  # noqa: BLE001 - output that cannot be redacted is not kept
-                stdout, stderr = '', '[output withheld: it could not be redacted]'
-            for attempt in range(3):
-                try:
-                    jobs.finish(job_id, state, exit_status=outcome.get('exit_status'), timed_out=outcome.get('timed_out'),
-                                stdout=stdout, stderr=stderr, reason=reason, workspace=summary,
-                                seconds=time.monotonic() - started)
-                    break
-                except Exception:  # noqa: BLE001 - a busy store is tried again; unrecorded, a restart marks it interrupted
-                    time.sleep(1 + attempt)
-            lw.drop_event(job_id, quiet=quiet)
 
     def _approval_runs(self):
         try:
@@ -1812,8 +1657,7 @@ class CodeRunner:
         return True, ''
 
     def _session(self, node, runtime, workdir, argv, policy, roots, timeout, requests, phase,
-                 masked=(), plain=None, recorded=None, download_file=None, sandbox=None, output_bytes=OUTPUT_BYTES,
-                 watch=None):
+                 masked=(), plain=None, recorded=None, download_file=None, sandbox=None, watch=None):
         # #209: sandbox-runtime refuses loopback, link-local, metadata and this Mac's own addresses for every
         # allowed name; a session that reaches no declared intranet host is refused private-use space too.
         from . import intranet
@@ -1823,7 +1667,7 @@ class CodeRunner:
                   'denyRead': private_roots(), 'allowRead': roots,
                   'env': {**(plain or {}), 'PATH': '/usr/bin:/bin', 'HOME': workdir, 'LANG': 'en_US.UTF-8',
                           'PYTHONIOENCODING': 'utf-8', 'PYTHONDONTWRITEBYTECODE': '1'},
-                  'masked': list(masked), 'timeoutMs': timeout * 1000, 'outputBytes': output_bytes}
+                  'masked': list(masked), 'timeoutMs': timeout * 1000, 'outputBytes': OUTPUT_BYTES}
         private = getattr(self.store, 'private', None)
         if private is not None:
             config['denyRead'].append(os.path.realpath(private))
@@ -1838,10 +1682,9 @@ class CodeRunner:
         config['denyRead'] = [*config['denyRead'], *SHARED_TMP]
         if sys.platform == 'darwin':
             config['denyWrite'] = [*config.get('denyWrite', ()), *SHARED_TMP]
-        # Review fix 3 on #1848: the marker by which every process of this sandbox is found and ended afterwards.
-        marker = sandbox_reap.prepare(workdir)
-        if marker is not None:
-            config['denyRead'].append(marker)
+        # Task 4 on #1848: on Linux it is removed before each run, so there is nothing to bind; a run whose
+        # /tmp/claude could not be removed does not start.
+        clear_shared_tmp()
         if sandbox:
             # #1833: one line's workspace (read-write) and its package environment (read-only); every other
             # line's workspace stays read-denied with their common parent.
@@ -1966,12 +1809,6 @@ class CodeRunner:
                     process.wait(timeout=5)
                 except subprocess.TimeoutExpired:
                     process.kill()
-            # Review fix 3 on #1848: no process of the sandbox outlives the session, whatever group it moved to.
-            if marker is not None:
-                try:
-                    self.survivors = sandbox_reap.reap(workdir)
-                except Exception:  # noqa: BLE001 - unknown: counted as left, so a job's line is not erased under it
-                    self.survivors = 1
 
     def _result(self, code, packages, hosts, outcome, requests, names=(), failed=None, *, scratch_secrets=()):
         from .current_context import redact_known_secrets
@@ -2000,7 +1837,7 @@ def evidence(result):
     """
     kept = {key: result.get(key) for key in ('exit_status', 'timed_out', 'packages', 'hosts', 'secrets', 'sandbox', 'code_digest',
                                              'failed_phase', 'effects', 'effect_digests', 'effect', 'download_artifact', 'check_proof',
-                                             'workspace', 'background_job')
+                                             'workspace')
             if key in result}
     if result.get('approval_requested'):
         kept['refused_because'] = 'owner-approval-requested'

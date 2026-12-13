@@ -3132,7 +3132,7 @@ class PreparationsService:
         # #1831: the line's ledger, as the destination reported it to Still's own reads.
         ledger=self.ledger_service.read_part(line_id)
         if ledger:result={**result,'ledger_text':ledger['ledger_text'],'text':result['text']+'\n'+ledger['ledger_text']}
-        # #1833: the workspace's size and the latest background jobs (never their code or output).
+        # #1833: the workspace's size (numbers only).
         from .line_workspace import read_part as workspace_part
         return {**result,**workspace_part(service.store,line_id)}
 
@@ -3859,19 +3859,6 @@ class PreparationsService:
                     if action=='learn':return {**decisions.learn(line,job['id'],args),'line_id':line,'line_record':action}
                     return {**getattr(decisions,action)(line,job['id'],args,service._redact_known_secrets),'line_id':line,
                             'line_record':action}
-                if action=='cancel_job':
-                    # #1833: the owner, or the line's own run, stops a background job; cancelling widens nothing.
-                    line=args.get('line')
-                    typed=service.owner_typed_work(job)
-                    if not typed:
-                        own=self.own_running_row(job)
-                        if not own or not own.get('line_id') or own['line_id']!=line:raise refused('unattended_run')
-                    if not isinstance(line,str) or not line or service.lines.readable(line) is None:raise refused('line_not_found')
-                    from .line_workspace import Jobs, public_job
-                    found=Jobs(service.store).cancel(line,args.get('job'),reason='owner' if typed else 'line-run',work_id=job['id'])
-                    if found is None:raise el.LineRefusal('line_job_not_found',fields=('job',))
-                    return {'line_id':line,'job':found['id'],'state':found['state'],'changed':found['state']=='cancelling',
-                            'background_job':public_job(found)}
                 if action=='pace':
                     # #1830: only the owner's own typed message sets a line's pace; no run, continuation or replay does.
                     if not service.owner_typed_work(job):raise refused('unattended_run')
@@ -4272,7 +4259,7 @@ class PreparationsService:
         # #1831: the ledger's settled days and cumulative change; an account run also reads progress against the terms.
         ledger=self.ledger_service.run_text(job,row)
         if ledger:lead+='\n'+ledger
-        # #1833: the line's workspace and how its background jobs ended (each ended job once).
+        # #1833: the line's workspace (and, once, what Still repaired in it).
         if brief['state']==el.STATE_ACTIVE:
             from .line_workspace import run_text as workspace_text
             workspace=workspace_text(service.store,row['line_id'],job['id'])

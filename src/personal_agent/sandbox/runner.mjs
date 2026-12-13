@@ -43,15 +43,6 @@ process.on('SIGTERM', () => {
   if (child) { try { process.kill(-child.pid, 'SIGKILL') } catch {} }
   process.exit(143)
 })
-// #1833: a host that went away (a restart) closes this pipe; no run outlives the host that decides its requests,
-// and none starts after it went (Codex review on #1848: the pipe may close while the sandbox is still starting).
-let hostGone = false
-process.stdin.on('end', () => {
-  hostGone = true
-  if (child && child.exitCode === null && child.signalCode === null) {
-    try { process.kill(-child.pid, 'SIGKILL') } catch {}
-  }
-})
 
 const quote = value => "'" + String(value).replace(/'/g, "'\\''") + "'"
 
@@ -127,7 +118,6 @@ async function run () {
   const wrapped = await SandboxManager.wrapWithSandbox(command)
   // Masked values reach the child only as the sentinels srt puts on the command line.
   const env = { ...config.env }
-  if (hostGone) throw new Error('the host went away before the run started')
   // #1833 (review fix 1 on #1848): sandbox-runtime resolved each granted path to its real path above.  Each is still
   // the very directory the host made (device and inode), with no link on the way, or nothing starts.
   for (const [path, dev, ino] of config.pinned || []) {
@@ -152,11 +142,6 @@ async function run () {
     timedOut = true
     try { process.kill(-child.pid, 'SIGKILL') } catch {}
   }, config.timeoutMs)
-  // #1833 (review fix 3 on #1848): a process that left the group may hold the output pipes open; once the started
-  // process has exited, its output gets a moment to drain and the pipes are closed (the host ends that process).
-  child.on('exit', () => setTimeout(() => {
-    for (const stream of [child.stdout, child.stderr]) { try { stream.destroy() } catch {} }
-  }, 1000).unref())
   const [exit, signal] = await new Promise(resolve => child.on('close', (code, sig) => resolve([code, sig])))
   clearTimeout(timer)
   const stderr = SandboxManager.annotateStderrWithSandboxFailures(command, out.stderr.toString('utf8'))
