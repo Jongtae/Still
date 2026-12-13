@@ -20,6 +20,7 @@ import io
 import json
 import re
 import shutil
+import subprocess
 import tempfile
 import threading
 import time
@@ -586,6 +587,94 @@ class MediationTests(unittest.TestCase):
 
 
 # ---------------------------------------------------------------- payment guard
+
+class PressContainerTests(unittest.TestCase):
+    def test_worker_snapshot_binds_press_to_dialog_then_landmark_then_page(self):
+        from personal_agent.browser_worker import SNAPSHOT_SCRIPT
+
+        node = shutil.which('node')
+        if not node:
+            self.skipTest('node is not installed')
+        # Run the production snapshot against a small in-memory DOM. The fixture
+        # supplies ancestry, selector matching and visible text.
+        harness = r"""
+class Element {
+  constructor(tag, text, parentElement = null, attrs = {}) {
+    Object.assign(this, {localName: tag, tagName: tag.toUpperCase(), text, parentElement, attrs});
+  }
+  getAttribute(name) { return this.attrs[name] ?? null; }
+  closest(selectors) {
+    for (let node = this; node; node = node.parentElement) {
+      if (selectors.split(',').some(selector => {
+        const [, tag, attr, op, value] = selector.trim().match(/^(\w+)?(?:\[([\w-]+)(?:(~=|=)"([^"]+)")?\])?$/);
+        const field = node.getAttribute(attr);
+        return (!tag || node.localName === tag) && (!attr || (op === '~=' ? field?.split(/\s+/).includes(value)
+          : op === '=' ? field === value : field !== null));
+      })) return node;
+    }
+    return null;
+  }
+  querySelectorAll() { return []; }
+  getBoundingClientRect() { return {width: 20, height: 20, top: 5, left: 5, bottom: 25, right: 25}; }
+}
+class HTMLElement extends Element { get innerText() { return this.text; } }
+class HTMLFormElement extends HTMLElement {
+  get elements() { return []; }
+  get action() { return 'https://fixture.test/save'; }
+  get method() { return 'post'; }
+}
+class Document { get forms() { return [form]; } }
+const body = new HTMLElement('body', '');
+const main = new HTMLElement('main', 'Main content', body);
+const dialog = new HTMLElement('div', '', main, {role: 'dialog'});
+const region = new HTMLElement('section', 'Named region', dialog, {'aria-label': 'Options'});
+const form = new HTMLFormElement('form', 'Form fields', region);
+const button = (name, parent) => new HTMLElement('button', name, parent);
+const buttons = [button('Four people', region), button('Change view', main), button('More', body),
+                 button('Save', form), button('Named landmark', new HTMLElement('section', 'Local section', main, {'aria-label': 'Local'}))];
+const document = new Document();
+Object.assign(document, {body, querySelectorAll: () => buttons});
+const window = {innerWidth: 100, innerHeight: 100};
+const location = {href: 'https://fixture.test/'};
+const getComputedStyle = () => ({});
+const snapshot = new Function('Element', 'HTMLElement', 'HTMLFormElement', 'Document', 'document', 'window',
+  'location', 'getComputedStyle', %s);
+const read = (inside, outside) => {
+  dialog.text = inside;
+  body.text = inside + '\n' + outside + ' Page filler.'.repeat(350);
+  return JSON.parse(snapshot(Element, HTMLElement, HTMLFormElement, Document, document, window, location, getComputedStyle));
+};
+console.log(JSON.stringify([read('Choose a party size', 'First headline'),
+  read('Choose a party size', 'Second headline'), read('Choose a new party size', 'First headline')]));
+""" % json.dumps(SNAPSHOT_SCRIPT)
+        result = subprocess.run([node, '-e', harness], capture_output=True, text=True, timeout=30, check=True)
+        first, outside, inside = map(bs.mediate_snapshot, json.loads(result.stdout))
+        sess, _ = session()
+
+        def press(snapshot, target, *, scope=True):
+            element = bs.resolve_target(snapshot, str(target))
+            state, label, exact = sess._click_preview(snapshot, element, scope=scope)
+            key = bs.target_key(element)
+            binding = bs.step_binding(sess.work_id, 'browser_click', snapshot['_page'], key, key, state)
+            return json.loads(state)['state'], label + '\n' + exact, binding['state_digest']
+
+        state, preview, digest = press(first, 1)
+        self.assertEqual(state, 'Choose a party size')
+        self.assertIn('Four people', preview)
+        self.assertIn(state, preview)
+        self.assertNotIn('Main content', preview)
+        self.assertNotIn('First headline', preview)
+        self.assertLess(len(preview), 500)
+        self.assertEqual(press(outside, 1)[2], digest)
+        self.assertNotEqual(press(inside, 1)[2], digest)
+        self.assertEqual(press(first, 2)[0], 'Main content')
+        self.assertEqual(press(first, 3)[0], first['text'])
+        self.assertNotEqual(press(outside, 3)[2], press(first, 3)[2])
+        self.assertIn('Form fields', press(first, 4)[0])
+        self.assertNotIn(state, press(first, 4)[0])
+        self.assertEqual(press(first, 5)[0], 'Local section')
+        self.assertNotEqual(press(first, 1, scope=False)[2], press(outside, 1, scope=False)[2])
+
 
 class PaymentGuardTests(unittest.TestCase):
     def setUp(self):
@@ -1855,22 +1944,80 @@ class ServiceTests(unittest.TestCase):
         self.assertEqual(states, ['issued'], 'the old approval stays unspent until it expires or is replaced')
         self.assertEqual(self.scan_store('5555555555554444'), [])
 
-    def test_long_exact_approval_sends_every_parameter_before_any_approve_button(self):
+    def long_approval(self, action='connector_call'):
+        from personal_agent.code_run import APPROVAL_EXACT_LABEL
+
         job_id=self.refused_work()
         row=self.service._browser_request(job_id)
-        label='parameter-start '+('long value  '*450)+' parameter-end'
-        self.service._put_browser_request(job_id,{**row,'label':label,'action':'connector_call'})
+        summary='Update the <record>\nTarget: https://fixture.test/item?a=b&c=d'
+        exact='parameter-start '+('long <value> & 🍀 '*450)+' parameter-end'
+        label=f'{summary}\n\n{APPROVAL_EXACT_LABEL} {exact}'
+        row={**row,'label':label,'action':action}
+        self.service._put_browser_request(job_id,row)
+        self.calls.clear()
+        return job_id,row,summary,exact
+
+    def test_long_exact_approval_sends_one_bounded_folded_message(self):
+        from personal_agent.messages import msg
+
+        job_id,row,summary,exact=self.long_approval()
         self.assertTrue(self.service.deliver_notification())
-        messages=[body for body in self.sends() if '승인 내용 (' in body.get('text','')]
-        self.assertGreater(len(messages),1)
-        combined=''.join(body['text'] for body in messages)
-        self.assertIn('parameter-start',combined)
-        self.assertIn('parameter-end',combined)
-        self.assertEqual(sum('long value' in body['text'] for body in messages),len(messages))
-        self.assertTrue(all(not body.get('reply_markup') for body in messages))
-        # #1472: the last part says how to answer (a reaction or a reply); no button anywhere.
-        self.assertIn('👍',messages[-1]['text'])
-        self.assertTrue(all(len(body['text'].encode('utf-16-le'))//2<4096 for body in messages))
+        message,=self.sends()
+        self.assertEqual(message['parse_mode'],'HTML')
+        self.assertNotIn('reply_markup',message)
+        text=message['text']
+        self.assertLessEqual(len(text.encode('utf-16-le'))//2,3800)
+        prefix,rest=text.split('<blockquote expandable>')
+        self.assertIn(summary,html.unescape(re.sub(r'</?b>','',prefix)))
+        values,tail=rest.split('</blockquote>')
+        self.assertIn('parameter-start long &lt;value&gt; &amp;',values)
+        self.assertNotIn('parameter-end',text)
+        self.assertTrue(values.endswith('…'))
+        self.assertNotRegex(values[:-1],r'&[^;\s]*$')
+        self.assertIn(msg('notice.full_request_in_settings'),tail)
+        self.assertIn(msg('notice.approval_answer_hint'),html.unescape(tail))
+        pending,=self.service.browser_status()['pending_steps']
+        self.assertIn(exact,pending['label'])
+        self.assertEqual(pending['digest'],row['offer_digest'])
+        self.assertEqual(self.service._browser_request(job_id),row)
+        self.assertEqual(self.store.notification_of(job_id,'browser_approval_needed')['fingerprint'],row['offer_digest'])
+
+    def test_long_approval_entity_refusal_retries_once_with_the_same_bounded_text(self):
+        from unittest import mock
+        from personal_agent.conversation_handoff import TelegramRejected
+
+        job_id,row,summary,_=self.long_approval('browser_click')
+        send=self.service.telegram.send_message
+
+        def reject_html(*args, **kwargs):
+            if kwargs.get('parse_mode')=='HTML':
+                raise TelegramRejected(400,"Bad Request: can't parse entities")
+            return send(*args, **kwargs)
+
+        with mock.patch.object(self.service.telegram,'send_message',side_effect=reject_html) as attempted:
+            self.assertTrue(self.service.deliver_notification())
+        first,second=attempted.call_args_list
+        message,=self.sends()
+        plain=html.unescape(re.sub(r'</?b>|</?blockquote(?: expandable)?>','',first.args[1]))
+        self.assertEqual(second.args[1],plain)
+        self.assertEqual(message['text'],plain)
+        self.assertIn(summary,plain)
+        self.assertNotIn('parameter-end',plain)
+        self.assertLessEqual(len(plain.encode('utf-16-le'))//2,3800)
+        self.assertNotIn('parse_mode',message)
+        self.assertEqual(self.service._browser_request(job_id),row)
+
+    def test_approval_with_an_oversized_readable_part_points_to_web_settings(self):
+        from personal_agent.code_run import APPROVAL_EXACT_LABEL
+        from personal_agent.messages import msg
+
+        job_id,row,_,exact=self.long_approval()
+        label='Long description '*350+f'\n\n{APPROVAL_EXACT_LABEL} {exact}'
+        self.service._put_browser_request(job_id,{**row,'label':label})
+        self.assertTrue(self.service.deliver_notification())
+        message,=self.sends()
+        self.assertEqual(message['text'],msg('notice.full_request_in_settings'))
+        self.assertIn(exact,self.service.browser_status()['pending_steps'][0]['label'])
 
     def test_a_long_settings_card_is_split_as_a_settings_change_not_an_approval(self):
         """#945: a settings draft is applied with its button; its parts do not ask for an approval."""

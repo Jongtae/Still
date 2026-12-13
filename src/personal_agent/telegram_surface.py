@@ -382,11 +382,26 @@ class TelegramSurface(ConversationSurface):
             reply_markup=self._notice_markup(notification,bound,phone_preparing=phone_preparing)
             sent_part=False
             try:
-                text=(service.browser_login_prompt(notification.get('job_id'),preparing=True) if phone_preparing
-                      else notice_text(service,notification,bound))
-                # #1853: the whole notice as the owner reads it, before it is split into parts below.
+                step_approval=notification['kind']=='browser_approval_needed'
+                if step_approval:
+                    from .telegram_locale import owner_language
+                    text,folded=service.browser_step_message(notification.get('job_id'),limit=3800,
+                                                             lang=owner_language(service.store))
+                else:
+                    text=(service.browser_login_prompt(notification.get('job_id'),preparing=True) if phone_preparing
+                          else notice_text(service,notification,bound))
+                # #1853: keep the notice as the owner reads it.
                 said=text
-                if notification['kind']==prep.NOTIFY_KIND:
+                if step_approval:
+                    if folded:
+                        try:
+                            result=service.telegram.send_message(notification['chat_id'],ai_text(folded),reply_markup,parse_mode='HTML')
+                        except TelegramRejected as exc:
+                            if not exc.entity_parse_error:raise
+                            folded=None
+                    if not folded:
+                        result=service.telegram.send_message(notification['chat_id'],ai_text(text),reply_markup)
+                elif notification['kind']==prep.NOTIFY_KIND:
                     # #719: a result bubble, rendered like deliver_one's (#581); a parse refusal is a definite non-delivery.
                     try:
                         result=service.telegram.send_message(notification['chat_id'],render_telegram_html(text),reply_markup,parse_mode='HTML')
@@ -394,11 +409,8 @@ class TelegramSurface(ConversationSurface):
                         if not exc.entity_parse_error:raise
                         result=service.telegram.send_message(notification['chat_id'],text,reply_markup)
                 else:
-                    # #1472: a request prompt reads its description first; the exact request is folded.
-                    folded=(service.browser_step_prompt_html(notification.get('job_id'))
-                            if notification['kind']=='browser_approval_needed' else
-                            # #393: a proposal reads its offer first; each run's brief is folded.
-                            service.preparation_proposal_html(bound)
+                    # #393: a proposal reads its offer first; each run's brief is folded.
+                    folded=(service.preparation_proposal_html(bound)
                             if notification['kind']=='preparation_proposed' else
                             service.settings_orchestrator.confirmation_text(bound['settings_drafts'], folded=True)
                             if notification['kind']=='settings_change_proposed'
@@ -412,21 +424,19 @@ class TelegramSurface(ConversationSurface):
                     else:
                         folded=None
                     if not folded:
-                        if notification['kind'] in ('browser_approval_needed','settings_change_proposed') and len(text)>1900:
-                            # Preserve every parameter. Only the last part carries
-                            # approval controls, after earlier parts were delivered.
+                        if notification['kind']=='settings_change_proposed' and len(text)>1900:
+                            # Only the last part carries the settings controls.
                             from .telegram_locale import owner_language, translate
                             locale=owner_language(service.store)
                             localized=translate(text, locale)
                             lang=locale or 'ko'
                             parts=[localized[offset:offset+1900] for offset in range(0,len(localized),1900)]
                             # #945: a settings draft is applied, not approved; its parts say so.
-                            heading='settings' if notification['kind']=='settings_change_proposed' else 'approval'
                             for index,part in enumerate(parts[:-1],1):
                                 service.telegram.send_message(notification['chat_id'],ai_text(msg(
-                                    f'telegram_surface.{heading}_part', lang, index=index, total=len(parts), part=part)))
+                                    'telegram_surface.settings_part', lang, index=index, total=len(parts), part=part)))
                                 sent_part=True
-                            text=ai_text(msg(f'telegram_surface.{heading}_final', lang, total=len(parts), part=parts[-1]))
+                            text=ai_text(msg('telegram_surface.settings_final', lang, total=len(parts), part=parts[-1]))
                         elif (notification['kind'] in (om.RESTORED_NOTICE_KIND, prep.CHECK_DISPATCH_NOTICE_KIND, prep.LOSS_CAP_NOTICE_KIND)
                               # #1227: one Work's rule changes can be long; Undo goes on the last part.
                               or notification['kind'].startswith((prep.SELF_CHANGE_NOTICE_PREFIX, entrusted_lines.NOTICE_RULE))):

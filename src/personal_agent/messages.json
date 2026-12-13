@@ -3005,18 +3005,6 @@
   "ja": "ターミナルにボットトークンの入力欄を開きました。",
   "zh": "已在终端打开机器人令牌输入框。"
  },
- "telegram_surface.approval_part": {
-  "ko": "승인 내용 ({index}/{total})\n{part}",
-  "en": "Approval details ({index}/{total})\n{part}",
-  "ja": "承認内容 ({index}/{total})\n{part}",
-  "zh": "批准详情 ({index}/{total})\n{part}"
- },
- "telegram_surface.approval_final": {
-  "ko": "승인 내용 ({total}/{total})\n{part}\n위에 나누어 보낸 내용까지 모두 확인한 뒤 승인해 주세요.",
-  "en": "Approval details ({total}/{total})\n{part}\nReview all execution details sent above before approving.",
-  "ja": "承認内容 ({total}/{total})\n{part}\n上に分けて送った実行内容をすべて確認してから承認してください。",
-  "zh": "批准详情 ({total}/{total})\n{part}\n请检查上方分段发送的全部执行详情后再批准。"
- },
  "telegram_surface.settings_part": {
    "ko": "설정 변경 내용 ({index}/{total})\n{part}",
    "en": "Settings change ({index}/{total})\n{part}",
@@ -6760,6 +6748,12 @@
   "en": "The exact request to send",
   "ja": "実際に送るリクエスト",
   "zh": "实际要发送的请求"
+ },
+ "notice.full_request_in_settings": {
+  "ko": "정확한 요청 전체는 Still 웹 설정의 ‘외부 연결 › 브라우저’에서 확인할 수 있어요.",
+  "en": "See the full exact request under “External connections › Browser” in Still’s web Settings.",
+  "ja": "正確なリクエストの全文は Still のウェブ設定の「外部接続 › ブラウザ」で確認できます。",
+  "zh": "请在 Still 网页设置的“外部连接 › 浏览器”中查看完整的确切请求。"
  },
  "payment_autonomy.values_ok": {
   "ko": "✅ 위 값은 실제 요청과 같은 것을 확인했어요. 요청 전체는 이 작업의 기록에 남아 있어요.",

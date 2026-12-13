@@ -15,6 +15,8 @@ from .browser_jar import unexpired
 from .messages import msg
 from .providers import ProviderError
 from .quickstart_store import copy_read_checkpoint_context
+from bisect import bisect_right
+from html import escape
 from urllib.parse import urlsplit
 import hashlib
 import hmac
@@ -54,7 +56,6 @@ from .quickstart_service import (BROWSER_APPROVAL_PROMPT,
                                  PAYMENT_APPROVAL_SECONDS,
                                  UNATTENDED_APPROVAL_TEXT,
                                  UNKNOWN_EFFECT_RETRY_REFUSAL,
-                                 approval_exact_html,
                                  approval_exact_text,
                                  request_prompt_parts,
                                  split_approval_preview)
@@ -355,30 +356,65 @@ class BrowserSignin:
         return text+'\n\n'+msg('notice.approval_answer_hint')
 
     def browser_step_prompt_html(self, work_id):
-        """#1472: the request prompt with the exact request folded (Telegram expandable quote), or None.
+        """#1472: the request prompt with exact values in an expandable quote, or None."""
+        _, folded = self.browser_step_message(work_id)
+        return folded
 
-        The AI's description is read first; the exact request it does not replace stays one tap away.
-        """
-        service=self.service
-        from html import escape
+    def browser_step_message(self, work_id, *, limit=None, lang=None):
+        """Plain and folded versions of the same display, optionally bounded for delivery."""
+        from .telegram_locale import translate
         from .quickstart_store import REQUEST_APPROVAL_ACTIONS
+        service=self.service
         row=service._browser_request(work_id) or {}
         label=row.get('label') or ''
-        if not label:return None
-        if row.get('action') not in REQUEST_APPROVAL_ACTIONS:
+        if label and row.get('action') in REQUEST_APPROVAL_ACTIONS:
+            title,summary,rest,check,exact=request_prompt_parts(label)
+            title,check=translate(title,lang),translate(check,lang)
+            details=''.join('\n'+line for line in rest)
+            parts=[(title,f'<b>{escape(title)}</b>')]
+            if summary:parts.append((summary+details,f'<b>{escape(summary)}</b>'+escape(details)))
+            if check:parts.append((check,escape(check)))
+            heading=msg('notice.request_raw',lang)
+        else:
             summary,exact=split_approval_preview(label)
-            if not exact:return None
-            prompt=summary+'\n\n'+BROWSER_APPROVAL_PROMPT
-            return escape(prompt, quote=False)+'\n\n'+approval_exact_html(exact)+'\n\n'+escape(msg('notice.approval_answer_hint'))
-        # Owner choice 2026-10-14 (mockup C): title, the summary's key line in bold, Still's check of its
-        # numbers against the exact request, the exact request folded, a one-line answer hint.
-        title,summary,rest,check,exact=request_prompt_parts(label)
-        parts=[f'<b>{escape(title)}</b>']
-        if summary:parts.append(f'<b>{escape(summary)}</b>'+''.join('\n'+escape(line) for line in rest))
-        if check:parts.append(escape(check))
-        text='\n\n'.join(parts)
-        if exact:text+='\n\n'+approval_exact_html(exact, 'notice.request_raw')
-        return text+'\n\n'+escape(msg('notice.approval_answer_hint'))
+            prompt=summary+'\n\n'+translate(BROWSER_APPROVAL_PROMPT,lang) if exact else ''
+            parts=[(prompt,escape(prompt,quote=False))] if prompt else []
+            heading=msg('notice.exact_values',lang)
+
+        hint=msg('notice.approval_answer_hint',lang)
+        note=msg('notice.full_request_in_settings',lang)
+
+        def size(text):
+            return len(text.encode('utf-16-le'))//2
+
+        if not parts:
+            plain=translate(self.browser_step_prompt(work_id),lang)
+            return (plain if limit is None or size(plain)<=limit else note),None
+
+        plain,folded=('\n\n'.join(items) for items in zip(*parts))
+
+        def render(values, note=''):
+            shown=heading+'\n'+values
+            tail=('\n\n'+note if note else '')+'\n\n'+hint
+            quote='<blockquote expandable>'+escape(shown)+'</blockquote>' if values else ''
+            return (plain+('\n\n'+shown if values else '')+tail,
+                    folded+('\n\n'+quote if quote else '')+escape(tail))
+
+        full=render(exact)
+        if limit is None or size(full[1])<=limit:
+            return full
+
+        bounded=render('',note)
+        if size(bounded[1])>limit:
+            return (bounded[0] if size(bounded[0])<=limit else note),None
+        # Measure the escaped quote, including markup, in the owner's language.
+        # Clip the original text so the rendered quote never ends inside an entity.
+        budget=limit-size(render('…',note)[1])
+        if budget>0 and exact:
+            end=bisect_right(range(len(exact)+1),budget,key=lambda n:size(escape(exact[:n])))-1
+            if end:
+                bounded=render(exact[:end].rstrip()+'…',note)
+        return bounded
 
     def browser_step_decision(self, body):
         """The owner's web decision on one pending browser step."""
