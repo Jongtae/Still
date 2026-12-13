@@ -286,8 +286,19 @@ def reached_caps(root, losses):
     """#1832: every cap of ``root`` that refuses now, as ``(code, loss, limit)``: reached caps, and ``LOSS_UNKNOWN``
     for a cap whose loss cannot be measured.  Each cap is judged on its own, so a reached cumulative cap is found
     (and latched) even while the day cap is also reached or unmeasurable (Codex P1 on #1845)."""
+    reached, _loss_unknown = loss_cap_state(root, losses)
+    return reached
+
+
+def loss_cap_state(root, losses):
+    """Return ``(reached_caps, loss_unknown)`` from one ledger measurement.
+
+    A known subtotal can reach the cap even with missing data. The completeness flag covers every source
+    for each configured cap, including when the reported refusal is a reached cap.
+    """
     from decimal import Decimal
     found = []
+    loss_unknown = False
     for key, measure, code in (('day_loss_limit', 'day', LOSS_CAP_DAY),
                                ('cumulative_loss_limit', 'cumulative', LOSS_CAP_CUMULATIVE)):
         cap = root.get(key)
@@ -297,13 +308,15 @@ def reached_caps(root, losses):
         # can show a breach; an unmeasurable source refuses only when that subtotal does not (Codex P1 on #1845).
         known = [item[measure]['loss'] for item in (losses or {}).values()
                  if not item[measure]['unknown'] and item[measure]['loss'] is not None]
+        incomplete = not losses or len(known) < len(losses)
+        loss_unknown = loss_unknown or incomplete
         loss = sum(known, Decimal(0))
         if known and loss >= Decimal(str(cap)):
             found.append((code, loss, cap))
-        elif not losses or len(known) < len(losses):
+        elif incomplete:
             found.append((LOSS_UNKNOWN, None, cap))
     # A reached cap is the reason given first; an unmeasurable one only when nothing is reached.
-    return sorted(found, key=lambda item: item[0] == LOSS_UNKNOWN)
+    return sorted(found, key=lambda item: item[0] == LOSS_UNKNOWN), loss_unknown
 
 
 def lineage(db, root_id):

@@ -383,6 +383,25 @@ def test_the_latch_stays_in_force_while_the_exact_order_passes(case):
     assert sent == [('POST', URL, BODY.encode())]
 
 
+def test_protective_order_refuses_unknown_loss_even_when_a_source_reaches_the_cap(case):
+    c = case
+    line, _, order, run = setup(c)
+    observe(c, line, None, source='second-source')
+    words(c, line, order)
+    sent = []
+
+    with pytest.raises(ApiError) as denied:
+        send(c.service, run, order, sent)
+    assert denied.value.code == 'payment_autonomy_changed'
+    assert str(denied.value) == msg('owner_roots.refusal_loss_unknown')
+    assert sent == []
+    assert [trip['cap'] for trip in trips(c)] == [owner_roots.LOSS_CAP_DAY]
+
+    observe(c, line, 1000, source='second-source')
+    assert send(c.service, run, order, sent)['data'] == {'ok': True}
+    assert sent == [('POST', URL, BODY.encode())]
+
+
 def test_a_repeat_needs_its_own_owner_confirmation(case):
     c = case
     line, delegation, order, run = setup(c)

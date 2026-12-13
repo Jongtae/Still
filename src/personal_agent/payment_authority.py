@@ -176,7 +176,7 @@ class PaymentAuthority:
         if job is not None and self.service.owner_typed_work(job):return None
         now=self.service.preparations.clock()
         for delegation in owner_roots.account_delegations(db,now,capability):
-            held,reached,_day,lifted=self._cap_state(delegation,db)
+            held,reached,_day,lifted,_loss_unknown=self._cap_state(delegation,db)
             code=(next((code for code in held if code not in lifted),None)
                   or next((item[0] for item in reached if item[0] not in lifted),None))
             if code:return code
@@ -225,11 +225,12 @@ class PaymentAuthority:
         return self._caps_refusal(root, row, db, protective=bool(cap_exception and cap_exception[1] == root['id']))
 
     def _cap_state(self, root, db):
-        """The loss-cap state of a capped ``root``: ``(held, reached, day, lifted)``.
+        """The loss-cap state of a capped ``root``: ``(held, reached, day, lifted, loss_unknown)``.
 
         ``held`` are its latched caps (written, or noted and being written) in the current windows, ``reached`` the
         caps the ledger measured on ``db`` refuses now (``owner_roots.reached_caps``), ``day`` the settlement day's
-        window and ``lifted`` the caps the owner continued past for that day (#1849).
+        window, ``lifted`` the caps the owner continued past for that day (#1849), and ``loss_unknown`` whether any
+        configured cap lacks a measurement for any source.
         """
         from . import owner_roots
         line_id=root['line_id']
@@ -242,8 +243,8 @@ class PaymentAuthority:
         windows=[owner_roots.CUMULATIVE_WINDOW,*([day] if day else [])]
         held=list(dict.fromkeys([*owner_roots.tripped_codes(db,root['id'],windows),
                                  *self._pending_latches(db,root['id'],windows)]))
-        reached=owner_roots.reached_caps(root,losses)
-        return held,reached,day,owner_roots.continued(db,root['id'],day)
+        reached,loss_unknown=owner_roots.loss_cap_state(root,losses)
+        return held,reached,day,owner_roots.continued(db,root['id'],day),loss_unknown
 
     def _caps_refusal(self, root, row, db, *, protective=False):
         """#1832, #1849: why capped delegation ``root``'s loss caps refuse a new state-changing action now, or None.
@@ -255,7 +256,7 @@ class PaymentAuthority:
         past for today (``continue_caps``) does not refuse today; it is neither re-latched nor told again.
         """
         from . import owner_roots
-        held,reached,day,lifted=self._cap_state(root,db)
+        held,reached,day,lifted,loss_unknown=self._cap_state(root,db)
         holding=[code for code in held if code not in lifted]
         refusing=[item for item in reached if item[0] not in lifted]
         # Every reached cap is latched, even while another one already holds: a cumulative breach must not
@@ -267,10 +268,9 @@ class PaymentAuthority:
             self._note_cap_trip(db,{'root':root['id'],'line':root['line_id'],'code':code,'window':win,
                                     'loss':str(loss) if loss is not None else None,'limit':limit,
                                     'row':(row['id'] if row is not None else None)})
-        if protective and (holding or refusing):
+        if protective:
             # The matched delegation's reached caps still latch. An unmeasurable loss stays fail-closed.
-            return next((code for code in [*holding, *(item[0] for item in refusing)]
-                         if code == owner_roots.LOSS_UNKNOWN), None)
+            return owner_roots.LOSS_UNKNOWN if loss_unknown else None
         return (holding[0] if holding else None) or (refusing[0][0] if refusing else None)
 
     def cap_hold(self, db, *, line_id=None):
@@ -287,7 +287,7 @@ class PaymentAuthority:
         keys={owner_roots.LOSS_CAP_DAY:'day_loss_limit',owner_roots.LOSS_CAP_CUMULATIVE:'cumulative_loss_limit'}
         for delegation in owner_roots.standing(db,now):
             if not owner_roots.capped(delegation) or (line_id is not None and delegation['line_id']!=line_id):continue
-            held,reached,window,lifted=self._cap_state(delegation,db)
+            held,reached,window,lifted,_loss_unknown=self._cap_state(delegation,db)
             day=day or window
             found=[(code,delegation.get(keys.get(code))) for code in held]+[(code,limit) for code,_loss,limit in reached]
             for code,limit in found:
@@ -320,7 +320,7 @@ class PaymentAuthority:
                 pending=list(service.__dict__.get('_cap_trips_pending') or ())
             for delegation in owner_roots.capped_delegations(db,now):
                 if not any(root_id==delegation['id'] for root_id,_code in asked):continue
-                held,reached,day,lifted=self._cap_state(delegation,db)
+                held,reached,day,lifted,_loss_unknown=self._cap_state(delegation,db)
                 if day is None or day=='day:unknown':continue
                 if notice_at is not None and notice_at<float(day.split(':',1)[1]):continue
                 if notice_window is not None and notice_window.startswith('day:') and notice_window!=day:continue
