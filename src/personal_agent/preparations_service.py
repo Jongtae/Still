@@ -142,6 +142,11 @@ class PreparationsService:
         return TermsService(self)
 
     @property
+    def protective_orders(self):
+        from .protective_orders import ProtectiveOrders
+        return ProtectiveOrders(self.service)
+
+    @property
     def ledger_service(self):
         """#1831: an entrusted line's ledger (daily settlement from Still's own reads, progress, losses)."""
         from .line_ledger_service import LedgerService
@@ -3345,6 +3350,8 @@ class PreparationsService:
             if end_line:
                 before,after=service.lines.write(line_id,work_id,None,'stopped',
                                                  lambda brief:{**brief,'state':el.STATE_STOPPED},db=db)
+                from .protective_orders import end_line as end_protective_orders
+                end_protective_orders(db, line_id, service.preparations.clock())
             else:
                 before=after=service.lines.current(line_id,db)
                 if after is None:raise el.LineRefusal('line_not_found')
@@ -3984,6 +3991,9 @@ class PreparationsService:
                 # #1838: terms are drafted by the owner's AI or the line's own run, confirmed only by the owner.
                 if action in ('draft_terms','confirm_terms','continue_terms'):
                     return self.terms_service.handle(job,action,args)
+                from .protective_orders import ACTIONS as protective_actions
+                if action in protective_actions:
+                    return self.protective_orders.handle(job, action, args)
                 if action not in ('open','revise','undo','stop','restart'):raise el.LineRefusal('line_invalid_action')
                 if service.owner_typed_work(job):return getattr(self,'_line_'+action)(job,args)
                 # #968: a scheduled run writes only its own line: as the owner's steer asks, or its open matters.
@@ -4658,6 +4668,7 @@ class PreparationsService:
         kind=notification['kind']
         fingerprint=str(notification.get('fingerprint') or '')
         if kind.startswith(el.NOTICE_TERMS):return self.terms_service.notice_text(notification)
+        if kind.startswith(el.NOTICE_PROTECTIVE):return self.protective_orders.notice_text(notification)
         if kind.startswith(el.NOTICE_ENTRUSTED):
             parts=fingerprint.split(':',2)
             if len(parts)!=3 or not parts[1].isdigit():return None

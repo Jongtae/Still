@@ -522,8 +522,9 @@ NOTICE_WORK_STOPPED = 'line_work_stopped:'
 NOTICE_ENTRUSTED = 'line_entrusted:'
 #: #1838: a terms version waiting for the owner's confirmation; its button is bound to the version and digest.
 NOTICE_TERMS = 'line_terms:'
+NOTICE_PROTECTIVE = 'line_protective:'
 NOTICE_KINDS = (NOTICE_OPENED, NOTICE_RULE, NOTICE_STOPPED, NOTICE_PLAN, NOTICE_WORK_STOPPED, NOTICE_ENTRUSTED,
-                NOTICE_TERMS)
+                NOTICE_TERMS, NOTICE_PROTECTIVE)
 #: The Evidence row recording which brief version a Work read.
 READ_EVENT = 'entrusted_line_read'
 OUTCOME_DELIVERED, OUTCOME_KEPT, OUTCOME_FAILED, OUTCOME_OPEN = 'delivered', 'kept', 'failed', 'open'

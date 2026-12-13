@@ -5582,14 +5582,15 @@ class AgentService:
             raise ValueError(msg('owner_roots.refused',code=exc.code)) from None
         return self.standing_delegations()
 
-    def _payment_root(self, job, binding, refusal, *, capability=None, amount=None, db=None):
-        return self.payment_authority._payment_root(job, binding, refusal, capability=capability, amount=amount, db=db)
+    def _payment_root(self, job, binding, refusal, *, capability=None, amount=None, db=None, cap_exception=None):
+        return self.payment_authority._payment_root(job, binding, refusal, capability=capability, amount=amount, db=db,
+                                                    cap_exception=cap_exception)
 
     def _authorize_payment_autonomy(self, job, binding, description, *, ticket=None, dispatch=False, db=None,
-                                    status_notice=True, capability=None, amount=None, also=()):
+                                    status_notice=True, capability=None, amount=None, also=(), cap_exception=None):
         return self.payment_authority._authorize_payment_autonomy(
             job, binding, description, ticket=ticket, dispatch=dispatch, db=db, status_notice=status_notice,
-            capability=capability, amount=amount, also=also)
+            capability=capability, amount=amount, also=also, cap_exception=cap_exception)
 
     #: #782: config key of a Work's one payment-mode status notice: its transcript row and the
     #: surface message showing it (``deliver_status_notice``).
@@ -5660,7 +5661,7 @@ class AgentService:
                     if code:return None
                 authorization=service._authorize_payment_autonomy(job,binding,description,capability=capability,
                                                                   amount=amount,also=also,**kwargs)
-                if binding is not None and not authorization and not kwargs.get('dispatch'):
+                if binding is not None and not authorization and not kwargs.get('dispatch') and not kwargs.get('cap_exception'):
                     refusal=service.scheduled_payment_refusal(job,binding,capability=capability,amount=amount)
                     if refusal:raise not_run(ToolError(refusal,'unattended_run'))
                 return authorization
@@ -5672,12 +5673,14 @@ class AgentService:
             def flush_cap_trips(self):return service.payment_authority.flush_cap_trips()  # #1832
             # #1849 review: the cap named on an exact-approval card.
             def cap_text(self,capability):return service.payment_authority.cap_hold_text(job,capability)
-            def account_cap_refusal(self,capability,db,request=None):
+            def account_cap_refusal(self,capability,db,request=None,*,cap_exception=None):
                 # #1849 (D11): a reached loss cap on the account pauses every state change sent through it.  The
                 # acting run's row is resolved there, so its channel is told with the Continue button.
                 authority=service.payment_authority
-                code=authority.account_caps_refusal(job,capability,db)
+                code=authority.account_caps_refusal(job, capability, db, cap_exception=cap_exception)
                 return authority.refusal_text(code) if code else None
+            def api_protective_order(self, db, identity, amount):
+                return service.preparations_service.protective_orders.for_dispatch(job, db, *identity, amount)
             def payment_autonomy_release(self,authorization):return service._release_payment_autonomy(job,authorization)
             def api_effect_current(self):return not service.work_stopped(job['id'])
             # #709: a login page during this Work asks the owner in-flow.

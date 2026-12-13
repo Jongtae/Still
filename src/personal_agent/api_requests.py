@@ -1313,6 +1313,14 @@ class ApiRequests:
             self._local.pins = {}
         return self._local.pins
 
+    @property
+    def _payment_ticket(self):
+        return getattr(self._local, 'payment_ticket', None)
+
+    @_payment_ticket.setter
+    def _payment_ticket(self, ticket):
+        self._local.payment_ticket = ticket
+
     def slots(self):
         """Owner-registered slots, plus Still-held connections; an owner slot of the same name wins."""
         try:
@@ -1350,7 +1358,8 @@ class ApiRequests:
                            'api_host_not_allowed')
         return parts, named
 
-    def _approve(self, slot, method, url, body, effect, named, path, binding, note='', compensates=None, check_request=None):
+    def _approve(self, slot, method, url, body, effect, named, path, binding, note='', compensates=None,
+                 check_request=None, protective=None):
         """Consume the owner's approval of exactly this call, or request it and refuse."""
         from .browser_session import binding_digest, action_input_safe
         if not action_input_safe(self.store, {'connection': slot['name'], 'url': url, 'body': body or ''}):
@@ -1373,7 +1382,12 @@ class ApiRequests:
                            'api_approval_unrepresentable')
         mode = getattr(approvals, 'payment_autonomy', None)
         scope = {'capability': slot['name'], 'amount': order_amount([slot], method, named, path, body, query)}
+        if protective:
+            scope['cap_exception'] = (protective['account'], protective['delegation'])
         ticket = mode(binding, label, **scope) if callable(mode) else None
+        if protective and not ticket:
+            from .messages import msg
+            raise ApiError(msg('lines.refused_protective_payment'), 'payment_autonomy_changed', ran=False)
         self._payment_ticket = (binding, label, ticket, scope) if ticket else None
         exact = not ticket and approvals is not None and approvals.consume(binding)
         if ticket or exact:
@@ -1468,12 +1482,12 @@ class ApiRequests:
             return False
         return True
 
-    def _effect_root(self, db, binding, slot, amount):
+    def _effect_root(self, db, binding, slot, amount, **kwargs):
         """#1793: the authority this call acts under (``effect_root`` of the owner's surface), or None."""
         hook = getattr(self.approvals, 'effect_root', None)
         if binding is None or not callable(hook):
             return None
-        return hook(binding, capability=slot['name'], amount=amount, db=db)
+        return hook(binding, capability=slot['name'], amount=amount, db=db, **kwargs)
 
     def _compensation_check(self, db, compensation, acting, slot):
         """#1793: refuse a linked compensation the design does not allow; else ``(link, original's root)``.
@@ -1545,7 +1559,7 @@ class ApiRequests:
 
     def _guard_and_reserve(self, slot, identity, replay_keys, *, method=None, effect=None, destination=None,
                            request_ref=None, approved_next=False, check_request=None, binding=None, amount=None,
-                           compensation=None):
+                           compensation=None, protective_request=None):
         """Recheck current authority and atomically reserve an exact dispatch.
 
         The preflight (no method) also refuses replay before requesting payment
@@ -1555,7 +1569,6 @@ class ApiRequests:
         from .agent_runtime import (EFFECT_REHEARSAL, EFFECT_ROUTE_TEXT, TARGET_API, current_effect_call_ref,
                                     effect_mutation_refusal, effect_target, external_effect_events, line_rehearsal, not_run)
         from .messages import msg
-        from .api_credentials import fingerprint
         with self.store.db() as db:
             db.execute('BEGIN IMMEDIATE')
             effect_evidence = getattr(self.approvals, 'api_effect_evidence', None)
@@ -1565,10 +1578,7 @@ class ApiRequests:
             else:
                 evidence = {}
                 receipt_id = self._current_effect_run(db)[-1]['id']
-            current = self.slots().get(slot['name'])
-            if current is None or fingerprint(slot['name'], current) != fingerprint(slot['name'], slot):
-                raise ApiError('API 연결이 바뀌어 요청을 보내지 않았습니다.', 'needs_setup',
-                               requires=f"api-slot:{slot['name']}", ran=False)
+            self._require_current_slot(slot)
             target = effect_target(TARGET_API, slot['name'], slot.get('hosts') or ())
             dispatches = external_effect_events(self.store, self.work_id, db=db)
             refusal = effect_mutation_refusal(db, self.store, self.work_id, target,
@@ -1593,30 +1603,35 @@ class ApiRequests:
             # preflight) is the owner's own act and passes; an autonomy ticket never sets it.  An attended Work's
             # preflight leaves the cap to the approval gate after it, which asks the owner for exactly this request;
             # the dispatch is judged again either way.
+            protective = None
+            cap_scope = {}
+            if protective_request is not None:
+                protective = self._protective_order(db, slot, protective_request, amount)
+                cap_scope['cap_exception'] = (protective['account'], protective['delegation'])
             account_caps = getattr(self.approvals, 'account_cap_refusal', None)
             unattended = getattr(self.approvals, 'unattended', None)
             asks = method is None and callable(unattended) and not unattended()
             if callable(account_caps) and not approved_next and not asks:
-                reason = account_caps(cap_account_of(slot, check_request), db, request=check_request)
+                reason = account_caps(cap_account_of(slot, check_request), db, request=check_request, **cap_scope)
                 if reason:
                     raise ApiError(reason, 'payment_autonomy_changed', ran=False)
-            acting = self._effect_root(db, binding, slot, amount)
+            acting = self._effect_root(db, binding, slot, amount, **cap_scope)
             link = self._compensation_check(db, compensation, acting, slot) if compensation is not None else None
             if method is None:
-                return None
+                return protective
             # #208 review: asked in the reservation's own transaction, so work mode switched on
             # before it reserves nothing (the switch's write waits for this transaction).
             try:
                 refuse_in_work_mode(self.store, f'https://{destination}' if destination else None)
             except ApiError as exc:
                 raise not_run(exc)
-            authorization = getattr(self, '_payment_ticket', None)
+            authorization = self._payment_ticket
             receipt = None
             if authorization:
                 ticket_binding, label, ticket, scope = authorization
                 try:
-                    receipt = self.approvals.payment_autonomy(ticket_binding, label, ticket=ticket, dispatch=True,
-                                                              db=db, **scope)
+                    receipt = self.approvals.payment_autonomy(ticket_binding, label, ticket=ticket,
+                                                              dispatch=not protective, db=db, **scope)
                 except ValueError as exc:
                     raise ApiError(str(exc), 'payment_autonomy_changed', ran=False) from None
             # #1793: every claim records the authority it was sent under (design §1): the payment gate's root,
@@ -1635,11 +1650,50 @@ class ApiRequests:
                       'work_id': self.work_id,
                       'call_ref': current_effect_call_ref(), 'request_ref': request_ref,
                       'root': root, 'amount': amount if checkable_amount(amount) else None}}
+            if protective:
+                detail['evidence']['protective_order'] = protective['id']
             if compensation is not None:
                 detail['evidence'].update(compensates=compensation['receipt'], compensation_of_root=link[1],
                                           link=link[0], reason_ref=compensation['reason_ref'])
             return db.execute('INSERT INTO tool_events(job_id,tool,status,detail,created) VALUES (?,?,?,?,?)',
                               (receipt_id, 'api_dispatch', 'dispatching', json.dumps(detail), self.clock())).lastrowid
+
+    def _require_current_slot(self, slot):
+        from .api_credentials import fingerprint
+        name = slot['name']
+        current = self.slots().get(name)
+        if current is None or fingerprint(name, current) != fingerprint(name, slot):
+            raise ApiError('API 연결이 바뀌어 요청을 보내지 않았습니다.', 'needs_setup',
+                           requires=f'api-slot:{name}', ran=False)
+
+    def _protective_order(self, db, slot, request, amount):
+        from .api_credentials import fingerprint
+        from .messages import msg
+        validate = getattr(self.approvals, 'api_protective_order', None)
+        if not callable(validate):
+            raise ApiError(msg('lines.refused_protective_unavailable'), 'protective_unavailable', ran=False)
+        order_id, exact = request
+        return validate(db, (order_id, slot['name'], fingerprint(slot['name'], slot), exact), amount)
+
+    def _claim_protective_order(self, slot, request, amount, claim):
+        """Commit the single-use claim at the last dispatch check, with current owner authority."""
+        from .protective_orders import consume
+        try:
+            with self.store.db() as db:
+                db.execute('BEGIN IMMEDIATE')
+                self._current_effect_run(db)
+                self._require_current_slot(slot)
+                order = self._protective_order(db, slot, request, amount)
+                binding, label, ticket, scope = self._payment_ticket
+                receipt = self.approvals.payment_autonomy(binding, label, ticket=ticket, dispatch=True, db=db, **scope)
+                consume(db, order, claim)
+                return receipt
+        except ApiError:
+            self.approvals.flush_cap_trips()
+            raise
+        except ValueError as exc:
+            self.approvals.flush_cap_trips()
+            raise ApiError(str(exc), 'payment_autonomy_changed', ran=False) from None
 
     def _release_effect(self, claim):
         """Remove a reservation whose request was never handed to the transport (#208 review).
@@ -2039,7 +2093,8 @@ class ApiRequests:
         if slot.get('read_only') and method not in READ_METHODS:
             # CONN-API: a read grant never authorizes a mutation.
             raise self._write_refusal(slot, method, slot.get('write_requires'), slot.get('write_connect_url'))
-        url = str(args.get('url') or '').strip()
+        raw_url = str(args.get('url') or '')
+        url = raw_url.strip()
         try:
             parts, named = self._target(slot, url)
         except ApiError:
@@ -2081,7 +2136,16 @@ class ApiRequests:
         effect = 'read' if slot.get('read_only') else effective_effect(method, args.get('effect'))
         if slot.get('money') is True and effect in STATE_CHANGING_EFFECTS:
             effect = 'payment'
-        body = args.get('body') or None
+        protective_request = None
+        if 'protective_order' in args:
+            from .messages import msg
+            from .protective_orders import request_digest
+            # Compare before urllib can normalize the authority or the target. A caller cannot supply extra
+            # HTTP headers, and a connection's credential header is pinned by its registration fingerprint.
+            if (args.get('method') != method or raw_url != url or effect != 'payment'
+                    or 'headers' in args or not isinstance(args.get('body', ''), str)):
+                raise ApiError(msg('lines.refused_protective_unavailable'), 'protective_unavailable', ran=False)
+            protective_request = (args['protective_order'], request_digest(method, url, body or ''))
         if body is not None and (method in READ_METHODS or len(body.encode()) > MAX_BODY_BYTES):
             raise ApiError('본문은 GET/HEAD가 아닌 요청에만, 64KB 이하로 보낼 수 있습니다.', 'api_argument_invalid')
         checks = _json_list(args.get('checks'), 'checks')
@@ -2101,7 +2165,7 @@ class ApiRequests:
                     or not receipt.isdecimal() or len(receipt) > 18 or not ref_field):
                 raise ApiError('Use a status GET with a receipt number and a response reference field.', 'api_argument_invalid')
             parse_path(ref_field)
-        identity = binding = None
+        identity = binding = protective = None
         exact_payment = False
         compensation = compensation_args(args, effect)
         if compensation is not None and compensation['reason_ref']:
@@ -2123,19 +2187,20 @@ class ApiRequests:
             binding = step_binding(self.work_id, 'api_request', url, f"{slot['name']}|{method}|{url}",
                                    argument=body or '', state=state)
             identity, replay_keys = self._effect_identities(slot, method, url, body)
-            self._effect_guard(slot, identity, replay_keys, approved_next=self._exact_step_ready(binding, effect),
-                               binding=binding, amount=amount, compensation=compensation)
+            protective = self._effect_guard(
+                slot, identity, replay_keys, approved_next=self._exact_step_ready(binding, effect),
+                binding=binding, amount=amount, compensation=compensation, protective_request=protective_request)
         from .code_run import approval_note_text
         note = approval_note_text(args.get('approval_note'))
         if effect == 'payment':
             idempotency, exact_payment = self._approve(slot, method, url, body, effect, named, path, binding, note,
-                                                       compensates=(compensation or {}).get('receipt'))
+                                                       compensates=(compensation or {}).get('receipt'), protective=protective)
         else:
             idempotency = identity[:32] if identity else None
         if identity and idempotency:
             idempotency = self._attempt_key(idempotency, replay_keys)
         write_ticket=None
-        claim = None
+        claim = protective_receipt = None
         finish = None
         if slot.get('credential_ref') and getter is None:
             from .api_credentials import ApiCredentials
@@ -2202,12 +2267,13 @@ class ApiRequests:
                     claim = self._effect_guard(slot, identity, replay_keys, method=method, effect=effect,
                                                destination=named, request_ref=idempotency, approved_next=(
                                                    exact_payment or bool(write_ticket and write_ticket.get('authorized_by') == 'owner-step')),
-                                               binding=binding, amount=amount, compensation=compensation)
+                                               binding=binding, amount=amount, compensation=compensation,
+                                               protective_request=protective_request)
                     self._local.dispatch_event = claim
                 except Exception:
                     if write_ticket:self.approvals.self_set_write_release(write_ticket)
                     raise
-                if getattr(self, '_payment_ticket', None):
+                if self._payment_ticket and protective_request is None:
                     self.approvals.payment_autonomy_notice(self._payment_ticket[2])
             attempts += 1
             # #208 review: work mode switched on during this call (a retry, or after the token
@@ -2228,7 +2294,7 @@ class ApiRequests:
                     # again. The reservation can wait behind a competing SQLite writer.
                     reservations = reserve_outbound(self.store, self.work_id, url)
                     refuse_in_work_mode(self.store, url)
-                if getattr(self, '_payment_ticket', None):
+                if self._payment_ticket and protective_request is None:
                     binding, label, ticket, scope = self._payment_ticket
                     try:
                         self.approvals.payment_autonomy(binding, label, ticket=ticket, **scope)
@@ -2237,14 +2303,12 @@ class ApiRequests:
                 if write_ticket:
                     try:self.approvals.self_set_write_check(write_ticket)
                     except ValueError as exc:raise ApiError(str(exc), 'allowance_changed') from None
-                if identity:
-                    from .api_credentials import fingerprint
+                if protective_request is not None:
+                    protective_receipt = self._claim_protective_order(slot, protective_request, amount, claim)
+                elif identity:
                     with self.store.db() as db:
                         self._current_effect_run(db)
-                    current = self.slots().get(slot['name'])
-                    if current is None or fingerprint(slot['name'], current) != fingerprint(slot['name'], slot):
-                        raise ApiError('API 연결이 바뀌어 요청을 보내지 않았습니다.', 'needs_setup',
-                                       requires=f"api-slot:{slot['name']}", ran=False)
+                    self._require_current_slot(slot)
             except Exception:
                 try:
                     cancel_outbound(self.store, reservations)
@@ -2287,6 +2351,9 @@ class ApiRequests:
                 # Even an interruption before observation ends this attempt;
                 # a surviving worker thread must not keep its registry entry live.
                 _release_live_reservations(self.store, reservations)
+                if protective_receipt is not None:
+                    self.approvals.flush_cap_trips()
+                    self.approvals.payment_autonomy_notice(protective_receipt)
             break
         response_refused = status in REFUSED_STATUSES or bool(write_ticket) and 400 <= status < 500
         if identity and response_refused:

@@ -329,8 +329,9 @@ def migrate(db):
     db.execute('CREATE INDEX IF NOT EXISTS preparations_check_due ON preparations(state, check_next_at) '
                'WHERE check_spec IS NOT NULL')
     db.execute('CREATE INDEX IF NOT EXISTS preparations_line ON preparations(line_id)')
-    from . import owner_roots, procedures
+    from . import owner_roots, procedures, protective_orders
     db.executescript(owner_roots.TABLE_SQL)
+    db.executescript(protective_orders.TABLE_SQL)
     # #1616: a commitment's brief versions are saved in the revision's transaction, so the store has the table.
     db.executescript(procedures.DDL)
     owner_roots.migrate(db)
