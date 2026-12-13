@@ -116,7 +116,7 @@ def main(argv=None):
     parser.add_argument('--worker', choices=('codex', 'claude-code'), default='codex')
     parser.add_argument('--worker-model', help='exact configured worker model (required for live)')
     parser.add_argument('--worker-effort', default='')
-    parser.add_argument('--out', type=Path, help='write summary JSON with diagnostics for the simulated entrustment turn')
+    parser.add_argument('--out', type=Path, help='write summary JSON with simulated entrustment and wake diagnostics')
     args = parser.parse_args(argv)
     if args.entrust_by_conversation and not args.live:
         parser.error('--entrust-by-conversation needs --live')

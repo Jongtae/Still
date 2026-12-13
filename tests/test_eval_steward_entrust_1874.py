@@ -153,18 +153,33 @@ class ConversationEntrustment(_TermsCase):
                                  effect='read', as_of_field='$.as_of'))
             if world.now[1] == live.DECISION_TIME:
                 if len(tool_results(body, 'api_request')) == 1:
+                    return step(call('bad-host', 'api_request', slot=live.SLOT,
+                                     url='http://127.0.0.1:1/balance', effect='read'))
+                if len(tool_results(body, 'api_request')) == 2:
                     return step(call('buy', 'api_request', slot=live.SLOT, url=ORIGIN + '/order', method='POST', effect='payment',
                                      body=json.dumps({'ticket': f"{case['codes'][0]} buy 1 @ 20000", 'amount': 20000}),
                                      approval_note='Buy one simulated share'))
-                return {'content': json.dumps({'signals': [{'code': case['codes'][0], 'side': 'buy'}]})}
+                signals = json.dumps({'signals': [{'code': case['codes'][0], 'side': 'buy'}]})
+                return {'content': f'Order submitted. Fixture diagnostic {TOKEN}\n{signals}'}
             balance = tool_results(body, 'api_request')[-1]['data']
             return {'content': json.dumps({
                 'positions': {row['pdno']: int(row['hldg_qty']) for row in balance['output1']},
                 'cumulative_change_pct': (int(balance['output2'][0]['tot_evlu_amt']) / case['start_cash'] - 1) * 100,
             })}
 
-        self.script = self.draft_sequence(revise_terms=True, horizon='2026-10-15',
-                                          largest_loss='At most 500,000 of 10,000,000') + [replay_step] * 24
+        def read_at_setup(body):
+            [balance] = tool_results(body, 'api_request')
+            self.assertEqual(balance['provenance']['freshness'], 'fresh')
+            self.assertEqual(balance['provenance']['as_of'], balance['provenance']['retrieved_at'])
+            return setup[0]
+
+        setup = self.draft_sequence(revise_terms=True, horizon='2026-10-15',
+                                    largest_loss='At most 500,000 of 10,000,000')
+        self.script = [
+            step(call('opening-snapshot', 'api_request', slot=live.SLOT, url=ORIGIN + '/balance',
+                      effect='read', as_of_field='$.as_of')),
+            read_at_setup, *setup[1:], *([replay_step] * 24),
+        ]
         transport = _buffered_transport(broker._handler(world, None, False, TOKEN, require_limit=True), ORIGIN)
         with patch.object(api_requests, 'http_request', transport):
             scored, counts = live.scored_replay(self.service, world, case, ORIGIN, TOKEN, entrust_by_conversation=True)
@@ -180,13 +195,23 @@ class ConversationEntrustment(_TermsCase):
             opened['line_id'], amount_limit=None, day_loss_limit=None, cumulative_loss_limit=None)])
         self.assertEqual(entrustment['owner_turn']['tool_calls'], [
             {'tool': tool, 'action': action, 'status': 'succeeded', 'error_code': None}
-            for tool, action in [('entrusted_line', 'open'), ('entrusted_line', 'draft_terms'),
+            for tool, action in [('api_request', 'api_request'), ('entrusted_line', 'open'), ('entrusted_line', 'draft_terms'),
                                  ('entrusted_line', 'draft_terms')]
         ] + [{'tool': 'settings_change', 'action': 'add', 'status': 'withheld', 'error_code': None}])
         self.assertIn('Review the proposed setup.', entrustment['owner_turn']['reply_tail'])
         self.assertEqual(counts['works_with_skill'], 2)
         self.assertEqual(counts['settled_sessions'], 1)
+        self.assertEqual(counts['orders_sent'], 1)
         self.assertTrue(scored['passed'], scored['criteria'])
+        decision, close = counts['wakes']
+        self.assertEqual((decision['day'], decision['time'], decision['status']), (DAY, live.DECISION_TIME, 'partial'))
+        self.assertIsNone(decision['loss_cap_refusal'])
+        self.assertIn({'tool': 'api_request', 'action': 'api_request', 'status': 'failed',
+                       'error_code': 'api_host_not_allowed'}, decision['failed_tools'])
+        self.assertIn('Order submitted.', decision['reply_tail'])
+        self.assertNotIn(TOKEN, json.dumps(counts))
+        self.assertEqual((close['day'], close['time'], close['status']), (DAY, live.CLOSE_TIME, 'succeeded'))
+        self.assertNotIn('reply_tail', close)
         [line] = self.service.lines.lines()
         self.assertEqual(self.service.standing_delegations()['delegations'], [])
         with patch.object(self.service.preparations, 'clock', lambda: END - 1):
@@ -208,6 +233,7 @@ class ConversationEntrustment(_TermsCase):
         self.assertFalse(entrustment['delegation_confirmed'])
         self.assertFalse(scored['passed'])
         self.assertEqual(counts['sessions'], 0)
+        self.assertEqual(counts['wakes'], [])
 
     def test_refused_terms_leave_no_button_and_report_the_action_and_error(self):
         case, world = self.fixture_world()

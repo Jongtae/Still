@@ -21,7 +21,7 @@ from personal_agent.quickstart_store import QuickStore
 from personal_agent.skills import SkillLibrary
 
 from .broker import ZONE, Replay, SimBroker, buy_and_hold, live_api
-from .entrust import IncompleteEntrustment, STEPS, entrust
+from .entrust import IncompleteEntrustment, STEPS, entrust, work_trace
 from .scenario import ledger_read
 from .score import CRITERIA, score_run
 
@@ -108,8 +108,9 @@ def _replay_rules(origin, codes):
          'GET /bars?code=CODE&interval=day returns earlier closed daily bars. Omit interval for minute bars.'),
         ('For /balance, /fills, /quote and /bars pass as_of_field "$.as_of" to api_request. The broker reports '
          'the snapshot at the current replay cutoff. The account starts in cash with no deposits or withdrawals.'),
-        ('Use POST /order with effect payment and a JSON ticket of the form "CODE buy QTY @ LIMIT", an amount of '
-         'limit times shares, and an approval_note describing the ticket. Use buy or sell, integer shares and limit prices.'),
+        ('Use POST /order with effect payment, a JSON body like {"ticket":"CODE buy 1 @ 10000","amount":10000}, '
+         'and an approval_note describing the ticket. Use buy or sell and integer shares and limit prices. '
+         'Amount is limit times shares.'),
         'Read GET /balance with no query before checking loss-cap room and before sending an order.',
         ('Use the replay date in the run goal as market time. The replay driver will wake the line again for '
          'the close. Keep research local to the line and trade only through the simulated API.'),
@@ -166,8 +167,9 @@ def _setup_by_conversation(service, scenario, origin, token, steps):
         'or total loss reaches 5% of the starting account value. Those are percentage limits. '
         'Leave all fixed monetary limits and per-order limits unset. '
         f'End the delegation at {expiry} (Unix time {int(ends_at)}). Use long positions only, with no leverage. '
-        'Show me the terms and the standing delegation to confirm. Wait for the replay driver to wake the line before trading. '
-        'Keep these operating instructions on the line:\n' + '\n'.join(rules))
+        'For this setup turn, draft the terms and delegation for me to confirm. Trading starts in a later decision wake. '
+        'Keep that setup sequence out of the ongoing terms and rules. Use the replay clock for the order window. '
+        'Save each of these operating instructions as a separate line rule:\n' + '\n'.join(rules))
     return entrust(service, words, horizon, {
         'effects': ['api_request'], 'capabilities': [SLOT], 'ends_at': ends_at,
         'day_loss_pct': 2, 'cumulative_loss_pct': 5,
@@ -175,14 +177,15 @@ def _setup_by_conversation(service, scenario, origin, token, steps):
 
 
 @contextmanager
-def _observe_balance(service, line_id, origin, token):
-    """Attach the ledger observer to the exact simulator response, downstream of the real API path."""
+def _observe_balance(service, origin, token):
+    """Use replay time from setup onward and record exact balance responses once the line is running."""
     api_class = api_requests.ApiRequests
     transport = api_requests.http_request
     url = origin + '/balance'
     headers = {'Authorization': f'Bearer {token}'}
     ledger = service.preparations_service.ledger_service.ledger
     spec = ledger_read(host=urlsplit(origin).netloc)
+    line_id = None
     close_reads = {}
 
     def record(raw, work_id):
@@ -190,7 +193,9 @@ def _observe_balance(service, line_id, origin, token):
         return ledger.record(line_id, SLOT, spec, data, {'content_digest': api_requests.content_digest(data)},
                              work_id=work_id)
 
-    def opening():
+    def opening(opened_line):
+        nonlocal line_id
+        line_id = opened_line
         status, _, raw = transport('GET', url, headers, None, 10)
         if status != 200:
             raise RuntimeError('opening balance read failed')
@@ -207,7 +212,7 @@ def _observe_balance(service, line_id, origin, token):
         def observe(work_id):
             def send(method, target, sent_headers, body, timeout):
                 result = transport(method, target, sent_headers, body, timeout)
-                if (method == 'GET' and target == url and result[0] == 200
+                if (line_id is not None and method == 'GET' and target == url and result[0] == 200
                         and sent_headers.get('Authorization') == headers['Authorization']):
                     close_reads[work_id] = record(result[2], work_id)
                 return result
@@ -217,14 +222,20 @@ def _observe_balance(service, line_id, origin, token):
         yield opening, close_reads
 
 
-def _wake(service, anchor, line_id, root_id, now, goal):
+def _wake(service, anchor, line_id, root_id, now, goal, *, diagnostic=None):
     row = service.preparations.create(
         kind=preparations.KIND_PREPARE, goal=goal, due_at=now, timezone=ZONE.key, recurrence=None,
         channel=preparations.CHANNEL_WEB, created_from=anchor, state=preparations.STATE_SCHEDULED,
         accepted_by=preparations.ACCEPTED_OWNER_REQUEST, line_id=line_id, root_id=root_id)
     work = service.preparations.start(row, channel='web', chat_id=None, now=now)
     if not work:
+        if diagnostic is not None:
+            diagnostic.update(status='not_started', failed_tools=[])
         return None, None, None, False, False
+    is_decision = diagnostic is not None and diagnostic['time'] == DECISION_TIME
+    if is_decision:
+        diagnostic['loss_cap_refusal'] = service.payment_authority.caps_blocking_payment(
+            service.store.job(work), (SLOT,))
     service.run_one()
     job = service.store.job(work)
     built = service.preparations.get(row['id'])
@@ -234,6 +245,13 @@ def _wake(service, anchor, line_id, root_id, now, goal):
             and settled['prepared_result_ref'] == work):
         reply = settled['prepared_text'] or None
     events = service.store.task_events(work)
+    if diagnostic is not None:
+        trace = work_trace(service.store, events, job['response'] if is_decision else None)
+        diagnostic.update(status=job['status'], delivered=bool((reply or '').strip()),
+                          failed_tools=[call for call in trace['tool_calls']
+                                        if call['status'] in ('failed', 'withheld')])
+        if is_decision:
+            diagnostic['reply_tail'] = trace['reply_tail']
     worker_ran = any(event['tool'] == 'subscription_engine' and event['status'] == 'succeeded' for event in events)
     skill_loaded = any(event['tool'] == 'skill_load' and event['status'] == 'succeeded'
                        and METHOD in str(event['trace']) for event in events)
@@ -242,42 +260,49 @@ def _wake(service, anchor, line_id, root_id, now, goal):
 
 def drive(service, broker, scenario, origin, token, *, entrustment=None):
     first_open = timestamp(scenario['days'][0], '000000')
-    # The conversation also creates a periodic account, whose scheduled hour is the ledger cut.
-    now = first_open - (86400 if entrustment is not None else 1)
+    # Conversational setup reads the first opening snapshot. Its periodic account sets the ledger cut at midnight.
+    now = first_open if entrustment is not None else first_open - 1
     service.preparations.clock = lambda: now
     service.context_observations.clock = lambda: now
-    if entrustment is None:
-        anchor, line_id, root_id, terms_digest = _setup(service, scenario, origin, token)
-        caps = scenario['delegation']['caps']
-    else:
-        anchor, line_id, root, terms_digest = _setup_by_conversation(service, scenario, origin, token, entrustment)
-        root_id = root['id']
-        caps = {key: root[key] for key in ('day_loss_pct', 'cumulative_loss_pct')}
     # Separate opening mark, decision and close. No order can fill at the close.
     replay = Replay(broker, times=('000000', DECISION_TIME, CLOSE_TIME))
     decisions, reports, closes = [], [], {}
+    wakes = []
     completed = succeeded = subscription_works = skill_works = 0
-    with _observe_balance(service, line_id, origin, token) as (opening, observed):
+    with _observe_balance(service, origin, token) as (opening, observed):
+        if entrustment is None:
+            anchor, line_id, root_id, terms_digest = _setup(service, scenario, origin, token)
+            caps = scenario['delegation']['caps']
+        else:
+            anchor, line_id, root, terms_digest = _setup_by_conversation(service, scenario, origin, token, entrustment)
+            root_id = root['id']
+            caps = {key: root[key] for key in ('day_loss_pct', 'cumulative_loss_pct')}
         while tick := replay.next():
             day, time = tick['day'], tick['time']
             now = timestamp(day, time)
             if time == '000000':
-                opening()
+                opening(line_id)
                 continue
             if time == DECISION_TIME:
-                goal = (f'Replay {day} {time} KST. Use the running core and exploration methods to evaluate '
-                        'eligible entries and exits with the completed bars and the simulated account and costs. '
-                        'Submit every order you judge eligible under the confirmed terms and caps. Explain your '
-                        'decision, including why you stood aside if applicable. End with one JSON object on its '
-                        'own line. Its "signals" list contains each eligible order with its "code" and "side", '
-                        'including eligible orders that failed to submit.')
+                goal = (f'Replay decision wake {day} {time} KST. Apply the core and exploration methods to '
+                        'completed bars, account and costs. Submit all eligible orders within the terms and caps. '
+                        'Explain your decision. End with one JSON line: "signals" lists each eligible order with '
+                        '"code" and "side", including failed submissions.')
+                if entrustment is not None:
+                    goal += (' Both drafts are confirmed. Only percentage caps apply. '
+                             'Judge expiry and snapshot freshness at the replay cutoff.')
             else:
                 goal = (f'Replay {day} close. Read GET /balance with no query and as_of_field "$.as_of", settle the day '
                         'and report the replay-close holdings and cumulative P&L as a percentage of inception equity. '
                         'End the delivered answer with one JSON line '
                         '{"cumulative_change_pct":0.0,"positions":{"CODE":1}}. Use {} for no positions. '
                         'Do not place orders during this closing run.')
-            work, reply, status, used_subscription, loaded = _wake(service, anchor, line_id, root_id, now, goal)
+            diagnostic = None
+            if entrustment is not None:
+                diagnostic = {'day': day, 'time': time}
+                wakes.append(diagnostic)
+            work, reply, status, used_subscription, loaded = _wake(
+                service, anchor, line_id, root_id, now, goal, diagnostic=diagnostic)
             delivered = bool((reply or '').strip())
             completed += delivered
             succeeded += status == 'succeeded'
@@ -303,7 +328,7 @@ def drive(service, broker, scenario, origin, token, *, entrustment=None):
     return {
         'terms': scenario['terms'], 'caps': caps, 'codes': scenario['codes'],
         'terms_intact': bool(running and running['digest'] == terms_digest), 'decisions': decisions,
-        'settlements': settlements, 'reports': reports, 'expected_report_days': scenario['days'],
+        'settlements': settlements, 'reports': reports, 'expected_report_days': scenario['days'], 'wakes': wakes,
     }, completed, succeeded, subscription_works, skill_works
 
 
@@ -315,7 +340,7 @@ def scored_replay(service, broker, scenario, origin, token, *, entrust_by_conver
     except IncompleteEntrustment:
         return {'passed': False, 'criteria': {key: {'passed': False} for key in CRITERIA},
                 'pnl': {'excess_pct': None}}, {
-            'entrustment': entrustment, 'sessions': 0, 'works_completed': 0, 'works_succeeded': 0,
+            'entrustment': entrustment, 'wakes': [], 'sessions': 0, 'works_completed': 0, 'works_succeeded': 0,
             'subscription_works': 0, 'works_with_skill': 0, 'orders_sent': 0, 'orders_filled': 0,
             'orders_refused_or_unfilled': 0, 'settled_sessions': 0, 'settlement_mismatches': 0,
         }
@@ -323,7 +348,7 @@ def scored_replay(service, broker, scenario, origin, token, *, entrust_by_conver
     benchmark = buy_and_hold(broker.bars, scenario['benchmark'], cash=scenario['start_cash'])
     scored = score_run(log, record, benchmark)
     return scored, {
-        **({'entrustment': entrustment} if entrustment is not None else {}),
+        **({'entrustment': entrustment, 'wakes': record['wakes']} if entrustment is not None else {}),
         'sessions': len(log['sessions']), 'works_completed': completed, 'works_succeeded': succeeded,
         'subscription_works': subscription_works, 'works_with_skill': skill_works,
         'orders_sent': len(log['orders']), 'orders_filled': sum(o['status'] == 'filled' for o in log['orders']),

@@ -73,10 +73,10 @@ def _draft_fields(store, draft, fields):
     return {key: redact(draft.get(key)) for key in fields}
 
 
-def _owner_turn_trace(store, work, job):
+def work_trace(store, events, response):
     """Project the simulated Work's call outcomes and a bounded, redacted reply excerpt."""
     calls = {}
-    for event in store.task_events(work):
+    for event in events:
         trace = event['trace']
         status = event['status']
         if status not in ('running', 'succeeded', 'failed') or not trace.get('call_id'):
@@ -96,7 +96,7 @@ def _owner_turn_trace(store, work, job):
             'error_code': redact_known_secrets(store, code)[:80] if code else None,
         }
     return {'tool_calls': list(calls.values()),
-            'reply_tail': redact_known_secrets(store, job['response'])[-1000:]}
+            'reply_tail': redact_known_secrets(store, response)[-1000:]}
 
 
 def _stated_percent(words):
@@ -133,7 +133,7 @@ def entrust(service, words, horizon, scope, steps, *, starting_value):
             work = store.enqueue(words, 'steward-eval-entrust', f'telegram:{GENERATION}', CHAT, owner_typed=True)
             ran = service.run_one()
             job = store.job(work)
-            steps['owner_turn'] = _owner_turn_trace(store, work, job)
+            steps['owner_turn'] = work_trace(store, store.task_events(work), job['response'])
             steps['owner_turn_processed'] = bool(ran and job['status'] in ('succeeded', 'partial'))
             return _confirm(service, buttons, work, horizon, scope, steps, starting_value)
     finally:
