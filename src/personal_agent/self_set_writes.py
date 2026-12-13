@@ -260,6 +260,9 @@ BROWSER_PRESSES = ('browser_click', 'browser_type', 'browser_submit')
 #: #1158: the largest proposed write state (as JSON) the owner-request judgment reads whole.
 PRESS_REQUESTED_VALUES_LIMIT = 2000
 
+#: #1862 review: the earlier owner turns (newest first, whole turns) the owner-request judgment reads.
+OWNER_HISTORY_CHARS = 4000
+
 
 def authorize(service, job, binding, connection, operation, target, names=(), *, effect=None, description=None, request=True, values=None,
               note='', require_note=False, link=False, form_method='', href='', caps_only=False):
@@ -391,6 +394,15 @@ def authorize(service, job, binding, connection, operation, target, names=(), *,
             earlier = service.store.owner_fact_words(job['id'])
             if earlier and earlier[0] == asked:
                 earlier = earlier[1:]
+            # #1862 review: earlier turns are kept whole, newest first, within an explicit budget; the
+            # current request and corrections are never cut (the judgment widens its bound for them).
+            kept, budget = [], OWNER_HISTORY_CHARS
+            for text in earlier:
+                if len(text) > budget:
+                    break
+                kept.append(text)
+                budget -= len(text)
+            earlier = kept
             if earlier:
                 asked = ('Earlier messages typed by the owner (oldest first):\n' + '\n'.join(reversed(earlier))
                          + '\n\nThe owner started this Work by saying:\n' + asked)

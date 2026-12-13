@@ -261,3 +261,34 @@ def test_worker_cannot_issue_its_own_approval(host):
     assert service._browser_request(job['id'])['state'] == 'requested'
     assert approvals.consume(binding) is False
     assert not hasattr(approvals, 'issue')
+
+
+def test_long_owner_history_is_bounded_and_the_judgment_context_fits(host):
+    """#1862 review: 16 long owner turns stay within the history budget, newest first, and the
+    owner-request judgment's context is not refused for size (the owner's words widen its bound)."""
+    from personal_agent.conversation_handoff import ConversationJudgments
+    from personal_agent.decision import OUTCOME_UNAVAILABLE, BinaryDecision, DecisionPolicy
+    from personal_agent.self_set_writes import OWNER_HISTORY_CHARS
+    store, service, _ = host
+    turns = [f'turn {index} ' + 'x' * 900 for index in range(16)]
+    for index, text in enumerate(turns):
+        store.enqueue(text, f'api-write-history-{index}', owner_typed=True, owner_words=True)
+    job = store.job(store.enqueue('Add that note.', 'api-write-long', owner_typed=True, owner_words=True))
+    store.mark_outside_content(job['id'], {'category': 'native-search', 'operation': 'search'})
+    save_slot(store, 'notes', ['notes.test'], 'fixture-secret-notes-123456789', money=False)
+    contexts = []
+
+    class Capture:
+        def judge(self, context, proposition):
+            contexts.append(context)
+            return BinaryDecision(OUTCOME_UNAVAILABLE)
+
+    judge = ConversationJudgments(Capture(), DecisionPolicy())
+    with mock.patch.object(service, 'decision_judge', judge):
+        worker(store, service, job, [{'tool_calls': [tool_call('post', 'api_request', **WRITE)]}],
+               wire=lambda *args: injected_api(*args, sent=[]))
+    context, = contexts
+    owner_message = context.facts['owner_message']
+    assert turns[-1] in owner_message and turns[0] not in owner_message
+    assert sum(len(text) for text in turns if text in owner_message) <= OWNER_HISTORY_CHARS
+    assert owner_message.endswith('Add that note.') and not context.too_large()

@@ -930,7 +930,7 @@ class ConversationJudgments:
                                                     'element_role': role, 'element_name': name,
                                                     'form_fields': ', '.join(fields) or 'none (not in a form)',
                                                     'values': values or 'none'},
-                                work_id=work_id)
+                                uncut=('owner_message', 'values'), work_id=work_id)
         decision = self.engine.judge(context, PRESS_REQUESTED_PROPOSITION)
         verdict = self.policy.binary(decision)
         return Judgment(JUDGMENT_UNAVAILABLE if verdict == 'unknown' else verdict,
