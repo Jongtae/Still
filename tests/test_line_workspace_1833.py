@@ -89,6 +89,12 @@ class _Case(unittest.TestCase):
     def files(self, line=None):
         return Path(os.path.realpath(self.root)) / lw.ROOT / (line or self.line) / lw.FILES
 
+    def tops(self, line=None):
+        """Review r7 on #1848: the bytes of the write roots' own attributes (macOS gives a new folder one,
+        ``com.apple.provenance``), which count to the workspace's size."""
+        base = self.files(line).parent
+        return sum(lw.walk(base / name)[2].get('.', (None,) * 6)[5] or 0 for name in (lw.FILES, lw.SEALED))
+
 
 class OutsideALine(_Case):
     def test_a_run_outside_a_line_is_unchanged(self):
@@ -125,6 +131,8 @@ class Reach(_Case):
         result = self.runner(Popen(process)).run({'code': 'print(1)'})
         config, own = process.config, str(self.files())
         self.assertEqual(config['allowWrite'], [own])
+        # Review r7 on #1848: on macOS the runner keeps the write root's own inode unchanged (a literal deny).
+        self.assertEqual(config.get('lockedRoots'), [own] if sys.platform == 'darwin' else None)
         self.assertIn(own, config['allowRead'])
         self.assertEqual(workspace_of(config), own)
         # The common parent, so every other line's workspace, stays read-denied; only this line's is re-allowed.
@@ -134,12 +142,12 @@ class Reach(_Case):
                              config['allowRead'] + config['allowWrite']), other)
         # The run's process starts under a per-file size limit, then runs the code as before.
         argv = config['argv']
-        self.assertEqual(argv[4:6], [code_run.LIMIT_LAUNCHER, str(lw.MAX_BYTES)])
+        self.assertEqual(argv[4:6], [code_run.LIMIT_LAUNCHER, str(lw.MAX_BYTES - self.tops())])
         self.assertEqual(argv[-1], 'main.py')
         self.assertEqual(result['workspace']['line'], self.line)
         self.assertEqual(result['workspace']['entries'], 1)
         # Its size with its extended attributes (macOS adds one to a new file, ``com.apple.provenance``).
-        self.assertEqual(code_run.evidence(result)['workspace']['bytes'], lw.walk(self.files())[0])
+        self.assertEqual(code_run.evidence(result)['workspace']['bytes'], lw.line_usage(self.files().parent)[0])
         self.assertGreaterEqual(result['workspace']['bytes'], len('a,b\n1,2\n'))
         # Kept for the next run of the same line.
         second = Process()
@@ -233,7 +241,7 @@ class Reach(_Case):
         # Two links, counted by their own attributes only (macOS may give a link one), never by their targets.
         self.assertEqual(entries, 2)
         self.assertLess(used, 1000)
-        self.assertEqual({mark[0] for mark in marks.values()}, {'l'})
+        self.assertEqual({mark[0] for rel, mark in marks.items() if rel != '.'}, {'l'})
         summary = workspace.finish([SECRET])
         self.assertNotIn('removed_secret_entries', summary)
         self.assertEqual((outside / 'secret.txt').read_text(), f'token={SECRET}')
@@ -274,7 +282,7 @@ class SizeCap(_Case):
         self.assertEqual(workspace.file_limit(), lw.MIN_FILE_LIMIT)
         shrink = Process(act=lambda config: Path(workspace_of(config), 'big.bin').unlink())
         result = self.runner(Popen(shrink)).run({'code': 'print(1)'})
-        self.assertEqual(result['workspace']['bytes'], 0)
+        self.assertEqual(result['workspace']['bytes'], self.tops())
         (self.files() / 'big.bin').write_bytes(b'x' * 5000)
         grow = Process(act=lambda config: Path(workspace_of(config), 'more.bin').write_bytes(b'x' * 10), hang=True)
         with self.assertRaises(CodeRunError) as caught:
@@ -688,6 +696,7 @@ class Secrets(_Case):
         config = process.config
         sealed = str(self.files().parent / lw.SEALED / 'example-set@unbound')
         self.assertEqual(config['allowWrite'], [sealed])
+        self.assertEqual(config.get('lockedRoots'), [sealed] if sys.platform == 'darwin' else None)
         self.assertIn(str(self.files()), config['allowRead'])          # shared files: read-only
         self.assertEqual(config['env']['STILL_SEALED_DIR'], sealed)
         # A later run without that set never reaches the sealed folder.
@@ -1611,6 +1620,192 @@ class AcrossProcesses(_Case):
         self.assertNotIn(WORKSPACE_PENDING, receipt['counts'])
 
 
+class WriteRootAttributes(_Case):
+    """Review r7 on #1848 (finding 1): a write root's own extended attributes count, mark the run as having used the
+    workspace, and what a run surely added is taken back."""
+
+    def setxattr(self, path, size, name='user.grow'):
+        try:
+            set_xattr(path, name, size)
+        except (OSError, AttributeError) as exc:
+            self.skipTest(f'no extended attributes here: {exc}')
+
+    def test_the_walk_counts_the_roots_own_attributes_but_not_as_an_entry(self):
+        files = Path(lw.Workspace(self.store, self.line).files)
+        before_bytes, before_entries, _marks = lw.walk(files)
+        self.setxattr(files, 5000)
+        used, entries, marks = lw.walk(files)
+        self.assertGreaterEqual(used - before_bytes, 5000)
+        self.assertEqual(entries, before_entries)
+        self.assertIn('user.grow', marks['.'][6])
+
+    def test_attributes_on_the_shared_files_root_are_counted_and_taken_back(self):
+        with mock.patch.object(lw, 'MAX_BYTES', 1000):
+            workspace = lw.Workspace(self.store, self.line).start()
+            self.setxattr(workspace.files, 5000)
+            summary = workspace.finish()
+        self.assertTrue(summary['touched'])
+        self.assertEqual(summary['removed_over_cap'], 1)
+        self.assertNotIn('over_cap', summary)
+        self.assertEqual(xattr_names(workspace.files), [])
+
+    def test_attributes_on_a_sealed_folder_are_counted_and_taken_back(self):
+        folder = lw.Workspace(self.store, self.line).sealed({'example-set': 'aaaa'})
+        with mock.patch.object(lw, 'MAX_BYTES', 1000):
+            workspace = lw.Workspace(self.store, self.line).start()
+            self.assertEqual(workspace.sandbox(sealed={'example-set': 'aaaa'})['env']['STILL_SEALED_DIR'], folder)
+            self.setxattr(folder, 5000)
+            summary = workspace.finish(['abcdefghij-not-present'])
+        self.assertTrue(summary['touched'])
+        self.assertEqual(summary['removed_over_cap'], 1)
+        self.assertEqual(xattr_names(folder), [])
+        self.assertTrue(os.path.isdir(folder))
+
+    def test_a_root_attribute_that_was_there_before_is_never_taken(self):
+        files = lw.Workspace(self.store, self.line).files
+        self.setxattr(files, 5000, 'user.owner')
+        with mock.patch.object(lw, 'MAX_BYTES', 1000):
+            summary = lw.Workspace(self.store, self.line).start().finish()
+        self.assertFalse(summary['touched'])
+        self.assertTrue(summary['over_cap'])
+        self.assertNotIn('removed_over_cap', summary)
+        self.assertEqual(xattr_names(files), ['user.owner'])
+
+
+@unittest.skipUnless(sys.platform == 'darwin', 'macOS user file flags')
+class FlagRepairs(_Case):
+    """Review r7 on #1848 (findings 2, 5 and 6)."""
+
+    def setUp(self):
+        super().setUp()
+        self.addCleanup(unflag, os.path.realpath(self.root))
+
+    def test_an_attribute_on_an_immutable_entry_is_taken_back(self):
+        old = Path(lw.Workspace(self.store, self.line).files, 'old.txt')
+        old.write_text('kept')
+        with mock.patch.object(lw, 'MAX_BYTES', 1000):
+            workspace = lw.Workspace(self.store, self.line).start()
+            set_xattr(old, 'user.added', 5000)
+            os.chflags(old, stat.UF_IMMUTABLE)
+            summary = workspace.finish()
+        self.assertEqual(summary.get('removed_over_cap'), 1, summary)
+        self.assertNotIn('over_cap', summary)
+        self.assertEqual(xattr_names(old), [])
+        self.assertEqual(old.read_text(), 'kept')
+
+    def test_an_immutable_root_never_blocks_a_later_run(self):
+        workspace = lw.Workspace(self.store, self.line).start()
+        os.chflags(workspace.files, stat.UF_IMMUTABLE)          # self-inflicted, as code that could reach it
+        workspace.finish()
+        lw.Workspace(self.store, self.line).start()
+        self.assertFalse(os.stat(workspace.files).st_flags & lw.BLOCKING_FLAGS)
+        Path(workspace.files, 'next.csv').write_text('written by a later run')
+
+    def unreadable(self, name):
+        """``os.stat`` of ``name`` by name refused, as an ACL denying its attributes would."""
+        real = os.stat
+
+        def refusing(path, *args, **kwargs):
+            if path == name and kwargs.get('dir_fd') is not None:
+                raise PermissionError(13, 'denied')
+            return real(path, *args, **kwargs)
+        return mock.patch.object(lw.os, 'stat', refusing)
+
+    def test_a_blind_clear_keeps_every_flag_it_can_read_through_a_descriptor(self):
+        files = Path(lw.Workspace(self.store, self.line).files)
+        (files / 'f').write_text('x')
+        os.chflags(files / 'f', stat.UF_IMMUTABLE | stat.UF_HIDDEN)
+        top = os.open(files, os.O_RDONLY | os.O_DIRECTORY)
+        try:
+            with self.unreadable('f'):
+                self.assertTrue(lw.clear_flags(top, 'f', blind=True))
+        finally:
+            os.close(top)
+        self.assertEqual(os.stat(files / 'f').st_flags, stat.UF_HIDDEN)
+
+    def test_a_blind_clear_never_clears_the_compressed_flag(self):
+        files = Path(lw.Workspace(self.store, self.line).files)
+        (files / 'f').write_text('x')
+        written = []
+        struct = __import__('struct')
+
+        def at(fd, name, attributes, value, size, options):
+            written.append(struct.unpack('=I', value)[0])
+            return 0
+        top = os.open(files, os.O_RDONLY | os.O_DIRECTORY)
+        try:
+            with self.unreadable('f'), mock.patch.object(lw, '_flags_through_descriptor', return_value=None,
+                                                         create=True), \
+                    mock.patch.object(lw, '_flag_calls', return_value=(at, at, b'', struct)):
+                self.assertTrue(lw.clear_flags(top, 'f', blind=True))
+        finally:
+            os.close(top)
+        [value] = written
+        self.assertTrue(value & stat.UF_COMPRESSED)
+        self.assertFalse(value & lw.BLOCKING_FLAGS)
+
+    def test_the_compressed_flag_written_blind_is_dropped_on_a_plain_file(self):
+        files = Path(lw.Workspace(self.store, self.line).files)
+        (files / 'f').write_text('x')
+        os.chflags(files / 'f', stat.UF_IMMUTABLE)
+        top = os.open(files, os.O_RDONLY | os.O_DIRECTORY)
+        try:
+            with self.unreadable('f'), mock.patch.object(lw, '_flags_through_descriptor', return_value=None,
+                                                         create=True):
+                self.assertTrue(lw.clear_flags(top, 'f', blind=True))
+        finally:
+            os.close(top)
+        self.assertEqual(os.stat(files / 'f').st_flags, 0)
+        self.assertEqual((files / 'f').read_text(), 'x')
+
+
+class DatabaseAndEnvironments(_Case):
+    """Review r7 on #1848 (findings 3 and 4)."""
+
+    def test_a_busy_database_refuses_the_run_instead_of_dropping_the_workspace(self):
+        import sqlite3
+        from personal_agent import owner_forget
+
+        def busy(db, line_id):
+            raise sqlite3.OperationalError('database is locked')
+        popen = Popen(Process())
+        with mock.patch.object(owner_forget, 'workspace_erase_pending', busy):
+            with self.assertRaises(CodeRunError) as caught:
+                self.runner(popen).run({'code': 'print(1)'})
+        self.assertEqual(caught.exception.code, 'code_run_workspace_unavailable')
+        self.assertEqual(popen.started, [])
+
+    def env_rows(self):
+        with self.store.db() as db:
+            return db.execute('SELECT COUNT(*) FROM line_workspace_envs WHERE line_id=?', (self.line,)).fetchone()[0]
+
+    def test_a_deleted_lines_environments_leave_the_record(self):
+        workspace = lw.Workspace(self.store, self.line)
+        workspace.adopt(['a==1'], workspace.fresh_env(['a==1']))
+        late = lw.Workspace(self.store, self.line)
+        self.assertEqual(self.env_rows(), 1)
+        OwnerForget(self.store).forget('local-owner', 'line:' + self.line, delete=True)
+        self.assertFalse(self.files().parent.exists())
+        self.assertEqual(self.env_rows(), 0)
+        # An install that ends after the line's erase (another process's run) records nothing.
+        target = Path(tempfile.mkdtemp()) / 'env'
+        target.mkdir()
+        with self.assertRaises(CodeRunError) as caught:
+            late.adopt(['b==1'], target)
+        self.assertEqual(caught.exception.code, 'code_run_workspace_unavailable')
+        self.assertEqual(self.env_rows(), 0)
+        self.assertFalse(target.exists())
+
+    def test_an_install_ending_while_the_erase_is_pending_records_nothing(self):
+        workspace = lw.Workspace(self.store, self.line)
+        target = workspace.fresh_env(['a==1'])
+        with mock.patch.object(OwnerForget, 'settle_workspaces', lambda self, receipt_id=None: 0):
+            OwnerForget(self.store).forget('local-owner', 'line:' + self.line, delete=True)
+        with self.assertRaises(CodeRunError):
+            workspace.adopt(['a==1'], target)
+        self.assertEqual(self.env_rows(), 0)
+
+
 @unittest.skipUnless(os.environ.get('AGENTOS_REAL_SANDBOX_TESTS') == '1', 'starts a real sandbox and proxy')
 class RealSandbox(_Case):
     """C6 local operating observation: the real sandbox-runtime enforces the workspace boundary."""
@@ -1805,6 +2000,37 @@ class RealSandbox(_Case):
         self.assertEqual((self.files() / 'result.csv').read_text(), 'kept')
         self.assertGreater(lw.remove(self.store, self.line), 0)
         self.assertFalse(self.files().parent.exists())
+
+    @unittest.skipUnless(sys.platform == 'darwin', 'the macOS sandbox profile')
+    def test_the_workspace_folder_itself_keeps_its_attributes_and_flags(self):
+        # Review r7 on #1848: code may write inside its workspace, never on the folder's own inode.
+        self.addCleanup(unflag, os.path.realpath(self.root))
+        code = ('import ctypes, ctypes.util, os, stat, subprocess\n'
+                'libc = ctypes.CDLL(ctypes.util.find_library("c"), use_errno=True)\n'
+                'def setxattr(path, name, value):\n'
+                '    if libc.setxattr(path.encode(), name.encode(), value, len(value), 0, 0) != 0:\n'
+                '        raise OSError(ctypes.get_errno(), "setxattr")\n'
+                'os.setxattr = setxattr\n'
+                'ws = os.environ["STILL_WORKSPACE"]\n'
+                'for name, act in [("xattr", lambda: os.setxattr(ws, "user.grow", b"y" * 200000)),\n'
+                '                  ("chflags", lambda: os.chflags(ws, stat.UF_IMMUTABLE)),\n'
+                '                  ("chmod", lambda: os.chmod(ws, 0)),\n'
+                '                  ("acl", lambda: subprocess.run(["/bin/chmod", "+a", "everyone deny add_file", ws],\n'
+                '                                                 check=True, stderr=subprocess.DEVNULL))]:\n'
+                '    try:\n'
+                '        act(); print("DONE", name)\n'
+                '    except (OSError, subprocess.CalledProcessError): print("refused", name)\n'
+                'path = os.path.join(ws, "inside.txt"); open(path, "w").write("x")\n'
+                'os.setxattr(path, "user.small", b"z"); os.chflags(path, 0); print("inside ok")\n')
+        with mock.patch.object(lw, 'MAX_BYTES', 100_000), mock.patch.object(lw.Workspace, 'watch', lambda self: None):
+            with self.quiet_output():
+                result = self.real_runner().run({'code': code})
+        self.assertIn('inside ok', result['stdout'], result)
+        self.assertNotIn('DONE', result['stdout'], result['stdout'])
+        self.assertEqual(result['stdout'].count('refused'), 4, result['stdout'])
+        self.assertEqual(xattr_names(self.files()), [])
+        self.assertFalse(os.stat(self.files()).st_flags & lw.BLOCKING_FLAGS)
+        self.assertNotIn('over_cap', result['workspace'])
 
     def test_extended_attributes_count_to_the_cap(self):
         # Review fix 9 on #1848: a large attribute (or resource fork) is counted, and an overshoot is taken back.

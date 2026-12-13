@@ -598,6 +598,15 @@ class OwnerForget:
                 settled += self._settle_workspace(row, counts, line_id, remove, WorkspaceNotErased)
         return settled
 
+    def _forget_line_envs(self, line_id):
+        import sqlite3
+        try:
+            with self.store.db() as db:
+                db.execute('DELETE FROM line_workspace_envs WHERE line_id=?', (line_id,))
+        except sqlite3.OperationalError as exc:
+            if 'no such table' not in str(exc):
+                raise OSError(str(exc)) from None   # the claim is released; a later settle tries again
+
     def _settle_workspace(self, row, counts, line_id, remove, not_erased):
         claim = counts.get(WORKSPACE_CLAIM)
         now = self.clock()
@@ -622,6 +631,10 @@ class OwnerForget:
             else:
                 if base is not None and os.path.lexists(base):
                     raise OSError('the workspace came back while it was erased')
+            # Review r7 on #1848: the erased line's package environments leave the record too (a late install of
+            # the line records nothing once its workspace is gone, ``Workspace.adopt``).
+            if valid:
+                self._forget_line_envs(line_id)
             final.pop(WORKSPACE_PENDING, None)
             final.pop('workspace_entries_left', None)
         except not_erased as exc:

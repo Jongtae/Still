@@ -30,6 +30,7 @@ import queue
 import re
 import shlex
 import shutil
+import sqlite3
 import stat
 import subprocess
 import sys
@@ -899,6 +900,10 @@ class CodeRunner:
                     db.execute('BEGIN IMMEDIATE')
                     state = line_state(db, line)
                     pending = workspace_erase_pending(db, line)
+                except sqlite3.Error:
+                    # Review r7 on #1848: a busy or failing database never makes a line's run go on without its
+                    # workspace (its kept files silently missing); the run is refused and may be tried again.
+                    raise CodeRunError(msg('code_run.workspace_unavailable'), 'code_run_workspace_unavailable') from None
                 except Exception:
                     return None
                 if state is None or pending:
@@ -1691,6 +1696,10 @@ class CodeRunner:
                 # Review fix 1(a) on #1848: a write-denied name inside each writable directory, so the directory
                 # itself (and each of its parents) can be neither removed, renamed nor replaced from inside.
                 config['denyWrite'] = [*config.get('denyWrite', ()), *sandbox['pins']]
+            if sandbox.get('write') and sys.platform == 'darwin':
+                # Review r7 on #1848: the writable directories' own inodes keep their attributes, flags, mode and
+                # ACL (the runner adds a literal deny to the profile), so code can grow or lock only what is inside.
+                config['lockedRoots'] = list(sandbox['write'])
             config['env'].update(sandbox.get('env') or {})
             # Review fix 1(b,c) on #1848: the runner checks again, after it resolved the paths, right before it starts.
             config['pinned'] = [[path, str(dev), str(ino)] for path, dev, ino in sandbox.get('pinned') or ()]

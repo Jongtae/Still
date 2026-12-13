@@ -361,6 +361,10 @@ def clear_acl(fd, name=None):
 
 #: ``UF_IMMUTABLE | UF_APPEND``.
 BLOCKING_FLAGS = stat.UF_IMMUTABLE | stat.UF_APPEND
+#: Review r7 on #1848: what a blind clear writes when an entry's flags cannot be read at all.  ``UF_COMPRESSED`` is
+#: kept set (the system drops it on a file that is not compressed); the blocking flags and nothing else are meant to
+#: go, though a user flag such as ``UF_HIDDEN`` that could not be read is lost with them.
+BLIND_FLAGS = stat.UF_COMPRESSED
 _darwin_flags = None
 
 
@@ -378,8 +382,12 @@ def clear_flags(fd, name=None, blind=False):
     """Clear ``UF_IMMUTABLE`` and ``UF_APPEND`` on ``name`` under directory descriptor ``fd`` (or on ``fd``); whether
     a flag was cleared.  Never through a link (``FSOPT_NOFOLLOW``).  Only macOS.
 
-    ``blind``: flags that cannot be read (an ACL denying the entry's attributes, which cannot be taken off while the
-    entry is immutable) are all cleared.
+    ``blind``: flags that cannot be read by name (an ACL denying the entry's attributes, which cannot be taken off
+    while the entry is immutable) are read through a descriptor of the entry where it can be opened (``fstat`` needs
+    no attribute permission).  Review r7 on #1848: where even that fails, only ``UF_IMMUTABLE`` and ``UF_APPEND``
+    are cleared; ``UF_COMPRESSED`` is written as set (``BLIND_FLAGS``), which keeps a compressed file's data readable
+    and which the system ignores on a file that is not compressed.  Never zero: clearing ``UF_COMPRESSED`` on a
+    compressed file would leave its data unreadable.
     """
     if sys.platform != 'darwin':
         return False
@@ -391,17 +399,36 @@ def clear_flags(fd, name=None, blind=False):
     except OSError:
         if not blind:
             return False
-        flags = None
+        flags = _flags_through_descriptor(fd, name)
     if flags is not None and not flags & BLOCKING_FLAGS:
         return False
     try:
         at, on_fd, attributes, struct = _flag_calls()
     except (OSError, AttributeError):
         return False
-    value = struct.pack('=I', 0 if flags is None else flags & ~BLOCKING_FLAGS)
+    value = struct.pack('=I', BLIND_FLAGS if flags is None else flags & ~BLOCKING_FLAGS)
     if name is None:
         return on_fd(fd, attributes, value, len(value), 0) == 0
     return at(fd, os.fsencode(name), attributes, value, len(value), 0x1) == 0
+
+
+def _flags_through_descriptor(fd, name):
+    """Review r7 on #1848: ``st_flags`` of ``name`` under ``fd`` read through a descriptor of the entry (never through
+    a link), or None when it cannot be opened."""
+    if name is None:
+        return None
+    for flags in (os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, os.O_RDONLY | (_O_SYMLINK or 0)):
+        try:
+            entry = os.open(name, flags, dir_fd=fd)
+        except OSError:
+            continue
+        try:
+            return os.fstat(entry).st_flags
+        except OSError:
+            return None
+        finally:
+            os.close(entry)
+    return None
 
 
 def unlock(fd, name=None):
@@ -415,7 +442,10 @@ def unlock(fd, name=None):
         return flagged
     # Unreadable flags and an ACL that could not be taken off: an immutable entry whose ACL hides its attributes.
     if clear_flags(fd, name, blind=True):
-        return clear_acl(fd, name) or True
+        if clear_acl(fd, name):
+            # Review r7: its flags are read again once they can be, and any blocking flag left is cleared.
+            clear_flags(fd, name)
+        return True
     return flagged
 
 def _chmod_dir_nofollow(fd, part):
@@ -617,11 +647,20 @@ def remove_entry_xattr(parent, name, kind, attribute, inode=None):
     ``inode``: only while the entry is still that one.
     """
     fd = _entry_fd(parent, name, kind)
+    if fd is None and kind != 'l' and unlock(parent, name):
+        fd = _entry_fd(parent, name, kind)
     if fd is not None:
         try:
             if inode is not None and os.fstat(fd).st_ino != inode:
                 raise FileNotFoundError(errno.ENOENT, 'the entry changed')
-            _remove_fd_xattr(fd, attribute)
+            try:
+                _remove_fd_xattr(fd, attribute)
+            except PermissionError:
+                # Review r7 on #1848: an immutable or append-only entry keeps its attributes until its flags are
+                # cleared, through its own descriptor (never a link), as ``_unlink_at`` does for a removal.
+                if not unlock(fd):
+                    raise
+                _remove_fd_xattr(fd, attribute)
         finally:
             os.close(fd)
         return
@@ -674,6 +713,13 @@ def walk(path, limit=None, repair=True):
         return 0, 0, {}
     total, marks, pending = 0, {}, [()]
     try:
+        if repair:
+            # Review r7 on #1848: an immutable or append-only flag (or an ACL) code put on the top directory itself
+            # is taken off at once, not only when it stops the open, so it never blocks a later run or the cleanup.
+            unlock(top)
+        # Review r7 on #1848: the top directory's own extended attributes count too (a write root's own inode is
+        # writable to the code), as the mark ``'.'``, which is never counted as an entry.
+        total += _mark_top(top, marks, repair)
         while pending:
             parts = pending.pop()
             fd = _open_dir(top, parts, repair)
@@ -699,8 +745,8 @@ def walk(path, limit=None, repair=True):
                                     pass
                             if info is None:
                                 marks[rel] = (UNMEASURED, entry.inode())
-                                if limit is not None and len(marks) > limit:
-                                    return total, len(marks), marks
+                                if limit is not None and _entries(marks) > limit:
+                                    return total, _entries(marks), marks
                                 continue
                         except OSError:
                             continue
@@ -717,13 +763,40 @@ def walk(path, limit=None, repair=True):
                             total += info.st_size
                         elif kind == 'd':
                             pending.append((*parts, entry.name))
-                        if limit is not None and len(marks) > limit:
-                            return total, len(marks), marks
+                        if limit is not None and _entries(marks) > limit:
+                            return total, _entries(marks), marks
             finally:
                 os.close(fd)
     finally:
         os.close(top)
-    return total, len(marks), marks
+    return total, _entries(marks), marks
+
+
+def _entries(marks):
+    """The entries ``marks`` counts: every one but a measured top directory (``'.'``)."""
+    top = marks.get('.')
+    return len(marks) - (1 if top is not None and top[0] != UNMEASURED else 0)
+
+
+def _mark_top(top, marks, repair):
+    """Review r7 on #1848: the mark of the top directory open on ``top`` (``'.'``) and its attributes' bytes."""
+    info = os.fstat(top)
+    try:
+        try:
+            attributes = fd_xattrs(top)
+        except PermissionError:
+            if not (repair and unlock(top)):
+                raise
+            attributes = fd_xattrs(top)
+    except PermissionError:
+        # Hidden attributes are never taken as none: the top counts as unmeasured, as any other entry would.
+        marks['.'] = (UNMEASURED, info.st_ino)
+        return 0
+    except (OSError, AttributeError):
+        attributes = {}   # a file system without extended attributes
+    extra = _xattr_total(attributes)
+    marks['.'] = ('d', 0, info.st_mtime_ns, info.st_ino, info.st_ctime_ns, extra, tuple(sorted(attributes)))
+    return extra
 
 
 def _holds(data, values):
@@ -1147,7 +1220,7 @@ class Workspace:
     def _take_attribute(cls, path, rel, mark, attribute):
         """Remove one extended attribute a run added; the bytes it took, or None."""
         def act(parent, name):
-            size = entry_xattrs(parent, name, mark[0]).get(attribute)
+            size = entry_xattrs(parent, name, mark[0], repair=True).get(attribute)
             if size is None:
                 return None
             remove_entry_xattr(parent, name, mark[0], attribute, inode=mark[3])
@@ -1168,9 +1241,13 @@ class Workspace:
             for rel, mark in walk(path)[2].items():
                 if mark[0] == UNMEASURED:
                     continue
-                # Review r6 on #1848: a sealed folder and its set record are Still's, never a run's to lose for size
-                # (nor their attributes; a run that grew one is stopped by the size watch and may then only shrink).
+                # Review r6 on #1848: a sealed folder and its set record are Still's, never a run's to lose for size.
+                # Review r7: the attributes a run surely added to a write root itself (the shared files' top, a
+                # sealed folder that was there when the run started) are taken back like any other attribute.
                 if tree == 1 and '/' not in rel:
+                    if rel != '.' and rel in before and mark[0] == 'd':
+                        attributes.extend((path, rel, mark, name) for name in mark[6]
+                                          if self._surely_mine(('x', tree, mark[3], name), others))
                     continue
                 if rel not in before and self._surely_mine(('e', tree, mark[3]), others):
                     (folders if mark[0] == 'd' else files).append((path, rel, mark))
@@ -1237,6 +1314,14 @@ class Workspace:
         this run is not the run's use.  Review r6 on #1848: an entry that cannot be measured at the finish may hide
         anything the run wrote inside it, so it counts as touched."""
         if unmeasured(marks) or unmeasured(sealed_marks):
+            return True
+        # Review r7 on #1848: the attributes of a write root itself (the shared files' top, each sealed folder) are
+        # the run's use too, though the folder itself is Still's.
+        # A sealed folder made or retired for this run is compared only where it was there at both ends.
+        tops = [(before, now, rel) for before, now in ((self._marks, marks), (self._sealed_marks, sealed_marks))
+                for rel in before if (rel == '.' and now is marks) or (now is sealed_marks and rel != '.'
+                                                                       and '/' not in rel and rel in now)]
+        if any(before[rel][5:7] != now.get(rel, (None,) * 7)[5:7] for before, now, rel in tops):
             return True
         inside = lambda found: {rel: mark for rel, mark in found.items() if '/' in rel}  # noqa: E731
         return any(self._changed(before, now) or set(before) - set(now)
@@ -1434,7 +1519,19 @@ class Workspace:
             raise _refuse('code_run.workspace_env_too_large', 'code_run_workspace_full', cap=_mb(ENV_MAX_BYTES))
         ensure_schema(self.store)
         now = time.time()
+        from .owner_forget import workspace_erase_pending
         with _env_lock, self.store.db() as db:
+            # Review r7 on #1848: checked and recorded holding the database's write lock, which a line's delete needs
+            # to commit: an install that ends after its line was deleted (in this process or another) records
+            # nothing, so no row outlives the line's erase.
+            db.execute('BEGIN IMMEDIATE')
+            try:
+                same = identity(self.base) == self._identities.get(self.base)
+            except CodeRunError:
+                same = False
+            if not same or workspace_erase_pending(db, self.line_id):
+                shutil.rmtree(target, ignore_errors=True)
+                raise _refuse('code_run.workspace_unavailable', 'code_run_workspace_unavailable')
             db.execute('INSERT OR REPLACE INTO line_workspace_envs VALUES (?,?,?,?,?,?)',
                        (self.line_id, digest, json.dumps(sorted(packages)), used, now, now))
             self._env_dir = str(target)

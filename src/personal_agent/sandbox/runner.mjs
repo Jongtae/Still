@@ -8,6 +8,7 @@
 //                                timeoutMs, outputBytes}
 //     allowWrite (#1833): directories writable besides the workdir (an entrusted line's workspace).
 //     pinned (#1833): [[path, dev, inode]] of each granted workspace directory, checked again before the start.
+//     lockedRoots (#1833, macOS): writable directories whose own inode keeps its attributes, flags, mode and ACL.
 //     deniedResolvedAddresses (#209): ranges an allowed name may not resolve to, besides
 //     sandbox-runtime's own loopback, link-local, metadata and local-interface set.
 //   runner -> host: {type: "request", id, method, host, port, path, query, bodyBytes, bodyDigest, bodyText, headers}
@@ -90,6 +91,34 @@ async function filterRequest (request) {
   return decision.allow ? { action: 'allow' } : { action: 'deny', reason: String(decision.reason || 'denied by Still') }
 }
 
+// #1833 (review r7 on #1848): sandbox-runtime grants a write root as `(subpath root)`, which covers the root's own
+// inode, and its config has no deny for only that inode (every deny is a subpath).  So code could put extended
+// attributes (bytes beside the workspace's measured size), flags, a mode or an ACL on the root itself.  This adds,
+// last in the profile (the last matching rule wins), a literal deny of exactly those operations on each root; writes
+// beneath it are unchanged.  The profile is the one quoted argument after `sandbox-exec -p`, quoted by the library's
+// own quote() (single quotes, a quote inside as '"'"'); anything else found there refuses the run.
+const LOCK_MARKER = " /usr/bin/sandbox-exec -p '"
+const QUOTED_QUOTE = `'"'"'`
+
+function lockRoots (wrapped, roots) {
+  if (!roots || roots.length === 0) return wrapped
+  const refused = () => new Error('the sandbox profile could not be found to lock the workspace')
+  const start = wrapped.indexOf(LOCK_MARKER)
+  if (start < 0) throw refused()
+  let end = start + LOCK_MARKER.length
+  for (;;) {
+    end = wrapped.indexOf("'", end)
+    if (end < 0) throw refused()
+    if (!wrapped.startsWith(QUOTED_QUOTE, end)) break
+    end += QUOTED_QUOTE.length
+  }
+  if (wrapped[end + 1] !== ' ') throw refused()
+  const filters = roots.map(root => `  (literal ${JSON.stringify(String(root))})`).join('\n')
+  const rule = '\n; Still: the write roots themselves keep their attributes, flags, mode and ACL\n' +
+    `(deny file-write-xattr file-write-flags file-write-mode file-write-acl\n${filters})\n`
+  return wrapped.slice(0, end) + rule.replace(/'/g, QUOTED_QUOTE) + wrapped.slice(end)
+}
+
 async function run () {
   for (const item of config.masked || []) process.env[item.name] = item.value
   await SandboxManager.initialize({
@@ -115,7 +144,7 @@ async function run () {
   const registry = SandboxManager.getSentinelRegistry()
   sentinels = (config.masked || []).map(item => [registry.register(item.name, item.value, item.injectHosts), item.name])
   const command = `cd ${quote(config.workdir)} && ${config.argv.map(quote).join(' ')}`
-  const wrapped = await SandboxManager.wrapWithSandbox(command)
+  const wrapped = lockRoots(await SandboxManager.wrapWithSandbox(command), config.lockedRoots)
   // Masked values reach the child only as the sentinels srt puts on the command line.
   const env = { ...config.env }
   // #1833 (review fix 1 on #1848): sandbox-runtime resolved each granted path to its real path above.  Each is still
