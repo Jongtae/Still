@@ -1607,7 +1607,16 @@ class Worker:
         self.dialog_step = None    # #936: the click/type in progress, for page dialogs
         self.remote = False        # #939: a phone drives the login window (``op_remote_begin``)
         self.held_dialog = None    # #939: a page dialog waiting for the phone's (or the Mac's) answer
+        from .browser_network import NetworkCaps
+        from .browser_network_webkit import NETWORK_HANDLER
+
+        self.network_caps = False
+        self.network_cap_requests = NetworkCaps(self)
+        self.network_frames = {}
+        self.network_redirects_held = False
         self.controller = config.userContentController()
+        self.controller.addScriptMessageHandlerWithReply_contentWorld_name_(
+            self.delegate, self.page_world, NETWORK_HANDLER)
         self._install_guard_scripts()
         self.controller.addScriptMessageHandler_contentWorld_name_(self.delegate, self.world, GUARD_HANDLER)
         self.view = WebKit.WKWebView.alloc().initWithFrame_configuration_(Foundation.NSMakeRect(0, 0, WIDTH, HEIGHT), config)
@@ -1941,10 +1950,80 @@ class Worker:
         if not self.guard_off:
             scripts.append((PAGE_WRAP_USER_SCRIPT, self.page_world, True))
         scripts.append((PHONE_PLATFORM_USER_SCRIPT, self.page_world, False))
+        if getattr(self, 'network_caps', False):
+            from .browser_network_webkit import NETWORK_SCRIPT
+            scripts.append((NETWORK_SCRIPT, self.page_world, False))
         for source, world, main_only in scripts:
             self.controller.addUserScript_(
                 WebKit.WKUserScript.alloc().initWithSource_injectionTime_forMainFrameOnly_inContentWorld_(
                     source, start, main_only, world))
+
+    def live_network_view(self, view):
+        return view is self.view or any(view is entry[0] for entry in self.popups)
+
+    def push_network_state(self, view=None):
+        """The main frame and registered live child frames, including cross-origin frames."""
+        from .browser_network_webkit import NETWORK_SCRIPT, NETWORK_STATE_SCRIPT
+
+        views = [view] if view is not None else [self.view, *(entry[0] for entry in self.popups)]
+
+        def push(target, frame, *, install=False):
+            source = NETWORK_SCRIPT + '\n' if install and self.network_caps else ''
+            target.callAsyncJavaScript_arguments_inFrame_inContentWorld_completionHandler_(
+                source + NETWORK_STATE_SCRIPT, {'held': self.network_redirects_held}, frame, self.page_world, lambda *_: None)
+
+        for target in views:
+            push(target, None, install=True)
+            for frame in self.network_frames.get(id(target), ()):
+                push(target, frame)
+
+    def receive_network_script(self, message, reply):
+        from .browser_network import METHOD, request_identity
+
+        view, body = message.webView(), message.body()
+        if not self.live_network_view(view):
+            return reply(None, 'Browser view closed')
+        if body.get('frame') is True:
+            frame = message.frameInfo()
+            if not frame.isMainFrame():
+                frames = self.network_frames.setdefault(id(view), [])
+                # WKFrameInfo is a snapshot. Drop stale frame references as the list turns over.
+                frames.append(frame)
+                del frames[:-256]
+            return reply('manual' if self.network_redirects_held else 'allow', None)
+        url, method = body.get('url'), body.get('method')
+        if (not isinstance(url, str) or len(url) > 16384 or not isinstance(method, str)
+                or not METHOD.fullmatch(method) or method == 'GET'):
+            return reply(None, 'Invalid browser write')
+        if not self.network_caps:
+            return reply('allow', None)
+        digest = body.get('digest')
+        exact = request_identity(url, method, digest if isinstance(digest, str) else None)
+        self.network_cap_requests.check(
+            url, lambda manual: reply('manual' if manual else 'allow', None),
+            lambda: reply(None, 'Browser network write refused'), exact=exact, script=True,
+            current=lambda: self.live_network_view(view))
+
+    def check_network_navigation(self, view, request, url, method, proceed, refuse):
+        from .browser_network import request_identity
+
+        body = request.HTTPBody()
+        # WKNavigationAction can omit the body even when the request has one.
+        # In that case it can be refused but cannot be approved as an empty write.
+        exact = request_identity(url, method, hashlib.sha256(bytes(body)).hexdigest()) if body is not None else None
+        self.network_cap_requests.check(url, lambda _: proceed(), refuse, exact=exact,
+                                        current=lambda: self.live_network_view(view))
+
+    def handle_network_cap(self, command):
+        op = command.get('op')
+        if op == 'network_cap_decision':
+            self.network_cap_requests.decide(command)
+        elif op == 'network_cap_release':
+            released = self.network_cap_requests.release(command.get('nonce'), command.get('approved'))
+            self.reply(command.get('id'), released=released)
+        else:
+            return False
+        return True
 
     def set_guard_off(self, off):
         """The owner's login window: the guard is off while it shows, for this page and the next ones."""
@@ -2239,6 +2318,17 @@ class Worker:
         op = command.get('op')
         timeout = command.get('timeout') or 20
         try:
+            if self.handle_network_cap(command):
+                return
+            if command.get('check_network_caps') is True and command.get('network_cap_exempt') is not True:
+                held = command.get('network_redirects_held') is not False
+                enabled = getattr(self, 'network_caps', False)
+                changed = held != getattr(self, 'network_redirects_held', False)
+                self.network_caps, self.network_redirects_held = True, held
+                if not enabled:
+                    self._install_guard_scripts()
+                if not enabled or changed:
+                    self.push_network_state()
             if 'provider_sign_in_policy' in command:
                 self.provider_sign_in_policy = command['provider_sign_in_policy']
             if 'intranet' in command:
@@ -2805,6 +2895,7 @@ class Worker:
             old = self.view
             entry = next(entry for entry in self.popups if entry[0] is view)
             self.popups.remove(entry)
+            getattr(self, 'network_frames', {}).pop(id(old), None)
             self.work_popup = None
             if getattr(self, 'navigation_view', None) is old:
                 self.navigation_view = view
@@ -2877,6 +2968,8 @@ class Worker:
             return None  # at most one Work popup; nested windows cannot widen it
         AppKit, Foundation, WebKit = self.AppKit, self.Foundation, self.WebKit
         rect = Foundation.NSMakeRect(0, 0, WIDTH, HEIGHT)
+        if getattr(self, 'network_caps', False):
+            config.setUserContentController_(self.controller)
         view = WebKit.WKWebView.alloc().initWithFrame_configuration_(rect, config)
         delegate = _popup_delegate_class().alloc().init()
         delegate.worker = self
@@ -2908,6 +3001,8 @@ class Worker:
             window.center()
             window.makeKeyAndOrderFront_(None)
         self.popups.append((view, window, delegate))
+        if getattr(self, 'network_caps', False):
+            self.push_network_state(view)
         return view
 
     def close_popup(self, view=None, window=None, record=True):
@@ -2915,6 +3010,7 @@ class Worker:
         for entry in list(self.popups):
             if (view is None and window is None) or entry[0] is view or entry[1] is window:
                 self.popups.remove(entry)
+                getattr(self, 'network_frames', {}).pop(id(entry[0]), None)
                 popup = getattr(self, 'work_popup', None)
                 if popup and popup['view'] is entry[0]:
                     self.work_popup = None
@@ -3526,23 +3622,32 @@ def _popup_delegate_class():
                 url = str(request.URL().absoluteString()) if request is not None and request.URL() is not None else ''
                 frame = action.targetFrame()
                 top = frame is None or bool(frame.isMainFrame())
-                if not (worker.guard_off and worker.owner_visible):
-                    kind = action.navigationType()
-                    form = kind in (WebKit.WKNavigationTypeFormSubmitted, WebKit.WKNavigationTypeFormResubmitted)
-                    method = str(request.HTTPMethod() or 'GET') if request else 'GET'
-                    return worker.work_popup_navigation(view, url, method, form, top, lambda allowed: handler(
-                        WebKit.WKNavigationActionPolicyAllow if allowed else WebKit.WKNavigationActionPolicyCancel))
-                if top and str(urlsplit(url).scheme or '').lower() in ('data', 'blob'):
-                    return handler(WebKit.WKNavigationActionPolicyCancel)
-                # main_frame=False: a popup's navigations never touch the login window's navigation counters.
-                # #1579: ``decide`` answers ``(allowed, reason)``; a one-argument callback raised here.
-                def decision(allowed, reason=None):
-                    if allowed and top:
-                        # #636: a popup exists only while the owner signs in by hand (``open_popup``): its
-                        # authorization request's host is recorded like the window's own, never a value.
-                        worker.note_authorization(url)
-                    handler(WebKit.WKNavigationActionPolicyAllow if allowed else WebKit.WKNavigationActionPolicyCancel)
-                worker.decide(url, False, decision)
+                work = not (worker.guard_off and worker.owner_visible)
+                caps = getattr(worker, 'network_caps', False)
+                method = str(request.HTTPMethod() or 'GET') if request is not None and (work or caps) else 'GET'
+
+                def proceed():
+                    if work:
+                        kind = action.navigationType()
+                        form = kind in (WebKit.WKNavigationTypeFormSubmitted, WebKit.WKNavigationTypeFormResubmitted)
+                        return worker.work_popup_navigation(view, url, method, form, top, lambda allowed: handler(
+                            WebKit.WKNavigationActionPolicyAllow if allowed else WebKit.WKNavigationActionPolicyCancel))
+                    if top and str(urlsplit(url).scheme or '').lower() in ('data', 'blob'):
+                        return handler(WebKit.WKNavigationActionPolicyCancel)
+                    # main_frame=False: a popup's navigations never touch the login window's navigation counters.
+                    # #1579: ``decide`` answers ``(allowed, reason)``; a one-argument callback raised here.
+                    def decision(allowed, reason=None):
+                        if allowed and top:
+                            # #636: a popup exists only while the owner signs in by hand (``open_popup``): its
+                            # authorization request's host is recorded like the window's own, never a value.
+                            worker.note_authorization(url)
+                        handler(WebKit.WKNavigationActionPolicyAllow if allowed else WebKit.WKNavigationActionPolicyCancel)
+                    worker.decide(url, False, decision)
+
+                if caps and method.upper() != 'GET':
+                    return worker.check_network_navigation(view, request, url, method, proceed,
+                                                           lambda: handler(WebKit.WKNavigationActionPolicyCancel))
+                return proceed()
             guarded_policy(worker, 'popup_navigation', handler, WebKit.WKNavigationActionPolicyCancel, body)
 
         def webView_runJavaScriptAlertPanelWithMessage_initiatedByFrame_completionHandler_(self, view, message, frame, handler):
@@ -3632,7 +3737,8 @@ def _delegate_class():
     import WebKit
     import objc
 
-    class AgentOSBrowserDelegate(Foundation.NSObject, protocols=[objc.protocolNamed('WKScriptMessageHandler')]):
+    class AgentOSBrowserDelegate(Foundation.NSObject, protocols=[objc.protocolNamed('WKScriptMessageHandler'),
+                                                    objc.protocolNamed('WKScriptMessageHandlerWithReply')]):
         worker = objc.ivar()
 
         def userContentController_didReceiveScriptMessage_(self, controller, message):
@@ -3651,6 +3757,20 @@ def _delegate_class():
                     self.worker.receive_cancelled(body)
             except Exception:
                 pass
+
+        def userContentController_didReceiveScriptMessage_replyHandler_(self, controller, message, reply):
+            answered = False
+
+            def once(value, error):
+                nonlocal answered
+                if not answered:
+                    answered = True
+                    reply(value, error)
+
+            try:
+                self.worker.receive_network_script(message, once)
+            except Exception:
+                once(None, 'Browser network write refused')
 
         def webView_decidePolicyForNavigationAction_decisionHandler_(self, view, action, handler):
             # Every navigation: typed, redirect, form, window.open, frame.
@@ -3690,26 +3810,37 @@ def _delegate_class():
                 source = action.sourceFrame()
                 source_main = source is not None and bool(source.isMainFrame())
                 kind = action.navigationType()
-                if (main_frame or source_main) and not worker.guard_off and kind in (
-                        WebKit.WKNavigationTypeFormSubmitted, WebKit.WKNavigationTypeFormResubmitted):
-                    method = str(request.HTTPMethod() or 'GET') if request is not None else 'GET'
-                    if method.upper() != 'GET':
-                        worker.posted_submits += 1   # #899: counted when started, whatever the guard decides
-                        worker.report_step()   # #791: before the navigation handler can allow it
-                    if kind == WebKit.WKNavigationTypeFormResubmitted and method.upper() != 'GET':
-                        worker.refused_submits += 1
-                        return handler(WebKit.WKNavigationActionPolicyCancel)
+                form = (main_frame or source_main) and not worker.guard_off and kind in (
+                    WebKit.WKNavigationTypeFormSubmitted, WebKit.WKNavigationTypeFormResubmitted)
+                caps = getattr(worker, 'network_caps', False)
+                method = str(request.HTTPMethod() or 'GET') if request is not None and (form or caps) else 'GET'
 
-                    def checked(allowed):
-                        # #1579: may run later, outside the delegate's guard; a failure refuses.
-                        try:
-                            if allowed:
-                                return worker.decide(url, main_frame, decision)
-                        except Exception as exc:
-                            worker.delegate_failed('form_navigation', exc)
-                        handler(WebKit.WKNavigationActionPolicyCancel)
-                    return worker.check_form_navigation(url, method, checked, into_frame=not main_frame)
-                worker.decide(url, main_frame, decision)
+                def proceed():
+                    if form:
+                        if method.upper() != 'GET':
+                            worker.posted_submits += 1   # #899: counted when started, whatever the guard decides
+                            worker.report_step()   # #791: before the navigation handler can allow it
+                        if kind == WebKit.WKNavigationTypeFormResubmitted and method.upper() != 'GET':
+                            worker.refused_submits += 1
+                            return handler(WebKit.WKNavigationActionPolicyCancel)
+
+                        def checked(allowed):
+                            # #1579: may run later, outside the delegate's guard; a failure refuses.
+                            try:
+                                if allowed:
+                                    return worker.decide(url, main_frame, decision)
+                            except Exception as exc:
+                                worker.delegate_failed('form_navigation', exc)
+                            handler(WebKit.WKNavigationActionPolicyCancel)
+                        return worker.check_form_navigation(url, method, checked, into_frame=not main_frame)
+                    worker.decide(url, main_frame, decision)
+
+                # The initial main-frame form already has its exact submit gate.
+                first_form = main_frame and not worker.guard_off and kind == WebKit.WKNavigationTypeFormSubmitted
+                if caps and method.upper() != 'GET' and not first_form:
+                    return worker.check_network_navigation(view, request, url, method, proceed,
+                                                           lambda: handler(WebKit.WKNavigationActionPolicyCancel))
+                return proceed()
             guarded_policy(worker, 'navigation', handler, WebKit.WKNavigationActionPolicyCancel, body)
 
         def webView_didCommitNavigation_(self, view, navigation):

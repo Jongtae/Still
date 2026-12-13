@@ -2261,7 +2261,7 @@ def test_work_network_caps_hold_the_destination_before_settling(worker, case, he
 def test_work_network_cap_errors_and_late_decisions_fail_closed(worker, monkeypatch):
     target = worker.main_target
     worker.network_caps = True
-    monkeypatch.setattr(chromium, 'NETWORK_CAP_SECONDS', 0)
+    monkeypatch.setattr('personal_agent.browser_network.CHECK_SECONDS', 0)
     worker.fetch_paused(target, {'requestId': 'waiting', 'resourceType': 'XHR',
                                  'request': {'url': 'https://destination.test/pay', 'method': 'PATCH'}})
     check = worker.messages[-1]['check']
@@ -2276,3 +2276,61 @@ def test_work_network_cap_errors_and_late_decisions_fail_closed(worker, monkeypa
     worker.fetch_paused(target, {'requestId': 'read', 'resourceType': 'Fetch',
                                  'request': {'url': 'https://destination.test/pay', 'method': 'GET'}})
     assert packets(worker, 'Fetch.continueRequest')[-1]['requestId'] == 'read'
+
+
+def test_exact_chromium_hold_releases_the_original_pause_once(worker):
+    import hashlib
+
+    worker.network_caps = True
+    target = worker.main_target
+
+    def pause(ident, data, *, redirected=None):
+        request = {'url': 'https://destination.test/pay?private=query', 'method': 'POST',
+                   'hasPostData': True, 'postDataEntries': [{'bytes': data}]}
+        worker.fetch_paused(target, {'requestId': ident, 'resourceType': 'XHR',
+                                     'redirectedRequestId': redirected, 'request': request})
+        event = worker.messages[-1]
+        assert event['event'] == 'network_cap_check'
+        assert 'private=query' not in str(event)
+        command(worker, 'network_cap_decision', check=event['check'], hold=True, refusal='Cap reached')
+        return event
+
+    original = pause('original', 'AP8=')
+    assert original['exact']['body_digest'] == hashlib.sha256(b'\x00\xff').hexdigest()
+    assert original['exact']['path'] == '/pay'
+    nonce = worker.messages[-1]['nonce']
+    assert pause('other', 'AQ==')['exact']['body_digest'] != original['exact']['body_digest']
+    assert packets(worker, 'Fetch.failRequest')[-1]['requestId'] == 'other'
+    assert not packets(worker, 'Fetch.continueRequest')
+    command(worker, 'network_cap_release', nonce=nonce, approved=True)
+    assert worker.messages[-1]['released'] is True
+    command(worker, 'network_cap_release', nonce=nonce, approved=True)
+    assert worker.messages[-1]['released'] is False
+    pause('redirect', 'AP8=', redirected='original')
+    assert worker.messages[-1]['nonce'] != nonce
+    assert [row['requestId'] for row in packets(worker, 'Fetch.continueRequest')] == ['original']
+
+
+@pytest.mark.parametrize('body', [
+    {'hasPostData': True, 'postData': 'text only'},
+    {'hasPostData': True, 'postDataEntries': [{}]},
+    {'headers': {'Content-Length': '10'}},
+])
+def test_chromium_unavailable_body_is_not_approved_as_empty(worker, body):
+    worker.network_caps = True
+    worker.fetch_paused(worker.main_target, {'requestId': 'unidentified', 'resourceType': 'Fetch',
+                         'request': {'url': 'https://destination.test/pay', 'method': 'POST', **body}})
+    event = worker.messages[-1]
+    assert 'exact' not in event
+    command(worker, 'network_cap_decision', check=event['check'], hold=True, refusal='Cap reached')
+    assert packets(worker, 'Fetch.failRequest')[-1]['requestId'] == 'unidentified'
+
+
+def test_chromium_can_identify_an_empty_request_body(worker):
+    import hashlib
+
+    worker.network_caps = True
+    worker.fetch_paused(worker.main_target, {'requestId': 'empty', 'resourceType': 'Fetch',
+                         'request': {'url': 'https://destination.test/item', 'method': 'Custom'}})
+    assert worker.messages[-1]['exact']['method'] == 'Custom'
+    assert worker.messages[-1]['exact']['body_digest'] == hashlib.sha256(b'').hexdigest()

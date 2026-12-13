@@ -70,6 +70,8 @@ there is no AppKit dialog sheet. Browser process crash
 is a process failure, never a successful hide.
 """
 import argparse
+import base64
+import hashlib
 import contextlib
 import ctypes
 import heapq
@@ -84,7 +86,8 @@ import time
 from urllib.parse import urlsplit
 
 from . import browser_worker as shared
-from .browser_session import FAILED_TEXT, registrable_domain, site_origin
+from .browser_network import NetworkCaps, request_identity
+from .browser_session import FAILED_TEXT, registrable_domain
 
 WORLD = 'still'
 
@@ -107,8 +110,6 @@ SANDBOX_FAILURE_MARKERS = ('sandboxing failed', 'no usable sandbox', 'sandbox_ho
 #: How long a paused form submission waits for the guard's own record of it (#34): the guard's message
 #: is sent at the submit event, before the navigation, but may reach the worker after the paused request.
 VETTED_WAIT_SECONDS = 0.5
-NETWORK_CAP_SECONDS = 3
-NETWORK_CAP_PENDING = 32
 #: The shared guard keeps an ordinary form's pass this long (``ORDINARY_MS`` in ``PRELUDE``).
 ORDINARY_VETTED_SECONDS = 2.0
 #: Chromium-only, in the isolated world after the shared guard: every submit the guard lets through
@@ -506,8 +507,7 @@ class Worker(shared.Worker):
         self.hosts, self.origins, self.loading, self.stopping = set(), set(), set(), set()
         self.main_requests = {}
         self.network_caps = False
-        self.network_cap_ids = itertools.count(1)
-        self.network_cap_pending = {}
+        self.network_cap_requests = NetworkCaps(self)
         # Lifecycle/network events can arrive before the Page.navigate reply.
         self.navigation_events = {}
         self.reading = False
@@ -859,51 +859,35 @@ class Worker(shared.Worker):
         super().reply(ident, ok, **fields)
 
     def handle(self, command):
-        if command.get('op') == 'network_cap_decision':
-            self.finish_network_cap(command.get('check'), command.get('allowed') is True, command.get('refusal'))
-            return
-        if command.get('check_network_caps') is True:
-            self.network_caps = True
         ident = command.get('id')
         try:
+            if self.handle_network_cap(command):
+                return
+            if command.get('check_network_caps') is True:
+                self.network_caps = True
             self.expiry[ident] = time.monotonic() + max(.5, float(command.get('timeout') or 20))
             super().handle(command)
         except Exception:
             self.fail(ident, 'worker_error')
 
-    def finish_network_cap(self, check, allowed, refusal=None):
-        if type(check) is not int:
-            return
-        pending = self.network_cap_pending.pop(check, None)
-        if pending is not None:
-            self.deciding -= 1
-            pending(allowed, refusal)
-
-    def check_network_cap(self, url, proceed, refuse):
-        """Ask the host while Fetch holds the original request. The host sees only its origin."""
-        def finish(allowed, refusal):
-            if allowed:
-                try:
-                    proceed()
-                    return
-                except Exception:
-                    refusal = None
-            try:
-                refuse()
-            finally:
-                self.emit({'event': 'network_cap_refused', 'text': refusal or FAILED_TEXT})
-
-        origin = site_origin(url)
-        if origin is None or len(self.network_cap_pending) >= NETWORK_CAP_PENDING:
-            return finish(False, None)
-        check = next(self.network_cap_ids)
-        self.network_cap_pending[check] = finish
-        self.deciding += 1
-        self.AppHelper.callLater(NETWORK_CAP_SECONDS, self.finish_network_cap, check, False)
+    def check_network_cap(self, request, proceed, refuse, target):
+        url, method = request['url'], request['method']
+        entries = request.get('postDataEntries')
+        exact = None
         try:
-            self.emit({'event': 'network_cap_check', 'check': check, 'origin': origin})
-        except Exception:
-            self.finish_network_cap(check, False)
+            if entries:
+                body = hashlib.sha256()
+                for entry in entries:
+                    body.update(base64.b64decode(entry['bytes'], validate=True))
+                exact = request_identity(url, method, body.hexdigest())
+            elif not request.get('hasPostData') and 'postData' not in request:
+                headers = {key.lower(): value for key, value in request.get('headers', {}).items()}
+                if headers.get('content-length', '0') == '0' and 'transfer-encoding' not in headers:
+                    exact = request_identity(url, method, hashlib.sha256(b'').hexdigest())
+        except (KeyError, TypeError, ValueError):
+            pass  # CDP can omit byte entries (for example for file uploads).
+        self.network_cap_requests.check(url, lambda _: proceed(), refuse, exact=exact,
+                                        current=lambda: not target.disposed and not self.closing)
 
     def request_paused(self, target, event, release=None, refuse=None):
         """Check *each* Document request, including redirectedRequestId hops.
@@ -989,7 +973,7 @@ class Worker(shared.Worker):
 
         if self.network_caps and method.upper() != 'GET' and (
                 event.get('redirectedRequestId') or not counted):
-            return self.check_network_cap(url, check_document, refuse)
+            return self.check_network_cap(request, check_document, refuse, target)
         check_document()
 
     def fetch_paused(self, target, event):
@@ -1002,10 +986,10 @@ class Worker(shared.Worker):
     def check_fetch_request(self, target, event):
         if event.get('resourceType', 'Document') != 'Document':
             request_id, request = event['requestId'], event['request']
-            if not self.network_caps or request['method'] == 'GET':
+            if not self.network_caps or request['method'].upper() == 'GET':
                 return target.settle_request(request_id, True)
-            return self.check_network_cap(request['url'], lambda: target.settle_request(request_id, True),
-                                          lambda: target.settle_request(request_id, False))
+            return self.check_network_cap(request, lambda: target.settle_request(request_id, True),
+                                          lambda: target.settle_request(request_id, False), target)
         if target.kind == 'page' and target is not self.main_target and not self.owner_popups():
             return self.request_paused(target, event)
         # Context routing and our Fetch can both hold the initial request, in
@@ -1107,7 +1091,8 @@ class Worker(shared.Worker):
                 if page is not None and not page.is_closed():
                     page.close(run_before_unload=False)
                 return finish(False)
-            self.initial_popup_request(target, {'request': {'url': request.url, 'method': request.method},
+            self.initial_popup_request(target, {'request': {'url': request.url, 'method': request.method,
+                                                               'hasPostData': request.method.upper() != 'GET'},
                                                 'frameId': target.main_frame}, 'route',
                                        lambda: finish(True), lambda: finish(False))
         ready()
@@ -1958,7 +1943,7 @@ def _main(args, emit):
                         worker.AppHelper.stopEventLoop()
                         break
                     # A paused request may be the one an in-flight command is waiting on.
-                    interrupts = ('load_more_stop', 'remote_dialog', 'remote_end', 'network_cap_decision', 'quit')
+                    interrupts = ('load_more_stop', 'remote_dialog', 'remote_end', 'network_cap_decision', 'network_cap_release', 'quit')
                     if not worker.pending or command.get('op') in interrupts:
                         worker.handle(command)
                     else:

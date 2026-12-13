@@ -1043,6 +1043,11 @@ class BrowserSession:
         configure_network_check = getattr(self.driver, 'set_network_cap_check', None)
         if callable(network_check) and callable(configure_network_check):
             configure_network_check(network_check)
+            configure_approval = getattr(self.driver, 'set_network_cap_approval', None)
+            if callable(configure_approval):
+                configure_approval(getattr(self.approvals, 'network_cap_approvable', None),
+                                   getattr(self.approvals, 'network_cap_redirects_held', None),
+                                   getattr(self.approvals, 'network_cap_exempt', None))
         setter=getattr(self.driver,'set_self_set_writes',None)
         if callable(setter):setter(self._submits_held())
         policy = getattr(self.driver, 'set_provider_sign_in_policy', None)
@@ -1746,6 +1751,51 @@ class BrowserSession:
         finally:
             self._in_step, self._step_held = False, None
 
+    def _network_hold(self):
+        pending = getattr(self.driver, 'network_hold', None)
+        return pending() if callable(pending) else None
+
+    def _network_binding(self, hold):
+        exact = hold['exact']
+        target = f"{exact['method']} {hold['origin']}{exact['path']}"
+        binding = step_binding(self.work_id, 'browser_network_write', hold['origin'], target,
+                               exact['body_digest'], f"{hold['nonce']}:{exact['url_digest']}")
+        return binding, target
+
+    def _network_step(self):
+        hold = self._network_hold()
+        if hold is None:
+            return None
+        from .agent_runtime import handed_off, not_run
+        from .code_run import APPROVAL_EXACT_LABEL
+
+        binding, target = self._network_binding(hold)
+        self._check()
+        if (self.approvals.unattended() or self._mutation_refusal(hold['origin'])
+                or (self.rehearsal is not None and self.rehearsal())):
+            self.driver.release_network_hold(hold['nonce'], approved=False)
+            raise not_run(ToolError(hold['text'], 'browser_network_refused'))
+        if self.approvals.exact_step_ready(binding):
+            refusal = self.approvals.network_cap_refusal(hold['origin'])
+            if refusal is not None and not self.approvals.network_cap_approvable(refusal):
+                self.driver.release_network_hold(hold['nonce'], approved=False)
+                raise not_run(ToolError(refusal, 'browser_network_refused'))
+            if self.approvals.consume(binding):
+                handed_off()
+                if not self._call(self._release_network_write, hold['nonce']):
+                    raise ToolError(FAILED_TEXT, 'browser_failed')
+                return {'network_write_released': True}
+        exact = hold['exact']
+        description = (f"{hold['text']}\n\n{APPROVAL_EXACT_LABEL} {target}\n"
+                       f"Body SHA-256: {exact['body_digest']}\nFull URL SHA-256: {exact['url_digest']}")
+        if self.approvals.network_cap_offer(binding, description):
+            raise not_run(ToolError(APPROVAL_TEXT, 'approval_required', requires='browser-step-approval'))
+        self.driver.release_network_hold(hold['nonce'], approved=False)
+        raise not_run(ToolError(hold['text'], 'browser_network_refused'))
+
+    def _release_network_write(self, nonce, timeout):
+        return self.driver.release_network_hold(nonce, approved=True, timeout=timeout)
+
     def _take_network_refusal(self):
         take = getattr(self.driver, 'take_network_refusal', None)
         return take() if callable(take) else None
@@ -1753,7 +1803,17 @@ class BrowserSession:
     def _run_step(self, action, args):
         self._submit_observation = None
         try:
-            result = self._run(action, args)
+            result = self._network_step()
+            if result is None:
+                try:
+                    result = self._run(action, args)
+                except ToolError as exc:
+                    if exc.code != 'approval_required':
+                        self._network_step()
+                    raise
+                resumed = self._network_step()
+                if resumed is not None:
+                    result = resumed
         except ToolError as exc:
             if self._submit_observation:
                 exc.observed_step = self._submit_observation
@@ -2326,7 +2386,7 @@ class BrowserSession:
 
     def close(self, *, preserve=True):
         hold = getattr(self.approvals, 'self_set_browser_hold', None)
-        if preserve and getattr(self, '_self_set_submit', None) and callable(hold) and hold(self):
+        if preserve and callable(hold) and (getattr(self, '_self_set_submit', None) or self._network_hold()) and hold(self):
             return
         self._self_set_submit = None
         driver, self.driver = self.driver, None
@@ -2806,6 +2866,9 @@ def _presentation_strings(data, keys):
     return {key: data[key] if isinstance(data.get(key), str) else None for key in keys}
 
 
+CHECK_NETWORK_RELEASE_SECONDS = 3
+
+
 class WebKitWorkerDriver:
     """The real ``PageDriver``: the embedded WebKit worker process (``browser_worker``).
 
@@ -2844,6 +2907,7 @@ class WebKitWorkerDriver:
         self._lock = threading.RLock()
         self._stdin_lock = threading.Lock()
         self._network_cap_check = None
+        self._network_cap_approvable = self._network_cap_redirects_held = self._network_cap_exempt = None
         self._proc = None
         self._queue = None
         self._ids = itertools.count(1)
@@ -2897,6 +2961,15 @@ class WebKitWorkerDriver:
                         continue
                     if message.get('event') == 'network_cap_check':
                         self._answer_network_cap(proc, message)
+                        continue
+                    if message.get('event') == 'network_cap_held':
+                        with observation_lock:
+                            observations['network_hold'] = message
+                        continue
+                    if message.get('event') == 'network_cap_cleared':
+                        with observation_lock:
+                            if (observations.get('network_hold') or {}).get('nonce') == message.get('nonce'):
+                                observations.pop('network_hold', None)
                         continue
                     if message.get('event') == 'network_cap_refused':
                         with observation_lock:
@@ -2991,15 +3064,22 @@ class WebKitWorkerDriver:
         check = message.get('check')
         if type(check) is not int:
             return
+        verdict = {'op': 'network_cap_decision', 'check': check, 'allowed': False, 'refusal': FAILED_TEXT}
         try:
             origin = message.get('origin')
             if site_origin(origin) != origin or not origin:
                 raise ValueError('invalid origin')
             refusal = self._network_cap_check(origin)
+            if refusal is None and message.get('webkit_script') is True:
+                redirect_policy = getattr(self, '_network_cap_redirects_held', None)
+                verdict['manual'] = not callable(redirect_policy) or redirect_policy()
+            approvable = getattr(self, '_network_cap_approvable', None)
+            if refusal and message.get('exact') and callable(approvable) and approvable(refusal):
+                verdict['hold'] = True
+            verdict.update(allowed=refusal is None, refusal=refusal)
         except Exception:
-            refusal = FAILED_TEXT
-        self._write_command(proc, {'op': 'network_cap_decision', 'check': check,
-                                   'allowed': refusal is None, 'refusal': refusal})
+            pass
+        self._write_command(proc, verdict)
 
     def _send(self, op, timeout, stop=None, **arguments):
         ident = next(self._ids)
@@ -3020,9 +3100,17 @@ class WebKitWorkerDriver:
         try:
             intranet = sorted(getattr(self, '_intranet', frozenset)())
             policy = getattr(self, '_provider_sign_in_policy', dict)()
+            redirects_held = exempt = None
+            if self._network_cap_check is not None:
+                try:
+                    exempt = callable(self._network_cap_exempt) and self._network_cap_exempt()
+                    redirects_held = not callable(self._network_cap_redirects_held) or self._network_cap_redirects_held()
+                except Exception:
+                    exempt, redirects_held = False, True
             self._write_command(proc, {'id': ident, 'op': op, 'timeout': timeout, 'intranet': intranet,
                                        'provider_sign_in_policy': policy, **arguments,
-                                       'check_network_caps': self._network_cap_check is not None})
+                                       'check_network_caps': self._network_cap_check is not None,
+                                       'network_cap_exempt': exempt, 'network_redirects_held': redirects_held})
         except (OSError, ValueError, AttributeError):
             self._kill()
             raise WorkerError('worker_exited') from None
@@ -3228,6 +3316,24 @@ class WebKitWorkerDriver:
 
     def set_network_cap_check(self, check):
         self._network_cap_check = check
+
+    def set_network_cap_approval(self, approvable, redirects_held, exempt):
+        self._network_cap_approvable = approvable
+        self._network_cap_redirects_held = redirects_held
+        self._network_cap_exempt = exempt
+
+    def network_hold(self):
+        with self._observation_lock:
+            return self._observations.get('network_hold') if self._observations['alive'] else None
+
+    def release_network_hold(self, nonce, *, approved, timeout=CHECK_NETWORK_RELEASE_SECONDS):
+        with self._lock:
+            if not self.alive() or (self.network_hold() or {}).get('nonce') != nonce:
+                return False
+            # A restart cannot reconstruct or replay the paused request.
+            reply = self._send('network_cap_release', min(timeout, CHECK_NETWORK_RELEASE_SECONDS),
+                               nonce=nonce, approved=approved)
+            return reply.get('released') is True
 
     def take_network_refusal(self):
         with self._observation_lock:
