@@ -14309,10 +14309,10 @@
   "zh": "确认这些条款"
  },
  "lines.terms_drafted_next": {
-  "ko": "조건 {version}판을 초안으로 저장했어요. 소유자가 바로 이 판을 확정하기 전에는 적용되지 않아요. 요약을 보여 주고 확정할지 물어보세요. Still이 보낼 수 있는 곳에는 확정 버튼을 따로 보내요.",
-  "en": "Terms version {version} was saved as a draft. It does not apply until the owner confirms this exact version: show the owner the summary and ask. Where it can, Still sends a confirm button itself.",
-  "ja": "条件の第{version}版を下書きとして保存しました。オーナーがこの版そのものを確定するまで適用されません。要約を見せて確定するか尋ねてください。送れる場所には Still が確定ボタンを送ります。",
-  "zh": "条款第 {version} 版已保存为草稿。在所有者确认这一版之前不会生效：请向所有者展示摘要并询问。可以发送的地方，Still 会自行发送确认按钮。"
+  "ko": "조건 {version}판을 초안으로 저장했어요. 소유자가 바로 이 판을 확정하기 전에는 적용되지 않아요. 확정을 묻기 전에 답에서, 담당자가 고객에게 제안하듯 설명하세요: 왜 이 조건인지(소유자가 말한 것이나 바뀐 것, 이전 판과 다른 점), 어떻게 운용하는지, 무엇을 기대할 수 있는지(과거 자료로 본 범위와 소유자 돈으로 본 나쁜 경우, 약속이 아님), 위험·비용·하지 않는 것, 소유자가 말하지 않아 당신이 채운 값과 그 이유, 그리고 소유자가 무엇을 정하면 되는지까지요. 항목 목록을 서명받듯 내밀지 마세요. Still이 보낼 수 있는 곳에는 확정 버튼을 따로 보내요.",
+  "en": "Terms version {version} was saved as a draft. It does not apply until the owner confirms this exact version. Before asking, explain it in your reply the way a manager proposes to a client: why these terms (what the owner said or what changed, and how it differs from the running version), how it will be run, what to expect (the range past data showed and a bad case in the owner's own money, not a promise), the risks, costs and what it will not do, each value you filled in that the owner did not state and why, and what the owner is deciding. Never hand over a list of fields to sign. Where it can, Still sends a confirm button itself.",
+  "ja": "条件の第{version}版を下書きとして保存しました。オーナーがこの版そのものを確定するまで適用されません。確定を尋ねる前に、担当者が顧客に提案するように返信で説明してください: なぜこの条件か（オーナーが言ったことや変わったこと、前の版との違い）、どう運用するか、何が期待できるか（過去データで見た範囲とオーナーのお金で見た悪いケース、約束ではない）、リスク・費用・しないこと、オーナーが言わずにあなたが埋めた値とその理由、そしてオーナーが何を決めればよいか。項目の一覧を署名させるように差し出さないでください。送れる場所には Still が確定ボタンを送ります。",
+  "zh": "条款第 {version} 版已保存为草稿。在所有者确认这一版之前不会生效。在询问之前，请像经理向客户提案那样在回复中说明：为什么是这些条款（所有者说过的话或发生的变化，以及与当前版本的不同）、将如何运作、可以期待什么（过去数据显示的范围，以及按所有者自己的钱计算的坏情况，并非承诺）、风险、费用和不会做的事、所有者没有说而由你补上的值及其理由，以及所有者需要决定什么。不要把字段列表递过去让人签字。可以发送的地方，Still 会自行发送确认按钮。"
  },
  "lines.terms_notice": {
   "ko": "확정을 기다리는 조건 {version}판: {title}\n{summary}\n목표: {target}\n감수할 최대 손실: {loss}\n기한: {horizon}\n점검 주기: {days}일마다\n제약: {constraints}\n기본값으로 채운 항목: {defaults}\n조건은 권한을 주지 않아요. {previous}",
