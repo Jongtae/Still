@@ -3408,7 +3408,13 @@ class PreparationsService:
 
     @staticmethod
     def record_line_root(db, job, line_id, ends_at, now):
-        """#1896: inside the caller's transaction, the line's root for this Work, given to its rootless active rows."""
+        """#1896: inside the caller's transaction, the line's root for this Work, given to the line's active work.
+
+        Rows with no root get it, and so do rows under an earlier root of the same line's entrusting that reached
+        its end, with the renewed end: the owner entrusting the line again renews the work already set up for it
+        (Codex P2 on #1897).  Rows under a root that still stands (another command), or one the owner revoked or
+        the line's stop ended, and rows with a root of their own (an acceptance) keep it.
+        """
         from . import owner_roots
         root=owner_roots.line_root(db,now,work_id=job['id'],line_id=line_id,ends_at=ends_at)
         marks=','.join('?'*len(prep.ACTIVE_STATES))
@@ -3416,6 +3422,12 @@ class PreparationsService:
         db.execute(f'UPDATE preparations SET root_id=? WHERE line_id=? AND root_id IS NULL AND state IN ({marks}) '
                    f'AND (origin IS NULL OR origin NOT IN ({rootless}))',
                    (root,line_id,*prep.ACTIVE_STATES,*prep.ROOTLESS_ORIGINS))
+        db.execute(f'UPDATE preparations SET root_id=?,standing_end=? WHERE line_id=? AND state IN ({marks}) '
+                   f'AND (origin IS NULL OR origin NOT IN ({rootless})) '
+                   'AND root_id IN (SELECT id FROM owner_roots WHERE kind=? AND via=? AND line_id=? '
+                   'AND source_row IS NULL AND id<>? AND revoked_at IS NULL AND ends_at IS NOT NULL AND ends_at<=?)',
+                   (root,ends_at,line_id,*prep.ACTIVE_STATES,*prep.ROOTLESS_ORIGINS,owner_roots.KIND_COMMAND,
+                    owner_roots.VIA_TYPED,line_id,root,now))
         return root
 
     def stop_line(self, line_id, work_id=None, *, end_line=True):

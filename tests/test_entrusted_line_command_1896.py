@@ -26,7 +26,7 @@ ENTRUSTING = 'I entrust my brokerage account to you: 10% a year, stop new buys a
 ASKING = 'How is the account doing?'
 
 
-def owner_judge(c):
+def owner_judge(c, end='until_stopped', until=''):
     """A judge whose command answer is yes exactly when the owner's message entrusts the work it is shown."""
     seen = []
 
@@ -43,7 +43,7 @@ def owner_judge(c):
         if 'line_today' in schema['properties']:
             data['line_today'] = False
         if 'commanded' in schema['properties']:
-            data.update(command_answer(commanded(facts), 'until_stopped', ''))
+            data.update(command_answer(commanded(facts), end, until))
         return StructuredDecision(OUTCOME_DECIDED, data, fixture_confidence())
 
     def judge(context, _proposition):
@@ -201,3 +201,27 @@ def test_the_lines_stop_ends_a_root_no_row_carries(cases):
     with c.store.db() as db:
         assert owner_roots.get(db, root_id)['revoked_reason'] == owner_roots.LINE_STOPPED
         assert owner_roots.standing_line_root(db, c.clock[0], line) is None
+
+
+def test_entrusting_the_line_again_renews_the_work_already_set_up(cases):
+    """Codex P2 on #1897: rows under an ended root of the line's entrusting get the renewed root and end."""
+    from test_condition_checks_972 import START
+    from datetime import datetime, timedelta, timezone
+    c = cases('renew')
+    line = entrusted_line(c)
+    soon = datetime.fromtimestamp(START + 3600, timezone(timedelta(hours=9))).strftime('%Y-%m-%dT%H:%M%z')
+    owner_judge(c, 'owner_end', soon)
+    row = check(c, owner(c, ENTRUSTING, 'entrust'), line)
+    old_root = row['root_id']
+    assert root_of(c, row) is not None
+    c.clock[0] = START + 2 * 3600
+    assert root_of(c, row) is None
+    owner_judge(c)
+    job = owner(c, ENTRUSTING, 'again')
+    c.service.preparations_service.line_handler(job)({'action': 'revise', 'line': line,
+                                                       'version': c.service.lines.current(line)['version'],
+                                                       'report_promise': 'Weekly review with costs'})
+    renewed = c.preps.get(row['id'])
+    assert renewed['root_id'] != old_root and renewed['standing_end'] is None
+    assert root_of(c, renewed)['line_id'] == line
+    assert c.service.row_standing_refusal(renewed) is None
