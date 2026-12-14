@@ -25,7 +25,7 @@ from . import owner_roots
 from . import preparations as prep
 from .api_credentials import fingerprint
 from .messages import msg
-from .quickstart_store import READ_RESULT_EXCERPT_CHARS, owner_words_work
+from .quickstart_store import HOST_LEDGER_RESULT_CHARS, owner_words_work
 
 
 LOG = logging.getLogger(__name__)
@@ -109,7 +109,7 @@ class LedgerService:
         if not self.capture_needed(line, sample['slot']):
             return None
         text = json.dumps({**sample, 'line': line}, ensure_ascii=False, sort_keys=True)
-        if len(text) > READ_RESULT_EXCERPT_CHARS or service._redact_known_secrets(text) != text:
+        if len(text) > HOST_LEDGER_RESULT_CHARS or service._redact_known_secrets(text) != text:
             return None
         return service.store.record_read_result(job['id'], tool='ledger_observation', text=text,
                                                 source_kind='host-ledger', now=service.preparations.clock())
@@ -147,7 +147,7 @@ class LedgerService:
             return None
         row, sample, root = eligible[0]
         data = sample['data']
-        paths = list(numeric_paths(data))
+        paths = sorted(numeric_paths(data), key=lambda path: path.count(".") + path.count("["))[:80]
         decision = service.decision_judge.ledger_map(job['id'], sample['endpoint']['path'], paths) if paths else None
         if not decision:
             return None

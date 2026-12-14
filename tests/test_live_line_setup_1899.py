@@ -1,6 +1,8 @@
 """Owner-reviewed setup for a capped line with no balance measurement."""
 from decimal import Decimal
 
+import pytest
+
 from personal_agent import line_ledger as ll, owner_roots
 from personal_agent.messages import msg
 from test_condition_check_orders_1194 import switch
@@ -76,10 +78,9 @@ def test_loss_unknown_holds_exact_order_until_owner_approves(case):
     assert sent == [request]
 
 
-def test_observed_read_drafts_exact_values_and_one_tap_records_them(case, monkeypatch):
+@pytest.mark.parametrize('stale', [False, True])
+def test_observed_read_drafts_exact_values_and_one_tap_records_them(case, monkeypatch, stale):
     import json
-
-    import pytest
 
     from personal_agent import preparations as prep
     from personal_agent.api_requests import save_slot, slots
@@ -138,8 +139,15 @@ def test_observed_read_drafts_exact_values_and_one_tap_records_them(case, monkey
 
     assert finish(case, row)
     assert case.service.work_stopped(job['id'])
+    if stale:
+        case.clock[0] = ll.cut_after(case.clock[0], ledger.cut(line)) + 1
     digest = settings.drafts_digest([draft])
     result = case.service.work_settings_draft(job['id'], {'action': 'confirm', 'digest': digest})
+    if stale:
+        assert result['state'] == 'failed', result
+        assert not slots(case.store)['fixture'].get('ledger_reads')
+        assert not ledger.losses(line)
+        return
     assert result['state'] == 'applied', result
     assert slots(case.store)['fixture']['ledger_reads'][0]['values']['total_value'] == '$.summary.total'
     with case.store.db() as db:
@@ -191,8 +199,6 @@ def test_line_actively_reads_its_reviewed_lookup_without_a_worker_response(case,
 
 
 def test_api_order_with_unknown_loss_uses_a_single_exact_approval(case):
-    import pytest
-
     from personal_agent.api_requests import ApiError, ApiRequests, save_slot
     from test_condition_checks_972 import HOST, SECRET
 

@@ -2217,7 +2217,8 @@ class SettingsOrchestrator:
             draft = self.propose(owner, channel, row["category"], row["setting"], row["after"], row.get("reason"), row.get("work_id"),
                                  continue_work=row.get("continue_work", False), required_skill=row.get("required_skill"),
                                  _recovery_of=row['id'] if retry else row.get('recovery_of'),
-                                 _observe_only=current['state']=='unknown' if retry else row.get('observe_only',False))
+                                 _observe_only=current['state']=='unknown' if retry else row.get('observe_only',False),
+                                 _ledger_observation=current.get('ledger_observation'))
             fresh=self._drafts()[draft['draft_id']]
             if (not self._before_covered(row, draft['before'])
                     or (row.get('category'), row.get('setting')) == ('preparations', 'edit')
