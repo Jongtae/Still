@@ -65,8 +65,8 @@ gain is 4 discordant pairs on 20 points, short of the pre-registered margin and 
 least 5 for and 0 against to reach p ≤ 0.10. Arm A on signal points was 8/20 here, against 7 and 10 in earlier runs
 on the same points.
 
-Per the pre-registration, the paragraph is not shipped: PR #1750 stays open with this record, is not merged and has no
-auto-merge, and T4/T5 do not start.
+Per the pre-registration, the paragraph is not shipped and T4/T5 do not start. PR #1750 was already closed unmerged at
+the owner's request on 2026-12-13, before this scheduled run; this record is on its branch and the PR was not reopened.
 
 O6 reading (owner-confirmed metric, #1619): arm A 8/20 = 40% on signal points (legacy share), live route gpt-6-luna.
 
