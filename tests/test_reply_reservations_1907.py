@@ -114,8 +114,16 @@ class ReplyReservations(_Case):
         self.verdict = 'approve'
         _, message_id, [row] = self.reply(('아침 준비', prep.ACCEPTED_OWNER_REQUEST))
         sent = len(self.sends())
+        reactions = len([body for method, body in self.telegram if method == 'setMessageReaction'])
         self.receive('그대로 진행해 주세요', date=int(time.time()), reply_to_message={'message_id': message_id})
         self.assertIn('a reply to', self.acts[0][2])
         self.service.deliver_one()
         self.assertEqual(self.service.preparations.get(row['id']), row)
         self.assertEqual(len(self.sends()), sent)
+        # No reply goes out, so the waiting reaction is cleared and no presence state is kept.
+        with self.store.db() as db:
+            act = db.execute('SELECT id FROM jobs ORDER BY created DESC, rowid DESC LIMIT 1').fetchone()['id']
+        self.assertNotIn(act, self.service.presence)
+        cleared = [body for method, body in self.telegram if method == 'setMessageReaction'][reactions:]
+        self.assertTrue(cleared, 'the waiting reaction was shown and then cleared')
+        self.assertEqual(cleared[-1].get('reaction'), [])

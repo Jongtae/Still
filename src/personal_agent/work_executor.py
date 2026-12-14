@@ -2441,6 +2441,10 @@ class WorkExecutor:
                 om.enqueue_self_review(service.store,job['id'],om.REVIEW_FAILED,db=db)
             service.owner_model.arm_terms(db,available=terms_available)
             self._record_after_work(run,db)
+        if silent:
+            # #1907: no reply goes out, so delivery never clears the waiting 👀; clear it here.
+            service._present_outcome(service.store.job(job['id']) or job,delivered=False,blocked=False)
+            service.presence.pop(job['id'],None)
 
     def _host_failure_cause(self, run, exc):
         """#1531: what the owner reads when Still's own code failed outside the worker turn, or None for a typed failure.
