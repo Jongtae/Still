@@ -3941,12 +3941,13 @@ class BoundedExecutionAdapter:
                 {name: result[name] for name in ('binary_sha256', 'native_sha256')}, result['version'])
 
     def qualify_strict(self, engine_id, binary=None, store_root=None, *, tested_versions=None, purpose='work',
-                       deadline=None, interrupted=None):
+                       deadline=None, interrupted=None, app_server=False):
         """Local qualification with synthetic state and a loopback scripted model.
 
         ``tested_versions`` remains a compatibility argument for historical
         manual observations, never an admission gate. Platform and runtime root
         remain gates. No owner credentials, config or model provider is used.
+        App-server Judgment is qualified separately for each process generation.
         #673 owner decision: purpose ``peer`` requires its own observed
         instruction-exclusion and host-relay surface, independent of ``work``.
         """
@@ -3957,19 +3958,22 @@ class BoundedExecutionAdapter:
         declared = CLI_PROFILES[STRICT_PROFILE]['runtimes'].get(engine_id)
         if declared is None or purpose not in ('work', 'judgment', 'peer') or (purpose == 'judgment' and engine_id != 'codex'):
             return {'engine': engine_id, 'qualified': False, 'version': None, 'checks': [], 'reason': 'unsupported engine'}
+        if app_server and (engine_id, purpose) != ('codex', 'judgment'):
+            raise ValueError('app-server qualification requires Codex Judgment')
         binary = binary or self.finder({'codex': 'codex', 'claude-code': 'claude'}[engine_id])
         if not binary:
             return {'engine': engine_id, 'qualified': False, 'version': None, 'checks': [], 'reason': 'CLI not found'}
         identity = self._strict_binary_identity(engine_id, binary)
         binding = self.strict_binding(engine_id, binary, store_root)
         digests = self.strict_digests(engine_id, binary)
-        with _STRICT_OBSERVATIONS_LOCK:
-            # A failed explicit recheck must not leave an earlier pass usable.
-            _STRICT_FAILURES.pop((engine_id, identity, tuple(sorted(binding.items())), purpose), None)
-            for key in list(_STRICT_QUALIFICATIONS):
-                if key[:2] == (engine_id, identity) and (purpose != 'peer' or key[-1] == 'peer'):
-                    del _STRICT_QUALIFICATIONS[key]
-            _STRICT_OBSERVATIONS.pop((engine_id, identity), None)
+        if not app_server:
+            with _STRICT_OBSERVATIONS_LOCK:
+                # A failed explicit recheck must not leave an earlier pass usable.
+                _STRICT_FAILURES.pop((engine_id, identity, tuple(sorted(binding.items())), purpose), None)
+                for key in list(_STRICT_QUALIFICATIONS):
+                    if key[:2] == (engine_id, identity) and (purpose != 'peer' or key[-1] == 'peer'):
+                        del _STRICT_QUALIFICATIONS[key]
+                _STRICT_OBSERVATIONS.pop((engine_id, identity), None)
         checks = [{'check': 'tested-platform', 'observed': sys.platform,
                    'expected': list(declared['tested_platforms']), 'passed': sys.platform in declared['tested_platforms']}]
         if not checks[0]['passed']:
@@ -3994,8 +3998,10 @@ class BoundedExecutionAdapter:
                     local.cloud = None
                     stage = 'reported-version'
                     version = local.runtime_version(engine_id, binary, run_dir, **bounds)
-                    checks.append({'check': stage, 'observed': version, 'passed': version is not None})
-                    if version is not None:
+                    from .codex_app_server import APP_SERVER_VERSION
+                    version_ok = version is not None and (not app_server or version == APP_SERVER_VERSION)
+                    checks.append({'check': stage, 'observed': version, 'passed': version_ok})
+                    if version_ok:
                         if engine_id == 'codex':
                             stage = 'turn-directory-readable'
                             checks.append({'check': stage, 'passed': not local._codex_sandbox_denies(
@@ -4025,10 +4031,13 @@ class BoundedExecutionAdapter:
                                     required.add('peer-instruction-locations-covered')
                             else:
                                 observed = surface_checks(local, engine_id, binary, run_dir, disabled,
-                                                          include_work=purpose == 'work', **bounds)
+                                                          include_work=purpose == 'work',
+                                                          **({'app_server': True} if app_server else {}), **bounds)
                                 required = {'strict-work-bridge-and-tool-surface'} if purpose == 'work' else set()
                             if engine_id == 'codex' and purpose != 'peer':
                                 required.update(f'instruction-files-{i}' for i in range(3))
+                            if app_server:
+                                required.update(('app-server-sandbox', 'app-server-host-tools-denied'))
                             if not required <= {check.get('check') for check in observed}:
                                 checks.append({'check': stage, 'passed': False})
                             checks.extend(observed)
@@ -4051,7 +4060,8 @@ class BoundedExecutionAdapter:
                 'disabled_features': disabled if engine_id == 'codex' else None,
                 'reason': '' if qualified else ', '.join(dict.fromkeys(failed)) or 'not checked'}
         qualification_timeout(45, **bounds)
-        self._remember_strict_pass(result, **bounds)
+        if not app_server:
+            self._remember_strict_pass(result, **bounds)
         return result
 
     @staticmethod

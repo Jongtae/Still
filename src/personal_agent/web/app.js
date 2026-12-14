@@ -1318,6 +1318,9 @@ function renderSubscriptionEngines(subscription){const box=$('subscription-engin
 // #580: 대화 해석 (the DecisionEngine route). A separate role from the Work AI listed above: choosing it here
 // never changes that route, and the Work route never changes this one. Only explicit owner actions call the
 // server; rendering this section never contacts a model or runs a CLI.
+I18N["en"]["Codex 판단 전송 설정: {transport}"]="Codex Judgment transport setting: {transport}";
+I18N["ja"]["Codex 판단 전송 설정: {transport}"]="Codex 判定の転送設定: {transport}";
+I18N["zh-CN"]["Codex 판단 전송 설정: {transport}"]="Codex 判断传输设置：{transport}";
 const DECISION_TRANSPORT_LABEL={off:'사용 안 함',none:'설정 안 됨'};
 const DECISION_FAILURE_TEXT={'auth':'로그인 또는 인증 실패','not-configured':'설정 필요','timeout':'시간 초과','usage-limit':'사용량 한도','request-rejected':'요청 거부','model-not-verified':'모델을 확인하지 못함','model-selection-unsupported':'모델 지정 미지원','no-qualified-candidate':'적격 모델 없음','requalification-needed':'CLI가 바뀌어 다시 확인 필요','cli-not-found':'CLI 없음','isolated-deployment':'격리 런타임에서 미지원','isolation-flags-missing':'격리 옵션 미지원','tool-surface-unverified':'도구 기능을 모두 끌 수 있는지 확인 못 함','instruction-files-unqualified':'지침 파일 전송 여부 확인 전','capability-unchecked':'CLI 기능 확인 필요','follow-unsupported':'기본 AI를 따라갈 수 없음','probe-failed':'확인 실패','not-qualified':'적격성 검사 미통과','strict-profile-unqualified':'엄격 격리 검증 실패','cloud-budget':'클라우드 하루 호출 한도','cloud-not-configured':'클라우드 제공자 설정 필요'};
 const DECISION_ENGINE_NAMES={codex:'Codex','claude-code':'Claude Code',grok:'Grok'};
@@ -1706,6 +1709,9 @@ function renderDecisionRoute(settings,reset=false){
  if(active.effort_note==='effort-flag-missing')lines.push(t('설치된 Claude Code CLI가 --effort를 지원하지 않아 추론 강도를 보내지 않습니다.'));
  if(active.strict_profile)lines.push(t('엄격 격리 검증: {version} · {platform}',{version:active.strict_profile.version||'-',platform:active.strict_profile.platform||'-'}));
  if(active.cli_version)lines.push(t('CLI 버전: {version}',{version:active.cli_version}));
+ if(transport==='subscription_cli'&&active.engine==='codex'&&(!active.cloud_profile||active.cloud_profile==='subscription')){
+  lines.push(t('Codex 판단 전송 설정: {transport}',{transport:route.codex_app_server_enabled?'app-server → exec':'exec'}));
+ }
  const warning=decisionInstructionWarning(active);if(warning)lines.push(warning);
  if(active.qualification)lines.push(t('적격성 검사: {suite} 통과 ({model})',{suite:active.qualification.suite_version,model:active.qualification.model}));
  else lines.push(t('적격성 검사 모음: {suite}',{suite:route.suite_version||'-'}));

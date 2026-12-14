@@ -60,6 +60,7 @@ from .decision_adapters import (CLI_BINARIES, JEV_DEFAULT_MODEL, JEV_DESTINATION
                                 SubscriptionCliDecisionEngine, bounded_run, cli_fingerprint, codex_disable_plan,
                                 codex_still_enabled, parse_codex_features, valid_effort, valid_model_id)
 from .bounded_execution import ExecutionError, bounded_run, parse_cli_version, strict_allowed_features
+from .codex_app_server import APP_SERVER_SETTING, CodexJudgmentServer
 from .cloud_engines import SUBSCRIPTION
 from .decision_qualification import CASE_IDS, SUITE_VERSION, qualify
 from .main_ai import API_ROUTES, CHOOSER_ORDER, api_route_of, key_slot
@@ -489,6 +490,8 @@ class DecisionRoutes:
         self.models_transport = models_transport or request_json
         self.store = service.store
         self._activating = threading.Lock()
+        self.codex_judgment_server = CodexJudgmentServer(
+            service.execution_adapter, self.store.root, enabled=lambda: self.store.config(APP_SERVER_SETTING) is True)
         self.codex_instruction_qualified = CODEX_INSTRUCTION_FILES_QUALIFIED
 
     # -- configuration rows -------------------------------------------------
@@ -540,11 +543,12 @@ class DecisionRoutes:
                                  audit=audit, **kwargs)
 
     def _cli_engine(self, engine_id, model, policy, audit, guard=None, codex_disabled_features=None, effort=None,
-                    expected_cloud=None):
+                    expected_cloud=None, app_server=None, app_server_route=None):
         return SubscriptionCliDecisionEngine(self.service.execution_adapter, engine_id, model=model,
                                              model_policy=policy, audit=audit, guard=guard,
                                              codex_disabled_features=codex_disabled_features, effort=effort,
-                                             expected_cloud=expected_cloud,
+                                             expected_cloud=expected_cloud, app_server=app_server,
+                                             app_server_route=app_server_route,
                                              strongest=lambda: self.strongest_choice(engine_id))
 
     def strongest_choice(self, engine_id):
@@ -596,7 +600,7 @@ class DecisionRoutes:
             return UnavailableDecisionEngine('judgment-off')
         if route['transport'] == ROUTE_JEV:
             return self._jev_engine(route.get('requested_model') or JEV_DEFAULT_MODEL, audit)
-        return self._qualified_cli_engine(route, audit)
+        return self._qualified_cli_engine(route, audit, judgment=True)
 
     def _fallback_route(self, engines=None):
         """Newest usable qualification after a failed follow check (#988).
@@ -682,7 +686,7 @@ class DecisionRoutes:
     def _fallback_text(self, route):
         return msg('decision_routes.qualified_fallback_used', **self._fallback_params(route))
 
-    def _qualified_cli_engine(self, route, audit):
+    def _qualified_cli_engine(self, route, audit, *, judgment=False):
         """Reuse the recorded isolation qualification, including its dispatch guard."""
         engine_id, policy = route.get('engine'), route.get('model_policy')
         if engine_id not in CLI_BINARIES or policy not in MODEL_POLICIES:
@@ -710,9 +714,17 @@ class DecisionRoutes:
             return ''
 
         effort = route.get('effort') if valid_effort(route.get('effort')) else None
+        app_server = None
+        if judgment and engine_id == 'codex':
+            if self.store.config(APP_SERVER_SETTING) is True:
+                app_server = self.codex_judgment_server
+            else:
+                self.codex_judgment_server.retire()
         return self._cli_engine(engine_id, model, policy, audit, guard,
                                 route.get('codex_disabled_features') if engine_id == 'codex' else None, effort,
-                                expected_cloud=route.get('cloud_profile') or 'subscription')
+                                expected_cloud=route.get('cloud_profile') or 'subscription',
+                                app_server=app_server,
+                                app_server_route=(route.get('activated_at'), policy, model, effort))
 
     def main_answer_engine(self):
         """A tool-less snapshot of the Main AI; never qualify or fall back here.
@@ -1167,6 +1179,7 @@ class DecisionRoutes:
             with self.service.lock:
                 self.store.put('decision_route', {'mode': MODE_FOLLOW, 'main': main_id, 'transport': ROUTE_OFF,
                                                   'failure': failure, 'activated_at': self.clock()})
+            self.codex_judgment_server.retire()
             return {'state': 'attention', 'failure': failure, 'message': message}
 
         candidate = FOLLOW_CANDIDATES.get(main_id)
@@ -1209,6 +1222,7 @@ class DecisionRoutes:
             with self.service.lock:
                 self.store.put('decision_route', {**follow, 'transport': ROUTE_OFF, 'failure': 'probe-failed',
                                                   'activated_at': self.clock()})
+            self.codex_judgment_server.retire()
             return {'state': 'attention', 'failure': 'probe-failed', 'message': str(exc)}
         self._record_check(option, {'state': 'active', 'route': self.active()})
         return {'state': 'active'}
@@ -1526,6 +1540,7 @@ class DecisionRoutes:
             qualification = None
         return {'active': active, 'direct_api': direct, 'apis': apis, 'jev': jev, 'subscription_cli': engines,
                 'suite_version': SUITE_VERSION, 'mode': self.mode(route), 'main': main, 'follow': follow,
+                'codex_app_server_enabled': self.store.config(APP_SERVER_SETTING) is True,
                 'follow_pin': pins.get(main),
                 'follow_candidates': {route_id: self.follow_preview(route_id, pins=pins) for route_id in CHOOSER_ORDER},
                 'follow_check': follow_check, 'qualification': ({k: v for k, v in qualification.items()
@@ -1968,6 +1983,7 @@ class DecisionRoutes:
             # Only the decision route row.  The Work-execution rows
             # (`subscription_engine`, `model`) are never written here.
             self.store.put('decision_route', route)
+        self.codex_judgment_server.retire()
         return self.status()
 
     def activate(self, body):
