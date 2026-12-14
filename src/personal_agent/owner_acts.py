@@ -454,4 +454,5 @@ class OwnerActs:
             return None
         settled = self._settle_and_tell(surface, chat, generation, job, answer)
         kind = answer['item']['kind']
-        return None if kind == KIND_RESERVATIONS and settled['text'] == '' else kind
+        # #1907: keeping the reservations changes nothing, so the reaction still feeds the answer's self-review.
+        return None if kind == KIND_RESERVATIONS and not settled.get('text') else kind

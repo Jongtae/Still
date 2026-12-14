@@ -79,7 +79,7 @@ class ReplyReservations(_Case):
         self.assertEqual(self.react(message_id), 'owner_act')
         self.assertEqual(self.service.preparations.get(row['id']), row)
         self.assertEqual(len(self.sends()), sent)
-        self.assert_observed(work)
+        self.assert_observed(work, 'reaction')
 
     def test_unrelated_reaction_still_queues_self_review(self):
         self.verdict = 'unrelated'
