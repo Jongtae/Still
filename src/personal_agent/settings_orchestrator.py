@@ -594,7 +594,7 @@ class SettingsOrchestrator:
             code_sets=code_sets,
             format='To add or update an existing code-run set’s ledger reads, supply only name and ledger_reads '
                    '(the full intended ledger map; see its schema below). Use the documented balance GET response '
-                   'and present the draft for owner review. Then a read-only run of the line must send that GET. '
+                   'and ask the owner to review the map and press Apply. Then a read-only run of the line must send that GET. '
                    'For a new connection, JSON: name, hosts, header, scheme, money(boolean), note, subject_field/subject_value(null or strings), '
                    'probe: {url: public HTTPS read URL, required_fields: nonempty JSONPath array}. '
                    'Optional oauth: {token_url: public HTTPS URL, client_auth: basic or body, scope: string array}. '

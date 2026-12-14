@@ -113,6 +113,17 @@ def test_unmapped_loss_cap_explains_setup_before_and_after_confirmation(case, ca
     assert trips(case) == []
 
 
+def test_measured_loss_has_no_setup_warning(case):
+    line = open_line(case, 'Account')
+    observe(case, line, 1000)
+    scope = {'line_id': line, 'day_loss_pct': 2, 'effects': ['code_run'], 'ends_at': case.clock[0] + 86400}
+
+    preview = case.service.set_standing_delegation(scope, settings_view=True, preview=True)
+    assert preview['loss_setup']['en'] == ''
+    applied = case.service.set_standing_delegation(scope, settings_view=True, expected_revision=preview['revision'])
+    assert applied['loss_setup']['en'] == ''
+
+
 def test_an_unknown_loss_with_a_cap_fails_closed_and_is_told_once(case):
     c = case
     line = open_line(c, 'Account')

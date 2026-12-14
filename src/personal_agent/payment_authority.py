@@ -286,12 +286,12 @@ class PaymentAuthority:
         if not owner_roots.capped(root):
             return ''
         losses, _window = self._cap_measurements(root, db)
-        ledger = self.service.preparations_service.ledger_service
-        status = ledger.cap_map_status(root, losses or {})
-        if status != 'mapped':
-            return status
         if not owner_roots.loss_cap_state(root, losses)[1]:
             return ''
+        ledger = self.service.preparations_service.ledger_service
+        status = ledger.cap_map_status(root, losses or {}, db=db)
+        if status != 'mapped':
+            return status
         return 'unusable_read' if losses else 'no_read'
 
     @staticmethod

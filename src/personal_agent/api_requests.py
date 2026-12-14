@@ -297,10 +297,10 @@ def env_name(set_name, field):
     return re.sub(r'[^A-Z0-9]', '_', set_name.upper()) + '_' + field
 
 
-def slots(store):
+def slots(store, *, db=None):
     """The configured slots, validated; a malformed row is skipped, never repaired."""
     try:
-        rows = store.config(SLOTS_KEY, {})
+        rows = store.config(SLOTS_KEY, {}) if db is None else store.config(SLOTS_KEY, {}, db=db)
     except Exception:
         return {}
     out = {}

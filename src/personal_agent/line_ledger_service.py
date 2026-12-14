@@ -48,11 +48,11 @@ class LedgerService:
         return [f"{name}: GET {read['host']}{read['path']}" for name, slot in sorted(api_requests.slots(self.service.store).items())
                 for read in slot.get('ledger_reads') or ()]
 
-    def cap_map_status(self, root, observed_sources):
+    def cap_map_status(self, root, observed_sources, *, db):
         '''Read-only check of reviewed maps. A usable map still needs a recorded, comparable response.'''
         share = any(root.get(key) is not None for key in owner_roots.LOSS_PCTS)
         maps = []
-        for name, slot in api_requests.slots(self.service.store).items():
+        for name, slot in api_requests.slots(self.service.store, db=db).items():
             if name in observed_sources or owner_roots.account_covers(root, name):
                 maps.extend(read['values'] for read in slot.get('ledger_reads') or ())
         if not maps:

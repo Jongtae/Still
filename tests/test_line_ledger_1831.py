@@ -513,7 +513,11 @@ def test_owner_can_draft_only_the_ledger_map_for_an_existing_connection(setup):
 
     settings = service.settings_orchestrator
     row = settings._drafts()[draft['draft_id']]
-    assert settings.confirm(row['owner'], row['channel'], row['id'], row['digest'])['state'] == 'applied'
+    button = {'operation': 'confirm', 'draft_id': row['id'], 'digest': row['digest']}
+    with pytest.raises(ValueError, match=msg('settings_orchestrator.owner_confirm_only')):
+        service.conversation_settings_request(button, row['owner'], row['channel'], owner_typed=False)
+    assert 'ledger_reads' not in slots(store)[name]
+    assert service.conversation_settings_request(button, row['owner'], row['channel'])['state'] == 'applied'
     saved = slots(store)[name]
     assert saved['ledger_reads'] == [OwnerPath.LEDGER]
     assert saved['reads'] == CODE_SET['reads']
