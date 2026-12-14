@@ -119,6 +119,16 @@ class OwnerActs:
         for draft in settings.pending_or_renewable(owner, channel):
             groups.setdefault(draft.get('work_id') or draft['id'], []).append(draft)
         for work_id, rows in groups.items():
+            notice = service.store.notification_of(work_id, 'settings_change_proposed') if conversation_of else None
+            bound = (notice and notice.get('surface', 'telegram') == conversation_of[0].name
+                     and notice['chat_id'] == conversation_of[1] and notice['generation'] == conversation_of[2])
+            digest = settings.drafts_digest(rows)
+            if bound and notice['state'] == 'sent' and notice.get('fingerprint') != digest:
+                # A fresh notice shows pending drafts only. Keep its exact set when other drafts can be renewed.
+                rows = service.offered_settings_drafts(notice)
+                if not rows or any(row.get('owner') != owner or row.get('channel') != channel for row in rows):
+                    continue
+                digest = notice['fingerprint']
             # #619: a draft with no expiry (a non-payment change waits until settled) has no deadline.
             if any(draft.get('expires_at') is None and draft.get('state') == 'awaiting-confirmation' for draft in rows):
                 deadline = None
@@ -126,12 +136,6 @@ class OwnerActs:
                 deadline = max(float(draft.get('expires_at') or 0) for draft in rows)
                 if deadline <= now:
                     deadline += settings.RENEW_GRACE_SECONDS
-            notice = service.store.notification_of(work_id, 'settings_change_proposed') if conversation_of else None
-            bound = (notice and notice.get('surface', 'telegram') == conversation_of[0].name
-                     and notice['chat_id'] == conversation_of[1] and notice['generation'] == conversation_of[2])
-            digest = settings.drafts_digest(rows)
-            if bound and notice['state'] == 'sent' and notice.get('fingerprint') != digest:
-                continue
             shown_at = max(float(draft.get('created_at') or 0) for draft in rows)
             # #719: a conversation's settings confirmation is shown when its send completes.
             if bound:
