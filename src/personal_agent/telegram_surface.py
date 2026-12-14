@@ -355,6 +355,8 @@ class TelegramSurface(ConversationSurface):
         # #1097: a preparation's self-change receipt carries its undo, as a line's restatement does.
         if kind.startswith(prep.SELF_CHANGE_NOTICE_PREFIX):
             return {'inline_keyboard':[[{'text':msg('button.undo'),'callback_data':f"p7k:{nid}:undo"}]]}
+        if kind=='browser_approval_needed' and (self.service._browser_request(notification['job_id']) or {}).get('loss_unknown'):
+            return {'inline_keyboard': [[{'text': msg('button.approve'), 'callback_data': f'p7w:{nid}:approve'}]]}
         # #1472 (owner choice 2026-10-13): a step approval has no buttons; the owner answers with a
         # reaction or a reply.  Working notes have none either (#996).
         return None

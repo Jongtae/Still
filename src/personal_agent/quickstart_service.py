@@ -5749,6 +5749,14 @@ class AgentService:
                     if refusal:raise not_run(ToolError(refusal,'unattended_run'))
                 return authorization
             def request(self,binding,description):return service._request_browser_step(job,binding,description)
+            def request_unknown_loss(self,binding,description):
+                return service.browser_signin._request_browser_step(job,binding,description,loss_unknown=True)
+            def unknown_loss_replay(self):
+                row = service._browser_request(job['id']) or {}
+                return row.get('loss_unknown') and row.get('state') == 'issued'
+            def unknown_loss_ready(self,binding):
+                row = service._browser_request(job['id']) or {}
+                return row.get('loss_unknown') and service._exact_effect_step_ready(job,binding)
             def unattended(self):return service.unattended_work(job)
             def payment_autonomy_notice(self,ticket):return service._deliver_payment_autonomy_notice(job,ticket)
             # #1793: the authority an effect acts under, recorded on its claim and checked for a linked compensation.
@@ -5761,6 +5769,9 @@ class AgentService:
                 # acting run's row is resolved there, so its channel is told with the Continue button.
                 authority=service.payment_authority
                 code=authority.account_caps_refusal(job, capability, db, cap_exception=cap_exception)
+                if code == 'loss_unknown':
+                    from .api_requests import ApiError
+                    raise ApiError(authority.refusal_text(code), 'loss_unknown', ran=False)
                 return authority.refusal_text(code) if code else None
             def api_protective_order(self, db, identity, amount, *, claim=None):
                 return service.preparations_service.protective_orders.for_dispatch(job, db, *identity, amount, claim=claim)

@@ -696,6 +696,9 @@ class CodeRunner:
         #: #1195 review: the values this run put in its state files, for redacting what it sent; None when
         #: they are not known (the run did not finish reading them, or a changed state was unreadable).
         self.scratch_secrets = None
+        self._unknown_loss_request = None
+        cap_replay = getattr(self.approvals, 'unknown_loss_replay', None)
+        self._unknown_loss_replay = callable(cap_replay) and cap_replay()
         rerun = False
         # Live 2026-10-14: a resumed Work rewrote the code that asked for approval, so the request no
         # longer matched the approval.  ``rerun: approved`` runs exactly the run that asked.
@@ -833,6 +836,7 @@ class CodeRunner:
             result['state_saved'] = saved
         if kept:
             result['library'] = kept
+        self._offer_unknown_loss()
         if self._asked:
             # The run that asked the owner: kept for this Work so its continuation can run it unchanged.
             self._keep_approval_run(args)
@@ -1551,14 +1555,30 @@ class CodeRunner:
         headers = {pair[0].lower(): pair[1] for pair in pairs if isinstance(pair, list) and len(pair) == 2
                    and isinstance(pair[0], str)} if isinstance(pairs, list) else {}
         check_request = (name if len(owners) == 1 else None, method, destination, path, headers)
+        from .api_requests import content_digest
+        exact_url = f'https://{destination}{path}' + (f'?{query}' if query else '')
+        cap_binding = step_binding(self.work_id, 'code_run', exact_url, f'{name}|{method}|{exact_url}', argument=body,
+                                   state=content_digest({'kind': 'loss-unknown', 'sets': self._set_bindings,
+                                                         'request': binding, 'headers': pairs}))
+        ready = getattr(self.approvals, 'unknown_loss_ready', None)
+        exact_cap = len(owners) == 1 and callable(ready) and ready(cap_binding)
+        if self._unknown_loss_replay and not exact_cap:
+            return False, APPROVAL_REQUESTED_TEXT
         try:
             identity, replay_keys = api._effect_identities(slot, method, url, body)
-            api._effect_guard(slot, identity, replay_keys, approved_next=api._exact_step_ready(binding, effect),
+            api._effect_guard(slot, identity, replay_keys, approved_next=exact_cap or api._exact_step_ready(binding, effect),
                               check_request=check_request)
         except ApiError as exc:
             from .agent_runtime import EFFECT_REHEARSAL
             self._rehearsed = exc.code == EFFECT_REHEARSAL
+            if exc.code == 'loss_unknown' and len(owners) == 1 and self._own_copy(message, host) is not None:
+                self._unknown_loss_request = (cap_binding, method, destination, path, query, body)
             return False, str(exc)
+        if exact_cap:
+            if not self.approvals.consume(cap_binding):
+                return False, APPROVAL_REQUESTED_TEXT
+            return self._claim_state_change(api, slot, identity, replay_keys, method, effect, host, path,
+                                            approved_next=True, check_request=check_request, binding=cap_binding)
         if effect == 'payment':
             # #1470: the AI's description comes first for the owner to read; the exact request below is
             # what is approved, so the description can never widen it.  Live 2026-10-14 (owner): plain
@@ -1632,6 +1652,22 @@ class CodeRunner:
         elif ticket:self.approvals.self_set_write_release(ticket)
         return result
 
+    def _offer_unknown_loss(self):
+        """Publish the refused request only when its exact order can be safely shown."""
+        request = self._unknown_loss_request
+        offer = getattr(self.approvals, 'request_unknown_loss', None)
+        if request is None or self.scratch_secrets is None or not callable(offer):
+            return
+        from .browser_session import action_input_safe
+        from .current_context import redact_known_secrets
+        binding, method, host, path, query, body = request
+        label = self._exact_request_label(method, host, path, query, body)
+        if not action_input_safe(self.store, [path, query, body]) or label != redact_known_secrets(
+                self.store, label, extra_values=self.scratch_secrets):
+            return
+        offer(binding, msg('owner_roots.exact_unknown_order') + '\n\n' + label)
+        self._asked.append({'method': method, 'host': host, 'path': path})
+
     def _exact_request_label(self, method, host, path, query, body, extra_values=()):
         from .current_context import redact_known_secrets
         scratch = {'extra_values': extra_values} if extra_values else {}
@@ -1641,14 +1677,14 @@ class CodeRunner:
         return exact + (f"\n{APPROVAL_CONTENT_LABEL} {shown}" if shown else '')
 
     def _claim_state_change(self, api, slot, identity, replay_keys, method, effect, host, path, *,
-                            approved_next=False, write_ticket=None, check_request=None):
+                            approved_next=False, write_ticket=None, check_request=None, binding=None):
         from .api_requests import ApiError
         from .current_context import redact_known_secrets
         try:
             claim = api._effect_guard(slot, identity, replay_keys, method=method, effect=effect, destination=host,
                                       approved_next=approved_next or bool(
                                           write_ticket and write_ticket.get('authorized_by') == 'owner-step'),
-                                      check_request=check_request)
+                                      check_request=check_request, binding=binding)
             if getattr(api, '_payment_ticket', None):
                 binding, label, ticket, scope = api._payment_ticket
                 self.approvals.payment_autonomy_notice(ticket)

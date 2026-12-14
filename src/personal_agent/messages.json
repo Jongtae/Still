@@ -14835,5 +14835,11 @@
   "ko": "알려주신 {value}을(를) 오늘 손실 한도의 기준액으로 기록했어요.",
   "ja": "教えていただいた {value} を本日の損失上限の基準額として記録しました。",
   "zh": "已将你提供的 {value} 记为今日亏损限额的期初值。"
+ },
+ "owner_roots.exact_unknown_order": {
+  "en": "I held this request because I couldn't measure the account loss. Approve to send this request once.",
+  "ko": "계좌 손실을 확인할 수 없어 이 요청을 보류했어요. 이 요청을 한 번 보내려면 승인해 주세요.",
+  "ja": "口座の損失を測定できなかったため、このリクエストを保留しました。1回送信するには承認してください。",
+  "zh": "因无法计算账户亏损，我暂停了这条请求。批准后将发送这条请求一次。"
  }
 }

@@ -40,3 +40,37 @@ def test_owner_value_answers_current_notice_and_opens_only_that_day(case):
     case.clock[0] = ll.cut_after(case.clock[0], ledger.cut(line)) + 1
     assert gate(case, job, argument='buy 4') is None
     assert ledger.owner_baseline_reply(reply) == msg('owner_roots.baseline_unavailable')
+
+
+def test_loss_unknown_holds_exact_order_until_owner_approves(case):
+    from personal_agent.api_requests import save_slot
+    from personal_agent.browser_jar import MemoryKey
+    from test_condition_check_orders_1194 import POST, run_work
+    from test_condition_checks_972 import HOST, SECRET
+
+    line = open_line(case, 'Account')
+    case.store.api_slot_key = MemoryKey()
+    save_slot(case.store, 'fixture', [HOST], {'TOKEN': SECRET}, encrypted=True, money=True,
+              code={'fields': ['TOKEN']})
+    delegate(case, line, capabilities=['fixture'], day_loss_pct=2)
+    switch(case, True)
+    job = run_of(case, still_row(case))
+    request = dict(POST, bodyText='{"quantity":2}')
+    sent = []
+    assert not run_work(case, job, sent, request=request)['allow']
+    assert not sent
+
+    offer = case.service._browser_request(job['id'])
+    assert msg('owner_roots.exact_unknown_order') in offer['label']
+    assert '/orders' in offer['label'] and '"quantity":2' in offer['label']
+    assert not case.service._decide_browser_step(job['id'], True, 'different')['approved']
+    assert not run_work(case, job, sent, request=request)['allow']
+    assert not sent
+
+    assert case.service._decide_browser_step(job['id'], True, offer['offer_digest'])['approved']
+    assert not run_work(case, job, sent, request=dict(request, bodyText='{"quantity":3}'))['allow']
+    assert not sent
+    assert run_work(case, job, sent, request=request)['allow']
+    assert sent == [request]
+    assert not run_work(case, job, sent, request=request)['allow']
+    assert sent == [request]
