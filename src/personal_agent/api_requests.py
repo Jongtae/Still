@@ -282,6 +282,8 @@ def code_set(value, hosts):
     if checked.ledger_reads:
         # #1831: the owner-reviewed balance reads of an entrusted line's ledger, as data.
         out['ledger_reads'] = [item.model_dump() for item in checked.ledger_reads]
+    if checked.balance_lookup:
+        out['balance_lookup'] = checked.balance_lookup.model_dump()
     if checked.order_fields:
         # #1832: the owner-reviewed price and quantity fields of the set's orders, as data.
         out['order_fields'] = [item.model_dump() for item in checked.order_fields]
@@ -297,10 +299,10 @@ def env_name(set_name, field):
     return re.sub(r'[^A-Z0-9]', '_', set_name.upper()) + '_' + field
 
 
-def slots(store):
+def slots(store, *, db=None):
     """The configured slots, validated; a malformed row is skipped, never repaired."""
     try:
-        rows = store.config(SLOTS_KEY, {})
+        rows = store.config(SLOTS_KEY, {}) if db is None else store.config(SLOTS_KEY, {}, db=db)
     except Exception:
         return {}
     out = {}
@@ -1406,6 +1408,20 @@ class ApiRequests:
             approvals.request(binding, f'{label}\n\n{held}' if held else label)
         raise ApiError(APPROVAL_TEXT, 'approval_required', requires='api-step-approval')
 
+    def _offer_unknown_loss(self, binding, slot, method, url, body):
+        """Offer only the exact request that was refused, with readable non-secret input."""
+        from .browser_session import action_input_safe
+        from .code_run import APPROVAL_EXACT_LABEL, APPROVAL_CONTENT_LABEL
+        from .messages import msg
+        offer = getattr(self.approvals, 'request_unknown_loss', None)
+        if not callable(offer) or not action_input_safe(self.store, [slot['name'], url, body or '']):
+            return
+        label = f"{msg('owner_roots.exact_unknown_order')}\n\n{APPROVAL_EXACT_LABEL} {method} {url}"
+        if body:
+            label += f"\n{APPROVAL_CONTENT_LABEL} {body}"
+        if len(label) <= 8000:
+            offer(binding, label)
+
     def _attempt_key(self, key, replay_keys):
         """#1203 review: a retry after an authoritative not-applied gets its own Idempotency-Key.
 
@@ -1919,7 +1935,69 @@ class ApiRequests:
         data, record, text = read
         return self._reconcile_dispatch(slot, int(receipt), None, data, record, text)
 
-    def code_own_read(self, slot, url, headers, *, host, extra_values=(), covering=(), required_query=None):
+    def code_balance_lookup(self, slot):
+        """Run the saved read-only recipe through the existing pinned account transport."""
+        from .api_credentials import ApiCredentials
+        lookup = slot.get('balance_lookup')
+        if not lookup:
+            return None
+        self._require_current_slot(slot)
+        values, _finish = ApiCredentials(self.store).resolve(slot['name'], slot)
+        in_code = {'{{' + env_name(slot['name'], item['name']) + '}}': values[item['name']]
+                   for item in slot['fields'] if item['use'] == 'in_code'}
+        query = urlencode({key: in_code.get(value, value) for key, value in lookup['params'].items()})
+        url = urlunsplit(('https', lookup['host'], lookup['path'], query, ''))
+        headers = [(header, ' '.join(part for part in (
+            recipe['scheme'], '{{' + env_name(slot['name'], recipe['field']) + '}}') if part))
+                   for header, recipe in lookup['headers'].items()]
+        return self.code_ledger_candidate(slot, url, headers, host=lookup['host'])
+
+    def code_ledger_candidate(self, slot, url, headers, *, host, extra_values=()):
+        """Host-owned balance candidate, with the exact query pinned for owner review."""
+        from .api_credentials import ApiCredentials, fingerprint
+        from .browser_session import action_input_safe
+        from .draft_formats import LedgerRead, validate
+        parts = urlsplit(url)
+        if parts.netloc != host or parts.fragment or not action_input_safe(self.store, parts.path):
+            return None
+        self._require_current_slot(slot)
+        values, _finish = ApiCredentials(self.store).resolve(slot['name'], slot)
+        private = tuple(values.values()) + tuple(extra_values)
+        if any(secret and secret in parts.path for secret in private):
+            return None
+        aliases = {values[item['name']]: '{{' + env_name(slot['name'], item['name']) + '}}'
+                   for item in slot['fields'] if item['use'] == 'in_code'}
+        params = {}
+        own_headers = {'{{' + env_name(slot['name'], name) + '}}' for name in values}
+        has_credential = any(marker in value for _header, value in headers for marker in own_headers)
+        for key, value in parse_qsl(parts.query, keep_blank_values=True, max_num_fields=20):
+            if key in params or not action_input_safe(self.store, key):
+                return None
+            if value in aliases:
+                has_credential = True
+                params[key] = aliases[value]
+            elif not action_input_safe(self.store, {key: value}) or any(secret and secret in value for secret in private):
+                return None
+            else:
+                params[key] = value
+        if not has_credential:
+            return None
+        # Validate the endpoint and parameters before the host sends a copy.
+        endpoint = {'host': host, 'path': parts.path or '/', 'params': params}
+        validate(LedgerRead, {**endpoint, 'values': {'total_value': '$.value'}})
+        read = self.code_own_read(slot, url, headers, host=host, required_query=params,
+                                  extra_values=private, redact_short=True)
+        if read is None:
+            return None
+        data, provenance, _text = read
+        if not isinstance(data, (dict, list)):
+            return None
+        self._require_current_slot(slot)
+        return {'slot': slot['name'], 'connection': fingerprint(slot['name'], slot), 'endpoint': endpoint, 'data': data,
+                'content_digest': provenance['content_digest']}
+
+    def code_own_read(self, slot, url, headers, *, host, extra_values=(), covering=(), required_query=None,
+                      redact_short=False):
         """Still's own copy of a code run's GET to a set's host: ``(data, provenance, text)``, or None.
 
         #1446 sent it to reconcile a claim (``code_status_read``); #1831 sends it for a line's ledger.  The
@@ -2013,7 +2091,7 @@ class ApiRequests:
             return None
         try:
             private = [value for value in (*encrypted_secret_values(self.store, fresh=True), *values.values(), *extra_values)
-                       if isinstance(value, str) and len(value) >= _min_redacted_chars()]
+                       if isinstance(value, str) and len(value) >= (1 if redact_short else _min_redacted_chars())]
         except Exception:
             return None
         text = raw.decode('utf-8', 'replace')
@@ -2188,7 +2266,7 @@ class ApiRequests:
                 raise ApiError('Use a status GET with a receipt number and a response reference field.', 'api_argument_invalid')
             parse_path(ref_field)
         identity = binding = protective = None
-        exact_payment = False
+        exact_payment = exact_cap = False
         compensation = compensation_args(args, effect)
         if compensation is not None and compensation['reason_ref']:
             # Codex P1 on #1794: a credential never reaches Evidence through the reference (C17 case 1).
@@ -2208,13 +2286,30 @@ class ApiRequests:
                 state += f"|compensates={compensation['receipt']}"
             binding = step_binding(self.work_id, 'api_request', url, f"{slot['name']}|{method}|{url}",
                                    argument=body or '', state=state)
+            from .api_credentials import fingerprint
+            cap_binding = step_binding(self.work_id, 'api_request', url, f"{slot['name']}|{method}|{url}",
+                                       argument=body or '', state=f"{state}|loss-unknown|{fingerprint(slot['name'], slot)}")
+            ready = getattr(self.approvals, 'unknown_loss_ready', None)
+            replay = getattr(self.approvals, 'unknown_loss_replay', None)
+            exact_cap = protective_request is None and callable(ready) and ready(cap_binding)
+            if callable(replay) and replay() and not exact_cap:
+                raise ApiError(APPROVAL_TEXT, 'approval_required', ran=False)
             identity, replay_keys = self._effect_identities(slot, method, url, body)
-            protective = self._effect_guard(
-                slot, identity, replay_keys, approved_next=self._exact_step_ready(binding, effect),
-                binding=binding, amount=amount, compensation=compensation, protective_request=protective_request)
+            try:
+                protective = self._effect_guard(
+                    slot, identity, replay_keys, approved_next=exact_cap or self._exact_step_ready(binding, effect),
+                    binding=binding, amount=amount, compensation=compensation, protective_request=protective_request)
+            except ApiError as exc:
+                if exc.code == 'loss_unknown' and protective_request is None:
+                    self._offer_unknown_loss(cap_binding, slot, method, url, body)
+                raise
+            if exact_cap:
+                if not self.approvals.consume(cap_binding):
+                    raise ApiError(APPROVAL_TEXT, 'approval_required', ran=False)
+                binding = cap_binding
         from .code_run import approval_note_text
         note = approval_note_text(args.get('approval_note'))
-        if effect == 'payment':
+        if effect == 'payment' and not exact_cap:
             idempotency, exact_payment = self._approve(slot, method, url, body, effect, named, path, binding, note,
                                                        compensates=(compensation or {}).get('receipt'), protective=protective)
         else:
@@ -2272,7 +2367,7 @@ class ApiRequests:
             # Judgment/approval follows credential resolution but precedes the
             # final authority reservation: a connection can change while the AI judges.
             gate=getattr(self.approvals,'self_set_write',None)
-            if effect=='mutate' and callable(gate):
+            if effect=='mutate' and not exact_cap and callable(gate):
                 try:
                     from .current_context import redact_known_secrets
                     write_ticket=gate(binding,'slot:'+slot['name'],method,url,('body',) if body else (),description=body,
@@ -2288,12 +2383,14 @@ class ApiRequests:
                 try:
                     claim = self._effect_guard(slot, identity, replay_keys, method=method, effect=effect,
                                                destination=named, request_ref=idempotency, approved_next=(
-                                                   exact_payment or bool(write_ticket and write_ticket.get('authorized_by') == 'owner-step')),
+                                                   exact_cap or exact_payment or bool(write_ticket and write_ticket.get('authorized_by') == 'owner-step')),
                                                binding=binding, amount=amount, compensation=compensation,
                                                protective_request=protective_request)
                     self._local.dispatch_event = claim
-                except Exception:
+                except Exception as exc:
                     if write_ticket:self.approvals.self_set_write_release(write_ticket)
+                    if isinstance(exc, ApiError) and exc.code == 'loss_unknown' and protective_request is None:
+                        self._offer_unknown_loss(cap_binding, slot, method, url, body)
                     raise
                 if self._payment_ticket and protective_request is None:
                     self.approvals.payment_autonomy_notice(self._payment_ticket[2])
@@ -2488,6 +2585,14 @@ class ApiRequests:
                 # Typed Evidence qualifiers (``agent_runtime.EVIDENCE_QUALIFIER_FLAGS``).
                 'stale': record['freshness'] == 'stale', 'as_of_unknown': record['freshness'] == 'unknown',
                 'partial': record['completeness'] == 'partial', 'inconsistent': record['completeness'] == 'inconsistent'}
+
+
+def reviewed_balance_sample(store, work_id, eligible_slots):
+    """Read one unambiguous owner-reviewed recipe using the pinned account transport."""
+    lookups = [slot for slot in eligible_slots if slot.get('balance_lookup')]
+    if len(lookups) == 1:
+        return ApiRequests(store, work_id).code_balance_lookup(lookups[0])
+    return None
 
 
 def _min_redacted_chars():

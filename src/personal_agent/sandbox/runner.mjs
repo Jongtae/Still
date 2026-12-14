@@ -81,6 +81,7 @@ async function filterRequest (request) {
     method: request.method,
     host: url.host,
     port: Number(url.port) || (url.protocol === 'http:' ? 80 : 443),
+    protocol: url.protocol,
     path: url.pathname || '/',
     query: url.search.replace(/^\?/, ''),
     bodyBytes: body.byteLength,

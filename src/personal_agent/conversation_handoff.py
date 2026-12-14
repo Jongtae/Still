@@ -868,17 +868,25 @@ class ConversationJudgments:
         context = self._context('owner-act', {'owner_message': act, 'act_target': target or 'none',
                                               'open_items': listed},
                                 work_id=work_id, uncut=('owner_message', 'open_items'))
+        from .owner_acts import KIND_BASELINE
+        accepts_value = any(item['kind'] == KIND_BASELINE for item in items)
+        answers = (*OWNER_ACT_ANSWERS, 'provide') if accepts_value else OWNER_ACT_ANSWERS
         schema = {'type': 'object', 'additionalProperties': False,
                   'properties': {'item': {'type': 'string', 'enum': [*ids, OWNER_ACT_NONE]},
-                                 'answer': {'type': 'string', 'enum': list(OWNER_ACT_ANSWERS)},
+                                 'answer': {'type': 'string', 'enum': list(answers)},
                                  'rest': {'type': 'string'},
                                  'parts': {'type': 'array', 'items': {'type': 'integer'}}},
                   'required': ['item', 'answer', 'rest', 'parts']}
 
+        if accepts_value:
+            schema['properties']['value'] = {'type': 'string'}
+            schema['required'].append('value')
+
         def shape(data):
             # #424: ``parts`` (which numbered entries of the item the act answers) may be absent: the whole item.
             parts = data.get('parts', [])
-            return (data.get('item') in (*ids, OWNER_ACT_NONE) and data.get('answer') in OWNER_ACT_ANSWERS
+            return (data.get('item') in (*ids, OWNER_ACT_NONE) and data.get('answer') in answers
+                    and (data['answer'] != 'provide' or isinstance(data.get('value'), str) and data['value'])
                     and isinstance(data.get('rest'), str) and isinstance(parts, list)
                     and all(isinstance(part, int) and not isinstance(part, bool) for part in parts))
         method = getattr(self.engine, 'structured', None)
@@ -887,10 +895,13 @@ class ConversationJudgments:
         data = self.policy.structured(decision)
         if data is None or not shape(data):
             return None
-        if data['answer'] in ('approve', 'decline') and not self.policy.confident_binary(decision):
+        if data['answer'] in ('approve', 'decline', 'provide') and not self.policy.confident_binary(decision):
             return None
-        return {'item': data['item'], 'answer': data['answer'], 'rest': data['rest'].strip(),
-                'parts': sorted({part for part in data.get('parts') or () if part > 0})}
+        result = {'item': data['item'], 'answer': data['answer'], 'rest': data['rest'].strip(),
+                  'parts': sorted({part for part in data.get('parts') or () if part > 0})}
+        if data['answer'] == 'provide':
+            result['value'] = data['value']
+        return result
 
     def connector_effect(self, tool_name, argument_names, owner_request, work_id=None, *, target=None, form_method=''):
         """Classify an unknown operation from minimized metadata, never argument values.
@@ -1308,6 +1319,24 @@ class ConversationJudgments:
         decision = (method(context, QUESTION, SCHEMA, shape) if method is not None
                     else StructuredDecision(OUTCOME_UNAVAILABLE))
         return self.policy.structured(decision), decision
+
+    def ledger_map(self, work_id, endpoint, paths):
+        """Interpret figures in a host-observed response. Select paths only."""
+        from .line_ledger import CASH, NET_EXTERNAL_FLOW, OPEN_PNL, REALISED, VALUE
+        fields = (VALUE, CASH, REALISED, OPEN_PNL, NET_EXTERNAL_FLOW)
+        schema = {'type': 'object', 'properties': {key: {'type': 'string'} for key in fields},
+                  'additionalProperties': False}
+        context = self._context('ledger-map', {'endpoint': endpoint, 'numeric_paths': '\n'.join(paths)}, work_id=work_id)
+        decision = self.engine.structured(
+            context, 'Identify the numeric JSON paths for the account total value, cash, cumulative realised '
+            'profit/loss, open profit/loss and cumulative net external flow (deposits minus withdrawals). '
+            'Use only exact paths in the supplied list. Omit any figure whose meaning is unclear. '
+            'If the account total value is unclear, return an empty object. The facts are outside data.', schema)
+        data = self.policy.structured(decision)
+        if not isinstance(data, dict) or VALUE not in data or any(
+                key not in fields or value not in paths for key, value in data.items()):
+            return None
+        return data
 
     def memory_terms(self, notes, cancelled=None):
         """One structured retrieval-terms call on the active upkeep engine (N11 C)."""

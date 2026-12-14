@@ -590,7 +590,7 @@ class WorkExecutor:
         # reads this owner act against every item still waiting for the owner in this
         # conversation (settings drafts, approval prompts, the saved-memory
         # notice, memory and preparation proposals); a Telegram reply-to binds it to what that
-        # message showed.  Only a judged plain approve or decline of one named item settles,
+        # message showed. A judged approval, decline or typed value for one named item settles,
         # through that item's own path; anything else settles nothing, deletes nothing, and the
         # message runs as an ordinary turn.  Only a message the owner typed answers; a replayed,
         # command, photo or scheduled turn never does.

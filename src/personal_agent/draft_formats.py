@@ -103,12 +103,9 @@ def _json_path(value):
     return value
 
 
-class LedgerRead(BaseModel):
-    """One owner-reviewed balance read (#1831): a GET the set's runs send, and where its figures are.
+class LedgerEndpoint(BaseModel):
+    """The exact GET destination and fixed query the owner reviews."""
 
-    Still sends its own copy of a run's GET to exactly this host and path, when every fixed parameter
-    matches, and takes the figures from the response it received itself.
-    """
     model_config = ConfigDict(strict=True, extra='forbid')
 
     host: str = Field(pattern=HOST_PATTERN, max_length=259, description="one of the set's hosts")
@@ -117,11 +114,38 @@ class LedgerRead(BaseModel):
         default_factory=dict, max_length=MAX_LEDGER_PARAMS,
         description='query parameters the GET must carry with exactly these values; "{{ENV}}" stands for a value of '
                     'this set (one whose use is in_code) by its code_run name')
+
+
+class LedgerRead(LedgerEndpoint):
+    """An owner-reviewed balance GET and the JSON paths of its figures."""
+
     values: dict[Literal[LEDGER_VALUES], Annotated[str, BeforeValidator(_json_path)]] = Field(
         min_length=1, description='JSONPath ($, .name, [n], [*]) of each figure in the response; executions counts '
                                   'the records its path reaches. realised_pnl and net_external_flow are '
                                   'cumulative; net_external_flow is deposits minus withdrawals. Map these figures '
                                   'in the same response as the account value for share caps.')
+
+
+class BalanceHeader(BaseModel):
+    model_config = ConfigDict(strict=True, extra='forbid')
+
+    field: str = Field(pattern=r'^[A-Z][A-Z0-9_]{0,39}$')
+    scheme: str = Field(default='', pattern=r'^[A-Za-z]{0,20}$')
+
+
+class BalanceLookup(LedgerEndpoint):
+    """Documented balance GET the host can repeat with this connection's masked values."""
+
+    headers: dict[Annotated[str, Field(pattern=r'^[A-Za-z0-9-]{1,60}$')], BalanceHeader] = Field(
+        default_factory=dict, max_length=8, description='Request header to connection field name and optional scheme')
+
+    @model_validator(mode='after')
+    def _header_names(self):
+        names = {header.lower() for header in self.headers}
+        if len(names) != len(self.headers) or names & {'host', 'connection', 'content-length',
+                                                       'transfer-encoding', 'proxy-authorization'}:
+            raise ValueError('Use distinct, end-to-end connection headers.')
+        return self
 
 
 MAX_ORDER_FIELDS = 8
@@ -174,6 +198,9 @@ class CodeValues(BaseModel):
         description="balance reads an entrusted line's ledger takes its figures from (#1831): Still sends its own "
                     "copy of a line run's matching GET and reads the figures from the service's answer; each figure "
                     'in one read only; the owner reviews them on confirmation')
+    balance_lookup: BalanceLookup | None = Field(
+        default=None, description='Optional owner-reviewed GET from the account documentation, for fetching '
+                                  'the balance before a ledger field map exists')
     order_fields: list[OrderFields] = Field(
         default_factory=list, max_length=MAX_ORDER_FIELDS,
         description="where an order's price and quantity are in the JSON body sent; Still checks price x quantity "
@@ -185,7 +212,7 @@ class CodeValues(BaseModel):
         # for order fields.
         data = handler(self)
         if isinstance(data, dict):
-            for key in ('ledger_reads', 'order_fields'):
+            for key in ('ledger_reads', 'order_fields', 'balance_lookup'):
                 if not data.get(key):
                     data.pop(key, None)
         return data
@@ -212,6 +239,14 @@ class CodeValues(BaseModel):
             for key, value in read.params.items():
                 if '{{' in value and getattr(self, 'name', None) and value not in envs:
                     raise ValueError(f'ledger_reads[{index}].params.{key}: {{{{ENV}}}}는 이 묶음의 in_code 값 이름이어야 합니다.')
+        if self.balance_lookup:
+            lookup = self.balance_lookup
+            name = getattr(self, 'name', None)
+            masked = {item.name for item in self.fields if item.use == 'header_or_body'}
+            if lookup.host not in hosts or (name and (
+                    any('{{' in value and value not in envs for value in lookup.params.values())
+                    or any(value.field not in masked for value in lookup.headers.values()))):
+                raise ValueError('The balance lookup must use this connection’s host and credential fields.')
         seen = set()
         for index, order in enumerate(self.order_fields):
             if order.host not in hosts:

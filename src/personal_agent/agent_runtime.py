@@ -555,10 +555,10 @@ SCHEDULE_PREPARATION_ARGUMENTS={
 #: #798: one continuing responsibility the owner entrusted, with an identity of its own.
 ENTRUSTED_LINE_DESCRIPTION=(
  'Keep continuing work in one line across schedules. Open it with the task in the owner’s words, report promise and standing rules. '
- 'When the owner gives an outcome target, accepted loss, end date and review cadence for entrusted work, use '
- 'draft_terms on that line in the same Work (open it first if needed). Show the draft for confirmation. Use '
- 'settings_change (standing_delegations, add) for a separate delegation. If requested, schedule with schedule_preparation line. '
- 'Reuse the line for the same work. Revise with rule_scope=today for session-specific or unclear duration corrections '
+ 'When the owner entrusts work, read its existing line or open one, then call draft_terms with entrust=yes in the '
+ 'same Work. Propose missing terms as defaults for confirmation. Use method_rule to propose replacing a conflicting '
+ 'method rule in that draft. Draft standing delegations separately with settings_change. Schedule with schedule_preparation line. '
+ 'Revise with rule_scope=today for session-specific or unclear duration corrections '
  'unless the owner says to keep them. Revise expects expected_version and undo expects version, as last read. '
  'Record completion and its reason in open_matters. Use stop with scope work for current work or unclear scope, '
  'and scope line to end the line. Use decide with claim, expectation and settle_after, settle once after checking '
@@ -647,6 +647,9 @@ ENTRUSTED_LINE_ARGUMENTS={
  'review_every_days':('Required for draft_terms: review cadence as a string of whole days, such as "7" for weekly. '
                        'Use 1-12 days or whole weeks up to 84 days.'),
  'constraints':'For draft_terms, optional: constraints the owner named (at most 1000 characters).',
+ 'entrust':'Use yes on draft_terms when the owner’s typed message entrusts this line now. Still judges those words.',
+ 'method_rule':('For draft_terms, propose one replacement standing method rule. Send drop_rule (the number of '
+                'the existing method rule) and expected_version from read. It only changes with owner confirmation.'),
  'defaults':('For draft_terms, optional: what you filled in for liquidity, tax, legal limits and preferences '
              '(at most 1000 characters).'),
  'summary':('Required for draft_terms: the one-screen summary the owner confirms: the terms, the defaults, the risk the target '
@@ -727,7 +730,7 @@ SETTINGS_CHANGE_ARGUMENTS={
   'Loss caps require line_id from entrusted_line. Percent fields use percentage points, such as 2 for 2%. '
   'For narrow include id and the fields to change. Use only the scope, expiry and limits stated by the owner. '
   'Add and narrow always need owner confirmation. Use entrusted_line draft_terms separately when the owner '
-  'gives the line terms), standing_delegations revoke (value is the delegation id), '
+  'gives line terms. If loss setup is missing, use settings_read api_connections for ledger map setup), standing_delegations revoke (value is the delegation id), '
   'scheduled_work daily_calls (0 turns off the daily scheduled Work limit; owner requests and run_now are exempt), '
   'owner_model enabled or daily_calls, developer_mode enabled (on or off: show the AI and model running a Work while the owner waits), '
   'skills enabled (on or off), skills add (value is the GitHub folder address of one skill, '
@@ -753,7 +756,8 @@ SETTINGS_CHANGE_ARGUMENTS={
   'mandate), ai_connections undo, forget and restore use the exact value offered by settings_read (undo restores '
   'the full prior authority snapshot; forget disables old permissions; restore requires owner confirmation and '
   'never revives old pending work), api_connections connect (use the public JSON format from settings_read; '
-  'never put credentials in value; confirmation opens a one-time input page, checks the required read, then '
+  'for an existing set’s ledger map, send only name and ledger_reads from the balance docs, with no credentials. '
+  'New connection confirmation opens a one-time input page, checks the required read, then '
   'resumes the originating Work when continue_work is yes), preparations cancel (value is a reservation id from '
   'settings_read preparations: stop every future run; a scheduled run may cancel, pause or narrow its own preparation '
   'via edit (earlier end, fewer runs, longer interval); it applies at once and Still tells the owner; it cannot widen '
@@ -857,7 +861,8 @@ DEFINITIONS=[
         'invalidates':STRING,'decision':STRING,'receipt':STRING,'outcome':STRING,'matched':{'type':'string','enum':['yes','no','unclear']},
         'observed_at':STRING,'unsettleable':STRING,'lessons':STRING,'rehearsal':{'type':'boolean'},
         'target':STRING,'largest_loss':STRING,'horizon':STRING,'review_every_days':STRING,'constraints':STRING,
-        'defaults':STRING,'summary':STRING,'terms_version':STRING,'protective_proposal':STRING,
+        'defaults':STRING,'summary':STRING,'terms_version':STRING,'method_rule':STRING,
+        'entrust':{'type':'string','enum':['yes']},'protective_proposal':STRING,
         'protective_order':STRING},ENTRUSTED_LINE_ARGUMENTS),['action']),
  schema('tell_owner',TELL_OWNER_DESCRIPTION,{'text':STRING},['text']),
  schema('ask_location',ASK_LOCATION_DESCRIPTION,described({'reason':STRING,'button_label':STRING,'mode':{'type':'string','enum':['ask','with_answer']}},ASK_LOCATION_ARGUMENTS),['reason']),

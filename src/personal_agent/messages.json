@@ -14332,6 +14332,12 @@
   "ja": "確定するまでは、どの条件も適用されません。",
   "zh": "在你确认之前，没有任何条款适用。"
  },
+ "lines.terms_rule_change": {
+  "ko": "조건을 확정하면 방식 규칙도 바뀌어요. 현재: {before} → 새 규칙: {after}",
+  "en": "Confirming these terms also replaces the method rule. Current: {before} → New: {after}",
+  "ja": "条件を確定すると、進め方のルールも変わります。現在: {before} → 新しいルール: {after}",
+  "zh": "确认这些条款也会替换执行方法规则。当前：{before} → 新规则：{after}"
+ },
  "lines.terms_confirmed": {
   "ko": "조건 {version}판을 확정했어요. {days}일마다 점검해서 알려 드릴게요.",
   "en": "Terms version {version} confirmed. A review comes every {days} days.",
@@ -14572,6 +14578,60 @@
   "ja": "この口座に設定された累積損失上限に達したため、どの任せた仕事・予約・指示から送るものであっても、この口座で新しい注文や変更を送信しません。オーナーがこの委任に代わる新しい委任を設定するまでこのままです。オーナーが自分で入力した会話の注文と、オーナーがその注文ひとつを直接承認したものだけはそのまま通ります。何も取り消したり手仕舞いしたりしていません。上限を超えて続けるかはオーナーだけが決められます。",
   "zh": "已达到主人为此账户设定的累计亏损上限，因此无论由哪个委托事项、安排或指令发送，在主人以新的委托取代此委托之前都不再通过此账户发送新订单或变更；只有主人亲自输入的对话以及主人逐笔批准的订单仍会执行。没有取消或平仓任何东西。只有主人可以决定越过上限继续。"
  },
+ "owner_roots.ledger_no_map": {
+  "ko": "이 위임의 연결에 손실 한도를 계산할 장부 조회 매핑이 없어요.",
+  "en": "The connection covered by this delegation has no reviewed ledger map for its loss caps.",
+  "ja": "この委任の接続には、損失上限を計算するための確認済み帳簿マップがありません。",
+  "zh": "此委托所涵盖的连接缺少用于计算亏损上限的已审核账本映射。"
+ },
+ "owner_roots.ledger_value_missing": {
+  "ko": "장부 조회 매핑에 비율 한도의 기준이 되는 계좌 총가치가 빠져 있어요.",
+  "en": "The ledger map is missing total account value, which the percentage caps use as their basis.",
+  "ja": "帳簿マップに、割合上限の計算に必要な口座の総資産額がありません。",
+  "zh": "账本映射缺少计算百分比亏损上限所需的账户总价值。"
+ },
+ "owner_roots.ledger_loss_fields_missing": {
+  "ko": "장부 조회 매핑에 계좌 총가치나 실현·미실현 손익 쌍이 빠져 있어요.",
+  "en": "The ledger map needs either total account value or both realised and open P&L to measure loss.",
+  "ja": "損失を測るには、帳簿マップに口座の総資産額、または実現損益と未実現損益の両方が必要です。",
+  "zh": "要衡量亏损，账本映射需要账户总价值，或同时具备已实现和未实现损益。"
+ },
+ "owner_roots.ledger_no_read": {
+  "ko": "검토한 장부 매핑은 있지만 이 일의 장부에 해당 조회 결과가 아직 없어요.",
+  "en": "A reviewed map exists, but this line has no recorded balance from its matching read yet.",
+  "ja": "確認済みのマップはありますが、この仕事には対応する残高の取得記録がまだありません。",
+  "zh": "映射已审核，但此事项的账本尚无匹配查询返回的余额记录。"
+ },
+ "owner_roots.ledger_unusable_read": {
+  "ko": "장부에 기록은 있지만 한도를 계산할 현재 결산일 또는 누적 기간의 비교 가능한 손실 값이나 양의 기준 금액이 부족해요.",
+  "en": "The ledger has records, but a configured cap lacks a comparable loss or a positive capital basis for its day or cumulative window.",
+  "ja": "帳簿に記録はありますが、上限の当日または累積期間に比較できる損失額か正の基準資産額が足りません。",
+  "zh": "账本已有记录，但某个上限缺少当日或累计期间可比较的亏损数据，或缺少为正的本金基数。"
+ },
+ "owner_roots.ledger_review_map": {
+  "ko": "장부에서 한도를 계산할 때까지 이 계좌의 자동 주문과 변경은 보류돼요. 이 대화에서 연결의 잔액 조회 문서를 바탕으로 장부 매핑을 초안으로 만들어 달라고 하세요. 총가치, 현금, 실현·미실현 손익, 외부 입출금의 필드와 조회 주소를 검토하고 적용을 누른 뒤, 이 일에서 그 잔액 조회만 실행해 장부 기록을 확인하세요.",
+  "en": "Automated orders and changes on this account will be blocked until the ledger can measure the caps. In this conversation, ask for a ledger map from the connection’s balance documentation. Review the read endpoint and fields for total value, cash, realised and open P&L, and external flows. Press Apply, then run that balance read on this line and check the ledger.",
+  "ja": "帳簿で上限を測れるまで、この口座の自動注文と変更は保留されます。この会話で接続先の残高取得の仕様をもとに帳簿マップの下書きを依頼してください。取得先と、総資産額、現金、実現・未実現損益、外部入出金の項目を確認して適用し、この仕事で残高取得だけを実行して帳簿を確認してください。",
+  "zh": "在账本可以衡量上限之前，此账户的自动订单和变更会被阻止。请在本对话中要求按连接的余额文档起草账本映射。审核查询端点及总价值、现金、已实现和未实现损益、外部资金流字段。点击应用，然后在此事项中仅读取余额并检查账本。"
+ },
+ "owner_roots.ledger_run_read": {
+  "ko": "장부에서 한도를 계산할 때까지 자동 주문과 변경은 보류돼요. 이 대화에서 이 일이 검토한 잔액 조회만 실행하도록 요청하세요. 수치가 계속 부족하면 문서에 따라 조회 주소, 고정 매개변수와 응답 필드를 다시 검토하고 새 매핑을 적용하세요.",
+  "en": "Automated orders and changes will be blocked until the ledger can measure the caps. In this conversation, ask this line to run its reviewed balance read only. If figures are still missing, check the endpoint, fixed parameters and response fields against the documentation and approve a corrected map.",
+  "ja": "帳簿で上限を測れるまで、自動注文と変更は保留されます。この会話で、この仕事に確認済みの残高取得だけを実行するよう依頼してください。数値が不足する場合は、取得先、固定パラメータ、応答項目を仕様と照合し、修正版を承認してください。",
+  "zh": "在账本可以衡量上限之前，自动订单和变更会被阻止。请在本对话中要求此事项仅执行已审核的余额查询。如果仍缺少数据，请根据文档核对端点、固定参数和响应字段，再批准修正后的映射。"
+ },
+ "settings_orchestrator.api_ledger_update": {
+  "ko": "확인하시면 아래 장부 조회 매핑을 저장해요. 연결에 저장된 값을 다시 입력할 필요는 없어요.",
+  "en": "Confirm to save the ledger map shown below. The stored connection values do not need to be re-entered.",
+  "ja": "確認すると、以下の帳簿マップを保存します。接続に保存済みの値を再入力する必要はありません。",
+  "zh": "确认后将保存下方账本映射。无需重新输入已保存的连接值。"
+ },
+ "api_input.ledger_update_fields": {
+  "ko": "기존 코드 실행 연결 이름과 기존 매핑과 다른 비어 있지 않은 장부 조회 목록을 보내 주세요.",
+  "en": "Provide an existing code-run connection name and a nonempty ledger map that differs from its current map.",
+  "ja": "既存のコード実行接続名と、現在と異なる空でない帳簿マップを指定してください。",
+  "zh": "请提供现有代码运行连接的名称，以及与当前映射不同且非空的账本映射。"
+ },
  "owner_roots.refusal_loss_unknown": {
   "ko": "이 계좌에는 손실 한도가 있는데, 장부에 입출금을 뺀 손실이나 비율 한도를 계산할 값이 없어 이 계좌로 새 주문이나 변경을 보내지 않았어요. 사장님이 직접 입력하신 대화의 주문과, 사장님이 그 주문 하나를 직접 승인하신 것만 그대로 가요. 서비스에서 필요한 값을 읽은 뒤에 다시 판단해요.",
   "en": "This account has a loss limit, but its ledger cannot measure the loss net of external cash flows or calculate a configured share right now, so no new order or change was sent through it; only the owner's own typed conversation, and an order the owner approves exactly, still goes through. It is judged again when the service reports the required figures.",
@@ -14745,5 +14805,53 @@
   "en": "Protective order {id} · one dispatch\nInstrument: {instrument}\nSide: {side}\nQuantity: {quantity}\nLevel: {level}\nTrigger: {trigger}\nThe line’s AI decides when the trigger is met. Still does not check the market itself.\nLine: {line}\nAccount: {account}\nDelegation: {delegation}\nTerms end: {horizon}\nExact request\n{method} {url}\nBody (UTF-8, shown as a JSON string): {body}\nCredential header: {header} (supplied by the connection)",
   "ja": "保護注文 {id} · 送信は1回\n銘柄: {instrument}\n売買: {side}\n数量: {quantity}\n価格: {level}\n条件: {trigger}\n条件を満たしたかどうかはラインのAIが判断します。Stillは価格を直接確認しません。\nライン: {line}\n口座: {account}\n委任: {delegation}\n条件の終了日: {horizon}\n送信する正確なリクエスト\n{method} {url}\n本文 (UTF-8、JSON文字列として表示): {body}\n認証ヘッダー: {header} (接続から供給)",
   "zh": "保护性订单 {id} · 仅发送一次\n标的：{instrument}\n方向：{side}\n数量：{quantity}\n价格：{level}\n触发条件：{trigger}\n委托任务的 AI 判断是否满足触发条件。Still 不会直接核查价格。\n委托任务：{line}\n账户：{account}\n委托授权：{delegation}\n条款到期日：{horizon}\n准确请求\n{method} {url}\n正文（UTF-8，以 JSON 字符串显示）：{body}\n凭据标头：{header}（由连接提供）"
+ },
+ "owner_roots.baseline_question": {
+  "en": "What is the current account value? Reply to this notice or include reference {reference} in your message. Give the amount in digits with a decimal point if needed.",
+  "ko": "현재 계좌 총액이 얼마인가요? 이 알림에 답장하거나 메시지에 참조 번호 {reference}를 넣어 주세요. 금액은 숫자로 적고 필요한 경우 소수점을 써 주세요.",
+  "ja": "現在の口座総額を教えてください。この通知に返信するか、メッセージに参照番号 {reference} を入れてください。金額は数字で入力し、必要に応じて小数点を使ってください。",
+  "zh": "当前账户总值是多少？请直接回复此通知，或在消息中附上编号 {reference}。请用数字填写金额，需要时可使用小数点。"
+ },
+ "owner_roots.baseline_unavailable": {
+  "en": "This request for an opening value is no longer available. Check the latest account notice.",
+  "ko": "이 기준액 요청은 더 이상 유효하지 않아요. 최신 계좌 알림을 확인해 주세요.",
+  "ja": "この基準額の依頼は無効になりました。最新の口座通知を確認してください。",
+  "zh": "这条期初值请求已失效，请查看最新的账户通知。"
+ },
+ "owner_roots.baseline_saved": {
+  "en": "I recorded {value} as the opening value you provided for today's loss limit.",
+  "ko": "오늘 손실 한도 기준액을 {value}(으)로 기록했어요.",
+  "ja": "教えていただいた {value} を本日の損失上限の基準額として記録しました。",
+  "zh": "已将你提供的 {value} 记为今日亏损限额的期初值。"
+ },
+ "owner_roots.exact_unknown_order": {
+  "en": "I held this request because the account values needed to measure loss are missing or incomplete. Approve to send this request once.",
+  "ko": "손실을 계산하는 데 필요한 계좌 값이 부족해 이 요청을 보류했어요. 이 요청을 한 번 보내려면 승인해 주세요.",
+  "ja": "損失の計算に必要な口座の数値が不足しているため、このリクエストを保留しました。1回送信するには承認してください。",
+  "zh": "因缺少计算亏损所需的账户数值，我暂停了这条请求。批准后将发送这条请求一次。"
+ },
+ "owner_roots.ledger_sample_preview": {
+  "en": "Values from the observed account response:\n{figures}",
+  "ko": "계좌 응답에서 확인한 값:\n{figures}",
+  "ja": "口座の応答で確認した値：\n{figures}",
+  "zh": "从账户响应中读取的数值：\n{figures}"
+ },
+ "owner_roots.ledger_sample_expired": {
+  "en": "This account reading has expired or the connection changed. Review a fresh reading.",
+  "ko": "계좌 조회가 만료됐거나 연결이 바뀌었어요. 새 조회 결과를 확인해 주세요.",
+  "ja": "口座照会が期限切れか、接続が変更されました。新しい結果を確認してください。",
+  "zh": "这次账户读取已过期或连接已更改，请查看新的读取结果。"
+ },
+ "owner_roots.ledger_sample_saved": {
+  "en": "I saved the balance field map and recorded the account values you reviewed.",
+  "ko": "잔액 필드 연결을 저장하고 확인하신 계좌 값을 기록했어요.",
+  "ja": "残高フィールドの対応を保存し、確認済みの口座の値を記録しました。",
+  "zh": "已保存余额字段映射并记录你确认的账户数值。"
+ },
+ "owner_roots.ledger_lookup_preview": {
+  "en": "Balance lookup · GET {url}\nFixed parameters: {params}\nConnection headers: {headers}",
+  "ko": "잔액 조회 · GET {url}\n고정 파라미터: {params}\n연결 헤더: {headers}",
+  "ja": "残高照会 · GET {url}\n固定パラメータ：{params}\n接続ヘッダー：{headers}",
+  "zh": "余额查询 · GET {url}\n固定参数：{params}\n连接标头：{headers}"
  }
 }

@@ -144,8 +144,9 @@ def kept_values(store, name, slot, expected_before):
 
 def guard(service, draft):
     job = service.store.job(draft.get('work_id')) if draft.get('work_id') else None
-    if (not job or service.settings_owner(job) != draft['owner'] or job['channel'] != draft['channel']
-            or service.work_stopped(job['id'])):
+    stopped = (service.preparations_service.ledger_service.observation_work_stopped(draft, job)
+               if draft.get('ledger_observation') else job and service.work_stopped(job['id']))
+    if not job or service.settings_owner(job) != draft['owner'] or job['channel'] != draft['channel'] or stopped:
         raise ValueError(msg('api_input.work_state'))
     owner_id = service.issuer_owner_id(job)
     # #213: a Work from a conversation surface is held to that surface's paired owner.
@@ -167,6 +168,55 @@ def current(service, draft, session=None):
     return row
 
 
+def propose_observed_ledger_read(service, job, name, read, observation):
+    """Offer a map backed by a host sample through the existing owner-reviewed connection draft."""
+    draft = service.settings_orchestrator.propose(
+        service.settings_owner(job), job['channel'], 'api_connections', 'connect',
+        json.dumps({'name': name, 'ledger_reads': [read]}), work_id=job['id'],
+        _ledger_observation=observation)
+    service.queue_settings_confirmation(job)
+    return draft
+
+
+def expand_ledger_update(store, text):
+    """Expand a map-only edit against one prior connection revision, without accepting credentials."""
+    if not isinstance(text, str) or len(text) > 4000:
+        return text, None
+    try:
+        data = json.loads(text)
+    except (ValueError, RecursionError):
+        return text, None
+    if not isinstance(data, dict) or set(data) not in ({'name', 'ledger_reads'}, {'name', 'balance_lookup'}):
+        return text, None
+    name = data['name']
+    if not isinstance(name, str) or ('ledger_reads' in data and (
+            not isinstance(data['ledger_reads'], list) or not data['ledger_reads'])) or (
+            'balance_lookup' in data and not isinstance(data['balance_lookup'], dict)):
+        raise ValueError(msg('api_input.ledger_update_fields'))
+    prior = row_digest(store.config(api_requests.SLOTS_KEY, {}).get(name))
+    slot = api_requests.slots(store).get(name)
+    if not slot or slot.get('kind') != api_requests.CODE_KIND or not slot.get('credential_ref'):
+        raise ValueError(msg('api_input.ledger_update_fields'))
+    updated = {key: slot[key] for key in ('name', 'hosts', 'money', 'note', 'fields', 'reads')}
+    for key in ('order_fields', 'ledger_reads', 'balance_lookup'):
+        if key in slot:
+            updated[key] = slot[key]
+    updated.update(data)
+    canonical = value(store, json.dumps(updated, ensure_ascii=False))
+    if not reviewed_reads_update(slot, json.loads(canonical)):
+        raise ValueError(msg('api_input.ledger_update_fields'))
+    return canonical, prior
+
+
+def reviewed_reads_update(slot, data):
+    if not code_draft(data) or not isinstance(slot, dict) or slot.get('kind') != api_requests.CODE_KIND:
+        return False
+    return (sorted(slot['hosts']) == sorted(data['hosts']) and bool(slot.get('money')) == bool(data['money'])
+            and [(item['name'], item['use']) for item in slot['fields']] == [(item['name'], item['use']) for item in data['fields']]
+            and (sorted(slot['reads']), slot.get('ledger_reads') or [], slot.get('order_fields') or [], slot.get('balance_lookup'))
+            != (sorted(data['reads']), data.get('ledger_reads') or [], data.get('order_fields') or [], data.get('balance_lookup')))
+
+
 def reads_update(service, draft):
     """A confirmed code-run draft that changes only an existing set's reviewed reads: applied in place, or False.
 
@@ -185,11 +235,14 @@ def reads_update(service, draft):
         return False
     confirmed = current(service, draft)
     slot = api_requests.slots(service.store).get(data['name'])
-    if (not isinstance(slot, dict) or slot.get('kind') != api_requests.CODE_KIND
-            or sorted(slot['hosts']) != sorted(data['hosts']) or bool(slot.get('money')) != bool(data['money'])
-            or [(item['name'], item['use']) for item in slot['fields']] != [(item['name'], item['use']) for item in data['fields']]
-            or (sorted(slot['reads']), slot.get('ledger_reads') or [], slot.get('order_fields') or [])
-            == (sorted(data['reads']), data.get('ledger_reads') or [], data.get('order_fields') or [])):
+    observation = confirmed.get('ledger_observation')
+    ledger = service.preparations_service.ledger_service if observation else None
+    if observation:
+        from .api_credentials import fingerprint
+        if not slot or fingerprint(slot['name'], slot) != observation['connection'] or slot.get('ledger_reads'):
+            raise ValueError(msg('owner_roots.ledger_sample_expired'))
+        ledger.ledger  # Create the ledger schema before the atomic connection publication.
+    if not reviewed_reads_update(slot, data):
         return False
     orchestrator = service.settings_orchestrator
     # #1831: the stored values are sealed to the set's exact metadata (``fingerprint``), reads included, so the
@@ -205,6 +258,8 @@ def reads_update(service, draft):
         if latest.get('state') != 'applying' or latest.get('digest') != draft['digest'] \
                 or orchestrator._digest(latest) != draft['digest']:
             raise ValueError(msg('api_input.confirmation_changed'))
+        if ledger:
+            ledger.record_confirmed_setup(db, latest, candidate, data['ledger_reads'][0])
         latest['api_receipt'] = {'reference': candidate['credential_ref'], 'revision': candidate['revision'],
                                  'readiness': {'stored': True}}
         db.execute("UPDATE config SET value=? WHERE key='settings_change_drafts'", (json.dumps(drafts),))
@@ -214,7 +269,8 @@ def reads_update(service, draft):
                                money=data['money'], encrypted=True, _publish=publish, _expected=row,
                                code={'fields': data['fields'], 'reads': data['reads'],
                                      'ledger_reads': data.get('ledger_reads') or [],
-                                     'order_fields': data.get('order_fields') or []})
+                                     'order_fields': data.get('order_fields') or [],
+                                     'balance_lookup': data.get('balance_lookup')})
     except ApiError as exc:
         if exc.code == 'api_slot_changed':
             raise ValueError(msg('api_input.connection_changed')) from None
@@ -426,7 +482,8 @@ def submit(service, session, body):
             api_requests.save_slot(service.store, data['name'], data['hosts'], values,
                 note=data['note'], money=data['money'], encrypted=True, _publish=publish, _expected=expected,
                 code={'fields': data['fields'], 'reads': data['reads'], 'ledger_reads': data.get('ledger_reads') or [],
-                      'order_fields': data.get('order_fields') or []})
+                      'order_fields': data.get('order_fields') or [],
+                                     'balance_lookup': data.get('balance_lookup')})
             response = msg('api_input.values_saved')
         else:
             api_requests.save_slot(service.store, data['name'], data['hosts'], body if data.get('oauth') else body['secret'],

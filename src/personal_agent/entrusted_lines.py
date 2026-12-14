@@ -262,9 +262,9 @@ class EntrustedLines:
         except LineRefusal:
             return None
 
-    def version(self, line_id, version):
+    def version(self, line_id, version, db=None):
         """One stored version (current or kept) of ``line_id``, or None."""
-        with self.store.db() as db:
+        with (self.store.db() if db is None else nullcontext(db)) as db:
             row = db.execute('SELECT * FROM procedure_versions WHERE slot=? AND version=? AND state IN (?,?)',
                              (slot(line_id), int(version), CURRENT, KEPT)).fetchone()
         return decode(self.library._row(row)) if row else None
