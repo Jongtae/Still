@@ -146,6 +146,23 @@ def test_successful_reread_is_the_automatic_resolution_record():
     assert pending_problems(steps) == []
 
 
+def test_budget_refused_write_resolves_after_the_same_invocation_succeeds():
+    from personal_agent.agent_runtime import RECOVERED, step_recovery, trail_steps
+    from personal_agent.refusal_resolutions import pending_problems
+
+    write = {'declared_effect': 'mutate', 'arguments': {'path': '/items/1'}}
+    rows = [('api_request', 'failed', {**write, 'code': 'attempt_budget', 'effect': 'none', 'ran': False}),
+            ('api_request', 'succeeded', {**write, 'arguments': {'path': '/items/2'}})]
+    steps = trail_steps(rows)
+    assert step_recovery(steps) == {}
+    assert [record['type'] for record in pending_problems(steps)] == ['urn:still:refusal:attempt_budget']
+
+    rows.append(('api_request', 'succeeded', write))
+    steps = trail_steps(rows)
+    assert step_recovery(steps) == {0: RECOVERED}
+    assert pending_problems(steps) == []
+
+
 def test_refused_write_is_visible_in_the_committed_owner_reply(tmp_path, monkeypatch):
     import io
     import json

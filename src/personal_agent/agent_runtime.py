@@ -4185,10 +4185,10 @@ def step_recovery(steps):
  another path; whether that path served the call's purpose is the outcome judgment's to say.
  "The same action" means the same invocation (``same_invocation``): the same recorded call, or
  equal recorded arguments - a later call of that action on another target recovers nothing.
- Both are exactly failures ``state_change_short`` does not hold against the Work.  A withheld,
- incomplete or budget-cut call, one whose effect is unknown, and (for ``ROUTED_AROUND``) one that
- waits for the owner (``requires``) are never marked.  A mark is an observed fact, never a success
- by itself and never a reason to run anything again.
+ Both are exactly failures ``state_change_short`` does not hold against the Work.  A budget-cut
+ call can only recover through the same invocation.  Withheld and incomplete calls and calls
+ whose effect is unknown stay open.  A call waiting for the owner (``requires``) cannot be routed
+ around.  A mark records what was observed and never authorizes another call.
 
  #1351: a call Still refused as written before running it (``worker_directed_refusal``) is
  corrected with other arguments by definition, so its recovery is not the same invocation: it is
@@ -4200,11 +4200,11 @@ def step_recovery(steps):
  found={};free=_state_free_actions()
  for index,(_tool,action,state,detail,_reason) in enumerate(steps):
   detail=detail if isinstance(detail,dict) else {}
-  if state not in ('failed','missed') or detail.get('state')=='withheld' or unknown_effect(detail):continue
-  later=[(other,result) for _t,other,result,_d,_r in steps[index+1:]]
+  if state not in FAILED_CALL_STATES or detail.get('state')=='withheld' or unknown_effect(detail):continue
   if any(other==action and result=='succeeded' and same_invocation(detail,done)
          for _t,other,result,done,_r in steps[index+1:]):
    found[index]=RECOVERED;continue
+  if state=='exhausted':continue
   if worker_directed_refusal(detail):
    corrected=next(((result,done) for _t,other,result,done,_r in steps[index+1:] if other==action and not (
     result in FAILED_CALL_STATES and worker_directed_refusal(done))),None)
@@ -4212,7 +4212,8 @@ def step_recovery(steps):
     found[index]=RECOVERED;continue
   unrun=state=='missed' or unrun_page_step(action,detail)
   if (unrun or action in free) and not detail.get('requires') \
-     and any(result=='succeeded' and other not in INTERNAL_STATE_ACTIONS for other,result in later):
+     and any(result=='succeeded' and other not in INTERNAL_STATE_ACTIONS
+             for _t,other,result,_d,_r in steps[index+1:]):
    found[index]=ROUTED_AROUND
  return found
 

@@ -8,6 +8,7 @@ import test_agency_loop as loop
 from personal_agent import owner_mcp, trust_record
 from personal_agent.agent_runtime import WorkLedger, WORK_LEDGER_KEY, WORK_STOP_KEY
 from personal_agent.messages import msg
+from personal_agent.refusal_resolutions import problem, resolution_message
 from personal_agent.work_execution import WorkRun
 from personal_agent.conversation_surface import notice_binding, notice_text
 
@@ -111,12 +112,38 @@ class BudgetContinueTests(unittest.TestCase):
         self.assertGreater(renewed['remaining_seconds'],0)
         self.assertFalse(self.press(service,job)['resumed'])
         self.assertTrue(service.run_one())
-        prompt=json.dumps(script.bodies[-1],ensure_ascii=False)
+        prompt='\n'.join(message.get('content') or '' for message in script.bodies[-1]['messages'])
         self.assertIn(first_response,prompt)
         self.assertIn('Do not repeat completed actions',prompt)
         self.assertEqual(store.job(job)['status'],'succeeded')
         receipts=[e for e in store.task_events(job) if e['tool']=='action_continuation' and e['status']=='queued']
         self.assertEqual(len(receipts),1)
+
+    def test_resumed_write_does_not_repeat_the_previous_budget_notice(self):
+        note = 'Pick up the library books.'
+        answer = 'I saved the note.'
+        script = loop.Script({'tool_calls': [loop.call('read', 'list_notes')]},
+                             {'tool_calls': [loop.call('write', 'save_note', content=note + ' ')]},
+                             {'content': 'I checked the notes and still need to save this one.'})
+        service, store = self.service(script)
+        job = store.enqueue(f'Save a note: {note}', 'write-budget', owner_typed=True)
+        notice = resolution_message(problem('attempt_budget'))
+
+        self.assertTrue(service.run_one())
+        self.assertEqual(store.job(job)['status'], 'partial')
+        self.assertIn(notice, store.job(job)['response'])
+        self.assertEqual(store.notes(), [])
+        self.assertTrue(self.press(service, job)['resumed'])
+
+        service.use_decision_engine(loop.goal_engine(True))
+        # The saved note is the same even though the raw tool arguments changed.
+        script.messages.extend([{'tool_calls': [loop.call('retry', 'save_note', content=note)]},
+                                loop.finish_observed('done', summary=answer)])
+        self.assertTrue(service.run_one())
+        self.assertEqual([row['content'] for row in store.notes()], [note])
+        self.assertIn(answer, store.job(job)['response'])
+        self.assertNotIn(notice, store.job(job)['response'])
+        self.assertEqual(store.job(job)['status'], 'succeeded')
 
     def test_observed_change_cannot_be_replayed_and_unknown_withholds(self):
         service,store,job,run,_=self.stopped()

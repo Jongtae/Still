@@ -2364,11 +2364,12 @@ class WorkExecutor:
 
     def _refusal_notices(self, run, response):
         service, job = self.service, run.job
+        since = run.attempt_start or 0
         with service.store.db() as db:
             stopped = service._attempt_stop_codes(db.execute(
                 "SELECT status,detail FROM tool_events WHERE job_id=? AND id>? AND tool='model' AND status='stopped' ORDER BY id",
-                (job['id'],run.attempt_start or 0))) or ()
-        records = pending_problems(service.work_steps(job['id']),
+                (job['id'], since))) or ()
+        records = pending_problems(service.work_steps(job['id'], since=since),
                                    stopped_codes=(code for code in stopped if isinstance(code,str) and code in BUDGET_CODES),
                                    include_reads=run.outcome in ('failed', 'partial', 'unknown'),
                                    lang=owner_language(service.store,job['id']))
