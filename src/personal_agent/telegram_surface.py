@@ -445,10 +445,9 @@ class TelegramSurface(ConversationSurface):
                                 sent_part=True
                             text=ai_text(msg('telegram_surface.settings_final', lang, total=len(parts), part=parts[-1]))
                         elif (notification['kind'] in (om.RESTORED_NOTICE_KIND, prep.CHECK_DISPATCH_NOTICE_KIND, prep.LOSS_CAP_NOTICE_KIND)
-                              # #1227: one Work's rule changes can be long; Undo goes on the last part.
-                              or notification['kind'].startswith((prep.SELF_CHANGE_NOTICE_PREFIX, entrusted_lines.NOTICE_RULE))):
-                            # Full lessons and receipts can exceed a Telegram message.
-                            # Put any undo button on the last part.
+                              or notification['kind'].startswith((prep.SELF_CHANGE_NOTICE_PREFIX,
+                                                                 entrusted_lines.NOTICE_RULE, entrusted_lines.NOTICE_TERMS))):
+                            # Show the whole proposal or receipt before its confirm or undo button.
                             while len(text)>3800:
                                 cut=text.rfind('\n',1,3800)+1 or 3800
                                 service.telegram.send_message(notification['chat_id'],text[:cut])

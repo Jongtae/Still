@@ -17,6 +17,7 @@ from datetime import datetime
 from . import api_requests
 from . import entrusted_lines as el
 from . import line_ledger as ll
+from . import owner_roots
 from . import preparations as prep
 from .messages import msg
 
@@ -46,6 +47,19 @@ class LedgerService:
         """Every code-run set's owner-reviewed ledger reads, as ``GET host/path`` (no values)."""
         return [f"{name}: GET {read['host']}{read['path']}" for name, slot in sorted(api_requests.slots(self.service.store).items())
                 for read in slot.get('ledger_reads') or ()]
+
+    def cap_map_status(self, root, observed_sources):
+        '''Read-only check of reviewed maps. A usable map still needs a recorded, comparable response.'''
+        share = any(root.get(key) is not None for key in owner_roots.LOSS_PCTS)
+        maps = []
+        for name, slot in api_requests.slots(self.service.store).items():
+            if name in observed_sources or owner_roots.account_covers(root, name):
+                maps.extend(read['values'] for read in slot.get('ledger_reads') or ())
+        if not maps:
+            return 'no_map'
+        if any(ll.VALUE in values or not share and {ll.REALISED, ll.OPEN_PNL} <= values.keys() for values in maps):
+            return 'mapped'
+        return 'value_missing' if share else 'loss_fields_missing'
 
     def since(self, line_id):
         """Where cumulative progress starts: when the running terms were confirmed, else the first read."""

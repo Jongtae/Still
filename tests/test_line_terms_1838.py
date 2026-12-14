@@ -69,6 +69,32 @@ class _TermsCase(_LineCase):
 
 
 class ConfirmationTests(_TermsCase):
+    def test_entrusting_an_existing_line_offers_the_method_replacement_in_its_terms(self):
+        old_rule = 'Load the old method'
+        new_rule = 'Load the new stewardship method'
+        brief, _work = self.open_line(rules=[old_rule])
+        line = brief['line_id']
+        self.draft(line, entrust='yes', method_rule=new_rule, drop_rule='1', expected_version=str(brief['version']))
+        self.assertIsNone(self.status(line)['running'])
+        self.assertEqual([rule['text'] for rule in self.service.lines.current(line)['rules']], [old_rule])
+        data, message_id = self.confirm_button(1)
+        sent = next(body for _method, body in self.telegram if body and new_rule in body.get('text', ''))
+        self.assertIn(old_rule, sent['text'])
+        self.tap(data, message_id)
+        self.assertEqual(self.status(line)['running']['version'], 1)
+        self.assertEqual([rule['text'] for rule in self.service.lines.current(line)['rules']], [new_rule])
+
+    def test_stale_method_replacement_leaves_terms_and_rules_unchanged(self):
+        brief, _work = self.open_line(rules=['Use the initial method'])
+        line = brief['line_id']
+        self.draft(line, method_rule='Use the proposed method', drop_rule='1', expected_version=str(brief['version']))
+        data, message_id = self.confirm_button(1)
+        self.line_call('Replace the method with a newer choice', action='revise', line=line,
+                       expected_version=str(brief['version']), rules='Use the newer method')
+        self.tap(data, message_id)
+        self.assertIsNone(self.status(line)['running'])
+        self.assertEqual([rule['text'] for rule in self.service.lines.current(line)['rules']], ['Use the newer method'])
+
     def test_a_draft_does_not_run_until_the_owner_presses_its_button(self):
         brief, _work = self.open_line()
         line = brief['line_id']

@@ -5598,17 +5598,28 @@ class AgentService:
     def standing_delegations(self, *, settings_view=False):
         return self.payment_authority.standing_delegations(settings_view=settings_view)
 
-    def set_standing_delegation(self, body, *, expected_revision=None, settings_view=False):
-        """Apply a local Settings edit or an owner-confirmed draft."""
+    def set_standing_delegation(self, body, *, expected_revision=None, settings_view=False, preview=False):
+        """Preview a local Settings edit, or apply it or an owner-confirmed draft."""
         from . import owner_roots
         body=body if isinstance(body,dict) else {}
         try:
             with self.store.db() as db:
-                db.execute('BEGIN IMMEDIATE')
-                self.store.require_read_checkpoint_writer(db)
+                db.execute('BEGIN' if preview else 'BEGIN IMMEDIATE')
+                if not preview:
+                    self.store.require_read_checkpoint_writer(db)
                 now = self.preparations.clock()
-                if expected_revision is not None and expected_revision != owner_roots.standing_revision(db, now):
+                revision = owner_roots.standing_revision(db, now)
+                if expected_revision is not None and expected_revision != revision:
                     raise owner_roots.RootRefusal('standing_changed')
+                if preview:
+                    narrowed = body.get('narrow')
+                    scope = ({'narrow': narrowed, **owner_roots.narrower_scope(owner_roots.get(db, narrowed), now, body)}
+                             if narrowed is not None else owner_roots.validated_scope(body))
+                    if scope['line_id'] and self.lines.readable(scope['line_id'], db) is None:
+                        raise owner_roots.RootRefusal('standing_line')
+                    if scope['ends_at'] <= now:
+                        raise owner_roots.RootRefusal('standing_end')
+                    return {'revision': revision, 'loss_setup': self.payment_authority.loss_setup_texts(scope, db)}
                 if body.get('revoke') is not None:
                     owner_roots.revoke_standing(db,now,body['revoke'])
                 else:
@@ -5616,12 +5627,16 @@ class AgentService:
                     if isinstance(body.get('line_id'),str) and self.lines.readable(body['line_id'],db) is None:
                         raise owner_roots.RootRefusal('standing_line')
                     if body.get('narrow') is not None:
-                        owner_roots.narrow_standing(db,now,body['narrow'],body)
+                        root_id = owner_roots.narrow_standing(db,now,body['narrow'],body)
                     else:
-                        owner_roots.set_standing(db,now,body)
+                        root_id = owner_roots.set_standing(db,now,body)
         except owner_roots.RootRefusal as exc:
             raise ValueError(msg('owner_roots.refused',code=exc.code)) from None
-        return self.standing_delegations(settings_view=settings_view)
+        result = self.standing_delegations(settings_view=settings_view)
+        if settings_view and body.get('revoke') is None:
+            applied = next((row for row in result['delegations'] if row['id'] == root_id), {})
+            result['loss_setup'] = applied.get('loss_setup', {})
+        return result
 
     def _payment_root(self, job, binding, refusal, *, capability=None, amount=None, db=None, cap_exception=None):
         return self.payment_authority._payment_root(job, binding, refusal, capability=capability, amount=amount, db=db,

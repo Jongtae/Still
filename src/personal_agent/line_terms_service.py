@@ -17,6 +17,7 @@ the lifecycle.  Nothing here touches Grants, approvals, owner roots, payment aut
 """
 import json
 
+from . import condition_checks as checks
 from . import entrusted_lines as el
 from . import line_terms as lt
 from . import preparations as prep
@@ -31,7 +32,8 @@ REPLY_OFFER_EVENT = 'line_terms_reply_offer'
 #: Refusal codes of the terms format, each about one argument.
 FIELD_OF = {'terms_invalid_target': 'target', 'terms_invalid_loss': 'largest_loss', 'terms_invalid_horizon': 'horizon',
             'terms_invalid_review': 'review_every_days', 'terms_invalid_constraints': 'constraints',
-            'terms_invalid_defaults': 'defaults', 'terms_invalid_summary': 'summary'}
+            'terms_invalid_defaults': 'defaults', 'terms_invalid_summary': 'summary',
+            'terms_invalid_rule_change': 'method_rule'}
 
 
 def refusal(exc):
@@ -62,8 +64,9 @@ class TermsService:
             with self.service.store.db() as db:
                 return self.status(line_id, db)
         brief = self.service.lines.readable(line_id, db)
-        return self.terms.status(line_id, db, today=self.today(db),
-                                 line_active=bool(brief and brief['state'] == el.STATE_ACTIVE))
+        terms = lt.LineTerms(self.service.store, self.service.preparations.clock, ensure=False)
+        return terms.status(line_id, db, today=self.today(db),
+                            line_active=bool(brief and brief['state'] == el.STATE_ACTIVE))
 
     # -- the tool --------------------------------------------------------------------------------------------
 
@@ -96,6 +99,15 @@ class TermsService:
             raise el.LineRefusal('line_stopped')
         fields = {key: service._redact_known_secrets(args[key]) if isinstance(args.get(key), str) else args.get(key)
                   for key in lt.FIELDS if args.get(key) not in (None, '')}
+        if any(args.get(key) not in (None, '') for key in ('method_rule', 'drop_rule')):
+            version = self.ps.read_version(args, 'expected_version', 'version')
+            if version != brief['version']:
+                raise el.LineConflict(brief['version'])
+            index = el.whole_days(args.get('drop_rule'))
+            if not index or index > len(brief['rules']) or not isinstance(args.get('method_rule'), str):
+                raise lt.TermsRefusal('terms_invalid_rule_change')
+            fields['rule_change'] = {'line_version': version, 'before': brief['rules'][index - 1]['text'],
+                                     'after': service._redact_known_secrets(args['method_rule'])}
         expected = el.whole_days(args.get('terms_version')) if args.get('terms_version') not in (None, '', '0', 0) else None
         if args.get('terms_version') not in (None, '', '0', 0) and expected is None:
             raise el.LineRefusal('terms_invalid', fields=('terms_version',))
@@ -104,6 +116,8 @@ class TermsService:
             service.store.require_read_checkpoint_writer(db)
             saved = self.terms.draft(line_id, job['id'], expected, fields, db)
         untold = self.queue_confirmation(job, brief, saved)
+        if args.get('entrust') == 'yes':
+            self.ps.entrust_line_root(job, line_id)
         LOG.info('line terms drafted id=%s version=%s work=%s', line_id, saved['version'], job['id'])
         next_step = msg('lines.terms_drafted_next', version=saved['version'])
         if untold:
@@ -153,12 +167,19 @@ class TermsService:
             words, change, self.ps.line_owner_rules(brief), service.preparation_conversation(job), work_id=job['id'])
         return verdict.outcome == JUDGMENT_YES
 
-    @staticmethod
-    def change_text(brief, terms):
-        return (f"confirm the terms of the entrusted line {el.line_name(brief)!r}, version {terms['version']}, exactly as "
+    @classmethod
+    def change_text(cls, brief, terms):
+        text = (f"confirm the terms of the entrusted line {el.line_name(brief)!r}, version {terms['version']}, exactly as "
                 f"follows. Summary: {terms['summary']} Target: {terms['target']}. Largest accepted loss: "
                 f"{terms['largest_loss']}. Horizon: {terms['horizon']}. Review every {terms['review_every_days']} days. "
                 f"Constraints: {terms['constraints'] or 'none'}. Defaults: {terms['defaults'] or 'none'}.")
+
+        return text + cls.rule_change_text(terms)
+
+    @staticmethod
+    def rule_change_text(terms):
+        change = terms.get('rule_change')
+        return '\n' + msg('lines.terms_rule_change', before=change['before'], after=change['after']) if change else ''
 
     def confirm_by_words(self, job, brief, args):
         version = el.whole_days(args.get('terms_version'))
@@ -242,10 +263,32 @@ class TermsService:
                 raise el.LineRefusal('line_stopped')
             terms, changed = self.terms.confirm(line_id, version, terms_digest, by=by, work_id=job['id'] if job else None, db=db)
             before = after = brief
+            change = terms.get('rule_change') if changed else None
+            if change:
+                baseline = service.lines.version(line_id, change['line_version'], db=db)
+                if (baseline is None or baseline['rules'] != brief['rules']
+                        or not any(rule['text'] == change['before'] for rule in brief['rules'])):
+                    raise lt.TermsRefusal('terms_stale', str(version))
             if changed and brief['account_every_days'] != terms['review_every_days']:
                 before, after = service.lines.write(
                     line_id, job['id'] if job else None, None, 'revised',
                     lambda current: {**current, 'account_every_days': terms['review_every_days']}, db=db)
+            if change:
+                work_id = job['id'] if job else None
+                now = service.preparations.clock()
+
+                def replace_rule(current):
+                    rules = [{'text': change['after'], 'from': work_id, 'at': now}
+                             if rule['text'] == change['before'] else rule for rule in current['rules']]
+                    return {**current, 'rules': rules}
+
+                _prior, after = service.lines.write(line_id, work_id, after['version'], 'rule', replace_rule, db=db)
+                checks.clear_line_plans(service.store, db, line_id)
+        if change and job is not None:
+            untold = self.ps.line_rule_notice(job, line_id, after['version'])
+            if untold:
+                with service.store.db() as db:
+                    service.record_conversation_notice(untold, job=job, db=db)
         if after['account_every_days'] != before['account_every_days']:
             self.ps.retime_line_account(before, after)
         if changed and job is not None and self.ps.line_account_row(line_id) is None:
@@ -297,7 +340,7 @@ class TermsService:
             'lines.terms_notice', title=el.line_name(brief), version=latest['version'], summary=latest['summary'],
             target=latest['target'], loss=latest['largest_loss'], horizon=latest['horizon'],
             days=latest['review_every_days'], constraints=latest['constraints'] or msg('label.none'),
-            defaults=latest['defaults'] or msg('label.none'), previous=previous))
+            defaults=latest['defaults'] or msg('label.none'), previous=previous) + self.rule_change_text(latest))
 
     # -- what runs, reads and stops are told -----------------------------------------------------------------
 

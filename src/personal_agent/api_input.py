@@ -167,6 +167,42 @@ def current(service, draft, session=None):
     return row
 
 
+def expand_ledger_update(store, text):
+    """Expand a map-only edit against one prior connection revision, without accepting credentials."""
+    if not isinstance(text, str) or len(text) > 4000:
+        return text, None
+    try:
+        data = json.loads(text)
+    except (ValueError, RecursionError):
+        return text, None
+    if not isinstance(data, dict) or set(data) != {'name', 'ledger_reads'}:
+        return text, None
+    name = data['name']
+    if not isinstance(name, str) or not isinstance(data['ledger_reads'], list) or not data['ledger_reads']:
+        raise ValueError(msg('api_input.ledger_update_fields'))
+    prior = row_digest(store.config(api_requests.SLOTS_KEY, {}).get(name))
+    slot = api_requests.slots(store).get(name)
+    if not slot or slot.get('kind') != api_requests.CODE_KIND or not slot.get('credential_ref'):
+        raise ValueError(msg('api_input.ledger_update_fields'))
+    updated = {key: slot[key] for key in ('name', 'hosts', 'money', 'note', 'fields', 'reads')}
+    if slot.get('order_fields'):
+        updated['order_fields'] = slot['order_fields']
+    updated['ledger_reads'] = data['ledger_reads']
+    canonical = value(store, json.dumps(updated, ensure_ascii=False))
+    if not reviewed_reads_update(slot, json.loads(canonical)):
+        raise ValueError(msg('api_input.ledger_update_fields'))
+    return canonical, prior
+
+
+def reviewed_reads_update(slot, data):
+    if not code_draft(data) or not isinstance(slot, dict) or slot.get('kind') != api_requests.CODE_KIND:
+        return False
+    return (sorted(slot['hosts']) == sorted(data['hosts']) and bool(slot.get('money')) == bool(data['money'])
+            and [(item['name'], item['use']) for item in slot['fields']] == [(item['name'], item['use']) for item in data['fields']]
+            and (sorted(slot['reads']), slot.get('ledger_reads') or [], slot.get('order_fields') or [])
+            != (sorted(data['reads']), data.get('ledger_reads') or [], data.get('order_fields') or []))
+
+
 def reads_update(service, draft):
     """A confirmed code-run draft that changes only an existing set's reviewed reads: applied in place, or False.
 
@@ -185,11 +221,7 @@ def reads_update(service, draft):
         return False
     confirmed = current(service, draft)
     slot = api_requests.slots(service.store).get(data['name'])
-    if (not isinstance(slot, dict) or slot.get('kind') != api_requests.CODE_KIND
-            or sorted(slot['hosts']) != sorted(data['hosts']) or bool(slot.get('money')) != bool(data['money'])
-            or [(item['name'], item['use']) for item in slot['fields']] != [(item['name'], item['use']) for item in data['fields']]
-            or (sorted(slot['reads']), slot.get('ledger_reads') or [], slot.get('order_fields') or [])
-            == (sorted(data['reads']), data.get('ledger_reads') or [], data.get('order_fields') or [])):
+    if not reviewed_reads_update(slot, data):
         return False
     orchestrator = service.settings_orchestrator
     # #1831: the stored values are sealed to the set's exact metadata (``fingerprint``), reads included, so the
