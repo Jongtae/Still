@@ -54,6 +54,7 @@ KIND_STEP = 'action-approval'
 KIND_BUDGET = 'budget-continue'
 KIND_MEMORY_PROPOSAL = 'memory-proposal'
 KIND_PREPARATION = 'preparation-proposal'
+KIND_RESERVATIONS = 'reply-reservations'
 
 #: Items that stay open for many turns (days, or until answered); see ``OwnerActs._within_cost_bound``.
 LONG_LIVED = frozenset({KIND_MEMORY_PROPOSAL, KIND_PREPARATION})
@@ -65,6 +66,7 @@ ANSWERS = {
     KIND_STEP: 'approve lets the waiting action run once, exactly as shown; decline stops it',
     KIND_MEMORY_PROPOSAL: 'approve remembers the facts shown; decline does not remember them',
     KIND_PREPARATION: 'approve schedules what was proposed; decline does not',
+    KIND_RESERVATIONS: 'approve keeps all of these reservations as scheduled; decline cancels all of these reservations',
 }
 
 
@@ -150,6 +152,10 @@ class OwnerActs:
                                   'work_id': work_id if any(draft.get('work_id') for draft in rows) else None}})
         if conversation_of:
             items.extend(self._notification_items(*conversation_of, now, target=target))
+            if target is not None and conversation_of[0].name == 'telegram':
+                reservations = self._reply_reservations(job, target)
+                if reservations:
+                    items.append(reservations)
             if not conversation_of[0].capabilities.action_approvals:
                 # #213: an exact action approval is never settled on this surface (approve at the Mac).
                 items = [item for item in items if item['kind'] != KIND_STEP]
@@ -164,6 +170,31 @@ class OwnerActs:
         for index, item in enumerate(items, 1):
             item['id'] = f'item-{index}'
         return items
+
+    def _reply_reservations(self, job, target):
+        """Reservations set up by the Work that sent this reply in the current pairing (#1907)."""
+        service = self.service
+        with service.store.db() as db:
+            turn = db.execute(
+                'SELECT t.job_id, t.created FROM telegram_turns t JOIN jobs j ON j.id=t.job_id '
+                'WHERE t.chat_id=? AND t.reply_message_id=? AND j.channel=? AND j.chat_id=t.chat_id '
+                'ORDER BY t.created DESC LIMIT 1', (job['chat_id'], target, job['channel'])).fetchone()
+            if turn is None:
+                return None
+            rows = [dict(row) for row in db.execute(
+                'SELECT * FROM preparations WHERE created_from=? AND state IN (?,?,?,?) '
+                'AND accepted_by IN (?,?,?,?) ORDER BY created_at, id',
+                (turn['job_id'], *prep.ACTIVE_STATES, prep.ACCEPTED_OWNER_REQUEST, prep.ACCEPTED_OWNER_WORK,
+                 prep.ACCEPTED_OWNER_STEER, prep.ACCEPTED_LINE_INHERIT))]
+        if not rows:
+            return None
+        reply = service.store.last_reply(turn['job_id'], with_created=True)
+        zone = service.home_zone()
+        shown = '\n'.join(f'{index}. {prep.proposal_summary(row, zone, brief=False, compact=True)}'
+                          for index, row in enumerate(rows, 1))
+        shown_at = max(turn['created'], reply['created']) if reply else turn['created']
+        return {'kind': KIND_RESERVATIONS, 'message_id': target, 'shown_text': service._redact_known_secrets(shown),
+                'shown_at': shown_at, 'expires_at': None, 'ref': {'reservation_ids': [row['id'] for row in rows]}}
 
     def _notification_items(self, surface, chat, generation, now, target=None):
         """The open prompts and notices sent to this chat in this bot generation (#1472, #996, #818, #659).
@@ -310,7 +341,7 @@ class OwnerActs:
         """Settle the one item a judged answer named, through its own path.
 
         Returns ``{'text', 'note', 'source', 'focus'}``: what the owner is told
-        (''), what the worker reads first when the turn goes on (None), the
+        (None for deliberate silence), what the worker reads first when the turn goes on (None), the
         Work source it read, and the Work a settings answer keeps in focus.
         """
         service = self.service
@@ -358,6 +389,22 @@ class OwnerActs:
                 if proposals:
                     result['text'] = service.answer_preparation_proposal(notification, proposals, approve, by=by,
                                                                          owner_work_id=job.get('id'))
+        elif kind == KIND_RESERVATIONS:
+            if approve:
+                result['text'] = None
+            else:
+                with service.lock:
+                    if not self._conversation(job):
+                        return result
+                    cancelled = False
+                    for row_id in ref['reservation_ids']:
+                        row = service.preparations.get(row_id)
+                        if row and row['state'] in prep.ACTIVE_STATES:
+                            outcome = service.cancel_preparation(row_id, include_lineage=False)
+                            cancelled |= outcome['changed']
+                    if cancelled:
+                        from .telegram_locale import owner_language
+                        result['text'] = msg('notice.reply_reservations_cancelled', owner_language(service.store, job.get('id')))
         return result
 
     # -- a reaction ----------------------------------------------------------------
@@ -405,5 +452,7 @@ class OwnerActs:
         answer = self.read(job, 'reaction: ' + ' '.join(emoji), target=message_id, reaction=True)
         if not answer:
             return None
-        self._settle_and_tell(surface, chat, generation, job, answer)
-        return answer['item']['kind']
+        settled = self._settle_and_tell(surface, chat, generation, job, answer)
+        kind = answer['item']['kind']
+        # #1907: keeping the reservations changes nothing, so the reaction still feeds the answer's self-review.
+        return None if kind == KIND_RESERVATIONS and not settled.get('text') else kind

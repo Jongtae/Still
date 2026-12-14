@@ -490,11 +490,11 @@ PROPOSE_CURRENT_STATE_ARGUMENTS={
 }
 #: SEC-ATTN-01 (#659): the one model-facing operation of owner-accepted preparations.
 SCHEDULE_PREPARATION_DESCRIPTION=(
- 'Schedule later work that the owner asked for or that would serve them. For a timed or conditional external action, '
+ 'Schedule later work the owner asked for or would benefit from. For a timed or conditional external action, '
  'first read the service documentation and prefer its own scheduled or conditional action to a preparation or watch. '
  'Never schedule an action your tools cannot perform; explain what the owner can do instead (#1456). '
- 'A Work the owner started schedules at once and tells them with a cancel button. Scheduled runs take no step that '
- 'needs approval, and one the owner did not ask for never pays. Do not use this to answer a question now. '
+ 'Owner-started Work schedules at once. Your reply tells them what is scheduled and how to change or cancel it by asking. '
+ 'Scheduled runs skip steps needing approval. Unrequested runs never pay. Use this only for later work. '
  'The wish itself is not a memory: never save the request sentence with save_memory. '
  'For an agreed continuing request, choose a reasonable missing time, schedule it, then name the assumption. '
  'Ask one question only for a decisive detail the owner must supply. Claim it is scheduled only after the tool confirms it. '
