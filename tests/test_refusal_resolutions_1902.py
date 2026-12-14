@@ -146,37 +146,64 @@ def test_successful_reread_is_the_automatic_resolution_record():
     assert pending_problems(steps) == []
 
 
-def test_refused_write_is_visible_in_the_committed_owner_reply(tmp_path):
+def test_refused_write_is_visible_in_the_committed_owner_reply(tmp_path, monkeypatch):
+    import io
     import json
+    import sys
     import time
+    from contextlib import redirect_stdout
 
+    from personal_agent import mcp_bridge
     from personal_agent.agent_runtime import ToolError, _error_observation
-    from personal_agent.mcp_bridge import tool_error_result
     from personal_agent.quickstart_service import AgentService
     from personal_agent.quickstart_store import QuickStore
-    from personal_agent.refusal_resolutions import mark_refusal
+    from personal_agent.refusal_resolutions import mark_refusal, problem
     from personal_agent.work_execution import WorkRun
 
     store = QuickStore(tmp_path)
     service = AgentService(store)
+    error = mark_refusal(ToolError('The cap holds.', 'payment_autonomy_changed', ran=False), 'loss_cap_day')
+
+    def refuse_save(_tools, _name, _arguments):
+        raise error
+
     for route in ('direct', 'bridge'):
         work_id = store.enqueue('Make the change.', route, owner_typed=True)
         job = service._claim_queued_work()
         assert job['id'] == work_id
-        error = mark_refusal(ToolError('The cap holds.', 'payment_autonomy_changed', ran=False), 'loss_cap_day')
-        detail = (_error_observation(error, True, 'api_request') if route == 'direct'
-                  else tool_error_result(error, 'api_request')[1])
-        with store.db() as db:
-            db.execute('INSERT INTO tool_events(job_id,tool,status,detail,created) VALUES (?,?,?,?,?)',
-                       (work_id, 'api_request', 'failed', json.dumps(detail), time.time()))
+        if route == 'direct':
+            detail = _error_observation(error, True, 'save_note')
+            assert detail['problem']['type'] == 'urn:still:refusal:loss_cap_day'
+            with store.db() as db:
+                db.execute('INSERT INTO tool_events(job_id,tool,status,detail,created) VALUES (?,?,?,?,?)',
+                           (work_id, 'save_note', 'failed', json.dumps(detail), time.time()))
+        else:
+            call = {'jsonrpc': '2.0', 'id': 1, 'method': 'tools/call',
+                    'params': {'name': 'save_note', 'arguments': {'content': 'fixture'}}}
+            output = io.StringIO()
+            with monkeypatch.context() as patch, redirect_stdout(output):
+                patch.setattr(mcp_bridge.AgentOSMcpTools, 'call', refuse_save)
+                patch.setattr(sys, 'stdin', io.StringIO(json.dumps(call) + '\n'))
+                mcp_bridge.serve(str(store.root), work_id)
+            result = json.loads(output.getvalue())['result']
+            assert result['isError']
+            assert result['structuredContent']['code'] == 'payment_autonomy_changed'
+            assert 'problem' not in result['structuredContent']
+            with store.db() as db:
+                event, = db.execute("SELECT detail FROM tool_events WHERE job_id=? AND tool='save_note' AND status='failed'",
+                                    (work_id,))
+            detail = json.loads(event['detail'])
+            assert detail['code'] == 'loss_cap_day'
+            assert detail['ran'] is False
+            assert 'problem' not in detail
+
         run = WorkRun(job, time.time())
         run.response = 'I checked the account.'
         run.outcome = 'partial'
         assert service.work_executor._finish_work(run) is not False
         stored = store.job(work_id)['response']
-        assert stored.startswith(run.response.split('\n\n')[0])
-        assert detail['problem']['type'] == 'urn:still:refusal:loss_cap_day'
-        assert detail['problem']['resolution']['action'] in stored
+        assert stored.startswith('I checked the account.')
+        assert problem('loss_cap_day')['resolution']['action'] in stored
         with store.db() as db:
             reply, = db.execute('SELECT content FROM messages WHERE job_id=? AND role=?', (work_id, 'assistant'))
         assert reply['content'] == stored

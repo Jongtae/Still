@@ -203,10 +203,15 @@ def refusal_code(error):
     return getattr(error, 'refusal_code', None) or getattr(error, 'code', None)
 
 
-def refusal_fields(error, classified_code):
+def registered_refusal_code(error, classified_code):
     code = refusal_code(error)
     if classified_code == 'effect_unknown' or code not in REGISTRY:
-        code = classified_code
+        return classified_code
+    return code
+
+
+def refusal_fields(error, classified_code):
+    code = registered_refusal_code(error, classified_code)
     return {'problem': problem(code)} if code in REGISTRY else {}
 
 

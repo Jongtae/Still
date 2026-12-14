@@ -33,6 +33,7 @@ from .context_observations import can_request_location
 from .local_tools import LocalTools
 from .search_providers import ProviderRegistry
 from .quickstart_store import QuickStore
+from .refusal_resolutions import registered_refusal_code
 from .attempt_identity import record_served
 
 
@@ -374,10 +375,9 @@ def tool_error_result(exc, action, secret_redactor=None):
     reaches the worker with its own message, after the stored-secret pass and bounded (``_error_text``).
     """
     from .agent_runtime import dispatch_event_field, refused_field
-    from .refusal_resolutions import refusal_fields
     code, retry, effect = classify_failure(exc, action)
     text = str(exc) if code == 'input_required' or isinstance(exc, ToolError) else _error_text(exc, secret_redactor)
-    typed = {'code': code, 'retry': retry, 'effect': effect, **ran_field(exc), **executed_field(exc), **observed_field(exc), **dispatch_event_field(exc), **refused_field(exc), **refusal_fields(exc, code)}
+    typed = {'code': code, 'retry': retry, 'effect': effect, **ran_field(exc), **executed_field(exc), **observed_field(exc), **dispatch_event_field(exc), **refused_field(exc)}
     if getattr(exc, 'requires', None):
         typed['requires'] = exc.requires
     return {'content': [{'type': 'text', 'text': text}], 'structuredContent': typed, 'isError': True}, typed
@@ -653,10 +653,13 @@ def serve(data, job_id, provenance=(), native_search=False, profile=BOUNDED_PROF
             except (ValueError, TypeError, OSError, ProviderError) as exc:
                 # #607 AX-06: a normal tool failure is a typed tool result.
                 result, typed = tool_error_result(exc, action, capabilities.secret_redactor)
+                # Work builds the owner resolution from the recorded guard code.
+                # The MCP result still uses the tool's classified code.
+                evidence_code = registered_refusal_code(exc, typed['code'])
                 # #167: a call that failed after it was handed to a transport may still have carried a held value out.
                 record(listed, 'failed',
                        json.dumps({'scope':'subscription-mcp-bridge','call_id':call_id, **({'host_action':action} if action else {}), **typed,
-                                   'error':result['content'][0]['text'], **declared, **call_target_field(action, arguments),
+                                   'code':evidence_code, 'error':result['content'][0]['text'], **declared, **call_target_field(action, arguments),
                                    **attempted_outbound(capabilities, action, arguments, exc), **bound_epoch()}, ensure_ascii=False))
                 if not session_steers and current_run():
                     _with_steer(result, store, job_id, record, ledger=getattr(capabilities.budget, 'ledger', None))
