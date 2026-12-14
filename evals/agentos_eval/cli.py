@@ -689,6 +689,7 @@ def cmd_probe(args):
                 named = _id_list(args.named)
                 ids = None if args.split == 'all' else probe.calibration_split(document, named)[args.split]
                 result = asyncio.run(probe.calibrate(document, judge=local_judge, named=named, ids=ids,
+                                                     use_examples=args.owner_examples,
                                                      max_judge_calls=args.max_judge_calls, trials=args.trials))
                 print(probe._json(result))
                 return 2 if result['stopped'] == 'usage_limit' else 0
@@ -734,6 +735,8 @@ def _add_probe_parser(sub):
     calibration.add_argument('--trials', type=int, default=1)
     calibration.add_argument('--max-judge-calls', type=int, default=400)
     calibration.add_argument('--named', default='', help='comma-separated odd item ids that must all be flagged')
+    calibration.add_argument('--owner-examples', action='store_true',
+                             help="show the set's owner-labelled items (never the judged one) to the judge as examples")
     calibration.add_argument('--split', choices=('all', 'dev', 'check'), default='all',
                              help='dev: half of each cause class to tune on; check: the other half plus every named case')
     promote = actions.add_parser('promote', help='write a local scenario and print pattern counts')

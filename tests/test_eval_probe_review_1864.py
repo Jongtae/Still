@@ -204,3 +204,19 @@ def test_calibration_scores_each_case_once_by_majority_and_a_tie_is_ordinary():
 
     tied = asyncio.run(probe.calibrate(one, judge=Tie(), max_judge_calls=10, trials=2))
     assert tied['counts']['fn'] == 1 and len(tied['verdicts']) == 2
+
+
+def test_owner_examples_never_include_the_judged_case_or_the_owner_next_turn():
+    doc = _calibration_set()
+    doc['items'][0].update(owner_label='odd', owner_note='needless confirmation')
+    doc['items'][1].update(owner_label='not_odd')
+    judge = FakeJudge()
+    asyncio.run(probe.calibrate(doc, judge=judge, max_judge_calls=10, use_examples=True))
+    first, second, third = (json.loads(prompt) for prompt in judge.prompts)
+    assert [row['owner_says'] for row in first['owner_labelled_examples']] == ['ordinary']
+    assert [row['owner_says'] for row in second['owner_labelled_examples']] == ['odd']
+    assert third['owner_labelled_examples'][0]['owner_note'] == 'needless confirmation'
+    assert all('다음 말' not in prompt for prompt in judge.prompts)
+    plain = FakeJudge()
+    asyncio.run(probe.calibrate(doc, judge=plain, max_judge_calls=10))
+    assert all('owner_labelled_examples' not in prompt for prompt in plain.prompts)
