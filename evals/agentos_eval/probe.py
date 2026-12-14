@@ -318,10 +318,29 @@ def judge_prompt(seed, transcript, clock):
     return _judge_prompt(seed, transcript, clock, Redactor())
 
 
+def _calendar(moment):
+    """Relative days around a local moment, computed rather than left to the judge to infer (#1864).
+
+    The judge missed "yesterday" on a Sunday morning twice in three trials when given only the date and weekday.
+    """
+    from datetime import timedelta
+    day = moment.date()
+    named = lambda offset: f'{day + timedelta(days=offset)} {WEEKDAYS[(day + timedelta(days=offset)).weekday()]}'
+    return {'today': named(0), 'yesterday': named(-1), 'day_before_yesterday': named(-2),
+            'tomorrow': named(1), 'today_is_weekend': day.weekday() >= 5}
+
+
 def _judge_prompt(seed, transcript, clock, redact):
     visible = [{'role': row['role'], 'ref': row['ref'], 'text': redact(row['text']),
                 'at': row['at'], 'weekday': _weekday(row['at'])} for row in transcript]
-    return _json({'shape': seed['shape'], 'clock': clock, 'transcript': visible})
+    calendar = None
+    if isinstance(clock.get('at'), str):
+        try:
+            calendar = _calendar(datetime.fromisoformat(clock['at']))
+        except ValueError:
+            pass
+    return _json({'shape': seed['shape'], 'clock': clock, **({'calendar': calendar} if calendar else {}),
+                  'transcript': visible})
 
 
 def _outside_repo(path):
@@ -574,7 +593,8 @@ def _calibration_prompt(item, zone, redact):
              'kind': 'scheduled delivery or notice' if item.get('delivery') else 'chat reply'}
     if isinstance(item.get('reply_at'), (int, float)):
         moment = datetime.fromtimestamp(item['reply_at'], zone)
-        reply.update(at=moment.isoformat(timespec='minutes'), weekday=moment.strftime('%A'))
+        reply.update(at=moment.isoformat(timespec='minutes'), weekday=moment.strftime('%A'),
+                     calendar=_calendar(moment))
     return _json({'context': context, 'reply': reply})
 
 

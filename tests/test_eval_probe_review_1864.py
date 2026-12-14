@@ -165,8 +165,12 @@ def test_calibration_prompt_carries_what_the_owner_saw_and_when():
     judge = FakeJudge()
     asyncio.run(probe.calibrate({'timezone': 'Asia/Seoul', 'items': [item]}, judge=judge, max_judge_calls=1))
     sent = json.loads(judge.prompts[0])
+    calendar = sent['reply'].pop('calendar')
     assert sent['reply'] == {'ref': 'd1', 'text': '어제 장은 올랐어요', 'channel': 'telegram',
                              'kind': 'scheduled delivery or notice', 'at': '2026-12-13T07:04+09:00', 'weekday': 'Sunday'}
+    assert calendar == {'today': '2026-12-13 Sunday', 'yesterday': '2026-12-12 Saturday',
+                        'day_before_yesterday': '2026-12-11 Friday', 'tomorrow': '2026-12-14 Monday',
+                        'today_is_weekend': True}
     assert sent['context'][1] == {'role': 'notice', 'text': '매일 · 30번', 'reconstructed': True}
     assert '어제는 토요일인데' not in judge.prompts[0]
 
