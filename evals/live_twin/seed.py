@@ -8,6 +8,8 @@ from datetime import datetime
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
+from personal_agent.preparations import slot_key
+from personal_agent.procedures import CURRENT, KEPT
 from personal_agent.work_status import TERMINAL
 
 from .config import KST, data_dir, inside, kst, load_day, readonly
@@ -80,18 +82,20 @@ def restore_preparations(src, dst, start):
         "SELECT id,state,due_at,created_at,check_spec,check_next_at FROM preparations "
         "WHERE updated_at>=? AND state IN ('cancelled','delivered','expired','running','scheduled')", (start,)
     ).fetchall():
-        runs = src.execute(
-            "SELECT id,created FROM jobs WHERE request_key GLOB ? ORDER BY created,id",
+        jobs = src.execute(
+            "SELECT id,created,request_key FROM jobs WHERE request_key GLOB ? ORDER BY created,id",
             (f'preparation:{row_id}:*',),
         ).fetchall()
-        prior = [(job, at) for job, at in runs if at < start]
-        following = next((at for _, at in runs if at >= start), None)
+        runs = [at for _, at, key in jobs if key == slot_key(key)]
+        run_count = sum(at < start for at in runs)
+        following = next((at for at in runs if at >= start), None)
         due = following if following is not None else old_due
         # When no subsequent run was recorded, the surviving due date is the only evidence.
         # A due date already in the past would invent a run at startup.
         if following is None and due < start:
             continue
-        last_job, updated = prior[-1] if prior else (None, created)
+        # The continuation can still hold the last run's settlement receipt.
+        last_job, updated = next(((job, at) for job, at, _ in reversed(jobs) if at < start), (None, created))
         outcome = None
         if last_job:
             receipt = src.execute(
@@ -126,7 +130,7 @@ def restore_preparations(src, dst, start):
             "last_notified_text=CASE WHEN last_notified_at<? THEN last_notified_text END, "
             "last_notified_digest=CASE WHEN last_notified_at<? THEN last_notified_digest END, "
             "last_notified_at=CASE WHEN last_notified_at<? THEN last_notified_at END WHERE id=?",
-            (due, (due if following is not None else check_next) if check_spec else None, len(prior), last_job,
+            (due, (due if following is not None else check_next) if check_spec else None, run_count, last_job,
              outcome, updated, *([start] * 6), row_id),
         )
         restored.append({'id': row_id, 'from': state, 'due_at': due, 'recorded_next_run': following is not None})
@@ -200,12 +204,16 @@ def build_seed(source, target, start, assets, *, inflight_lookback):
             slots = json.loads(row[0])
             report['api slots kept as shapes (values re-saved fake at boot)'] = sorted(slots)
         dst.execute("DELETE FROM telegram_notifications WHERE state IN ('queued','sent')")
-        # A saved procedure or line brief whose current version was made after the cutoff: its latest older version
-        # was current at the cutoff.
+        # Committing a candidate sets saved and leaves created at proposal time.
+        dst.execute('UPDATE procedure_versions SET state=? WHERE state=? AND saved>=?', (KEPT, CURRENT, start))
         report['procedure slots given back their current version'] = dst.execute(
-            "UPDATE procedure_versions SET state='current' WHERE rowid IN (SELECT (SELECT p2.rowid FROM procedure_versions p2 "
-            "WHERE p2.slot=p.slot ORDER BY p2.version DESC LIMIT 1) FROM procedure_versions p GROUP BY p.slot "
-            "HAVING sum(p.state='current')=0)").rowcount
+            'UPDATE procedure_versions SET state=? WHERE rowid IN ('
+            'SELECT (SELECT previous.rowid FROM procedure_versions previous '
+            'WHERE previous.slot=p.slot AND previous.state=? AND previous.saved<? '
+            'ORDER BY previous.saved DESC,previous.version DESC LIMIT 1) '
+            'FROM procedure_versions p WHERE p.state IN (?,?) GROUP BY p.slot HAVING sum(p.state=?)=0)',
+            (CURRENT, KEPT, start, CURRENT, KEPT, CURRENT),
+        ).rowcount
         dst.commit()
     secrets = json.loads((assets / 'private' / 'connections.json').read_text())
     kept = {k: v for k, v in secrets.items() if k in KEEP_SECRETS or k.startswith(KEEP_PREFIXES)}

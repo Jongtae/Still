@@ -11,10 +11,12 @@ from evals.live_twin.config import KST, kst
 from evals.live_twin.profiles import MissingStartingBalance, kis
 from evals.live_twin.replay import Twin, owner_inputs
 from evals.live_twin.score import score
-from evals.live_twin.seed import build_seed
-from personal_agent import line_decisions, owner_roots, protective_orders
+from evals.live_twin.seed import build_seed, restore_preparations
+from personal_agent import line_decisions, owner_roots, preparations, protective_orders
 from personal_agent.code_run import _runtime_digest
+from personal_agent.context_observations import continuation_key
 from personal_agent.payment_authority import PaymentAuthority
+from personal_agent.procedures import ProcedureLibrary
 from personal_agent.quickstart_store import QuickStore
 
 
@@ -391,6 +393,58 @@ def test_live_twin_pauses_clock_for_nonfinal_jobs(tmp_path):
         db.execute("UPDATE jobs SET status='interrupted' WHERE status!='blocked'")
         db.commit()
         assert twin.busy(100) == 0
+
+
+def test_live_twin_restores_procedures_by_save_time(tmp_path):
+    start = kst('2026-12-14', '10:00')
+    live = QuickStore(tmp_path / 'live')
+    now = start - 60
+    library = ProcedureLibrary(live, clock=lambda: now)
+    oldest = library.propose('earlier-work', 'tools', 'def oldest(): pass', [])
+    library.settle('earlier-work', True)
+    now = start - 30
+    previous = library.propose('recent-work', 'tools', 'def previous(): pass', [])
+    library.settle('recent-work', True)
+    replacement = library.propose('late-work', 'tools', 'def replacement(): pass', [])
+    first = library.propose('late-work', 'new-tools', 'def first(): pass', [])
+    pending = library.propose('unfinished-work', 'pending-tools', 'def pending(): pass', [])
+    now = start
+    library.settle('late-work', True)
+
+    assets = tmp_path / 'assets'
+    (assets / 'private').mkdir(parents=True)
+    (assets / 'private' / 'connections.json').write_text('{}')
+    (assets / 'plugins').mkdir()
+    (assets / 'sandbox-runtime' / _runtime_digest()[:16]).mkdir(parents=True)
+    seed = tmp_path / 'seed'
+    build_seed(live.path, seed, start, assets, inflight_lookback=86400)
+
+    with closing(sqlite3.connect(seed / 'private' / 'quickstart.db')) as db:
+        assert dict(db.execute('SELECT id,state FROM procedure_versions')) == {
+            oldest: 'kept', previous: 'current', replacement: 'kept', first: 'kept', pending: 'candidate',
+        }
+
+
+def test_live_twin_restores_schedule_from_original_preparation_jobs(tmp_path):
+    start = kst('2026-12-14', '10:00')
+    live = QuickStore(tmp_path / 'live')
+    original = preparations.request_key('row', start - 60)
+    next_due = start + 60
+    with live.db() as src, closing(sqlite3.connect(':memory:')) as dst:
+        src.execute("INSERT INTO preparations(id,owner,kind,goal_text,due_at,timezone,channel,state,created_at,updated_at) "
+                    "VALUES ('row','owner','watch','Watch the item',?,'Asia/Seoul','web','scheduled',?,?)",
+                    (next_due, start - 120, start + 5))
+        src.executemany('INSERT INTO jobs(id,request_key,created) VALUES (?,?,?)', [
+            ('original', original, start - 60),
+            ('continued-before', continuation_key('before', original), start - 5),
+            ('continued-after', continuation_key('after', original), start + 5),
+        ])
+        src.commit()
+        src.backup(dst)
+
+        restore_preparations(src, dst, start)
+
+        assert dst.execute('SELECT run_count,due_at FROM preparations').fetchone() == (1, next_due)
 
 
 def test_live_twin_seed_drops_ledger_observations_after_cutoff(tmp_path):
