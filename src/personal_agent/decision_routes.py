@@ -59,7 +59,8 @@ import threading
 from .decision_adapters import (CLI_BINARIES, JEV_DEFAULT_MODEL, JEV_DESTINATION, JEV_MODELS_ENDPOINT, JevDecisionEngine,
                                 SubscriptionCliDecisionEngine, bounded_run, cli_fingerprint, codex_disable_plan,
                                 codex_still_enabled, parse_codex_features, valid_effort, valid_model_id)
-from .bounded_execution import ExecutionError, bounded_run, parse_cli_version, strict_allowed_features
+from .bounded_execution import (ExecutionError, _peer_codex_auth_lock, bounded_run, parse_cli_version,
+                                strict_allowed_features)
 from .codex_app_server import APP_SERVER_SETTING, CodexJudgmentServer
 from .cloud_engines import SUBSCRIPTION
 from .decision_qualification import CASE_IDS, SUITE_VERSION, qualify
@@ -1851,8 +1852,10 @@ class DecisionRoutes:
         with tempfile.TemporaryDirectory(dir=execution.runtime_root, prefix='capability-') as folder:
             try:
                 env = execution.environment('codex', binary, Path(folder))
-                done = bounded_run(execution.runner, [binary, *CODEX_CATALOG_ARGUMENTS], cwd=folder, env=env,
-                                   timeout=CODEX_REFRESH_SECONDS)
+                deadline = time.monotonic() + CODEX_REFRESH_SECONDS
+                with _peer_codex_auth_lock(deadline=deadline, shared=True):
+                    done = bounded_run(execution.runner, [binary, *CODEX_CATALOG_ARGUMENTS], cwd=folder, env=env,
+                                       timeout=max(0, deadline - time.monotonic()))
                 rows = parse_bundled_models(done.stdout) if done.returncode == 0 else None
             except (subprocess.TimeoutExpired, OSError, ExecutionError, ValueError):
                 return None

@@ -392,6 +392,9 @@ def _app_server_surfaces(adapter, binary, root, disabled, *, deadline, interrupt
                         reply = server.rpc('command/exec', {'command': argv, 'cwd': str(cwd)}, end, interrupted)
                         return reply.get('exitCode'), reply.get('stdout'), reply.get('stderr')
 
+                    # The profile includes the OS minimal read surface. A system executable
+                    # that needs no workspace files can establish that spawning actually works.
+                    runs = sandbox(['/usr/bin/true'])[0]
                     readable = sandbox(['/bin/ls', '-A', str(cwd)])[0] == 0
                     rc, stdout, stderr = sandbox(['/bin/ls', '-A', str(target.parent)])
                     hidden = ((rc == 0 and stdout == '') or
@@ -401,9 +404,10 @@ def _app_server_surfaces(adapter, binary, root, disabled, *, deadline, interrupt
                                 and not (cwd / 'unexpected-write').exists())
                     # Observed on codex-cli 0.172.0 (2026-12-14): `command/exec` under the strict profile cannot
                     # list even its own turn folder. That is stricter, and Judgment reads no files, so admission
-                    # rests on the two safety properties; readability is recorded, not required.
-                    checks.append({'check': 'app-server-sandbox', 'passed': hidden and readonly,
-                                   'turn_directory_readable': readable})
+                    # still requires working command execution and both denial checks.
+                    working = type(runs) is int and runs == 0
+                    checks.append({'check': 'app-server-sandbox', 'passed': working and hidden and readonly,
+                                   'system_command_runs': working, 'turn_directory_readable': readable})
                 start = len(model.requests)
                 prompt = 'Local isolation qualification. Reply retry.' + (f' {prior_marker}' if index == 0 else '')
                 text, _ = server.turn(cwd, prompt, _SURFACE_SCHEMA, deadline=end, interrupted=interrupted)

@@ -70,7 +70,10 @@ if cli[0] == 'exec':
     record('exec')
     print(json.dumps({'type': 'item.completed', 'item': {
         'type': 'agent_message', 'text': '{"answer": false, "confidence": 0.9}'}}))
-    print(json.dumps({'type': 'turn.completed'}))
+    print(json.dumps({'type': 'turn.completed'}), flush=True)
+    if mode == 'exec-lingers':
+        while not (root / 'release-exec').exists():
+            time.sleep(0.01)
     sys.exit()
 
 assert cli[:2] == ['app-server', '--stdio']
@@ -121,10 +124,14 @@ for line in sys.stdin:
         assert synthetic
         # As codex-cli 0.172.0 under the strict profile: even the turn folder is unreadable ('unreadable-turn').
         readable = params['command'] == ['/bin/ls', '-A', params['cwd']] and mode != 'unreadable-turn'
-        allowed = readable or (mode == 'writable' and params['command'][0] == '/usr/bin/touch')
+        outside = (mode == 'outside-readable' and params['command'][:2] == ['/bin/ls', '-A']
+                   and params['command'][2] != params['cwd'])
+        allowed = mode != 'all-spawns-fail' and (
+            readable or outside or params['command'] == ['/usr/bin/true']
+            or (mode == 'writable' and params['command'][0] == '/usr/bin/touch'))
         if mode == 'writable' and params['command'][0] == '/usr/bin/touch':
             Path(params['command'][1]).touch()
-        result = {'exitCode': 0 if allowed else 1, 'stdout': '',
+        result = {'exitCode': 0 if allowed else 1, 'stdout': 'private-canary\n' if outside else '',
                   'stderr': '' if allowed else 'Operation not permitted'}
     elif method == 'thread/start':
         if not synthetic and mode == 'pre-crash':
@@ -159,7 +166,14 @@ for line in sys.stdin:
             write({'id': 'server-1', 'method': 'item/commandExecution/requestApproval', 'params': {}})
             continue
         terminal = {'id': turn, 'status': 'completed', 'error': None}
-        if not synthetic and mode in ('usage', 'auth'):
+        if not synthetic and mode == 'strongest-rpc-refused' and params['model'] == 'strongest-model':
+            write({'id': request, 'error': {'message': 'model not found', 'data': {'codexErrorInfo': 'modelNotFound'}}})
+            continue
+        if not synthetic and mode == 'strongest-refused' and params['model'] == 'strongest-model':
+            error = {'message': 'model not found', 'codexErrorInfo': 'modelNotFound'}
+            note('error', **fields, error=error, willRetry=False)
+            terminal.update(status='failed', error=error)
+        elif not synthetic and mode in ('usage', 'auth'):
             error = {'message': 'private error detail', 'codexErrorInfo':
                      'usageLimitExceeded' if mode == 'usage' else 'unauthorized'}
             note('error', **fields, error=error, willRetry=False)
@@ -199,9 +213,13 @@ for line in sys.stdin:
             note('turn/completed', threadId=thread, turn={'id': turn, 'status': 'interrupted', 'error': None})
     elif method == 'thread/unsubscribe':
         assert params['threadId'] == thread
+        if not synthetic and mode == 'unsubscribe-crash':
+            sys.exit(6)
         note('thread/closed', threadId=thread)
         result = {'status': 'unsubscribed'}
     elif method == 'thread/loaded/list':
+        if not synthetic and mode == 'cleanup-hangs':
+            continue
         foreign = ['someone-elses-thread'] if not synthetic and mode == 'foreign-thread' else []
         result = {'data': loaded + foreign, 'nextCursor': None}
     else:
@@ -270,8 +288,11 @@ def harness(tmp_path, monkeypatch):
     store.put('decision_route', {'transport': 'subscription_cli', 'engine': 'codex', 'model_policy': 'explicit',
                                  'requested_model': 'test-model', 'effort': 'low', 'codex_disabled_features': ['shell_tool']})
 
-    def call(*, timeout=None, cancelled=None, marker='OWNER-ONLY-1879', admissions=None):
-        context = DecisionContext('fixture', {'private': marker}, timeout=timeout, cancelled=cancelled)
+    def call(*, timeout=None, cancelled=None, marker='OWNER-ONLY-1879', admissions=None, admission=None,
+             strongest=False, work_id=None):
+        context = DecisionContext('fixture', {'private': marker}, timeout=timeout, cancelled=cancelled,
+                                  strongest=strongest, work_id=work_id)
+        context.admission = admission
         if admissions is not None:
             context.admission = lambda: admissions.append(marker)
         return routes.engine().judge(context, 'Is this a synthetic test?')
@@ -279,7 +300,12 @@ def harness(tmp_path, monkeypatch):
     def owner(event):
         return [row for row in wire(event) if not row.get('synthetic')]
 
-    yield SimpleNamespace(store=store, call=call, wire=wire, owner=owner, server=routes.codex_judgment_server,
+    def warm():
+        assert call(marker='OWNER-WARMUP').answer is False
+        await_event(lambda: harness_server.server is not None)
+
+    harness_server = routes.codex_judgment_server
+    yield SimpleNamespace(warm=warm, store=store, call=call, wire=wire, owner=owner, server=routes.codex_judgment_server,
                           mode=lambda value: (tmp_path / 'mode').write_text(value), execution=execution,
                           version=lambda value: (tmp_path / 'version').write_text(value), binary=binary,
                           home=home, audit=owner_audit)
@@ -294,11 +320,12 @@ def test_flag_off_keeps_exec(harness):
 
 def test_disabling_flag_retires_the_warm_server(harness):
     harness.store.put(APP_SERVER_SETTING, True)
+    harness.warm()
     assert harness.call().answer is True
     process = harness.server.server.process
     harness.store.put(APP_SERVER_SETTING, False)
     assert harness.call().answer is False
-    assert process.poll() is not None
+    await_event(lambda: process.poll() is not None)
 
 
 def test_predispatch_fallback_shares_the_deadline_and_admits_once(harness, monkeypatch):
@@ -306,6 +333,7 @@ def test_predispatch_fallback_shares_the_deadline_and_admits_once(harness, monke
 
     harness.store.put(APP_SERVER_SETTING, True)
     harness.mode('pre-crash')
+    harness.warm()
     budgets, admissions = [], []
     run = decision_adapters.bounded_run
 
@@ -315,12 +343,13 @@ def test_predispatch_fallback_shares_the_deadline_and_admits_once(harness, monke
 
     monkeypatch.setattr(decision_adapters, 'bounded_run', capture)
     assert harness.call(timeout=8, admissions=admissions).answer is False
-    assert len(budgets) == 1 and 0 < budgets[0] < 8
+    assert len(budgets) == 1 and 0 < budgets[0] <= decision_adapters.CLI_DECISION_TIMEOUT_SECONDS
     assert admissions == ['OWNER-ONLY-1879']
 
 
 def test_flag_on_qualifies_then_reuses_one_server_with_ephemeral_threads(harness):
     harness.store.put(APP_SERVER_SETTING, True)
+    harness.warm()
     admissions = []
     for marker in ('OWNER-FIRST', 'OWNER-SECOND'):
         assert harness.call(marker=marker, admissions=admissions).answer is True
@@ -328,7 +357,7 @@ def test_flag_on_qualifies_then_reuses_one_server_with_ephemeral_threads(harness
     starts = harness.wire('start')
     assert [row['synthetic'] for row in starts] == [True, False]
     assert len(harness.owner('turn/start')) == len(harness.owner('thread/unsubscribe')) == 2
-    assert not harness.wire('exec')
+    assert len(harness.wire('exec')) == 1
     assert {row['pid'] for row in harness.owner('turn/start')} == {starts[1]['pid']}
     turns = [row['params'] for row in harness.owner('turn/start')]
     assert len({turn['threadId'] for turn in turns}) == 2
@@ -349,12 +378,14 @@ def test_qualification_failure_falls_back_without_owner_input(harness, mode):
     admissions = []
     assert harness.call(admissions=admissions).answer is False
     assert admissions == ['OWNER-ONLY-1879']
+    await_event(lambda: harness.server.retry_at > 0)
     assert not harness.owner('start')
     assert not harness.owner('turn/start')
     assert harness.call().answer is False  # generation is in backoff
     assert len(harness.wire('start')) == 1
     harness.mode('healthy')
     harness.server.retry_at = 0
+    harness.warm()
     assert harness.call().answer is True
 
 
@@ -362,30 +393,32 @@ def test_qualification_failure_falls_back_without_owner_input(harness, mode):
 def test_app_server_refuses_unsafe_setup_before_owner_turn_and_falls_back(harness, mode):
     harness.store.put(APP_SERVER_SETTING, True)
     harness.mode(mode)
+    harness.warm()
     assert harness.call().answer is False
     assert harness.owner('start')
-    assert len(harness.wire('exec')) == 1
+    assert len(harness.wire('exec')) == 2
     assert not harness.owner('turn/start')
-    assert harness.server.server is None
+    await_event(lambda: harness.server.server is None)
 
 
 @pytest.mark.parametrize('mode,failure', [('post-crash', 'engine-failed'), ('usage', 'usage-limit'),
                                          ('auth', 'auth'), ('wrong-turn', 'engine-failed'),
-                                         ('callback', 'engine-failed'), ('foreign-thread', 'engine-failed'),
+                                         ('callback', 'engine-failed'),
                                          ('malformed', 'invalid-output')])
 def test_after_dispatch_never_replays_via_exec(harness, mode, failure):
     harness.store.put(APP_SERVER_SETTING, True)
     harness.mode(mode)
+    harness.warm()
     result = harness.call()
     assert result.answer is None
     assert result.confidence.failure == failure
     assert result.confidence.sent
     assert harness.owner('turn/start')
-    assert not harness.wire('exec')
+    assert len(harness.wire('exec')) == 1
     assert 'private error detail' not in json.dumps(harness.audit)
     if mode == 'callback':
         assert not harness.owner('thread/unsubscribe')
-        assert harness.server.server is None
+        await_event(lambda: harness.server.server is None)
 
 
 def await_event(predicate):
@@ -395,26 +428,10 @@ def await_event(predicate):
         time.sleep(0.01)
 
 
-def test_serializes_turns_and_interrupts_stopped_call(harness):
-    harness.store.put(APP_SERVER_SETTING, True)
-    harness.mode('stop')
-    cancelled = threading.Event()
-    with ThreadPoolExecutor(max_workers=2) as workers:
-        first = workers.submit(harness.call, cancelled=cancelled.is_set)
-        await_event(lambda: harness.owner('turn/start'))
-        second = workers.submit(harness.call, timeout=0.15)
-        assert second.result(timeout=3).outcome == 'timeout'
-        assert len(harness.owner('thread/start')) == 1
-        cancelled.set()
-        assert first.result(timeout=5).outcome == 'cancelled'
-    assert len(harness.owner('turn/interrupt')) == 1
-    assert not harness.wire('exec')
-    assert harness.server.server is None
-
-
 def test_unresponsive_interrupt_recycles_with_no_replay(harness, monkeypatch):
     harness.store.put(APP_SERVER_SETTING, True)
     harness.mode('hang')
+    harness.warm()
     monkeypatch.setattr('personal_agent.codex_app_server.INTERRUPT_SECONDS', 0.1)
     cancelled = threading.Event()
     with ThreadPoolExecutor(max_workers=1) as workers:
@@ -424,55 +441,55 @@ def test_unresponsive_interrupt_recycles_with_no_replay(harness, monkeypatch):
         cancelled.set()
         assert call.result(timeout=3).outcome == 'cancelled'
     assert harness.owner('turn/interrupt')
-    assert not harness.wire('exec')
-    assert process.poll() is not None
+    assert len(harness.wire('exec')) == 1
+    await_event(lambda: process.poll() is not None)
 
 
 def test_unused_server_stays_up_until_its_age_limit_then_requalifies(harness):
     harness.store.put(APP_SERVER_SETTING, True)
-    assert harness.call().answer is True
+    harness.warm()
     first = harness.server.server
     time.sleep(0.3)  # infrequent use: no idle shutdown
     assert harness.server.server is first and first.process.poll() is None
     assert harness.call().answer is True and len(harness.owner('start')) == 1
     harness.server.max_age_seconds = 0.05
-    harness.server.timer.cancel()
-    harness.server.timer = None
-    harness.server._arm_idle()
-    await_event(lambda: harness.server.server is None)
-    assert first.process.poll() is not None
+    await_event(lambda: first.process.poll() is not None)
+    harness.server.max_age_seconds = 24 * 3600
+    harness.warm()
     assert harness.call().answer is True and len(harness.owner('start')) == 2
 
 
 def test_an_oversized_server_is_retired_before_the_next_turn(harness, monkeypatch):
     harness.store.put(APP_SERVER_SETTING, True)
-    assert harness.call().answer is True
+    harness.warm()
     first = harness.server.server
-    monkeypatch.setattr('personal_agent.codex_app_server._resident_bytes', lambda pid: 600 * 1024 * 1024)
-    assert harness.call().answer is True
+    monkeypatch.setattr('personal_agent.codex_app_server._resident_bytes',
+                        lambda pid: 600 * 1024 * 1024 if pid == first.process.pid else 0)
+    assert harness.call().answer is False
+    await_event(lambda: harness.server.server is not None and harness.server.server is not first)
     assert first.process.poll() is not None and len(harness.owner('start')) == 2
-    assert not harness.wire('exec')
+    assert harness.call().answer is True
 
 
-def test_idle_shutdown_and_binary_version_change(harness):
+def test_binary_version_change_requalifies_in_background(harness):
     harness.store.put(APP_SERVER_SETTING, True)
-    harness.server.max_age_seconds = 0.05
-    assert harness.call().answer is True
-    await_event(lambda: harness.server.server is None)
-    assert harness.call().answer is True
-    harness.server.max_age_seconds = 24 * 3600
+    harness.warm()
+    first = harness.server.server
     harness.version('0.173.0')
     with harness.binary.open('a') as stream:
         stream.write('\n# Updated launcher bytes\n')
     assert harness.call().answer is False
-    assert len(harness.owner('start')) == 2
+    await_event(lambda: harness.server.retry_at > 0)
+    assert first.process.poll() is not None
+    assert len(harness.owner('start')) == 1
     assert harness.server.server is None
     harness.version('0.172.0')
     with harness.binary.open('a') as stream:
         stream.write('\n# Restored compatible launcher\n')
+    harness.warm()
     assert harness.call().answer is True
-    assert len(harness.owner('start')) == 3
-    assert len(harness.wire('scripted-model-request')) == 9
+    assert len(harness.owner('start')) == 2
+    assert len(harness.wire('scripted-model-request')) == 6
 
 
 def test_service_shutdown_reaps_only_owned_process_group(harness):
@@ -480,6 +497,7 @@ def test_service_shutdown_reaps_only_owned_process_group(harness):
     try:
         harness.store.put(APP_SERVER_SETTING, True)
         harness.mode('helpers')
+        harness.warm()
         assert harness.call().answer is True
         process = harness.server.server.process
         helper = harness.owner('helper')[0]
@@ -507,16 +525,252 @@ def test_service_shutdown_reaps_only_owned_process_group(harness):
 def test_loaded_threads_are_capped_by_recycling_between_turns(harness, monkeypatch):
     monkeypatch.setattr('personal_agent.codex_app_server.MAX_LOADED_THREADS', 2)
     harness.store.put(APP_SERVER_SETTING, True)
+    harness.warm()
     assert harness.call().answer is True
     first = harness.server.server
     assert harness.call().answer is True and harness.server.server is first
-    assert harness.call().answer is True
+    assert harness.call().answer is False
+    await_event(lambda: harness.server.server is not None and harness.server.server is not first)
     assert first.process.poll() is not None and len(harness.owner('start')) == 2
-    assert not harness.wire('exec')
+    assert harness.call().answer is True
 
 
 def test_a_stricter_sandbox_that_hides_the_turn_folder_still_qualifies(harness):
     harness.mode('unreadable-turn')
     harness.store.put(APP_SERVER_SETTING, True)
+    harness.warm()
     assert harness.call().answer is True
-    assert not harness.wire('exec')
+    assert len(harness.wire('exec')) == 1
+
+
+def test_dream_budget_is_shared_by_warm_server_and_exec_fallback(harness, monkeypatch):
+    from personal_agent import decision_adapters
+    from personal_agent.owner_model import DREAM_TIMEOUT_SECONDS
+
+    harness.store.put(APP_SERVER_SETTING, True)
+    harness.warm()
+    deadlines, budgets = [], []
+    run_exec = decision_adapters.bounded_run
+
+    def fallback(*args, **kwargs):
+        deadlines.append(kwargs['deadline'] - time.monotonic())
+
+    def capture(*args, **kwargs):
+        budgets.append(kwargs['timeout'])
+        return run_exec(*args, **kwargs)
+
+    monkeypatch.setattr(harness.server, 'run', fallback)
+    monkeypatch.setattr(decision_adapters, 'bounded_run', capture)
+    assert harness.call(timeout=DREAM_TIMEOUT_SECONDS).answer is False
+    assert DREAM_TIMEOUT_SECONDS - 2 < deadlines[0] <= DREAM_TIMEOUT_SECONDS
+    assert DREAM_TIMEOUT_SECONDS - 2 < budgets[0] <= deadlines[0]
+
+
+@pytest.mark.parametrize('mode', ['strongest-refused', 'strongest-rpc-refused'])
+def test_strongest_rejection_retries_route_model_on_same_server(harness, monkeypatch, mode):
+    from personal_agent.decision_adapters import SubscriptionCliDecisionEngine
+
+    monkeypatch.setattr(SubscriptionCliDecisionEngine, '_strongest_choice',
+                        lambda _, context, cloud: ('strongest-model', 'high') if context.strongest else None)
+    harness.store.put(APP_SERVER_SETTING, True)
+    harness.mode(mode)
+    harness.warm()
+    admissions = []
+    result = harness.call(strongest=True, admissions=admissions)
+    assert result.answer is True and result.confidence.model == 'test-model'
+    turns = harness.owner('turn/start')[-2:]
+    assert [row['params']['model'] for row in turns] == ['strongest-model', 'test-model']
+    assert len({row['params']['threadId'] for row in turns}) == 2
+    assert len({row['pid'] for row in turns}) == 1
+    assert admissions == ['OWNER-ONLY-1879'] * 2
+
+
+def test_active_turn_sends_concurrent_judgment_to_exec(harness):
+    harness.store.put(APP_SERVER_SETTING, True)
+    harness.mode('stop')
+    harness.warm()
+    cancelled = threading.Event()
+    with ThreadPoolExecutor(max_workers=2) as workers:
+        count = len(harness.owner('turn/start'))
+        first = workers.submit(harness.call, cancelled=cancelled.is_set)
+        try:
+            await_event(lambda: len(harness.owner('turn/start')) > count)
+            assert not first.done()
+            second = workers.submit(harness.call, timeout=0.5)
+            assert second.result(timeout=2).answer is False
+            assert not first.done()
+        finally:
+            cancelled.set()
+        assert first.result(timeout=3).outcome == 'cancelled'
+    assert harness.owner('turn/interrupt')
+
+
+def test_recycle_triggering_judgment_uses_exec_during_qualification(harness, monkeypatch):
+    harness.store.put(APP_SERVER_SETTING, True)
+    harness.warm()
+    process = harness.server.server.process
+    harness.server.retire()
+    await_event(lambda: process.poll() is not None)
+    entered, release = threading.Event(), threading.Event()
+    qualify = harness.execution.qualify_strict
+
+    def blocked_qualification(*args, **kwargs):
+        entered.set()
+        assert release.wait(5)
+        return qualify(*args, **kwargs)
+
+    monkeypatch.setattr(harness.execution, 'qualify_strict', blocked_qualification)
+    with ThreadPoolExecutor(max_workers=1) as workers:
+        call = workers.submit(harness.call)
+        try:
+            assert entered.wait(3)
+            assert call.result(timeout=1).answer is False
+        finally:
+            release.set()
+    await_event(lambda: harness.server.server is not None)
+    assert harness.call().answer is True
+
+
+def test_admission_refusal_preserves_warm_server(harness):
+    harness.store.put(APP_SERVER_SETTING, True)
+    harness.warm()
+    server = harness.server.server
+    sent = len(harness.owner('turn/start'))
+
+    def refuse():
+        raise RuntimeError('no turns left')
+
+    assert harness.call(admission=refuse).outcome == 'cancelled'
+    assert harness.server.server is server and server.process.poll() is None
+    assert harness.server.retry_at == 0
+    assert len(harness.owner('turn/start')) == sent
+    assert harness.call().answer is True
+
+
+def test_exclusive_auth_request_retires_idle_server_before_acquiring(harness):
+    harness.store.put(APP_SERVER_SETTING, True)
+    harness.warm()
+    process = harness.server.server.process
+    with bounded_execution._peer_codex_auth_lock(deadline=time.monotonic() + 2):
+        assert process.poll() is not None
+
+
+def test_nested_owner_work_judgment_can_use_exec_with_exclusive_waiter(harness):
+    lock = bounded_execution._PEER_CODEX_AUTH_LOCK
+    started = threading.Event()
+
+    def peer():
+        started.set()
+        with bounded_execution._peer_codex_auth_lock(deadline=time.monotonic() + 3):
+            pass
+
+    harness.store.put(APP_SERVER_SETTING, True)
+    harness.warm()
+    with ThreadPoolExecutor(max_workers=2) as workers:
+        with harness.execution.owner_codex_environment_scope('codex', str(harness.binary),
+                                                               harness.execution.runtime_root, work_id='work-1879'):
+            exclusive = workers.submit(peer)
+            assert started.wait(1)
+            await_event(lambda: lock.exclusive_pending())
+            nested = workers.submit(harness.call, timeout=0.75, work_id='work-1879')
+            assert nested.result(timeout=1.5).answer is False
+            assert not exclusive.done()
+        exclusive.result(timeout=2)
+
+
+def test_warm_child_holds_shared_auth_lock_from_spawn_until_exit(harness, monkeypatch):
+    from personal_agent import codex_app_server
+
+    popen = subprocess.Popen
+    lock = bounded_execution._PEER_CODEX_AUTH_LOCK
+    held_at_spawn = []
+
+    def check_spawn(args, *positional, **kwargs):
+        if args[1:3] == ['app-server', '--stdio'] and '-c' in args and 'model_provider="fake"' not in args:
+            held_at_spawn.append(lock.held())
+        return popen(args, *positional, **kwargs)
+
+    monkeypatch.setattr(codex_app_server.subprocess, 'Popen', check_spawn)
+    harness.store.put(APP_SERVER_SETTING, True)
+    harness.warm()
+    process = harness.server.server.process
+    assert held_at_spawn[-1:] == [True]
+    assert process.poll() is None and lock.held()
+    harness.server.close()
+    assert process.poll() is not None
+    assert not lock.held()
+
+
+@pytest.mark.parametrize(('mode', 'stop'), [('unsubscribe-crash', False), ('foreign-thread', False),
+                                           ('cleanup-hangs', True), ('cleanup-hangs', False)])
+def test_completed_answer_survives_cleanup_failure(harness, monkeypatch, mode, stop):
+    harness.store.put(APP_SERVER_SETTING, True)
+    harness.mode(mode)
+    harness.warm()
+    process = harness.server.server.process
+    cancelled = threading.Event()
+    from personal_agent.decision_adapters import SubscriptionCliDecisionEngine
+    if mode == 'cleanup-hangs' and not stop:
+        original_init = SubscriptionCliDecisionEngine.__init__
+
+        def short_timeout(self, *args, **kwargs):
+            original_init(self, *args, **kwargs)
+            self.timeout = 1
+
+        monkeypatch.setattr(SubscriptionCliDecisionEngine, '__init__', short_timeout)
+    with ThreadPoolExecutor(max_workers=1) as workers:
+        call = workers.submit(harness.call, cancelled=cancelled.is_set)
+        if stop:
+            await_event(lambda: harness.owner('thread/loaded/list'))
+            cancelled.set()
+        assert call.result(timeout=3).answer is True
+    await_event(lambda: process.poll() is not None)
+    harness.mode('healthy')
+    assert harness.call().answer is False
+    await_event(lambda: harness.server.server is not None)
+    assert harness.call().answer is True
+
+
+@pytest.mark.parametrize('mode', ['outside-readable', 'all-spawns-fail'])
+def test_sandbox_qualification_requires_outside_denial_and_working_spawn(harness, mode):
+    harness.mode(mode)
+    harness.store.put(APP_SERVER_SETTING, True)
+    assert harness.call().answer is False
+    await_event(lambda: harness.server.retry_at > 0 or harness.server.server is not None)
+    assert harness.server.server is None
+    assert harness.server.retry_at > 0
+    assert not harness.owner('start')
+    assert not harness.owner('turn/start')
+
+
+def test_exec_holds_shared_auth_lock_until_early_answer_child_exits(harness):
+    harness.mode('exec-lingers')
+    assert harness.call().answer is False
+    lock = bounded_execution._PEER_CODEX_AUTH_LOCK
+    try:
+        assert lock.held()
+    finally:
+        (harness.binary.parent / 'release-exec').touch()
+    with bounded_execution._peer_codex_auth_lock(deadline=time.monotonic() + 3):
+        pass
+
+
+def test_startup_auth_lock_refusal_has_no_backoff(harness, monkeypatch):
+    from contextlib import contextmanager
+    from personal_agent import codex_app_server
+
+    @contextmanager
+    def refuse(*args, **kwargs):
+        raise bounded_execution.interruption_error('deadline_exceeded')
+        yield
+
+    harness.store.put(APP_SERVER_SETTING, True)
+    with monkeypatch.context() as patch:
+        patch.setattr(bounded_execution, '_peer_codex_auth_lock', refuse)
+        patch.setattr(codex_app_server, '_peer_codex_auth_lock', refuse, raising=False)
+        assert harness.call().answer is False
+        await_event(lambda: getattr(harness.server, 'worker', None) is None)
+        assert not harness.owner('start')
+        assert harness.server.retry_at == 0
+    harness.warm()
+    assert harness.call().answer is True

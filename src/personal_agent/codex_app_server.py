@@ -1,5 +1,6 @@
 """Pinned Codex stdio transport for ordinary subscription Judgment (#1879)."""
 
+from contextlib import ExitStack
 import json
 import os
 from pathlib import Path
@@ -12,7 +13,9 @@ import time
 import tomllib
 
 from .bounded_execution import (CODEX_STRICT_PERMISSIONS, EngineInterrupted, ExecutionError,
-                                STOP_POLL_SECONDS, failure_details, kill_process_group, strict_launch_arguments)
+                                STOP_POLL_SECONDS, _peer_codex_auth_lock, classify_failure,
+                                codex_auth_exclusive_pending, failure_details, kill_process_group,
+                                strict_launch_arguments)
 from .cli_qualification import qualification_timeout
 
 APP_SERVER_SETTING = 'decision_codex_app_server'
@@ -24,6 +27,7 @@ MAX_AGE_SECONDS = 24 * 3600
 MAX_RSS_BYTES = 500 * 1024 * 1024
 #: Unsubscribed ephemeral threads stay loaded on 0.172.0; the generation is recycled between turns at this count.
 MAX_LOADED_THREADS = 100
+QUALIFICATION_SECONDS = 180
 RPC_SECONDS = 20
 INTERRUPT_SECONDS = 2
 MAX_FRAME_BYTES = 2_000_000
@@ -39,7 +43,30 @@ class AppServerError(ValueError):
     def __init__(self, code='engine-failed', *, status=None, detail=''):
         super().__init__(code)
         self.code, self.status, self.detail = code, status, detail
-        self.sent = False
+        self.sent = self.reusable = False
+
+    @property
+    def failure(self):
+        if self.code == 'usage-limit':
+            return self.code
+        failure = classify_failure('codex', self.status, self.detail)[0]
+        if failure in ('auth', 'usage-limit'):
+            return failure
+        if self.code == 'model-not-found' or self.status is not None and 400 <= self.status < 500:
+            return 'request-rejected'
+        return 'engine-failed'
+
+
+class CompletedTurn(AppServerError):
+    """The answer is complete, but its thread could not be retired safely."""
+
+    def __init__(self, answer):
+        super().__init__()
+        self.answer = answer
+
+
+class AdmissionRefused(AppServerError):
+    """No owner input was written, and the caller still owns the admission result."""
 
 
 def _turn_error(error):
@@ -118,10 +145,14 @@ class CodexStdio:
         self.process = subprocess.Popen([binary, 'app-server', '--stdio', *self.config, *extra],
                                         cwd=cwd, env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                         stderr=subprocess.DEVNULL, start_new_session=True, bufsize=0)
-        self.input = self.process.stdin.fileno()
-        self.output = self.process.stdout.fileno()
-        os.set_blocking(self.input, False)
-        os.set_blocking(self.output, False)
+        try:
+            self.input = self.process.stdin.fileno()
+            self.output = self.process.stdout.fileno()
+            os.set_blocking(self.input, False)
+            os.set_blocking(self.output, False)
+        except OSError:
+            self.close(wait=True)
+            raise
         self.buffer = bytearray()
         self.sequence = 0
         self.threads = set()
@@ -132,7 +163,7 @@ class CodexStdio:
     def __exit__(self, *_):
         self.close()
 
-    def close(self):
+    def close(self, *, wait=False):
         self.process.stdin.close()
         try:
             try:
@@ -143,7 +174,10 @@ class CodexStdio:
             self.process.wait(timeout=1)
         except subprocess.TimeoutExpired:
             # waitpid may be delayed by the OS even after SIGKILL.
-            threading.Thread(target=self.process.wait, daemon=True).start()
+            if wait:
+                self.process.wait()
+            else:
+                threading.Thread(target=self.process.wait, daemon=True).start()
         finally:
             self.process.stdout.close()
 
@@ -392,12 +426,25 @@ class CodexStdio:
         pending = None
         request_deadline = _bounded_deadline(RPC_SECONDS, deadline, interrupted)
         if not admit():
-            raise EngineInterrupted('stopped')
+            retiring = True
+            refusal = AdmissionRefused()
+            try:
+                self._retire_thread(thread_id, time.monotonic() + INTERRUPT_SECONDS, None, notify)
+                refusal.reusable = True
+            except (EngineInterrupted, OSError, ValueError):
+                pass
+            raise refusal
         try:
             pending = self._request('turn/start', {'threadId': thread_id, 'model': model, 'effort': effort,
                                     'input': [{'type': 'text', 'text': prompt, 'text_elements': []}],
                                     'outputSchema': schema}, request_deadline, interrupted, written=dispatch)
-            reply = self._response(pending, request_deadline, interrupted, notify)
+            try:
+                reply = self._response(pending, request_deadline, interrupted, notify)
+            except AppServerError as rejection:
+                if rejection.failure == 'request-rejected' and completed is None and turn_id is None:
+                    retiring = True
+                    self._finish_rejected_thread(rejection, thread_id, deadline, interrupted, notify)
+                raise
             pending = None
             response_turn = _object(reply.get('turn'))
             response_id = _id(response_turn.get('id'))
@@ -414,12 +461,31 @@ class CodexStdio:
             raise AppServerError('timeout') from None
         if completed.get('status') != 'completed':
             if completed.get('status') == 'failed':
-                raise error or _turn_error(completed.get('error'))
+                rejection = error or _turn_error(completed.get('error'))
+                if rejection.failure == 'request-rejected':
+                    retiring = True
+                    self._finish_rejected_thread(rejection, thread_id, deadline, interrupted, notify)
+                raise rejection
             raise AppServerError()
         if error or 'error' not in completed or completed['error'] is not None:
             raise AppServerError()
         observe('answered_s')
         retiring = True
+        result = (final_answer if final_answer is not None else answer, usage.copy())
+        try:
+            self._retire_thread(thread_id, min(deadline, time.monotonic() + INTERRUPT_SECONDS), interrupted, notify)
+        except (EngineInterrupted, OSError, ValueError):
+            raise CompletedTurn(result) from None
+        return result
+
+    def _finish_rejected_thread(self, rejection, thread_id, deadline, interrupted, notify):
+        try:
+            self._retire_thread(thread_id, min(deadline, time.monotonic() + INTERRUPT_SECONDS), interrupted, notify)
+        except (EngineInterrupted, OSError, ValueError):
+            return
+        rejection.reusable = True
+
+    def _retire_thread(self, thread_id, deadline, interrupted, notify):
         retirement = self.rpc('thread/unsubscribe', {'threadId': thread_id}, deadline, interrupted, notify)
         if retirement.get('status') != 'unsubscribed':
             raise AppServerError()
@@ -433,7 +499,6 @@ class CodexStdio:
         if (not isinstance(data, list) or 'nextCursor' not in loaded or loaded['nextCursor'] is not None
                 or any(_id(item) not in self.threads for item in data)):
             raise AppServerError()
-        return final_answer if final_answer is not None else answer, usage
 
     def _interrupt(self, thread_id, turn_id, request, notify, completed):
         deadline = time.monotonic() + INTERRUPT_SECONDS
@@ -469,54 +534,26 @@ class CodexJudgmentServer:
     def __init__(self, execution, store_root, *, enabled, max_age_seconds=MAX_AGE_SECONDS, max_rss_bytes=MAX_RSS_BYTES):
         self.execution, self.store_root = execution, store_root
         self.enabled, self.max_age_seconds, self.max_rss_bytes = enabled, max_age_seconds, max_rss_bytes
-        self.started_at = None
         self.condition = threading.Condition()
         self.active = self.closed = self.retiring = False
-        self.waiters = 0
-        self.timer = self.server = self.folder = None
-        self.key = None
+        self.worker = self.server = self.key = self.account = None
+        self.started_at = None
+        self.next_generation = None
         self.failures = self.retry_at = 0
-
-    def _recycle(self):
-        if self.timer is not None:
-            self.timer.cancel()
-            self.timer = None
-        if self.server is not None:
-            self.server.close()
-            self.server = None
-        if self.folder is not None:
-            self.folder.cleanup()
-            self.folder = None
-
-    def _idle(self, generation):
-        with self.condition:
-            if self.timer is generation:
-                self.timer = None
-                self._recycle()
-
-    def _arm_idle(self):
-        # Age-based retirement: the timer counts from the generation's start, not from its last use.
-        if self.server is not None and self.timer is None and not (self.active or self.waiters or self.closed):
-            remaining = max(0.0, (self.started_at or time.monotonic()) + self.max_age_seconds - time.monotonic())
-            timer = threading.Timer(remaining, lambda: self._idle(timer))
-            timer.daemon = True
-            self.timer = timer
-            timer.start()
 
     def retire(self):
         with self.condition:
-            if self.active:
-                self.retiring = True
-            else:
-                self._recycle()
-                self.key = None
+            self.next_generation = None
+            self.key = None
+            self.failures = self.retry_at = 0
+            self.retiring = True
+            self.condition.notify_all()
 
     def close(self):
         with self.condition:
             self.closed = True
-            self.condition.notify_all()
-            self.condition.wait_for(lambda: not self.active)
-            self._recycle()
+            self.retire()
+            self.condition.wait_for(lambda: self.worker is None)
 
     def _generation_key(self, binary, disabled, route):
         profile = self.execution._login_profile().resolve()
@@ -531,28 +568,98 @@ class CodexJudgmentServer:
         binary_times = tuple(Path(path).stat().st_ctime_ns for path, *_ in identity)
         return identity, binary_times, profile, tuple(bindings), self.execution.runtime_root, tuple(disabled), route
 
-    def _start(self, binary, disabled, deadline, interrupted, observe):
+    def _schedule(self, binary, disabled, route, key):
+        self.next_generation = binary, disabled, route, key
+        if self.worker is None:
+            self.worker = threading.Thread(target=self._work, name='codex-judgment-server', daemon=True)
+            self.worker.start()
+        else:
+            self.retiring = True
+        self.condition.notify_all()
+
+    def _backoff(self):
+        self.failures += 1
+        self.retry_at = time.monotonic() + min(60, 2 ** min(self.failures - 1, 6))
+
+    def _work(self):
+        while True:
+            with self.condition:
+                if self.next_generation is None or self.closed:
+                    self.worker = None
+                    self.condition.notify_all()
+                    return
+                binary, disabled, route, key = self.next_generation
+                self.next_generation = None
+                if key != self.key:
+                    self.key, self.failures, self.retry_at = key, 0, 0
+                self.retiring = False
+            try:
+                self._serve(binary, disabled, route, key)
+            except Exception as exc:
+                # Qualification runs off-thread. Any unexpected setup error must
+                # still release the worker slot so callers can continue via exec.
+                stopped = isinstance(exc, EngineInterrupted) and exc.reason == 'stopped'
+                with self.condition:
+                    if not (stopped or self.closed or self.retiring or codex_auth_exclusive_pending()):
+                        self._backoff()
+            finally:
+                with self.condition:
+                    self.retiring = True
+                    self.condition.notify_all()
+
+    def _serve(self, binary, disabled, route, key):
+        def retiring():
+            return self.retiring or self.closed or codex_auth_exclusive_pending()
+
+        def stopped():
+            return 'stopped' if retiring() or not self.enabled() else None
+
+        deadline = time.monotonic() + QUALIFICATION_SECONDS
         result = self.execution.qualify_strict('codex', binary, self.store_root, purpose='judgment',
-                                              deadline=deadline, interrupted=interrupted, app_server=True)
+                                              deadline=deadline, interrupted=stopped, app_server=True)
         if (not result.get('qualified') or result.get('version') != APP_SERVER_VERSION
                 or set(result.get('disabled_features') or ()) != set(disabled)):
             raise AppServerError()
         if (result.get('identity') != self.execution._strict_binary_identity('codex', binary)
                 or any(result.get(name) != value for name, value in self.execution.strict_digests('codex', binary).items())):
             raise AppServerError()
-        self.folder = tempfile.TemporaryDirectory(dir=self.execution.runtime_root, prefix='judgment-server-')
-        private = Path(self.folder.name)
-        env = self.execution.owner_codex_environment('codex', binary, private)
-        link_instructions(self.execution._login_profile().resolve(), Path(env['CODEX_HOME']))
-        qualification_timeout(RPC_SECONDS, deadline=deadline, interrupted=interrupted)
-        self.server = CodexStdio(binary, private, env, disabled)
-        self.started_at = time.monotonic()
-        observe('spawn_s')
-        self.server.initialize(deadline, interrupted)
-        self.account = self.server.account(deadline, interrupted)
+        with tempfile.TemporaryDirectory(dir=self.execution.runtime_root, prefix='judgment-server-') as folder, ExitStack() as auth:
+            # Only the serving child uses the owner's login. A lock wait is not a server failure.
+            try:
+                auth.enter_context(_peer_codex_auth_lock(stopped, deadline, shared=True))
+            except ExecutionError:
+                return
+            if self._generation_key(binary, disabled, route) != key:
+                return
+            private = Path(folder)
+            env = self.execution.owner_codex_environment('codex', binary, private)
+            link_instructions(self.execution._login_profile().resolve(), Path(env['CODEX_HOME']))
+            qualification_timeout(RPC_SECONDS, deadline=deadline, interrupted=stopped)
+            server = CodexStdio(binary, private, env, disabled)
+            try:
+                started_at = time.monotonic()
+                server.initialize(deadline, stopped)
+                account = server.account(deadline, stopped)
+                with self.condition:
+                    if stopped() or self._generation_key(binary, disabled, route) != key:
+                        return
+                    self.server, self.account, self.started_at = server, account, started_at
+                    # Poll for peer refresh and an idle child exit. The age limit starts at spawn.
+                    while self.active or not (retiring() or server.process.poll() is not None
+                                              or time.monotonic() - started_at >= self.max_age_seconds):
+                        self.condition.wait(STOP_POLL_SECONDS)
+                    if server.process.poll() is not None and not retiring():
+                        self._backoff()
+                    self.retiring = True
+            finally:
+                with self.condition:
+                    if self.server is server:
+                        self.server = None
+                        self.retiring = True
+                server.close(wait=True)
 
     def run(self, binary, disabled, route, cwd, prompt, schema, *, deadline, interrupted, admit, model, effort,
-            observe):
+            observe, retry=None):
         """Return None for pre-dispatch fallback. A sent turn propagates its failure."""
         sent = False
 
@@ -565,61 +672,72 @@ class CodexJudgmentServer:
             sent = True
 
         with self.condition:
-            self.waiters += 1
+            if self.active or self.closed or not self.enabled() or codex_auth_exclusive_pending():
+                return None
             try:
-                while self.active:
-                    self.condition.wait(qualification_timeout(STOP_POLL_SECONDS, deadline=deadline, interrupted=stopped))
-                qualification_timeout(STOP_POLL_SECONDS, deadline=deadline, interrupted=stopped)
-                self.active = True
-                if self.timer is not None:
-                    self.timer.cancel()
-                    self.timer = None
-            except EngineInterrupted as exc:
-                raise AppServerError('timeout' if exc.reason == 'deadline_exceeded' else 'stopped') from None
-            finally:
-                self.waiters -= 1
-                self._arm_idle()
+                key = self._generation_key(binary, disabled, route)
+            except (AppServerError, OSError, ValueError, TypeError):
+                return None
+            if key == self.key and time.monotonic() < self.retry_at:
+                return None
+            if self.server is None or key != self.key or self.retiring:
+                if self.next_generation is None and (self.retiring or self.worker is None or key != self.key):
+                    self._schedule(binary, tuple(disabled), route, key)
+                return None
+            server = self.server
+            self.active = True
         try:
-            if not self.enabled():
-                self._recycle()
-                self.key = None
-                return None
-            key = self._generation_key(binary, disabled, route)
-            if key != self.key:
-                self._recycle()
-                self.key, self.failures, self.retry_at = key, 0, 0
-            if time.monotonic() < self.retry_at:
-                return None
-            if self.server is not None and self.server.process.poll() is not None:
+            if server.process.poll() is not None:
                 raise AppServerError()
-            if self.server is not None and (len(self.server.threads) >= MAX_LOADED_THREADS
-                                            or _resident_bytes(self.server.process.pid) > self.max_rss_bytes):
-                self._recycle()  # Retired before this turn is written, so the call is served by a fresh generation.
-            from .bounded_execution import _peer_codex_auth_lock
-            with _peer_codex_auth_lock(stopped, deadline, shared=True):
-                if self.server is None:
-                    self._start(binary, disabled, deadline, stopped, observe)
-                elif self.server.account(deadline, stopped) != self.account:
+            # Leave space for both attempts of a strongest-model judgment.
+            if (time.monotonic() - self.started_at >= self.max_age_seconds
+                    or len(server.threads) + (retry is not None) >= MAX_LOADED_THREADS
+                    or _resident_bytes(server.process.pid) > self.max_rss_bytes):
+                with self.condition:
+                    if not self.retiring:
+                        self._schedule(binary, tuple(disabled), route, key)
+                return None
+            if server.account(deadline, stopped) != self.account:
+                raise AppServerError()
+
+            def admit_current():
+                if self.retiring or not self.enabled() or codex_auth_exclusive_pending():
+                    return False
+                if self._generation_key(binary, disabled, route) != key:
                     raise AppServerError()
+                return admit()
 
-                def admit_current():
-                    if self.retiring or not self.enabled() or self._generation_key(binary, disabled, route) != key:
-                        raise AppServerError()
-                    return admit()
+            def turn(model, effort):
+                return server.turn(cwd, prompt, schema, deadline=deadline, interrupted=stopped,
+                                   model=model, effort=effort, admit=admit_current, dispatch=dispatched,
+                                   observe=observe)
 
-                answer = self.server.turn(cwd, prompt, schema, deadline=deadline, interrupted=stopped, model=model,
-                                          effort=effort, admit=admit_current, dispatch=dispatched, observe=observe)
-                self.failures = self.retry_at = 0
-                return answer
-        except (EngineInterrupted, ExecutionError, OSError, ValueError, TypeError) as exc:
-            self._recycle()
-            self.failures += 1
-            self.retry_at = time.monotonic() + min(60, 2 ** min(self.failures - 1, 6))
-            if isinstance(exc, EngineInterrupted):
-                exc = AppServerError('timeout' if exc.reason == 'deadline_exceeded' else 'stopped')
-                exc.sent = sent
-                raise exc from None
+            try:
+                answer = turn(model, effort)
+            except AppServerError as exc:
+                if not (retry and sent and exc.reusable and exc.failure == 'request-rejected'):
+                    raise
+                answer = turn(*retry())
+            self.failures = self.retry_at = 0
+            return answer
+        except CompletedTurn as exc:
+            self.retire()
+            return exc.answer
+        except AdmissionRefused as exc:
+            if not exc.reusable:
+                self.retire()
+            if not sent:
+                return None
+            exc.code, exc.sent = 'stopped', True
+            raise
+        except (EngineInterrupted, OSError, ValueError, TypeError) as exc:
+            with self.condition:
+                if not (self.retiring or self.closed or codex_auth_exclusive_pending()):
+                    self._backoff()
+                self.retiring = True
             if sent:
+                if isinstance(exc, EngineInterrupted):
+                    exc = AppServerError('timeout' if exc.reason == 'deadline_exceeded' else 'stopped')
                 error = exc if isinstance(exc, AppServerError) else AppServerError()
                 error.sent = True
                 raise error from None
@@ -627,9 +745,4 @@ class CodexJudgmentServer:
         finally:
             with self.condition:
                 self.active = False
-                if self.retiring:
-                    self.retiring = False
-                    self._recycle()
-                    self.key = None
-                self._arm_idle()
                 self.condition.notify_all()

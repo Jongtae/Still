@@ -53,7 +53,7 @@ import tempfile
 import time
 
 from .bounded_execution import (EngineInterrupted, ExecutionError, bounded_run, classify_failure, cli_metadata, failure_details, model_turn_observed, is_not_signed_in, is_usage_limited,  # noqa: F401
-                                jsonl_lines,
+                                _peer_codex_auth_lock, jsonl_lines,
                                 kill_process_group, strict_launch_arguments, unsupported_model)
 from .codex_app_server import AppServerError
 from .decision import (DECISION_SYSTEM, MAX_CONTEXT_CHARS, NO_CANDIDATE, OUTCOME_CANCELLED,
@@ -363,6 +363,12 @@ class SubscriptionCliDecisionEngine(SchemaDecisionEngine):
         folder = tempfile.mkdtemp(dir=root, prefix='turn-peer-decision-' if peer_root is not None else 'decision-')
         launched = False
         auth_scope = ExitStack()
+        exec_auth = ExitStack()
+
+        def reaped():
+            exec_auth.close()
+            shutil.rmtree(folder, ignore_errors=True)
+
         try:
             run_dir = Path(folder)
             schema_path = run_dir / 'decision-schema.json'
@@ -423,8 +429,8 @@ class SubscriptionCliDecisionEngine(SchemaDecisionEngine):
                     self.execution.admit_cloud(cloud)
                 except ExecutionError as exc:
                     return done(OUTCOME_UNAVAILABLE, failure=exc.failure_class or 'cloud-budget')
-            # Qualification and queueing are local setup. Spend the Judgment allowance only at
-            # dispatch, once even if a failed pipe write sends the call through exec instead.
+            # Spend the allowance at dispatch. A fallback before the first write can reuse
+            # the admission, while a refused strongest model spends another turn on retry.
             admitted = None
 
             def admit():
@@ -436,14 +442,26 @@ class SubscriptionCliDecisionEngine(SchemaDecisionEngine):
             app_server = (self.app_server if self.engine_id == 'codex' and peer_root is None
                           and cloud is None and deadline is None else None)
             interrupted = None
+            timeout = max(self.timeout, context.timeout) if getattr(context, 'timeout', None) else self.timeout
             if app_server is not None:
-                deadline = began + min(self.timeout, self.timeout if context.timeout is None else context.timeout)
+                deadline = began + timeout
                 interrupted = lambda: 'stopped' if context.is_cancelled() else None
                 model, effort = choice or (self.model, self.effort)
+
+                def retry_route():
+                    nonlocal admitted, model
+                    admitted = None
+                    LOG.warning('decision call: strongest model refused engine=%s purpose=%s; using the route model',
+                                self.engine_id, context.purpose)
+                    identity.update(model=self.model or '', model_policy=self.model_policy)
+                    model = self.model
+                    return model, self.effort
+
                 try:
                     answer = app_server.run(binary, self.codex_disabled_features, self.app_server_route,
                                             run_dir, prompt, schema, deadline=deadline, interrupted=interrupted,
-                                            admit=admit, model=model, effort=effort, observe=observed)
+                                            admit=admit, model=model, effort=effort, observe=observed,
+                                            retry=retry_route if choice else None)
                 except AppServerError as exc:
                     if exc.code == 'stopped':
                         return done(OUTCOME_CANCELLED, failure=getattr(context, 'refused', None) or 'stopped', sent=exc.sent)
@@ -451,12 +469,7 @@ class SubscriptionCliDecisionEngine(SchemaDecisionEngine):
                         return done(OUTCOME_TIMEOUT, failure='timeout', sent=exc.sent)
                     self.refused_model = (model or '') if exc.code == 'model-not-found' else unsupported_model(
                         self.engine_id, model, exc.detail)
-                    failure = exc.code
-                    if failure != 'usage-limit':
-                        failure = classify_failure(self.engine_id, exc.status, exc.detail)[0]
-                        if failure not in ('auth', 'usage-limit'):
-                            failure = 'request-rejected' if exc.status is not None and 400 <= exc.status < 500 else 'engine-failed'
-                    return done(OUTCOME_UNAVAILABLE, failure=failure, sent=exc.sent,
+                    return done(OUTCOME_UNAVAILABLE, failure=exc.failure, sent=exc.sent,
                                 diagnostics={'exit_code': None, 'provider_status': exc.status,
                                              'error_source': 'provider-error' if exc.detail else 'none'},
                                 delivery=DELIVERY_RECEIVED if exc.status is not None else DELIVERY_UNKNOWN)
@@ -475,6 +488,18 @@ class SubscriptionCliDecisionEngine(SchemaDecisionEngine):
                     return done(OUTCOME_TIMEOUT, failure='timeout')
                 if interrupted():
                     return done(OUTCOME_CANCELLED)
+            if admitted is False:
+                return done(OUTCOME_CANCELLED, failure=getattr(context, 'refused', None) or 'stopped')
+            if self.engine_id == 'codex' and peer_root is None and cloud is None:
+                auth_deadline = deadline if deadline is not None else time.monotonic() + timeout
+                try:
+                    exec_auth.enter_context(_peer_codex_auth_lock(
+                        lambda: 'stopped' if context.is_cancelled() else None,
+                        auth_deadline, shared=True, work_id=context.work_id))
+                except ExecutionError as exc:
+                    if exc.failure_class == 'stopped':
+                        return done(OUTCOME_CANCELLED, failure='stopped')
+                    return done(OUTCOME_TIMEOUT, failure='timeout')
             if not admit():
                 # The Work refused the turn (cancelled or out of turns): the cloud call is given back.
                 if cloud is not None:
@@ -482,7 +507,6 @@ class SubscriptionCliDecisionEngine(SchemaDecisionEngine):
                     except Exception:pass
                 return done(OUTCOME_CANCELLED, failure=getattr(context, 'refused', None) or '')
             try:
-                timeout = max(self.timeout, context.timeout) if getattr(context, 'timeout', None) else self.timeout
                 if deadline is not None:
                     timeout = deadline - time.monotonic()
                     if timeout <= 0:
@@ -502,7 +526,7 @@ class SubscriptionCliDecisionEngine(SchemaDecisionEngine):
                                         answered=answered if answer_seen else None,
                                         **({'interrupted': peer_interrupted} if peer_root is not None else
                                            {'interrupted': interrupted} if interrupted is not None else {}),
-                                        on_reaped=(lambda: shutil.rmtree(folder, ignore_errors=True)) if peer_root is None else None)
+                                        on_reaped=reaped if peer_root is None else None)
             except EngineInterrupted:
                 if interrupted is None:
                     raise
@@ -519,7 +543,7 @@ class SubscriptionCliDecisionEngine(SchemaDecisionEngine):
             # removing the copy, on every return/exception/cancellation path.
             auth_scope.close()
             if peer_root is not None or not launched:
-                shutil.rmtree(folder, ignore_errors=True)
+                reaped()
         stdout = (completed.stdout or '')[-MAX_CLI_OUTPUT_BYTES:]
         stderr = getattr(completed, 'stderr', '') or ''
         reported = cli_metadata(self.engine_id, stdout)
