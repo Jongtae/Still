@@ -31,8 +31,10 @@ MAX_CHARS = 1200
 #: A longer answer is a document the owner asked for; its form is left as written.
 MAX_RESHAPE_CHARS = 6000
 
-_URL = re.compile(r'https?://[^\s<>()\[\]]+')
-_NUMBER = re.compile(r'\d+(?:[.,:]\d+)*')
+#: A bare address in text; trailing sentence punctuation and an unbalanced ``)`` are not part of it.
+_BARE_URL = re.compile(r'https?://[^\s<>]+')
+#: A number with its sign: a rewrite that turns -1.37 into +1.37 changed it.
+_NUMBER = re.compile(r'[-+\u2212]?\d+(?:[.,:]\d+)*')
 
 
 def form_signals(text):
@@ -87,10 +89,32 @@ def needs_reshaping(signals):
             or signals['item'] > MAX_ITEM_CHARS or signals['chars'] > MAX_CHARS)
 
 
+def _bare_url(match):
+    url = match.rstrip('.,;:!?\'"')
+    while url.endswith(')') and url.count(')') > url.count('('):
+        url = url[:-1].rstrip('.,;:!?\'"')
+    return url
+
+
 def _facts(text):
-    """The links and the numbers (outside links) one text carries."""
-    links = set(_URL.findall(text))
-    return set(_NUMBER.findall(_URL.sub(' ', text))), links
+    """The links and the signed numbers one text carries.
+
+    Links are complete destinations: a Markdown link's or autolink's target as the parser reads
+    it, and a bare address in the text.  Numbers are read from the text the owner sees, never
+    from a link target.
+    """
+    links, seen = set(), []
+    for token in _MARKDOWN.parse(text):
+        if token.type in ('fence', 'code_block'):
+            seen.append(token.content)
+        for child in token.children or ():
+            if child.type == 'link_open':
+                links.add(child.attrGet('href'))
+            elif child.type in ('text', 'code_inline'):
+                seen.append(child.content)
+    visible = '\n'.join(seen)
+    links.update(_bare_url(url) for url in _BARE_URL.findall(visible))
+    return set(_NUMBER.findall(_BARE_URL.sub(' ', visible))), links
 
 
 def keeps_content(answer, reshaped):

@@ -60,6 +60,20 @@ def test_keeps_content_refuses_a_dropped_added_or_changed_fact():
     assert not keeps_content(DENSE, None)
 
 
+def test_keeps_content_refuses_a_flipped_sign():
+    assert not keeps_content('Change: **-1.37%**, *a* **b** **c** **d**', 'Change: **+1.37%**.')
+    assert not keeps_content('Change: \u22121.37%.', 'Change: 1.37%.')
+    assert keeps_content('Change: **-1.37%** today, **really**, **yes**, **ok**.', 'Change: **-1.37%** today, really.')
+
+
+def test_keeps_content_compares_complete_link_destinations():
+    band, film = 'https://en.wikipedia.org/wiki/Still_(band)', 'https://en.wikipedia.org/wiki/Still_(film)'
+    assert not keeps_content(f'See [the page]({band}) for **a** **b**.', f'See [the page]({film}).')
+    assert not keeps_content(f'See {band} for it.', f'See {film}.')
+    assert keeps_content(f'See [the page]({band}) for **a** **b**.', f'Source: {band}')
+    assert keeps_content(f'Read it ({band}).', f'Read {band}')
+
+
 def test_keeps_content_refuses_a_longer_or_worse_form():
     assert not keeps_content(CLEAN, CLEAN + ' and more words')
     plain = 'one two three four five six seven eight nine ten eleven twelve.'
