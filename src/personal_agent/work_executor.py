@@ -16,7 +16,7 @@ import traceback
 from urllib.parse import urlsplit
 from contextlib import ExitStack
 from .messages import msg
-from .refusal_resolutions import pending_problems, with_refusal_notices
+from .refusal_resolutions import pending_problems, resolution_message, with_refusal_notices
 from .telegram_locale import owner_language
 from .work_execution import PROCEED, REDELEGATED, WorkRun
 from .agent_runtime import Capabilities, ToolError, cut_to_fit, loop_definitions, run_agent, STEER_EVENT, steer_note, evidence_summary, turn_context, render_turn_prompt, attachment_facts, context_sections, ENGINE_UNMEDIATED, base_label, LedgerSuperseded, WorkLedger, NOTES_SUMMARY_COMMANDS
@@ -353,7 +353,7 @@ class WorkExecutor:
             host_cause=run.host_cause
             run.outcome=outcome
             try:
-                refusal_notices=self._refusal_notices(run,'')
+                refusal_notices=with_refusal_notices('',self._refusal_problems(run))
             except Exception:
                 refusal_notices=''
             with service.store.db() as db:
@@ -2362,18 +2362,17 @@ class WorkExecutor:
               else msg('work_executor.usage_cooldown_other_ai',main=name(main),worker=name(attempt.worker)))
         return line+'\n\n'
 
-    def _refusal_notices(self, run, response):
+    def _refusal_problems(self, run):
         service, job = self.service, run.job
         since = run.attempt_start or 0
         with service.store.db() as db:
             stopped = service._attempt_stop_codes(db.execute(
                 "SELECT status,detail FROM tool_events WHERE job_id=? AND id>? AND tool='model' AND status='stopped' ORDER BY id",
                 (job['id'], since))) or ()
-        records = pending_problems(service.work_steps(job['id'], since=since),
-                                   stopped_codes=(code for code in stopped if isinstance(code,str) and code in BUDGET_CODES),
-                                   include_reads=run.outcome in ('failed', 'partial', 'unknown'),
-                                   lang=owner_language(service.store,job['id']))
-        return with_refusal_notices(response or '', records)
+        return pending_problems(service.work_steps(job['id'], since=since),
+                                stopped_codes=(code for code in stopped if isinstance(code,str) and code in BUDGET_CODES),
+                                include_reads=run.outcome in ('failed', 'partial', 'unknown'),
+                                lang=owner_language(service.store,job['id']))
 
     def _finish_work_fenced(self, run):
         """Phase 7: the answer, its disclosures and the Work row, written once."""
@@ -2395,17 +2394,23 @@ class WorkExecutor:
         run.response=service._with_disclosures(job['id'],run.response)
         # #782: a Work the payment mode allowed requests in closes with one line from its receipts.
         run.response=service._with_payment_autonomy_closing(job['id'],run.response)
-        if run.outcome!='unknown':
-            projected=self._refusal_notices(run,run.response)
-            if projected!=run.response:silent=False
-            run.response=projected
-        else:
-            run.unknown_statement=self._refusal_notices(run,run.unknown_statement)
+        refusal_problems=self._refusal_problems(run)
+        if run.outcome=='unknown':
+            run.unknown_statement=with_refusal_notices(run.unknown_statement or '',refusal_problems)
             # The unknown statement is also the remote reply for this outcome.
             if run.unknown_statement and run.unknown_statement not in run.response:
                 run.response='\n\n'.join(part for part in (run.response,run.unknown_statement) if part)
+        elif run.outcome=='failed':
+            refusal_problems=[record for record in refusal_problems if resolution_message(record) not in run.response]
+        else:
+            projected=with_refusal_notices(run.response,refusal_problems)
+            if projected!=run.response:silent=False
+            run.response=projected
         # #1486: a Work judged to have reached its outcome saves the function libraries it proposed.
         run.response=service._settle_procedures(job['id'],run.response,ws.request_met(run.outcome,goal) and goal=='reached')
+        # Failed Work keeps the worker's answer and publishes refusals with its failure report.
+        transcript=with_refusal_notices(run.response,refusal_problems) if run.outcome=='failed' else run.response
+        if transcript!=run.response:silent=False
         with service.store.db() as db:
             db.execute('BEGIN IMMEDIATE')
             if not self._read_checkpoint_can_settle(run, db=db):return False
@@ -2416,8 +2421,9 @@ class WorkExecutor:
                 terms_service=service.preparations_service.terms_service
                 if ws.has_delivered_result(run.outcome) and terms_service.local_reply(job):
                     run.response=terms_service.publish_reply_offers(job,run.response,published_at,db)
+                    transcript=run.response
                 db.execute('INSERT INTO messages(role,content,channel,created,workspace_id,job_id,delivery_projection) VALUES (?,?,?,?,?,?,?)',
-                           ('assistant',run.response,job['channel'],published_at,job.get('workspace_id'),job['id'],
+                           ('assistant',transcript,job['channel'],published_at,job.get('workspace_id'),job['id'],
                             'system' if run.system_response else None))
             # #709: a run that reached a login page did not finish its request -
             # unless (#752) the goal judgment saw it met another way.  #690: a recorded sign-in wait
@@ -2449,6 +2455,9 @@ class WorkExecutor:
             if statement:
                 statement=service._redact_reason(statement) or statement
                 spoken='\n'.join(part for part in (spoken,statement) if part)
+            if run.outcome=='failed' and refusal_problems:
+                spoken=with_refusal_notices(spoken or '',refusal_problems)
+                note=with_refusal_notices(note or '',refusal_problems)
             if run.outcome=='unknown':
                 cause=spoken=run.unknown_statement or None
             observed=verified_portion(run.verified_parts) if run.outcome=='partial' else None
@@ -2555,7 +2564,7 @@ class WorkExecutor:
             # #659: see the success path; nothing unscrubbed is persisted.
             run.response,transcript=service.scrub_work_text(job['id'],run.response),service.scrub_work_text(job['id'],transcript)
             report=service.scrub_work_text(job['id'],report) if report else report
-        refusal_notices=self._refusal_notices(run,'')
+        refusal_notices=with_refusal_notices('',self._refusal_problems(run))
         # Tool reads of a failed run are also read back from its
         # durable tool events; this records what was declared so far
         # plus the run-time labels of a worker that had started. The writer scope

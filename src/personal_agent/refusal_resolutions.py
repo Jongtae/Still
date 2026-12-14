@@ -211,6 +211,10 @@ def registered_refusal_code(error, classified_code):
 
 
 def refusal_fields(error, classified_code):
+    # An untyped tool failure has its own observation. Its fallback code is
+    # still available to the owner projection from the recorded event.
+    if classified_code == 'tool_failed' and not refusal_code(error):
+        return {}
     code = registered_refusal_code(error, classified_code)
     return {'problem': problem(code)} if code in REGISTRY else {}
 
