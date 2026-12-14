@@ -180,7 +180,7 @@ class OwnerReplay:
             _READY.add(key)
 
     # -- the candidate queue ----------------------------------------------------------
-    def hold_lessons(self, ops, change, work_id, sources, expected_rows):
+    def hold_lessons(self, ops, work_id, sources, expected_rows):
         """Hold look-back lesson ``add``/``update`` ops (one candidate each); returns how many."""
         now = self.clock()
         held = 0
@@ -189,7 +189,7 @@ class OwnerReplay:
             for item in ops:
                 if item.get('op') not in ('add', 'update'):
                     continue
-                payload = {'op': dict(item), 'change': change, 'work_id': work_id,
+                payload = {'op': dict(item), 'work_id': work_id,
                            'sources': [s for s in sources or () if isinstance(s, str)],
                            'expected': ({item['id']: expected_rows.get(item['id'])}
                                         if item['op'] == 'update' and expected_rows else None)}
@@ -235,7 +235,7 @@ class OwnerReplay:
                 self._settle(candidate, DROPPED, 'lesson-withheld')
                 return {'applied': 0, 'dropped': ['lesson-withheld']}
             result = lessons.apply(
-                [payload['op']], payload.get('change') or '', payload.get('work_id'), origin=ORIGIN_DREAM,
+                [payload['op']], payload.get('work_id'), origin=ORIGIN_DREAM,
                 expected_rows=payload.get('expected'), sources=payload.get('sources'))
             outcome = {'applied': len(result['applied']), 'dropped': [item.get('reason') for item in result['dropped']]}
         else:

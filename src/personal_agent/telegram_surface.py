@@ -444,10 +444,10 @@ class TelegramSurface(ConversationSurface):
                                     'telegram_surface.settings_part', lang, index=index, total=len(parts), part=part)))
                                 sent_part=True
                             text=ai_text(msg('telegram_surface.settings_final', lang, total=len(parts), part=parts[-1]))
-                        elif (notification['kind'] in (om.RESTORED_NOTICE_KIND, prep.CHECK_DISPATCH_NOTICE_KIND, prep.LOSS_CAP_NOTICE_KIND)
+                        elif (notification['kind'] in (prep.CHECK_DISPATCH_NOTICE_KIND, prep.LOSS_CAP_NOTICE_KIND)
                               # #1227: one Work's rule changes can be long; Undo goes on the last part.
                               or notification['kind'].startswith((prep.SELF_CHANGE_NOTICE_PREFIX, entrusted_lines.NOTICE_RULE))):
-                            # Full lessons and receipts can exceed a Telegram message.
+                            # Full receipts can exceed a Telegram message.
                             # Put any undo button on the last part.
                             while len(text)>3800:
                                 cut=text.rfind('\n',1,3800)+1 or 3800
@@ -1676,10 +1676,6 @@ class TelegramSurface(ConversationSurface):
                 if memory_pending and status=='sent':service.queue_memory_candidates(job)
             except Exception as exc:
                 LOG.warning('memory candidate offer failed work=%s kind=%s',job['id'],type(exc).__name__)
-            # Lesson notices held behind this reply can now be queued.
-            try:service.release_working_notes(job['id'])
-            except Exception as exc:
-                LOG.warning('working lesson notice release failed work=%s kind=%s',job['id'],type(exc).__name__)
         # #835/#858: delivery is durable before the truth-gated outcome
         # presentation. This optional remote Judgment call runs outside the
         # service lock, so it cannot stall polling, Stop updates or work.

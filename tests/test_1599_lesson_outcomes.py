@@ -19,7 +19,7 @@ class Outcomes(Dream):
         self.lessons.migrated()
         self.lessons.apply(
             [{'op': 'add', 'id': '', 'text': text, 'why': 'w', 'reason': ''} for text in ('lesson one', 'lesson two')],
-            'start', None, origin=om.ORIGIN_DREAM)
+            None, origin=om.ORIGIN_DREAM)
         by_text = {lesson['text']: lesson['id'] for lesson in self.lessons.current()}
         self.one, self.two = by_text['lesson one'], by_text['lesson two']
         with self.store.db() as db:  # saved before every Work below
