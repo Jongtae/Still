@@ -84,6 +84,11 @@ class Ledger:
     def mutable_orders(self):
         return self.state['restored_orders'] + self.state['orders']
 
+    def orderable_cash(self, *, replaced=None):
+        committed = sum(number(row['rmn_qty']) * number(row.get('ord_unpr')) for row in self.mutable_orders()
+                        if row is not replaced and row.get('sll_buy_dvsn_cd') == '02' and is_open(row))
+        return max(Decimal(0), number(self.state['cash']) - committed)
+
     def dispatch(self, route, params, body, tr_id, now):
         endpoint = route.path.rsplit('/', 1)[-1]
         if route.kind == 'token':
@@ -107,8 +112,9 @@ class Ledger:
             return self.orders(params, now, endpoint == 'inquire-psbl-rvsecncl')
         if endpoint == 'inquire-psbl-order':
             unit = number(params.get('ORD_UNPR') or price)
-            cash = self.state['cash']
-            qty = str(int(number(cash) // unit)) if unit > 0 else '0'
+            available = self.orderable_cash()
+            cash = money(available)
+            qty = str(int(available // unit)) if unit > 0 else '0'
             return success(output={'ord_psbl_cash': cash, 'nrcvb_buy_amt': cash, 'max_buy_amt': cash,
                                         'nrcvb_buy_qty': qty, 'max_buy_qty': qty,
                                         'psbl_qty_calc_unpr': money(unit), 'ord_psbl_sbst': '0'})
@@ -265,7 +271,7 @@ class Ledger:
         cash = number(self.state['cash'])
         total = qty * price
         # Check buys at the fill or resting limit price. Cash changes only on fills.
-        if buys and total > cash:
+        if buys and total > self.orderable_cash(replaced=replaced):
             return refusal('TWIN_NO_CASH', 'Insufficient orderable cash')
         if not buys:
             # Open sells commit their remaining shares. An amendment reuses its own shares.

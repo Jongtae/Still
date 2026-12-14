@@ -3,13 +3,14 @@ import json
 import re
 import shutil
 import sqlite3
+from contextlib import closing
+from datetime import datetime
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from contextlib import closing
-
-from .config import data_dir, inside, kst, load_day, readonly
 from personal_agent.work_status import TERMINAL
+
+from .config import KST, data_dir, inside, kst, load_day, readonly
 #: Config rows dropped: every real channel or outside binding (Telegram is paired to the fake Bot API afterwards).
 DROP_CONFIG = ('file_roots', 'file_workspace', 'ai_mcp_servers', 'ai_connections', 'trust_record',
                'browser_step_requests', 'telegram_token', 'telegram_status', 'slack_status', 'imessage_status',
@@ -18,6 +19,59 @@ DROP_CONFIG = ('file_roots', 'file_workspace', 'ai_mcp_servers', 'ai_connections
 #: Kept secret names (model routes the twin's AI needs); everything else in connections.json is dropped.
 KEEP_SECRETS = ('claude_code_token', 'model_key', 'lookup_state_key', 'memory_approval_secret', 'browser_step_secret')
 KEEP_PREFIXES = ('decision_', 'search_key:')
+
+
+def payment_autonomy_at(db, cutoff):
+    config = {key: json.loads(value) for key, value in db.execute(
+        "SELECT key,value FROM config WHERE key IN ('payment_autonomy','settings_audit')")}
+    saved = config.get('payment_autonomy', {})
+    mode = {'enabled': saved.get('enabled') is True, 'revision': int(saved.get('revision', 0))}
+    applied = {}
+    for event in config.get('settings_audit', []):
+        if event.get('target') != 'payment_autonomy.enabled' or event.get('terminal') != 'applied':
+            continue
+        before = re.fullmatch(r'(on|off) @ (\d+)', event.get('before') or '')
+        if before and event.get('after') in ('on', 'off') and isinstance(event.get('at'), (int, float)):
+            applied[int(before[2]) + 1] = (event['at'], before[1] == 'on', event['after'] == 'on')
+
+    # Only a contiguous chain from the captured revision can establish changes after the cutoff.
+    later = []
+    while mode['revision'] > 0:
+        revision = mode['revision']
+        change = applied.get(revision)
+        if change and change[2] == mode['enabled'] and (not later or change[0] <= later[-1][0]):
+            at, was_enabled, _ = change
+            if at < cutoff:
+                break
+            later.append((at, mode))
+            mode = {'enabled': was_enabled, 'revision': revision - 1}
+            continue
+
+        # The direct Settings switch can leave no audit entry. An authorization receipt
+        # proves that its revision was already enabled when the receipt was recorded.
+        observed = None
+        if mode['enabled']:
+            observed = db.execute(
+                "SELECT min(created) FROM tool_events WHERE tool='payment_autonomy' "
+                "AND status IN ('authorized','not_run') AND json_valid(detail) "
+                "AND json_extract(detail,'$.evidence.mode_revision')=?", (revision,)
+            ).fetchone()[0]
+        if observed is not None and observed < cutoff:
+            break
+
+        def when(stamp):
+            return datetime.fromtimestamp(stamp, KST).isoformat()
+
+        timing = []
+        last_change = max((at for at, _, _ in applied.values()), default=None)
+        if last_change is not None:
+            timing.append(f'last recorded change at {when(last_change)}')
+        if observed is not None:
+            timing.append(f'revision first observed at {when(observed)}')
+        detail = f' ({", ".join(timing)})' if timing else ''
+        raise ValueError(f'Cannot restore payment_autonomy at {when(cutoff)}: '
+                         f'change time for revision {revision} is missing or inconsistent{detail}')
+    return mode, list(reversed(later))
 
 
 def restore_preparations(src, dst, start):
@@ -84,6 +138,9 @@ def build_seed(source, target, start, assets, *, inflight_lookback):
     db_path = target / 'private' / 'quickstart.db'
     with closing(readonly(source, capture=True)) as src, closing(sqlite3.connect(db_path)) as dst:
         src.backup(dst)
+        autonomy, later_autonomy = payment_autonomy_at(dst, start)
+        if later_autonomy:
+            dst.execute("UPDATE config SET value=? WHERE key='payment_autonomy'", (json.dumps(autonomy),))
         report = {}
         tables = [r[0] for r in dst.execute("SELECT name FROM sqlite_master WHERE type='table'")]
         for table in tables:

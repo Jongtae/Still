@@ -49,6 +49,8 @@ Create `days/YYYY-MM-DD.json` under the data directory. The date is the filename
 - Optional `windows` names replay windows. A window needs `begin` and can set an earlier `until` than the default 25-minute cap. Use `row_ids` and an optional case-insensitive `successor_pattern` to stop once the recorded number of relevant runs, default two, have finished and all replay inputs have been handled.
 - Optional `selftest` can name a `window` to check restored due times. Its `catalogues` array takes `seed` and `at` pairs to compare retained skill trees with nearby recorded reads. Set `bridge_skills` to the skill references, without their version suffixes, to load from the final catalogue over the timed MCP bridge.
 
+The seed restores payment autonomy by revision and replays later applied Settings audit entries at their recorded times. The direct Settings switch can leave only a revision in the capture. A payment authorization receipt before the cutoff can establish that its revision was already enabled. When the capture cannot establish the cutoff state or time a later change, seed creation fails and reports any available change or observation time.
+
 ```sh
 export PYTHONPATH=src
 TWIN_DATA="${STILL_TWIN_DATA:-$HOME/.still-twin}"

@@ -10,7 +10,11 @@ from evals.live_twin.config import KST, kst
 from evals.live_twin.profiles import MissingStartingBalance, kis
 from evals.live_twin.replay import Twin, owner_inputs
 from evals.live_twin.score import score
-from personal_agent import owner_roots, protective_orders
+from evals.live_twin.seed import build_seed
+from personal_agent import line_decisions, owner_roots, protective_orders
+from personal_agent.code_run import _runtime_digest
+from personal_agent.payment_authority import PaymentAuthority
+from personal_agent.quickstart_store import QuickStore
 
 
 def write_lines(path, rows):
@@ -164,6 +168,7 @@ def test_live_twin_checks_availability_before_resting_or_filling():
     assert ledger.orders({}, now, open_only=True)['output'] == []
     affordable = ledger.order({**buy, 'ORD_UNPR': '90'}, 'TTTC0802U', now)
     assert affordable['rt_cd'] == '0'
+    assert ledger.revise({'ORGN_ODNO': affordable['output']['ODNO'], 'RVSE_CNCL_DVSN_CD': '02'}, now)['rt_cd'] == '0'
 
     params['ORD_QTY'] = '10'
     assert ledger.order({**params, 'ORD_UNPR': '105'}, 'TTTC0802U', now)['rt_cd'] == '0'
@@ -174,6 +179,32 @@ def test_live_twin_checks_availability_before_resting_or_filling():
     amended = ledger.revise({'ORGN_ODNO': resting['output']['ODNO'], 'RVSE_CNCL_DVSN_CD': '01',
                              'ORD_UNPR': '111'}, now)
     assert amended['rt_cd'] == '0'
+
+
+def test_live_twin_reserves_cash_for_open_buys_and_reuses_it_on_amendment():
+    now = datetime(2026, 12, 14, 10, tzinfo=KST)
+    record = SimpleNamespace(
+        day='20261214', balance={'output1': [], 'output2': [{'dnca_tot_amt': '1000'}]},
+        prior_orders={}, price=lambda *args: '100', snapshot=lambda *args: None,
+    )
+    ledger = kis.Ledger(record, None)
+    buy = {'PDNO': 'TEST', 'ORD_DVSN': '00', 'ORD_QTY': '10', 'ORD_UNPR': '90'}
+    route = next(route for route in kis.ENDPOINTS if route.path.endswith('/inquire-psbl-order'))
+    first = ledger.order(buy, 'TTTC0802U', now)
+    assert first['rt_cd'] == '0'
+    assert ledger.order(buy, 'TTTC0802U', now)['msg_cd'] == 'TWIN_NO_CASH'
+    assert ledger.order({**buy, 'PDNO': 'OTHER', 'ORD_UNPR': '100', 'ORD_QTY': '2'},
+                        'TTTC0802U', now)['msg_cd'] == 'TWIN_NO_CASH'
+    orderable = ledger.dispatch(route, {'PDNO': 'TEST'}, {}, '', now)['output']
+    assert (orderable['ord_psbl_cash'], orderable['max_buy_qty']) == ('100', '1')
+
+    amended = ledger.revise({'ORGN_ODNO': first['output']['ODNO'], 'RVSE_CNCL_DVSN_CD': '01',
+                             'ORD_QTY': '11'}, now)
+    assert amended['rt_cd'] == '0'
+    replacement, = ledger.orders({}, now, open_only=True)['output']
+    assert (replacement['rmn_qty'], replacement['ord_unpr'], ledger.state['cash']) == ('11', '90', '1000')
+    orderable = ledger.dispatch(route, {'PDNO': 'TEST'}, {}, '', now)['output']
+    assert (orderable['ord_psbl_cash'], orderable['max_buy_qty']) == ('10', '0')
 
 
 def test_live_twin_balance_applies_cash_and_equity_deltas():
@@ -203,6 +234,7 @@ def test_live_twin_replays_settings_root_revocations(tmp_path):
               ('stopped-command', 'command', 'owner-typed', start - 1)]
     with sqlite3.connect(capture) as db:
         db.executescript(owner_roots.TABLE_SQL)
+        db.execute('CREATE TABLE config (key TEXT PRIMARY KEY, value TEXT)')
         db.execute('CREATE TABLE jobs (id, created, message, owner_typed)')
         db.execute('INSERT INTO jobs VALUES (?,?,?,1)', ('work', start + 1, 'Cancel the row'))
         db.executemany('INSERT INTO owner_roots(id,kind,via,created_at) VALUES (?,?,?,?)', before)
@@ -243,6 +275,50 @@ def test_live_twin_replays_settings_root_revocations(tmp_path):
             ('stopped-command', start + 5, 'owner-stopped'),
             ('work-root', None, None),
         ]
+
+
+def test_live_twin_restores_and_replays_recorded_payment_autonomy(tmp_path):
+    day = '2026-12-14'
+    start = kst(day, '10:00')
+    live = QuickStore(tmp_path / 'live')
+    live.put('payment_autonomy', {'enabled': True, 'revision': 4})
+    target = 'payment_autonomy.enabled'
+    live.put('settings_audit', [
+        {'target': target, 'terminal': 'applied', 'at': start - 2, 'before': 'off @ 1', 'after': 'on'},
+        {'target': target, 'terminal': 'applied', 'at': start, 'before': 'on @ 2', 'after': 'off'},
+        {'target': target, 'terminal': 'drafted', 'at': start + 1, 'before': 'off @ 3', 'after': 'on'},
+        {'target': target, 'terminal': 'applied', 'at': start + 2, 'before': 'off @ 3', 'after': 'on'},
+    ])
+    with live.db() as db:
+        db.executescript(line_decisions.DDL)
+        evidence = json.dumps({'evidence': {'mode_revision': 2}})
+        db.execute("INSERT INTO tool_events(tool,status,created,detail) VALUES ('payment_autonomy','authorized',?,?)",
+                   (start - 1, evidence))
+    assets = tmp_path / 'assets'
+    (assets / 'private').mkdir(parents=True)
+    (assets / 'private' / 'connections.json').write_text('{}')
+    (assets / 'plugins').mkdir()
+    (assets / 'sandbox-runtime' / _runtime_digest()[:16]).mkdir(parents=True)
+    seed = tmp_path / 'seed'
+    build_seed(live.path, seed, start, assets, inflight_lookback=86400)
+
+    authority = PaymentAuthority(SimpleNamespace(store=QuickStore(seed)))
+    assert authority.payment_autonomy_settings() == {'enabled': True, 'revision': 2}
+    events = owner_inputs(live.path, day, start, start + 3, [])
+    assert events == [
+        (start, 'settings_payment_autonomy', {'enabled': False, 'revision': 3}),
+        (start + 2, 'settings_payment_autonomy', {'enabled': True, 'revision': 4}),
+    ]
+    twin = Twin(seed)
+    for at, kind, mode in events:
+        twin.owner_event(kind, mode, at)
+        assert authority.payment_autonomy_settings() == mode
+
+    # With the earlier audit absent, the receipt still proves revision 2 at the cutoff.
+    live.put('settings_audit', live.config('settings_audit')[1:])
+    assert owner_inputs(live.path, day, start, start + 3, []) == events
+    with pytest.raises(ValueError, match=r'payment_autonomy.*revision 2.*10:00:02.*09:59:59'):
+        build_seed(live.path, tmp_path / 'ambiguous', start - 3, assets, inflight_lookback=86400)
 
 
 def test_live_twin_starts_from_latest_complete_balance_by_cutoff(tmp_path):

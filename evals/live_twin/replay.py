@@ -18,13 +18,16 @@ from personal_agent.protective_orders import cancel_claims
 from .config import CHECKOUT, HERE, WINDOW, data_dir, inside, kst, load_day, readonly, runtime_dir, short_time
 from .profiles import load_profile
 from .sample_windows import relevant_runs, scheduled_runs
+from .seed import payment_autonomy_at
 
 
 def owner_inputs(live, day, start, end, operations):
     with closing(readonly(live, capture=True)) as db:
-        events = [(r[0], 'say', r[1]) for r in db.execute(
+        _, autonomy_changes = payment_autonomy_at(db, start)
+        events = [(at, 'settings_payment_autonomy', mode) for at, mode in autonomy_changes if at < end]
+        events.extend((r[0], 'say', r[1]) for r in db.execute(
             "SELECT created,message FROM jobs WHERE owner_typed=1 AND created>=? AND created<? ORDER BY created,id",
-            (start, end))]
+            (start, end)))
         db.row_factory = sqlite3.Row
         # Explicit command stops come from Settings. Only seeded commands retain
         # their captured IDs. Other command revocations can come from replayed Work.
@@ -71,6 +74,9 @@ class Twin:
 
     def owner_event(self, kind, value, now):
         with closing(sqlite3.connect(self.path, timeout=10)) as db, db:
+            if kind == 'settings_payment_autonomy':
+                db.execute("UPDATE config SET value=? WHERE key='payment_autonomy'", (json.dumps(value),))
+                return value
             if kind == 'settings_root':
                 columns = ','.join(value)
                 marks = ','.join('?' for _ in value)
