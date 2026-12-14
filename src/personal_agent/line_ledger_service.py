@@ -195,7 +195,7 @@ class LedgerService:
         line = receipt['line']
         rows = self._observations(db, line, row_id=receipt['row'])
         roots = self._setup_roots(db, line, candidate['name'])
-        if not rows or not any(root['id'] == receipt['root'] for root in roots):
+        if not rows or not any(receipt['root'] in owner_roots.lineage(db, root['id']) for root in roots):
             raise ValueError(msg('owner_roots.ledger_sample_expired'))
         row = rows[0]
         sample = json.loads(row['excerpt'])
@@ -246,25 +246,28 @@ class LedgerService:
                 line = root['line_id']
                 cut = self.cut(line)
                 window = ll.cut_at_or_before(now, cut)
-                notice, reference, row = self._baseline_notice(db, root['id'], window)
-                note = sent.get(notice)
-                if not row or (target is not None and not note) or (target is None and reference not in act):
-                    continue
-                losses, measured_window = self.losses_in(line, db, root_id=root['id'])
-                if losses or measured_window != window or prep.line_refusal(db, line):
-                    continue
-                # Retain the account heading and question within the judgment's excerpt.
-                lines = row['content'].splitlines()
-                items.append({
-                    'shown_text': f'{lines[0]}\n{lines[-1]}',
-                    'message_id': target,
-                    'shown_at': (note['sent_at'] or note['created']) if note else row['created'],
-                    'expires_at': ll.cut_after(now, cut), 'ref': {'root': root['id'], 'line': line, 'window': window},
-                })
+                for notice_root in owner_roots.lineage(db, root['id']):
+                    notice, reference, row = self._baseline_notice(db, notice_root, window)
+                    note = sent.get(notice)
+                    if not row or (target is not None and not note) or (target is None and reference not in act):
+                        continue
+                    losses, measured_window = self.losses_in(line, db, root_id=root['id'])
+                    if losses or measured_window != window or prep.line_refusal(db, line):
+                        break
+                    # Retain the account heading and question within the judgment's excerpt.
+                    lines = row['content'].splitlines()
+                    items.append({
+                        'shown_text': f'{lines[0]}\n{lines[-1]}',
+                        'message_id': target,
+                        'shown_at': (note['sent_at'] or note['created']) if note else row['created'],
+                        'expires_at': ll.cut_after(now, cut),
+                        'ref': {'root': notice_root, 'line': line, 'window': window},
+                    })
+                    break
         return items
 
     def record_owner_baseline(self, job, ref, supplied):
-        """Record the judged amount once, for the same active delegation and settlement day."""
+        """Record the judged amount once, for the active delegation lineage and settlement day."""
         service = self.service
         if not self._baseline_owner(job):
             return None
@@ -281,16 +284,17 @@ class LedgerService:
         with service.store.db() as db:
             db.execute('BEGIN IMMEDIATE')
             now = service.preparations.clock()
-            root_id, line = ref['root'], ref['line']
-            root = next((r for r in owner_roots.capped_delegations(db, now) if r['id'] == root_id), None)
-            if not root or root['line_id'] != line or prep.line_refusal(db, line):
+            notice_root, line = ref['root'], ref['line']
+            root = next((r for r in owner_roots.capped_delegations(db, now)
+                         if r['line_id'] == line and notice_root in owner_roots.lineage(db, r['id'])), None)
+            if not root or prep.line_refusal(db, line):
                 return msg('owner_roots.baseline_unavailable')
-            losses, window = self.losses_in(line, db, root_id=root_id)
-            if (window != ref['window'] or losses or not self._baseline_notice(db, root_id, window)[2]
+            losses, window = self.losses_in(line, db, root_id=root['id'])
+            if (window != ref['window'] or losses or not self._baseline_notice(db, notice_root, window)[2]
                     or db.execute('SELECT 1 FROM line_ledger_owner_baselines WHERE work_id=?', (job['id'],)).fetchone()):
                 return msg('owner_roots.baseline_unavailable')
             db.execute('INSERT INTO line_ledger_owner_baselines VALUES (?,?,?,?)',
-                       (root_id, window, job['id'], str(value)))
+                       (root['id'], window, job['id'], str(value)))
         return msg('owner_roots.baseline_saved', value=ll.amount(value))
 
     def losses_in(self, line_id, db, *, delegation_start=None, root_id=None):
@@ -311,8 +315,11 @@ class LedgerService:
         opening = None
         if root_id and db.execute(
                 "SELECT 1 FROM sqlite_master WHERE type='table' AND name='line_ledger_owner_baselines'").fetchone():
-            baseline = db.execute('SELECT value FROM line_ledger_owner_baselines WHERE root_id=? AND window_start=?',
-                                  (root_id, window)).fetchone()
+            ids = owner_roots.lineage(db, root_id)
+            # Keep the first recorded opening if an older version allowed multiple in this window.
+            baseline = db.execute(
+                f"SELECT value FROM line_ledger_owner_baselines WHERE root_id IN ({','.join('?' * len(ids))}) "
+                "AND window_start=? ORDER BY rowid LIMIT 1", (*ids, window)).fetchone()
             if baseline:
                 opening = Decimal(baseline['value'])
         losses = ledger.losses(line_id, cut, since=since, share_since=since if since is not None else delegation_start,

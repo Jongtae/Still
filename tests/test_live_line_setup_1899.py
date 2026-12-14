@@ -94,6 +94,64 @@ def test_owner_value_answers_current_notice_and_opens_only_that_day(case):
     assert acts.settle(judged, reply)['text'] == msg('owner_roots.baseline_unavailable')
 
 
+def test_narrowed_cap_uses_the_owner_opening_for_the_same_settlement_day(case):
+    line = open_line(case, 'Account')
+    root = delegate(case, line, day_loss_pct=2)
+    switch(case, True)
+    job = run_of(case, still_row(case))
+    assert gate(case, job) is None
+
+    ledger = case.service.preparations_service.ledger_service
+    window = ll.cut_at_or_before(case.clock[0], ledger.cut(line))
+    reply = owner(case, f'For {root}-{window:.0f}, the balance is 1000.', 'baseline')
+    ref = {'root': root, 'line': line, 'window': window}
+    assert ledger.record_owner_baseline(reply, ref, '1000') == msg('owner_roots.baseline_saved', value='1000')
+    observe(case, line, 990)
+    assert gate(case, job, argument='buy 2')
+
+    narrowed, = case.service.set_standing_delegation({'narrow': root, 'day_loss_pct': 1.5})['delegations']
+    observe(case, line, 980)
+    assert gate(case, job, argument='buy 3') is None
+    [trip] = [trip for trip in trips(case) if trip['cap'] == owner_roots.LOSS_CAP_DAY]
+    assert (trip['root_id'], trip['win'], Decimal(trip['loss']), trip['cap_limit']) == (
+        narrowed['id'], f'day:{window:.0f}', 20, 15,
+    )
+
+    case.clock[0] = ll.cut_after(case.clock[0], ledger.cut(line)) + 1
+    observe(case, line, 980)
+    assert gate(case, job, argument='buy 4')
+
+
+def test_owner_can_answer_the_predecessor_notice_after_narrowing(case):
+    line = open_line(case, 'Account')
+    root = delegate(case, line, day_loss_pct=2)
+    switch(case, True)
+    assert gate(case, run_of(case, still_row(case))) is None
+    ledger = case.service.preparations_service.ledger_service
+    window = ll.cut_at_or_before(case.clock[0], ledger.cut(line))
+    words = f'For {root}-{window:.0f}, the balance is 1000.'
+    reply = owner(case, words, 'baseline')
+    [before] = ledger.baseline_items(reply, words, None)
+
+    narrowed, = case.service.set_standing_delegation({'narrow': root, 'day_loss_pct': 1.5})['delegations']
+    [after] = ledger.baseline_items(reply, words, None)
+    assert after['ref'] == before['ref']
+    assert ledger.record_owner_baseline(reply, before['ref'], '1000') == msg(
+        'owner_roots.baseline_saved', value='1000',
+    )
+    preview = case.service.set_standing_delegation(
+        {'narrow': narrowed['id'], 'day_loss_pct': 1}, settings_view=True, preview=True,
+    )
+    assert preview['loss_setup']['en'] == ''
+    latest, = case.service.set_standing_delegation(
+        {'narrow': narrowed['id'], 'day_loss_pct': 1},
+    )['delegations']
+    with case.store.db() as db:
+        losses, measured_window = ledger.losses_in(line, db, root_id=latest['id'])
+    assert measured_window == window
+    assert losses['owner']['day']['opening'] == Decimal(1000)
+
+
 def test_paired_owner_can_reply_to_the_sent_cap_notice(case):
     from personal_agent import preparations as prep
     from test_preparations import CHAT, GENERATION
@@ -173,8 +231,8 @@ def test_loss_unknown_holds_exact_order_until_owner_approves(case):
     assert sent == [request]
 
 
-@pytest.mark.parametrize('stale', [False, True])
-def test_observed_read_drafts_exact_values_and_one_tap_records_them(case, monkeypatch, stale):
+@pytest.mark.parametrize('change', ['none', 'stale', 'narrowed', 'connection_excluded'])
+def test_observed_read_drafts_exact_values_and_one_tap_records_them(case, monkeypatch, change):
     import json
 
     from personal_agent import preparations as prep
@@ -185,7 +243,7 @@ def test_observed_read_drafts_exact_values_and_one_tap_records_them(case, monkey
     from test_line_ledger_1831 import ANSWER, Service
 
     line = open_line(case, 'Account')
-    root = delegate(case, line, capabilities=['fixture'], day_loss_pct=2, cumulative_loss_pct=5)
+    root = delegate(case, line, capabilities=['fixture', 'other'], day_loss_pct=2, cumulative_loss_pct=5)
     case.store.api_slot_key = MemoryKey()
     save_slot(case.store, 'fixture', [HOST], {'TOKEN': SECRET}, encrypted=True, money=True,
               code={'fields': ['TOKEN']})
@@ -233,11 +291,15 @@ def test_observed_read_drafts_exact_values_and_one_tap_records_them(case, monkey
 
     assert finish(case, row)
     assert case.service.work_stopped(job['id'])
-    if stale:
+    if change == 'stale':
         case.clock[0] = ll.cut_after(case.clock[0], ledger.cut(line)) + 1
+    elif change in ('narrowed', 'connection_excluded'):
+        scope = {'capabilities': ['other']} if change == 'connection_excluded' else {'day_loss_pct': 1.5}
+        replacement, = case.service.set_standing_delegation({'narrow': root, **scope})['delegations']
+        root = replacement['id']
     digest = settings.drafts_digest([draft])
     result = case.service.work_settings_draft(job['id'], {'action': 'confirm', 'digest': digest})
-    if stale:
+    if change in ('stale', 'connection_excluded'):
         assert result['state'] == 'failed', result
         assert not slots(case.store)['fixture'].get('ledger_reads')
         assert not ledger.losses(line)

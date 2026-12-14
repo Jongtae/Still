@@ -245,7 +245,8 @@ class PaymentAuthority:
                 if start is None:
                     start = self.service.preparations.clock()
             ledger = self.service.preparations_service.ledger_service
-            return ledger.losses_in(root['line_id'], db, delegation_start=start, root_id=root.get('id'))
+            root_id = root.get('narrow') or root.get('id')
+            return ledger.losses_in(root['line_id'], db, delegation_start=start, root_id=root_id)
         except Exception as exc:  # noqa: BLE001 - an unreadable ledger is an unknown loss (fail closed)
             LOG.warning('delegation loss not measured root=%s kind=%s', root.get('id'), type(exc).__name__)
             return None, None
