@@ -2311,13 +2311,13 @@ class PreparationsService:
                 piece['root_id']=display.get(piece['id'])
         return {'preparations':rows,'roots':roots,'piece_groups':groups,'finished_total':service.preparations.finished_total(),'budget':budget,'management':{key:{lang:msg(message_id,lang) for lang in LANGUAGES} for key,message_id in labels.items()}}
 
-    def cancel_preparation(self, preparation_id):
+    def cancel_preparation(self, preparation_id, *, include_lineage=True):
         """``Preparations.cancel`` plus withdrawing its run's pending location request (#774).
 
         A run that asked the owner for a location would otherwise continue on
         the answer and run the cancelled preparation's goal again.
         """
-        row=self.service.preparations.cancel(preparation_id)
+        row=self.service.preparations.cancel(preparation_id,include_lineage=include_lineage)
         self.withdraw_cancelled_location(row)
         for other in row.get('stopped_rows') or ():
             # #1752: the stop also ended the commitment's live row; its run's pending request goes too.

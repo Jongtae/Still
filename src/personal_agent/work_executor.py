@@ -807,7 +807,7 @@ class WorkExecutor:
         else:
             # #619: an answer to an item settled meanwhile (another surface, a button) is still only that
             # answer; it never becomes a new Work that could ask for the same thing again.
-            run.act_reply=settled['text'] or msg('notice.owner_act_already_settled')
+            run.act_reply='' if settled['text'] is None else settled['text'] or msg('notice.owner_act_already_settled')
 
     def _load_work_photos(self, run):
         """Phase 2: the Telegram photos this Work carries, read within the album size limits."""
@@ -2357,6 +2357,7 @@ class WorkExecutor:
         if not self._read_checkpoint_can_settle(run):return False
         service=self.service
         job=run.job
+        silent=run.act_reply==''
         goal=run.goal_outcome if hasattr(run,'goal_outcome') else service.run_goal_outcome(run)
         effect=run.effect_state if hasattr(run,'effect_state') else service.work_effect_state(job['id'],run.claimed_at)
         terms_available=service._terms_engine_available()
@@ -2378,7 +2379,7 @@ class WorkExecutor:
             if not self._read_checkpoint_can_settle(run, db=db):return False
             service.record_work_sources(job['id'],run.work_sources|set(getattr(run.work_capabilities[0],'private_provenance',()) or ()),db=db)
             # #1601: a replay's answer stays in its own Work row only; it never joins the conversation transcript.
-            if not is_replay(job):
+            if not silent and not is_replay(job):
                 published_at=time.time()
                 terms_service=service.preparations_service.terms_service
                 if ws.has_delivered_result(run.outcome) and terms_service.local_reply(job):
@@ -2427,7 +2428,8 @@ class WorkExecutor:
                 service.store.put('budget_continue:'+job['id'],{'state':'pending'},db=db)
             service.record_turn_provenance(job['id'],goal=service.work_goal(job['id'],run.work_capabilities[0],run.outcome),db=db)
             db.execute("UPDATE jobs SET status=?,response=?,error=?,provider=?,model=?,delivery=?,owner_cause=?,owner_verified=?,owner_note=?,goal_outcome=?,effect_state=? WHERE id=?",
-                       (run.outcome,run.response,cause,run.provider,run.model,service.reply_delivery(job),spoken,observed,note,goal,effect,job['id']))
+                       (run.outcome,run.response,cause,run.provider,run.model,'none' if silent else service.reply_delivery(job),
+                        spoken,observed,note,goal,effect,job['id']))
             # #308 S1: the steers the attempt whose reply this is had in hand are answered by it.
             if run.outcome in ('succeeded','partial') and run.attempt_started_at is not None:
                 service.store.answer_steers(job['id'],run.attempt_started_at,db)

@@ -2222,13 +2222,13 @@ class AgentService:
         LOG.info('Stopped owner command; cancelled scheduled rows count=%d',len(row_ids))
         return self.preparations_status()
 
-    def cancel_preparation(self, preparation_id):
+    def cancel_preparation(self, preparation_id, *, include_lineage=True):
         """``Preparations.cancel`` plus withdrawing its run's pending location request (#774).
 
         A run that asked the owner for a location would otherwise continue on
         the answer and run the cancelled preparation's goal again.
         """
-        return self.preparations_service.cancel_preparation(preparation_id)
+        return self.preparations_service.cancel_preparation(preparation_id,include_lineage=include_lineage)
 
     def preparation_request(self, body):
         """Owner Settings operations on one preparation (#659, #575)."""
