@@ -2291,7 +2291,7 @@ class ApiRequests:
                                        argument=body or '', state=f"{state}|loss-unknown|{fingerprint(slot['name'], slot)}")
             ready = getattr(self.approvals, 'unknown_loss_ready', None)
             replay = getattr(self.approvals, 'unknown_loss_replay', None)
-            exact_cap = callable(ready) and ready(cap_binding)
+            exact_cap = protective_request is None and callable(ready) and ready(cap_binding)
             if callable(replay) and replay() and not exact_cap:
                 raise ApiError(APPROVAL_TEXT, 'approval_required', ran=False)
             identity, replay_keys = self._effect_identities(slot, method, url, body)

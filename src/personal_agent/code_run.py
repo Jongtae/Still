@@ -1608,15 +1608,18 @@ class CodeRunner:
         headers = {pair[0].lower(): pair[1] for pair in pairs if isinstance(pair, list) and len(pair) == 2
                    and isinstance(pair[0], str)} if isinstance(pairs, list) else {}
         check_request = (name if len(owners) == 1 else None, method, destination, path, headers)
-        from .api_requests import content_digest
-        exact_url = f'https://{destination}{path}' + (f'?{query}' if query else '')
-        cap_binding = step_binding(self.work_id, 'code_run', exact_url, f'{name}|{method}|{exact_url}', argument=body,
-                                   state=content_digest({'kind': 'loss-unknown', 'sets': self._set_bindings,
-                                                         'request': binding, 'headers': pairs}))
+        cap_binding = None
+        bindings = getattr(self, '_set_bindings', None)
+        exact_request = self._own_copy(message, host) if bindings and len(owners) == 1 else None
+        if exact_request is not None:
+            from .api_requests import content_digest
+            exact_url, _ = exact_request
+            cap_binding = step_binding(self.work_id, 'code_run', exact_url, f'{name}|{method}|{exact_url}',
+                                       argument=body, state=content_digest({
+                                           'kind': 'loss-unknown', 'sets': bindings, 'request': binding, 'headers': pairs}))
         ready = getattr(self.approvals, 'unknown_loss_ready', None)
-        exact_cap = (len(owners) == 1 and callable(ready) and ready(cap_binding)
-                     and self._own_copy(message, host) is not None)
-        if self._unknown_loss_replay and not exact_cap:
+        exact_cap = cap_binding is not None and callable(ready) and ready(cap_binding)
+        if getattr(self, '_unknown_loss_replay', False) and not exact_cap:
             return False, APPROVAL_REQUESTED_TEXT
         try:
             identity, replay_keys = api._effect_identities(slot, method, url, body)
@@ -1625,7 +1628,7 @@ class CodeRunner:
         except ApiError as exc:
             from .agent_runtime import EFFECT_REHEARSAL
             self._rehearsed = exc.code == EFFECT_REHEARSAL
-            if exc.code == 'loss_unknown' and len(owners) == 1 and self._own_copy(message, host) is not None:
+            if exc.code == 'loss_unknown' and cap_binding is not None:
                 self._unknown_loss_request = (cap_binding, method, destination, path, query, body)
             return False, str(exc)
         if exact_cap:

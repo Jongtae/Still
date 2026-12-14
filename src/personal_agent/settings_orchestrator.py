@@ -588,16 +588,22 @@ class SettingsOrchestrator:
         # #1445 part 3: the code-run set format is the validator's own JSON Schema.
         from . import api_requests
         from .draft_formats import CodeSetDraft, schema_text
+        store = getattr(self, 'store', None)
+        slots = api_requests.slots(store) if store is not None else {}
         code_sets = [{key: value for key, value in api_requests.describe(slot).items()
                       if key in ('slot', 'hosts', 'env', 'ledger_reads')}
-                     for slot in api_requests.slots(self.store).values() if slot.get('kind') == api_requests.CODE_KIND]
+                     for slot in slots.values() if slot.get('kind') == api_requests.CODE_KIND]
         return {'connect': self._row('connect', '', msg('settings_orchestrator.connection_request'), [],
             label=msg('settings_orchestrator.new_api_connection'),
             note=msg('settings_orchestrator.api_input_note'),
             code_sets=code_sets,
             format='To add or update an existing code-run set’s ledger reads, supply only name and ledger_reads '
-                   '(the full intended ledger map; see its schema below). Use the documented balance GET response '
-                   'and ask the owner to review the map and press Apply. Then a read-only run of the line must send that GET. '
+                   '(the full intended ledger map; see its schema below). Use the documented balance GET: '
+                   'its endpoint, fixed query and response paths for total account value, cash, realised and open '
+                   'P&L, and external flows when reported. Ask the owner to review the map and press Apply. '
+                   'Once confirmed, a read-only run scheduled under the line must send the matching GET so Still '
+                   'can record its own account response. Report what the ledger recorded before saying the caps '
+                   'can be measured. If the documentation or connection is unclear, say exactly what is needed. '
                    'To save the documented balance GET independently of a field map, supply only name '
                    'and balance_lookup from the same schema. '
                    'For a new connection, JSON: name, hosts, header, scheme, money(boolean), note, subject_field/subject_value(null or strings), '
