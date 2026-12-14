@@ -134,6 +134,8 @@ class PreparationsService:
 
     def __init__(self, service):
         self.service = service
+        #: #1896: per Work, the lines whose entrusting was judged (line id -> root id or None); bounded.
+        self._entrust_judged = {}
 
     @property
     def terms_service(self):
@@ -506,6 +508,7 @@ class PreparationsService:
                                       f"payment autonomy. Line task: {brief['task']}. Proposed work: {summary}")
                         line_end=end
             command_ready=bool(not resume and not planning and not steered and owner_work and owner_words_work(job))
+            entrusted=None
             if command_ready:
                 # #1678, #1704 (C17 as amended by #1703): a schedule the owner's AI sets up to carry out the action
                 # the owner's own message commanded is derived work of that command: it points at the Work's
@@ -516,6 +519,12 @@ class PreparationsService:
                 # Codex P1 on #1741: the command is judged over the whole instruction that will run, not the
                 # folded preview, and for a replacement over every place it changes the replaced work.
                 command_judged=summary
+                # #1896: a row of an entrusted line is judged as that line's work, in the same one judgment
+                # (#1757): the owner names the line's work, never each check the owner's AI derives from it.
+                entrusted=service.lines.current(line_id) if line_id else None
+                if entrusted and entrusted['state']==el.STATE_ACTIVE:
+                    command_judged=self.entrust_proposal(entrusted)+'\nThis scheduled work is part of it: '+summary
+                else:entrusted=None
                 if current or len(goal)>prep.BRIEF_PREVIEW_CHARS:
                     command_judged+='\nIts complete instruction:\n'+goal
                 if current:
@@ -533,7 +542,7 @@ class PreparationsService:
                 asked=True
                 accepted_by=prep.ACCEPTED_OWNER_REQUEST
                 standing_end=window[1] if window else line_end
-            if command_ready and (not asked or current):
+            if command_ready and (not asked or current or entrusted):
                 # #1740: also when this Work replaces a row, asked for or not: the owner's command now, and the end
                 # its words ask for, is the replacement's authority, not the replaced row's end.
                 judged_command=authority.answer(authority.COMMAND)
@@ -542,6 +551,8 @@ class PreparationsService:
                     accepted_by=prep.ACCEPTED_OWNER_REQUEST
                     commanded=True
                     command_end=service.preparations.commanded_end(judged_command.value,now,due_at)
+                    # #1896: the line's standing authority replaces a continuation for the day only (#1479).
+                    if entrusted:keep_today=False
                     # Codex P2 on #1734: this action's end is the row's own; the Work's other commanded actions
                     # share the root but keep their own ends.
                     standing_end=command_end
@@ -554,7 +565,10 @@ class PreparationsService:
                     if db is not None:
                         db.execute('BEGIN IMMEDIATE')
                         service.store.require_read_checkpoint_writer(db)
-                        if commanded:
+                        if commanded and entrusted:
+                            # #1896: the owner's words entrusted the line: the root is the line's, not this row's.
+                            root=self.record_line_root(db,job,line_id,command_end,now)
+                        elif commanded:
                             from . import owner_roots
                             root=owner_roots.command_root(db,now,work_id=job['id'],ends_at=command_end)
                         if resume:
@@ -622,6 +636,13 @@ class PreparationsService:
                                     root,standing_end=parent['root_id'],cap
                                     break
                                 # #1568 review P2: a row whose authority ends before this work runs leaves the others to try.
+                        if (line_id and not commanded and not resume
+                                and (root is None or root is prep.AUTO_ROOT and accepted_by not in prep.OWNER_ACCEPTED)):
+                            # #1896: work the owner's AI adds to a line the owner entrusted records the line's root.
+                            # A row the owner asked for keeps the acceptance root of its own (#1704).
+                            from . import owner_roots
+                            line_root=owner_roots.standing_line_root(db,now,line_id)
+                            if line_root:root=line_root['id']
                         if line_id and prep.line_refusal(db,line_id):
                             raise not_run(prep.PreparationRefusal('line_inactive'))
                     row=service.preparations.create(kind=kind,goal=goal,due_at=due_at,timezone=timezone,recurrence=recurrence,
@@ -3337,6 +3358,78 @@ class PreparationsService:
         """The worker's next step, with the notice to say in the reply when Still could not send it."""
         return next_step if not untold else msg('lines.say_in_reply',text=untold)
 
+    def entrust_line_root(self, job, line_id):
+        """#1896: the owner's own words entrusted this line's work: record that once, as the line's root.
+
+        Authority belongs to the work the owner entrusted, not to each row the owner's AI derives from it: the
+        owner never names the checks, follow-ups and revisions an AI sets up for a line, so judging each of them
+        against the owner's words left every one without a root.  An authorization grant is given once for a
+        scope and derived requests present it (RFC 6749 §1.3); here the scope is the line.
+
+        Asked once per Work and line, only for a Work that is the owner's own typed words (C17 case 3), over
+        those words and the line's recorded task.  The answer is the same ``commanded-action-run`` judgment a
+        commanded row gets, with the end the owner's words give (``commanded_end``).  A yes records the root
+        and gives it to the line's active rows that have none.  Returns the root id, or None.
+        """
+        service=self.service
+        if not isinstance(line_id,str) or not line_id or not (service.owner_typed_work(job) and owner_words_work(job)):
+            return None
+        if len(self._entrust_judged)>256:self._entrust_judged.clear()
+        judged=self._entrust_judged.setdefault(job['id'],{})
+        if line_id in judged:
+            return judged[line_id]
+        judged[line_id]=None
+        brief=service.lines.current(line_id)
+        words=service.owner_request_words(job)
+        if not brief or brief['state']!=el.STATE_ACTIVE or not words:
+            return None
+        now=service.preparations.clock()
+        verdict=service.decision_judge.commanded_action_run(words,self.entrust_proposal(brief),
+                                                            service.preparation_conversation(job),
+                                                            clock=service.preparations.owner_clock(now))
+        if verdict.outcome!=JUDGMENT_YES:
+            return None
+        end=service.preparations.commanded_end(verdict.value,now,now)
+        with service.store.db() as db:
+            db.execute('BEGIN IMMEDIATE')
+            service.store.require_read_checkpoint_writer(db)
+            if prep.line_refusal(db,line_id):
+                return None
+            root=self.record_line_root(db,job,line_id,end,now)
+        judged[line_id]=root
+        LOG.info('line entrusted id=%s work=%s root=%s',line_id,job['id'],root)
+        return root
+
+    @staticmethod
+    def entrust_proposal(brief):
+        """#1896: what the owner's words are judged to entrust: the line's work, as the line records it."""
+        return (f"Carry out the entrusted line {el.line_name(brief)!r} from now on: its runs check, decide and act "
+                f"toward its task within its rules. Task: {brief['task']}")
+
+    @staticmethod
+    def record_line_root(db, job, line_id, ends_at, now):
+        """#1896: inside the caller's transaction, the line's root for this Work, given to the line's active work.
+
+        Rows with no root get it, and so do rows under an earlier root of the same line's entrusting that reached
+        its end, with the renewed end: the owner entrusting the line again renews the work already set up for it
+        (Codex P2 on #1897).  Rows under a root that still stands (another command), or one the owner revoked or
+        the line's stop ended, and rows with a root of their own (an acceptance) keep it.
+        """
+        from . import owner_roots
+        root=owner_roots.line_root(db,now,work_id=job['id'],line_id=line_id,ends_at=ends_at)
+        marks=','.join('?'*len(prep.ACTIVE_STATES))
+        rootless=','.join('?'*len(prep.ROOTLESS_ORIGINS))
+        db.execute(f'UPDATE preparations SET root_id=? WHERE line_id=? AND root_id IS NULL AND state IN ({marks}) '
+                   f'AND (origin IS NULL OR origin NOT IN ({rootless}))',
+                   (root,line_id,*prep.ACTIVE_STATES,*prep.ROOTLESS_ORIGINS))
+        db.execute(f'UPDATE preparations SET root_id=?,standing_end=? WHERE line_id=? AND state IN ({marks}) '
+                   f'AND (origin IS NULL OR origin NOT IN ({rootless})) '
+                   'AND root_id IN (SELECT id FROM owner_roots WHERE kind=? AND via=? AND line_id=? '
+                   'AND source_row IS NULL AND id<>? AND revoked_at IS NULL AND ends_at IS NOT NULL AND ends_at<=?)',
+                   (root,ends_at,line_id,*prep.ACTIVE_STATES,*prep.ROOTLESS_ORIGINS,owner_roots.KIND_COMMAND,
+                    owner_roots.VIA_TYPED,line_id,root,now))
+        return root
+
     def stop_line(self, line_id, work_id=None, *, end_line=True):
         """Cancel the line's work and optionally end its brief. Return ``(brief, changed)``.
 
@@ -3388,6 +3481,9 @@ class PreparationsService:
                     db.execute("UPDATE jobs SET status='cancelled',delivery='cancelled' WHERE id=? AND status='queued'",
                                (row['last_run_job_id'],))
                 cancelled.append(service.preparations.cancel(row['id'],db=db))
+            # #1896: the owner's stop ends what the owner entrusted; a restart needs the owner's words again.
+            from . import owner_roots
+            if owner_roots.revoke_line_roots(db,service.preparations.clock(),line_id):replies_changed=True
         for row in cancelled:self.withdraw_cancelled_location(row)
         changed=(after['version']!=before['version']) if end_line else bool(cancelled or replies_changed)
         LOG.info('line stop id=%s end_line=%s changed=%s',line_id,end_line,changed)
@@ -3996,7 +4092,12 @@ class PreparationsService:
                 if action in protective_actions:
                     return self.protective_orders.handle(job, action, args)
                 if action not in ('open','revise','undo','stop','restart'):raise el.LineRefusal('line_invalid_action')
-                if service.owner_typed_work(job):return getattr(self,'_line_'+action)(job,args)
+                if service.owner_typed_work(job):
+                    result=getattr(self,'_line_'+action)(job,args)
+                    if action in ('open','restart','revise'):
+                        # #1896: when the owner's own words entrust the line, its work gets one root here.
+                        self.entrust_line_root(job,result.get('line_id') or args.get('line'))
+                    return result
                 # #968: a scheduled run writes only its own line: as the owner's steer asks, or its open matters.
                 authority=self.own_line_authority(job,action,args.get('line'))
                 if authority is None:raise refused('unattended_run')
