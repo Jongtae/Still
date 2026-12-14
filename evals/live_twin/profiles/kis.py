@@ -53,6 +53,10 @@ def page(**fields):
     return success(ctx_area_fk100='', ctx_area_nk100='', **fields)
 
 
+def is_open(order):
+    return number(order.get('rmn_qty')) > 0 and order.get('cncl_yn') != 'Y'
+
+
 class Ledger:
     def __init__(self, record, state_path):
         self.record = record
@@ -69,11 +73,16 @@ class Ledger:
                 'buy_total': '0', 'sell_total': '0', 'pnl': '0', 'orders': [],
                 'positions': {row['pdno']: row.copy() for row in balance['output1']},
             }
+        if 'restored_orders' not in self.state:
+            self.state['restored_orders'] = [row.copy() for row in record.prior_orders.values() if is_open(row)]
             self.persist()
 
     def persist(self):
         if self.state_path is not None:
             atomic_json(self.state_path, self.state)
+
+    def mutable_orders(self):
+        return self.state['restored_orders'] + self.state['orders']
 
     def dispatch(self, route, params, body, tr_id, now):
         endpoint = route.path.rsplit('/', 1)[-1]
@@ -199,7 +208,8 @@ class Ledger:
     def orders(self, params, now, open_only):
         cutoff = now.strftime('%Y%m%d%H%M%S')
         rows = []
-        for row in [*self.record.prior_orders.values(), *self.state['orders']]:
+        history = (row for row in self.record.prior_orders.values() if not is_open(row))
+        for row in [*history, *self.mutable_orders()]:
             date = row['ord_dt']
             if date + row['ord_tmd'] > cutoff or not params.get('INQR_STRT_DT', '') <= date <= params.get('INQR_END_DT', '99999999'):
                 continue
@@ -209,7 +219,7 @@ class Ledger:
                 continue
             if params.get('SLL_BUY_DVSN_CD') in ('01', '02') and params['SLL_BUY_DVSN_CD'] != row.get('sll_buy_dvsn_cd'):
                 continue
-            if open_only and (not number(row.get('rmn_qty')) or row.get('cncl_yn') == 'Y'):
+            if open_only and not is_open(row):
                 continue
             rows.append(row)
         rows.sort(key=lambda row: (row['ord_dt'], row['ord_tmd'], row['odno']), reverse=True)
@@ -245,33 +255,38 @@ class Ledger:
         if not price:
             return refusal('TWIN_NO_PRICE', 'No recorded current price for this exchange and symbol')
         limit = number(params.get('ORD_UNPR') or 0)
+        buys = side == '02'
+        fill = price
         if params.get('ORD_DVSN', '00') == '00' and limit:
-            buying = side == '02'
-            fill = limit_fill(price, limit, buying=buying)
-            if fill is None:
-                # A limit order that is not marketable now rests unfilled, as at the exchange.
-                order_id = f'{9000000000 + len(self.state["orders"]):010d}'
-                clock = now.strftime('%H%M%S')
-                name = (self.record.snapshot('quote', symbol, mark, now.timestamp()) or {}).get('hts_kor_isnm', symbol)
-                self.state['orders'].append({
-                    'ord_dt': now.strftime('%Y%m%d'), 'ord_tmd': clock, 'ord_gno_brno': '09999', 'odno': order_id,
-                    'orgn_odno': replaced['odno'] if replaced else '', 'pdno': symbol, 'prdt_name': name, 'ord_qty': money(qty),
-                    'ord_unpr': str(params.get('ORD_UNPR')), 'tot_ccld_qty': '0', 'avg_prvs': '0', 'tot_ccld_amt': '0',
-                    'rmn_qty': money(qty), 'rjct_qty': '0', 'cncl_yn': 'N', 'sll_buy_dvsn_cd': side,
-                    'sll_buy_dvsn_cd_name': '현금매수' if buying else '현금매도', 'excg_id_dvsn_cd': exchange,
-                    'ord_dvsn_cd': '00'})
-                self.finish_order(replaced)
-                return success(output={'KRX_FWDG_ORD_ORGNO': '09999', 'ODNO': order_id, 'ORD_TMD': clock})
-            price = fill
+            fill = limit_fill(price, limit, buying=buys)
+        price = limit if fill is None else fill
         position = self.state['positions'].get(symbol, {})
         held = number(position.get('hldg_qty'))
         cash = number(self.state['cash'])
         total = qty * price
-        if side == '01' and qty > held:
-            return refusal('TWIN_NO_SHARES', 'Insufficient position')
-        if side == '02' and total > cash:
+        # Check buys at the fill or resting limit price. Cash changes only on fills.
+        if buys and total > cash:
             return refusal('TWIN_NO_CASH', 'Insufficient orderable cash')
-        buys = side == '02'
+        if not buys:
+            # Open sells commit their remaining shares. An amendment reuses its own shares.
+            committed = sum(number(row['rmn_qty']) for row in self.mutable_orders()
+                            if row is not replaced and row.get('pdno') == symbol
+                            and row.get('sll_buy_dvsn_cd') == '01' and is_open(row))
+            if qty > held - committed:
+                return refusal('TWIN_NO_SHARES', 'Insufficient position')
+        if fill is None:
+            order_id = f'{9000000000 + len(self.state["orders"]):010d}'
+            clock = now.strftime('%H%M%S')
+            name = (self.record.snapshot('quote', symbol, mark, now.timestamp()) or {}).get('hts_kor_isnm', symbol)
+            self.state['orders'].append({
+                'ord_dt': now.strftime('%Y%m%d'), 'ord_tmd': clock, 'ord_gno_brno': '09999', 'odno': order_id,
+                'orgn_odno': replaced['odno'] if replaced else '', 'pdno': symbol, 'prdt_name': name, 'ord_qty': money(qty),
+                'ord_unpr': str(params.get('ORD_UNPR')), 'tot_ccld_qty': '0', 'avg_prvs': '0', 'tot_ccld_amt': '0',
+                'rmn_qty': money(qty), 'rjct_qty': '0', 'cncl_yn': 'N', 'sll_buy_dvsn_cd': side,
+                'sll_buy_dvsn_cd_name': '현금매수' if buys else '현금매도', 'excg_id_dvsn_cd': exchange,
+                'ord_dvsn_cd': '00'})
+            self.finish_order(replaced)
+            return success(output={'KRX_FWDG_ORD_ORGNO': '09999', 'ODNO': order_id, 'ORD_TMD': clock})
         after = held + qty if buys else held - qty
         average = number(position.get('pchs_avg_pric'))
         new_average = (average * held + total) / after if buys else average
@@ -306,13 +321,14 @@ class Ledger:
 
     def revise(self, params, now):
         target = str(params.get('ORGN_ODNO') or '').lstrip('0')
-        for order in self.state['orders']:
-            if order['odno'].lstrip('0') != target or number(order.get('rmn_qty')) <= 0:
+        for order in self.mutable_orders():
+            if order['odno'].lstrip('0') != target or not is_open(order):
                 continue
             remaining = order['rmn_qty']
             if params.get('RVSE_CNCL_DVSN_CD') == '01':
                 replacement = {
-                    'PDNO': order['pdno'], 'EXCG_ID_DVSN_CD': order['excg_id_dvsn_cd'],
+                    'PDNO': order['pdno'],
+                    'EXCG_ID_DVSN_CD': order.get('excg_id_dvsn_cd') or order.get('excg_id_dvsn_Cd'),
                     'ORD_DVSN': params.get('ORD_DVSN') or order['ord_dvsn_cd'],
                     'ORD_QTY': remaining if params.get('QTY_ALL_ORD_YN') == 'Y' else params.get('ORD_QTY') or remaining,
                     'ORD_UNPR': params.get('ORD_UNPR') or order['ord_unpr'],

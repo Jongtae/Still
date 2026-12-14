@@ -94,7 +94,7 @@ def test_live_twin_scores_unresolved_owner_typed_refusal_as_silent_block(tmp_pat
 
 def test_live_twin_simulates_limit_revise_cancel_and_market_close():
     record = SimpleNamespace(day='20261214', balance={'output1': [], 'output2': [{'dnca_tot_amt': '1000'}]},
-                             price=lambda *args, **kwargs: '100', snapshot=lambda *args: None)
+                             prior_orders={}, price=lambda *args, **kwargs: '100', snapshot=lambda *args: None)
     ledger = kis.Ledger(record, None)
     day = datetime(2026, 12, 14, 10, tzinfo=KST)
     params = {'PDNO': 'TEST', 'ORD_QTY': '2', 'ORD_DVSN': '00'}
@@ -122,10 +122,64 @@ def test_live_twin_simulates_limit_revise_cancel_and_market_close():
     assert ledger.order(params, 'TTTC0802U', day.replace(hour=16))['msg_cd'] == 'TWIN_MARKET_CLOSED'
 
 
+def test_live_twin_can_amend_and_cancel_restored_open_orders(tmp_path):
+    now = datetime(2026, 12, 14, 8, 30, tzinfo=KST)
+    resting = {'ord_dt': '20261214', 'ord_tmd': '080500', 'odno': '0001', 'pdno': 'TEST',
+               'ord_qty': '2', 'ord_unpr': '95', 'rmn_qty': '2', 'cncl_yn': 'N',
+               'sll_buy_dvsn_cd': '02', 'ord_dvsn_cd': '00', 'excg_id_dvsn_Cd': 'NXT'}
+    record = SimpleNamespace(
+        day='20261214', balance={'output1': [], 'output2': [{'dnca_tot_amt': '1000'}]},
+        prior_orders={('20261214', '0001'): resting, ('20261214', '0002'): {**resting, 'odno': '0002'}},
+        price=lambda *args, **kwargs: '100', snapshot=lambda *args: None,
+    )
+    state_path = tmp_path / 'broker-state.json'
+    kis.Ledger(record, state_path)
+    ledger = kis.Ledger(record, state_path)
+    assert {row['odno'] for row in ledger.orders({}, now, open_only=True)['output']} == {'0001', '0002'}
+
+    cancelled = ledger.revise({'ORGN_ODNO': '1', 'RVSE_CNCL_DVSN_CD': '02'}, now)
+    assert cancelled['rt_cd'] == '0'
+    amended = ledger.revise({'ORGN_ODNO': '2', 'RVSE_CNCL_DVSN_CD': '01', 'ORD_UNPR': '96'}, now)
+    assert amended['rt_cd'] == '0'
+
+    ledger = kis.Ledger(record, state_path)
+    order, = ledger.orders({'ODNO': '0001'}, now, open_only=False)['output1']
+    assert (order['rmn_qty'], order['cncl_yn']) == ('0', 'Y')
+    replacement, = ledger.orders({}, now, open_only=True)['output']
+    assert (replacement['orgn_odno'], replacement['ord_unpr']) == ('0002', '96')
+    assert resting['rmn_qty'] == '2'
+
+
+def test_live_twin_checks_availability_before_resting_or_filling():
+    now = datetime(2026, 12, 14, 10, tzinfo=KST)
+    record = SimpleNamespace(
+        day='20261214', balance={'output1': [], 'output2': [{'dnca_tot_amt': '1000'}]},
+        prior_orders={}, price=lambda *args, **kwargs: '100', snapshot=lambda *args: None,
+    )
+    ledger = kis.Ledger(record, None)
+    params = {'PDNO': 'TEST', 'ORD_QTY': '100', 'ORD_DVSN': '00'}
+    assert ledger.order({**params, 'ORD_UNPR': '110'}, 'TTTC0801U', now)['msg_cd'] == 'TWIN_NO_SHARES'
+    buy = {**params, 'ORD_QTY': '11'}
+    assert ledger.order({**buy, 'ORD_UNPR': '95'}, 'TTTC0802U', now)['msg_cd'] == 'TWIN_NO_CASH'
+    assert ledger.orders({}, now, open_only=True)['output'] == []
+    affordable = ledger.order({**buy, 'ORD_UNPR': '90'}, 'TTTC0802U', now)
+    assert affordable['rt_cd'] == '0'
+
+    params['ORD_QTY'] = '10'
+    assert ledger.order({**params, 'ORD_UNPR': '105'}, 'TTTC0802U', now)['rt_cd'] == '0'
+    resting = ledger.order({**params, 'ORD_UNPR': '110'}, 'TTTC0801U', now)
+    assert resting['rt_cd'] == '0'
+    for limit in ('110', '95'):
+        assert ledger.order({**params, 'ORD_UNPR': limit}, 'TTTC0801U', now)['msg_cd'] == 'TWIN_NO_SHARES'
+    amended = ledger.revise({'ORGN_ODNO': resting['output']['ODNO'], 'RVSE_CNCL_DVSN_CD': '01',
+                             'ORD_UNPR': '111'}, now)
+    assert amended['rt_cd'] == '0'
+
+
 def test_live_twin_balance_applies_cash_and_equity_deltas():
     now = datetime(2026, 12, 14, 10, tzinfo=KST)
     record = SimpleNamespace(
-        day='20261214', price=lambda *_: '',
+        day='20261214', prior_orders={}, price=lambda *_: '',
         balance={'output1': [{'pdno': '000001', 'hldg_qty': '2', 'prpr': '50', 'evlu_amt': '100'}],
                  'output2': [{'dnca_tot_amt': '1000', 'scts_evlu_amt': '100', 'tot_evlu_amt': '1100',
                               'nass_amt': '1100', 'nxdy_excc_amt': '1000'}]},
