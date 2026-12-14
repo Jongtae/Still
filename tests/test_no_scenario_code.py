@@ -864,7 +864,8 @@ class CoreSelectsNoSkill(unittest.TestCase):
 
     def test_skill_text_is_loaded_only_by_the_model_tool_dispatch(self):
         loads = skill_text_loads(sorted(path for path in SRC.rglob('*.py') if path.name != 'skills.py'))
-        self.assertEqual({(module, function) for module, function, _line in loads}, {('agent_runtime.py', 'execute')})
+        # #1646: ``Capabilities.execute`` dispatches the model's skill tool calls to ``_run_skill``.
+        self.assertEqual({(module, function) for module, function, _line in loads}, {('agent_runtime.py', '_run_skill')})
 
     def test_guards_catch_planted_selections_and_loads(self):
         with tempfile.TemporaryDirectory() as folder:
