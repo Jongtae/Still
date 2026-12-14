@@ -325,8 +325,7 @@ class TelegramSurface(ConversationSurface):
                                         {'text':BROWSER_LOGIN_SKIP_LABEL,'callback_data':f"p7l:{nid}:skip"}],
                                        # #939: the same login window, driven from the phone through a one-time link.
                                        [{'text':BROWSER_LOGIN_PHONE_LABEL,'callback_data':f"p7l:{nid}:phone"}]]}
-        if kind=='preparation_scheduled':
-            return service.preparation_cancel_markup(nid)
+        # #1907: a scheduled notice has no button; the owner's words or reaction change it.
         if kind=='preparation_proposed':
             return {'inline_keyboard':[[{'text':msg('button.preparation_accept'),'callback_data':f"p7p:{nid}:accept"},
                                         {'text':msg('button.preparation_decline'),'callback_data':f"p7p:{nid}:deny"}]]}
