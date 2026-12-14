@@ -47,7 +47,10 @@ class NavigationErrorCode(unittest.TestCase):
         self.assertEqual(navigation_error_code(self.Error('NSURLErrorDomain', -1003)), 'host_not_found')
         self.assertEqual(navigation_error_code(self.Error('NSURLErrorDomain', -1001)), 'host_unreachable')
         self.assertEqual(navigation_error_code(self.Error('NSURLErrorDomain', -1004)), 'host_unreachable')
-        self.assertEqual(navigation_error_code(self.Error('NSURLErrorDomain', -1202)), 'host_unreachable')
+        # #1890: certificate and secure-connection failures are their own class, not an unreachable host.
+        self.assertEqual(navigation_error_code(self.Error('NSURLErrorDomain', -1200)), 'tls_failed')
+        self.assertEqual(navigation_error_code(self.Error('NSURLErrorDomain', -1202)), 'tls_failed')
+        self.assertEqual(navigation_error_code(self.Error('NSURLErrorDomain', -1204)), 'tls_failed')
         self.assertEqual(navigation_error_code(self.Error('NSURLErrorDomain', -999)), 'navigation_failed')
         self.assertEqual(navigation_error_code(self.Error('WebKitErrorDomain', -1003)), 'navigation_failed')
         self.assertEqual(navigation_error_code(object()), 'navigation_failed')
