@@ -149,7 +149,7 @@ class Record:
                             if isinstance(data.get('futs_shrn_iscd'), str)}
             future = next(iter(future_codes)) if len(future_codes) == 1 else None
             for pos, item in extracted:
-                self.ingest(at, excerpt, pos, item, names, future)
+                self.ingest(at, excerpt, pos, item, names, future, cutoff=cutoff)
         for path, markets in bars:
             for symbol, rows in json.loads(path.read_text()).get('stock', {}).items():
                 if not rows:
@@ -161,15 +161,16 @@ class Record:
         self.series = {key: sorted(values.items()) for key, values in self.series.items()}
         self.snapshots = {key: sorted(values.items()) for key, values in self.snapshots.items()}
 
-    def ingest(self, at, excerpt, pos, item, names, future):
+    def ingest(self, at, excerpt, pos, item, names, future, *, cutoff):
         for parents, raw in walk(item):
             if is_balance(raw):
                 for row in raw['output1']:
                     if name := row.get('prdt_name'):
                         names[name] = row['pdno']
                     self.snapshots['balance_price', row['pdno'], 'J'][at] = clean(row)
-            if {'ord_dt', 'ord_tmd', 'odno', 'ord_qty'} <= raw.keys() and str(raw['ord_dt']) < self.day:
-                self.prior_orders.setdefault((raw['ord_dt'], raw['odno']), clean(raw))
+            if (at <= cutoff and {'ord_dt', 'ord_tmd', 'odno', 'ord_qty'} <= raw.keys()
+                    and str(raw['ord_dt']) <= self.day):
+                self.prior_orders[raw['ord_dt'], raw['odno']] = clean(raw)
             kind = classify(raw)
             if not kind:
                 continue

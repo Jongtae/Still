@@ -111,8 +111,8 @@ def collect_work(db, begin, end, capability, briefs):
                 yield job, 'scheduled', covering
         elif (job['owner_typed'] and dict(job).get('relation_kind') != FOLLOWUP_RETRY
               and not is_replay(dict(job)) and continuation_request(key) is None):
-            covering = {root['id'] for root in roots if root.get('source_work') == job['id']
-                        and root_covers(root, job['created'], capability)}
+            # Like effect_root, use the initiating Work as the owner's implicit root.
+            covering = {owner_roots.OWNER_TYPED_PREFIX + job['id']}
             yield job, 'owner_typed', covering
 
 

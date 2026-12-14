@@ -67,6 +67,31 @@ def test_live_twin_scores_work_and_only_marks_unresolved_blocks(tmp_path):
     assert all('private' not in json.dumps(result) and job_id not in json.dumps(result) for job_id in ids)
 
 
+def test_live_twin_scores_unresolved_owner_typed_refusal_as_silent_block(tmp_path):
+    start = kst('2026-12-14', '10:00')
+    job_id = 'abcdef01deadbeef'
+    with sqlite3.connect(tmp_path / 'twin.db') as db:
+        db.executescript(owner_roots.TABLE_SQL)
+        db.executescript("""
+        CREATE TABLE jobs (id, created, request_key, owner_typed, status);
+        CREATE TABLE preparations (id, root_id);
+        CREATE TABLE tool_events (id INTEGER PRIMARY KEY, job_id, tool, status, detail, created);
+        """)
+        db.execute("INSERT INTO jobs VALUES (?,?,'manual',1,'succeeded')", (job_id, start))
+        db.execute("INSERT INTO tool_events VALUES (NULL,?,'payment_gate','refused',?,?)",
+                   (job_id, json.dumps({'code': 'payment_approval_required'}), start + 1))
+    write_lines(tmp_path / 'timeline.jsonl', [{'kind': 'window', 'start': start, 'end': start + 60}])
+
+    result = score(tmp_path)
+
+    work, = result['works']
+    assert work['kind'] == 'owner_typed'
+    assert work['covering_root']
+    assert work['unresolved'] == ['payment_approval_required']
+    assert work['silent_block']
+    assert result['counts']['silent_blocks'] == 1
+
+
 def test_live_twin_simulates_limit_revise_cancel_and_market_close():
     record = SimpleNamespace(day='20261214', balance={'output1': [], 'output2': [{'dnca_tot_amt': '1000'}]},
                              price=lambda *args, **kwargs: '100', snapshot=lambda *args: None)
@@ -191,6 +216,34 @@ def test_live_twin_starts_from_latest_complete_balance_by_cutoff(tmp_path):
     assert ledger.state['positions']['000001']['hldg_qty'] == '3'
     with pytest.raises(MissingStartingBalance, match=r'no complete KIS balance.*2026-12-14T09:58:59\+09:00'):
         kis.load_record(capture, day, {}, tmp_path, cutoff=start - 61)
+
+
+def test_live_twin_orders_use_latest_observations_before_window(tmp_path):
+    day = '2026-12-14'
+    start = kst(day, '14:00')
+    capture = tmp_path / 'live.db'
+    early = {'ord_dt': '20261214', 'ord_tmd': '100000', 'odno': '1', 'ord_qty': '3', 'tot_ccld_qty': '0'}
+    late = {**early, 'ord_tmd': '150000', 'odno': '2'}
+
+    with sqlite3.connect(capture) as db:
+        db.executescript("""
+        CREATE TABLE tool_events (tool, created, detail);
+        CREATE TABLE work_read_results (id INTEGER PRIMARY KEY, tool, created, excerpt);
+        """)
+        db.executemany("INSERT INTO work_read_results(tool,created,excerpt) VALUES ('code_run',?,?)", [
+            (kst(day, '10:00'), json.dumps({'output1': [early]})),
+            (kst(day, '11:00'), json.dumps({'output1': [{**early, 'tot_ccld_qty': '1'}]})),
+            (start, json.dumps({'output1': [], 'output2': [{'dnca_tot_amt': '900'}]})),
+            (kst(day, '15:00'), json.dumps({'output1': [{**early, 'tot_ccld_qty': '3'}, late]})),
+        ])
+
+    record = kis.load_record(capture, day, {}, tmp_path, cutoff=start)
+    ledger = kis.Ledger(record, None)
+    route = next(route for route in kis.ENDPOINTS if route.path.endswith('/inquire-daily-ccld'))
+    for clock in ('14:00', '15:01'):
+        now = datetime.fromtimestamp(kst(day, clock), KST)
+        result = ledger.dispatch(route, {'INQR_STRT_DT': '20261214'}, {}, '', now)
+        assert [(row['odno'], row['tot_ccld_qty']) for row in result['output1']] == [('1', '1')]
 
 
 def test_live_twin_pauses_clock_for_nonfinal_jobs(tmp_path):
