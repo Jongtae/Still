@@ -16,10 +16,10 @@ This module is the thin glue around that judgment:
   existing one: the pending settings drafts (``SettingsOrchestrator.pending_or_renewable``),
   every open step-approval prompt, open memory
   proposals and preparation proposals (their sent Telegram messages, bound as
-  their buttons are).
+  their buttons are), and opening-value notices bound to this typed act.
 * ``read`` narrows the candidates to the item(s) shown on the message a reply
   or reaction names (a hard binding, in code), asks the one judgment, and
-  returns an answer only when it is a judged ``approve`` or ``decline`` of one
+  returns an answer only when it is a judged approval, decline or typed value for one
   item that is still open.  Unclear, unavailable, low-confidence, ``change``
   and ``unrelated`` settle nothing and the act is an ordinary turn.
 * ``settle`` runs the chosen item's existing path, unchanged in authority:
@@ -53,6 +53,7 @@ KIND_SETTINGS = 'settings-drafts'
 KIND_STEP = 'action-approval'
 KIND_BUDGET = 'budget-continue'
 KIND_MEMORY_PROPOSAL = 'memory-proposal'
+KIND_BASELINE = 'opening-value'
 KIND_PREPARATION = 'preparation-proposal'
 
 #: Items that stay open for many turns (days, or until answered); see ``OwnerActs._within_cost_bound``.
@@ -60,6 +61,7 @@ LONG_LIVED = frozenset({KIND_MEMORY_PROPOSAL, KIND_PREPARATION})
 
 #: What an answer does to an item of each kind, told to the judgment in generic words.
 ANSWERS = {
+    KIND_BASELINE: 'provide records an explicitly stated positive opening value for this notice',
     KIND_BUDGET: 'approve continues the same Work with its recorded progress and a fresh budget; decline leaves it stopped',
     KIND_SETTINGS: 'approve applies the settings change as shown; decline keeps the current setting',
     KIND_STEP: 'approve lets the waiting action run once, exactly as shown; decline stops it',
@@ -101,13 +103,14 @@ class OwnerActs:
             return None
         return surface, job.get('chat_id'), surface.owner_generation()
 
-    def open_items(self, job, before=None, target=None):
+    def open_items(self, job, before=None, target=None, act=None):
         """Every item still waiting for the owner in ``job``'s conversation and identity, newest first.
 
         ``before``: an act made at that time cannot answer an item shown at or after it.
         ``target``: only the item(s) shown on that message, chosen before the
         ``ITEM_LIMIT`` cost cap, so a reply or reaction on an older message
         still reaches what it names (#188).
+        ``act``: the typed message that can supply a value to a bound notice.
         """
         service = self.service
         now = time.time()
@@ -153,10 +156,14 @@ class OwnerActs:
             if not conversation_of[0].capabilities.action_approvals:
                 # #213: an exact action approval is never settled on this surface (approve at the Mac).
                 items = [item for item in items if item['kind'] != KIND_STEP]
+        if act is not None:
+            ledger = service.preparations_service.ledger_service
+            items.extend({**item, 'kind': KIND_BASELINE} for item in ledger.baseline_items(job, act, target))
         if before is not None:
             # Telegram dates an owner message in whole seconds, so an item shown later within that same
             # second is not treated as unseen; one shown in a later second is.
-            items = [item for item in items if item['shown_at'] and int(item['shown_at']) <= int(float(before))]
+            items = [item for item in items if item['shown_at'] and int(item['shown_at']) <= int(float(before))
+                     and (item['kind'] != KIND_BASELINE or float(before) < item['expires_at'])]
         if target is not None:
             items = [item for item in items if item['message_id'] == target]
         items.sort(key=lambda item: item['shown_at'] or 0, reverse=True)
@@ -274,7 +281,7 @@ class OwnerActs:
         part of an item settles nothing.
         """
         service = self.service
-        items = self.open_items(job, before=before, target=target)
+        items = self.open_items(job, before=before, target=target, act=None if reaction else act)
         if target is None and not reaction:
             items = self._within_cost_bound(job, items)
         if not items:
@@ -296,14 +303,21 @@ class OwnerActs:
         item = next((item for item in items if item['id'] == answer['item']), None)
         LOG.info('owner act judged work=%s items=%s answer=%s kind=%s', job.get('id'), len(items),
                          answer['answer'], item['kind'] if item else None)
-        if item is None or answer['answer'] not in ('approve', 'decline'):
+        if item is None:
+            return None
+        typed_value = item['kind'] == KIND_BASELINE
+        allowed = ('provide',) if typed_value else ('approve', 'decline')
+        if answer['answer'] not in allowed:
             return None
         parts = answer.get('parts') or []
         if parts:
             # #424: part of an item is not what was shown, so nothing executes (as a change).
             return None
-        return {'item': item, 'approve': answer['answer'] == 'approve', 'rest': '' if reaction else answer['rest'],
-                'parts': parts}
+        result = {'item': item, 'approve': answer['answer'] == 'approve', 'rest': '' if reaction else answer['rest'],
+                  'parts': parts}
+        if typed_value:
+            result['value'] = answer['value']
+        return result
 
     # -- settle --------------------------------------------------------------------
     def settle(self, answer, job, *, by='answer'):
@@ -317,7 +331,10 @@ class OwnerActs:
         item, approve, ref = answer['item'], answer['approve'], answer['item']['ref']
         kind = item['kind']
         result = {'text': '', 'note': None, 'source': None, 'focus': None}
-        if kind == KIND_SETTINGS:
+        if kind == KIND_BASELINE:
+            ledger = service.preparations_service.ledger_service
+            result['text'] = ledger.record_owner_baseline(job, ref, answer['value'])
+        elif kind == KIND_SETTINGS:
             notify_job = job if job.get('id') else (service.store.job(ref['work_id']) if ref['work_id'] else None)
             outcome = service.settings_orchestrator.settle_pending(
                 ref['owner'], ref['channel'], ref['rows'], approve,

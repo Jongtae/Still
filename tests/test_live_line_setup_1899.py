@@ -4,7 +4,10 @@ from decimal import Decimal
 import pytest
 
 from personal_agent import line_ledger as ll, owner_roots
+from personal_agent.decision import FixtureDecisionEngine, OUTCOME_DECIDED, StructuredDecision, fixture_confidence
 from personal_agent.messages import msg
+from personal_agent.owner_acts import KIND_BASELINE
+from owner_act_script import items_of
 from test_condition_check_orders_1194 import switch
 from test_condition_checks_972 import case  # noqa: F401
 from test_continuous_line_1218 import open_line, owner
@@ -23,15 +26,44 @@ def test_owner_value_answers_current_notice_and_opens_only_that_day(case):
     reference = f'{root}-{window:.0f}'
     assert msg('owner_roots.baseline_question', reference=reference) in cap_messages(case)[0]
 
-    words = f'Account value {reference} is 1250.50'
-    assert ledger.owner_baseline_reply({**job, 'message': words}) is None
+    acts = case.service.owner_acts
+    decision = {'answer': 'unrelated', 'value': ''}
+
+    def judge(context, _question, schema):
+        assert context.purpose == 'owner-act'
+        [item] = items_of(context)
+        assert item['kind'] == KIND_BASELINE
+        assert reference in item['text']
+        assert schema['properties']['value']['type'] == 'string'
+        return StructuredDecision(OUTCOME_DECIDED, {
+            'item': item['id'], 'rest': '', 'parts': [], **decision,
+        }, fixture_confidence())
+
+    engine = FixtureDecisionEngine(structured=judge)
+    case.service.use_decision_engine(engine)
+
+    words = f'For {reference}, the balance I see is 1250.50.'
+    assert acts.read({**job, 'message': words}, words, before=case.clock[0]) is None
     untrusted = case.store.enqueue(words, 'non-owner-web', owner_typed=True)
-    assert ledger.owner_baseline_reply(case.store.job(untrusted)) is None
-    assert gate(case, job, argument='buy 2') is None
+    assert acts.read(case.store.job(untrusted), words, before=case.clock[0]) is None
+    assert not engine.asked
 
     reply = owner(case, words, 'baseline')
-    assert ledger.owner_baseline_reply(reply) == msg('owner_roots.baseline_saved', value='1250.50')
-    assert ledger.owner_baseline_reply(reply) == msg('owner_roots.baseline_unavailable')
+    assert acts.read(reply, words, before=case.clock[0] - 1) is None
+    assert acts.read(reply, words.replace(reference, 'another account'), before=case.clock[0]) is None
+    assert acts.read(reply, words, before=case.clock[0]) is None
+    assert len(engine.asked) == 1
+    assert gate(case, job, argument='buy 2') is None
+
+    decision.update(answer='provide', value='1250')
+    partial = acts.read(reply, words, before=case.clock[0])
+    assert acts.settle(partial, reply)['text'] == msg('owner_roots.baseline_unavailable')
+    assert gate(case, job, argument='buy 2') is None
+
+    decision['value'] = '1250.50'
+    judged = acts.read(reply, words, before=case.clock[0])
+    assert acts.settle(judged, reply)['text'] == msg('owner_roots.baseline_saved', value='1250.50')
+    assert acts.settle(judged, reply)['text'] == msg('owner_roots.baseline_unavailable')
     with case.store.db() as db:
         root_row = owner_roots.get(db, root)
         losses, _ = case.service.payment_authority._cap_measurements(root_row, db)
@@ -41,7 +73,53 @@ def test_owner_value_answers_current_notice_and_opens_only_that_day(case):
 
     case.clock[0] = ll.cut_after(case.clock[0], ledger.cut(line)) + 1
     assert gate(case, job, argument='buy 4') is None
-    assert ledger.owner_baseline_reply(reply) == msg('owner_roots.baseline_unavailable')
+    assert acts.read(reply, words, before=case.clock[0]) is None
+    assert acts.settle(judged, reply)['text'] == msg('owner_roots.baseline_unavailable')
+
+
+def test_paired_owner_can_reply_to_the_sent_cap_notice(case):
+    from personal_agent import preparations as prep
+    from test_preparations import CHAT, GENERATION
+
+    case.store.put('telegram', {'enabled': True, 'user_id': CHAT, 'generation': GENERATION})
+    case.store.secret('telegram_token', 'fixture-token')
+    case.service.telegram_transport = lambda *_args, **_kwargs: {'ok': True, 'result': True}
+    line = open_line(case, 'Account')
+    root = delegate(case, line, day_loss_pct=2)
+    switch(case, True)
+    assert gate(case, run_of(case, still_row(case))) is None
+    ledger = case.service.preparations_service.ledger_service
+    window = ll.cut_at_or_before(case.clock[0], ledger.cut(line))
+    notice_id = f'cap:{root}:{owner_roots.LOSS_UNKNOWN}:day:{window:.0f}@telegram'
+    notice = case.store.notification_of(notice_id, prep.LOSS_CAP_NOTICE_KIND)
+    case.store.update_notification(notice['id'], 'sent', message_id=90)
+
+    words = 'The balance is 1250.50.'
+    case.service.ingest_update({'update_id': 1, 'message': {
+        'message_id': 91, 'from': {'id': CHAT}, 'chat': {'id': CHAT, 'type': 'private'},
+        'text': words, 'date': int(case.clock[0]), 'reply_to_message': {'message_id': 90},
+    }}, GENERATION)
+    reply = next(job for job in case.store.jobs() if job['message'] == words)
+    acts = case.service.owner_acts
+
+    def judge(context, _question, _schema):
+        [item] = items_of(context)
+        assert context.purpose == 'owner-act' and item['kind'] == KIND_BASELINE
+        assert context.facts['act_target'] == f"a reply to the message that showed {item['id']}"
+        return StructuredDecision(OUTCOME_DECIDED, {
+            'item': item['id'], 'answer': 'provide', 'value': '1250.50', 'rest': '', 'parts': [],
+        }, fixture_confidence())
+
+    engine = FixtureDecisionEngine(structured=judge)
+    case.service.use_decision_engine(engine)
+    assert acts.read(reply, words, target=89, before=case.clock[0]) is None
+    assert acts.read({**reply, 'channel': 'telegram:old'}, words, target=90, before=case.clock[0]) is None
+    assert not engine.asked
+
+    with case.store.db() as db:
+        db.execute("UPDATE jobs SET status='running' WHERE id=?", (reply['id'],))
+    case.service.work_executor._run_claimed(case.store.job(reply['id']))
+    assert case.store.job(reply['id'])['response'] == msg('owner_roots.baseline_saved', value='1250.50')
 
 
 def test_loss_unknown_holds_exact_order_until_owner_approves(case):
@@ -85,7 +163,6 @@ def test_observed_read_drafts_exact_values_and_one_tap_records_them(case, monkey
     from personal_agent import preparations as prep
     from personal_agent.api_requests import save_slot, slots
     from personal_agent.browser_jar import MemoryKey
-    from personal_agent.decision import FixtureDecisionEngine, OUTCOME_DECIDED, StructuredDecision, fixture_confidence
     from test_condition_check_orders_1194 import run_work
     from test_condition_checks_972 import HOST, SECRET, finish
     from test_line_ledger_1831 import ANSWER, Service
@@ -165,7 +242,6 @@ def test_line_actively_reads_its_reviewed_lookup_without_a_worker_response(case,
     from personal_agent import preparations as prep
     from personal_agent.api_requests import save_slot, slots
     from personal_agent.browser_jar import MemoryKey
-    from personal_agent.decision import FixtureDecisionEngine, OUTCOME_DECIDED, StructuredDecision, fixture_confidence
     from test_condition_checks_972 import HOST, SECRET
     from test_line_ledger_1831 import Service
 

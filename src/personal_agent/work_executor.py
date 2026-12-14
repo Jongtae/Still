@@ -588,16 +588,14 @@ class WorkExecutor:
         # reads this owner act against every item still waiting for the owner in this
         # conversation (settings drafts, approval prompts, the saved-memory
         # notice, memory and preparation proposals); a Telegram reply-to binds it to what that
-        # message showed.  Only a judged plain approve or decline of one named item settles,
+        # message showed. A judged approval, decline or typed value for one named item settles,
         # through that item's own path; anything else settles nothing, deletes nothing, and the
         # message runs as an ordinary turn.  Only a message the owner typed answers; a replayed,
         # command, photo or scheduled turn never does.
         if not replayed and not owner_command and not run.photo_file_ids and job.get('owner_typed')==1:
-            run.act_reply=service.preparations_service.ledger_service.owner_baseline_reply(job)
-            if run.act_reply is None:
-                surface=service.surface_of(job)
-                run.owner_act=service.owner_acts.read(job,owner_prompt,target=surface.reply_to(job['id']) if surface else None,
-                                                   before=job.get('source_at') or job.get('created'))
+            surface=service.surface_of(job)
+            run.owner_act=service.owner_acts.read(job,owner_prompt,target=surface.reply_to(job['id']) if surface else None,
+                                               before=job.get('source_at') or job.get('created'))
         if run.owner_act:
             service._settle_owner_act(run)
         # #969 (PERF-START-01): the routing judgment (`classify_intent`, which may

@@ -630,9 +630,9 @@ class PaymentAuthority:
                 text += '\n' + setup
             if trip['window'] != 'day:unknown' and any(root.get(f'day_{key}') is not None
                                                        for key in ('loss_limit', 'loss_pct')):
-                losses, _window = self._cap_measurements(root, db)
-                if not losses:
-                    text += '\n' + msg('owner_roots.baseline_question', reference=f"{root['id']}-{_window:.0f}")
+                losses, window = self._cap_measurements(root, db)
+                if losses == {} and window is not None and trip['window'] == f'day:{window:.0f}':
+                    text += '\n' + msg('owner_roots.baseline_question', reference=f"{root['id']}-{window:.0f}")
         else:
             from .line_ledger import amount
             window=owner_roots.CAP_WINDOWS[trip['code']]

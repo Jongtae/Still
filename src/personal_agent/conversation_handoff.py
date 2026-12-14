@@ -864,17 +864,25 @@ class ConversationJudgments:
         context = self._context('owner-act', {'owner_message': act, 'act_target': target or 'none',
                                               'open_items': listed},
                                 work_id=work_id, uncut=('owner_message', 'open_items'))
+        from .owner_acts import KIND_BASELINE
+        accepts_value = any(item['kind'] == KIND_BASELINE for item in items)
+        answers = (*OWNER_ACT_ANSWERS, 'provide') if accepts_value else OWNER_ACT_ANSWERS
         schema = {'type': 'object', 'additionalProperties': False,
                   'properties': {'item': {'type': 'string', 'enum': [*ids, OWNER_ACT_NONE]},
-                                 'answer': {'type': 'string', 'enum': list(OWNER_ACT_ANSWERS)},
+                                 'answer': {'type': 'string', 'enum': list(answers)},
                                  'rest': {'type': 'string'},
                                  'parts': {'type': 'array', 'items': {'type': 'integer'}}},
                   'required': ['item', 'answer', 'rest', 'parts']}
 
+        if accepts_value:
+            schema['properties']['value'] = {'type': 'string'}
+            schema['required'].append('value')
+
         def shape(data):
             # #424: ``parts`` (which numbered entries of the item the act answers) may be absent: the whole item.
             parts = data.get('parts', [])
-            return (data.get('item') in (*ids, OWNER_ACT_NONE) and data.get('answer') in OWNER_ACT_ANSWERS
+            return (data.get('item') in (*ids, OWNER_ACT_NONE) and data.get('answer') in answers
+                    and (data['answer'] != 'provide' or isinstance(data.get('value'), str) and data['value'])
                     and isinstance(data.get('rest'), str) and isinstance(parts, list)
                     and all(isinstance(part, int) and not isinstance(part, bool) for part in parts))
         method = getattr(self.engine, 'structured', None)
@@ -883,10 +891,13 @@ class ConversationJudgments:
         data = self.policy.structured(decision)
         if data is None or not shape(data):
             return None
-        if data['answer'] in ('approve', 'decline') and not self.policy.confident_binary(decision):
+        if data['answer'] in ('approve', 'decline', 'provide') and not self.policy.confident_binary(decision):
             return None
-        return {'item': data['item'], 'answer': data['answer'], 'rest': data['rest'].strip(),
-                'parts': sorted({part for part in data.get('parts') or () if part > 0})}
+        result = {'item': data['item'], 'answer': data['answer'], 'rest': data['rest'].strip(),
+                  'parts': sorted({part for part in data.get('parts') or () if part > 0})}
+        if data['answer'] == 'provide':
+            result['value'] = data['value']
+        return result
 
     def connector_effect(self, tool_name, argument_names, owner_request, work_id=None, *, target=None, form_method=''):
         """Classify an unknown operation from minimized metadata, never argument values.

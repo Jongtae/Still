@@ -2587,6 +2587,14 @@ class ApiRequests:
                 'partial': record['completeness'] == 'partial', 'inconsistent': record['completeness'] == 'inconsistent'}
 
 
+def reviewed_balance_sample(store, work_id, eligible_slots):
+    """Read one unambiguous owner-reviewed recipe using the pinned account transport."""
+    lookups = [slot for slot in eligible_slots if slot.get('balance_lookup')]
+    if len(lookups) == 1:
+        return ApiRequests(store, work_id).code_balance_lookup(lookups[0])
+    return None
+
+
 def _min_redacted_chars():
     from .current_context import MIN_REDACTED_CHARS
     return MIN_REDACTED_CHARS

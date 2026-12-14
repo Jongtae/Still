@@ -168,6 +168,16 @@ def current(service, draft, session=None):
     return row
 
 
+def propose_observed_ledger_read(service, job, name, read, observation):
+    """Offer a map backed by a host sample through the existing owner-reviewed connection draft."""
+    draft = service.settings_orchestrator.propose(
+        service.settings_owner(job), job['channel'], 'api_connections', 'connect',
+        json.dumps({'name': name, 'ledger_reads': [read]}), work_id=job['id'],
+        _ledger_observation=observation)
+    service.queue_settings_confirmation(job)
+    return draft
+
+
 def expand_ledger_update(store, text):
     """Expand a map-only edit against one prior connection revision, without accepting credentials."""
     if not isinstance(text, str) or len(text) > 4000:

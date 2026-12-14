@@ -18,7 +18,7 @@ import json
 import logging
 import re
 
-from . import api_requests
+from . import api_input, api_requests
 from . import entrusted_lines as el
 from . import line_ledger as ll
 from . import owner_roots
@@ -29,9 +29,6 @@ from .quickstart_store import HOST_LEDGER_RESULT_CHARS, owner_words_work
 
 
 LOG = logging.getLogger(__name__)
-
-_OWNER_VALUE = re.compile(r"account value ([0-9a-f]{16})-([0-9]{1,12}) is ([0-9]{1,18}(?:\.[0-9]{1,8})?)", re.IGNORECASE)
-
 
 class LedgerService:
     def __init__(self, preparations_service):
@@ -158,14 +155,10 @@ class LedgerService:
         value = api_requests.decimal_of(figures.get(ll.VALUE))
         if value is None or value <= 0 or any(number is None for number in figures.values()):
             return None
-        draft = settings.propose(
-            service.settings_owner(job), job['channel'], 'api_connections', 'connect',
-            json.dumps({'name': sample['slot'], 'ledger_reads': [read]}), work_id=job['id'],
-            _ledger_observation={'line': line, 'row': row['id'], 'root': root['id'],
-                                 'connection': sample['connection'], 'figures': figures,
-                                 'snapshot': api_requests.content_digest(row['excerpt'])})
-        service.queue_settings_confirmation(job)
-        return draft
+        return api_input.propose_observed_ledger_read(
+            service, job, sample['slot'], read,
+            {'line': line, 'row': row['id'], 'root': root['id'], 'connection': sample['connection'],
+             'figures': figures, 'snapshot': api_requests.content_digest(row['excerpt'])})
 
     def prepare_setup(self, job, line):
         """Use today's observations first, or try a single owner-reviewed balance lookup."""
@@ -183,11 +176,9 @@ class LedgerService:
                               and fingerprint(sample['slot'], slots[sample['slot']]) == sample['connection'] for row in rows)
         if have_sample:
             return self.offer_setup(job, line)
-        lookups = [slots[name] for name in sorted(names) if slots[name].get('balance_lookup')]
-        if len(lookups) == 1:
-            sample = api_requests.ApiRequests(service.store, job['id']).code_balance_lookup(lookups[0])
-            if sample and self.keep_observation(job, line, sample):
-                return self.offer_setup(job, line)
+        sample = api_requests.reviewed_balance_sample(service.store, job['id'], (slots[name] for name in names))
+        if sample and self.keep_observation(job, line, sample):
+            return self.offer_setup(job, line)
         return None
 
     def observation_work_stopped(self, draft, job):
@@ -217,28 +208,86 @@ class LedgerService:
         ledger.record(line, candidate['name'], read, sample['data'], sample, work_id=row['job_id'],
                       read_at=row['created'], db=db)
 
-    def owner_baseline_reply(self, job):
-        """Accept the amount in the authenticated message that answers this day's cap notice."""
+    def _baseline_owner(self, job):
         service = self.service
-        match = _OWNER_VALUE.fullmatch((job.get('message') or '').strip())
-        if not match or not owner_words_work(job) or not service.owner_typed_work(job):
+        return (owner_words_work(job) and service.owner_typed_work(job)
+                and not service.store.work_request_forgotten(job['id'])
+                and (job['channel'] == prep.CHANNEL_WEB or service.surface_of(job) is not None))
+
+    @staticmethod
+    def _baseline_notice(db, root_id, window):
+        reference = f'{root_id}-{window:.0f}'
+        notice = f'cap:{root_id}:{owner_roots.LOSS_UNKNOWN}:day:{window:.0f}'
+        # The host includes this opaque reference only when the notice asks for an opening value.
+        row = db.execute("SELECT content, created FROM messages WHERE job_id=? AND channel=? "
+                         "AND role='assistant' AND instr(content, ?) > 0",
+                         (notice, prep.CHANNEL_WEB, reference)).fetchone()
+        return notice, reference, row
+
+    def baseline_items(self, job, act, target):
+        """Open amount prompts bound to a current notice by reply-to or its displayed reference."""
+        from .payment_authority import cap_notice_id
+
+        service = self.service
+        if not self._baseline_owner(job):
+            return []
+        surface = service.surface_of(job) if target is not None else None
+        sent = {}
+        if surface is not None:
+            sent = {cap_notice_id(note): note for note in service.store.telegram.sent_of_kinds(
+                job['chat_id'], (prep.LOSS_CAP_NOTICE_KIND,), message_id=target, surface=surface.name)
+                if note['generation'] == surface.owner_generation()}
+        if target is not None and not sent:
+            return []
+        now = service.preparations.clock()
+        items = []
+        with service.store.db() as db:
+            for root in owner_roots.capped_delegations(db, now):
+                line = root['line_id']
+                cut = self.cut(line)
+                window = ll.cut_at_or_before(now, cut)
+                notice, reference, row = self._baseline_notice(db, root['id'], window)
+                note = sent.get(notice)
+                if not row or (target is not None and not note) or (target is None and reference not in act):
+                    continue
+                losses, measured_window = self.losses_in(line, db, root_id=root['id'])
+                if losses or measured_window != window or prep.line_refusal(db, line):
+                    continue
+                # Retain the account heading and question within the judgment's excerpt.
+                lines = row['content'].splitlines()
+                items.append({
+                    'shown_text': f'{lines[0]}\n{lines[-1]}',
+                    'message_id': target,
+                    'shown_at': (note['sent_at'] or note['created']) if note else row['created'],
+                    'expires_at': ll.cut_after(now, cut), 'ref': {'root': root['id'], 'line': line, 'window': window},
+                })
+        return items
+
+    def record_owner_baseline(self, job, ref, supplied):
+        """Record the judged amount once, for the same active delegation and settlement day."""
+        service = self.service
+        if not self._baseline_owner(job):
             return None
-        surface = service.surface_claiming(job)
-        if job['channel'] != prep.CHANNEL_WEB and (surface is None or not surface.owns(job)):
-            return None
-        root_id, value = match[1].lower(), Decimal(match[3])
+        # Validate the structured field and corroborate the exact number in the owner's message.
+        # Only decimal syntax is checked here. The owner-act judgment interprets the reply.
+        if (not isinstance(supplied, str) or len(supplied) > 27
+                or not re.fullmatch(r'[0-9]{1,18}(?:\.[0-9]{1,8})?', supplied)
+                or not re.search(r'(?<![A-Za-z0-9.,+−-])' + re.escape(supplied) + r'(?![A-Za-z0-9]|[.,][0-9])', job['message'])):
+            return msg('owner_roots.baseline_unavailable')
+        value = Decimal(supplied)
         if value <= 0:
             return msg('owner_roots.baseline_unavailable')
         self.ledger  # Ensure the ledger tables before taking the dispatch write lock.
         with service.store.db() as db:
             db.execute('BEGIN IMMEDIATE')
             now = service.preparations.clock()
+            root_id, line = ref['root'], ref['line']
             root = next((r for r in owner_roots.capped_delegations(db, now) if r['id'] == root_id), None)
-            if not root or prep.line_refusal(db, root['line_id']):
+            if not root or root['line_id'] != line or prep.line_refusal(db, line):
                 return msg('owner_roots.baseline_unavailable')
-            losses, window = self.losses_in(root['line_id'], db, root_id=root_id)
-            notice = f'cap:{root_id}:{owner_roots.LOSS_UNKNOWN}:day:{window:.0f}'
-            if int(match[2]) != window or losses or not db.execute('SELECT 1 FROM messages WHERE job_id=?', (notice,)).fetchone():
+            losses, window = self.losses_in(line, db, root_id=root_id)
+            if (window != ref['window'] or losses or not self._baseline_notice(db, root_id, window)[2]
+                    or db.execute('SELECT 1 FROM line_ledger_owner_baselines WHERE work_id=?', (job['id'],)).fetchone()):
                 return msg('owner_roots.baseline_unavailable')
             db.execute('INSERT INTO line_ledger_owner_baselines VALUES (?,?,?,?)',
                        (root_id, window, job['id'], str(value)))
