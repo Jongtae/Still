@@ -180,3 +180,42 @@ def refusal_fields(error, classified_code):
     if classified_code == 'effect_unknown' or code not in REGISTRY:
         code = classified_code
     return {'problem': problem(code)} if code in REGISTRY else {}
+
+
+def _record_code(record):
+    problem_type = record.get('type') if isinstance(record, dict) else None
+    if isinstance(problem_type, str) and problem_type.startswith('urn:still:refusal:'):
+        return problem_type.removeprefix('urn:still:refusal:')
+    return None
+
+
+def pending_problems(steps, *, stopped_codes=(), include_reads=True, lang='ko'):
+    """Project unresolved refusals from the paired tool trail into owner records."""
+    from .agent_runtime import (CODE_ACTIONS, FAILED_CALL_STATES, RECOVERED, effect_free_call,
+                                recorded_evidence, refused_rows, step_recovery)
+
+    codes = dict.fromkeys(stopped_codes)
+    recovered = step_recovery(steps)
+    sent_later = set()
+    for index in range(len(steps) - 1, -1, -1):
+        _tool, action, state, detail, _reason = steps[index]
+        if action in CODE_ACTIONS:
+            for row in refused_rows(detail):
+                if not row.get('input_digest') or row['input_digest'] not in sent_later:
+                    codes.setdefault(_record_code(row.get('problem')) or 'code_run_failed', None)
+            if state == 'succeeded':
+                sent_later.update(recorded_evidence(detail).get('effect_digests') or ())
+        if state not in FAILED_CALL_STATES or recovered.get(index) == RECOVERED:
+            continue
+        if not include_reads and effect_free_call(action, detail, 'failed'):
+            continue
+        code = _record_code(detail.get('problem')) or detail.get('code')
+        if isinstance(code, str) and code:
+            codes.setdefault(code, None)
+    return [problem(code, lang=lang) for code in codes]
+
+
+def with_refusal_notices(response, records):
+    """Use the Work reply's existing durable transcript and delivery path."""
+    lines = dict.fromkeys(resolution_message(record) for record in records)
+    return '\n\n'.join(part for part in (response, *(line for line in lines if line not in response)) if part)

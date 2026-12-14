@@ -16,11 +16,12 @@ import traceback
 from urllib.parse import urlsplit
 from contextlib import ExitStack
 from .messages import msg
+from .refusal_resolutions import pending_problems, with_refusal_notices
 from .telegram_locale import owner_language
 from .work_execution import PROCEED, REDELEGATED, WorkRun
 from .agent_runtime import Capabilities, ToolError, cut_to_fit, loop_definitions, run_agent, STEER_EVENT, steer_note, evidence_summary, turn_context, render_turn_prompt, attachment_facts, context_sections, ENGINE_UNMEDIATED, base_label, LedgerSuperseded, WorkLedger, NOTES_SUMMARY_COMMANDS
 from .agent_runtime import effect_continuation_scope, recorded_effects_response, revisable_record_note, MEMORY_OWNER, SAVED_RESULTS_ROOT
-from .agent_runtime import read_result_label, unique_read_results, utf8_prefix
+from .agent_runtime import BUDGET_CODES, read_result_label, unique_read_results, utf8_prefix
 from .current_context import redact_known_secrets
 from .providers import DELIVERY_NOT_SENT, DELIVERY_RECEIVED, NOT_REPORTED, ProviderError, delivery_of
 from .cloud_engines import BUDGET_EXCEEDED as CLOUD_BUDGET_EXCEEDED, NOT_CONFIGURED as CLOUD_NOT_CONFIGURED, CloudLaunchError
@@ -350,14 +351,23 @@ class WorkExecutor:
             outcome='unknown' if service._work_has_unknown_effect(job['id']) else 'failed'
             reason=msg('projection.i_couldn_t_complete_this_request')
             host_cause=run.host_cause
+            run.outcome=outcome
+            try:
+                refusal_notices=self._refusal_notices(run,'')
+            except Exception:
+                refusal_notices=''
             with service.store.db() as db:
                 db.execute('BEGIN IMMEDIATE')
                 if not self._read_checkpoint_can_settle(run, db=db):return
+                owner_cause='\n\n'.join(part for part in (host_cause or reason,refusal_notices) if part)
                 changed=db.execute("UPDATE jobs SET status=?,error=?,delivery=?,owner_cause=COALESCE(?,owner_cause) WHERE id=? AND status='running'",
-                                   (outcome,host_cause or reason,service.reply_delivery(job),host_cause,job['id'])).rowcount
+                                   (outcome,host_cause or reason,service.reply_delivery(job),
+                                    owner_cause if host_cause or refusal_notices else None,job['id'])).rowcount
                 if changed:
                     transcript=run.reply_notice+(msg('compose.i_couldn_t_complete_this_request', reason=run.response or reason)
                                                  if outcome=='unknown' or host_cause else reason)
+                    if refusal_notices:
+                        transcript='\n\n'.join(part for part in (transcript,refusal_notices) if part)
                     if prep.preparation_of(job.get('request_key')):
                         transcript=service.scrub_work_text(job['id'],transcript)
                     db.execute('INSERT INTO messages(role,content,channel,created,workspace_id,job_id,delivery_projection) VALUES (?,?,?,?,?,?,?)',
@@ -2352,6 +2362,18 @@ class WorkExecutor:
               else msg('work_executor.usage_cooldown_other_ai',main=name(main),worker=name(attempt.worker)))
         return line+'\n\n'
 
+    def _refusal_notices(self, run, response):
+        service, job = self.service, run.job
+        with service.store.db() as db:
+            stopped = service._attempt_stop_codes(db.execute(
+                "SELECT status,detail FROM tool_events WHERE job_id=? AND id>? AND tool='model' AND status='stopped' ORDER BY id",
+                (job['id'],run.attempt_start or 0))) or ()
+        records = pending_problems(service.work_steps(job['id']),
+                                   stopped_codes=(code for code in stopped if isinstance(code,str) and code in BUDGET_CODES),
+                                   include_reads=run.outcome in ('failed', 'partial', 'unknown'),
+                                   lang=owner_language(service.store,job['id']))
+        return with_refusal_notices(response or '', records)
+
     def _finish_work_fenced(self, run):
         """Phase 7: the answer, its disclosures and the Work row, written once."""
         if not self._read_checkpoint_can_settle(run):return False
@@ -2372,6 +2394,15 @@ class WorkExecutor:
         run.response=service._with_disclosures(job['id'],run.response)
         # #782: a Work the payment mode allowed requests in closes with one line from its receipts.
         run.response=service._with_payment_autonomy_closing(job['id'],run.response)
+        if run.outcome!='unknown':
+            projected=self._refusal_notices(run,run.response)
+            if projected!=run.response:silent=False
+            run.response=projected
+        else:
+            run.unknown_statement=self._refusal_notices(run,run.unknown_statement)
+            # The unknown statement is also the remote reply for this outcome.
+            if run.unknown_statement and run.unknown_statement not in run.response:
+                run.response='\n\n'.join(part for part in (run.response,run.unknown_statement) if part)
         # #1486: a Work judged to have reached its outcome saves the function libraries it proposed.
         run.response=service._settle_procedures(job['id'],run.response,ws.request_met(run.outcome,goal) and goal=='reached')
         with service.store.db() as db:
@@ -2523,6 +2554,7 @@ class WorkExecutor:
             # #659: see the success path; nothing unscrubbed is persisted.
             run.response,transcript=service.scrub_work_text(job['id'],run.response),service.scrub_work_text(job['id'],transcript)
             report=service.scrub_work_text(job['id'],report) if report else report
+        refusal_notices=self._refusal_notices(run,'')
         # Tool reads of a failed run are also read back from its
         # durable tool events; this records what was declared so far
         # plus the run-time labels of a worker that had started. The writer scope
@@ -2535,6 +2567,9 @@ class WorkExecutor:
             if run.outcome=='failed' and service._work_has_unknown_effect(job['id']):
                 run.outcome,report='unknown',None
                 transcript=run.reply_notice+msg('compose.i_couldn_t_complete_this_request', reason=run.response)
+            if refusal_notices:
+                transcript='\n\n'.join(part for part in (transcript,refusal_notices) if part)
+                report='\n\n'.join(part for part in (report or run.response,refusal_notices) if part)
             goal_outcome,effect_state=service.run_goal_outcome(run),service.work_effect_state(job['id'],run.claimed_at)
             changed=db.execute("UPDATE jobs SET status=?,error=?,delivery=?,owner_cause=COALESCE(?,owner_cause),goal_outcome=?,effect_state=? WHERE id=? AND status='running'",
                                (run.outcome,run.response,service.reply_delivery(job),report,goal_outcome,effect_state,job['id'])).rowcount

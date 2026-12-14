@@ -113,3 +113,63 @@ def test_every_refusal_names_a_catalog_action_in_each_language():
             assert record['title'] and record['detail']
             assert record['resolution']['kind'] == entry.kind.value
             assert record['resolution']['action']
+
+
+def test_owner_notice_or_observed_recovery_for_each_registered_code():
+    from personal_agent.agent_runtime import trail_steps
+    from personal_agent.refusal_resolutions import pending_problems, problem, resolution_message, with_refusal_notices
+
+    for code in REGISTRY:
+        rows = [('api_request', 'failed', {'code': code, 'effect': 'none', 'ran': False})]
+        records = pending_problems(trail_steps(rows), lang='en')
+        assert [record['type'] for record in records] == [f'urn:still:refusal:{code}']
+        assert resolution_message(problem(code, lang='en')) in with_refusal_notices('', records)
+
+
+def test_successful_reread_is_the_automatic_resolution_record():
+    from personal_agent.agent_runtime import RECOVERED, step_recovery, trail_steps
+    from personal_agent.refusal_resolutions import pending_problems
+
+    read = {'host_action': 'api_request', 'declared_effect': 'read', 'arguments': {'path': '/state'}}
+    rows = [('api_request', 'failed', {**read, 'code': 'transient_failure', 'effect': 'none'})]
+    assert len(pending_problems(trail_steps(rows))) == 1
+    rows.append(('api_request', 'succeeded', {**read, 'evidence': {'status': 200}}))
+    steps = trail_steps(rows)
+    assert step_recovery(steps) == {0: RECOVERED}
+    assert pending_problems(steps) == []
+
+
+def test_refused_write_is_visible_in_the_committed_owner_reply(tmp_path):
+    import json
+    import time
+
+    from personal_agent.agent_runtime import ToolError, _error_observation
+    from personal_agent.mcp_bridge import tool_error_result
+    from personal_agent.quickstart_service import AgentService
+    from personal_agent.quickstart_store import QuickStore
+    from personal_agent.refusal_resolutions import mark_refusal
+    from personal_agent.work_execution import WorkRun
+
+    store = QuickStore(tmp_path)
+    service = AgentService(store)
+    for route in ('direct', 'bridge'):
+        work_id = store.enqueue('Make the change.', route, owner_typed=True)
+        job = service._claim_queued_work()
+        assert job['id'] == work_id
+        error = mark_refusal(ToolError('The cap holds.', 'payment_autonomy_changed', ran=False), 'loss_cap_day')
+        detail = (_error_observation(error, True, 'api_request') if route == 'direct'
+                  else tool_error_result(error, 'api_request')[1])
+        with store.db() as db:
+            db.execute('INSERT INTO tool_events(job_id,tool,status,detail,created) VALUES (?,?,?,?,?)',
+                       (work_id, 'api_request', 'failed', json.dumps(detail), time.time()))
+        run = WorkRun(job, time.time())
+        run.response = 'I checked the account.'
+        run.outcome = 'partial'
+        assert service.work_executor._finish_work(run) is not False
+        stored = store.job(work_id)['response']
+        assert stored.startswith(run.response.split('\n\n')[0])
+        assert detail['problem']['type'] == 'urn:still:refusal:loss_cap_day'
+        assert detail['problem']['resolution']['action'] in stored
+        with store.db() as db:
+            reply, = db.execute('SELECT content FROM messages WHERE job_id=? AND role=?', (work_id, 'assistant'))
+        assert reply['content'] == stored
