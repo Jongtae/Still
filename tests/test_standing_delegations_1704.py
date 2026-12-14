@@ -396,9 +396,11 @@ def _http(base, session, method, body=None, *, tunneled=False):
 
 
 def test_only_a_local_settings_request_sets_or_widens_a_delegation(local_server):
-    import time
     service, base, session = local_server
-    end = time.time() + 3600
+    # Submit a sub-microsecond timestamp and assert the exact preview precision the root keeps.
+    end = 1797209058.7681763
+    service.preparations.clock = lambda: end - 3600
+    expected_end = 1797209058.768176
     # Through a tunnel: neither set, narrow, revoke nor even read.
     assert _http(base, session, 'POST', {'effects': ['api_request'], 'ends_at': end}, tunneled=True)[0] == 400
     assert _http(base, session, 'GET', tunneled=True)[0] == 400
@@ -407,10 +409,11 @@ def test_only_a_local_settings_request_sets_or_widens_a_delegation(local_server)
     status, body = _http(base, session, 'POST', {'effects': ['api_request'], 'amount_limit': 10, 'ends_at': end})
     assert status == 200, body
     root = body['delegations'][0]['id']
+    assert body['delegations'][0]['ends_at'] == expected_end
     assert _http(base, session, 'POST', {'narrow': root, 'amount_limit': 1000}, tunneled=False)[0] == 400
     assert _http(base, session, 'POST', {'narrow': root, 'ends_at': end - 60}, tunneled=True)[0] == 400
     assert service.standing_delegations()['delegations'][0]['amount_limit'] == 10
-    assert service.standing_delegations()['delegations'][0]['ends_at'] == end
+    assert service.standing_delegations()['delegations'][0]['ends_at'] == expected_end
     # Without a local session the endpoint refuses too.
     assert _http(base, 'not-a-session', 'POST', {'effects': ['code_run'], 'ends_at': end})[0] in (401, 403)
     assert len(service.standing_delegations()['delegations']) == 1

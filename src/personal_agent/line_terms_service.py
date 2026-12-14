@@ -15,6 +15,8 @@ Who may do what:
 Code reads terms only to schedule reviews (the line's periodic account follows the review cadence) and to report
 the lifecycle.  Nothing here touches Grants, approvals, owner roots, payment autonomy or a row's acceptance.
 """
+import json
+
 from . import entrusted_lines as el
 from . import line_terms as lt
 from . import preparations as prep
@@ -25,6 +27,7 @@ from .quickstart_service import LOG
 from .quickstart_store import owner_words_work
 
 ACTIONS = ('draft_terms', 'confirm_terms', 'continue_terms')
+REPLY_OFFER_EVENT = 'line_terms_reply_offer'
 #: Refusal codes of the terms format, each about one argument.
 FIELD_OF = {'terms_invalid_target': 'target', 'terms_invalid_loss': 'largest_loss', 'terms_invalid_horizon': 'horizon',
             'terms_invalid_review': 'review_every_days', 'terms_invalid_constraints': 'constraints',
@@ -116,7 +119,30 @@ class TermsService:
         service.queue_notification(job, kind, fingerprint=fingerprint)
         if service.store.notification_of(job['id'], kind):
             return ''
-        return self.notice_text({'kind': kind, 'fingerprint': fingerprint, 'job_id': job['id']}) or ''
+        preview = self.notice_text({'fingerprint': fingerprint})
+        if preview and self.local_reply(job):
+            with service.store.db() as db:
+                service.store.require_read_checkpoint_writer(db)
+                db.execute('INSERT INTO tool_events(job_id,tool,status,detail,created) VALUES (?,?,?,?,?)',
+                           (job['id'], REPLY_OFFER_EVENT, 'queued', json.dumps({'fingerprint': fingerprint}),
+                            terms['saved']))
+        return preview or ''
+
+    def local_reply(self, job):
+        return not job.get('chat_id') and self.service.surface_claiming(job) is None
+
+    def publish_reply_offers(self, job, response, published_at, db):
+        """Bind offers to the final local reply that makes their exact previews available."""
+        offers = db.execute("SELECT id,detail FROM tool_events WHERE job_id=? AND tool=? AND status='queued' ORDER BY id",
+                            (job['id'], REPLY_OFFER_EVENT)).fetchall()
+        for offer in offers:
+            preview = self.notice_text(json.loads(offer['detail']), db=db)
+            if preview is None:
+                continue
+            if preview not in response:
+                response = '\n\n'.join((response, preview)) if response else preview
+            db.execute("UPDATE tool_events SET status='succeeded',created=? WHERE id=?", (published_at, offer['id']))
+        return response
 
     def judged(self, job, brief, change):
         service = self.service
@@ -151,20 +177,34 @@ class TermsService:
 
     def offer_precedes_message(self, job, terms):
         service = self.service
-        kind = f"{el.NOTICE_TERMS}{terms['line_id']}:{terms['version']}"
-        notice = service.store.notification_of(terms['written_in'], kind)
+        fingerprint = f"{terms['line_id']}:{terms['version']}:{terms['digest']}"
         surface = service.surface_of(job)
-        if not (notice and notice['state'] == 'sent' and notice.get('sent_at') and surface
-                and notice['surface'] == surface.name and notice['chat_id'] == job.get('chat_id')
-                and notice['generation'] == surface.owner_generation()
-                and notice['fingerprint'] == f"{terms['line_id']}:{terms['version']}:{terms['digest']}"):
-            return False
         spoke = job.get('source_at')
-        if spoke is None and surface.name == 'terminal':
-            spoke = job['created']
+        if surface is not None:
+            kind = f"{el.NOTICE_TERMS}{terms['line_id']}:{terms['version']}"
+            notice = service.store.notification_of(terms['written_in'], kind)
+            if not (notice and notice['state'] == 'sent' and notice.get('sent_at')
+                    and notice['surface'] == surface.name and notice['chat_id'] == job.get('chat_id')
+                    and notice['generation'] == surface.owner_generation() and notice['fingerprint'] == fingerprint):
+                return False
+            delivered = notice['sent_at']
+            if spoke is None and surface.name == 'terminal':
+                spoke = job['created']
+        elif self.local_reply(job):
+            with service.store.db() as db:
+                offer = db.execute(
+                    "SELECT MIN(e.created) AS delivered FROM tool_events e JOIN jobs j ON j.id=e.job_id "
+                    "WHERE e.job_id=? AND e.tool=? AND e.status='succeeded' AND j.channel=? "
+                    "AND json_extract(e.detail,'$.fingerprint')=?",
+                    (terms['written_in'], REPLY_OFFER_EVENT, job['channel'], fingerprint)).fetchone()
+            delivered = offer['delivered']
+            if spoke is None:
+                spoke = job['created']
+        else:
+            return False
         # A remote clock can be ahead of the host. Ingestion is an upper bound
         # on when the owner could have written a message already queued here.
-        return spoke is not None and notice['sent_at'] < min(spoke, job['created'])
+        return delivered is not None and spoke is not None and delivered < min(spoke, job['created'])
 
     def continue_by_words(self, job, brief):
         line_id = brief['line_id']
@@ -232,19 +272,22 @@ class TermsService:
             return None
         return terms
 
-    def notice_text(self, notification):
+    def notice_text(self, notification, db=None):
         """The confirmation notice's text while its version is still the latest, unconfirmed one; else None."""
         service = self.service
         parts = str(notification.get('fingerprint') or '').split(':')
         if len(parts) != 3 or not parts[1].isdecimal():
             return None
+        if db is None:
+            with service.store.db() as conn:
+                return self.notice_text(notification, db=conn)
         line_id, version, terms_digest = parts
-        brief = service.lines.readable(line_id)
+        brief = service.lines.readable(line_id, db)
         if brief is None or brief['state'] != el.STATE_ACTIVE:
             return None
-        with service.store.db() as db:
-            latest = self.terms.latest(line_id, db)
-            running = self.terms.confirmed(line_id, db)
+        terms = self.terms
+        latest = terms.latest(line_id, db)
+        running = terms.confirmed(line_id, db)
         if (latest is None or latest['version'] != int(version) or latest['digest'] != terms_digest
                 or running and running['version'] == latest['version']):
             return None

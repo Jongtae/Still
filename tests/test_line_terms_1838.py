@@ -106,6 +106,39 @@ class ConfirmationTests(_TermsCase):
         self.assertIn(TERMS['summary'], engine.seen[-1])
         self.assertEqual(self.status(line)['running']['confirmed_by'], lt.BY_WORDS)
 
+    def test_a_local_reply_offer_allows_only_later_owner_words(self):
+        brief, _ = self.open_line()
+        line = brief['line_id']
+        kind = f'{el.NOTICE_TERMS}{line}:1'
+        words = 'Confirm version 1 exactly as shown.'
+        confirm = {'content': None, 'tool_calls': [call('confirm', 'entrusted_line',
+                   action='confirm_terms', line=line, terms_version='1')]}
+        self.use_judge(True)
+
+        def reply(body):
+            [drafted] = tool_results(body, 'entrusted_line')
+            self.assertIn(TERMS['summary'], drafted['next_step'])
+            self.store.enqueue(words, 'early-confirmation', owner_typed=True, owner_words=True)
+            return {'content': 'I drafted version 1 for your review.'}
+
+        self.script = [{'content': None, 'tool_calls': [call('draft', 'entrusted_line',
+                        action='draft_terms', line=line, **TERMS)]}, reply]
+        offer = self.store.enqueue('Draft the terms.', 'draft-reply', owner_typed=True, owner_words=True)
+        self.assertTrue(self.service.run_one())
+        self.assertIsNone(self.store.notification_of(offer, kind))
+
+        self.script = [confirm, {'content': 'I read the request.'}]
+        self.assertTrue(self.service.run_one())
+        self.assertEqual(self.judge.seen, [])
+        self.assertIsNone(self.status(line)['running'])
+
+        self.script = [confirm, {'content': 'I read the request.'}]
+        self.store.enqueue(words, 'later-confirmation', owner_typed=True, owner_words=True)
+        self.assertTrue(self.service.run_one())
+        self.assertEqual(self.status(line)['state'], lt.RUNNING)
+        self.assertEqual(self.status(line)['running']['confirmed_by'], lt.BY_WORDS)
+        self.assertIn(TERMS['summary'], self.store.job(offer)['response'])
+
     def test_telegram_blockquote_does_not_supply_owner_confirmation(self):
         brief, _ = self.open_line()
         line = brief['line_id']
