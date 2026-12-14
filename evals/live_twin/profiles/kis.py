@@ -179,9 +179,18 @@ class Ledger:
             cost += position_cost
         cash = self.state['cash']
         cash_delta = number(cash) - number(header['dnca_tot_amt'])
-        for key in ('nxdy_excc_amt', 'prvs_rcdl_excc_amt', 'tot_evlu_amt', 'nass_amt'):
+        captured_equity = header.get('scts_evlu_amt')
+        if captured_equity is None:
+            captured_equity = sum(number(row['evlu_amt']) if 'evlu_amt' in row
+                                  else number(row.get('hldg_qty')) * number(row.get('prpr'))
+                                  for row in self.record.balance['output1'])
+        account_delta = cash_delta + equity - number(captured_equity)
+        for key in ('nxdy_excc_amt', 'prvs_rcdl_excc_amt'):
             if key in header:
-                header[key] = money(number(header[key]) + cash_delta + (equity if key in ('tot_evlu_amt', 'nass_amt') else 0))
+                header[key] = money(number(header[key]) + cash_delta)
+        for key in ('tot_evlu_amt', 'nass_amt'):
+            if key in header:
+                header[key] = money(number(header[key]) + account_delta)
         header.update(dnca_tot_amt=cash, scts_evlu_amt=money(equity), evlu_pfls_smtl_amt=money(equity - cost),
                       pchs_amt_smtl_amt=money(cost),
                       thdt_buy_amt=self.state['buy_total'], thdt_sll_amt=self.state['sell_total'])
@@ -319,9 +328,9 @@ class Ledger:
 
 
 
-def load_record(path, day, manifest, data):
+def load_record(path, day, manifest, data, *, cutoff):
     bars = [(data / item['file'], item['markets']) for item in manifest.get('bars', [])]
-    return Record(path, day, bars=bars, suffix=SUFFIX)
+    return Record(path, day, bars=bars, suffix=SUFFIX, cutoff=cutoff)
 
 
 def log_fields(result, params, body, route):

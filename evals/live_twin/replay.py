@@ -13,6 +13,7 @@ import threading
 import time
 
 from personal_agent.work_status import TERMINAL
+from personal_agent.protective_orders import cancel_claims
 
 from .config import CHECKOUT, HERE, WINDOW, data_dir, inside, kst, load_day, readonly, runtime_dir, short_time
 from .profiles import load_profile
@@ -25,12 +26,23 @@ def owner_inputs(live, day, start, end, operations):
             "SELECT created,message FROM jobs WHERE owner_typed=1 AND created>=? AND created<? ORDER BY created,id",
             (start, end))]
         db.row_factory = sqlite3.Row
-        for row in db.execute("SELECT * FROM owner_roots WHERE via='owner-settings' AND created_at>=? AND created_at<?",
-                              (start, end)):
+        # Explicit command stops come from Settings. Only seeded commands retain
+        # their captured IDs. Other command revocations can come from replayed Work.
+        for row in db.execute(
+            "SELECT * FROM owner_roots WHERE "
+            "(via='owner-settings' AND created_at>=? AND created_at<?) OR "
+            "(revoked_at>=? AND revoked_at<? AND "
+            "(via='owner-settings' OR (kind='command' AND revoked_reason='owner-stopped' AND created_at<?))) "
+            "ORDER BY created_at,id", (start, end, start, end, start),
+        ):
             record = dict(row)
-            if record.get('revoked_at') and record['revoked_at'] >= record['created_at']:
-                record.update(revoked_at=None, revoked_reason=None)
-            events.append((record['created_at'], 'settings_root', record))
+            if start <= record['created_at'] < end:
+                events.append((record['created_at'], 'settings_root',
+                               dict(record, revoked_at=None, revoked_reason=None)))
+            revoked_at = record['revoked_at']
+            if revoked_at is not None and start <= revoked_at < end:
+                events.append((revoked_at, 'settings_root_revoked',
+                               {key: record[key] for key in ('id', 'revoked_at', 'revoked_reason')}))
     for operation in operations:
         at = kst(day, operation['at'])
         if start <= at < end:
@@ -64,6 +76,13 @@ class Twin:
                 marks = ','.join('?' for _ in value)
                 db.execute(f'INSERT OR REPLACE INTO owner_roots({columns}) VALUES({marks})', tuple(value.values()))
                 return {'id': value['id'][:8]}
+            if kind == 'settings_root_revoked':
+                changed = db.execute('UPDATE owner_roots SET revoked_at=?, revoked_reason=? '
+                                     'WHERE id=? AND revoked_at IS NULL',
+                                     (value['revoked_at'], value['revoked_reason'], value['id'])).rowcount
+                if changed:
+                    cancel_claims(db, root_id=value['id'])
+                return {'id': value['id'][:8], 'reason': value['revoked_reason'], 'rows': changed}
             db.execute("UPDATE owner_roots SET revoked_at=?, revoked_reason='row-cancelled' "
                        "WHERE kind='command' AND revoked_at IS NULL AND id IN "
                        "(SELECT root_id FROM preparations WHERE state IN ('scheduled','proposed'))", (now,))
@@ -130,10 +149,15 @@ def prepare_runtime(rt):
 def wait_port(process, port_file):
     deadline = time.monotonic() + 20
     while time.monotonic() < deadline:
-        if process.poll() is not None:
-            raise RuntimeError(f'broker exited with status {process.returncode}; see sim.log')
+        code = process.poll()
         if port_file.exists() and (value := port_file.read_text().strip()):
-            return int(value)
+            ready = json.loads(value)
+            if isinstance(ready, dict):
+                raise RuntimeError(ready['error'])
+            if code is None:
+                return ready
+        if code is not None:
+            raise RuntimeError(f'broker exited with status {code}; see sim.log')
         time.sleep(0.1)
     raise RuntimeError('broker did not publish a port; see sim.log')
 
@@ -241,10 +265,14 @@ def replay(args, begin, until, sample, manifest, data, rt, root):
                 [sys.executable, '-m', 'evals.live_twin.sim.server', '--port-file', str(out / 'sim.port'),
                  '--clock-offset-file', str(rt / 'offset'), '--state', str(out / 'broker-state.json'),
                  '--log', str(out / 'broker.jsonl'), '--record', str(args.live), '--day', args.day,
-                 '--data', str(data), '--certs', str(certs)],
+                 '--data', str(data), '--certs', str(certs), '--cutoff', str(begin)],
                 cwd=CHECKOUT, env={**os.environ, 'PYTHONPATH': str(CHECKOUT / 'src')}, stdout=log, stderr=subprocess.STDOUT, start_new_session=True,
             )
-        port = wait_port(broker, out / 'sim.port')
+        try:
+            port = wait_port(broker, out / 'sim.port')
+        except RuntimeError as exc:
+            note('startup_failed', window=args.window, error=str(exc))
+            return reason
         (control / 'sim.json').write_text(json.dumps({'profile': profile.NAME, 'suffix': profile.SUFFIX,
                                                       'port': port, 'ca': str(certs / 'ca.pem')}))
         telegram = RecordedTelegram(chat_id=0, clock=lambda: getattr(pulse, 'at', None) or twin_now(rt) or begin)

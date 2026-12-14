@@ -122,22 +122,27 @@ def handle(broker, offset_path):
 
 
 def main():
-    from ..profiles import load_profile
+    from ..profiles import MissingStartingBalance, load_profile
 
     parser = argparse.ArgumentParser()
     for option in ('--port-file', '--clock-offset-file', '--state', '--log', '--record', '--data', '--certs'):
         parser.add_argument(option, type=Path, required=True)
     parser.add_argument('--day', required=True)
+    parser.add_argument('--cutoff', type=float, required=True, help='Replay start as a Unix timestamp')
     args = parser.parse_args()
     manifest = load_day(args.data, args.day)
     profile = load_profile(manifest['profile'])
-    record = profile.load_record(args.record, args.day, manifest, args.data)
+    try:
+        record = profile.load_record(args.record, args.day, manifest, args.data, cutoff=args.cutoff)
+    except MissingStartingBalance as exc:
+        atomic_json(args.port_file, {'error': str(exc)})
+        raise SystemExit(str(exc)) from None
     broker = Broker(profile, profile.Ledger(record, args.state), args.log)
     context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
     context.load_cert_chain(args.certs / 'server.pem', args.certs / 'server.key')
     with ThreadingHTTPServer(('127.0.0.1', 0), handle(broker, args.clock_offset_file)) as server:
         server.socket = context.wrap_socket(server.socket, server_side=True)
-        args.port_file.write_text(f'{server.server_port}\n')
+        atomic_json(args.port_file, server.server_port)
         server.serve_forever()
 
 

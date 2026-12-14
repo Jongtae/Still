@@ -44,7 +44,7 @@ Create `days/YYYY-MM-DD.json` under the data directory. The date is the filename
 
 - `version` and `profile` are required. `assets` points to an archived twin seed with filtered route credentials, pinned plugins and the pinned sandbox runtime. Pass `--assets` to override it.
 - `certs` defaults to `certs`. Optional `bars` overlays private market observations on the captured response excerpts, in list order.
-- Optional `operations` lists Settings operations whose timing is visible outside the captured DB. The supported operation is `cancel_all_scheduled`. Owner-typed messages and owner Settings roots are read from the captured DB.
+- Optional `operations` lists Settings operations whose timing is visible outside the captured DB. The supported operation is `cancel_all_scheduled`. The capture supplies owner-typed messages, Settings root creations and revocations, and explicit Settings revocations of seeded command roots. Other command revocations are left to Still as it processes the replayed messages. Commands created during replay get fresh IDs.
 - Optional `restore.inflight_lookback_seconds` bounds the search for jobs underway at the cutoff, with a one-day default. The store rollback derives due times and prior check definitions from recorded events.
 - Optional `windows` names replay windows. A window needs `begin` and can set an earlier `until` than the default 25-minute cap. Use `row_ids` and an optional case-insensitive `successor_pattern` to stop once the recorded number of relevant runs, default two, have finished and all replay inputs have been handled.
 - Optional `selftest` can name a `window` to check restored due times. Its `catalogues` array takes `seed` and `at` pairs to compare retained skill trees with nearby recorded reads. Set `bridge_skills` to the skill references, without their version suffixes, to load from the final catalogue over the timed MCP bridge.
@@ -61,6 +61,8 @@ python -m evals.live_twin score runs/morning
 Use a fresh output folder on every replay. Score can also read an absolute output path directly. Give it `--day YYYY-MM-DD` for older captures without a day in their timeline or broker timestamps.
 
 ## Broker profiles
+
+The KIS simulator starts from the latest complete balance observation in the capture at or before the window start. If the capture has none, the timeline records a startup failure.
 
 The generic server dispatches requests using the profile's endpoint list. Each JSON entry has `method` (uppercase), `path` (exact path without query), `tr_id` (case-sensitive shell pattern, with `*` accepting any ID) and `kind`. The kinds are `quote`, `balance`, `orders`, `order_entry`, `revise`, `token` and `hash`. List more specific matches first. The [KIS endpoint list](profiles/kis.json) includes the recorded request paths, and its Python profile decodes response excerpts, defines exchange sessions and maps the broker's order fields. Marketable limits fill at the better of the last price and the limit. Other limits rest with open quantity and can be revised or cancelled. The simulator does not predict fills from later market moves or model exchange queue priority.
 

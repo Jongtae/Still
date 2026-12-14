@@ -104,6 +104,8 @@ def build_seed(source, target, start, assets, *, inflight_lookback):
             if n:
                 report[f'deleted {table}'] = n
         report['restored preparations'] = restore_preparations(src, dst, start)
+        # Roll back future revocations. The replay will apply Settings changes
+        # at their recorded times and send the owner messages that drive Work.
         report['restored owner roots'] = dst.execute(
             "UPDATE owner_roots SET revoked_at=NULL, revoked_reason=NULL WHERE revoked_at>=?", (start,)
         ).rowcount

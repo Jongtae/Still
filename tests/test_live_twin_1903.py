@@ -4,10 +4,13 @@ from datetime import datetime
 from pathlib import Path
 from types import SimpleNamespace
 
+import pytest
+
 from evals.live_twin.config import KST, kst
-from evals.live_twin.profiles import kis
-from evals.live_twin.replay import Twin
+from evals.live_twin.profiles import MissingStartingBalance, kis
+from evals.live_twin.replay import Twin, owner_inputs
 from evals.live_twin.score import score
+from personal_agent import owner_roots, protective_orders
 
 
 def write_lines(path, rows):
@@ -92,6 +95,103 @@ def test_live_twin_simulates_limit_revise_cancel_and_market_close():
     assert cancelled['rt_cd'] == '0'
     assert (replacement['rmn_qty'], replacement['cncl_yn']) == ('0', 'Y')
     assert ledger.order(params, 'TTTC0802U', day.replace(hour=16))['msg_cd'] == 'TWIN_MARKET_CLOSED'
+
+
+def test_live_twin_balance_applies_cash_and_equity_deltas():
+    now = datetime(2026, 12, 14, 10, tzinfo=KST)
+    record = SimpleNamespace(
+        day='20261214', price=lambda *_: '',
+        balance={'output1': [{'pdno': '000001', 'hldg_qty': '2', 'prpr': '50', 'evlu_amt': '100'}],
+                 'output2': [{'dnca_tot_amt': '1000', 'scts_evlu_amt': '100', 'tot_evlu_amt': '1100',
+                              'nass_amt': '1100', 'nxdy_excc_amt': '1000'}]},
+    )
+    ledger = kis.Ledger(record, None)
+    unchanged = ledger.balance(now)['output2'][0]
+    assert (unchanged['tot_evlu_amt'], unchanged['nass_amt']) == ('1100', '1100')
+
+    ledger.state['cash'] = '1030'
+    ledger.state['positions']['000001']['hldg_qty'] = '1'
+    changed = ledger.balance(now)['output2'][0]
+    assert (changed['tot_evlu_amt'], changed['nass_amt'], changed['nxdy_excc_amt']) == ('1080', '1080', '1030')
+
+
+def test_live_twin_replays_settings_root_revocations(tmp_path):
+    day = '2026-12-14'
+    start = kst(day, '10:00')
+    capture = tmp_path / 'live.db'
+    before = [('standing', 'standing', 'owner-settings', start - 1),
+              ('work-root', 'command', 'owner-typed', start - 1),
+              ('stopped-command', 'command', 'owner-typed', start - 1)]
+    with sqlite3.connect(capture) as db:
+        db.executescript(owner_roots.TABLE_SQL)
+        db.execute('CREATE TABLE jobs (id, created, message, owner_typed)')
+        db.execute('INSERT INTO jobs VALUES (?,?,?,1)', ('work', start + 1, 'Cancel the row'))
+        db.executemany('INSERT INTO owner_roots(id,kind,via,created_at) VALUES (?,?,?,?)', before)
+        db.execute("INSERT INTO owner_roots(id,kind,via,created_at,replaces) VALUES "
+                   "('narrowed','standing','owner-settings',?,'standing')", (start + 2,))
+        db.executemany('UPDATE owner_roots SET revoked_at=?, revoked_reason=? WHERE id=?', [
+            (start + 2, 'owner-narrowed', 'standing'),
+            (start + 4, 'owner-revoked', 'narrowed'),
+            (start + 3, 'command-rows-cancelled', 'work-root'),
+            (start + 5, 'owner-stopped', 'stopped-command'),
+        ])
+
+    events = owner_inputs(capture, day, start, start + 6, [])
+    assert [(at - start, kind) for at, kind, _ in events] == [
+        (1, 'say'), (2, 'settings_root_revoked'), (2, 'settings_root'),
+        (4, 'settings_root_revoked'), (5, 'settings_root_revoked'),
+    ]
+    twin = Twin(tmp_path)
+    twin.path.parent.mkdir()
+    with sqlite3.connect(twin.path) as db:
+        db.row_factory = sqlite3.Row
+        db.executescript(owner_roots.TABLE_SQL + protective_orders.TABLE_SQL)
+        db.execute('CREATE TABLE tool_events (id, detail, tool, status)')
+        db.executemany('INSERT INTO owner_roots(id,kind,via,created_at) VALUES (?,?,?,?)', before)
+        db.commit()
+        assert owner_roots.stands(owner_roots.get(db, 'standing'), start)
+
+        for at, kind, value in events[1:3]:
+            twin.owner_event(kind, value, at + 0.25)
+        assert not owner_roots.stands(owner_roots.get(db, 'standing'), start + 2)
+        assert owner_roots.stands(owner_roots.get(db, 'narrowed'), start + 2)
+
+        for at, kind, value in events[3:]:
+            twin.owner_event(kind, value, at + 0.25)
+        assert [tuple(row) for row in db.execute('SELECT id,revoked_at,revoked_reason FROM owner_roots ORDER BY id')] == [
+            ('narrowed', start + 4, 'owner-revoked'),
+            ('standing', start + 2, 'owner-narrowed'),
+            ('stopped-command', start + 5, 'owner-stopped'),
+            ('work-root', None, None),
+        ]
+
+
+def test_live_twin_starts_from_latest_complete_balance_by_cutoff(tmp_path):
+    day = '2026-12-14'
+    start = kst(day, '10:00')
+    capture = tmp_path / 'live.db'
+
+    def balance(cash, quantity):
+        return json.dumps({'output1': [{'pdno': '000001', 'hldg_qty': quantity}],
+                           'output2': [{'dnca_tot_amt': cash}]})
+
+    with sqlite3.connect(capture) as db:
+        db.execute('CREATE TABLE tool_events (tool, created, detail)')
+        db.execute('CREATE TABLE work_read_results (id INTEGER PRIMARY KEY, tool, created, excerpt)')
+        db.executemany("INSERT INTO work_read_results(tool,created,excerpt) VALUES ('code_run',?,?)", [
+            (start - 60, balance('1000', '1')),
+            (start, balance('800', '3')),
+            (start, '{"output1": [], "output2": [{"dnca_tot_amt": "500"}]'),
+            (start + 1, balance('600', '5')),
+        ])
+
+    record = kis.load_record(capture, day, {}, tmp_path, cutoff=start)
+    ledger = kis.Ledger(record, None)
+    assert ledger.state['cash'] == '800'
+    assert ledger.state['positions']['000001']['hldg_qty'] == '3'
+    with pytest.raises(MissingStartingBalance, match=r'no complete KIS balance.*2026-12-14T09:58:59\+09:00'):
+        kis.load_record(capture, day, {}, tmp_path, cutoff=start - 61)
+
 
 def test_live_twin_pauses_clock_for_nonfinal_jobs(tmp_path):
     root = tmp_path / 'private'

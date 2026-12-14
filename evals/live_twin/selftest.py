@@ -320,7 +320,7 @@ def run(args):
         if not args.skills_only:
             seed = inside(data, args.seed)
             start = json.loads((seed / 'SEED.json').read_text())['start']
-            test_broker(root, profile, profile.load_record(live, args.day, manifest, data),
+            test_broker(root, profile, profile.load_record(live, args.day, manifest, data, cutoff=start),
                         inside(data, manifest.get('certs', 'certs')), start)
             test_preload(profile)
             test_clock(root / 'clock-test', start)

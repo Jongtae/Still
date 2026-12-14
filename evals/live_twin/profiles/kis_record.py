@@ -4,11 +4,11 @@ from contextlib import closing
 from datetime import datetime
 import json
 import re
-import sqlite3
 from urllib.parse import urlsplit
 
 from ..config import KST, readonly
 from ..sim.objparse import objects, walk
+from . import MissingStartingBalance
 
 SYMBOL = re.compile(r'(?<![A-Z0-9])(?:[0-9]{6}|[0-9]{4}|[A-Z][A-Z0-9]{5,7}|10[01][A-Z][0-9]{3,4})(?![A-Z0-9])')
 LABEL = re.compile(
@@ -96,17 +96,38 @@ def symbol_from(text, pos, parents, data, kind, names):
     return None
 
 
+def is_balance(raw):
+    output1 = raw.get('output1')
+    output2 = raw.get('output2')
+    return (isinstance(output1, list) and isinstance(output2, list) and bool(output2)
+            and isinstance(output2[0], dict) and 'dnca_tot_amt' in output2[0]
+            and all(isinstance(row, dict) and 'pdno' in row for row in output1))
+
+
+def starting_balance(db, cutoff):
+    for excerpt, in db.execute(
+        "SELECT excerpt FROM work_read_results WHERE tool='code_run' AND created<=? "
+        "AND instr(excerpt, 'dnca_tot_amt')>0 ORDER BY created DESC,id DESC", (cutoff,),
+    ):
+        balances = [raw for _, item in objects(excerpt) for _, raw in walk(item) if is_balance(raw)]
+        if balances:
+            latest = balances[-1]
+            return clean({'output1': latest['output1'], 'output2': latest['output2']})
+    start = datetime.fromtimestamp(cutoff, KST).isoformat()
+    raise MissingStartingBalance(f'no complete KIS balance at or before replay window start {start}')
+
+
 class Record:
-    def __init__(self, db_path, day, *, bars, suffix):
+    def __init__(self, db_path, day, *, bars, suffix, cutoff):
         self.day = day.replace('-', '')
         start = datetime.fromisoformat(day).replace(tzinfo=KST).timestamp()
-        self.balance = None
         self.series = collections.defaultdict(dict)
         self.snapshots = collections.defaultdict(dict)
         self.prior_orders = {}
         self.endpoints = collections.Counter()
         self.unattributed = collections.Counter()
         with closing(readonly(db_path, capture=True)) as db:
+            self.balance = starting_balance(db, cutoff)
             for detail, in db.execute(
                 "SELECT detail FROM tool_events WHERE tool='code_run' AND created>=? AND created<?",
                 (start, start + 86400),
@@ -129,8 +150,6 @@ class Record:
             future = next(iter(future_codes)) if len(future_codes) == 1 else None
             for pos, item in extracted:
                 self.ingest(at, excerpt, pos, item, names, future)
-        if self.balance is None:
-            raise ValueError('no complete starting KIS balance in the live record')
         for path, markets in bars:
             for symbol, rows in json.loads(path.read_text()).get('stock', {}).items():
                 if not rows:
@@ -144,16 +163,10 @@ class Record:
 
     def ingest(self, at, excerpt, pos, item, names, future):
         for parents, raw in walk(item):
-            output1 = raw.get('output1')
-            output2 = raw.get('output2')
-            if isinstance(output1, list) and isinstance(output2, list) and output2 and (
-                isinstance(output2[0], dict) and 'dnca_tot_amt' in output2[0]
-                and all(isinstance(row, dict) and 'pdno' in row for row in output1)
-            ):
-                if self.balance is None:
-                    self.balance = clean({'output1': output1, 'output2': output2})
-                    names.update({r['prdt_name']: r['pdno'] for r in output1})
-                for row in output1:
+            if is_balance(raw):
+                for row in raw['output1']:
+                    if name := row.get('prdt_name'):
+                        names[name] = row['pdno']
                     self.snapshots['balance_price', row['pdno'], 'J'][at] = clean(row)
             if {'ord_dt', 'ord_tmd', 'odno', 'ord_qty'} <= raw.keys() and str(raw['ord_dt']) < self.day:
                 self.prior_orders.setdefault((raw['ord_dt'], raw['odno']), clean(raw))
