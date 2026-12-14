@@ -227,10 +227,11 @@ def score(folder, *, day=None, profile_name=None):
     with closing(readonly(folder / 'twin.db')) as db:
         db.row_factory = sqlite3.Row
         tables = {row[0] for row in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
-        # Location continuations act under the Work they continue (the product's request chain).
+        # Location continuations and owner retries act under the Work they continue (the product's request chain).
         chained = defaultdict(list)
-        for row in db.execute("SELECT id, request_key FROM jobs WHERE created>=? AND created<?", (begin, end)):
-            if continuation_request(row['request_key']) is None:
+        for row in db.execute("SELECT * FROM jobs WHERE created>=? AND created<?", (begin, end)):
+            row = dict(row)
+            if continuation_request(row['request_key']) is None and row.get('relation_kind') != 'retry':
                 continue
             try:
                 chain = WorkLedger.request_chain(db, row['id'])

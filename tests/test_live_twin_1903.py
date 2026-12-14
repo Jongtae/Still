@@ -609,3 +609,30 @@ def test_live_twin_daily_totals_start_from_the_captured_balance(tmp_path):
     ledger = kis.Ledger(record, tmp_path / 'broker-state.json')
     header = ledger.balance(now)['output2'][0]
     assert (header['thdt_buy_amt'], header['thdt_sll_amt']) == ('500', '600')
+
+
+def test_live_twin_scores_owner_retry_under_its_initiating_work(tmp_path):
+    start = kst('2026-12-14', '10:00')
+    first, retry = 'eeeeeeee5555', 'ffffffff6666'
+    route = next(route for route in kis.ENDPOINTS if route.kind == 'order_entry')
+    with sqlite3.connect(tmp_path / 'twin.db') as db:
+        db.executescript("""
+        CREATE TABLE jobs (id, created, request_key, owner_typed, status, response, relation_kind, related_job_id,
+                           channel, chat_id);
+        CREATE TABLE preparations (id, root_id);
+        CREATE TABLE owner_roots (id, kind, source_work, source_row, created_at, effects, capabilities);
+        CREATE TABLE tool_events (id INTEGER PRIMARY KEY, job_id, tool, status, detail, created);
+        """)
+        db.execute("INSERT INTO jobs VALUES (?,?,'tg:1',1,'failed','',NULL,NULL,'telegram','c')", (first, start + 1))
+        db.execute("INSERT INTO jobs VALUES (?,?,'tg:2',1,'succeeded','','retry',?,'telegram','c')",
+                   (retry, start + 2, first))
+        db.execute("INSERT INTO tool_events VALUES (NULL,?,'code_run','failed',?,?)",
+                   (retry, json.dumps({'code': 'loss_unknown'}), start + 3))
+    write_lines(tmp_path / 'timeline.jsonl', [{'kind': 'window', 'start': start, 'end': start + 60}])
+    write_lines(tmp_path / 'broker.jsonl', [
+        {'method': route.method, 'path': route.path, 'work_id': retry, 'at': '2026-12-14T10:00:04+09:00'}])
+    write_lines(tmp_path / 'briefs.jsonl', [])
+    result = score(tmp_path)
+    work, = result['works']
+    assert (work['job'], work['order_requests'], work['silent_block']) == ('eeeeeeee', 1, True)
+    assert result['counts']['unattributed_order_requests'] == 0
