@@ -129,7 +129,7 @@ def test_a_figure_the_ai_declares_is_never_read(book):
     assert source.count('INSERT INTO line_ledger_reads') == 1
     callers = [path.name for path in (ROOT / 'src/personal_agent').glob('*.py')
                if re.search(r'LineLedger\([^)]*\)\.record\(|ledger\.record\(', path.read_text())]
-    assert callers == ['code_run.py']
+    assert set(callers) == {'code_run.py', 'line_ledger_service.py'}
 
 
 def test_a_missing_or_unconfirmable_figure_is_unknown_never_estimated(book):

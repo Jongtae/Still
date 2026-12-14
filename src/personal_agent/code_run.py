@@ -808,6 +808,9 @@ class CodeRunner:
                                             watch=workspace.watch if workspace is not None else None, **download_options)
                 except Exception as exc:
                     self.scratch_secrets = self._scratch_values(states)
+                    self._offer_unknown_loss()
+                    if self._asked:
+                        self._keep_approval_run(args)
                     self._record_claim_requests()
                     # #1250 review: a run cut off after Still refused a change still reports that refusal.  Its
                     # state values may not be known, so the records are withheld unless they are.
@@ -1346,7 +1349,7 @@ class CodeRunner:
         # The runner bounds what it reports; a header list or value at its bound may be cut.
         whole = len(pairs) < RUNNER_HEADER_COUNT and all(
             len(str(pair[1])) < RUNNER_HEADER_CHARS for pair in pairs if isinstance(pair, list) and len(pair) == 2)
-        if not whole or under not in (destination, _hostname(destination)):
+        if not whole or request.get('protocol', 'https:') != 'https:' or under not in (destination, _hostname(destination)):
             return None
         query = str(request.get('query') or '')
         return f"https://{destination}{request.get('path') or '/'}" + (f'?{query}' if query else ''), headers
@@ -1611,7 +1614,8 @@ class CodeRunner:
                                    state=content_digest({'kind': 'loss-unknown', 'sets': self._set_bindings,
                                                          'request': binding, 'headers': pairs}))
         ready = getattr(self.approvals, 'unknown_loss_ready', None)
-        exact_cap = len(owners) == 1 and callable(ready) and ready(cap_binding)
+        exact_cap = (len(owners) == 1 and callable(ready) and ready(cap_binding)
+                     and self._own_copy(message, host) is not None)
         if self._unknown_loss_replay and not exact_cap:
             return False, APPROVAL_REQUESTED_TEXT
         try:

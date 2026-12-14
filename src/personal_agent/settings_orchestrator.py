@@ -381,6 +381,9 @@ class SettingsOrchestrator:
         if not row.get("work_id") or not callable(stopped):
             return False
         try:
+            if row.get('ledger_observation'):
+                ledger = self.service.preparations_service.ledger_service
+                return ledger.observation_work_stopped(row, self.store.job(row['work_id']))
             return bool(stopped(row["work_id"]))
         except Exception:
             return False

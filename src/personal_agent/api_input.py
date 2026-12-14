@@ -144,8 +144,9 @@ def kept_values(store, name, slot, expected_before):
 
 def guard(service, draft):
     job = service.store.job(draft.get('work_id')) if draft.get('work_id') else None
-    if (not job or service.settings_owner(job) != draft['owner'] or job['channel'] != draft['channel']
-            or service.work_stopped(job['id'])):
+    stopped = (service.preparations_service.ledger_service.observation_work_stopped(draft, job)
+               if draft.get('ledger_observation') else job and service.work_stopped(job['id']))
+    if not job or service.settings_owner(job) != draft['owner'] or job['channel'] != draft['channel'] or stopped:
         raise ValueError(msg('api_input.work_state'))
     owner_id = service.issuer_owner_id(job)
     # #213: a Work from a conversation surface is held to that surface's paired owner.
@@ -227,7 +228,8 @@ def reads_update(service, draft):
     observation = confirmed.get('ledger_observation')
     ledger = service.preparations_service.ledger_service if observation else None
     if observation:
-        if not slot or slot['revision'] != observation['revision'] or slot.get('ledger_reads'):
+        from .api_credentials import fingerprint
+        if not slot or fingerprint(slot['name'], slot) != observation['connection'] or slot.get('ledger_reads'):
             raise ValueError(msg('owner_roots.ledger_sample_expired'))
         ledger.ledger  # Create the ledger schema before the atomic connection publication.
     if not reviewed_reads_update(slot, data):

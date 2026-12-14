@@ -23,6 +23,7 @@ from . import entrusted_lines as el
 from . import line_ledger as ll
 from . import owner_roots
 from . import preparations as prep
+from .api_credentials import fingerprint
 from .messages import msg
 from .quickstart_store import READ_RESULT_EXCERPT_CHARS, owner_words_work
 
@@ -135,7 +136,7 @@ class LedgerService:
                 sample = json.loads(row['excerpt'])
                 slot = slots.get(sample['slot']) or {}
                 roots = self._setup_roots(db, line, sample['slot'])
-                if roots and slot.get('revision') == sample['revision'] and not slot.get('ledger_reads'):
+                if roots and slot and fingerprint(slot['name'], slot) == sample['connection'] and not slot.get('ledger_reads'):
                     eligible.append((row, sample, roots[0]))
         if not eligible:
             return None
@@ -161,7 +162,7 @@ class LedgerService:
             service.settings_owner(job), job['channel'], 'api_connections', 'connect',
             json.dumps({'name': sample['slot'], 'ledger_reads': [read]}), work_id=job['id'],
             _ledger_observation={'line': line, 'row': row['id'], 'root': root['id'],
-                                 'revision': sample['revision'], 'figures': figures,
+                                 'connection': sample['connection'], 'figures': figures,
                                  'snapshot': api_requests.content_digest(row['excerpt'])})
         service.queue_settings_confirmation(job)
         return draft
@@ -179,7 +180,7 @@ class LedgerService:
                 return None
             rows = self._observations(db, line)
             have_sample = any((sample := json.loads(row['excerpt']))['slot'] in names
-                              and slots[sample['slot']]['revision'] == sample['revision'] for row in rows)
+                              and fingerprint(sample['slot'], slots[sample['slot']]) == sample['connection'] for row in rows)
         if have_sample:
             return self.offer_setup(job, line)
         lookups = [slots[name] for name in sorted(names) if slots[name].get('balance_lookup')]
@@ -188,6 +189,14 @@ class LedgerService:
             if sample and self.keep_observation(job, line, sample):
                 return self.offer_setup(job, line)
         return None
+
+    def observation_work_stopped(self, draft, job):
+        """A run can finish before the owner reviews its reading. An explicit stop still withdraws it."""
+        from .agent_runtime import work_stop_requested
+        if not job or job['status'] == 'cancelled' or work_stop_requested(self.service.store, job['id']):
+            return True
+        with self.service.store.db() as db:
+            return bool(prep.line_refusal(db, draft['ledger_observation']['line']))
 
     def record_confirmed_setup(self, db, draft, candidate, read):
         """Recheck and record the precise sample inside the connection publication transaction."""
@@ -199,7 +208,7 @@ class LedgerService:
             raise ValueError(msg('owner_roots.ledger_sample_expired'))
         row = rows[0]
         sample = json.loads(row['excerpt'])
-        if (sample['slot'] != candidate['name'] or sample['revision'] != receipt['revision']
+        if (sample['slot'] != candidate['name'] or sample['connection'] != receipt['connection']
                 or sample['endpoint'] != {key: read[key] for key in ('host', 'path', 'params')}
                 or api_requests.content_digest(row['excerpt']) != receipt['snapshot']
                 or ll.figures(read, sample['data']) != receipt['figures']):

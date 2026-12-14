@@ -86,7 +86,7 @@ def test_observed_read_drafts_exact_values_and_one_tap_records_them(case, monkey
     from personal_agent.browser_jar import MemoryKey
     from personal_agent.decision import FixtureDecisionEngine, OUTCOME_DECIDED, StructuredDecision, fixture_confidence
     from test_condition_check_orders_1194 import run_work
-    from test_condition_checks_972 import HOST, SECRET
+    from test_condition_checks_972 import HOST, SECRET, finish
     from test_line_ledger_1831 import ANSWER, Service
 
     line = open_line(case, 'Account')
@@ -136,6 +136,8 @@ def test_observed_read_drafts_exact_values_and_one_tap_records_them(case, monkey
     with pytest.raises(ValueError):
         case.service.work_settings_draft(job['id'], {'action': 'confirm', 'digest': 'different'})
 
+    assert finish(case, row)
+    assert case.service.work_stopped(job['id'])
     digest = settings.drafts_digest([draft])
     result = case.service.work_settings_draft(job['id'], {'action': 'confirm', 'digest': digest})
     assert result['state'] == 'applied', result
@@ -186,3 +188,39 @@ def test_line_actively_reads_its_reviewed_lookup_without_a_worker_response(case,
     assert 'account-fixture-123' not in draft['effect'] and SECRET not in draft['effect']
     assert not slots(case.store)['fixture'].get('ledger_reads')
     assert not ledger.losses(line)
+
+
+def test_api_order_with_unknown_loss_uses_a_single_exact_approval(case):
+    import pytest
+
+    from personal_agent.api_requests import ApiError, ApiRequests, save_slot
+    from test_condition_checks_972 import HOST, SECRET
+
+    line = open_line(case, 'Account')
+    save_slot(case.store, 'fixture', [HOST], SECRET, money=True)
+    delegate(case, line, capabilities=['fixture'], day_loss_pct=2)
+    switch(case, True)
+    job = run_of(case, still_row(case))
+    sent = []
+
+    def transport(method, url, headers, body, timeout):
+        sent.append((method, url, body))
+        return 200, {}, b'{"accepted":true}'
+
+    api = ApiRequests(case.store, job['id'], approvals=case.service.browser_approvals_for(job), transport=transport)
+    args = {'slot': 'fixture', 'method': 'POST', 'url': f'https://{HOST}/orders',
+            'effect': 'payment', 'body': '{"quantity":2}'}
+    with pytest.raises(ApiError, match=msg('owner_roots.refusal_loss_unknown')):
+        api.call(args)
+    assert sent == []
+    offer = case.service._browser_request(job['id'])
+    assert case.service.browser_step_decision({'work_id': job['id'], 'decision': 'approve',
+                                               'digest': offer['offer_digest']})['approved']
+    with pytest.raises(ApiError):
+        api.call({**args, 'body': '{"quantity":3}'})
+    assert not sent
+    api.call(args)
+    assert len(sent) == 1
+    with pytest.raises(ApiError):
+        api.call(args)
+    assert len(sent) == 1

@@ -1408,6 +1408,20 @@ class ApiRequests:
             approvals.request(binding, f'{label}\n\n{held}' if held else label)
         raise ApiError(APPROVAL_TEXT, 'approval_required', requires='api-step-approval')
 
+    def _offer_unknown_loss(self, binding, slot, method, url, body):
+        """Offer only the exact request that was refused, with readable non-secret input."""
+        from .browser_session import action_input_safe
+        from .code_run import APPROVAL_EXACT_LABEL, APPROVAL_CONTENT_LABEL
+        from .messages import msg
+        offer = getattr(self.approvals, 'request_unknown_loss', None)
+        if not callable(offer) or not action_input_safe(self.store, [slot['name'], url, body or '']):
+            return
+        label = f"{msg('owner_roots.exact_unknown_order')}\n\n{APPROVAL_EXACT_LABEL} {method} {url}"
+        if body:
+            label += f"\n{APPROVAL_CONTENT_LABEL} {body}"
+        if len(label) <= 8000:
+            offer(binding, label)
+
     def _attempt_key(self, key, replay_keys):
         """#1203 review: a retry after an authoritative not-applied gets its own Idempotency-Key.
 
@@ -1940,7 +1954,7 @@ class ApiRequests:
 
     def code_ledger_candidate(self, slot, url, headers, *, host, extra_values=()):
         """Host-owned balance candidate, with the exact query pinned for owner review."""
-        from .api_credentials import ApiCredentials
+        from .api_credentials import ApiCredentials, fingerprint
         from .browser_session import action_input_safe
         from .draft_formats import LedgerRead, validate
         parts = urlsplit(url)
@@ -1979,7 +1993,7 @@ class ApiRequests:
         if not isinstance(data, (dict, list)):
             return None
         self._require_current_slot(slot)
-        return {'slot': slot['name'], 'revision': slot['revision'], 'endpoint': endpoint, 'data': data,
+        return {'slot': slot['name'], 'connection': fingerprint(slot['name'], slot), 'endpoint': endpoint, 'data': data,
                 'content_digest': provenance['content_digest']}
 
     def code_own_read(self, slot, url, headers, *, host, extra_values=(), covering=(), required_query=None,
@@ -2252,7 +2266,7 @@ class ApiRequests:
                 raise ApiError('Use a status GET with a receipt number and a response reference field.', 'api_argument_invalid')
             parse_path(ref_field)
         identity = binding = protective = None
-        exact_payment = False
+        exact_payment = exact_cap = False
         compensation = compensation_args(args, effect)
         if compensation is not None and compensation['reason_ref']:
             # Codex P1 on #1794: a credential never reaches Evidence through the reference (C17 case 1).
@@ -2272,13 +2286,30 @@ class ApiRequests:
                 state += f"|compensates={compensation['receipt']}"
             binding = step_binding(self.work_id, 'api_request', url, f"{slot['name']}|{method}|{url}",
                                    argument=body or '', state=state)
+            from .api_credentials import fingerprint
+            cap_binding = step_binding(self.work_id, 'api_request', url, f"{slot['name']}|{method}|{url}",
+                                       argument=body or '', state=f"{state}|loss-unknown|{fingerprint(slot['name'], slot)}")
+            ready = getattr(self.approvals, 'unknown_loss_ready', None)
+            replay = getattr(self.approvals, 'unknown_loss_replay', None)
+            exact_cap = callable(ready) and ready(cap_binding)
+            if callable(replay) and replay() and not exact_cap:
+                raise ApiError(APPROVAL_TEXT, 'approval_required', ran=False)
             identity, replay_keys = self._effect_identities(slot, method, url, body)
-            protective = self._effect_guard(
-                slot, identity, replay_keys, approved_next=self._exact_step_ready(binding, effect),
-                binding=binding, amount=amount, compensation=compensation, protective_request=protective_request)
+            try:
+                protective = self._effect_guard(
+                    slot, identity, replay_keys, approved_next=exact_cap or self._exact_step_ready(binding, effect),
+                    binding=binding, amount=amount, compensation=compensation, protective_request=protective_request)
+            except ApiError as exc:
+                if exc.code == 'loss_unknown' and protective_request is None:
+                    self._offer_unknown_loss(cap_binding, slot, method, url, body)
+                raise
+            if exact_cap:
+                if not self.approvals.consume(cap_binding):
+                    raise ApiError(APPROVAL_TEXT, 'approval_required', ran=False)
+                binding = cap_binding
         from .code_run import approval_note_text
         note = approval_note_text(args.get('approval_note'))
-        if effect == 'payment':
+        if effect == 'payment' and not exact_cap:
             idempotency, exact_payment = self._approve(slot, method, url, body, effect, named, path, binding, note,
                                                        compensates=(compensation or {}).get('receipt'), protective=protective)
         else:
@@ -2336,7 +2367,7 @@ class ApiRequests:
             # Judgment/approval follows credential resolution but precedes the
             # final authority reservation: a connection can change while the AI judges.
             gate=getattr(self.approvals,'self_set_write',None)
-            if effect=='mutate' and callable(gate):
+            if effect=='mutate' and not exact_cap and callable(gate):
                 try:
                     from .current_context import redact_known_secrets
                     write_ticket=gate(binding,'slot:'+slot['name'],method,url,('body',) if body else (),description=body,
@@ -2352,12 +2383,14 @@ class ApiRequests:
                 try:
                     claim = self._effect_guard(slot, identity, replay_keys, method=method, effect=effect,
                                                destination=named, request_ref=idempotency, approved_next=(
-                                                   exact_payment or bool(write_ticket and write_ticket.get('authorized_by') == 'owner-step')),
+                                                   exact_cap or exact_payment or bool(write_ticket and write_ticket.get('authorized_by') == 'owner-step')),
                                                binding=binding, amount=amount, compensation=compensation,
                                                protective_request=protective_request)
                     self._local.dispatch_event = claim
-                except Exception:
+                except Exception as exc:
                     if write_ticket:self.approvals.self_set_write_release(write_ticket)
+                    if isinstance(exc, ApiError) and exc.code == 'loss_unknown' and protective_request is None:
+                        self._offer_unknown_loss(cap_binding, slot, method, url, body)
                     raise
                 if self._payment_ticket and protective_request is None:
                     self.approvals.payment_autonomy_notice(self._payment_ticket[2])
