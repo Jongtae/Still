@@ -521,3 +521,50 @@ def test_live_twin_continuations_are_not_scheduled_runs():
         ('c', 20, 'running', 'preparation:row:200'),
     ])
     assert [run[0] for run in scheduled_runs(db, 0, 100)] == ['a', 'c']
+
+
+def test_live_twin_scores_continuation_evidence_under_its_scheduled_run(tmp_path):
+    start = kst('2026-12-14', '10:00')
+    run, cont = 'aaaaaaaa1111', 'bbbbbbbb2222'
+    route = next(route for route in kis.ENDPOINTS if route.kind == 'order_entry')
+    with sqlite3.connect(tmp_path / 'twin.db') as db:
+        db.executescript("""
+        CREATE TABLE jobs (id, created, request_key, owner_typed, status, response);
+        CREATE TABLE preparations (id, root_id);
+        CREATE TABLE owner_roots (id, kind, source_work, source_row, created_at, effects, capabilities);
+        CREATE TABLE tool_events (id INTEGER PRIMARY KEY, job_id, tool, status, detail, created);
+        """)
+        db.execute("INSERT INTO owner_roots VALUES ('root','command',NULL,'row',?,NULL,NULL)", (start - 1,))
+        db.execute("INSERT INTO preparations VALUES ('row','root')")
+        db.execute("INSERT INTO jobs VALUES (?,?,'preparation:row:1',0,'succeeded','')", (run, start + 1))
+        db.execute("INSERT INTO jobs VALUES (?,?,'preparation:row:1/2',0,'succeeded','')", (cont, start + 2))
+        db.execute("INSERT INTO tool_events VALUES (NULL,?,'code_run','failed',?,?)",
+                   (cont, json.dumps({'code': 'loss_unknown'}), start + 3))
+    write_lines(tmp_path / 'timeline.jsonl', [{'kind': 'window', 'start': start, 'end': start + 60}])
+    write_lines(tmp_path / 'broker.jsonl', [
+        {'method': route.method, 'path': route.path, 'work_id': cont, 'at': '2026-12-14T10:00:04+09:00'}])
+    write_lines(tmp_path / 'briefs.jsonl', [])
+    result = score(tmp_path)
+    work, = result['works']
+    assert (work['kind'], work['order_requests'], work['silent_block']) == ('scheduled', 1, True)
+    assert [item['code'] for item in work['refusals']] == ['loss_unknown']
+    assert result['counts']['unattributed_order_requests'] == 0
+
+
+def test_live_twin_partial_revision_keeps_the_unrevised_remainder(tmp_path):
+    now = datetime(2026, 12, 14, 8, 30, tzinfo=KST)
+    resting = {'ord_dt': '20261214', 'ord_tmd': '080500', 'odno': '0001', 'pdno': 'TEST',
+               'ord_qty': '10', 'ord_unpr': '90', 'rmn_qty': '10', 'cncl_yn': 'N',
+               'sll_buy_dvsn_cd': '02', 'ord_dvsn_cd': '00', 'excg_id_dvsn_Cd': 'NXT'}
+    record = SimpleNamespace(
+        day='20261214', balance={'output1': [], 'output2': [{'dnca_tot_amt': '1000'}]},
+        prior_orders={('20261214', '0001'): resting},
+        price=lambda *args, **kwargs: '100', snapshot=lambda *args: None,
+    )
+    ledger = kis.Ledger(record, tmp_path / 'broker-state.json')
+    revised = ledger.revise({'ORGN_ODNO': '1', 'RVSE_CNCL_DVSN_CD': '01', 'QTY_ALL_ORD_YN': 'N',
+                             'ORD_QTY': '1', 'ORD_UNPR': '91'}, now)
+    assert revised['rt_cd'] == '0'
+    open_orders = sorted((row['rmn_qty'], row['ord_unpr']) for row in ledger.orders({}, now, open_only=True)['output'])
+    assert open_orders == [('1', '91'), ('9', '90')]
+    assert ledger.orderable_cash() == 1000 - 9 * 90 - 91

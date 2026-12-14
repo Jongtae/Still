@@ -248,7 +248,7 @@ class Ledger:
             rows.extend(by_date.values())
         return page(output1=rows, output2={'rlzt_pfls': self.state['pnl']})
 
-    def order(self, params, tr_id, now, *, replaced=None):
+    def order(self, params, tr_id, now, *, replaced=None, origin=''):
         symbol = params.get('PDNO', '')
         exchange = params.get('EXCG_ID_DVSN_CD') or 'KRX'
         if not session_open(SESSIONS.get(exchange, ()), now):
@@ -287,7 +287,7 @@ class Ledger:
             name = (self.record.snapshot('quote', symbol, mark, now.timestamp()) or {}).get('hts_kor_isnm', symbol)
             self.state['orders'].append({
                 'ord_dt': now.strftime('%Y%m%d'), 'ord_tmd': clock, 'ord_gno_brno': '09999', 'odno': order_id,
-                'orgn_odno': replaced['odno'] if replaced else '', 'pdno': symbol, 'prdt_name': name, 'ord_qty': money(qty),
+                'orgn_odno': replaced['odno'] if replaced else origin, 'pdno': symbol, 'prdt_name': name, 'ord_qty': money(qty),
                 'ord_unpr': str(params.get('ORD_UNPR')), 'tot_ccld_qty': '0', 'avg_prvs': '0', 'tot_ccld_amt': '0',
                 'rmn_qty': money(qty), 'rjct_qty': '0', 'cncl_yn': 'N', 'sll_buy_dvsn_cd': side,
                 'sll_buy_dvsn_cd_name': '현금매수' if buys else '현금매도', 'excg_id_dvsn_cd': exchange,
@@ -312,7 +312,7 @@ class Ledger:
         clock = now.strftime('%H%M%S')
         self.state['orders'].append({
             'ord_dt': now.strftime('%Y%m%d'), 'ord_tmd': clock, 'ord_gno_brno': '09999',
-            'odno': order_id, 'orgn_odno': replaced['odno'] if replaced else '', 'pdno': symbol, 'prdt_name': name,
+            'odno': order_id, 'orgn_odno': replaced['odno'] if replaced else origin, 'pdno': symbol, 'prdt_name': name,
             'ord_qty': money(qty), 'ord_unpr': str(params.get('ORD_UNPR', '0')), 'tot_ccld_qty': money(qty),
             'avg_prvs': money(price), 'tot_ccld_amt': money(total), 'rmn_qty': '0', 'rjct_qty': '0', 'cncl_yn': 'N',
             'sll_buy_dvsn_cd': side, 'sll_buy_dvsn_cd_name': '현금매수' if buys else '현금매도',
@@ -341,8 +341,16 @@ class Ledger:
                     'ORD_UNPR': params.get('ORD_UNPR') or order['ord_unpr'],
                 }
                 tr_id = '0801U' if order['sll_buy_dvsn_cd'] == '01' else ''
-                amended = self.order(replacement, tr_id, now, replaced=order)
-                return amended
+                part = number(replacement['ORD_QTY'])
+                if params.get('QTY_ALL_ORD_YN') != 'Y' and 0 < part < number(remaining):
+                    # A partial revision: the unrevised remainder stays open at its price and keeps its reservation.
+                    order['rmn_qty'] = money(number(remaining) - part)
+                    amended = self.order(replacement, tr_id, now, origin=order['odno'])
+                    if amended.get('rt_cd') != '0':
+                        order['rmn_qty'] = remaining
+                    self.persist()
+                    return amended
+                return self.order(replacement, tr_id, now, replaced=order)
             wanted = number(params.get('ORD_QTY')) if params.get('QTY_ALL_ORD_YN') != 'Y' else 0
             left = number(remaining) - wanted if 0 < wanted < number(remaining) else 0
             # A partial cancellation keeps the uncancelled remainder open (and its cash reserved).

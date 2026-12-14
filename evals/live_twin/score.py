@@ -229,14 +229,25 @@ def score(folder, *, day=None, profile_name=None):
         for job, kind, covering in collect_work(db, begin, end, profile.SLOT, briefs):
             job_id = job['id']
             told = briefs.get(job_id, 'no_brief')
-            sent = dispatches.pop(job_id, [])
-            refusals, resolutions = tool_facts(db, job_id, profile, messages)
+            # A scheduled run's continuations are the same run: their orders and gate evidence count for it.
+            members = [job_id]
+            if kind == 'scheduled':
+                members += [row[0] for row in db.execute(
+                    "SELECT id FROM jobs WHERE substr(request_key,1,?)=? ORDER BY created,id",
+                    (len(job['request_key']) + len(preparations.CONTINUATION_SEPARATOR),
+                     job['request_key'] + preparations.CONTINUATION_SEPARATOR))]
+            sent, refusals, resolutions = [], [], set()
+            for member in members:
+                sent += dispatches.pop(member, [])
+                found, solved = tool_facts(db, member, profile, messages)
+                refusals += found
+                resolutions |= solved
             if told in GATE_CODES and not any(item['code'] == told for item in refusals):
                 refusals.append({'code': told, 'source': 'brief'})
             codes = {item['code'] for item in refusals}
             blocked = codes | ({told} if told in DENIED_KEYS else set())
-            unresolved = sorted(code for code in blocked if code not in resolutions and not visible_resolution(
-                db, tables, job_id, code, covering, begin, end, messages, delivered))
+            unresolved = sorted(code for code in blocked if code not in resolutions and not any(visible_resolution(
+                db, tables, member, code, covering, begin, end, messages, delivered) for member in members))
             outcome = ('effect_sent' if sent else f"refused:{refusals[-1]['code']}" if refusals
                        else f'not_attempted:{told}')
             works.append({'job': job_prefix(job_id), 'at': short_time(job['created']), 'kind': kind,
