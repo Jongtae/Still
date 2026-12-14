@@ -8,6 +8,7 @@ import re
 import sqlite3
 
 from personal_agent import owner_roots, preparations
+from personal_agent.agent_runtime import WorkLedger
 from personal_agent.context_observations import continuation_request
 from personal_agent.conversation_handoff import FOLLOWUP_RETRY
 from personal_agent.owner_replay import is_replay
@@ -226,16 +227,28 @@ def score(folder, *, day=None, profile_name=None):
     with closing(readonly(folder / 'twin.db')) as db:
         db.row_factory = sqlite3.Row
         tables = {row[0] for row in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+        # Location continuations act under the Work they continue (the product's request chain).
+        chained = defaultdict(list)
+        for row in db.execute("SELECT id, request_key FROM jobs WHERE created>=? AND created<?", (begin, end)):
+            if continuation_request(row['request_key']) is None:
+                continue
+            try:
+                chain = WorkLedger.request_chain(db, row['id'])
+            except (ValueError, sqlite3.DatabaseError):
+                continue
+            if len(chain) > 1:
+                chained[chain[-1]['id']].append(row['id'])
         for job, kind, covering in collect_work(db, begin, end, profile.SLOT, briefs):
             job_id = job['id']
             told = briefs.get(job_id, 'no_brief')
-            # A scheduled run's continuations are the same run: their orders and gate evidence count for it.
-            members = [job_id]
+            # A Work's continuations are the same Work: their orders and gate evidence count for it.
+            members = list(dict.fromkeys([job_id, *chained.get(job_id, ())]))
             if kind == 'scheduled':
                 members += [row[0] for row in db.execute(
                     "SELECT id FROM jobs WHERE substr(request_key,1,?)=? ORDER BY created,id",
                     (len(job['request_key']) + len(preparations.CONTINUATION_SEPARATOR),
                      job['request_key'] + preparations.CONTINUATION_SEPARATOR))]
+                members = list(dict.fromkeys(members))
             sent, refusals, resolutions = [], [], set()
             for member in members:
                 sent += dispatches.pop(member, [])

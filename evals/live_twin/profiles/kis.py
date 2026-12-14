@@ -70,7 +70,9 @@ class Ledger:
             balance = record.balance
             self.state = {
                 'day': self.day, 'cash': balance['output2'][0]['dnca_tot_amt'],
-                'buy_total': '0', 'sell_total': '0', 'pnl': '0', 'orders': [],
+                # The day's totals before the cutoff are the baseline that simulated trades add to.
+                'buy_total': balance['output2'][0].get('thdt_buy_amt') or '0',
+                'sell_total': balance['output2'][0].get('thdt_sll_amt') or '0', 'pnl': '0', 'orders': [],
                 'positions': {row['pdno']: row.copy() for row in balance['output1']},
             }
         if 'restored_orders' not in self.state:
