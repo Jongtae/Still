@@ -31,6 +31,7 @@ sh scripts/dev/eval_env.sh
 ```
 
 This needs [uv](https://docs.astral.sh/uv/) and Python 3.12 or newer (`PYTHON=...` selects one). It creates or updates `~/.local/share/agentos-evals/venv` with `evals/requirements.txt` and Still's runtime dependencies at the versions in `uv.lock`, then checks that the judge and proposer code imports there (#1297). Run it again after a dependency change.
+The eval CLI prints a startup notice when an installed version differs from a pin or a pinned package is missing.
 
 The sandbox servers themselves run with the normal `python3` that already runs Still (override with `AGENTOS_EVAL_SERVER_PYTHON`), using the checkout's own `src/`.
 

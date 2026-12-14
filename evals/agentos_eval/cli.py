@@ -34,6 +34,7 @@ from pathlib import Path
 
 from . import scenarios as scenario_module
 from .budget import JudgeBudget
+from .env_check import pin_mismatches
 from .paths import LIVE_DATA, REPO, eval_home
 from .report import records_from_samples, world_records, write_report
 from .sandbox import WORLD_WORKER, run_id, snapshot_seed, worker_pin
@@ -41,6 +42,7 @@ from .sandbox import WORLD_WORKER, run_id, snapshot_seed, worker_pin
 #: Where a judge key may come from at run time (never stored by this tool).
 KEY_ENV = {'openai': 'OPENAI_API_KEY', 'anthropic': 'ANTHROPIC_API_KEY', 'google': 'GOOGLE_API_KEY'}
 KEYCHAIN_SERVICE = 'agentos-evals'
+REQUIREMENTS_PATH = Path(__file__).resolve().parents[1] / 'requirements.txt'
 
 # #868: fresh qualification took ~410 s on 2026-11-15; allow about 2× margin
 # for a loaded machine and concurrent slots.
@@ -766,6 +768,15 @@ def cmd_coverage(args):
 
 
 def main(argv=None):
+    mismatches = pin_mismatches(REQUIREMENTS_PATH)
+    if mismatches:
+        details = ', '.join(
+            f'{name} {installed}->{pinned}' if installed is not None
+            else f'{name} not installed (pinned {pinned})'
+            for name, installed, pinned in mismatches
+        )
+        print(f'Eval dependency pins differ: {details}. Run sh scripts/dev/eval_env.sh.', file=sys.stderr)
+
     parser = argparse.ArgumentParser(prog='agentos_eval', description=__doc__.split('\n\n')[0])
     sub = parser.add_subparsers(dest='command', required=True)
     snap = sub.add_parser('snapshot', help='make a sanitized seed from an Still data folder')
