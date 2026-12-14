@@ -44,6 +44,9 @@ CREATE TABLE IF NOT EXISTS line_ledger_reads(
   read_at REAL NOT NULL, spec_digest TEXT NOT NULL, content_digest TEXT NOT NULL, host TEXT NOT NULL,
   path TEXT NOT NULL, figures TEXT NOT NULL, evidence_class TEXT NOT NULL);
 CREATE INDEX IF NOT EXISTS line_ledger_reads_line ON line_ledger_reads(line_id, source, read_at);
+CREATE TABLE IF NOT EXISTS line_ledger_owner_baselines(
+  root_id TEXT NOT NULL, window_start REAL NOT NULL, work_id TEXT NOT NULL, value TEXT NOT NULL,
+  PRIMARY KEY(root_id, window_start));
 CREATE TABLE IF NOT EXISTS line_ledger_days(
   line_id TEXT NOT NULL, source TEXT NOT NULL, day TEXT NOT NULL,
   window_start REAL NOT NULL, window_end REAL NOT NULL, reads INTEGER NOT NULL,

@@ -10,9 +10,11 @@
 - **MANDATE (#1832).** ``losses`` is the day's and the cumulative loss measured from the ledger.  No cap is
   enforced here.
 
-Nothing here writes a figure: only ``CodeRunner._ledger_observe`` records one, from Still's own read.
+Destination reads and the owner's explicitly supplied daily opening value have separate provenance.
 """
 from datetime import datetime
+from decimal import Decimal
+import re
 
 from . import api_requests
 from . import entrusted_lines as el
@@ -20,6 +22,10 @@ from . import line_ledger as ll
 from . import owner_roots
 from . import preparations as prep
 from .messages import msg
+from .quickstart_store import owner_words_work
+
+
+_OWNER_VALUE = re.compile(r"account value ([0-9a-f]{16})-([0-9]{1,12}) is ([0-9]{1,18}(?:\.[0-9]{1,8})?)", re.IGNORECASE)
 
 
 class LedgerService:
@@ -78,7 +84,34 @@ class LedgerService:
         ledger = self.settle(line_id)
         return ledger.losses(line_id, self.cut(line_id), since=since)
 
-    def losses_in(self, line_id, db, *, delegation_start=None):
+    def owner_baseline_reply(self, job):
+        """Accept the amount in the authenticated message that answers this day's cap notice."""
+        service = self.service
+        match = _OWNER_VALUE.fullmatch((job.get('message') or '').strip())
+        if not match or not owner_words_work(job) or not service.owner_typed_work(job):
+            return None
+        surface = service.surface_claiming(job)
+        if job['channel'] != prep.CHANNEL_WEB and (surface is None or not surface.owns(job)):
+            return None
+        root_id, value = match[1].lower(), Decimal(match[3])
+        if value <= 0:
+            return msg('owner_roots.baseline_unavailable')
+        self.ledger  # Ensure the ledger tables before taking the dispatch write lock.
+        with service.store.db() as db:
+            db.execute('BEGIN IMMEDIATE')
+            now = service.preparations.clock()
+            root = next((r for r in owner_roots.capped_delegations(db, now) if r['id'] == root_id), None)
+            if not root or prep.line_refusal(db, root['line_id']):
+                return msg('owner_roots.baseline_unavailable')
+            losses, window = self.losses_in(root['line_id'], db, root_id=root_id)
+            notice = f'cap:{root_id}:{owner_roots.LOSS_UNKNOWN}:day:{window:.0f}'
+            if int(match[2]) != window or losses or not db.execute('SELECT 1 FROM messages WHERE job_id=?', (notice,)).fetchone():
+                return msg('owner_roots.baseline_unavailable')
+            db.execute('INSERT INTO line_ledger_owner_baselines VALUES (?,?,?,?)',
+                       (root_id, window, job['id'], str(value)))
+        return msg('owner_roots.baseline_saved', value=ll.amount(value))
+
+    def losses_in(self, line_id, db, *, delegation_start=None, root_id=None):
         """#1832: ``(losses, day_window)`` measured on ``db`` (a dispatch's transaction), without settling.
 
         Settling writes rows in a transaction of its own, so it is left to the next ledger read; the losses read
@@ -93,8 +126,21 @@ class LedgerService:
         status = self.ps.terms_service.status(line_id, db)
         since = ((status and status.get('running')) or {}).get('confirmed_at')
         ledger = ll.LineLedger(self.service.store, clock, ensure=False)
-        return ledger.losses(line_id, cut, since=since, share_since=since if since is not None else delegation_start,
-                             now=now, db=db), window
+        losses = ledger.losses(line_id, cut, since=since, share_since=since if since is not None else delegation_start,
+                               now=now, db=db)
+        # A value supplied for today cannot erase prior observations or open a cumulative window.
+        if not losses and root_id and db.execute(
+                "SELECT 1 FROM sqlite_master WHERE type='table' AND name='line_ledger_owner_baselines'").fetchone():
+            baseline = db.execute('SELECT value FROM line_ledger_owner_baselines WHERE root_id=? AND window_start=?',
+                                  (root_id, window)).fetchone()
+            if baseline:
+                value = Decimal(baseline['value'])
+                losses['owner'] = {
+                    'day': {'basis': value, 'opening': value, 'latest': value, 'loss': Decimal(0), 'unknown': False,
+                            'flows_unadjusted': False},
+                    'cumulative': {'basis': None, 'loss': None, 'unknown': True, 'flows_unadjusted': False},
+                }
+        return losses, window
 
     # -- what runs and reads are told ------------------------------------------------------------------------
 

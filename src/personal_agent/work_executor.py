@@ -593,9 +593,11 @@ class WorkExecutor:
         # message runs as an ordinary turn.  Only a message the owner typed answers; a replayed,
         # command, photo or scheduled turn never does.
         if not replayed and not owner_command and not run.photo_file_ids and job.get('owner_typed')==1:
-            surface=service.surface_of(job)
-            run.owner_act=service.owner_acts.read(job,owner_prompt,target=surface.reply_to(job['id']) if surface else None,
-                                               before=job.get('source_at') or job.get('created'))
+            run.act_reply=service.preparations_service.ledger_service.owner_baseline_reply(job)
+            if run.act_reply is None:
+                surface=service.surface_of(job)
+                run.owner_act=service.owner_acts.read(job,owner_prompt,target=surface.reply_to(job['id']) if surface else None,
+                                                   before=job.get('source_at') or job.get('created'))
         if run.owner_act:
             service._settle_owner_act(run)
         # #969 (PERF-START-01): the routing judgment (`classify_intent`, which may

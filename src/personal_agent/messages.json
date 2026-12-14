@@ -14817,5 +14817,23 @@
   "en": "Protective order {id} · one dispatch\nInstrument: {instrument}\nSide: {side}\nQuantity: {quantity}\nLevel: {level}\nTrigger: {trigger}\nThe line’s AI decides when the trigger is met. Still does not check the market itself.\nLine: {line}\nAccount: {account}\nDelegation: {delegation}\nTerms end: {horizon}\nExact request\n{method} {url}\nBody (UTF-8, shown as a JSON string): {body}\nCredential header: {header} (supplied by the connection)",
   "ja": "保護注文 {id} · 送信は1回\n銘柄: {instrument}\n売買: {side}\n数量: {quantity}\n価格: {level}\n条件: {trigger}\n条件を満たしたかどうかはラインのAIが判断します。Stillは価格を直接確認しません。\nライン: {line}\n口座: {account}\n委任: {delegation}\n条件の終了日: {horizon}\n送信する正確なリクエスト\n{method} {url}\n本文 (UTF-8、JSON文字列として表示): {body}\n認証ヘッダー: {header} (接続から供給)",
   "zh": "保护性订单 {id} · 仅发送一次\n标的：{instrument}\n方向：{side}\n数量：{quantity}\n价格：{level}\n触发条件：{trigger}\n委托任务的 AI 判断是否满足触发条件。Still 不会直接核查价格。\n委托任务：{line}\n账户：{account}\n委托授权：{delegation}\n条款到期日：{horizon}\n准确请求\n{method} {url}\n正文（UTF-8，以 JSON 字符串显示）：{body}\n凭据标头：{header}（由连接提供）"
+ },
+ "owner_roots.baseline_question": {
+  "en": "What is the current account value? Reply \"Account value {reference} is 1250.50\" with your actual value to set today's opening value.",
+  "ko": "현재 계좌 총액이 얼마인가요? 실제 금액으로 바꿔 \"Account value {reference} is 1250.50\" 형식으로 답하면 오늘의 기준액으로 기록할게요.",
+  "ja": "現在の口座総額を教えてください。実際の金額を入れて \"Account value {reference} is 1250.50\" と返信すると、本日の基準額になります。",
+  "zh": "当前账户总值是多少？请用实际金额回复 \"Account value {reference} is 1250.50\"，以设定今天的期初值。"
+ },
+ "owner_roots.baseline_unavailable": {
+  "en": "This request for an opening value is no longer available. Check the latest account notice.",
+  "ko": "이 기준액 요청은 더 이상 유효하지 않아요. 최신 계좌 알림을 확인해 주세요.",
+  "ja": "この基準額の依頼は無効になりました。最新の口座通知を確認してください。",
+  "zh": "这条期初值请求已失效，请查看最新的账户通知。"
+ },
+ "owner_roots.baseline_saved": {
+  "en": "I recorded {value} as the opening value you provided for today's loss limit.",
+  "ko": "알려주신 {value}을(를) 오늘 손실 한도의 기준액으로 기록했어요.",
+  "ja": "教えていただいた {value} を本日の損失上限の基準額として記録しました。",
+  "zh": "已将你提供的 {value} 记为今日亏损限额的期初值。"
  }
 }

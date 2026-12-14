@@ -245,7 +245,7 @@ class PaymentAuthority:
                 if start is None:
                     start = self.service.preparations.clock()
             ledger = self.service.preparations_service.ledger_service
-            return ledger.losses_in(root['line_id'], db, delegation_start=start)
+            return ledger.losses_in(root['line_id'], db, delegation_start=start, root_id=root.get('id'))
         except Exception as exc:  # noqa: BLE001 - an unreadable ledger is an unknown loss (fail closed)
             LOG.warning('delegation loss not measured root=%s kind=%s', root.get('id'), type(exc).__name__)
             return None, None
@@ -628,6 +628,11 @@ class PaymentAuthority:
             setup = self.loss_setup_notice(root, db)
             if setup:
                 text += '\n' + setup
+            if trip['window'] != 'day:unknown' and any(root.get(f'day_{key}') is not None
+                                                       for key in ('loss_limit', 'loss_pct')):
+                losses, _window = self._cap_measurements(root, db)
+                if not losses:
+                    text += '\n' + msg('owner_roots.baseline_question', reference=f"{root['id']}-{_window:.0f}")
         else:
             from .line_ledger import amount
             window=owner_roots.CAP_WINDOWS[trip['code']]
