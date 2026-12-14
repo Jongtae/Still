@@ -86,6 +86,11 @@ class Ledger:
     def mutable_orders(self):
         return self.state['restored_orders'] + self.state['orders']
 
+    def committed_shares(self, symbol, *, replaced=None):
+        return sum(number(row['rmn_qty']) for row in self.mutable_orders()
+                   if row is not replaced and row.get('pdno') == symbol
+                   and row.get('sll_buy_dvsn_cd') == '01' and is_open(row))
+
     def orderable_cash(self, *, replaced=None):
         committed = sum(number(row['rmn_qty']) * number(row.get('ord_unpr')) for row in self.mutable_orders()
                         if row is not replaced and row.get('sll_buy_dvsn_cd') == '02' and is_open(row))
@@ -188,6 +193,8 @@ class Ledger:
             price = self.record.price(symbol, 'J', now) or self.record.price(symbol, 'NX', now) or row.get('prpr', '0')
             value = qty * number(price)
             pnl = value - position_cost
+            # Orderable shares are what the ledger enforces: holdings minus open sell commitments.
+            row.update(ord_psbl_qty=money(max(Decimal(0), qty - self.committed_shares(symbol))))
             row.update(prpr=price, pchs_amt=money(position_cost), evlu_amt=money(value),
                        evlu_pfls_amt=money(pnl),
                        evlu_pfls_rt=money(round(100 * pnl / position_cost, 2) if position_cost else 0))
@@ -278,10 +285,7 @@ class Ledger:
             return refusal('TWIN_NO_CASH', 'Insufficient orderable cash')
         if not buys:
             # Open sells commit their remaining shares. An amendment reuses its own shares.
-            committed = sum(number(row['rmn_qty']) for row in self.mutable_orders()
-                            if row is not replaced and row.get('pdno') == symbol
-                            and row.get('sll_buy_dvsn_cd') == '01' and is_open(row))
-            if qty > held - committed:
+            if qty > held - self.committed_shares(symbol, replaced=replaced):
                 return refusal('TWIN_NO_SHARES', 'Insufficient position')
         if fill is None:
             order_id = f'{9000000000 + len(self.state["orders"]):010d}'

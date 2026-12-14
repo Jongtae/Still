@@ -636,3 +636,23 @@ def test_live_twin_scores_owner_retry_under_its_initiating_work(tmp_path):
     work, = result['works']
     assert (work['job'], work['order_requests'], work['silent_block']) == ('eeeeeeee', 1, True)
     assert result['counts']['unattributed_order_requests'] == 0
+
+
+def test_live_twin_balance_reports_shares_net_of_open_sells(tmp_path):
+    now = datetime(2026, 12, 14, 10, 0, tzinfo=KST)
+    held = {'pdno': 'TEST', 'hldg_qty': '10', 'ord_psbl_qty': '10', 'pchs_avg_pric': '90'}
+    record = SimpleNamespace(
+        day='20261214', prior_orders={}, price=lambda *args, **kwargs: '100', snapshot=lambda *args: None,
+        balance={'output1': [held], 'output2': [{'dnca_tot_amt': '1000', 'tot_evlu_amt': '1900',
+                                                 'nass_amt': '1900', 'scts_evlu_amt': '900'}]},
+    )
+    ledger = kis.Ledger(record, tmp_path / 'broker-state.json')
+    sell = {'PDNO': 'TEST', 'ORD_DVSN': '00', 'ORD_QTY': '10', 'ORD_UNPR': '110', 'EXCG_ID_DVSN_CD': 'KRX'}
+    placed = ledger.order(sell, 'TTTC0801U', now)
+    assert placed['rt_cd'] == '0'
+    row, = ledger.balance(now)['output1']
+    assert row['ord_psbl_qty'] == '0'
+    ledger.revise({'ORGN_ODNO': placed['output']['ODNO'].lstrip('0'), 'RVSE_CNCL_DVSN_CD': '02',
+                   'QTY_ALL_ORD_YN': 'Y'}, now)
+    row, = ledger.balance(now)['output1']
+    assert row['ord_psbl_qty'] == '10'
