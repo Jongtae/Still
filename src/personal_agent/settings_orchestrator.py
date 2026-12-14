@@ -595,6 +595,8 @@ class SettingsOrchestrator:
             format='To add or update an existing code-run set’s ledger reads, supply only name and ledger_reads '
                    '(the full intended ledger map; see its schema below). Use the documented balance GET response '
                    'and ask the owner to review the map and press Apply. Then a read-only run of the line must send that GET. '
+                   'To save the documented balance GET independently of a field map, supply only name '
+                   'and balance_lookup from the same schema. '
                    'For a new connection, JSON: name, hosts, header, scheme, money(boolean), note, subject_field/subject_value(null or strings), '
                    'probe: {url: public HTTPS read URL, required_fields: nonempty JSONPath array}. '
                    'Optional oauth: {token_url: public HTTPS URL, client_auth: basic or body, scope: string array}. '
@@ -1439,6 +1441,12 @@ class SettingsOrchestrator:
                     lines.append(msg('settings_orchestrator.api_ledger_read', read=f"GET {read['host']}{read['path']}",
                                      params=', '.join(f'{key}={value}' for key, value in read['params'].items()) or '-',
                                      values=', '.join(f'{key} {path}' for key, path in read['values'].items())))
+                lookup = data.get('balance_lookup')
+                if lookup:
+                    lines.append(msg('owner_roots.ledger_lookup_preview', url=f"https://{lookup['host']}{lookup['path']}",
+                                     params=', '.join(f'{key}={value}' for key, value in lookup['params'].items()) or '-',
+                                     headers=', '.join(f"{key} ({value['scheme']} {value['field']})"
+                                                       for key, value in lookup['headers'].items()) or '-'))
                 if _ledger_observation is not None:
                     figures = _ledger_observation['figures']
                     lines.append(msg('owner_roots.ledger_sample_preview',

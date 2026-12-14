@@ -15,6 +15,7 @@ Destination reads and the owner's explicitly supplied daily opening value have s
 from datetime import datetime
 from decimal import Decimal
 import json
+import logging
 import re
 
 from . import api_requests
@@ -25,6 +26,8 @@ from . import preparations as prep
 from .messages import msg
 from .quickstart_store import READ_RESULT_EXCERPT_CHARS, owner_words_work
 
+
+LOG = logging.getLogger(__name__)
 
 _OWNER_VALUE = re.compile(r"account value ([0-9a-f]{16})-([0-9]{1,12}) is ([0-9]{1,18}(?:\.[0-9]{1,8})?)", re.IGNORECASE)
 
@@ -88,6 +91,9 @@ class LedgerService:
     def _setup_roots(self, db, line, connection):
         now = self.service.preparations.clock()
         if not line or prep.line_refusal(db, line):
+            return []
+        if (db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='line_ledger_reads'").fetchone()
+                and db.execute('SELECT 1 FROM line_ledger_reads WHERE line_id=? LIMIT 1', (line,)).fetchone()):
             return []
         return [root for root in owner_roots.account_delegations(db, now, connection)
                 if root['line_id'] == line]
@@ -159,6 +165,29 @@ class LedgerService:
                                  'snapshot': api_requests.content_digest(row['excerpt'])})
         service.queue_settings_confirmation(job)
         return draft
+
+    def prepare_setup(self, job, line):
+        """Use today's observations first, or try a single owner-reviewed balance lookup."""
+        service = self.service
+        if service.work_stopped(job['id']):
+            return None
+        with service.store.db() as db:
+            slots = api_requests.slots(service.store, db=db)
+            names = {name for name, slot in slots.items()
+                     if not slot.get('ledger_reads') and self._setup_roots(db, line, name)}
+            if not names:
+                return None
+            rows = self._observations(db, line)
+            have_sample = any((sample := json.loads(row['excerpt']))['slot'] in names
+                              and slots[sample['slot']]['revision'] == sample['revision'] for row in rows)
+        if have_sample:
+            return self.offer_setup(job, line)
+        lookups = [slots[name] for name in sorted(names) if slots[name].get('balance_lookup')]
+        if len(lookups) == 1:
+            sample = api_requests.ApiRequests(service.store, job['id']).code_balance_lookup(lookups[0])
+            if sample and self.keep_observation(job, line, sample):
+                return self.offer_setup(job, line)
+        return None
 
     def record_confirmed_setup(self, db, draft, candidate, read):
         """Recheck and record the precise sample inside the connection publication transaction."""
@@ -317,6 +346,11 @@ class LedgerService:
         brief = self.service.lines.readable(line_id)
         if brief is None or brief['state'] != el.STATE_ACTIVE:
             return ''
+        try:
+            self.prepare_setup(job, line_id)
+        except Exception as exc:
+            # The run can still read the ledger and ask for a missing input.
+            LOG.warning("line balance setup unavailable kind=%s", type(exc).__name__)
         return self.text(line_id, review=row.get('origin') == prep.ORIGIN_LINE_ACCOUNT)
 
     def read_part(self, line_id):

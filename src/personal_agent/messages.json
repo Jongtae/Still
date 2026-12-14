@@ -14859,5 +14859,11 @@
   "ko": "잔액 필드 연결을 저장하고 확인하신 계좌 값을 기록했어요.",
   "ja": "残高フィールドの対応を保存し、確認済みの口座の値を記録しました。",
   "zh": "已保存余额字段映射并记录你确认的账户数值。"
+ },
+ "owner_roots.ledger_lookup_preview": {
+  "en": "Balance lookup · GET {url}\nFixed parameters: {params}\nConnection headers: {headers}",
+  "ko": "잔액 조회 · GET {url}\n고정 파라미터: {params}\n연결 헤더: {headers}",
+  "ja": "残高照会 · GET {url}\n固定パラメータ：{params}\n接続ヘッダー：{headers}",
+  "zh": "余额查询 · GET {url}\n固定参数：{params}\n连接标头：{headers}"
  }
 }

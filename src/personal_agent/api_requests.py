@@ -282,6 +282,8 @@ def code_set(value, hosts):
     if checked.ledger_reads:
         # #1831: the owner-reviewed balance reads of an entrusted line's ledger, as data.
         out['ledger_reads'] = [item.model_dump() for item in checked.ledger_reads]
+    if checked.balance_lookup:
+        out['balance_lookup'] = checked.balance_lookup.model_dump()
     if checked.order_fields:
         # #1832: the owner-reviewed price and quantity fields of the set's orders, as data.
         out['order_fields'] = [item.model_dump() for item in checked.order_fields]
@@ -1918,6 +1920,23 @@ class ApiRequests:
             return False
         data, record, text = read
         return self._reconcile_dispatch(slot, int(receipt), None, data, record, text)
+
+    def code_balance_lookup(self, slot):
+        """Run the saved read-only recipe through the existing pinned account transport."""
+        from .api_credentials import ApiCredentials
+        lookup = slot.get('balance_lookup')
+        if not lookup:
+            return None
+        self._require_current_slot(slot)
+        values, _finish = ApiCredentials(self.store).resolve(slot['name'], slot)
+        in_code = {'{{' + env_name(slot['name'], item['name']) + '}}': values[item['name']]
+                   for item in slot['fields'] if item['use'] == 'in_code'}
+        query = urlencode({key: in_code.get(value, value) for key, value in lookup['params'].items()})
+        url = urlunsplit(('https', lookup['host'], lookup['path'], query, ''))
+        headers = [(header, ' '.join(part for part in (
+            recipe['scheme'], '{{' + env_name(slot['name'], recipe['field']) + '}}') if part))
+                   for header, recipe in lookup['headers'].items()]
+        return self.code_ledger_candidate(slot, url, headers, host=lookup['host'])
 
     def code_ledger_candidate(self, slot, url, headers, *, host, extra_values=()):
         """Host-owned balance candidate, with the exact query pinned for owner review."""
