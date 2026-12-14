@@ -241,21 +241,27 @@ class LineLedger:
 
     # -- the read MANDATE (#1832) uses -----------------------------------------------------------------------
 
-    def losses(self, line_id, cut, *, since=None, share_since=None, now=None, db=None):
+    def losses(self, line_id, cut, *, since=None, share_since=None, now=None, db=None, day_opening=None):
         """Each source's settlement-day and cumulative loss, adjusted for external flows when possible.
 
         An explicit ``share_since`` supplies the cumulative share's start when no running terms set it.
         The amount cap keeps its original window. A window with one complete observation starts at zero loss.
+        A supplied day opening is an account value for this settlement window. It has no source counters.
         """
         if db is None:
             with self.store.db() as db:
                 db.execute('BEGIN')
-                return self.losses(line_id, cut, since=since, share_since=share_since, now=now, db=db)
+                return self.losses(line_id, cut, since=since, share_since=share_since, now=now, db=db,
+                                   day_opening=day_opening)
         now = self.clock() if now is None else now
         window = cut_at_or_before(now, cut)
-        out = {}
         # ``db`` may be the dispatch's own transaction so a cap is measured where the order is reserved.
-        for source in self.sources(line_id, db):
+        sources = self.sources(line_id, db)
+        if not sources and day_opening is not None:
+            return {'owner': {'day': self._measure([], day=True, start=window, supplied_opening=day_opening),
+                              'cumulative': self._measure([], day=False, start=since)}}
+        out = {}
+        for source in sources:
             rows = self.reads(line_id, db, source=source)
             # A full retention buffer cannot prove that its first remaining read opened an earlier window.
             earliest = rows[0]['read_at'] if len(rows) == MAX_READS_KEPT else None
@@ -264,6 +270,11 @@ class LineLedger:
                 clipped = earliest is not None and (start is None or start <= earliest)
                 selected = [row for row in rows if (start is None or row['read_at'] >= start)
                             and row['read_at'] <= now] if not clipped else []
+                if day and day_opening is not None:
+                    # A single owner value cannot be attributed to several ledger sources.
+                    if clipped or len(sources) != 1:
+                        return self._measure([], day=True, start=start)
+                    return self._measure(selected, day=True, start=start, supplied_opening=day_opening)
                 return self._measure(selected, day=day, start=start)
 
             out[source] = {'day': measure(window, day=True), 'cumulative': measure(since)}
@@ -279,10 +290,11 @@ class LineLedger:
         return sum(closing) - sum(opening) if None not in opening and None not in closing else None
 
     @classmethod
-    def _measure(cls, rows, *, day, start):
+    def _measure(cls, rows, *, day, start, supplied_opening=None):
+        has_reads = bool(rows)
         names = (VALUE, REALISED, OPEN_PNL, NET_EXTERNAL_FLOW)
         rows = [row for row in rows if any(name in row['figures'] for name in names)]
-        # The opening is the first reported valuation or P&L observation. An empty read cannot open the window.
+        # Skip reads that cannot open an observed valuation or P&L series.
         for index, row in enumerate(rows):
             figures = row['figures']
             if _decimal(figures.get(VALUE)) is not None or cls._delta(figures, figures, (REALISED, OPEN_PNL)) is not None:
@@ -290,10 +302,13 @@ class LineLedger:
                 break
         else:
             rows = []
-        opening = latest = basis = change = None
+        opening = basis = supplied_opening
+        latest = change = None
         flows_unadjusted = False
+        if supplied_opening is not None and not has_reads:
+            latest, change = supplied_opening, Decimal(0)
         comparable = rows and all(row['spec_digest'] == rows[0]['spec_digest'] for row in rows)
-        if comparable:
+        if comparable and supplied_opening is None:
             first, last = rows[0]['figures'], rows[-1]['figures']
             opening = _decimal(first.get(VALUE))
             latest = _decimal(last.get(VALUE))
@@ -315,7 +330,8 @@ class LineLedger:
             known = [row for row in rows if _decimal(row['figures'].get(VALUE)) is not None]
             if known:
                 rows = known
-                opening = basis = _decimal(rows[0]['figures'][VALUE])
+                opening = basis = (supplied_opening if supplied_opening is not None
+                                   else _decimal(rows[0]['figures'][VALUE]))
                 latest = _decimal(rows[-1]['figures'][VALUE])
                 change = latest - opening
                 flows_unadjusted = True

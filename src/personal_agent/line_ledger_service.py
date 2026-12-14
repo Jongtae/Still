@@ -308,20 +308,15 @@ class LedgerService:
         status = self.ps.terms_service.status(line_id, db)
         since = ((status and status.get('running')) or {}).get('confirmed_at')
         ledger = ll.LineLedger(self.service.store, clock, ensure=False)
-        losses = ledger.losses(line_id, cut, since=since, share_since=since if since is not None else delegation_start,
-                               now=now, db=db)
-        # A value supplied for today cannot erase prior observations or open a cumulative window.
-        if not losses and root_id and db.execute(
+        opening = None
+        if root_id and db.execute(
                 "SELECT 1 FROM sqlite_master WHERE type='table' AND name='line_ledger_owner_baselines'").fetchone():
             baseline = db.execute('SELECT value FROM line_ledger_owner_baselines WHERE root_id=? AND window_start=?',
                                   (root_id, window)).fetchone()
             if baseline:
-                value = Decimal(baseline['value'])
-                losses['owner'] = {
-                    'day': {'basis': value, 'opening': value, 'latest': value, 'loss': Decimal(0), 'unknown': False,
-                            'flows_unadjusted': False},
-                    'cumulative': {'basis': None, 'loss': None, 'unknown': True, 'flows_unadjusted': False},
-                }
+                opening = Decimal(baseline['value'])
+        losses = ledger.losses(line_id, cut, since=since, share_since=since if since is not None else delegation_start,
+                               now=now, db=db, day_opening=opening)
         return losses, window
 
     # -- what runs and reads are told ------------------------------------------------------------------------

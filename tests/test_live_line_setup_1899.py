@@ -11,7 +11,7 @@ from owner_act_script import items_of
 from test_condition_check_orders_1194 import switch
 from test_condition_checks_972 import case  # noqa: F401
 from test_continuous_line_1218 import open_line, owner
-from test_delegation_caps_1832 import cap_messages, delegate, gate
+from test_delegation_caps_1832 import cap_messages, delegate, gate, observe, trips
 from test_owner_root_delegation_1704 import run_of, still_row
 
 
@@ -42,7 +42,7 @@ def test_owner_value_answers_current_notice_and_opens_only_that_day(case):
     engine = FixtureDecisionEngine(structured=judge)
     case.service.use_decision_engine(engine)
 
-    words = f'For {reference}, the balance I see is 1250.50.'
+    words = f'For {reference}, the balance I see is 1000.00.'
     assert acts.read({**job, 'message': words}, words, before=case.clock[0]) is None
     untrusted = case.store.enqueue(words, 'non-owner-web', owner_typed=True)
     assert acts.read(case.store.job(untrusted), words, before=case.clock[0]) is None
@@ -55,24 +55,41 @@ def test_owner_value_answers_current_notice_and_opens_only_that_day(case):
     assert len(engine.asked) == 1
     assert gate(case, job, argument='buy 2') is None
 
-    decision.update(answer='provide', value='1250')
+    decision.update(answer='provide', value='1000')
     partial = acts.read(reply, words, before=case.clock[0])
     assert acts.settle(partial, reply)['text'] == msg('owner_roots.baseline_unavailable')
     assert gate(case, job, argument='buy 2') is None
 
-    decision['value'] = '1250.50'
+    decision['value'] = '1000.00'
     judged = acts.read(reply, words, before=case.clock[0])
-    assert acts.settle(judged, reply)['text'] == msg('owner_roots.baseline_saved', value='1250.50')
+    receipt = acts.settle(judged, reply)['text']
+    assert receipt == msg('owner_roots.baseline_saved', value='1000.00')
     assert acts.settle(judged, reply)['text'] == msg('owner_roots.baseline_unavailable')
     with case.store.db() as db:
         root_row = owner_roots.get(db, root)
         losses, _ = case.service.payment_authority._cap_measurements(root_row, db)
-        assert owner_roots.share_amount(root_row, losses, 'day') == Decimal('25.01')
+        assert owner_roots.share_amount(root_row, losses, 'day') == Decimal('20')
         assert losses['owner']['cumulative']['unknown']
     assert gate(case, job, argument='buy 3')
 
-    case.clock[0] = ll.cut_after(case.clock[0], ledger.cut(line)) + 1
+    observe(case, line, 900)
     assert gate(case, job, argument='buy 4') is None
+    assert [(trip['cap'], Decimal(trip['loss']), trip['cap_limit']) for trip in trips(case)
+            if trip['cap'] != owner_roots.LOSS_UNKNOWN] == [(owner_roots.LOSS_CAP_DAY, 100, 20)]
+    with case.store.db() as db:
+        losses, _ = case.service.payment_authority._cap_measurements(root_row, db)
+        day = losses['fixture']['day']
+        assert (day['opening'], day['latest'], day['loss']) == (Decimal(1000), Decimal(900), Decimal(100))
+        assert receipt == msg('owner_roots.baseline_saved', value=ll.amount(day['opening']))
+        assert losses['fixture']['cumulative']['baseline'] == Decimal(900)
+
+    case.clock[0] = ll.cut_after(case.clock[0], ledger.cut(line)) + 1
+    assert gate(case, job, argument='buy 5') is None
+    observe(case, line, 900)
+    assert gate(case, job, argument='buy 6')
+    with case.store.db() as db:
+        losses, _ = case.service.payment_authority._cap_measurements(root_row, db)
+        assert losses['fixture']['day']['opening'] == Decimal(900)
     assert acts.read(reply, words, before=case.clock[0]) is None
     assert acts.settle(judged, reply)['text'] == msg('owner_roots.baseline_unavailable')
 
