@@ -17,7 +17,6 @@ from .memory_service import MemoryService
 from .messages import msg
 from .providers import ProviderError
 from .quickstart_service import (
-    LESSON_NOTICE_RETELL_SECONDS,
     LOG,
     MEMORY_BUTTON_NO,
     MEMORY_BUTTON_YES,
@@ -34,7 +33,6 @@ from .quickstart_service import (
     MEMORY_KEY_SHAPED,
     MEMORY_PROMPT_KINDS,
     MEMORY_UNDO_TOOL,
-    WORKING_LESSON_NOTICE_KINDS,
 )
 
 
@@ -430,29 +428,3 @@ class MemoryPrompts:
             binding=service.memory_binding(row)
             if binding and 'sent' in binding and now-float(binding['sent'])>MEMORY_CANDIDATES_TTL_SECONDS:
                 service.expire_memory_prompt(row,binding)
-
-    def release_lesson_notices(self, now=None):
-        """Release lesson notices a crash or an unknown send left behind; at most once a minute.
-
-        ``held`` rows whose Work's reply is settled (``sent``, ``unknown`` or
-        ``cancelled``) are queued; the release in ``deliver_one`` may have been
-        cut off between the delivery update and the queue.  A notice whose own
-        send came back ``unknown`` is told again, at most
-        ``NOTICE_RETELLS`` times, within ``LESSON_NOTICE_RETELL_SECONDS``.
-        """
-        service=self.service
-        now=time.time() if now is None else now
-        if now-getattr(service,'_lesson_release_sweep',0)<MEMORY_CANDIDATES_SWEEP_SECONDS:return
-        service._lesson_release_sweep=now
-        with service.lock:
-            for kind in WORKING_LESSON_NOTICE_KINDS:
-                for row in service.store.held_notifications(kind):
-                    if row.get('job_delivery') in service.DELIVERY_SETTLED:service.release_working_notes(row['job_id'])
-            for row in service.store.telegram.notifications_in_state(WORKING_LESSON_NOTICE_KINDS,'unknown'):
-                try:bound=json.loads(row.get('fingerprint') or '')
-                except (TypeError,ValueError):continue
-                if not isinstance(bound,dict):continue
-                retells=int(bound.get('retells') or 0)
-                if retells>=service.NOTICE_RETELLS or now-float(row['created'])>LESSON_NOTICE_RETELL_SECONDS:continue
-                service.store.update_notification(row['id'],'queued',fingerprint=json.dumps({**bound,'retells':retells+1}))
-                LOG.info('working lesson notice told again work=%s',row['job_id'])

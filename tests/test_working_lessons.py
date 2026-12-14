@@ -8,9 +8,8 @@ collapse").  Now each lesson is its own canonical Memory row under
 source Work, forgettable one at a time), and a judgment returns operations on
 lesson ids: ``add``, ``update``, or ``remove`` with a reason.  A lesson leaves
 current use only through an explicit ``remove`` that names it, or the owner's
-forget.  A one-time migration restores the lessons the retained working-notes
-versions hold, never a point found only in a version the owner forgot, and
-tells the owner what came back.
+forget. A one-time migration restores the lessons the retained working-notes
+versions hold, and the worker brief marks those restored lessons as new.
 
 Evidence class: model-free unit and service tests on a real ``QuickStore``
 with a fake clock, a scripted Judgment AI (``FixtureDecisionEngine``) and an
@@ -24,7 +23,7 @@ import unittest
 from personal_agent import owner_model as om
 from personal_agent.agent_runtime import MEMORY_OWNER, SECRET_SHAPED_VALUE
 from personal_agent.decision import OUTCOME_DECIDED, FixtureDecisionEngine, StructuredDecision, fixture_confidence
-from personal_agent.messages import msg
+from personal_agent.information_use import profile_keys
 from personal_agent.owner_forget import MIGRATE, OwnerForget
 from personal_agent.procedures import NOTES_SLOT, REF_PREFIX, ProcedureLibrary
 from personal_agent.quickstart_store import QuickStore
@@ -75,8 +74,8 @@ class Store(unittest.TestCase):
 
     def apply(self, *ops, change='c', work_id='w-1031'):
         current = {lesson['id']: lesson['text'] for lesson in self.lessons.current()}
-        kept, change, _blocker, dropped = om.validate_lessons(answer(*ops, change=change), current)
-        result = self.lessons.apply(kept, change, work_id, origin=om.ORIGIN_SELF_REVIEW)
+        kept, _change, _blocker, dropped = om.validate_lessons(answer(*ops, change=change), current)
+        result = self.lessons.apply(kept, work_id, origin=om.ORIGIN_SELF_REVIEW)
         return result, dropped + result['dropped']
 
     def texts(self):
@@ -189,8 +188,8 @@ class Operations(Store):
         self.seed('요약은 세 줄로')
         # Two judgments that read the same lessons both propose the same add; the second write must not duplicate it.
         kept, change, _b, _d = om.validate_lessons(answer(add('링크는 맨 끝에')), {})
-        first = self.lessons.apply(kept, change, 'w-a', origin=om.ORIGIN_SELF_REVIEW)
-        second = self.lessons.apply(kept, change, 'w-b', origin=om.ORIGIN_DREAM)
+        first = self.lessons.apply(kept, 'w-a', origin=om.ORIGIN_SELF_REVIEW)
+        second = self.lessons.apply(kept, 'w-b', origin=om.ORIGIN_DREAM)
         self.assertEqual((len(first['applied']), second['applied'], reasons(second['dropped'])), (1, [], ['unchanged']))
         self.assertEqual(self.texts(), ['링크는 맨 끝에', '요약은 세 줄로'])
 
@@ -260,7 +259,7 @@ class Operations(Store):
         current = {lesson_id: '요약은 세 줄로'}
         kept, change, _b, _d = om.validate_lessons(answer(update(lesson_id, '요약은 두 줄로')), current)
         self.forget.forget(MEMORY_OWNER, before['요약은 세 줄로']['ref'])
-        result = self.lessons.apply(kept, change, 'w-later', origin=om.ORIGIN_SELF_REVIEW)
+        result = self.lessons.apply(kept, 'w-later', origin=om.ORIGIN_SELF_REVIEW)
         self.assertEqual((result['applied'], reasons(result['dropped'])), ([], ['lesson-changed']))
         self.assertEqual(self.lessons.current(), [], 'a forgotten lesson is not brought back by a stale update')
 
@@ -327,6 +326,67 @@ class Attribution(Store):
 class Brief(Store):
     """The brief carries the relevant lessons within its budget and states how many it left out."""
 
+    def carry_brief(self, created, *, status='succeeded', delivery='sent', carried=True,
+                    owner_typed=True, request_key=None, channel='telegram:g1'):
+        work = self.store.enqueue('요약해줘', request_key or f'brief-{time.time_ns()}',
+                                  channel=channel, owner_typed=owner_typed)
+        current = {lesson['memory_id']: lesson['key'] for lesson in self.lessons.current()}
+        keys = profile_keys(self.lessons.block(), lesson_key=current.get) if carried else []
+        self.store.merge_turn_provenance(work, {'owner_information': {'profile_keys': keys}})
+        with self.store.db() as db:
+            db.execute('UPDATE jobs SET created=?,status=?,delivery=? WHERE id=?', (created, status, delivery, work))
+        return work
+
+    def test_new_lesson_is_marked_until_three_delivered_owner_works_carry_it(self):
+        [lesson] = self.seed('요약은 세 줄로').values()
+        saved = lesson['saved']
+        self.carry_brief(saved - 1)
+        self.carry_brief(saved + 1, status='running')
+        for delivery in ('pending', 'unknown', 'cancelled'):
+            self.carry_brief(saved + 1, delivery=delivery)
+        self.carry_brief(saved + 1, carried=False)
+        self.carry_brief(saved + 1, owner_typed=False)
+        self.carry_brief(saved + 1, request_key='replay:brief')
+        for count in range(3):
+            heading, line = self.lessons.block().splitlines()
+            self.assertIn('* = new:', heading)
+            self.assertTrue(line.endswith(f" * ({lesson['ref']})"), line)
+            self.carry_brief(saved + count + 2, status='failed' if count == 1 else 'succeeded')
+
+        heading, line = self.lessons.block().splitlines()
+        self.assertNotIn('* = new:', heading)
+        self.assertNotIn(' * (', line)
+        self.assertIn(lesson['ref'], line)
+
+    def test_rewording_is_new_again_after_the_old_version_was_carried(self):
+        [lesson] = self.seed('요약은 세 줄로').values()
+        for offset in range(1, 4):
+            self.carry_brief(lesson['saved'] + offset)
+        self.assertNotIn(' * (', self.lessons.block())
+
+        op = update(lesson['id'], '요약은 세 줄로, 숫자는 그대로')
+        result = self.lessons.apply([op], 'review', origin=om.ORIGIN_DREAM, saved_at=lesson['saved'] + 4)
+        self.assertEqual(result['applied'][0]['id'], lesson['id'])
+        self.assertIn('요약은 세 줄로, 숫자는 그대로 *', self.lessons.block())
+
+    def test_a_lesson_saved_by_the_conversation_worker_does_not_get_a_marker_or_guidance(self):
+        self.store.save_memory('lesson.worker', '요약은 세 줄로', MEMORY_OWNER)
+        heading, line = self.lessons.block().splitlines()
+        self.assertNotIn('* = new:', heading)
+        self.assertNotIn(' * (', line)
+        self.assertIn('요약은 세 줄로', line)
+
+    def test_a_web_work_counts_when_its_reply_is_in_the_transcript(self):
+        [lesson] = self.seed('요약은 세 줄로').values()
+        self.carry_brief(lesson['saved'] + 1)
+        self.carry_brief(lesson['saved'] + 2)
+        work = self.carry_brief(lesson['saved'] + 3, delivery='none', channel='web')
+        self.assertIn('* = new:', self.lessons.block())
+        with self.store.db() as db:
+            db.execute("INSERT INTO messages(role,content,channel,created,job_id) VALUES ('assistant',?,'web',?,?)",
+                       ('요약', lesson['saved'] + 4, work))
+        self.assertNotIn(' * (', self.lessons.block())
+
     def test_the_brief_carries_every_lesson_with_its_ref_when_they_fit(self):
         before = self.seed('요약은 세 줄로', '링크는 맨 끝에')
         block = self.lessons.block('')
@@ -372,8 +432,7 @@ class Brief(Store):
         shown = [lesson for lesson in current if lesson['ref'] in block]
         omitted = len(current) - len(shown)
         self.assertGreater(omitted, 0)
-        lines = [line for line in block.splitlines() if line.startswith('- ')]
-        self.assertLessEqual(sum(len(line) for line in lines), om.LESSONS_BRIEF_CHARS, 'the budget counts whole lines, refs too')
+        self.assertLessEqual(len(block), om.LESSONS_BRIEF_CHARS, 'the budget includes guidance, refs and omissions')
         self.assertRegex(block, rf'(?<!\d){omitted}(?!\d)[^\n]*omitted')
         self.assertTrue(all(lesson['text'] in block for lesson in shown))
 
@@ -473,7 +532,7 @@ class ReviewPath(SelfReview):
     def seed(self, *texts):
         lessons = om.WorkingLessons(self.store)
         self.assertTrue(lessons.migrated())
-        lessons.apply([{'op': 'add', 'id': '', 'text': text, 'why': 'w', 'reason': ''} for text in texts], 'seed', None,
+        lessons.apply([{'op': 'add', 'id': '', 'text': text, 'why': 'w', 'reason': ''} for text in texts], None,
                       origin=om.ORIGIN_SELF_REVIEW)
         return self.current()
 
@@ -531,7 +590,7 @@ class DreamPath(Dream):
     def seed(self, *texts):
         lessons = om.WorkingLessons(self.store)
         self.assertTrue(lessons.migrated())
-        lessons.apply([{'op': 'add', 'id': '', 'text': text, 'why': 'w', 'reason': ''} for text in texts], 'seed', None,
+        lessons.apply([{'op': 'add', 'id': '', 'text': text, 'why': 'w', 'reason': ''} for text in texts], None,
                       origin=om.ORIGIN_SELF_REVIEW)
         return {lesson['text']: lesson for lesson in lessons.current()}
 
@@ -575,7 +634,7 @@ class DreamPath(Dream):
 
 
 class Told(TelegramHarness):
-    """A kept operation set is told once with the existing notice; the restore is told once with its count."""
+    """Upkeep and migration carry their new lessons in the brief without queuing notices."""
 
     def setUp(self):
         super().setUp()
@@ -602,23 +661,22 @@ class Told(TelegramHarness):
         self.assertTrue(self.service.run_owner_model_upkeep())
         return job
 
-    def test_one_notice_per_kept_change_with_the_change_line(self):
-        change = '"그거"가 직전 메시지의 대상을 가리킨다고 적었어요'
-        job = self.reviewed(answer(add('"그거"는 직전 메시지에서 말한 것'), change=change))
-        self.assertTrue(self.service.deliver_notification())
-        self.assertEqual(self.sends()[-1]['text'], msg('working_notes.saved', change=change))
-        self.assertEqual([row['state'] for row in self.notification(job, om.NOTICE_KIND)], ['sent'])
+    def test_upkeep_shows_new_lesson_in_brief_and_queues_no_notice_for_save_or_duplicate(self):
+        job = self.reviewed(answer(add('"그거"는 직전 메시지에서 말한 것'), change='대상의 의미'))
+        self.assertEqual(self.store.task_notifications(job), [])
+        self.assertIn('"그거"는 직전 메시지에서 말한 것 *', self.service.owner_profile_snapshot())
         again = self.reviewed(answer(add('"그거"는  직전 메시지에서 말한 것'), change='같은 내용'))
-        self.assertEqual(self.notification(again, om.NOTICE_KIND), [], 'nothing kept: no notice')
+        self.assertEqual(self.store.task_notifications(again), [])
+        self.assertEqual(len(om.WorkingLessons(self.store).current()), 1)
 
-    def test_a_change_whose_lessons_were_all_forgotten_before_the_send_is_not_told(self):
+    def test_a_forgotten_lesson_no_longer_appears_in_the_brief(self):
         job = self.reviewed(answer(add('요약은 세 줄로'), change='요약 길이'))
         [lesson] = om.WorkingLessons(self.store).current()
         OwnerForget(self.store).forget(MEMORY_OWNER, lesson['ref'])
-        self.service.deliver_notification()
-        self.assertEqual([row['state'] for row in self.notification(job, om.NOTICE_KIND)], ['cancelled'])
+        self.assertEqual(self.store.task_notifications(job), [])
+        self.assertNotIn('요약은 세 줄로', self.service.owner_profile_snapshot())
 
-    def test_the_restore_is_told_once_with_how_many_lessons_came_back(self):
+    def test_restored_lessons_are_new_in_the_brief_and_migration_runs_once(self):
         library = ProcedureLibrary(self.store)
         library.commit(NOTES_SLOT, om.notes_text(['요약은 세 줄로', '링크는 맨 끝에']), stats={'change': 'c'})
         library.commit(NOTES_SLOT, om.notes_text(['비교는 표로']), stats={'change': 'c'})
@@ -626,29 +684,24 @@ class Told(TelegramHarness):
         # Simulate the store as it was before the upgrade: the restore has not run yet.
         with self.store.db() as db:
             db.execute('DELETE FROM config WHERE key=?', (om.LESSONS_MIGRATION_KEY,))
-        record = om.WorkingLessons(self.store).migrate()
-        self.assertEqual(record['restored'], 3)
-        rows = self.notification(latest, om.RESTORED_NOTICE_KIND)
-        self.assertEqual(len(rows), 1, 'told on the latest conversation Work')
-        self.assertTrue(self.service.deliver_notification())
-        sent = self.sends()[-1]['text']
-        self.assertTrue(sent.startswith(msg('working_lessons.restored', count=3)), sent)
+        lessons = om.WorkingLessons(self.store)
+        self.assertEqual(lessons.migrate()['restored'], 3)
         for text in ('요약은 세 줄로', '링크는 맨 끝에', '비교는 표로'):
-            self.assertIn(text, sent, 'the owner is told what came back, not only how many')
-        self.assertIsNone(om.WorkingLessons(self.store).migrate())
-        self.assertEqual(len(self.notification(latest, om.RESTORED_NOTICE_KIND)), 1, 'once')
+            self.assertIn(text + ' *', lessons.block())
+        self.assertIsNone(lessons.migrate())
+        self.assertEqual(self.store.task_notifications(latest), [])
+        self.assertFalse(self.service.deliver_notification())
 
-    def test_the_restore_is_told_on_a_conversation_whose_reply_settled(self):
+    def test_the_restore_queues_no_notice_on_settled_or_pending_works(self):
         ProcedureLibrary(self.store).commit(NOTES_SLOT, om.notes_text(['요약은 세 줄로']), stats={'change': 'c'})
         settled = self.telegram_work('어제 일정', status='succeeded')
         newest = self.telegram_work('오늘 일정', status='succeeded')
         with self.store.db() as db:
             db.execute("UPDATE jobs SET delivery='pending' WHERE id=?", (newest,))
             db.execute('DELETE FROM config WHERE key=?', (om.LESSONS_MIGRATION_KEY,))
-        om.WorkingLessons(self.store).migrate()
-        self.assertEqual(self.notification(newest, om.RESTORED_NOTICE_KIND), [])
-        self.assertEqual([row['state'] for row in self.notification(settled, om.RESTORED_NOTICE_KIND)], ['queued'],
-                         'a reply that may never settle does not hold the notice back')
+        self.assertEqual(om.WorkingLessons(self.store).migrate()['restored'], 1)
+        self.assertEqual(self.store.task_notifications(newest), [])
+        self.assertEqual(self.store.task_notifications(settled), [])
 
     def test_the_information_use_audit_names_the_lessons_sent_never_their_text(self):
         self.reviewed(answer(add('요약은: 세 줄로'), add('링크는 맨 끝에'), change='요약 길이'))

@@ -58,6 +58,7 @@ or end an explicitly named lesson with a reason. Other lessons stay current.
 The owner can forget and undo a forget of each lesson by its own Memory ref.
 The one-time migration restores points from retained versions of the old
 working-notes slot after the #19 move of earlier ``profile.working.`` rows.
+The next answer a new lesson shapes tells the owner what changed (#1910).
 
 **Retrieval terms (#921).** Trigger: settle and idle ticks arm an unanchored
 ``terms`` run for eligible Memory. Tick: other kinds go first; terms get
@@ -86,7 +87,6 @@ import json
 import logging
 import re
 import time
-import uuid
 from datetime import datetime
 
 from .decision import StructuredSchema
@@ -216,8 +216,6 @@ LESSONS_MIGRATION_KEY = 'working_lessons_migration'
 ORIGIN_SELF_REVIEW = 'self-review'
 ORIGIN_LESSONS_MIGRATION = 'lessons-migration'
 APPLIED_LESSONS = 'working-lessons'
-NOTICE_KIND = 'working_notes_saved'
-RESTORED_NOTICE_KIND = 'working_lessons_restored'
 _LESSON_OPS = ('add', 'update', 'remove')
 _LESSON_FIELDS = ('op', 'id', 'text', 'why', 'reason')
 #: Bounds of the self-review facts and of a stored observation.
@@ -410,8 +408,8 @@ BLOCKER_KINDS = tuple(line.removeprefix('- ').partition(':')[0] for line in BLOC
 REVIEW_QUESTION = prompt('owner_model_review').format(
     max_ops=MAX_LESSON_OPS, point_chars=POINT_CHARS,
     blocker_kinds='; '.join(line.removeprefix('- ') for line in BLOCKER_KIND_LINES))
-REVIEW_QUESTION += ('\n\nThe shared Voice instructions below apply to change, which is shown to the owner. '
-                    'The internal lessons and blocker keep their formats above.\n\n' + prompt('voice'))
+REVIEW_QUESTION += ("\n\nUse the shared Voice instructions below to interpret the owner's communication preferences. "
+                    "Keep the internal formats above.\n\n" + prompt('voice'))
 
 LESSON_OP = {'type': 'object', 'additionalProperties': False,
              'properties': {**{name: {'type': 'string'} for name in _LESSON_FIELDS},
@@ -601,7 +599,7 @@ def shape(data):
 DREAM_QUESTION = (prompt('owner_model_dream') + '\n\n' + prompt('owner_model_dream_lines')).format(
     categories=', '.join(CATEGORIES), max_ops=MAX_LESSON_OPS, point_chars=POINT_CHARS,
     diary_chars=DIARY_CHARS, suggestions=DREAM_SUGGESTIONS, title_chars=prep.TITLE_MAX_CHARS)
-DREAM_QUESTION += ('\n\nThe shared Voice instructions below apply to diary and change, which the owner may read. '
+DREAM_QUESTION += ('\n\nThe shared Voice instructions below apply to the diary, which the owner may read. '
                    'They never relax the rules above.\n\n' + prompt('voice'))
 
 DREAM_GATHER_QUESTION = prompt('owner_model_dream_gather').format(categories=', '.join(CATEGORIES),
@@ -1508,12 +1506,6 @@ class Upkeep:
             result.append(work)
         return result
 
-    def _notice_taken(self, job_id, kind):
-        """Whether ``job_id`` already has its one notice of ``kind`` (a Work has at most one per kind)."""
-        with self.store.db() as db:
-            return db.execute('SELECT 1 FROM telegram_notifications WHERE job_id=? AND kind=? LIMIT 1',
-                              (job_id, kind)).fetchone() is not None
-
     def diary_previous(self, owner_id):
         """The newest current daily record (``DIARY_PREFIX``) or None."""
         rows = self.store.memories(owner_id, limit=1, key_prefix=DIARY_PREFIX)
@@ -1945,7 +1937,7 @@ class Upkeep:
         if data is None:
             return STATE_UNAVAILABLE, calls, EVENT_UNAVAILABLE, detail
         known, _pending = self.known_values(MEMORY_OWNER, job['id'])
-        ops, change, blocker, dropped = validate_lessons(
+        ops, _change, blocker, dropped = validate_lessons(
             data, {ident: item['text'] for ident, item in current.items()}, known, request=request)
         kind, refused_kind = validate_blocker_kind(data, blocker)
         detail.update(lessons=None, blocker=None, blocker_kind=kind,
@@ -1954,7 +1946,7 @@ class Upkeep:
             # Evidence on the reviewed Work only: redacted like every fact, never filed anywhere.
             detail['blocker'] = judgments.redact(blocker)[:MAX_TEXT_CHARS]
         if ops:
-            self._save_lessons(lessons, current, ops, change, job['id'], judgments, detail['dropped'], detail,
+            self._save_lessons(lessons, current, ops, job['id'], judgments, detail['dropped'], detail,
                                origin=ORIGIN_SELF_REVIEW)
         return STATE_DONE, calls, EVENT_RECORDED, detail
 
@@ -1972,7 +1964,7 @@ class Upkeep:
         # Invalid operation names are arbitrary model text, so never retain them as Evidence.
         return [{**item, 'op': ''} if item.get('op') not in (*_LESSON_OPS, None) else item for item in dropped]
 
-    def _save_lessons(self, lessons, current, ops, change, work_id, judgments, dropped, detail, *, origin, sources=None):
+    def _save_lessons(self, lessons, current, ops, work_id, judgments, dropped, detail, *, origin, sources=None):
         """Save operations that still have their authority, recording only ids and counts."""
         if self.allowance(self.clock())[1] == STOPPED_PAUSED:
             detail['stopped'] = STOPPED_PAUSED
@@ -1985,7 +1977,7 @@ class Upkeep:
                 dropped.append(_lesson_drop(item['op'], 'lesson-withheld'))
             else:
                 visible.append(item)
-        result = lessons.apply(visible, change, work_id, origin=origin, sources=sources,
+        result = lessons.apply(visible, work_id, origin=origin, sources=sources,
                                expected_rows={ident: item['memory_id'] for ident, item in current.items()})
         dropped.extend(result['dropped'])
         if applied := result['applied']:
@@ -1995,14 +1987,14 @@ class Upkeep:
                                  'removed': sum(item['op'] == 'remove' for item in applied),
                                  'auto_saved': True}
 
-    def _hold_for_replay(self, ops, current, change, work_id, sources, detail):
+    def _hold_for_replay(self, ops, current, work_id, sources, detail):
         """#1601: hold ``add``/``update`` ops as replay candidates; returns the ops still applied now (removals)."""
         from .owner_replay import OwnerReplay
         held = [item for item in ops if item['op'] in ('add', 'update')]
         if held:
             # Applied later through ``WorkingLessons.apply`` with these row ids, which rechecks every op.
             detail['lessons_held'] = OwnerReplay(self.store, self.clock).hold_lessons(
-                held, change, work_id, sources, {ident: item['memory_id'] for ident, item in current.items()})
+                held, work_id, sources, {ident: item['memory_id'] for ident, item in current.items()})
         return [item for item in ops if item not in held]
 
     # -- one dream (#402) ---------------------------------------------------
@@ -2012,7 +2004,7 @@ class Upkeep:
         """Look back over ``turns`` once and keep the owner model in order; returns ``(state, calls, event_status, detail)``.
 
         ``job`` is the anchor Work (the newest request the dream covers): what is kept is attributed to
-        it and its notice tells the owner, with an undo, as upkeep's saves do (#918 slice a).  ``turns``
+        it. ``turns``
         are ``(ref, owner words, answer[, local time[, outcome]])`` tuples the caller scrubbed, oldest first; ``profile`` the
         snapshot with short ids and no lessons. ``source_works`` optionally maps turn refs to
         their Work ids (#443); omitted by legacy callers. After fact gathering, the look back validates
@@ -2162,7 +2154,7 @@ class Upkeep:
         detail.update(proposed=len(data.get('proposals') or []), applied=applied, dropped=dropped, stopped=stopped,
                       lessons=None, diary=None)
         if stopped != STOPPED_PAUSED:
-            ops, change, _blocker, refused = validate_lessons(
+            ops, _change, _blocker, refused = validate_lessons(
                 data, {ident: item['text'] for ident, item in current.items()}, known)
             dropped.extend(self._lesson_evidence_drops(refused))
             if ops:
@@ -2207,8 +2199,6 @@ class Upkeep:
                     refused = 'one-day'
                 elif len(current) > 1 and sum(item['op'] in ('remove', 'update') for item in ops) * 2 > len(current):
                     refused = 'lessons-rewrite'
-                elif self._notice_taken(job['id'], NOTICE_KIND):
-                    refused = 'notice-taken'
                 if refused:
                     dropped.extend(_lesson_drop(item['op'], refused) for item in others)
                     ops = outcome_ops
@@ -2252,9 +2242,9 @@ class Upkeep:
                     if checked and self.replay_on():
                         # #1601: with replay on, an addition or rewrite waits for the night's check on
                         # this owner's own past requests; a removal needs none.
-                        checked = self._hold_for_replay(checked, current, change, job['id'], lesson_works, detail)
+                        checked = self._hold_for_replay(checked, current, job['id'], lesson_works, detail)
                     if checked:
-                        self._save_lessons(lessons, current, checked, change, job['id'], judgments, dropped, detail,
+                        self._save_lessons(lessons, current, checked, job['id'], judgments, dropped, detail,
                                            origin=ORIGIN_DREAM, sources=lesson_works)
                         if detail.get('lessons'):
                             detail['lessons_evidence']['rule'] = 'occasions' if others and not refused else 'outcomes'
@@ -2551,7 +2541,7 @@ class WorkingLessons:
             candidate = f'{norm}\n{attempt}'
 
     def _save(self, db, key, text, owner_key, work_id, origin, why=None, sources=None, saved_at=None):
-        # The anchor Work first (the notice and undo use it), then each cited Work once.
+        # The anchor Work first, then each cited Work once.
         source_works = list(dict.fromkeys(([work_id] if work_id else []) + [work for work in sources or () if work]))
         return self.store._save_memory(
             db, key, text, owner_key, self.store._work_binding(work_id) if work_id else None,
@@ -2578,21 +2568,7 @@ class WorkingLessons:
             "WHERE f.owner_key=? AND f.digest IN (?,?) AND r.operation IN ('forget','delete') LIMIT 1",
             (owner_key, digest, add_digest)).fetchone() is not None
 
-    def _notice(self, db, jobs, kind, fingerprint):
-        from .conversation_surface import surface_conversation
-        for job in jobs:
-            conversation = surface_conversation(job['channel'], job['chat_id'])
-            if not conversation:
-                continue
-            state = 'queued' if job['delivery'] in self.store.DELIVERY_SETTLED else self.store.NOTICE_HELD
-            db.execute('INSERT OR IGNORE INTO telegram_notifications'
-                       '(id,job_id,chat_id,generation,kind,fingerprint,state,message_id,created,surface) '
-                       'VALUES (?,?,?,?,?,?,?,?,?,?)',
-                       (str(uuid.uuid4()), job['id'], job['chat_id'], conversation[1], kind,
-                        json.dumps(fingerprint), state, None, self.clock(), conversation[0]))
-            break
-
-    def apply(self, ops, change, work_id, *, origin, expected_rows=None, sources=None, notify=True, db=None, saved_at=None):
+    def apply(self, ops, work_id, *, origin, expected_rows=None, sources=None, db=None, saved_at=None):
         """Apply validated operations in one transaction, rechecking current state.
 
         Upkeep supplies the row ids that its judgment saw, so a replaced row
@@ -2601,7 +2577,6 @@ class WorkingLessons:
         A caller passing ``db`` already holds the write transaction.
         """
         from .agent_runtime import MEMORY_OWNER, SECRET_SHAPED_VALUE, memory_value_has_secret
-        from .current_context import redact_known_secrets
         if not ops:
             return {'applied': [], 'dropped': []}
         owner_key = self._owner_key()
@@ -2655,10 +2630,6 @@ class WorkingLessons:
                 applied[index] = {**change_record, 'id': ident, 'memory_id': memory_id}
 
             applied = [applied[index] for index in sorted(applied)]
-            if applied and work_id and notify:
-                jobs = db.execute('SELECT id,channel,chat_id,delivery FROM jobs WHERE id=?', (work_id,))
-                self._notice(db, jobs, NOTICE_KIND,
-                             {'change': redact_known_secrets(self.store, change), 'items': applied})
         return {'applied': applied, 'dropped': [dropped[index] for index in sorted(dropped)]}
 
     def outcome_counts(self, current=None):
@@ -2671,11 +2642,16 @@ class WorkingLessons:
         correction/retry/cancel and was not reviewed (the ``earlier_successes`` rule). A Work still running,
         or not settled, counts for neither. The window is the Works whose provenance is retained.
         """
+        return self._work_counts(self.current() if current is None else current)
+
+    def _work_counts(self, current, *, include_delivery=False):
         from .conversation_handoff import FOLLOWUP_CANCEL, FOLLOWUP_CORRECTION, FOLLOWUP_RETRY
-        current = self.current() if current is None else current
         counts = {lesson['id']: {'helpful': 0, 'harmful': 0} for lesson in current}
         if not counts:
             return counts
+        if include_delivery:
+            for count in counts.values():
+                count['delivered'] = 0
         kinds = (FOLLOWUP_CORRECTION, FOLLOWUP_RETRY, FOLLOWUP_CANCEL)
         with self.store.db() as db:
             carried = {}
@@ -2691,8 +2667,13 @@ class WorkingLessons:
                 return counts
             ids = json.dumps(list(carried))
             # #1601: a replay of a past request is not an owner outcome; it never counts.
+            # Web replies are posted in the local transcript without a transport send.
+            delivery = (", j.owner_typed=1 AND (j.delivery='sent' OR (j.channel='web' AND j.delivery='none' "
+                        "AND EXISTS (SELECT 1 FROM messages m WHERE m.job_id=j.id AND m.role='assistant'))) AS delivered"
+                        if include_delivery else '')
             works = {row['id']: row for row in db.execute(
-                'SELECT id,status,created,relation_kind FROM jobs WHERE id IN (SELECT value FROM json_each(?)) '
+                f'SELECT j.id,j.status,j.created,j.relation_kind{delivery} FROM jobs j '
+                'WHERE j.id IN (SELECT value FROM json_each(?)) '
                 "AND substr(COALESCE(request_key,''),1,?)<>?", (ids, len(REPLAY_KEY_PREFIX), REPLAY_KEY_PREFIX))}
             linked = {}
             for row in db.execute(
@@ -2713,10 +2694,14 @@ class WorkingLessons:
                   and work['relation_kind'] not in kinds):
                 verdict = 'helpful'
             else:
-                continue
+                verdict = None
+            delivered = include_delivery and work['delivered'] and work['status'] in ws.TERMINAL
             for lesson in current:
                 if lesson['key'] in keys and float(work['created'] or 0) >= float(lesson['saved'] or 0):
-                    counts[lesson['id']][verdict] += 1
+                    if delivered:
+                        counts[lesson['id']]['delivered'] += 1
+                    if verdict:
+                        counts[lesson['id']][verdict] += 1
         return counts
 
     @staticmethod
@@ -2740,12 +2725,13 @@ class WorkingLessons:
         ``candidate`` (#1601): a replay's held lesson op, shown in place for its candidate arm.
         """
         from .agent_runtime import MEMORY_OWNER
+        from .line_decisions import ORIGIN_LINE_OUTCOMES
         current = self.with_candidate(self.current(), candidate)
         if not current:
             return ''
         by_id = {lesson['memory_id']: lesson for lesson in current}
         try:
-            counts = self.outcome_counts(current)
+            counts = self._work_counts(current, include_delivery=True)
         except Exception as exc:  # noqa: BLE001 - optional evidence must not stop the brief
             LOG.warning('lesson outcome counts unavailable kind=%s', type(exc).__name__)
             counts = {}
@@ -2754,27 +2740,41 @@ class WorkingLessons:
         ranked = {row['id']: by_id[row['id']] for row in matches if row['id'] in by_id}
         ranked.update((lesson['memory_id'], lesson) for lesson in reversed(current)
                       if lesson['memory_id'] not in ranked)
-        heading = ("working_lessons (the assistant's own lessons on how to work for this owner, each saved on its own; "
-                   "to drop one the owner does not want, forget_record forget its ref):")
+        heading = ("working_lessons (your own lessons on how to work for this owner; "
+                   "forget_record forget the ref of one the owner does not want):")
+        # #1910: kept short; CJK lessons spend this block's bytes in the CLI budget.
+        new_lesson_guidance = " * = new: if one shaped this answer, say so in passing in the owner's terms."
+        upkeep_origins = (ORIGIN_SELF_REVIEW, ORIGIN_DREAM, ORIGIN_LESSONS_MIGRATION, ORIGIN_LINE_OUTCOMES)
+        omitted_message = '{} more working lessons omitted by the context limit; search_memory finds them.'
+        # Leave room for the omission count when selecting whole lesson lines.
+        limit = LESSONS_BRIEF_CHARS - len(omitted_message.format(len(ranked))) - 1
         rendered = []
-        used = omitted = 0
+        used, omitted = len(heading), 0
+        has_new = False
         for lesson in ranked.values():
-            seen = counts.get(lesson['id'])
+            seen = counts.get(lesson['id'], {})
             tally = f" [observed outcomes: {seen['helpful']} helpful, {seen['harmful']} harmful]" \
                 if seen and (seen['helpful'] or seen['harmful']) else ''
-            line = f"- {lesson['text']}{tally} ({lesson['ref']})"
+            new = (lesson['origin'] in upkeep_origins and lesson['saved'] is not None
+                   and seen.get('delivered', 0) < 3
+                   and not (candidate and candidate.get('id') == lesson['id']))
+            marker = ' *' if new else ''
+            line = f"- {lesson['text']}{tally}{marker} ({lesson['ref']})"
             size = len(line) + 1  # Include the newline separating this line from the preceding one.
-            if used + size > LESSONS_BRIEF_CHARS:
+            if new and not has_new:
+                size += len(new_lesson_guidance)
+            if used + size > limit:
                 omitted += 1
                 continue
             rendered.append(line)
             used += size
+            has_new = has_new or new
         if omitted:
-            rendered.append(f'{omitted} more working lessons omitted by the context limit; search_memory finds them.')
-        return heading + '\n' + '\n'.join(rendered)
+            rendered.append(omitted_message.format(omitted))
+        return heading + (new_lesson_guidance if has_new else '') + '\n' + '\n'.join(rendered)
 
     def migrate(self):
-        """Restore unique points from retained versions, once, under the same transaction as the notice."""
+        """Restore unique points from retained versions once, in a single transaction."""
         from .agent_runtime import memory_value_has_secret
         from .procedures import CURRENT, KEPT, NOTES_SLOT, ProcedureLibrary
         if self.store.config(LESSONS_MIGRATION_KEY) is not None:
@@ -2822,13 +2822,6 @@ class WorkingLessons:
             record = {'at': self.clock(), 'restored': len(memory_ids), 'skipped': len(points) - len(selected),
                       'versions': len(versions), 'memory_ids': memory_ids}
             self.store.put(LESSONS_MIGRATION_KEY, record, db=db)
-            if memory_ids:
-                settled = self.store.DELIVERY_SETTLED
-                placeholders = ','.join('?' for _ in settled)
-                jobs = db.execute('SELECT id,channel,chat_id,delivery FROM jobs '
-                                  f'ORDER BY CASE WHEN delivery IN ({placeholders}) THEN 0 ELSE 1 END, '
-                                  'created DESC,rowid DESC', settled)
-                self._notice(db, jobs, RESTORED_NOTICE_KIND, {'count': len(memory_ids), 'memory_ids': memory_ids})
             return record
 
     def migrated(self):

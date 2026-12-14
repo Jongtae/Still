@@ -427,8 +427,8 @@ class LineDecisions:
                          'text': '' if removing else _text(item.get('text')),
                          'why': '' if removing else _text(item.get('why')),
                          'reason': msg('lines.lesson_outcomes_contradicted') if removing else ''}
-            result = lessons.apply([operation], '', work_id, origin=ORIGIN_LINE_OUTCOMES,
-                                   sources=[settled[ref] for ref in decisions], notify=False, db=db, saved_at=now)
+            result = lessons.apply([operation], work_id, origin=ORIGIN_LINE_OUTCOMES,
+                                   sources=[settled[ref] for ref in decisions], db=db, saved_at=now)
             if not result['applied']:
                 return None, result['dropped'], None
             [change] = result['applied']

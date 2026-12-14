@@ -703,10 +703,6 @@ MEMORY_CANDIDATE_CHARS=120
 MEMORY_CANDIDATES_TTL_SECONDS=86400
 MEMORY_CANDIDATES_SWEEP_SECONDS=60
 MEMORY_CANDIDATE_STATUS={key:msg('memory.status.'+key) for key in ('accepted','rejected','outdated')}
-#: Working lesson notices held until the Work's conversation reply settles.
-WORKING_NOTES_KIND=om.NOTICE_KIND
-WORKING_LESSONS_RESTORED_KIND=om.RESTORED_NOTICE_KIND
-WORKING_LESSON_NOTICE_KINDS=(WORKING_NOTES_KIND,WORKING_LESSONS_RESTORED_KIND)
 #: #1455: a reservation message's binding: the ids it confirmed, in its notification fingerprint.
 PREPARED_IDS_PREFIX='ids:'
 
@@ -716,8 +712,6 @@ def prepared_ids(notification):
     value=(notification or {}).get('fingerprint')
     if not isinstance(value,str) or not value.startswith(PREPARED_IDS_PREFIX):return []
     return [item for item in value[len(PREPARED_IDS_PREFIX):].split(',') if item]
-#: A lesson notice whose send came back unknown is told again only within this window.
-LESSON_NOTICE_RETELL_SECONDS=7*86400
 #: Undo events on the Work (information-use audit, Evidence); not a Work step.
 MEMORY_UNDO_TOOL='memory_undo'
 MEMORY_CANDIDATES_OUTDATED_TEXT=msg('service.some_things_changed_in_the_meantime')
@@ -1886,7 +1880,6 @@ class AgentService:
                 upkeep.finish(work_id,state,calls,status,detail,upkeep.clock(),kind=kind)
                 LOG.info('self-review work=%s reason=%s state=%s calls=%s lessons=%s blocker=%s',work_id,detail.get('reason'),
                          state,calls,len((detail.get('lessons') or {}).get('applied') or ()),bool(detail.get('blocker')))
-                # The lesson change notice was queued with its Memory operations.
                 return
             # SITUATION-01 (#1004): the same judgment rewrites the running note of the owner's day,
             # only while current context is on; stored secrets are removed.
@@ -2137,19 +2130,6 @@ class AgentService:
 
     def expire_memory_prompts(self, now=None):
         return self.memory_prompts.expire_memory_prompts(now)
-
-    #: Delivery states after which a Work's reply is no longer awaited: its held notices may go out.
-    DELIVERY_SETTLED=QuickStore.DELIVERY_SETTLED
-    #: A lost lesson notice (delivery ``unknown``) is told again at most this many times.
-    NOTICE_RETELLS=1
-
-    def release_working_notes(self, work_id):
-        """Queue this Work's held lesson notices after its reply settles."""
-        for row in self.store.telegram.notifications_of_kinds(work_id,WORKING_LESSON_NOTICE_KINDS):
-            if row['state']==self.store.NOTICE_HELD:self.store.update_notification(row['id'],'queued')
-
-    def release_lesson_notices(self, now=None):
-        return self.memory_prompts.release_lesson_notices(now)
 
     def offered_proposals(self, notification):
         """The exact proposals a proposal message shows, or [] if they changed (#659).
@@ -2402,45 +2382,6 @@ class AgentService:
         self.store.inherit_outside_content(work_id, (row['work_id'] for row in conversation_block_refs(block)),
                                           'earlier-exchanges')
         return block
-
-    def working_notes_notice_text(self, notification):
-        """Render the lesson notice only while it still describes a recorded change."""
-        try:
-            bound=json.loads((notification or {}).get('fingerprint') or '')
-        except (TypeError,ValueError):
-            return None
-        if not isinstance(bound,dict):return None
-
-        def lesson_row(memory_id):
-            row=self.store.memory(memory_id,MEMORY_OWNER,current_only=False)
-            return row if row and row['memory_key'].startswith(om.LESSONS_PREFIX) else None
-
-        if notification.get('kind')==WORKING_LESSONS_RESTORED_KIND:
-            ids=bound.get('memory_ids')
-            if not isinstance(ids,list):return None
-            current={lesson['memory_id']:lesson['text'] for lesson in om.WorkingLessons(self.store).current()}
-            restored=[current[ident] for ident in ids if isinstance(ident,str) and ident in current]
-            if not restored:return None
-            lines=self._redact_known_secrets(om.notes_text(restored[:20]))
-            return msg('working_lessons.restored',count=len(restored))+ai_text('\n'+lines)
-        items=bound.get('items')
-        change=bound.get('change')
-        if not isinstance(items,list) or not isinstance(change,str):return None
-        for item in items:
-            if not isinstance(item,dict) or not (row:=lesson_row(item.get('memory_id'))):continue
-            if item.get('op') in ('add','update') and row['state']=='current':
-                return msg('working_notes.saved',change=self._redact_known_secrets(change))
-            if item.get('op')=='remove' and row['state']!='current':
-                # Earlier notices described superseded rows. New removals bind to their exact move receipt.
-                receipt=item.get('receipt')
-                if isinstance(receipt,str):
-                    with self.store.db() as db:
-                        active=db.execute("SELECT 1 FROM owner_state_receipts WHERE id=? AND state='forgotten'",
-                                          (receipt,)).fetchone()
-                else:
-                    active=row['state']!='forgotten'
-                if active:return msg('working_notes.saved',change=self._redact_known_secrets(change))
-        return None
 
     #: The Work identity a Settings profile write is recorded under (#658).
     #: It is an owner operation from the local surface, not a conversation Work.
@@ -7255,8 +7196,8 @@ class AgentService:
                 # #970: the dispatcher hands claimed Works to lanes and returns at once.
                 'run_due_preparation','run_due_qualification','dispatch_work',
                 'deliver_one','deliver_notification',
-                # #818: expire old prompts; release lesson notices after uncertain sends.
-                'expire_memory_prompts','release_lesson_notices','sweep_after_work',
+                # #818: expire old memory prompts.
+                'expire_memory_prompts','sweep_after_work',
                 # #709/#990: settle in-flow logins; start at most one idle keepalive off-thread.
                 'process_browser_logins','start_session_keepalive'):
             run(name)
