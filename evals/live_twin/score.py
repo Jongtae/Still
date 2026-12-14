@@ -256,10 +256,15 @@ def score(folder, *, day=None, profile_name=None):
                 found, solved = tool_facts(db, member, profile, messages)
                 refusals += found
                 resolutions |= solved
-            if told in GATE_CODES and not any(item['code'] == told for item in refusals):
-                refusals.append({'code': told, 'source': 'brief'})
+            # Every member's payment brief counts: a continuation may be told it cannot order.
+            told_all = [briefs[member] for member in members if member in briefs]
+            if told == 'no_brief' and told_all:
+                told = told_all[0]
+            for key in dict.fromkeys(told_all):
+                if key in GATE_CODES and not any(item['code'] == key for item in refusals):
+                    refusals.append({'code': key, 'source': 'brief'})
             codes = {item['code'] for item in refusals}
-            blocked = codes | ({told} if told in DENIED_KEYS else set())
+            blocked = codes | {key for key in told_all if key in DENIED_KEYS}
             unresolved = sorted(code for code in blocked if code not in resolutions and not any(visible_resolution(
                 db, tables, member, code, covering, begin, end, messages, delivered) for member in members))
             outcome = ('effect_sent' if sent else f"refused:{refusals[-1]['code']}" if refusals

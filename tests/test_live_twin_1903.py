@@ -656,3 +656,26 @@ def test_live_twin_balance_reports_shares_net_of_open_sells(tmp_path):
                    'QTY_ALL_ORD_YN': 'Y'}, now)
     row, = ledger.balance(now)['output1']
     assert row['ord_psbl_qty'] == '10'
+
+
+def test_live_twin_counts_a_continuation_denial_brief_for_its_run(tmp_path):
+    start = kst('2026-12-14', '10:00')
+    run, cont = '11111111aaaa', '22222222bbbb'
+    with sqlite3.connect(tmp_path / 'twin.db') as db:
+        db.executescript("""
+        CREATE TABLE jobs (id, created, request_key, owner_typed, status, response);
+        CREATE TABLE preparations (id, root_id);
+        CREATE TABLE owner_roots (id, kind, source_work, source_row, created_at, effects, capabilities);
+        CREATE TABLE tool_events (id INTEGER PRIMARY KEY, job_id, tool, status, detail, created);
+        """)
+        db.execute("INSERT INTO owner_roots VALUES ('root','command',NULL,'row',?,NULL,NULL)", (start - 1,))
+        db.execute("INSERT INTO preparations VALUES ('row','root')")
+        db.execute("INSERT INTO jobs VALUES (?,?,'preparation:row:1',0,'succeeded','')", (run, start + 1))
+        db.execute("INSERT INTO jobs VALUES (?,?,'preparation:row:1/2',0,'succeeded','')", (cont, start + 2))
+    message = json.loads((Path(__file__).resolve().parents[1] / 'src/personal_agent/messages.json').read_text())
+    write_lines(tmp_path / 'timeline.jsonl', [{'kind': 'window', 'start': start, 'end': start + 60}])
+    write_lines(tmp_path / 'broker.jsonl', [])
+    write_lines(tmp_path / 'briefs.jsonl', [
+        {'job_id': cont, 'payment': message['payment_autonomy.run_not_entrusted']['en']}])
+    work, = score(tmp_path)['works']
+    assert (work['told'], work['silent_block']) == ('run_not_entrusted', True)
