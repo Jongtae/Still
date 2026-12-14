@@ -6377,7 +6377,14 @@ SURFACE_NOTES={'telegram':('In their paired Telegram chat; they may be away from
                'terminal':('In the terminal on this Mac where they started Still, so they are at the computer and its '
                            'Still screen. The answer is printed there as a chat message; Markdown is rendered, tables '
                            'included. While Telegram is not connected, a settings draft (connections, connect_chat, '
-                           'telegram) lets the owner type the bot token into a hidden prompt here; you never see it.')}
+                           'telegram) lets the owner type the bot token into a hidden prompt here; you never see it.'),
+               # #1901: iMessage had no note, so its worker was not told it answers in a chat.
+               'imessage':('In their paired iMessage conversation; they may be away from the Mac, likely on a phone. The '
+                           'answer is read as a chat message and Markdown does not render there: bold and headings show as '
+                           'plain text, a link as its address and a table as one line per row.')}
+#: #1901: what a reply's form pass is told when the Work's own surface is not a paired chat (a scheduled
+#: run's result is sent to the owner's chat later).
+CHAT_SURFACE_NOTE='Read as a chat message, often on a phone.'
 
 def surface_section(context):
  """The rendered owner-surface section of a turn context, or '' (#1380)."""

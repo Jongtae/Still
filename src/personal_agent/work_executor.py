@@ -42,6 +42,8 @@ from .entrusted_lines import LineRefusal
 from . import line_pace
 from . import owner_model as om
 from .owner_replay import is_replay
+from .reply_form import form_signals, keeps_content, needs_reshaping
+from .agent_runtime import CHAT_SURFACE_NOTE, SURFACE_NOTES
 from . import information_use
 from . import attempt_identity
 from .cli_browser_relay import BrowserRelay
@@ -2256,9 +2258,39 @@ class WorkExecutor:
     def _finish_work(self, run):
         # #1759: a stale speculative plan records what it sent before the answer and its audit are written.
         self._settle_unread_plans(run)
+        # #1901: outside the checkpoint fence, since it may wait on the owner's Judgment AI.
+        self._reshape_reply(run)
         epoch = self._read_checkpoint_epoch(run)
         with self.service.store.read_checkpoint_writer(run.job['id'], epoch):
             return self._finish_work_fenced(run)
+
+    def _reshape_reply(self, run):
+        """#1901: a worker's answer whose chat form measurably reads badly, reshaped by the owner's AI.
+
+        Only the worker's own answer of a Work that has one to deliver; Still's notices, receipts
+        and disclosures are added after and never reshaped.  The rewrite replaces the answer only
+        when ``keeps_content`` holds; any other outcome sends the answer as written.  The stage
+        row records which happened, with no text.
+        """
+        job=run.job
+        text=run.response
+        if run.system_response or getattr(run,'reply_source','worker')!='worker' or is_replay(job):return
+        # A rule-matched intent's answer is Still's own rendering (#1486: it runs no orchestration).
+        if run.handled and run.orchestration is None:return
+        if run.outcome not in ('succeeded','partial') or not isinstance(text,str):return
+        if not needs_reshaping(form_signals(text)):return
+        service=self.service
+        started=time.time()
+        surface=getattr(service.surface_of(job),'name',None)
+        try:
+            reshaped=service.decision_judge.reply_form(job.get('message') or '',text,
+                                                       SURFACE_NOTES.get(surface) or CHAT_SURFACE_NOTE,work_id=job['id'])
+        except Exception as exc:
+            LOG.warning('reply form not reshaped work=%s (%s)',job['id'],type(exc).__name__)
+            reshaped=None
+        kept=reshaped is not None and keeps_content(text,reshaped)
+        if kept:run.response=reshaped.strip()
+        service.record_stage(job['id'],'reply_form',started,result='kept' if kept else 'refused' if reshaped else 'none')
 
     def _transport_fallback_notice(self, engine_id, meta):
         """#1554: once, the line telling the owner this AI ran over its CLI path and why, else ''.
