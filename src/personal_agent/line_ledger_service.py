@@ -137,12 +137,12 @@ class LedgerService:
                     eligible.append((row, sample, roots[0]))
         if not eligible:
             return None
+        row, sample, root = eligible[0]
         pending = settings._drafts().values()
         if any(d.get('state') == 'awaiting-confirmation' and
-               (d.get('ledger_observation') or {}).get('line') == line and
-               d.get('expires_at', 0) > settings.now() for d in pending):
+               (d.get('ledger_observation') or {}).get('row') == row['id'] and
+               not settings.expired(d) for d in pending):
             return None
-        row, sample, root = eligible[0]
         data = sample['data']
         paths = sorted(numeric_paths(data), key=lambda path: path.count(".") + path.count("["))[:80]
         decision = service.decision_judge.ledger_map(job['id'], sample['endpoint']['path'], paths) if paths else None

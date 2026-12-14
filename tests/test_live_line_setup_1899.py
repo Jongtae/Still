@@ -238,7 +238,8 @@ def test_observed_read_drafts_exact_values_and_one_tap_records_them(case, monkey
     assert len(remote.sent) == 1
 
 
-def test_line_actively_reads_its_reviewed_lookup_without_a_worker_response(case, monkeypatch):
+@pytest.mark.parametrize('next_day', [False, True], ids=['same-observation', 'next-settlement-day'])
+def test_line_setup_from_a_reviewed_lookup(case, monkeypatch, next_day):
     from personal_agent import preparations as prep
     from personal_agent.api_requests import save_slot, slots
     from personal_agent.browser_jar import MemoryKey
@@ -252,10 +253,14 @@ def test_line_actively_reads_its_reviewed_lookup_without_a_worker_response(case,
               encrypted=True, money=True, code={'fields': ['TOKEN', {'name': 'ACCOUNT', 'use': 'in_code'}],
               'balance_lookup': {'host': HOST, 'path': '/balance', 'params': {'acct': '{{FIXTURE_ACCOUNT}}'},
                                  'headers': {'Authorization': {'field': 'TOKEN', 'scheme': 'Bearer'}}}})
-    row = case.preps.create(kind=prep.KIND_PREPARE, goal='Review', due_at=case.clock[0] + 120, timezone='UTC',
-                            channel='web', created_from=case.owner, state=prep.STATE_SCHEDULED, recurrence=None,
-                            accepted_by=prep.ACCEPTED_OWNER_REQUEST, line_id=line)
-    job = run_of(case, row)
+
+    def review_run():
+        row = case.preps.create(kind=prep.KIND_PREPARE, goal='Review', due_at=case.clock[0] + 120, timezone='UTC',
+                                channel='web', created_from=case.owner, state=prep.STATE_SCHEDULED, recurrence=None,
+                                accepted_by=prep.ACCEPTED_OWNER_REQUEST, line_id=line)
+        return run_of(case, row), row
+
+    job, row = review_run()
     remote = Service()
     monkeypatch.setattr('personal_agent.api_requests.pinned_http_request', remote.pin)
     monkeypatch.setattr('personal_agent.local_tools._bounded_system_resolver', remote.resolve)
@@ -264,14 +269,36 @@ def test_line_actively_reads_its_reviewed_lookup_without_a_worker_response(case,
 
     ledger = case.service.preparations_service.ledger_service
     ledger.run_text(job, row)
-    ledger.run_text(job, row)
+    assert ledger.prepare_setup(job, line) is None
     assert remote.sent == [('GET', f'https://{HOST}/balance?acct=account-fixture-123',
                             {'Authorization': f'Bearer {SECRET}'}, None)]
-    [draft] = case.service.settings_orchestrator.pending_for_work(job['id'])
+    settings = case.service.settings_orchestrator
+    [draft] = settings.pending_for_work(job['id'])
+    assert draft['expires_at'] is None
     assert '1012345.50' in draft['effect']
     assert 'account-fixture-123' not in draft['effect'] and SECRET not in draft['effect']
     assert not slots(case.store)['fixture'].get('ledger_reads')
     assert not ledger.losses(line)
+    if not next_day:
+        return
+
+    case.clock[0] = ll.cut_after(case.clock[0], ledger.cut(line)) + 1
+    remote.answer['summary'] = {**remote.answer['summary'], 'total': '1023456.75'}
+    next_job, next_row = review_run()
+    ledger.run_text(next_job, next_row)
+    assert len(remote.sent) == 2
+    [replacement] = settings.pending_for_work(next_job['id'])
+    assert replacement['ledger_observation']['row'] != draft['ledger_observation']['row']
+    assert '1023456.75' in replacement['effect']
+
+    result = case.service.work_settings_draft(next_job['id'], {
+        'action': 'confirm', 'digest': settings.drafts_digest([replacement]),
+    })
+    assert result['state'] == 'applied', result
+    with case.store.db() as db:
+        [read] = ledger.ledger.reads(line, db)
+    assert read['work_id'] == next_job['id']
+    assert read['figures']['total_value'] == '1023456.75'
 
 
 def test_api_order_with_unknown_loss_uses_a_single_exact_approval(case):
