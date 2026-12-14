@@ -1,5 +1,6 @@
 import json
 import sqlite3
+from contextlib import closing
 from datetime import datetime
 from pathlib import Path
 from types import SimpleNamespace
@@ -390,3 +391,33 @@ def test_live_twin_pauses_clock_for_nonfinal_jobs(tmp_path):
         db.execute("UPDATE jobs SET status='interrupted' WHERE status!='blocked'")
         db.commit()
         assert twin.busy(100) == 0
+
+
+def test_live_twin_seed_drops_ledger_observations_after_cutoff(tmp_path):
+    from personal_agent import line_ledger
+    start = kst('2026-12-14', '10:00')
+    live = QuickStore(tmp_path / 'live')
+    with live.db() as db:
+        db.executescript(line_decisions.DDL)
+        db.executescript(line_ledger.DDL)
+        reads = [c[1] for c in db.execute('PRAGMA table_info(line_ledger_reads)')]
+        days = [c[1] for c in db.execute('PRAGMA table_info(line_ledger_days)')]
+        for at in (start - 60, start + 60):
+            row = {c: '' for c in reads if c != 'id'}
+            row.update(line_id='L', source='S', read_at=at)
+            db.execute(f"INSERT INTO line_ledger_reads({','.join(row)}) VALUES ({','.join('?' * len(row))})",
+                       list(row.values()))
+            day = {c: 0 for c in days}
+            day.update(line_id='L', source='S', day=str(at), unknown='', evidence_class='', settled_at=at)
+            db.execute(f"INSERT INTO line_ledger_days({','.join(day)}) VALUES ({','.join('?' * len(day))})",
+                       list(day.values()))
+    assets = tmp_path / 'assets'
+    (assets / 'private').mkdir(parents=True)
+    (assets / 'private' / 'connections.json').write_text('{}')
+    (assets / 'plugins').mkdir()
+    (assets / 'sandbox-runtime' / _runtime_digest()[:16]).mkdir(parents=True)
+    seed = tmp_path / 'seed'
+    build_seed(live.path, seed, start, assets, inflight_lookback=86400)
+    with closing(sqlite3.connect(seed / 'private' / 'quickstart.db')) as db:
+        assert [r[0] for r in db.execute('SELECT read_at FROM line_ledger_reads')] == [start - 60]
+        assert [r[0] for r in db.execute('SELECT settled_at FROM line_ledger_days')] == [start - 60]

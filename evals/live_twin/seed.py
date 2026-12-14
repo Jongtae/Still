@@ -156,7 +156,11 @@ def build_seed(source, target, start, assets, *, inflight_lookback):
                 continue
             if n:
                 report[f'deleted {table}'] = n
-        for table, column in (('line_decisions', 'made_at'),):
+        # Tables whose time column is not created/created_at; a capture may predate some of them.
+        for table, column in (('line_decisions', 'made_at'), ('line_ledger_reads', 'read_at'),
+                              ('line_ledger_days', 'settled_at')):
+            if column not in {r[1] for r in dst.execute(f'PRAGMA table_info("{table}")')}:
+                continue
             n = dst.execute(f'DELETE FROM {table} WHERE {column}>=?', (start,)).rowcount
             if n:
                 report[f'deleted {table}'] = n
