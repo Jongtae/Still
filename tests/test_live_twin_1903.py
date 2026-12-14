@@ -475,3 +475,23 @@ def test_live_twin_seed_drops_ledger_observations_after_cutoff(tmp_path):
     with closing(sqlite3.connect(seed / 'private' / 'quickstart.db')) as db:
         assert [r[0] for r in db.execute('SELECT read_at FROM line_ledger_reads')] == [start - 60]
         assert [r[0] for r in db.execute('SELECT settled_at FROM line_ledger_days')] == [start - 60]
+
+
+def test_live_twin_partial_cancel_keeps_the_remainder_open(tmp_path):
+    now = datetime(2026, 12, 14, 8, 30, tzinfo=KST)
+    resting = {'ord_dt': '20261214', 'ord_tmd': '080500', 'odno': '0001', 'pdno': 'TEST',
+               'ord_qty': '10', 'ord_unpr': '90', 'rmn_qty': '10', 'cncl_yn': 'N',
+               'sll_buy_dvsn_cd': '02', 'ord_dvsn_cd': '00', 'excg_id_dvsn_Cd': 'NXT'}
+    record = SimpleNamespace(
+        day='20261214', balance={'output1': [], 'output2': [{'dnca_tot_amt': '1000'}]},
+        prior_orders={('20261214', '0001'): resting},
+        price=lambda *args, **kwargs: '100', snapshot=lambda *args: None,
+    )
+    ledger = kis.Ledger(record, tmp_path / 'broker-state.json')
+    partial = ledger.revise({'ORGN_ODNO': '1', 'RVSE_CNCL_DVSN_CD': '02', 'QTY_ALL_ORD_YN': 'N', 'ORD_QTY': '1'}, now)
+    assert partial['rt_cd'] == '0'
+    order, = ledger.orders({}, now, open_only=True)['output']
+    assert (order['rmn_qty'], order['cncl_yn']) == ('9', 'N')
+    whole = ledger.revise({'ORGN_ODNO': '1', 'RVSE_CNCL_DVSN_CD': '02', 'QTY_ALL_ORD_YN': 'Y'}, now)
+    assert whole['rt_cd'] == '0'
+    assert ledger.orders({}, now, open_only=True)['output'] == []

@@ -342,7 +342,12 @@ class Ledger:
                 tr_id = '0801U' if order['sll_buy_dvsn_cd'] == '01' else ''
                 amended = self.order(replacement, tr_id, now, replaced=order)
                 return amended
-            order['rmn_qty'], order['cncl_yn'] = '0', 'Y'
+            wanted = number(params.get('ORD_QTY')) if params.get('QTY_ALL_ORD_YN') != 'Y' else 0
+            left = number(remaining) - wanted if 0 < wanted < number(remaining) else 0
+            # A partial cancellation keeps the uncancelled remainder open (and its cash reserved).
+            order['rmn_qty'] = money(left)
+            if not left:
+                order['cncl_yn'] = 'Y'
             self.persist()
             return success(output={'KRX_FWDG_ORD_ORGNO': '09999', 'ODNO': f'{9100000000 + len(self.state["orders"]):010d}',
                                    'ORD_TMD': now.strftime('%H%M%S')})
