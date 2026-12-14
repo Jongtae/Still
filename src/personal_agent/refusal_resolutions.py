@@ -137,7 +137,7 @@ _stop('edit_request', 'already_installed identity_collision invalid_package pin_
 _stop('continue_work', 'limit line_decision_limit')
 _stop('review_work', '''
     failed_ref goal_not_observed invalid_claim no_evidence unknown_ref tool_incomplete
-    tool_failed provider_error peer_message_refused owner_update_not_sent owner_update_unavailable
+    tool_failed code_run_refusal_overflow provider_error peer_message_refused owner_update_not_sent owner_update_unavailable
     settings_refused line_lesson_refused memory_not_current replay_withheld owner_steer_first
 ''')
 
@@ -163,3 +163,20 @@ def problem(code, *, detail=None, lang='ko'):
 
 def resolution_message(record):
     return f"{record['detail']} {record['resolution']['action']}"
+
+
+def mark_refusal(error, code=None):
+    """Keep the specific guard code alongside a legacy tool error code."""
+    error.refusal_code = code or error.code
+    return error
+
+
+def refusal_code(error):
+    return getattr(error, 'refusal_code', None) or getattr(error, 'code', None)
+
+
+def refusal_fields(error, classified_code):
+    code = refusal_code(error)
+    if classified_code == 'effect_unknown' or code not in REGISTRY:
+        code = classified_code
+    return {'problem': problem(code)} if code in REGISTRY else {}

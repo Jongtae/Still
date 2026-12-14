@@ -52,6 +52,9 @@ def test_unattended_refusal_is_recorded_and_holds_the_check(case):
     assert result['exit_status'] == 0, 'the code read the refusal and ended normally'
     refused, = result['refused_effects']
     assert refused.pop('input_digest'), 'the request keeps its keyed identity'
+    problem = refused.pop('problem')
+    assert problem['type'] == 'urn:still:refusal:unattended_run'
+    assert problem['resolution']['action']
     assert refused == {'method': 'POST', 'host': HOST, 'path': '/orders', 'layer': 'still', 'sent': False,
                        'reason': UNATTENDED_APPROVAL_TEXT}
     assert 'approval_requested' not in result and 'effects' not in result

@@ -12,6 +12,7 @@ import time
 from contextlib import nullcontext
 
 from .messages import WEB_LANGUAGES
+from .refusal_resolutions import mark_refusal
 from .quickstart_service import (LOG, ToolError, msg, not_run, owner_language, payment_autonomy_notice, prep)
 
 #: Guards each service's pending cap latches and measurement notices.
@@ -524,6 +525,9 @@ class PaymentAuthority:
             return msg('owner_roots.refusal_'+code)
         return msg('payment_autonomy.outside_root',reason=code)
 
+    def refusal_error(self, code, tool_code='payment_autonomy_changed'):
+        return mark_refusal(not_run(ToolError(self.refusal_text(code), tool_code)), code)
+
     def _note_unadjusted_sources(self, db, root, losses):
         """Tell the owner when a configured cap uses value without a flow adjustment."""
         pending = {}
@@ -724,7 +728,7 @@ class PaymentAuthority:
             code = self.caps_blocking_payment(job, also, db=db, latch=True)
             if code:
                 if ticket:
-                    raise not_run(ToolError(self.refusal_text(code), 'payment_autonomy_changed'))
+                    raise self.refusal_error(code)
                 return None
         mode=service.payment_autonomy_settings(db=db)
         refusal=service._run_standing_refusal(job,db=db)
@@ -738,7 +742,7 @@ class PaymentAuthority:
             return None
         if binding is not None and root is not None and root.get('refused'):
             # #1704: outside the root's scope (effect kind, account, amount): refused with the reason.
-            if ticket:raise not_run(ToolError(self.refusal_text(root['refused']),'payment_autonomy_changed'))
+            if ticket:raise self.refusal_error(root['refused'])
             return None
         if binding is None:return mode if mode['enabled'] and not service.work_stopped(job['id']) else None
         from . import owner_roots
@@ -889,6 +893,10 @@ class PaymentAuthority:
                 LOG.warning('payment autonomy notice delivery failed')
 
     def scheduled_payment_refusal(self, job, binding=None, *, capability=None, amount=None):
+        blocked = self.scheduled_payment_block(job, binding, capability=capability, amount=amount)
+        return blocked[1] if blocked else None
+
+    def scheduled_payment_block(self, job, binding=None, *, capability=None, amount=None):
         service=self.service
         if not service.unattended_work(job):
             return None
@@ -897,9 +905,9 @@ class PaymentAuthority:
             if service.payment_autonomy_settings(db=db)['enabled']:
                 root=service._payment_root(job,binding,refusal,capability=capability,amount=amount,db=db)
                 if refusal and root is None:
-                    return msg('payment_autonomy.standing_required', owner_language(service.store,job['id']))
+                    return 'unattended_run', msg('payment_autonomy.standing_required', owner_language(service.store,job['id']))
                 if root is not None and root.get('refused') and (refusal or root['refused'] in self.bound_codes()):
                     # #1832: a bound delegation says why; #1849 (D11): so does a reached cap on the account, also
                     # for a run whose own row stands.
-                    return self.refusal_text(root['refused'])
+                    return root['refused'], self.refusal_text(root['refused'])
         return None

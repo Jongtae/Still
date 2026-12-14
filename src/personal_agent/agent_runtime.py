@@ -3,6 +3,7 @@
 from .quickstart_store import copy_read_checkpoint_context
 from . import work_status as ws
 from .messages import msg
+from .refusal_resolutions import mark_refusal, refusal_fields
 import hashlib
 import inspect
 import json
@@ -5780,6 +5781,7 @@ class Capabilities:
    try:result=self.api().call(args)
    except ApiError as exc:
     error=ToolError(str(exc),exc.code,requires=exc.requires,ran=getattr(exc,'ran',None))
+    if getattr(exc,'refusal_code',None):mark_refusal(error,exc.refusal_code)
     if exc.effect:error.effect=exc.effect
     if getattr(exc,'dispatch_event',None):error.dispatch_event=exc.dispatch_event
     # #618 E1: the service refused the request before executing it (``rejected`` dispatch).
@@ -7117,7 +7119,7 @@ def _error_observation(exc,validated,action=None):
  if not validated:return {'error':str(exc),'code':getattr(exc,'code',None) or 'invalid_call','retry':'permanent','effect':'none',**ran_field(exc)}
  code,retry,effect=classify_failure(exc,action)
  text=str(exc) or (TRANSIENT_FAILURE_TEXT if code=='transient_failure' else type(exc).__name__)
- observation={'error':text,'code':code,'retry':retry,'effect':effect,**ran_field(exc),**executed_field(exc),**observed_field(exc),**dispatch_event_field(exc),**refused_field(exc)}
+ observation={'error':text,'code':code,'retry':retry,'effect':effect,**ran_field(exc),**executed_field(exc),**observed_field(exc),**dispatch_event_field(exc),**refused_field(exc),**refusal_fields(exc,code)}
  if getattr(exc,'requires',None):observation['requires']=exc.requires
  return observation
 

@@ -69,7 +69,7 @@ def refusal_inventory():
                 function = node.func
                 called = getattr(function, 'id', getattr(function, 'attr', ''))
                 position = ERROR_CODE_POSITION.get(called)
-                if called in {'refuse', 'refusal_text'}:
+                if called in {'refuse', 'refusal_text', '_refuse_request', 'problem'}:
                     position = 0
                 if position is not None and len(node.args) > position:
                     codes.update(_values(node.args[position], constants) - {'code'})

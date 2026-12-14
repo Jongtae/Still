@@ -5465,13 +5465,16 @@ class AgentService:
                     code=authority.caps_blocking_payment(job,also,latch=unattended)
                     if unattended:
                         authority.flush_cap_trips()
-                        if code:raise not_run(ToolError(authority.refusal_text(code),'unattended_run'))
+                        if code:raise authority.refusal_error(code, 'unattended_run')
                     if code:return None
                 authorization=service._authorize_payment_autonomy(job,binding,description,capability=capability,
                                                                   amount=amount,also=also,**kwargs)
                 if binding is not None and not authorization and not kwargs.get('dispatch') and not kwargs.get('cap_exception'):
-                    refusal=service.scheduled_payment_refusal(job,binding,capability=capability,amount=amount)
-                    if refusal:raise not_run(ToolError(refusal,'unattended_run'))
+                    blocked=authority.scheduled_payment_block(job,binding,capability=capability,amount=amount)
+                    if blocked:
+                        from .refusal_resolutions import mark_refusal
+                        code, detail = blocked
+                        raise mark_refusal(not_run(ToolError(detail,'unattended_run')), code)
                 return authorization
             def request(self,binding,description):return service._request_browser_step(job,binding,description)
             def ledger_capture_needed(self,line,connection):
@@ -5500,10 +5503,12 @@ class AgentService:
                 # acting run's row is resolved there, so its channel is told with the Continue button.
                 authority=service.payment_authority
                 code=authority.account_caps_refusal(job, capability, db, cap_exception=cap_exception)
-                if code == 'loss_unknown':
+                if code:
                     from .api_requests import ApiError
-                    raise ApiError(authority.refusal_text(code), 'loss_unknown', ran=False)
-                return authority.refusal_text(code) if code else None
+                    from .refusal_resolutions import mark_refusal
+                    error_code = 'loss_unknown' if code == 'loss_unknown' else 'payment_autonomy_changed'
+                    raise mark_refusal(ApiError(authority.refusal_text(code), error_code, ran=False), code)
+                return None
             def api_protective_order(self, db, identity, amount, *, claim=None):
                 return service.preparations_service.protective_orders.for_dispatch(job, db, *identity, amount, claim=claim)
             def payment_autonomy_release(self,authorization):return service._release_payment_autonomy(job,authorization)
