@@ -88,7 +88,7 @@ class ContinuationOffers:
         orchestrator=service.settings_orchestrator
         with orchestrator._confirming:
             for row in list(orchestrator._drafts().values()):
-                if (not isinstance(row,dict) or row.get('state') not in ('awaiting-confirmation','awaiting-input')
+                if (not isinstance(row,dict) or row.get('ledger_observation') or row.get('state') not in ('awaiting-confirmation','awaiting-input')
                         or not service.unattended_work(service.store.job(row.get('work_id')) if row.get('work_id') else None)):
                     continue
                 try:

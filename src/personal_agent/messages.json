@@ -14841,5 +14841,23 @@
   "ko": "계좌 손실을 확인할 수 없어 이 요청을 보류했어요. 이 요청을 한 번 보내려면 승인해 주세요.",
   "ja": "口座の損失を測定できなかったため、このリクエストを保留しました。1回送信するには承認してください。",
   "zh": "因无法计算账户亏损，我暂停了这条请求。批准后将发送这条请求一次。"
+ },
+ "owner_roots.ledger_sample_preview": {
+  "en": "Values from the observed account response:\n{figures}",
+  "ko": "계좌 응답에서 확인한 값:\n{figures}",
+  "ja": "口座の応答で確認した値：\n{figures}",
+  "zh": "从账户响应中读取的数值：\n{figures}"
+ },
+ "owner_roots.ledger_sample_expired": {
+  "en": "This account reading has expired or the connection changed. Review a fresh reading.",
+  "ko": "계좌 조회가 만료됐거나 연결이 바뀌었어요. 새 조회 결과를 확인해 주세요.",
+  "ja": "口座照会が期限切れか、接続が変更されました。新しい結果を確認してください。",
+  "zh": "这次账户读取已过期或连接已更改，请查看新的读取结果。"
+ },
+ "owner_roots.ledger_sample_saved": {
+  "en": "I saved the balance field map and recorded the account values you reviewed.",
+  "ko": "잔액 필드 연결을 저장하고 확인하신 계좌 값을 기록했어요.",
+  "ja": "残高フィールドの対応を保存し、確認済みの口座の値を記録しました。",
+  "zh": "已保存余额字段映射并记录你确认的账户数值。"
  }
 }

@@ -14,6 +14,7 @@ Destination reads and the owner's explicitly supplied daily opening value have s
 """
 from datetime import datetime
 from decimal import Decimal
+import json
 import re
 
 from . import api_requests
@@ -22,7 +23,7 @@ from . import line_ledger as ll
 from . import owner_roots
 from . import preparations as prep
 from .messages import msg
-from .quickstart_store import owner_words_work
+from .quickstart_store import READ_RESULT_EXCERPT_CHARS, owner_words_work
 
 
 _OWNER_VALUE = re.compile(r"account value ([0-9a-f]{16})-([0-9]{1,12}) is ([0-9]{1,18}(?:\.[0-9]{1,8})?)", re.IGNORECASE)
@@ -83,6 +84,100 @@ class LedgerService:
         since, _running = self.since(line_id)
         ledger = self.settle(line_id)
         return ledger.losses(line_id, self.cut(line_id), since=since)
+
+    def _setup_roots(self, db, line, connection):
+        now = self.service.preparations.clock()
+        if not line or prep.line_refusal(db, line):
+            return []
+        return [root for root in owner_roots.account_delegations(db, now, connection)
+                if root['line_id'] == line]
+
+    def capture_needed(self, line, connection):
+        with self.service.store.db() as db:
+            return bool(self._setup_roots(db, line, connection))
+
+    def keep_observation(self, job, line, sample):
+        """Keep a complete, redacted sample under a host-only read-result kind."""
+        service = self.service
+        if not self.capture_needed(line, sample['slot']):
+            return None
+        text = json.dumps({**sample, 'line': line}, ensure_ascii=False, sort_keys=True)
+        if len(text) > READ_RESULT_EXCERPT_CHARS or service._redact_known_secrets(text) != text:
+            return None
+        return service.store.record_read_result(job['id'], tool='ledger_observation', text=text,
+                                                source_kind='host-ledger', now=service.preparations.clock())
+
+    def _observations(self, db, line, *, row_id=None):
+        now = self.service.preparations.clock()
+        start = ll.cut_at_or_before(now, self.cut(line))
+        return db.execute(
+            "SELECT * FROM work_read_results WHERE source_kind='host-ledger' AND tool='ledger_observation' "
+            "AND created BETWEEN ? AND ? AND (? IS NULL OR id=?) AND json_valid(excerpt) "
+            "AND json_extract(excerpt, '$.line')=? ORDER BY created DESC, id DESC LIMIT 12",
+            (start, now, row_id, row_id, line)).fetchall()
+
+    def offer_setup(self, job, line):
+        """Ask the judgment AI for paths. The host reads all preview values from the stored response."""
+        from .draft_formats import LedgerRead, validate
+        service = self.service
+        settings = service.settings_orchestrator
+        with service.store.db() as db:
+            slots = api_requests.slots(service.store, db=db)
+            observations = self._observations(db, line)
+            eligible = []
+            for row in observations:
+                sample = json.loads(row['excerpt'])
+                slot = slots.get(sample['slot']) or {}
+                roots = self._setup_roots(db, line, sample['slot'])
+                if roots and slot.get('revision') == sample['revision'] and not slot.get('ledger_reads'):
+                    eligible.append((row, sample, roots[0]))
+        if not eligible:
+            return None
+        pending = settings._drafts().values()
+        if any(d.get('state') == 'awaiting-confirmation' and
+               (d.get('ledger_observation') or {}).get('line') == line and
+               d.get('expires_at', 0) > settings.now() for d in pending):
+            return None
+        row, sample, root = eligible[0]
+        data = sample['data']
+        paths = list(numeric_paths(data))
+        decision = service.decision_judge.ledger_map(job['id'], sample['endpoint']['path'], paths) if paths else None
+        if not decision:
+            return None
+        if ll.NET_EXTERNAL_FLOW not in decision and not {ll.REALISED, ll.OPEN_PNL} <= decision.keys():
+            decision = {key: path for key, path in decision.items() if key not in (ll.REALISED, ll.OPEN_PNL)}
+        read = validate(LedgerRead, {**sample['endpoint'], 'values': decision}).model_dump()
+        figures = ll.figures(read, data)
+        value = api_requests.decimal_of(figures.get(ll.VALUE))
+        if value is None or value <= 0 or any(number is None for number in figures.values()):
+            return None
+        draft = settings.propose(
+            service.settings_owner(job), job['channel'], 'api_connections', 'connect',
+            json.dumps({'name': sample['slot'], 'ledger_reads': [read]}), work_id=job['id'],
+            _ledger_observation={'line': line, 'row': row['id'], 'root': root['id'],
+                                 'revision': sample['revision'], 'figures': figures,
+                                 'snapshot': api_requests.content_digest(row['excerpt'])})
+        service.queue_settings_confirmation(job)
+        return draft
+
+    def record_confirmed_setup(self, db, draft, candidate, read):
+        """Recheck and record the precise sample inside the connection publication transaction."""
+        receipt = draft['ledger_observation']
+        line = receipt['line']
+        rows = self._observations(db, line, row_id=receipt['row'])
+        roots = self._setup_roots(db, line, candidate['name'])
+        if not rows or not any(root['id'] == receipt['root'] for root in roots):
+            raise ValueError(msg('owner_roots.ledger_sample_expired'))
+        row = rows[0]
+        sample = json.loads(row['excerpt'])
+        if (sample['slot'] != candidate['name'] or sample['revision'] != receipt['revision']
+                or sample['endpoint'] != {key: read[key] for key in ('host', 'path', 'params')}
+                or api_requests.content_digest(row['excerpt']) != receipt['snapshot']
+                or ll.figures(read, sample['data']) != receipt['figures']):
+            raise ValueError(msg('owner_roots.ledger_sample_expired'))
+        ledger = ll.LineLedger(self.service.store, self.service.preparations.clock, ensure=False)
+        ledger.record(line, candidate['name'], read, sample['data'], sample, work_id=row['job_id'],
+                      read_at=row['created'], db=db)
 
     def owner_baseline_reply(self, job):
         """Accept the amount in the authenticated message that answers this day's cap notice."""
@@ -227,3 +322,16 @@ class LedgerService:
     def read_part(self, line_id):
         text = self.text(line_id, review=True)
         return {'ledger_text': text} if text else {}
+
+
+def numeric_paths(data, path='$'):
+    """JSONPath leaves the map can read as numbers, without sending account amounts to the AI."""
+    if api_requests.decimal_of(data) is not None:
+        yield path
+    elif isinstance(data, dict):
+        for key, value in data.items():
+            if re.fullmatch(r'[A-Za-z_][A-Za-z0-9_-]{0,80}', key):
+                yield from numeric_paths(value, f'{path}.{key}')
+    elif isinstance(data, list):
+        for index, value in enumerate(data):
+            yield from numeric_paths(value, f'{path}[{index}]')

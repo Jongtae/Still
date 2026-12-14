@@ -589,8 +589,14 @@ class TelegramSurface(ConversationSurface):
                 exact=(notification and notification['kind']=='settings_change_proposed' and notification['state']=='sent'
                        and notification['generation']==generation and notification['chat_id']==sender
                        and notification['message_id']==message.get('message_id') and job
-                       and job['channel']==f"telegram:{generation}" and job['chat_id']==sender)
+                       and (job['channel']==f"telegram:{generation}" and job['chat_id']==sender
+                            or job['channel']==prep.CHANNEL_WEB and job.get('chat_id') is None))
                 rows=service.offered_settings_drafts(notification) if exact else []
+                if exact and job['channel']==prep.CHANNEL_WEB:
+                    # Only owner-wide ledger notices may apply a local Work's draft from this paired chat.
+                    exact=bool(rows) and all(row.get('ledger_observation') for row in rows)
+                    if not exact:
+                        rows=[]
                 if exact and not rows and parts[2]=='confirm':
                     # The tap approves the exact effects the message showed; a timeout alone is not a dead end.
                     try:rows=service.settings_orchestrator.renew_expired(service.settings_owner(job),job['channel'],job['id'],notification.get('fingerprint'))

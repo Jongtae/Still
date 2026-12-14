@@ -144,7 +144,7 @@ class LineLedger:
 
     # -- the one writer of figures -----------------------------------------------------------------------------
 
-    def record(self, line_id, source, read, data, provenance, *, work_id=None, db=None):
+    def record(self, line_id, source, read, data, provenance, *, work_id=None, read_at=None, db=None):
         """Record the figures of one response Still itself received for ``read``; returns the row id.
 
         ``data`` and ``provenance`` are ``ApiRequests.code_own_read``'s, never a value the AI passed.
@@ -152,12 +152,12 @@ class LineLedger:
         if db is None:
             with self.store.db() as db:
                 db.execute('BEGIN IMMEDIATE')
-                return self.record(line_id, source, read, data, provenance, work_id=work_id, db=db)
+                return self.record(line_id, source, read, data, provenance, work_id=work_id, read_at=read_at, db=db)
         found = figures(read, data)
         cursor = db.execute(
             'INSERT INTO line_ledger_reads(line_id,source,work_id,read_at,spec_digest,content_digest,host,path,figures,'
             'evidence_class) VALUES (?,?,?,?,?,?,?,?,?,?)',
-            (line_id, source, work_id, self.clock(), spec_digest(read), provenance.get('content_digest') or '',
+            (line_id, source, work_id, self.clock() if read_at is None else read_at, spec_digest(read), provenance.get('content_digest') or '',
              read['host'], read['path'], json.dumps(found, sort_keys=True), EVIDENCE_CLASS))
         db.execute('DELETE FROM line_ledger_reads WHERE line_id=? AND source=? AND id NOT IN ('
                    'SELECT id FROM line_ledger_reads WHERE line_id=? AND source=? ORDER BY id DESC LIMIT ?)',

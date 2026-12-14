@@ -1340,7 +1340,14 @@ class AgentService:
     def queue_settings_confirmation(self, job):
         """Offer this Work's settings drafts to the paired owner once, with buttons (#814)."""
         rows=self.settings_orchestrator.pending_for_work(job['id'])
-        if rows:self.queue_notification(job,'settings_change_proposed',fingerprint=self.settings_orchestrator.drafts_digest(rows))
+        if not rows:
+            return
+        digest = self.settings_orchestrator.drafts_digest(rows)
+        self.queue_notification(job,'settings_change_proposed',fingerprint=digest)
+        if all(row.get('ledger_observation') for row in rows) and not self.store.notification_of(
+                job['id'], 'settings_change_proposed'):
+            for owner,generation,surface in self.preparations_service.budget_notice_destinations():
+                self.store.telegram.queue_notification(job['id'],owner,generation,'settings_change_proposed',digest,surface)
 
     def mcp_setup_value(self, value):
         return self.settings_continuation_service.mcp_setup_value(value)
@@ -5749,6 +5756,12 @@ class AgentService:
                     if refusal:raise not_run(ToolError(refusal,'unattended_run'))
                 return authorization
             def request(self,binding,description):return service._request_browser_step(job,binding,description)
+            def ledger_capture_needed(self,line,connection):
+                return service.preparations_service.ledger_service.capture_needed(line,connection)
+            def ledger_captured(self,line,sample):
+                return service.preparations_service.ledger_service.keep_observation(job,line,sample)
+            def offer_ledger_setup(self,line):
+                return service.preparations_service.ledger_service.offer_setup(job,line)
             def request_unknown_loss(self,binding,description):
                 return service.browser_signin._request_browser_step(job,binding,description,loss_unknown=True)
             def unknown_loss_replay(self):

@@ -1313,11 +1313,13 @@ class SettingsOrchestrator:
             body["observe_only"] = row["observe_only"]
         if "undo_of" in row:
             body["undo_of"] = row["undo_of"]
+        if 'ledger_observation' in row:
+            body.update(ledger_observation=row['ledger_observation'], effect=row['effect'])
         if "continuation" in row:
             body.update(work_id=row.get("work_id"), continuation=row["continuation"])
         return hashlib.sha256(json.dumps(body, sort_keys=True, ensure_ascii=False).encode()).hexdigest()
 
-    def propose(self, owner, channel, category, setting, value, reason=None, work_id=None, *, continue_work=False, _recovery_of=None, _observe_only=False, required_skill=None, _undo_of=None):
+    def propose(self, owner, channel, category, setting, value, reason=None, work_id=None, *, continue_work=False, _recovery_of=None, _observe_only=False, required_skill=None, _undo_of=None, _ledger_observation=None):
         """A digest-bound draft of one owner setting change; applies nothing (#814)."""
         if not isinstance(owner, str) or not owner or not isinstance(channel, str) or not channel:
             raise SettingsError(msg('settings_orchestrator.check_owner_channel'))
@@ -1437,6 +1439,10 @@ class SettingsOrchestrator:
                     lines.append(msg('settings_orchestrator.api_ledger_read', read=f"GET {read['host']}{read['path']}",
                                      params=', '.join(f'{key}={value}' for key, value in read['params'].items()) or '-',
                                      values=', '.join(f'{key} {path}' for key, path in read['values'].items())))
+                if _ledger_observation is not None:
+                    figures = _ledger_observation['figures']
+                    lines.append(msg('owner_roots.ledger_sample_preview',
+                                     figures='\n'.join(f'{key}: {value}' for key, value in figures.items())))
                 for order in data.get('order_fields') or ():
                     # #1832: the owner reviews where an order's price and quantity are read from.
                     lines.append(msg('settings_orchestrator.api_order_fields',
@@ -1509,6 +1515,8 @@ class SettingsOrchestrator:
                  "reason": redact_known_secrets(self.store, reason), "work_id": work_id if isinstance(work_id, str) else None,
                  "created_at": now, "expires_at": now + self.TTL_SECONDS if self.TTL_SECONDS else None,
                  "state": "awaiting-confirmation"}
+        if _ledger_observation is not None:
+            draft['ledger_observation'] = _ledger_observation
         if exact_values:
             draft['exact_values'] = exact_values
         if _recovery_of is not None:
@@ -1570,7 +1578,8 @@ class SettingsOrchestrator:
             from .api_input import reads_update, start
             if reads_update(self.service, row):
                 # Live 2026-10-14: only the set's reviewed reads changed; no keys are asked for again.
-                self.__dict__.setdefault('_apply_text', {})[row['id']] = msg('settings_orchestrator.reads_added')
+                self.__dict__.setdefault('_apply_text', {})[row['id']] = msg(
+                    'owner_roots.ledger_sample_saved' if row.get('ledger_observation') else 'settings_orchestrator.reads_added')
                 return 'applied'
             self.__dict__.setdefault('_apply_text', {})[row['id']] = start(self.service, row)
             return 'awaiting-input'
@@ -2058,7 +2067,7 @@ class SettingsOrchestrator:
         result; the caller is answered at once.  Otherwise the stale check and
         the setter run here under the category lock.
         """
-        if notify is not None and (row.get("category"), row.get("setting")) in SLOW_SETTINGS:
+        if notify is not None and not row.get("ledger_observation") and (row.get("category"), row.get("setting")) in SLOW_SETTINGS:
             return self._enqueue(self._admit(row, digest), notify)
         category_lock = self._category_locks.get(row.get("category"))
         if category_lock is None or not category_lock.acquire(timeout=APPLY_WAIT_SECONDS):

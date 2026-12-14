@@ -3177,7 +3177,7 @@ class QuickStore:
     def read_results(self, job_id, *, epoch=_ANY_READ_RESULT_EPOCH, after_id=0, now=None):
         """Unexpired result rows, newest first. An explicit None matches only ledgerless reads."""
         cutoff = (time.time() if now is None else now) - READ_RESULT_RETENTION_SECONDS
-        sql = 'SELECT * FROM work_read_results WHERE job_id=? AND id>? AND created>?'
+        sql = "SELECT * FROM work_read_results WHERE job_id=? AND id>? AND created>? AND source_kind!='host-ledger'"
         params = (job_id, after_id, cutoff)
         if epoch is not _ANY_READ_RESULT_EPOCH:
             sql += ' AND epoch IS ?'

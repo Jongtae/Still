@@ -221,6 +221,12 @@ def reads_update(service, draft):
         return False
     confirmed = current(service, draft)
     slot = api_requests.slots(service.store).get(data['name'])
+    observation = confirmed.get('ledger_observation')
+    ledger = service.preparations_service.ledger_service if observation else None
+    if observation:
+        if not slot or slot['revision'] != observation['revision'] or slot.get('ledger_reads'):
+            raise ValueError(msg('owner_roots.ledger_sample_expired'))
+        ledger.ledger  # Create the ledger schema before the atomic connection publication.
     if not reviewed_reads_update(slot, data):
         return False
     orchestrator = service.settings_orchestrator
@@ -237,6 +243,8 @@ def reads_update(service, draft):
         if latest.get('state') != 'applying' or latest.get('digest') != draft['digest'] \
                 or orchestrator._digest(latest) != draft['digest']:
             raise ValueError(msg('api_input.confirmation_changed'))
+        if ledger:
+            ledger.record_confirmed_setup(db, latest, candidate, data['ledger_reads'][0])
         latest['api_receipt'] = {'reference': candidate['credential_ref'], 'revision': candidate['revision'],
                                  'readiness': {'stored': True}}
         db.execute("UPDATE config SET value=? WHERE key='settings_change_drafts'", (json.dumps(drafts),))

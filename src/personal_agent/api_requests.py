@@ -1919,7 +1919,52 @@ class ApiRequests:
         data, record, text = read
         return self._reconcile_dispatch(slot, int(receipt), None, data, record, text)
 
-    def code_own_read(self, slot, url, headers, *, host, extra_values=(), covering=(), required_query=None):
+    def code_ledger_candidate(self, slot, url, headers, *, host, extra_values=()):
+        """Host-owned balance candidate, with the exact query pinned for owner review."""
+        from .api_credentials import ApiCredentials
+        from .browser_session import action_input_safe
+        from .draft_formats import LedgerRead, validate
+        parts = urlsplit(url)
+        if parts.netloc != host or parts.fragment or not action_input_safe(self.store, parts.path):
+            return None
+        self._require_current_slot(slot)
+        values, _finish = ApiCredentials(self.store).resolve(slot['name'], slot)
+        private = tuple(values.values()) + tuple(extra_values)
+        if any(secret and secret in parts.path for secret in private):
+            return None
+        aliases = {values[item['name']]: '{{' + env_name(slot['name'], item['name']) + '}}'
+                   for item in slot['fields'] if item['use'] == 'in_code'}
+        params = {}
+        own_headers = {'{{' + env_name(slot['name'], name) + '}}' for name in values}
+        has_credential = any(marker in value for _header, value in headers for marker in own_headers)
+        for key, value in parse_qsl(parts.query, keep_blank_values=True, max_num_fields=20):
+            if key in params or not action_input_safe(self.store, key):
+                return None
+            if value in aliases:
+                has_credential = True
+                params[key] = aliases[value]
+            elif not action_input_safe(self.store, {key: value}) or any(secret and secret in value for secret in private):
+                return None
+            else:
+                params[key] = value
+        if not has_credential:
+            return None
+        # Validate the endpoint and parameters before the host sends a copy.
+        endpoint = {'host': host, 'path': parts.path or '/', 'params': params}
+        validate(LedgerRead, {**endpoint, 'values': {'total_value': '$.value'}})
+        read = self.code_own_read(slot, url, headers, host=host, required_query=params,
+                                  extra_values=private, redact_short=True)
+        if read is None:
+            return None
+        data, provenance, _text = read
+        if not isinstance(data, (dict, list)):
+            return None
+        self._require_current_slot(slot)
+        return {'slot': slot['name'], 'revision': slot['revision'], 'endpoint': endpoint, 'data': data,
+                'content_digest': provenance['content_digest']}
+
+    def code_own_read(self, slot, url, headers, *, host, extra_values=(), covering=(), required_query=None,
+                      redact_short=False):
         """Still's own copy of a code run's GET to a set's host: ``(data, provenance, text)``, or None.
 
         #1446 sent it to reconcile a claim (``code_status_read``); #1831 sends it for a line's ledger.  The
@@ -2013,7 +2058,7 @@ class ApiRequests:
             return None
         try:
             private = [value for value in (*encrypted_secret_values(self.store, fresh=True), *values.values(), *extra_values)
-                       if isinstance(value, str) and len(value) >= _min_redacted_chars()]
+                       if isinstance(value, str) and len(value) >= (1 if redact_short else _min_redacted_chars())]
         except Exception:
             return None
         text = raw.decode('utf-8', 'replace')

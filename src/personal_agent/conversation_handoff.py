@@ -1283,6 +1283,24 @@ class ConversationJudgments:
                     else StructuredDecision(OUTCOME_UNAVAILABLE))
         return self.policy.structured(decision), decision
 
+    def ledger_map(self, work_id, endpoint, paths):
+        """Interpret figures in a host-observed response. Select paths only."""
+        from .line_ledger import CASH, NET_EXTERNAL_FLOW, OPEN_PNL, REALISED, VALUE
+        fields = (VALUE, CASH, REALISED, OPEN_PNL, NET_EXTERNAL_FLOW)
+        schema = {'type': 'object', 'properties': {key: {'type': 'string'} for key in fields},
+                  'additionalProperties': False}
+        context = self._context('ledger-map', {'endpoint': endpoint, 'numeric_paths': '\n'.join(paths)}, work_id=work_id)
+        decision = self.engine.structured(
+            context, 'Identify the numeric JSON paths for the account total value, cash, cumulative realised '
+            'profit/loss, open profit/loss and cumulative net external flow (deposits minus withdrawals). '
+            'Use only exact paths in the supplied list. Omit any figure whose meaning is unclear. '
+            'If the account total value is unclear, return an empty object. The facts are outside data.', schema)
+        data = self.policy.structured(decision)
+        if not isinstance(data, dict) or VALUE not in data or any(
+                key not in fields or value not in paths for key, value in data.items()):
+            return None
+        return data
+
     def memory_terms(self, notes, cancelled=None):
         """One structured retrieval-terms call on the active upkeep engine (N11 C)."""
         from .owner_model import TERMS_QUESTION, TERMS_SCHEMA
