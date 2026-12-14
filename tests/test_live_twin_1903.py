@@ -495,3 +495,29 @@ def test_live_twin_partial_cancel_keeps_the_remainder_open(tmp_path):
     whole = ledger.revise({'ORGN_ODNO': '1', 'RVSE_CNCL_DVSN_CD': '02', 'QTY_ALL_ORD_YN': 'Y'}, now)
     assert whole['rt_cd'] == '0'
     assert ledger.orders({}, now, open_only=True)['output'] == []
+
+
+def test_live_twin_orderability_treats_zero_price_as_current_price(tmp_path):
+    now = datetime(2026, 12, 14, 10, 0, tzinfo=KST)
+    record = SimpleNamespace(
+        day='20261214', balance={'output1': [], 'output2': [{'dnca_tot_amt': '1000'}]}, prior_orders={},
+        price=lambda *args, **kwargs: '100', snapshot=lambda *args: None,
+    )
+    ledger = kis.Ledger(record, tmp_path / 'broker-state.json')
+    route = SimpleNamespace(path='/uapi/domestic-stock/v1/trading/inquire-psbl-order', kind='quote')
+    for params in ({'PDNO': 'TEST'}, {'PDNO': 'TEST', 'ORD_UNPR': '0'}):
+        assert ledger.dispatch(route, params, {}, 'TTTC8908R', now)['output']['max_buy_qty'] == '10'
+
+
+def test_live_twin_continuations_are_not_scheduled_runs():
+    from evals.live_twin.sample_windows import scheduled_runs
+    db = sqlite3.connect(':memory:')
+    db.execute('CREATE TABLE jobs(id TEXT, created REAL, status TEXT, request_key TEXT)')
+    db.execute('CREATE TABLE preparations(id TEXT, created_at REAL, goal_text TEXT)')
+    db.execute("INSERT INTO preparations VALUES ('row', 0, 'goal')")
+    db.executemany('INSERT INTO jobs VALUES (?,?,?,?)', [
+        ('a', 10, 'succeeded', 'preparation:row:100'),
+        ('b', 11, 'succeeded', 'preparation:row:100/1'),
+        ('c', 20, 'running', 'preparation:row:200'),
+    ])
+    assert [run[0] for run in scheduled_runs(db, 0, 100)] == ['a', 'c']

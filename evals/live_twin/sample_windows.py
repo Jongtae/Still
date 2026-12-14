@@ -1,7 +1,7 @@
 """Select the scheduled runs that end a replay early."""
 import re
 
-from personal_agent.preparations import preparation_of
+from personal_agent.preparations import preparation_of, slot_key
 
 
 def scheduled_runs(db, start, end):
@@ -12,7 +12,9 @@ def scheduled_runs(db, start, end):
     ).fetchall()
     preparations = {row[0]: row[1:] for row in db.execute("SELECT id,created_at,goal_text FROM preparations")}
     return [(*row[:3], ident, *preparations.get(ident, (None, None)))
-            for row in rows if (ident := preparation_of(row[3]))]
+            # A continuation shares its slot; only the slot's own Work is a scheduled run. The replay
+            # still waits for continuations because it stops only when no Work is busy.
+            for row in rows if slot_key(row[3]) == row[3] and (ident := preparation_of(row[3]))]
 
 
 def relevant_runs(rows, start, sample):

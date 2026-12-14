@@ -111,7 +111,8 @@ class Ledger:
         if endpoint in ('inquire-daily-ccld', 'inquire-psbl-rvsecncl'):
             return self.orders(params, now, endpoint == 'inquire-psbl-rvsecncl')
         if endpoint == 'inquire-psbl-order':
-            unit = number(params.get('ORD_UNPR') or price)
+            # A market-order inquiry sends ORD_UNPR '0'; that means 'at the current price', not a zero price.
+            unit = number(params.get('ORD_UNPR')) or number(price)
             available = self.orderable_cash()
             cash = money(available)
             qty = str(int(available // unit)) if unit > 0 else '0'
