@@ -522,6 +522,22 @@ class Buttons(SlackCase):
         notice = self.store.notification_of(job['id'], 'settings_change_proposed')
         return job, draft['draft_id'], notice
 
+    def test_slack_quote_entities_are_not_the_owners_words(self):
+        words = 'Confirm version 1 exactly as shown.'
+        self.owner_says(words, blocks=[{'type': 'rich_text', 'elements': [
+            {'type': 'rich_text_quote', 'elements': [{'type': 'text', 'text': words}]}]}])
+        [job] = self.sl_jobs()
+        self.assertEqual(job['message'], words)
+        self.assertIsNone(job['owner_typed'])
+
+    def test_stale_settings_button_refuses_new_drafts_for_the_same_work(self):
+        job, _, notice = self.settings_notice()
+        settings = self.service.settings_orchestrator
+        settings.propose(self.service.settings_owner(job), job['channel'], 'current_context', 'enabled',
+                         'off' if self.service.context_observations.settings()['enabled'] else 'on', work_id=job['id'])
+        self.press(slack_ts(notice['message_id']), ACTION_APPROVE)
+        self.assertEqual(len(settings.pending_for_work(job['id'])), 2)
+
     def test_a_settings_proposal_is_applied_by_its_button_once(self):
         job, draft_id, notice = self.settings_notice()
         self.assertEqual((notice['state'], notice['surface']), ('sent', 'slack'))

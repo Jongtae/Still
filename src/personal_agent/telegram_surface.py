@@ -44,7 +44,7 @@ from .telegram_presence import (CONTROL_RETRY, WaitState, draft_frame, draft_id_
 from .providers import ProviderError
 from .conversation_handoff import TELEGRAM_UNSENT_BACKOFF_FIRST, TELEGRAM_UNSENT_BACKOFF_MAX, TelegramNotSent, TelegramRejected, transient_failure
 from .conversation_surface import (PRESENCE_REACT, PRESENCE_TYPING, ConversationSurface, SurfaceCapabilities, SurfacePairing,
-                                   notice_binding, notice_text)
+                                   contains_quote_entities, notice_binding, notice_text)
 from .agent_runtime import WORK_STOP_KEEP, WORK_STOP_KEY
 from .messages import msg
 from .direct_message_surface import steer_if_owner_typed
@@ -1224,7 +1224,12 @@ class TelegramSurface(ConversationSurface):
             has_photo=isinstance(photo,list) and bool(photo)
             media_group_id=message.get('media_group_id') if has_photo else None
             text='' if edited else (message.get('text') or message.get('caption',''))
-            owner_typed = not bool(self.forwarding_origin(message))
+            # Keep the original text available for the task, but a mixed-origin
+            # message cannot provide the owner's words for an authority decision.
+            quoted = (contains_quote_entities(message.get('entities'))
+                      or contains_quote_entities(message.get('caption_entities'))
+                      or isinstance(message.get('quote'), dict))
+            owner_typed = not (quoted or self.forwarding_origin(message))
             replied=message.get('reply_to_message') if isinstance(message.get('reply_to_message'),dict) else {}
             replied_to=replied.get('message_id') if isinstance(replied.get('message_id'),int) else None
             photo_file_id=None
@@ -1312,6 +1317,8 @@ class TelegramSurface(ConversationSurface):
                             if album_created:
                                 service.telegram_turns.record_source(task_id,sender,message.get('message_id'),db=db)
                                 service.context_observations.note_text_source(db,task_id,message,generation)
+                            if quoted:
+                                db.execute('UPDATE jobs SET owner_typed=NULL,owner_words=NULL WHERE id=?', (task_id,))
                             self.note_forwarding(db,task_id,message)
                             text=caption or '[사진 첨부]'
                         else:

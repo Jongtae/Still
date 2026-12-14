@@ -1314,6 +1314,8 @@ class AgentService:
         if action not in ('confirm','cancel'):raise ValueError(msg('quickstart_service.apply_or_cancel_only'))
         rows=self.settings_orchestrator.pending_or_renewable(self.settings_owner(job),job['channel'],job['id'])
         if not rows:raise ValueError(msg('quickstart_service.no_pending_settings'))
+        if action=='confirm' and body.get('digest')!=self.settings_orchestrator.drafts_digest(rows):
+            raise ValueError(msg('settings_orchestrator.stale'))
         result=self.settings_orchestrator.settle_pending(self.settings_owner(job),job['channel'],rows,action=='confirm',
                                                          notify=lambda text,job=job:self.settings_followup(job,text))
         LOG.info('settings drafts %s by owner web button work=%s count=%s',action,job['id'],len(rows))
@@ -3409,10 +3411,12 @@ class AgentService:
             waiting_for=self.work_waits_for_owner(job,awaiting_drafts.get(job['id'],[])) if kind!='active' else ()
             task['waiting_for_owner']=self.wait_explains_outcome(job,waiting_for)
             task['waiting_for']=list(waiting_for)
-            # #855: the settings drafts this Work still offers the owner (id and wording only; no digest).
+            # Bind Apply to the same snapshot used for the preview.
+            settings_rows=awaiting_drafts.get(job['id'],())
+            if settings_rows:task['settings_drafts_digest']=self.settings_orchestrator.drafts_digest(settings_rows)
             task['settings_drafts']=[{'id':row['id'],'effect':row['effect'],'note':row.get('note'),'reason':row.get('reason'),
                                       'exact_values':row.get('exact_values'),
-                                      'expires_at':row.get('expires_at')} for row in awaiting_drafts.get(job['id'],())]
+                                      'expires_at':row.get('expires_at')} for row in settings_rows]
             for draft in task['settings_drafts']:
                 if draft['exact_values']:
                     draft['texts']={lang:{key:translate(draft[key],lang) for key in ('effect','note')}

@@ -354,9 +354,10 @@ class ContinuationTests(ConversationTests):
         self.service.connector_permission(job, {'tool_name': 'mcp__notes__read_note', 'engine': 'codex'})
         self.service.settings_tools(job)('settings_change', {'category': 'ai_connections', 'setting': 'review',
                          'value': 'codex|owner-mcp|notes|read_note|read'})
+        digest = self.service.task_progress(job['id'])['selected']['settings_drafts_digest']
         now = self.orchestrator.now() + self.orchestrator.TTL_SECONDS + 1
         self.orchestrator.now = lambda: now
-        self.service.work_settings_draft(job['id'], {'action': 'confirm'})
+        self.service.work_settings_draft(job['id'], {'action': 'confirm', 'digest': digest})
         self.assertEqual(self.store.job(job['id'])['status'], 'queued')
         target = trust_record.connection('codex', 'owner-mcp', 'notes')
         self.assertTrue(trust_record.is_read(self.store, target, 'list_notes'))
@@ -364,11 +365,12 @@ class ContinuationTests(ConversationTests):
 
     def test_owner_renewal_after_expiry_receipt_continues_once(self):
         job, _draft = self.blocked()
+        digest = self.service.task_progress(job['id'])['selected']['settings_drafts_digest']
         now = self.orchestrator.now() + self.orchestrator.TTL_SECONDS + 1
         self.orchestrator.now = lambda: now
         self.service.resume_settings_work()
         self.assertEqual(self.store.job(job['id'])['status'], 'partial')
-        self.service.work_settings_draft(job['id'], {'action': 'confirm'})
+        self.service.work_settings_draft(job['id'], {'action': 'confirm', 'digest': digest})
         self.assertEqual(self.store.job(job['id'])['status'], 'queued')
         self.service.resume_settings_work()
         receipts = [e['trace'] for e in self.store.task_events(job['id']) if e['tool'] == 'settings_continuation']

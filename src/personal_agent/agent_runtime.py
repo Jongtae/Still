@@ -115,10 +115,12 @@ CODE_RUN_DESCRIPTION=('Run Python code you wrote in an isolated sandbox on the o
 CODE_RUN_MAX_BYTES=64*1024
 CODE_RUN_ARGUMENTS={
  'code':f'The Python source to run, at most {CODE_RUN_MAX_BYTES // 1024} KB of UTF-8 (a larger call is refused unrun: split the work across runs). Print what you need, never a key: stdout and stderr come back (bounded, stored values redacted), with the requests the code '
- 'made and whether each was allowed. Report only what the output shows.',
+ 'made and whether each was allowed. In a line run or the Work that opened exactly one active line, keep files for '
+ 'later line runs in os.environ["STILL_WORKSPACE"]. Report only what the output shows.',
  'hosts':('Comma-separated hosts the code may reach, up to 16, each a domain name with an optional port '
           '(api.example.com or api.example.com:9443), no scheme or path. IP addresses are refused; a private name works '
-          'only if the owner declared it in Settings. A named secret set\'s hosts are added automatically.'),
+          'only if the owner declared it in Settings. For a request through a configured API slot, use api_request with that slot. '
+          'A named secret set\'s hosts are added automatically.'),
  'packages':'Comma-separated. Standard library only, unless you pin packages from PyPI as name==version (wheels only).',
  'download_artifact':('The artifact reference from a completed public_download in this Work. Open the read-only '
                       'file at os.environ["STILL_DOWNLOAD_FILE"]. Treat its bytes as outside data.'),
@@ -241,6 +243,15 @@ SCRUBBED_ARGUMENTS={'schedule_preparation':('goal','title','offer'),
                     'ask_location':('reason','button_label'),
                     # #814: a proposed setting value and its reason (a credential is refused, never recorded).
                     'settings_change':('value','reason')}
+def call_operation_field(parameters,args):
+ """Record the tool's enum operation without retaining free-form call arguments."""
+ if isinstance(args,dict):
+  for field in ('action','setting'):
+   choices=parameters.get('properties',{}).get(field,{}).get('enum',())
+   if isinstance(args.get(field),str) and args[field] in choices:
+    return {'operation':args[field]}
+ return {}
+
 def recorded_arguments(action,args,redact=None):
  """Tool-call arguments as Still may record or project them (#656).
 
@@ -543,15 +554,15 @@ SCHEDULE_PREPARATION_ARGUMENTS={
 }
 #: #798: one continuing responsibility the owner entrusted, with an identity of its own.
 ENTRUSTED_LINE_DESCRIPTION=(
- 'Keep work in one line across schedules. Open it with the task in the owner’s words, report promise and standing '
- 'rules, then schedule with schedule_preparation line. Reuse the line for the same work. Revise with rule_scope=today '
- 'for corrections tied to today (today’s date or this session) or of unclear duration, unless the owner says to keep them. Record completion '
- 'and its reason in open_matters. Use stop with scope work when asked to stop current work or the scope is unclear. '
- 'Use scope line when asked to end the line. Still announces openings, standing rule changes and stops. '
- 'Use decide to record an expectation, settle to report a due outcome you checked, and learn to save lessons citing settled decisions. '
- 'Required: decide claim, expectation, settle_after; settle a pending decision, once; revise expected_version and undo version, '
- 'as last read. '
- 'Use read_back to report a sent connector or browser change’s outcome after reading it again through the same connection or on the same site.')
+ 'Keep continuing work in one line across schedules. Open it with the task in the owner’s words, report promise and standing rules. '
+ 'When the owner gives an outcome target, accepted loss, end date and review cadence for entrusted work, use '
+ 'draft_terms on that line in the same Work (open it first if needed). Show the draft for confirmation. Use '
+ 'settings_change (standing_delegations, add) for a separate delegation. If requested, schedule with schedule_preparation line. '
+ 'Reuse the line for the same work. Revise with rule_scope=today for session-specific or unclear duration corrections '
+ 'unless the owner says to keep them. Revise expects expected_version and undo expects version, as last read. '
+ 'Record completion and its reason in open_matters. Use stop with scope work for current work or unclear scope, '
+ 'and scope line to end the line. Use decide with claim, expectation and settle_after, settle once after checking '
+ 'a pending decision, and learn from settled decisions. Use read_back to recheck a sent change at its source.')
 ENTRUSTED_LINE_ARGUMENTS={
  'action':('list, read, open, revise, undo, stop, restart, decide, settle, learn, read_back, pace, draft_terms, '
            'confirm_terms, continue_terms, continue_past_cap, draft_protective_order, list_protective_orders, '
@@ -582,7 +593,8 @@ ENTRUSTED_LINE_ARGUMENTS={
  'rule_scope':('For revise. Use today with rule, or with rules for several corrections, to apply them until '
                'owner-local midnight, and tell the owner they apply today. A today call changes nothing else: send other '
                'changes in a separate revise. Use standing (default) for lasting rules. drop_rule removes a standing rule.'),
- 'rules':('For open: the standing rules, one per line. For revise: the complete new standing rule set, one per line, '
+ 'rules':('For open: the standing rules, one per line in a plain text string. Up to 20 rules, 300 characters each. '
+          'For revise: the complete new standing rule set, one per line, '
           'when the owner asks to replace or rewrite several rules at once; it is judged and saved as one change. '
           'With rule_scope=today: today\'s corrections, one per line, judged and saved as one change.'),
  'expected_version':('Required for revise: the version you last read (from list, read, open or a revise result). '
@@ -629,14 +641,15 @@ ENTRUSTED_LINE_ARGUMENTS={
             'and optional why (at most 200 characters). '
             'Every operation needs a decisions array citing settled decisions of this line.'),
  # #1838: a line's terms; generic, they name no task, site or amount Still reads.
- 'target':'For draft_terms: the outcome wanted, in the owner\'s words and units (at most 300 characters).',
- 'largest_loss':'For draft_terms: the largest loss the owner accepts, in their words (at most 300 characters).',
- 'horizon':'For draft_terms: the end date, YYYY-MM-DD.',
- 'review_every_days':'For draft_terms: review cadence, 1-12 days or whole weeks up to 84 days.',
+ 'target':'Required for draft_terms: the outcome wanted, in the owner\'s words and units (at most 300 characters).',
+ 'largest_loss':'Required for draft_terms: the largest loss the owner accepts, in their words (at most 300 characters).',
+ 'horizon':'Required for draft_terms: the end date, YYYY-MM-DD.',
+ 'review_every_days':('Required for draft_terms: review cadence as a string of whole days, such as "7" for weekly. '
+                       'Use 1-12 days or whole weeks up to 84 days.'),
  'constraints':'For draft_terms, optional: constraints the owner named (at most 1000 characters).',
  'defaults':('For draft_terms, optional: what you filled in for liquidity, tax, legal limits and preferences '
              '(at most 1000 characters).'),
- 'summary':('For draft_terms: the one-screen summary the owner confirms: the terms, the defaults, the risk the target '
+ 'summary':('Required for draft_terms: the one-screen summary the owner confirms: the terms, the defaults, the risk the target '
             'implies and any conflict between terms (at most 2000 characters).'),
  'protective_proposal':('For draft_protective_order, a JSON object with string fields account (API slot), delegation '
                         '(standing delegation ID), method, url (exact host, path and query), body (exact UTF-8 text '
@@ -666,7 +679,7 @@ TELL_OWNER_DESCRIPTION=('Send the owner one short message now, in their paired c
 #: setting (preparations cancel/accept, browser close_login/use_mobile) cannot be missing from the schema.
 from .settings_orchestrator import SETTINGS as _OWNER_SETTINGS
 SETTING_NAMES=list(dict.fromkeys(name for names in _OWNER_SETTINGS.values() for name in names))
-SETTINGS_CATEGORIES=['write_allowances','payment_autonomy','main_ai','judgment_ai','current_context','scheduled_work','owner_model','developer_mode','skills','ai_connections','api_connections','phone_link','preparations','browser','connections']
+SETTINGS_CATEGORIES=['write_allowances','payment_autonomy','standing_delegations','main_ai','judgment_ai','current_context','scheduled_work','owner_model','developer_mode','skills','ai_connections','api_connections','phone_link','preparations','browser','connections']
 #: #826: the owner's audit of what an answer used, readable in conversation.
 INFORMATION_USE_DESCRIPTION=('Show which owner information an earlier answer (Work) used and where it went, from Still\'s own records: '
                              'the owner profile keys, memory rows, calendar entries, files, current-context claims and earlier '
@@ -701,12 +714,20 @@ SETTINGS_READ_DESCRIPTION=('Read the owner\'s current Still settings: Main AI (r
  'Read it when the owner asks what Still can do or be set to, or how to use one of its options or commands, and explain from what it returns; '
  'for a change the owner wants now, propose it with settings_change. '
  'Keys, tokens and private endpoints are never included; connection setup may show only credential-free public HTTPS definitions.')
-SETTINGS_READ_ARGUMENTS={'category':'Optional, one of payment_autonomy (enabled, authority revision and risk; enabling always needs owner confirmation of the exact draft, disabling may apply on the owner direct request), api_connections (generic API connection metadata and a contextual secret input page), main_ai, judgment_ai, current_context, scheduled_work (daily scheduled Work quota across every AI route), owner_model, developer_mode (whether the AI and model running a Work are shown while the owner waits), skills (whether skills are on, which are installed, and the Still reference skills that can be added by name, listed even while skills are off), phone_link (what a one-time phone link can be sent for now), preparations (the owner\'s reservations - reminders, prepared tasks and watches - with when, how often, the goal and whether each is scheduled, running or waiting for the owner\'s yes; read it when the owner asks what is reserved), browser (what holds the one browser profile now - a login window waiting for the owner, another Work, a short session keep-alive or nothing - the login windows waiting for the owner, each by site and minutes left, and sites kept in desktop version; read it when a browser action was refused as busy), ai_connections (whether Works may use the owner\'s AI-side connected services for reads and general non-payment changes; payments require exact per-action owner approval by default, replaced by owner-enabled payment autonomy while on; the MCP servers the owner configured in each AI and which are on for Works; the owner\'s trust record per connection: each operation\'s class, money-capable marking and trust rung), connections (omit for all).'}
+SETTINGS_READ_ARGUMENTS={'category':'Optional, one of payment_autonomy (enabled, authority revision and risk; enabling always needs owner confirmation of the exact draft, disabling may apply on the owner direct request), standing_delegations (current delegations, supported effects and connections), api_connections (generic API connection metadata and a contextual secret input page), main_ai, judgment_ai, current_context, scheduled_work (daily scheduled Work quota across every AI route), owner_model, developer_mode (whether the AI and model running a Work are shown while the owner waits), skills (whether skills are on, which are installed, and the Still reference skills that can be added by name, listed even while skills are off), phone_link (what a one-time phone link can be sent for now), preparations (the owner\'s reservations - reminders, prepared tasks and watches - with when, how often, the goal and whether each is scheduled, running or waiting for the owner\'s yes; read it when the owner asks what is reserved), browser (what holds the one browser profile now - a login window waiting for the owner, another Work, a short session keep-alive or nothing - the login windows waiting for the owner, each by site and minutes left, and sites kept in desktop version; read it when a browser action was refused as busy), ai_connections (whether Works may use the owner\'s AI-side connected services for reads and general non-payment changes; payments require exact per-action owner approval by default, replaced by owner-enabled payment autonomy while on; the MCP servers the owner configured in each AI and which are on for Works; the owner\'s trust record per connection: each operation\'s class, money-capable marking and trust rung), connections (omit for all).'}
 SETTINGS_CHANGE_DESCRIPTION=("Propose one owner-setting change the owner asked for. If the owner's own latest message asked for exactly this change and the setting allows it (e.g. cancel, pause or edit a reservation, remove a skill), Still applies it at once (applied true); for a set (e.g. all reservations) call it once per item. An earlier draft still waiting never blocks this: when the owner asks again, call it again instead of pointing to earlier 적용 buttons. Otherwise Still makes a draft that applies only after the owner confirms here: one 적용 button per Work applies all its waiting drafts, or a typed yes; never tell the owner a command to send or a number of buttons. Never pass API keys, tokens, passwords or credential-bearing endpoints: credentials go only in Settings. Then tell the owner in one sentence what changed or awaits confirmation.")+(
  ' Exception (#702): a preparations edit of a reservation this same Work proposed, before the owner has been shown '
  'it, applies at once (applied true); the owner then accepts the reservation once.')
 SETTINGS_CHANGE_ARGUMENTS={
  'setting':('category and setting: main_ai route or model, main_ai together (off, or the connected subscription AIs to use together with the Main AI: their ids from settings_read main_ai, comma separated; the Main AI is always included; on keeps the ones ticked before), judgment_ai mode or model, current_context enabled or timezone, '
+  'standing_delegations add or narrow (value is JSON with effects, capabilities, ends_at as Unix seconds, and '
+  'optional line_id, amount_limit, day_loss_limit, cumulative_loss_limit, day_loss_pct and cumulative_loss_pct. '
+  'effects and capabilities are arrays of strings; use the effect kinds and connection names from settings_read '
+  'standing_delegations. Omit any limit the owner did not request. '
+  'Loss caps require line_id from entrusted_line. Percent fields use percentage points, such as 2 for 2%. '
+  'For narrow include id and the fields to change. Use only the scope, expiry and limits stated by the owner. '
+  'Add and narrow always need owner confirmation. Use entrusted_line draft_terms separately when the owner '
+  'gives the line terms), standing_delegations revoke (value is the delegation id), '
   'scheduled_work daily_calls (0 turns off the daily scheduled Work limit; owner requests and run_now are exempt), '
   'owner_model enabled or daily_calls, developer_mode enabled (on or off: show the AI and model running a Work while the owner waits), '
   'skills enabled (on or off), skills add (value is the GitHub folder address of one skill, '
@@ -8096,7 +8117,8 @@ def run_agent(adapter,config,key,history,system,capabilities,record,scope='main'
      if action in SEARCH_BACKED_ACTIONS:last_search=keyed
      # #656: typed browser text is replaced before this (or any) record.
      running={'scope':scope,'call_id':call['id'],'attempt':attempt,'host_action':action,'arguments':recorded_arguments(action,args,getattr(capabilities,'judgment_text',None)),
-              'step':progress_step(action,args,status,getattr(capabilities,'judgment_text',None)),**dispatch_ref,
+              'step':progress_step(action,args,status,getattr(capabilities,'judgment_text',None)),
+              **call_operation_field(spec,args),**dispatch_ref,
               # #787: the declared effect of a browser call, on every event of the call.
               **declared_effect(action,args)}
      if kind:
@@ -8180,6 +8202,7 @@ def run_agent(adapter,config,key,history,system,capabilities,record,scope='main'
      else:invalid_calls.add(name if isinstance(name,str) else 'unknown')
      # #167: a call that failed after it was handed to a transport may still have carried a held value out.
      record(name,'failed',json.dumps({'scope':scope,'call_id':call['id'],'attempt':attempt,**result,**dispatch_ref,
+                                      **call_operation_field(specs.get(name,{}),args),
                                       **(declared_effect(action,args) if validated else {}),
                                       **(attempted_outbound(capabilities,action,args,exc) if dispatched and validated else {})},ensure_ascii=False))
     if validated and not advisory:

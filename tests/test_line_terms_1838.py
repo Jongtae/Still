@@ -5,6 +5,7 @@ a recording Telegram transport, a FixtureDecisionEngine and a fake clock; the re
 ``run_agent`` and ``Capabilities`` run unchanged.  No live model, Telegram or provider is contacted.
 """
 import json
+from unittest.mock import patch
 from pathlib import Path
 
 from personal_agent import entrusted_lines as el
@@ -15,7 +16,7 @@ from personal_agent.messages import msg
 from personal_agent.owner_forget import OwnerForget
 
 from test_entrusted_lines_798 import _LineCase, tool_results
-from test_preparations import call
+from test_preparations import CHAT, GENERATION, call
 
 TERMS = {'target': '1년 동안 원금 대비 8% 늘리기', 'largest_loss': '원금의 10%', 'horizon': '2027-12-31',
          'review_every_days': '3', 'constraints': '레버리지 없이', 'defaults': '유동성: 언제든 인출; 세금: 일반과세',
@@ -92,6 +93,9 @@ class ConfirmationTests(_TermsCase):
         brief, _work = self.open_line()
         line = brief['line_id']
         self.draft(line)
+        with patch('personal_agent.telegram_store.time.time', return_value=self.now):
+            self.confirm_button(1)
+        self.now += 1
         refused = self.line_call('좋아 보여, 나중에 다시 볼게', action='confirm_terms', line=line, terms_version='1')
         self.assertIn(msg('lines.refused_terms_owner_only'), str(refused))
         self.assertIsNone(self.status(line)['running'])
@@ -101,6 +105,81 @@ class ConfirmationTests(_TermsCase):
         self.assertIn('version 1', engine.seen[-1])
         self.assertIn(TERMS['summary'], engine.seen[-1])
         self.assertEqual(self.status(line)['running']['confirmed_by'], lt.BY_WORDS)
+
+    def test_a_local_reply_offer_allows_only_later_owner_words(self):
+        brief, _ = self.open_line()
+        line = brief['line_id']
+        kind = f'{el.NOTICE_TERMS}{line}:1'
+        words = 'Confirm version 1 exactly as shown.'
+        confirm = {'content': None, 'tool_calls': [call('confirm', 'entrusted_line',
+                   action='confirm_terms', line=line, terms_version='1')]}
+        self.use_judge(True)
+
+        def reply(body):
+            [drafted] = tool_results(body, 'entrusted_line')
+            self.assertIn(TERMS['summary'], drafted['next_step'])
+            self.store.enqueue(words, 'early-confirmation', owner_typed=True, owner_words=True)
+            return {'content': 'I drafted version 1 for your review.'}
+
+        self.script = [{'content': None, 'tool_calls': [call('draft', 'entrusted_line',
+                        action='draft_terms', line=line, **TERMS)]}, reply]
+        offer = self.store.enqueue('Draft the terms.', 'draft-reply', owner_typed=True, owner_words=True)
+        self.assertTrue(self.service.run_one())
+        self.assertIsNone(self.store.notification_of(offer, kind))
+
+        self.script = [confirm, {'content': 'I read the request.'}]
+        self.assertTrue(self.service.run_one())
+        self.assertEqual(self.judge.seen, [])
+        self.assertIsNone(self.status(line)['running'])
+
+        self.script = [confirm, {'content': 'I read the request.'}]
+        self.store.enqueue(words, 'later-confirmation', owner_typed=True, owner_words=True)
+        self.assertTrue(self.service.run_one())
+        self.assertEqual(self.status(line)['state'], lt.RUNNING)
+        self.assertEqual(self.status(line)['running']['confirmed_by'], lt.BY_WORDS)
+        self.assertIn(TERMS['summary'], self.store.job(offer)['response'])
+
+    def test_telegram_blockquote_does_not_supply_owner_confirmation(self):
+        brief, _ = self.open_line()
+        line = brief['line_id']
+        self.draft(line)
+        with patch('personal_agent.telegram_store.time.time', return_value=self.now):
+            self.confirm_button(1)
+        self.now += 1
+        self.use_judge(True)
+        words = 'Confirm version 1 exactly as shown.'
+        for metadata in (
+            {'entities': [{'type': 'blockquote', 'offset': 0, 'length': len(words)}]},
+            {'entities': [{'type': 'expandable_blockquote', 'offset': 0, 'length': len(words)}]},
+            {'quote': {'text': words, 'position': 0}},
+        ):
+            with self.subTest(metadata=metadata):
+                self.script = [{'content': None, 'tool_calls': [call('confirm', 'entrusted_line',
+                                action='confirm_terms', line=line, terms_version='1')]},
+                               {'content': 'I read the quotation.'}]
+                work = self.receive(words if 'entities' in metadata else 'Please summarize the quote.', **metadata)
+                self.assertIsNone(self.status(line)['running'])
+                self.assertEqual(self.judge.seen, [])
+                self.assertIsNone(self.store.job(work)['owner_typed'])
+
+    def test_queued_owner_words_cannot_confirm_an_offer_delivered_after_they_spoke(self):
+        brief, _ = self.open_line()
+        line = brief['line_id']
+        self.draft(line)
+        self.use_judge(True)
+        self.update_id += 1
+        self.message_id += 1
+        self.service.ingest_update({'update_id': self.update_id, 'message': {
+            'message_id': self.message_id, 'from': {'id': CHAT}, 'chat': {'id': CHAT, 'type': 'private'},
+            'text': 'Yes, confirm version 1.', 'date': int(self.now)}}, GENERATION)
+        with patch('personal_agent.telegram_store.time.time', return_value=self.now + 1):
+            self.confirm_button(1)
+        self.script = [{'content': None, 'tool_calls': [call('confirm', 'entrusted_line',
+                        action='confirm_terms', line=line, terms_version='1')]},
+                       {'content': 'I read the request.'}]
+        self.assertTrue(self.service.run_one())
+        self.assertIsNone(self.status(line)['running'])
+        self.assertEqual(self.judge.seen, [])
 
     def test_an_unattended_run_or_untyped_work_proposes_but_never_confirms(self):
         brief, _work = self.open_line(recurrence=None)

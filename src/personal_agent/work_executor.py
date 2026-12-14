@@ -2342,8 +2342,12 @@ class WorkExecutor:
             service.record_work_sources(job['id'],run.work_sources|set(getattr(run.work_capabilities[0],'private_provenance',()) or ()),db=db)
             # #1601: a replay's answer stays in its own Work row only; it never joins the conversation transcript.
             if not is_replay(job):
+                published_at=time.time()
+                terms_service=service.preparations_service.terms_service
+                if ws.has_delivered_result(run.outcome) and terms_service.local_reply(job):
+                    run.response=terms_service.publish_reply_offers(job,run.response,published_at,db)
                 db.execute('INSERT INTO messages(role,content,channel,created,workspace_id,job_id,delivery_projection) VALUES (?,?,?,?,?,?,?)',
-                           ('assistant',run.response,job['channel'],time.time(),job.get('workspace_id'),job['id'],
+                           ('assistant',run.response,job['channel'],published_at,job.get('workspace_id'),job['id'],
                             'system' if run.system_response else None))
             # #709: a run that reached a login page did not finish its request -
             # unless (#752) the goal judgment saw it met another way.  #690: a recorded sign-in wait

@@ -505,7 +505,8 @@ class CodexWireTests(unittest.TestCase):
             self.turn()
             job=self.store.jobs()[0]
             self.assertEqual(job['status'],'awaiting_connection',self.store.task_events(job['id']))
-            self.service.work_settings_draft(job['id'],{'action':'confirm'})
+            digest = self.service.task_progress(job['id'])['selected']['settings_drafts_digest']
+            self.service.work_settings_draft(job['id'], {'action': 'confirm', 'digest': digest})
             self.assertEqual(self.store.job(job['id'])['status'],'queued')
             self.hook_tools=(LIST,payment)
             self.assertTrue(self.service.run_one())
@@ -568,7 +569,8 @@ class CodexWireTests(unittest.TestCase):
             self.turn()
             job = self.store.jobs()[0]
             self.assertEqual(job['status'], 'awaiting_connection', (self.service.settings_orchestrator._drafts(), self.store.task_events(job['id'])))
-            self.service.work_settings_draft(job['id'], {'action': 'confirm'})
+            digest = self.service.task_progress(job['id'])['selected']['settings_drafts_digest']
+            self.service.work_settings_draft(job['id'], {'action': 'confirm', 'digest': digest})
             self.assertEqual(self.store.job(job['id'])['status'], 'queued')
             if check_replayed_input:
                 with self.store.db() as db:

@@ -17,6 +17,7 @@ provider or task (C16).  No model, no network.
 import json
 import math
 import uuid
+from datetime import datetime, timezone
 from decimal import Decimal
 
 KIND_COMMAND, KIND_STANDING = 'command', 'standing'
@@ -517,6 +518,11 @@ def validated_scope(body):
     if not finite_number(ends_at) or float(ends_at) > ends_at:
         # No open-ended delegation: the owner says until when.
         raise RootRefusal('standing_end')
+    try:
+        # Store the same precision as the ISO timestamp in the owner's preview.
+        ends_at = datetime.fromtimestamp(ends_at, timezone.utc).timestamp()
+    except (ValueError, OverflowError, OSError):
+        raise RootRefusal('standing_end') from None
     note = body.get('note')
     if note is not None and (not isinstance(note, str) or len(note) > NOTE_MAX_CHARS):
         raise RootRefusal('standing_note')

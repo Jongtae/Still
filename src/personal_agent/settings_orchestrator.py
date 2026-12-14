@@ -535,7 +535,7 @@ class SettingsOrchestrator:
     def _standing_scope_text(self, scope):
         from . import preparations as prep
         try:
-            end = prep.local_text(scope['ends_at'], self.service.home_zone())
+            end = prep.iso(scope['ends_at'], self.service.home_zone(), timespec='auto')
         except (ValueError, OverflowError, OSError):
             end = str(scope['ends_at'])
         amount = scope['amount_limit']
@@ -571,9 +571,11 @@ class SettingsOrchestrator:
             if scope['ends_at'] <= now:
                 raise owner_roots.RootRefusal('standing_end')
         except owner_roots.RootRefusal as exc:
-            raise SettingsError(msg('owner_roots.refused',code=exc.code)) from None
+            refusal = msg('owner_roots.refused', code=exc.code)
+            raise SettingsError(f"{refusal} {row[setting]['value_label']}") from None
         except (ValueError, RecursionError):
-            raise SettingsError(msg('owner_roots.standing_invalid')) from None
+            refusal = msg('owner_roots.standing_invalid')
+            raise SettingsError(f"{refusal} {row[setting]['value_label']}") from None
         canonical = json.dumps(scope, sort_keys=True, ensure_ascii=False)
         if redact_known_secrets(self.store, canonical) != canonical:
             raise SettingsError(CREDENTIAL_VALUE_MESSAGE)
@@ -1288,6 +1290,9 @@ class SettingsOrchestrator:
         body = {key: row.get(key) for key in ("id", "owner", "channel", "category", "setting", "before", "after", "expires_at")}
         if row.get('category') in ('payment_autonomy','write_allowances','standing_delegations'):
             body.update(work_id=row.get('work_id'), effect=row.get('effect'), note=row.get('note'))
+        if row.get('category') == 'standing_delegations' and row.get('setting') in ('add', 'narrow'):
+            # Older previews omitted the expiry precision or which root would be narrowed.
+            body['scope_preview_version'] = 1
         if "setup_guard" in row:
             body.update(work_id=row.get("work_id"), setup_guard=row["setup_guard"])
         if "continue_work" in row:
@@ -1441,14 +1446,19 @@ class SettingsOrchestrator:
         elif category == 'standing_delegations':
             scope = (next(root for root in row['narrow']['delegations'] if root['id'] == after)
                      if setting == 'revoke' else json.loads(after))
-            summary = _CHANGE_LABELS[category, setting] + '\n' + self._standing_scope_text(scope)
+            summary = _CHANGE_LABELS[category, setting]
+            if setting == 'narrow':
+                summary += f" ({scope['narrow']})"
+            summary += '\n' + self._standing_scope_text(scope)
             if setting in ('add', 'narrow') and work_id:
                 # C17: a delegation drafted in a Work needs the owner's own typed words to ask for exactly this
                 # change (the owner-request judgment over the owner's message and this preview), and then the
                 # owner's exact confirmation.  Outside text the AI read never stands in for the owner's words.
                 asked = self.service.owner_settings_request(self.store.job(work_id) or {})
-                if asked is None or not asked(summary):
+                if asked is None:
                     raise SettingsError(msg('owner_roots.standing_owner_only'))
+                if not asked(summary):
+                    raise SettingsError(msg('owner_roots.standing_scope_not_requested'))
         elif (category, setting) in TRUST_SETTINGS:
             summary = self._trust_summary(setting, after)
         elif (category, setting) == ("phone_link", "send"):
@@ -1892,8 +1902,14 @@ class SettingsOrchestrator:
         record = trust_record.hand(self.store, trust_record.connection(*parts[:3]))
         return trust_record.read_revision_covers(record, previous[0], parts[3])
 
+    def _current_standing_preview(self, row):
+        return (row.get('category') != 'standing_delegations' or row.get('setting') not in ('add', 'narrow')
+                or self._digest(row) == row.get('digest'))
+
     def _current_before(self, row):
         """The target's ``before`` now when it still covers ``row``, else None; read-only (#675)."""
+        if not self._current_standing_preview(row):
+            raise ChoiceUnavailable(STALE_MESSAGE)
         after, current = self._normalized(row["category"], row["setting"], row["after"], work_id=row.get('work_id'))
         if after != row["after"]:
             return None
@@ -2108,7 +2124,7 @@ class SettingsOrchestrator:
                        and (work_id is None or row.get("work_id") == work_id)
                        and (row.get("state") == "expired" or row.get("state") == "awaiting-confirmation")
                        and deadline(row) <= now
-                       and now - deadline(row) <= self.RENEW_GRACE_SECONDS),
+                       and now - deadline(row) <= self.RENEW_GRACE_SECONDS and self._current_standing_preview(row)),
                       key=lambda row: (row.get("created_at") or 0, row["id"]))
 
     def pending_or_renewable(self, owner, channel, work_id=None):
@@ -2150,7 +2166,7 @@ class SettingsOrchestrator:
             current = self._owned(owner, channel, row['id'])
             retry = current.get('state') in ('failed','unknown') and self._recoverable(current)
             if ((current.get('state') not in ('awaiting-confirmation', 'expired') and not retry)
-                    or current.get('digest') != row.get('digest')):
+                    or current.get('digest') != row.get('digest') or not self._current_standing_preview(current)):
                 raise SettingsError(STALE_MESSAGE)
             draft = self.propose(owner, channel, row["category"], row["setting"], row["after"], row.get("reason"), row.get("work_id"),
                                  continue_work=row.get("continue_work", False), required_skill=row.get("required_skill"),
@@ -2180,10 +2196,10 @@ class SettingsOrchestrator:
         draft still passes the stale-state check when confirmed.  A superseded, settled
         or canceled draft is never revived.
         """
-        old = self._timed_out(owner, channel, work_id)
-        for start in range(len(old)):
-            if self.drafts_digest(old[start:]) == fingerprint:
-                return [self._renew(owner, channel, row) for row in old[start:]]
+        rows = self.pending_or_renewable(owner, channel, work_id)
+        if rows and self.drafts_digest(rows) == fingerprint:
+            return [self._renew(owner, channel, row) if self.expired(row) or row['state'] == 'expired' else row
+                    for row in rows]
         return []
 
     @staticmethod

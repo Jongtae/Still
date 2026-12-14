@@ -256,6 +256,21 @@ def surface_conversation(channel, chat_id):
 RETIRED_NOTICE_KINDS = ('memory_saved', 'memory_saved_upkeep')
 
 
+def contains_quote_entities(entities):
+    """Recognize quoted content in flat or nested rich-text metadata."""
+    pending = list(entities) if isinstance(entities, list) else []
+    while pending:
+        entity = pending.pop()
+        if not isinstance(entity, dict):
+            continue
+        if entity.get('type') in ('quote', 'blockquote', 'expandable_blockquote', 'rich_text_quote'):
+            return True
+        children = entity.get('elements')
+        if isinstance(children, list):
+            pending.extend(children)
+    return False
+
+
 def notice_binding(service, notification):
     """What a queued notice is bound to now (``{}`` when nothing), or None when it is no longer to be shown."""
     from . import preparations as prep

@@ -507,7 +507,7 @@ class DirectMessageSurface(ConversationSurface):
         return False   # no editable drafts on a direct-message surface
 
     # -- ingestion ----------------------------------------------------------------------
-    def _ingest_owner_message(self, message_id, text, reply_to, owner, generation, spoke=None, turn_data=None):
+    def _ingest_owner_message(self, message_id, text, reply_to, owner, generation, spoke=None, turn_data=None, *, quoted=False):
         """One owner message as Work, at most once and only in the current pairing; the Work id or None.
 
         ``spoke``: when the owner wrote it, in seconds on this Mac's clock (None when unknown).
@@ -532,6 +532,8 @@ class DirectMessageSurface(ConversationSurface):
             deferred_key = {'surface': self.name, 'message_id': message_id, 'text': text,
                             'reply_to': reply_to, 'owner': owner, 'generation': generation,
                             'spoke': spoke, 'turn_data': turn_data}
+            if quoted:
+                deferred_key['quoted'] = True
             # Redact bounded string leaves before deterministic serialization;
             # text redaction must never consume JSON delimiters or truncate JSON.
             detail = _serialize_record(deferred_key, service._redact_provenance)
@@ -549,8 +551,10 @@ class DirectMessageSurface(ConversationSurface):
             if db.execute('SELECT 1 FROM jobs WHERE request_key=?', (key,)).fetchone():
                 return None
             unidentified = [post for status, post in outbound if status == 'unidentified']
+            # Slack and Mattermost can also carry quote markup in the plain-text field.
+            quoted = quoted or any(line.lstrip().startswith('>') for line in text.splitlines())
             work_id = service.store.enqueue(text, key, f'{self.channel_prefix}{generation}', owner,
-                                            db=db, owner_typed=not bool(unidentified))
+                                            db=db, owner_typed=not (unidentified or quoted))
             if unidentified:
                 service.store.merge_turn_provenance(work_id, {'surface_origin': {
                     'kind': 'unidentified_outbound_window', 'surface': self.name, 'message_id': message_id,

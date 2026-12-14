@@ -14,7 +14,7 @@ from test_line_outcome_learning_1284 import HOUR, _Case
 
 class StatedUpFrontTests(_LineCase):
     def test_the_description_states_what_each_action_needs(self):
-        for text in ('decide claim, expectation, settle_after', 'revise expected_version', 'undo version'):
+        for text in ('decide with claim, expectation and settle_after', 'Revise expects expected_version', 'undo expects version'):
             self.assertIn(text, ENTRUSTED_LINE_DESCRIPTION)
         for name, limit in (('task', el.TASK_CHARS), ('report_promise', el.PROMISE_CHARS),
                             ('open_matters', el.OPEN_CHARS)):

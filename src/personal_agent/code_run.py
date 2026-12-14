@@ -372,7 +372,8 @@ def _arguments(args, declared=lambda host: False):
     if problems:
         raise CodeRunError(f"접속할 호스트를 받을 수 없어요: {', '.join(problems)}. https://나 경로 없이 도메인 이름[:포트]로"
                            ' (예: api.example.com, api.example.com:9443) 16개까지 주세요. 공개 도메인 이름이나'
-                           ' 설정에 등록한 사내 주소만 됩니다.', 'code_run_argument_invalid')
+                           ' 설정에 등록한 사내 주소만 됩니다. 이미 API 슬롯으로 연결된 주소는 api_request로 호출하세요.',
+                           'code_run_argument_invalid')
     # #1470: the AI's declaration is not authority: every state-changing request needs the owner's
     # approval of exactly it (#1456), whatever the run declared.
     effect = args.get('effect') or 'read'
@@ -560,7 +561,7 @@ class CodeRunner:
     withhold_truncated_output = False
     count_allowed_requests = False
     require_success_for_observed_effects = False
-    #: #1833: a run of an entrusted line's own Work reads and writes that line's workspace (``line_workspace``).
+    #: A line's scheduled Work and its opening Work read and write that line's workspace (``line_workspace``).
     line_workspace = True
 
     def __init__(self, store, work_id, *, popen=subprocess.Popen, node=None, interrupted=None,
@@ -738,7 +739,7 @@ class CodeRunner:
             raise CodeRunError(msg('intranet.code_run_mixed'), 'code_run_argument_invalid')
         self._intranet_hosts = frozenset(_hostname(host) for host in intranet)
         libraries = self._libraries(names, proposed)
-        # #1833: a run of an entrusted line's own Work has that line's workspace; any other run has none.
+        # A line run or the Work that opened it can keep files in that line's workspace.
         workspace = self._line_workspace()
         # #593: provided only once the run's arguments and secret sets were accepted.
         node = self._provided_node()
@@ -879,13 +880,20 @@ class CodeRunner:
     # -- #1833: an entrusted line's workspace ------------------------------------------------------------------
 
     def _line_workspace(self):
-        """The workspace of the entrusted line this Work runs for, or None (no line, a scratch or check runner)."""
+        """The workspace of the line this Work runs for or opened, if any."""
         if not self.line_workspace or not self.persist_states or not callable(getattr(self.store, 'db', None)):
             return None
+        from .entrusted_lines import STATE_ACTIVE, line_state, opened_line_of_work
         line = self._line_of_work()
-        if line is None:
-            return None
-        from .entrusted_lines import line_state
+        opening = line is None
+        if opening:
+            try:
+                with self.store.db() as db:
+                    line = opened_line_of_work(db, self.work_id)
+            except sqlite3.Error:
+                raise CodeRunError(msg('code_run.workspace_unavailable'), 'code_run_workspace_unavailable') from None
+            if line is None:
+                return None
         from .line_workspace import Workspace, line_lock
         from .owner_forget import workspace_erase_pending
         # Review r5 on #1848: the line is checked and its workspace made under the line's lock, which a settle holds
@@ -899,6 +907,8 @@ class CodeRunner:
                     db = held.enter_context(self.store.db())
                     db.execute('BEGIN IMMEDIATE')
                     state = line_state(db, line)
+                    if opening and (state != STATE_ACTIVE or opened_line_of_work(db, self.work_id) != line):
+                        return None
                     pending = workspace_erase_pending(db, line)
                 except sqlite3.Error:
                     # Review r7 on #1848: a busy or failing database never makes a line's run go on without its

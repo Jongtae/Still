@@ -225,6 +225,16 @@ def line_state(db, line_id):
     return brief['state'] if brief else None
 
 
+def opened_line_of_work(db, work_id):
+    """The sole line explicitly opened by this exact Work, even after a brief revision."""
+    if not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='procedure_versions'").fetchone():
+        return None
+    rows = db.execute(
+        "SELECT slot FROM procedure_versions WHERE work_id=? AND version=1 AND slot LIKE ? "
+        "AND json_extract(stats_json,'$.change')='opened' LIMIT 2", (work_id, SLOT_PREFIX + '%')).fetchall()
+    return rows[0]['slot'][len(SLOT_PREFIX):] if len(rows) == 1 else None
+
+
 class EntrustedLines:
     """The brief versions of every line in one owner store.  No model, no network."""
 
