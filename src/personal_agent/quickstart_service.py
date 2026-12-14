@@ -1312,11 +1312,21 @@ class AgentService:
         if not job:raise ValueError(msg('quickstart_service.work_missing'))
         action=(body or {}).get('action') if isinstance(body,dict) else None
         if action not in ('confirm','cancel'):raise ValueError(msg('quickstart_service.apply_or_cancel_only'))
-        rows=self.settings_orchestrator.pending_or_renewable(self.settings_owner(job),job['channel'],job['id'])
-        if not rows:raise ValueError(msg('quickstart_service.no_pending_settings'))
-        if action=='confirm' and body.get('digest')!=self.settings_orchestrator.drafts_digest(rows):
-            raise ValueError(msg('settings_orchestrator.stale'))
-        result=self.settings_orchestrator.settle_pending(self.settings_owner(job),job['channel'],rows,action=='confirm',
+        settings=self.settings_orchestrator
+        owner,channel=self.settings_owner(job),job['channel']
+        rows=[]
+        if action=='confirm':
+            # Check the fresh preview first. Recovery can only carry forward the exact shown set.
+            pending=[row for row in settings.pending_for_work(job['id'])
+                     if row.get('owner')==owner and row.get('channel')==channel]
+            if pending and body.get('digest')==settings.drafts_digest(pending):
+                rows=pending
+        if not rows:
+            rows=settings.pending_or_renewable(owner,channel,job['id'])
+            if not rows:raise ValueError(msg('quickstart_service.no_pending_settings'))
+            if action=='confirm' and body.get('digest')!=settings.drafts_digest(rows):
+                raise ValueError(msg('settings_orchestrator.stale'))
+        result=settings.settle_pending(owner,channel,rows,action=='confirm',
                                                          notify=lambda text,job=job:self.settings_followup(job,text))
         LOG.info('settings drafts %s by owner web button work=%s count=%s',action,job['id'],len(rows))
         # Review P2: the receipt outlives the buttons - it is appended to the proposing Work's
@@ -3408,11 +3418,12 @@ class AgentService:
             task['qualifier']=turn_qualifier(job.get('status'))
             # #240: the one typed waiting state (``work_waits_for_owner``): a finished Work that waits for the
             # owner's own decision says so, and its kinds; its stored status (often ``partial``) is unchanged.
-            waiting_for=self.work_waits_for_owner(job,awaiting_drafts.get(job['id'],[])) if kind!='active' else ()
+            settings_rows=[row for row in awaiting_drafts.get(job['id'],())
+                           if row.get('owner')==self.settings_owner(job) and row.get('channel')==job['channel']]
+            waiting_for=self.work_waits_for_owner(job,settings_rows) if kind!='active' else ()
             task['waiting_for_owner']=self.wait_explains_outcome(job,waiting_for)
             task['waiting_for']=list(waiting_for)
             # Bind Apply to the same snapshot used for the preview.
-            settings_rows=awaiting_drafts.get(job['id'],())
             if settings_rows:task['settings_drafts_digest']=self.settings_orchestrator.drafts_digest(settings_rows)
             task['settings_drafts']=[{'id':row['id'],'effect':row['effect'],'note':row.get('note'),'reason':row.get('reason'),
                                       'exact_values':row.get('exact_values'),

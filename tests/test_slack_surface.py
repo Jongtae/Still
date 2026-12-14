@@ -538,6 +538,29 @@ class Buttons(SlackCase):
         self.press(slack_ts(notice['message_id']), ACTION_APPROVE)
         self.assertEqual(len(settings.pending_for_work(job['id'])), 2)
 
+    def test_fresh_settings_button_applies_only_the_shown_draft_when_another_expired(self):
+        self.owner_says('시간대와 현재 맥락을 바꿔줘')
+        job = self.sl_jobs()[0]
+        settings = self.service.settings_orchestrator
+        owner = self.service.settings_owner(job)
+        channel, work = job['channel'], job['id']
+        now = time.time()
+        settings.now = lambda: now
+        settings.TTL_SECONDS = 600
+        enabled = self.service.context_observations.settings()['enabled']
+        expired = settings.propose(owner, channel, 'current_context', 'enabled',
+                                   'off' if enabled else 'on', work_id=work)
+        now += settings.TTL_SECONDS + 1
+        current = settings.propose(owner, channel, 'current_context', 'timezone', 'Asia/Tokyo', work_id=work)
+        self.service.queue_settings_confirmation(job)
+        self.assertTrue(self.service.deliver_notification())
+        notice = self.store.notification_of(work, 'settings_change_proposed')
+
+        self.press(slack_ts(notice['message_id']), ACTION_APPROVE)
+        self.assertEqual(settings._drafts()[current['draft_id']]['state'], 'applied')
+        self.assertIn(settings._drafts()[expired['draft_id']]['state'], ('awaiting-confirmation', 'expired'))
+        self.assertEqual(self.service.context_observations.settings()['enabled'], enabled)
+
     def test_a_settings_proposal_is_applied_by_its_button_once(self):
         job, draft_id, notice = self.settings_notice()
         self.assertEqual((notice['state'], notice['surface']), ('sent', 'slack'))

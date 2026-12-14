@@ -994,6 +994,25 @@ class TypedConfirmation(ReviewRemediation):
             self.service.work_settings_draft(work, {'action': 'confirm'})
         self.assertEqual(self.applies, [{'enabled': True}], 'carried forward exactly once')
 
+    def test_fresh_web_apply_settles_only_the_shown_draft_when_another_expired(self):
+        work, expired = self.web_draft()
+        self.clock[0] += self.settings.TTL_SECONDS + 1
+        job = self.store.job(work)
+        owner = self.service.settings_owner(job)
+        channel = job['channel']
+        current = self.settings.propose(owner, channel, 'current_context', 'timezone', 'Asia/Tokyo',
+                                        work_id=work)
+
+        task = self.service.task_progress(work)['selected']
+        self.assertEqual([row['id'] for row in task['settings_drafts']], [current['draft_id']])
+        self.assertEqual({row['id'] for row in self.settings.pending_or_renewable(owner, channel, work)},
+                         {expired['id'], current['draft_id']})
+        result = self.service.work_settings_draft(work, {'action': 'confirm', 'digest': task['settings_drafts_digest']})
+        self.assertEqual(result['state'], 'applied')
+        self.assertEqual(result['drafts'], [current['draft_id']])
+        self.assertEqual(self.applies, [{'timezone': 'Asia/Tokyo'}])
+        self.assertFalse(self.context()['enabled'])
+
     def test_no_owner_facing_string_names_a_settings_command(self):
         from personal_agent.agent_runtime import DEFINITIONS, model_facing_text
         [change] = [row['function'] for row in DEFINITIONS if row['function']['name'] == 'settings_change']
