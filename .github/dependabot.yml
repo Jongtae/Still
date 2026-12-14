@@ -1,8 +1,10 @@
 version: 2
 
-# Dependabot is discovery-only. A candidate cannot merge until a maintainer
-# links it to an issue, completes the repository's structured reuse review,
-# and observes the affected boundary on the exact PR head.
+# Root uv and Actions candidates are discovery-only: a maintainer reviews the
+# release, transitive diff and affected boundary on the exact PR head before
+# merging. The eval-harness group (evals/requirements.txt, development-only)
+# auto-merges after required CI (owner decision 2026-12-14, #1885;
+# workflows/dependabot-eval-automerge.yml).
 updates:
   - package-ecosystem: uv
     directory: /
@@ -13,6 +15,9 @@ updates:
       day: monday
       time: "09:00"
       timezone: Asia/Seoul
+    # Propose a release only after it has been public this long to guard against freshly compromised releases.
+    cooldown:
+      default-days: 7
     open-pull-requests-limit: 2
     versioning-strategy: increase-if-necessary
     allow:
@@ -30,6 +35,8 @@ updates:
       day: monday
       time: "09:15"
       timezone: Asia/Seoul
+    cooldown:
+      default-days: 3
     open-pull-requests-limit: 1
     commit-message:
       prefix: build(evals)
@@ -49,6 +56,8 @@ updates:
       day: monday
       time: "09:30"
       timezone: Asia/Seoul
+    cooldown:
+      default-days: 7
     open-pull-requests-limit: 1
     commit-message:
       prefix: build(actions)

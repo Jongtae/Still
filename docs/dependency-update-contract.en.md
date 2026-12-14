@@ -6,8 +6,10 @@ This contract implements the first, bounded update path selected by
 UPSTREAM-UPDATE-01 [#1024](https://github.com/Jongtae/agentos/issues/1024),
 extended by the host-only stdio adoption in UPSTREAM-RUNTIME-01
 [#1025](https://github.com/Jongtae/agentos/issues/1025).
-It covers the root Python project and GitHub Actions. It does not enable
-production upgrades, deployment, auto-merge, repository write tokens in CI,
+It covers the root Python project, the development evaluation harness and
+GitHub Actions. Only the `eval-harness` workflow uses auto-merge and a repository
+write token (owner decision 2026-12-14, #1885). This workflow serves development
+only. The contract does not enable runtime or production upgrades, deployment,
 owner data access, private indexes, or a second scheduler.
 
 The checked-in `uv.lock` is the authoritative Python resolution for the
@@ -336,20 +338,27 @@ The `pip` entry for `/evals` checks `evals/requirements.txt` every Monday at
 only the development evaluation harness. The `eval-harness` group combines
 updates in one PR, with at most one open PR. The entry allows all update types
 except `agent-client-protocol` major updates because 1.x removed `acp.helpers`
-(#1297). There is no auto-merge configuration.
+(#1297).
 
-A bot PR is a discovery candidate, not implementation authority and not an
-exception to issue-first delivery:
+The cooldown is 7 days for root `uv`, 3 days for `/evals` pip and 7 days for
+GitHub Actions (owner decision 2026-12-14, #1885).
+`dependabot-eval-automerge.yml` enables auto-merge after required CI for the
+`eval-harness` group when only `evals/requirements.txt` changed. Root `uv` and
+Actions PRs go through maintainer promotion.
+
+For maintainer promotion of a bot discovery candidate:
 
 1. Link the exact candidate to an existing bounded issue or create one before
    promotion. Use one matching issue branch/worktree for any maintainer edits.
-2. Complete the PR's structured Existing solutions review with the actual
-   source/release, licence, maintenance, security, compatibility, transitive
-   diff and retained Still boundary. Bot authorship is never an `N/A` reason.
+2. The gate records `Adopt` when Dependabot opened the PR, authored every
+   commit, and changed only dependency manifests or locks. Other PRs require
+   the structured Existing solutions review. A maintainer still reviews the
+   release notes, transitive diff and affected boundary for root `uv` and
+   Actions candidates before merging.
 3. Run the affected real boundary and the required exact-head CI. A green
    install alone does not prove semantic compatibility.
-4. Keep major updates separate. Never enable auto-merge or production package
-   application from discovery.
+4. Keep major updates separate. Auto-merge is limited to the `eval-harness`
+   group. Never apply packages to production from discovery.
 
 Repository observation found Dependabot alerts and automatic security updates
 disabled. `uv` version-update support also does not prove dependency-graph or
