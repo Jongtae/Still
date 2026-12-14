@@ -1,0 +1,2 @@
+# MIT. The replay clock runs in Still, its MCP bridge and isolated Python code runs.
+time-machine==3.6.0

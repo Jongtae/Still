@@ -173,7 +173,7 @@ class ModelEngineTests(unittest.TestCase):
                 else:
                     self.assertNotIn(preference, assembled, 'presentation judgment never receives Memory')
 
-    def test_self_review_notification_line_receives_the_voice_and_owner_preference(self):
+    def test_self_review_receives_the_voice_and_owner_preference(self):
         from personal_agent.prompt_files import prompt
         transport = ScriptedTransport(openai_tool_reply({
             'lessons': [], 'change': '', 'blocker': '', 'confidence': 0.93}))
@@ -186,7 +186,9 @@ class ModelEngineTests(unittest.TestCase):
         assembled = '\n'.join(input_text(message['content']) for message in call['body']['input'])
         self.assertEqual(assembled.count(prompt('voice')), 1)
         self.assertIn(preference, assembled)
-        self.assertIn('apply to change, which is shown to the owner', assembled)
+        # #1910: change is an internal summary now; the voice only informs the owner's preferences.
+        self.assertIn("interpret the owner's communication preferences", assembled)
+        self.assertNotIn('shown to the owner', assembled)
 
     def test_a_valid_tool_call_becomes_a_decided_judgment_with_provider_identity(self):
         transport = ScriptedTransport(openai_tool_reply({'answer': True, 'confidence': 0.93}))

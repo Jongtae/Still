@@ -1836,8 +1836,9 @@ class PreparationsService:
     def queue_preparation_proposal(self, job):
         """Offer this Work's unaccepted preparations to the paired owner once (#659).
 
-        #1455, #984: work scheduled from an owner request or steer gets a message with a cancel button,
-        so a reservation is managed in the conversation, not in Settings first.
+        #1907 (owner direction 2026-12-15): work scheduled from an owner request or steer is told by the
+        AI's own reply, not by a second receipt with a cancel button; the owner changes or cancels it by
+        saying so (``settings_write preparations cancel``) or reacting to the reply.
         """
         service=self.service
         rows=service.preparations.proposed_from(job['id'])
@@ -1848,12 +1849,6 @@ class PreparationsService:
                 owner=self.owner_last_work()
                 if owner:target={**job,'channel':owner['channel'],'chat_id':owner['chat_id']}
             service.queue_notification(target,'preparation_proposed',fingerprint=prep.digest(prep.proposal_page(rows)[0]))
-        with service.store.db() as db:
-            scheduled=[row['id'] for row in db.execute("SELECT id FROM preparations WHERE created_from=? AND state='scheduled' "
-                                                      "AND accepted_by IN (?,?,?,?) ORDER BY created_at",
-                                                      (job['id'],prep.ACCEPTED_OWNER_REQUEST,prep.ACCEPTED_OWNER_WORK,prep.ACCEPTED_OWNER_STEER,
-                                                       prep.ACCEPTED_LINE_INHERIT))]
-        if scheduled:service.queue_notification(job,'preparation_scheduled',fingerprint=PREPARED_IDS_PREFIX+','.join(scheduled))
 
     def suggest_preparations(self, anchor_id, items, judgments=None):
         """Schedule the look-back's preparations (#583, #717) as rows of its anchor Work; ``(outcomes, calls)``.
@@ -1877,7 +1872,11 @@ class PreparationsService:
                                 "ON n.job_id=p.created_from || '/dream:' || p.id "
                                 "WHERE p.created_from=? AND n.kind='preparation_scheduled' LIMIT 1",
                                 (work_id,)).fetchone()
-            return bool(told or service.preparations.proposed_from(work_id)
+                # #1907: the reply told what the owner's Work scheduled; that Work counts as told.
+                scheduled=db.execute("SELECT 1 FROM preparations WHERE created_from=? AND accepted_by IN (?,?,?,?) LIMIT 1",
+                                     (work_id,prep.ACCEPTED_OWNER_REQUEST,prep.ACCEPTED_OWNER_WORK,prep.ACCEPTED_OWNER_STEER,
+                                      prep.ACCEPTED_LINE_INHERIT)).fetchone()
+            return bool(told or scheduled or service.preparations.proposed_from(work_id)
                         or service.store.notification_of(work_id,'preparation_proposed')
                         or service.store.notification_of(work_id,'preparation_scheduled'))
 
@@ -2033,7 +2032,7 @@ class PreparationsService:
         return self.service.preparations.restore(preparation_id,cancelled_at=cancelled_at)
 
     def scheduled_notice_text(self, ids):
-        """#1455: what a directly scheduled message says: each reservation, and that it is cancelled here."""
+        """#1455, #1907: what a scheduled notice says: each reservation, and that the owner's words change it."""
         service=self.service
         # A one-off can finish while its already-queued notice is still waiting for delivery.
         # Keep that receipt visible too, so settling the first run cannot silently erase it.
@@ -2069,9 +2068,8 @@ class PreparationsService:
             parts.append('\n'.join([msg('notice.preparation_line_group',line=names[line_id],count=len(steps))]+[
                 service._redact_known_secrets(msg('notice.preparation_line_step',title=prep.owner_title(item),
                                                   when=prep.schedule_text(item,home,compact=True))) for item in steps]))
-        hint=(msg('notice.preparation_cancel_hint_all',count=len(rows)) if len(rows)>1
-              else msg('notice.preparation_cancel_hint'))
-        return msg('notice.preparation_scheduled')+'\n'+'\n'.join(parts)+'\n'+hint
+        # #1907: no button; the owner changes or cancels by saying so or reacting.
+        return msg('notice.preparation_scheduled')+'\n'+'\n'.join(parts)+'\n'+msg('notice.preparation_cancel_hint')
 
     def offered_proposals(self, notification):
         """The exact proposals a proposal message shows, or [] if they changed (#659).
@@ -2137,7 +2135,7 @@ class PreparationsService:
                  notification['job_id'],len(proposals),len(expired))
         service.store.update_notification(notification['id'],result_kind,fingerprint=(
             PREPARED_IDS_PREFIX+','.join(row['id'] for row in accepted) if accepted else None))
-        markup=service.preparation_cancel_markup(notification['id']) if accepted else {'inline_keyboard':[]}
+        markup={'inline_keyboard':[]}  # #1907: the owner's words, not a button, change what was accepted
         text=service.notification_text(result_kind)
         if accepted and expired:text+='\n'+service.notification_text('preparation_expired')
         if stale:
@@ -2313,13 +2311,13 @@ class PreparationsService:
                 piece['root_id']=display.get(piece['id'])
         return {'preparations':rows,'roots':roots,'piece_groups':groups,'finished_total':service.preparations.finished_total(),'budget':budget,'management':{key:{lang:msg(message_id,lang) for lang in LANGUAGES} for key,message_id in labels.items()}}
 
-    def cancel_preparation(self, preparation_id):
+    def cancel_preparation(self, preparation_id, *, include_lineage=True):
         """``Preparations.cancel`` plus withdrawing its run's pending location request (#774).
 
         A run that asked the owner for a location would otherwise continue on
         the answer and run the cancelled preparation's goal again.
         """
-        row=self.service.preparations.cancel(preparation_id)
+        row=self.service.preparations.cancel(preparation_id,include_lineage=include_lineage)
         self.withdraw_cancelled_location(row)
         for other in row.get('stopped_rows') or ():
             # #1752: the stop also ended the commitment's live row; its run's pending request goes too.

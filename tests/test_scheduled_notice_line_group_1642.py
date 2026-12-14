@@ -1,4 +1,4 @@
-"""#1642: one entrusted line's rows read as one plan in the scheduled notice; the hint says the button cancels all."""
+"""#1642: one entrusted line's rows read as one plan in the scheduled notice; the hint points to conversation."""
 from unittest import mock
 
 from personal_agent import preparations as prep
@@ -25,7 +25,7 @@ def notice(c, ids):
         return c.service.scheduled_notice_text(ids)
 
 
-def test_a_lines_rows_are_one_plan_and_the_button_cancels_all(case):
+def test_a_lines_rows_are_one_plan_with_a_conversation_hint(case):
     c = case
     judged(c)
     _line, rows = rows_on_a_line(c, 3)
@@ -37,8 +37,7 @@ def test_a_lines_rows_are_one_plan_and_the_button_cancels_all(case):
     assert '오늘 단계 0를 진행해요.' not in text
     # A row outside the line keeps its own card.
     assert prep.owner_title(lone) in text
-    assert text.endswith(msg('notice.preparation_cancel_hint_all', count=4))
-    assert msg('notice.preparation_cancel_hint') not in text
+    assert text.endswith(msg('notice.preparation_cancel_hint'))
 
 
 def test_a_single_row_reads_as_before(case):

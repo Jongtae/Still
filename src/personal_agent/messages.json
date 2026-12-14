@@ -557,18 +557,6 @@
   "ja": "今回うまくいった方法（{count}件）を保存しました。次に同じ接続で依頼されたときは、より早く処理します。不要ならお知らせください。",
   "zh": "已保存这次成功的方法（{count}项）。下次通过同一连接提出请求时会更快处理。如果不需要，请告诉我。"
  },
- "working_notes.saved": {
-  "ko": "일하는 방식 메모를 고쳤어요: {change}\n맞지 않는 게 있으면 말해 주세요. 고칠게요.",
-  "en": "I updated my notes on how to work for you: {change}\nTell me if any of it doesn't fit, and I'll change it.",
-  "ja": "仕事の進め方のメモを更新しました: {change}\n合わないところがあればお知らせください。直します。",
-  "zh": "我更新了关于如何为您做事的笔记：{change}\n如果有不合适的地方，请告诉我，我会修改。"
- },
- "working_lessons.restored": {
-  "ko": "예전 메모에서 빠졌던 일하는 방식 교훈 {count}가지를 되살렸어요. 원하지 않는 것이 있으면 말해 주세요. 그것만 잊을게요.",
-  "en": "I brought back {count} lessons on how to work for you that had dropped out of my notes. Tell me if you don't want one, and I'll forget just that one.",
-  "ja": "以前のメモから抜け落ちていた、あなたのための仕事の進め方の教訓を{count}件復元しました。不要なものがあればお知らせください。その教訓だけを忘れます。",
-  "zh": "我找回了以前从笔记中遗漏的 {count} 条关于如何为您做事的经验。如果有哪条不需要，请告诉我，我只会忘掉那一条。"
- },
  "agent_runtime.remembered": {
   "ko": "기억했어요.",
   "en": "Remembered.",
@@ -1889,11 +1877,17 @@
   "ja": "それはすでに処理済みのため、これ以上は何もしていません。",
   "zh": "那件事已经处理过了，所以没有再做任何事。"
  },
+ "notice.reply_reservations_cancelled": {
+  "ko": "이 답변에서 잡은 일정을 취소했어요.",
+  "en": "I cancelled the reservations from this reply.",
+  "ja": "この返信で設定した予定を取り消しました。",
+  "zh": "已取消这条回复中安排的日程。"
+ },
  "notice.preparation_accepted": {
-  "ko": "예약했어요. 취소하려면 아래 버튼을 누르거나 대화로 말해 주세요.",
-  "en": "Scheduled. To cancel, tap the button below or just tell me.",
-  "ja": "予約しました。取り消すには下のボタンを押すか、会話で伝えてください。",
-  "zh": "已预约。要取消，请点下面的按钮，或直接告诉我。"
+  "ko": "예약했어요. 바꾸거나 취소하려면 말해 주세요.",
+  "en": "Scheduled. To change or cancel it, just tell me.",
+  "ja": "予約しました。変更や取り消しは会話で伝えてください。",
+  "zh": "已预约。要修改或取消，直接告诉我。"
  },
  "notice.preparation_scheduled": {
   "ko": "예약했어요:",
@@ -1902,16 +1896,10 @@
   "zh": "已预约："
  },
  "notice.preparation_cancel_hint": {
-  "ko": "취소하려면 아래 버튼을 누르거나 대화로 말해 주세요.",
-  "en": "To cancel, tap the button below or just tell me.",
-  "ja": "取り消すには下のボタンを押すか、会話で伝えてください。",
-  "zh": "要取消，请点下面的按钮，或直接告诉我。"
- },
- "notice.preparation_cancel_hint_all": {
-  "ko": "아래 버튼은 위 일정 {count}개를 모두 취소해요. 하나만 바꾸거나 취소하려면 대화로 말해 주세요.",
-  "en": "The button below cancels all {count} of these. To change or cancel just one, tell me.",
-  "ja": "下のボタンは上の{count}件をすべて取り消します。一つだけ変える・取り消すときは会話で伝えてください。",
-  "zh": "下面的按钮会取消以上全部 {count} 项。只想修改或取消其中一项，请直接告诉我。"
+  "ko": "바꾸거나 취소하려면 말해 주세요.",
+  "en": "To change or cancel it, just tell me.",
+  "ja": "変更や取り消しは会話で伝えてください。",
+  "zh": "要修改或取消，直接告诉我。"
  },
  "notice.preparation_line_group": {
   "ko": "{line} — 이 일을 위한 일정 {count}개",
@@ -8027,82 +8015,82 @@
   "zh": "已答复。"
  },
  "steer.applied_now": {
-  "ko": "진행 중이던 작업에 반영했어요.",
-  "en": "Added to the work in progress.",
-  "ja": "進行中の作業に反映しました。",
-  "zh": "已纳入正在进行的工作。"
+  "ko": "진행 중이던 일에 반영했어요.",
+  "en": "Added to what I was working on.",
+  "ja": "進めていたことに反映しました。",
+  "zh": "已加入正在进行的事情。"
  },
  "steer.applied_second_pass": {
-  "ko": "진행 중이던 작업에 반영해 답을 한 번 더 만들었어요.",
-  "en": "Added to the work in progress; its reply was made once more with it.",
-  "ja": "進行中の作業に反映し、回答をもう一度作りました。",
-  "zh": "已纳入正在进行的工作，并据此重新生成了一次回复。"
+  "ko": "진행 중이던 일에 반영해서 답을 다시 썼어요.",
+  "en": "Added to what I was working on, and rewrote the reply with it.",
+  "ja": "進めていたことに反映して、回答を書き直しました。",
+  "zh": "已加入正在进行的事情，并据此重写了回复。"
  },
  "steer.not_applied.finished": {
-  "ko": "이 말은 앞 작업의 답이 이미 정해진 뒤에 도착해서 새 요청으로 처리했어요.",
-  "en": "This message arrived after the earlier reply was already settled, so I handled it as a new request.",
-  "ja": "このメッセージは前の作業の回答が決まった後に届いたので、新しい依頼として対応しました。",
-  "zh": "这条消息在上一项工作的回复确定之后才到，所以我把它当作新请求处理了。"
+  "ko": "앞 답을 정한 뒤에 받은 말이라 따로 답해요.",
+  "en": "This came after the earlier reply was settled, so I answer it on its own.",
+  "ja": "前の回答が決まった後に届いたので、別に答えます。",
+  "zh": "这条消息在上一条回复确定之后才到，所以单独回答。"
  },
  "steer.not_applied.continued": {
-  "ko": "이 말은 앞 작업이 이미 한 번 더 답을 만든 뒤에 도착해서 새 요청으로 처리했어요.",
-  "en": "This message arrived after the earlier work had already made its reply once more, so I handled it as a new request.",
-  "ja": "このメッセージは前の作業がすでに回答を作り直した後に届いたので、新しい依頼として対応しました。",
-  "zh": "这条消息在上一项工作已经重新生成回复之后才到，所以我把它当作新请求处理了。"
+  "ko": "앞 답을 다시 쓴 뒤에 받은 말이라 따로 답해요.",
+  "en": "This came after the earlier reply was rewritten, so I answer it on its own.",
+  "ja": "前の回答を書き直した後に届いたので、別に答えます。",
+  "zh": "这条消息在上一条回复重写之后才到，所以单独回答。"
  },
  "steer.not_applied.effect": {
-  "ko": "앞 작업에서 이미 실행된 일이 있어 그 답에는 반영하지 않고 새 요청으로 처리했어요.",
-  "en": "The earlier work had already carried something out, so I did not add this to its reply and handled it as a new request.",
-  "ja": "前の作業ですでに実行したことがあるため、その回答には反映せず、新しい依頼として対応しました。",
-  "zh": "上一项工作已经执行了操作，所以没有把这条消息纳入它的回复，而是当作新请求处理了。"
+  "ko": "앞서 이미 실행한 일이 있어 그 답은 그대로 두고, 이 말에는 따로 답해요.",
+  "en": "Something was already carried out for the earlier message, so I left that reply as it was and answer this on its own.",
+  "ja": "前の依頼ですでに実行したことがあるので、その回答はそのままにして、これには別に答えます。",
+  "zh": "上一条消息已经执行了操作，所以那条回复保持不变，这条单独回答。"
  },
  "steer.not_applied.unknown": {
-  "ko": "앞 작업에서 실행됐는지 확인하지 못한 일이 있어 그 답에는 반영하지 않고 새 요청으로 처리했어요.",
-  "en": "The earlier work has an action whose outcome I could not confirm, so I did not add this to its reply and handled it as a new request.",
-  "ja": "前の作業で実行されたか確認できないことがあるため、その回答には反映せず、新しい依頼として対応しました。",
-  "zh": "上一项工作中有一项操作的结果无法确认，所以没有把这条消息纳入它的回复，而是当作新请求处理了。"
+  "ko": "앞서 실행됐는지 아직 확인하지 못한 일이 있어 그 답은 그대로 두고, 이 말에는 따로 답해요.",
+  "en": "Something for the earlier message may have been carried out and I could not confirm it, so I left that reply as it was and answer this on its own.",
+  "ja": "前の依頼で実行されたか確認できていないことがあるので、その回答はそのままにして、これには別に答えます。",
+  "zh": "上一条消息中有一项操作还无法确认是否执行，所以那条回复保持不变，这条单独回答。"
  },
  "steer.not_applied.owner": {
-  "ko": "앞 작업이 확인을 기다리고 있어서 그 답에는 반영하지 않고 새 요청으로 처리했어요.",
-  "en": "The earlier work is waiting for your decision, so I did not add this to its reply and handled it as a new request.",
-  "ja": "前の作業があなたの確認を待っているため、その回答には反映せず、新しい依頼として対応しました。",
-  "zh": "上一项工作正在等待你的确认，所以没有把这条消息纳入它的回复，而是当作新请求处理了。"
+  "ko": "앞 일이 확인을 기다리고 있어 그 답은 그대로 두고, 이 말에는 따로 답해요.",
+  "en": "The earlier message is waiting for your decision, so I left that reply as it was and answer this on its own.",
+  "ja": "前の件があなたの確認を待っているので、その回答はそのままにして、これには別に答えます。",
+  "zh": "上一件事正在等你确认，所以那条回复保持不变，这条单独回答。"
  },
  "steer.not_applied.budget": {
-  "ko": "앞 작업의 처리 한도를 다 써서 그 답에는 반영하지 못하고 새 요청으로 처리했어요.",
-  "en": "The earlier work had used up its limit, so I could not add this to its reply and handled it as a new request.",
-  "ja": "前の作業の処理上限に達したため、その回答には反映できず、新しい依頼として対応しました。",
-  "zh": "上一项工作已用完处理额度，没能把这条消息纳入它的回复，所以当作新请求处理了。"
+  "ko": "앞 일은 쓸 수 있는 한도를 다 써서 반영하지 못했어요. 이 말에는 따로 답해요.",
+  "en": "The earlier message had used up its limit, so I could not add this to it and answer it on its own.",
+  "ja": "前の件は使える上限に達したので反映できませんでした。これには別に答えます。",
+  "zh": "上一件事已用完可用额度，没能加入，这条单独回答。"
  },
  "steer.not_applied.stopped": {
-  "ko": "앞 작업을 멈추셔서 이 말은 새 요청으로 처리했어요.",
-  "en": "You stopped the earlier work, so I handled this message as a new request.",
-  "ja": "前の作業を止められたので、このメッセージは新しい依頼として対応しました。",
-  "zh": "你停止了上一项工作，所以我把这条消息当作新请求处理了。"
+  "ko": "앞 일을 멈추셔서 이 말에는 따로 답해요.",
+  "en": "You stopped the earlier one, so I answer this on its own.",
+  "ja": "前の件を止められたので、これには別に答えます。",
+  "zh": "你停止了上一件事，所以这条单独回答。"
  },
  "steer.not_applied.route": {
-  "ko": "앞 작업에는 진행 중에 말을 더할 수 없어서 이 말은 새 요청으로 처리했어요.",
-  "en": "The earlier work could not take a message while it was running, so I handled this one as a new request.",
-  "ja": "前の作業には実行中にメッセージを加えられなかったため、新しい依頼として対応しました。",
-  "zh": "上一项工作在进行中无法加入消息，所以我把这条消息当作新请求处理了。"
+  "ko": "앞 일은 진행 중에 말을 더 받을 수 없어서, 이 말에는 따로 답해요.",
+  "en": "The earlier one could not take more while it was running, so I answer this on its own.",
+  "ja": "前の件は進行中に追加を受け付けられないので、これには別に答えます。",
+  "zh": "上一件事在进行中无法再接收消息，所以这条单独回答。"
  },
  "steer.not_applied.failed": {
-  "ko": "앞 작업이 끝까지 처리되지 못해 이 말은 새 요청으로 처리했어요.",
-  "en": "The earlier work did not finish, so I handled this message as a new request.",
-  "ja": "前の作業が最後まで完了しなかったため、このメッセージは新しい依頼として対応しました。",
-  "zh": "上一项工作没有完成，所以我把这条消息当作新请求处理了。"
+  "ko": "앞 일을 끝내지 못해서 이 말에는 따로 답해요.",
+  "en": "The earlier one did not finish, so I answer this on its own.",
+  "ja": "前の件を最後までできなかったので、これには別に答えます。",
+  "zh": "上一件事没能完成，所以这条单独回答。"
  },
  "steer.not_applied.short": {
-  "ko": "앞 작업의 답이 이 말까지 다 처리하지 못한 것으로 판단되어 새 요청으로 처리했어요.",
-  "en": "The earlier reply, which had this message, was judged not to have done what you asked, so I handled it as a new request.",
-  "ja": "前の回答はこのメッセージを含めて依頼に応えきれていないと判断されたため、新しい依頼として対応しました。",
-  "zh": "上一条回复在纳入这条消息后仍被判断为没有完成你的请求，所以我把它当作新请求处理了。"
+  "ko": "앞 답이 이 말까지 다 챙기지 못해서 따로 답해요.",
+  "en": "The earlier reply did not cover this, so I answer it on its own.",
+  "ja": "前の回答ではこれに応えきれなかったので、別に答えます。",
+  "zh": "上一条回复没有涵盖这条，所以单独回答。"
  },
  "steer.not_applied.new_request": {
-  "ko": "이 말은 앞 작업의 답에 반영되지 않아 새 요청으로 처리했어요.",
-  "en": "This message was not added to the earlier reply, so I handled it as a new request.",
-  "ja": "このメッセージは前の回答に反映されなかったため、新しい依頼として対応しました。",
-  "zh": "这条消息没有纳入上一条回复，所以我把它当作新请求处理了。"
+  "ko": "이 말은 앞 답에 넣지 못해서 따로 답해요.",
+  "en": "This could not go into the earlier reply, so I answer it on its own.",
+  "ja": "これは前の回答に入れられなかったので、別に答えます。",
+  "zh": "这条没能加入上一条回复，所以单独回答。"
  },
  "quickstart_service.search_title_format": {
   "ko": "자료 검색어와 결과 제목을 ` :: `로 구분해 입력하세요.",

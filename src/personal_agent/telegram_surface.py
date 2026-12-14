@@ -325,8 +325,7 @@ class TelegramSurface(ConversationSurface):
                                         {'text':BROWSER_LOGIN_SKIP_LABEL,'callback_data':f"p7l:{nid}:skip"}],
                                        # #939: the same login window, driven from the phone through a one-time link.
                                        [{'text':BROWSER_LOGIN_PHONE_LABEL,'callback_data':f"p7l:{nid}:phone"}]]}
-        if kind=='preparation_scheduled':
-            return service.preparation_cancel_markup(nid)
+        # #1907: a scheduled notice has no button; the owner's words or reaction change it.
         if kind=='preparation_proposed':
             return {'inline_keyboard':[[{'text':msg('button.preparation_accept'),'callback_data':f"p7p:{nid}:accept"},
                                         {'text':msg('button.preparation_decline'),'callback_data':f"p7p:{nid}:deny"}]]}
@@ -446,10 +445,12 @@ class TelegramSurface(ConversationSurface):
                                     'telegram_surface.settings_part', lang, index=index, total=len(parts), part=part)))
                                 sent_part=True
                             text=ai_text(msg('telegram_surface.settings_final', lang, total=len(parts), part=parts[-1]))
-                        elif (notification['kind'] in (om.RESTORED_NOTICE_KIND, prep.CHECK_DISPATCH_NOTICE_KIND, prep.LOSS_CAP_NOTICE_KIND)
+                        elif (notification['kind'] in (prep.CHECK_DISPATCH_NOTICE_KIND, prep.LOSS_CAP_NOTICE_KIND)
+                              # #1227: one Work's rule changes can be long; Undo goes on the last part.
                               or notification['kind'].startswith((prep.SELF_CHANGE_NOTICE_PREFIX,
                                                                  entrusted_lines.NOTICE_RULE, entrusted_lines.NOTICE_TERMS))):
-                            # Show the whole proposal or receipt before its confirm or undo button.
+                            # Full receipts and proposals can exceed a Telegram message.
+                            # Put any confirm or undo button on the last part.
                             while len(text)>3800:
                                 cut=text.rfind('\n',1,3800)+1 or 3800
                                 service.telegram.send_message(notification['chat_id'],text[:cut])
@@ -1415,8 +1416,8 @@ class TelegramSurface(ConversationSurface):
         preparation proposal, a saved-memory notice), the reaction is the
         owner's act on it, read by the one owner-act judgment over the item(s)
         shown on that message; only a judged plain approve or decline settles
-        one, through its own path.  Only on a message that showed nothing open
-        does an answer's reaction go to self-review.  No emoji is mapped to a
+        one, through its own path. A reaction on an answer goes to self-review
+        when it settles no item. No emoji is mapped to a
         meaning in code.  Returns what it was applied to.
         """
         service=self.service
@@ -1442,14 +1443,19 @@ class TelegramSurface(ConversationSurface):
             LOG.info('owner reaction work=%s on=answer',target)
         # #172: a reaction on a message that showed an open item is the owner's act on that item,
         # judged off the poll thread; nothing is settled unless the judgment names it.
+        def review_answer():
+            # #998: the idle tick reviews the answer under the shared cap and pause.
+            try:om.enqueue_self_review(service.store,target,om.REVIEW_REACTION,'owner reaction on the answer: '+' '.join(emoji))
+            except ValueError as exc:LOG.info('reaction self-review not queued (%s)',type(exc).__name__)
+
         if service.owner_acts.bound_to(self,user,generation,message_id):
-            service.steer_spawn(lambda:service.owner_acts.answer_reaction(self,user,generation,message_id,emoji))
+            def judge_reaction():
+                if not service.owner_acts.answer_reaction(self,user,generation,message_id,emoji) and target:
+                    review_answer()
+            service.steer_spawn(judge_reaction)
             return 'owner_act'
         if not target:return None
-        # #998: the answer the owner reacted to gets one self-review in the idle tick, under the
-        # shared cap and pause; the Judgment AI decides whether there is anything to learn.
-        try:om.enqueue_self_review(service.store,target,om.REVIEW_REACTION,'owner reaction on the answer: '+' '.join(emoji))
-        except ValueError as exc:LOG.info('reaction self-review not queued (%s)',type(exc).__name__)
+        review_answer()
         return 'answer'
 
     def receive_telegram(self, now=None):
@@ -1683,10 +1689,6 @@ class TelegramSurface(ConversationSurface):
                 if memory_pending and status=='sent':service.queue_memory_candidates(job)
             except Exception as exc:
                 LOG.warning('memory candidate offer failed work=%s kind=%s',job['id'],type(exc).__name__)
-            # Lesson notices held behind this reply can now be queued.
-            try:service.release_working_notes(job['id'])
-            except Exception as exc:
-                LOG.warning('working lesson notice release failed work=%s kind=%s',job['id'],type(exc).__name__)
         # #835/#858: delivery is durable before the truth-gated outcome
         # presentation. This optional remote Judgment call runs outside the
         # service lock, so it cannot stall polling, Stop updates or work.

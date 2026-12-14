@@ -666,12 +666,9 @@ class DirectMessageSurface(ConversationSurface):
                     db.execute(f'INSERT INTO {self.TURNS_TABLE}(job_id,owner,created) VALUES (?,?,?) ON CONFLICT(job_id) DO NOTHING',
                                (job['id'], job['chat_id'], time.time()))
                     db.execute(f'UPDATE {self.TURNS_TABLE} SET reply_post_id=? WHERE job_id=?', (post_id, job['id']))
-            for step in ((lambda: service.queue_memory_candidates(job)) if memory_pending and status == 'sent' else None,
-                         lambda: service.release_working_notes(job['id'])):
-                if step is None:
-                    continue
+            if memory_pending and status == 'sent':
                 try:
-                    step()
+                    service.queue_memory_candidates(job)
                 except Exception as exc:
                     LOG.warning('%s follow-up failed work=%s kind=%s', self.name, job['id'], type(exc).__name__)
         service._present_outcome(job, delivered=status == 'sent', blocked=bool(blocked), awaiting_owner=memory_pending)

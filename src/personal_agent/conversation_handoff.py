@@ -677,6 +677,10 @@ CAPABILITY_NEED_QUESTION = prompt('capability_need').format(
 # keeps the curated, documented set); the questions here only frame the choice.
 TURN_REACTION_QUESTION = prompt('turn_reaction') + '\n\n' + prompt('voice')
 CLOSING_REACTION_QUESTION = prompt('closing_reaction') + '\n\n' + prompt('voice')
+#: #1901: the form rewrite of a worker's chat answer that measurably reads badly.
+REPLY_FORM_QUESTION = prompt('reply_form') + '\n\n' + prompt('voice')
+REPLY_FORM_SCHEMA = {'type': 'object', 'additionalProperties': False,
+                     'properties': {'reply': {'type': 'string'}}, 'required': ['reply']}
 MEMORY_REQUEST_PROPOSITION = prompt('memory_request')
 #: #805 review: the #597 question asked per proposed owner-model fact.
 MEMORY_FACT_PROPOSITION = prompt('memory_fact')
@@ -1097,6 +1101,28 @@ class ConversationJudgments:
         context = self._context('closing-reaction', facts, uncut='owner_message')
         decision = self.engine.choose(context, candidates, CLOSING_REACTION_QUESTION)
         return self.policy.selection(decision)
+
+    def reply_form(self, request, answer, surface, work_id=None):
+        """The form rewrite of a worker's chat ``answer`` (#1901), or None.
+
+        The context is the owner's request, the answer and the surface it is read on.  An
+        answer a redaction would change is not sent: its rewrite would carry the redaction
+        markers to the owner.  The caller keeps the rewrite only when ``reply_form.keeps_content``
+        holds, so this judgment changes form, never what the answer says.
+        """
+        answer = str(answer or '')
+        if not answer.strip() or self.redact(answer) != answer:
+            return None
+        method = getattr(self.engine, 'structured', None)
+        if method is None:
+            return None
+
+        def shape(data):
+            return isinstance(data.get('reply'), str) and bool(data['reply'].strip())
+        context = self._context('reply-form', {'owner_request': str(request or ''), 'surface': str(surface or ''),
+                                               'answer': answer}, work_id=work_id, uncut=('owner_request', 'answer'))
+        data = self.policy.structured(method(context, REPLY_FORM_QUESTION, REPLY_FORM_SCHEMA, shape))
+        return data['reply'] if data is not None and shape(data) else None
 
     def effect_reconciled(self, work_id, request_ref, service_response, *, source, operation):
         """Interpret a host-matched authoritative status read. The broker owns the fence."""

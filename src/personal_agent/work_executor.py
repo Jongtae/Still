@@ -42,6 +42,8 @@ from .entrusted_lines import LineRefusal
 from . import line_pace
 from . import owner_model as om
 from .owner_replay import is_replay
+from .reply_form import form_signals, keeps_content, needs_reshaping
+from .agent_runtime import CHAT_SURFACE_NOTE, SURFACE_NOTES
 from . import information_use
 from . import attempt_identity
 from .cli_browser_relay import BrowserRelay
@@ -805,7 +807,7 @@ class WorkExecutor:
         else:
             # #619: an answer to an item settled meanwhile (another surface, a button) is still only that
             # answer; it never becomes a new Work that could ask for the same thing again.
-            run.act_reply=settled['text'] or msg('notice.owner_act_already_settled')
+            run.act_reply='' if settled['text'] is None else settled['text'] or msg('notice.owner_act_already_settled')
 
     def _load_work_photos(self, run):
         """Phase 2: the Telegram photos this Work carries, read within the album size limits."""
@@ -1262,6 +1264,7 @@ class WorkExecutor:
         job=run.job
         run.handled=True
         run.response=run.attempt.reply
+        run.worker_answer=run.response
         run.provider='decision'
         run.model=''
         run.goal_outcome=ws.GOAL_PLAN_ANSWERED
@@ -2141,6 +2144,8 @@ class WorkExecutor:
         """Phase 6: the worker's outcome after the last attempt - goal judgment, workspace result, context sources."""
         service=self.service
         job=run.job
+        # #1901: what the worker wrote, before the notices, disclosures and receipts below are appended.
+        run.worker_answer=run.response
         goal=service.run_goal_outcome(run)
         if goal==ws.GOAL_NONE and effect_continuation_scope(service.store,job['id']):
             goal=ws.GOAL_NOT_JUDGED
@@ -2256,9 +2261,41 @@ class WorkExecutor:
     def _finish_work(self, run):
         # #1759: a stale speculative plan records what it sent before the answer and its audit are written.
         self._settle_unread_plans(run)
+        # #1901: outside the checkpoint fence, since it may wait on the owner's Judgment AI.
+        self._reshape_reply(run)
         epoch = self._read_checkpoint_epoch(run)
         with self.service.store.read_checkpoint_writer(run.job['id'], epoch):
             return self._finish_work_fenced(run)
+
+    def _reshape_reply(self, run):
+        """#1901: a worker's answer whose chat form measurably reads badly, reshaped by the owner's AI.
+
+        Only the worker's (or plan's) own answer, ``run.worker_answer``: the notices, disclosures and
+        receipts Still appended to it (#1901 review) and those added after this step are kept exactly
+        as written, after the reshaped answer.  The rewrite replaces the answer only when
+        ``keeps_content`` holds; any other outcome sends it as written.  The stage row records which
+        happened, with no text.
+        """
+        job=run.job
+        answer=getattr(run,'worker_answer',None)
+        if run.system_response or getattr(run,'reply_source','worker')!='worker' or is_replay(job):return
+        if run.outcome not in ('succeeded','partial') or not isinstance(answer,str) or not isinstance(run.response,str):return
+        answer=answer.rstrip()
+        # Still only appends to the answer; anything else means it is not the answer's text any more.
+        if not answer or not run.response.startswith(answer):return
+        if not needs_reshaping(form_signals(answer)):return
+        service=self.service
+        started=time.time()
+        surface=getattr(service.surface_of(job),'name',None)
+        try:
+            reshaped=service.decision_judge.reply_form(job.get('message') or '',answer,
+                                                       SURFACE_NOTES.get(surface) or CHAT_SURFACE_NOTE,work_id=job['id'])
+        except Exception as exc:
+            LOG.warning('reply form not reshaped work=%s (%s)',job['id'],type(exc).__name__)
+            reshaped=None
+        kept=reshaped is not None and keeps_content(answer,reshaped)
+        if kept:run.response=reshaped.strip()+run.response[len(answer):]
+        service.record_stage(job['id'],'reply_form',started,result='kept' if kept else 'refused' if reshaped else 'none')
 
     def _transport_fallback_notice(self, engine_id, meta):
         """#1554: once, the line telling the owner this AI ran over its CLI path and why, else ''.
@@ -2320,6 +2357,7 @@ class WorkExecutor:
         if not self._read_checkpoint_can_settle(run):return False
         service=self.service
         job=run.job
+        silent=run.act_reply==''
         goal=run.goal_outcome if hasattr(run,'goal_outcome') else service.run_goal_outcome(run)
         effect=run.effect_state if hasattr(run,'effect_state') else service.work_effect_state(job['id'],run.claimed_at)
         terms_available=service._terms_engine_available()
@@ -2341,7 +2379,7 @@ class WorkExecutor:
             if not self._read_checkpoint_can_settle(run, db=db):return False
             service.record_work_sources(job['id'],run.work_sources|set(getattr(run.work_capabilities[0],'private_provenance',()) or ()),db=db)
             # #1601: a replay's answer stays in its own Work row only; it never joins the conversation transcript.
-            if not is_replay(job):
+            if not silent and not is_replay(job):
                 published_at=time.time()
                 terms_service=service.preparations_service.terms_service
                 if ws.has_delivered_result(run.outcome) and terms_service.local_reply(job):
@@ -2390,7 +2428,8 @@ class WorkExecutor:
                 service.store.put('budget_continue:'+job['id'],{'state':'pending'},db=db)
             service.record_turn_provenance(job['id'],goal=service.work_goal(job['id'],run.work_capabilities[0],run.outcome),db=db)
             db.execute("UPDATE jobs SET status=?,response=?,error=?,provider=?,model=?,delivery=?,owner_cause=?,owner_verified=?,owner_note=?,goal_outcome=?,effect_state=? WHERE id=?",
-                       (run.outcome,run.response,cause,run.provider,run.model,service.reply_delivery(job),spoken,observed,note,goal,effect,job['id']))
+                       (run.outcome,run.response,cause,run.provider,run.model,'none' if silent else service.reply_delivery(job),
+                        spoken,observed,note,goal,effect,job['id']))
             # #308 S1: the steers the attempt whose reply this is had in hand are answered by it.
             if run.outcome in ('succeeded','partial') and run.attempt_started_at is not None:
                 service.store.answer_steers(job['id'],run.attempt_started_at,db)
@@ -2402,6 +2441,10 @@ class WorkExecutor:
                 om.enqueue_self_review(service.store,job['id'],om.REVIEW_FAILED,db=db)
             service.owner_model.arm_terms(db,available=terms_available)
             self._record_after_work(run,db)
+        if silent:
+            # #1907: no reply goes out, so delivery never clears the waiting 👀; clear it here.
+            service._present_outcome(service.store.job(job['id']) or job,delivered=False,blocked=False)
+            service.presence.pop(job['id'],None)
 
     def _host_failure_cause(self, run, exc):
         """#1531: what the owner reads when Still's own code failed outside the worker turn, or None for a typed failure.
