@@ -139,7 +139,7 @@ class _Service:
 
 def _run(response=DENSE, **overrides):
     values = dict(job={'id': 'w1', 'message': 'How did it close?', 'request_key': 'k'}, response=response,
-                  outcome='succeeded', system_response=False, reply_source='worker', handled=None, orchestration=None)
+                  outcome='succeeded', system_response=False, reply_source='worker', worker_answer=response)
     values.update(overrides)
     return SimpleNamespace(**values)
 
@@ -148,8 +148,8 @@ def test_finish_keeps_a_reshape_that_keeps_the_content():
     service = _Service(CLEAN)
     run = _run()
     WorkExecutor(service)._reshape_reply(run)
-    assert run.response == CLEAN
-    assert service.asked == [('How did it close?', DENSE, SURFACE_NOTES['telegram'], 'w1')]
+    assert run.response.rstrip() == CLEAN
+    assert service.asked == [('How did it close?', DENSE.rstrip(), SURFACE_NOTES['telegram'], 'w1')]
     assert service.stages == [('w1', 'reply_form', {'result': 'kept'})]
 
 
@@ -177,10 +177,20 @@ def test_a_scheduled_run_without_a_chat_surface_gets_the_chat_note():
 
 def test_only_a_worker_answer_that_needs_it_is_reshaped():
     cases = (_run(response=CLEAN), _run(system_response=True), _run(reply_source='still_receipt'),
-             _run(outcome='failed'), _run(handled=True, orchestration=None),
+             _run(outcome='failed'), _run(worker_answer=None), _run(worker_answer='something else'),
              _run(job={'id': 'w1', 'message': 'q', 'request_key': 'replay:x'}))
     for run in cases:
         service = _Service(CLEAN)
         before = run.response
         WorkExecutor(service)._reshape_reply(run)
         assert run.response == before and service.asked == [] and service.stages == []
+
+
+def test_still_notices_and_receipts_after_the_answer_are_never_sent_or_changed():
+    """#1901 review: Still appends notices, disclosures and receipts before finish; they stay as written."""
+    receipt = '\n\nSaved: /Users/owner/Results/report (1).md\n\nAnother AI answered this time.'
+    service = _Service(CLEAN)
+    run = _run(response=DENSE.rstrip() + receipt, worker_answer=DENSE)
+    WorkExecutor(service)._reshape_reply(run)
+    assert service.asked[0][1] == DENSE.rstrip()
+    assert run.response == CLEAN + receipt

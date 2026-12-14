@@ -1264,6 +1264,7 @@ class WorkExecutor:
         job=run.job
         run.handled=True
         run.response=run.attempt.reply
+        run.worker_answer=run.response
         run.provider='decision'
         run.model=''
         run.goal_outcome=ws.GOAL_PLAN_ANSWERED
@@ -2143,6 +2144,8 @@ class WorkExecutor:
         """Phase 6: the worker's outcome after the last attempt - goal judgment, workspace result, context sources."""
         service=self.service
         job=run.job
+        # #1901: what the worker wrote, before the notices, disclosures and receipts below are appended.
+        run.worker_answer=run.response
         goal=service.run_goal_outcome(run)
         if goal==ws.GOAL_NONE and effect_continuation_scope(service.store,job['id']):
             goal=ws.GOAL_NOT_JUDGED
@@ -2267,29 +2270,31 @@ class WorkExecutor:
     def _reshape_reply(self, run):
         """#1901: a worker's answer whose chat form measurably reads badly, reshaped by the owner's AI.
 
-        Only the worker's own answer of a Work that has one to deliver; Still's notices, receipts
-        and disclosures are added after and never reshaped.  The rewrite replaces the answer only
-        when ``keeps_content`` holds; any other outcome sends the answer as written.  The stage
-        row records which happened, with no text.
+        Only the worker's (or plan's) own answer, ``run.worker_answer``: the notices, disclosures and
+        receipts Still appended to it (#1901 review) and those added after this step are kept exactly
+        as written, after the reshaped answer.  The rewrite replaces the answer only when
+        ``keeps_content`` holds; any other outcome sends it as written.  The stage row records which
+        happened, with no text.
         """
         job=run.job
-        text=run.response
+        answer=getattr(run,'worker_answer',None)
         if run.system_response or getattr(run,'reply_source','worker')!='worker' or is_replay(job):return
-        # A rule-matched intent's answer is Still's own rendering (#1486: it runs no orchestration).
-        if run.handled and run.orchestration is None:return
-        if run.outcome not in ('succeeded','partial') or not isinstance(text,str):return
-        if not needs_reshaping(form_signals(text)):return
+        if run.outcome not in ('succeeded','partial') or not isinstance(answer,str) or not isinstance(run.response,str):return
+        answer=answer.rstrip()
+        # Still only appends to the answer; anything else means it is not the answer's text any more.
+        if not answer or not run.response.startswith(answer):return
+        if not needs_reshaping(form_signals(answer)):return
         service=self.service
         started=time.time()
         surface=getattr(service.surface_of(job),'name',None)
         try:
-            reshaped=service.decision_judge.reply_form(job.get('message') or '',text,
+            reshaped=service.decision_judge.reply_form(job.get('message') or '',answer,
                                                        SURFACE_NOTES.get(surface) or CHAT_SURFACE_NOTE,work_id=job['id'])
         except Exception as exc:
             LOG.warning('reply form not reshaped work=%s (%s)',job['id'],type(exc).__name__)
             reshaped=None
-        kept=reshaped is not None and keeps_content(text,reshaped)
-        if kept:run.response=reshaped.strip()
+        kept=reshaped is not None and keeps_content(answer,reshaped)
+        if kept:run.response=reshaped.strip()+run.response[len(answer):]
         service.record_stage(job['id'],'reply_form',started,result='kept' if kept else 'refused' if reshaped else 'none')
 
     def _transport_fallback_notice(self, engine_id, meta):
