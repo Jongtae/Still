@@ -512,15 +512,20 @@ def standing_line_root(db, now, line_id):
 
 
 def revoke_line_roots(db, now, line_id, reason=LINE_STOPPED):
-    """#1896: the owner stopped the line or its work: every root of its entrusting ends (inside the stop)."""
+    """#1896: the owner stopped the line or its work: every root of its entrusting ends (inside the stop).
+
+    The stop cancels the line's rows first, so a root may already have ended with its last carrying row
+    (``COMMAND_ROWS_CANCELLED``).  The stop's own reason replaces that one, so undoing one row's cancellation
+    (``restore_cancelled_command``) can never bring the line's authority back (Codex P1 on #1897).
+    """
     ended = [row['id'] for row in db.execute(
-        'SELECT id FROM owner_roots WHERE kind=? AND via=? AND line_id=? AND source_row IS NULL AND revoked_at IS NULL',
-        (KIND_COMMAND, VIA_TYPED, line_id))]
+        'SELECT id FROM owner_roots WHERE kind=? AND via=? AND line_id=? AND source_row IS NULL '
+        'AND (revoked_at IS NULL OR revoked_reason=?)', (KIND_COMMAND, VIA_TYPED, line_id, COMMAND_ROWS_CANCELLED))]
     if not ended:
         return []
     from .protective_orders import cancel_claims
     for root_id in ended:
-        db.execute('UPDATE owner_roots SET revoked_at=?,revoked_reason=? WHERE id=? AND revoked_at IS NULL',
+        db.execute('UPDATE owner_roots SET revoked_at=coalesce(revoked_at,?),revoked_reason=? WHERE id=?',
                    (now, reason, root_id))
         cancel_claims(db, root_id=root_id)
     return ended

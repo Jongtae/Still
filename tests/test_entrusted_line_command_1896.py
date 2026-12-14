@@ -148,7 +148,11 @@ def test_the_lines_stop_ends_the_root_and_a_restart_needs_the_owners_words(cases
     c.service.preparations_service.stop_line(line, end_line=False)
     assert c.service.row_root({**c.preps.get(row['id'])}) is None
     with c.store.db() as db:
-        assert owner_roots.get(db, root_id)['revoked_at'] is not None
+        assert owner_roots.get(db, root_id)['revoked_reason'] == owner_roots.LINE_STOPPED
+        assert owner_roots.standing_line_root(db, c.clock[0], line) is None
+        # Codex P1 on #1897: undoing the cancellation of the row that carried the command never brings the
+        # line's authority back after the line's stop.
+        owner_roots.restore_cancelled_command(db, c.preps.get(row['id']))
         assert owner_roots.standing_line_root(db, c.clock[0], line) is None
     after = check(c, owner(c, ASKING, 'after'), line, 'Intraday check', 1200)
     assert root_of(c, after) is None
