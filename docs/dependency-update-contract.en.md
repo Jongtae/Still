@@ -56,9 +56,8 @@ parallel status record exists or is added.
 Repository search covered the root manifest, optional dependencies, all
 workflows, the then-present three Dockerfiles and Compose (removed in #1198), Homebrew template and release guidance,
 `evals/requirements.txt`, copied skill provenance, and the real
-`publicsuffixlist` consumer and tests. The evaluation environment, container
-base images, npm command pin, and versioned skill content remain outside this
-first updater scope.
+`publicsuffixlist` consumer and tests. Container base images, the npm command
+pin, and versioned skill content remain outside the updater scope.
 
 ### Platform and official candidates
 
@@ -327,11 +326,17 @@ set, so real browser windows never overlap.
 
 ## Dependabot discovery and promotion
 
-`.github/dependabot.yml` checks the root `uv` resolution weekly at 09:00 Asia
-/Seoul and GitHub Actions at 09:30. It permits at most two routine Python PRs
-and one Actions PR. Routine Python discovery is limited to direct minor/patch
-updates and explicitly excludes `evals/**`; evaluation requirements remain on
-their separately authorized manual path. There is no auto-merge configuration.
+`.github/dependabot.yml` checks the root `uv` resolution weekly at 09:00 Asia/Seoul
+and GitHub Actions at 09:30. It permits at most two routine root Python PRs
+and one Actions PR. Routine root Python discovery covers direct minor and patch
+updates. The root `uv` entry excludes `evals/**`.
+
+The `pip` entry for `/evals` checks `evals/requirements.txt` every Monday at
+09:15 Asia/Seoul (owner decision 2026-12-14, #1872). These requirements serve
+only the development evaluation harness. The `eval-harness` group combines
+updates in one PR, with at most one open PR. The entry allows all update types
+except `agent-client-protocol` major updates because 1.x removed `acp.helpers`
+(#1297). There is no auto-merge configuration.
 
 A bot PR is a discovery candidate, not implementation authority and not an
 exception to issue-first delivery:

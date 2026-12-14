@@ -23,6 +23,25 @@ updates:
     commit-message:
       prefix: build(deps)
 
+  - package-ecosystem: pip
+    directory: /evals
+    schedule:
+      interval: weekly
+      day: monday
+      time: "09:15"
+      timezone: Asia/Seoul
+    open-pull-requests-limit: 1
+    commit-message:
+      prefix: build(evals)
+    groups:
+      eval-harness:
+        patterns: ["*"]
+    ignore:
+      # 1.x removed acp.helpers (#1297). The runtime pins the same version in pyproject.toml.
+      - dependency-name: agent-client-protocol
+        update-types:
+          - version-update:semver-major
+
   - package-ecosystem: github-actions
     directory: /
     schedule:

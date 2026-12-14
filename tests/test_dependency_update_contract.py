@@ -50,7 +50,8 @@ def test_dependabot_is_one_bounded_discovery_path_without_auto_merge() -> None:
     )
     updates = {entry["package-ecosystem"]: entry for entry in config["updates"]}
 
-    assert set(updates) == {"uv", "github-actions"}
+    assert len(config["updates"]) == 3
+    assert set(updates) == {"uv", "github-actions", "pip"}
     assert updates["uv"]["directory"] == "/"
     assert updates["uv"]["exclude-paths"] == ["evals/**"]
     assert updates["uv"]["open-pull-requests-limit"] == 2
@@ -64,15 +65,24 @@ def test_dependabot_is_one_bounded_discovery_path_without_auto_merge() -> None:
             ],
         }
     ]
+    assert "groups" not in updates["uv"]
+    assert updates["pip"]["directory"] == "/evals"
+    assert updates["pip"]["open-pull-requests-limit"] == 1
+    assert updates["pip"]["groups"] == {"eval-harness": {"patterns": ["*"]}}
+    assert {
+        "dependency-name": "agent-client-protocol",
+        "update-types": ["version-update:semver-major"],
+    } in updates["pip"]["ignore"]
     assert updates["github-actions"]["open-pull-requests-limit"] == 1
+    assert "groups" not in updates["github-actions"]
     assert "groups" not in config
     assert "registries" not in config
 
     contract = (ROOT / "docs/dependency-update-contract.en.md").read_text(
         encoding="utf-8"
     )
-    assert "explicitly excludes `evals/**`" in contract
-    assert "evaluation requirements remain on" in contract
+    assert "The root `uv` entry excludes `evals/**`." in contract
+    assert "The `pip` entry for `/evals` checks `evals/requirements.txt`" in contract
 
 
 def test_validation_uses_the_pinned_resolver_with_read_only_permissions() -> None:
