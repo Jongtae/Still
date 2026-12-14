@@ -13708,6 +13708,18 @@
   "ja": "決済: 自律決済がオフのため、注文・決済ごとにオーナーの承認が必要です。予約実行は承認を求められません。",
   "zh": "付款：自主付款已关闭，每笔订单或付款都需要主人批准，而定时运行无法请求批准。"
  },
+ "payment_autonomy.run_delegated": {
+  "ko": "결제: 이 예약의 실행은 주인의 상시 위임으로 주문·결제를 보낼 수 있어요 (계정: {accounts}, 동작: {effects}). 위임의 한도 안에서 보내요.",
+  "en": "Payments: runs of this work may send orders and payments under the owner's standing delegation (accounts: {accounts}; actions: {effects}), within its limits.",
+  "ja": "決済: この予約の実行は、オーナーの継続委任で注文・決済を送れます（アカウント: {accounts}、操作: {effects}）。委任の上限内で送ります。",
+  "zh": "付款：这项工作的运行可在主人的常设委托下发送订单和付款（账户：{accounts}；操作：{effects}），不超过委托的限额。"
+ },
+ "payment_autonomy.run_capped": {
+  "ko": "결제: 지금은 이 예약의 실행이 주문·결제를 보낼 수 없어요. 이유: {reason}",
+  "en": "Payments: runs of this work cannot send an order or payment now. Reason: {reason}",
+  "ja": "決済: 現在この予約の実行は注文・決済を送れません。理由: {reason}",
+  "zh": "付款：这项工作的运行目前不能发送订单或付款。原因：{reason}"
+ },
  "payment_autonomy.run_not_entrusted": {
   "ko": "결제: 대화 중 AI가 잡은 이 예약의 주문까지 맡긴 것으로 판단되지 않았어요. 자율 결제가 켜져 있고 동작을 포함하는 상시 위임이 있어야 주문·결제를 보낼 수 있어요.",
   "en": "Payments: the owner’s AI set this work up in conversation without an owner command covering its orders. Its runs can send an order or payment only when payment autonomy is on and a standing delegation covers the action.",

@@ -704,7 +704,7 @@ class PreparationsService:
             if unknown:result['premises_unknown']=unknown
             if scheduled and not planning and service.row_standing_refusal(row):
                 # #1480: told when it is set up, so the owner learns in this reply that its runs cannot pay.
-                result['payment']=msg('preparations.payment_not_entrusted',standing=msg(service.row_payment_standing(row)))
+                result['payment']=msg('preparations.payment_not_entrusted',standing=service.row_payment_text(row))
             if row.get('line_id'):
                 result['line_id']=row['line_id']
                 if scheduled and service.owner_typed_work(job):
@@ -1494,7 +1494,7 @@ class PreparationsService:
             # #1262: whether this run may pay, by the payment gate's own rule.
             return msg('preparations.run_record', id=preparation_id,
                        position=msg('preparations.run_bounded',run=count,maximum=maximum) if maximum else str(count),
-                       schedule=schedule,delivery=delivery)+'\n'+msg(service.row_payment_standing(row))+'\n'+msg('preparations.own_limits')+check_state
+                       schedule=schedule,delivery=delivery)+'\n'+service.row_payment_text(row)+'\n'+msg('preparations.own_limits')+check_state
         except Exception:
             LOG.info('preparation run fact unavailable job=%s',job.get('id'))
             return msg('preparations.run_fact')+'\n'+msg('preparations.own_limits')

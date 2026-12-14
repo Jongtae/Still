@@ -731,7 +731,7 @@ class SettingsOrchestrator:
         label = f"{redact_known_secrets(self.store, text)} ({self._preparation_states().get(row['state'], row['state'])})"
         if full and row.get('state') in prep.ACTIVE_STATES and row.get('kind') == prep.KIND_PREPARE:
             # #1262: whether its runs may pay, by the same rule the payment gate applies.
-            label += ' ' + msg(self.service.row_payment_standing(row))
+            label += ' ' + self.service.row_payment_text(row)
         if full and (row.get('root_id') or row.get('line_id')):
             from . import owner_roots
             with self.store.db() as db:
