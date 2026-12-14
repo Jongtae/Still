@@ -44,7 +44,7 @@ def test_uv_lock_covers_the_claimed_profiles_and_real_boundary() -> None:
     assert "pyobjc-framework-webkit" in packages
 
 
-def test_dependabot_is_one_bounded_discovery_path_without_auto_merge() -> None:
+def test_dependabot_has_bounded_discovery_and_cooldowns() -> None:
     config = yaml.safe_load(
         (ROOT / ".github/dependabot.yml").read_text(encoding="utf-8")
     )
@@ -77,12 +77,42 @@ def test_dependabot_is_one_bounded_discovery_path_without_auto_merge() -> None:
     assert "groups" not in updates["github-actions"]
     assert "groups" not in config
     assert "registries" not in config
+    assert {name: entry["cooldown"]["default-days"] for name, entry in updates.items()} == {
+        "uv": 7,
+        "pip": 3,
+        "github-actions": 7,
+    }
 
+
+def test_eval_automerge_is_limited_to_the_dependabot_eval_group() -> None:
+    workflow = (ROOT / ".github/workflows/dependabot-eval-automerge.yml").read_text(
+        encoding="utf-8"
+    )
+    config = yaml.safe_load(workflow)
+    assert config["on"] == {
+        "pull_request": {"types": ["opened", "synchronize", "reopened"], "branches": ["main"]}
+    }
+    assert config["permissions"] == {"contents": "write", "pull-requests": "write"}
+    assert "dependabot/fetch-metadata@25dd0e34f4fe68f24cc83900b1fe3fe149efef98" in workflow
+    assert "eval-harness" in workflow
+    assert "evals/requirements.txt" in workflow
+    assert "pull_request_target" not in workflow
+
+
+def test_dependabot_contract_describes_bounded_promotion() -> None:
     contract = (ROOT / "docs/dependency-update-contract.en.md").read_text(
         encoding="utf-8"
     )
     assert "The root `uv` entry excludes `evals/**`." in contract
     assert "The `pip` entry for `/evals` checks `evals/requirements.txt`" in contract
+    contract = " ".join(contract.split())
+    assert "Only the `eval-harness` workflow uses auto-merge and a repository write token" in contract
+    assert "The cooldown is 7 days for root `uv`, 3 days for `/evals` pip and 7 days for GitHub Actions" in contract
+    assert "`dependabot-eval-automerge.yml` enables auto-merge after required CI" in contract
+    assert "Root `uv` and Actions PRs go through maintainer promotion." in contract
+    assert "The gate records `Adopt` when Dependabot opened the PR, authored every commit, and changed only dependency manifests or locks." in contract
+    assert "Keep major updates separate." in contract
+    assert "Never apply packages to production from discovery." in contract
 
 
 def test_validation_uses_the_pinned_resolver_with_read_only_permissions() -> None:

@@ -6,6 +6,8 @@ from io import StringIO
 from pathlib import Path
 from unittest.mock import patch
 
+import pytest
+
 from scripts.verify_reuse_review import ReuseReviewError, main, validate_pr_body
 
 
@@ -94,6 +96,50 @@ class ReuseReviewCliTests(unittest.TestCase):
     def test_pr_body_environment_path_is_unchanged(self):
         self.assertEqual(self.run_main([], {"PR_BODY": body(VALID_ADAPT)})[0], 0)
         self.assertEqual(self.run_main([], {})[0], 2)
+
+
+BOT_EMAIL = "49699333+dependabot[bot]@users.noreply.github.com"
+
+
+@pytest.fixture
+def dependabot_pr_env(monkeypatch):
+    monkeypatch.setenv("PR_BODY", "")
+    monkeypatch.setenv("PR_AUTHOR", "dependabot[bot]")
+    monkeypatch.setenv("PR_CHANGED_FILES", "uv.lock\npyproject.toml")
+    monkeypatch.setenv("PR_COMMIT_AUTHORS", f"{BOT_EMAIL}\n{BOT_EMAIL}\n")
+
+
+@pytest.mark.parametrize("paths", ["uv.lock\npyproject.toml", "evals/requirements.txt", ".github/workflows/validate.yml"])
+def test_dependabot_manifest_bump_records_adopt(dependabot_pr_env, monkeypatch, capsys, paths):
+    monkeypatch.setenv("PR_CHANGED_FILES", paths)
+    assert main([]) == 0
+    assert capsys.readouterr().out == "Dependabot version bump of reviewed dependencies: reuse decision Adopt\n"
+
+
+@pytest.mark.parametrize(
+    ("key", "value"),
+    [
+        ("PR_AUTHOR", "maintainer"),
+        ("PR_CHANGED_FILES", "uv.lock\nsrc/x.py"),
+        ("PR_COMMIT_AUTHORS", f"{BOT_EMAIL}\nmaintainer@example.com\n"),
+        ("PR_COMMIT_AUTHORS", f"{BOT_EMAIL}\n\n"),
+        ("PR_CHANGED_FILES", ""),
+        ("PR_COMMIT_AUTHORS", ""),
+        ("PR_CHANGED_FILES", ".github/workflows/sub/x.yml"),
+        ("PR_CHANGED_FILES", "evals/other.txt"),
+    ],
+)
+def test_ineligible_dependabot_pr_requires_reuse_review(dependabot_pr_env, monkeypatch, capsys, key, value):
+    monkeypatch.setenv(key, value)
+    assert main([]) == 1
+    assert "missing Existing solutions review section" in capsys.readouterr().err
+
+
+def test_body_file_does_not_use_dependabot_exemption(dependabot_pr_env, tmp_path, capsys):
+    body_file = tmp_path / "body.md"
+    body_file.write_text("", encoding="utf-8")
+    assert main([str(body_file)]) == 1
+    assert "missing Existing solutions review section" in capsys.readouterr().err
 
 
 if __name__ == "__main__":

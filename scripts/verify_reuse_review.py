@@ -82,6 +82,25 @@ def validate_pr_body(body: str) -> None:
             raise ReuseReviewError("Build requires a concrete unsatisfied-contract rationale")
 
 
+def dependency_bump_exemption(
+    author: str, changed_files: list[str], commit_authors: list[str]
+) -> bool:
+    return (
+        author == "dependabot[bot]"
+        and bool(commit_authors)
+        and all(
+            email == "49699333+dependabot[bot]@users.noreply.github.com"
+            for email in commit_authors
+        )
+        and bool(changed_files)
+        and all(
+            path in {"uv.lock", "pyproject.toml", "evals/requirements.txt"}
+            or re.fullmatch(r"\.github/workflows/[^/]*\.yml", path) is not None
+            for path in changed_files
+        )
+    )
+
+
 def main(argv: list[str] | None = None) -> int:
     args = sys.argv[1:] if argv is None else argv
     if len(args) > 1:
@@ -95,6 +114,13 @@ def main(argv: list[str] | None = None) -> int:
             print(f"cannot read PR body file: {exc}", file=sys.stderr)
             return 2
     else:
+        if dependency_bump_exemption(
+            os.environ.get("PR_AUTHOR", ""),
+            os.environ.get("PR_CHANGED_FILES", "").split("\n"),
+            os.environ.get("PR_COMMIT_AUTHORS", "").removesuffix("\n").split("\n"),
+        ):
+            print("Dependabot version bump of reviewed dependencies: reuse decision Adopt")
+            return 0
         body = os.environ.get("PR_BODY")
     if body is None:
         print("PR_BODY is not set", file=sys.stderr)
