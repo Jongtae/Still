@@ -11,10 +11,12 @@ ERROR_CODE_POSITION = {
     'WorkDownloadError': 1, 'SkillError': 1, 'SearchProviderError': 1,
     'PublicDownloadError': 0, 'PreparationRefusal': 0, 'RootRefusal': 0,
     'PaceRefusal': 0, 'TermsRefusal': 0, 'LineRefusal': 0, 'QueryRefused': 1,
+    'PeerError': 0, 'WorkerError': 0, 'AdapterUnavailable': 1,
 }
 GATE_TABLES = {
     'BUDGET_CODES', 'BUDGET_LAPSE_TEXTS', 'PRE_DISPATCH_CODES',
     'COMPENSATION_TEXT', 'CLAIM_REJECTIONS', 'UNUSABLE_CALL_CODES',
+    'TRANSIENT_STEP_CODES', 'LOOP_GUARD_CODES', 'UNRUN_TARGET_CODES', 'MEMORY_REFUSALS',
 }
 CODE_FUNCTIONS = {'effect_mutation_refusal', 'classify_failure'}
 
@@ -69,8 +71,10 @@ def refusal_inventory():
                 function = node.func
                 called = getattr(function, 'id', getattr(function, 'attr', ''))
                 position = ERROR_CODE_POSITION.get(called)
-                if called in {'refuse', 'refusal_text', '_refuse_request', 'problem'}:
+                if called in {'refuse', 'refusal_text', 'refusal_error', '_refuse_request', 'problem'}:
                     position = 0
+                if called == 'mark_refusal':
+                    position = 1
                 if position is not None and len(node.args) > position:
                     codes.update(_values(node.args[position], constants) - {'code'})
                 for keyword in node.keywords:
@@ -78,7 +82,7 @@ def refusal_inventory():
                         codes.update(_values(keyword.value, constants))
             if isinstance(node, ast.Dict):
                 for key, value in zip(node.keys, node.values):
-                    if isinstance(key, ast.Constant) and key.value == 'code' and not isinstance(value, ast.Dict):
+                    if isinstance(key, ast.Constant) and key.value in {'code', 'refused_because'} and not isinstance(value, ast.Dict):
                         codes.update(_values(value, constants))
             if isinstance(node, ast.FunctionDef):
                 if name == 'payment_authority' and node.name == 'bound_codes':
@@ -88,12 +92,15 @@ def refusal_inventory():
                 if (name == 'agent_runtime' and node.name in CODE_FUNCTIONS or
                         name == 'owner_roots' and node.name in {'refusal', 'compensation_refusal'}):
                     for child in ast.walk(node):
+                        if (isinstance(child, ast.Assign) and any(
+                                isinstance(target, ast.Name) and target.id == 'code' for target in child.targets)):
+                            codes.update(_values(child.value, constants))
                         if isinstance(child, ast.Return):
                             value = child.value
                             if isinstance(value, ast.Tuple):
                                 value = value.elts[0]
                             codes.update(_values(value, constants))
-    return {code for code in codes if re.fullmatch(r'[a-z][a-z0-9_]*', code)}
+    return {code for code in codes if re.fullmatch(r'[a-z][a-z0-9_-]*', code)}
 
 
 def test_emitted_refusals_have_registry_entries():

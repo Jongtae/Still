@@ -15129,5 +15129,17 @@
   "en": "Review the Work record and tell me which part you still need.",
   "ja": "作業記録を確認し、まだ必要な部分を知らせてください。",
   "zh": "请查看工作记录并告知仍然需要的部分。"
+ },
+ "refusal.memory_review.title": {
+  "ko": "이 내용은 아직 저장되지 않았어요.",
+  "en": "This information has not been saved.",
+  "ja": "この情報はまだ保存されていません。",
+  "zh": "此信息尚未保存。"
+ },
+ "refusal.memory_review.action": {
+  "ko": "저장할 내용을 직접 알려 주거나 검토 대기 중인 항목을 확인해 주세요.",
+  "en": "Specify what you want to save or review the pending suggestion.",
+  "ja": "保存したい内容を指定するか、確認待ちの提案を見直してください。",
+  "zh": "请明确想要保存的内容，或查看待审核的建议。"
  }
 }

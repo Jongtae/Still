@@ -33,7 +33,8 @@ def _stop(message, codes):
 
 
 _register(ResolutionKind.SELF_RESOLVE, 'read_again',
-          'protective_observation_required transient_failure api_not_ready context_unverified')
+          '''protective_observation_required transient_failure context_unverified browser_timeout browser_busy
+             destination_check_failed destination_check_timeout dns_timeout''')
 _register(ResolutionKind.ASK_VALUE, 'supply_input', 'input_required')
 _register(ResolutionKind.ASK_VALUE, 'supply_baseline', 'loss_baseline_required')
 _register(ResolutionKind.EXACT_APPROVAL, 'exact_approval', 'approval_required')
@@ -127,7 +128,7 @@ _stop('workspace', '''
     read_checkpoint_source public_download_interrupted
 ''')
 _stop('connect', '''
-    api_unavailable browser_busy browser_failed browser_relay_unavailable browser_timeout
+    api_unavailable api_not_ready browser_failed browser_relay_unavailable
     browser_unavailable_platform code_run_unavailable drive_not_found drive_unavailable host_not_found
     host_unreachable mail_not_found mail_rate_limited mail_rejected mail_unavailable native_search_empty
     native_search_off native_search_rejected native_search_unavailable provider_rate_limited provider_unavailable
@@ -139,6 +140,33 @@ _stop('review_work', '''
     failed_ref goal_not_observed invalid_claim no_evidence unknown_ref tool_incomplete
     tool_failed code_run_refusal_overflow provider_error peer_message_refused owner_update_not_sent owner_update_unavailable
     settings_refused line_lesson_refused memory_not_current replay_withheld owner_steer_first
+''')
+
+_stop('destination', 'invalid_peer_endpoint invalid_peer_port unregistered_peer_destination')
+_stop('privacy', '''
+    agent_card_contains_credential peer_card_url_contains_credential peer_cross_conversation_disclosure
+    peer_disclosure_scope_exceeded peer_source_scope_unknown secret-shaped-value invalid_disclosure_scope
+''')
+_stop('delegation', '''
+    card_confirmation_required duplicate_peer_request_conflict invalid_owner_decision owner_item_not_pending
+    owner_work_required peer_revision_changed unauthenticated_peer
+''')
+_stop('continue_work', 'peer_budget_exhausted peer_model_budget_exhausted')
+_stop('verify_effect', 'peer_task_not_completed peer_exchange_failed')
+_stop('edit_request', '''
+    bad_input invalid_agent_card invalid_peer_limits invalid_peer_message not_shown
+    forgotten-value value-is-the-request value-not-in-owner-request
+''')
+_stop('connect', '''
+    health_check_failed install_failed integrity_mismatch invalid_peer_credential invalid_peer_json
+    no_registered_peers node_unavailable optional_a2a_extra_required peer_card_too_large peer_card_unavailable
+    peer_listener_already_running peer_listener_bind_failed peer_listener_must_be_127_0_0_1
+    peer_listener_start_failed peer_listener_stopping peer_main_ai_route_not_contained peer_response_empty
+    peer_response_too_large peer_secret_key_unavailable peer_task_not_running peer_unavailable preparing
+    unsupported_engine worker_exited worker_unavailable
+''')
+_stop('memory_review', '''
+    no-owner-memory-request replaces-a-memory-the-request-did-not-name third-party-write
 ''')
 
 _UNKNOWN = Resolution(ResolutionKind.HARD_STOP, 'refusal.review_work')
@@ -205,6 +233,11 @@ def pending_problems(steps, *, stopped_codes=(), include_reads=True, lang='ko'):
                     codes.setdefault(_record_code(row.get('problem')) or 'code_run_failed', None)
             if state == 'succeeded':
                 sent_later.update(recorded_evidence(detail).get('effect_digests') or ())
+        if state == 'withheld':
+            evidence = recorded_evidence(detail)
+            code = evidence.get('refused_because')
+            if evidence.get('state') == 'refused' and isinstance(code, str) and code in REGISTRY:
+                codes.setdefault(code, None)
         if state not in FAILED_CALL_STATES or recovered.get(index) == RECOVERED:
             continue
         if not include_reads and effect_free_call(action, detail, 'failed'):
