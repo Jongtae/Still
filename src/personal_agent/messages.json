@@ -12496,6 +12496,18 @@
   "ja": "任された仕事 {line} を開きました。オーナーが実行の予約を求めた場合は、schedule_preparation に line={line} を渡してください。引き受けた案内は Still が別に送るので、返答で繰り返さないでください。",
   "zh": "已开启受托事项 {line}。如果所有者要求安排运行，请使用 schedule_preparation 并设置 line={line}。Still 会单独告知主人已接手，回复中不要重复。"
  },
+ "lines.rules_undo_in_reply": {
+  "ko": "되돌리려면 이 답에 말이나 반응으로 알려 주세요.",
+  "en": "To undo it, answer this reply in words or with a reaction.",
+  "ja": "元に戻すときは、この返信に言葉かリアクションで答えてください。",
+  "zh": "如需撤销，请用文字或表情回应这条回复。"
+ },
+ "lines.revised_in_reply_next": {
+  "ko": "규칙을 저장했어요. 무엇이 바뀌었는지는 Still이 답 끝에 그대로 붙이고, 소유자는 그 답에 말이나 반응으로 되돌릴 수 있으니, 답에서 바뀐 규칙이나 규칙 목록을 반복하지 마세요.",
+  "en": "Saved the rule. Still closes your reply with exactly what changed, and the owner can undo it by answering that reply in words or with a reaction; do not repeat the change or list the rules in your reply.",
+  "ja": "ルールを保存しました。何が変わったかは Still が返信の最後にそのまま付け、オーナーはその返信に言葉かリアクションで答えて元に戻せます。返信で変更やルール一覧を繰り返さないでください。",
+  "zh": "规则已保存。Still 会在回复末尾原样附上改动，主人可以用文字或表情回应那条回复来撤销；不要在回复中重复改动或列出规则。"
+ },
  "lines.revised_next": {
   "ko": "규칙을 저장했어요. 무엇이 바뀌었는지는 Still이 되돌리기 버튼과 함께 한 번에 따로 알리니, 답에서 바뀐 규칙이나 규칙 목록을 반복하지 마세요.",
   "en": "Saved the rule. Still tells the owner what changed, once, with an undo, in its own message; do not repeat the change or list the rules in your reply.",

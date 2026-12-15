@@ -32,6 +32,8 @@ ACTIONS = ('draft_terms', 'confirm_terms', 'continue_terms')
 REPLY_OFFER_EVENT = 'line_terms_reply_offer'
 # #1913 review: a remote reply's offer is confirmable once that reply was sent with the exact terms in it.
 OFFER_PUBLISHED, OFFER_DELIVERED, OFFER_BY_NOTICE = 'succeeded', 'delivered', 'notice'
+#: #1920: an offer that tells a rule change (``line:first[:last]``) rather than terms to confirm.
+RULE_OFFER = 'rule'
 # What a chat reply keeps for the AI's own explanation beside the exact terms.
 REPLY_ROOM_CHARS = 600
 #: Refusal codes of the terms format, each about one argument.
@@ -192,16 +194,31 @@ class TermsService:
         """Bind offers to the final reply, which closes with the exact terms each one would confirm."""
         offers = db.execute("SELECT id,detail FROM tool_events WHERE job_id=? AND tool=? AND status='queued' ORDER BY id",
                             (job['id'], REPLY_OFFER_EVENT)).fetchall()
-        shown_all = []
+        shown_all, undo_in = [], None
+        # In a chat, what one preview can carry whole: an offer past it stays queued, and its delivery
+        # falls back to its notice (``mark_delivered``), so the reply never shows a set cut short.
+        room = TELEGRAM_RESULT_PREVIEW_CHARS - REPLY_ROOM_CHARS if job.get('chat_id') else None
         for offer in offers:
-            shown = self.reply_text(json.loads(offer['detail']), db=db)
+            detail = json.loads(offer['detail'])
+            shown = self.offer_text(detail, job['id'], db)
             if shown is None:
                 continue
             if shown not in response:
+                if room is not None and len(shown) + 2 > room:
+                    continue
+                if room is not None:
+                    room -= len(shown) + 2
                 shown_all.append(shown)
-            db.execute("UPDATE tool_events SET status=?,created=? WHERE id=?", (OFFER_PUBLISHED, published_at, offer['id']))
+            if RULE_OFFER in detail:
+                undo_in = detail.get('lang') or 'ko'
+            # The text as published: a later change elsewhere can change what it would say now (#1920).
+            db.execute("UPDATE tool_events SET status=?,created=?,detail=? WHERE id=?",
+                       (OFFER_PUBLISHED, published_at, json.dumps({**detail, 'shown': shown}), offer['id']))
         if not shown_all:
             return response
+        if undo_in:
+            # #1920: one line on how to undo the rule changes, after all of them.
+            shown_all.append(msg('lines.rules_undo_in_reply', undo_in))
         terms = '\n\n'.join(shown_all)
         if job.get('chat_id') and response and len(response) + len(terms) + 2 > TELEGRAM_RESULT_PREVIEW_CHARS:
             # A chat preview is cut at its end, so the explanation gives way and the exact terms are kept whole.
@@ -225,19 +242,24 @@ class TermsService:
         missing = []
         for offer in offers:
             detail = json.loads(offer['detail'])
-            shown = self.reply_text(detail, db=db)
+            shown = self.offer_text(detail, work_id, db)
             if shown is None:
                 continue
-            if offer['status'] == OFFER_PUBLISHED and sent_text and shown in sent_text:
+            if offer['status'] == OFFER_PUBLISHED and sent_text and detail.get('shown', shown) in sent_text:
                 db.execute("UPDATE tool_events SET status=?,created=? WHERE id=?",
                            (OFFER_DELIVERED, delivered_at, offer['id']))
             else:
-                line_id, version, _digest = detail['fingerprint'].split(':')
+                if RULE_OFFER in detail:
+                    # #1920: the rule notice with its Undo button, for the whole set the reply would have told.
+                    line_id, _sep, versions = detail[RULE_OFFER].partition(':')
+                    kind, fingerprint = f"{el.NOTICE_RULE}{line_id}:{versions.split(':')[0]}", detail[RULE_OFFER]
+                else:
+                    line_id, version, _digest = detail['fingerprint'].split(':')
+                    kind, fingerprint = f'{el.NOTICE_TERMS}{line_id}:{version}', detail['fingerprint']
                 self.service.store.telegram.queue_notification(
-                    work_id, job['chat_id'], generation, f'{el.NOTICE_TERMS}{line_id}:{version}',
-                    detail['fingerprint'], surface='telegram', db=db)
+                    work_id, job['chat_id'], generation, kind, fingerprint, surface='telegram', db=db)
                 db.execute("UPDATE tool_events SET status=? WHERE id=?", (OFFER_BY_NOTICE, offer['id']))
-                missing.append(detail['fingerprint'])
+                missing.append(fingerprint)
         return missing
 
     def reply_offers(self, work_id, db, *, state=OFFER_DELIVERED):
@@ -247,10 +269,58 @@ class TermsService:
         shown = []
         for offer in offers:
             detail = json.loads(offer['detail'])
+            if 'fingerprint' not in detail:
+                continue
             text = self.reply_text(detail, db=db)
             if text is not None and all(detail['fingerprint'] != seen for seen, _text in shown):
                 shown.append((detail['fingerprint'], text))
         return shown
+
+    def reply_rule_changes(self, work_id, db):
+        """Rule changes ``work_id``'s sent reply told that are still in force (#1920): ``[(range, shown text)]``."""
+        offers = db.execute("SELECT detail FROM tool_events WHERE job_id=? AND tool=? AND status=? ORDER BY id",
+                            (work_id, REPLY_OFFER_EVENT, OFFER_DELIVERED)).fetchall()
+        shown = []
+        for offer in offers:
+            detail = json.loads(offer['detail'])
+            if RULE_OFFER in detail:
+                text = self.offer_text(detail, work_id, db)
+                if text is not None:
+                    shown.append((detail[RULE_OFFER], text))
+        return shown
+
+    def rule_in_reply(self, job, line_id, version, rules_only_by):
+        """#1920: the reply of the owner's Work tells this rule change; one set per line, as #1227's notice."""
+        service = self.service
+        from .telegram_locale import owner_language
+        with service.store.db() as db:
+            service.store.require_read_checkpoint_writer(db)
+            rows = db.execute("SELECT id,detail FROM tool_events WHERE job_id=? AND tool=? AND status='queued' ORDER BY id DESC",
+                              (job['id'], REPLY_OFFER_EVENT)).fetchall()
+            for row in rows:
+                detail = json.loads(row['detail'])
+                held, _sep, versions = str(detail.get(RULE_OFFER) or '').partition(':')
+                if held != line_id:
+                    continue
+                first = int(versions.split(':')[0])
+                if first < version and rules_only_by(job, line_id, first, version):
+                    db.execute('UPDATE tool_events SET detail=? WHERE id=?',
+                               (json.dumps({**detail, RULE_OFFER: f'{line_id}:{first}:{version}'}), row['id']))
+                    return
+                break
+            db.execute('INSERT INTO tool_events(job_id,tool,status,detail,created) VALUES (?,?,?,?,?)',
+                       (job['id'], REPLY_OFFER_EVENT, 'queued',
+                        json.dumps({RULE_OFFER: f'{line_id}:{version}', 'lang': owner_language(service.store, job['id'])}),
+                        service.preparations.clock()))
+
+    def offer_text(self, detail, work_id, db):
+        """What the reply closes with for one offer: exact terms, or a rule change (#1920)."""
+        if RULE_OFFER not in detail:
+            return self.reply_text(detail, db=db)
+        line_id, _sep, versions = detail[RULE_OFFER].partition(':')
+        told = self.ps.line_notice_text({'kind': f"{el.NOTICE_RULE}{line_id}:{versions.split(':')[0]}",
+                                         'fingerprint': detail[RULE_OFFER], 'job_id': work_id})
+        return told
 
     def judged(self, job, brief, change):
         service = self.service

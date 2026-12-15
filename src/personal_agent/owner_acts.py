@@ -39,6 +39,7 @@ from . import work_status as ws
 import logging
 import time
 
+from . import entrusted_lines as el
 from .messages import msg
 from . import preparations as prep
 
@@ -57,6 +58,7 @@ KIND_BASELINE = 'opening-value'
 KIND_PREPARATION = 'preparation-proposal'
 KIND_RESERVATIONS = 'reply-reservations'
 KIND_TERMS = 'reply-terms'
+KIND_RULES = 'reply-rules'
 
 #: Items that stay open for many turns (days, or until answered); see ``OwnerActs._within_cost_bound``.
 LONG_LIVED = frozenset({KIND_MEMORY_PROPOSAL, KIND_PREPARATION})
@@ -70,6 +72,7 @@ ANSWERS = {
     KIND_MEMORY_PROPOSAL: 'approve remembers the facts shown; decline does not remember them',
     KIND_PREPARATION: 'approve schedules what was proposed; decline does not',
     KIND_RESERVATIONS: 'approve keeps all of these reservations as scheduled; decline cancels all of these reservations',
+    KIND_RULES: 'approve keeps these rule changes; decline undoes them, so the rules before them apply again',
     KIND_TERMS: ('approve confirms exactly these terms, which then apply; decline leaves them unconfirmed, '
                  'and what applied before keeps applying'),
 }
@@ -161,7 +164,8 @@ class OwnerActs:
             if target is not None and conversation_of[0].name == 'telegram':
                 turn = self._reply_turn(job, target)
                 # Terms still waiting for an answer come first: keeping the reservations changes nothing.
-                for found in (self._reply_terms(target, turn), self._reply_reservations(job, target, turn)):
+                for found in (self._reply_terms(target, turn), *self._reply_rules(target, turn),
+                              self._reply_reservations(job, target, turn)):
                     if found:
                         items.append(found)
             if not conversation_of[0].capabilities.action_approvals:
@@ -209,6 +213,20 @@ class OwnerActs:
         return {'kind': KIND_TERMS, 'message_id': target, 'shown_text': '\n\n'.join(text for _f, text in offers),
                 'shown_at': self._shown_at(turn), 'expires_at': None,
                 'ref': {'work_id': turn['job_id'], 'fingerprints': [fingerprint for fingerprint, _t in offers]}}
+
+    def _reply_rules(self, target, turn):
+        """Each rule-change set this reply told that is still in force, one item each (#1920).
+
+        A set is what one undo reverts exactly (#1227), so the owner's answer can undo one set and keep another.
+        """
+        if turn is None:
+            return []
+        terms_service = self.service.preparations_service.terms_service
+        with self.service.store.db() as db:
+            changes = terms_service.reply_rule_changes(turn['job_id'], db)
+        shown_at = self._shown_at(turn) if changes else None
+        return [{'kind': KIND_RULES, 'message_id': target, 'shown_text': text, 'shown_at': shown_at, 'expires_at': None,
+                 'ref': {'work_id': turn['job_id'], 'ranges': [found]}} for found, text in changes]
 
     def _reply_reservations(self, job, target, turn):
         """Reservations set up by the Work that sent this reply in the current pairing (#1907)."""
@@ -450,7 +468,28 @@ class OwnerActs:
                         result['text'] = msg('notice.reply_reservations_cancelled', owner_language(service.store, job.get('id')))
         elif kind == KIND_TERMS:
             result['text'] = self._settle_terms(ref, approve, job, by)
+        elif kind == KIND_RULES:
+            result['text'] = None if approve else self._undo_rules(ref, job)
         return result
+
+    def _undo_rules(self, ref, job):
+        """Undo each rule-change set the reply told, newest first, exactly as its notice's Undo would (#1920)."""
+        from .telegram_locale import owner_language
+        service = self.service
+        if not self._conversation(job):
+            return ''
+        undone = stale = False
+        with service.lock:
+            for found in reversed(ref['ranges']):
+                line_id, _sep, versions = found.partition(':')
+                first, last = el.rule_notice_range(versions)
+                try:
+                    service.preparations_service.undo_line_version(line_id, first, through=last)
+                    undone = True
+                    LOG.info('line rule undone by owner answer id=%s version=%s', line_id, versions)
+                except el.LineRefusal:
+                    stale = True
+        return msg('lines.undone' if undone else 'lines.undo_stale', owner_language(service.store, ref['work_id']))
 
     def _settle_terms(self, ref, approve, job, by):
         """Confirm the exact versions the reply showed, or leave them unconfirmed (#1913); what the owner is told."""
