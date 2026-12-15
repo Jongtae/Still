@@ -707,3 +707,20 @@ def test_another_lines_or_a_revoked_delegations_cap_is_not_told(case):
     assert msg('lines.ledger_caps_note') not in told(case, other)
     case.service.set_standing_delegation({'revoke': root})
     assert msg('lines.ledger_caps_note') not in told(case, line)
+
+
+def test_a_continued_cap_whose_loss_becomes_unknown_is_told_as_holding_orders(case):
+    line, root, run = capped_run(case, day=100, totals=(1000, 900))
+    assert gate(case, run) is None
+    case.service.payment_authority.continue_caps([(root, owner_roots.LOSS_CAP_DAY)], via='owner-typed', source='test')
+    assert cap_line('day', '100.0', '100', 'continued') in told(case, line)
+    # The adjustment map changes: the day's observations are no longer comparable.
+    changed = {**READ, 'values': {**READ['values'], 'net_external_flow': '$.other'}}
+    answer = {'total': 900, 'other': 0}
+    ll.LineLedger(case.store, lambda: case.clock[0]).record(line, 'fixture', changed, answer,
+                                                            {'content_digest': content_digest(answer)})
+    case.clock[0] += 1
+    text = told(case, line)
+    assert cap_line('day', '100.0', None, 'unknown') in text
+    assert msg('lines.ledger_cap_continued') not in text
+    assert gate(case, run) is None

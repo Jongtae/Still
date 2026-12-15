@@ -377,9 +377,16 @@ class PaymentAuthority:
         for root in owner_roots.capped_delegations(db,self.service.preparations.clock()):
             if root['line_id']!=line_id:continue
             held,_reached,_day,lifted,_unknown,losses=self._cap_state(root,db)
-            for code,window,key,loss,limit,unknown,reached in owner_roots.measured_limits(root,losses):
-                if code in held or reached:state='continued' if code in lifted else 'reached'
-                elif unknown:state='unknown_continued' if owner_roots.LOSS_UNKNOWN in lifted else 'unknown'
+            limits=owner_roots.measured_limits(root,losses)
+            over={code for code,*_rest,reached in limits if reached}
+            for code,window,key,loss,limit,unknown,reached in limits:
+                latched=code in held or code in over
+                if latched and code not in lifted:state='reached'
+                # Continuing a reached cap does not lift an unknown loss; the gate names a window unknown only
+                # while none of its limits is reached (``loss_cap_state``).
+                elif unknown and code not in over and owner_roots.LOSS_UNKNOWN not in lifted:state='unknown'
+                elif unknown:state='unknown_continued'
+                elif latched:state='continued'
                 else:state='within'
                 share=key in owner_roots.LOSS_PCTS
                 lines.append(msg('lines.ledger_cap_'+window,
