@@ -216,6 +216,27 @@ class ConfirmationTests(_TermsCase):
         self.assertEqual(queued, [f'{el.NOTICE_TERMS}{line}:1'])
         offered.assert_not_called()
 
+    def test_the_exact_terms_are_in_the_owners_language(self):
+        brief, _work = self.open_line()
+        line = brief['line_id']
+        self.store.put('telegram', {**self.store.config('telegram', {}), 'owner_language': 'en'})
+        self.draft(line, words='Please set these terms for the line')
+        shown = self.reply_text(self.offer(1, line))
+        self.assertIn(msg('lines.terms_none_applies', 'en'), shown)
+        self.assertNotIn(msg('lines.terms_none_applies'), shown)
+        self.react(self.offer(1, line))
+        self.assertEqual(self.status(line)['running']['confirmed_by'], lt.BY_REACTION)
+
+    def test_terms_too_long_for_one_chat_reply_keep_the_confirmation_notice(self):
+        brief, _work = self.open_line()
+        line = brief['line_id']
+        self.draft(line, target='가' * 300, largest_loss='나' * 300, constraints='다' * 1000, defaults='라' * 1000)
+        work = self.drafted_in(line, 1)
+        self.assertIsNotNone(self.store.notification_of(work, f'{el.NOTICE_TERMS}{line}:1'))
+        with self.store.db() as db:
+            self.assertFalse(db.execute('SELECT 1 FROM tool_events WHERE job_id=? AND tool=?',
+                                        (work, 'line_terms_reply_offer')).fetchone())
+
     def test_a_reaction_on_another_reply_confirms_nothing(self):
         brief, _work = self.open_line()
         line = brief['line_id']

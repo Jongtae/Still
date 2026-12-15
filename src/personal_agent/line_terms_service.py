@@ -32,6 +32,8 @@ ACTIONS = ('draft_terms', 'confirm_terms', 'continue_terms')
 REPLY_OFFER_EVENT = 'line_terms_reply_offer'
 # #1913 review: a remote reply's offer is confirmable once that reply was sent with the exact terms in it.
 OFFER_PUBLISHED, OFFER_DELIVERED = 'succeeded', 'delivered'
+# What a chat reply keeps for the AI's own explanation beside the exact terms.
+REPLY_ROOM_CHARS = 600
 #: Refusal codes of the terms format, each about one argument.
 FIELD_OF = {'terms_invalid_target': 'target', 'terms_invalid_loss': 'largest_loss', 'terms_invalid_horizon': 'horizon',
             'terms_invalid_review': 'review_every_days', 'terms_invalid_constraints': 'constraints',
@@ -142,22 +144,29 @@ class TermsService:
         # Only a surface that records the sent reply (``mark_delivered``) and binds owner acts to it offers
         # terms in the reply; any other surface keeps the confirmation notice (Codex review of #1917).
         if service.owner_typed_work(job) and surface is not None and surface.name == 'telegram':
-            self.offer_in_reply(job, fingerprint, terms['saved'])
-            return ''
+            from .telegram_locale import owner_language
+            offer = {'fingerprint': fingerprint, 'lang': owner_language(service.store, job['id'])}
+            with service.store.db() as db:
+                shown = self.reply_text(offer, db)
+            # Terms too long for one chat preview keep the confirmation notice, so they can still be confirmed.
+            if shown is not None and len(shown) <= TELEGRAM_RESULT_PREVIEW_CHARS - REPLY_ROOM_CHARS:
+                self.offer_in_reply(job, offer, terms['saved'])
+                return ''
         service.queue_notification(job, kind, fingerprint=fingerprint)
         if service.store.notification_of(job['id'], kind):
             return ''
         preview = self.notice_text({'fingerprint': fingerprint})
         if preview and self.local_reply(job):
-            self.offer_in_reply(job, fingerprint, terms['saved'])
+            self.offer_in_reply(job, {'fingerprint': fingerprint}, terms['saved'])
             return ''
         return preview or ''
 
-    def offer_in_reply(self, job, fingerprint, saved):
+    def offer_in_reply(self, job, offer, saved):
+        """Record an offer the reply will carry; ``offer`` is its fingerprint and the language it is shown in."""
         with self.service.store.db() as db:
             self.service.store.require_read_checkpoint_writer(db)
             db.execute('INSERT INTO tool_events(job_id,tool,status,detail,created) VALUES (?,?,?,?,?)',
-                       (job['id'], REPLY_OFFER_EVENT, 'queued', json.dumps({'fingerprint': fingerprint}), saved))
+                       (job['id'], REPLY_OFFER_EVENT, 'queued', json.dumps(offer), saved))
 
     def local_reply(self, job):
         return not job.get('chat_id') and self.service.surface_claiming(job) is None
@@ -224,9 +233,10 @@ class TermsService:
         return text + cls.rule_change_text(terms)
 
     @staticmethod
-    def rule_change_text(terms):
+    def rule_change_text(terms, lang=None):
         change = terms.get('rule_change')
-        return '\n' + msg('lines.terms_rule_change', before=change['before'], after=change['after']) if change else ''
+        return ('\n' + msg('lines.terms_rule_change', lang or 'ko', before=change['before'], after=change['after'])
+                if change else '')
 
     def confirm_by_words(self, job, brief, args):
         version = el.whole_days(args.get('terms_version'))
@@ -409,13 +419,15 @@ class TermsService:
         if found is None:
             return None
         brief, latest, running = found
-        previous = (msg('lines.terms_previous_applies', version=running['version']) if running
-                    else msg('lines.terms_none_applies'))
+        # #1917 review: in the owner's language, decided once when offered, since AI text is not translated later.
+        lang = offer.get('lang') or 'ko'
+        previous = (msg('lines.terms_previous_applies', lang, version=running['version']) if running
+                    else msg('lines.terms_none_applies', lang))
         return self.service._redact_known_secrets(msg(
-            'lines.terms_in_reply', title=el.line_name(brief), version=latest['version'], target=latest['target'],
+            'lines.terms_in_reply', lang, title=el.line_name(brief), version=latest['version'], target=latest['target'],
             loss=latest['largest_loss'], horizon=latest['horizon'], days=latest['review_every_days'],
-            constraints=latest['constraints'] or msg('label.none'), defaults=latest['defaults'] or msg('label.none'),
-            previous=previous) + self.rule_change_text(latest))
+            constraints=latest['constraints'] or msg('label.none', lang),
+            defaults=latest['defaults'] or msg('label.none', lang), previous=previous) + self.rule_change_text(latest, lang))
 
     def notice_text(self, notification, db=None):
         """The confirmation notice's text while its version is still the latest, unconfirmed one; else None."""

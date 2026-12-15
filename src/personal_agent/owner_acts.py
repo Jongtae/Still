@@ -470,7 +470,7 @@ class OwnerActs:
                     fingerprint, ref['work_id'], by=lt.BY_REACTION if by == 'reaction' else lt.BY_WORDS)
                 if confirmed:
                     told.append(msg('notice.reply_terms_confirmed', language, version=confirmed['version'],
-                                    days=confirmed['review_every_days']) + terms_service.rule_change_text(confirmed))
+                                    days=confirmed['review_every_days']) + terms_service.rule_change_text(confirmed, language))
         return '\n'.join(told) or msg('notice.reply_terms_stale', language)
 
     # -- a reaction ----------------------------------------------------------------
