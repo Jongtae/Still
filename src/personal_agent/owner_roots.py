@@ -67,7 +67,8 @@ CREATE INDEX IF NOT EXISTS owner_roots_kind ON owner_roots(kind, revoked_at);
 #: The row is also the "told once" record: the owner is told when it is first written.
 TRIPS_SQL = '''
 CREATE TABLE IF NOT EXISTS owner_root_cap_trips(root_id TEXT NOT NULL, cap TEXT NOT NULL, win TEXT NOT NULL,
-    line_id TEXT, loss TEXT, cap_limit REAL, created_at REAL NOT NULL, PRIMARY KEY(root_id, cap, win));
+    line_id TEXT, loss TEXT, cap_limit REAL, created_at REAL NOT NULL, share_limit REAL,
+    PRIMARY KEY(root_id, cap, win));
 '''
 #: #1849 (D11): the owner's continue past a reached loss cap of one standing delegation, one row per delegation, cap
 #: and settlement day.  Only the authenticated owner-interaction path writes it (the owner's own typed words judged to
@@ -88,6 +89,8 @@ def migrate(db):
         if column not in present:
             db.execute(f'ALTER TABLE owner_roots ADD COLUMN {column} {kind}')
     db.executescript(TRIPS_SQL)
+    if 'share_limit' not in {row[1] for row in db.execute('PRAGMA table_info(owner_root_cap_trips)')}:
+        db.execute('ALTER TABLE owner_root_cap_trips ADD COLUMN share_limit REAL')
     db.executescript(CONTINUES_SQL)
 
 
@@ -355,22 +358,31 @@ def lineage(db, root_id):
         'ON r.id=l.id WHERE r.replaces IS NOT NULL) SELECT id FROM lineage', (root_id,))]
 
 
-def latch_lineage(db, root_id, cap):
-    """The roots whose latch of ``cap`` still holds for ``root_id``: it and those it replaced (#1832).
+def latch_holds(db, root_id, trip):
+    """Whether a latch (``root_id``, ``cap``, ``loss``, ``share_limit``) still holds for ``root_id`` (#1832, #1927).
 
-    It stops at a change that raised or lifted that cap (``change_standing``): the owner then set
-    another limit, and the loss is measured against it.
+    A delegation keeps the latches of those it replaced.  A change that raised or lifted the limit that was reached
+    ends its latch: the owner then set another one, and the loss is measured against it.  A window may have an amount
+    and a share limit: raising one leaves a latch the other, unraised, also reached.  What the record does not say
+    (``loss`` or ``share_limit`` None) counts as reached.
     """
-    window = CAP_WINDOWS[cap]
-    keys = (f'{window}_loss_limit', f'{window}_loss_pct')
-    ids, root = [], get(db, root_id)
-    while root is not None and root['id'] not in ids:
-        ids.append(root['id'])
+    window = CAP_WINDOWS[trip['cap']]
+    amount, share = f'{window}_loss_limit', f'{window}_loss_pct'
+    raised, seen, root = set(), set(), get(db, root_id)
+    while root is not None and root['id'] not in seen:
+        seen.add(root['id'])
+        if root['id'] == trip['root_id']:
+            if not raised:
+                return True
+            reached = {amount: root.get(amount), share: trip.get('share_limit')}
+            return any(root.get(key) is not None and key not in raised
+                       and (trip.get('loss') is None or limit is None or Decimal(str(trip['loss'])) >= Decimal(str(limit)))
+                       for key, limit in reached.items())
         earlier = get(db, root['replaces']) if root.get('replaces') else None
-        if earlier is None or any(_wider(root.get(key), earlier.get(key)) for key in keys):
-            break
+        if earlier is not None:
+            raised |= {key for key in (amount, share) if _wider(root.get(key), earlier.get(key))}
         root = earlier
-    return ids
+    return False
 
 
 def _wider(limit, earlier):
@@ -385,17 +397,16 @@ def tripped(db, root_id, windows):
 
 def tripped_codes(db, root_id, windows):
     """#1849: every reached cap whose latch holds for ``root_id`` (or a root it replaced) in ``windows``, oldest first."""
+    ids = lineage(db, root_id)
     found = []
-    for cap in CAP_WINDOWS:
-        ids = latch_lineage(db, root_id, cap)
-        if not ids:
-            continue
-        first = db.execute(
-            f"SELECT min(created_at) FROM owner_root_cap_trips WHERE root_id IN ({','.join('?' * len(ids))}) "
-            f"AND cap=? AND win IN ({','.join('?' * len(windows))})", (*ids, cap, *windows)).fetchone()[0]
-        if first is not None:
-            found.append((first, cap))
-    return [cap for _first, cap in sorted(found)]
+    for row in db.execute(
+            f"SELECT root_id,cap,loss,share_limit FROM owner_root_cap_trips WHERE root_id IN ({','.join('?' * len(ids))}) "
+            f"AND cap IN ({','.join('?' * len(CAP_WINDOWS))}) AND win IN ({','.join('?' * len(windows))}) "
+            'ORDER BY created_at, rowid', (*ids, *CAP_WINDOWS, *windows)).fetchall():
+        trip = dict(row)
+        if trip['cap'] not in found and latch_holds(db, root_id, trip):
+            found.append(trip['cap'])
+    return found
 
 
 def account_covers(root, capability):
@@ -457,12 +468,22 @@ def record_continue(db, now, caps, window, via, source):
     return written
 
 
-def record_trip(db, now, root_id, cap, window, line_id, loss, limit):
-    """Record one reached cap (or unknown loss) once; True when this call wrote it (the owner is told then)."""
-    return db.execute('INSERT OR IGNORE INTO owner_root_cap_trips(root_id,cap,win,line_id,loss,cap_limit,created_at) '
-                      'VALUES (?,?,?,?,?,?,?)', (root_id, cap, window, line_id,
-                                                 str(loss) if loss is not None else None,
-                                                 str(limit) if isinstance(limit, Decimal) else limit, now)).rowcount == 1
+def record_trip(db, now, root_id, cap, window, line_id, loss, limit, share_limit=None):
+    """Record one reached cap (or unknown loss) once; True when this call wrote it (the owner is told then).
+
+    ``share_limit`` is the window's percentage limit as an amount at that time.  A larger loss while the latch holds
+    is kept too, so the record says every limit of the window it reached (``latch_holds``).
+    """
+    loss = str(loss) if loss is not None else None
+    limit, share_limit = (str(value) if isinstance(value, Decimal) else value for value in (limit, share_limit))
+    if db.execute('INSERT OR IGNORE INTO owner_root_cap_trips'
+                  '(root_id,cap,win,line_id,loss,cap_limit,created_at,share_limit) VALUES (?,?,?,?,?,?,?,?)',
+                  (root_id, cap, window, line_id, loss, limit, now, share_limit)).rowcount == 1:
+        return True
+    if loss is not None:
+        db.execute('UPDATE owner_root_cap_trips SET loss=?, share_limit=min(share_limit,?) WHERE root_id=? AND cap=? '
+                   'AND win=? AND CAST(loss AS REAL)<CAST(? AS REAL)', (loss, share_limit, root_id, cap, window, loss))
+    return False
 
 
 def _insert(db, now, **fields):

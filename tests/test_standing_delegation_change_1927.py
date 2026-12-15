@@ -34,6 +34,16 @@ def standing(c):
     return item
 
 
+def both_limits_run(c):
+    """A day's loss of 150 on 1000, under an amount limit of 100 and a share limit of 50 %."""
+    line = open_line(c, 'Account')
+    for total in (1000, 850):
+        observe(c, line, total)
+    root = delegate(c, line, day_loss_limit=100, day_loss_pct=50)
+    switch(c, True)
+    return line, root, run_of(c, still_row(c))
+
+
 def test_lifting_an_unmeasurable_loss_cap_lets_the_next_order_go(case):
     c = case
     line = open_line(c, 'Account')
@@ -66,6 +76,30 @@ def test_a_reached_cap_keeps_holding_when_the_change_does_not_raise_it(case, fie
     assert gate(c, run, argument='buy 2') is None
     # Nor does a second change that still leaves the cap alone.
     change(c, standing(c)['id'], note='again')
+    assert gate(c, run, argument='buy 3') is None
+
+
+@pytest.mark.parametrize('raised, sent', [({'day_loss_pct': 60}, False), ({'day_loss_limit': 200}, True),
+                                          ({'day_loss_limit': None}, True), ({'day_loss_pct': None}, False),
+                                          ({'day_loss_limit': 200, 'day_loss_pct': 60}, True)])
+def test_raising_one_limit_of_a_day_keeps_a_latch_the_other_reached(case, raised, sent):
+    """Codex P1 on #1932: 150 of 1000 is over the amount limit 100, not over the 50 % one."""
+    c = case
+    line, _root, run = both_limits_run(c)
+    assert gate(c, run) is None
+    observe(c, line, 1000)  # recovered, but the day's latch holds
+    change(c, standing(c)['id'], **raised)
+    assert bool(gate(c, run, argument='buy 2')) is sent
+
+
+def test_a_limit_reached_after_the_first_also_keeps_the_latch(case):
+    c = case
+    line, _root, run = both_limits_run(c)
+    assert gate(c, run) is None
+    observe(c, line, 400)  # now over 50 % too
+    assert gate(c, run, argument='buy 2') is None
+    observe(c, line, 1000)
+    change(c, standing(c)['id'], day_loss_limit=2000)
     assert gate(c, run, argument='buy 3') is None
 
 
