@@ -559,7 +559,7 @@ ENTRUSTED_LINE_DESCRIPTION=(
  'same Work. Propose missing terms as defaults for confirmation. Use method_rule to propose replacing a conflicting '
  'method rule in that draft. Draft standing delegations separately with settings_change. Schedule with schedule_preparation line. '
  'Revise with rule_scope=today for session-specific or unclear duration corrections '
- 'unless the owner says to keep them. Revise expects expected_version and undo expects version, as last read. '
+ 'unless the owner says to keep them. Revise and undo can use the version last read in this Work. '
  'Record completion and its reason in open_matters. Use stop with scope work for current work or unclear scope, '
  'and scope line to end the line. Use decide with claim, expectation and settle_after, settle once after checking '
  'a pending decision, and learn from settled decisions. Use read_back to recheck a sent change at its source.')
@@ -591,15 +591,15 @@ ENTRUSTED_LINE_ARGUMENTS={
  'scope':('For stop only. "work" (default) cancels current and pending runs and keeps the mission active. '
           '"line" ends the mission and cancels its work.'),
  'rule_scope':('For revise. Use today with rule, or with rules for several corrections, to apply them until '
-               'owner-local midnight, and tell the owner they apply today. A today call changes nothing else: send other '
-               'changes in a separate revise. Use standing (default) for lasting rules. drop_rule removes a standing rule.'),
+               'owner-local midnight. Other fields in the same call are a separate standing revision. '
+               'Use standing (default) for lasting rules. drop_rule removes a standing rule.'),
  'rules':('For open: the standing rules, one per line in a plain text string. Up to 20 rules, 300 characters each. '
           'For revise: the complete new standing rule set, one per line, '
           'when the owner asks to replace or rewrite several rules at once; it is judged and saved as one change. '
           'With rule_scope=today: today\'s corrections, one per line, judged and saved as one change.'),
- 'expected_version':('Required for revise: the version you last read (from list, read, open or a revise result). '
+ 'expected_version':('For revise: the version you last read. If omitted, Still uses this Work’s last read of the line. '
                      'A newer version wins and is shown to you.'),
- 'version':'Required for undo: the version to undo (the current one, as last read).',
+ 'version':'For undo: the current version as last read. If omitted, Still uses this Work’s last read of the line.',
  'account_every_days':'How often the line gives an account of itself (default 7): 1-12 days, or whole weeks up to 84 days.',
  # #1058: a run used this field as its progress log, so every run sent the owner a plan-change notice.
  'open_matters':('For open or revise: what later runs must still do, wait for or avoid, and a recorded end with its reason; '
@@ -644,8 +644,8 @@ ENTRUSTED_LINE_ARGUMENTS={
  'target':'Required for draft_terms: the outcome wanted, in the owner\'s words and units (at most 300 characters).',
  'largest_loss':'Required for draft_terms: the largest loss the owner accepts, in their words (at most 300 characters).',
  'horizon':'Required for draft_terms: the end date, YYYY-MM-DD.',
- 'review_every_days':('Required for draft_terms: review cadence as a string of whole days, such as "7" for weekly. '
-                       'Use 1-12 days or whole weeks up to 84 days.'),
+ 'review_every_days':('Draft review cadence, as a string: 1-12 days or whole weeks up to 84 days. '
+                       'If omitted, Still uses the confirmed cadence or extracts a clear owner instruction.'),
  'constraints':'For draft_terms, optional: constraints the owner named (at most 1000 characters).',
  'entrust':'Use yes on draft_terms when the owner’s typed message entrusts this line now. Still judges those words.',
  'method_rule':('For draft_terms, propose one replacement standing method rule. Send drop_rule (the number of '
@@ -660,8 +660,8 @@ ENTRUSTED_LINE_ARGUMENTS={
                         'before sending). The owner receives the exact preview.'),
  'protective_order':('For confirm_protective_order or revoke_protective_order, the order ID named in the owner’s '
                      'own typed confirmation or revocation phrase. list_protective_orders shows the line’s records.'),
- 'terms_version':('For draft_terms, the terms version you last read (omit for the first); for confirm_terms, the '
-                  'version the owner confirmed.'),
+ 'terms_version':('For draft_terms, defaults to the latest terms this Work read or drafted. '
+                  'For confirm_terms, give the version the owner confirmed.'),
 }
 #: #774 step 2: ask the owner, in the paired Telegram chat, for a current position.
 ASK_LOCATION_DESCRIPTION=('Ask the owner through their paired Telegram chat to share their current location for this request. Use it only when the answer depends on where the owner is now and the current context does not already hold a fresh position. '
@@ -6808,7 +6808,7 @@ def _evidence_detail(name,result):
   return {key:result.get(key) for key in ('preparation_id','kind','state','scheduled','requires_owner_acceptance',
                                           'due','recurrence','delivery','accepted_by','every_minutes','until','max_runs')} | (
    {'check':result['check']} if 'check' in result else {})
- if name=='update_check_state':return {key:result[key] for key in ('keys','bytes') if key in result}
+ if name=='update_check_state':return {key:result[key] for key in ('keys','bytes','state','reason') if key in result}
  if name=='entrusted_line':
   # #798: which line, its version and state; never the brief's text.
   # #1767: a today-scope rule save leaves the version alone; its evidence is the day and a count, never the rule text.

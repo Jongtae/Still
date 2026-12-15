@@ -11,7 +11,8 @@ from pathlib import Path
 from personal_agent import entrusted_lines as el
 from personal_agent import line_terms as lt
 from personal_agent import preparations as prep
-from personal_agent.decision import OUTCOME_DECIDED, BinaryDecision, FixtureDecisionEngine, fixture_confidence
+from personal_agent.agent_runtime import ToolError
+from personal_agent.decision import OUTCOME_DECIDED, BinaryDecision, FixtureDecisionEngine, StructuredDecision, fixture_confidence
 from personal_agent.messages import msg
 from personal_agent.owner_forget import OwnerForget
 
@@ -24,7 +25,7 @@ TERMS = {'target': '1년 동안 원금 대비 8% 늘리기', 'largest_loss': '�
          'summary': '목표 8%, 최대 손실 10%, 2027년 말까지, 3일마다 점검. 목표에 비해 손실 한도가 빠듯해요.'}
 
 
-def judge(confirm=True):
+def judge(confirm=True, structured=None):
     """The owner-words judgment answers ``confirm``; the ordinary judgments answer yes."""
     seen = []
 
@@ -35,7 +36,7 @@ def judge(confirm=True):
         if context.purpose in ('goal-reached', 'explicit-preparation-request'):
             return BinaryDecision(OUTCOME_DECIDED, True, fixture_confidence())
         return None
-    engine = FixtureDecisionEngine(judge=answer)
+    engine = FixtureDecisionEngine(judge=answer, structured=structured)
     engine.seen = seen
     return engine
 
@@ -92,6 +93,58 @@ class _TermsCase(_LineCase):
 
 
 class ConfirmationTests(_TermsCase):
+    def test_omitted_review_cadence_inherits_confirmed_terms_and_draft_uses_last_read(self):
+        brief, work = self.open_line()
+        line = brief['line_id']
+        self.draft(line)
+        self.tap(*self.confirm_button(1))
+        handle = self.service.line_handler(self.store.job(work))
+        handle({'action': 'read', 'line': line})
+        draft = {'action': 'draft_terms', 'line': line,
+                 **{key: value for key, value in TERMS.items() if key != 'review_every_days'}}
+        revised = handle({**draft, 'summary': 'Synthetic amendment'})
+        self.assertEqual((revised['terms']['version'], revised['terms']['review_every_days']), (2, 3))
+        self.assertEqual(self.status(line)['running']['version'], 1)
+        # The same Work can build on its own draft, but another Work's intervening change is fenced.
+        self.assertEqual(handle({**draft, 'summary': 'A second amendment'})['terms']['version'], 3)
+        self.draft(line, terms_version='3', summary='An intervening draft')
+        with self.assertRaises(ToolError) as refused:
+            handle({**draft, 'summary': 'A stale amendment'})
+        self.assertEqual(refused.exception.code, 'terms_version_conflict')
+        self.assertEqual(self.status(line)['pending']['version'], 4)
+
+    def test_omitted_terms_version_can_amend_a_read_draft(self):
+        brief, work = self.open_line()
+        line = brief['line_id']
+        self.draft(line)
+        handle = self.service.line_handler(self.store.job(work))
+        handle({'action': 'read', 'line': line})
+        amended = handle({'action': 'draft_terms', 'line': line, **{**TERMS, 'summary': 'Synthetic amendment'}})
+        self.assertEqual(amended['terms']['version'], 2)
+
+    def test_an_explicit_owner_cadence_can_complete_a_first_draft(self):
+        brief, _work = self.open_line()
+        line = brief['line_id']
+        words = 'Review every 7 days.'
+
+        def extract(context, question, schema):
+            self.assertEqual(context.purpose, 'line-review-cadence')
+            self.assertEqual(context.facts, {'owner_message': words})
+            self.assertIn('ambiguous', question)
+            return StructuredDecision(OUTCOME_DECIDED, {'review_every_days': 7}, fixture_confidence())
+
+        self.service.use_decision_engine(judge(structured=extract))
+        result = self.draft(line, words=words, review_every_days='')
+        self.assertEqual(result['terms']['review_every_days'], 7)
+        self.assertIsNone(self.status(line)['running'])
+
+    def test_a_first_draft_without_a_clear_cadence_is_still_refused(self):
+        brief, _work = self.open_line()
+        for words in ('Review it regularly.', 'Review every 7 days. Review every 3 days.'):
+            with self.subTest(words=words):
+                result = self.draft(brief['line_id'], words=words, review_every_days='')
+                self.assertEqual(result['code'], 'terms_invalid')
+
     def test_entrusting_an_existing_line_offers_the_method_replacement_in_its_terms(self):
         old_rule = 'Load the old method'
         new_rule = 'Load the new stewardship method'
