@@ -86,9 +86,10 @@ pin, and versioned skill content remain outside the updater scope.
   build constraint is exact and attributable but is not artifact-hash locked
   by 0.11, which remains an explicit integrity limitation.
 
-The CI bootstrap uses `astral-sh/setup-uv` v10.4.0 at exact commit
-`1db35dd8eee11c5894872e0b383ae6c406cf738d` (Dependabot #1149; tag observed to
-resolve to that commit; earlier v10.3.3 read the version manifest from the
+The CI bootstrap uses `astral-sh/setup-uv` v10.4.2 at exact commit
+`36300bab3f61b84e19f32b6bd26b7897f3c7e951` (Dependabot #1888; tag observed to
+resolve to that commit; it replaces v10.4.0 `1db35dd8eee11c5894872e0b383ae6c406cf738d`
+from Dependabot #1149; earlier v10.3.3 read the version manifest from the
 Astral mirror with a GitHub fallback while still checking known checksums)
 and requests
 `uv==0.11.33`.
