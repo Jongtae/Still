@@ -14,7 +14,7 @@ from packaging.requirements import Requirement
 
 ROOT = Path(__file__).resolve().parents[1]
 UV_VERSION = "0.11.33"
-SETUP_UV_REF = "1db35dd8eee11c5894872e0b383ae6c406cf738d"
+SETUP_UV_REF = "36300bab3f61b84e19f32b6bd26b7897f3c7e951"
 MCP_VERSION = "2.3.0"
 
 
