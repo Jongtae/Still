@@ -11,7 +11,7 @@ gate, a fake clock, no network and no model.
 """
 import pytest
 
-from personal_agent import preparations as prep
+from personal_agent import owner_roots, preparations as prep
 from personal_agent.messages import msg
 from test_condition_check_orders_1194 import switch
 from test_condition_checks_972 import case  # noqa: F401 - fixture
@@ -141,3 +141,23 @@ def test_the_missing_ledger_notice_agrees_with_the_gate_on_the_owners_own_order(
     with c.store.db() as db:
         assert refusal(typed, 'api_request', db) is None
         assert refusal(run, 'api_request', db) == 'loss_unknown'
+
+
+def test_another_delegations_stopped_line_does_not_refuse_a_run_with_its_own_root(case):
+    """Only its loss caps reach other runs of the account; its line stop refuses under that delegation alone."""
+    c = case
+    line = open_line(c, 'Account')
+    observe(c, line, 1000)
+    delegate(c, line, capabilities=['api_request'], day_loss_limit=100)
+    switch(c, True)
+    row = c.preps.create(kind=prep.KIND_PREPARE, goal='Order the groceries', due_at=c.clock[0] + 120, timezone='UTC',
+                         recurrence=None, channel='web', created_from=c.owner, state=prep.STATE_SCHEDULED,
+                         accepted_by=prep.ACCEPTED_OWNER_REQUEST)
+    c.service.lines.write(line, c.owner, None, 'stopped', lambda brief: {**brief, 'state': 'stopped'})
+    with c.store.db() as db:
+        [delegation] = owner_roots.standing(db, c.clock[0])
+        assert c.service.payment_authority.caps_code(delegation, db) == owner_roots.LINE_NOT_ACTIVE
+    told, _run, sent = told_and_gate(c, row)
+    assert sent and told == 'payment_autonomy.run_allowed'
+    observe(c, line, 850)  # a reached loss cap still does
+    assert c.service.row_payment_standing(c.preps.get(row['id'])) == 'payment_autonomy.run_capped'

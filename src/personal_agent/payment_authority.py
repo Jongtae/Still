@@ -677,6 +677,11 @@ class PaymentAuthority:
         from . import owner_roots
         if not owner_roots.bounded(root):return None
         if prep.line_refusal(db,root['line_id']):return owner_roots.LINE_NOT_ACTIVE
+        return self.loss_caps_code(root,db)
+
+    def loss_caps_code(self, root, db):
+        """#1898: read-only ``_caps_refusal``: the loss cap of ``root`` that refuses now, or None, whatever its line does."""
+        from . import owner_roots
         if not owner_roots.capped(root):return None
         held,reached,_day,lifted,_unknown,_losses=self._cap_state(root,db)
         codes=[code for code in held if code not in lifted]+[item[0] for item in reached if item[0] not in lifted]
@@ -685,8 +690,9 @@ class PaymentAuthority:
     def _run_caps(self, root, db, now):
         """#1898: read-only ``(code, accounts)`` of the cap that refuses a run under ``root``, or None.
 
-        Its own line stop or cap, else that of a capped delegation on an account ``root`` names (any account when it
-        names none).  ``accounts`` are the ones refused: the run may still order through another (None: every one).
+        Its own line stop or cap, else the loss cap of a delegation on an account ``root`` names (any account when it
+        names none).  As at the gate (``account_caps_refusal``), another delegation's stopped line refuses only under
+        that delegation.  ``accounts`` are the ones refused: the run may still order through another (None: every one).
         """
         from . import owner_roots
         code=self.caps_code(root,db)
@@ -695,7 +701,7 @@ class PaymentAuthority:
         delegations=(owner_roots.capped_delegations(db,now) if not names else
                      [item for name in names for item in owner_roots.account_delegations(db,now,name)])
         for delegation in delegations:
-            code=self.caps_code(delegation,db)
+            code=self.loss_caps_code(delegation,db)
             if code:return code,delegation.get('capabilities')
         return None
 
