@@ -2882,6 +2882,9 @@ class AgentOSMcpTools:
         # the running event and nothing here reads it.
         arguments, _status = split_status(arguments)
         parameters = definition['function']['parameters']
+        if name == 'search_conversation':
+            # Search can use the supported hints even when the worker sends an extra option.
+            arguments = {key: value for key, value in arguments.items() if key in parameters['properties']}
         try:
             check_arguments(parameters, arguments)
         except ValueError:
