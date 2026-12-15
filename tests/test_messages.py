@@ -24,6 +24,7 @@ MIGRATED_MODULES = {
     'runtime_shared.py': set(),  # Owner-visible text uses the existing message catalog.
     'evidence_text.py': set(),
     'effect_ledger.py': set(),
+    'turn_prompt.py': set(),
     'lookup_privacy.py': {
         '메모 요약',  # Owner-input command; never emitted.
     },

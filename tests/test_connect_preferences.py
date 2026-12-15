@@ -249,7 +249,7 @@ class ConnectionPreferences(Harness):
                            (role, content, 'web', clock.time()))
         self.script([plan('codex', 'Read it.')], goals=[True])
         ident = self.store.enqueue('Read the Unseen record.', 'early-parked-conversation')
-        with mock.patch('personal_agent.agent_runtime.CONTEXT_BUDGET_BYTES', fixed + 512):
+        with mock.patch('personal_agent.turn_prompt.CONTEXT_BUDGET_BYTES', fixed + 512):
             self.service.early_work_plan(self.store.job(ident), request)
         sent = self.asked_plans[-1][0]
         self.assertIn('The Friday one.', sent.facts['recent_conversation'])
