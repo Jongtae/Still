@@ -31,6 +31,16 @@ from .quickstart_store import HOST_LEDGER_RESULT_CHARS, owner_words_work
 
 LOG = logging.getLogger(__name__)
 
+def draft_slot(row):
+    """The connection an API-connection draft changes, or None."""
+    if row.get('category') != 'api_connections':
+        return None
+    try:
+        return json.loads(row.get('after') or '{}').get('name')
+    except (TypeError, ValueError, AttributeError):
+        return None
+
+
 class LedgerService:
     def __init__(self, preparations_service):
         self.ps = preparations_service
@@ -139,6 +149,9 @@ class LedgerService:
                 if roots and slot and fingerprint(slot['name'], slot) == sample['connection'] and not slot.get('ledger_reads'):
                     eligible.append((row, sample, roots[0]))
         pending = settings._drafts().values()
+        # #1935: one connection change waits at a time in one Work; applying the first makes a second one stale.
+        waiting = {draft_slot(row) for row in settings.pending_for_work(job['id'])}
+        eligible = [item for item in eligible if item[1]['slot'] not in waiting]
         # Responses judged to hold no account total, by shape: not asked again while this process runs.
         others = self.ps.__dict__.setdefault('_ledger_map_not_balances', set())
         seen = set()

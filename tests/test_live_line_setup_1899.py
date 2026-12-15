@@ -378,6 +378,11 @@ def test_a_balance_followed_by_price_reads_is_still_offered(case, monkeypatch, l
     asked.clear()
     ledger.offer_setup(job, line)
     assert asked == []  # the price response is known, and the balance is already offered
+    # The same balance read again later in this Work is not a second draft of the same change.
+    case.clock[0] += 1
+    assert ledger.keep_observation(job, line, {**kept, 'data': {**kept['data'], 'later': 1}})
+    ledger.offer_setup(job, line)
+    assert len(settings.pending_for_work(job['id'])) == 1
 
 
 @pytest.mark.parametrize('next_day', [False, True], ids=['same-observation', 'next-settlement-day'])

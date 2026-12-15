@@ -382,6 +382,11 @@ class SettingsOrchestrator:
         stopped = getattr(self.service, 'work_stopped', None)
         if not row.get("work_id") or not callable(stopped):
             return False
+        # #1935: ``work_stopped`` is also true while the service shuts down, which ends no draft: its
+        # queued message was cancelled for good by a restart.
+        stopping = getattr(self.service, 'stop', None)
+        if stopping is not None and stopping.is_set():
+            return False
         try:
             if row.get('ledger_observation'):
                 ledger = self.service.preparations_service.ledger_service
