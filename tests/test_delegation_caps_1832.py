@@ -632,3 +632,78 @@ class OrderMapOwnerPath(PhoneInputServiceCase):
         writers = sorted(path.name for path in src.glob('*.py')
                          if re.search(r"\[['\"]order_fields['\"]\]\s*=|'order_fields':", path.read_text()))
         self.assertEqual(writers, ['api_input.py', 'api_requests.py'])
+
+
+# --- #1948: the line's AI is told the caps as the gate judges them ------------------------------------------------
+
+def told(c, line, run=None):
+    """The line read, after checking a run of the line is told the same cap lines."""
+    service = c.service.preparations_service
+    read = service.line_read(line)['text']
+    caps = service.ledger_service.text(line)
+    assert caps in service.ledger_service.run_text({'id': 'run'}, {'line_id': line, 'origin': None})
+    with c.store.db() as db:
+        assert c.service.payment_authority.measured_caps_text(line, db) in read
+    return read
+
+
+def cap_line(window, limit, loss, state):
+    return msg('lines.ledger_cap_' + window, limit=limit,
+               loss=loss if loss is not None else msg('lines.ledger_unknown'), state=msg('lines.ledger_cap_' + state))
+
+
+@pytest.mark.parametrize('total,state,allowed', [(950, 'within', True), (900, 'reached', False)])
+def test_the_ai_is_told_a_measured_cap_as_the_gate_judges_it(case, total, state, allowed):
+    line, _root, run = capped_run(case, day=100, totals=(1000, total))
+    assert cap_line('day', '100.0', str(1000 - total), state) in told(case, line)
+    assert trips(case) == []  # telling latches and notifies nothing
+    assert bool(gate(case, run)) is allowed
+
+
+def test_a_value_only_map_is_told_as_measured_with_deposits_counted(case):
+    line = open_line(case, 'Account')
+    delegate(case, line, day_loss_pct=2, cumulative_loss_pct=10)  # a share is measured from the delegation on
+    switch(case, True)
+    read = {**READ, 'values': {'total_value': '$.total'}}
+    for total in (1000, 990):
+        answer = {'total': total}
+        ll.LineLedger(case.store, lambda: case.clock[0]).record(line, 'fixture', read, answer,
+                                                                {'content_digest': content_digest(answer)})
+        case.clock[0] += 1
+    text = told(case, line)
+    for window, pct, limit in (('day', 2, 20), ('cumulative', 10, 100)):
+        with case.store.db() as db:
+            root = owner_roots.capped_delegations(db, case.clock[0])[0]
+            share = case.service.payment_authority._loss_share_amounts(root, db)[window]
+        assert share == limit
+        assert cap_line(window, msg('owner_roots.loss_share', pct=pct, amount=ll.amount(share)), '10', 'within') in text
+    assert text.count(msg('lines.ledger_flows_unadjusted', source='fixture')) == 1
+    assert gate(case, run_of(case, still_row(case)))
+
+
+def test_an_unmeasured_cap_is_told_as_unmeasured_even_before_any_read(case):
+    line = open_line(case, 'Account')
+    delegate(case, line, day_loss_limit=100)
+    switch(case, True)
+    text = told(case, line)
+    assert cap_line('day', '100.0', None, 'unknown') in text
+    assert msg('lines.ledger_cap_within') not in text
+    assert gate(case, run_of(case, still_row(case))) is None
+
+
+def test_a_latched_cap_stays_reached_until_the_owner_continues_today(case):
+    line, root, run = capped_run(case, day=100, totals=(1000, 900))
+    assert gate(case, run) is None
+    observe(case, line, 1000)  # the value recovered; the latch holds
+    assert cap_line('day', '100.0', '0', 'reached') in told(case, line)
+    case.service.payment_authority.continue_caps([(root, owner_roots.LOSS_CAP_DAY)], via='owner-typed', source='test')
+    assert cap_line('day', '100.0', '0', 'continued') in told(case, line)
+    assert gate(case, run)
+
+
+def test_another_lines_or_a_revoked_delegations_cap_is_not_told(case):
+    line, root, _run = capped_run(case, day=100)
+    other = open_line(case, 'Other')
+    assert msg('lines.ledger_caps_note') not in told(case, other)
+    case.service.set_standing_delegation({'revoke': root})
+    assert msg('lines.ledger_caps_note') not in told(case, line)
