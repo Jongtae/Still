@@ -103,6 +103,40 @@ def test_a_limit_reached_after_the_first_also_keeps_the_latch(case):
     assert gate(c, run, argument='buy 3') is None
 
 
+@pytest.mark.parametrize('raised, sent', [({'cumulative_loss_limit': 200}, False), ({'cumulative_loss_pct': 60}, False),
+                                          ({'cumulative_loss_limit': 200, 'cumulative_loss_pct': 60}, True)])
+def test_a_cumulative_share_measured_from_another_base_keeps_its_own_latch(case, raised, sent):
+    """Codex P1 on #1932: 1000, then the delegation, 1450 and 850: 150 lost by amount, 600 by share (30 % is 435)."""
+    c = case
+    line = open_line(c, 'Account')
+    observe(c, line, 1000)
+    delegate(c, line, cumulative_loss_limit=100, cumulative_loss_pct=30)
+    observe(c, line, 1450)
+    observe(c, line, 850)
+    switch(c, True)
+    run = run_of(c, still_row(c))
+    assert gate(c, run) is None
+    with c.store.db() as db:
+        [trip] = db.execute('SELECT loss,limits FROM owner_root_cap_trips').fetchall()
+    assert tuple(trip) == ('150', 'cumulative_loss_limit cumulative_loss_pct')
+    observe(c, line, 1450)  # recovered
+    change(c, standing(c)['id'], **raised)
+    assert bool(gate(c, run, argument='buy 2')) is sent
+
+
+def test_a_latch_written_before_limits_were_recorded_counts_for_every_limit(case):
+    c = case
+    line, _root, run = both_limits_run(c)
+    assert gate(c, run) is None
+    with c.store.db() as db:
+        db.execute('UPDATE owner_root_cap_trips SET limits=NULL')
+    observe(c, line, 1000)
+    change(c, standing(c)['id'], day_loss_limit=200)
+    assert gate(c, run, argument='buy 2') is None
+    change(c, standing(c)['id'], day_loss_pct=60)
+    assert gate(c, run, argument='buy 3')
+
+
 def test_the_preview_shows_what_stands_now_and_what_it_becomes(case):
     c = case
     line = open_line(c, 'Account')
