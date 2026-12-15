@@ -517,6 +517,16 @@ def test_owner_can_draft_only_the_ledger_map_for_an_existing_connection(setup):
     for lang in ('en', 'ja', 'zh'):
         assert not re.search('[가-힣]', translate(row['effect'], lang)), 'every line is a catalog line'
     assert '$.' not in row['effect'] and '{{' not in row['effect'] and CODE_SET['hosts'][0] in row['effect']
+    for lang in ('en', 'ja', 'zh'):
+        for shown in (settings.confirmation_text([row]), settings.confirmation_text([row], folded=True)):
+            told = translate(shown, lang)
+            assert not re.search('[가-힣]', told) and 'total_value $.total' in told and '/v1/balance' in told
+    with store.db() as db:
+        db.execute("UPDATE jobs SET status='succeeded' WHERE id=?", (job['id'],))
+    [web] = service.task_progress(job['id'])['selected']['settings_drafts']
+    for lang in ('en', 'ja', 'zh'):
+        told = web['texts'][lang]['exact_values']
+        assert not re.search('[가-힣]', told) and 'total_value $.total' in told
     body, folded = settings.confirmation_text([row], folded=True).split('<blockquote expandable>')
     assert '/v1/balance' not in body and '/v1/balance' in folded
     assert 'ledger_reads' not in slots(store)[name]

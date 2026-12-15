@@ -1421,6 +1421,7 @@ class SettingsOrchestrator:
         if after == self._shown_before(category, setting, before):
             raise SettingsError(msg('settings_orchestrator.setting_unchanged', label=_CHANGE_LABELS[category, setting], value=self._describe(category, setting, after, row)))
         exact_values = ''
+        exact_catalog = False  # whether ``exact_values`` is Still's own catalog lines
         if (category, setting) == ("skills", "add"):
             from .skills import SkillError
             try:
@@ -1514,6 +1515,7 @@ class SettingsOrchestrator:
                 lines.append(msg('settings_orchestrator.api_money' if data['money'] else 'settings_orchestrator.api_no_money'))
                 summary = '\n'.join(lines)
                 exact_values = self._api_exact(data, labels(masked), labels(in_code))
+                exact_catalog = True
             else:
                 summary = msg('settings_orchestrator.api_short', name=data['name'])
                 summary += '\n' + msg('settings_orchestrator.api_money' if data['money'] else 'settings_orchestrator.api_no_money')
@@ -1589,6 +1591,8 @@ class SettingsOrchestrator:
             draft['ledger_observation'] = _ledger_observation
         if exact_values:
             draft['exact_values'] = exact_values
+            if exact_catalog:
+                draft['exact_catalog'] = True
         if _recovery_of is not None:
             draft['recovery_of'] = _recovery_of
         if _observe_only:
@@ -2360,8 +2364,9 @@ class SettingsOrchestrator:
                 reason = "  " + msg('settings_orchestrator.draft_reason', reason=row['reason'])
                 text += '\n' + (escape(reason) if folded else reason)
             if row.get('exact_values'):
-                exact = row['exact_values']
-                text += '\n' + (approval_exact_html(exact) if folded else approval_exact_text(exact))
+                exact, own = row['exact_values'], row.get('exact_catalog') is True
+                text += '\n' + (approval_exact_html(exact, catalog=own) if folded
+                                else approval_exact_text(exact, catalog=own))
         return text
 
     def work_tools(self, owner, channel, work_id, telegram=False, *, unattended=False, owner_request=None,
