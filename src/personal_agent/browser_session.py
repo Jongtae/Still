@@ -139,6 +139,10 @@ HOST_NOT_FOUND_TEXT = ('이 주소의 도메인을 찾을 수 없습니다(DNS�
 #: #942: the name exists but no site answers at that address (often a guessed domain).
 HOST_UNREACHABLE_TEXT = ('이 주소의 사이트에 연결할 수 없습니다(연결 거부·보안 연결 실패·시간 초과). 주소가 맞는지 확인하거나, '
                          '로그인된 사이트 목록이나 검색으로 정확한 주소를 찾은 뒤 다시 여세요.')
+#: #1890: the site answered but its certificate or secure connection failed. The text names that cause
+#: and does not send the model to another address; an http:// fallback is never tried.
+TLS_FAILED_TEXT = ('사이트 인증서가 이 주소와 맞지 않거나 보안 연결을 확인할 수 없어요. 사이트 쪽 인증서 문제일 수 있어서 '
+                   '주소를 바꾸는 것으로 해결되지 않을 수 있어요. 안전하지 않은 http로 대신 열지 않아요.')
 BUSY_TEXT = '브라우저 프로필을 다른 작업 또는 로그인 창이 사용하고 있어 지금은 실행하지 않았습니다.'
 #: #1572: the refusal names what holds the profile, so the model does not retry the same unavailable resource.
 BUSY_LOGIN_TEXT = ('소유자의 로그인 창이 브라우저 프로필을 쓰고 있어 지금은 실행하지 않았습니다. 같은 동작을 다시 시도하지 마세요. '
@@ -3185,6 +3189,8 @@ class WebKitWorkerDriver:
                 raise ToolError(HOST_NOT_FOUND_TEXT, 'host_not_found')
             if code == 'host_unreachable':
                 raise ToolError(HOST_UNREACHABLE_TEXT, 'host_unreachable')
+            if code == 'tls_failed':
+                raise ToolError(TLS_FAILED_TEXT, 'tls_failed')
             if code == 'submit_refused':
                 # #700: a form post the guard refused with no page form to hold (a
                 # resubmitted POST, or the page did not answer which form it was).

@@ -309,8 +309,11 @@ def navigation_error_code(error):
     text = str(error)
     if 'ERR_NAME_NOT_RESOLVED' in text or 'ERR_NAME_RESOLUTION_FAILED' in text:
         return 'host_not_found'
+    if any(token in text for token in ('ERR_CERT_', 'ERR_SSL_')):
+        # #1890: a certificate or TLS failure is the site's setup, not an unreachable host.
+        return 'tls_failed'
     if any(token in text for token in ('ERR_CONNECTION_', 'ERR_TIMED_OUT', 'ERR_ADDRESS_UNREACHABLE',
-                                       'ERR_INTERNET_DISCONNECTED', 'ERR_CERT_', 'ERR_SSL_')):
+                                       'ERR_INTERNET_DISCONNECTED')):
         return 'host_unreachable'
     return 'navigation_failed'
 

@@ -477,7 +477,9 @@ def test_synchronous_completion_after_deadline_returns_timeout(worker):
 @pytest.mark.parametrize('error,code', [
     ('net::ERR_NAME_NOT_RESOLVED', 'host_not_found'),
     ('net::ERR_CONNECTION_REFUSED', 'host_unreachable'),
-    ('net::ERR_CERT_AUTHORITY_INVALID', 'host_unreachable'),
+    ('net::ERR_CERT_AUTHORITY_INVALID', 'tls_failed'),
+    ('net::ERR_CERT_COMMON_NAME_INVALID', 'tls_failed'),
+    ('net::ERR_SSL_PROTOCOL_ERROR', 'tls_failed'),
     ('net::ERR_ABORTED', 'navigation_failed'),
 ])
 def test_navigation_error_mapping(error, code):

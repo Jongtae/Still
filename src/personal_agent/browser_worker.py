@@ -1381,9 +1381,12 @@ def local_url(url, allowed_origins=(), intranet=()):
 
 #: #932: NSURLErrorCannotFindHost - the name has no DNS record.
 URL_ERROR_CANNOT_FIND_HOST = -1003
-#: #942: the name resolves but no site answers there: timed out, cannot connect,
-#: connection lost, or the secure connection failed (TLS errors -1200..-1206).
-URL_ERRORS_UNREACHABLE = frozenset({-1001, -1004, -1005, -1200, -1201, -1202, -1203, -1204, -1205, -1206})
+#: #942: the name resolves but no site answers there: timed out, cannot connect or connection lost.
+URL_ERRORS_UNREACHABLE = frozenset({-1001, -1004, -1005})
+#: #1890: the site answers but its certificate or secure connection fails (-1200 secure connection
+#: failed, -1201 bad date, -1202 untrusted, -1203 unknown root, -1204 not yet valid, -1205/-1206 client cert).
+#: A property of the site's TLS setup, not of reaching it, so it is not ``host_unreachable``.
+URL_ERRORS_TLS = frozenset({-1200, -1201, -1202, -1203, -1204, -1205, -1206})
 
 
 def navigation_error_code(error):
@@ -1393,6 +1396,8 @@ def navigation_error_code(error):
             return 'host_not_found'
         if str(error.domain()) == 'NSURLErrorDomain' and int(error.code()) in URL_ERRORS_UNREACHABLE:
             return 'host_unreachable'
+        if str(error.domain()) == 'NSURLErrorDomain' and int(error.code()) in URL_ERRORS_TLS:
+            return 'tls_failed'
     except Exception:
         pass
     return 'navigation_failed'
