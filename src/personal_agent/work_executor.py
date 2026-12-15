@@ -2366,20 +2366,22 @@ class WorkExecutor:
         terms_available=service._terms_engine_available()
         run.reply_notice+=self._usage_cooldown_notice(run)
         run.response=run.reply_notice+run.response
-        # #659: a preparation's answer is kept and replayed into later
-        # turns, so it is scrubbed before it is persisted anywhere.
-        scrub=(lambda text:service.scrub_work_text(job['id'],text) if text else text) if prep.preparation_of(job.get('request_key')) else (lambda text:text)
-        run.response=scrub(run.response)
         # #1216: stale, inconsistent, partial or undated response data is said in Still's own words,
         # on every route and whatever the outcome; a line the answer already carries is not repeated.
         run.response=service._with_disclosures(job['id'],run.response)
         # #782: a Work the payment mode allowed requests in closes with one line from its receipts.
         run.response=service._with_payment_autonomy_closing(job['id'],run.response)
-        if run.outcome=='unknown' and run.unknown_statement and run.unknown_statement not in run.response:
-            # The unknown statement is also the remote reply for this outcome.
-            run.response='\n\n'.join(part for part in (run.response,run.unknown_statement) if part)
         # #1486: a Work judged to have reached its outcome saves the function libraries it proposed.
         run.response=service._settle_procedures(job['id'],run.response,ws.request_met(run.outcome,goal) and goal=='reached')
+        # #659: preparation answers are replayed into later turns. Scrub the
+        # decorated answer and the unknown statement before comparing them.
+        scrub=(lambda text:service.scrub_work_text(job['id'],text) if text else text) if prep.preparation_of(job.get('request_key')) else (lambda text:text)
+        run.response=scrub(run.response)
+        if run.outcome=='unknown':
+            # The unknown statement is also the remote reply for this outcome.
+            statement=scrub(run.unknown_statement)
+            if statement and statement not in run.response:
+                run.response='\n\n'.join(part for part in (run.response,statement) if part)
         with service.store.db() as db:
             db.execute('BEGIN IMMEDIATE')
             if not self._read_checkpoint_can_settle(run, db=db):return False
