@@ -267,14 +267,15 @@ def split_approval_preview(label):
     return summary, exact
 
 
-def approval_exact_text(exact, heading='notice.exact_values'):
+def approval_exact_text(exact, heading='notice.exact_values', *, catalog=False):
+    """The exact values, kept literal; ``catalog`` lines are Still's own templates and translate around theirs (#1940)."""
     from .telegram_locale import Text
-    return Text(((msg(heading) + '\n', True), (exact, False)))
+    return Text(((msg(heading) + '\n', True), (exact, catalog)))
 
 
-def approval_exact_html(exact, heading='notice.exact_values'):
+def approval_exact_html(exact, heading='notice.exact_values', *, catalog=False):
     from html import escape
-    return '<blockquote expandable>' + approval_exact_text(escape(exact), heading) + '</blockquote>'
+    return '<blockquote expandable>' + approval_exact_text(escape(exact), heading, catalog=catalog) + '</blockquote>'
 
 
 #: #1504: a number with its thousands separators, decimal point or time colon kept as one value.
@@ -3376,11 +3377,13 @@ class AgentService:
             # Bind Apply to the same snapshot used for the preview.
             if settings_rows:task['settings_drafts_digest']=self.settings_orchestrator.drafts_digest(settings_rows)
             task['settings_drafts']=[{'id':row['id'],'effect':row['effect'],'note':row.get('note'),'reason':row.get('reason'),
-                                      'exact_values':row.get('exact_values'),
+                                      'exact_values':row.get('exact_values'),'exact_catalog':row.get('exact_catalog') is True,
                                       'expires_at':row.get('expires_at')} for row in settings_rows]
             for draft in task['settings_drafts']:
+                catalog=draft.pop('exact_catalog')
                 if draft['exact_values']:
-                    draft['texts']={lang:{key:translate(draft[key],lang) for key in ('effect','note')}
+                    keys=('effect','note','exact_values') if catalog else ('effect','note')
+                    draft['texts']={lang:{key:translate(draft[key],lang) for key in keys}
                                     for lang in ('en','ja','zh')}
             # #845/#477: the transient bubble shares the /dev worker gate.
             # Read model only, computed per poll; never stored.
