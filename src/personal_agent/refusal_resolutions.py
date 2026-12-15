@@ -46,7 +46,7 @@ _register(ResolutionKind.SELF_RESOLVE, 'read_again',
           '''ledger_candidate_address ledger_candidate_ambiguous_field ledger_candidate_credentials
              ledger_candidate_destination ledger_candidate_endpoint_format ledger_candidate_header_authority
              ledger_candidate_ineligible ledger_candidate_protected_path ledger_candidate_protected_query
-             ledger_candidate_query_changed ledger_candidate_query_fields ledger_candidate_query_limit
+             ledger_candidate_query_fields ledger_candidate_query_limit
              ledger_candidate_redaction ledger_candidate_response_json ledger_candidate_response_shape
              ledger_candidate_response_size ledger_candidate_response_status ledger_candidate_transport''')
 _stop('connect', 'ledger_exchange_unavailable')
