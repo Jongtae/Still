@@ -13,10 +13,11 @@ from personal_agent import preparations as prep
 from personal_agent.agent_runtime import Capabilities, ToolError
 from personal_agent.decision import OUTCOME_DECIDED, BinaryDecision, FixtureDecisionEngine, fixture_confidence
 from personal_agent.messages import msg
+from owner_act_script import with_owner_acts
 from personal_agent.owner_forget import OwnerForget
 from personal_agent.quickstart_store import QuickStore
 
-from test_preparations import CHAT, _Case, call, engine
+from test_preparations import CHAT, GENERATION, _Case, call, engine
 
 TASK = '매일 아침 관심 목록을 확인해 정리해 주기'
 PROMISE = '매일 아침 9시에 정리한 내용을'
@@ -136,7 +137,9 @@ class OpeningTests(_LineCase):
         self.assertEqual(self.service.lines.version(line_id, 1)['title'], title)
         self.assertEqual(self.service.lines.version(line_id, 2)['title'], revised_title)
         self.deliver_all()
-        self.assertIn(msg('lines.rules_changed', title=revised_title) + '\n' + msg('lines.rule_added', rule=RULE), self.texts())
+        # #1920: the reply of the Work that made the change closes with it.
+        told = msg('lines.rules_changed', title=revised_title) + '\n' + msg('lines.rule_added', rule=RULE)
+        self.assertTrue(any(told in text for text in self.texts()))
         read = self.line_call('아침 요약에 대해 알려 줘', action='read', line=line_id)
         listing = self.line_call('맡은 일이 뭐야?', action='list')
         self.assertEqual(read['title'], revised_title)
@@ -367,20 +370,27 @@ class ContinuityTests(_LineCase):
         self.telegram.clear()
         self.line_call('앞으로는 거래가 없어도 한 시간마다 보고해 줘', action='revise', line=brief['line_id'],
                        expected_version='1', rule=RULE)
-        for _ in range(3):
-            self.service.deliver_notification()
+        self.deliver_all()
         restated = [body for body in self.sends() if RULE in str(body.get('text'))]
         self.assertEqual(len(restated), 1)
         [body] = restated
-        self.assertEqual(body['text'], msg('lines.rules_changed', title=TASK) + '\n' + msg('lines.rule_added', rule=RULE))
-        data = body['reply_markup']['inline_keyboard'][0][0]['callback_data']
-        self.assertTrue(data.endswith(':undo'))
+        # #1920: the reply that made the change closes with it and how to undo it; no button, no other notice.
+        self.assertIn(msg('lines.rules_changed', title=TASK) + '\n' + msg('lines.rule_added', rule=RULE), body['text'])
+        self.assertTrue(body['text'].endswith(msg('lines.rules_undo_in_reply')))
+        self.assertNotIn('reply_markup', body)
         message_id = 9000 + next(index for index, (method, item) in enumerate(self.telegram, 1) if item is body)
-        self.tap(data, message_id)
+        with_owner_acts(self.service.decision_engine, lambda act, items: (items[0]['id'], 'decline', ''))
+        self.service.steer_spawn = lambda task: task()
+
+        def react():
+            self.service.ingest_reaction({'chat': {'type': 'private', 'id': CHAT}, 'user': {'id': CHAT},
+                                          'message_id': message_id, 'new_reaction': [{'type': 'emoji', 'emoji': '👎'}]},
+                                         GENERATION)
+        react()
         current = self.service.lines.current(brief['line_id'])
         self.assertEqual((current['version'], current['rules'], current['change']), (3, [], 'undo'))
-        # A second tap changes nothing.
-        self.tap(data, message_id)
+        # A second answer changes nothing: the change it told is no longer in force.
+        react()
         self.assertEqual(self.service.lines.current(brief['line_id'])['version'], 3)
 
     def test_revise_with_rules_replaces_the_whole_rule_set_in_one_change(self):
@@ -1104,9 +1114,10 @@ class MoneyTests(_LineCase):
         self.deliver_all()
         [notice] = [body for body in self.sends() if '20시 전까지만 하기' in str(body.get('text'))]
         # #1227: the changed rule beside the owner's words it came from; the unchanged rule is not restated.
-        self.assertEqual(notice['text'], msg('lines.rules_changed', title=TASK) + '\n'
-                         + msg('lines.rule_added', rule='20시 전까지만 하기') + ' '
-                         + msg('lines.your_words', words='앞으로는 20시 전까지만 해 줘'))
+        self.assertIn(msg('lines.rules_changed', title=TASK) + '\n'
+                      + msg('lines.rule_added', rule='20시 전까지만 하기') + ' '
+                      + msg('lines.your_words', words='앞으로는 20시 전까지만 해 줘') + '\n\n'
+                      + msg('lines.rules_undo_in_reply'), notice['text'])
         self.assertNotIn('하루 10만원까지만', notice['text'])
         self.assertNotIn('앞으로 매일 아침 관심 목록 확인해서 정리해 줘', notice['text'])
 

@@ -3295,15 +3295,23 @@ class PreparationsService:
         return msg('lines.entrusted',lang,title=el.line_name(brief,service._redact_known_secrets),
                    end=prep.local_text(end,service.home_zone()))
 
-    def line_rule_notice(self, job, line_id, version):
+    def line_rule_notice(self, job, line_id, version, *, in_reply=False):
         """#1227: the rule changes of one owner Work reach the owner as one notice.
 
         A later change in the same Work re-points the Work's still-queued notice of this line at
         ``line:first:last`` (a Work's notices wait while it is in its lane), when every version
         since ``first`` was written by this Work.  Otherwise, or with no surface, as ``line_notice``.
+
+        #1920: ``in_reply`` (a change made while the Work's reply is still to come): in a Work the owner
+        typed on Telegram, that reply closes with the change instead, and answering it undoes the set.
+        Returns None then; the reply carries it, or its delivery falls back to this notice.
         """
         service=self.service
-        if service.surface_of(job) is not None:
+        surface=service.surface_of(job)
+        if in_reply and surface is not None and surface.name=='telegram' and service.owner_typed_work(job):
+            self.terms_service.rule_in_reply(job,line_id,version,self.rules_only_by)
+            return None
+        if surface is not None:
             prefix=f'{el.NOTICE_RULE}{line_id}:'
             with service.store.db() as db:
                 row=db.execute("SELECT kind FROM telegram_notifications WHERE job_id=? AND kind LIKE ? AND state='queued' "
@@ -3311,15 +3319,21 @@ class PreparationsService:
             suffix=row['kind'].removeprefix(prefix) if row else ''
             if suffix.isdecimal():
                 first=int(suffix)
-                # Each version of the set was written by this Work and changed the rules and nothing else,
-                # so the set's one undo reverts nothing the notice does not show.
-                stored=[service.lines.version(line_id,number) for number in range(first-1,version+1)] if first<version else []
-                texts=lambda brief:[rule['text'] for rule in (brief or {}).get('rules') or []]
-                others=lambda brief:[brief.get(field) for field in el.FIELDS if field!='rules']
-                if stored and all(prior and item and item['written_in']==job['id'] and texts(item)!=texts(prior)
-                                  and others(item)==others(prior) for prior,item in zip(stored,stored[1:])):
+                if self.rules_only_by(job,line_id,first,version):
                     if service.store.rebind_notification(job['id'],row['kind'],f'{line_id}:{first}:{version}'):return ''
         return self.line_notice(job,el.NOTICE_RULE,line_id,version)
+
+    def rules_only_by(self, job, line_id, first, version):
+        """Each version ``first..version`` was written by ``job`` and changed the rules and nothing else (#1227).
+
+        Then the set's one undo reverts nothing that what the owner is told does not show.
+        """
+        service=self.service
+        stored=[service.lines.version(line_id,number) for number in range(first-1,version+1)] if first<version else []
+        texts=lambda brief:[rule['text'] for rule in (brief or {}).get('rules') or []]
+        others=lambda brief:[brief.get(field) for field in el.FIELDS if field!='rules']
+        return bool(stored) and all(prior and item and item['written_in']==job['id'] and texts(item)!=texts(prior)
+                                    and others(item)==others(prior) for prior,item in zip(stored,stored[1:]))
 
     def rule_changes(self, line_id, first, last):
         """Return pairs of rules before and after the net change, with None for an absent rule."""
@@ -4324,10 +4338,11 @@ class PreparationsService:
             self._record_line_read(job['id'],after,day_rule=seen if isinstance(seen,int) else None)
         # #1227: any change to the rules is told (a dropped rule too), once per owner Work.
         restated=changed and [item['text'] for item in before['rules']]!=[item['text'] for item in after['rules']]
-        untold=self.line_rule_notice(job,line_id,after['version']) if restated else ''
+        untold=self.line_rule_notice(job,line_id,after['version'],in_reply=True) if restated else ''
         LOG.info('line revised id=%s version=%s work=%s rule=%s by=%s',line_id,after['version'],job['id'],restated,authority)
         result={**el.public_brief(after,day=day),'restated':restated,'money_rules':money,
-                'next_step':self.told(msg('lines.revised_next' if restated else 'lines.revised_quiet_next'),untold)}
+                'next_step':self.told(msg('lines.revised_quiet_next' if not restated else
+                                       'lines.revised_in_reply_next' if untold is None else 'lines.revised_next'),untold)}
         if scope=='today':
             next_step=msg('lines.today_rule_saved',date=day)
             if standing_change:next_step+=' '+result['next_step']
