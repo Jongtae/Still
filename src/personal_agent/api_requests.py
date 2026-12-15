@@ -792,8 +792,10 @@ def order_amount(candidates, method, host, path, body, query=''):
     """
     from .owner_roots import action_amount, checkable_amount
     candidates = [slot for slot in candidates or () if isinstance(slot, dict)]
+    # #1923: ``host`` may be ``(destination, set host)``: a map on a bare set host covers every port of it.
+    hosts = set(host) if isinstance(host, (tuple, list, set, frozenset)) else {host}
     maps = [order for slot in candidates for order in slot.get('order_fields') or ()
-            if order.get('method') == method and order.get('host') == host and order.get('path') == path]
+            if order.get('method') == method and order.get('host') in hosts and order.get('path') == path]
     if maps and (len(maps) != 1 or len(candidates) != 1):
         return None
     # #1849: the body is read once, strictly, on both branches (``_order_body``): a repeated key, a key repeated after

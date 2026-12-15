@@ -298,7 +298,7 @@ class CodeValues(BaseModel):
                 raise ValueError('The exchange must use an existing reviewed POST and this connection’s in-code fields.')
         seen = set()
         for index, order in enumerate(self.order_fields):
-            if order.host not in hosts:
+            if not api_requests.covers(hosts, order.host):
                 raise ValueError(f'order_fields[{index}]: 호스트 {order.host}가 이 묶음의 hosts에 없습니다.')
             if (order.method, order.host, order.path) in seen:
                 raise ValueError(f'order_fields[{index}]: 같은 요청에 가격·수량 위치를 두 번 둘 수 없습니다.')
