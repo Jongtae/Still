@@ -332,6 +332,12 @@ MODEL_SETTINGS = frozenset({("main_ai", "model"), ("judgment_ai", "model")})
 MODEL_ROUTE_SEP = " @ "
 
 
+def _grouped(value):
+    """A figure with thousands separators, its digits otherwise unchanged; other text as it is."""
+    match = re.fullmatch(r'(-?)(\d+)(\.\d+)?', str(value))
+    return f"{match[1]}{int(match[2]):,}{match[3] or ''}" if match else str(value)
+
+
 def direct_request_setting(category, setting, after):
     """Whether this change may apply on the owner's own request without a second confirmation (#619)."""
     return (category, setting) in DIRECT_REQUEST_SETTINGS or (category, setting, after) in DIRECT_REQUEST_SETTINGS or (category, setting, after) == ('skills', 'enabled', 'off')
@@ -1335,6 +1341,41 @@ class SettingsOrchestrator:
             body.update(work_id=row.get("work_id"), continuation=row["continuation"])
         return hashlib.sha256(json.dumps(body, sort_keys=True, ensure_ascii=False).encode()).hexdigest()
 
+    @staticmethod
+    def _api_exact(data, masked, in_code):
+        """Every authority detail of a code-run connection draft, shown whole under its plain summary (#1940)."""
+        lines = [msg('settings_orchestrator.api_exact_hosts', hosts=', '.join(data['hosts']))]
+        if masked:
+            lines.append(msg('settings_orchestrator.api_values_masked', labels=masked))
+        if in_code:
+            lines.append(msg('settings_orchestrator.api_values_in_code', labels=in_code))
+        if data['reads']:
+            lines.append(msg('settings_orchestrator.api_reads', reads=', '.join(data['reads'])))
+        for read in data.get('ledger_reads') or ():
+            # #1831: the owner reviews where a line's ledger takes its figures from.
+            lines.append(msg('settings_orchestrator.api_ledger_read', read=f"GET {read['host']}{read['path']}",
+                             params=', '.join(f'{key}={value}' for key, value in read['params'].items()) or '-',
+                             values=', '.join(f'{key} {path}' for key, path in read['values'].items())))
+        lookup = data.get('balance_lookup')
+        if lookup:
+            lines.append(msg('owner_roots.ledger_lookup_preview', url=f"https://{lookup['host']}{lookup['path']}",
+                             params=', '.join(f'{key}={value}' for key, value in lookup['params'].items()) or '-',
+                             headers=', '.join(f"{key} ({value['scheme']} {value['field']})"
+                                               for key, value in lookup['headers'].items()) or '-'))
+            if exchange := lookup.get('exchange'):
+                body = {**exchange['fixed'], **{item['key']: '{{' + item['field'] + '}}'
+                                                for item in exchange['fields']}}
+                lines.append(msg('owner_roots.ledger_exchange_preview', read=exchange['read'],
+                                 fields=', '.join(f'{key}={value}' for key, value in body.items()),
+                                 path=exchange['response_path'], header=exchange['header'],
+                                 scheme=exchange['scheme'] or '-'))
+        for order in data.get('order_fields') or ():
+            # #1832: the owner reviews where an order's price and quantity are read from.
+            lines.append(msg('settings_orchestrator.api_order_fields',
+                             request=f"{order['method']} {order['host']}{order['path']}",
+                             price=order['price'], quantity=order['quantity']))
+        return '\n'.join(lines)
+
     def propose(self, owner, channel, category, setting, value, reason=None, work_id=None, *, continue_work=False, _recovery_of=None, _observe_only=False, required_skill=None, _undo_of=None, _ledger_observation=None):
         """A digest-bound draft of one owner setting change; applies nothing (#814)."""
         if not isinstance(owner, str) or not owner or not isinstance(channel, str) or not channel:
@@ -1436,49 +1477,42 @@ class SettingsOrchestrator:
                 asked = [item for item in data['fields'] if item['name'] not in kept]
                 masked = [item for item in data['fields'] if item['use'] == 'header_or_body']
                 in_code = [item for item in data['fields'] if item['use'] == 'in_code']
-                lines = [msg('settings_orchestrator.api_code_title', name=data['name'], hosts=', '.join(data['hosts']))]
+                # #1940: the body says what changes in plain words; every exact detail (paths, parameters, value
+                # paths) is in the same message as ``exact_values``, folded where the surface can fold.
+                ledger_reads = data.get('ledger_reads') or ()
                 if ledger_before is not None:
-                    lines.append(msg('settings_orchestrator.api_ledger_update'))
-                if asked and not reads_only:
-                    lines.append(msg('settings_orchestrator.api_values_to_enter', labels=labels(asked)))
-                if kept:
-                    lines.append(msg('settings_orchestrator.api_values_kept',
-                                     labels=labels(item for item in data['fields'] if item['name'] in kept)))
-                if masked:
-                    lines.append(msg('settings_orchestrator.api_values_masked', labels=labels(masked)))
-                if in_code:
-                    lines.append(msg('settings_orchestrator.api_values_in_code', labels=labels(in_code)))
-                if data['reads']:
-                    lines.append(msg('settings_orchestrator.api_reads', reads=', '.join(data['reads'])))
-                for read in data.get('ledger_reads') or ():
-                    # #1831: the owner reviews where a line's ledger takes its figures from.
-                    lines.append(msg('settings_orchestrator.api_ledger_read', read=f"GET {read['host']}{read['path']}",
-                                     params=', '.join(f'{key}={value}' for key, value in read['params'].items()) or '-',
-                                     values=', '.join(f'{key} {path}' for key, path in read['values'].items())))
-                lookup = data.get('balance_lookup')
-                if lookup:
-                    lines.append(msg('owner_roots.ledger_lookup_preview', url=f"https://{lookup['host']}{lookup['path']}",
-                                     params=', '.join(f'{key}={value}' for key, value in lookup['params'].items()) or '-',
-                                     headers=', '.join(f"{key} ({value['scheme']} {value['field']})"
-                                                       for key, value in lookup['headers'].items()) or '-'))
-                    if exchange := lookup.get('exchange'):
-                        body = {**exchange['fixed'], **{item['key']: '{{' + item['field'] + '}}'
-                                                        for item in exchange['fields']}}
-                        lines.append(msg('owner_roots.ledger_exchange_preview', read=exchange['read'],
-                                         fields=', '.join(f'{key}={value}' for key, value in body.items()),
-                                         path=exchange['response_path'], header=exchange['header'],
-                                         scheme=exchange['scheme'] or '-'))
+                    lines = [msg('settings_orchestrator.api_ledger_update' if ledger_reads
+                                 else 'settings_orchestrator.api_lookup_update', name=data['name'])]
+                else:
+                    lines = [msg('settings_orchestrator.api_code_title', name=data['name'], hosts=', '.join(data['hosts']))]
+                    if asked and not reads_only:
+                        lines.append(msg('settings_orchestrator.api_values_to_enter', labels=labels(asked)))
+                    if kept:
+                        lines.append(msg('settings_orchestrator.api_values_kept',
+                                         labels=labels(item for item in data['fields'] if item['name'] in kept)))
+                    if masked:
+                        lines.append(msg('settings_orchestrator.api_values_masked', labels=labels(masked)))
+                    if in_code:
+                        lines.append(msg('settings_orchestrator.api_values_in_code', labels=labels(in_code)))
+                    if data['reads']:
+                        lines.append(msg('settings_orchestrator.api_reads_plain', count=len(data['reads'])))
                 if _ledger_observation is not None:
-                    figures = _ledger_observation['figures']
-                    lines.append(msg('owner_roots.ledger_sample_preview',
-                                     figures='\n'.join(f'{key}: {value}' for key, value in figures.items())))
-                for order in data.get('order_fields') or ():
-                    # #1832: the owner reviews where an order's price and quantity are read from.
-                    lines.append(msg('settings_orchestrator.api_order_fields',
-                                     request=f"{order['method']} {order['host']}{order['path']}",
-                                     price=order['price'], quantity=order['quantity']))
+                    lines.append(msg('owner_roots.ledger_sample_preview', figures=', '.join(
+                        f"{msg('line_ledger.figure_' + key)} {_grouped(value)}"
+                        for key, value in _ledger_observation['figures'].items())))
+                elif ledger_reads:
+                    names = dict.fromkeys(key for read in ledger_reads for key in read['values'])
+                    lines.append(msg('settings_orchestrator.api_ledger_figures',
+                                     figures=', '.join(msg('line_ledger.figure_' + key) for key in names)))
+                if ledger_before is not None:
+                    lines.append(msg('settings_orchestrator.api_ledger_hosts', hosts=', '.join(data['hosts'])))
+                if data.get('order_fields'):
+                    lines.append(msg('settings_orchestrator.api_order_plain'))
+                if ledger_reads and data['money']:
+                    lines.append(msg('settings_orchestrator.api_ledger_orders'))
                 lines.append(msg('settings_orchestrator.api_money' if data['money'] else 'settings_orchestrator.api_no_money'))
                 summary = '\n'.join(lines)
+                exact_values = self._api_exact(data, labels(masked), labels(in_code))
             else:
                 summary = msg('settings_orchestrator.api_short', name=data['name'])
                 summary += '\n' + msg('settings_orchestrator.api_money' if data['money'] else 'settings_orchestrator.api_no_money')
@@ -1597,6 +1631,13 @@ class SettingsOrchestrator:
                 "continues_work": bool(draft.get("continuation")),
                 "response": response + "\n" + msg('settings_orchestrator.confirmation_required')}
 
+    def _continuation_withheld(self, row):
+        """Whether the Work this draft belongs to was already settled as not going on after it."""
+        with self.store.db() as db:
+            receipts = db.execute("SELECT detail FROM tool_events WHERE job_id=? AND tool='settings_continuation' "
+                                  "AND status='withheld'", (row.get('work_id'),)).fetchall()
+        return any(row['id'] in json.loads(receipt['detail']).get('draft_ids', ()) for receipt in receipts)
+
     def _apply(self, row):
         """Run the service's own setter; ``applied``, or ``requested`` when it only queued the change."""
         category, setting, after = row["category"], row["setting"], row["after"]
@@ -1613,8 +1654,12 @@ class SettingsOrchestrator:
             from .api_input import reads_update, start
             if reads_update(self.service, row):
                 # Live 2026-10-14: only the set's reviewed reads changed; no keys are asked for again.
+                # #1940: say the Work goes on only when it can; a withheld receipt already settled that it does not.
                 self.__dict__.setdefault('_apply_text', {})[row['id']] = msg(
-                    'owner_roots.ledger_sample_saved' if row.get('ledger_observation') else 'settings_orchestrator.reads_added')
+                    'owner_roots.ledger_sample_saved' if row.get('ledger_observation')
+                    else 'settings_orchestrator.reads_saved' if not row.get('continuation')
+                    else 'settings_orchestrator.reads_saved_not_resumed' if self._continuation_withheld(row)
+                    else 'settings_orchestrator.reads_added')
                 return 'applied'
             self.__dict__.setdefault('_apply_text', {})[row['id']] = start(self.service, row)
             return 'awaiting-input'
@@ -2302,9 +2347,13 @@ class SettingsOrchestrator:
         for row in rows:
             # #511: catalog lines, so each surface shows them in its language.
             # #675: keep multiline catalog blocks intact so surfaces can translate the whole template.
-            line = (row['effect'] if '\n' in row['effect'] and not row.get('note') else
-                         msg('settings_orchestrator.draft_line_with_note', effect=row['effect'], note=row['note'])
-                         if row.get("note") else msg('settings_orchestrator.draft_line', effect=row['effect']))
+            note = str(row.get('note') or '').strip()
+            multiline = '\n' in row['effect']
+            line = (row['effect'] if multiline else
+                         msg('settings_orchestrator.draft_line_with_note', effect=row['effect'], note=note)
+                         if note else msg('settings_orchestrator.draft_line', effect=row['effect']))
+            if multiline and note:  # #1940: a note never trails a block of lines in parentheses
+                line += '\n' + note
             text += '\n' + (escape(line, quote=False) if folded else line)
             if row.get("reason"):
                 reason = "  " + msg('settings_orchestrator.draft_reason', reason=row['reason'])
