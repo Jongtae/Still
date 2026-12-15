@@ -698,8 +698,16 @@ class PaymentAuthority:
         code=self.caps_code(root,db)
         if code:return code,root.get('capabilities')
         names=root.get('capabilities')
-        delegations=(owner_roots.capped_delegations(db,now) if not names else
-                     [item for name in names for item in owner_roots.account_delegations(db,now,name)])
+
+        def whole(delegation):
+            covered=delegation.get('capabilities')
+            return covered is None or bool(names) and all(owner_roots.account_covers(delegation,name) for name in names)
+        # A web origin also covers its subdomains, so a cap on one of those refuses part of what ``root`` reaches.
+        # A cap on all of it is named first.
+        delegations=sorted((item for item in owner_roots.capped_delegations(db,now)
+                            if not names or any(owner_roots.account_covers(item,name) for name in names)
+                            or any(owner_roots.account_covers(root,name) for name in item.get('capabilities') or ())),
+                           key=lambda item:not whole(item))
         for delegation in delegations:
             code=self.loss_caps_code(delegation,db)
             if code:return code,delegation.get('capabilities')

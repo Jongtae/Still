@@ -161,3 +161,22 @@ def test_another_delegations_stopped_line_does_not_refuse_a_run_with_its_own_roo
     assert sent and told == 'payment_autonomy.run_allowed'
     observe(c, line, 850)  # a reached loss cap still does
     assert c.service.row_payment_standing(c.preps.get(row['id'])) == 'payment_autonomy.run_capped'
+
+
+def test_a_cap_on_a_subdomain_is_told_to_a_run_under_the_parent_origin(case):
+    """The parent origin's delegation also reaches the subdomain, where the gate refuses for the other one's cap."""
+    c = case
+    parent, child = 'https://example.test', 'https://pay.example.test'
+    line = open_line(c, 'Account')
+    delegate(c, None, capabilities=[parent])
+    delegate(c, line, capabilities=[child], day_loss_limit=100)  # no balance read: unmeasurable
+    switch(c, True)
+    row = line_row(c, line)
+    found = c.service.payment_authority.run_authority(row)
+    assert (found['key'], found['accounts']) == ('payment_autonomy.run_capped', [child])
+    told = c.service.row_payment_text(row, lang='en')
+    assert f'through {child} now' in told
+    with c.store.db() as db:
+        refusal = c.service.payment_authority.account_caps_refusal
+        run = run_of(c, row)
+        assert refusal(run, child, db) == 'loss_unknown' and refusal(run, parent, db) is None
