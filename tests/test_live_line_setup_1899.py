@@ -445,3 +445,50 @@ def test_owner_typed_read_captures_only_for_an_explicit_line(case, monkeypatch, 
     with case.store.db() as db:
         assert len(ledger._observations(db, line)) == int(read_line)
     assert len(case.service.settings_orchestrator.pending_for_work(job['id'])) == int(read_line)
+
+
+@pytest.mark.parametrize('valid_json', [True, False])
+def test_ledger_candidate_keeps_json_numbers_or_records_refusal(case, monkeypatch, valid_json):
+    from urllib.parse import urlencode
+
+    from personal_agent import code_run, preparations as prep
+    from personal_agent.api_requests import save_slot
+    from personal_agent.browser_jar import MemoryKey
+    from test_code_run import FakeProcess
+    from test_condition_checks_972 import HOST, WIRE
+    from test_line_ledger_1831 import Service
+
+    line = open_line(case, 'Account')
+    delegate(case, line, capabilities=['fixture'], day_loss_pct=2)
+    case.store.api_slot_key = MemoryKey()
+    # Both the short credential and the transient bearer are echoed by this response.
+    save_slot(case.store, 'fixture', [HOST], {'ACCOUNT': '01'}, encrypted=True, money=True,
+              code={'fields': [{'name': 'ACCOUNT', 'use': 'in_code'}]})
+    row = case.preps.create(kind=prep.KIND_PREPARE, goal='Read account', due_at=case.clock[0] + 120, timezone='UTC',
+                            channel='web', created_from=case.owner, state=prep.STATE_SCHEDULED, recurrence=None,
+                            accepted_by=prep.ACCEPTED_OWNER_REQUEST, line_id=line)
+    job = run_of(case, row)
+    remote = Service()
+    body = b'{"total":10123,"account":"01","echo":"Bearer transient-fixture-token"}'
+    monkeypatch.setattr('personal_agent.api_requests.pinned_http_request',
+                        lambda *a: (200, {}, body if valid_json else body[:-1]))
+    monkeypatch.setattr('personal_agent.local_tools._bounded_system_resolver', remote.resolve)
+    case.service.use_decision_engine(FixtureDecisionEngine(structured=lambda *_: StructuredDecision(
+        OUTCOME_DECIDED, {'total_value': '$.total'}, fixture_confidence())))
+    params = {'acct': '01', **{f'fixed{i}': 'enabled' for i in range(10)}}
+    request = {'method': 'GET', 'host': HOST, 'path': '/balance', 'query': urlencode(params),
+               'headers': [['Authorization', 'Bearer transient-fixture-token']]}
+    runner = code_run.CodeRunner(case.store, job['id'], approvals=case.service.browser_approvals_for(job),
+                                 popen=lambda *a, **k: FakeProcess(requests=[request]), **WIRE)
+    result = runner.run({'code': 'print(1)', 'secrets': ['fixture']})
+    if not valid_json:
+        assert code_run.evidence(result)['ledger_capture_refusals'] == ['ledger_candidate_response_json']
+        return
+    assert 'ledger_capture_refusals' not in result
+    ledger = case.service.preparations_service.ledger_service
+    with case.store.db() as db:
+        [observation] = ledger._observations(db, line)
+    assert '"total": 10123' in observation['excerpt']
+    assert '"account": "[redacted]"' in observation['excerpt']
+    assert 'transient-fixture-token' not in observation['excerpt']
+    assert len(case.service.settings_orchestrator.pending_for_work(job['id'])) == 1

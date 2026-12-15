@@ -875,7 +875,7 @@ class CodeRunner:
         self._settle(outcome, result)
         self._reconcile_status(result)
         self._ledger_observe(result)
-        self._capture_ledger_candidates()
+        self._capture_ledger_candidates(result)
         return result
 
     def _download(self, artifact):
@@ -1314,30 +1314,45 @@ class CodeRunner:
             return
         self._ledger_candidates[key] = (under, slot, message)
 
-    def _capture_ledger_candidates(self):
+    def _capture_ledger_candidates(self, result):
         """Capture only Still's own response to a sent GET through the same connection."""
         from .api_requests import ApiRequests
         needed = getattr(self.approvals, 'ledger_capture_needed', None)
         observed = getattr(self.approvals, 'ledger_captured', None)
-        if self.scratch_secrets is None or not callable(needed) or not callable(observed):
+        if not self._ledger_candidates or not callable(needed) or not callable(observed):
             return
+        from .api_requests import ApiError
         line = self._candidate_line
         captured = False
+        refusals = []
         for under, slot, message in self._ledger_candidates.values():
             try:
+                if self.scratch_secrets is None:
+                    refusals.append('ledger_candidate_state_unknown')
+                    continue
                 if (self._ledger_line is None and self._explicit_ledger_line() != line
                         or not needed(line, slot['name'])):
+                    refusals.append('ledger_candidate_ineligible')
                     continue
                 copy = self._own_copy(message, under)
                 if copy is None:
+                    refusals.append('ledger_candidate_incomplete_request')
                     continue
                 api = ApiRequests(self.store, self.work_id)
                 sample = api.code_ledger_candidate(slot, *copy, host=under, extra_values=self.scratch_secrets)
-                if sample is not None:
-                    if self._ledger_line is not None or self._explicit_ledger_line() == line:
-                        captured = bool(observed(line, sample)) or captured
+                if self._ledger_line is None and self._explicit_ledger_line() != line:
+                    refusals.append('ledger_candidate_ineligible')
+                elif observed(line, sample):
+                    captured = True
+                else:
+                    refusals.append('ledger_candidate_observation_refused')
+            except ApiError as exc:
+                refusals.append(exc.code)
             except Exception as exc:
+                refusals.append('ledger_candidate_unavailable')
                 LOG.warning('ledger candidate capture unavailable kind=%s', type(exc).__name__)
+        if refusals:
+            result['ledger_capture_refusals'] = refusals
         if captured:
             propose = getattr(self.approvals, 'offer_ledger_setup', None)
             if callable(propose):
@@ -1966,7 +1981,7 @@ def evidence(result):
     """
     kept = {key: result.get(key) for key in ('exit_status', 'timed_out', 'packages', 'hosts', 'secrets', 'sandbox', 'code_digest',
                                              'failed_phase', 'effects', 'effect_digests', 'effect', 'download_artifact', 'check_proof',
-                                             'workspace')
+                                             'workspace', 'ledger_capture_refusals')
             if key in result}
     if result.get('approval_requested'):
         kept['refused_because'] = 'owner-approval-requested'

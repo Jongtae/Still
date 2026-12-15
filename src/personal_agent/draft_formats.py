@@ -89,7 +89,7 @@ class SecretField(BaseModel):
 
 #: #1831: the figures a ledger read may name; ``executions`` counts the records its path reaches.
 LEDGER_VALUES = ('total_value', 'cash', 'realised_pnl', 'open_pnl', 'executions', 'net_external_flow')
-MAX_LEDGER_READS, MAX_LEDGER_PARAMS = 4, 8
+MAX_LEDGER_READS, MAX_LEDGER_PARAMS = 4, 24
 LEDGER_PATH = r'^/[^\s?#]{0,300}$'
 LEDGER_PARAM = r'^[A-Za-z0-9_.-]{1,64}$'
 

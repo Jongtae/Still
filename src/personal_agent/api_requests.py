@@ -48,7 +48,7 @@ import urllib.request
 from datetime import datetime, timezone
 from collections import OrderedDict
 from decimal import Decimal, InvalidOperation, ROUND_FLOOR
-from urllib.parse import parse_qsl, unquote_plus, urlencode, urlsplit, urlunsplit
+from urllib.parse import parse_qsl, unquote, unquote_plus, urlencode, urlsplit, urlunsplit
 
 #: Owner config row: ``{name: slot}`` (never the secret).
 SLOTS_KEY = 'api_slots'
@@ -1180,6 +1180,28 @@ def scrub(value, secret):
     return value
 
 
+
+def scrub_ledger_sample(data, secrets):
+    """Redact decoded members, leaving JSON syntax and unrelated numeric figures intact."""
+    private = set(secrets)
+    pattern = re.compile('|'.join(re.escape(secret) for secret in sorted(private, key=lambda s: (-len(s), s)))) if private else None
+
+    def clean(value):
+        if isinstance(value, str):
+            return pattern.sub('[redacted]', value) if pattern else value
+        if isinstance(value, list):
+            return [clean(item) for item in value]
+        if isinstance(value, dict):
+            cleaned = {clean(key): clean(item) for key, item in value.items()}
+            if len(cleaned) != len(value):
+                raise ValueError('Redacted JSON members collide.')
+            return cleaned
+        if value is not None and json.dumps(value) in private:
+            return '[redacted]'
+        return value
+
+    return clean(data)
+
 def _transient(exc):
     return isinstance(exc, (TimeoutError, ConnectionError, urllib.error.URLError)) or \
         (isinstance(exc, OSError) and not isinstance(exc, FileNotFoundError))
@@ -1956,42 +1978,52 @@ class ApiRequests:
         """Host-owned balance candidate, with the exact query pinned for owner review."""
         from .api_credentials import ApiCredentials, fingerprint
         from .browser_session import action_input_safe
-        from .draft_formats import LedgerRead, validate
+        from .draft_formats import FormatError, LedgerRead, MAX_LEDGER_PARAMS, validate
+        def refuse(code):
+            raise ApiError('The host could not capture this balance read.', code)
+
         parts = urlsplit(url)
-        if parts.netloc != host or parts.fragment or not action_input_safe(self.store, parts.path):
-            return None
+        if parts.netloc != host or parts.fragment or not action_input_safe(self.store, unquote(parts.path)):
+            refuse('ledger_candidate_destination')
         self._require_current_slot(slot)
         values, _finish = ApiCredentials(self.store).resolve(slot['name'], slot)
         private = tuple(values.values()) + tuple(extra_values)
-        if any(secret and secret in parts.path for secret in private):
-            return None
+        if any(secret and secret in unquote(parts.path) for secret in private):
+            refuse('ledger_candidate_protected_path')
         aliases = {values[item['name']]: '{{' + env_name(slot['name'], item['name']) + '}}'
                    for item in slot['fields'] if item['use'] == 'in_code'}
         params = {}
-        own_headers = {'{{' + env_name(slot['name'], name) + '}}' for name in values}
-        has_credential = any(marker in value for _header, value in headers for marker in own_headers)
-        for key, value in parse_qsl(parts.query, keep_blank_values=True, max_num_fields=20):
-            if key in params or not action_input_safe(self.store, key):
-                return None
+        own_headers = {'{{' + env_name(slot['name'], item['name']) + '}}'
+                       for item in slot['fields'] if item['use'] == 'header_or_body'}
+        has_credential = any(value in aliases or value.split(' ', 1)[-1] in own_headers | aliases.keys()
+                             for _header, value in headers)
+        try:
+            pairs = parse_qsl(parts.query, keep_blank_values=True, max_num_fields=MAX_LEDGER_PARAMS)
+        except ValueError:
+            refuse('ledger_candidate_query_limit')
+        for key, value in pairs:
+            if key in params or key in private or not action_input_safe(self.store, key):
+                refuse('ledger_candidate_query_fields')
             if value in aliases:
                 has_credential = True
                 params[key] = aliases[value]
             elif not action_input_safe(self.store, {key: value}) or any(secret and secret in value for secret in private):
-                return None
+                refuse('ledger_candidate_protected_query')
             else:
                 params[key] = value
         if not has_credential:
-            return None
+            refuse('ledger_candidate_credentials')
         # Validate the endpoint and parameters before the host sends a copy.
         endpoint = {'host': host, 'path': parts.path or '/', 'params': params}
-        validate(LedgerRead, {**endpoint, 'values': {'total_value': '$.value'}})
+        try:
+            validate(LedgerRead, {**endpoint, 'values': {'total_value': '$.value'}})
+        except FormatError:
+            refuse('ledger_candidate_endpoint_format')
         read = self.code_own_read(slot, url, headers, host=host, required_query=params,
                                   extra_values=private, redact_short=True)
-        if read is None:
-            return None
         data, provenance, _text = read
         if not isinstance(data, (dict, list)):
-            return None
+            refuse('ledger_candidate_response_shape')
         self._require_current_slot(slot)
         return {'slot': slot['name'], 'connection': fingerprint(slot['name'], slot), 'endpoint': endpoint, 'data': data,
                 'content_digest': provenance['content_digest']}
@@ -2010,28 +2042,33 @@ class ApiRequests:
         them; only this set's masked values are filled, and a header that carries another set's placeholder or
         value refuses the copy.  A status read (#1446) is unchanged.
         """
+        def refuse(code):
+            if redact_short:
+                raise ApiError('The host could not capture this balance read.', code)
+            return None
+
         from . import intranet
         from .api_credentials import ApiCredentials
         if slot.get('kind') != CODE_KIND or host not in slot['hosts']:
-            return None
+            return refuse('ledger_candidate_destination')
         parts = urlsplit(url)
         try:
             port = parts.port
         except ValueError:
-            return None
+            return refuse('ledger_candidate_destination')
         name = (parts.hostname or '').lower()
         named = f'{name}:{port}' if port else name
         if parts.scheme != 'https' or parts.username or parts.password or host not in (named, name):
-            return None
+            return refuse('ledger_candidate_destination')
         refuse_in_work_mode(self.store, url)
         fills, values = [], {}
         for each in (slot, *(other for other in covering if other.get('name') != slot['name'])):
             if each.get('kind') != CODE_KIND or not ({named, name} & set(each.get('hosts') or ())):
-                return None
+                return refuse('ledger_candidate_destination')
             try:
                 found, _finish = ApiCredentials(self.store).resolve(each['name'], each)
             except Exception:
-                return None
+                return refuse('ledger_candidate_credentials')
             values.update({f"{each['name']}:{key}": value for key, value in found.items()})
             fills.extend(('{{' + env_name(each['name'], item['name']) + '}}', found[item['name']])
                          for item in each['fields'] if item['use'] != 'in_code')
@@ -2044,11 +2081,11 @@ class ApiRequests:
                 if wanted in own:
                     wanted = own[wanted]
                 elif '{{' in wanted:
-                    return None
+                    return refuse('ledger_candidate_query_fields')
                 expected.append((key, wanted))
             # Exactly the pinned parameters, each once: an unpinned one could name another account.
             if sorted(parse_qsl(parts.query, keep_blank_values=True)) != sorted(expected):
-                return None
+                return refuse('ledger_candidate_query_changed')
             url = urlunsplit(('https', parts.netloc, parts.path or '/', urlencode(expected), ''))
             parts = urlsplit(url)
             placeholders = {'{{' + env_name(slot['name'], item['name']) + '}}' for item in slot['fields']}
@@ -2069,7 +2106,7 @@ class ApiRequests:
                     rest = rest.replace(own, '')
                 if PLACEHOLDER.search(value) or any(other in rest for other in others):
                     # #1843: a header that names another set's value would measure another account.
-                    return None
+                    return refuse('ledger_candidate_header_authority')
             filled[header] = value
         checked = intranet_addresses(self.store, url, self.resolver)
         if checked is None:
@@ -2079,35 +2116,51 @@ class ApiRequests:
                 if not checked or not all(intranet.address_admitted(ipaddress.ip_address(address))
                                           and not intranet.private_use(ipaddress.ip_address(address))
                                           for address in checked):
-                    return None
+                    return refuse('ledger_candidate_address')
             except (OSError, ValueError, TimeoutError, IndexError, TypeError):
-                return None
+                return refuse('ledger_candidate_address')
+        if required_query is not None:
+            self._require_current_slot(slot)
         self._pins[url] = checked
         try:
             status, response_headers, raw = self.transport('GET', url, filled, None, TIMEOUT)
         except Exception:
-            return None
-        if status != 200 or len(raw) > MAX_RESPONSE_BYTES:
-            return None
+            return refuse('ledger_candidate_transport')
+        if status != 200:
+            return refuse('ledger_candidate_response_status')
+        if len(raw) > MAX_RESPONSE_BYTES:
+            return refuse('ledger_candidate_response_size')
         try:
+            header_values = ()
+            if redact_short:
+                # A token used by the run can be echoed by the destination even when it was never saved.
+                from .browser_session import action_input_safe
+                header_values = tuple(value.split(' ', 1)[-1] if name.lower() == 'authorization' else value
+                                      for name, value in filled.items()
+                                      if name.lower() == 'authorization'
+                                      or not action_input_safe(self.store, {name: value}))
             private = [value for value in (*encrypted_secret_values(self.store, fresh=True), *values.values(), *extra_values)
+                       + header_values
                        if isinstance(value, str) and len(value) >= (1 if redact_short else _min_redacted_chars())]
         except Exception:
-            return None
+            return refuse('ledger_candidate_redaction')
         text = raw.decode('utf-8', 'replace')
-        for value in private:
-            text = text.replace(value, '[redacted]')
         try:
             data = json.loads(text) if text.strip() else None
-        except ValueError:
-            return None
-        for value in private:
-            data = scrub(data, value)
+            if redact_short:
+                data = scrub_ledger_sample(data, private)
+                text = json.dumps(data, ensure_ascii=False)
+            else:
+                for value in private:
+                    data = scrub(data, value)
+                    text = text.replace(value, '[redacted]')
+        except (ValueError, RecursionError):
+            return refuse('ledger_candidate_response_json')
         retrieved = datetime.fromtimestamp(self.clock(), timezone.utc)
         record = provenance(data, status=status, headers=response_headers, retrieved_at=retrieved,
                             max_age_seconds=slot['max_age_seconds'], live=True)
         record.update({'source': {'slot': slot['name'], 'host': host, 'path': parts.path or '/', 'method': 'GET',
-                                  **({'query': parts.query[:200]} if parts.query else {})},
+                                  **({'query': parts.query[:200]} if parts.query and required_query is None else {})},
                        'status': status, 'effect': 'read'})
         return data, record, text
 
