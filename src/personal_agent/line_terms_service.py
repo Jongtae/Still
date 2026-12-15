@@ -199,7 +199,8 @@ class TermsService:
         Returns the fingerprints of open offers it did not carry (cut off, or a reply that was not
         sent), which ``offer_by_notice`` then sends as the confirmation notice instead.
         """
-        offers = db.execute("SELECT id,detail FROM tool_events WHERE job_id=? AND tool=? AND status=?",
+        # A queued offer was never published: its Work ended without a reply that could carry it.
+        offers = db.execute("SELECT id,status,detail FROM tool_events WHERE job_id=? AND tool=? AND status IN ('queued',?)",
                             (work_id, REPLY_OFFER_EVENT, OFFER_PUBLISHED)).fetchall()
         missing = []
         for offer in offers:
@@ -207,7 +208,7 @@ class TermsService:
             shown = self.reply_text(detail, db=db)
             if shown is None:
                 continue
-            if sent_text and shown in sent_text:
+            if offer['status'] == OFFER_PUBLISHED and sent_text and shown in sent_text:
                 db.execute("UPDATE tool_events SET status=?,created=? WHERE id=?",
                            (OFFER_DELIVERED, delivered_at, offer['id']))
             else:

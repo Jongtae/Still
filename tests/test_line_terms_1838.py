@@ -259,6 +259,22 @@ class ConfirmationTests(_TermsCase):
         self.tap(data, notice['message_id'])
         self.assertEqual(self.status(line)['running']['confirmed_by'], lt.BY_BUTTON)
 
+    def test_terms_drafted_by_a_work_that_then_failed_are_offered_by_their_confirmation_notice(self):
+        brief, _work = self.open_line()
+        line = brief['line_id']
+
+        def fail(body):
+            raise RuntimeError('model stopped')
+
+        self.script = [{'content': None, 'tool_calls': [call('draft', 'entrusted_line', action='draft_terms',
+                                                             line=line, **TERMS)]}, fail, fail, fail]
+        self.receive('운용 조건을 만들어 줘')
+        work = self.drafted_in(line, 1)
+        self.assertIn(self.store.job(work)['status'], ('failed', 'interrupted'))
+        self.deliver_all()
+        notice = self.store.notification_of(work, f'{el.NOTICE_TERMS}{line}:1')
+        self.assertEqual(notice['state'], 'sent')
+
     def test_a_reaction_on_another_reply_confirms_nothing(self):
         brief, _work = self.open_line()
         line = brief['line_id']
