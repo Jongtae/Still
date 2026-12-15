@@ -342,6 +342,16 @@ def _host(value):
     return host
 
 
+def _destination(request):
+    """A runner request's ``host[:port]``: the runner may omit a non-default port from ``host``."""
+    destination = _host(request.get('host'))
+    port = request.get('port')
+    if destination == _hostname(destination) and isinstance(port, int) and not isinstance(port, bool) \
+            and port != 443:
+        destination = f'{destination}:{port}'
+    return destination
+
+
 def _ip_literal(host):
     try:
         ipaddress.ip_address(host)
@@ -1446,11 +1456,12 @@ class CodeRunner:
     def _note_ledger_read(self, message):
         """#1831: keep a line run's GET that matches a named set's owner-reviewed ledger read (the last one per read)."""
         from .line_ledger import matching_reads
-        destination = _host(message.get('host'))
+        destination = _destination(message)
         path = str(message.get('path') or '/')
         for under in dict.fromkeys((destination, _hostname(destination))):
             for name, slot in self._owners.get(under, ()):
-                for read in matching_reads(slot, under, path):
+                # #1922: a reviewed read names the exact destination (port included) the GET went to.
+                for read in matching_reads(slot, destination, path):
                     self._ledger_requests[(name, slot['ledger_reads'].index(read))] = (under, read, message)
 
     def _note_balance_candidate(self, message):
@@ -1525,10 +1536,7 @@ class CodeRunner:
 
         None when the runner may have cut the request's headers, or it did not go to that set host.
         """
-        destination = _host(request.get('host'))
-        port = request.get('port')
-        if destination == _hostname(destination) and isinstance(port, int) and port != 443:
-            destination = f'{destination}:{port}'
+        destination = _destination(request)
         pairs = request.get('headers') if isinstance(request.get('headers'), list) else []
         headers = [(pair[0], pair[1]) for pair in pairs if isinstance(pair, list) and len(pair) == 2
                    and isinstance(pair[0], str) and isinstance(pair[1], str)
@@ -1567,7 +1575,7 @@ class CodeRunner:
                 observed = None
                 if copy is not None and name in self._named:
                     observed = ApiRequests(self.store, self.work_id).code_own_read(
-                        slot, copy[0], copy[1], host=under, extra_values=tuple(scratch),
+                        slot, copy[0], copy[1], host=read['host'], extra_values=tuple(scratch),
                         covering=list(owners.values()), required_query=read['params'])
                 if observed is None:
                     unrecorded += 1
@@ -1755,7 +1763,9 @@ class CodeRunner:
         if host not in policy:
             return _refuse_request('code_run_host_not_allowed',
                                    f'host not allowed in this run; allowed: {", ".join(sorted(policy)) or "none"}')
-        if method in READ_METHODS or f"{method} {host}{message.get('path') or '/'}" in policy[host]:
+        # #1922: a reviewed read under a bare set host may name the port the request went to.
+        path = message.get('path') or '/'
+        if method in READ_METHODS or {f"{method} {host}{path}", f"{method} {_destination(message)}{path}"} & set(policy[host]):
             return True, ''
         if check:
             return _refuse_request('code_run_check_read_only', CHECK_TEXT)

@@ -232,6 +232,16 @@ class ApiError(ValueError):
 
 # -- slots ----------------------------------------------------------------------------
 
+def covers(hosts, host):
+    """Whether a code-run set listing ``hosts`` covers ``host`` (``name[:port]``) (#1922).
+
+    A bare host covers every port of that host, as sandbox-runtime's allowedDomains and
+    ``CodeRunner._decide`` already let the run reach it; a host listed with a port covers only that port.
+    """
+    host = str(host or '').lower()
+    return host in hosts or re.sub(r':\d{1,5}$', '', host) in hosts
+
+
 def _normal_hosts(hosts):
     out = []
     for host in hosts if isinstance(hosts, (list, tuple)) else ():
@@ -1459,7 +1469,8 @@ class ApiRequests:
         except ValueError:
             raise ApiError('주소의 포트를 확인하세요.', 'api_host_not_allowed') from None
         named = f'{host}:{port}' if port else host
-        if named not in slot['hosts']:
+        # #1922: a code-run set's bare host covers every port, as the sandbox lets the run reach it.
+        if not (covers(slot['hosts'], named) if slot.get('kind') == CODE_KIND else named in slot['hosts']):
             raise ApiError(f"슬롯 '{slot['name']}'은 {', '.join(slot['hosts'])}에만 보낼 수 있어 보내지 않았습니다.",
                            'api_host_not_allowed')
         # CONN-API: a connection's token reaches only its own provider API on a shared host.
@@ -2139,8 +2150,18 @@ class ApiRequests:
             raise ApiError('The host could not capture this balance read.', code)
 
         parts = urlsplit(url)
-        if parts.netloc != host or parts.fragment or not action_input_safe(self.store, unquote(parts.path)):
+        try:
+            port = parts.port
+        except ValueError:
             refuse('ledger_candidate_destination')
+        name = (parts.hostname or '').lower()
+        # #1922: the endpoint keeps the exact port the run used (a bare set host covers every port, as in the
+        # sandbox), so the owner reviews, and Still later sends to, the real destination.
+        destination = f'{name}:{port}' if port and port != 443 else name
+        if (host not in (destination, name) or parts.fragment
+                or not action_input_safe(self.store, unquote(parts.path))):
+            refuse('ledger_candidate_destination')
+        host = destination
         self._require_current_slot(slot)
         values, _finish = ApiCredentials(self.store).resolve(slot['name'], slot)
         private = tuple(values.values()) + tuple(extra_values)
@@ -2231,7 +2252,7 @@ class ApiRequests:
             return None
 
         from .api_credentials import ApiCredentials
-        if slot.get('kind') != CODE_KIND or host not in slot['hosts']:
+        if slot.get('kind') != CODE_KIND or not covers(slot['hosts'], host):
             return refuse('ledger_candidate_destination')
         parts = urlsplit(url)
         try:
