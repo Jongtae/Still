@@ -26,6 +26,7 @@ MIGRATED_MODULES = {
     'effect_ledger.py': set(),
     'turn_prompt.py': set(),
     'loop_helpers.py': set(),
+    'work_budget.py': set(),
     'tool_definitions.py': {
         '[가림: ',  # Stored redaction marker; not a UI sentence.
         '자]',  # Stored redaction marker; not a UI sentence.
