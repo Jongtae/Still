@@ -777,7 +777,7 @@ ENTRUSTED_LINE_ARGUMENTS={
  'horizon':'Required for draft_terms: the end date, YYYY-MM-DD.',
  'review_every_days':('Draft review cadence, as a string: 1-12 days or whole weeks up to 84 days. '
                        'If omitted, Still uses the confirmed cadence or extracts a clear owner instruction.'),
- 'constraints':'For draft_terms, optional: constraints the owner named (at most 1000 characters).',
+ 'constraints':'For draft_terms, optional: lasting constraints the owner named, kept short (at most 1000 characters). A change for one day is rule_scope=today, not terms.',
  'entrust':'Use yes on draft_terms when the owner’s typed message entrusts this line now. Still judges those words.',
  'method_rule':('For draft_terms, propose one replacement standing method rule. Send drop_rule (the number of '
                 'the existing method rule) and expected_version from read. It only changes with owner confirmation.'),

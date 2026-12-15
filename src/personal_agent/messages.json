@@ -1884,10 +1884,10 @@
   "zh": "已取消这条回复中安排的日程。"
  },
  "notice.reply_terms_confirmed": {
-  "ko": "조건 {version}판으로 확정했어요. 지금부터 이 조건으로 운용하고, {days}일마다 정기 보고에서 점검해요.",
-  "en": "Confirmed terms version {version}. I run the line on them from now on and review them every {days} days in the periodic account.",
-  "ja": "条件の第{version}版で確定しました。今からこの条件で運用し、{days}日ごとの定期報告で点検します。",
-  "zh": "已确认条款第 {version} 版。从现在起按这些条款运作，每 {days} 天在定期汇报中回顾。"
+  "ko": "그 조건으로 확정했어요. 지금부터 적용하고, {days}일마다 점검해서 알려드릴게요.",
+  "en": "Confirmed. These terms apply from now on, and I review them with you every {days} days.",
+  "ja": "その条件で確定しました。今から適用し、{days}日ごとに点検してお知らせします。",
+  "zh": "已按这些条款确认。从现在起适用，每 {days} 天回顾并告知您。"
  },
  "notice.reply_terms_left": {
   "ko": "조건은 확정하지 않고 그대로 둘게요. 지금까지 적용되던 조건이 계속 적용돼요. 바꾸고 싶은 곳을 말해 주시면 고쳐서 다시 설명드릴게요.",
@@ -14369,28 +14369,70 @@
   "zh": "确认这些条款"
  },
  "lines.terms_drafted_next": {
-  "ko": "조건 {version}판을 초안으로 저장했어요. 소유자가 바로 이 판을 확정하기 전에는 적용되지 않아요. 확정을 묻기 전에 답에서, 담당자가 고객에게 제안하듯 설명하세요: 왜 이 조건인지(소유자가 말한 것이나 바뀐 것, 이전 판과 다른 점), 어떻게 운용하는지, 무엇을 기대할 수 있는지(과거 자료로 본 범위와 소유자 돈으로 본 나쁜 경우, 약속이 아님), 위험·비용·하지 않는 것, 소유자가 말하지 않아 당신이 채운 값과 그 이유, 그리고 소유자가 무엇을 정하면 되는지까지요. 항목 목록을 서명받듯 내밀지 마세요. Still이 답 끝에 확정할 조건을 그대로 붙이고, 소유자는 그 답에 말이나 반응으로 답해요.",
-  "en": "Terms version {version} was saved as a draft. It does not apply until the owner confirms this exact version. Before asking, explain it in your reply the way a manager proposes to a client: why these terms (what the owner said or what changed, and how it differs from the running version), how it will be run, what to expect (the range past data showed and a bad case in the owner's own money, not a promise), the risks, costs and what it will not do, each value you filled in that the owner did not state and why, and what the owner is deciding. Never hand over a list of fields to sign. Still closes your reply with the exact terms, and the owner answers that reply in words or with a reaction.",
-  "ja": "条件の第{version}版を下書きとして保存しました。オーナーがこの版そのものを確定するまで適用されません。確定を尋ねる前に、担当者が顧客に提案するように返信で説明してください: なぜこの条件か（オーナーが言ったことや変わったこと、前の版との違い）、どう運用するか、何が期待できるか（過去データで見た範囲とオーナーのお金で見た悪いケース、約束ではない）、リスク・費用・しないこと、オーナーが言わずにあなたが埋めた値とその理由、そしてオーナーが何を決めればよいか。項目の一覧を署名させるように差し出さないでください。Still が返信の最後に確定する条件をそのまま付け、オーナーはその返信に言葉かリアクションで答えます。",
-  "zh": "条款第 {version} 版已保存为草稿。在所有者确认这一版之前不会生效。在询问之前，请像经理向客户提案那样在回复中说明：为什么是这些条款（所有者说过的话或发生的变化，以及与当前版本的不同）、将如何运作、可以期待什么（过去数据显示的范围，以及按所有者自己的钱计算的坏情况，并非承诺）、风险、费用和不会做的事、所有者没有说而由你补上的值及其理由，以及所有者需要决定什么。不要把字段列表递过去让人签字。Still 会在你的回复末尾附上确切的条款，所有者用文字或反应回复那条回复。"
+  "ko": "조건 {version}판을 초안으로 저장했어요. 소유자가 바로 이 판을 확정하기 전에는 적용되지 않아요. 확정을 묻기 전에 답에서, 담당자가 고객에게 제안하듯 설명하세요: 왜 이 조건인지(소유자가 말한 것이나 바뀐 것, 이전 판과 다른 점), 어떻게 운용하는지, 무엇을 기대할 수 있는지(과거 자료로 본 범위와 소유자 돈으로 본 나쁜 경우, 약속이 아님), 위험·비용·하지 않는 것, 소유자가 말하지 않아 당신이 채운 값과 그 이유, 그리고 소유자가 무엇을 정하면 되는지까지요. 바뀌지 않은 것은 다시 설명하지 마세요. 항목 목록을 서명받듯 내밀지 마세요. Still이 답 끝에 확정할 조건을 붙이고 어떻게 답하면 되는지도 알려 주니, 같은 내용을 되풀이하거나 보낼 문장을 불러 주지 마세요. 판 번호는 내부 번호라 소유자에게 말하지 마세요.",
+  "en": "Terms version {version} was saved as a draft. It does not apply until the owner confirms this exact version. Before asking, explain it in your reply the way a manager proposes to a client: why these terms (what the owner said or what changed, and how it differs from the running version), how it will be run, what to expect (the range past data showed and a bad case in the owner's own money, not a promise), the risks, costs and what it will not do, each value you filled in that the owner did not state and why, and what the owner is deciding. Do not explain again what did not change. Never hand over a list of fields to sign. Still closes your reply with the exact terms and how to answer, so do not repeat them or dictate a sentence to send back. The version number is internal; never tell it to the owner.",
+  "ja": "条件の第{version}版を下書きとして保存しました。オーナーがこの版そのものを確定するまで適用されません。確定を尋ねる前に、担当者が顧客に提案するように返信で説明してください: なぜこの条件か（オーナーが言ったことや変わったこと、前の版との違い）、どう運用するか、何が期待できるか（過去データで見た範囲とオーナーのお金で見た悪いケース、約束ではない）、リスク・費用・しないこと、オーナーが言わずにあなたが埋めた値とその理由、そしてオーナーが何を決めればよいか。変わらないことは改めて説明しないでください。項目の一覧を署名させるように差し出さないでください。Still が返信の最後に確定する条件と答え方を付けるので、同じ内容を繰り返したり、送る文を指定したりしないでください。版の番号は内部のものなので、オーナーには言わないでください。",
+  "zh": "条款第 {version} 版已保存为草稿。在所有者确认这一版之前不会生效。在询问之前，请像经理向客户提案那样在回复中说明：为什么是这些条款（所有者说过的话或发生的变化，以及与当前版本的不同）、将如何运作、可以期待什么（过去数据显示的范围，以及按所有者自己的钱计算的坏情况，并非承诺）、风险、费用和不会做的事、所有者没有说而由你补上的值及其理由，以及所有者需要决定什么。没有变化的内容不要再说明。不要把字段列表递过去让人签字。Still 会在你的回复末尾附上确切的条款和回复方式，因此不要重复，也不要指定让所有者发送的句子。版本号是内部编号，不要告诉所有者。"
+ },
+ "lines.terms_item_target": {
+  "ko": "• 목표: {value}",
+  "en": "• Target: {value}",
+  "ja": "• 目標: {value}",
+  "zh": "• 目标：{value}"
+ },
+ "lines.terms_item_largest_loss": {
+  "ko": "• 감수할 최대 손실: {value}",
+  "en": "• Largest accepted loss: {value}",
+  "ja": "• 許容できる最大損失: {value}",
+  "zh": "• 可接受的最大损失：{value}"
+ },
+ "lines.terms_item_horizon": {
+  "ko": "• 기한: {value}",
+  "en": "• Until: {value}",
+  "ja": "• 期限: {value}",
+  "zh": "• 期限：{value}"
+ },
+ "lines.terms_item_review_every_days": {
+  "ko": "• 점검: {value}일마다",
+  "en": "• Review: every {value} days",
+  "ja": "• 点検: {value}日ごと",
+  "zh": "• 回顾：每 {value} 天"
+ },
+ "lines.terms_item_constraints": {
+  "ko": "• 지킬 조건: {value}",
+  "en": "• Constraints: {value}",
+  "ja": "• 守る条件: {value}",
+  "zh": "• 约束：{value}"
+ },
+ "lines.terms_item_defaults": {
+  "ko": "• 말씀이 없어 제가 정한 것: {value}",
+  "en": "• What I filled in: {value}",
+  "ja": "• お話がなく私が決めたこと: {value}",
+  "zh": "• 您未说明、由我设定的内容：{value}"
+ },
+ "lines.terms_change_in_reply": {
+  "ko": "「{title}」에서 바뀌는 조건이에요.\n{items}\n나머지는 그대로예요. {previous} 이대로 좋으면 편하게 답하거나 👍를 눌러 주세요. 바꿀 곳이 있으면 말해 주세요.",
+  "en": "This is what changes for “{title}”.\n{items}\nThe rest stays the same. {previous} If this is right, just say so or react with 👍. If not, tell me what to change.",
+  "ja": "「{title}」で変わる条件です。\n{items}\nほかはそのままです。{previous} これでよければ、自由に返信するか 👍 を押してください。変えたいところがあれば言ってください。",
+  "zh": "这是“{title}”中要更改的条款。\n{items}\n其余保持不变。{previous} 如果没问题，随意回复或点 👍 即可。如需修改，请告诉我。"
  },
  "lines.terms_in_reply": {
-  "ko": "확정하면 적용할 조건 {version}판 ({title}): 목표 {target} · 감수할 최대 손실 {loss} · 기한 {horizon} · {days}일마다 점검 · 제약 {constraints} · 기본값으로 채운 항목 {defaults}. {previous} 이대로 좋으면 답장이나 반응으로 알려 주시고, 바꿀 곳이 있으면 말해 주세요.",
-  "en": "Terms version {version} ({title}) as they would apply once confirmed: target {target} · largest accepted loss {loss} · horizon {horizon} · review every {days} days · constraints {constraints} · defaults filled in {defaults}. {previous} If this is right, say so or react to this reply; if not, tell me what to change.",
-  "ja": "確定すると適用される条件 第{version}版（{title}）: 目標 {target} · 許容できる最大損失 {loss} · 期限 {horizon} · {days}日ごとに点検 · 制約 {constraints} · 既定値で埋めた項目 {defaults}。{previous} これでよければ返信かリアクションで、変えたいところがあれば言ってください。",
-  "zh": "确认后将适用的条款第 {version} 版（{title}）：目标 {target} · 可接受的最大损失 {loss} · 期限 {horizon} · 每 {days} 天回顾 · 约束 {constraints} · 以默认值填写的项目 {defaults}。{previous} 如果没问题，请回复或对这条回复做出反应；如需修改，请告诉我。"
+  "ko": "「{title}」에 적용할 조건이에요.\n{items}\n{previous} 이대로 좋으면 편하게 답하거나 👍를 눌러 주세요. 바꿀 곳이 있으면 말해 주세요.",
+  "en": "These are the terms for “{title}”.\n{items}\n{previous} If this is right, just say so or react with 👍. If not, tell me what to change.",
+  "ja": "「{title}」に適用する条件です。\n{items}\n{previous} これでよければ、自由に返信するか 👍 を押してください。変えたいところがあれば言ってください。",
+  "zh": "这是“{title}”要适用的条款。\n{items}\n{previous} 如果没问题，随意回复或点 👍 即可。如需修改，请告诉我。"
  },
  "lines.terms_notice": {
-  "ko": "확정을 기다리는 조건 {version}판: {title}\n{summary}\n목표: {target}\n감수할 최대 손실: {loss}\n기한: {horizon}\n점검 주기: {days}일마다\n제약: {constraints}\n기본값으로 채운 항목: {defaults}\n조건은 권한을 주지 않아요. {previous}",
-  "en": "Terms version {version} waiting for your confirmation: {title}\n{summary}\nTarget: {target}\nLargest accepted loss: {loss}\nHorizon: {horizon}\nReview: every {days} days\nConstraints: {constraints}\nDefaults filled in: {defaults}\nTerms grant nothing. {previous}",
-  "ja": "確定待ちの条件 第{version}版: {title}\n{summary}\n目標: {target}\n許容できる最大損失: {loss}\n期限: {horizon}\n点検: {days}日ごと\n制約: {constraints}\n既定値で埋めた項目: {defaults}\n条件は権限を与えません。{previous}",
-  "zh": "等待你确认的条款第 {version} 版：{title}\n{summary}\n目标：{target}\n可接受的最大损失：{loss}\n期限：{horizon}\n回顾：每 {days} 天\n约束：{constraints}\n以默认值填写的项目：{defaults}\n条款不授予任何权限。{previous}"
+  "ko": "확정을 기다리는 조건: {title}\n{summary}\n목표: {target}\n감수할 최대 손실: {loss}\n기한: {horizon}\n점검 주기: {days}일마다\n제약: {constraints}\n기본값으로 채운 항목: {defaults}\n조건은 권한을 주지 않아요. {previous}",
+  "en": "Terms waiting for your confirmation: {title}\n{summary}\nTarget: {target}\nLargest accepted loss: {loss}\nHorizon: {horizon}\nReview: every {days} days\nConstraints: {constraints}\nDefaults filled in: {defaults}\nTerms grant nothing. {previous}",
+  "ja": "確定待ちの条件: {title}\n{summary}\n目標: {target}\n許容できる最大損失: {loss}\n期限: {horizon}\n点検: {days}日ごと\n制約: {constraints}\n既定値で埋めた項目: {defaults}\n条件は権限を与えません。{previous}",
+  "zh": "等待你确认的条款：{title}\n{summary}\n目标：{target}\n可接受的最大损失：{loss}\n期限：{horizon}\n回顾：每 {days} 天\n约束：{constraints}\n以默认值填写的项目：{defaults}\n条款不授予任何权限。{previous}"
  },
  "lines.terms_previous_applies": {
-  "ko": "확정하기 전까지는 지금의 {version}판이 계속 적용돼요.",
-  "en": "Until you confirm, version {version} keeps applying.",
-  "ja": "確定するまでは現在の第{version}版が引き続き適用されます。",
-  "zh": "在你确认之前，第 {version} 版继续适用。"
+  "ko": "확정하기 전까지는 지금 조건이 계속 적용돼요.",
+  "en": "Until you confirm, the current terms keep applying.",
+  "ja": "確定するまでは現在の条件が引き続き適用されます。",
+  "zh": "在你确认之前，当前条款继续适用。"
  },
  "lines.terms_none_applies": {
   "ko": "확정하기 전에는 아무 조건도 적용되지 않아요.",
@@ -14405,10 +14447,10 @@
   "zh": "确认这些条款也会替换执行方法规则。当前：{before} → 新规则：{after}"
  },
  "lines.terms_confirmed": {
-  "ko": "조건 {version}판을 확정했어요. {days}일마다 점검해서 알려 드릴게요.",
-  "en": "Terms version {version} confirmed. A review comes every {days} days.",
-  "ja": "条件の第{version}版を確定しました。{days}日ごとに点検してお知らせします。",
-  "zh": "条款第 {version} 版已确认。每 {days} 天回顾一次。"
+  "ko": "이제 이 조건으로 맡을게요. 점검 결과는 {days}일 간격으로 알려 드려요.",
+  "en": "Terms confirmed. A review comes every {days} days.",
+  "ja": "条件を確定しました。{days}日ごとに点検してお知らせします。",
+  "zh": "条款已确认。每 {days} 天回顾一次。"
  },
  "lines.terms_confirmed_next": {
   "ko": "소유자가 조건 {version}판을 확정해서 이제 적용돼요. 점검은 {days}일마다 정기 보고로 와요.",

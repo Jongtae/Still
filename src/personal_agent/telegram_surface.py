@@ -1011,7 +1011,7 @@ class TelegramSurface(ConversationSurface):
                         service.store.update_notification(notification['id'],'terms_confirmed')
                         try:service.telegram.edit_message_text(sender,notification['message_id'],
                                                                service._redact_known_secrets(msg('lines.terms_confirmed',
-                                                                   version=confirmed['version'],days=confirmed['review_every_days'])),
+                                                                   days=confirmed['review_every_days'])),
                                                                {'inline_keyboard':[]})
                         except ProviderError:pass
                         changed=True
