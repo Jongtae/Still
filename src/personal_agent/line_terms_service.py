@@ -23,12 +23,15 @@ from . import line_terms as lt
 from . import preparations as prep
 from .agent_runtime import ToolError, not_run
 from .conversation_handoff import JUDGMENT_YES
+from .conversation_projection import TELEGRAM_LINK_KEEP_CHARS, TELEGRAM_RESULT_PREVIEW_CHARS, clip_keeping_links
 from .messages import msg
 from .quickstart_service import LOG
 from .quickstart_store import owner_words_work
 
 ACTIONS = ('draft_terms', 'confirm_terms', 'continue_terms')
 REPLY_OFFER_EVENT = 'line_terms_reply_offer'
+# #1913 review: a remote reply's offer is confirmable once that reply was sent with the exact terms in it.
+OFFER_PUBLISHED, OFFER_DELIVERED = 'succeeded', 'delivered'
 #: Refusal codes of the terms format, each about one argument.
 FIELD_OF = {'terms_invalid_target': 'target', 'terms_invalid_loss': 'largest_loss', 'terms_invalid_horizon': 'horizon',
             'terms_invalid_review': 'review_every_days', 'terms_invalid_constraints': 'constraints',
@@ -160,19 +163,37 @@ class TermsService:
         """Bind offers to the final reply, which closes with the exact terms each one would confirm."""
         offers = db.execute("SELECT id,detail FROM tool_events WHERE job_id=? AND tool=? AND status='queued' ORDER BY id",
                             (job['id'], REPLY_OFFER_EVENT)).fetchall()
+        shown_all = []
         for offer in offers:
             shown = self.reply_text(json.loads(offer['detail']), db=db)
             if shown is None:
                 continue
             if shown not in response:
-                response = '\n\n'.join((response, shown)) if response else shown
-            db.execute("UPDATE tool_events SET status='succeeded',created=? WHERE id=?", (published_at, offer['id']))
-        return response
+                shown_all.append(shown)
+            db.execute("UPDATE tool_events SET status=?,created=? WHERE id=?", (OFFER_PUBLISHED, published_at, offer['id']))
+        if not shown_all:
+            return response
+        terms = '\n\n'.join(shown_all)
+        if job.get('chat_id') and response and len(response) + len(terms) + 2 > TELEGRAM_RESULT_PREVIEW_CHARS:
+            # A chat preview is cut at its end, so the explanation gives way and the exact terms are kept whole.
+            room = max(0, TELEGRAM_RESULT_PREVIEW_CHARS - len(terms) - 4)
+            response = clip_keeping_links(response, room, keep=TELEGRAM_LINK_KEEP_CHARS).rstrip() + ' …'
+        return '\n\n'.join((response, terms)) if response else terms
 
-    def reply_offers(self, work_id, db):
-        """Terms still open that ``work_id``'s published reply showed: ``[(fingerprint, shown text)]``."""
-        offers = db.execute("SELECT detail FROM tool_events WHERE job_id=? AND tool=? AND status='succeeded' ORDER BY id",
-                            (work_id, REPLY_OFFER_EVENT)).fetchall()
+    def mark_delivered(self, work_id, sent_text, delivered_at, db):
+        """A remote reply was sent: its offers whose exact terms the sent text carries become confirmable."""
+        offers = db.execute("SELECT id,detail FROM tool_events WHERE job_id=? AND tool=? AND status=?",
+                            (work_id, REPLY_OFFER_EVENT, OFFER_PUBLISHED)).fetchall()
+        for offer in offers:
+            shown = self.reply_text(json.loads(offer['detail']), db=db)
+            if shown is not None and shown in (sent_text or ''):
+                db.execute("UPDATE tool_events SET status=?,created=? WHERE id=?",
+                           (OFFER_DELIVERED, delivered_at, offer['id']))
+
+    def reply_offers(self, work_id, db, *, state=OFFER_DELIVERED):
+        """Terms still open that ``work_id``'s reply showed when it was sent: ``[(fingerprint, shown text)]``."""
+        offers = db.execute("SELECT detail FROM tool_events WHERE job_id=? AND tool=? AND status=? ORDER BY id",
+                            (work_id, REPLY_OFFER_EVENT, state)).fetchall()
         shown = []
         for offer in offers:
             detail = json.loads(offer['detail'])
@@ -249,12 +270,14 @@ class TermsService:
     def reply_offered_at(self, work_id, job, fingerprint, *, same_chat=False):
         """When ``work_id``'s published reply in ``job``'s conversation showed this exact version, or None."""
         chat = ' AND j.chat_id IS ?' if same_chat else ''
+        # A remote reply counts from when it was sent; a local one from when it was published.
+        state = OFFER_DELIVERED if same_chat else OFFER_PUBLISHED
         with self.service.store.db() as db:
             offer = db.execute(
                 "SELECT MIN(e.created) AS delivered FROM tool_events e JOIN jobs j ON j.id=e.job_id "
-                "WHERE e.job_id=? AND e.tool=? AND e.status='succeeded' AND j.channel=? "
+                "WHERE e.job_id=? AND e.tool=? AND e.status=? AND j.channel=? "
                 "AND json_extract(e.detail,'$.fingerprint')=?" + chat,
-                (work_id, REPLY_OFFER_EVENT, job['channel'], fingerprint,
+                (work_id, REPLY_OFFER_EVENT, state, job['channel'], fingerprint,
                  *((job.get('chat_id'),) if same_chat else ()))).fetchone()
         return offer['delivered']
 

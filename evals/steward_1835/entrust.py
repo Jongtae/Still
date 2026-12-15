@@ -172,6 +172,8 @@ def _confirm(service, buttons, work, horizon, scope, steps, starting_value):
     steps['delegation_drafted'] = bool(
         len(rows) == 1 and delegations and _scope_matches(delegations[0], expected)
         and not service.standing_delegations()['delegations'])
+    for _ in range(4):  # the Work's reply, which carries the offered terms (#1913)
+        service.deliver_one()
     while service.deliver_notification():
         pass
     fingerprint = f"{line_id}:{draft['version']}:{draft['digest']}" if draft else None

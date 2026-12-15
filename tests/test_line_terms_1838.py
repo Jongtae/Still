@@ -154,6 +154,48 @@ class ConfirmationTests(_TermsCase):
         with self.store.db() as db:
             self.assertEqual(db.execute("SELECT count(*) FROM tool_events WHERE tool=?", (lt.CONFIRMED_EVENT,)).fetchone()[0], 1)
 
+    def test_a_long_explanation_gives_way_so_the_sent_reply_carries_the_exact_terms(self):
+        brief, _work = self.open_line()
+        line = brief['line_id']
+        self.script = [{'content': None, 'tool_calls': [call('draft', 'entrusted_line', action='draft_terms',
+                                                             line=line, **TERMS)]},
+                       {'content': '이 조건을 제안하는 이유와 운용 방식을 설명할게요. ' * 300}]
+        self.receive('운용 조건을 만들어 줘')
+        message_id = self.offer(1, line)
+        with self.store.db() as db:
+            [(_fingerprint, shown)] = self.service.preparations_service.terms_service.reply_offers(
+                self.drafted_in(line, 1), db)
+        self.assertIn(shown, self.reply_text(message_id))
+        self.react(message_id)
+        self.assertEqual(self.status(line)['running']['confirmed_by'], lt.BY_REACTION)
+
+    def test_terms_a_sent_reply_did_not_carry_are_never_confirmed(self):
+        brief, _work = self.open_line()
+        line = brief['line_id']
+        self.draft(line)
+        work = self.drafted_in(line, 1)
+        terms_service = self.service.preparations_service.terms_service
+        with self.store.db() as db:
+            terms_service.mark_delivered(work, '조건 설명만 있고 조건 문구는 잘린 답', time.time(), db)
+            self.assertEqual(terms_service.reply_offers(work, db), [])
+        self.now = time.time() + 1
+        self.use_judge(True)
+        self.line_call('그 조건 1판으로 확정할게', action='confirm_terms', line=line, terms_version='1')
+        self.assertIsNone(self.status(line)['running'])
+        self.assertEqual(self.judge.seen, [])
+
+    def test_owner_words_before_the_reply_was_delivered_cannot_confirm(self):
+        brief, _work = self.open_line()
+        line = brief['line_id']
+        self.draft(line)
+        # Published, but not yet sent to Telegram.
+        self.now = time.time() + 1
+        self.use_judge(True)
+        refused = self.line_call('그 조건 1판으로 확정할게', action='confirm_terms', line=line, terms_version='1')
+        self.assertIn(msg('lines.refused_terms_owner_only'), str(refused))
+        self.assertIsNone(self.status(line)['running'])
+        self.assertEqual(self.judge.seen, [])
+
     def test_a_reaction_on_another_reply_confirms_nothing(self):
         brief, _work = self.open_line()
         line = brief['line_id']
