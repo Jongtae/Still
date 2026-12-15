@@ -352,3 +352,5 @@ def owner_said(word,owner_words):
 # Bounded recent conversation shared by every route: the last 16 messages,
 # newest first until the byte budget is spent, never cutting the current request.
 CONTEXT_MESSAGES=16
+
+STRING={'type':'string'}

@@ -445,7 +445,7 @@ class JudgmentHistoryCounts(unittest.TestCase):
         turns = ['[owner, earlier Work] wholly outside', '[assistant, earlier Work] ' + 'x' * 300]
         transport = ScriptedTransport(openai_tool_reply({'answer': True, 'gap': '', 'note': '', 'confidence': 0.9}))
         engine, audit = engine_for(transport)
-        with mock.patch('personal_agent.agent_runtime.GOAL_CONVERSATION_CHARS', 200):
+        with mock.patch('personal_agent.completion_judgment.GOAL_CONVERSATION_CHARS', 200):
             verdict = goal_judgment(ConversationJudgments(engine), 'request', {'summary': 'reply', 'evidence_refs': []},
                                    {}, [], conversation='\n'.join(turns), conversation_turns=turns)
         self.assertEqual(verdict, 'yes')

@@ -25,6 +25,13 @@ MIGRATED_MODULES = {
     'evidence_text.py': set(),
     'effect_ledger.py': set(),
     'turn_prompt.py': set(),
+    'completion_judgment.py': {
+        'finish 인수가 올바르지 않습니다. status, evidence_refs(도구 호출 id 목록), summary를 지정하세요.',  # Model-only finish-claim retry guidance.
+        '완료(done)에는 요청이 끝났음을 보여 주는 도구 호출 id가 evidence_refs에 하나 이상 필요합니다. 도구가 필요 없는 대화라면 finish 없이 바로 답하세요.',  # Model-only finish-claim retry guidance.
+        'evidence_refs에 이 작업에서 실행되지 않은 도구 호출 id가 있습니다. 실제로 실행된 호출 id만 지정하세요.',  # Model-only finish-claim retry guidance.
+        'evidence_refs에 실패했거나 보류·미완료된 결과가 있습니다. 실패한 관찰은 완료의 근거가 될 수 없습니다.',  # Model-only finish-claim retry guidance.
+        '지정한 관찰 결과가 요청의 완료를 보여 주지 않습니다. 다른 경로로 목표를 확인하거나, 끝낼 수 없다면 partial 또는 needs_owner로 마치세요.',  # Model-only finish-claim retry guidance.
+    },
     'lookup_privacy.py': {
         '메모 요약',  # Owner-input command; never emitted.
     },
@@ -91,11 +98,6 @@ MIGRATED_MODULES = {
         (
             'Search the owner\'s current saved Memory for a fact relevant to this request. Use concise terms from the request and likely synonyms (for example, sushi and 초밥); results include saved_at and a source reference with source_status, as in list_memory, so you can say why you know something. Search only when prior saved information can help. It returns a bounded set and never reads another owner\'s data.'
         ),
-        'finish 인수가 올바르지 않습니다. status, evidence_refs(도구 호출 id 목록), summary를 지정하세요.',  # Model-only finish-claim retry guidance.
-        '완료(done)에는 요청이 끝났음을 보여 주는 도구 호출 id가 evidence_refs에 하나 이상 필요합니다. 도구가 필요 없는 대화라면 finish 없이 바로 답하세요.',  # Model-only finish-claim retry guidance.
-        'evidence_refs에 이 작업에서 실행되지 않은 도구 호출 id가 있습니다. 실제로 실행된 호출 id만 지정하세요.',  # Model-only finish-claim retry guidance.
-        'evidence_refs에 실패했거나 보류·미완료된 결과가 있습니다. 실패한 관찰은 완료의 근거가 될 수 없습니다.',  # Model-only finish-claim retry guidance.
-        '지정한 관찰 결과가 요청의 완료를 보여 주지 않습니다. 다른 경로로 목표를 확인하거나, 끝낼 수 없다면 partial 또는 needs_owner로 마치세요.',  # Model-only finish-claim retry guidance.
     },
     'settings_orchestrator.py': {
         r'(?:confirm|확인)\s+([A-Za-z0-9_-]+)',  # Matches owner input; never emitted.
