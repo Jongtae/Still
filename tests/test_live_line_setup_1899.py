@@ -1,5 +1,6 @@
 """Owner-reviewed setup for a capped line with no balance measurement."""
 import json
+import re
 from decimal import Decimal
 
 import pytest
@@ -7,6 +8,7 @@ import pytest
 from personal_agent import line_ledger as ll, owner_roots
 from personal_agent.decision import FixtureDecisionEngine, OUTCOME_DECIDED, StructuredDecision, fixture_confidence
 from personal_agent.messages import msg
+from personal_agent.telegram_locale import translate
 from personal_agent.owner_acts import KIND_BASELINE
 from owner_act_script import items_of
 from test_condition_check_orders_1194 import switch
@@ -280,8 +282,10 @@ def test_observed_read_drafts_exact_values_and_one_tap_records_them(case, monkey
     assert remote.sent == [('GET', f'https://{HOST}/balance', {'authorization': f'Bearer {SECRET}'}, None)]
     settings = case.service.settings_orchestrator
     [draft] = settings.pending_for_work(job['id'])
-    assert '1012345.50' in draft['effect'] and '400000' in draft['effect'] and '-1200' in draft['effect']
+    assert '1,012,345.50' in draft['effect'] and '400,000' in draft['effect'] and '-1,200' in draft['effect']
     assert '9999' not in draft['effect']
+    for lang in ('en', 'ja', 'zh'):
+        assert not re.search('[가-힣]', translate(draft['effect'], lang)), 'every line is a catalog line'
     assert not slots(case.store)['fixture'].get('ledger_reads')
     assert not ledger.losses(line)
     assert gate(case, job, argument='buy 2', capability='fixture') is None
@@ -316,6 +320,107 @@ def test_observed_read_drafts_exact_values_and_one_tap_records_them(case, monkey
         losses, _ = case.service.payment_authority._cap_measurements(root_row, db)
         assert not owner_roots.loss_cap_state(root_row, losses)[1]
     assert len(remote.sent) == 1
+
+
+@pytest.mark.parametrize('later', ['prices', 'nothing', 'unavailable'])
+def test_a_balance_followed_by_price_reads_is_still_offered(case, monkeypatch, later):
+    """#1935: the replay read prices after the balance in one run, and only the newest response was looked at."""
+    import json
+
+    from personal_agent import preparations as prep
+    from personal_agent.api_requests import save_slot, slots
+    from personal_agent.browser_jar import MemoryKey
+    from test_condition_check_orders_1194 import run_work
+    from test_condition_checks_972 import HOST, SECRET
+    from test_line_ledger_1831 import Service
+
+    line = open_line(case, 'Account')
+    delegate(case, line, capabilities=['fixture'], day_loss_pct=2)
+    case.store.api_slot_key = MemoryKey()
+    save_slot(case.store, 'fixture', [HOST], {'TOKEN': SECRET}, encrypted=True, money=True, code={'fields': ['TOKEN']})
+    switch(case, True)
+    row = case.preps.create(kind=prep.KIND_PREPARE, goal='Read account', due_at=case.clock[0] + 120, timezone='UTC',
+                            channel='web', created_from=case.owner, state=prep.STATE_SCHEDULED, recurrence=None,
+                            accepted_by=prep.ACCEPTED_OWNER_REQUEST, line_id=line)
+    job = run_of(case, row)
+    remote = Service()
+    monkeypatch.setattr('personal_agent.api_requests.pinned_http_request', remote.pin)
+    monkeypatch.setattr('personal_agent.local_tools._bounded_system_resolver', remote.resolve)
+    asked, answering = [], [False]
+
+    def fields(context, _question, _schema):
+        asked.append(context.facts['endpoint'])
+        if not answering[0]:
+            return None
+        paths = context.facts['numeric_paths'].split()
+        total = '$.summary.total' if '$.summary.total' in paths else None
+        return StructuredDecision(OUTCOME_DECIDED, {'total_value': total, 'cash': None, 'realised_pnl': None,
+                                                    'open_pnl': None, 'net_external_flow': None}, fixture_confidence())
+
+    case.service.use_decision_engine(FixtureDecisionEngine(structured=fields))
+    request = {'method': 'GET', 'host': HOST, 'path': '/balance', 'headers': [['authorization', 'Bearer {{FIXTURE_TOKEN}}']]}
+    assert run_work(case, job, [], request=request, stdout='{}')['allow']
+    ledger = case.service.preparations_service.ledger_service
+    settings = case.service.settings_orchestrator
+    assert asked == ['/balance'] and settings.pending_for_work(job['id']) == []  # no answer is not a "no"
+    with case.store.db() as db:
+        [kept] = [json.loads(item['excerpt']) for item in ledger._observations(db, line)]
+    prices = {**kept, 'endpoint': {**kept['endpoint'], 'path': '/prices'}}
+    if later == 'prices':
+        for candles in ([{'p': 1}], [{'p': 1}, {'p': 2}]):
+            case.clock[0] += 1
+            assert ledger.keep_observation(job, line, {**prices, 'data': {'candles': candles}})
+    asked.clear()
+    answering[0] = later != 'unavailable'
+    offered = ledger.offer_setup(job, line)
+    drafts = settings.pending_for_work(job['id'])
+    if later == 'unavailable':
+        assert not offered and not drafts
+        return
+    assert offered and len(drafts) == 1 and '1,012,345.50' in drafts[0]['effect']
+    assert asked == (['/prices', '/balance'] if later == 'prices' else ['/balance'])
+    asked.clear()
+    ledger.offer_setup(job, line)
+    assert asked == []  # the price response is known, and the balance is already offered
+    # The same balance read again later in this Work is not a second draft of the same change.
+    case.clock[0] += 1
+    assert ledger.keep_observation(job, line, {**kept, 'data': {**kept['data'], 'later': 1}})
+    ledger.offer_setup(job, line)
+    [waiting] = settings.pending_for_work(job['id'])
+
+    def propose(read, **kw):
+        return settings.propose(case.service.settings_owner(job), job['channel'], 'api_connections', 'connect',
+                                json.dumps({'name': 'fixture', 'ledger_reads': [read]}), work_id=job['id'], **kw)['draft_id']
+
+    def waiting_ids():
+        return [row['id'] for row in settings.pending_for_work(job['id'])]
+
+    # The AI mapping the same read the same way gets the waiting offer; another endpoint is its own draft.
+    read = json.loads(waiting['after'])['ledger_reads'][0]
+    assert propose(read) == waiting['id'] and waiting_ids() == [waiting['id']]
+    other = propose({**read, 'path': '/other'})
+    assert waiting_ids() == [waiting['id'], other]
+    settings.cancel(case.service.settings_owner(job), job['channel'], other)
+    # A corrected map of the same endpoint replaces the offer, so one draft waits and it is the corrected one.
+    figure = {**read, 'values': {**read['values'], 'cash': '$.summary.total'}}
+    account = {**figure, 'params': {**read['params'], 'account': '2'}}
+    held = waiting['id']
+    # The same map that also continues the Work is not the offer, which would end at the setup.
+    monkeypatch.setattr(case.service, 'settings_continuation', lambda draft: {'kind': 'api-setting'} if draft.get('continue_work') else None)
+    going_on = propose(read, continue_work=True)
+    assert going_on != held and waiting_ids() == [going_on] and settings._drafts()[going_on]['continuation']
+    assert propose(read, continue_work=True) == going_on and propose(read) == going_on
+    held = going_on
+    for corrected in (figure, account):
+        fixed = propose(corrected)
+        assert fixed != held and waiting_ids() == [fixed]
+        assert settings._drafts()[held]['state'] == 'superseded'
+        held = fixed
+    result = settings.settle_pending(case.service.settings_owner(job), job['channel'],
+                                     settings.pending_for_work(job['id']), True)
+    assert result['state'] == 'applied'
+    [saved] = slots(case.store)['fixture']['ledger_reads']
+    assert (saved['params'], saved['values']) == (account['params'], account['values'])
 
 
 @pytest.mark.parametrize('next_day', [False, True], ids=['same-observation', 'next-settlement-day'])
@@ -355,7 +460,7 @@ def test_line_setup_from_a_reviewed_lookup(case, monkeypatch, next_day):
     settings = case.service.settings_orchestrator
     [draft] = settings.pending_for_work(job['id'])
     assert draft['expires_at'] is None
-    assert '1012345.50' in draft['effect']
+    assert '1,012,345.50' in draft['effect']
     assert 'account-fixture-123' not in draft['effect'] and SECRET not in draft['effect']
     assert not slots(case.store)['fixture'].get('ledger_reads')
     assert not ledger.losses(line)
@@ -369,7 +474,7 @@ def test_line_setup_from_a_reviewed_lookup(case, monkeypatch, next_day):
     assert len(remote.sent) == 2
     [replacement] = settings.pending_for_work(next_job['id'])
     assert replacement['ledger_observation']['row'] != draft['ledger_observation']['row']
-    assert '1023456.75' in replacement['effect']
+    assert '1,023,456.75' in replacement['effect']
 
     result = case.service.work_settings_draft(next_job['id'], {
         'action': 'confirm', 'digest': settings.drafts_digest([replacement]),
@@ -554,8 +659,10 @@ def test_reviewed_balance_reuses_in_code_fields_and_exact_exchange(case, monkeyp
     settings.propose(case.service.settings_owner(job), job['channel'], 'api_connections', 'connect',
                      json.dumps({'name': 'fixture', 'balance_lookup': lookup}), work_id=job['id'])
     [preview] = settings.pending_for_work(job['id'])
-    assert reviewed in preview['effect'] and '{{APP_SECRET}}' in preview['effect']
-    assert values['APP_SECRET'] not in preview['effect']
+    assert msg('settings_orchestrator.api_lookup_update', name='fixture') in preview['effect']
+    assert reviewed not in preview['effect'] and '{{' not in preview['effect']
+    assert reviewed in preview['exact_values'] and '{{APP_SECRET}}' in preview['exact_values']
+    assert values['APP_SECRET'] not in preview['effect'] + preview['exact_values']
     result = settings.confirm(case.service.settings_owner(job), job['channel'], preview['id'], preview['digest'])
     assert result['state'] == 'applied', result
     assert slots(case.store)['fixture']['balance_lookup']['exchange']['read'] == reviewed
@@ -709,3 +816,59 @@ def test_loss_unknown_refuses_protected_numeric_forms_and_unsafe_labels(case, ac
     assert not any(row['kind'] == 'browser_approval_needed' for row in case.store.task_notifications(job['id']))
     [refusal] = code_run.evidence(result)['refused_effects']
     assert refusal['code'] == 'code_approval_preview_unrepresentable'
+
+
+@pytest.mark.parametrize('reader', ['scheduled', 'typed'])
+def test_a_confirmed_map_measures_the_caps_from_a_balance_read_with_another_view(case, monkeypatch, reader):
+    """#1942: drafting the map, the owner's confirmation, one ordinary balance read, then a measured cap."""
+    from personal_agent import preparations as prep
+    from personal_agent.api_requests import save_slot
+    from personal_agent.browser_jar import MemoryKey
+    from test_condition_check_orders_1194 import run_work
+    from test_condition_checks_972 import HOST, SECRET
+    from test_line_ledger_1831 import ANSWER, Service
+
+    monkeypatch.setattr('personal_agent.code_run.time.time', lambda: case.clock[0])
+    line = open_line(case, 'Account')
+    delegate(case, line, capabilities=['fixture'], day_loss_pct=2, cumulative_loss_pct=10)
+    switch(case, True)
+    case.store.api_slot_key = MemoryKey()
+    save_slot(case.store, 'fixture', [HOST], {'TOKEN': SECRET}, encrypted=True, money=True, code={'fields': ['TOKEN']})
+    remote = Service()
+    monkeypatch.setattr('personal_agent.api_requests.pinned_http_request', remote.pin)
+    monkeypatch.setattr('personal_agent.local_tools._bounded_system_resolver', remote.resolve)
+
+    setup = case.store.job(case.store.enqueue('Connect the ledger', 'connect-ledger', owner_typed=True))
+    draft = case.service.settings_tools(setup)('settings_change', {
+        'category': 'api_connections', 'setting': 'connect', 'value': json.dumps({'name': 'fixture', 'ledger_reads': [
+            {'host': HOST, 'path': '/balance', 'params': {'view': '01'}, 'values': {'total_value': '$.summary.total'}}]})})
+    settings = case.service.settings_orchestrator
+    row = settings._drafts()[draft['draft_id']]
+    assert settings.confirm(row['owner'], row['channel'], row['id'], row['digest'])['state'] == 'applied'
+
+    order = run_of(case, still_row(case))
+    assert gate(case, order, capability='fixture') is None  # confirmed, but nothing is measured yet
+    if reader == 'typed':
+        job = case.store.job(case.store.enqueue('Read my balance', 'typed-read', owner_typed=True))
+    else:
+        job = run_of(case, case.preps.create(
+            kind=prep.KIND_PREPARE, goal='Read account', due_at=case.clock[0] + 120, timezone='UTC', channel='web',
+            created_from=case.owner, state=prep.STATE_SCHEDULED, recurrence=None,
+            accepted_by=prep.ACCEPTED_OWNER_REQUEST, line_id=line))
+    request = {'method': 'GET', 'host': HOST, 'path': '/balance', 'query': 'view=02',
+               'headers': [['authorization', 'Bearer {{FIXTURE_TOKEN}}']]}
+    ledger = case.service.preparations_service.ledger_service
+    if reader == 'typed':
+        assert run_work(case, job, [], request=request)['allow']
+        assert remote.sent == [] and not ledger.losses(line)  # this Work has not opened the line
+        case.service.line_handler(job)({'action': 'read', 'line': line})
+    assert run_work(case, job, [], request=request)['allow']
+    assert [sent[1] for sent in remote.sent] == [f'https://{HOST}/balance?view=01']
+    assert ledger.losses(line)['fixture']['day']['loss'] == 0
+    assert gate(case, order, argument='buy 2', capability='fixture')
+
+    remote.answer['summary'] = {**ANSWER['summary'], 'total': str(Decimal(ANSWER['summary']['total']) * Decimal('0.97'))}
+    case.clock[0] += 60
+    assert run_work(case, job, [], request=request)['allow']
+    assert gate(case, order, argument='buy 3', capability='fixture') is None
+    assert owner_roots.LOSS_CAP_DAY in {trip['cap'] for trip in trips(case)}

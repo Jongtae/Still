@@ -579,8 +579,11 @@ class InputPage(PhoneInputServiceCase):
             '입력할 값: App key, App secret, Account number',
             '· App key, App secret: AI가 만든 코드에도 보이지 않고, 보낼 때만 채워요',
             '· Account number: 코드가 직접 써요',
-            f'승인 없이 보내는 조회 요청: POST {HOST}/oauth2/token',
-            '돈이 오가는 연결이라 주문·이체 같은 변경은 매번 직접 승인해야 보내요'])
+            '미리 정한 조회·인증 요청 1개는 승인 없이 보내요',
+            '돈이 오가는 연결이에요. 주문·이체는 직접 승인하시거나 이미 맡겨 두신 범위 안에서만 보내요'])
+        self.assertIn(f'승인 없이 보내는 조회 요청: POST {HOST}/oauth2/token', row['exact_values'])
+        shown = self.settings.confirmation_text([row])
+        self.assertIn('\n' + row['note'].strip() + '\n', shown, 'the note has its own line')
         from personal_agent.telegram_locale import translate
         self.assertNotRegex(translate(row['effect'], 'en'), '[가-힣]', 'every line is a catalog line')
         with self.store.db() as db:
