@@ -1394,7 +1394,7 @@ class CodeRunner:
         api = ApiRequests(self.store, self.work_id)
         for claim, message in pending.items():
             query, body = str(message.get('query') or ''), message.get('bodyText')
-            text = (f"{str(message.get('method') or '').upper()} {_host(message.get('host'))}{message.get('path') or '/'}"
+            text = (f"{str(message.get('method') or '').upper()} {_destination(message)}{message.get('path') or '/'}"
                     + (f'?{query}' if query else '') + (f'\n{body}' if body else ''))
             try:
                 api.record_request(claim, redact_known_secrets(self.store, text, **extra))
@@ -1427,7 +1427,9 @@ class CodeRunner:
                     api = ApiRequests(self.store, self.work_id, ledger=getattr(self.download_budget, 'ledger', None),
                                       reconcile=self.reconcile)
                     # Every set this run named on that host: the sandbox filled each one's masked values there.
-                    covering = [owner for _name, owner in self._owners.get(under, ())]
+                    # #1923: a receipt names the exact destination; its sets are those of the set host it matched.
+                    covering = [owner for _name, owner in (self._owners.get(under) or self._owners.get(
+                        _hostname(str(under or '')), ()))]
                     settled = api.code_status_read(slot, receipt, url, headers, host=under,
                                                    extra_values=tuple(scratch), covering=covering)
         except (ApiError, ValueError):
@@ -1796,6 +1798,9 @@ class CodeRunner:
         # say which one it used, so a host is money when any set loaded for it is (fail-closed). The
         # binding and the dispatch claim use that money set; a host only non-money sets cover is not.
         owners = self._owners[host]
+        # #1923: ``host`` is the set host the request matched; a bare set host covers every port, so the owner's
+        # preview, the binding, the claim and the order map name the exact destination the sandbox sends to.
+        under, host = host, _destination(message)
         money = [owner for owner in owners if owner[1].get('money') is True]
         name, slot = (money or owners)[0]
         body = message.get('bodyText')
@@ -1811,17 +1816,14 @@ class CodeRunner:
                           ledger=getattr(self.download_budget,'ledger',None))
         binding = step_binding(self.work_id, 'code_run', url, f'{name}|{method}|{url}', argument=body,
                                state=f"code-effect-v1|{name}@{slot['revision']}|{effect}")
-        destination = _host(message.get('host'))
-        port = message.get('port')
-        if destination == _hostname(destination) and isinstance(port, int) and port != 443:
-            destination = f'{destination}:{port}'
+        destination = host
         pairs = message.get('headers')
         headers = {pair[0].lower(): pair[1] for pair in pairs if isinstance(pair, list) and len(pair) == 2
                    and isinstance(pair[0], str)} if isinstance(pairs, list) else {}
         check_request = (name if len(owners) == 1 else None, method, destination, path, headers)
         cap_binding = None
         bindings = getattr(self, '_set_bindings', None)
-        exact_request = self._own_copy(message, host) if bindings and len(owners) == 1 else None
+        exact_request = self._own_copy(message, under) if bindings and len(owners) == 1 else None
         if exact_request is not None:
             from .api_requests import content_digest
             exact_url, _ = exact_request
@@ -1877,7 +1879,7 @@ class CodeRunner:
             # #1832: an owner-reviewed order map of the one set this request goes through computes its amount
             # from the sent body; two sets on one host, or a body off the map, leave it uncomputed (fail closed).
             scope = {'capability': check_request[0],
-                     'amount': order_amount([owner[1] for owner in owners], method, host, path, body, query)}
+                     'amount': order_amount([owner[1] for owner in owners], method, (host, under), path, body, query)}
             if callable(getattr(self.approvals, 'api_effect_evidence', None)):
                 scope['check_request'] = check_request
             try:

@@ -239,7 +239,8 @@ def test_a_bare_set_host_reconciles_a_receipt_sent_on_another_port(broker):
     allowed, output = run(broker, [on_port], result={'timedOut': True, 'exit': None})
     assert allowed == [True]
     [], [(receipt, evidence)] = external_effect_events(store, job['id'])
-    assert evidence['host'] == HOST
+    # #1923: the receipt names the exact destination the order went to, not the bare set host.
+    assert evidence['host'] == f'{HOST}:9443'
     judgment, _ = judged('applied')
     allowed, output = run(broker, [{**STATUS, 'host': f'{HOST}:9443', 'port': 9443}], reconcile=judgment,
                           reconcile_receipt=str(receipt), reconcile_path='/orders')
