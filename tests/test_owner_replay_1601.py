@@ -51,7 +51,7 @@ def past(store, text, key, *, status='succeeded', response='an answer', events=(
 def lesson_candidate(store, sources):
     rp = OwnerReplay(store)
     op = {'op': 'add', 'id': 'new', 'text': 'Put the cheapest option first.', 'why': 'twice asked', 'reason': ''}
-    assert rp.hold_lessons([op], 'lesson', sources[0], sources, {}) == 1
+    assert rp.hold_lessons([op], sources[0], sources, {}) == 1
     return rp, rp.held()[0]
 
 
@@ -249,7 +249,7 @@ def test_the_look_back_holds_additions_and_rewrites_but_applies_removals(store):
     ops = [{'op': 'add', 'id': 'n', 'text': 'Put the cheapest option first.', 'why': 'w', 'reason': ''},
            {'op': 'remove', 'id': 'old', 'text': '', 'why': '', 'reason': 'harmful'}]
     detail = {}
-    applied = upkeep._hold_for_replay(ops, {}, 'change', 'anchor', ['m1'], detail)
+    applied = upkeep._hold_for_replay(ops, {}, 'anchor', ['m1'], detail)
     assert applied == [ops[1]] and detail['lessons_held'] == 1
     assert OwnerReplay(store).held()[0]['payload']['op']['text'] == ops[0]['text']
 
@@ -265,7 +265,7 @@ def test_a_held_candidate_never_waits_past_its_hold(store):
     now = [time.time()]
     rp = OwnerReplay(store, clock=lambda: now[0])
     rp.hold_lessons([{'op': 'add', 'id': 'n', 'text': 'Put the cheapest option first.', 'why': 'w', 'reason': ''}],
-                    'c', 'a', [], {})
+                    'a', [], {})
     now[0] += replay.HOLD_SECONDS + 1
     assert rp.release_due(replay_on=True) == 1
 

@@ -557,18 +557,6 @@
   "ja": "今回うまくいった方法（{count}件）を保存しました。次に同じ接続で依頼されたときは、より早く処理します。不要ならお知らせください。",
   "zh": "已保存这次成功的方法（{count}项）。下次通过同一连接提出请求时会更快处理。如果不需要，请告诉我。"
  },
- "working_notes.saved": {
-  "ko": "일하는 방식 메모를 고쳤어요: {change}\n맞지 않는 게 있으면 말해 주세요. 고칠게요.",
-  "en": "I updated my notes on how to work for you: {change}\nTell me if any of it doesn't fit, and I'll change it.",
-  "ja": "仕事の進め方のメモを更新しました: {change}\n合わないところがあればお知らせください。直します。",
-  "zh": "我更新了关于如何为您做事的笔记：{change}\n如果有不合适的地方，请告诉我，我会修改。"
- },
- "working_lessons.restored": {
-  "ko": "예전 메모에서 빠졌던 일하는 방식 교훈 {count}가지를 되살렸어요. 원하지 않는 것이 있으면 말해 주세요. 그것만 잊을게요.",
-  "en": "I brought back {count} lessons on how to work for you that had dropped out of my notes. Tell me if you don't want one, and I'll forget just that one.",
-  "ja": "以前のメモから抜け落ちていた、あなたのための仕事の進め方の教訓を{count}件復元しました。不要なものがあればお知らせください。その教訓だけを忘れます。",
-  "zh": "我找回了以前从笔记中遗漏的 {count} 条关于如何为您做事的经验。如果有哪条不需要，请告诉我，我只会忘掉那一条。"
- },
  "agent_runtime.remembered": {
   "ko": "기억했어요.",
   "en": "Remembered.",
@@ -1889,11 +1877,35 @@
   "ja": "それはすでに処理済みのため、これ以上は何もしていません。",
   "zh": "那件事已经处理过了，所以没有再做任何事。"
  },
+ "notice.reply_reservations_cancelled": {
+  "ko": "이 답변에서 잡은 일정을 취소했어요.",
+  "en": "I cancelled the reservations from this reply.",
+  "ja": "この返信で設定した予定を取り消しました。",
+  "zh": "已取消这条回复中安排的日程。"
+ },
+ "notice.reply_terms_confirmed": {
+  "ko": "조건 {version}판으로 확정했어요. 지금부터 이 조건으로 운용하고, {days}일마다 정기 보고에서 점검해요.",
+  "en": "Confirmed terms version {version}. I run the line on them from now on and review them every {days} days in the periodic account.",
+  "ja": "条件の第{version}版で確定しました。今からこの条件で運用し、{days}日ごとの定期報告で点検します。",
+  "zh": "已确认条款第 {version} 版。从现在起按这些条款运作，每 {days} 天在定期汇报中回顾。"
+ },
+ "notice.reply_terms_left": {
+  "ko": "조건은 확정하지 않고 그대로 둘게요. 지금까지 적용되던 조건이 계속 적용돼요. 바꾸고 싶은 곳을 말해 주시면 고쳐서 다시 설명드릴게요.",
+  "en": "I left the terms unconfirmed. What applied before keeps applying. Tell me what you would change and I will revise and explain them again.",
+  "ja": "条件は確定せずにそのままにします。これまでの条件が引き続き適用されます。変えたいところを言っていただければ、直して改めて説明します。",
+  "zh": "我没有确认这些条款，之前适用的继续适用。告诉我你想改哪里，我会修改后再说明一次。"
+ },
+ "notice.reply_terms_stale": {
+  "ko": "이 답변의 조건은 그 뒤에 바뀌었거나 이미 정리돼서 확정하지 않았어요.",
+  "en": "The terms in this reply changed or were settled since, so I did not confirm them.",
+  "ja": "この返信の条件はその後変わったか、すでに整理されているので確定しませんでした。",
+  "zh": "这条回复中的条款之后已更改或已处理，所以没有确认。"
+ },
  "notice.preparation_accepted": {
-  "ko": "예약했어요. 취소하려면 아래 버튼을 누르거나 대화로 말해 주세요.",
-  "en": "Scheduled. To cancel, tap the button below or just tell me.",
-  "ja": "予約しました。取り消すには下のボタンを押すか、会話で伝えてください。",
-  "zh": "已预约。要取消，请点下面的按钮，或直接告诉我。"
+  "ko": "예약했어요. 바꾸거나 취소하려면 말해 주세요.",
+  "en": "Scheduled. To change or cancel it, just tell me.",
+  "ja": "予約しました。変更や取り消しは会話で伝えてください。",
+  "zh": "已预约。要修改或取消，直接告诉我。"
  },
  "notice.preparation_scheduled": {
   "ko": "예약했어요:",
@@ -1902,16 +1914,10 @@
   "zh": "已预约："
  },
  "notice.preparation_cancel_hint": {
-  "ko": "취소하려면 아래 버튼을 누르거나 대화로 말해 주세요.",
-  "en": "To cancel, tap the button below or just tell me.",
-  "ja": "取り消すには下のボタンを押すか、会話で伝えてください。",
-  "zh": "要取消，请点下面的按钮，或直接告诉我。"
- },
- "notice.preparation_cancel_hint_all": {
-  "ko": "아래 버튼은 위 일정 {count}개를 모두 취소해요. 하나만 바꾸거나 취소하려면 대화로 말해 주세요.",
-  "en": "The button below cancels all {count} of these. To change or cancel just one, tell me.",
-  "ja": "下のボタンは上の{count}件をすべて取り消します。一つだけ変える・取り消すときは会話で伝えてください。",
-  "zh": "下面的按钮会取消以上全部 {count} 项。只想修改或取消其中一项，请直接告诉我。"
+  "ko": "바꾸거나 취소하려면 말해 주세요.",
+  "en": "To change or cancel it, just tell me.",
+  "ja": "変更や取り消しは会話で伝えてください。",
+  "zh": "要修改或取消，直接告诉我。"
  },
  "notice.preparation_line_group": {
   "ko": "{line} — 이 일을 위한 일정 {count}개",
@@ -3132,10 +3138,10 @@
   "zh": "请以 JSON 提供 API 连接信息，不含凭据。"
  },
  "api_input.public_only": {
-  "ko": "대화에는 비밀값 없이 API 연결의 공개 정보만 주세요.",
-  "en": "Share only public API connection details in chat, without secrets.",
-  "ja": "会話には秘密情報を含めず、API 接続の公開情報だけを指定してください。",
-  "zh": "请在对话中仅提供 API 连接的公开信息，不含秘密值。"
+  "ko": "API 연결 정보에는 인증 값을 넣지 마세요. 기존 연결의 원장을 설정하려면 settings_read api_connections에서 잔액 조회 경로와 ledger_reads 또는 balance_lookup 형식을 확인하세요.",
+  "en": "Provide API connection details without credential values. For an existing connection’s ledger, use settings_read api_connections for the balance-read route and the ledger_reads or balance_lookup format.",
+  "ja": "API 接続情報に認証値を含めないでください。既存の接続の台帳を設定するには、settings_read api_connections で残高の照会手順と ledger_reads または balance_lookup の形式を確認してください。",
+  "zh": "请勿在 API 连接信息中填写凭据值。要为现有连接设置账本，请在 settings_read api_connections 中查看余额读取路径及 ledger_reads 或 balance_lookup 格式。"
  },
  "api_input.connection_keys": {
   "ko": "API 연결 정보의 키를 settings_read의 형식대로 주세요.",
@@ -8027,82 +8033,82 @@
   "zh": "已答复。"
  },
  "steer.applied_now": {
-  "ko": "진행 중이던 작업에 반영했어요.",
-  "en": "Added to the work in progress.",
-  "ja": "進行中の作業に反映しました。",
-  "zh": "已纳入正在进行的工作。"
+  "ko": "진행 중이던 일에 반영했어요.",
+  "en": "Added to what I was working on.",
+  "ja": "進めていたことに反映しました。",
+  "zh": "已加入正在进行的事情。"
  },
  "steer.applied_second_pass": {
-  "ko": "진행 중이던 작업에 반영해 답을 한 번 더 만들었어요.",
-  "en": "Added to the work in progress; its reply was made once more with it.",
-  "ja": "進行中の作業に反映し、回答をもう一度作りました。",
-  "zh": "已纳入正在进行的工作，并据此重新生成了一次回复。"
+  "ko": "진행 중이던 일에 반영해서 답을 다시 썼어요.",
+  "en": "Added to what I was working on, and rewrote the reply with it.",
+  "ja": "進めていたことに反映して、回答を書き直しました。",
+  "zh": "已加入正在进行的事情，并据此重写了回复。"
  },
  "steer.not_applied.finished": {
-  "ko": "이 말은 앞 작업의 답이 이미 정해진 뒤에 도착해서 새 요청으로 처리했어요.",
-  "en": "This message arrived after the earlier reply was already settled, so I handled it as a new request.",
-  "ja": "このメッセージは前の作業の回答が決まった後に届いたので、新しい依頼として対応しました。",
-  "zh": "这条消息在上一项工作的回复确定之后才到，所以我把它当作新请求处理了。"
+  "ko": "앞 답을 정한 뒤에 받은 말이라 따로 답해요.",
+  "en": "This came after the earlier reply was settled, so I answer it on its own.",
+  "ja": "前の回答が決まった後に届いたので、別に答えます。",
+  "zh": "这条消息在上一条回复确定之后才到，所以单独回答。"
  },
  "steer.not_applied.continued": {
-  "ko": "이 말은 앞 작업이 이미 한 번 더 답을 만든 뒤에 도착해서 새 요청으로 처리했어요.",
-  "en": "This message arrived after the earlier work had already made its reply once more, so I handled it as a new request.",
-  "ja": "このメッセージは前の作業がすでに回答を作り直した後に届いたので、新しい依頼として対応しました。",
-  "zh": "这条消息在上一项工作已经重新生成回复之后才到，所以我把它当作新请求处理了。"
+  "ko": "앞 답을 다시 쓴 뒤에 받은 말이라 따로 답해요.",
+  "en": "This came after the earlier reply was rewritten, so I answer it on its own.",
+  "ja": "前の回答を書き直した後に届いたので、別に答えます。",
+  "zh": "这条消息在上一条回复重写之后才到，所以单独回答。"
  },
  "steer.not_applied.effect": {
-  "ko": "앞 작업에서 이미 실행된 일이 있어 그 답에는 반영하지 않고 새 요청으로 처리했어요.",
-  "en": "The earlier work had already carried something out, so I did not add this to its reply and handled it as a new request.",
-  "ja": "前の作業ですでに実行したことがあるため、その回答には反映せず、新しい依頼として対応しました。",
-  "zh": "上一项工作已经执行了操作，所以没有把这条消息纳入它的回复，而是当作新请求处理了。"
+  "ko": "앞서 이미 실행한 일이 있어 그 답은 그대로 두고, 이 말에는 따로 답해요.",
+  "en": "Something was already carried out for the earlier message, so I left that reply as it was and answer this on its own.",
+  "ja": "前の依頼ですでに実行したことがあるので、その回答はそのままにして、これには別に答えます。",
+  "zh": "上一条消息已经执行了操作，所以那条回复保持不变，这条单独回答。"
  },
  "steer.not_applied.unknown": {
-  "ko": "앞 작업에서 실행됐는지 확인하지 못한 일이 있어 그 답에는 반영하지 않고 새 요청으로 처리했어요.",
-  "en": "The earlier work has an action whose outcome I could not confirm, so I did not add this to its reply and handled it as a new request.",
-  "ja": "前の作業で実行されたか確認できないことがあるため、その回答には反映せず、新しい依頼として対応しました。",
-  "zh": "上一项工作中有一项操作的结果无法确认，所以没有把这条消息纳入它的回复，而是当作新请求处理了。"
+  "ko": "앞서 실행됐는지 아직 확인하지 못한 일이 있어 그 답은 그대로 두고, 이 말에는 따로 답해요.",
+  "en": "Something for the earlier message may have been carried out and I could not confirm it, so I left that reply as it was and answer this on its own.",
+  "ja": "前の依頼で実行されたか確認できていないことがあるので、その回答はそのままにして、これには別に答えます。",
+  "zh": "上一条消息中有一项操作还无法确认是否执行，所以那条回复保持不变，这条单独回答。"
  },
  "steer.not_applied.owner": {
-  "ko": "앞 작업이 확인을 기다리고 있어서 그 답에는 반영하지 않고 새 요청으로 처리했어요.",
-  "en": "The earlier work is waiting for your decision, so I did not add this to its reply and handled it as a new request.",
-  "ja": "前の作業があなたの確認を待っているため、その回答には反映せず、新しい依頼として対応しました。",
-  "zh": "上一项工作正在等待你的确认，所以没有把这条消息纳入它的回复，而是当作新请求处理了。"
+  "ko": "앞 일이 확인을 기다리고 있어 그 답은 그대로 두고, 이 말에는 따로 답해요.",
+  "en": "The earlier message is waiting for your decision, so I left that reply as it was and answer this on its own.",
+  "ja": "前の件があなたの確認を待っているので、その回答はそのままにして、これには別に答えます。",
+  "zh": "上一件事正在等你确认，所以那条回复保持不变，这条单独回答。"
  },
  "steer.not_applied.budget": {
-  "ko": "앞 작업의 처리 한도를 다 써서 그 답에는 반영하지 못하고 새 요청으로 처리했어요.",
-  "en": "The earlier work had used up its limit, so I could not add this to its reply and handled it as a new request.",
-  "ja": "前の作業の処理上限に達したため、その回答には反映できず、新しい依頼として対応しました。",
-  "zh": "上一项工作已用完处理额度，没能把这条消息纳入它的回复，所以当作新请求处理了。"
+  "ko": "앞 일은 쓸 수 있는 한도를 다 써서 반영하지 못했어요. 이 말에는 따로 답해요.",
+  "en": "The earlier message had used up its limit, so I could not add this to it and answer it on its own.",
+  "ja": "前の件は使える上限に達したので反映できませんでした。これには別に答えます。",
+  "zh": "上一件事已用完可用额度，没能加入，这条单独回答。"
  },
  "steer.not_applied.stopped": {
-  "ko": "앞 작업을 멈추셔서 이 말은 새 요청으로 처리했어요.",
-  "en": "You stopped the earlier work, so I handled this message as a new request.",
-  "ja": "前の作業を止められたので、このメッセージは新しい依頼として対応しました。",
-  "zh": "你停止了上一项工作，所以我把这条消息当作新请求处理了。"
+  "ko": "앞 일을 멈추셔서 이 말에는 따로 답해요.",
+  "en": "You stopped the earlier one, so I answer this on its own.",
+  "ja": "前の件を止められたので、これには別に答えます。",
+  "zh": "你停止了上一件事，所以这条单独回答。"
  },
  "steer.not_applied.route": {
-  "ko": "앞 작업에는 진행 중에 말을 더할 수 없어서 이 말은 새 요청으로 처리했어요.",
-  "en": "The earlier work could not take a message while it was running, so I handled this one as a new request.",
-  "ja": "前の作業には実行中にメッセージを加えられなかったため、新しい依頼として対応しました。",
-  "zh": "上一项工作在进行中无法加入消息，所以我把这条消息当作新请求处理了。"
+  "ko": "앞 일은 진행 중에 말을 더 받을 수 없어서, 이 말에는 따로 답해요.",
+  "en": "The earlier one could not take more while it was running, so I answer this on its own.",
+  "ja": "前の件は進行中に追加を受け付けられないので、これには別に答えます。",
+  "zh": "上一件事在进行中无法再接收消息，所以这条单独回答。"
  },
  "steer.not_applied.failed": {
-  "ko": "앞 작업이 끝까지 처리되지 못해 이 말은 새 요청으로 처리했어요.",
-  "en": "The earlier work did not finish, so I handled this message as a new request.",
-  "ja": "前の作業が最後まで完了しなかったため、このメッセージは新しい依頼として対応しました。",
-  "zh": "上一项工作没有完成，所以我把这条消息当作新请求处理了。"
+  "ko": "앞 일을 끝내지 못해서 이 말에는 따로 답해요.",
+  "en": "The earlier one did not finish, so I answer this on its own.",
+  "ja": "前の件を最後までできなかったので、これには別に答えます。",
+  "zh": "上一件事没能完成，所以这条单独回答。"
  },
  "steer.not_applied.short": {
-  "ko": "앞 작업의 답이 이 말까지 다 처리하지 못한 것으로 판단되어 새 요청으로 처리했어요.",
-  "en": "The earlier reply, which had this message, was judged not to have done what you asked, so I handled it as a new request.",
-  "ja": "前の回答はこのメッセージを含めて依頼に応えきれていないと判断されたため、新しい依頼として対応しました。",
-  "zh": "上一条回复在纳入这条消息后仍被判断为没有完成你的请求，所以我把它当作新请求处理了。"
+  "ko": "앞 답이 이 말까지 다 챙기지 못해서 따로 답해요.",
+  "en": "The earlier reply did not cover this, so I answer it on its own.",
+  "ja": "前の回答ではこれに応えきれなかったので、別に答えます。",
+  "zh": "上一条回复没有涵盖这条，所以单独回答。"
  },
  "steer.not_applied.new_request": {
-  "ko": "이 말은 앞 작업의 답에 반영되지 않아 새 요청으로 처리했어요.",
-  "en": "This message was not added to the earlier reply, so I handled it as a new request.",
-  "ja": "このメッセージは前の回答に反映されなかったため、新しい依頼として対応しました。",
-  "zh": "这条消息没有纳入上一条回复，所以我把它当作新请求处理了。"
+  "ko": "이 말은 앞 답에 넣지 못해서 따로 답해요.",
+  "en": "This could not go into the earlier reply, so I answer it on its own.",
+  "ja": "これは前の回答に入れられなかったので、別に答えます。",
+  "zh": "这条没能加入上一条回复，所以单独回答。"
  },
  "quickstart_service.search_title_format": {
   "ko": "자료 검색어와 결과 제목을 ` :: `로 구분해 입력하세요.",
@@ -12485,10 +12491,22 @@
   "zh": "没有安排的运行"
  },
  "lines.opened_next": {
-  "ko": "맡은 일 {line}을 열었어요. 이제 schedule_preparation에 line={line}을 주어 이 일의 실행을 예약하세요. 맡았다는 안내는 Still이 따로 보내니 답에서 반복하지 마세요.",
-  "en": "Opened line {line}. Now schedule its work with schedule_preparation line={line}. Still tells the owner it was taken on in its own message; do not repeat that in your reply.",
-  "ja": "任された仕事 {line} を開きました。schedule_preparation に line={line} を渡して実行を予約してください。引き受けた案内は Still が別に送るので、返答で繰り返さないでください。",
-  "zh": "已开启受托事项 {line}。现在请用 schedule_preparation 并设置 line={line} 安排其运行。Still 会单独告知主人已接手，回复中不要重复。"
+  "ko": "맡은 일 {line}을 열었어요. 소유자가 실행 예약을 요청했다면 schedule_preparation에 line={line}을 주세요. 맡았다는 안내는 Still이 따로 보내니 답에서 반복하지 마세요.",
+  "en": "Opened line {line}. If the owner requested a schedule, use schedule_preparation line={line}. Still tells the owner it was taken on in its own message; do not repeat that in your reply.",
+  "ja": "任された仕事 {line} を開きました。オーナーが実行の予約を求めた場合は、schedule_preparation に line={line} を渡してください。引き受けた案内は Still が別に送るので、返答で繰り返さないでください。",
+  "zh": "已开启受托事项 {line}。如果所有者要求安排运行，请使用 schedule_preparation 并设置 line={line}。Still 会单独告知主人已接手，回复中不要重复。"
+ },
+ "lines.rules_undo_in_reply": {
+  "ko": "되돌리려면 이 답에 말이나 반응으로 알려 주세요.",
+  "en": "To undo it, answer this reply in words or with a reaction.",
+  "ja": "元に戻すときは、この返信に言葉かリアクションで答えてください。",
+  "zh": "如需撤销，请用文字或表情回应这条回复。"
+ },
+ "lines.revised_in_reply_next": {
+  "ko": "규칙을 저장했어요. 무엇이 바뀌었는지는 Still이 답 끝에 그대로 붙이고, 소유자는 그 답에 말이나 반응으로 되돌릴 수 있으니, 답에서 바뀐 규칙이나 규칙 목록을 반복하지 마세요.",
+  "en": "Saved the rule. Still closes your reply with exactly what changed, and the owner can undo it by answering that reply in words or with a reaction; do not repeat the change or list the rules in your reply.",
+  "ja": "ルールを保存しました。何が変わったかは Still が返信の最後にそのまま付け、オーナーはその返信に言葉かリアクションで答えて元に戻せます。返信で変更やルール一覧を繰り返さないでください。",
+  "zh": "规则已保存。Still 会在回复末尾原样附上改动，主人可以用文字或表情回应那条回复来撤销；不要在回复中重复改动或列出规则。"
  },
  "lines.revised_next": {
   "ko": "규칙을 저장했어요. 무엇이 바뀌었는지는 Still이 되돌리기 버튼과 함께 한 번에 따로 알리니, 답에서 바뀐 규칙이나 규칙 목록을 반복하지 마세요.",
@@ -12670,11 +12688,11 @@
   "ja": "{field}: 時刻として読めません。epoch 秒または ISO 8601（例: 2026-01-02T15:30:00+09:00）で指定してください。時差がなければ UTC です。",
   "zh": "{field}：无法识别为时间。请用 epoch 秒或 ISO 8601（例如 2026-01-02T15:30:00+09:00）。未写时区则按 UTC。"
  },
- "lines.refused_decision_settle_after_past": {
-  "ko": "settle_after: 지금({now})보다 뒤의 시간이어야 해요.",
-  "en": "settle_after: must be later than now ({now}).",
-  "ja": "settle_after: 現在（{now}）より後の時刻にしてください。",
-  "zh": "settle_after：必须晚于当前时间（{now}）。"
+ "lines.decision_settle_after_normalized": {
+  "ko": "settle_after가 이미 지나서 다음 초({when})로 기록했어요.",
+  "en": "settle_after had already passed, so it was recorded at the next second ({when}).",
+  "ja": "settle_after を過ぎていたため、次の秒（{when}）として記録しました。",
+  "zh": "settle_after 已到，因此已记录为下一秒（{when}）。"
  },
  "lines.refused_decision_matched": {
   "ko": "matched: yes, no, unclear 중 하나여야 해요.",
@@ -13067,10 +13085,10 @@
   "zh": "在此对话中 Still 无法单独发送消息，请在回复中原样转达这句话：{text}"
  },
  "lines.opened_next_untold": {
-  "ko": "맡은 일 {line}을 열었어요. 이제 schedule_preparation에 line={line}을 주어 이 일의 실행을 예약하세요. 이 대화에는 Still이 따로 보낼 수 없으니, 답에서 이 문장을 그대로 전하세요: {text}",
-  "en": "Opened line {line}. Now schedule its work with schedule_preparation line={line}. Still cannot send its own message in this conversation, so say this in your reply, as written: {text}",
-  "ja": "任された仕事 {line} を開きました。schedule_preparation に line={line} を渡して実行を予約してください。この会話では Still が別に送れないため、返答でこの文をそのまま伝えてください: {text}",
-  "zh": "已开启受托事项 {line}。现在请用 schedule_preparation 并设置 line={line} 安排其运行。在此对话中 Still 无法单独发送消息，请在回复中原样转达这句话：{text}"
+  "ko": "맡은 일 {line}을 열었어요. 소유자가 실행 예약을 요청했다면 schedule_preparation에 line={line}을 주세요. 이 대화에는 Still이 따로 보낼 수 없으니, 답에서 이 문장을 그대로 전하세요: {text}",
+  "en": "Opened line {line}. If the owner requested a schedule, use schedule_preparation line={line}. Still cannot send its own message in this conversation, so say this in your reply, as written: {text}",
+  "ja": "任された仕事 {line} を開きました。オーナーが実行の予約を求めた場合は、schedule_preparation に line={line} を渡してください。この会話では Still が別に送れないため、返答でこの文をそのまま伝えてください: {text}",
+  "zh": "已开启受托事项 {line}。如果所有者要求安排运行，请使用 schedule_preparation 并设置 line={line}。在此对话中 Still 无法单独发送消息，请在回复中原样转达这句话：{text}"
  },
  "information_use.comparison_cut_calls": {
   "ko": "- 이 보기에서는 처음 {limit}개 호출까지만 비교했어요. 나머지는 확인하지 않았어요.",
@@ -13792,6 +13810,12 @@
   "ja": "自分で入力したメッセージか、このコンピューターの設定から継続委任を追加・縮小してください。",
   "zh": "请通过您亲自输入的消息或在这台电脑的设置中添加或缩小常设委托。"
  },
+ "owner_roots.standing_scope_not_requested": {
+  "ko": "제안한 상시 위임 범위가 소유자가 직접 입력한 요청에 명시되어 있는지 확인하지 못했어요. settings_change에 명시된 동작, 연결, 종료 시각, 한도만 넣고 요청하지 않은 한도는 빼세요. 범위가 불분명하면 다시 제안하기 전에 소유자에게 확인하세요.",
+  "en": "The owner's typed request did not establish this exact delegation scope. In settings_change, use only the requested effects, connections, expiry and limits. Omit limits the owner left unset. If the scope is unclear, ask the owner before proposing again.",
+  "ja": "オーナーが入力した依頼から、提案された委任の範囲を確認できませんでした。settings_change には依頼された操作、接続先、終了時刻、上限だけを指定し、依頼されていない上限は省略してください。範囲が不明なら、再提案する前にオーナーに確認してください。",
+  "zh": "无法从所有者亲自输入的请求确认这一委托范围。请在 settings_change 中仅填写请求中指定的操作、连接、到期时间和限额，省略未设定的限额。若范围不清楚，请先向所有者确认再提议。"
+ },
  "owner_roots.standing_local_only": {
   "ko": "이 컴퓨터에서 Still의 설정을 열어 상시 위임을 관리해 주세요.",
   "en": "Open Still’s Settings on this computer to manage standing delegations.",
@@ -14315,10 +14339,16 @@
   "zh": "确认这些条款"
  },
  "lines.terms_drafted_next": {
-  "ko": "조건 {version}판을 초안으로 저장했어요. 소유자가 바로 이 판을 확정하기 전에는 적용되지 않아요. 요약을 보여 주고 확정할지 물어보세요. Still이 보낼 수 있는 곳에는 확정 버튼을 따로 보내요.",
-  "en": "Terms version {version} was saved as a draft. It does not apply until the owner confirms this exact version: show the owner the summary and ask. Where it can, Still sends a confirm button itself.",
-  "ja": "条件の第{version}版を下書きとして保存しました。オーナーがこの版そのものを確定するまで適用されません。要約を見せて確定するか尋ねてください。送れる場所には Still が確定ボタンを送ります。",
-  "zh": "条款第 {version} 版已保存为草稿。在所有者确认这一版之前不会生效：请向所有者展示摘要并询问。可以发送的地方，Still 会自行发送确认按钮。"
+  "ko": "조건 {version}판을 초안으로 저장했어요. 소유자가 바로 이 판을 확정하기 전에는 적용되지 않아요. 확정을 묻기 전에 답에서, 담당자가 고객에게 제안하듯 설명하세요: 왜 이 조건인지(소유자가 말한 것이나 바뀐 것, 이전 판과 다른 점), 어떻게 운용하는지, 무엇을 기대할 수 있는지(과거 자료로 본 범위와 소유자 돈으로 본 나쁜 경우, 약속이 아님), 위험·비용·하지 않는 것, 소유자가 말하지 않아 당신이 채운 값과 그 이유, 그리고 소유자가 무엇을 정하면 되는지까지요. 항목 목록을 서명받듯 내밀지 마세요. Still이 답 끝에 확정할 조건을 그대로 붙이고, 소유자는 그 답에 말이나 반응으로 답해요.",
+  "en": "Terms version {version} was saved as a draft. It does not apply until the owner confirms this exact version. Before asking, explain it in your reply the way a manager proposes to a client: why these terms (what the owner said or what changed, and how it differs from the running version), how it will be run, what to expect (the range past data showed and a bad case in the owner's own money, not a promise), the risks, costs and what it will not do, each value you filled in that the owner did not state and why, and what the owner is deciding. Never hand over a list of fields to sign. Still closes your reply with the exact terms, and the owner answers that reply in words or with a reaction.",
+  "ja": "条件の第{version}版を下書きとして保存しました。オーナーがこの版そのものを確定するまで適用されません。確定を尋ねる前に、担当者が顧客に提案するように返信で説明してください: なぜこの条件か（オーナーが言ったことや変わったこと、前の版との違い）、どう運用するか、何が期待できるか（過去データで見た範囲とオーナーのお金で見た悪いケース、約束ではない）、リスク・費用・しないこと、オーナーが言わずにあなたが埋めた値とその理由、そしてオーナーが何を決めればよいか。項目の一覧を署名させるように差し出さないでください。Still が返信の最後に確定する条件をそのまま付け、オーナーはその返信に言葉かリアクションで答えます。",
+  "zh": "条款第 {version} 版已保存为草稿。在所有者确认这一版之前不会生效。在询问之前，请像经理向客户提案那样在回复中说明：为什么是这些条款（所有者说过的话或发生的变化，以及与当前版本的不同）、将如何运作、可以期待什么（过去数据显示的范围，以及按所有者自己的钱计算的坏情况，并非承诺）、风险、费用和不会做的事、所有者没有说而由你补上的值及其理由，以及所有者需要决定什么。不要把字段列表递过去让人签字。Still 会在你的回复末尾附上确切的条款，所有者用文字或反应回复那条回复。"
+ },
+ "lines.terms_in_reply": {
+  "ko": "확정하면 적용할 조건 {version}판 ({title}): 목표 {target} · 감수할 최대 손실 {loss} · 기한 {horizon} · {days}일마다 점검 · 제약 {constraints} · 기본값으로 채운 항목 {defaults}. {previous} 이대로 좋으면 답장이나 반응으로 알려 주시고, 바꿀 곳이 있으면 말해 주세요.",
+  "en": "Terms version {version} ({title}) as they would apply once confirmed: target {target} · largest accepted loss {loss} · horizon {horizon} · review every {days} days · constraints {constraints} · defaults filled in {defaults}. {previous} If this is right, say so or react to this reply; if not, tell me what to change.",
+  "ja": "確定すると適用される条件 第{version}版（{title}）: 目標 {target} · 許容できる最大損失 {loss} · 期限 {horizon} · {days}日ごとに点検 · 制約 {constraints} · 既定値で埋めた項目 {defaults}。{previous} これでよければ返信かリアクションで、変えたいところがあれば言ってください。",
+  "zh": "确认后将适用的条款第 {version} 版（{title}）：目标 {target} · 可接受的最大损失 {loss} · 期限 {horizon} · 每 {days} 天回顾 · 约束 {constraints} · 以默认值填写的项目 {defaults}。{previous} 如果没问题，请回复或对这条回复做出反应；如需修改，请告诉我。"
  },
  "lines.terms_notice": {
   "ko": "확정을 기다리는 조건 {version}판: {title}\n{summary}\n목표: {target}\n감수할 최대 손실: {loss}\n기한: {horizon}\n점검 주기: {days}일마다\n제약: {constraints}\n기본값으로 채운 항목: {defaults}\n조건은 권한을 주지 않아요. {previous}",
@@ -14337,6 +14367,12 @@
   "en": "Until you confirm, no terms apply.",
   "ja": "確定するまでは、どの条件も適用されません。",
   "zh": "在你确认之前，没有任何条款适用。"
+ },
+ "lines.terms_rule_change": {
+  "ko": "조건을 확정하면 방식 규칙도 바뀌어요. 현재: {before} → 새 규칙: {after}",
+  "en": "Confirming these terms also replaces the method rule. Current: {before} → New: {after}",
+  "ja": "条件を確定すると、進め方のルールも変わります。現在: {before} → 新しいルール: {after}",
+  "zh": "确认这些条款也会替换执行方法规则。当前：{before} → 新规则：{after}"
  },
  "lines.terms_confirmed": {
   "ko": "조건 {version}판을 확정했어요. {days}일마다 점검해서 알려 드릴게요.",
@@ -14423,10 +14459,10 @@
   "zh": "未找到该条款版本。"
  },
  "lines.refused_terms_owner_only": {
-  "ko": "조건을 확정하거나 점검에 답하는 건 소유자만 해요. 버튼이나 소유자가 직접 쓴 말로만 돼요. 바꾸지 않았어요. 소유자에게 요약을 보여 주고 물어보세요.",
-  "en": "Only the owner confirms terms or answers a review, by the button or in their own words. Nothing changed; show the owner the summary and ask.",
-  "ja": "条件の確定や点検への返事はオーナーだけが、ボタンかオーナー自身の言葉でします。変更していません。要約を見せて尋ねてください。",
-  "zh": "只有所有者才能确认条款或答复回顾，方式是按钮或所有者本人的话。未作更改；请向所有者展示摘要并询问。"
+  "ko": "조건을 확정하거나 점검에 답하는 건 소유자만 해요. 제안을 담은 답에 소유자가 직접 말이나 반응으로 답하거나 버튼을 눌러야 돼요. 바꾸지 않았어요. 소유자에게 제안을 설명하고 답을 기다리세요.",
+  "en": "Only the owner confirms terms or answers a review, by answering the reply that offered them in their own words or with a reaction, or by the button. Nothing changed; explain the proposal to the owner and wait for their answer.",
+  "ja": "条件の確定や点検への返事はオーナーだけが、提案した返信へのオーナー自身の言葉かリアクション、またはボタンでします。変更していません。提案を説明して返事を待ってください。",
+  "zh": "只有所有者才能确认条款或答复回顾，方式是所有者本人用文字或反应回复提出条款的那条回复，或按按钮。未作更改；请向所有者说明提案并等待答复。"
  },
  "lines.refused_terms_not_running": {
   "ko": "지금 적용 중인 조건이 없어서 계속할 것이 없어요.",
@@ -14577,6 +14613,60 @@
   "en": "The cumulative loss limit the owner set for this account was reached, so no new order or change is sent through this account, whatever line, schedule or command sends it, until the owner sets a new delegation in its place; only the owner's own typed conversation, and an order the owner approves exactly, still goes through. Nothing was cancelled or unwound. Only the owner can continue past the limit.",
   "ja": "この口座に設定された累積損失上限に達したため、どの任せた仕事・予約・指示から送るものであっても、この口座で新しい注文や変更を送信しません。オーナーがこの委任に代わる新しい委任を設定するまでこのままです。オーナーが自分で入力した会話の注文と、オーナーがその注文ひとつを直接承認したものだけはそのまま通ります。何も取り消したり手仕舞いしたりしていません。上限を超えて続けるかはオーナーだけが決められます。",
   "zh": "已达到主人为此账户设定的累计亏损上限，因此无论由哪个委托事项、安排或指令发送，在主人以新的委托取代此委托之前都不再通过此账户发送新订单或变更；只有主人亲自输入的对话以及主人逐笔批准的订单仍会执行。没有取消或平仓任何东西。只有主人可以决定越过上限继续。"
+ },
+ "owner_roots.ledger_no_map": {
+  "ko": "이 위임의 연결에 손실 한도를 계산할 장부 조회 매핑이 없어요.",
+  "en": "The connection covered by this delegation has no reviewed ledger map for its loss caps.",
+  "ja": "この委任の接続には、損失上限を計算するための確認済み帳簿マップがありません。",
+  "zh": "此委托所涵盖的连接缺少用于计算亏损上限的已审核账本映射。"
+ },
+ "owner_roots.ledger_value_missing": {
+  "ko": "장부 조회 매핑에 비율 한도의 기준이 되는 계좌 총가치가 빠져 있어요.",
+  "en": "The ledger map is missing total account value, which the percentage caps use as their basis.",
+  "ja": "帳簿マップに、割合上限の計算に必要な口座の総資産額がありません。",
+  "zh": "账本映射缺少计算百分比亏损上限所需的账户总价值。"
+ },
+ "owner_roots.ledger_loss_fields_missing": {
+  "ko": "장부 조회 매핑에 계좌 총가치나 실현·미실현 손익 쌍이 빠져 있어요.",
+  "en": "The ledger map needs either total account value or both realised and open P&L to measure loss.",
+  "ja": "損失を測るには、帳簿マップに口座の総資産額、または実現損益と未実現損益の両方が必要です。",
+  "zh": "要衡量亏损，账本映射需要账户总价值，或同时具备已实现和未实现损益。"
+ },
+ "owner_roots.ledger_no_read": {
+  "ko": "검토한 장부 매핑은 있지만 이 일의 장부에 해당 조회 결과가 아직 없어요.",
+  "en": "A reviewed map exists, but this line has no recorded balance from its matching read yet.",
+  "ja": "確認済みのマップはありますが、この仕事には対応する残高の取得記録がまだありません。",
+  "zh": "映射已审核，但此事项的账本尚无匹配查询返回的余额记录。"
+ },
+ "owner_roots.ledger_unusable_read": {
+  "ko": "장부에 기록은 있지만 한도를 계산할 현재 결산일 또는 누적 기간의 비교 가능한 손실 값이나 양의 기준 금액이 부족해요.",
+  "en": "The ledger has records, but a configured cap lacks a comparable loss or a positive capital basis for its day or cumulative window.",
+  "ja": "帳簿に記録はありますが、上限の当日または累積期間に比較できる損失額か正の基準資産額が足りません。",
+  "zh": "账本已有记录，但某个上限缺少当日或累计期间可比较的亏损数据，或缺少为正的本金基数。"
+ },
+ "owner_roots.ledger_review_map": {
+  "ko": "장부에서 한도를 계산할 때까지 이 계좌의 자동 주문과 변경은 보류돼요. 이 대화에서 연결의 잔액 조회 문서를 바탕으로 장부 매핑을 초안으로 만들어 달라고 하세요. 총가치, 현금, 실현·미실현 손익, 외부 입출금의 필드와 조회 주소를 검토하고 적용을 누른 뒤, 이 일에서 그 잔액 조회만 실행해 장부 기록을 확인하세요.",
+  "en": "Automated orders and changes on this account will be blocked until the ledger can measure the caps. In this conversation, ask for a ledger map from the connection’s balance documentation. Review the read endpoint and fields for total value, cash, realised and open P&L, and external flows. Press Apply, then run that balance read on this line and check the ledger.",
+  "ja": "帳簿で上限を測れるまで、この口座の自動注文と変更は保留されます。この会話で接続先の残高取得の仕様をもとに帳簿マップの下書きを依頼してください。取得先と、総資産額、現金、実現・未実現損益、外部入出金の項目を確認して適用し、この仕事で残高取得だけを実行して帳簿を確認してください。",
+  "zh": "在账本可以衡量上限之前，此账户的自动订单和变更会被阻止。请在本对话中要求按连接的余额文档起草账本映射。审核查询端点及总价值、现金、已实现和未实现损益、外部资金流字段。点击应用，然后在此事项中仅读取余额并检查账本。"
+ },
+ "owner_roots.ledger_run_read": {
+  "ko": "장부에서 한도를 계산할 때까지 자동 주문과 변경은 보류돼요. 이 대화에서 이 일이 검토한 잔액 조회만 실행하도록 요청하세요. 수치가 계속 부족하면 문서에 따라 조회 주소, 고정 매개변수와 응답 필드를 다시 검토하고 새 매핑을 적용하세요.",
+  "en": "Automated orders and changes will be blocked until the ledger can measure the caps. In this conversation, ask this line to run its reviewed balance read only. If figures are still missing, check the endpoint, fixed parameters and response fields against the documentation and approve a corrected map.",
+  "ja": "帳簿で上限を測れるまで、自動注文と変更は保留されます。この会話で、この仕事に確認済みの残高取得だけを実行するよう依頼してください。数値が不足する場合は、取得先、固定パラメータ、応答項目を仕様と照合し、修正版を承認してください。",
+  "zh": "在账本可以衡量上限之前，自动订单和变更会被阻止。请在本对话中要求此事项仅执行已审核的余额查询。如果仍缺少数据，请根据文档核对端点、固定参数和响应字段，再批准修正后的映射。"
+ },
+ "settings_orchestrator.api_ledger_update": {
+  "ko": "확인하시면 아래 장부 조회 매핑을 저장해요. 연결에 저장된 값을 다시 입력할 필요는 없어요.",
+  "en": "Confirm to save the ledger map shown below. The stored connection values do not need to be re-entered.",
+  "ja": "確認すると、以下の帳簿マップを保存します。接続に保存済みの値を再入力する必要はありません。",
+  "zh": "确认后将保存下方账本映射。无需重新输入已保存的连接值。"
+ },
+ "api_input.ledger_update_fields": {
+  "ko": "기존 코드 실행 연결 이름과 기존 매핑과 다른 비어 있지 않은 장부 조회 목록을 보내 주세요.",
+  "en": "Provide an existing code-run connection name and a nonempty ledger map that differs from its current map.",
+  "ja": "既存のコード実行接続名と、現在と異なる空でない帳簿マップを指定してください。",
+  "zh": "请提供现有代码运行连接的名称，以及与当前映射不同且非空的账本映射。"
  },
  "owner_roots.refusal_loss_unknown": {
   "ko": "이 계좌에는 손실 한도가 있는데, 장부에 입출금을 뺀 손실이나 비율 한도를 계산할 값이 없어 이 계좌로 새 주문이나 변경을 보내지 않았어요. 사장님이 직접 입력하신 대화의 주문과, 사장님이 그 주문 하나를 직접 승인하신 것만 그대로 가요. 서비스에서 필요한 값을 읽은 뒤에 다시 판단해요.",
@@ -14751,5 +14841,359 @@
   "en": "Protective order {id} · one dispatch\nInstrument: {instrument}\nSide: {side}\nQuantity: {quantity}\nLevel: {level}\nTrigger: {trigger}\nThe line’s AI decides when the trigger is met. Still does not check the market itself.\nLine: {line}\nAccount: {account}\nDelegation: {delegation}\nTerms end: {horizon}\nExact request\n{method} {url}\nBody (UTF-8, shown as a JSON string): {body}\nCredential header: {header} (supplied by the connection)",
   "ja": "保護注文 {id} · 送信は1回\n銘柄: {instrument}\n売買: {side}\n数量: {quantity}\n価格: {level}\n条件: {trigger}\n条件を満たしたかどうかはラインのAIが判断します。Stillは価格を直接確認しません。\nライン: {line}\n口座: {account}\n委任: {delegation}\n条件の終了日: {horizon}\n送信する正確なリクエスト\n{method} {url}\n本文 (UTF-8、JSON文字列として表示): {body}\n認証ヘッダー: {header} (接続から供給)",
   "zh": "保护性订单 {id} · 仅发送一次\n标的：{instrument}\n方向：{side}\n数量：{quantity}\n价格：{level}\n触发条件：{trigger}\n委托任务的 AI 判断是否满足触发条件。Still 不会直接核查价格。\n委托任务：{line}\n账户：{account}\n委托授权：{delegation}\n条款到期日：{horizon}\n准确请求\n{method} {url}\n正文（UTF-8，以 JSON 字符串显示）：{body}\n凭据标头：{header}（由连接提供）"
+ },
+ "owner_roots.baseline_question": {
+  "en": "What is the current account value? Reply to this notice or include reference {reference} in your message. Give the amount in digits with a decimal point if needed.",
+  "ko": "현재 계좌 총액이 얼마인가요? 이 알림에 답장하거나 메시지에 참조 번호 {reference}를 넣어 주세요. 금액은 숫자로 적고 필요한 경우 소수점을 써 주세요.",
+  "ja": "現在の口座総額を教えてください。この通知に返信するか、メッセージに参照番号 {reference} を入れてください。金額は数字で入力し、必要に応じて小数点を使ってください。",
+  "zh": "当前账户总值是多少？请直接回复此通知，或在消息中附上编号 {reference}。请用数字填写金额，需要时可使用小数点。"
+ },
+ "owner_roots.baseline_unavailable": {
+  "en": "This request for an opening value is no longer available. Check the latest account notice.",
+  "ko": "이 기준액 요청은 더 이상 유효하지 않아요. 최신 계좌 알림을 확인해 주세요.",
+  "ja": "この基準額の依頼は無効になりました。最新の口座通知を確認してください。",
+  "zh": "这条期初值请求已失效，请查看最新的账户通知。"
+ },
+ "owner_roots.baseline_saved": {
+  "en": "I recorded {value} as the opening value you provided for today's loss limit.",
+  "ko": "오늘 손실 한도 기준액을 {value}(으)로 기록했어요.",
+  "ja": "教えていただいた {value} を本日の損失上限の基準額として記録しました。",
+  "zh": "已将你提供的 {value} 记为今日亏损限额的期初值。"
+ },
+ "code_run.approval_preview_aliases": {
+  "en": "Names in braces stand for values verified from this connection.",
+  "ko": "중괄호 안 이름은 이 연결에서 확인한 값을 뜻해요.",
+  "ja": "波括弧内の名前は、この接続で確認した値を示します。",
+  "zh": "花括号内的名称代表已从此连接核实的值。"
+ },
+ "code_run.approval_preview_unrepresentable": {
+  "en": "I held this request. I couldn’t show its exact contents safely for one-time approval. Use the connection’s stored fields for protected values, then try again.",
+  "ko": "이 요청을 보류했어요. 요청 내용을 안전하게 보여 드릴 수 없어 한 번 실행하는 승인을 요청하지 않았어요. 보호된 값은 연결에 저장된 항목으로 사용한 후 다시 시도해 주세요.",
+  "ja": "このリクエストを保留しました。内容を安全に表示できず、1回限りの承認を求められませんでした。保護された値には接続に保存済みの項目を使って再試行してください。",
+  "zh": "我暂停了这条请求，因为无法安全展示完整内容以供单次批准。请使用连接中已保存的字段提供受保护的值，然后重试。"
+ },
+ "owner_roots.exact_unknown_order": {
+  "en": "I held this request because the account values needed to measure loss are missing or incomplete. Approve to send this request once.",
+  "ko": "손실을 계산하는 데 필요한 계좌 값이 부족해 이 요청을 보류했어요. 이 요청을 한 번 보내려면 승인해 주세요.",
+  "ja": "損失の計算に必要な口座の数値が不足しているため、このリクエストを保留しました。1回送信するには承認してください。",
+  "zh": "因缺少计算亏损所需的账户数值，我暂停了这条请求。批准后将发送这条请求一次。"
+ },
+ "owner_roots.ledger_sample_preview": {
+  "en": "Values from the observed account response:\n{figures}",
+  "ko": "계좌 응답에서 확인한 값:\n{figures}",
+  "ja": "口座の応答で確認した値：\n{figures}",
+  "zh": "从账户响应中读取的数值：\n{figures}"
+ },
+ "owner_roots.ledger_sample_expired": {
+  "en": "This account reading has expired or the connection changed. Review a fresh reading.",
+  "ko": "계좌 조회가 만료됐거나 연결이 바뀌었어요. 새 조회 결과를 확인해 주세요.",
+  "ja": "口座照会が期限切れか、接続が変更されました。新しい結果を確認してください。",
+  "zh": "这次账户读取已过期或连接已更改，请查看新的读取结果。"
+ },
+ "owner_roots.ledger_sample_saved": {
+  "en": "I saved the balance field map and recorded the account values you reviewed.",
+  "ko": "잔액 필드 연결을 저장하고 확인하신 계좌 값을 기록했어요.",
+  "ja": "残高フィールドの対応を保存し、確認済みの口座の値を記録しました。",
+  "zh": "已保存余额字段映射并记录你确认的账户数值。"
+ },
+ "owner_roots.ledger_exchange_preview": {
+  "en": "Reviewed credential exchange: {read}\nJSON body: {fields}\nToken path: {path} · GET header: {header} ({scheme})",
+  "ko": "확인한 인증 요청: {read}\nJSON 본문: {fields}\n토큰 경로: {path} · GET 헤더: {header} ({scheme})",
+  "ja": "確認済みの認証リクエスト：{read}\nJSON 本文：{fields}\nトークンのパス：{path} · GET ヘッダー：{header} ({scheme})",
+  "zh": "已审核的凭据交换：{read}\nJSON 请求体：{fields}\n令牌路径：{path} · GET 请求头：{header} ({scheme})"
+ },
+ "owner_roots.ledger_lookup_preview": {
+  "en": "Balance lookup · GET {url}\nFixed parameters: {params}\nConnection headers: {headers}",
+  "ko": "잔액 조회 · GET {url}\n고정 파라미터: {params}\n연결 헤더: {headers}",
+  "ja": "残高照会 · GET {url}\n固定パラメータ：{params}\n接続ヘッダー：{headers}",
+  "zh": "余额查询 · GET {url}\n固定参数：{params}\n连接标头：{headers}"
+ },
+ "refusal.read_again.title": {
+  "ko": "현재 상태를 확인할 수 없어요.",
+  "en": "The current state could not be verified.",
+  "ja": "現在の状態を確認できませんでした。",
+  "zh": "无法确认当前状态。"
+ },
+ "refusal.read_again.action": {
+  "ko": "먼저 연결에서 최신 상태를 다시 확인해 주세요.",
+  "en": "Read the current state from the connection before proceeding.",
+  "ja": "接続先で最新の状態を確認してから進めてください。",
+  "zh": "请先通过连接查看最新状态。"
+ },
+ "refusal.supply_input.title": {
+  "ko": "무엇을 찾아볼까요?",
+  "en": "What should I look up?",
+  "ja": "何を調べましょうか？",
+  "zh": "你想查什么？"
+ },
+ "refusal.supply_input.action": {
+  "ko": "찾고 싶은 주제나 장소를 알려 주세요.",
+  "en": "Tell me the topic or place you want me to look up.",
+  "ja": "調べたいテーマや場所を教えてください。",
+  "zh": "告诉我你想查的主题或地点。"
+ },
+ "refusal.supply_baseline.title": {
+  "ko": "손실을 계산할 기준값이 필요해요.",
+  "en": "The loss calculation needs a starting value.",
+  "ja": "損失の計算に基準値が必要です。",
+  "zh": "计算损失需要基准值。"
+ },
+ "refusal.supply_baseline.action": {
+  "ko": "알림에 표시된 기준값 질문에 이 대화에서 답해 주세요.",
+  "en": "Reply to the baseline question in your conversation.",
+  "ja": "会話に表示された基準値の質問に答えてください。",
+  "zh": "请在对话中回答基准值问题。"
+ },
+ "refusal.exact_approval.title": {
+  "ko": "이 변경에는 직접 승인이 필요해요.",
+  "en": "This change needs your approval.",
+  "ja": "この変更には承認が必要です。",
+  "zh": "这项变更需要你的批准。"
+ },
+ "refusal.exact_approval.action": {
+  "ko": "승인 요청이 표시되면 정확한 변경 내용을 확인하고 결정해 주세요.",
+  "en": "If an approval request is shown, review the exact change and decide whether to approve it.",
+  "ja": "承認の依頼が表示されたら、具体的な変更内容を確認して判断してください。",
+  "zh": "如果出现批准请求，请核对具体变更并决定是否批准。"
+ },
+ "refusal.unknown_loss.title": {
+  "ko": "현재 손실을 확인할 수 없어요.",
+  "en": "The current loss could not be measured.",
+  "ja": "現在の損失を測定できませんでした。",
+  "zh": "无法测量当前损失。"
+ },
+ "refusal.unknown_loss.action": {
+  "ko": "기록에서 손실 측정값을 확인해 주세요. 이 변경의 승인 요청이 표시되면 내용을 확인하고 결정할 수 있어요.",
+  "en": "Check the loss measurement in your records. If an approval request is shown, you can review and decide on that exact change.",
+  "ja": "記録で損失の測定値を確認してください。承認の依頼が表示されたら、具体的な変更を確認して判断できます。",
+  "zh": "请在记录中查看损失测量数据。如果出现批准请求，可以核对具体变更后作出决定。"
+ },
+ "refusal.day_cap.title": {
+  "ko": "오늘 손실 한도 때문에 변경이 보류됐어요.",
+  "en": "A daily loss limit is holding the change.",
+  "ja": "日次の損失上限により変更が保留されています。",
+  "zh": "变更因每日损失上限而暂停。"
+ },
+ "refusal.day_cap.action": {
+  "ko": "손실 알림에서 한도와 오늘 계속할 수 있는지 확인해 주세요.",
+  "en": "Review the loss notice for the limit and any option to continue today.",
+  "ja": "損失の通知で上限と本日続行できるかを確認してください。",
+  "zh": "请查看损失通知中的上限和今天可用的继续选项。"
+ },
+ "refusal.cumulative_cap.title": {
+  "ko": "누적 손실 한도 때문에 변경이 보류됐어요.",
+  "en": "A cumulative loss limit is holding the change.",
+  "ja": "累積損失の上限により変更が保留されています。",
+  "zh": "变更因累计损失上限而暂停。"
+ },
+ "refusal.cumulative_cap.action": {
+  "ko": "손실 알림에서 한도와 이 위임의 계속 옵션을 확인해 주세요.",
+  "en": "Review the loss notice for the limit and the options for this delegation.",
+  "ja": "損失の通知で上限とこの委任の選択肢を確認してください。",
+  "zh": "请查看损失通知中的上限和此委托的可用选项。"
+ },
+ "refusal.line.title": {
+  "ko": "현재 맡긴 일의 상태로는 이 단계를 진행할 수 없어요.",
+  "en": "The standing Work is in a state that blocks this step.",
+  "ja": "継続中の作業の状態により、この手順を進められません。",
+  "zh": "长期工作的当前状态阻止了此步骤。"
+ },
+ "refusal.line.action": {
+  "ko": "맡긴 일의 상태와 최근 변경을 확인해 주세요.",
+  "en": "Review its status and recent changes.",
+  "ja": "作業の状態と最近の変更を確認してください。",
+  "zh": "请查看其状态和最近的变更。"
+ },
+ "refusal.delegation.title": {
+  "ko": "현재 권한으로는 이 변경을 진행할 수 없어요.",
+  "en": "The current authority does not cover this change.",
+  "ja": "現在の権限ではこの変更を行えません。",
+  "zh": "当前权限未涵盖这项变更。"
+ },
+ "refusal.delegation.action": {
+  "ko": "이 작업에 적용되는 허용 범위를 확인하고 필요한 변경을 직접 요청해 주세요.",
+  "en": "Review what this Work is allowed to do, then request the specific change you need.",
+  "ja": "この作業に許可された範囲を確認し、必要な変更を具体的に依頼してください。",
+  "zh": "请查看这项工作的授权范围，再提出你需要的具体变更。"
+ },
+ "refusal.verify_effect.title": {
+  "ko": "변경 결과를 확정할 수 없어요.",
+  "en": "The effect cannot be confirmed from this Work record.",
+  "ja": "この作業記録から変更の結果を確認できません。",
+  "zh": "无法根据工作记录确认变更结果。"
+ },
+ "refusal.verify_effect.action": {
+  "ko": "다시 요청하기 전에 대상 서비스에서 실제 상태와 작업 기록을 확인해 주세요.",
+  "en": "Check the actual state at the destination and the Work receipts before requesting another change.",
+  "ja": "再度変更を依頼する前に、接続先の状態と作業記録を確認してください。",
+  "zh": "再次请求变更前，请核对目标服务的实际状态及工作记录。"
+ },
+ "refusal.already_sent.title": {
+  "ko": "같은 변경에 대한 기존 기록이 있어요.",
+  "en": "There is a prior record for this change.",
+  "ja": "この変更には以前の記録があります。",
+  "zh": "这项变更已有记录。"
+ },
+ "refusal.already_sent.action": {
+  "ko": "다시 요청하기 전에 이전 변경 기록과 현재 상태를 확인해 주세요.",
+  "en": "Check that receipt and the current state before requesting another change.",
+  "ja": "再度変更を依頼する前に、記録と現在の状態を確認してください。",
+  "zh": "再次请求前，请核对该记录和当前状态。"
+ },
+ "refusal.continue_work.title": {
+  "ko": "이번 작업에 할당된 실행 한도에 도달했어요.",
+  "en": "This Work reached an execution limit.",
+  "ja": "この作業は実行上限に達しました。",
+  "zh": "工作已达到执行上限。"
+ },
+ "refusal.continue_work.action": {
+  "ko": "계속 옵션이 있으면 사용하거나 남은 범위를 좁혀 요청해 주세요.",
+  "en": "Use Continue if offered, or ask for a smaller remaining step.",
+  "ja": "続行が表示されたら選ぶか、残りの作業を絞って依頼してください。",
+  "zh": "若有继续选项，可选择继续，也可以缩小剩余步骤的范围。"
+ },
+ "refusal.new_work.title": {
+  "ko": "이 실행은 더 이상 진행할 수 없어요.",
+  "en": "This run can no longer proceed.",
+  "ja": "この実行は続行できません。",
+  "zh": "此次运行无法继续。"
+ },
+ "refusal.new_work.action": {
+  "ko": "최신 작업 기록을 확인하고 아직 필요한 단계만 요청해 주세요.",
+  "en": "Check the latest Work record and request only the steps you still need.",
+  "ja": "最新の作業記録を確認し、まだ必要な手順を依頼してください。",
+  "zh": "请查看最新工作记录，只请求仍然需要的步骤。"
+ },
+ "refusal.connect.title": {
+  "ko": "이 단계에 필요한 연결이나 기능을 사용할 수 없어요.",
+  "en": "A connection or capability needed for this step is unavailable.",
+  "ja": "この手順に必要な接続または機能を利用できません。",
+  "zh": "此步骤所需的连接或能力不可用。"
+ },
+ "refusal.connect.action": {
+  "ko": "연결 상태를 확인하고 설정이 필요하면 완료해 주세요.",
+  "en": "Check its status and complete any connection setup shown.",
+  "ja": "状態を確認し、接続の設定が表示されたら完了してください。",
+  "zh": "请查看状态，并完成所显示的连接设置。"
+ },
+ "refusal.destination.title": {
+  "ko": "이 대상에 요청을 보낼 수 없어요.",
+  "en": "This destination could not be reached through the current connection.",
+  "ja": "現在の接続からこの宛先にリクエストを送れません。",
+  "zh": "当前连接无法向此目标发送请求。"
+ },
+ "refusal.destination.action": {
+  "ko": "주소와 포트, 연결에서 허용하는 대상을 확인해 주세요.",
+  "en": "Check the address, port, and destinations already allowed by the connection.",
+  "ja": "アドレス、ポート、接続で許可されている宛先を確認してください。",
+  "zh": "请核对地址、端口和连接允许访问的目标。"
+ },
+ "refusal.route.title": {
+  "ko": "현재 방법으로 이 변경을 진행할 수 없어요.",
+  "en": "The current route cannot make this change.",
+  "ja": "現在の方法ではこの変更を行えません。",
+  "zh": "当前方式无法执行这项变更。"
+ },
+ "refusal.route.action": {
+  "ko": "허용된 연결 방법을 확인하고 필요한 변경을 구체적으로 요청해 주세요.",
+  "en": "Check the allowed connection methods and specify the change you need.",
+  "ja": "許可された接続方法を確認し、必要な変更を具体的に依頼してください。",
+  "zh": "请查看允许的连接方式并明确所需变更。"
+ },
+ "refusal.workspace.title": {
+  "ko": "작업 파일을 확인하거나 사용할 수 없어요.",
+  "en": "The Work could not use or verify the file it needed.",
+  "ja": "作業に必要なファイルを使用または確認できませんでした。",
+  "zh": "无法使用或验证工作所需的文件。"
+ },
+ "refusal.workspace.action": {
+  "ko": "원본이나 저장 위치를 확인하고 사용할 수 있는 파일을 지정해 주세요.",
+  "en": "Check the source or saved location and identify an available file.",
+  "ja": "参照元や保存場所を確認し、使用できるファイルを指定してください。",
+  "zh": "请查看来源或保存位置，并指定可用文件。"
+ },
+ "refusal.rehearsal.title": {
+  "ko": "연습 모드에서 변경을 실제로 보내지 않았어요.",
+  "en": "Rehearsal held the external change.",
+  "ja": "リハーサルのため外部への変更は保留されました。",
+  "zh": "演练暂缓了外部变更。"
+ },
+ "refusal.rehearsal.action": {
+  "ko": "실제 변경이 필요하면 연습 결과를 확인하고 원하는 변경을 직접 요청해 주세요.",
+  "en": "Review the rehearsal before requesting the live change.",
+  "ja": "実際の変更を依頼する前にリハーサルの結果を確認してください。",
+  "zh": "请求实施变更前，请查看演练结果。"
+ },
+ "refusal.privacy.title": {
+  "ko": "이 단계의 정보나 자격 증명을 안전하게 처리할 수 없었어요.",
+  "en": "This step could not safely handle its input or credentials.",
+  "ja": "この手順で入力や認証情報を安全に扱えませんでした。",
+  "zh": "此步骤无法安全处理输入或凭据。"
+ },
+ "refusal.privacy.action": {
+  "ko": "비밀값은 연결 설정에 두고 작업에 필요한 안전한 입력만 지정해 주세요.",
+  "en": "Keep credentials in connection settings and specify the safe input the Work should use.",
+  "ja": "認証情報は接続設定に置き、作業に使う安全な入力を指定してください。",
+  "zh": "请将凭据保留在连接设置中，并指定可安全使用的输入。"
+ },
+ "refusal.check.title": {
+  "ko": "이 변경의 조건을 확인할 수 없었어요.",
+  "en": "The Work could not verify a condition for this change.",
+  "ja": "この変更の条件を確認できませんでした。",
+  "zh": "工作无法验证这项变更的条件。"
+ },
+ "refusal.check.action": {
+  "ko": "현재 조건과 확인에 쓰는 연결을 검토해 주세요.",
+  "en": "Review the current condition and the connection used to check it.",
+  "ja": "現在の条件と確認に使う接続を見直してください。",
+  "zh": "请查看当前条件以及用于验证的连接。"
+ },
+ "refusal.schedule.title": {
+  "ko": "현재 일정 설정으로 이 단계를 진행할 수 없어요.",
+  "en": "The current schedule blocks this step.",
+  "ja": "現在のスケジュールによりこの手順を進められません。",
+  "zh": "当前安排阻止了此步骤。"
+ },
+ "refusal.schedule.action": {
+  "ko": "시간대, 실행 기간, 이미 잡힌 작업을 확인해 주세요.",
+  "en": "Check the time zone, run window, and any Work already scheduled.",
+  "ja": "タイムゾーン、実行時間帯、予定済みの作業を確認してください。",
+  "zh": "请查看时区、运行时段以及已经安排的工作。"
+ },
+ "refusal.edit_request.title": {
+  "ko": "현재 입력대로는 이 단계를 진행할 수 없어요.",
+  "en": "This step could not proceed with the current input.",
+  "ja": "現在の入力ではこの手順を進められません。",
+  "zh": "此步骤无法按当前输入进行。"
+ },
+ "refusal.edit_request.action": {
+  "ko": "작업 기록을 확인하고 사용할 대상과 필요한 변경을 구체적으로 알려 주세요.",
+  "en": "Review the Work record and specify the target and change you need.",
+  "ja": "作業記録を確認し、対象と必要な変更を具体的に知らせてください。",
+  "zh": "请查看工作记录并明确目标和所需变更。"
+ },
+ "refusal.review_work.title": {
+  "ko": "작업에서 이 단계를 완료하지 못했어요.",
+  "en": "The Work could not complete this step.",
+  "ja": "この手順を完了できませんでした。",
+  "zh": "工作未能完成此步骤。"
+ },
+ "refusal.review_work.action": {
+  "ko": "작업 기록을 확인한 뒤 아직 필요한 단계를 알려 주세요.",
+  "en": "Review the Work record and tell me which part you still need.",
+  "ja": "作業記録を確認し、まだ必要な部分を知らせてください。",
+  "zh": "请查看工作记录并告知仍然需要的部分。"
+ },
+ "refusal.memory_review.title": {
+  "ko": "이 내용은 아직 저장되지 않았어요.",
+  "en": "This information has not been saved.",
+  "ja": "この情報はまだ保存されていません。",
+  "zh": "此信息尚未保存。"
+ },
+ "refusal.memory_review.action": {
+  "ko": "저장할 내용을 직접 알려 주거나 검토 대기 중인 항목을 확인해 주세요.",
+  "en": "Specify what you want to save or review the pending suggestion.",
+  "ja": "保存したい内容を指定するか、確認待ちの提案を見直してください。",
+  "zh": "请明确想要保存的内容，或查看待审核的建议。"
  }
 }

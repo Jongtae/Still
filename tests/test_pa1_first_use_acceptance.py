@@ -43,6 +43,7 @@ live connection works.  Live Gmail, live Telegram and live Calendar remain
 Journey coverage against #386 J1-J8 is recorded in ``JOURNEY_EVIDENCE``
 below, including the parts this acceptance cannot honestly claim.
 """
+import io
 import json
 import tempfile
 import threading
@@ -312,8 +313,11 @@ class FirstUseEndToEndAcceptance(unittest.TestCase):
             {'name': 'Date', 'value': 'Mon, 1 Sep 2026 10:00:00 +0000'}]}}
 
     def exchange(self, request):
-        """The fixture OAuth token endpoint the callback route calls."""
+        """The fixture OAuth endpoint for both authorization and refresh."""
         self.exchanges.append(dict(request))
+        if self.gmail_401 and request.get('grant_type') == 'refresh_token':
+            raise HTTPError('https://oauth2.googleapis.com/token', 400, 'Bad Request', {},
+                            io.BytesIO(b'{"error":"invalid_grant"}'))
         return {'access_token': 'fixture-access', 'refresh_token': 'fixture-refresh',
                 'expires_in': 3600, 'scope': GMAIL_READONLY_SCOPE}
 
@@ -360,6 +364,7 @@ class FirstUseEndToEndAcceptance(unittest.TestCase):
         if service.gmail is not None:
             service.gmail.transport = self.gmail_transport
             service.gmail_token_exchange = self.exchange
+            service.gmail.token_exchange = self.exchange
         service.local_tools = self.network
         return service
 
@@ -986,12 +991,13 @@ class FirstUseEndToEndAcceptance(unittest.TestCase):
             # Revocation is modelled as the provider rejecting the stored
             # credential, because that is what actually happens: the owner
             # revokes access in their Google account and Still learns of it
-            # from a 401 on its next call.  The registry's DISCONNECTED
-            # transition is *not* used, because no shipped surface reaches it
+            # from a 401 on its next call and a rejected refresh. The registry's
+            # DISCONNECTED transition is *not* used, because no shipped surface reaches it
             # - WU8 found no owner-facing route to disconnect a connector and
             # recorded that rather than inventing one here.
             self.gmail_401 = True
             connected_reads = self.mailbox_reads()
+            before_exchange = len(self.exchanges)
             self.model_plan = [('mail_search', '{"query": "예약 확인"}')]
             revoked = self.says(29, '메일에서 예약 확인 메일 한 번 더 찾아줘',
                                 service=restarted)
@@ -1003,6 +1009,7 @@ class FirstUseEndToEndAcceptance(unittest.TestCase):
             # Exactly one rejected read, not a retry loop, and the authority
             # is gone rather than reused.
             self.assertEqual(self.mailbox_reads(), connected_reads + 1)
+            self.assertEqual([call['grant_type'] for call in self.exchanges[before_exchange:]], ['refresh_token'])
             status = restarted.connector_registry.status('local-owner',
                                                          GMAIL_CONNECTOR_ID)
             self.assertEqual(status.state, ConnectorState.REAUTH_REQUIRED)
@@ -1020,6 +1027,7 @@ class FirstUseEndToEndAcceptance(unittest.TestCase):
             # after, and asserted before the status so that a regression which
             # reaches the mailbox is reported as reaching the mailbox.
             self.assertEqual(self.mailbox_reads(), before)
+            self.assertEqual(len(self.exchanges), before_exchange + 1)
             job = restarted_store.job(after)
             self.assertEqual(job['status'], 'awaiting_connection')
             self.assertIn('Gmail', job['response'])

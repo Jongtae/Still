@@ -88,7 +88,7 @@ class ContinuationOffers:
         orchestrator=service.settings_orchestrator
         with orchestrator._confirming:
             for row in list(orchestrator._drafts().values()):
-                if (not isinstance(row,dict) or row.get('state') not in ('awaiting-confirmation','awaiting-input')
+                if (not isinstance(row,dict) or row.get('ledger_observation') or row.get('state') not in ('awaiting-confirmation','awaiting-input')
                         or not service.unattended_work(service.store.job(row.get('work_id')) if row.get('work_id') else None)):
                     continue
                 try:
@@ -99,7 +99,7 @@ class ContinuationOffers:
                 retired.append((row['work_id'],'settings-draft',row['id']))
         for row in service.browser_step_requests():
             job=service.store.job(row.get('work_id')) if row.get('work_id') else None
-            if row.get('state')=='requested' and row.get('action')!='self_set_write' and service.unattended_work(job) and service._put_browser_request(job['id'],None,expected=row):
+            if row.get('state')=='requested' and not row.get('loss_unknown') and row.get('action')!='self_set_write' and service.unattended_work(job) and service._put_browser_request(job['id'],None,expected=row):
                 retired.append((job['id'],'step-approval',row.get('offer_digest')))
         with service.store.db() as db:
             for proposal in db.execute("SELECT p.id,p.created_from,j.request_key FROM preparations p JOIN jobs j ON j.id=p.created_from "

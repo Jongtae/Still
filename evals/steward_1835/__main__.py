@@ -1,4 +1,4 @@
-"""Command line: ``PYTHONPATH=evals python3 -m steward_1835 plan|serve|score ...`` (no model call is made here).
+"""Stewardship replay CLI. Use ``--live`` or ``--dry-run`` to run both driver phases.
 
 ``plan``   prints the scenario and the run recipe as JSON (the v11 baseline plan).
 ``serve``  starts the simulated broker and its control face on loopback and waits; the harness POSTs ``/next`` on
@@ -26,6 +26,10 @@ def _window(args):
 
 
 def main(argv=None):
+    argv = sys.argv[1:] if argv is None else argv
+    if not argv or argv[0] not in ('plan', 'serve', 'score'):
+        from .run import main as run
+        return run(argv)
     parser = argparse.ArgumentParser(prog='steward_1835')
     sub = parser.add_subparsers(dest='command', required=True)
     for name in ('plan', 'serve'):
@@ -74,6 +78,8 @@ def main(argv=None):
             json.dump(broker.log(), handle)
         api.shutdown()
         control.shutdown()
+        api.server_close()
+        control.server_close()
     return 0
 
 

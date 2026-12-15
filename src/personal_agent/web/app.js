@@ -1739,7 +1739,7 @@ function minuteNode(value){const parts=formatTimeParts(value),node=element('time
 // 적용 applies it through the same confirm path (digest, TTL, audit), 바꾸지 않음 cancels.
 // The owner's next typed message ("응", "아니") answers it too; no command is shown.
 function budgetContinueActions(task){const offer=task.budget_continue,lang=currentLanguage==='zh-CN'?'zh':currentLanguage,box=element('div',undefined,'turn-recovery'),button=element('button',offer.labels[lang],'small'),feedback=element('p',undefined,'field-feedback');box.append(renderRichText(offer.texts[lang]||offer.text));button.type='button';button.onclick=()=>busy(button,async()=>{try{const result=await api('/api/work/continue',{work_id:task.id,nonce:offer.nonce});feedback.textContent=result.response;await refresh();}catch(error){feedback.textContent=error.message;}});box.append(button,feedback);return box;}
-function settingsDraftActions(task){const box=element('div',undefined,'turn-settings-draft');box.append(element('p',t('적용을 누르거나 그렇게 하라고 답하기 전에는 아무것도 바뀌지 않습니다.'),'muted'));
+function settingsDraftActions(task){const digest=task.settings_drafts_digest,box=element('div',undefined,'turn-settings-draft');box.append(element('p',t('적용을 누르거나 그렇게 하라고 답하기 전에는 아무것도 바뀌지 않습니다.'),'muted'));
  const lang=currentLanguage==='zh-CN'?'zh':currentLanguage;
  for(const draft of task.settings_drafts){
   const {effect,note}=draft.texts?.[lang]||draft;
@@ -1747,7 +1747,7 @@ function settingsDraftActions(task){const box=element('div',undefined,'turn-sett
   const exact=exactValuesDisclosure(draft.exact_values);if(exact)box.append(exact);
  }
  const actions=element('div',undefined,'button-row'),feedback=element('p',undefined,'field-feedback');feedback.id='settings-draft-'+task.id;feedback.setAttribute('role','status');
- const act=(label,action)=>{const button=element('button',t(label),'small');button.type='button';button.dataset.focusKey='settings-draft:'+task.id+':'+action;button.onclick=()=>busy(button,async()=>{try{const result=await api('/api/tasks/'+encodeURIComponent(task.id)+'/settings-draft',{action});setFeedback(feedback.id,result.response||t('처리했습니다.'));await refresh();}catch(error){feedback.textContent=error.message;}});return button;};
+ const act=(label,action)=>{const button=element('button',t(label),'small');button.type='button';button.dataset.focusKey='settings-draft:'+task.id+':'+action;button.onclick=()=>busy(button,async()=>{try{const result=await api('/api/tasks/'+encodeURIComponent(task.id)+'/settings-draft',{action,digest});setFeedback(feedback.id,result.response||t('처리했습니다.'));await refresh();}catch(error){feedback.textContent=error.message;}});return button;};
  actions.append(act('적용','confirm'),act('바꾸지 않음','cancel'));box.append(actions,feedback);return box;}
 function authRecovery(task){const engineId=task.route?.engine,box=element('div',undefined,'turn-recovery');box.append(element('p',t('이 CLI가 로그인되어 있지 않아 답하지 못했습니다.'),'turn-outcome'),element('p',t(ENGINE_LOGIN_HELP[engineId]||'설정 › AI에서 로그인 상태를 확인하세요.')));
  const actions=element('div',undefined,'button-row'),settings=lastState?.settings||{},feedback=element('p',undefined,'field-feedback');feedback.setAttribute('role','status');
@@ -2354,6 +2354,7 @@ function renderStandingDelegations(data,reset=false){
    t('금액 상한 · {value}',{value:row.amount_limit??t('제한 없음')}),
    t('종료 · {value}',{value:new Date(row.ends_at*1000).toLocaleString(currentLanguage)}),
    row.loss_scope?.[currentLanguage],
+   row.loss_setup?.[currentLanguage],
    row.note,
   ]);
   // Revoking is two steps: the first click names what stops, the second sends it.
@@ -2393,8 +2394,16 @@ async function loadStandingDelegations(){
 async function saveStandingDelegation(body){
  ++standingLoad;
  try{
-  renderStandingDelegations(await api('/api/standing-delegations',body),!body.revoke);
-  setFeedback('standing-delegations-feedback',t(body.revoke?'상시 위임을 철회했습니다.':'상시 위임을 저장했습니다.'));
+  if(!body.revoke&&standingLossFields.some(key=>body[key]!=null)){
+   const preview=await api('/api/standing-delegations',{...body,preview:true});
+   const warning=preview.loss_setup?.[currentLanguage];
+   if(warning&&!window.confirm(warning))return;
+   body={...body,expected_revision:preview.revision};
+  }
+  const saved=await api('/api/standing-delegations',body);
+  renderStandingDelegations(saved,!body.revoke);
+  const receipt=t(body.revoke?'상시 위임을 철회했습니다.':'상시 위임을 저장했습니다.');
+  setFeedback('standing-delegations-feedback',[receipt,saved.loss_setup?.[currentLanguage]].filter(Boolean).join(' '));
  }catch(error){setError('standing-delegations-feedback',error);}
 }
 $('standing-any-capability').onchange=event=>{$('standing-capabilities').hidden=event.currentTarget.checked;};

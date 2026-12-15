@@ -153,7 +153,7 @@ def test_a_lesson_the_assistant_removed_still_counts_as_lost(store):
     remove = {'op': 'remove', 'id': gone['id'], 'text': '', 'why': '', 'reason': 'no longer holds'}
     kept, change, _blocker, _dropped = om.validate_lessons(
         {'lessons': [remove], 'change': 'c', 'blocker': ''}, {l['id']: l['text'] for l in lessons.current()})
-    assert lessons.apply(kept, change, None, origin=om.ORIGIN_SELF_REVIEW)['applied']
+    assert lessons.apply(kept, None, origin=om.ORIGIN_SELF_REVIEW)['applied']
     report = le.retention_report(store)
     assert (report['learned'], report['owner_forgot'], report['carried'], report['lost']) == (3, 0, 2, 1)
 
@@ -169,7 +169,7 @@ def test_a_lesson_the_assistant_reworded_by_an_update_counts_as_updated_not_lost
               'why': 'a later correction refined it', 'reason': ''}
     kept, change, _blocker, _dropped = om.validate_lessons(
         {'lessons': [update], 'change': 'c', 'blocker': ''}, {l['id']: l['text'] for l in lessons.current()})
-    assert lessons.apply(kept, change, None, origin=om.ORIGIN_SELF_REVIEW)['applied']
+    assert lessons.apply(kept, None, origin=om.ORIGIN_SELF_REVIEW)['applied']
     report = le.retention_report(store)
     assert report['retained'] == {'exact': 2, 'reworded': 0, 'updated': 1, 'total': 3}
     assert (report['lost'], report['retention']) == (0, 1.0)

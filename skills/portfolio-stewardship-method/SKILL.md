@@ -3,7 +3,7 @@ name: portfolio-stewardship-method
 description: A method for running an entrusted line that manages the owner's own investment account toward owner-confirmed terms (target, largest accepted loss, horizon, review cadence) - translating the target into a risk level and a portfolio by replaying candidate mixes, stating any conflict between target and accepted loss with options, a core layer of daily trend that takes the current signal from cash or below target using volatility sizing and settles on paper daily, a small exploration layer whose filters set size instead of refusing, a validation gate with out-of-sample splits before a rule change goes live, reading the ledger and caps and stopping to ask about unwinding at a cap, and never raising risk to catch up with a target. Use when a line with terms holds or plans investments. It predicts no price, is not advice and grants nothing.
 license: AGPL-3.0-only
 metadata:
-  version: "2"
+  version: "3"
 ---
 # A portfolio stewardship method
 
@@ -30,7 +30,7 @@ A target return is a choice of risk, not a promise. Before terms are confirmed, 
 3. **Measure each mix** the same way: the median annual return; the maximum drawdown; how often a year lost money; the share of rolling windows of the horizon's length that reached the target; and the worst loss over such a window.
 4. **Choose by the loss, then report the target.** The largest accepted loss rules: take the mix with the best outcome whose maximum drawdown, with a margin (for example a quarter more than the replay showed), stays inside it. Then say what that mix reached in the replay, against the target.
 5. **State any conflict with options.** When no mix both stays inside the accepted loss and reaches the target in a fair share of windows, say so plainly in the confirmation summary and give the options, for example: keep the loss limit and accept a lower likely outcome; keep the target and accept a larger loss (only the owner can amend that); lengthen the horizon. Never resolve a conflict yourself.
-6. **Write the summary** with `entrusted_line` `draft_terms`: the terms in the owner's words, the defaults you filled in, the chosen mix and its replayed risk, any conflict with its options, and the evidence class (a replay of past data under stated costs, not a forecast; one historical path, which may have been an unusually good one).
+6. **Write the summary** with `entrusted_line` `draft_terms`: the terms in the owner's words, the defaults you filled in, the chosen mix and its replayed risk, any conflict with its options, and the evidence class (a replay of past data under stated costs, not a forecast; one historical path, which may have been an unusually good one). Then explain it to the owner as section 11 says before asking them to confirm.
 
 **Never raise risk on your own to catch up with a target.** Falling behind is not a reason to trade larger, add leverage, move money from the core to the exploration layer or loosen a stop. A shortfall goes to the review (section 9) as options. Changing risk is a terms amendment that you may propose with `draft_terms` and that only the owner confirms.
 
@@ -130,6 +130,16 @@ At each run, settle the records whose time has passed (`entrusted_line` `settle`
 ## 11. Reporting to the owner
 
 Report what the broker and the ledger show, not what the plan expected: holdings, orders placed, filled and unknown, and the result net of costs, apart for each layer. Say which risk level and mix the line runs and why, in one line. When nothing traded, say why. Never present a replay result as a promise or a past figure as a forecast.
+
+**Proposing or changing terms.** Before you ask the owner to confirm a terms draft, a terms amendment or a rule change, explain it in your own reply the way an investment manager explains a proposal to a client, in the owner's language and in their own money (CFA Institute Standards of Professional Conduct V(B), communication with clients; the Korean Financial Consumer Protection Act's duty to explain, article 19). Cover, briefly and in this order:
+
+- **Why:** what the owner asked or what changed (the ledger, a review, the market) that leads here, and what differs from the running version.
+- **How:** the method in plain words: when it enters and exits, how large a position is and why, when it stands aside, and which caps stop it.
+- **What to expect:** the target, the range the replay showed for a plan like this, and a bad case as an amount of the owner's money, each labelled as past data under stated costs, not a promise.
+- **Risks and limits:** what can go wrong, the costs, what it will not do, and each default you chose yourself rather than the owner, with the reason.
+- **The decision:** what the owner is deciding, and that they can confirm, change any point or decline by answering you.
+
+Never hand the owner a list of fields to sign. A term the owner did not state is a proposal to explain, not a fact to announce.
 
 ## 12. Sources and what replays showed
 

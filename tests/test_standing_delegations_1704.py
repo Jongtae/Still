@@ -205,6 +205,13 @@ def test_the_owner_creates_a_delegation_by_exactly_confirming_a_settings_draft(c
     assert (item['capabilities'], item['amount_limit']) == (['broker-a'], 100)
 
 
+def test_invalid_delegation_scope_says_how_to_send_the_caps(case):
+    with pytest.raises(SettingsError, match='standing_loss_line') as refused:
+        _draft(case, 'add', {'effects': ['api_request'], 'ends_at': case.clock[0] + 3600, 'day_loss_pct': 2})
+    assert 'line_id' in str(refused.value)
+    assert 'day_loss_pct' in str(refused.value)
+
+
 def test_a_draft_made_stale_by_a_change_since_is_not_applied(case):
     c = case
     root = delegate(c, capabilities=['broker-a'], amount_limit=100)
@@ -389,9 +396,11 @@ def _http(base, session, method, body=None, *, tunneled=False):
 
 
 def test_only_a_local_settings_request_sets_or_widens_a_delegation(local_server):
-    import time
     service, base, session = local_server
-    end = time.time() + 3600
+    # Submit a sub-microsecond timestamp and assert the exact preview precision the root keeps.
+    end = 1797209058.7681763
+    service.preparations.clock = lambda: end - 3600
+    expected_end = 1797209058.768176
     # Through a tunnel: neither set, narrow, revoke nor even read.
     assert _http(base, session, 'POST', {'effects': ['api_request'], 'ends_at': end}, tunneled=True)[0] == 400
     assert _http(base, session, 'GET', tunneled=True)[0] == 400
@@ -400,10 +409,11 @@ def test_only_a_local_settings_request_sets_or_widens_a_delegation(local_server)
     status, body = _http(base, session, 'POST', {'effects': ['api_request'], 'amount_limit': 10, 'ends_at': end})
     assert status == 200, body
     root = body['delegations'][0]['id']
+    assert body['delegations'][0]['ends_at'] == expected_end
     assert _http(base, session, 'POST', {'narrow': root, 'amount_limit': 1000}, tunneled=False)[0] == 400
     assert _http(base, session, 'POST', {'narrow': root, 'ends_at': end - 60}, tunneled=True)[0] == 400
     assert service.standing_delegations()['delegations'][0]['amount_limit'] == 10
-    assert service.standing_delegations()['delegations'][0]['ends_at'] == end
+    assert service.standing_delegations()['delegations'][0]['ends_at'] == expected_end
     # Without a local session the endpoint refuses too.
     assert _http(base, 'not-a-session', 'POST', {'effects': ['code_run'], 'ends_at': end})[0] in (401, 403)
     assert len(service.standing_delegations()['delegations']) == 1
@@ -614,7 +624,7 @@ class OwnerOnlyDrafts(_Delegating, _Case):
                                                 owner_typed=True, owner_words=True))
         with self.assertRaises(SettingsError) as refused:
             self.propose(job, JUDGMENT_NO)
-        self.assertIn(msg_text('owner_roots.standing_owner_only'), str(refused.exception))
+        self.assertIn(msg_text('owner_roots.standing_scope_not_requested'), str(refused.exception))
         self.assertEqual(self.settings._drafts(), {})
         result, judge = self.propose(job, JUDGMENT_YES)
         judge.assert_called_once()

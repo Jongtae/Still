@@ -12,6 +12,7 @@ import time
 from contextlib import nullcontext
 
 from .messages import WEB_LANGUAGES
+from .refusal_resolutions import mark_refusal
 from .quickstart_service import (LOG, ToolError, msg, not_run, owner_language, payment_autonomy_notice, prep)
 
 #: Guards each service's pending cap latches and measurement notices.
@@ -88,8 +89,10 @@ class PaymentAuthority:
                     row.update({key: root[key] for key in ('line_id', *owner_roots.LOSS_CAPS)})
                     if settings_view:
                         amounts = self._loss_share_amounts(root, db)
+                        languages = {'ko': 'ko', **WEB_LANGUAGES}
                         row['loss_scope'] = {web: self._loss_scope_text(root, amounts, lang)
-                                             for lang, web in {'ko': 'ko', **WEB_LANGUAGES}.items()}
+                                             for lang, web in languages.items()}
+                        row['loss_setup'] = self.loss_setup_texts(root, db)
                 data['delegations'].append(row)
             if settings_view:
                 data['revision'] = owner_roots.standing_revision(db,now)
@@ -243,7 +246,8 @@ class PaymentAuthority:
                 if start is None:
                     start = self.service.preparations.clock()
             ledger = self.service.preparations_service.ledger_service
-            return ledger.losses_in(root['line_id'], db, delegation_start=start)
+            root_id = root.get('narrow') or root.get('id')
+            return ledger.losses_in(root['line_id'], db, delegation_start=start, root_id=root_id)
         except Exception as exc:  # noqa: BLE001 - an unreadable ledger is an unknown loss (fail closed)
             LOG.warning('delegation loss not measured root=%s kind=%s', root.get('id'), type(exc).__name__)
             return None, None
@@ -277,6 +281,38 @@ class PaymentAuthority:
         with self.service.store.db() as db:
             db.execute('BEGIN')
             return self._loss_scope_text(root, self._loss_share_amounts(root, db))
+
+    def loss_setup_status(self, root, db):
+        """Explain what is missing using the reviewed map and ledger already stored on this device."""
+        from . import owner_roots
+        if not owner_roots.capped(root):
+            return ''
+        losses, _window = self._cap_measurements(root, db)
+        if not owner_roots.loss_cap_state(root, losses)[1]:
+            return ''
+        ledger = self.service.preparations_service.ledger_service
+        status = ledger.cap_map_status(root, losses or {}, db=db)
+        if status != 'mapped':
+            return status
+        return 'unusable_read' if losses else 'no_read'
+
+    @staticmethod
+    def _loss_setup_text(status, lang='ko'):
+        if not status:
+            return ''
+        guidance = 'run_read' if status in ('no_read', 'unusable_read') else 'review_map'
+        return '\n'.join((msg('owner_roots.ledger_' + status, lang), msg('owner_roots.ledger_' + guidance, lang)))
+
+    def loss_setup_texts(self, root, db):
+        status = self.loss_setup_status(root, db)
+        return {web: self._loss_setup_text(status, lang) for lang, web in {'ko': 'ko', **WEB_LANGUAGES}.items()}
+
+    def loss_setup_notice(self, root, db=None):
+        if db is None:
+            with self.service.store.db() as conn:
+                conn.execute('BEGIN')
+                return self.loss_setup_notice(root, conn)
+        return self._loss_setup_text(self.loss_setup_status(root, db))
 
     def _cap_state(self, root, db):
         """The loss-cap state of a capped ``root``: ``(held, reached, day, lifted, loss_unknown, losses)``.
@@ -489,6 +525,9 @@ class PaymentAuthority:
             return msg('owner_roots.refusal_'+code)
         return msg('payment_autonomy.outside_root',reason=code)
 
+    def refusal_error(self, code, tool_code='payment_autonomy_changed'):
+        return mark_refusal(not_run(ToolError(self.refusal_text(code), tool_code)), code)
+
     def _note_unadjusted_sources(self, db, root, losses):
         """Tell the owner when a configured cap uses value without a flow adjustment."""
         pending = {}
@@ -591,6 +630,14 @@ class PaymentAuthority:
                      else 'owner_roots.cap_notice_unknown',account=account,delegation=delegation)
             if any(root.get(key) is not None for key in owner_roots.LOSS_PCTS):
                 text += '\n' + self._loss_scope_text(root, shares)
+            setup = self.loss_setup_notice(root, db)
+            if setup:
+                text += '\n' + setup
+            if trip['window'] != 'day:unknown' and any(root.get(f'day_{key}') is not None
+                                                       for key in ('loss_limit', 'loss_pct')):
+                losses, window = self._cap_measurements(root, db)
+                if losses == {} and window is not None and trip['window'] == f'day:{window:.0f}':
+                    text += '\n' + msg('owner_roots.baseline_question', reference=f"{root['id']}-{window:.0f}")
         else:
             from .line_ledger import amount
             window=owner_roots.CAP_WINDOWS[trip['code']]
@@ -681,7 +728,7 @@ class PaymentAuthority:
             code = self.caps_blocking_payment(job, also, db=db, latch=True)
             if code:
                 if ticket:
-                    raise not_run(ToolError(self.refusal_text(code), 'payment_autonomy_changed'))
+                    raise self.refusal_error(code)
                 return None
         mode=service.payment_autonomy_settings(db=db)
         refusal=service._run_standing_refusal(job,db=db)
@@ -695,7 +742,7 @@ class PaymentAuthority:
             return None
         if binding is not None and root is not None and root.get('refused'):
             # #1704: outside the root's scope (effect kind, account, amount): refused with the reason.
-            if ticket:raise not_run(ToolError(self.refusal_text(root['refused']),'payment_autonomy_changed'))
+            if ticket:raise self.refusal_error(root['refused'])
             return None
         if binding is None:return mode if mode['enabled'] and not service.work_stopped(job['id']) else None
         from . import owner_roots
@@ -846,6 +893,10 @@ class PaymentAuthority:
                 LOG.warning('payment autonomy notice delivery failed')
 
     def scheduled_payment_refusal(self, job, binding=None, *, capability=None, amount=None):
+        blocked = self.scheduled_payment_block(job, binding, capability=capability, amount=amount)
+        return blocked[1] if blocked else None
+
+    def scheduled_payment_block(self, job, binding=None, *, capability=None, amount=None):
         service=self.service
         if not service.unattended_work(job):
             return None
@@ -854,9 +905,9 @@ class PaymentAuthority:
             if service.payment_autonomy_settings(db=db)['enabled']:
                 root=service._payment_root(job,binding,refusal,capability=capability,amount=amount,db=db)
                 if refusal and root is None:
-                    return msg('payment_autonomy.standing_required', owner_language(service.store,job['id']))
+                    return 'unattended_run', msg('payment_autonomy.standing_required', owner_language(service.store,job['id']))
                 if root is not None and root.get('refused') and (refusal or root['refused'] in self.bound_codes()):
                     # #1832: a bound delegation says why; #1849 (D11): so does a reached cap on the account, also
                     # for a run whose own row stands.
-                    return self.refusal_text(root['refused'])
+                    return root['refused'], self.refusal_text(root['refused'])
         return None
