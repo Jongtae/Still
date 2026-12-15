@@ -70,6 +70,16 @@ async function filterRequest (request) {
       bodyText = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(body)
       literalMarkers = marker.test(bodyText)
       for (const [sentinel, name] of sentinels) bodyText = bodyText.split(sentinel).join(`{{${name}}}`)
+      // A sentinel that appears only after decoding was never substituted.
+      if (sentinels.length && bodyText.includes('\\')) {
+        try {
+          JSON.parse(bodyText, (key, value) => {
+            literalMarkers ||= sentinels.some(([sentinel]) =>
+              key.includes(sentinel) || (typeof value === 'string' && value.includes(sentinel)))
+            return value
+          })
+        } catch { /* The host handles bodies that are not JSON. */ }
+      }
     } catch { bodyText = null }
   }
   let headers = []

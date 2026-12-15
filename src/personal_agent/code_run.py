@@ -40,7 +40,6 @@ import tempfile
 import threading
 import time
 from contextlib import ExitStack
-from decimal import Decimal
 
 from . import node_runtime
 from .messages import msg
@@ -472,12 +471,39 @@ def request_values(body, query):
     return values
 
 
-def exact_approval_preview(store, slot, path, query, body, scratch):
+_JSON_STRING = re.compile(r'"(?:[^"\\]|\\.)*"')
+
+
+class UnverifiedApprovalMarker(ValueError):
+    """The request contains a marker the runner did not insert."""
+
+
+def _verify_approval_markers(body):
+    """Require markers to have the literal spelling used by the runner's replacement."""
+    from urllib.parse import unquote_plus
+
+    from .api_requests import PLACEHOLDER
+
+    if body.lstrip().startswith(('{', '[', '"')):
+        for token in _JSON_STRING.finditer(body):
+            value = json.loads(token[0])
+            if PLACEHOLDER.search(value) and token[0] != json.dumps(value):
+                raise UnverifiedApprovalMarker()
+    elif '=' in body:
+        for part in body.split('&'):
+            key, _, value = part.partition('=')
+            for raw in (key, value):
+                decoded = unquote_plus(raw, errors='strict')
+                if PLACEHOLDER.search(decoded) and raw != decoded:
+                    raise UnverifiedApprovalMarker()
+
+
+def exact_approval_preview(store, slot, path, query, body, scratch, *, masked_body=False):
     """Verify the fields and replace only complete values the host can bind to this connection."""
     from urllib.parse import unquote, unquote_plus
 
     from .api_credentials import ApiCredentials
-    from .api_requests import PLACEHOLDER, _unique_keys, env_name
+    from .api_requests import PLACEHOLDER, _unique_keys, env_name, protected_number_checker
     from .browser_session import action_input_safe
     from .current_context import redact_known_secrets
 
@@ -493,34 +519,18 @@ def exact_approval_preview(store, slot, path, query, body, scratch):
     private = (*values.values(), *scratch)
     substitutions = {}
     displayed_number = object()
+    protected_number = protected_number_checker(private, redact=lambda text: redact_known_secrets(store, text))
 
     def safe(text):
         if (not action_input_safe(store, text) or PLACEHOLDER.search(text)
                 or any(value and value in text for value in private)):
             raise ValueError('protected text')
 
-    def safe_number_forms(text):
-        # Strings and form values may group digits with separators. Decimal keeps
-        # the exact digits when expanding exponent notation, even for long values.
-        compact = re.sub(r"[,\s_'’]|(?<=\d)-(?=\d)", '', text)
-        if re.fullmatch(r'[+-]?\d+(?:\.\d+){2,}(?:[eE][+-]?\d+)?', compact):
-            compact = compact.replace('.', '')
-        if not re.fullmatch(r'[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?', compact):
-            return
-        number = Decimal(compact)
-        # Bound expansion of a short lexeme with an arbitrarily large exponent.
-        if abs(number.adjusted()) > APPROVAL_BODY_CHARS:
-            raise ValueError('numeric preview out of range')
-        fixed = format(number, 'f')
-        mantissa = compact.lower().partition('e')[0]
-        for form in {compact, mantissa.replace('.', ''), fixed, fixed.replace('.', '')} - {text}:
-            check_number_text(form)
-
-    def check_number_text(text):
-        if any(value and value in text for value in private) or redact_known_secrets(store, text) != text:
+    def safe_number(value, *, numeric_lexeme=False):
+        if protected_number(value, numeric_lexeme=numeric_lexeme):
             raise ValueError('protected number')
 
-    def field_value(value, key=None, *, masked=True):
+    def field_value(value, key=None, *, masked=False):
         if key is not None:
             if key in private or any(len(secret) >= 8 and secret in key for secret in private):
                 raise ValueError('protected field name')
@@ -528,7 +538,9 @@ def exact_approval_preview(store, slot, path, query, body, scratch):
             if not safe_key:
                 raise ValueError('protected field name')
         markers = aliases.get(value) if isinstance(value, str) else None
-        if markers and (masked or not PLACEHOLDER.fullmatch(value)):
+        if isinstance(value, str) and PLACEHOLDER.search(value) and not (masked and markers):
+            raise UnverifiedApprovalMarker()
+        if markers:
             if len(markers) != 1:
                 raise ValueError('ambiguous credential reference')
             substitutions[value] = next(iter(markers))
@@ -537,7 +549,7 @@ def exact_approval_preview(store, slot, path, query, body, scratch):
             raise ValueError('unverified protected field')
         if isinstance(value, str):
             safe(value)
-            safe_number_forms(value)
+            safe_number(value)
         elif (value is None or isinstance(value, bool)) and json.dumps(value) in private:
             raise ValueError('protected literal')
         return value
@@ -545,14 +557,14 @@ def exact_approval_preview(store, slot, path, query, body, scratch):
     def walk(value):
         if isinstance(value, dict):
             for key, member in value.items():
-                field_value(member, key)
+                field_value(member, key, masked=masked_body)
                 if isinstance(member, (dict, list)):
                     walk(member)
         elif isinstance(value, list):
             for member in value:
                 walk(member)
         else:
-            field_value(value)
+            field_value(value, masked=masked_body)
 
     def form(text, *, masked):
         parts = []
@@ -561,34 +573,35 @@ def exact_approval_preview(store, slot, path, query, body, scratch):
             if not key:
                 raise ValueError('empty form member')
             decoded = unquote_plus(value, errors='strict')
-            shown = field_value(decoded, unquote_plus(key, errors='strict'), masked=masked)
+            shown = field_value(decoded, unquote_plus(key, errors='strict'), masked=masked and value == decoded)
             parts.append(key + sep + (shown if decoded in substitutions else value))
         return '&'.join(parts)
 
     def number(lexeme):
         # The approval displays the original numeric lexeme, including its precision.
-        check_number_text(lexeme)
-        safe_number_forms(lexeme)
+        safe_number(lexeme, numeric_lexeme=True)
         return displayed_number
 
     safe(path)
     safe(unquote(path, errors='strict'))
+    _verify_approval_markers(body)
     if query:
         query = form(query, masked=False)
     if body.lstrip().startswith(('{', '[', '"')):
-        walk(json.loads(body, object_pairs_hook=_unique_keys, parse_int=number, parse_float=number,
-                        parse_constant=number))
+        decoded = json.loads(body, object_pairs_hook=_unique_keys, parse_int=number,
+                             parse_float=number, parse_constant=number)
+        walk(decoded)
 
         def show(match):
             marker = substitutions.get(json.loads(match[0]))
             return json.dumps(marker) if marker else match[0]
 
-        body = re.sub(r'"(?:[^"\\]|\\.)*"', show, body)
+        body = _JSON_STRING.sub(show, body)
     elif '=' in body:
-        body = form(body, masked=True)
+        body = form(body, masked=masked_body)
     else:
         safe(body)
-        safe_number_forms(body)
+        safe_number(body)
     return query, body, bool(substitutions)
 
 
@@ -1784,9 +1797,15 @@ class CodeRunner:
             from .agent_runtime import EFFECT_REHEARSAL
             self._rehearsed = exc.code == EFFECT_REHEARSAL
             if exc.code == 'loss_unknown':
-                self._unknown_loss_request = (cap_binding, identity, slot, method, destination, path, query, body)
+                self._unknown_loss_request = (cap_binding, identity, slot, method, destination, path, query, body,
+                                              message.get('literalMarkers'))
             return False, str(exc)
         if exact_cap:
+            try:
+                # An offer written by an older preview must still pass today's marker check.
+                _verify_approval_markers(body)
+            except ValueError:
+                return False, msg('code_run.approval_preview_unrepresentable')
             if not self.approvals.consume(cap_binding):
                 return False, APPROVAL_REQUESTED_TEXT
             return self._claim_state_change(api, slot, identity, replay_keys, method, effect, host, path,
@@ -1873,13 +1892,15 @@ class CodeRunner:
         from .api_requests import ApiRequests
         from .current_context import redact_known_secrets
 
-        binding, identity, slot, method, host, path, query, body = request
+        binding, identity, slot, method, host, path, query, body, literal_markers = request
         try:
+            if literal_markers is True:
+                raise UnverifiedApprovalMarker()
             if binding is None or self.scratch_secrets is None:
                 raise ValueError('incomplete request')
             ApiRequests(self.store, self.work_id)._require_current_slot(slot)
             shown_query, shown_body, aliased = exact_approval_preview(
-                self.store, slot, path, query, body, self.scratch_secrets)
+                self.store, slot, path, query, body, self.scratch_secrets, masked_body=literal_markers is False)
             label = self._format_request_label(method, host, path, shown_query, shown_body)
             if aliased:
                 label += '\n' + msg('code_run.approval_preview_aliases')
@@ -1887,11 +1908,13 @@ class CodeRunner:
             redacted = redact_known_secrets(self.store, label, extra_values=self.scratch_secrets)
             if redacted != label:
                 raise ValueError('protected approval label')
-        except Exception:
+        except Exception as exc:
+            code = ('code_approval_preview_unverified_marker' if isinstance(exc, UnverifiedApprovalMarker)
+                    else 'code_approval_preview_unrepresentable')
             self._hidden_approval_path = path
             for row in self._refused:
                 if row.get('input_digest') == identity:
-                    row.update(code='code_approval_preview_unrepresentable', path='[withheld]',
+                    row.update(code=code, path='[withheld]',
                                reason=msg('code_run.approval_preview_unrepresentable'))
             return
         offer(binding, redacted)

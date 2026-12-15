@@ -1,4 +1,5 @@
 """Owner-reviewed setup for a capped line with no balance measurement."""
+import json
 from decimal import Decimal
 
 import pytest
@@ -454,8 +455,8 @@ def test_owner_typed_read_captures_only_for_an_explicit_line(case, monkeypatch, 
     assert len(case.service.settings_orchestrator.pending_for_work(job['id'])) == expected
 
 
-@pytest.mark.parametrize('valid_json', [True, False])
-def test_ledger_candidate_keeps_json_numbers_or_records_refusal(case, monkeypatch, valid_json):
+@pytest.mark.parametrize('response', ['ordinary', 'malformed', 'numeric_echoes'])
+def test_ledger_candidate_keeps_json_numbers_or_records_refusal(case, monkeypatch, response):
     from urllib.parse import urlencode
 
     from personal_agent import code_run, preparations as prep
@@ -469,7 +470,8 @@ def test_ledger_candidate_keeps_json_numbers_or_records_refusal(case, monkeypatc
     delegate(case, line, capabilities=['fixture'], day_loss_pct=2)
     case.store.api_slot_key = MemoryKey()
     # Both the short credential and the transient bearer are echoed by this response.
-    save_slot(case.store, 'fixture', [HOST], {'ACCOUNT': '01'}, encrypted=True, money=True,
+    account = '1234567' if response == 'numeric_echoes' else '01'
+    save_slot(case.store, 'fixture', [HOST], {'ACCOUNT': account}, encrypted=True, money=True,
               code={'fields': [{'name': 'ACCOUNT', 'use': 'in_code'}]})
     row = case.preps.create(kind=prep.KIND_PREPARE, goal='Read account', due_at=case.clock[0] + 120, timezone='UTC',
                             channel='web', created_from=case.owner, state=prep.STATE_SCHEDULED, recurrence=None,
@@ -477,18 +479,22 @@ def test_ledger_candidate_keeps_json_numbers_or_records_refusal(case, monkeypatc
     job = run_of(case, row)
     remote = Service()
     body = b'{"total":10123,"cash":"20123.45","account":"01","echo":"Bearer transient-fixture-token","session":"opaque-run-session"}'
-    monkeypatch.setattr('personal_agent.api_requests.pinned_http_request',
-                        lambda *a: (200, {}, body if valid_json else body[:-1]))
+    if response == 'numeric_echoes':
+        body = (b'{"total":10123,"cash":"20123.45","number":1234567.0,"string":"1234567.0",'
+                b'"exponent":1.234567e6,"grouped":"1,234,567","nested":[1234.567,800]}')
+    elif response == 'malformed':
+        body = body[:-1]
+    monkeypatch.setattr('personal_agent.api_requests.pinned_http_request', lambda *a: (200, {}, body))
     monkeypatch.setattr('personal_agent.local_tools._bounded_system_resolver', remote.resolve)
     case.service.use_decision_engine(FixtureDecisionEngine(structured=lambda *_: StructuredDecision(
         OUTCOME_DECIDED, {'total_value': '$.total'}, fixture_confidence())))
-    params = {'acct': '01', **{f'fixed{i}': 'enabled' for i in range(10)}}
+    params = {'acct': account, **{f'fixed{i}': 'enabled' for i in range(10)}}
     request = {'method': 'GET', 'host': HOST, 'path': '/balance', 'query': urlencode(params),
                'headers': [['Authorization', 'Bearer transient-fixture-token'], ['X-Session', 'opaque-run-session']]}
     runner = code_run.CodeRunner(case.store, job['id'], approvals=case.service.browser_approvals_for(job),
                                  popen=lambda *a, **k: FakeProcess(requests=[request]), **WIRE)
     result = runner.run({'code': 'print(1)', 'secrets': ['fixture']})
-    if not valid_json:
+    if response == 'malformed':
         assert code_run.evidence(result)['ledger_capture_refusals'] == ['ledger_candidate_response_json']
         return
     assert 'ledger_capture_refusals' not in result, result.get('ledger_capture_refusals')
@@ -497,9 +503,16 @@ def test_ledger_candidate_keeps_json_numbers_or_records_refusal(case, monkeypatc
         [observation] = ledger._observations(db, line)
     assert '"total": 10123' in observation['excerpt']
     assert '"cash": "20123.45"' in observation['excerpt']
-    assert '"account": "<redacted>"' in observation['excerpt']
-    assert 'transient-fixture-token' not in observation['excerpt']
-    assert 'opaque-run-session' not in observation['excerpt']
+    if response == 'numeric_echoes':
+        sample = json.loads(observation['excerpt'])
+        assert sample['data'] == {'total': 10123, 'cash': '20123.45', 'number': None, 'string': None,
+                                  'exponent': None, 'grouped': None, 'nested': [None, 800]}
+        assert sample['redaction_codes'] == ['ledger_observation_protected_number']
+        assert '1234567' not in observation['excerpt']
+    else:
+        assert json.loads(observation['excerpt'])['data']['account'] is None
+        assert 'transient-fixture-token' not in observation['excerpt']
+        assert 'opaque-run-session' not in observation['excerpt']
     assert len(case.service.settings_orchestrator.pending_for_work(job['id'])) == 1
 
 
@@ -580,7 +593,7 @@ def test_reviewed_balance_reuses_in_code_fields_and_exact_exchange(case, monkeyp
         assert values['ACCOUNT'] not in observations[0]['excerpt']
 
 
-@pytest.mark.parametrize('protected_field', ['verified', 'unverified'])
+@pytest.mark.parametrize('protected_field', ['verified', 'unverified', 'masked', 'escaped_marker'])
 def test_loss_unknown_preview_aliases_protected_fields_but_binds_original_bytes(case, protected_field):
     from urllib.parse import urlencode
 
@@ -593,8 +606,10 @@ def test_loss_unknown_preview_aliases_protected_fields_but_binds_original_bytes(
     line = open_line(case, 'Account')
     case.store.api_slot_key = MemoryKey()
     account = 'fixture+private.account'
-    save_slot(case.store, 'fixture', [HOST], {'ACCOUNT': account, 'PRODUCT': '01'}, encrypted=True, money=True,
-              code={'fields': [{'name': field, 'use': 'in_code'} for field in ('ACCOUNT', 'PRODUCT')]})
+    save_slot(case.store, 'fixture', [HOST], {'ACCOUNT': account, 'PRODUCT': '01', 'TOKEN': 'fixture-bearer'},
+              encrypted=True, money=True,
+              code={'fields': [{'name': 'ACCOUNT', 'use': 'in_code'}, {'name': 'PRODUCT', 'use': 'in_code'},
+                               {'name': 'TOKEN', 'use': 'header_or_body'}]})
     delegate(case, line, capabilities=['fixture'], day_loss_pct=2)
     switch(case, True)
     job = run_of(case, still_row(case))
@@ -612,7 +627,12 @@ def test_loss_unknown_preview_aliases_protected_fields_but_binds_original_bytes(
     body = '{"account":"fixture+private.account","product":"01","quantity":2,"price":123.45000000000003}'
     if protected_field == 'unverified':
         body = body[:-1] + ',"session_token":"opaque-worker-value"}'
-    request = dict(POST, query=urlencode({'account': account, 'product': '01'}), bodyText=body)
+    elif protected_field == 'masked':
+        body = body.replace(account, '{{FIXTURE_TOKEN}}')
+    elif protected_field == 'escaped_marker':
+        body = body.replace(account, r'\u007b\u007bFIXTURE_TOKEN\u007d\u007d')
+    request = dict(POST, query=urlencode({'account': account, 'product': '01'}), bodyText=body,
+                   literalMarkers=False)
     allowed, evidence = attempt(request)
     assert not allowed and not sent
     approval = case.service._browser_request(job['id'])
@@ -624,7 +644,16 @@ def test_loss_unknown_preview_aliases_protected_fields_but_binds_original_bytes(
         assert 'opaque-worker-value' not in str(evidence)
         return
 
+    if protected_field == 'escaped_marker':
+        assert approval is None
+        [refusal] = evidence['refused_effects']
+        assert refusal['code'] == 'code_approval_preview_unverified_marker'
+        return
+
     label = approval['label']
+    if protected_field == 'masked':
+        assert '"account":"{{FIXTURE_TOKEN}}"' in label
+        return
     assert 'account={{FIXTURE_ACCOUNT}}&product={{FIXTURE_PRODUCT}}' in label
     assert '"account":"{{FIXTURE_ACCOUNT}}","product":"{{FIXTURE_PRODUCT}}","quantity":2' in label
     assert '"price":123.45000000000003' in label

@@ -1183,33 +1183,103 @@ def scrub(value, secret):
 
 
 
-def scrub_ledger_sample(data, secrets):
-    """Redact decoded members, leaving JSON syntax and unrelated numeric figures intact."""
+_GROUPED_NUMBER = re.compile(r'[+-]?\d+(?:\.\d+){2,}(?:[eE][+-]?\d+)?')
+_NORMALIZABLE_NUMBER = re.compile(r'[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?')
+_NUMERIC_SEPARATORS = re.compile(r"[,\s_'’]|(?<=\d)-(?=\d)")
+
+
+def _numeric_forms(text):
+    compact = _NUMERIC_SEPARATORS.sub('', text)
+    if _GROUPED_NUMBER.fullmatch(compact):
+        compact = compact.replace('.', '')
+    if not _NORMALIZABLE_NUMBER.fullmatch(compact):
+        return None, ()
+    number = Decimal(compact)
+    mantissa = compact.lower().partition('e')[0]
+    forms = {text, compact, mantissa.replace('.', '')}
+    # Bound fixed-point expansion of short lexemes with arbitrary exponents.
+    if abs(number.adjusted()) > 16_384 or number.as_tuple().exponent < -16_384:
+        raise InvalidOperation
+    fixed = format(number, 'f')
+    forms.update((fixed, fixed.replace('.', '')))
+    return number, forms
+
+
+def protected_number_checker(secrets, *, min_substring_chars=1, redact=None):
+    """Match credentials in numeric values and strings, including their exact decimal forms.
+
+    A caller can require a whole form match for short credentials so an account
+    code like "01" doesn't hide an unrelated balance like 10123.
+    """
+    private = {secret for secret in secrets if secret}
+    numbers = set()
+    for secret in private:
+        try:
+            number, _ = _numeric_forms(secret)
+        except InvalidOperation:
+            continue
+        if number is not None:
+            numbers.add(number)
+    substrings = tuple(secret for secret in private if len(secret) >= min_substring_chars)
+
+    def contains(value, *, numeric_lexeme=False):
+        if isinstance(value, bool) or not isinstance(value, (str, int, float)):
+            return False
+        try:
+            text = str(value)
+            number, forms = _numeric_forms(text)
+        except InvalidOperation:
+            return True
+        if number is None and not numeric_lexeme:
+            return False
+        return (
+            number in numbers or any(form in private or any(secret in form for secret in substrings)
+                                     or (redact is not None and redact(form) != form) for form in forms or (text,))
+        )
+
+    return contains
+
+
+LEDGER_PROTECTED_NUMBER = 'ledger_observation_protected_number'
+
+
+def scrub_ledger_sample(text, secrets):
+    """Decode a balance sample and withhold credential echoes before it can be recorded."""
     from .bounded_execution import SECRET_PATTERN
 
     private = set(secrets)
     ordered = sorted(private, key=lambda s: (-len(s), s))
     pattern = re.compile('|'.join(map(re.escape, ordered))) if ordered else None
-    long = [secret for secret in ordered if len(secret) >= _min_redacted_chars()]
-    number_pattern = re.compile('|'.join(map(re.escape, long))) if long else None
+    protected_number = protected_number_checker(private, min_substring_chars=_min_redacted_chars())
     withheld = '<redacted>'
+    hidden_number = object()
+    codes = []
+
+    def decode_number(lexeme, convert):
+        # Check the original digits before float conversion can round them away.
+        return hidden_number if protected_number(lexeme) else convert(lexeme)
 
     def clean(value):
+        if value is hidden_number or protected_number(value):
+            if not codes:
+                codes.append(LEDGER_PROTECTED_NUMBER)
+            return None
         if isinstance(value, str):
-            if value in private or SECRET_PATTERN.search(value):
+            if SECRET_PATTERN.search(value):
                 return withheld
-            # APIs also send numbers as strings. A short code within a larger
-            # number is incidental, just as it is in an unquoted JSON number.
-            match = number_pattern if _NUMBER.fullmatch(value) else pattern
-            return match.sub(withheld, value) if match else value
+            if _NUMBER.fullmatch(value.strip()):
+                return value
+            return pattern.sub(withheld, value) if pattern else value
         if isinstance(value, list):
             return [clean(item) for item in value]
         if isinstance(value, dict):
-            cleaned = {
-                clean(key): withheld if isinstance(item, str) and SECRET_PATTERN.search(
-                    json.dumps({key: item}, ensure_ascii=False)) else clean(item)
-                for key, item in value.items()
-            }
+            cleaned = {}
+            for key, item in value.items():
+                shown_key = clean(key)
+                shown_item = clean(item)
+                if isinstance(shown_item, str) and SECRET_PATTERN.search(json.dumps({key: item}, ensure_ascii=False)):
+                    shown_item = withheld
+                cleaned[withheld if shown_key is None else shown_key] = shown_item
             if len(cleaned) != len(value):
                 raise ValueError('Redacted JSON members collide.')
             return cleaned
@@ -1217,7 +1287,10 @@ def scrub_ledger_sample(data, secrets):
             return withheld
         return value
 
-    return clean(data)
+    data = json.loads(text, parse_int=lambda lexeme: decode_number(lexeme, int),
+                      parse_float=lambda lexeme: decode_number(lexeme, float)) if text.strip() else None
+    return clean(data), codes
+
 
 def _transient(exc):
     return isinstance(exc, (TimeoutError, ConnectionError, urllib.error.URLError)) or \
@@ -2112,7 +2185,8 @@ class ApiRequests:
                            'ledger_candidate_response_shape')
         self._require_balance_eligible(slot, eligible)
         return {'slot': slot['name'], 'connection': fingerprint(slot['name'], slot), 'endpoint': endpoint, 'data': data,
-                'content_digest': record['content_digest']}
+                'content_digest': record['content_digest'],
+                **({'redaction_codes': record['redaction_codes']} if record.get('redaction_codes') else {})}
 
     def _code_read_addresses(self, url, parts):
         """Resolve the addresses that a code-set host may reach, for a pinned host read."""
@@ -2234,12 +2308,13 @@ class ApiRequests:
         except Exception:
             return refuse('ledger_candidate_redaction')
         text = raw.decode('utf-8', 'replace')
+        redaction_codes = []
         try:
-            data = json.loads(text) if text.strip() else None
             if redact_short:
-                data = scrub_ledger_sample(data, private)
+                data, redaction_codes = scrub_ledger_sample(text, private)
                 text = json.dumps(data, ensure_ascii=False)
             else:
+                data = json.loads(text) if text.strip() else None
                 for value in private:
                     data = scrub(data, value)
                     text = text.replace(value, '[redacted]')
@@ -2248,6 +2323,8 @@ class ApiRequests:
         retrieved = datetime.fromtimestamp(self.clock(), timezone.utc)
         record = provenance(data, status=status, headers=response_headers, retrieved_at=retrieved,
                             max_age_seconds=slot['max_age_seconds'], live=True)
+        if redaction_codes:
+            record['redaction_codes'] = redaction_codes
         record.update({'source': {'slot': slot['name'], 'host': host, 'path': parts.path or '/', 'method': 'GET',
                                   **({'query': parts.query[:200]} if parts.query and required_query is None else {})},
                        'status': status, 'effect': 'read'})
