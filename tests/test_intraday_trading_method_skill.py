@@ -49,7 +49,7 @@ class IntradayMethodContent(unittest.TestCase):
         self.assertEqual((record['status'], record['licence']), (['supported_as_is'], 'AGPL-3.0-only'))
         self.assertEqual(sorted(record['files']), ['SKILL.md', GATE], 'text only: no scripts Still would refuse')
         frontmatter, _body = parse_frontmatter(self.text)
-        self.assertEqual(frontmatter['metadata']['version'], '12')
+        self.assertEqual(frontmatter['metadata']['version'], '13')
         listed = {row['name']: row for row in reference_skills()}
         # #1291: pinned to one exact commit and its content digest.
         self.assertRegex(listed[NAME]['address'], rf'^github\.com/{REPO}/tree/[0-9a-f]{{40}}/skills/{NAME}$')
@@ -261,3 +261,16 @@ class IntradayMethodLifecycle(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+class ProposalProtocolReference(unittest.TestCase):
+    """#1913: the proposal protocol this skill points to exists where it points."""
+
+    def test_the_pointed_section_of_the_stewardship_skill_holds_the_proposal_protocol(self):
+        _frontmatter, body = parse_frontmatter((FOLDER / 'SKILL.md').read_text())
+        pointer = re.search(r'`(portfolio-stewardship-method)` section (\d+)', body)
+        self.assertIsNotNone(pointer, 'the intraday skill points to where proposals are explained')
+        _target_frontmatter, target = parse_frontmatter((ROOT / 'skills' / pointer.group(1) / 'SKILL.md').read_text())
+        section = re.search(rf'^## {pointer.group(2)}\. .*?(?=^## |\Z)', target, re.S | re.M)
+        self.assertIsNotNone(section)
+        self.assertIn('**Proposing or changing terms.**', section.group(0))

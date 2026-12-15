@@ -2382,7 +2382,8 @@ class WorkExecutor:
             if not silent and not is_replay(job):
                 published_at=time.time()
                 terms_service=service.preparations_service.terms_service
-                if ws.has_delivered_result(run.outcome) and terms_service.local_reply(job):
+                # #1913: terms the reply offers close it with their exact text, on every surface.
+                if ws.has_delivered_result(run.outcome):
                     run.response=terms_service.publish_reply_offers(job,run.response,published_at,db)
                 db.execute('INSERT INTO messages(role,content,channel,created,workspace_id,job_id,delivery_projection) VALUES (?,?,?,?,?,?,?)',
                            ('assistant',run.response,job['channel'],published_at,job.get('workspace_id'),job['id'],

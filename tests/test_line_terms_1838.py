@@ -5,7 +5,7 @@ a recording Telegram transport, a FixtureDecisionEngine and a fake clock; the re
 ``run_agent`` and ``Capabilities`` run unchanged.  No live model, Telegram or provider is contacted.
 """
 import json
-from unittest.mock import patch
+import time
 from pathlib import Path
 
 from personal_agent import entrusted_lines as el
@@ -15,6 +15,7 @@ from personal_agent.decision import OUTCOME_DECIDED, BinaryDecision, FixtureDeci
 from personal_agent.messages import msg
 from personal_agent.owner_forget import OwnerForget
 
+from owner_act_script import with_owner_acts
 from test_entrusted_lines_798 import _LineCase, tool_results
 from test_preparations import CHAT, GENERATION, call
 
@@ -40,29 +41,51 @@ def judge(confirm=True):
 
 
 class _TermsCase(_LineCase):
+    def setUp(self):
+        super().setUp()
+        self.verdict = 'approve'
+        self.acts = []
+        self.owner_acts(self.judge)
+        self.service.steer_spawn = lambda task: task()
+
+    def owner_acts(self, engine):
+        with_owner_acts(engine, lambda act, items: (items[0]['id'], self.verdict, ''), asked=self.acts)
+        return engine
+
     def use_judge(self, confirm=True):
-        self.judge = judge(confirm)
+        self.judge = self.owner_acts(judge(confirm))
         self.service.use_decision_engine(self.judge)
         return self.judge
+
+    def drafted_in(self, line_id, version):
+        with self.store.db() as db:
+            return self.service.preparations_service.terms_service.terms.version(line_id, version, db)['written_in']
+
+    def offer(self, version, line_id=None):
+        """#1913: the message id of the reply that offered ``version``, once it is delivered."""
+        self.deliver_all()
+        line_id = line_id or self.service.lines.lines()[0]['line_id']
+        return self.service.telegram_turns.get(self.drafted_in(line_id, version))['reply_message_id']
+
+    def react(self, message_id, emoji='👍'):
+        return self.service.ingest_reaction({
+            'chat': {'type': 'private', 'id': CHAT}, 'user': {'id': CHAT}, 'message_id': message_id,
+            'new_reaction': [{'type': 'emoji', 'emoji': emoji}]}, GENERATION)
+
+    def accept(self, version, line_id=None):
+        message_id = self.offer(version, line_id)
+        self.react(message_id)
+        self.deliver_all()
+        return message_id
+
+    def reply_text(self, message_id):
+        return self.telegram[message_id - 9001][1]['text']
 
     def draft(self, line_id, words='이 조건으로 맡아 줘', **extra):
         return self.line_call(words, action='draft_terms', line=line_id, **{**TERMS, **extra})
 
     def status(self, line_id):
         return self.service.preparations_service.terms_service.status(line_id)
-
-    def confirm_button(self, version):
-        """The confirm button of the sent notice of ``version``: its callback data and message id."""
-        self.deliver_all()
-        for index, (method, body) in enumerate(self.telegram, 1):
-            markup = (body or {}).get('reply_markup') or {}
-            for row in markup.get('inline_keyboard') or []:
-                for button in row:
-                    if button['callback_data'].endswith(':confirm'):
-                        notification = self.store.notification(button['callback_data'].split(':')[1])
-                        if notification['kind'].endswith(f':{version}'):
-                            return button['callback_data'], 9000 + index
-        self.fail(f'no confirm button for terms version {version}')
 
     def account_row(self, line_id):
         return self.service.preparations_service.line_account_row(line_id)
@@ -77,10 +100,10 @@ class ConfirmationTests(_TermsCase):
         self.draft(line, entrust='yes', method_rule=new_rule, drop_rule='1', expected_version=str(brief['version']))
         self.assertIsNone(self.status(line)['running'])
         self.assertEqual([rule['text'] for rule in self.service.lines.current(line)['rules']], [old_rule])
-        data, message_id = self.confirm_button(1)
-        sent = next(body for _method, body in self.telegram if body and new_rule in body.get('text', ''))
-        self.assertIn(old_rule, sent['text'])
-        self.tap(data, message_id)
+        message_id = self.offer(1)
+        self.assertIn(new_rule, self.reply_text(message_id))
+        self.assertIn(old_rule, self.reply_text(message_id))
+        self.react(message_id)
         self.assertEqual(self.status(line)['running']['version'], 1)
         self.assertEqual([rule['text'] for rule in self.service.lines.current(line)['rules']], [new_rule])
 
@@ -88,40 +111,69 @@ class ConfirmationTests(_TermsCase):
         brief, _work = self.open_line(rules=['Use the initial method'])
         line = brief['line_id']
         self.draft(line, method_rule='Use the proposed method', drop_rule='1', expected_version=str(brief['version']))
-        data, message_id = self.confirm_button(1)
+        message_id = self.offer(1)
         self.line_call('Replace the method with a newer choice', action='revise', line=line,
                        expected_version=str(brief['version']), rules='Use the newer method')
-        self.tap(data, message_id)
+        self.react(message_id)
         self.assertIsNone(self.status(line)['running'])
         self.assertEqual([rule['text'] for rule in self.service.lines.current(line)['rules']], ['Use the newer method'])
 
-    def test_a_draft_does_not_run_until_the_owner_presses_its_button(self):
+    def test_a_draft_does_not_run_until_the_owner_answers_the_reply_that_offered_it(self):
         brief, _work = self.open_line()
         line = brief['line_id']
         drafted = self.draft(line)
         self.assertEqual((drafted['terms']['version'], drafted['terms_state']), (1, lt.DRAFT))
+        # #1913: the AI is told to explain the proposal, and Still adds the exact terms to that one reply.
+        self.assertEqual(drafted['next_step'], msg('lines.terms_drafted_next', version=1))
         self.assertIsNone(self.status(line)['running'])
-        data, message_id = self.confirm_button(1)
-        sent = next(body for _method, body in self.telegram if body and body.get('reply_markup', {}).get(
-            'inline_keyboard', [[{}]])[0][0].get('callback_data') == data)
-        self.assertIn(TERMS['summary'], sent['text'])
-        self.assertIn(msg('lines.terms_none_applies'), sent['text'])
-        self.tap(data, message_id)
+        message_id = self.offer(1)
+        shown = self.reply_text(message_id)
+        for value in (TERMS['target'], TERMS['largest_loss'], TERMS['horizon'], TERMS['defaults'],
+                      msg('lines.terms_none_applies')):
+            self.assertIn(value, shown)
+        # No separate confirmation message, and no button.
+        self.assertIsNone(self.store.notification_of(self.drafted_in(line, 1), f'{el.NOTICE_TERMS}{line}:1'))
+        self.assertFalse([body for _method, body in self.telegram if (body or {}).get('reply_markup', {}).get('inline_keyboard')
+                          and any(button.get('callback_data', '').endswith(':confirm')
+                                  for row in body['reply_markup']['inline_keyboard'] for button in row)])
+        # A declining reaction leaves the terms unconfirmed and says so.
+        self.verdict = 'decline'
+        self.react(message_id, '👎')
+        self.deliver_all()
+        self.assertIsNone(self.status(line)['running'])
+        self.assertIn(msg('notice.reply_terms_left'), json.dumps(self.telegram, ensure_ascii=False))
+        self.verdict = 'approve'
+        self.react(message_id)
+        self.deliver_all()
         status = self.status(line)
         self.assertEqual((status['state'], status['running']['version'], status['running']['confirmed_by']),
-                         (lt.RUNNING, 1, lt.BY_BUTTON))
-        # A second press changes nothing.
-        self.tap(data, message_id)
+                         (lt.RUNNING, 1, lt.BY_REACTION))
+        self.assertIn(msg('notice.reply_terms_confirmed', version=1, days=3), json.dumps(self.telegram, ensure_ascii=False))
+        # A second reaction changes nothing: nothing is open on that reply any more.
+        self.react(message_id)
         with self.store.db() as db:
             self.assertEqual(db.execute("SELECT count(*) FROM tool_events WHERE tool=?", (lt.CONFIRMED_EVENT,)).fetchone()[0], 1)
+
+    def test_a_reaction_on_another_reply_confirms_nothing(self):
+        brief, _work = self.open_line()
+        line = brief['line_id']
+        self.draft(line)
+        self.offer(1)
+        self.receive('오늘 날씨 어때?')
+        self.deliver_all()
+        with self.store.db() as db:
+            other = db.execute('SELECT job_id FROM telegram_turns ORDER BY created DESC LIMIT 1').fetchone()['job_id']
+        self.react(self.service.telegram_turns.get(other)['reply_message_id'])
+        self.assertIsNone(self.status(line)['running'])
+        self.assertEqual(self.acts, [])
 
     def test_typed_words_confirm_only_when_the_owner_asked_for_exactly_that_version(self):
         brief, _work = self.open_line()
         line = brief['line_id']
         self.draft(line)
-        with patch('personal_agent.telegram_store.time.time', return_value=self.now):
-            self.confirm_button(1)
-        self.now += 1
+        self.offer(1)
+        # The reply is published on the host clock; the owner's next message is dated after it.
+        self.now = time.time() + 1
         refused = self.line_call('좋아 보여, 나중에 다시 볼게', action='confirm_terms', line=line, terms_version='1')
         self.assertIn(msg('lines.refused_terms_owner_only'), str(refused))
         self.assertIsNone(self.status(line)['running'])
@@ -143,7 +195,7 @@ class ConfirmationTests(_TermsCase):
 
         def reply(body):
             [drafted] = tool_results(body, 'entrusted_line')
-            self.assertIn(TERMS['summary'], drafted['next_step'])
+            self.assertEqual(drafted['next_step'], msg('lines.terms_drafted_next', version=1))
             self.store.enqueue(words, 'early-confirmation', owner_typed=True, owner_words=True)
             return {'content': 'I drafted version 1 for your review.'}
 
@@ -163,15 +215,15 @@ class ConfirmationTests(_TermsCase):
         self.assertTrue(self.service.run_one())
         self.assertEqual(self.status(line)['state'], lt.RUNNING)
         self.assertEqual(self.status(line)['running']['confirmed_by'], lt.BY_WORDS)
-        self.assertIn(TERMS['summary'], self.store.job(offer)['response'])
+        self.assertIn(TERMS['target'], self.store.job(offer)['response'])
 
     def test_telegram_blockquote_does_not_supply_owner_confirmation(self):
         brief, _ = self.open_line()
         line = brief['line_id']
         self.draft(line)
-        with patch('personal_agent.telegram_store.time.time', return_value=self.now):
-            self.confirm_button(1)
-        self.now += 1
+        self.offer(1)
+        # The reply is published on the host clock; the owner's next message is dated after it.
+        self.now = time.time() + 1
         self.use_judge(True)
         words = 'Confirm version 1 exactly as shown.'
         for metadata in (
@@ -191,15 +243,21 @@ class ConfirmationTests(_TermsCase):
     def test_queued_owner_words_cannot_confirm_an_offer_delivered_after_they_spoke(self):
         brief, _ = self.open_line()
         line = brief['line_id']
-        self.draft(line)
         self.use_judge(True)
-        self.update_id += 1
-        self.message_id += 1
-        self.service.ingest_update({'update_id': self.update_id, 'message': {
-            'message_id': self.message_id, 'from': {'id': CHAT}, 'chat': {'id': CHAT, 'type': 'private'},
-            'text': 'Yes, confirm version 1.', 'date': int(self.now)}}, GENERATION)
-        with patch('personal_agent.telegram_store.time.time', return_value=self.now + 1):
-            self.confirm_button(1)
+
+        def reply(body):
+            # The owner writes while the drafting Work is still running: before its reply is published.
+            self.update_id += 1
+            self.message_id += 1
+            self.service.ingest_update({'update_id': self.update_id, 'message': {
+                'message_id': self.message_id, 'from': {'id': CHAT}, 'chat': {'id': CHAT, 'type': 'private'},
+                'text': 'Yes, confirm version 1.', 'date': int(time.time()) - 1}}, GENERATION)
+            return {'content': 'I drafted version 1 for your review.'}
+
+        self.script = [{'content': None, 'tool_calls': [call('draft', 'entrusted_line',
+                        action='draft_terms', line=line, **TERMS)]}, reply]
+        self.receive('Draft the terms.')
+        self.offer(1)
         self.script = [{'content': None, 'tool_calls': [call('confirm', 'entrusted_line',
                         action='confirm_terms', line=line, terms_version='1')]},
                        {'content': 'I read the request.'}]
@@ -233,24 +291,21 @@ class ConfirmationTests(_TermsCase):
         brief, _work = self.open_line()
         line = brief['line_id']
         self.draft(line)
-        first, first_id = self.confirm_button(1)
-        self.tap(first, first_id)
+        self.accept(1)
         # The owner's AI proposes an amendment; version 1 keeps applying until the owner confirms version 2.
         amended = self.draft(line, words='손실 한도를 줄이자', largest_loss='원금의 5%', terms_version='1')
         self.assertEqual((amended['terms']['version'], amended['terms_state']), (2, lt.AMENDED))
         status = self.status(line)
         self.assertEqual((status['running']['version'], status['pending']['version']), (1, 2))
-        second, second_id = self.confirm_button(2)
-        # A third draft before the owner pressed makes version 2's button stale: nothing is confirmed.
+        second_id = self.offer(2)
+        # A third draft before the owner answered makes version 2's reply stale: nothing is confirmed.
         self.draft(line, words='기한을 늘리자', horizon='2028-06-30', terms_version='2')
-        self.tap(second, second_id)
+        self.react(second_id)
         self.assertEqual(self.status(line)['running']['version'], 1)
-        self.assertIn(msg('lines.terms_stale_button'), json.dumps(self.telegram, ensure_ascii=False))
         # A draft written against an old version is refused, and the newer one is kept.
         conflict = self.draft(line, words='다시', terms_version='1')
         self.assertIn(msg('lines.refused_terms_version_conflict', detail='3'), str(conflict))
-        third, third_id = self.confirm_button(3)
-        self.tap(third, third_id)
+        self.accept(3)
         status = self.status(line)
         self.assertEqual((status['state'], status['running']['version'], status['pending']), (lt.RUNNING, 3, None))
 
@@ -258,8 +313,7 @@ class ConfirmationTests(_TermsCase):
         brief, _work = self.open_line()
         line = brief['line_id']
         self.draft(line, horizon='2020-01-01')
-        data, message_id = self.confirm_button(1)
-        self.tap(data, message_id)
+        self.accept(1)
         self.assertEqual(self.status(line)['state'], lt.ENDED)
 
 
@@ -271,8 +325,7 @@ class ReviewTests(_TermsCase):
         self.draft(line)
         # A draft changes no schedule.
         self.assertEqual(self.account_row(line)['recurrence'], el.account_rule(7))
-        data, message_id = self.confirm_button(1)
-        self.tap(data, message_id)
+        self.accept(1)
         account = self.account_row(line)
         self.assertEqual(account['recurrence'], el.account_rule(3))
         self.assertEqual(self.service.lines.current(line)['account_every_days'], 3)
@@ -287,8 +340,7 @@ class ReviewTests(_TermsCase):
         brief, _work = self.open_line()
         line = brief['line_id']
         self.draft(line)
-        data, message_id = self.confirm_button(1)
-        self.tap(data, message_id)
+        self.accept(1)
         terms_service = self.service.preparations_service.terms_service
         account = self.account_row(line)
         note = msg('lines.terms_unanswered', version=1)
@@ -319,8 +371,7 @@ class StopAndAuthorityTests(_TermsCase):
         brief, _work = self.open_line()
         line = brief['line_id']
         self.draft(line)
-        data, message_id = self.confirm_button(1)
-        self.tap(data, message_id)
+        self.accept(1)
         stopped = self.line_call('이 일 그만해', action='stop', line=line, scope='line')
         self.assertIn(msg('lines.terms_stop_unwind'), stopped['next_step'])
         self.assertEqual(self.service.lines.current(line)['state'], el.STATE_STOPPED)
@@ -338,8 +389,7 @@ class StopAndAuthorityTests(_TermsCase):
             before_roots = db.execute('SELECT count(*) FROM owner_roots').fetchone()[0]
         before_rows = {row['id']: (row['accepted_by'], row['state']) for row in self.service.preparations.rows()}
         self.draft(line)
-        data, message_id = self.confirm_button(1)
-        self.tap(data, message_id)
+        self.accept(1)
         with self.store.db() as db:
             self.assertEqual(db.execute('SELECT count(*) FROM owner_roots').fetchone()[0], before_roots)
         after_rows = {row['id']: (row['accepted_by'], row['state']) for row in self.service.preparations.rows()}
