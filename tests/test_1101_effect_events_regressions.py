@@ -40,7 +40,7 @@ def test_status_read_sent_before_a_stop_still_returns_its_result(setup):
 
 def test_lineage_lost_after_reservation_is_refused_as_inactive_work(setup, monkeypatch):
     """C: the pre-dispatch recheck maps an unverifiable ancestry like ``_effect_guard`` does."""
-    from personal_agent import agent_runtime
+    from personal_agent import agent_runtime, effect_ledger
 
     store, _, wire, _ = setup
     job, _, api = claim(setup, 'Apply the change')
@@ -50,7 +50,10 @@ def test_lineage_lost_after_reservation_is_refused_as_inactive_work(setup, monke
         # The ancestry becomes unverifiable after the guard reserved the dispatch.
         def broken(db, work_id):
             raise EffectAncestryError('missing line-piece parent')
+        # #1933: the chain lives in effect_ledger; agent_runtime re-exports it.  Patch both so every
+        # reader sees the broken lineage, as when both lived in agent_runtime.
         monkeypatch.setattr(agent_runtime, 'effect_work_chain', broken)
+        monkeypatch.setattr(effect_ledger, 'effect_work_chain', broken)
         return reserve(*args)
 
     monkeypatch.setattr(surface, 'reserve_outbound', reserve_then_lose_lineage)
