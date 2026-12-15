@@ -4015,6 +4015,7 @@ class AgentService:
             except Exception as exc:LOG.warning('%s: receiving failed (%s)',surface.name,type(exc).__name__)
 
     def stop_surfaces(self):
+        self.decision_routes.codex_judgment_server.close()
         for name in SURFACE_NAMES:
             try:
                 shutdown=getattr(getattr(self,name+'_surface'),'shutdown',None)

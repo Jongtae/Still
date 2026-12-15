@@ -52,9 +52,10 @@ import subprocess
 import tempfile
 import time
 
-from .bounded_execution import (ExecutionError, bounded_run, classify_failure, cli_metadata, failure_details, model_turn_observed, is_not_signed_in, is_usage_limited,  # noqa: F401
-                                jsonl_lines,
+from .bounded_execution import (EngineInterrupted, ExecutionError, bounded_run, classify_failure, cli_metadata, failure_details, model_turn_observed, is_not_signed_in, is_usage_limited,  # noqa: F401
+                                _peer_codex_auth_lock, jsonl_lines,
                                 kill_process_group, strict_launch_arguments, unsupported_model)
+from .codex_app_server import AppServerError
 from .decision import (DECISION_SYSTEM, MAX_CONTEXT_CHARS, NO_CANDIDATE, OUTCOME_CANCELLED,
                        OUTCOME_DECIDED, OUTCOME_MALFORMED, OUTCOME_REJECTED, OUTCOME_TIMEOUT,
                        OUTCOME_UNAVAILABLE, ROUTE_JEV, ROUTE_SUBSCRIPTION_CLI, BinaryDecision,
@@ -225,7 +226,8 @@ class SubscriptionCliDecisionEngine(SchemaDecisionEngine):
 
     def __init__(self, execution, engine_id, *, model=None, model_policy='engine_default',
                  timeout=CLI_DECISION_TIMEOUT_SECONDS, audit=None, now=time.time, guard=None,
-                 codex_disabled_features=None, effort=None, expected_cloud=None, strongest=None):
+                 codex_disabled_features=None, effort=None, expected_cloud=None, strongest=None,
+                 app_server=None, app_server_route=None):
         super().__init__(audit=audit, now=now)
         if engine_id not in CLI_BINARIES:
             raise ValueError(msg('quickstart_service.select_subscription_engine'))
@@ -241,6 +243,7 @@ class SubscriptionCliDecisionEngine(SchemaDecisionEngine):
         #: ``() -> (model, effort) | None``: the engine's strongest model now, from its own catalogue,
         #: for a context that asks for it (``DecisionContext.strongest``).
         self.strongest = strongest
+        self.app_server, self.app_server_route = app_server, app_server_route
         # Codex fails closed without the disable plan from a capability check.
         self.codex_disabled_features = (tuple(codex_disabled_features) if codex_disabled_features is not None
                                         else None)
@@ -313,7 +316,8 @@ class SubscriptionCliDecisionEngine(SchemaDecisionEngine):
         return dict(provider=self.engine_id, engine=self.engine_id, model=self.model or '',
                     route=self.route_label, model_policy=self.model_policy)
 
-    def _ask(self, context, kind, question, schema, valid):
+    def _ask(self, context, kind, question, schema, valid, *, deadline=None):
+        began = time.monotonic()
         started = self.now()
         identity = self._identity()
         self.last_failure = self.refused_model = ''
@@ -359,6 +363,12 @@ class SubscriptionCliDecisionEngine(SchemaDecisionEngine):
         folder = tempfile.mkdtemp(dir=root, prefix='turn-peer-decision-' if peer_root is not None else 'decision-')
         launched = False
         auth_scope = ExitStack()
+        exec_auth = ExitStack()
+
+        def reaped():
+            exec_auth.close()
+            shutil.rmtree(folder, ignore_errors=True)
+
         try:
             run_dir = Path(folder)
             schema_path = run_dir / 'decision-schema.json'
@@ -419,15 +429,88 @@ class SubscriptionCliDecisionEngine(SchemaDecisionEngine):
                     self.execution.admit_cloud(cloud)
                 except ExecutionError as exc:
                     return done(OUTCOME_UNAVAILABLE, failure=exc.failure_class or 'cloud-budget')
-            if not context.admit():
+            # Spend the allowance at dispatch. A fallback before the first write can reuse
+            # the admission, while a refused strongest model spends another turn on retry.
+            admitted = None
+
+            def admit():
+                nonlocal admitted
+                if admitted is None:
+                    admitted = context.admit()
+                return admitted
+
+            app_server = (self.app_server if self.engine_id == 'codex' and peer_root is None
+                          and cloud is None and deadline is None else None)
+            interrupted = None
+            timeout = max(self.timeout, context.timeout) if getattr(context, 'timeout', None) else self.timeout
+            if app_server is not None:
+                deadline = began + timeout
+                interrupted = lambda: 'stopped' if context.is_cancelled() else None
+                model, effort = choice or (self.model, self.effort)
+
+                def retry_route():
+                    nonlocal admitted, model
+                    admitted = None
+                    LOG.warning('decision call: strongest model refused engine=%s purpose=%s; using the route model',
+                                self.engine_id, context.purpose)
+                    identity.update(model=self.model or '', model_policy=self.model_policy)
+                    model = self.model
+                    return model, self.effort
+
+                try:
+                    answer = app_server.run(binary, self.codex_disabled_features, self.app_server_route,
+                                            run_dir, prompt, schema, deadline=deadline, interrupted=interrupted,
+                                            admit=admit, model=model, effort=effort, observe=observed,
+                                            retry=retry_route if choice else None)
+                except AppServerError as exc:
+                    if exc.code == 'stopped':
+                        return done(OUTCOME_CANCELLED, failure=getattr(context, 'refused', None) or 'stopped', sent=exc.sent)
+                    if exc.code == 'timeout':
+                        return done(OUTCOME_TIMEOUT, failure='timeout', sent=exc.sent)
+                    self.refused_model = (model or '') if exc.code == 'model-not-found' else unsupported_model(
+                        self.engine_id, model, exc.detail)
+                    return done(OUTCOME_UNAVAILABLE, failure=exc.failure, sent=exc.sent,
+                                diagnostics={'exit_code': None, 'provider_status': exc.status,
+                                             'error_source': 'provider-error' if exc.detail else 'none'},
+                                delivery=DELIVERY_RECEIVED if exc.status is not None else DELIVERY_UNKNOWN)
+                if answer is not None:
+                    raw, usage = answer
+                    return self._answer(done, identity, _json_object(raw), valid, usage=usage or None,
+                                        delivery=DELIVERY_RECEIVED)
+                cli_timing = dict.fromkeys(cli_timing)
+                # Recheck exec admission after app-server setup could have raced a CLI or route update.
+                blocked = self.guard() if self.guard else ''
+                if blocked:
+                    return done(OUTCOME_UNAVAILABLE, failure=blocked)
+            if deadline is not None:
+                interrupted = lambda: 'stopped' if context.is_cancelled() else None
+                if deadline <= time.monotonic():
+                    return done(OUTCOME_TIMEOUT, failure='timeout')
+                if interrupted():
+                    return done(OUTCOME_CANCELLED)
+            if admitted is False:
+                return done(OUTCOME_CANCELLED, failure=getattr(context, 'refused', None) or 'stopped')
+            if self.engine_id == 'codex' and peer_root is None and cloud is None:
+                auth_deadline = deadline if deadline is not None else time.monotonic() + timeout
+                try:
+                    exec_auth.enter_context(_peer_codex_auth_lock(
+                        lambda: 'stopped' if context.is_cancelled() else None,
+                        auth_deadline, shared=True, work_id=context.work_id))
+                except ExecutionError as exc:
+                    if exc.failure_class == 'stopped':
+                        return done(OUTCOME_CANCELLED, failure='stopped')
+                    return done(OUTCOME_TIMEOUT, failure='timeout')
+            if not admit():
                 # The Work refused the turn (cancelled or out of turns): the cloud call is given back.
                 if cloud is not None:
                     try:self.execution.release_cloud(cloud)
                     except Exception:pass
-                # #627: with the Work budget's own reason (its #617 code), never a reasonless refusal.
                 return done(OUTCOME_CANCELLED, failure=getattr(context, 'refused', None) or '')
             try:
-                timeout = max(self.timeout, context.timeout) if getattr(context, 'timeout', None) else self.timeout
+                if deadline is not None:
+                    timeout = deadline - time.monotonic()
+                    if timeout <= 0:
+                        return done(OUTCOME_TIMEOUT, failure='timeout')
                 answer_seen = codex_answer_complete() if self.engine_id == 'codex' and peer_root is None else None
 
                 def answered(line):
@@ -441,8 +524,13 @@ class SubscriptionCliDecisionEngine(SchemaDecisionEngine):
                                         on_line=lambda _line: observed('first_event_s'),
                                         on_exit=lambda: observed('exit_s'),
                                         answered=answered if answer_seen else None,
-                                        **({'interrupted': peer_interrupted} if peer_root is not None else {}),
-                                        on_reaped=(lambda: shutil.rmtree(folder, ignore_errors=True)) if peer_root is None else None)
+                                        **({'interrupted': peer_interrupted} if peer_root is not None else
+                                           {'interrupted': interrupted} if interrupted is not None else {}),
+                                        on_reaped=reaped if peer_root is None else None)
+            except EngineInterrupted:
+                if interrupted is None:
+                    raise
+                return done(OUTCOME_CANCELLED, failure='stopped', sent=cli_timing['spawn_s'] is not None)
             except subprocess.TimeoutExpired:
                 return done(OUTCOME_TIMEOUT, failure='timeout', sent=True)
             except OSError:
@@ -455,7 +543,7 @@ class SubscriptionCliDecisionEngine(SchemaDecisionEngine):
             # removing the copy, on every return/exception/cancellation path.
             auth_scope.close()
             if peer_root is not None or not launched:
-                shutil.rmtree(folder, ignore_errors=True)
+                reaped()
         stdout = (completed.stdout or '')[-MAX_CLI_OUTPUT_BYTES:]
         stderr = getattr(completed, 'stderr', '') or ''
         reported = cli_metadata(self.engine_id, stdout)
@@ -486,7 +574,7 @@ class SubscriptionCliDecisionEngine(SchemaDecisionEngine):
                 LOG.warning('decision call: strongest model refused engine=%s purpose=%s; using the route model',
                             self.engine_id, context.purpose)
                 context.strongest = False
-                return self._ask(context, kind, question, schema, valid)
+                return self._ask(context, kind, question, schema, valid, deadline=deadline)
             diagnostics = self._failure_diagnostics(completed.returncode, status, stdout, stderr, env)
             # #819: structured fields only; the reason may quote the judged text, so it is neither logged nor kept.
             LOG.warning('decision call failed engine=%s kind=%s purpose=%s exit_code=%s class=%s status=%s '
@@ -495,14 +583,16 @@ class SubscriptionCliDecisionEngine(SchemaDecisionEngine):
             # A provider status the CLI reports is the provider's own response.
             return done(OUTCOME_UNAVAILABLE, confidence=identity_seen, failure=failure, diagnostics=diagnostics, sent=True, usage=usage,
                         delivery=DELIVERY_RECEIVED if isinstance(status, int) and not isinstance(status, bool) else turn_seen)
-        data = self._structured(stdout)
+        return self._answer(done, identity, self._structured(stdout), valid, observed=observed,
+                            usage=usage, delivery=turn_seen)
+
+    def _answer(self, done, identity, data, valid, *, observed='', usage=None, delivery=None):
         if data is None:
-            return done(OUTCOME_MALFORMED, confidence=identity_seen, failure='invalid-output', sent=True, delivery=turn_seen,
-                        usage=usage)
+            return done(OUTCOME_MALFORMED, confidence=DecisionConfidence(observed_model=observed, **identity),
+                        failure='invalid-output', sent=True, delivery=delivery, usage=usage)
         confidence = DecisionConfidence(data.get('confidence') if isinstance(data, dict) else None,
                                         observed_model=observed, **identity)
         outcome = self._checked(data, confidence, valid)
-        # A structured answer in the CLI's output is the model's own turn.
         return done(outcome, data if outcome == OUTCOME_DECIDED else {}, confidence,
                     '' if outcome == OUTCOME_DECIDED else 'invalid-output', sent=True, delivery=DELIVERY_RECEIVED,
                     usage=usage)

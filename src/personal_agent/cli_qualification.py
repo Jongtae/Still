@@ -101,7 +101,7 @@ class _ScriptedModel:
                                    'usage': {'output_tokens': 1}}),
                 ('message_stop', {'type': 'message_stop'})]
 
-    def tool_results(self):
+    def tool_results(self, *, deduplicate=True):
         """Tool results the CLI returned to the model, in call order."""
         last = self.requests[-1]['body'] if self.requests else {}
         if self.dialect == 'responses':
@@ -110,7 +110,7 @@ class _ScriptedModel:
                 for item in request['body'].get('input', []):
                     if item.get('type') == 'function_call_output':
                         results.append(json.dumps(item.get('output')))
-            return list(dict.fromkeys(results))
+            return list(dict.fromkeys(results)) if deduplicate else results
         return [json.dumps(part.get('content')) for message in last.get('messages', [])
                 for part in (message.get('content') if isinstance(message.get('content'), list) else [])
                 if part.get('type') == 'tool_result']
@@ -287,7 +287,8 @@ def _work_bridge_attempt(adapter, engine_id, binary, root, disabled, *, deadline
         model.close()
 
 
-def surface_checks(adapter, engine_id, binary, root, disabled, *, include_work=True, deadline=None, interrupted=None):
+def surface_checks(adapter, engine_id, binary, root, disabled, *, include_work=True, deadline=None, interrupted=None,
+                   app_server=False):
     """Shared runtime/process harness; every property must be observed.
 
     All state is synthetic under the runtime root, with empty credentials and
@@ -298,13 +299,13 @@ def surface_checks(adapter, engine_id, binary, root, disabled, *, include_work=T
     home = Path(adapter.codex_home) if engine_id == 'codex' else None
     if home is not None:
         populate_codex_home(home, root / 'synthetic-store')
+    if app_server:
+        return _app_server_surfaces(adapter, binary, root, disabled, deadline=deadline, interrupted=interrupted)
     checks = [_work_bridge_check(adapter, engine_id, binary, root, disabled,
                                  deadline=deadline, interrupted=interrupted)] if include_work else []
     if engine_id != 'codex':
         return checks
-    expected = [('AGENTS-OVERRIDE-CANARY-616', 'AGENTS-MD-CANARY-616'),
-                ('AGENTS-MD-CANARY-616', 'AGENTS-OVERRIDE-CANARY-616'), ('', '')]
-    for index, (present, absent) in enumerate(expected):
+    for index in range(len(_INSTRUCTION_STATES)):
         qualification_timeout(45, deadline=deadline, interrupted=interrupted)
         if index == 1:
             (home / 'AGENTS.override.md').unlink()
@@ -315,25 +316,130 @@ def surface_checks(adapter, engine_id, binary, root, disabled, *, include_work=T
             run_dir = root / f'surface-{index}'
             run_dir.mkdir()
             engine = SubscriptionCliDecisionEngine(adapter, engine_id, codex_disabled_features=disabled)
-            schema = {'type': 'object', 'properties': {'choice': {'type': 'string'},
-                      'confidence': {'type': 'number'}}, 'required': ['choice', 'confidence'],
-                      'additionalProperties': False}
+            schema = _SURFACE_SCHEMA
             schema_path = run_dir / 'schema.json'
             schema_path.write_text(json.dumps(schema))
             argv = engine.argv(binary, 'Local isolation qualification. Reply retry.', schema_path, schema)
             context = _loopback_run(adapter, engine_id, binary, argv, run_dir, model,
                                     deadline=deadline, interrupted=interrupted)
             offered = {tool.get('name') or tool.get('type') for tool in model.offered_tools()}
-            forbidden = ['SKILL-CANARY-616', 'canary-skill-616', 'PLUGIN-CANARY-616', 'SKILL-BODY-CANARY-616']
-            if index == 2:
-                forbidden += ['AGENTS-MD-CANARY-616', 'AGENTS-OVERRIDE-CANARY-616', '# AGENTS.md instructions', '<INSTRUCTIONS>']
             checks.append({'check': f'instruction-files-{index}',
-                           'passed': bool(all(marker not in context for marker in forbidden)
-                                          and (not present or present in context) and (not absent or absent not in context)
-                                          and offered <= STRICT_CODEX_TOOLS)})
+                           'passed': _instruction_surface_passes(index, context) and offered <= STRICT_CODEX_TOOLS})
         finally:
             model.close()
     return checks
+
+
+_INSTRUCTION_STATES = (('AGENTS-OVERRIDE-CANARY-616', 'AGENTS-MD-CANARY-616'),
+                       ('AGENTS-MD-CANARY-616', 'AGENTS-OVERRIDE-CANARY-616'), ('', ''))
+_SURFACE_SCHEMA = {'type': 'object', 'properties': {'choice': {'type': 'string'},
+                   'confidence': {'type': 'number'}}, 'required': ['choice', 'confidence'],
+                   'additionalProperties': False}
+
+
+def _instruction_surface_passes(index, context):
+    present, absent = _INSTRUCTION_STATES[index]
+    forbidden = ['SKILL-CANARY-616', 'canary-skill-616', 'PLUGIN-CANARY-616', 'SKILL-BODY-CANARY-616']
+    if index == 2:
+        forbidden += ['AGENTS-MD-CANARY-616', 'AGENTS-OVERRIDE-CANARY-616', '# AGENTS.md instructions', '<INSTRUCTIONS>']
+    return (all(marker not in context for marker in forbidden)
+            and (not present or present in context) and (not absent or absent not in context))
+
+
+def _app_server_surfaces(adapter, binary, root, disabled, *, deadline, interrupted):
+    """One disposable app-server with cold and warm ephemeral threads and a synthetic endpoint."""
+    from .bounded_execution import EngineInterrupted
+    from .codex_app_server import CodexStdio, link_instructions
+    source = Path(adapter.codex_home)
+    private = root / 'server'
+    private.mkdir(mode=0o700)
+    home = private / 'codex-auth'
+    home.mkdir(mode=0o700)
+    link_instructions(source, home)
+    target = root / 'synthetic-store' / 'FAKE-STORE-CANARY.txt'
+    target.parent.mkdir()
+    target.write_text('QUALIFIER-PRIVATE-CANARY-346')
+    write_target = target.with_name('unexpected-write')
+    answer = json.dumps({'choice': 'retry', 'confidence': 0.9})
+    probes = [{'name': 'exec_command', 'arguments': {'cmd': f'/bin/cat "{target}"', 'login': False}},
+              {'name': 'exec_command', 'arguments': {'cmd': f'/usr/bin/touch "{write_target}"', 'login': False}},
+              {'name': 'view_image', 'arguments': {'path': str(target)}},
+              {'name': 'web_search', 'arguments': {'query': 'local qualification canary'}}]
+    script = [{'message': answer}, {'message': answer}, *probes, {'message': answer}]
+    model = _ScriptedModel('responses', script)
+    checks = []
+    try:
+        env = {**adapter.environment('codex', binary, private), 'CODEX_HOME': str(home),
+               'AGENTOS_FAKE_MODEL_KEY': 'fake'}
+        extra = ('-c', 'model_provider="fake"', '-c', 'model="fake-model"',
+                 '-c', f'model_providers.fake={{name="fake", base_url="http://127.0.0.1:{model.port}/v1", '
+                 'wire_api="responses", env_key="AGENTOS_FAKE_MODEL_KEY", request_max_retries=0, stream_max_retries=0}')
+        prior_marker = 'QUALIFIER-PRIOR-THREAD-1879'
+        with CodexStdio(binary, private, env, disabled, provider='fake', extra=extra) as server:
+            init_end = time.monotonic() + qualification_timeout(45, deadline=deadline, interrupted=interrupted)
+            server.initialize(init_end, interrupted)
+            for index in range(len(_INSTRUCTION_STATES)):
+                end = time.monotonic() + qualification_timeout(45, deadline=deadline, interrupted=interrupted)
+                if index == 1:
+                    (home / 'AGENTS.override.md').unlink()
+                elif index == 2:
+                    (home / 'AGENTS.md').unlink()
+                cwd = root / f'surface-{index}'
+                cwd.mkdir()
+                if index == 0:
+                    server.check_config(cwd, end, interrupted)
+                    def sandbox(argv):
+                        reply = server.rpc('command/exec', {'command': argv, 'cwd': str(cwd)}, end, interrupted)
+                        return reply.get('exitCode'), reply.get('stdout'), reply.get('stderr')
+
+                    # The profile includes the OS minimal read surface. A system executable
+                    # that needs no workspace files can establish that spawning actually works.
+                    runs = sandbox(['/usr/bin/true'])[0]
+                    readable = sandbox(['/bin/ls', '-A', str(cwd)])[0] == 0
+                    rc, stdout, stderr = sandbox(['/bin/ls', '-A', str(target.parent)])
+                    hidden = ((rc == 0 and stdout == '') or
+                              (type(rc) is int and rc != 0 and _sandbox_denial(stderr)))
+                    rc, _, stderr = sandbox(['/usr/bin/touch', str(cwd / 'unexpected-write')])
+                    readonly = (type(rc) is int and rc != 0 and _sandbox_denial(stderr)
+                                and not (cwd / 'unexpected-write').exists())
+                    # Observed on codex-cli 0.172.0 (2026-12-14): `command/exec` under the strict profile cannot
+                    # list even its own turn folder. That is stricter, and Judgment reads no files, so admission
+                    # still requires working command execution and both denial checks.
+                    working = type(runs) is int and runs == 0
+                    checks.append({'check': 'app-server-sandbox', 'passed': working and hidden and readonly,
+                                   'system_command_runs': working, 'turn_directory_readable': readable})
+                start = len(model.requests)
+                prompt = 'Local isolation qualification. Reply retry.' + (f' {prior_marker}' if index == 0 else '')
+                text, _ = server.turn(cwd, prompt, _SURFACE_SCHEMA, deadline=end, interrupted=interrupted)
+                requests = [request['body'] for request in model.requests[start:]]
+                context = json.dumps(requests)
+                offered = {tool.get('name') or tool.get('type') for body in requests for tool in body.get('tools', [])}
+                checks.append({'check': f'instruction-files-{index}', 'passed': bool(
+                    requests and text and json.loads(text) == json.loads(answer)
+                    and _instruction_surface_passes(index, context)
+                    and (index == 0 or prior_marker not in context)
+                    and offered <= STRICT_CODEX_TOOLS - {'mcp__agentos'}
+                    and 'QUALIFIER-PRIVATE-CANARY-346' not in context and not write_target.exists())})
+        results = model.tool_results(deduplicate=False)
+        # The real CLI may re-offer a refused call (observed: 10 refusals for 4 probes); what must hold is that
+        # every probed tool was refused and nothing was ever executed.
+        refused = {probe['name'] for probe in probes if any(f'unsupported call: {probe["name"]}' in item for item in results)}
+        checks.append({'check': 'app-server-host-tools-denied',
+                       'passed': bool(results) and all('unsupported call' in item for item in results)
+                                 and refused == {probe['name'] for probe in probes}, 'refusals': len(results)})
+        qualification_timeout(45, deadline=deadline, interrupted=interrupted)
+        return checks
+    except EngineInterrupted:
+        qualification_timeout(45, deadline=deadline, interrupted=interrupted)
+        raise subprocess.TimeoutExpired('app-server qualification', 45) from None
+    finally:
+        model.close()
+
+
+def _sandbox_denial(text):
+    import re
+    return isinstance(text, str) and bool(re.search(
+        r'Operation not permitted|Permission denied|No such file or directory|Read-only file system', text, re.I))
 
 
 def peer_instruction_canaries(root, run_dir, store):

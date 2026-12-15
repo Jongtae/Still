@@ -87,20 +87,24 @@ class _SharedExclusiveLock:
 
     ``threading`` has none, and the maintained ones (fasteners, readerwriterlock) take no timeout,
     which the Work's Stop/deadline polling below needs.  A waiting exclusive holder blocks new
-    shared holders, so it is not starved by overlapping shared ones.
+    shared holders, so it is not starved by overlapping shared ones. An existing reader can
+    acquire again for a nested judgment before its Work turn releases the outer hold.
     """
 
     def __init__(self):
         self._condition = threading.Condition(threading.Lock())
-        self._shared = 0
+        self._shared = {}
         self._exclusive = False
         self._exclusive_waiting = 0
 
-    def acquire(self, shared, timeout):
+    def acquire(self, shared, timeout, *, owner=None):
+        work_scope = owner is not None
+        owner = owner or threading.current_thread()
         end = time.monotonic() + timeout
         with self._condition:
             if shared:
-                ready = lambda: not self._exclusive and not self._exclusive_waiting
+                ready = lambda: not self._exclusive and (
+                    not self._exclusive_waiting or (work_scope and owner in self._shared))
             else:
                 ready = lambda: not self._exclusive and not self._shared
                 self._exclusive_waiting += 1
@@ -108,7 +112,7 @@ class _SharedExclusiveLock:
                 if not self._condition.wait_for(ready, max(0.0, end - time.monotonic())):
                     return False
                 if shared:
-                    self._shared += 1
+                    self._shared[owner] = self._shared.get(owner, 0) + 1
                 else:
                     self._exclusive = True
                 return True
@@ -118,45 +122,63 @@ class _SharedExclusiveLock:
                     # A timed-out exclusive waiter may have been the only thing holding shared ones back.
                     self._condition.notify_all()
 
-    def release(self, shared):
+    def release(self, shared, *, owner=None):
         with self._condition:
             if shared:
-                self._shared -= 1
+                owner = owner or threading.current_thread()
+                self._shared[owner] -= 1
+                if not self._shared[owner]:
+                    del self._shared[owner]
             else:
                 self._exclusive = False
             self._condition.notify_all()
 
     def held(self):
         with self._condition:
-            return self._exclusive or self._shared > 0
+            return self._exclusive or bool(self._shared)
+
+    def exclusive_pending(self):
+        with self._condition:
+            return self._exclusive_waiting > 0
 
 
-# #673 pass 2, owner decision: serialize the entire auth-copy lifetime, not
-# just the file operations. Ordinary owner CLI processes do not take this lock.
-# #1589: peer copies hold it exclusively; owner ACP turns (#1518) hold it shared, so they wait for
+# #673 pass 2, owner decision: serialize the entire auth-copy lifetime, including the process.
+# #1589: peer copies hold it exclusively; owner Codex turns hold it shared, so they wait for
 # a peer copy and a peer copy waits for them, while owner turns run beside each other: they share
 # the owner's own auth.json and auth.lock, so Codex's own lock coordinates their refreshes.
 _PEER_CODEX_AUTH_LOCK = _SharedExclusiveLock()
 PEER_AUTH_MAX_AGE_SECONDS = 7 * 24 * 60 * 60
 
 
+def codex_auth_exclusive_pending():
+    return _PEER_CODEX_AUTH_LOCK.exclusive_pending()
+
+
 @contextmanager
-def _peer_codex_auth_lock(interrupted=None, deadline=None, shared=False):
+def _peer_codex_auth_lock(interrupted=None, deadline=None, shared=False, *, work_id=None):
     """#673: hold ``_PEER_CODEX_AUTH_LOCK``; the Work's existing Stop/deadline also bounds acquisition."""
     def stop_reason():
         reason = interrupted() if interrupted else None
         return reason or ('deadline_exceeded' if deadline is not None and time.monotonic() >= deadline else None)
-    while not _PEER_CODEX_AUTH_LOCK.acquire(shared, timeout=STOP_POLL_SECONDS):
+    lock = _PEER_CODEX_AUTH_LOCK
+    # Tool relays may call Judgment on a different thread of the same Work.
+    work_scope = work_id if isinstance(work_id, str) and work_id else None
+    owner = work_scope or threading.current_thread()
+    while True:
         reason = stop_reason()
         if reason:
             raise interruption_error(reason)
+        wait = STOP_POLL_SECONDS if deadline is None else min(STOP_POLL_SECONDS, max(0, deadline - time.monotonic()))
+        if lock.acquire(shared, timeout=wait, owner=work_scope):
+            break
     try:
         reason = stop_reason()
         if reason:
             raise interruption_error(reason)
         yield
     finally:
-        _PEER_CODEX_AUTH_LOCK.release(shared)
+        # An early exec answer hands its scope to the process reaper.
+        lock.release(shared, owner=owner)
 
 
 PEER_AUTH_REFRESH_REASON = ('Peer Codex is waiting for the owner login cache to refresh. '
@@ -3178,15 +3200,17 @@ class BoundedExecutionAdapter:
                 else [binary, *ACP_ENGINES[engine_id]['login_check']] if engine_id in ACP_ENGINES
                 else [binary, 'login', 'status'])
         self.runtime_root.mkdir(parents=True, exist_ok=True, mode=0o700)
-        with tempfile.TemporaryDirectory(dir=self.runtime_root, prefix='login-') as folder:
+        with tempfile.TemporaryDirectory(dir=self.runtime_root, prefix='login-') as folder, ExitStack() as auth_scope:
             try:
                 env = self.environment(engine_id, binary, Path(folder), cloud=cloud)
             except ExecutionError:
                 return {'state': 'signed-out', 'detail': 'login profile not found'}
             try:
+                if engine_id == 'codex':
+                    auth_scope.enter_context(_peer_codex_auth_lock(deadline=time.monotonic() + 20, shared=True))
                 done = self.runner(argv, cwd=folder, env=env, stdin=subprocess.DEVNULL, capture_output=True,
                                    text=True, timeout=20, shell=False)
-            except (subprocess.TimeoutExpired, OSError) as exc:
+            except (ExecutionError, subprocess.TimeoutExpired, OSError) as exc:
                 return {'state': 'unknown', 'detail': type(exc).__name__}
         out = (done.stdout or '') + '\n' + (getattr(done, 'stderr', '') or '')
         if engine_id == 'claude-code':
@@ -3615,7 +3639,7 @@ class BoundedExecutionAdapter:
                 self._persist_peer_auth(original, Path(env['CODEX_HOME']) / 'auth.json', snapshot, store_root, work_id)
 
     @contextmanager
-    def owner_codex_environment_scope(self, engine_id, binary, run_dir, *, interrupted=None, deadline=None):
+    def owner_codex_environment_scope(self, engine_id, binary, run_dir, *, interrupted=None, deadline=None, work_id=None):
         """#1518: ``owner_codex_environment`` held under the #673 lock for the whole turn.
 
         Codex's own ``auth.lock`` coordinates the turn with every Codex process on the owner's
@@ -3624,7 +3648,7 @@ class BoundedExecutionAdapter:
         #1589: owner turns hold the lock shared, so they run beside each other (all on the owner's
         own files, coordinated by Codex's ``auth.lock``) and only a peer copy excludes them.
         """
-        with _peer_codex_auth_lock(interrupted, deadline, shared=True):
+        with _peer_codex_auth_lock(interrupted, deadline, shared=True, work_id=work_id):
             yield self.owner_codex_environment(engine_id, binary, run_dir)
 
     def cleanup_stale_turns(self):
@@ -3944,12 +3968,13 @@ class BoundedExecutionAdapter:
                 {name: result[name] for name in ('binary_sha256', 'native_sha256')}, result['version'])
 
     def qualify_strict(self, engine_id, binary=None, store_root=None, *, tested_versions=None, purpose='work',
-                       deadline=None, interrupted=None):
+                       deadline=None, interrupted=None, app_server=False):
         """Local qualification with synthetic state and a loopback scripted model.
 
         ``tested_versions`` remains a compatibility argument for historical
         manual observations, never an admission gate. Platform and runtime root
         remain gates. No owner credentials, config or model provider is used.
+        App-server Judgment is qualified separately for each process generation.
         #673 owner decision: purpose ``peer`` requires its own observed
         instruction-exclusion and host-relay surface, independent of ``work``.
         """
@@ -3960,19 +3985,22 @@ class BoundedExecutionAdapter:
         declared = CLI_PROFILES[STRICT_PROFILE]['runtimes'].get(engine_id)
         if declared is None or purpose not in ('work', 'judgment', 'peer') or (purpose == 'judgment' and engine_id != 'codex'):
             return {'engine': engine_id, 'qualified': False, 'version': None, 'checks': [], 'reason': 'unsupported engine'}
+        if app_server and (engine_id, purpose) != ('codex', 'judgment'):
+            raise ValueError('app-server qualification requires Codex Judgment')
         binary = binary or self.finder({'codex': 'codex', 'claude-code': 'claude'}[engine_id])
         if not binary:
             return {'engine': engine_id, 'qualified': False, 'version': None, 'checks': [], 'reason': 'CLI not found'}
         identity = self._strict_binary_identity(engine_id, binary)
         binding = self.strict_binding(engine_id, binary, store_root)
         digests = self.strict_digests(engine_id, binary)
-        with _STRICT_OBSERVATIONS_LOCK:
-            # A failed explicit recheck must not leave an earlier pass usable.
-            _STRICT_FAILURES.pop((engine_id, identity, tuple(sorted(binding.items())), purpose), None)
-            for key in list(_STRICT_QUALIFICATIONS):
-                if key[:2] == (engine_id, identity) and (purpose != 'peer' or key[-1] == 'peer'):
-                    del _STRICT_QUALIFICATIONS[key]
-            _STRICT_OBSERVATIONS.pop((engine_id, identity), None)
+        if not app_server:
+            with _STRICT_OBSERVATIONS_LOCK:
+                # A failed explicit recheck must not leave an earlier pass usable.
+                _STRICT_FAILURES.pop((engine_id, identity, tuple(sorted(binding.items())), purpose), None)
+                for key in list(_STRICT_QUALIFICATIONS):
+                    if key[:2] == (engine_id, identity) and (purpose != 'peer' or key[-1] == 'peer'):
+                        del _STRICT_QUALIFICATIONS[key]
+                _STRICT_OBSERVATIONS.pop((engine_id, identity), None)
         checks = [{'check': 'tested-platform', 'observed': sys.platform,
                    'expected': list(declared['tested_platforms']), 'passed': sys.platform in declared['tested_platforms']}]
         if not checks[0]['passed']:
@@ -3997,8 +4025,10 @@ class BoundedExecutionAdapter:
                     local.cloud = None
                     stage = 'reported-version'
                     version = local.runtime_version(engine_id, binary, run_dir, **bounds)
-                    checks.append({'check': stage, 'observed': version, 'passed': version is not None})
-                    if version is not None:
+                    from .codex_app_server import APP_SERVER_VERSION
+                    version_ok = version is not None and (not app_server or version == APP_SERVER_VERSION)
+                    checks.append({'check': stage, 'observed': version, 'passed': version_ok})
+                    if version_ok:
                         if engine_id == 'codex':
                             stage = 'turn-directory-readable'
                             checks.append({'check': stage, 'passed': not local._codex_sandbox_denies(
@@ -4028,10 +4058,13 @@ class BoundedExecutionAdapter:
                                     required.add('peer-instruction-locations-covered')
                             else:
                                 observed = surface_checks(local, engine_id, binary, run_dir, disabled,
-                                                          include_work=purpose == 'work', **bounds)
+                                                          include_work=purpose == 'work',
+                                                          **({'app_server': True} if app_server else {}), **bounds)
                                 required = {'strict-work-bridge-and-tool-surface'} if purpose == 'work' else set()
                             if engine_id == 'codex' and purpose != 'peer':
                                 required.update(f'instruction-files-{i}' for i in range(3))
+                            if app_server:
+                                required.update(('app-server-sandbox', 'app-server-host-tools-denied'))
                             if not required <= {check.get('check') for check in observed}:
                                 checks.append({'check': stage, 'passed': False})
                             checks.extend(observed)
@@ -4054,7 +4087,8 @@ class BoundedExecutionAdapter:
                 'disabled_features': disabled if engine_id == 'codex' else None,
                 'reason': '' if qualified else ', '.join(dict.fromkeys(failed)) or 'not checked'}
         qualification_timeout(45, **bounds)
-        self._remember_strict_pass(result, **bounds)
+        if not app_server:
+            self._remember_strict_pass(result, **bounds)
         return result
 
     @staticmethod
@@ -4594,7 +4628,8 @@ class BoundedExecutionAdapter:
             deadline = time.monotonic() + budget.remaining() if work_bounded else None
             try:
                 env = auth_scope.enter_context(self.owner_codex_environment_scope(
-                    engine_id, binary, run_dir, interrupted=interrupted, deadline=deadline))
+                    engine_id, binary, run_dir, interrupted=interrupted, deadline=deadline,
+                    work_id=getattr(tools.capabilities, 'job_id', None)))
             except ExecutionError as exc:
                 # Refused before anything was launched: no input was sent.
                 raise ExecutionError(str(exc), failure_class=exc.failure_class, reason=exc.reason,
@@ -4788,6 +4823,14 @@ class BoundedExecutionAdapter:
                 return self._acp_adapter_turn(engine_id, binary, prompt, run_dir, env, config, tools, relay, profile,
                                               native_search, turn_end, timeout, work_bounded, budget, model, effort,
                                               launch, instructions, auth_scope)
+            interrupted = getattr(budget, 'interrupted', None)
+            if engine_id == 'codex' and cloud is None and not peer_work:
+                # Waiting for the login lock stops on the owner's Stop or the deadline; the work-mode poll
+                # below ends a running native-search CLI and is not an acquisition condition.
+                auth_scope.enter_context(_peer_codex_auth_lock(
+                    interrupted, turn_end, shared=True, work_id=getattr(tools.capabilities, 'job_id', None)))
+            if native_search:
+                interrupted = work_mode_interrupt(getattr(tools.capabilities, 'store', None), interrupted)
             owner_args = ()
             definitions=owner_servers
             server_env={}
@@ -4804,9 +4847,6 @@ class BoundedExecutionAdapter:
             if ai_connections and callable(getattr(tools,'connector_configuration',None)):
                 tools.connector_configuration({name:{'definition':definition,'forwarded_environment':server_env}
                                                for name,definition in definitions.items() if definition})
-            interrupted = getattr(budget, 'interrupted', None)
-            if native_search:
-                interrupted = work_mode_interrupt(getattr(tools.capabilities, 'store', None), interrupted)
             deadline = (time.monotonic() + budget.remaining()
                         if budget is not None and hasattr(budget, 'remaining') else None)
             disabled = ()
