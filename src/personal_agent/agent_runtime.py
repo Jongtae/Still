@@ -2746,112 +2746,131 @@ def _budget_end(exc,executions,successful,incomplete,verified,config,actual,draf
  return result
 
 
-def run_agent(adapter,config,key,history,system,capabilities,record,scope='main',owner_context=None,images=None,judgment_history=None,definitions=None,reply_delivery='to_owner',*,read_progress=None,original_goal=None):
- """The direct-API tool loop.  ``owner_context`` (#833) is the turn context whose
- ``profile`` / ``current_context`` sections ``system`` already carries, so the outcome
- judgment reads the same owner model the worker was given; None reads ``none``.
- ``definitions`` (#825) is ``capabilities.definitions()`` as the caller already
- materialised and recorded it, so discovery is not run a second time."""
- # #1139: POLICY is the same on every Work, so the Anthropic request caches it for an hour;
- # the owner context after it changes between Works.
- messages=[{'role':'system','content':POLICY+'\n'+system,STATIC_PREFIX_KEY:len(POLICY)},*history]
- if definitions is None:definitions=capabilities.definitions()
- definitions=loop_definitions(definitions)
- specs={d['function']['name']:d['function']['parameters'] for d in definitions if d is not FINISH_DEFINITION}
- finish_offered=True
- executions=[];failed=False;successful=0;invalid_calls=set()
- # #818: memory proposals recorded; they neither advance nor fail the Work (as in outcome_from_events).
- proposals=0
- # #690: withheld calls that keep the Work partial (``withheld_partial``), as ``outcome_from_events`` reads them.
- held_partial=0
- # (tool, note) for calls that ran but whose own Evidence says they are incomplete.
- incomplete=[]
- # Still-rendered text for calls whose result was observed (#598 H1).
- verified=[]
- # #606 T2: ordered (host_action, state) of every validated attempt, for `recovered`.
- trail=[]
- # #657: call id -> (name, host_action, state, result) of every validated
- # attempt (what a completion claim may cite); the loop guard (#620) of the paths already
- # taken; the digest of the page state last returned; the last search input;
- # the alternatives tried; and this run's typed failures as (tool, reason).
- observations={};guard=LoopGuard();page=None;last_search=None;alternatives=[];failures=[]
- # #14: (tool, host_action, state, detail, reason) of every validated attempt, as ``trail_steps``
- # reads recorded events, so the outcome judgment sees which failures a later call made up for.
- steps=[]
- goal=next((m.get('content') for m in reversed(history) if isinstance(m,dict) and m.get('role')=='user' and isinstance(m.get('content'),str)),'')
- # #820: the recent conversation the one outcome judgment reads (the current request excluded).
- # #240: each row labelled as an earlier Work (as on the orchestrated route); this history carries no times.
- judgment_rows=[m for m in (history[:-1] if judgment_history is None else judgment_history)
-                if isinstance(m,dict) and m.get('role') in ('user','assistant') and isinstance(m.get('content'),str)]
- conversation_turns=[earlier_turn_line(m,m) for m in judgment_rows]
- conversation='\n'.join(conversation_turns)
- judged=0;nudges=0;nudged=False;checked_completion=False;draft=None
- budget=capabilities.budget
- active_config=dict(config);rerouted=False;checked_direct=False;actual=None
- # #1425: whether any model turn of this run was sent, so a budget end before the first says nothing was sent.
- model_sent=False
+#: #1933 step 3: ``AgentRun.answer_without_calls`` asks for the next model turn.
+_NEXT_TURN=object()
 
- read_snapshot=None
- def checkpoint_progress():
-  nonlocal read_snapshot
-  snapshot=getattr(capabilities.judgments,'checkpoint_snapshot',None)
-  read_snapshot=snapshot(capabilities.job_id) if callable(snapshot) else None
-  return read_progress() if read_progress else ''
+class AgentRun:
+ """One direct-API tool loop's state (#1933 step 3), driven turn by turn by ``run_agent``.
 
- def checkpoint_goal(note):
-  if not note:return goal
-  corrections=capabilities.store.work_steer_texts(capabilities.job_id)
-  return '\n\n'.join((original_goal if original_goal is not None else goal,*corrections))
+ Each method is one stage of a turn.  Together they make the same model requests, ``record``
+ events and budget spending, in the same order, as the single loop they were split from.
+ """
+ def __init__(self,adapter,config,key,history,system,capabilities,record,scope,owner_context,images,judgment_history,definitions,reply_delivery,read_progress,original_goal):
+  self.adapter=adapter
+  self.config=config
+  self.key=key
+  self.history=history
+  self.system=system
+  self.capabilities=capabilities
+  self.record=record
+  self.scope=scope
+  self.owner_context=owner_context
+  self.images=images
+  self.judgment_history=judgment_history
+  self.definitions=definitions
+  self.reply_delivery=reply_delivery
+  self.read_progress=read_progress
+  self.original_goal=original_goal
+  # #1139: POLICY is the same on every Work, so the Anthropic request caches it for an hour;
+  # the owner context after it changes between Works.
+  self.messages=[{'role':'system','content':POLICY+'\n'+self.system,STATIC_PREFIX_KEY:len(POLICY)},*self.history]
+  if self.definitions is None:self.definitions=self.capabilities.definitions()
+  self.definitions=loop_definitions(self.definitions)
+  self.specs={d['function']['name']:d['function']['parameters'] for d in self.definitions if d is not FINISH_DEFINITION}
+  self.finish_offered=True
+  self.executions=[];self.failed=False;self.successful=0;self.invalid_calls=set()
+  # #818: memory proposals recorded; they neither advance nor fail the Work (as in outcome_from_events).
+  self.proposals=0
+  # #690: withheld calls that keep the Work partial (``withheld_partial``), as ``outcome_from_events`` reads them.
+  self.held_partial=0
+  # (tool, note) for calls that ran but whose own Evidence says they are incomplete.
+  self.incomplete=[]
+  # Still-rendered text for calls whose result was observed (#598 H1).
+  self.verified=[]
+  # #606 T2: ordered (host_action, state) of every validated attempt, for `recovered`.
+  self.trail=[]
+  # #657: call id -> (name, host_action, state, result) of every validated
+  # attempt (what a completion claim may cite); the loop guard (#620) of the paths already
+  # taken; the digest of the page state last returned; the last search input;
+  # the alternatives tried; and this run's typed failures as (tool, reason).
+  self.observations={};self.guard=LoopGuard();self.page=None;self.last_search=None;self.alternatives=[];self.failures=[]
+  # #14: (tool, host_action, state, detail, reason) of every validated attempt, as ``trail_steps``
+  # reads recorded events, so the outcome judgment sees which failures a later call made up for.
+  self.steps=[]
+  self.goal=next((m.get('content') for m in reversed(self.history) if isinstance(m,dict) and m.get('role')=='user' and isinstance(m.get('content'),str)),'')
+  # #820: the recent conversation the one outcome judgment reads (the current request excluded).
+  # #240: each row labelled as an earlier Work (as on the orchestrated route); this history carries no times.
+  self.judgment_rows=[m for m in (self.history[:-1] if self.judgment_history is None else self.judgment_history)
+                 if isinstance(m,dict) and m.get('role') in ('user','assistant') and isinstance(m.get('content'),str)]
+  self.conversation_turns=[earlier_turn_line(m,m) for m in self.judgment_rows]
+  self.conversation='\n'.join(self.conversation_turns)
+  self.judged=0;self.nudges=0;self.nudged=False;self.checked_completion=False;self.draft=None
+  self.budget=self.capabilities.budget
+  self.active_config=dict(self.config);self.rerouted=False;self.checked_direct=False;self.actual=None
+  # #1425: whether any model turn of this run was sent, so a budget end before the first says nothing was sent.
+  self.model_sent=False
 
- def judge_goal(claim,read_continuation,reply_source='worker'):
+  self.read_snapshot=None
+
+ def checkpoint_progress(self):
+  snapshot=getattr(self.capabilities.judgments,'checkpoint_snapshot',None)
+  self.read_snapshot=snapshot(self.capabilities.job_id) if callable(snapshot) else None
+  return self.read_progress() if self.read_progress else ''
+
+ def checkpoint_goal(self,note):
+  if not note:return self.goal
+  corrections=self.capabilities.store.work_steer_texts(self.capabilities.job_id)
+  return '\n\n'.join((self.original_goal if self.original_goal is not None else self.goal,*corrections))
+
+ def judge_goal(self,claim,read_continuation,reply_source='worker'):
   from .work_download import INPUT_CHANGED
 
   def ask(note):
-   receipt_note=effect_receipt_note(capabilities.store,capabilities.job_id) if hasattr(capabilities.store,'db') else ''
-   return goal_judgment(capabilities.judgments,checkpoint_goal(note or receipt_note),claim,observations,failed_steps_text(steps),
-                        capabilities.job_id,getattr(capabilities,'judgment_text',None),conversation,owner_context,budget=budget,
-                        attachments=attachment_facts(images=len(images)) if images else '',read_state=steps_read_state(steps),
-                        awaiting=work_awaiting_owner_text(capabilities),conversation_turns=conversation_turns,
-                        schedule=work_schedule_text(capabilities),
-                        recorded_changes=work_recorded_changes_text(capabilities),
-                        effect_facts=receipt_note,effects=recorded_effects(steps),grants=missing_grants(steps),
-                        reply_source=reply_source,reply_delivery=reply_delivery,
-                        plan_reading=capabilities.plan_reading,continues=note,read_snapshot=read_snapshot,
-                        retry_on_read_change=bool(note),earlier_reads=getattr(capabilities,'earlier_reads',()))
+   receipt_note=effect_receipt_note(self.capabilities.store,self.capabilities.job_id) if hasattr(self.capabilities.store,'db') else ''
+   return goal_judgment(self.capabilities.judgments,self.checkpoint_goal(note or receipt_note),claim,self.observations,failed_steps_text(self.steps),
+                        self.capabilities.job_id,getattr(self.capabilities,'judgment_text',None),self.conversation,self.owner_context,budget=self.budget,
+                        attachments=attachment_facts(images=len(self.images)) if self.images else '',read_state=steps_read_state(self.steps),
+                        awaiting=work_awaiting_owner_text(self.capabilities),conversation_turns=self.conversation_turns,
+                        schedule=work_schedule_text(self.capabilities),
+                        recorded_changes=work_recorded_changes_text(self.capabilities),
+                        effect_facts=receipt_note,effects=recorded_effects(self.steps),grants=missing_grants(self.steps),
+                        reply_source=reply_source,reply_delivery=self.reply_delivery,
+                        plan_reading=self.capabilities.plan_reading,continues=note,read_snapshot=self.read_snapshot,
+                        retry_on_read_change=bool(note),earlier_reads=getattr(self.capabilities,'earlier_reads',()))
 
   judgment=ask(read_continuation)
   if judgment is INPUT_CHANGED:
-   note=checkpoint_progress()
+   note=self.checkpoint_progress()
    judgment=ask(note) if note else INPUT_CHANGED
   return goal_verdict('unavailable',reason='input_changed') if judgment is INPUT_CHANGED else judgment
 
- def conclude(content,claim=None,judgment=None,reply_source='worker'):
+ def conclude(self,content,claim=None,judgment=None,reply_source='worker'):
   """The run's result: ``succeeded`` needs an accepted done claim judged yes (#657)."""
   # #1014: the answer is delivered as the AI wrote it; citing is its call (worker_core).
   # The looked-up sources stay in the tool results and Evidence, not in a host block.
-  result=ModelResult(content[:24000],config['provider'],actual)
+  result=ModelResult(content[:24000],self.config['provider'],self.actual)
   result.reply_source=reply_source
-  read_continuation=checkpoint_progress()
-  needs_judgment=bool(_external(trail) or read_continuation
-                      or original_goal is not None and hasattr(capabilities.store,'db')
-                      and effect_receipt_note(capabilities.store,capabilities.job_id))
-  if claim is None and judgment is None and needs_judgment and not invalid_calls:
+  read_continuation=self.checkpoint_progress()
+  needs_judgment=bool(_external(self.trail) or read_continuation
+                      or self.original_goal is not None and hasattr(self.capabilities.store,'db')
+                      and effect_receipt_note(self.capabilities.store,self.capabilities.job_id))
+  if claim is None and judgment is None and needs_judgment and not self.invalid_calls:
    # #820: a plain final reply after tools ran is judged once, like a done claim: did
    # the reply serve the owner's message, given every settled observation?  Whether
    # the model also called ``finish`` is bookkeeping, not the outcome.
-   refs=[ref for ref,row in observations.items() if row[2]=='succeeded' and row[1] not in INTERNAL_STATE_ACTIONS]
-   judgment=judge_goal({'evidence_refs':refs,'summary':content},read_continuation,reply_source)
-  if not needs_judgment and not invalid_calls:
+   refs=[ref for ref,row in self.observations.items() if row[2]=='succeeded' and row[1] not in INTERNAL_STATE_ACTIONS]
+   judgment=self.judge_goal({'evidence_refs':refs,'summary':content},read_continuation,reply_source)
+  if not needs_judgment and not self.invalid_calls:
    # Ordinary conversation: no tool ran (or only internal current-state
    # bookkeeping, #627), so there is nothing to observe.
    result.outcome='succeeded'
   # #630: the CLI route's floor (``goal_upgrade_allowed``) on this route too: a judged yes never
   # outranks a state change that fell short.
-  elif ((claim is None or claim['status']=='done') and judgment=='yes' and not invalid_calls
-        and not (work_state_change_short(capabilities.store,capabilities.job_id,steps)
-                 if hasattr(capabilities.store,'db') else state_change_short(steps))):
+  elif ((claim is None or claim['status']=='done') and judgment=='yes' and not self.invalid_calls
+        and not (work_state_change_short(self.capabilities.store,self.capabilities.job_id,self.steps)
+                 if hasattr(self.capabilities.store,'db') else state_change_short(self.steps))):
    result.outcome='succeeded'
-  else:result.outcome='partial' if successful or held_partial or read_continuation else 'failed'
+  else:result.outcome='partial' if self.successful or self.held_partial or read_continuation else 'failed'
   unknown=[]
   if needs_judgment and result.outcome!='succeeded':
    if judgment=='no':unknown.append(getattr(judgment,'gap','') or GOAL_NOT_SHOWN)
@@ -2859,325 +2878,360 @@ def run_agent(adapter,config,key,history,system,capabilities,record,scope='main'
    elif judgment=='unavailable':unknown.append(GOAL_UNJUDGED)
   stated=[['assistant',item] for item in (claim or {}).get('failed',())]
   unknown.extend((claim or {}).get('unknown',()))
-  result.incomplete=incomplete
-  result.verified=verified
-  result.alternatives=list(alternatives)
+  result.incomplete=self.incomplete
+  result.verified=self.verified
+  result.alternatives=list(self.alternatives)
   # #710: the completion judgment this run concluded with (yes/no/unavailable, or None when none was asked).
   result.judgment=judgment
   # #632: the goal part of this conclusion, without the #630 floor: a yes over a call that could not be made is no.
-  result.goal_judgment='no' if judgment=='yes' and invalid_calls else judgment
+  result.goal_judgment='no' if judgment=='yes' and self.invalid_calls else judgment
   question=claim['summary'] if claim is not None and claim['status']=='needs_owner' and result.outcome!='succeeded' else None
-  result.report=agency_report(goal,verified,[*failures,*stated],unknown,(claim or {}).get('next') or None,question)
+  result.report=agency_report(self.goal,self.verified,[*self.failures,*stated],unknown,(claim or {}).get('next') or None,question)
   if result.outcome!='succeeded' and judgment in ('yes','no'):
    # #631: keep the same judgment's line on either verdict.
    # #1459: the owner reads the judgment's note; the gap only when no note was given.
    if isinstance(getattr(judgment,'note',None),str):result.report['note']=judgment.note
    elif judgment=='no' and getattr(judgment,'gap',''):result.report['gap']=judgment.gap
-  if trail or read_continuation:
+  if self.trail or read_continuation:
    kinds={}
-   for row in alternatives:kinds[row['kind']]=kinds.get(row['kind'],0)+1
-   record('model','concluded',json.dumps({'scope':scope,'outcome':result.outcome,
+   for row in self.alternatives:kinds[row['kind']]=kinds.get(row['kind'],0)+1
+   self.record('model','concluded',json.dumps({'scope':self.scope,'outcome':result.outcome,
     'claim':None if claim is None else {'status':claim['status'],'evidence_refs':claim['evidence_refs']},
-    'judgment':judgment,'alternatives_tried':{'count':len(alternatives),'kinds':kinds},
-    'nudges':nudges,'unknown':len(result.report['unknown']),
+    'judgment':judgment,'alternatives_tried':{'count':len(self.alternatives),'kinds':kinds},
+    'nudges':self.nudges,'unknown':len(result.report['unknown']),
     # #1163: why an asked outcome judgment gave no verdict, so an unavailable one is diagnosable.
     **({'judgment_reason':judgment.reason} if getattr(judgment,'reason',None) else {}),
     **({'record_check':judgment.record_check} if getattr(judgment,'record_check',None) else {})},ensure_ascii=False))
   return result
 
- while True:
+ def send_turn(self):
+  """Spend one turn and ask the model; a result when the budget ended the run, else None."""
   # #606 T1: the Work's shared turn budget, deadline and Stop, before every model turn.
-  try:budget.spend_turn()
+  try:self.budget.spend_turn()
   except ToolError as exc:
-   record('model','stopped',json.dumps({'scope':scope,'code':exc.code,'reason':str(exc)},ensure_ascii=False))
-   return _budget_end(exc,executions,successful,incomplete,verified,config,actual,draft,dispatched=model_sent)
+   self.record('model','stopped',json.dumps({'scope':self.scope,'code':exc.code,'reason':str(exc)},ensure_ascii=False))
+   return _budget_end(exc,self.executions,self.successful,self.incomplete,self.verified,self.config,self.actual,self.draft,dispatched=self.model_sent)
   # #620 (OpenAI Agents SDK ``max_turns``, LangGraph ``RemainingSteps``): the last turn before the
   # outcome judgment's reserve is told so, and its plain reply concludes the run (judged as any
   # reply after tools).  Only once a tool ran: a run with no observation is never told to answer
   # without one, which would read as ordinary conversation.
-  last_turn=bool(trail) and (remaining_budget(budget) or {}).get('turns',1)<=0
-  if last_turn:messages.append({'role':'system','content':LAST_TURN_TEXT})
+  self.last_turn=bool(self.trail) and (remaining_budget(self.budget) or {}).get('turns',1)<=0
+  if self.last_turn:self.messages.append({'role':'system','content':LAST_TURN_TEXT})
   try:
    # report_observed: an unreported response model stays unreported (#598 R1);
    # the configured name is the *requested* model, never the observed one.
    model_options={'report_observed':True}
-   if images:model_options['images']=images
-   model_sent=True
-   message,actual=adapter.tool_turn(active_config,key,messages,definitions,**model_options)
+   if self.images:model_options['images']=self.images
+   self.model_sent=True
+   self.message,self.actual=self.adapter.tool_turn(self.active_config,self.key,self.messages,self.definitions,**model_options)
   except ProviderError as exc:
-   if exc.status!=429 or config.get('model')!='openrouter/free' or rerouted:raise
-   rerouted=True;active_config=dict(config)
-   record('model','retrying',json.dumps({'scope':scope,'reason':'rate_limit','action':'free router retry; completed tool results retained'}))
+   if exc.status!=429 or self.config.get('model')!='openrouter/free' or self.rerouted:raise
+   self.rerouted=True;self.active_config=dict(self.config)
+   self.record('model','retrying',json.dumps({'scope':self.scope,'reason':'rate_limit','action':'free router retry; completed tool results retained'}))
    # The retry is another provider request: it spends a turn and checks Stop/deadline.
-   try:budget.spend_turn()
+   try:self.budget.spend_turn()
    except ToolError as stop:
-    record('model','stopped',json.dumps({'scope':scope,'code':stop.code,'reason':str(stop)},ensure_ascii=False))
-    return _budget_end(stop,executions,successful,incomplete,verified,config,actual,draft)
-   messages=[{k:v for k,v in m.items() if k not in ('reasoning_details','openai_reasoning','anthropic_content')} for m in messages]
+    self.record('model','stopped',json.dumps({'scope':self.scope,'code':stop.code,'reason':str(stop)},ensure_ascii=False))
+    return _budget_end(stop,self.executions,self.successful,self.incomplete,self.verified,self.config,self.actual,self.draft)
+   self.messages=[{k:v for k,v in m.items() if k not in ('reasoning_details','openai_reasoning','anthropic_content')} for m in self.messages]
    model_options={'report_observed':True}
-   if images:model_options['images']=images
-   message,actual=adapter.tool_turn(active_config,key,messages,definitions,**model_options)
+   if self.images:model_options['images']=self.images
+   self.message,self.actual=self.adapter.tool_turn(self.active_config,self.key,self.messages,self.definitions,**model_options)
   # The model this call was sent with, before free-router pinning below.
-  requested=active_config.get('model')
-  if actual and active_config.get('model')=='openrouter/free' and actual!='openrouter/free':active_config['model']=actual
-  actual=actual or NOT_REPORTED
-  read_continuation=checkpoint_progress()
-  if read_continuation:
-   try:budget.check()
+  requested=self.active_config.get('model')
+  if self.actual and self.active_config.get('model')=='openrouter/free' and self.actual!='openrouter/free':self.active_config['model']=self.actual
+  self.actual=self.actual or NOT_REPORTED
+  self.read_continuation=self.checkpoint_progress()
+  if self.read_continuation:
+   try:self.budget.check()
    except ToolError as stop:
-    return _budget_end(stop,executions,successful,incomplete,verified,config,actual,draft)
-  capabilities.worker_identity={'route':'direct-api','model':requested or '',
-                                'observed_model':actual if actual!=NOT_REPORTED else ''}
-  calls=message.get('tool_calls') or []
+    return _budget_end(stop,self.executions,self.successful,self.incomplete,self.verified,self.config,self.actual,self.draft)
+  self.capabilities.worker_identity={'route':'direct-api','model':requested or '',
+                                'observed_model':self.actual if self.actual!=NOT_REPORTED else ''}
+  self.calls=self.message.get('tool_calls') or []
   # #1139: the provider's reported token counts for this turn (numbers only), when it reported any.
-  usage=getattr(adapter,'last_usage',None)
-  record('model','responded',json.dumps({'scope':scope,'model':actual,'requested_model':requested,'tool_calls':recorded_calls(calls,capabilities.tools,getattr(capabilities,'judgment_text',None)),'has_text':bool(message.get('content')),
+  usage=getattr(self.adapter,'last_usage',None)
+  self.record('model','responded',json.dumps({'scope':self.scope,'model':self.actual,'requested_model':requested,'tool_calls':recorded_calls(self.calls,self.capabilities.tools,getattr(self.capabilities,'judgment_text',None)),'has_text':bool(self.message.get('content')),
    **({'usage':usage} if isinstance(usage,dict) and usage else {})},ensure_ascii=False))
-  if not calls and not successful and not failed and not proposals and not checked_direct and not last_turn:
-   checked_direct=True
-   messages.append(message)
-   messages.append({'role':'system','content':('Execution check: No new tool has run in this attempt. ' if read_continuation else 'Execution check: NO tool has run for the current request. ')+' The preceding assistant text is only a draft. If the latest user requested an action, retrieval, saving, or delegation, actually call the appropriate tool now. Never say saved, searched, read, or delegated without execution. If this is ordinary conversation or requires no tool, return the final answer directly. Do not work on older requests.'})
-   continue
-  if not calls and successful and _external(trail) and finish_offered and not checked_completion and not last_turn:
+  return None
+
+ def answer_without_calls(self):
+  """A turn with no tool call: ``_NEXT_TURN``, the concluded result, or None when calls came."""
+  if not self.calls and not self.successful and not self.failed and not self.proposals and not self.checked_direct and not self.last_turn:
+   self.checked_direct=True
+   self.messages.append(self.message)
+   self.messages.append({'role':'system','content':('Execution check: No new tool has run in this attempt. ' if self.read_continuation else 'Execution check: NO tool has run for the current request. ')+' The preceding assistant text is only a draft. If the latest user requested an action, retrieval, saving, or delegation, actually call the appropriate tool now. Never say saved, searched, read, or delegated without execution. If this is ordinary conversation or requires no tool, return the final answer directly. Do not work on older requests.'})
+   return _NEXT_TURN
+  if not self.calls and self.successful and _external(self.trail) and self.finish_offered and not self.checked_completion and not self.last_turn:
    # #657: a plain reply after tools ran is a draft until a completion is
    # claimed with the observations that show it.  One check per run.
-   checked_completion=True
-   if isinstance(message.get('content'),str) and message['content'].strip():draft=message['content']
-   messages.append(message)
-   messages.append({'role':'system','content':COMPLETION_CHECK})
-   continue
-  if not calls:
+   self.checked_completion=True
+   if isinstance(self.message.get('content'),str) and self.message['content'].strip():self.draft=self.message['content']
+   self.messages.append(self.message)
+   self.messages.append({'role':'system','content':COMPLETION_CHECK})
+   return _NEXT_TURN
+  if not self.calls:
    # A plain reply to the completion check is not a new answer: the draft
    # it followed stays the text, still without a completion claim.
    reply_source='worker'
-   content=draft if draft is not None else message.get('content')
+   content=self.draft if self.draft is not None else self.message.get('content')
    if not isinstance(content,str) or not content.strip():
     # `executions`, not `successful`: a withheld effect is not a successful
     # call, but it did run and fallback_response explains it better than a
     # bare provider error would.
-    if executions:
-     content=fallback_response(executions)
+    if self.executions:
+     content=fallback_response(self.executions)
      reply_source='still_receipt'
     else:raise ProviderError(msg('agent_runtime.model_returned_no_answer'))
-   if (original_goal is not None and not last_turn and judged < GOAL_JUDGMENTS
-       and hasattr(capabilities.store,'db') and effect_receipt_note(capabilities.store,capabilities.job_id)
-       and _external(trail)):
-    refs=[ref for ref,row in observations.items() if row[2]=='succeeded' and row[1] not in INTERNAL_STATE_ACTIONS]
-    judgment=judge_goal({'evidence_refs':refs,'summary':content},read_continuation,reply_source)
-    judged+=1
-    if judgment=='no' and judged<GOAL_JUDGMENTS and budget.left().get('turns',0)>0:
-     if not effect_continuation_scope(capabilities.store,capabilities.job_id):
-      record(EFFECT_CONTINUATION,'claimed',json.dumps({'epoch':getattr(budget.ledger,'epoch',None)}))
-     messages.extend((message,{'role':'system','content':prompt('effect_continuation')
+   if (self.original_goal is not None and not self.last_turn and self.judged < GOAL_JUDGMENTS
+       and hasattr(self.capabilities.store,'db') and effect_receipt_note(self.capabilities.store,self.capabilities.job_id)
+       and _external(self.trail)):
+    refs=[ref for ref,row in self.observations.items() if row[2]=='succeeded' and row[1] not in INTERNAL_STATE_ACTIONS]
+    judgment=self.judge_goal({'evidence_refs':refs,'summary':content},self.read_continuation,reply_source)
+    self.judged+=1
+    if judgment=='no' and self.judged<GOAL_JUDGMENTS and self.budget.left().get('turns',0)>0:
+     if not effect_continuation_scope(self.capabilities.store,self.capabilities.job_id):
+      self.record(EFFECT_CONTINUATION,'claimed',json.dumps({'epoch':getattr(self.budget.ledger,'epoch',None)}))
+     self.messages.extend((self.message,{'role':'system','content':prompt('effect_continuation')
                                 +'\n'+(getattr(judgment,'gap','') or GOAL_NOT_SHOWN)}))
-     draft=None
-     continue
-    return conclude(content,judgment=judgment,reply_source=reply_source)
-   return conclude(content,reply_source=reply_source)
-  if not isinstance(calls,list):raise ProviderError(msg('agent_runtime.tool_call_limit_or_format'))
-  ids=[c.get('id') for c in calls if isinstance(c,dict)]
-  if len(ids)!=len(calls) or any(not isinstance(i,str) or not i for i in ids) or len(set(ids))!=len(ids):raise ProviderError(msg('agent_runtime.tool_call_ids_invalid'))
-  messages.append(message)
+     self.draft=None
+     return _NEXT_TURN
+    return self.conclude(content,judgment=judgment,reply_source=reply_source)
+   return self.conclude(content,reply_source=reply_source)
+  return None
+
+ def start_batch(self):
+  """Check this turn's tool calls and prepare to run them in order."""
+  if not isinstance(self.calls,list):raise ProviderError(msg('agent_runtime.tool_call_limit_or_format'))
+  self.ids=[c.get('id') for c in self.calls if isinstance(c,dict)]
+  if len(self.ids)!=len(self.calls) or any(not isinstance(i,str) or not i for i in self.ids) or len(set(self.ids))!=len(self.ids):raise ProviderError(msg('agent_runtime.tool_call_ids_invalid'))
+  self.messages.append(self.message)
   # #605: private-store writes proposed in this same batch are known before
   # any call runs, so a lookup listed first cannot carry their values.
-  capabilities.pending_writes=_batch_private_writes(calls,capabilities.tools)
-  capabilities.written_labels.update(_batch_write_labels(calls,capabilities.tools))
+  self.capabilities.pending_writes=_batch_private_writes(self.calls,self.capabilities.tools)
+  self.capabilities.written_labels.update(_batch_write_labels(self.calls,self.capabilities.tools))
   # #657: a typed failure in this batch earns one "try a different path" turn.
-  path_failed=False
+  self.path_failed=False
   # #16 slice 1: consecutive independent public reads of this turn run at the same time.
-  overlap=ReadOverlap(capabilities,specs)
+  self.overlap=ReadOverlap(self.capabilities,self.specs)
   # #1801: an owner steer waiting before a call that may change state; that call and the rest of the batch stay unrun.
-  steer=None
+  self.steer=None
+
+ def one_call(self,index,call):
+  """Run or refuse one tool call of the batch; the concluded result when it ends the run, else None."""
+  function=call.get('function') if isinstance(call.get('function'),dict) else {}
+  if self.steer is None:
+   planned=_planned_call(self.capabilities,function)
+   if planned:self.steer=steer_before_effect(self.capabilities.store,self.capabilities.job_id,*planned,self.record,ledger=getattr(self.budget,'ledger',None))
+  if self.steer is not None:
+   self.record(STEER_EVENT,'call_not_run',json.dumps({'scope':self.scope,'call_id':call['id']}))
+   self.messages.append({'role':'tool','tool_call_id':call['id'],'content':json.dumps(steer_first_result(call['id']),ensure_ascii=False)})
+   return None
+  if self.finish_offered and function.get('name')==FINISH_ACTION:
+   # #657: the completion claim.  Deterministic checks first (refs exist
+   # and did not fail), then one DecisionEngine judgment for a done claim.
+   try:
+    try:claim_args=json.loads(function.get('arguments') or '{}')
+    except (TypeError,ValueError):
+     raise ToolError(msg('agent_runtime.invalid_tool_arguments'),'invalid_arguments',ran=False) from None
+    check_arguments(FINISH_DEFINITION['function']['parameters'],claim_args)
+   except ToolError as exc:
+    result=_error_observation(exc,False)
+    self.record('model','claim_rejected',json.dumps({'scope':self.scope,'call_id':call['id'],**result},ensure_ascii=False))
+    self.messages.append({'role':'tool','tool_call_id':call['id'],'content':json.dumps(result,ensure_ascii=False)})
+    return None
+   claim,reason=check_claim(claim_args,self.observations)
+   if reason is None and claim['status']=='done':
+    # #627: internal current-state bookkeeping is not evidence of the goal.
+    # #818: nor is a memory proposal.
+    claim['evidence_refs']=[ref for ref in claim['evidence_refs'] if self.observations[ref][1] not in INTERNAL_STATE_ACTIONS
+                            and self.observations[ref][2]!='proposed']
+    if not claim['evidence_refs']:reason='no_evidence'
+   judgment=None
+   if reason is None and claim['status']=='done':
+    self.read_continuation=self.checkpoint_progress()
+    self.judged+=1
+    judgment=self.judge_goal(claim,self.read_continuation)
+    # A "not shown" answer returns the claim once, so the model can take
+    # another path; a second one, or no engine, ends the run below.
+    if judgment=='no' and getattr(judgment,'retry_warranted',None) is not False and self.judged<GOAL_JUDGMENTS:reason='goal_not_observed'
+   if reason is None:return self.conclude(claim['summary'],claim,judgment)
+   self.record('model','claim_rejected',json.dumps({'scope':self.scope,'call_id':call['id'],'code':reason,
+                                                'evidence_refs':(claim or {}).get('evidence_refs')},ensure_ascii=False))
+   self.messages.append({'role':'tool','tool_call_id':call['id'],'content':json.dumps(
+    {'error':CLAIM_REJECTIONS[reason],'code':reason,'retry':'permanent','effect':'none',
+     # #1451: what the outcome judgment found missing, so the next path aims at it.
+     **({'missing':judgment.gap} if reason=='goal_not_observed' and getattr(judgment,'gap','') else {})},ensure_ascii=False)})
+   return None
+  # #16: the consecutive public reads that begin here are sent together; each is still
+  # admitted, recorded and judged below, in this order.
+  self.overlap.start(self.calls,index,self.guard)
+  name='unknown';validated=False;attempt=0;args={};action=None;ran=False;dispatched=False;failed_before=len(self.failures);advisory=False;dispatch_ref={}
   try:
-   for index,call in enumerate(calls):
-    function=call.get('function') if isinstance(call.get('function'),dict) else {}
-    if steer is None:
-     planned=_planned_call(capabilities,function)
-     if planned:steer=steer_before_effect(capabilities.store,capabilities.job_id,*planned,record,ledger=getattr(budget,'ledger',None))
-    if steer is not None:
-     record(STEER_EVENT,'call_not_run',json.dumps({'scope':scope,'call_id':call['id']}))
-     messages.append({'role':'tool','tool_call_id':call['id'],'content':json.dumps(steer_first_result(call['id']),ensure_ascii=False)})
-     continue
-    if finish_offered and function.get('name')==FINISH_ACTION:
-     # #657: the completion claim.  Deterministic checks first (refs exist
-     # and did not fail), then one DecisionEngine judgment for a done claim.
-     try:
-      try:claim_args=json.loads(function.get('arguments') or '{}')
-      except (TypeError,ValueError):
-       raise ToolError(msg('agent_runtime.invalid_tool_arguments'),'invalid_arguments',ran=False) from None
-      check_arguments(FINISH_DEFINITION['function']['parameters'],claim_args)
-     except ToolError as exc:
-      result=_error_observation(exc,False)
-      record('model','claim_rejected',json.dumps({'scope':scope,'call_id':call['id'],**result},ensure_ascii=False))
-      messages.append({'role':'tool','tool_call_id':call['id'],'content':json.dumps(result,ensure_ascii=False)})
-      continue
-     claim,reason=check_claim(claim_args,observations)
-     if reason is None and claim['status']=='done':
-      # #627: internal current-state bookkeeping is not evidence of the goal.
-      # #818: nor is a memory proposal.
-      claim['evidence_refs']=[ref for ref in claim['evidence_refs'] if observations[ref][1] not in INTERNAL_STATE_ACTIONS
-                              and observations[ref][2]!='proposed']
-      if not claim['evidence_refs']:reason='no_evidence'
-     judgment=None
-     if reason is None and claim['status']=='done':
-      read_continuation=checkpoint_progress()
-      judged+=1
-      judgment=judge_goal(claim,read_continuation)
-      # A "not shown" answer returns the claim once, so the model can take
-      # another path; a second one, or no engine, ends the run below.
-      if judgment=='no' and getattr(judgment,'retry_warranted',None) is not False and judged<GOAL_JUDGMENTS:reason='goal_not_observed'
-     if reason is None:return conclude(claim['summary'],claim,judgment)
-     record('model','claim_rejected',json.dumps({'scope':scope,'call_id':call['id'],'code':reason,
-                                                  'evidence_refs':(claim or {}).get('evidence_refs')},ensure_ascii=False))
-     messages.append({'role':'tool','tool_call_id':call['id'],'content':json.dumps(
-      {'error':CLAIM_REJECTIONS[reason],'code':reason,'retry':'permanent','effect':'none',
-       # #1451: what the outcome judgment found missing, so the next path aims at it.
-       **({'missing':judgment.gap} if reason=='goal_not_observed' and getattr(judgment,'gap','') else {})},ensure_ascii=False)})
-     continue
-    # #16: the consecutive public reads that begin here are sent together; each is still
-    # admitted, recorded and judged below, in this order.
-    overlap.start(calls,index,guard)
-    name='unknown';validated=False;attempt=0;args={};action=None;ran=False;dispatched=False;failed_before=len(failures);advisory=False;dispatch_ref={}
-    try:
-     name=function.get('name')
-     if not isinstance(name,str):
-      name='unknown';raise ToolError(msg('agent_runtime.tool_name_type'),'invalid_arguments',ran=False)
-     try:args=json.loads(function.get('arguments','{}'))
-     except (TypeError,ValueError):
-      raise ToolError(msg('agent_runtime.invalid_tool_arguments'),'invalid_arguments',ran=False) from None
-     # #718: the status is display text only; it never reaches validation,
-     # the repeat/duplicate keys or the tool itself.
-     args,status=split_status(args)
-     spec=specs.get(name)
-     if not spec:raise ValueError(msg('agent_runtime.invalid_tool_arguments'))
-     check_arguments(spec,args)
-     validated=True
-     action=capabilities.tools[name]['host_action']
-     memo_key,guarded,attempt,keyed,read,refresh,refusal=loop_keys(capabilities,guard,name,args,action,page)
-     if refusal is not None:raise refusal
-     if action in API_ACTIONS|CODE_ACTIONS:dispatch_ref={'effect_call_ref':secrets.token_hex(16)}
-     kind=alternative_kind(action,keyed,last_search,bool(trail) and trail[-1][1] in ('failed','incomplete'))
-     if action in SEARCH_BACKED_ACTIONS:last_search=keyed
-     # #656: typed browser text is replaced before this (or any) record.
-     running={'scope':scope,'call_id':call['id'],'attempt':attempt,'host_action':action,'arguments':recorded_arguments(action,args,getattr(capabilities,'judgment_text',None)),
-              'step':progress_step(action,args,status,getattr(capabilities,'judgment_text',None)),
-              **call_operation_field(spec,args),**dispatch_ref,
-              # #787: the declared effect of a browser call, on every event of the call.
-              **declared_effect(action,args)}
-     if kind:
-      alternatives.append({'kind':kind,'action':action});running['alternative']=kind
-     record(name,'running',json.dumps(running,ensure_ascii=False))
-     guard.admit(*guarded)
-     dispatched=True
-     if action in BROWSER_ACTIONS:result=capabilities.execute(name,args)
-     elif not refresh and memo_key in capabilities.memo:result=capabilities.memo[memo_key]
-     else:
-      with effect_call_ref(dispatch_ref.get('effect_call_ref')):
-       result=overlap.result(call['id'],name,args)
-      # Connector handoff also reads the latest results from this memo.
-      capabilities.memo[memo_key]=result
-     ran=True
-     guard.settle('seen',*guarded,write=not read,observation=loop_observation(action,result) if refresh else None)
-     executions.append((name,result))
-     if name in ('find_files','read_file','list_notes','list_memory','search_memory','save_memory','calendar_query','drive_search','drive_read','mail_search','mail_read'):capabilities.evidence.append({'tool':name,'result':result})
-     invalid_calls.discard(name)
-     # #657: a page state the call returned is the page the next step acts on.
-     page=result_page_digest(result) or page
-     # A tool that declined or deferred returned normally, so this loop used to
-     # count it as a fully successful call and the turn reported success (#488).
-     # #818: a save_memory held as a pending candidate is a recorded proposal.
-     proposed=memory_proposal(action,result)
-     withheld=None if proposed else withheld_effect(name,result)
-     # #167: labels of held values the call carried (display only), never the value or the text.
-     trace={'scope':scope,'call_id':call['id'],'attempt':attempt,'host_action':action,
-            'evidence':{**evidence_summary(name,result),**outbound_evidence(capabilities,action,args,result)},**dispatch_ref,
+   name=function.get('name')
+   if not isinstance(name,str):
+    name='unknown';raise ToolError(msg('agent_runtime.tool_name_type'),'invalid_arguments',ran=False)
+   try:args=json.loads(function.get('arguments','{}'))
+   except (TypeError,ValueError):
+    raise ToolError(msg('agent_runtime.invalid_tool_arguments'),'invalid_arguments',ran=False) from None
+   # #718: the status is display text only; it never reaches validation,
+   # the repeat/duplicate keys or the tool itself.
+   args,status=split_status(args)
+   spec=self.specs.get(name)
+   if not spec:raise ValueError(msg('agent_runtime.invalid_tool_arguments'))
+   check_arguments(spec,args)
+   validated=True
+   action=self.capabilities.tools[name]['host_action']
+   memo_key,guarded,attempt,keyed,read,refresh,refusal=loop_keys(self.capabilities,self.guard,name,args,action,self.page)
+   if refusal is not None:raise refusal
+   if action in API_ACTIONS|CODE_ACTIONS:dispatch_ref={'effect_call_ref':secrets.token_hex(16)}
+   kind=alternative_kind(action,keyed,self.last_search,bool(self.trail) and self.trail[-1][1] in ('failed','incomplete'))
+   if action in SEARCH_BACKED_ACTIONS:self.last_search=keyed
+   # #656: typed browser text is replaced before this (or any) record.
+   running={'scope':self.scope,'call_id':call['id'],'attempt':attempt,'host_action':action,'arguments':recorded_arguments(action,args,getattr(self.capabilities,'judgment_text',None)),
+            'step':progress_step(action,args,status,getattr(self.capabilities,'judgment_text',None)),
+            **call_operation_field(spec,args),**dispatch_ref,
+            # #787: the declared effect of a browser call, on every event of the call.
             **declared_effect(action,args)}
-     if withheld:
-      failed=True;trail.append((action,'withheld'));failures.append((name,withheld.reason))
-      if withheld.advanced:successful+=1
-      held_partial+=withheld_partial(withheld)
-      # 'error' is the field the owner-visible cause is built from; without it
-      # the turn would report a failure it could not explain.
-      record(name,'failed',json.dumps({**trace,'state':'withheld','error':withheld.reason},ensure_ascii=False))
-     elif proposed:
-      proposals+=1;trail.append((action,'proposed'))
-      observed=verified_text(name,result)
-      if observed and observed not in verified:verified.append(observed)
-      record(name,'succeeded',json.dumps(trace,ensure_ascii=False))
-     else:
-      successful+=1
-      # A call that ran but whose typed Evidence says it is incomplete (a
-      # capped search) advanced the Work without
-      # completing it.  That is `partial` whether or not the model then
-      # writes text, so the one qualifier projection applies to the reply
-      # too (#494).  Setup-required keeps its current outcome semantics.
-      gaps=[label for label in evidence_qualifiers(result) if label in INCOMPLETE_QUALIFIERS]
-      observed=verified_text(name,result)
-      if observed and observed not in verified:verified.append(observed)
-      if gaps:
-       note=' '.join(QUALIFIER_NOTES[label] for label in gaps)
-       failed=True;trail.append((action,'incomplete'))
-       incomplete.append((name,note));failures.append((name,note))
-      else:trail.append((action,'succeeded'))
-      record(name,'succeeded',json.dumps(trace,ensure_ascii=False))
-    except (ValueError,TypeError,AttributeError,OSError,ProviderError) as exc:
-     # #1484: refused before the call reached the tool (invalid call, repeat path, duplicate).
-     if not dispatched:not_run(exc)
-     action=(capabilities.tools.get(name) or {}).get('host_action',name) if validated else None
-     result=_error_observation(exc,validated,action)
-     # #819: the worker reads the error as it was, after the stored-secret pass (a failing pass withholds it).
-     if callable(getattr(capabilities,'judgment_text',None)):result['error']=capabilities.judgment_text(result['error'])
-     if dispatched:guard.settle(loop_outcome(action,args,result),*guarded,write=not read)
-     # #617: an advisory call (a method_gap note) that fails is recorded and answered, but is no
-     # failed step of the Work: it neither lowers the outcome nor asks for a different path.
-     advisory=validated and action in ADVISORY_ACTIONS
-     if advisory:pass
-     elif validated:
-      failed=True
-      # Failed attempts stay in the durable tool events and the trail (#606 T2).
-      trail.append((action,'exhausted' if result['code'] in BUDGET_CODES else 'failed'))
-      failures.append((name,result['error']))
-      # A path that failed on its own terms (not the budget, not a missing
-      # connection, login or approval) is where a different path helps.  #620: not the loop
-      # guard's own refusal: it ran nothing, and its text already asks for a different path.
-      if (result['retry'] in ('permanent','transient') and not result.get('requires')
-          and result['code'] not in LOOP_GUARD_CODES):path_failed=True
-     else:invalid_calls.add(name if isinstance(name,str) else 'unknown')
-     # #167: a call that failed after it was handed to a transport may still have carried a held value out.
-     record(name,'failed',json.dumps({'scope':scope,'call_id':call['id'],'attempt':attempt,**result,**dispatch_ref,
-                                      **call_operation_field(specs.get(name,{}),args),
-                                      **(declared_effect(action,args) if validated else {}),
-                                      **(attempted_outbound(capabilities,action,args,exc) if dispatched and validated else {})},ensure_ascii=False))
-    if validated and not advisory:
-     observations[call['id']]=(name,action,trail[-1][1],result)
-     steps.append((name,action,trail[-1][1],
-                   {**(result if isinstance(result,dict) else {}),**declared_effect(action,args),'scope':scope,'call_id':call['id'],
-                    'arguments':recorded_arguments(action,args,getattr(capabilities,'judgment_text',None)),**dispatch_ref},
-                   failures[-1][1] if len(failures)>failed_before else None))
-    # #657: a result that ran carries its ref, the id a completion claim cites
-    # (a provider that hides tool call ids from the model still shows this).
-    ref={'ref':call['id']} if ran else {}
-    shown=worker_result(action,result) if ran else result
-    # #620: what the Work may still spend rides on every result (LangGraph ``RemainingSteps``).
-    left=remaining_budget(budget)
-    left={'remaining':left} if left and isinstance(shown,dict) else {}
-    encoded=json.dumps({**ref,**shown,**left} if ran and isinstance(shown,dict) else {**shown,**left} if isinstance(shown,dict) else shown,ensure_ascii=False)
-    if len(encoded)>24000:encoded=json.dumps({**ref,'truncated':True,'preview':encoded[:22000],**left},ensure_ascii=False)
-    messages.append({'role':'tool','tool_call_id':call['id'],'content':encoded})
-  finally:overlap.settle()
-  steer=steer or claim_owner_steers(capabilities.store,capabilities.job_id,record,ledger=getattr(budget,'ledger',None))
-  if steer:messages.append({'role':'user','content':steer})
+   if kind:
+    self.alternatives.append({'kind':kind,'action':action});running['alternative']=kind
+   self.record(name,'running',json.dumps(running,ensure_ascii=False))
+   self.guard.admit(*guarded)
+   dispatched=True
+   if action in BROWSER_ACTIONS:result=self.capabilities.execute(name,args)
+   elif not refresh and memo_key in self.capabilities.memo:result=self.capabilities.memo[memo_key]
+   else:
+    with effect_call_ref(dispatch_ref.get('effect_call_ref')):
+     result=self.overlap.result(call['id'],name,args)
+    # Connector handoff also reads the latest results from this memo.
+    self.capabilities.memo[memo_key]=result
+   ran=True
+   self.guard.settle('seen',*guarded,write=not read,observation=loop_observation(action,result) if refresh else None)
+   self.executions.append((name,result))
+   if name in ('find_files','read_file','list_notes','list_memory','search_memory','save_memory','calendar_query','drive_search','drive_read','mail_search','mail_read'):self.capabilities.evidence.append({'tool':name,'result':result})
+   self.invalid_calls.discard(name)
+   # #657: a page state the call returned is the page the next step acts on.
+   self.page=result_page_digest(result) or self.page
+   # A tool that declined or deferred returned normally, so this loop used to
+   # count it as a fully successful call and the turn reported success (#488).
+   # #818: a save_memory held as a pending candidate is a recorded proposal.
+   proposed=memory_proposal(action,result)
+   withheld=None if proposed else withheld_effect(name,result)
+   # #167: labels of held values the call carried (display only), never the value or the text.
+   trace={'scope':self.scope,'call_id':call['id'],'attempt':attempt,'host_action':action,
+          'evidence':{**evidence_summary(name,result),**outbound_evidence(self.capabilities,action,args,result)},**dispatch_ref,
+          **declared_effect(action,args)}
+   if withheld:
+    self.failed=True;self.trail.append((action,'withheld'));self.failures.append((name,withheld.reason))
+    if withheld.advanced:self.successful+=1
+    self.held_partial+=withheld_partial(withheld)
+    # 'error' is the field the owner-visible cause is built from; without it
+    # the turn would report a failure it could not explain.
+    self.record(name,'failed',json.dumps({**trace,'state':'withheld','error':withheld.reason},ensure_ascii=False))
+   elif proposed:
+    self.proposals+=1;self.trail.append((action,'proposed'))
+    observed=verified_text(name,result)
+    if observed and observed not in self.verified:self.verified.append(observed)
+    self.record(name,'succeeded',json.dumps(trace,ensure_ascii=False))
+   else:
+    self.successful+=1
+    # A call that ran but whose typed Evidence says it is incomplete (a
+    # capped search) advanced the Work without
+    # completing it.  That is `partial` whether or not the model then
+    # writes text, so the one qualifier projection applies to the reply
+    # too (#494).  Setup-required keeps its current outcome semantics.
+    gaps=[label for label in evidence_qualifiers(result) if label in INCOMPLETE_QUALIFIERS]
+    observed=verified_text(name,result)
+    if observed and observed not in self.verified:self.verified.append(observed)
+    if gaps:
+     note=' '.join(QUALIFIER_NOTES[label] for label in gaps)
+     self.failed=True;self.trail.append((action,'incomplete'))
+     self.incomplete.append((name,note));self.failures.append((name,note))
+    else:self.trail.append((action,'succeeded'))
+    self.record(name,'succeeded',json.dumps(trace,ensure_ascii=False))
+  except (ValueError,TypeError,AttributeError,OSError,ProviderError) as exc:
+   # #1484: refused before the call reached the tool (invalid call, repeat path, duplicate).
+   if not dispatched:not_run(exc)
+   action=(self.capabilities.tools.get(name) or {}).get('host_action',name) if validated else None
+   result=_error_observation(exc,validated,action)
+   # #819: the worker reads the error as it was, after the stored-secret pass (a failing pass withholds it).
+   if callable(getattr(self.capabilities,'judgment_text',None)):result['error']=self.capabilities.judgment_text(result['error'])
+   if dispatched:self.guard.settle(loop_outcome(action,args,result),*guarded,write=not read)
+   # #617: an advisory call (a method_gap note) that fails is recorded and answered, but is no
+   # failed step of the Work: it neither lowers the outcome nor asks for a different path.
+   advisory=validated and action in ADVISORY_ACTIONS
+   if advisory:pass
+   elif validated:
+    self.failed=True
+    # Failed attempts stay in the durable tool events and the trail (#606 T2).
+    self.trail.append((action,'exhausted' if result['code'] in BUDGET_CODES else 'failed'))
+    self.failures.append((name,result['error']))
+    # A path that failed on its own terms (not the budget, not a missing
+    # connection, login or approval) is where a different path helps.  #620: not the loop
+    # guard's own refusal: it ran nothing, and its text already asks for a different path.
+    if (result['retry'] in ('permanent','transient') and not result.get('requires')
+        and result['code'] not in LOOP_GUARD_CODES):self.path_failed=True
+   else:self.invalid_calls.add(name if isinstance(name,str) else 'unknown')
+   # #167: a call that failed after it was handed to a transport may still have carried a held value out.
+   self.record(name,'failed',json.dumps({'scope':self.scope,'call_id':call['id'],'attempt':attempt,**result,**dispatch_ref,
+                                    **call_operation_field(self.specs.get(name,{}),args),
+                                    **(declared_effect(action,args) if validated else {}),
+                                    **(attempted_outbound(self.capabilities,action,args,exc) if dispatched and validated else {})},ensure_ascii=False))
+  if validated and not advisory:
+   self.observations[call['id']]=(name,action,self.trail[-1][1],result)
+   self.steps.append((name,action,self.trail[-1][1],
+                 {**(result if isinstance(result,dict) else {}),**declared_effect(action,args),'scope':self.scope,'call_id':call['id'],
+                  'arguments':recorded_arguments(action,args,getattr(self.capabilities,'judgment_text',None)),**dispatch_ref},
+                 self.failures[-1][1] if len(self.failures)>failed_before else None))
+  # #657: a result that ran carries its ref, the id a completion claim cites
+  # (a provider that hides tool call ids from the model still shows this).
+  ref={'ref':call['id']} if ran else {}
+  shown=worker_result(action,result) if ran else result
+  # #620: what the Work may still spend rides on every result (LangGraph ``RemainingSteps``).
+  left=remaining_budget(self.budget)
+  left={'remaining':left} if left and isinstance(shown,dict) else {}
+  encoded=json.dumps({**ref,**shown,**left} if ran and isinstance(shown,dict) else {**shown,**left} if isinstance(shown,dict) else shown,ensure_ascii=False)
+  if len(encoded)>24000:encoded=json.dumps({**ref,'truncated':True,'preview':encoded[:22000],**left},ensure_ascii=False)
+  self.messages.append({'role':'tool','tool_call_id':call['id'],'content':encoded})
+  return None
+
+ def after_batch(self):
+  """Steers, line notes, receipts and the different-path nudge after a batch."""
+  self.steer=self.steer or claim_owner_steers(self.capabilities.store,self.capabilities.job_id,self.record,ledger=getattr(self.budget,'ledger',None))
+  if self.steer:self.messages.append({'role':'user','content':self.steer})
   # #798: a correction to this run's entrusted line reaches its next step (a stop ends it by itself).
-  line_note=capabilities.line_note() if callable(getattr(capabilities,'line_note',None)) else None
+  line_note=self.capabilities.line_note() if callable(getattr(self.capabilities,'line_note',None)) else None
   if line_note:
-   record('entrusted_line','delivered',json.dumps({'note':'brief-changed'}))
-   messages.append({'role':'user','content':line_note})
+   self.record('entrusted_line','delivered',json.dumps({'note':'brief-changed'}))
+   self.messages.append({'role':'user','content':line_note})
   # #620: the "try a different path" turn is no budget of its own (the turn after it is spent like
   # any other); it is said once per run of failed batches, not after every one.
-  if any(observations.get(call_id, (None, None))[1] in API_ACTIONS|CODE_ACTIONS for call_id in ids) and hasattr(capabilities.store,'db'):
-   if receipt_note := effect_receipt_note(capabilities.store,capabilities.job_id):
-    messages.append({'role':'system','content':capabilities.judgment_text(receipt_note)})
-  if path_failed and not nudged:
-   nudges+=1
-   messages.append({'role':'system','content':ALTERNATIVE_NUDGE})
-  nudged=path_failed
+  if any(self.observations.get(call_id, (None, None))[1] in API_ACTIONS|CODE_ACTIONS for call_id in self.ids) and hasattr(self.capabilities.store,'db'):
+   if receipt_note := effect_receipt_note(self.capabilities.store,self.capabilities.job_id):
+    self.messages.append({'role':'system','content':self.capabilities.judgment_text(receipt_note)})
+  if self.path_failed and not self.nudged:
+   self.nudges+=1
+   self.messages.append({'role':'system','content':ALTERNATIVE_NUDGE})
+  self.nudged=self.path_failed
+
+def run_agent(adapter,config,key,history,system,capabilities,record,scope='main',owner_context=None,images=None,judgment_history=None,definitions=None,reply_delivery='to_owner',*,read_progress=None,original_goal=None):
+ """The direct-API tool loop.  ``owner_context`` (#833) is the turn context whose
+ ``profile`` / ``current_context`` sections ``system`` already carries, so the outcome
+ judgment reads the same owner model the worker was given; None reads ``none``.
+ ``definitions`` (#825) is ``capabilities.definitions()`` as the caller already
+ materialised and recorded it, so discovery is not run a second time."""
+ run=AgentRun(adapter,config,key,history,system,capabilities,record,scope,owner_context,images,judgment_history,definitions,
+               reply_delivery,read_progress,original_goal)
+ while True:
+  ended=run.send_turn()
+  if ended is not None:return ended
+  ended=run.answer_without_calls()
+  if ended is _NEXT_TURN:continue
+  if ended is not None:return ended
+  run.start_batch()
+  try:
+   for index,call in enumerate(run.calls):
+    ended=run.one_call(index,call)
+    if ended is not None:return ended
+  finally:run.overlap.settle()
+  run.after_batch()
