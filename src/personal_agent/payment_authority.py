@@ -668,17 +668,6 @@ class PaymentAuthority:
                                                       prep.LOSS_CAP_NOTICE_KIND,notice,surface,db=db,created=now)
         LOG.info('delegation cap refused root=%s cap=%s window=%s',trip['root'],trip['code'],trip['window'])
 
-    def caps_code(self, root, db):
-        """#1898: read-only ``bounds_refusal``: the line stop or the loss cap that refuses under ``root`` now, or None.
-
-        The same state the gate judges (``_cap_state``), with nothing latched or told: a run's notice and Settings ask
-        this, the gate still decides each action itself.
-        """
-        from . import owner_roots
-        if not owner_roots.bounded(root):return None
-        if prep.line_refusal(db,root['line_id']):return owner_roots.LINE_NOT_ACTIVE
-        return self.loss_caps_code(root,db)
-
     def loss_caps_code(self, root, db):
         """#1898: read-only ``_caps_refusal``: the loss cap of ``root`` that refuses now, or None, whatever its line does."""
         from . import owner_roots
@@ -687,40 +676,53 @@ class PaymentAuthority:
         codes=[code for code in held if code not in lifted]+[item[0] for item in reached if item[0] not in lifted]
         return codes[0] if codes else None
 
-    def _run_caps(self, root, db, now):
-        """#1898: read-only ``(code, accounts)`` of the cap that refuses a run under ``root``, or None.
+    def _account_caps(self, db, now):
+        """#1898: read-only ``account_caps_refusal`` for every account: ``(code, delegation)`` of each cap that refuses now.
 
-        Its own line stop or cap, else the loss cap of a delegation on an account ``root`` names (any account when it
-        names none).  As at the gate (``account_caps_refusal``), another delegation's stopped line refuses only under
-        that delegation.  ``accounts`` are the ones refused: the run may still order through another (None: every one).
+        The gate judges these per account whatever root an action is under, a capped delegation's own actions included.
         """
         from . import owner_roots
-        code=self.caps_code(root,db)
-        if code:return code,root.get('capabilities')
-        names=root.get('capabilities')
+        found=[(self.loss_caps_code(item,db),item) for item in owner_roots.capped_delegations(db,now)]
+        return [(code,item) for code,item in found if code]
 
-        def whole(delegation):
-            covered=delegation.get('capabilities')
-            return covered is None or bool(names) and all(owner_roots.account_covers(delegation,name) for name in names)
-        # A web origin also covers its subdomains, so a cap on one of those refuses part of what ``root`` reaches.
-        # A cap on all of it is named first.
-        delegations=sorted((item for item in owner_roots.capped_delegations(db,now)
-                            if not names or any(owner_roots.account_covers(item,name) for name in names)
-                            or any(owner_roots.account_covers(root,name) for name in item.get('capabilities') or ())),
-                           key=lambda item:not whole(item))
-        for delegation in delegations:
-            code=self.loss_caps_code(delegation,db)
-            if code:return code,delegation.get('capabilities')
-        return None
+    def _open_scopes(self, roots, db, now):
+        """#1898: ``(open, refusals)``: where a run under any of ``roots`` may send an order now, and where it may not.
+
+        ``open`` are ``(root, accounts)`` (None: any account); ``refusals`` are ``(code, accounts)``, one per code.  A
+        root whose line stopped covers nothing (``bounds_refusal``); a loss cap closes its account under every root.  A
+        web origin covers its subdomains, so a cap on one closes only that part of a root's account.
+        """
+        from . import owner_roots
+        covers=owner_roots.account_covers
+        usable=[root for root in roots if not (owner_roots.bounded(root) and prep.line_refusal(db,root['line_id']))]
+        caps=self._account_caps(db,now)
+        opened,refused=[],[]
+        for root in usable:
+            names=root.get('capabilities')
+            free=None if names is None else [name for name in names if not any(covers(item,name) for _code,item in caps)]
+            if free or free is None and all(item.get('capabilities') for _code,item in caps):
+                opened.append((root,free))
+        for code,item in caps:
+            names=item.get('capabilities')
+            if any(root.get('capabilities') is None or names is None
+                   or any(covers(item,name) for name in root['capabilities']) or any(covers(root,name) for name in names)
+                   for root in usable):
+                refused.append((code,names))
+        if not usable:
+            refused=[(owner_roots.LINE_NOT_ACTIVE,root.get('capabilities')) for root in roots]
+        merged={}
+        for code,names in refused:
+            merged[code]=None if names is None or merged.get(code,()) is None else sorted({*merged.get(code,()),*names})
+        return opened,list(merged.items())
 
     def run_authority(self, row, *, db=None):
         """#1898: the one answer to "may a run of ``row`` send an order now, and under what".
 
         The payment gate's own rules (``_payment_root``), read without an action: autonomy off asks per action; a
-        stopped row acts under nothing; a row whose own root stands acts under it, else under the first owner standing
-        delegation that is not refused by its line or loss caps.  The line or cap that refuses is named, so a run is
-        never told it cannot order while the gate would let it, nor told it may while a cap refuses.
-        ``{'key': message key, 'root': root or None, 'code': refusing code or None, 'accounts': refused accounts}``.
+        stopped row acts under nothing; a row whose own root stands acts under it, else under any owner standing
+        delegation.  Where a stopped line or a loss cap refuses, the accounts and the reason are named beside what is
+        open, so a run is never told it cannot order where the gate would let it, nor told it may where a cap refuses.
+        ``{'key': message key, 'open': [(root, accounts)], 'refusals': [(code, accounts)]}`` (accounts None: any).
         """
         service=self.service
         from . import owner_roots
@@ -731,43 +733,38 @@ class PaymentAuthority:
                 current=db.execute('SELECT * FROM preparations WHERE id=?',(row['id'],)).fetchone()
                 if current is not None:row={**dict(current),**row}
             if row.get('id') and prep.stopped(db,row):
-                return {'key':'payment_autonomy.run_standing_ended','root':None,'code':'root_ended'}
+                return {'key':'payment_autonomy.run_standing_ended','open':[],'refusals':[]}
             refusal=service.row_standing_refusal(row,db=db)
             legacy=('payment_autonomy.run_standing_ended' if refusal!='payment_autonomy.changed' else
                     'payment_autonomy.run_not_entrusted' if row.get('accepted_by')==prep.ACCEPTED_OWNER_WORK
                     and row.get('origin') not in prep.STILL_SET_ORIGINS else 'payment_autonomy.run_self_set')
             if not self.payment_autonomy_settings(db=db)['enabled']:
                 # Off: no run pays without a per-action approval it cannot ask for, whatever covers it.
-                return {'key':'payment_autonomy.run_approval' if refusal is None else legacy,'root':None,'code':None}
+                return {'key':'payment_autonomy.run_approval' if refusal is None else legacy,'open':[],'refusals':[]}
             if refusal is None:
                 root=service.row_root(row,db=db)
-                capped=self._run_caps(root,db,now) if root else None
-                return ({'key':'payment_autonomy.run_capped','root':root,'code':capped[0],'accounts':capped[1]} if capped
-                        else {'key':'payment_autonomy.run_allowed','root':root,'code':None})
-            refused=None
-            for root in owner_roots.standing(db,now):
-                if not owner_roots.stands(root,now):continue
-                capped=self._run_caps(root,db,now)
-                if capped is None:
-                    return {'key':'payment_autonomy.run_delegated','root':root,'code':None}
-                refused=refused or (root,*capped)
-            if refused:
-                return {'key':'payment_autonomy.run_capped','root':refused[0],'code':refused[1],'accounts':refused[2]}
-            return {'key':legacy,'root':None,'code':None}
+                if root is None:return {'key':'payment_autonomy.run_allowed','open':[],'refusals':[]}
+                key,roots='payment_autonomy.run_allowed',[root]
+            else:
+                key,roots='payment_autonomy.run_delegated',[root for root in owner_roots.standing(db,now)
+                                                            if owner_roots.stands(root,now)]
+                if not roots:return {'key':legacy,'open':[],'refusals':[]}
+            opened,refusals=self._open_scopes(roots,db,now)
+            return {'key':key if opened else 'payment_autonomy.run_capped','open':opened,'refusals':refusals}
 
     def run_text(self, row, *, db=None, lang=None):
         """#1898: what a run (and Settings) is told about its orders, from ``run_authority``."""
         found=self.run_authority(row,db=db)
-        root=found['root'] or {}
+        every=msg('owner_roots.standing_any',lang)
         if found['key']=='payment_autonomy.run_delegated':
-            scope=', '.join(root.get('capabilities') or [msg('owner_roots.standing_any',lang)])
-            effects=', '.join(root.get('effects') or [msg('owner_roots.standing_any',lang)])
-            return msg('payment_autonomy.run_delegated',lang,accounts=scope,effects=effects)
-        if found['key']=='payment_autonomy.run_capped':
-            return msg('payment_autonomy.run_capped',lang,
-                       accounts=', '.join(found['accounts'] or [msg('owner_roots.cap_account_every',lang)]),
-                       reason=self.refusal_text(found['code']))
-        return msg(found['key'],lang)
+            lines=[msg(found['key'],lang,accounts=', '.join(accounts or [every]),
+                       effects=', '.join(root.get('effects') or [every])) for root,accounts in found['open']]
+        else:
+            lines=[] if found['key']=='payment_autonomy.run_capped' else [msg(found['key'],lang)]
+        lines+=[msg('payment_autonomy.run_capped',lang,reason=self.refusal_text(code),
+                    accounts=', '.join(accounts or [msg('owner_roots.cap_account_every',lang)]))
+                for code,accounts in found['refusals']]
+        return '\n'.join(dict.fromkeys(lines))
 
     def effect_root(self, job, binding, *, capability=None, amount=None, db=None, cap_exception=None):
         """#1793: the authority one effect acts under, as its claim records it (design §1, "every claim records its root").

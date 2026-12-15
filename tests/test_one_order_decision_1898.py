@@ -120,9 +120,9 @@ def test_a_cap_on_one_account_is_told_for_that_account_only(case):
     row = c.preps.create(kind=prep.KIND_PREPARE, goal='Order the groceries', due_at=c.clock[0] + 120, timezone='UTC',
                          recurrence=None, channel='web', created_from=c.owner, state=prep.STATE_SCHEDULED,
                          accepted_by=prep.ACCEPTED_OWNER_REQUEST)
-    assert c.service.row_payment_standing(row) == 'payment_autonomy.run_capped'
+    assert c.service.row_payment_standing(row) == 'payment_autonomy.run_allowed'
     told = c.service.row_payment_text(row, lang='en')
-    assert 'through broker now' in told
+    assert msg('payment_autonomy.run_allowed', 'en') in told and 'through broker now' in told
 
 
 def test_the_missing_ledger_notice_agrees_with_the_gate_on_the_owners_own_order(case):
@@ -154,13 +154,10 @@ def test_another_delegations_stopped_line_does_not_refuse_a_run_with_its_own_roo
                          recurrence=None, channel='web', created_from=c.owner, state=prep.STATE_SCHEDULED,
                          accepted_by=prep.ACCEPTED_OWNER_REQUEST)
     c.service.lines.write(line, c.owner, None, 'stopped', lambda brief: {**brief, 'state': 'stopped'})
-    with c.store.db() as db:
-        [delegation] = owner_roots.standing(db, c.clock[0])
-        assert c.service.payment_authority.caps_code(delegation, db) == owner_roots.LINE_NOT_ACTIVE
     told, _run, sent = told_and_gate(c, row)
     assert sent and told == 'payment_autonomy.run_allowed'
     observe(c, line, 850)  # a reached loss cap still does
-    assert c.service.row_payment_standing(c.preps.get(row['id'])) == 'payment_autonomy.run_capped'
+    assert 'through api_request now' in c.service.row_payment_text(c.preps.get(row['id']), lang='en')
 
 
 def test_a_cap_on_a_subdomain_is_told_to_a_run_under_the_parent_origin(case):
@@ -173,10 +170,52 @@ def test_a_cap_on_a_subdomain_is_told_to_a_run_under_the_parent_origin(case):
     switch(c, True)
     row = line_row(c, line)
     found = c.service.payment_authority.run_authority(row)
-    assert (found['key'], found['accounts']) == ('payment_autonomy.run_capped', [child])
+    assert [accounts for _root, accounts in found['open']] == [[parent]]
+    assert found['refusals'] == [('loss_unknown', [child])]
     told = c.service.row_payment_text(row, lang='en')
-    assert f'through {child} now' in told
+    assert f'(accounts: {parent};' in told and f'through {child} now' in told
     with c.store.db() as db:
         refusal = c.service.payment_authority.account_caps_refusal
         run = run_of(c, row)
         assert refusal(run, child, db) == 'loss_unknown' and refusal(run, parent, db) is None
+
+
+def scopes(c):
+    """Every mix of two delegations: unnamed or named accounts, uncapped, capped, or on a stopped line."""
+    stopped, active = open_line(c, 'Stopped'), open_line(c, 'Active')
+    c.service.lines.write(stopped, c.owner, None, 'stopped', lambda brief: {**brief, 'state': 'stopped'})
+    return {'stopped': {'line': stopped}, 'active': {'line': active}, 'plain': {},
+            'capped': {'line': active, 'day_loss_limit': 100}}
+
+
+ACCOUNTS = [None, ['broker'], ['shop'], ['broker', 'shop']]
+
+
+@pytest.mark.parametrize('third', [None, ('capped', ['broker'])])
+@pytest.mark.parametrize('first', ['stopped', 'active', 'plain', 'capped'])
+@pytest.mark.parametrize('second', ['stopped', 'plain', 'capped'])
+def test_each_account_is_told_open_exactly_when_the_gate_sends_there(case, first, second, third):
+    """Codex P2 on #1931: the notice combines every delegation's scope, account by account, as the gate does."""
+    c = case
+    kinds = scopes(c)
+    switch(c, True)
+    row = line_row(c, kinds['active']['line'])
+    run = run_of(c, row)
+    n = 0
+    for one in ACCOUNTS:
+        for two in ACCOUNTS:
+            for kind, names in ((first, one), (second, two), *([third] if third else [])):
+                fields = {key: value for key, value in kinds[kind].items() if key != 'line'}
+                delegate(c, kinds[kind].get('line'), **fields, **({'capabilities': names} if names else {}))
+            found = c.service.payment_authority.run_authority(c.preps.get(row['id']))
+            for account in ('broker', 'shop', 'elsewhere'):
+                n += 1
+                with c.store.db() as db:
+                    refused = {name for _code, names in found['refusals'] for name in (names or [account])}
+                    told = account not in refused and any(names is None or account in names for _r, names in found['open'])
+                sent = bool(authorize(c, run, binding(run, argument=f'buy {n}'), capability=account))
+                assert told == sent, (first, one, second, two, third, account, found)
+            with c.store.db() as db:
+                made = [root['id'] for root in owner_roots.standing(db, c.clock[0])]
+            for root in made:
+                c.service.set_standing_delegation({'revoke': root})
