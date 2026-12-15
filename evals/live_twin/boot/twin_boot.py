@@ -275,7 +275,7 @@ def _at_boot(module):
 
 def _bridge_clock(module):
     original = module.BoundedExecutionAdapter.environment
-    launcher = HERE / 'boot' / 'bridge'
+    launcher = HERE / 'boot' / 'bridge.py'
 
     def environment(self, engine_id, binary, run_dir, *args, **kwargs):
         env = original(self, engine_id, binary, run_dir, *args, **kwargs)
@@ -286,8 +286,7 @@ def _bridge_clock(module):
             spec = json.loads(config.read_text(encoding='utf-8'))
             bridge = spec['mcpServers']['agentos']
             if bridge['args'][:2] == ['-m', 'personal_agent.mcp_bridge']:
-                bridge['command'] = str(launcher)
-                bridge['args'] = [str(TWIN_DIR), str(RT), sys.executable, *bridge['args']]
+                bridge['args'] = [str(launcher), str(TWIN_DIR), str(RT), *bridge['args']]
                 config.write_text(json.dumps(spec, ensure_ascii=False), encoding='utf-8')
         return env
 

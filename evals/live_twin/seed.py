@@ -21,6 +21,8 @@ DROP_CONFIG = ('file_roots', 'file_workspace', 'ai_mcp_servers', 'ai_connections
 #: Kept secret names (model routes the twin's AI needs); everything else in connections.json is dropped.
 KEEP_SECRETS = ('claude_code_token', 'model_key', 'lookup_state_key', 'memory_approval_secret', 'browser_step_secret')
 KEEP_PREFIXES = ('decision_', 'search_key:')
+#: The store's keyed digests of values it no longer holds (``QuickStore.retired_secrets_path``).
+RETIRED_MARKS = 'retired-secret-marks.json'
 
 
 def payment_autonomy_at(db, cutoff):
@@ -219,6 +221,12 @@ def build_seed(source, target, start, assets, *, inflight_lookback):
     kept = {k: v for k, v in secrets.items() if k in KEEP_SECRETS or k.startswith(KEEP_PREFIXES)}
     (target / 'private' / 'connections.json').write_text(json.dumps(kept))
     (target / 'private' / 'connections.json').chmod(0o600)
+    # #1926: values the live store retired stay known by keyed digest only; a gate that reads them acts as it does live.
+    marks = assets / 'private' / RETIRED_MARKS
+    if marks.is_file():
+        shutil.copy2(marks, target / 'private' / RETIRED_MARKS)
+        (target / 'private' / RETIRED_MARKS).chmod(0o600)
+    report['retired secret marks kept'] = marks.is_file()
     report['secrets kept'] = sorted(kept)
     report['secrets dropped'] = len(secrets) - len(kept)
     shutil.copytree(assets / 'plugins', target / 'plugins')

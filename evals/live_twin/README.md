@@ -12,6 +12,8 @@ The private data directory is selected by `--data` or `STILL_TWIN_DATA` and defa
 
 Put the simulator's `ca.pem`, `server.pem`, and `server.key` in the private `certs/` directory. Use a local CA and a server certificate whose SAN includes the broker API hostname used by the captured slot. The KIS profile uses `openapi.koreainvestment.com` and can reuse the prototype's certificates. The Node preload redirects the broker host to loopback and trusts this CA through `NODE_EXTRA_CA_CERTS`. The app's HTTP transport uses the same CA and broker hostname.
 
+Before the recorded clock starts, the replay qualifies the twin's Judgment AI on a copy of the seed with its scheduled work cancelled (several minutes the first time) and keeps the proof in `judgment.json` for later replays. A replay without a qualified Judgment AI does not start. It also needs the warm ACP adapters of the eval home (`evals.agentos_eval.sandbox.warm_acp_tools`). Copy the live store's `private/retired-secret-marks.json` into the archived assets to reproduce secret-gate behavior; it holds keyed digests only. Each run keeps the tool bridge's error output in `control/bridge.log`.
+
 Optional `fetch-bars` calls the broker's read-only quotation API. Provide a mode-0600 JSON file containing `APP_KEY` and `APP_SECRET` at `bars/credentials.json` under the data directory or pass `--credentials`. The command caches its token in `bars/.kis_token.json` with mode 0600 and prints only counts. Supply `--days YYYY-MM-DD …`, `--symbols SYMBOL …`, and optionally `--market NX` and `--output bars/another-file.json`.
 
 ## Day manifest and replay
