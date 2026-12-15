@@ -109,3 +109,35 @@ def test_with_no_delegation_the_run_is_still_told_it_was_not_entrusted(case):
     no_delegation(c, line)
     told, _run, sent = told_and_gate(c, line_row(c, line))
     assert not sent and told == 'payment_autonomy.run_not_entrusted'
+
+
+def test_a_cap_on_one_account_is_told_for_that_account_only(case):
+    """A commanded row may use any account; another delegation's cap refuses only the account it names."""
+    c = case
+    line = open_line(c, 'Account')
+    delegate(c, line, capabilities=['broker'], day_loss_limit=100)
+    switch(c, True)
+    row = c.preps.create(kind=prep.KIND_PREPARE, goal='Order the groceries', due_at=c.clock[0] + 120, timezone='UTC',
+                         recurrence=None, channel='web', created_from=c.owner, state=prep.STATE_SCHEDULED,
+                         accepted_by=prep.ACCEPTED_OWNER_REQUEST)
+    assert c.service.row_payment_standing(row) == 'payment_autonomy.run_capped'
+    told = c.service.row_payment_text(row, lang='en')
+    assert 'through broker now' in told
+
+
+def test_the_missing_ledger_notice_agrees_with_the_gate_on_the_owners_own_order(case):
+    """Live 2026-12-15: an owner-typed order Work read "orders are blocked" and gave up without trying.
+
+    The gate sends the owner's own typed order whatever the caps say (D11); the notice now says so.
+    """
+    from test_continuous_line_1218 import owner
+    c = case
+    line = open_line(c, 'Account')
+    capped_unmeasured(c, line)
+    [root] = c.service.standing_delegations(settings_view=True)['delegations']
+    assert msg('owner_roots.ledger_still_sends', 'en') in root['loss_setup']['en']
+    typed, run = owner(c, 'Buy it now', 'typed-order'), run_of(c, line_row(c, line))
+    refusal = c.service.payment_authority.account_caps_refusal
+    with c.store.db() as db:
+        assert refusal(typed, 'api_request', db) is None
+        assert refusal(run, 'api_request', db) == 'loss_unknown'

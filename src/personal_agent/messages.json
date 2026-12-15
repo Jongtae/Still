@@ -13715,10 +13715,10 @@
   "zh": "付款：这项工作的运行可在主人的常设委托下发送订单和付款（账户：{accounts}；操作：{effects}），不超过委托的限额。"
  },
  "payment_autonomy.run_capped": {
-  "ko": "결제: 지금은 이 예약의 실행이 주문·결제를 보낼 수 없어요. 이유: {reason}",
-  "en": "Payments: runs of this work cannot send an order or payment now. Reason: {reason}",
-  "ja": "決済: 現在この予約の実行は注文・決済を送れません。理由: {reason}",
-  "zh": "付款：这项工作的运行目前不能发送订单或付款。原因：{reason}"
+  "ko": "결제: 지금은 이 예약의 실행이 {accounts}(으)로 주문·결제를 보낼 수 없어요. 이유: {reason}",
+  "en": "Payments: runs of this work cannot send an order or payment through {accounts} now. Reason: {reason}",
+  "ja": "決済: 現在この予約の実行は{accounts}で注文・決済を送れません。理由: {reason}",
+  "zh": "付款：这项工作的运行目前不能通过{accounts}发送订单或付款。原因：{reason}"
  },
  "payment_autonomy.run_not_entrusted": {
   "ko": "결제: 대화 중 AI가 잡은 이 예약의 주문까지 맡긴 것으로 판단되지 않았어요. 자율 결제가 켜져 있고 동작을 포함하는 상시 위임이 있어야 주문·결제를 보낼 수 있어요.",
@@ -14657,10 +14657,16 @@
   "zh": "账本已有记录，但某个上限缺少当日或累计期间可比较的亏损数据，或缺少为正的本金基数。"
  },
  "owner_roots.ledger_review_map": {
-  "ko": "장부에서 한도를 계산할 때까지 이 계좌의 자동 주문과 변경은 보류돼요. 이 대화에서 연결의 잔액 조회 문서를 바탕으로 장부 매핑을 초안으로 만들어 달라고 하세요. 총가치, 현금, 실현·미실현 손익, 외부 입출금의 필드와 조회 주소를 검토하고 적용을 누른 뒤, 이 일에서 그 잔액 조회만 실행해 장부 기록을 확인하세요.",
-  "en": "Automated orders and changes on this account will be blocked until the ledger can measure the caps. In this conversation, ask for a ledger map from the connection’s balance documentation. Review the read endpoint and fields for total value, cash, realised and open P&L, and external flows. Press Apply, then run that balance read on this line and check the ledger.",
-  "ja": "帳簿で上限を測れるまで、この口座の自動注文と変更は保留されます。この会話で接続先の残高取得の仕様をもとに帳簿マップの下書きを依頼してください。取得先と、総資産額、現金、実現・未実現損益、外部入出金の項目を確認して適用し、この仕事で残高取得だけを実行して帳簿を確認してください。",
-  "zh": "在账本可以衡量上限之前，此账户的自动订单和变更会被阻止。请在本对话中要求按连接的余额文档起草账本映射。审核查询端点及总价值、现金、已实现和未实现损益、外部资金流字段。点击应用，然后在此事项中仅读取余额并检查账本。"
+  "ko": "장부에서 한도를 계산할 때까지 이 계좌의 자동 주문과 변경은 보류돼요. 이 대화에서 연결의 잔액 조회 문서를 바탕으로 장부 매핑을 초안으로 만들어 달라고 하세요. 총가치, 현금, 실현·미실현 손익, 외부 입출금의 필드와 조회 주소를 검토하고(비율 한도는 총가치만 있어도 계산돼요) 적용을 누른 뒤, 이 일에서 그 잔액 조회만 실행해 장부 기록을 확인하세요.",
+  "en": "Automated orders and changes on this account will be blocked until the ledger can measure the caps. In this conversation, ask for a ledger map from the connection’s balance documentation. Review the read endpoint and fields for total value, cash, realised and open P&L, and external flows; total value alone is enough for percentage caps. Press Apply, then run that balance read on this line and check the ledger.",
+  "ja": "帳簿で上限を測れるまで、この口座の自動注文と変更は保留されます。この会話で接続先の残高取得の仕様をもとに帳簿マップの下書きを依頼してください。取得先と、総資産額、現金、実現・未実現損益、外部入出金の項目を確認して（割合の上限は総資産額だけで計算できます）適用し、この仕事で残高取得だけを実行して帳簿を確認してください。",
+  "zh": "在账本可以衡量上限之前，此账户的自动订单和变更会被阻止。请在本对话中要求按连接的余额文档起草账本映射。审核查询端点及总价值、现金、已实现和未实现损益、外部资金流字段；比例上限只需总价值即可计算。点击应用，然后在此事项中仅读取余额并检查账本。"
+ },
+ "owner_roots.ledger_still_sends": {
+  "ko": "기다리는 것은 자동 주문뿐이에요. 사장님이 대화에 직접 입력해 시킨 주문과, 그 주문 하나를 직접 승인하신 것은 지금도 그대로 가요.",
+  "en": "Only automated ones wait: an order the owner asks for in a message they typed, and one they approve exactly, still goes through now.",
+  "ja": "保留されるのは自動の注文だけです。オーナーが会話に自分で入力して頼んだ注文と、その注文ひとつを直接承認したものは今もそのまま通ります。",
+  "zh": "等待的只是自动订单：主人在对话中亲自输入要求的订单，以及主人逐笔批准的订单，现在仍会发送。"
  },
  "owner_roots.ledger_run_read": {
   "ko": "장부에서 한도를 계산할 때까지 자동 주문과 변경은 보류돼요. 이 대화에서 이 일이 검토한 잔액 조회만 실행하도록 요청하세요. 수치가 계속 부족하면 문서에 따라 조회 주소, 고정 매개변수와 응답 필드를 다시 검토하고 새 매핑을 적용하세요.",
