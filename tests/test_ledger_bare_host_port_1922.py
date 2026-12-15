@@ -68,7 +68,7 @@ def test_balance_read_on_a_non_default_port_is_captured_with_its_port(case, monk
     assert remote.sent == [('GET', f'https://{HOST}:9443/balance', {'authorization': f'Bearer {SECRET}'}, None)]
     settings = case.service.settings_orchestrator
     [draft] = settings.pending_for_work(job['id'])
-    assert f'{HOST}:9443/balance' in draft['effect']
+    assert f'{HOST}:9443/balance' in draft['exact_values']
     assert finish(case, row)
     result = case.service.work_settings_draft(job['id'], {'action': 'confirm',
                                                           'digest': settings.drafts_digest([draft])})
@@ -115,7 +115,7 @@ def test_reviewed_lookup_and_exchange_keep_the_port_under_a_bare_host(case, monk
     settings.propose(case.service.settings_owner(job), job['channel'], 'api_connections', 'connect',
                      json.dumps({'name': 'fixture', 'balance_lookup': lookup}), work_id=job['id'])
     [preview] = settings.pending_for_work(job['id'])
-    assert f'{HOST}:9443/balance' in preview['effect']
+    assert f'{HOST}:9443/balance' in preview['exact_values']
     result = settings.confirm(case.service.settings_owner(job), job['channel'], preview['id'], preview['digest'])
     assert result['state'] == 'applied', result
     assert slots(case.store)['fixture']['balance_lookup']['host'] == f'{HOST}:9443'
