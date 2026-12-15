@@ -1553,19 +1553,23 @@ class CodeRunner:
         return f"https://{destination}{request.get('path') or '/'}" + (f'?{query}' if query else ''), headers
 
     def _ledger_observe(self, result):
-        """#1831: record a line's ledger figures from Still's own copy of each matching GET this run sent.
+        """#1831: record a line's ledger figures from Still's own read for each reviewed GET this run sent.
 
         The figures come only from the response Still received (``ApiRequests.code_own_read``), for the set's
         owner-reviewed read and fixed parameters; nothing the run printed or returned is read.  The run is told
-        only how many were recorded.
+        how many were recorded and the code of each refusal.  #1942: the owner's typed Work that read the line
+        records too; it is the same conversation that can supply the setup sample.
         """
         requests, self._ledger_requests = self._ledger_requests, {}
         line_id = self._ledger_line
+        if line_id is None and self._candidate_line is not None and self._explicit_ledger_line() == self._candidate_line:
+            line_id = self._candidate_line  # still the typed Work's line: not stopped since the run began
         if not requests or line_id is None:
             return
         from .api_requests import ApiRequests
         from .line_ledger import LineLedger
         recorded = unrecorded = 0
+        refusals = []
         scratch = self.scratch_secrets
         for (name, _index), (under, read, request) in sorted(requests.items(), key=lambda item: item[0]):
             # #1843 (C8): the run's effects already happened; a failed ledger read (a locked database, an
@@ -1578,7 +1582,9 @@ class CodeRunner:
                 if copy is not None and name in self._named:
                     observed = ApiRequests(self.store, self.work_id).code_own_read(
                         slot, copy[0], copy[1], host=read['host'], extra_values=tuple(scratch),
-                        covering=list(owners.values()), required_query=read['params'])
+                        covering=list(owners.values()), required_query=read['params'], refusals=refusals)
+                else:
+                    refusals.append('ledger_candidate_incomplete_request')
                 if observed is None:
                     unrecorded += 1
                     continue
@@ -1586,11 +1592,13 @@ class CodeRunner:
                 LineLedger(self.store, time.time).record(line_id, name, read, data, provenance, work_id=self.work_id)
             except Exception:
                 unrecorded += 1
+                refusals.append('ledger_candidate_unavailable')
                 continue
             recorded += 1
         result['ledger_reads_recorded'] = recorded
         if unrecorded:
             result['ledger_reads_unrecorded'] = unrecorded
+            result['ledger_read_refusals'] = refusals
 
     def _note_refused(self, message, reason):
         """#1250: keep a state-changing request to a secret set's host that Still refused before sending it.
@@ -2128,9 +2136,8 @@ class CodeRunner:
                         self._status_read = message
                     if (allow and phase == 'run' and recorded is None
                             and str(message.get('method') or '').upper() == 'GET'):
-                        if self._ledger_line is not None:
-                            self._note_ledger_read(message)
                         if self._candidate_line is not None:
+                            self._note_ledger_read(message)
                             self._note_balance_candidate(message)
                     if callable(on_claim) and len(self._claims) > claims:
                         receipt, method, host, path = self._claims[-1]
@@ -2204,7 +2211,8 @@ def evidence(result):
     """
     kept = {key: result.get(key) for key in ('exit_status', 'timed_out', 'packages', 'hosts', 'secrets', 'sandbox', 'code_digest',
                                              'failed_phase', 'effects', 'effect_digests', 'effect', 'download_artifact', 'check_proof',
-                                             'workspace', 'ledger_capture_refusals')
+                                             'workspace', 'ledger_capture_refusals', 'ledger_reads_recorded',
+                                             'ledger_reads_unrecorded', 'ledger_read_refusals')
             if key in result}
     if result.get('approval_requested'):
         kept['refused_because'] = 'owner-approval-requested'

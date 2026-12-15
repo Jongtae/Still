@@ -1744,7 +1744,7 @@ function settingsDraftActions(task){const digest=task.settings_drafts_digest,box
  for(const draft of task.settings_drafts){
   const {effect,note}=draft.texts?.[lang]||draft;
   box.append(element('p','· '+effect+(note?' ('+note+')':'')+(draft.reason?' - '+draft.reason:'')));
-  const exact=exactValuesDisclosure(draft.exact_values);if(exact)box.append(exact);
+  const exact=exactValuesDisclosure(draft.texts?.[lang]?.exact_values??draft.exact_values);if(exact)box.append(exact);
  }
  const actions=element('div',undefined,'button-row'),feedback=element('p',undefined,'field-feedback');feedback.id='settings-draft-'+task.id;feedback.setAttribute('role','status');
  const act=(label,action)=>{const button=element('button',t(label),'small');button.type='button';button.dataset.focusKey='settings-draft:'+task.id+':'+action;button.onclick=()=>busy(button,async()=>{try{const result=await api('/api/tasks/'+encodeURIComponent(task.id)+'/settings-draft',{action,digest});setFeedback(feedback.id,result.response||t('처리했습니다.'));await refresh();}catch(error){feedback.textContent=error.message;}});return button;};
