@@ -76,6 +76,8 @@ SCANNED_MODULES = ('agent_runtime.py', 'conversation_handoff.py', 'current_conte
                    'api_requests.py',
                    # PROC-MEM-01 (#1486): the sandboxed code run and the per-connection function library.
                    'code_run.py', 'procedures.py', 'work_download.py',
+                   # #1879: engine qualification reads CLI and OS output; its classified tables stay checked.
+                   'cli_qualification.py',
                    # GUARD-NL-01 (#171): modules that read owner or page text.
                    'settings_orchestrator.py', 'telegram_presence.py',
                    'information_use.py',
@@ -171,6 +173,12 @@ CLASSIFIED = {
 #: table sits in.  A new table or function has a new name, so its cue literals
 #: fail until listed here; an entry that no hit uses any more fails as stale.
 CLASSIFIED_TABLES = {
+    ('cli_qualification.py', '_app_server_surfaces'): (
+        'adapter', "#1879: the Codex CLI's own refusal text for a tool call it does not offer, read from the "
+                   "qualifier's stub model transcript; CLI protocol output, never owner or page text"),
+    ('cli_qualification.py', '_sandbox_denial'): (
+        'adapter', '#1879: operating-system error strings (EPERM, EACCES, ENOENT, EROFS) a sandboxed command '
+                   'prints during isolation qualification; platform output, never owner or page text'),
     ('browser_worker_chromium.py', 'SANDBOX_FAILURE_MARKERS'): (
         'adapter', "#34: Chromium's own launch-error text for a sandbox that cannot start, mapped to the "
                    "worker's sandbox_unavailable code; engine protocol output, never owner or page text"),
