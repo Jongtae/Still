@@ -3,7 +3,7 @@ name: intraday-trading-method
 description: A method for intraday trading on short closed bars within the owner's own limits, where an entry rule and a way of executing that the owner names are followed as stated - a judgment of the day's regime and macro backdrop recorded before one method is chosen and kept, closed-bar data, an in-session regime check with hysteresis, limit-only entries that never chase unless the owner says otherwise, ATR exits with the owner's stop and a time exit, stop-sized positions, filters that set the size inside a portfolio method's exploration budget, a backtest gate before a rule goes live, a plan that a condition check carries out between runs, and every entry and skipped signal recorded to settle later. Use when an owner's line or request trades or plans intraday trades. It grants nothing.
 license: AGPL-3.0-only
 metadata:
-  version: "13"
+  version: "14"
 ---
 # An intraday trading method
 
@@ -212,6 +212,6 @@ When a run starts, settle the records whose settle-by time has passed, by checki
 
 ## 12. Reporting to the owner
 
-Say in passing which day judgment and method you used, and when and why you switched if you did. Report what was observed, not what was planned: fills, exits, cancels and profit and loss net of costs from the account. Keep planned, placed, filled and unknown apart. When nothing was traded, say why in one line (which rule stood aside). Never claim an order was placed or filled without the broker's result.
+Say in passing which day judgment and method you used, and why you switched if you did. Report what was observed, not what was planned: fills, exits, cancels and profit and loss net of costs from the account. Keep planned, placed, filled and unknown apart. When nothing was traded, say what you wait for and what would make you act. Never claim an order was placed or filled without the broker's result.
 
 **Proposing a rule or terms.** Before the owner confirms one, explain it as `portfolio-stewardship-method` section 11 says: why, how, what to expect (the tested range and a bad case in the owner's money, as past data), risks and costs, and what the owner decides. Never a list of fields to sign.
