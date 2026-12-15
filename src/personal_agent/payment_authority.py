@@ -10,6 +10,7 @@ import json
 import threading
 import time
 from contextlib import nullcontext
+from decimal import Decimal
 
 from .messages import WEB_LANGUAGES
 from .refusal_resolutions import mark_refusal
@@ -363,6 +364,42 @@ class PaymentAuthority:
             # The matched delegation's reached caps still latch. An unmeasurable loss stays fail-closed.
             return owner_roots.LOSS_UNKNOWN if loss_unknown else None
         return (holding[0] if holding else None) or (refusing[0][0] if refusing else None)
+
+    def measured_caps_text(self, line_id, db):
+        """#1948: the loss caps measured on this line's ledger, for its runs and reads, as the gate judges them now.
+
+        ``_cap_state`` is the gate's own state, so the AI is never left to guess whether a cap can be measured.
+        Read-only; '' for a line no standing delegation's caps are measured on.
+        """
+        from . import owner_roots
+        from .line_ledger import amount
+        lines,unadjusted=[],[]
+        for root in owner_roots.capped_delegations(db,self.service.preparations.clock()):
+            if root['line_id']!=line_id:continue
+            held,_reached,_day,lifted,_unknown,losses=self._cap_state(root,db)
+            limits=owner_roots.measured_limits(root,losses)
+            over={code for code,*_rest,reached in limits if reached}
+            for code,window,key,loss,limit,unknown,reached in limits:
+                latched=code in held or code in over
+                if latched and code not in lifted:state='reached'
+                # Continuing a reached cap does not lift an unknown loss; the gate names a window unknown only
+                # while none of its limits is reached (``loss_cap_state``).
+                elif unknown and code not in over and owner_roots.LOSS_UNKNOWN not in lifted:state='unknown'
+                elif unknown:state='unknown_continued'
+                elif latched:state='continued'
+                else:state='within'
+                share=key in owner_roots.LOSS_PCTS
+                lines.append(msg('lines.ledger_cap_'+window,
+                                 limit=(self._limit_text({key:root[key]},window,limit) if share
+                                        else amount(Decimal(str(root[key])))),
+                                 loss=amount(loss) if loss is not None and not unknown else msg('lines.ledger_unknown'),
+                                 state=msg('lines.ledger_cap_'+state)))
+                unadjusted+=[source for source,item in (losses or {}).items()
+                             if (item.get(f'{window}_pct',item[window]) if share else item[window])['flows_unadjusted']]
+        if not lines:return ''
+        lines+=[msg('lines.ledger_flows_unadjusted',source=self.service._redact_known_secrets(source))
+                for source in dict.fromkeys(unadjusted)]
+        return '\n'.join([*dict.fromkeys(lines),msg('lines.ledger_caps_note')])
 
     def cap_hold(self, db, *, line_id=None):
         """#1849: ``(caps, day)``: the delegation caps that refuse now, and today's settlement window.

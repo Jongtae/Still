@@ -340,6 +340,17 @@ def reached_limits(root, losses, cap):
     return tuple(found)
 
 
+def measured_limits(root, losses):
+    """#1948: each configured limit as the gate judges it: ``(cap, window, key, loss, limit, unknown, reached)``."""
+    found = []
+    for code, window in CAP_WINDOWS.items():
+        for key in (f'{window}_loss_limit', f'{window}_loss_pct'):
+            if root.get(key) is not None:
+                loss, limit, unknown = _limit_state(root, losses, window, key)
+                found.append((code, window, key, loss, limit, unknown, _is_reached(loss, limit)))
+    return found
+
+
 def loss_cap_state(root, losses):
     """Return every reached window (or unknown loss), and whether any cap lacks data."""
     found = []

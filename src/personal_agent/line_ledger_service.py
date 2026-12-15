@@ -369,6 +369,14 @@ class LedgerService:
     # -- what runs and reads are told ------------------------------------------------------------------------
 
     def text(self, line_id, *, review=False):
+        """The line's ledger and the loss caps measured on it, for a run's input or a read (#1948)."""
+        ledger = self._ledger_text(line_id, review=review)
+        with self.service.store.db() as db:
+            db.execute('BEGIN')
+            caps = self.service.payment_authority.measured_caps_text(line_id, db)
+        return '\n'.join(part for part in (ledger, caps) if part)
+
+    def _ledger_text(self, line_id, *, review=False):
         """The ledger part of a line's run input or read; '' for a line with no ledger and no reviewed read."""
         service = self.service
         ledger = self.settle(line_id)
