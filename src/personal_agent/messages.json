@@ -12658,11 +12658,11 @@
   "ja": "{field}: 時刻として読めません。epoch 秒または ISO 8601（例: 2026-01-02T15:30:00+09:00）で指定してください。時差がなければ UTC です。",
   "zh": "{field}：无法识别为时间。请用 epoch 秒或 ISO 8601（例如 2026-01-02T15:30:00+09:00）。未写时区则按 UTC。"
  },
- "lines.refused_decision_settle_after_past": {
-  "ko": "settle_after: 지금({now})보다 뒤의 시간이어야 해요.",
-  "en": "settle_after: must be later than now ({now}).",
-  "ja": "settle_after: 現在（{now}）より後の時刻にしてください。",
-  "zh": "settle_after：必须晚于当前时间（{now}）。"
+ "lines.decision_settle_after_normalized": {
+  "ko": "settle_after가 이미 지나서 다음 초({when})로 기록했어요.",
+  "en": "settle_after had already passed, so it was recorded at the next second ({when}).",
+  "ja": "settle_after を過ぎていたため、次の秒（{when}）として記録しました。",
+  "zh": "settle_after 已到，因此已记录为下一秒（{when}）。"
  },
  "lines.refused_decision_matched": {
   "ko": "matched: yes, no, unclear 중 하나여야 해요.",

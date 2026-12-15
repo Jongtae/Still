@@ -100,7 +100,7 @@ class TermsService:
         fields = {key: service._redact_known_secrets(args[key]) if isinstance(args.get(key), str) else args.get(key)
                   for key in lt.FIELDS if args.get(key) not in (None, '')}
         if any(args.get(key) not in (None, '') for key in ('method_rule', 'drop_rule')):
-            version = self.ps.read_version(args, 'expected_version', 'version')
+            version = self.ps.read_version(job, args, 'expected_version', 'version')
             if version != brief['version']:
                 raise el.LineConflict(brief['version'])
             index = el.whole_days(args.get('drop_rule'))
@@ -108,13 +108,30 @@ class TermsService:
                 raise lt.TermsRefusal('terms_invalid_rule_change')
             fields['rule_change'] = {'line_version': version, 'before': brief['rules'][index - 1]['text'],
                                      'after': service._redact_known_secrets(args['method_rule'])}
-        expected = el.whole_days(args.get('terms_version')) if args.get('terms_version') not in (None, '', '0', 0) else None
-        if args.get('terms_version') not in (None, '', '0', 0) and expected is None:
+        version = args.get('terms_version')
+        expected = el.whole_days(version)
+        if version not in (None, '', '0', 0) and expected is None:
             raise el.LineRefusal('terms_invalid', fields=('terms_version',))
+        terms = self.terms
+        cadence_missing = 'review_every_days' not in fields
+        with service.store.db() as db:
+            if version in (None, ''):
+                read = self.ps._line_read(job['id'], line_id=line_id, db=db, terms=True)
+                own = db.execute('SELECT MAX(version) FROM procedure_versions WHERE slot=? AND work_id=? AND state IN (?,?)',
+                                 (lt.slot(line_id), job['id'], lt.CURRENT, lt.KEPT)).fetchone()[0]
+                # Without a baseline only a first draft can pass the zero-version fence.
+                expected = max(read['terms_version'] if read else 0, own or 0)
+            confirmed = terms.confirmed(line_id, db) if cadence_missing else None
+        if cadence_missing:
+            words = service.owner_request_words(job) if not confirmed else ''
+            if confirmed:
+                fields['review_every_days'] = confirmed['review_every_days']
+            elif words:
+                fields['review_every_days'] = service.decision_judge.line_review_cadence(words, work_id=job['id'])
         with service.store.db() as db:
             db.execute('BEGIN IMMEDIATE')
             service.store.require_read_checkpoint_writer(db)
-            saved = self.terms.draft(line_id, job['id'], expected, fields, db)
+            saved = terms.draft(line_id, job['id'], expected, fields, db)
         untold = self.queue_confirmation(job, brief, saved)
         if args.get('entrust') == 'yes':
             self.ps.entrust_line_root(job, line_id)

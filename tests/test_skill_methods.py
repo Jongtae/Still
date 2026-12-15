@@ -115,6 +115,13 @@ class _Methods(unittest.TestCase):
 
 
 class HeaderReads(_Methods):
+    def test_a_fourth_distinct_skill_can_load(self):
+        caps = self.caps()
+        skills = ['agentos/agentos-management', *(SKILL[name] for name in METHODS)]
+        results = [caps.execute('skill_load', {'skill': skill}) for skill in skills]
+        self.assertEqual([result['skill'] for result in results], skills)
+        self.assertEqual(caps.skills.loads, 4)
+
     def test_a_header_read_returns_only_the_usage_header_and_loads_nothing(self):
         caps = self.caps()
         result = caps.execute('skill_load', {'skill': SKILL['claim-analysis'], 'part': 'header'})

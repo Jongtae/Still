@@ -90,9 +90,8 @@ class DecisionRecordTests(_Case):
         self.assertEqual(refused.exception.code, 'unattended_run')
         self.assertEqual(self.decisions().line_rows(other), [])
 
-    def test_missing_fields_and_past_or_unreadable_settle_time_are_refused(self):
-        for extra in ({'claim': ''}, {'expectation': ''}, {'about': '', 'claim': ''}, {'settle_after': 'soon'},
-                      {'settle_after': str(self.clock[0] - 1)}):
+    def test_missing_fields_and_unreadable_settle_time_are_refused(self):
+        for extra in ({'claim': ''}, {'expectation': ''}, {'about': '', 'claim': ''}, {'settle_after': 'soon'}):
             with self.subTest(extra=extra), self.assertRaises(ToolError) as refused:
                 self.decide(**extra)
             self.assertEqual(refused.exception.code, 'line_decision_invalid')
@@ -152,9 +151,15 @@ class RefusalNamesFieldTests(_Case):
                 self.refused('line_decision_invalid', lambda: self.decide(settle_after=value),
                              'settle_after:', 'ISO 8601')
 
-    def test_decide_names_a_settle_after_that_is_not_in_the_future(self):
-        self.refused('line_decision_invalid', lambda: self.decide(settle_after=str(self.clock[0])),
-                     'settle_after:', '지금')
+    def test_decide_moves_a_due_or_past_settle_after_to_the_next_second(self):
+        now = self.clock[0]
+        for when in (now, datetime.fromtimestamp(now - 60, timezone.utc).isoformat()):
+            with self.subTest(when=when):
+                result = self.decide(settle_after=str(when))
+                self.assertIs(result['settle_after_normalized'], True)
+                self.assertEqual(result['settle_after'], now + 1)
+                self.assertEqual(self.decisions().get(result['decision'])['settle_after'], now + 1)
+                self.assertIn(datetime.fromtimestamp(now + 1, timezone.utc).isoformat(), result['note'])
 
     def test_settle_names_a_missing_decision(self):
         self.refused('line_decision_invalid', lambda: self.settle_decision('', outcome='o', matched='yes'),

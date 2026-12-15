@@ -452,10 +452,37 @@ class ContinuityTests(_LineCase):
                                 rules='오늘은 10시 이후 진입', rule_scope='today')
         self.assertIn('오늘은 10시 이후 진입', single.get('today_rules', []), single)
         self.assertEqual(seen, [])
-        # Today still refuses mixing a rule list with standing fields.
-        mixed = self.line_call('오늘만 바꿔줘', action='revise', line=line_id, expected_version='1',
-                               rules='오늘 규칙', rule_scope='today', task='다른 일')
-        self.assertIn('line_invalid_rule_scope', str(mixed))
+    def test_mixed_today_rules_and_standing_changes_have_separate_records(self):
+        brief, _work = self.open_line(rules=['Keep this rule', 'Remove this rule'])
+        line_id = brief['line_id']
+        today = ['Temporary first rule', 'Temporary second rule']
+        mixed = self.line_call('Update today and the standing plan', action='revise', line=line_id,
+                               expected_version='1', rules='\n'.join(today), rule_scope='today',
+                               drop_rule='2', task='A revised task', open_matters='A standing note')
+        self.assertEqual((mixed['version'], mixed['today_rules']), (2, today))
+        saved = self.service.lines.current(line_id)
+        self.assertEqual([item['text'] for item in saved['rules']], ['Keep this rule'])
+        self.assertEqual((saved['task'], saved['open_matters']), ('A revised task', 'A standing note'))
+        undone = self.line_call('Undo the standing change', action='undo', line=line_id, version='2')
+        self.assertEqual(undone['rules'], [rule['text'] for rule in brief['rules']])
+        self.assertEqual([rule['text'] for rule in self.service.lines.day_rules(line_id, mixed['day'])], today)
+
+    def test_long_rules_split_only_at_sentences_and_respect_the_count_limit(self):
+        first = 'Inspect the first item ' + 'carefully ' * 21 + 'before the review.'
+        second = 'Inspect the second item ' + 'carefully ' * 21 + 'before finishing.'
+        brief, _work = self.open_line(rules=[f'{first} {second}'])
+        self.assertEqual([rule['text'] for rule in brief['rules']], [first, second])
+        line_id = brief['line_id']
+        revised = self.line_call('Add a rule', action='revise', line=line_id, expected_version='1',
+                                 rule=f'{first} {second}')
+        self.assertEqual(revised['rules'], [first, second, first, second])
+        result = self.line_call('Use these rules', action='revise', line=line_id, expected_version='2',
+                                rules='\n'.join([f'{first} {second}'] * (el.MAX_RULES // 2 + 1)))
+        self.assertEqual(result['code'], 'line_invalid_rules')
+        result = self.line_call('Try another rule', action='revise', line=line_id, expected_version='2',
+                                rule='x' * (el.RULE_CHARS + 1))
+        self.assertEqual(result['code'], 'line_invalid_rules')
+        self.assertEqual(self.service.lines.current(line_id)['version'], 2)
 
     def test_an_earlier_days_today_only_rule_stays_as_a_past_strategy(self):
         """#1249: a today-only rule leaves force at midnight but stays readable with its date."""

@@ -60,7 +60,7 @@ MAX_BODY_LINES = 500
 MAX_RESOURCE_BYTES = 64 * 1024
 CATALOGUE_ENTRIES = 32
 CATALOGUE_BYTES = 8 * 1024
-MAX_LOADS = 3
+MAX_LOADS = 5
 MAX_RESOURCE_READS = 8
 #: #32: a usage-header read screens a skill before loading it: the body before its first
 #: ``## `` heading, at most this many UTF-8 bytes; it never unlocks resources or counts as a load.
