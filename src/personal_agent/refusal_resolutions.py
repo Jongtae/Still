@@ -143,6 +143,7 @@ _stop('connect', '''
     host_unreachable mail_not_found mail_rate_limited mail_rejected mail_unavailable native_search_empty
     native_search_off native_search_rejected native_search_unavailable provider_rate_limited provider_unavailable
     relay_refused settings_unavailable skill_unavailable source_unavailable location_unavailable
+    tls_failed
 ''')
 _stop('edit_request', 'already_installed identity_collision invalid_package pin_mismatch registry_query_shape unsupported')
 _stop('continue_work', 'limit line_decision_limit')
