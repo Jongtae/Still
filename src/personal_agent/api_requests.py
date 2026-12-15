@@ -1185,21 +1185,36 @@ def scrub(value, secret):
 
 def scrub_ledger_sample(data, secrets):
     """Redact decoded members, leaving JSON syntax and unrelated numeric figures intact."""
+    from .bounded_execution import SECRET_PATTERN
+
     private = set(secrets)
-    pattern = re.compile('|'.join(re.escape(secret) for secret in sorted(private, key=lambda s: (-len(s), s)))) if private else None
+    ordered = sorted(private, key=lambda s: (-len(s), s))
+    pattern = re.compile('|'.join(map(re.escape, ordered))) if ordered else None
+    long = [secret for secret in ordered if len(secret) >= _min_redacted_chars()]
+    number_pattern = re.compile('|'.join(map(re.escape, long))) if long else None
+    withheld = '<redacted>'
 
     def clean(value):
         if isinstance(value, str):
-            return pattern.sub('[redacted]', value) if pattern else value
+            if value in private or SECRET_PATTERN.search(value):
+                return withheld
+            # APIs also send numbers as strings. A short code within a larger
+            # number is incidental, just as it is in an unquoted JSON number.
+            match = number_pattern if _NUMBER.fullmatch(value) else pattern
+            return match.sub(withheld, value) if match else value
         if isinstance(value, list):
             return [clean(item) for item in value]
         if isinstance(value, dict):
-            cleaned = {clean(key): clean(item) for key, item in value.items()}
+            cleaned = {
+                clean(key): withheld if isinstance(item, str) and SECRET_PATTERN.search(
+                    json.dumps({key: item}, ensure_ascii=False)) else clean(item)
+                for key, item in value.items()
+            }
             if len(cleaned) != len(value):
                 raise ValueError('Redacted JSON members collide.')
             return cleaned
         if value is not None and json.dumps(value) in private:
-            return '[redacted]'
+            return withheld
         return value
 
     return clean(data)
@@ -1969,6 +1984,9 @@ class ApiRequests:
         values, _finish = ApiCredentials(self.store).resolve(slot['name'], slot)
         in_code = {'{{' + env_name(slot['name'], item['name']) + '}}': values[item['name']]
                    for item in slot['fields'] if item['use'] == 'in_code'}
+        if any('{{' in value and value not in in_code for value in lookup['params'].values()):
+            raise ApiError('The reviewed balance query refers to an unavailable connection field.',
+                           'ledger_candidate_query_fields')
         query = urlencode({key: in_code.get(value, value) for key, value in lookup['params'].items()})
         url = urlunsplit(('https', lookup['host'], lookup['path'], query, ''))
         headers = [(header, ' '.join(part for part in (recipe['scheme'], values[recipe['field']]) if part))
@@ -2047,12 +2065,16 @@ class ApiRequests:
         private = tuple(values.values()) + tuple(extra_values)
         if any(secret and secret in unquote(parts.path) for secret in private):
             refuse('ledger_candidate_protected_path')
-        aliases = {values[item['name']]: '{{' + env_name(slot['name'], item['name']) + '}}'
-                   for item in slot['fields'] if item['use'] == 'in_code'}
+        aliases = {}
+        for item in slot['fields']:
+            if item['use'] == 'in_code':
+                marker = '{{' + env_name(slot['name'], item['name']) + '}}'
+                aliases.setdefault(values[item['name']], []).append(marker)
         params = {}
         own_headers = {'{{' + env_name(slot['name'], item['name']) + '}}'
                        for item in slot['fields'] if item['use'] == 'header_or_body'}
-        has_credential = any(value in aliases or value.split(' ', 1)[-1] in own_headers | aliases.keys()
+        own_values = own_headers | aliases.keys()
+        has_credential = any(value in own_values or value.split(' ', 1)[-1] in own_values
                              for _header, value in headers)
         try:
             pairs = parse_qsl(parts.query, keep_blank_values=True, max_num_fields=MAX_LEDGER_PARAMS)
@@ -2062,8 +2084,10 @@ class ApiRequests:
             if key in params or key in private or not action_input_safe(self.store, key):
                 refuse('ledger_candidate_query_fields')
             if value in aliases:
+                if len(aliases[value]) != 1:
+                    refuse('ledger_candidate_ambiguous_field')
                 has_credential = True
-                params[key] = aliases[value]
+                params[key] = aliases[value][0]
             elif not action_input_safe(self.store, {key: value}) or any(secret and secret in value for secret in private):
                 refuse('ledger_candidate_protected_query')
             else:
@@ -2202,11 +2226,8 @@ class ApiRequests:
             header_values = ()
             if redact_short:
                 # A token used by the run can be echoed by the destination even when it was never saved.
-                from .browser_session import action_input_safe
-                header_values = tuple(value.split(' ', 1)[-1] if name.lower() == 'authorization' else value
-                                      for name, value in filled.items()
-                                      if name.lower() == 'authorization'
-                                      or not action_input_safe(self.store, {name: value}))
+                header_values = (*filled.values(), *(value.split(' ', 1)[-1] for name, value in filled.items()
+                                                      if name.lower() == 'authorization'))
             private = [value for value in (*encrypted_secret_values(self.store, fresh=True), *values.values(), *extra_values)
                        + header_values
                        if isinstance(value, str) and len(value) >= (1 if redact_short else _min_redacted_chars())]

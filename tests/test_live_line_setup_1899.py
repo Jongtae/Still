@@ -414,8 +414,8 @@ def test_api_order_with_unknown_loss_uses_a_single_exact_approval(case):
     assert len(sent) == 1
 
 
-@pytest.mark.parametrize('read_line', [False, True])
-def test_owner_typed_read_captures_only_for_an_explicit_line(case, monkeypatch, read_line):
+@pytest.mark.parametrize('line_state', ['unread', 'eligible', 'revoked'])
+def test_owner_typed_read_captures_only_for_an_explicit_line(case, monkeypatch, line_state):
     from personal_agent.api_requests import save_slot
     from personal_agent.browser_jar import MemoryKey
     from test_condition_check_orders_1194 import run_work
@@ -423,17 +423,22 @@ def test_owner_typed_read_captures_only_for_an_explicit_line(case, monkeypatch, 
     from test_line_ledger_1831 import Service
 
     line = open_line(case, 'Account')
-    delegate(case, line, capabilities=['fixture'], day_loss_pct=2)
+    root = delegate(case, line, capabilities=['fixture'], day_loss_pct=2)
     case.store.api_slot_key = MemoryKey()
     save_slot(case.store, 'fixture', [HOST], {'TOKEN': SECRET}, encrypted=True, money=True,
               code={'fields': ['TOKEN']})
     job = case.store.job(case.store.enqueue('Read the account', 'typed-balance-read', owner_typed=True))
     remote = Service()
     monkeypatch.setattr('personal_agent.api_requests.pinned_http_request', remote.pin)
-    monkeypatch.setattr('personal_agent.local_tools._bounded_system_resolver', remote.resolve)
+    def resolve(*args, **kwargs):
+        if line_state == 'revoked':
+            case.service.set_standing_delegation({'revoke': root})
+        return remote.resolve(*args, **kwargs)
+
+    monkeypatch.setattr('personal_agent.local_tools._bounded_system_resolver', resolve)
     case.service.use_decision_engine(FixtureDecisionEngine(structured=lambda *_: StructuredDecision(
         OUTCOME_DECIDED, {'total_value': '$.summary.total'}, fixture_confidence())))
-    if read_line:
+    if line_state != 'unread':
         assert case.service.line_handler(job)({'action': 'read', 'line': line})['line_id'] == line
 
     sent = []
@@ -442,9 +447,11 @@ def test_owner_typed_read_captures_only_for_an_explicit_line(case, monkeypatch, 
     assert run_work(case, job, sent, request=request)['allow']
     assert sent == [request]
     ledger = case.service.preparations_service.ledger_service
+    expected = int(line_state == 'eligible')
+    assert len(remote.sent) == expected
     with case.store.db() as db:
-        assert len(ledger._observations(db, line)) == int(read_line)
-    assert len(case.service.settings_orchestrator.pending_for_work(job['id'])) == int(read_line)
+        assert len(ledger._observations(db, line)) == expected
+    assert len(case.service.settings_orchestrator.pending_for_work(job['id'])) == expected
 
 
 @pytest.mark.parametrize('valid_json', [True, False])
@@ -469,7 +476,7 @@ def test_ledger_candidate_keeps_json_numbers_or_records_refusal(case, monkeypatc
                             accepted_by=prep.ACCEPTED_OWNER_REQUEST, line_id=line)
     job = run_of(case, row)
     remote = Service()
-    body = b'{"total":10123,"account":"01","echo":"Bearer transient-fixture-token"}'
+    body = b'{"total":10123,"cash":"20123.45","account":"01","echo":"Bearer transient-fixture-token","session":"opaque-run-session"}'
     monkeypatch.setattr('personal_agent.api_requests.pinned_http_request',
                         lambda *a: (200, {}, body if valid_json else body[:-1]))
     monkeypatch.setattr('personal_agent.local_tools._bounded_system_resolver', remote.resolve)
@@ -477,20 +484,22 @@ def test_ledger_candidate_keeps_json_numbers_or_records_refusal(case, monkeypatc
         OUTCOME_DECIDED, {'total_value': '$.total'}, fixture_confidence())))
     params = {'acct': '01', **{f'fixed{i}': 'enabled' for i in range(10)}}
     request = {'method': 'GET', 'host': HOST, 'path': '/balance', 'query': urlencode(params),
-               'headers': [['Authorization', 'Bearer transient-fixture-token']]}
+               'headers': [['Authorization', 'Bearer transient-fixture-token'], ['X-Session', 'opaque-run-session']]}
     runner = code_run.CodeRunner(case.store, job['id'], approvals=case.service.browser_approvals_for(job),
                                  popen=lambda *a, **k: FakeProcess(requests=[request]), **WIRE)
     result = runner.run({'code': 'print(1)', 'secrets': ['fixture']})
     if not valid_json:
         assert code_run.evidence(result)['ledger_capture_refusals'] == ['ledger_candidate_response_json']
         return
-    assert 'ledger_capture_refusals' not in result
+    assert 'ledger_capture_refusals' not in result, result.get('ledger_capture_refusals')
     ledger = case.service.preparations_service.ledger_service
     with case.store.db() as db:
         [observation] = ledger._observations(db, line)
     assert '"total": 10123' in observation['excerpt']
-    assert '"account": "[redacted]"' in observation['excerpt']
+    assert '"cash": "20123.45"' in observation['excerpt']
+    assert '"account": "<redacted>"' in observation['excerpt']
     assert 'transient-fixture-token' not in observation['excerpt']
+    assert 'opaque-run-session' not in observation['excerpt']
     assert len(case.service.settings_orchestrator.pending_for_work(job['id'])) == 1
 
 

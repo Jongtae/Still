@@ -190,8 +190,8 @@ class BalanceLookup(LedgerEndpoint):
     @model_serializer(mode='wrap')
     def _without_empty_exchange(self, handler):
         data = handler(self)
-        if data['exchange'] is None:
-            data.pop('exchange')
+        if data.get('exchange') is None:
+            data.pop('exchange', None)
         return data
 
 
