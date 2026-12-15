@@ -40,8 +40,9 @@ REVIEW_EVENT = 'line_terms_review'
 ANSWERED_EVENT = 'line_terms_review_answered'
 UNANSWERED_EVENT = 'line_terms_review_unanswered_told'
 #: How the owner confirmed: a supported button bound to the exact version, or the owner's own typed words.
-BY_BUTTON, BY_WORDS = 'owner-button', 'owner-answer'
-CONFIRMED_BY = (BY_BUTTON, BY_WORDS)
+# #1913: a reaction on the reply that showed the exact version is the owner's act on that message, like its button.
+BY_BUTTON, BY_WORDS, BY_REACTION = 'owner-button', 'owner-answer', 'owner-reaction'
+CONFIRMED_BY = (BY_BUTTON, BY_WORDS, BY_REACTION)
 
 #: Lifecycle states (contract: draft -> confirmed -> running -> review -> amended -> ended).
 DRAFT, RUNNING, REVIEW, AMENDED, ENDED = 'draft', 'running', 'review', 'amended', 'ended'

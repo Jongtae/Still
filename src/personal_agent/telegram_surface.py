@@ -1671,6 +1671,9 @@ class TelegramSurface(ConversationSurface):
                     # The sent receipt and reaction/control anchor commit together.
                     if isinstance(message_id,int):
                         service.telegram_turns.record_reply(job['id'],job['chat_id'],message_id,db=db)
+                    # #1913: terms this reply offered are confirmable from now, and only if it carried them whole.
+                    service.preparations_service.terms_service.mark_delivered(
+                        job,text if status=='sent' else None,time.time(),db)
             except Exception as exc:
                 # Telegram may already have accepted the reply. Never replay it
                 # if local persistence failed; a process death is covered by recovery.

@@ -541,8 +541,7 @@ class ToldInConversation(_TermsCase):
         brief, _work = self.open_line()
         line = brief['line_id']
         self.draft(line, **terms)
-        data, message_id = self.confirm_button(1)
-        self.tap(data, message_id)
+        self.accept(1, line)
         return line
 
     def observe(self, line, total):
