@@ -233,3 +233,49 @@ def _ref_digest(ref):
 def listed_digests(items):
  """Digests of every listed item's identity, in its evidence shape (#151, Codex review)."""
  return [_ref_digest(ref) for ref in (_item_ref(item) for item in list(items or ())[:READ_STATE_DIGESTS]) if ref]
+
+EFFECT={'type':'string','enum':['read','navigate','mutate','payment']}
+
+def _url_parts(url):
+ """``(data text, host)`` of one URL: its path and query percent-decoded, and its host (#167).
+
+ The host is the destination, shown on its own, so it is not part of the compared text.  The
+ fragment is not sent in the request, so it is not compared either.
+ """
+ from urllib.parse import unquote_plus, urlsplit
+ try:parts=urlsplit(str(url or '').strip())
+ except ValueError:return '',''
+ text=' '.join(unquote_plus(part) for part in (parts.path,parts.query) if part and part!='/')
+ return text,(parts.hostname or '')
+
+#: #717: a subscription CLI attempt takes minutes, so 600 s let one re-delegation at most;
+#: the owner can ask other things while a Work runs (#17). #927: a progressing CLI
+#: turn uses the remaining Work time minus its closing reserve; no stdout line for
+#: ``bounded_execution.MAX_TIMEOUT_SECONDS`` ends it for inactivity.
+WORK_DEADLINE_SECONDS=1500
+
+class ToolError(ValueError):
+ """A tool refusal with a stable ``code`` and, when known, the authority it ``requires`` (#606 T2).
+
+ A ``ValueError`` so every existing handler (run_agent, the MCP bridge)
+ treats it exactly like the refusals it already handles.
+ """
+ def __init__(self,message,code,requires=None,ran=None):
+  super().__init__(message);self.code=code;self.requires=requires
+  if ran is False:self.ran=False
+
+def observed_page_load(detail):
+ """Whether a failed click or typing step's record shows it only navigated (#618 E1, #1496, #103).
+
+ Declared ``read``/``navigate``, and its failure record carries Still's observation
+ (``observed_step``) that the step started no non-GET form submission and spent no owner
+ approval.  Such a step changed nothing Still could observe, so its ``press_unconfirmed`` or
+ timeout is settled, not unknown.  Only a failure record carries ``observed_step`` at its top level.
+ """
+ if not isinstance(detail,dict):return False
+ value=detail.get('declared_effect');seen=detail.get('observed_step')
+ return (isinstance(value,str) and value in PAGE_LOAD_EFFECTS and isinstance(seen,dict)
+         and seen.get('posted') is False and seen.get('approved') is False)
+
+#: What one tool call did to state outside this conversation, as recorded.
+EFFECT_NONE,EFFECT_DRAFT,EFFECT_CHANGED,EFFECT_UNKNOWN='none','draft','changed','unknown'
