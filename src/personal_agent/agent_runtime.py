@@ -6808,7 +6808,7 @@ def _evidence_detail(name,result):
   return {key:result.get(key) for key in ('preparation_id','kind','state','scheduled','requires_owner_acceptance',
                                           'due','recurrence','delivery','accepted_by','every_minutes','until','max_runs')} | (
    {'check':result['check']} if 'check' in result else {})
- if name=='update_check_state':return {key:result[key] for key in ('keys','bytes') if key in result}
+ if name=='update_check_state':return {key:result[key] for key in ('keys','bytes','state','reason') if key in result}
  if name=='entrusted_line':
   # #798: which line, its version and state; never the brief's text.
   # #1767: a today-scope rule save leaves the version alone; its evidence is the day and a count, never the rule text.
