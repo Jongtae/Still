@@ -40,6 +40,7 @@ import tempfile
 import threading
 import time
 from contextlib import ExitStack
+from decimal import Decimal
 
 from . import node_runtime
 from .messages import msg
@@ -478,6 +479,7 @@ def exact_approval_preview(store, slot, path, query, body, scratch):
     from .api_credentials import ApiCredentials
     from .api_requests import PLACEHOLDER, _unique_keys, env_name
     from .browser_session import action_input_safe
+    from .current_context import redact_known_secrets
 
     name = slot['name']
     values = ApiCredentials(store).read(name, slot)
@@ -497,6 +499,27 @@ def exact_approval_preview(store, slot, path, query, body, scratch):
                 or any(value and value in text for value in private)):
             raise ValueError('protected text')
 
+    def safe_number_forms(text):
+        # Strings and form values may group digits with separators. Decimal keeps
+        # the exact digits when expanding exponent notation, even for long values.
+        compact = re.sub(r"[,\s_'’]|(?<=\d)-(?=\d)", '', text)
+        if re.fullmatch(r'[+-]?\d+(?:\.\d+){2,}(?:[eE][+-]?\d+)?', compact):
+            compact = compact.replace('.', '')
+        if not re.fullmatch(r'[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?', compact):
+            return
+        number = Decimal(compact)
+        # Bound expansion of a short lexeme with an arbitrarily large exponent.
+        if abs(number.adjusted()) > APPROVAL_BODY_CHARS:
+            raise ValueError('numeric preview out of range')
+        fixed = format(number, 'f')
+        mantissa = compact.lower().partition('e')[0]
+        for form in {compact, mantissa.replace('.', ''), fixed, fixed.replace('.', '')} - {text}:
+            check_number_text(form)
+
+    def check_number_text(text):
+        if any(value and value in text for value in private) or redact_known_secrets(store, text) != text:
+            raise ValueError('protected number')
+
     def field_value(value, key=None, *, masked=True):
         if key is not None:
             if key in private or any(len(secret) >= 8 and secret in key for secret in private):
@@ -514,6 +537,7 @@ def exact_approval_preview(store, slot, path, query, body, scratch):
             raise ValueError('unverified protected field')
         if isinstance(value, str):
             safe(value)
+            safe_number_forms(value)
         elif (value is None or isinstance(value, bool)) and json.dumps(value) in private:
             raise ValueError('protected literal')
         return value
@@ -543,8 +567,8 @@ def exact_approval_preview(store, slot, path, query, body, scratch):
 
     def number(lexeme):
         # The approval displays the original numeric lexeme, including its precision.
-        if lexeme in private:
-            raise ValueError('protected number')
+        check_number_text(lexeme)
+        safe_number_forms(lexeme)
         return displayed_number
 
     safe(path)
@@ -564,6 +588,7 @@ def exact_approval_preview(store, slot, path, query, body, scratch):
         body = form(body, masked=True)
     else:
         safe(body)
+        safe_number_forms(body)
     return query, body, bool(substitutions)
 
 
@@ -1846,6 +1871,8 @@ class CodeRunner:
         if request is None or not callable(offer):
             return
         from .api_requests import ApiRequests
+        from .current_context import redact_known_secrets
+
         binding, identity, slot, method, host, path, query, body = request
         try:
             if binding is None or self.scratch_secrets is None:
@@ -1853,6 +1880,13 @@ class CodeRunner:
             ApiRequests(self.store, self.work_id)._require_current_slot(slot)
             shown_query, shown_body, aliased = exact_approval_preview(
                 self.store, slot, path, query, body, self.scratch_secrets)
+            label = self._format_request_label(method, host, path, shown_query, shown_body)
+            if aliased:
+                label += '\n' + msg('code_run.approval_preview_aliases')
+            label = msg('owner_roots.exact_unknown_order') + '\n\n' + label
+            redacted = redact_known_secrets(self.store, label, extra_values=self.scratch_secrets)
+            if redacted != label:
+                raise ValueError('protected approval label')
         except Exception:
             self._hidden_approval_path = path
             for row in self._refused:
@@ -1860,10 +1894,7 @@ class CodeRunner:
                     row.update(code='code_approval_preview_unrepresentable', path='[withheld]',
                                reason=msg('code_run.approval_preview_unrepresentable'))
             return
-        label = self._format_request_label(method, host, path, shown_query, shown_body)
-        if aliased:
-            label += '\n' + msg('code_run.approval_preview_aliases')
-        offer(binding, msg('owner_roots.exact_unknown_order') + '\n\n' + label)
+        offer(binding, redacted)
         self._asked.append({'method': method, 'host': host, 'path': path})
 
     @staticmethod

@@ -609,7 +609,7 @@ def test_loss_unknown_preview_aliases_protected_fields_but_binds_original_bytes(
         result = runner.run(ARGS_WITH_SET)
         return process.decisions[0]['allow'], code_run.evidence(result)
 
-    body = '{"account":"fixture+private.account","product":"01","quantity":2,"price":123.45000000000001}'
+    body = '{"account":"fixture+private.account","product":"01","quantity":2,"price":123.45000000000003}'
     if protected_field == 'unverified':
         body = body[:-1] + ',"session_token":"opaque-worker-value"}'
     request = dict(POST, query=urlencode({'account': account, 'product': '01'}), bodyText=body)
@@ -627,7 +627,7 @@ def test_loss_unknown_preview_aliases_protected_fields_but_binds_original_bytes(
     label = approval['label']
     assert 'account={{FIXTURE_ACCOUNT}}&product={{FIXTURE_PRODUCT}}' in label
     assert '"account":"{{FIXTURE_ACCOUNT}}","product":"{{FIXTURE_PRODUCT}}","quantity":2' in label
-    assert '"price":123.45000000000001' in label
+    assert '"price":123.45000000000003' in label
     assert account not in label and 'product=01' not in label and '"product":"01"' not in label
     assert case.service._decide_browser_step(job['id'], True, approval['offer_digest'])['approved']
     assert not attempt(dict(request, bodyText=body.replace('"quantity":2', '"quantity": 2')))[0]
@@ -637,3 +637,45 @@ def test_loss_unknown_preview_aliases_protected_fields_but_binds_original_bytes(
     assert attempt(request)[0]
     assert not attempt(request)[0]
     assert sent == [request]
+
+
+@pytest.mark.parametrize(('account', 'body'), [
+    ('123456789', '{"account":123456789.0}'),
+    ('123456789', '{"account":[91234567890]}'),
+    ('123456789', '{"account":1.23456789e8}'),
+    ('123456789', '{"account":1234.56789}'),
+    ('123456789', '{"account":"000123,456,789"}'),
+    ('123456789', 'account=123_456_789'),
+    ('123456789', '{"account":"123-456-789"}'),
+    ('123456789', '{"account":"123.456.789"}'),
+    ('내용: {"quantity"', '{"quantity":2}'),
+], ids=['decimal', 'array', 'exponent', 'decimal-separator', 'leading-zeros', 'form',
+        'hyphen-separators', 'period-separators', 'formatted-label'])
+def test_loss_unknown_refuses_protected_numeric_forms_and_unsafe_labels(case, account, body):
+    from personal_agent import code_run
+    from personal_agent.api_requests import save_slot
+    from personal_agent.browser_jar import MemoryKey
+    from test_condition_check_orders_1194 import ARGS_WITH_SET, POST, Transport
+    from test_condition_checks_972 import HOST, WIRE
+
+    line = open_line(case, 'Account')
+    case.store.api_slot_key = MemoryKey()
+    save_slot(case.store, 'fixture', [HOST], {'ACCOUNT': account}, encrypted=True, money=True,
+              code={'fields': [{'name': 'ACCOUNT', 'use': 'in_code'}]})
+    delegate(case, line, capabilities=['fixture'], day_loss_pct=2)
+    switch(case, True)
+    job = run_of(case, still_row(case))
+    with case.store.db() as db:
+        db.execute("UPDATE jobs SET status='running' WHERE id=?", (job['id'],))
+    sent = []
+    process = Transport(sent, request=dict(POST, bodyText=body))
+    runner = code_run.CodeRunner(case.store, job['id'], approvals=case.service.browser_approvals_for(job),
+                                 popen=lambda *args, **kwargs: process, **WIRE)
+    result = runner.run(ARGS_WITH_SET)
+
+    assert not process.decisions[0]['allow']
+    assert sent == []
+    assert case.service._browser_request(job['id']) is None
+    assert not any(row['kind'] == 'browser_approval_needed' for row in case.store.task_notifications(job['id']))
+    [refusal] = code_run.evidence(result)['refused_effects']
+    assert refusal['code'] == 'code_approval_preview_unrepresentable'
