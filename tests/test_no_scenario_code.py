@@ -64,7 +64,7 @@ SRC = Path(__file__).resolve().parents[1] / 'src' / 'personal_agent'
 #: is scanned once it exists (SEC-ATTN-01 #659); ``orchestrator.py`` is the
 #: ORCH-01 (#710) orchestration step and its worker catalogue; ``owner_model.py`` the
 #: #805 owner-model upkeep; ``skills.py`` the #961 skill-supply glue.
-SCANNED_MODULES = ('agent_runtime.py', 'runtime_shared.py', 'evidence_text.py', 'effect_ledger.py', 'conversation_handoff.py', 'current_context.py', 'browser_session.py',
+SCANNED_MODULES = ('agent_runtime.py', 'runtime_shared.py', 'evidence_text.py', 'effect_ledger.py', 'lookup_privacy.py', 'conversation_handoff.py', 'current_context.py', 'browser_session.py',
                    'browser_worker.py', 'browser_jar.py', 'browser_worker_chromium.py', 'chromium_runtime.py', 'browser_signin.py',
                    'preparations.py', 'preparations_service.py', 'local_tools.py', 'quickstart_service.py', 'settings_continuation.py', 'memory_prompts.py', 'google_connections.py', 'work_executor.py', 'telegram_delivery.py', 'telegram_store.py', 'orchestrator.py', 'owner_model.py',
                    # #1646: methods moved out of quickstart_service.py keep its scan.
@@ -154,7 +154,7 @@ CLASSIFIED = {
     # _CALENDAR_VERBS, "google it" in _RESEARCH_CUES, "google drive" in
     # AgentService.requests_drive_access); calendar create and Drive read are
     # now the DecisionEngine's capability-need judgment, research the loop's.
-    ('agent_runtime.py', 'HANGUL JONGSEONG '): (
+    ('lookup_privacy.py', 'HANGUL JONGSEONG '): (
         'adapter', 'a Unicode character-database name prefix (unicodedata.name) used to build the jamo table; '
                    'a platform format, not owner language'),
     # SettingsOrchestrator.handle_text's id-bearing compatibility forms; the
@@ -196,7 +196,7 @@ CLASSIFIED_TABLES = {
     ('quickstart_service.py', '_SUBSCRIPTION_SECRET'): (
         'enforcement', 'secret names: a /search query that names a secret is not sent in the subscription CLI '
                        'preflight; a match only withholds'),
-    ('agent_runtime.py', 'NOTES_SUMMARY_COMMANDS'): (
+    ('lookup_privacy.py', 'NOTES_SUMMARY_COMMANDS'): (
         'enforcement', 'source backfill: a past Work whose message was the notes-summary command may have spliced '
                        'every note, so it is never marked clean; a match only keeps a Work private'),
     ('telegram_presence.py', 'MASK_MARK'): (
@@ -531,7 +531,7 @@ class NoScenarioCodeTests(unittest.TestCase):
 
     def test_scope_is_the_decision_and_runtime_modules(self):
         names = {path.name for path in scanned_paths()}
-        for required in ('agent_runtime.py', 'runtime_shared.py', 'evidence_text.py', 'effect_ledger.py', 'conversation_handoff.py', 'current_context.py', 'browser_session.py',
+        for required in ('agent_runtime.py', 'runtime_shared.py', 'evidence_text.py', 'effect_ledger.py', 'lookup_privacy.py', 'conversation_handoff.py', 'current_context.py', 'browser_session.py',
                          'browser_worker.py', 'browser_jar.py',
                          'local_tools.py', 'quickstart_service.py', 'decision.py', 'decision_adapters.py',
                          'decision_routes.py', 'orchestrator.py',
