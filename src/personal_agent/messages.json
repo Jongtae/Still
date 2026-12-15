@@ -2976,10 +2976,10 @@
   "zh": "无需你批准即可发送的查询请求：{reads}"
  },
  "settings_orchestrator.api_money": {
-  "ko": "돈이 오가는 연결이라 주문·이체 같은 변경은 매번 직접 승인해야 보내요",
-  "en": "Money moves through this connection, so changes such as orders or transfers are sent only after you approve each one",
-  "ja": "お金が動く接続のため、注文や振替などの変更は毎回あなたの承認後にだけ送ります",
-  "zh": "这是涉及资金的连接，下单、转账等变更每次都需要你亲自批准后才会发送"
+  "ko": "돈이 오가는 연결이에요. 주문·이체는 직접 승인하시거나 이미 맡겨 두신 범위 안에서만 보내요",
+  "en": "Money moves through this connection. Orders and transfers are sent only when you approve them or within what you have already entrusted",
+  "ja": "お金が動く接続です。注文や振替は、あなたが承認したとき、またはすでに任せている範囲内でのみ送ります",
+  "zh": "这是涉及资金的连接。下单和转账仅在你批准时，或在你已委托的范围内发送"
  },
  "settings_orchestrator.api_no_money": {
   "ko": "돈이 오가지 않는 연결이에요",
@@ -14501,10 +14501,10 @@
   "zh": "当前没有生效的条款，因此无可继续。"
  },
  "settings_orchestrator.api_ledger_read": {
-  "ko": "일 맡김 장부 조회: {read} (고정 조건: {params}); 읽는 값: {values}. 이 일을 하는 실행이 이 조회를 보내면 Still이 같은 조회를 직접 한 번 더 보내 서비스의 답에서 값을 읽어요.",
-  "en": "Line ledger read: {read} (fixed parameters: {params}); figures read: {values}. When a run of a line sends this read, Still sends its own copy and takes the figures from the service's answer.",
-  "ja": "任せた仕事の帳簿の照会: {read}（固定条件: {params}）; 読む値: {values}。仕事の実行がこの照会を送ると、Still が同じ照会を自分で一度送り、サービスの答えから値を読みます。",
-  "zh": "委托事项账本查询：{read}（固定参数：{params}）；读取的数值：{values}。事项的运行发送此查询时，Still 会自己再发送一次同样的查询，并从服务的回答中读取数值。"
+  "ko": "일 맡김 장부 조회: {read} (고정 조건: {params}); 읽는 값: {values}. 이 일을 하는 실행이나 이 일을 확인한 대화가 이 주소를 조회하면, Still이 위 고정 조건으로 직접 한 번 조회해 서비스의 답에서 값을 읽어요.",
+  "en": "Line ledger read: {read} (fixed parameters: {params}); figures read: {values}. When a run of the line, or a conversation that opened the line, reads this address, Still sends this read itself with the fixed parameters above and takes the figures from the service's answer.",
+  "ja": "任せた仕事の帳簿の照会: {read}（固定条件: {params}）; 読む値: {values}。この仕事の実行、またはこの仕事を確認した会話がこのアドレスを照会すると、Still が上の固定条件で自分で一度照会し、サービスの答えから値を読みます。",
+  "zh": "委托事项账本查询：{read}（固定参数：{params}）；读取的数值：{values}。当此事项的运行或查看过此事项的对话查询该地址时，Still 会按上述固定参数自己查询一次，并从服务的回答中读取数值。"
  },
  "lines.ledger_none": {
   "ko": "장부: 아직 기록된 잔고 조회가 없어요. 이 일의 실행이 확인된 장부 조회({reads})를 보내면 Still이 서비스의 답에서 직접 기록해요.",
@@ -14693,10 +14693,10 @@
   "zh": "在账本可以衡量上限之前，自动订单和变更会被阻止。请在本对话中要求此事项仅执行已审核的余额查询。如果仍缺少数据，请根据文档核对端点、固定参数和响应字段，再批准修正后的映射。"
  },
  "settings_orchestrator.api_ledger_update": {
-  "ko": "확인하시면 아래 장부 조회 매핑을 저장해요. 연결에 저장된 값을 다시 입력할 필요는 없어요.",
-  "en": "Confirm to save the ledger map shown below. The stored connection values do not need to be re-entered.",
-  "ja": "確認すると、以下の帳簿マップを保存します。接続に保存済みの値を再入力する必要はありません。",
-  "zh": "确认后将保存下方账本映射。无需重新输入已保存的连接值。"
+  "ko": "{name} 연결로 계좌 금액을 읽어 손실 장부에 기록하게 돼요. 이미 저장한 인증 정보를 그대로 써서 다시 입력할 것은 없어요.",
+  "en": "The {name} connection will be used to read account amounts into the loss ledger. It uses the credentials you already saved, so there is nothing to enter again.",
+  "ja": "{name} の接続で口座の金額を読み取り、損失帳簿に記録するようになります。保存済みの認証情報を使うため、再入力は不要です。",
+  "zh": "将通过 {name} 连接读取账户金额并记入亏损账本。会使用已保存的认证信息，无需重新输入。"
  },
  "api_input.ledger_update_fields": {
   "ko": "기존 코드 실행 연결 이름과 기존 매핑과 다른 비어 있지 않은 장부 조회 목록을 보내 주세요.",
@@ -14915,10 +14915,10 @@
   "zh": "因缺少计算亏损所需的账户数值，我暂停了这条请求。批准后将发送这条请求一次。"
  },
  "owner_roots.ledger_sample_preview": {
-  "en": "Values from the observed account response:\n{figures}",
-  "ko": "계좌 응답에서 확인한 값:\n{figures}",
-  "ja": "口座の応答で確認した値：\n{figures}",
-  "zh": "从账户响应中读取的数值：\n{figures}"
+  "ko": "방금 계좌에서 읽은 값:",
+  "en": "Just read from the account:",
+  "ja": "先ほど口座から読み取った値:",
+  "zh": "刚从账户读取的数值："
  },
  "owner_roots.ledger_sample_expired": {
   "en": "This account reading has expired or the connection changed. Review a fresh reading.",
@@ -15231,5 +15231,131 @@
   "en": "Specify what you want to save or review the pending suggestion.",
   "ja": "保存したい内容を指定するか、確認待ちの提案を見直してください。",
   "zh": "请明确想要保存的内容，或查看待审核的建议。"
+ },
+ "settings_orchestrator.api_ledger_figures": {
+  "ko": "읽는 값:",
+  "en": "Figures read:",
+  "ja": "読み取る値:",
+  "zh": "读取的数值："
+ },
+ "settings_orchestrator.api_ledger_hosts": {
+  "ko": "요청을 보내는 곳: {hosts}",
+  "en": "Requests go to: {hosts}",
+  "ja": "リクエストの送信先: {hosts}",
+  "zh": "请求发送到：{hosts}"
+ },
+ "settings_orchestrator.api_ledger_orders": {
+  "ko": "주문 권한은 그대로예요. 다만 이 값으로 손실 한도를 계산할 수 있게 되면, 이미 맡겨 두신 자동주문이 그 한도 안에서 나갈 수 있어요.",
+  "en": "Order authority does not change. Once the loss limits can be computed from these figures, automatic orders you already entrusted can go out within them.",
+  "ja": "注文の権限は変わりません。ただし、この値で損失限度を計算できるようになると、すでに任せている自動注文がその限度内で送られることがあります。",
+  "zh": "下单权限不变。但当可以用这些数值计算亏损限额后，你已委托的自动下单可能会在限额内发出。"
+ },
+ "settings_orchestrator.api_reads_plain": {
+  "ko": "미리 정한 조회·인증 요청 {count}개는 승인 없이 보내요",
+  "en": "{count} reviewed lookup or sign-in requests are sent without approval",
+  "ja": "確認済みの照会・認証リクエスト {count} 件は承認なしで送ります",
+  "zh": "{count} 个已审核的查询或认证请求无需批准即可发送"
+ },
+ "settings_orchestrator.api_order_plain": {
+  "ko": "주문 한 건의 금액은 보낼 내용의 가격과 수량으로 계산해, 정해 두신 금액 한도와 비교해요",
+  "en": "The amount of each order is computed from the price and quantity being sent and compared with your amount limit",
+  "ja": "注文1件の金額は送信内容の価格と数量から計算し、設定した金額上限と比べます",
+  "zh": "每笔订单金额按所发送的价格和数量计算，并与你设定的金额上限比较"
+ },
+ "settings_orchestrator.api_exact_hosts": {
+  "ko": "보내는 곳: {hosts}",
+  "en": "Sent only to: {hosts}",
+  "ja": "送信先: {hosts}",
+  "zh": "仅发送到：{hosts}"
+ },
+ "settings_orchestrator.reads_saved": {
+  "ko": "조회 설정을 연결에 저장했어요.",
+  "en": "The lookup settings were saved to the connection.",
+  "ja": "照会の設定を接続に保存しました。",
+  "zh": "查询设置已保存到连接。"
+ },
+ "settings_orchestrator.reads_saved_not_resumed": {
+  "ko": "조회 설정을 연결에 저장했어요. 하던 작업은 저절로 이어지지 않으니, 계속하려면 이어서 해 달라고 말해 주세요.",
+  "en": "The lookup settings were saved to the connection. The earlier task does not continue on its own; ask me to go on when you want it to.",
+  "ja": "照会の設定を接続に保存しました。元の作業は自動では続かないので、続ける場合はそう伝えてください。",
+  "zh": "查询设置已保存到连接。之前的任务不会自动继续；如需继续，请告诉我。"
+ },
+ "line_ledger.figure_total_value": {
+  "ko": "· 총평가액",
+  "en": "· Total value",
+  "ja": "· 総評価額",
+  "zh": "· 总资产"
+ },
+ "line_ledger.figure_cash": {
+  "ko": "· 예수금",
+  "en": "· Cash",
+  "ja": "· 預り金",
+  "zh": "· 现金余额"
+ },
+ "line_ledger.figure_realised_pnl": {
+  "ko": "· 실현손익",
+  "en": "· Realised profit/loss",
+  "ja": "· 実現損益",
+  "zh": "· 已实现盈亏"
+ },
+ "line_ledger.figure_open_pnl": {
+  "ko": "· 평가손익",
+  "en": "· Open profit/loss",
+  "ja": "· 評価損益",
+  "zh": "· 浮动盈亏"
+ },
+ "line_ledger.figure_executions": {
+  "ko": "· 체결 건수",
+  "en": "· Number of executions",
+  "ja": "· 約定件数",
+  "zh": "· 成交笔数"
+ },
+ "line_ledger.figure_net_external_flow": {
+  "ko": "· 누적 순입출금",
+  "en": "· Net deposits and withdrawals",
+  "ja": "· 累計の純入出金",
+  "zh": "· 累计净出入金"
+ },
+ "settings_orchestrator.api_lookup_update": {
+  "ko": "{name} 연결로 Still이 계좌 잔액을 직접 조회할 수 있게 돼요. 조회한 금액을 손실 장부에 쓰려면 따로 한 번 더 확인을 받아요. 이미 저장한 인증 정보를 그대로 써서 다시 입력할 것은 없어요.",
+  "en": "Still will be able to look up the account balance itself through the {name} connection. Using those amounts in the loss ledger takes a separate confirmation. It uses the credentials you already saved, so there is nothing to enter again.",
+  "ja": "{name} の接続で、Still が口座残高を直接照会できるようになります。その金額を損失帳簿に使うには、別途もう一度確認をいただきます。保存済みの認証情報を使うため、再入力は不要です。",
+  "zh": "Still 将可以通过 {name} 连接直接查询账户余额。若要将这些金额用于亏损账本，会另外请你确认一次。会使用已保存的认证信息，无需重新输入。"
+ },
+ "line_ledger.figure_value_total_value": {
+  "ko": "· 총평가액: {value}",
+  "en": "· Total value: {value}",
+  "ja": "· 総評価額: {value}",
+  "zh": "· 总资产：{value}"
+ },
+ "line_ledger.figure_value_cash": {
+  "ko": "· 예수금: {value}",
+  "en": "· Cash: {value}",
+  "ja": "· 預り金: {value}",
+  "zh": "· 现金余额：{value}"
+ },
+ "line_ledger.figure_value_realised_pnl": {
+  "ko": "· 실현손익: {value}",
+  "en": "· Realised profit/loss: {value}",
+  "ja": "· 実現損益: {value}",
+  "zh": "· 已实现盈亏：{value}"
+ },
+ "line_ledger.figure_value_open_pnl": {
+  "ko": "· 평가손익: {value}",
+  "en": "· Open profit/loss: {value}",
+  "ja": "· 評価損益: {value}",
+  "zh": "· 浮动盈亏：{value}"
+ },
+ "line_ledger.figure_value_executions": {
+  "ko": "· 체결 건수: {value}",
+  "en": "· Number of executions: {value}",
+  "ja": "· 約定件数: {value}",
+  "zh": "· 成交笔数：{value}"
+ },
+ "line_ledger.figure_value_net_external_flow": {
+  "ko": "· 누적 순입출금: {value}",
+  "en": "· Net deposits and withdrawals: {value}",
+  "ja": "· 累計の純入出金: {value}",
+  "zh": "· 累计净出入金：{value}"
  }
 }

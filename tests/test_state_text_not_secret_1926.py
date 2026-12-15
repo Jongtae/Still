@@ -68,7 +68,7 @@ def test_a_state_that_names_the_endpoint_does_not_stop_the_balance_setup(case, s
     assert sample['endpoint'] == {'host': ENDPOINT, 'path': PATH, 'params': {}}
     settings = case.service.settings_orchestrator
     [pending] = settings.pending_for_work(job['id'])
-    assert ENDPOINT + PATH in pending['effect']
+    assert ENDPOINT + PATH in pending['exact_values']
     result = case.service.work_settings_draft(job['id'], {'action': 'confirm',
                                                           'digest': settings.drafts_digest([pending])})
     assert result['state'] == 'applied', result
