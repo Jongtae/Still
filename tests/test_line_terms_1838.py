@@ -90,6 +90,15 @@ class ConfirmationTests(_TermsCase):
         self.assertEqual(refused.exception.code, 'terms_version_conflict')
         self.assertEqual(self.status(line)['pending']['version'], 4)
 
+    def test_omitted_terms_version_can_amend_a_read_draft(self):
+        brief, work = self.open_line()
+        line = brief['line_id']
+        self.draft(line)
+        handle = self.service.line_handler(self.store.job(work))
+        handle({'action': 'read', 'line': line})
+        amended = handle({'action': 'draft_terms', 'line': line, **{**TERMS, 'summary': 'Synthetic amendment'}})
+        self.assertEqual(amended['terms']['version'], 2)
+
     def test_an_explicit_owner_cadence_can_complete_a_first_draft(self):
         brief, _work = self.open_line()
         line = brief['line_id']

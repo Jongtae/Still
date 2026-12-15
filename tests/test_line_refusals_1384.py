@@ -14,7 +14,7 @@ from test_line_outcome_learning_1284 import HOUR, _Case
 
 class StatedUpFrontTests(_LineCase):
     def test_the_description_states_what_each_action_needs(self):
-        for text in ('decide with claim, expectation and settle_after', 'Revise expects expected_version', 'undo expects version'):
+        for text in ('decide with claim, expectation and settle_after', 'Revise and undo can use the version last read'):
             self.assertIn(text, ENTRUSTED_LINE_DESCRIPTION)
         for name, limit in (('task', el.TASK_CHARS), ('report_promise', el.PROMISE_CHARS),
                             ('open_matters', el.OPEN_CHARS)):
@@ -87,11 +87,14 @@ class RefusalTests(_LineCase):
                             ('value', {'field': 'rule_scope', 'value': 'today'}),
                             ('value', {'field': 'action', 'value': 'read'}))
 
-    def test_a_today_rule_with_other_changes_names_them(self):
-        refused = self.call_line(action='revise', expected_version='1', rule_scope='today', rule='오늘은 쉬기',
-                                 open_matters='메모')
-        self.assert_refused(refused, 'line_invalid_rule_scope',
-                            ('length', {'field': 'open_matters', 'length': 2}))
+    def test_mixed_today_and_standing_revision_rolls_back_if_standing_changes_are_invalid(self):
+        result = self.call_line(action='revise', expected_version='1', rule_scope='today', rule='Temporary rule',
+                                open_matters='x' * (el.OPEN_CHARS + 1))
+        self.assert_refused(result, 'line_invalid_open')
+        day = self.service.preparations.budget_day(self.service.preparations.clock())
+        self.assertEqual(self.service.lines.day_rules(self.line_id, day), [])
+
+    def test_a_today_revision_without_rules_is_still_refused(self):
         refused = self.call_line(action='revise', expected_version='1', rule_scope='today')
         self.assert_refused(refused, 'line_invalid_rule_scope', ('missing', {'field': 'rule'}))
 

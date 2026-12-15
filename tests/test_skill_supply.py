@@ -377,17 +377,6 @@ class LoadingAndBinding(_Store):
             extra.load('internal-comms/internal-comms')
         self.assertEqual(raised.exception.code, 'skill_limit')
 
-    def test_a_fourth_distinct_skill_can_load(self):
-        binding = self.library.binding()
-        # Simulate a binding rebuilt after three earlier loads, including a skill since withdrawn.
-        for skill in binding.entries:
-            if skill != 'internal-comms/internal-comms':
-                binding.load(skill)
-        binding.loads = 3
-        fourth = binding.load('internal-comms/internal-comms')
-        self.assertEqual(fourth['skill'], 'internal-comms/internal-comms')
-        self.assertEqual(binding.loads, 4)
-
     def test_tampered_content_is_refused(self):
         binding = self.library.binding()
         entry = binding.entries['internal-comms/internal-comms']

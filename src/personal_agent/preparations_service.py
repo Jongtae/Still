@@ -4184,7 +4184,7 @@ class PreparationsService:
         brief=service.lines.open(job['id'],task=service._redact_known_secrets(args.get('task') or ''),
                                  title=service._redact_known_secrets(el.normalize_title(args.get('title'))),
                                  report_promise=service._redact_known_secrets(args.get('report_promise') or ''),
-                                 rules=[service._redact_known_secrets(rule) for rule in rules],
+                                 rules=[chunk for rule in rules for chunk in el.rule_chunks(service._redact_known_secrets(rule))],
                                  open_matters=service._redact_known_secrets(args.get('open_matters') or ''),
                                  account_every_days=el.ACCOUNT_DAYS if days is None else days,
                                  rehearsal=bool(self.rehearsal_arg(args)))
@@ -4210,26 +4210,23 @@ class PreparationsService:
             changes['title']=service._redact_known_secrets(el.normalize_title(args['title']))
         days=el.whole_days(args.get('account_every_days'))
         rehearsal=self.rehearsal_arg(args)
-        # #1249: ``rules`` on revise replaces the whole standing rule set in one change, judged once.
-        replace=None
+        scope=args.get('rule_scope') or 'standing'
+        if scope not in ('today','standing'):raise el.LineRefusal('line_invalid_rule_scope',fields=('rule_scope',))
+        # #1249: on standing revise, ``rules`` is the complete replacement. On today revise it is today's additions.
+        listed=None
         if args.get('rules') is not None:
-            if rule or args.get('drop_rule') not in (None,''):
+            if rule or scope=='standing' and args.get('drop_rule') not in (None,''):
                 raise el.LineRefusal('line_invalid_rules',fields=tuple(
                     key for key in ('rules','rule','drop_rule') if args.get(key) not in (None,'')))
-            replace=[' '.join(service._redact_known_secrets(text).split()) for text in el.split_rules(args['rules'])]
-        scope=args.get('rule_scope') or 'standing'
-        # #1367: today takes one ``rule`` or several as ``rules``, each kept until owner-local midnight and judged once.
-        today_rules=[rule] if rule else []
-        if scope=='today' and replace is not None:
-            today_rules,replace=[text for text in replace if text],None
-        if scope not in ('today','standing'):raise el.LineRefusal('line_invalid_rule_scope',fields=('rule_scope',))
-        if scope=='today':
-            extra=[*(['drop_rule'] if args.get('drop_rule') not in (None,'') else []),*changes,
-                   *(['account_every_days'] if args.get('account_every_days') not in (None,'') else []),
-                   *(['rehearsal'] if rehearsal is not None else [])]
-            if extra or not today_rules:
-                raise el.LineRefusal('line_invalid_rule_scope',
-                                     fields=('rule_scope',*([] if today_rules else ['rule']),*extra))
+            listed=[chunk for text in el.split_rules(args['rules'])
+                    for chunk in el.rule_chunks(' '.join(service._redact_known_secrets(text).split()))]
+        today_rules=(listed if listed is not None else el.rule_chunks(rule)) if scope=='today' else []
+        append_rules=el.rule_chunks(rule) if scope=='standing' else []
+        replace=listed if scope=='standing' else None
+        if scope=='today' and not today_rules:
+            raise el.LineRefusal('line_invalid_rule_scope',fields=('rule_scope','rule'))
+        if scope=='today' and args.get('account_every_days') not in (None,'') and days is None:
+            raise el.LineRefusal('line_invalid_account',fields=('account_every_days',))
         current=service.lines.current(line_id) if isinstance(line_id,str) and line_id else None
         if current is None:raise el.LineRefusal('line_not_found')
         if current['state']!=el.STATE_ACTIVE:raise el.LineRefusal('line_stopped')
@@ -4237,9 +4234,10 @@ class PreparationsService:
             raise el.LineRefusal('line_invalid_rules',fields=('drop_rule',))
         if replace is not None and replace==[item['text'] for item in current['rules']]:replace=None
         if rehearsal is not None and rehearsal==current.get('rehearsal',False):rehearsal=None
-        if not (today_rules or drop or changes or days is not None or replace is not None or rehearsal is not None):
+        standing_change=bool(append_rules or drop or changes or days is not None or replace is not None or rehearsal is not None)
+        if not (today_rules or standing_change):
             raise el.LineRefusal('line_nothing_to_change')
-        ruled=bool(today_rules or drop or replace is not None or set(changes)-{'open_matters'} or days is not None
+        ruled=bool(today_rules or append_rules or drop or replace is not None or set(changes)-{'open_matters'} or days is not None
                    or rehearsal is not None)
         # #1274 (owner decision 2026-11-28): only the owner takes a line out of rehearsal, in a Work the owner's
         # own message started and asking for exactly that; the AI or a run may only propose it.
@@ -4259,9 +4257,8 @@ class PreparationsService:
         # that is all that is asked: the owner's AI may choose the concrete values.
         marked=(authority=='steer' or (authority=='owner' and money)) and bool(service.store.outside_content_sources(job['id']))
         if marked or going_live:
-            change=el.change_text(current,rule=rule,drop=drop,changes=changes,days=days,today=scope=='today',
-                                  replace=replace,rehearsal=rehearsal,
-                                  today_rules=today_rules if scope=='today' and not rule else None)
+            change=el.change_text(current,append_rules=append_rules,drop=drop,changes=changes,days=days,
+                                  replace=replace,rehearsal=rehearsal,today_rules=today_rules)
             judged=service.decision_judge.explicit_line_change_request(
                 service.owner_request_words(job),change,self.line_owner_rules(current),service.preparation_conversation(job),work_id=job['id'],
                 directed=money and not going_live)
@@ -4271,24 +4268,11 @@ class PreparationsService:
         day=service.preparations.budget_day(now)
         # Keep the owner turn the rule came from, whether typed or steered.
         source=service.owner_steer_words(job)[-1][0] if authority=='steer' else job['id']
-        rule_entry={'text':rule,'from':source,'at':now}
-        if scope=='today':
-            # A today-only rule changes what the line may do now, exactly as a standing rule does: a check's
-            # planned calls made under the earlier rules are withdrawn with it, so no order planned before the
-            # owner's new limit or condition is sent after it (one transaction, as for a standing change).
-            added={}
-            def withdraw(db):
-                checks.clear_line_plans(service.store,db,line_id)
-                # The mark as of this write, whose result lists every day rule up to it.
-                added['mark']=service.lines.day_rule_mark(line_id,db=db)
-            brief,today_rules=service.lines.add_day_rule(line_id,job['id'],expected,day,
-                                                         [{'text':text,'from':source,'at':now} for text in today_rules],
-                                                         on_added=withdraw)
-            if 'mark' in added and authority!='owner' and (self.line_version_read(job['id']) or (None,))[0]==line_id:
-                # As for a standing change: the run's own write is not a change made during it (``line_note``).
-                self._record_line_read(job['id'],brief,day_rule=added['mark'])
-            return {**el.public_brief(brief,day=day),'today_rules':today_rules,'day':day,'restated':False,'money_rules':money,
-                    'next_step':msg('lines.today_rule_saved',date=day)}
+        added={}
+        def withdraw(db):
+            checks.clear_line_plans(service.store,db,line_id)
+            added['mark']=service.lines.day_rule_mark(line_id,db=db)
+
         def update(brief):
             if replace is not None:
                 kept={item['text']:item for item in brief['rules']}
@@ -4296,7 +4280,7 @@ class PreparationsService:
                 rules=[kept.get(text) or {'text':text,'from':source,'at':now} for text in replace]
             else:
                 rules=[item for number,item in enumerate(brief['rules'],1) if number!=drop]
-            if rule:rules.append(rule_entry)
+            rules.extend({'text':text,'from':source,'at':now} for text in append_rules)
             updated={**brief,**changes,'rules':rules,
                      **({'account_every_days':days} if days is not None else {}),
                      **({'rehearsal':rehearsal} if rehearsal is not None else {})}
@@ -4313,8 +4297,16 @@ class PreparationsService:
             db.execute('BEGIN IMMEDIATE')
             service.store.require_read_checkpoint_writer(db)
             run_day=self.line_run_day(job,now,db) if 'open_matters' in changes and authority!='owner' else None
-            before,after=service.lines.write(line_id,job['id'],expected,'rule' if rule else 'revised',update,db=db)
-            if authority!='self' and after['version']!=before['version']:
+            # The day's additions come first. Both changes roll back if either fails validation or the version fence.
+            if today_rules:
+                brief,today_rules=service.lines.add_day_rule(
+                    line_id,job['id'],expected,day,[{'text':text,'from':source,'at':now} for text in today_rules],
+                    on_added=withdraw,db=db)
+            if standing_change:
+                before,after=service.lines.write(line_id,job['id'],expected,'rule' if append_rules else 'revised',update,db=db)
+            else:
+                before=after=brief
+            if not added and authority!='self' and after['version']!=before['version']:
                 checks.clear_line_plans(service.store,db,line_id)
             if own_row and after['version']!=before['version']:
                 event={'target':'lines.open_matters','line_id':line_id,'version':after['version'],
@@ -4326,10 +4318,9 @@ class PreparationsService:
                            (job['id'],'line_self_change','succeeded',json.dumps(event),now))
         if days is not None and days!=before['account_every_days']:self.retime_line_account(before,after)
         changed=after['version']!=before['version']
-        if authority!='owner' and changed and (self.line_version_read(job['id']) or (None,))[0]==line_id:
-            # The run's own write is not a change made during the run for its next step (``line_note``).
-            # Its result shows no day rules, so the day-rule mark stays the one the run had seen (Codex P1 on #1823).
-            seen=(self._line_read(job['id']) or {}).get('day_rule')
+        if authority!='owner' and (changed or added) and (self.line_version_read(job['id']) or (None,))[0]==line_id:
+            # A standing-only result shows no day rules, so keep the previous day-rule mark.
+            seen=added.get('mark') if added else (self._line_read(job['id']) or {}).get('day_rule')
             self._record_line_read(job['id'],after,day_rule=seen if isinstance(seen,int) else None)
         # #1227: any change to the rules is told (a dropped rule too), once per owner Work.
         restated=changed and [item['text'] for item in before['rules']]!=[item['text'] for item in after['rules']]
@@ -4337,6 +4328,10 @@ class PreparationsService:
         LOG.info('line revised id=%s version=%s work=%s rule=%s by=%s',line_id,after['version'],job['id'],restated,authority)
         result={**el.public_brief(after,day=day),'restated':restated,'money_rules':money,
                 'next_step':self.told(msg('lines.revised_next' if restated else 'lines.revised_quiet_next'),untold)}
+        if scope=='today':
+            next_step=msg('lines.today_rule_saved',date=day)
+            if standing_change:next_step+=' '+result['next_step']
+            result.update(today_rules=today_rules,day=day,next_step=next_step)
         if authority=='self' and changed:
             # #1228: the worker receives the receipt and undo version even when the report is withheld.
             result.update(open_matters_before=before['open_matters'], outside_content=event['outside_content'],
