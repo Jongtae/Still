@@ -270,7 +270,7 @@ class CodeValues(BaseModel):
             raise ValueError('fields의 name이 서로 달라야 합니다.')
         for index, item in enumerate(self.reads):
             host = item.split(' ', 1)[1].split('/', 1)[0]
-            if host not in hosts:
+            if not api_requests.covers(hosts, host):
                 raise ValueError(f'reads[{index}]: 호스트 {host}가 이 묶음의 hosts에 없습니다.')
         self.reads = sorted(set(self.reads))
         # #1843: a fixed parameter's ``{{ENV}}`` names an ``in_code`` value, the only kind a run's query carries
@@ -278,7 +278,7 @@ class CodeValues(BaseModel):
         named, envs = set(), {f'{{{{{api_requests.env_name(getattr(self, "name", "") or "", item.name)}}}}}'
                               for item in self.fields if item.use == 'in_code'}
         for index, read in enumerate(self.ledger_reads):
-            if read.host not in hosts:
+            if not api_requests.covers(hosts, read.host):
                 raise ValueError(f'ledger_reads[{index}]: 호스트 {read.host}가 이 묶음의 hosts에 없습니다.')
             if named & set(read.values):
                 raise ValueError(f'ledger_reads[{index}]: 같은 값을 두 조회에서 읽을 수 없습니다.')
@@ -289,7 +289,7 @@ class CodeValues(BaseModel):
         if self.balance_lookup:
             lookup = self.balance_lookup
             name = getattr(self, 'name', None)
-            if (lookup.host not in hosts or any(value.field not in names for value in lookup.headers.values())
+            if (not api_requests.covers(hosts, lookup.host) or any(value.field not in names for value in lookup.headers.values())
                     or name and any('{{' in value and value not in envs for value in lookup.params.values())):
                 raise ValueError('The balance lookup must use this connection’s host and credential fields.')
             if lookup.exchange and (lookup.exchange.read not in self.reads
