@@ -293,6 +293,20 @@ class ConfirmationTests(_TermsCase):
             terms_service.mark_delivered(self.store.job(work), None, time.time(), db)
         self.assertEqual(self.store.notification_of(work, kind)['state'], 'queued')
 
+    def test_terms_of_a_reply_whose_delivery_never_settled_are_offered_by_their_notice(self):
+        brief, _work = self.open_line()
+        line = brief['line_id']
+        self.draft(line)
+        work = self.drafted_in(line, 1)
+        # The process stopped after sending, before the settlement committed: recovery makes it unknown.
+        with self.store.db() as db:
+            db.execute("UPDATE jobs SET delivery='unknown' WHERE id=?", (work,))
+        self.service.settle_unknown_deliveries(now=time.time())
+        kind = f'{el.NOTICE_TERMS}{line}:1'
+        self.assertEqual(self.store.notification_of(work, kind)['state'], 'queued')
+        with self.store.db() as db:
+            self.assertEqual(self.service.preparations_service.terms_service.reply_offers(work, db), [])
+
     def test_a_reaction_on_another_reply_confirms_nothing(self):
         brief, _work = self.open_line()
         line = brief['line_id']

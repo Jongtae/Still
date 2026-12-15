@@ -432,6 +432,16 @@ def settle_unknown_deliveries(service, now=None):
                         reoffered += 1
                 elif row['kind'] != DELIVERY_UNKNOWN_KIND:
                     tell.add(row['job_id'])
+            # #1913: a reply whose settlement never committed may not have carried its terms; they
+            # are offered by their confirmation notice, in this transaction, so they stay confirmable.
+            from .line_terms_service import OFFER_PUBLISHED, REPLY_OFFER_EVENT
+            terms = service.preparations_service.terms_service
+            for (job_id,) in db.execute(
+                    "SELECT DISTINCT e.job_id FROM tool_events e JOIN jobs j ON j.id=e.job_id "
+                    "WHERE j.delivery='unknown' AND e.tool=? AND e.status IN ('queued',?)",
+                    (REPLY_OFFER_EVENT, OFFER_PUBLISHED)).fetchall():
+                terms.mark_delivered(dict(db.execute('SELECT * FROM jobs WHERE id=?', (job_id,)).fetchone()),
+                                     None, now, db)
             tell.update(job_id for (job_id,) in db.execute(
                 "SELECT id FROM jobs WHERE delivery='unknown' AND created>=?", (since,)))
             tell -= {job_id for (job_id,) in db.execute(
