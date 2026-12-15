@@ -4,19 +4,17 @@ These model-free tests use temporary stores, scripted judgments and an injected
 Telegram transport.
 """
 import json
-import re
 import tempfile
 import time
 import unittest
+from unittest import mock
 
 from personal_agent import owner_model as om
 from personal_agent.agent_runtime import MEMORY_OWNER, Capabilities
 from personal_agent.api_requests import NAME
 from personal_agent.decision import OUTCOME_DECIDED, FixtureDecisionEngine, StructuredDecision, fixture_confidence
-from personal_agent.messages import msg
 from personal_agent.owner_forget import MIGRATE, UNDO_SECONDS, ForgetError, OwnerForget
 from personal_agent.procedures import NOTES_SLOT, ProcedureLibrary
-from personal_agent.quickstart_service import WORKING_NOTES_KIND
 from personal_agent.quickstart_store import QuickStore
 
 from test_memory_candidate_confirm import CHAT, GENERATION, TelegramHarness
@@ -63,7 +61,7 @@ class Document(unittest.TestCase):
         lessons = om.WorkingLessons(self.store)
         saved = lessons.apply([add_lesson('Keep source links'),
                                add_lesson('Explain uncertainty and distinguish observations from assumptions')],
-                              'Evidence style', None, origin=om.ORIGIN_SELF_REVIEW)
+                              None, origin=om.ORIGIN_SELF_REVIEW)
         profile = service.owner_profile_snapshot(recall=False)
         facts = service.owner_profile_snapshot(notes=False)
         block = lessons.block()
@@ -109,7 +107,7 @@ class Document(unittest.TestCase):
         self.assertNotIn('a\\n- b', json.dumps(tombstones))
         self.assertEqual({row['receipt_id'] for row in tombstones}, {again['receipt']})
 
-    def test_the_notice_is_queued_with_the_operation_for_a_conversation_work_only(self):
+    def test_lesson_operations_queue_no_notice_on_any_surface(self):
         work = self.store.enqueue('그거 찾아줘', 'wn-tg', channel='telegram:g9', chat_id=4040)
         waiting = self.store.enqueue('저거 찾아줘', 'wn-tg-waiting', channel='telegram:g9', chat_id=4040)
         web = self.store.enqueue('그거 찾아줘', 'wn-web')
@@ -117,19 +115,17 @@ class Document(unittest.TestCase):
             db.execute("UPDATE jobs SET delivery='sent' WHERE id=?", (work,))
             db.execute("UPDATE jobs SET delivery='pending' WHERE id=?", (waiting,))
         lessons = om.WorkingLessons(self.store, self.clock)
-        saved = lessons.apply([add_lesson('a')], 'a saved', work, origin=om.ORIGIN_SELF_REVIEW)
-        second = lessons.apply([add_lesson('b')], 'b saved', waiting, origin=om.ORIGIN_SELF_REVIEW)
-        lessons.apply([add_lesson('c')], 'c saved', web, origin=om.ORIGIN_SELF_REVIEW)
-        self.assertEqual(lessons.apply([], '', work, origin=om.ORIGIN_SELF_REVIEW)['applied'], [])
+        for job, text in ((work, 'a'), (waiting, 'b'), (web, 'c')):
+            self.assertTrue(lessons.apply([add_lesson(text)], job, origin=om.ORIGIN_SELF_REVIEW)['applied'])
+        target = lessons.current()[0]
+        update = dict(add_lesson('a revised'), op='update', id=target['id'])
+        self.assertTrue(lessons.apply([update], work, origin=om.ORIGIN_SELF_REVIEW)['applied'])
+        remove = {'op': 'remove', 'id': target['id'], 'text': '', 'why': '', 'reason': 'no longer holds'}
+        self.assertTrue(lessons.apply([remove], work, origin=om.ORIGIN_DREAM)['applied'])
+        self.assertEqual(lessons.apply([], work, origin=om.ORIGIN_SELF_REVIEW)['applied'], [])
+        self.assertEqual([lesson['text'] for lesson in lessons.current()], ['b', 'c'])
         with self.store.db() as db:
-            rows = [dict(row) for row in db.execute('SELECT job_id,chat_id,generation,kind,fingerprint,state '
-                                                    'FROM telegram_notifications ORDER BY created,rowid')]
-        self.assertEqual(rows, [{'job_id': work, 'chat_id': 4040, 'generation': 'g9', 'kind': om.NOTICE_KIND,
-                                 'fingerprint': json.dumps({'change': 'a saved', 'items': saved['applied']}),
-                                 'state': 'queued'},
-                                {'job_id': waiting, 'chat_id': 4040, 'generation': 'g9', 'kind': om.NOTICE_KIND,
-                                 'fingerprint': json.dumps({'change': 'b saved', 'items': second['applied']}),
-                                 'state': self.store.NOTICE_HELD}])
+            self.assertEqual(db.execute('SELECT * FROM telegram_notifications').fetchall(), [])
 
     def test_a_later_revision_wins_over_an_undo(self):
         self.save('a')
@@ -265,20 +261,24 @@ class Told(TelegramHarness):
         self.assertTrue(self.service.run_owner_model_upkeep())
         return job
 
-    def notices(self, job):
-        return [row['state'] for row in self.notification(job, WORKING_NOTES_KIND)]
+    def seed_old_notice(self, job, kind='working_notes_saved', state='queued'):
+        [lesson] = om.WorkingLessons(self.store).current()
+        payload = {'change': '요약 길이', 'items': [{'op': 'add', 'memory_id': lesson['memory_id']}]}
+        if kind == 'working_lessons_restored':
+            payload = {'count': 1, 'memory_ids': [lesson['memory_id']]}
+        row = self.store.queue_notification(job, CHAT, GENERATION, kind, json.dumps(payload))
+        if state != 'queued':
+            self.store.update_notification(row['id'], state)
+        return row['id']
 
-    def test_one_notice_per_change_in_the_owners_language_and_none_for_no_change(self):
+    def test_a_saved_lesson_and_its_duplicate_queue_no_notice(self):
         change = '"그거"가 직전 메시지의 대상을 가리킨다고 적었어요'
         job = self.reviewed(review([add_lesson('"그거"는 직전 메시지에서 말한 것')], change))
-        self.assertTrue(self.service.deliver_notification())
-        sent = self.sends()[-1]
-        self.assertEqual(sent['text'], msg('working_notes.saved', change=change))
-        self.assertTrue(sent['text'].startswith('일하는 방식 메모를 고쳤어요: "그거"가'))
-        self.assertIsNone(sent.get('reply_markup'), 'no buttons: the owner answers in words (#996)')
-        self.assertEqual(self.notices(job), ['sent'])
         again = self.reviewed(review([add_lesson('"그거"는  직전 메시지에서 말한 것')], '같은 내용'))
-        self.assertEqual(self.notices(again), [], 'a duplicate lesson queues no notice')
+        for work in (job, again):
+            self.assertEqual(self.store.task_notifications(work), [])
+        self.assertFalse(self.service.deliver_notification())
+        self.assertEqual(self.sends(), [])
         self.assertEqual(len(om.WorkingLessons(self.store).current()), 1)
         self.assertEqual(self.store.memories(MEMORY_OWNER, key_prefix='profile.'), [], 'no profile fact row either')
 
@@ -291,7 +291,7 @@ class Told(TelegramHarness):
             with self.subTest(blocker_chars=len(blocker)):
                 job = self.reviewed(review([add_lesson('Put links last')], 'Link placement', blocker))
                 self.assertEqual(lessons.current(), before)
-                self.assertEqual(self.notices(job), [])
+                self.assertEqual(self.store.task_notifications(job), [])
                 with self.store.db() as db:
                     self.assertEqual(db.execute('SELECT COUNT(*) FROM memories WHERE memory_key LIKE ?',
                                                 (om.LESSONS_PREFIX + '%',)).fetchone()[0], 1)
@@ -299,21 +299,16 @@ class Told(TelegramHarness):
         job = self.reviewed(review([add_lesson('Put links last')], 'Link placement'))
         self.assertEqual(lessons.current()[:1], before)
         self.assertEqual([item['text'] for item in lessons.current()], ['Keep summaries short', 'Put links last'])
-        self.assertEqual(self.notices(job), ['queued'])
+        self.assertEqual(self.store.task_notifications(job), [])
 
-    def test_an_english_owner_is_told_in_english(self):
-        # #235: the two-line notice was sent in Korean to every en/ja/zh owner.
+    def test_an_english_lesson_is_carried_in_the_owners_words_without_a_notice(self):
         self.store.put('telegram', {**self.store.config('telegram', {}), 'owner_language': 'en'})
-        change = 'I now keep summaries to three lines'
-        self.reviewed(review([add_lesson('Summaries stay at three lines')], change))
-        self.assertTrue(self.service.deliver_notification())
-        sent = self.sends()[-1]['text']
-        self.assertEqual(sent, msg('working_notes.saved', 'en', change=change))
-        self.assertIsNone(re.search('[가-힣]', sent), sent)
+        job = self.reviewed(review([add_lesson('Summaries stay at three lines')], 'Keep summaries to three lines'))
+        self.assertEqual(self.store.task_notifications(job), [])
+        self.assertIn('Summaries stay at three lines *', self.service.owner_profile_snapshot())
 
-    def test_a_lesson_forgotten_before_the_send_is_not_told_and_other_lessons_stay(self):
+    def test_a_forgotten_new_lesson_leaves_the_brief_and_other_lessons_stay(self):
         self.reviewed(review([add_lesson('요약은 세 줄로')], '요약 길이'))
-        self.assertTrue(self.service.deliver_notification())
         second = self.reviewed(review([add_lesson('링크는 맨 끝에')], '링크 위치'))
         current = om.WorkingLessons(self.store).current()[-1]
         self.assertIn('- 링크는 맨 끝에', self.service.owner_profile_snapshot())
@@ -323,8 +318,8 @@ class Told(TelegramHarness):
         self.assertEqual(result['kind'], 'memory')
         with self.store.db() as db:
             db.execute("UPDATE jobs SET status='succeeded' WHERE id=?", (undo,))
-        self.assertTrue(self.service.deliver_notification())
-        self.assertEqual(self.notices(second), ['cancelled'], 'a lesson no longer in use is not told')
+        self.assertFalse(self.service.deliver_notification())
+        self.assertEqual(self.store.task_notifications(second), [])
         snapshot = self.service.owner_profile_snapshot()
         self.assertIn('요약은 세 줄로', snapshot)
         self.assertNotIn('링크는 맨 끝에', snapshot)
@@ -336,73 +331,52 @@ class Told(TelegramHarness):
         self.assertEqual(detail['dropped'], [{'note': 'lesson', 'op': 'add', 'reason': om.FORGOTTEN_VALUE}])
         self.assertEqual(len(om.WorkingLessons(self.store).current()), 1)
 
-    def test_a_notice_lost_in_sending_is_told_again_once(self):
+    def test_queued_notices_from_before_the_upgrade_are_cancelled_without_sending(self):
         job = self.reviewed(review([add_lesson('요약은 세 줄로')], '요약 길이'))
-        [row] = self.notification(job, WORKING_NOTES_KIND)
-        # A crash while the notice was being sent leaves 'sending'; recover() marks it 'unknown' (#581).
-        self.store.update_notification(row['id'], 'sending')
-        self.store.recover()
-        self.assertEqual(self.notices(job), ['unknown'])
-        self.service._lesson_release_sweep = 0
-        self.service.release_lesson_notices()
-        self.assertTrue(self.service.deliver_notification())
-        self.assertEqual(self.sends()[-1]['text'], msg('working_notes.saved', change='요약 길이'))
-        [again] = self.notification(job, WORKING_NOTES_KIND)
-        self.assertEqual((again['state'], json.loads(again['fingerprint'])['retells']), ('sent', 1))
-        # Review P1: told again at most once, like a saved-memory notice.
-        self.store.update_notification(again['id'], 'unknown')
-        self.service._lesson_release_sweep = 0
-        self.service.release_lesson_notices()
-        self.assertEqual(self.notices(job), ['unknown'])
-
-    def test_a_notice_saved_before_the_reply_was_sent_follows_the_reply(self):
-        """#233 (Codex review): "I updated my notes" never overtakes the answer it is about."""
-        from personal_agent.conversation_handoff import TelegramNotSent
-        change = '요약 길이를 적었어요'
-        job = self.reviewed(review([add_lesson('요약은 세 줄로')], change), delivery='pending')
-        self.assertEqual(self.notices(job), [self.store.NOTICE_HELD], 'held while the reply is awaited')
-        outage, original = [True], self.service.telegram_transport
-
-        def unreachable(url, body=None, headers=None, timeout=60):
-            if url.endswith('/sendMessage') and outage[0]:
-                self.calls.append(('sendMessage-not-sent', body))
-                raise TelegramNotSent('connect failed after the client retries')
-            return original(url, body, headers, timeout=timeout)
-        self.service.telegram_transport = unreachable
-        self.service.deliver_one()
-        self.assertEqual(self.store.job(job)['delivery'], 'pending', 'the reply waits out its backoff')
-        self.assertFalse(self.service.deliver_notification(), 'the work loop sends no notice ahead of it')
-        self.service._lesson_release_sweep = 0
-        self.service.release_lesson_notices()
-        self.assertEqual(self.notices(job), [self.store.NOTICE_HELD], 'the sweep keeps it held too')
+        for kind in ('working_notes_saved', 'working_lessons_restored'):
+            with self.subTest(kind=kind):
+                notice_id = self.seed_old_notice(job, kind)
+                self.assertTrue(self.service.deliver_notification())
+                self.assertEqual(self.store.notification(notice_id)['state'], 'cancelled')
         self.assertEqual(self.sends(), [])
-        outage[0] = False
+
+    def test_an_old_notice_lost_in_sending_stays_unknown(self):
+        job = self.reviewed(review([add_lesson('요약은 세 줄로')], '요약 길이'))
+        notice_id = self.seed_old_notice(job, state='sending')
+        self.store.recover()
+        self.assertEqual(self.store.notification(notice_id)['state'], 'unknown')
+        self.assertFalse(self.service.deliver_notification())
+        self.assertEqual(self.sends(), [])
+
+    def test_old_held_notices_are_never_sent_even_after_the_reply_settles(self):
+        from personal_agent.conversation_handoff import TelegramNotSent
+        job = self.reviewed(review([add_lesson('요약은 세 줄로')], '요약 길이'), delivery='pending')
+        for kind in ('working_notes_saved', 'working_lessons_restored'):
+            self.seed_old_notice(job, kind, state='held')
+        with mock.patch.object(self.service, 'telegram_transport', side_effect=TelegramNotSent('connect failed')):
+            self.service.deliver_one()
+        self.assertEqual(self.store.job(job)['delivery'], 'pending')
+        self.assertFalse(self.service.deliver_notification())
+        self.assertEqual(self.sends(), [])
         self.service._unsent_retry_at = 0
         self.service.deliver_one()
         self.assertEqual(self.store.job(job)['delivery'], 'sent')
-        self.assertEqual(self.notices(job), ['queued'], 'released by the delivered reply')
-        self.assertTrue(self.service.deliver_notification())
-        reply, notice = self.sends()
-        self.assertEqual(notice['text'], msg('working_notes.saved', change=change))
-        self.assertNotEqual(reply['text'], notice['text'], 'the answer first, then the notice')
+        self.assertFalse(self.service.deliver_notification())
+        self.assertEqual(len(self.sends()), 1, 'only the reply is sent')
 
-    def test_a_held_notice_is_released_by_the_sweep_once_the_reply_settled(self):
-        """A crash between the reply's delivery and the release, or a cancelled reply, leaves it to the sweep."""
+    def test_an_old_held_notice_is_never_sent_if_the_reply_is_cancelled(self):
         job = self.reviewed(review([add_lesson('요약은 세 줄로')], '요약 길이'), delivery='pending')
-        self.service._lesson_release_sweep = 0
-        self.service.release_lesson_notices()
-        self.assertEqual(self.notices(job), [self.store.NOTICE_HELD])
+        self.seed_old_notice(job, state='held')
         with self.store.db() as db:
             db.execute("UPDATE jobs SET delivery='cancelled' WHERE id=?", (job,))
-        self.service._lesson_release_sweep = 0
-        self.service.release_lesson_notices()
-        self.assertEqual(self.notices(job), ['queued'])
+        self.assertFalse(self.service.deliver_notification())
+        self.assertEqual(self.sends(), [])
 
     def test_a_secret_never_enters_the_lessons_or_the_notice(self):
         self.store.secret('telegram_token', SECRET)
         job = self.reviewed(review([add_lesson(f'토큰은 {SECRET}')], 'c'))
         self.assertEqual(om.WorkingLessons(self.store).current(), [])
-        self.assertEqual(self.notices(job), [])
+        self.assertEqual(self.store.task_notifications(job), [])
 
     def test_moved_lessons_leave_the_profile_rows_and_join_the_brief_as_one_block(self):
         self.store.save_memory('profile.working.summary', '요약은 세 줄로', MEMORY_OWNER, work_id='w0')

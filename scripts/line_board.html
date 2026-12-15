@@ -1,0 +1,309 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; connect-src 'self'">
+<title>매매 상황판</title>
+<style>
+:root {
+  --bg: #f6f6f4; --panel: #ffffff; --ink: #1d1d1b; --muted: #6b6b66; --line: #e2e2dd;
+  --ok: #1f7a4d; --warn: #9a5b00; --bad: #a12c2c; --chip: #efefeb; --accent: #2f5fb3;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #161715; --panel: #1f201d; --ink: #ecebe6; --muted: #9b9a93; --line: #34352f;
+    --ok: #6fcf97; --warn: #f2c46d; --bad: #ff8a8a; --chip: #2a2b27; --accent: #8fb3ff;
+  }
+}
+:root[data-theme="dark"] {
+  --bg: #161715; --panel: #1f201d; --ink: #ecebe6; --muted: #9b9a93; --line: #34352f;
+  --ok: #6fcf97; --warn: #f2c46d; --bad: #ff8a8a; --chip: #2a2b27; --accent: #8fb3ff;
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--ink);
+  font: 14px/1.5 -apple-system, BlinkMacSystemFont, "Apple SD Gothic Neo", "Malgun Gothic", sans-serif; }
+main { max-width: 1080px; margin: 0 auto; padding: 20px 16px 48px; }
+h1 { font-size: 20px; margin: 0; }
+h2 { font-size: 15px; margin: 0 0 10px; }
+section { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 16px; margin-top: 14px; }
+header.top { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; justify-content: space-between; }
+.controls { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+select, input[type="date"], button {
+  font: inherit; color: var(--ink); background: var(--panel); border: 1px solid var(--line);
+  border-radius: 8px; padding: 6px 10px; min-height: 36px; }
+button { cursor: pointer; }
+.muted { color: var(--muted); }
+.badge { display: inline-block; font-size: 12px; padding: 2px 8px; border-radius: 999px; background: var(--chip); color: var(--muted); }
+.cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 10px; }
+.card { background: var(--chip); border-radius: 8px; padding: 10px 12px; }
+.card .label { font-size: 12px; color: var(--muted); }
+.card .value { font-size: 18px; font-weight: 600; margin-top: 2px; word-break: keep-all; }
+.round { border-top: 1px solid var(--line); padding: 12px 0; display: grid; gap: 6px; }
+.round:first-of-type { border-top: 0; padding-top: 0; }
+.round .head { display: flex; flex-wrap: wrap; gap: 8px; align-items: baseline; }
+.round .time { font-weight: 600; }
+.reason { white-space: pre-wrap; word-break: break-word; margin: 0; }
+details summary { cursor: pointer; color: var(--accent); }
+.kv { display: grid; grid-template-columns: max-content 1fr; gap: 2px 12px; font-size: 13px; }
+.kv dt { color: var(--muted); }
+.kv dd { margin: 0; word-break: break-word; }
+.table-wrap { overflow-x: auto; }
+table { width: 100%; border-collapse: collapse; font-size: 13px; }
+th, td { text-align: left; padding: 6px 8px; border-bottom: 1px solid var(--line); vertical-align: top; }
+th { color: var(--muted); font-weight: 500; white-space: nowrap; }
+td.num { text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.ok { color: var(--ok); } .warn { color: var(--warn); } .bad { color: var(--bad); }
+.notes { margin: 0; padding-left: 18px; color: var(--muted); font-size: 13px; }
+.empty { color: var(--muted); padding: 8px 0; }
+@media (max-width: 600px) {
+  main { padding: 14px 16px 40px; }
+  .kv { grid-template-columns: 1fr; }
+  .kv dt { margin-top: 4px; }
+}
+</style>
+</head>
+<body>
+<main>
+  <header class="top">
+    <div>
+      <h1>매매 상황판</h1>
+      <div class="muted" id="stamp">불러오는 중…</div>
+    </div>
+    <div class="controls">
+      <span class="badge">읽기 전용</span>
+      <select id="line" aria-label="라인"></select>
+      <input type="date" id="day" aria-label="날짜">
+      <button id="refresh" type="button">새로고침</button>
+    </div>
+  </header>
+
+  <section aria-labelledby="h-summary">
+    <h2 id="h-summary">오늘 한눈에</h2>
+    <div class="cards" id="cards"></div>
+  </section>
+
+  <section aria-labelledby="h-prep">
+    <h2 id="h-prep">예약 회차</h2>
+    <div id="prep"></div>
+  </section>
+
+  <section aria-labelledby="h-rounds">
+    <h2 id="h-rounds">회차별 판단</h2>
+    <div id="rounds"></div>
+    <div id="others"></div>
+  </section>
+
+  <section aria-labelledby="h-exec">
+    <h2 id="h-exec">체결 내역</h2>
+    <div id="exec"></div>
+  </section>
+
+  <section aria-labelledby="h-pnl">
+    <h2 id="h-pnl">손익</h2>
+    <div id="pnl"></div>
+  </section>
+
+  <section aria-labelledby="h-notes">
+    <h2 id="h-notes">알아둘 점</h2>
+    <ul class="notes" id="notes"></ul>
+  </section>
+</main>
+<script>
+"use strict";
+const $ = (id) => document.getElementById(id);
+
+function el(tag, attrs, ...children) {
+  const node = document.createElement(tag);
+  for (const [key, value] of Object.entries(attrs || {})) {
+    if (value === null || value === undefined) continue;
+    if (key === "class") node.className = value;
+    else node.setAttribute(key, value);
+  }
+  for (const child of children.flat()) {
+    if (child === null || child === undefined || child === false) continue;
+    node.append(child instanceof Node ? child : document.createTextNode(String(child)));
+  }
+  return node;
+}
+
+const show = (value) => (value === null || value === undefined || value === "" ? "—" : String(value));
+const num = (value) => (value === null || value === undefined ? "—" : Number(value).toLocaleString("ko-KR"));
+
+const DECISION_LABEL = { quiet: "알림 없이 종료", pending: "판단 대기" };
+const REASON_LABEL = { "judged-not-needed": "알릴 필요 없다고 판단" };
+const DELIVERY_LABEL = { none: "보내지 않음", sent: "보냄" };
+const STATE_LABEL = { pending: "판단 기록(결과 대기)", settled: "결과 확인됨", unsettleable: "결과 확인 불가", recorded: "기록" };
+
+function card(label, value, tone) {
+  return el("div", { class: "card" },
+    el("div", { class: "label" }, label),
+    el("div", { class: "value " + (tone || "") }, value));
+}
+
+function kv(pairs) {
+  const list = el("dl", { class: "kv" });
+  for (const [key, value] of pairs) {
+    if (value === null || value === undefined || value === "") continue;
+    list.append(el("dt", {}, key), el("dd", {}, value));
+  }
+  return list;
+}
+
+function renderSummary(data) {
+  const s = data.summary;
+  const pnl = data.ledger.today;
+  $("cards").replaceChildren(
+    card("회차", `${s.rounds}${s.max_runs ? " / " + s.max_runs : ""}`),
+    card("마지막 회차", show(s.last_round_at)),
+    card("조건 신호가 있던 회차", `${s.signal_rounds}회`, s.signal_rounds ? "warn" : ""),
+    card("주문 전송 기록", `${s.orders_observed}건`, s.orders_observed ? "warn" : "ok"),
+    card("손익 (정산)", pnl ? show(pnl.realised_pnl) : "미산출", pnl ? "" : "muted"),
+    card("활성 보호 주문", `${data.protective_orders_active}건`));
+}
+
+function renderPreparations(data) {
+  const box = $("prep");
+  if (!data.preparations.length) { box.replaceChildren(el("div", { class: "empty" }, "이 날 예약 회차가 없어요.")); return; }
+  box.replaceChildren(...data.preparations.map((p) => kv([
+    ["이름", p.title],
+    ["상태", p.state],
+    ["반복", p.recurrence],
+    ["주기(초)", p.every_seconds],
+    ["진행", `${show(p.run_count)} / ${show(p.max_runs)}회`],
+    ["다음 회차", p.next_due],
+    ["종료 시각", p.until],
+    ["마지막 결과", p.last_outcome],
+  ])));
+}
+
+function renderRounds(data) {
+  const box = $("rounds");
+  if (!data.rounds.length) { box.replaceChildren(el("div", { class: "empty" }, "이 날 회차 기록이 없어요.")); }
+  else box.replaceChildren(...data.rounds.map((r) => {
+    const d = r.decision;
+    const check = r.check;
+    const notice = r.notice;
+    const tags = [];
+    if (check) tags.push(el("span", { class: "badge" }, `신호 ${check.signals}`));
+    tags.push(el("span", { class: "badge " + (r.orders.length ? "warn" : "") }, `주문 전송 ${r.orders.length}건`));
+    if (notice) tags.push(el("span", { class: "badge" }, REASON_LABEL[notice.reason] || DECISION_LABEL[notice.decision] || show(notice.decision)));
+    return el("article", { class: "round" },
+      el("div", { class: "head" },
+        el("span", { class: "time" }, `${show(r.at)}`),
+        el("span", { class: "muted" }, `${show(r.run)}회차${r.max_runs ? " / " + r.max_runs : ""}${r.slot ? " · 슬롯 " + r.slot : ""}`),
+        ...tags),
+      d
+        ? el("div", {}, el("div", { class: "muted" }, `판단 ${show(d.made_at)} · ${STATE_LABEL[d.state] || show(d.state)}`),
+            el("p", { class: "reason" }, d.claim || d.subject))
+        : el("p", { class: "reason muted" }, "판단 기록이 아직 없어요."),
+      d && d.outcome ? el("div", { class: "muted" }, `결과: ${d.outcome}`) : null,
+      d && d.matched ? el("div", { class: "muted" }, `판단 적중: ${d.matched}`) : null,
+      check ? el("details", {}, el("summary", {}, "조건 점검 기록"),
+        kv([["신호 수", check.signals], ["주문 요청 수", check.order_requests], ["유효 기한", check.expires]])) : null,
+      notice ? el("details", {}, el("summary", {}, "알림 판단"),
+        kv([["판단", DECISION_LABEL[notice.decision] || show(notice.decision)],
+            ["이유", REASON_LABEL[notice.reason] || show(notice.reason)],
+            ["전달", DELIVERY_LABEL[notice.delivery] || show(notice.delivery)],
+            ["다음 회차", notice.next_due]])) : null);
+  }));
+  const others = data.other_decisions.filter(Boolean);
+  $("others").replaceChildren(...(others.length ? [el("h2", { style: "margin-top:16px" }, "회차 외 판단"),
+    ...others.map((d) => el("article", { class: "round" },
+      el("div", { class: "head" }, el("span", { class: "time" }, show(d.made_at)), el("span", { class: "muted" }, STATE_LABEL[d.state] || show(d.state))),
+      el("p", { class: "reason" }, d.claim || d.subject)))] : []));
+}
+
+function renderExecutions(data) {
+  const box = $("exec");
+  if (!data.executions.length) {
+    box.replaceChildren(el("div", { class: "empty" }, "이 날 주문 전송 기록이 없어요. 체결 여부도 이 화면에서는 확인되지 않아요."));
+    return;
+  }
+  box.replaceChildren(el("div", { class: "table-wrap" }, el("table", {},
+    el("thead", {}, el("tr", {}, ...["시각", "구분", "연결", "작업", "상태", "대상"].map((h) => el("th", {}, h)))),
+    el("tbody", {}, ...data.executions.map((x) => el("tr", {},
+      el("td", {}, show(x.at)), el("td", {}, show(x.effect)),
+      el("td", {}, show(x.identity)), el("td", {}, show(x.operation)),
+      el("td", {}, show(x.status)), el("td", {}, show(x.host))))))));
+}
+
+function renderLedger(data) {
+  const box = $("pnl");
+  const t = data.ledger.today;
+  const parts = [];
+  if (t) {
+    parts.push(el("div", { class: "cards" },
+      card("실현 손익", show(t.realised_pnl)), card("평가 손익", show(t.open_pnl)),
+      card("평가 시작", show(t.opening_value)), card("평가 마감", show(t.closing_value)),
+      card("현금", show(t.cash)), card("체결 수", show(t.executions))));
+  } else {
+    parts.push(el("div", { class: "empty" }, "이 날 정산된 원장 값이 없어요. 손익은 계산하지 않았어요."));
+  }
+  parts.push(el("div", { class: "muted", style: "margin-top:8px" }, `오늘 원장 읽기 ${data.ledger.reads_today}회`));
+  if (data.ledger.recent.length) {
+    parts.push(el("div", { class: "table-wrap", style: "margin-top:10px" }, el("table", {},
+      el("thead", {}, el("tr", {}, ...["날짜", "실현", "평가", "마감 평가액", "정산"].map((h) => el("th", {}, h)))),
+      el("tbody", {}, ...data.ledger.recent.map((r) => el("tr", {},
+        el("td", {}, r.day), el("td", { class: "num" }, show(r.realised_pnl)),
+        el("td", { class: "num" }, show(r.open_pnl)), el("td", { class: "num" }, show(r.closing_value)),
+        el("td", {}, fmtTs(r.settled_at))))))));
+  }
+  box.replaceChildren(...parts);
+}
+
+function renderAll(data) {
+  renderSummary(data);
+  renderPreparations(data);
+  renderRounds(data);
+  renderExecutions(data);
+  renderLedger(data);
+  $("notes").replaceChildren(...data.notes.map((n) => el("li", {}, n)));
+}
+
+function fmtTs(ts) {
+  return ts ? new Date(Number(ts) * 1000).toLocaleString("ko-KR", { hour12: false, timeZone: "Asia/Seoul" }) : "—";
+}
+
+function clock() {
+  return new Date().toLocaleTimeString("ko-KR", { hour12: false, timeZone: "Asia/Seoul" });
+}
+
+async function load() {
+  const params = new URLSearchParams({ day: $("day").value });
+  if ($("line").value) params.set("line", $("line").value);
+  $("stamp").textContent = "불러오는 중…";
+  try {
+    const response = await fetch("/api/board?" + params.toString(), { cache: "no-store" });
+    const data = await response.json();
+    if (!response.ok) throw new Error(data.error || response.statusText);
+    if (data.error) { $("stamp").textContent = data.error; return; }
+    renderAll(data);
+    $("stamp").textContent = `${data.day} · 라인 ${data.line_id} · ${clock()} 기준 (1분마다 갱신)`;
+  } catch (error) {
+    $("stamp").textContent = "읽지 못했어요: " + error.message;
+  }
+}
+
+async function init() {
+  const today = new Date(Date.now() + 9 * 3600 * 1000).toISOString().slice(0, 10);
+  $("day").value = today;
+  try {
+    const response = await fetch("/api/lines", { cache: "no-store" });
+    const { lines } = await response.json();
+    $("line").replaceChildren(...lines.map((l) => el("option", { value: l.line_id }, `${l.line_id} (판단 ${l.decisions}건)`)));
+  } catch (error) {
+    $("stamp").textContent = "라인 목록을 읽지 못했어요: " + error.message;
+    return;
+  }
+  $("line").addEventListener("change", load);
+  $("day").addEventListener("change", load);
+  $("refresh").addEventListener("click", load);
+  await load();
+  setInterval(load, 60000);
+}
+
+init();
+</script>
+</body>
+</html>

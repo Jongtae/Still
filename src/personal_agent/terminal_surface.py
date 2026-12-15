@@ -168,7 +168,8 @@ class TerminalSurface(DirectMessageSurface):
             if self._writer is None:
                 raise TerminalNotSent('no terminal conversation is attached')
             post_id = f'{cfg.get("generation")}-out-{next(self._ids)}'
-        ref = ({'work_id': notification['job_id']} if notification['kind'] == 'settings_change_proposed'
+        ref = ({'work_id': notification['job_id'], 'digest': notification['fingerprint']}
+               if notification['kind'] == 'settings_change_proposed'
                else {'notification_id': notification['id']})
         if not self._request({'labels': labels, 'ref': ref, 'message': post_id, 'generation': cfg['generation'],
                               'text': str(text or '')}):

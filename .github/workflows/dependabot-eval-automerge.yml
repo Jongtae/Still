@@ -1,0 +1,41 @@
+name: Dependabot eval auto-merge
+
+"on":
+  pull_request:
+    types: [opened, synchronize, reopened]
+    branches: [main]
+
+permissions:
+  contents: write
+  pull-requests: write
+
+jobs:
+  auto-merge:
+    if: github.event.pull_request.user.login == 'dependabot[bot]' && github.repository == 'Jongtae/Still'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: dependabot/fetch-metadata@25dd0e34f4fe68f24cc83900b1fe3fe149efef98 # v3.1.0
+        id: metadata
+
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Enable auto-merge for eval-harness updates
+        env:
+          DEPENDENCY_GROUP: ${{ steps.metadata.outputs.dependency-group }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          PR_URL: ${{ github.event.pull_request.html_url }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ "$DEPENDENCY_GROUP" == eval-harness ]] &&
+             changed_files="$(git diff --no-renames --name-only "$BASE_SHA...$HEAD_SHA")" &&
+             [[ "$changed_files" == evals/requirements.txt ]]; then
+            gh pr merge --auto --squash "$PR_URL" --match-head-commit "$HEAD_SHA"
+          else
+            echo 'not the eval-harness group; left for maintainer review'
+          fi

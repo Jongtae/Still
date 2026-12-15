@@ -24,6 +24,7 @@ from __future__ import annotations
 import hashlib
 import ipaddress
 import json
+import logging
 import os
 from pathlib import Path
 import queue
@@ -43,6 +44,9 @@ from contextlib import ExitStack
 from . import node_runtime
 from .messages import msg
 from .prompt_files import prompt
+from .refusal_resolutions import problem, refusal_code
+
+LOG = logging.getLogger(__name__)
 
 RUNTIME_PACKAGE = '@anthropic-ai/sandbox-runtime'
 RUNTIME_VERSION = '0.0.79'
@@ -206,6 +210,24 @@ class CodeRunError(ValueError):
         self.code, self.requires = code, requires
 
 
+class _RequestRefusal(str):
+    """The existing wire reason, with its host-side refusal code."""
+
+    def __new__(cls, code, detail):
+        reason = super().__new__(cls, detail)
+        reason.refusal_code = code
+        return reason
+
+
+def _refuse_request(code, detail):
+    return False, _RequestRefusal(code, detail)
+
+
+def _request_error(error):
+    code = 'effect_unknown' if getattr(error, 'effect', None) == 'unknown' else refusal_code(error)
+    return _refuse_request(code or 'code_run_failed', str(error))
+
+
 def find_node(which=shutil.which, run=subprocess.run):
     """The absolute path of a Node.js >= 18, or None."""
     for candidate in (which('node'), *NODE_CANDIDATES):
@@ -320,6 +342,16 @@ def _host(value):
     return host
 
 
+def _destination(request):
+    """A runner request's ``host[:port]``: the runner may omit a non-default port from ``host``."""
+    destination = _host(request.get('host'))
+    port = request.get('port')
+    if destination == _hostname(destination) and isinstance(port, int) and not isinstance(port, bool) \
+            and port != 443:
+        destination = f'{destination}:{port}'
+    return destination
+
+
 def _ip_literal(host):
     try:
         ipaddress.ip_address(host)
@@ -372,7 +404,8 @@ def _arguments(args, declared=lambda host: False):
     if problems:
         raise CodeRunError(f"접속할 호스트를 받을 수 없어요: {', '.join(problems)}. https://나 경로 없이 도메인 이름[:포트]로"
                            ' (예: api.example.com, api.example.com:9443) 16개까지 주세요. 공개 도메인 이름이나'
-                           ' 설정에 등록한 사내 주소만 됩니다.', 'code_run_argument_invalid')
+                           ' 설정에 등록한 사내 주소만 됩니다. 이미 API 슬롯으로 연결된 주소는 api_request로 호출하세요.',
+                           'code_run_argument_invalid')
     # #1470: the AI's declaration is not authority: every state-changing request needs the owner's
     # approval of exactly it (#1456), whatever the run declared.
     effect = args.get('effect') or 'read'
@@ -465,6 +498,141 @@ def request_values(body, query):
         values.update(dict(parse_qsl(body, keep_blank_values=True)))
     values.update({key: value for key, value in parse_qsl(query or '', keep_blank_values=True) if key not in values})
     return values
+
+
+_JSON_STRING = re.compile(r'"(?:[^"\\]|\\.)*"')
+
+
+class UnverifiedApprovalMarker(ValueError):
+    """The request contains a marker the runner did not insert."""
+
+
+def _verify_approval_markers(body):
+    """Require markers to have the literal spelling used by the runner's replacement."""
+    from urllib.parse import unquote_plus
+
+    from .api_requests import PLACEHOLDER
+
+    if body.lstrip().startswith(('{', '[', '"')):
+        for token in _JSON_STRING.finditer(body):
+            value = json.loads(token[0])
+            if PLACEHOLDER.search(value) and token[0] != json.dumps(value):
+                raise UnverifiedApprovalMarker()
+    elif '=' in body:
+        for part in body.split('&'):
+            key, _, value = part.partition('=')
+            for raw in (key, value):
+                decoded = unquote_plus(raw, errors='strict')
+                if PLACEHOLDER.search(decoded) and raw != decoded:
+                    raise UnverifiedApprovalMarker()
+
+
+def exact_approval_preview(store, slot, path, query, body, scratch, *, masked_body=False):
+    """Verify the fields and replace only complete values the host can bind to this connection."""
+    from urllib.parse import unquote, unquote_plus
+
+    from .api_credentials import ApiCredentials
+    from .api_requests import PLACEHOLDER, _unique_keys, env_name, protected_number_checker
+    from .browser_session import action_input_safe
+    from .current_context import redact_known_secrets
+
+    name = slot['name']
+    values = ApiCredentials(store).read(name, slot)
+    aliases = {}
+    for field in slot['fields']:
+        key = field['name']
+        marker = '{{' + env_name(name, key) + '}}'
+        aliases.setdefault(values[key], set()).add(marker)
+        if field['use'] == 'header_or_body':
+            aliases.setdefault(marker, set()).add(marker)
+    private = (*values.values(), *scratch)
+    substitutions = {}
+    displayed_number = object()
+    protected_number = protected_number_checker(private, redact=lambda text: redact_known_secrets(store, text))
+
+    def safe(text):
+        if (not action_input_safe(store, text) or PLACEHOLDER.search(text)
+                or any(value and value in text for value in private)):
+            raise ValueError('protected text')
+
+    def safe_number(value, *, numeric_lexeme=False):
+        if protected_number(value, numeric_lexeme=numeric_lexeme):
+            raise ValueError('protected number')
+
+    def field_value(value, key=None, *, masked=False):
+        if key is not None:
+            if (key in private or protected_number(key)
+                    or any(len(secret) >= 8 and secret in key for secret in private)):
+                raise ValueError('protected field name')
+            safe_key = action_input_safe(store, key) and not PLACEHOLDER.search(key)
+            if not safe_key:
+                raise ValueError('protected field name')
+        markers = aliases.get(value) if isinstance(value, str) else None
+        if isinstance(value, str) and PLACEHOLDER.search(value) and not (masked and markers):
+            raise UnverifiedApprovalMarker()
+        if markers:
+            if len(markers) != 1:
+                raise ValueError('ambiguous credential reference')
+            substitutions[value] = next(iter(markers))
+            return substitutions[value]
+        if key is not None and not action_input_safe(store, {key: value if isinstance(value, str) else None}):
+            raise ValueError('unverified protected field')
+        if isinstance(value, str):
+            safe(value)
+            safe_number(value)
+        elif (value is None or isinstance(value, bool)) and json.dumps(value) in private:
+            raise ValueError('protected literal')
+        return value
+
+    def walk(value):
+        if isinstance(value, dict):
+            for key, member in value.items():
+                field_value(member, key, masked=masked_body)
+                if isinstance(member, (dict, list)):
+                    walk(member)
+        elif isinstance(value, list):
+            for member in value:
+                walk(member)
+        else:
+            field_value(value, masked=masked_body)
+
+    def form(text, *, masked):
+        parts = []
+        for part in text.split('&'):
+            key, sep, value = part.partition('=')
+            if not key:
+                raise ValueError('empty form member')
+            decoded = unquote_plus(value, errors='strict')
+            shown = field_value(decoded, unquote_plus(key, errors='strict'), masked=masked and value == decoded)
+            parts.append(key + sep + (shown if decoded in substitutions else value))
+        return '&'.join(parts)
+
+    def number(lexeme):
+        # The approval displays the original numeric lexeme, including its precision.
+        safe_number(lexeme, numeric_lexeme=True)
+        return displayed_number
+
+    safe(path)
+    safe(unquote(path, errors='strict'))
+    _verify_approval_markers(body)
+    if query:
+        query = form(query, masked=False)
+    if body.lstrip().startswith(('{', '[', '"')):
+        decoded = json.loads(body, object_pairs_hook=_unique_keys, parse_int=number,
+                             parse_float=number, parse_constant=number)
+        walk(decoded)
+
+        def show(match):
+            marker = substitutions.get(json.loads(match[0]))
+            return json.dumps(marker) if marker else match[0]
+
+        body = _JSON_STRING.sub(show, body)
+    elif '=' in body:
+        body = form(body, masked=masked_body)
+    else:
+        safe(body)
+        safe_number(body)
+    return query, body, bool(substitutions)
 
 
 def approval_field_lines(fields, body, query, redact=str):
@@ -560,7 +728,7 @@ class CodeRunner:
     withhold_truncated_output = False
     count_allowed_requests = False
     require_success_for_observed_effects = False
-    #: #1833: a run of an entrusted line's own Work reads and writes that line's workspace (``line_workspace``).
+    #: A line's scheduled Work and its opening Work read and write that line's workspace (``line_workspace``).
     line_workspace = True
 
     def __init__(self, store, work_id, *, popen=subprocess.Popen, node=None, interrupted=None,
@@ -583,7 +751,7 @@ class CodeRunner:
         self._reconcile, self._status_read = None, None
         #: #1831: the line a run of an entrusted line belongs to (when a named set has ledger reads), and the
         #: run's GETs matching a set's owner-reviewed ledger read, ``{(set, read index): (under, read, request)}``.
-        self._ledger_line, self._ledger_requests = None, {}
+        self._ledger_line, self._candidate_line, self._ledger_requests, self._ledger_candidates = None, None, {}, {}
         self._named = frozenset()
         #: Per run: host -> [(set name, slot), ...] of every named secret set on it (#619: all of them, so a
         #: money set is never hidden behind another set on the same host), approval requests, dispatch claims.
@@ -648,7 +816,7 @@ class CodeRunner:
         # #1456: each run starts with no set hosts, approval requests or dispatch claims of an earlier run.
         self._owners, self._asked, self._claims, self._refused, self._claim_digests = {}, [], [], [], {}
         self._claim_requests, self._status_read = {}, None
-        self._ledger_line, self._ledger_requests = None, {}
+        self._ledger_line, self._candidate_line, self._ledger_requests, self._ledger_candidates = None, None, {}, {}
         self._refused_overflow = False
         #: #1833: set -> authority binding of every set this run names (its sealed workspace folder is bound to the
         #: whole combination, like a set's saved state to its exact metadata).
@@ -695,6 +863,10 @@ class CodeRunner:
         #: #1195 review: the values this run put in its state files, for redacting what it sent; None when
         #: they are not known (the run did not finish reading them, or a changed state was unreadable).
         self.scratch_secrets = None
+        self._unknown_loss_request = None
+        self._hidden_approval_path = None
+        cap_replay = getattr(self.approvals, 'unknown_loss_replay', None)
+        self._unknown_loss_replay = callable(cap_replay) and cap_replay()
         rerun = False
         # Live 2026-10-14: a resumed Work rewrote the code that asked for approval, so the request no
         # longer matched the approval.  ``rerun: approved`` runs exactly the run that asked.
@@ -729,8 +901,10 @@ class CodeRunner:
         # so its writes are sealed to exactly its combination of sets.
         sealed = dict(getattr(self, '_set_bindings', None) or {name: 'unbound' for name in names}) if names else {}
         self._named = frozenset(names)
-        if any(slot.get('ledger_reads') for owners in self._owners.values() for _name, slot in owners):
+        if names and (callable(getattr(self.approvals, 'ledger_capture_needed', None)) or
+                      any(slot.get('ledger_reads') for owners in self._owners.values() for _name, slot in owners)):
             self._ledger_line = self._line_of_work()
+            self._candidate_line = self._ledger_line or self._explicit_ledger_line()
         # #209: a run that reaches a declared intranet host reaches only declared hosts, so the sandbox can
         # refuse private-use addresses to every run that names none (``_session``).
         intranet = {host for host in [*hosts, *set_hosts] if self._intranet_host(host)}
@@ -738,7 +912,7 @@ class CodeRunner:
             raise CodeRunError(msg('intranet.code_run_mixed'), 'code_run_argument_invalid')
         self._intranet_hosts = frozenset(_hostname(host) for host in intranet)
         libraries = self._libraries(names, proposed)
-        # #1833: a run of an entrusted line's own Work has that line's workspace; any other run has none.
+        # A line run or the Work that opened it can keep files in that line's workspace.
         workspace = self._line_workspace()
         # #593: provided only once the run's arguments and secret sets were accepted.
         node = self._provided_node()
@@ -800,6 +974,9 @@ class CodeRunner:
                                             watch=workspace.watch if workspace is not None else None, **download_options)
                 except Exception as exc:
                     self.scratch_secrets = self._scratch_values(states)
+                    self._offer_unknown_loss()
+                    if self._asked:
+                        self._keep_approval_run(args)
                     self._record_claim_requests()
                     # #1250 review: a run cut off after Still refused a change still reports that refusal.  Its
                     # state values may not be known, so the records are withheld unless they are.
@@ -815,6 +992,7 @@ class CodeRunner:
                 # checks ended; unknown state values remove everything the run changed.
                 if workspace is not None:
                     workspace_summary = self._workspace_finish(workspace, names, in_code, self.scratch_secrets)
+        self._offer_unknown_loss()
         result = self._result(code, packages, hosts, outcome, requests, names, scratch_secrets=scratch_secrets)
         if workspace_summary is not None:
             result['workspace'] = workspace_summary
@@ -862,6 +1040,7 @@ class CodeRunner:
         self._settle(outcome, result)
         self._reconcile_status(result)
         self._ledger_observe(result)
+        self._capture_ledger_candidates(result)
         return result
 
     def _download(self, artifact):
@@ -879,13 +1058,20 @@ class CodeRunner:
     # -- #1833: an entrusted line's workspace ------------------------------------------------------------------
 
     def _line_workspace(self):
-        """The workspace of the entrusted line this Work runs for, or None (no line, a scratch or check runner)."""
+        """The workspace of the line this Work runs for or opened, if any."""
         if not self.line_workspace or not self.persist_states or not callable(getattr(self.store, 'db', None)):
             return None
+        from .entrusted_lines import STATE_ACTIVE, line_state, opened_line_of_work
         line = self._line_of_work()
-        if line is None:
-            return None
-        from .entrusted_lines import line_state
+        opening = line is None
+        if opening:
+            try:
+                with self.store.db() as db:
+                    line = opened_line_of_work(db, self.work_id)
+            except sqlite3.Error:
+                raise CodeRunError(msg('code_run.workspace_unavailable'), 'code_run_workspace_unavailable') from None
+            if line is None:
+                return None
         from .line_workspace import Workspace, line_lock
         from .owner_forget import workspace_erase_pending
         # Review r5 on #1848: the line is checked and its workspace made under the line's lock, which a settle holds
@@ -899,6 +1085,8 @@ class CodeRunner:
                     db = held.enter_context(self.store.db())
                     db.execute('BEGIN IMMEDIATE')
                     state = line_state(db, line)
+                    if opening and (state != STATE_ACTIVE or opened_line_of_work(db, self.work_id) != line):
+                        return None
                     pending = workspace_erase_pending(db, line)
                 except sqlite3.Error:
                     # Review r7 on #1848: a busy or failing database never makes a line's run go on without its
@@ -1206,7 +1394,7 @@ class CodeRunner:
         api = ApiRequests(self.store, self.work_id)
         for claim, message in pending.items():
             query, body = str(message.get('query') or ''), message.get('bodyText')
-            text = (f"{str(message.get('method') or '').upper()} {_host(message.get('host'))}{message.get('path') or '/'}"
+            text = (f"{str(message.get('method') or '').upper()} {_destination(message)}{message.get('path') or '/'}"
                     + (f'?{query}' if query else '') + (f'\n{body}' if body else ''))
             try:
                 api.record_request(claim, redact_known_secrets(self.store, text, **extra))
@@ -1239,7 +1427,9 @@ class CodeRunner:
                     api = ApiRequests(self.store, self.work_id, ledger=getattr(self.download_budget, 'ledger', None),
                                       reconcile=self.reconcile)
                     # Every set this run named on that host: the sandbox filled each one's masked values there.
-                    covering = [owner for _name, owner in self._owners.get(under, ())]
+                    # #1923: a receipt names the exact destination; its sets are those of the set host it matched.
+                    covering = [owner for _name, owner in (self._owners.get(under) or self._owners.get(
+                        _hostname(str(under or '')), ()))]
                     settled = api.code_status_read(slot, receipt, url, headers, host=under,
                                                    extra_values=tuple(scratch), covering=covering)
         except (ApiError, ValueError):
@@ -1256,33 +1446,108 @@ class CodeRunner:
         except Exception:
             return None
 
+    def _explicit_ledger_line(self):
+        """The line explicitly read in this typed Work, for setup observations only."""
+        resolve = getattr(self.approvals, 'ledger_read_line', None)
+        if callable(resolve):
+            try:
+                return resolve()
+            except Exception:
+                return None
+
     def _note_ledger_read(self, message):
         """#1831: keep a line run's GET that matches a named set's owner-reviewed ledger read (the last one per read)."""
         from .line_ledger import matching_reads
-        destination = _host(message.get('host'))
+        destination = _destination(message)
         path = str(message.get('path') or '/')
         for under in dict.fromkeys((destination, _hostname(destination))):
             for name, slot in self._owners.get(under, ()):
-                for read in matching_reads(slot, under, path):
+                # #1922: a reviewed read names the exact destination (port included) the GET went to.
+                for read in matching_reads(slot, destination, path):
                     self._ledger_requests[(name, slot['ledger_reads'].index(read))] = (under, read, message)
+
+    def _note_balance_candidate(self, message):
+        """Keep the last GET per endpoint under an unambiguous connection."""
+        needed = getattr(self.approvals, 'ledger_capture_needed', None)
+        if not callable(needed):
+            return
+        destination = _host(message.get('host'))
+        candidates = [(under, name, slot) for under in dict.fromkeys((destination, _hostname(destination)))
+                      for name, slot in self._owners.get(under, ())]
+        if len(candidates) != 1:
+            return
+        under, name, slot = candidates[0]
+        key = (name, str(message.get('path') or '/'))
+        if slot.get('ledger_reads') or len(self._ledger_candidates) >= 4 and key not in self._ledger_candidates:
+            return
+        self._ledger_candidates[key] = (under, slot, message)
+
+    def _capture_ledger_candidates(self, result):
+        """Capture only Still's own response to a sent GET through the same connection."""
+        from .api_requests import ApiRequests
+        needed = getattr(self.approvals, 'ledger_capture_needed', None)
+        observed = getattr(self.approvals, 'ledger_captured', None)
+        if not self._ledger_candidates or not callable(needed) or not callable(observed):
+            return
+        from .api_requests import ApiError
+        line = self._candidate_line
+        captured = False
+        refusals = []
+        for under, slot, message in self._ledger_candidates.values():
+            def eligible():
+                return ((self._ledger_line is not None or self._explicit_ledger_line() == line)
+                        and needed(line, slot['name']))
+
+            try:
+                if self.scratch_secrets is None:
+                    refusals.append('ledger_candidate_state_unknown')
+                    continue
+                if not eligible():
+                    refusals.append('ledger_candidate_ineligible')
+                    continue
+                copy = self._own_copy(message, under)
+                if copy is None:
+                    refusals.append('ledger_candidate_incomplete_request')
+                    continue
+                api = ApiRequests(self.store, self.work_id)
+                sample = api.code_ledger_candidate(slot, *copy, host=under, extra_values=self.scratch_secrets,
+                                                   eligible=eligible)
+                if not eligible():
+                    refusals.append('ledger_candidate_ineligible')
+                elif observed(line, sample):
+                    captured = True
+                else:
+                    refusals.append('ledger_candidate_observation_refused')
+            except ApiError as exc:
+                refusals.append(exc.code)
+            except Exception as exc:
+                refusals.append('ledger_candidate_unavailable')
+                LOG.warning('ledger candidate capture unavailable kind=%s', type(exc).__name__)
+        if refusals:
+            result['ledger_capture_refusals'] = refusals
+        if captured:
+            propose = getattr(self.approvals, 'offer_ledger_setup', None)
+            if callable(propose):
+                try:
+                    propose(line)
+                except Exception as exc:
+                    LOG.warning('ledger setup unavailable kind=%s', type(exc).__name__)
 
     def _own_copy(self, request, under):
         """#1446/#1831: ``(url, headers)`` of Still's own copy of a run's GET under the set host ``under``, or None.
 
         None when the runner may have cut the request's headers, or it did not go to that set host.
         """
-        destination = _host(request.get('host'))
-        port = request.get('port')
-        if destination == _hostname(destination) and isinstance(port, int) and port != 443:
-            destination = f'{destination}:{port}'
+        destination = _destination(request)
         pairs = request.get('headers') if isinstance(request.get('headers'), list) else []
         headers = [(pair[0], pair[1]) for pair in pairs if isinstance(pair, list) and len(pair) == 2
                    and isinstance(pair[0], str) and isinstance(pair[1], str)
                    and pair[0].lower() not in UNFORWARDED_HEADERS]
         # The runner bounds what it reports; a header list or value at its bound may be cut.
-        whole = len(pairs) < RUNNER_HEADER_COUNT and all(
+        whole = request.get('headersComplete') is not False and len(pairs) < RUNNER_HEADER_COUNT and all(
             len(str(pair[1])) < RUNNER_HEADER_CHARS for pair in pairs if isinstance(pair, list) and len(pair) == 2)
-        if not whole or under not in (destination, _hostname(destination)):
+        if (not whole or request.get('literalMarkers') or request.get('protocol', 'https:') != 'https:'
+                or under not in (destination, _hostname(destination))):
             return None
         query = str(request.get('query') or '')
         return f"https://{destination}{request.get('path') or '/'}" + (f'?{query}' if query else ''), headers
@@ -1312,12 +1577,12 @@ class CodeRunner:
                 observed = None
                 if copy is not None and name in self._named:
                     observed = ApiRequests(self.store, self.work_id).code_own_read(
-                        slot, copy[0], copy[1], host=under, extra_values=tuple(scratch),
+                        slot, copy[0], copy[1], host=read['host'], extra_values=tuple(scratch),
                         covering=list(owners.values()), required_query=read['params'])
                 if observed is None:
                     unrecorded += 1
                     continue
-                data, provenance, _text = observed
+                data, provenance = observed
                 LineLedger(self.store, time.time).record(line_id, name, read, data, provenance, work_id=self.work_id)
             except Exception:
                 unrecorded += 1
@@ -1336,16 +1601,25 @@ class CodeRunner:
         (``layer: still``, before any transport), and why in Still's own words; never a body or a value.
         """
         method = str(message.get('method') or '').upper()
-        host = _host(message.get('host'))
-        if method in READ_METHODS or (host not in self._owners and _hostname(host) not in self._owners):
+        host = _destination(message)
+        code = refusal_code(reason)
+        if method in READ_METHODS:
+            return
+        known_host = host in self._owners or _hostname(host) in self._owners
+        if not code and not known_host:
             return
         if len(self._refused) >= MAX_CHECKED_REQUESTS:
             # #1250 review: more than are kept; one unkeyed marker stands for them, so no later send clears them all.
             self._refused_overflow = True
             return
         # Held in memory as sent; redacted only once the run's own state values are known (``_redacted_refusals``).
-        row = {'method': method[:10], 'host': host[:253], 'path': str(message.get('path') or '/'),
-               'layer': 'still', 'sent': False, 'reason': str(reason or '')}
+        # Undeclared destinations are arbitrary worker input. Keep their
+        # keyed identity and fixed problem without publishing an address.
+        row = {'method': method[:10] if known_host else '', 'host': host[:253] if known_host else '',
+               'path': str(message.get('path') or '/') if known_host else '',
+               'layer': 'still', 'sent': False, 'reason': str(reason or '') if known_host else problem(code)['detail']}
+        if code:
+            row['problem'] = problem(code)
         if getattr(self, '_rehearsed', False):
             # #1274: recorded as rehearsed for a line in rehearsal, never as refused.
             row['rehearsal'] = True
@@ -1369,7 +1643,8 @@ class CodeRunner:
         money = [owner for owner in owners if owner[1].get('money') is True]
         _name, slot = (money or owners)[0]
         path, query = str(message.get('path') or '/'), str(message.get('query') or '')
-        url = f'https://{host}{path}' + (f'?{query}' if query else '')
+        # #1923 (Codex review): the exact destination, as ``_state_change`` binds it; ``host`` only finds the sets.
+        url = f'https://{_destination(message)}{path}' + (f'?{query}' if query else '')
         try:
             identity, _keys = ApiRequests(self.store, self.work_id, approvals=self.approvals)._effect_identities(
                 slot, method, url, message.get('bodyText'))
@@ -1395,7 +1670,8 @@ class CodeRunner:
         rows = [{**row, 'path': clean(row['path'], 300), 'reason': clean(row['reason'], 300)} for row in self._refused]
         if self._refused_overflow:
             rows.append({'method': '', 'host': '', 'path': '', 'layer': 'still', 'sent': False, 'overflow': True,
-                         'reason': f'more than {MAX_CHECKED_REQUESTS} refused requests; the rest are not listed'})
+                         'reason': f'more than {MAX_CHECKED_REQUESTS} refused requests; the rest are not listed',
+                         'problem': problem('code_run_refusal_overflow')})
         return rows
 
     def _load_states(self, names, workdir, env):
@@ -1478,9 +1754,9 @@ class CodeRunner:
         reached = (name, port) if port is not None and intranet.declared(self.store, name, port) else None
         refused = work_mode.refusal(self.store, 'code_run', reached)
         if refused:
-            return False, refused
+            return _refuse_request('work_mode', refused)
         if name in self._intranet_hosts and reached is None:
-            return False, msg('intranet.not_declared', host=host)
+            return _refuse_request('intranet_not_declared', msg('intranet.not_declared', host=host))
         # A host named without a port covers every port of that host, as in sandbox-runtime's
         # allowedDomains (live: an API served on :9443 under a set listing the bare host).
         if host not in policy:
@@ -1488,17 +1764,21 @@ class CodeRunner:
             explicit = f'{name}:{port}'
             host = explicit if explicit in policy and explicit not in self._owners else _hostname(host)
         if host not in policy:
-            return False, f'host not allowed in this run; allowed: {", ".join(sorted(policy)) or "none"}'
-        if method in READ_METHODS or f"{method} {host}{message.get('path') or '/'}" in policy[host]:
+            return _refuse_request('code_run_host_not_allowed',
+                                   f'host not allowed in this run; allowed: {", ".join(sorted(policy)) or "none"}')
+        # #1922: a reviewed read under a bare set host may name the port the request went to.
+        path = message.get('path') or '/'
+        if method in READ_METHODS or {f"{method} {host}{path}", f"{method} {_destination(message)}{path}"} & set(policy[host]):
             return True, ''
         if check:
-            return False, CHECK_TEXT
+            return _refuse_request('code_run_check_read_only', CHECK_TEXT)
         if self.approvals is not None and host in self._owners:
             return self._state_change(message, method, host)
         # Name what is allowed (live: a worker read a refused path as "POST is blocked" and gave up).
         reviewed = ', '.join(sorted(policy[host])) or 'none'
-        return False, (f'only GET/HEAD and owner-reviewed reads are allowed; reviewed reads here: {reviewed}. '
-                       'Check the exact path, or propose the read in the secret set.')
+        return _refuse_request('code_run_read_only',
+                               f'only GET/HEAD and owner-reviewed reads are allowed; reviewed reads here: {reviewed}. '
+                               'Check the exact path, or propose the read in the secret set.')
 
     def _state_change(self, message, method, host):
         """#1456: a state-changing request to a secret set's host, sent once.
@@ -1519,11 +1799,15 @@ class CodeRunner:
         # say which one it used, so a host is money when any set loaded for it is (fail-closed). The
         # binding and the dispatch claim use that money set; a host only non-money sets cover is not.
         owners = self._owners[host]
+        # #1923: ``host`` is the set host the request matched; a bare set host covers every port, so the owner's
+        # preview, the binding, the claim and the order map name the exact destination the sandbox sends to.
+        under, host = host, _destination(message)
         money = [owner for owner in owners if owner[1].get('money') is True]
         name, slot = (money or owners)[0]
         body = message.get('bodyText')
         if body is None or len(body) > APPROVAL_BODY_CHARS:
-            return False, 'this request body cannot be shown to the owner for approval (not text, or too long)'
+            return _refuse_request('code_run_approval_unrepresentable',
+                                   'this request body cannot be shown to the owner for approval (not text, or too long)')
         path, query = str(message.get('path') or '/'), str(message.get('query') or '')
         url = f'https://{host}{path}' + (f'?{query}' if query else '')
         # #619: ``slots`` already reads a legacy set with no money mark as money; only a host whose every
@@ -1533,22 +1817,45 @@ class CodeRunner:
                           ledger=getattr(self.download_budget,'ledger',None))
         binding = step_binding(self.work_id, 'code_run', url, f'{name}|{method}|{url}', argument=body,
                                state=f"code-effect-v1|{name}@{slot['revision']}|{effect}")
-        destination = _host(message.get('host'))
-        port = message.get('port')
-        if destination == _hostname(destination) and isinstance(port, int) and port != 443:
-            destination = f'{destination}:{port}'
+        destination = host
         pairs = message.get('headers')
         headers = {pair[0].lower(): pair[1] for pair in pairs if isinstance(pair, list) and len(pair) == 2
                    and isinstance(pair[0], str)} if isinstance(pairs, list) else {}
         check_request = (name if len(owners) == 1 else None, method, destination, path, headers)
+        cap_binding = None
+        bindings = getattr(self, '_set_bindings', None)
+        exact_request = self._own_copy(message, under) if bindings and len(owners) == 1 else None
+        if exact_request is not None:
+            from .api_requests import content_digest
+            exact_url, _ = exact_request
+            cap_binding = step_binding(self.work_id, 'code_run', exact_url, f'{name}|{method}|{exact_url}',
+                                       argument=body, state=content_digest({
+                                           'kind': 'loss-unknown', 'sets': bindings, 'request': binding, 'headers': pairs}))
+        ready = getattr(self.approvals, 'unknown_loss_ready', None)
+        exact_cap = cap_binding is not None and callable(ready) and ready(cap_binding)
+        if getattr(self, '_unknown_loss_replay', False) and not exact_cap:
+            return _refuse_request('approval_required', APPROVAL_REQUESTED_TEXT)
         try:
             identity, replay_keys = api._effect_identities(slot, method, url, body)
-            api._effect_guard(slot, identity, replay_keys, approved_next=api._exact_step_ready(binding, effect),
+            api._effect_guard(slot, identity, replay_keys, approved_next=exact_cap or api._exact_step_ready(binding, effect),
                               check_request=check_request)
         except ApiError as exc:
             from .agent_runtime import EFFECT_REHEARSAL
             self._rehearsed = exc.code == EFFECT_REHEARSAL
-            return False, str(exc)
+            if exc.code == 'loss_unknown' and cap_binding is not None:
+                self._unknown_loss_request = (cap_binding, identity, slot, method, destination, path, query, body,
+                                              message.get('literalMarkers'))
+            return _request_error(exc)
+        if exact_cap:
+            try:
+                # An offer written by an older preview must still pass today's marker check.
+                _verify_approval_markers(body)
+            except ValueError:
+                return False, msg('code_run.approval_preview_unrepresentable')
+            if not self.approvals.consume(cap_binding):
+                return _refuse_request('approval_required', APPROVAL_REQUESTED_TEXT)
+            return self._claim_state_change(api, slot, identity, replay_keys, method, effect, host, path,
+                                            approved_next=True, check_request=check_request, binding=cap_binding)
         if effect == 'payment':
             # #1470: the AI's description comes first for the owner to read; the exact request below is
             # what is approved, so the description can never widen it.  Live 2026-10-14 (owner): plain
@@ -1573,14 +1880,14 @@ class CodeRunner:
             # #1832: an owner-reviewed order map of the one set this request goes through computes its amount
             # from the sent body; two sets on one host, or a body off the map, leave it uncomputed (fail closed).
             scope = {'capability': check_request[0],
-                     'amount': order_amount([owner[1] for owner in owners], method, host, path, body, query)}
+                     'amount': order_amount([owner[1] for owner in owners], method, (host, under), path, body, query)}
             if callable(getattr(self.approvals, 'api_effect_evidence', None)):
                 scope['check_request'] = check_request
             try:
                 ticket = mode(binding, label, **scope) if callable(mode) else None
             except (ToolError, ApiError) as exc:
                 # A check whose row changed since the preflight is refused here, not raised through the run.
-                return False, str(exc)
+                return _request_error(exc)
             api._payment_ticket = (binding, label, ticket, scope) if ticket else None
             exact = not ticket and self.approvals.consume(binding)
             if ticket or exact:
@@ -1589,9 +1896,9 @@ class CodeRunner:
             unattended = getattr(self.approvals, 'unattended', None)
             if callable(unattended) and unattended():
                 from .quickstart_service import UNATTENDED_APPROVAL_TEXT
-                return False, UNATTENDED_APPROVAL_TEXT  # #619: a run with no owner present asks nothing.
+                return _refuse_request('unattended_run', UNATTENDED_APPROVAL_TEXT)  # #619: a run with no owner present asks nothing.
             if not note:
-                return False, APPROVAL_NOTE_REQUIRED
+                return _refuse_request('approval_note_required', APPROVAL_NOTE_REQUIRED)
             # #1849 review: while a loss cap holds on the set's account, the card names it.
             from .api_requests import cap_account_of
             cap_text = getattr(self.approvals, 'cap_text', None)
@@ -1600,9 +1907,9 @@ class CodeRunner:
                 self.approvals.request(binding, f'{label}\n\n{held}' if held else label)
             except ValueError as exc:
                 # #619: a run with no owner present (a scheduled run) asks nothing and says why.
-                return False, str(exc)
+                return _request_error(exc)
             self._asked.append({'method': method, 'host': host, 'path': redact_known_secrets(self.store, path)})
-            return False, APPROVAL_REQUESTED_TEXT
+            return _refuse_request('approval_required', APPROVAL_REQUESTED_TEXT)
         gate=getattr(self.approvals,'self_set_write',None)
         ticket=None
         if callable(gate):
@@ -1611,7 +1918,7 @@ class CodeRunner:
             except ValueError as exc:
                 if getattr(exc,'code',None)=='approval_required':
                     self._asked.append({'method':method,'host':host,'path':redact_known_secrets(self.store,path)})
-                return False,str(exc)
+                return _request_error(exc)
         try:
             result=self._claim_state_change(api, slot, identity, replay_keys, method, effect, host, path,
                                             write_ticket=ticket, check_request=check_request)
@@ -1622,6 +1929,49 @@ class CodeRunner:
         elif ticket:self.approvals.self_set_write_release(ticket)
         return result
 
+    def _offer_unknown_loss(self):
+        """Publish the refused request only when its exact order can be safely shown."""
+        request = self._unknown_loss_request
+        offer = getattr(self.approvals, 'request_unknown_loss', None)
+        if request is None or not callable(offer):
+            return
+        from .api_requests import ApiRequests
+        from .current_context import redact_known_secrets
+
+        binding, identity, slot, method, host, path, query, body, literal_markers = request
+        try:
+            if literal_markers is True:
+                raise UnverifiedApprovalMarker()
+            if binding is None or self.scratch_secrets is None:
+                raise ValueError('incomplete request')
+            ApiRequests(self.store, self.work_id)._require_current_slot(slot)
+            shown_query, shown_body, aliased = exact_approval_preview(
+                self.store, slot, path, query, body, self.scratch_secrets, masked_body=literal_markers is False)
+            label = self._format_request_label(method, host, path, shown_query, shown_body)
+            if aliased:
+                label += '\n' + msg('code_run.approval_preview_aliases')
+            label = msg('owner_roots.exact_unknown_order') + '\n\n' + label
+            redacted = redact_known_secrets(self.store, label, extra_values=self.scratch_secrets)
+            if redacted != label:
+                raise ValueError('protected approval label')
+        except Exception as exc:
+            code = ('code_approval_preview_unverified_marker' if isinstance(exc, UnverifiedApprovalMarker)
+                    else 'code_approval_preview_unrepresentable')
+            self._hidden_approval_path = path
+            for row in self._refused:
+                if row.get('input_digest') == identity:
+                    row.update(code=code, path='[withheld]',
+                               reason=msg('code_run.approval_preview_unrepresentable'))
+            return
+        offer(binding, redacted)
+        self._asked.append({'method': method, 'host': host, 'path': path})
+
+    @staticmethod
+    def _format_request_label(method, host, path, query, body):
+        shown = ' '.join(part for part in (f'?{query}' if query else '', body) if part)
+        exact = f"{APPROVAL_EXACT_LABEL} {method} {host}{path}"
+        return exact + (f"\n{APPROVAL_CONTENT_LABEL} {shown}" if shown else '')
+
     def _exact_request_label(self, method, host, path, query, body, extra_values=()):
         from .current_context import redact_known_secrets
         scratch = {'extra_values': extra_values} if extra_values else {}
@@ -1631,14 +1981,14 @@ class CodeRunner:
         return exact + (f"\n{APPROVAL_CONTENT_LABEL} {shown}" if shown else '')
 
     def _claim_state_change(self, api, slot, identity, replay_keys, method, effect, host, path, *,
-                            approved_next=False, write_ticket=None, check_request=None):
+                            approved_next=False, write_ticket=None, check_request=None, binding=None):
         from .api_requests import ApiError
         from .current_context import redact_known_secrets
         try:
             claim = api._effect_guard(slot, identity, replay_keys, method=method, effect=effect, destination=host,
                                       approved_next=approved_next or bool(
                                           write_ticket and write_ticket.get('authorized_by') == 'owner-step'),
-                                      check_request=check_request)
+                                      check_request=check_request, binding=binding)
             if getattr(api, '_payment_ticket', None):
                 binding, label, ticket, scope = api._payment_ticket
                 self.approvals.payment_autonomy_notice(ticket)
@@ -1646,16 +1996,16 @@ class CodeRunner:
                     self.approvals.payment_autonomy(binding, label, ticket=ticket, **scope)
                 except ValueError as exc:
                     api._release_effect(claim)
-                    return False, str(exc)
+                    return _request_error(exc)
         except ApiError as exc:
             from .agent_runtime import EFFECT_REHEARSAL
             self._rehearsed = exc.code == EFFECT_REHEARSAL
-            return False, str(exc)
+            return _request_error(exc)
         if write_ticket:
             try:self.approvals.self_set_write_check(write_ticket)
             except ValueError as exc:
                 api._release_effect(claim)
-                return False,str(exc)
+                return _request_error(exc)
         self._claims.append((claim, method, host, redact_known_secrets(self.store, path)))
         # #1250 review: the request's own keyed identity (the dispatch ledger's ``input_digest``), so a later
         # refused/sent comparison covers its query and body, never only its endpoint.
@@ -1774,9 +2124,12 @@ class CodeRunner:
                             and str(message.get('method') or '').upper() == 'GET'
                             and str(message.get('path') or '/') == self._reconcile[1]):
                         self._status_read = message
-                    if (allow and phase == 'run' and recorded is None and self._ledger_line is not None
+                    if (allow and phase == 'run' and recorded is None
                             and str(message.get('method') or '').upper() == 'GET'):
-                        self._note_ledger_read(message)
+                        if self._ledger_line is not None:
+                            self._note_ledger_read(message)
+                        if self._candidate_line is not None:
+                            self._note_balance_candidate(message)
                     if callable(on_claim) and len(self._claims) > claims:
                         receipt, method, host, path = self._claims[-1]
                         # Rendered after the run, once its state values are known (#1195 review).
@@ -1823,7 +2176,9 @@ class CodeRunner:
     def _result(self, code, packages, hosts, outcome, requests, names=(), failed=None, *, scratch_secrets=()):
         from .current_context import redact_known_secrets
         # An in_code value can appear in a request path; the log keeps it redacted like the output.
-        requests = [{**row, 'path': redact_known_secrets(self.store, row['path'])} for row in requests[:200]]
+        hidden = getattr(self, '_hidden_approval_path', None)
+        requests = [{**row, 'path': '[withheld]' if row['path'] == hidden else
+                     redact_known_secrets(self.store, row['path'])} for row in requests[:200]]
         scratch = {'extra_values': scratch_secrets} if scratch_secrets else {}
         result = {'exit_status': outcome['exit_status'], 'timed_out': outcome['timed_out'],
                   'stdout': redact_known_secrets(self.store, outcome['stdout'], **scratch),
@@ -1847,7 +2202,7 @@ def evidence(result):
     """
     kept = {key: result.get(key) for key in ('exit_status', 'timed_out', 'packages', 'hosts', 'secrets', 'sandbox', 'code_digest',
                                              'failed_phase', 'effects', 'effect_digests', 'effect', 'download_artifact', 'check_proof',
-                                             'workspace')
+                                             'workspace', 'ledger_capture_refusals')
             if key in result}
     if result.get('approval_requested'):
         kept['refused_because'] = 'owner-approval-requested'
@@ -1855,7 +2210,7 @@ def evidence(result):
     if result.get('refused_effects'):
         # #1250: refused unsent by Still, nobody asked; by method, host, path and Still's reason only.
         kept['refused_effects'] = [{key: row.get(key) for key in ('method', 'host', 'path', 'layer', 'sent', 'reason', 'input_digest',
-                                                         'overflow', 'rehearsal') if key in row}
+                                                         'overflow', 'rehearsal', 'code', 'problem') if key in row}
                                    for row in result['refused_effects'][:MAX_CHECKED_REQUESTS] if isinstance(row, dict)]
     if isinstance(result.get('library'), dict):
         # #1486: what happened to each set's library, never its source.  #1489: and why a proposal was not

@@ -381,6 +381,9 @@ class SettingsOrchestrator:
         if not row.get("work_id") or not callable(stopped):
             return False
         try:
+            if row.get('ledger_observation'):
+                ledger = self.service.preparations_service.ledger_service
+                return ledger.observation_work_stopped(row, self.store.job(row['work_id']))
             return bool(stopped(row["work_id"]))
         except Exception:
             return False
@@ -535,7 +538,7 @@ class SettingsOrchestrator:
     def _standing_scope_text(self, scope):
         from . import preparations as prep
         try:
-            end = prep.local_text(scope['ends_at'], self.service.home_zone())
+            end = prep.iso(scope['ends_at'], self.service.home_zone(), timespec='auto')
         except (ValueError, OverflowError, OSError):
             end = str(scope['ends_at'])
         amount = scope['amount_limit']
@@ -571,9 +574,11 @@ class SettingsOrchestrator:
             if scope['ends_at'] <= now:
                 raise owner_roots.RootRefusal('standing_end')
         except owner_roots.RootRefusal as exc:
-            raise SettingsError(msg('owner_roots.refused',code=exc.code)) from None
+            refusal = msg('owner_roots.refused', code=exc.code)
+            raise SettingsError(f"{refusal} {row[setting]['value_label']}") from None
         except (ValueError, RecursionError):
-            raise SettingsError(msg('owner_roots.standing_invalid')) from None
+            refusal = msg('owner_roots.standing_invalid')
+            raise SettingsError(f"{refusal} {row[setting]['value_label']}") from None
         canonical = json.dumps(scope, sort_keys=True, ensure_ascii=False)
         if redact_known_secrets(self.store, canonical) != canonical:
             raise SettingsError(CREDENTIAL_VALUE_MESSAGE)
@@ -581,11 +586,25 @@ class SettingsOrchestrator:
 
     def _api_connections(self):
         # #1445 part 3: the code-run set format is the validator's own JSON Schema.
+        from . import api_requests
         from .draft_formats import CodeSetDraft, schema_text
+        store = getattr(self, 'store', None)
+        slots = api_requests.slots(store) if store is not None else {}
+        code_sets = [{key: value for key, value in api_requests.describe(slot).items()
+                      if key in ('slot', 'hosts', 'env', 'reads', 'ledger_reads', 'balance_lookup')}
+                     for slot in slots.values() if slot.get('kind') == api_requests.CODE_KIND]
         return {'connect': self._row('connect', '', msg('settings_orchestrator.connection_request'), [],
             label=msg('settings_orchestrator.new_api_connection'),
             note=msg('settings_orchestrator.api_input_note'),
-            format='JSON: name, hosts, header, scheme, money(boolean), note, subject_field/subject_value(null or strings), '
+            code_sets=code_sets,
+            format='For an existing connection’s ledger, open the line with entrusted_line read and send the '
+                   'documented balance GET through code_run using the existing set. Still can capture its own response '
+                   'and offer a field map for owner confirmation. To draft a map from documentation, supply only name '
+                   'and ledger_reads (the complete map with endpoint, fixed query and JSON paths). To save a reviewed '
+                   'GET for host lookup, supply only name and balance_lookup. The lookup can reference existing fields '
+                   'and a POST already listed in reads using exchange. Use field names or aliases in the draft. '
+                   'Report what the ledger actually recorded before saying the caps can be measured. '
+                   'For a new connection, JSON: name, hosts, header, scheme, money(boolean), note, subject_field/subject_value(null or strings), '
                    'probe: {url: public HTTPS read URL, required_fields: nonempty JSONPath array}. '
                    'Optional oauth: {token_url: public HTTPS URL, client_auth: basic or body, scope: string array}. '
                    'OAuth client id and secret are each 8-4096 characters and entered only on the input page. '
@@ -955,7 +974,8 @@ class SettingsOrchestrator:
         value = value.strip()
         from .current_context import redact_known_secrets
         if redact_known_secrets(self.store, value) != value:
-            raise SettingsError(CREDENTIAL_VALUE_MESSAGE)
+            raise SettingsError(msg('api_input.public_only') if (category, setting) == ('api_connections', 'connect')
+                                else CREDENTIAL_VALUE_MESSAGE)
         row = self._snapshot(category)
         if row.get("unavailable"):
             raise SettingsError(row["unavailable"])
@@ -1288,6 +1308,9 @@ class SettingsOrchestrator:
         body = {key: row.get(key) for key in ("id", "owner", "channel", "category", "setting", "before", "after", "expires_at")}
         if row.get('category') in ('payment_autonomy','write_allowances','standing_delegations'):
             body.update(work_id=row.get('work_id'), effect=row.get('effect'), note=row.get('note'))
+        if row.get('category') == 'standing_delegations' and row.get('setting') in ('add', 'narrow'):
+            # Older previews omitted expiry precision, the narrowed root or ledger setup.
+            body['scope_preview_version'] = 2
         if "setup_guard" in row:
             body.update(work_id=row.get("work_id"), setup_guard=row["setup_guard"])
         if "continue_work" in row:
@@ -1300,11 +1323,13 @@ class SettingsOrchestrator:
             body["observe_only"] = row["observe_only"]
         if "undo_of" in row:
             body["undo_of"] = row["undo_of"]
+        if 'ledger_observation' in row:
+            body.update(ledger_observation=row['ledger_observation'], effect=row['effect'])
         if "continuation" in row:
             body.update(work_id=row.get("work_id"), continuation=row["continuation"])
         return hashlib.sha256(json.dumps(body, sort_keys=True, ensure_ascii=False).encode()).hexdigest()
 
-    def propose(self, owner, channel, category, setting, value, reason=None, work_id=None, *, continue_work=False, _recovery_of=None, _observe_only=False, required_skill=None, _undo_of=None):
+    def propose(self, owner, channel, category, setting, value, reason=None, work_id=None, *, continue_work=False, _recovery_of=None, _observe_only=False, required_skill=None, _undo_of=None, _ledger_observation=None):
         """A digest-bound draft of one owner setting change; applies nothing (#814)."""
         if not isinstance(owner, str) or not owner or not isinstance(channel, str) or not channel:
             raise SettingsError(msg('settings_orchestrator.check_owner_channel'))
@@ -1316,6 +1341,10 @@ class SettingsOrchestrator:
                 category == "skills" and (setting == "add" or setting == "enabled" and value == "on")
                 or setting == 'connect' and category in ('ai_connections', 'api_connections'))):
             raise SettingsError(msg('settings_orchestrator.resume_unsupported'))
+        ledger_before = None
+        if (category, setting) == ('api_connections', 'connect'):
+            from .api_input import expand_ledger_update
+            value, ledger_before = expand_ledger_update(self.store, value)
         after, row = self._normalized(category, setting, value, work_id=work_id)
         if category == 'standing_delegations' and setting in ('add', 'narrow') and work_id:
             from .quickstart_store import owner_words_work
@@ -1340,6 +1369,8 @@ class SettingsOrchestrator:
         if continue_work and (category, setting) == ("ai_connections", "connect") and not json.loads(after)["required_tools"]:
             raise SettingsError(msg('settings_orchestrator.missing_required_tools'))
         before = self._before(category, setting, after, row)
+        if ledger_before is not None and ledger_before != before:
+            raise SettingsError(STALE_MESSAGE)
         if after == self._shown_before(category, setting, before):
             raise SettingsError(msg('settings_orchestrator.setting_unchanged', label=_CHANGE_LABELS[category, setting], value=self._describe(category, setting, after, row)))
         exact_values = ''
@@ -1389,7 +1420,9 @@ class SettingsOrchestrator:
                 # #1380: a code-run secret set; the owner sees what each value is and how code uses it.
                 # #519: in the owner's words, one fact per line; every authority detail the draft carries
                 # (destinations, which values code sees, the requests sent without approval, money) is kept.
-                from .api_input import kept_fields
+                from . import api_requests
+                from .api_input import kept_fields, reviewed_reads_update
+                reads_only = reviewed_reads_update(api_requests.slots(self.store).get(data['name']), data)
                 kept = kept_fields(self.service.store, data)
 
                 def labels(items):
@@ -1398,7 +1431,9 @@ class SettingsOrchestrator:
                 masked = [item for item in data['fields'] if item['use'] == 'header_or_body']
                 in_code = [item for item in data['fields'] if item['use'] == 'in_code']
                 lines = [msg('settings_orchestrator.api_code_title', name=data['name'], hosts=', '.join(data['hosts']))]
-                if asked:
+                if ledger_before is not None:
+                    lines.append(msg('settings_orchestrator.api_ledger_update'))
+                if asked and not reads_only:
                     lines.append(msg('settings_orchestrator.api_values_to_enter', labels=labels(asked)))
                 if kept:
                     lines.append(msg('settings_orchestrator.api_values_kept',
@@ -1414,6 +1449,23 @@ class SettingsOrchestrator:
                     lines.append(msg('settings_orchestrator.api_ledger_read', read=f"GET {read['host']}{read['path']}",
                                      params=', '.join(f'{key}={value}' for key, value in read['params'].items()) or '-',
                                      values=', '.join(f'{key} {path}' for key, path in read['values'].items())))
+                lookup = data.get('balance_lookup')
+                if lookup:
+                    lines.append(msg('owner_roots.ledger_lookup_preview', url=f"https://{lookup['host']}{lookup['path']}",
+                                     params=', '.join(f'{key}={value}' for key, value in lookup['params'].items()) or '-',
+                                     headers=', '.join(f"{key} ({value['scheme']} {value['field']})"
+                                                       for key, value in lookup['headers'].items()) or '-'))
+                    if exchange := lookup.get('exchange'):
+                        body = {**exchange['fixed'], **{item['key']: '{{' + item['field'] + '}}'
+                                                        for item in exchange['fields']}}
+                        lines.append(msg('owner_roots.ledger_exchange_preview', read=exchange['read'],
+                                         fields=', '.join(f'{key}={value}' for key, value in body.items()),
+                                         path=exchange['response_path'], header=exchange['header'],
+                                         scheme=exchange['scheme'] or '-'))
+                if _ledger_observation is not None:
+                    figures = _ledger_observation['figures']
+                    lines.append(msg('owner_roots.ledger_sample_preview',
+                                     figures='\n'.join(f'{key}: {value}' for key, value in figures.items())))
                 for order in data.get('order_fields') or ():
                     # #1832: the owner reviews where an order's price and quantity are read from.
                     lines.append(msg('settings_orchestrator.api_order_fields',
@@ -1441,14 +1493,19 @@ class SettingsOrchestrator:
         elif category == 'standing_delegations':
             scope = (next(root for root in row['narrow']['delegations'] if root['id'] == after)
                      if setting == 'revoke' else json.loads(after))
-            summary = _CHANGE_LABELS[category, setting] + '\n' + self._standing_scope_text(scope)
+            summary = _CHANGE_LABELS[category, setting]
+            if setting == 'narrow':
+                summary += f" ({scope['narrow']})"
+            summary += '\n' + self._standing_scope_text(scope)
             if setting in ('add', 'narrow') and work_id:
                 # C17: a delegation drafted in a Work needs the owner's own typed words to ask for exactly this
                 # change (the owner-request judgment over the owner's message and this preview), and then the
                 # owner's exact confirmation.  Outside text the AI read never stands in for the owner's words.
                 asked = self.service.owner_settings_request(self.store.job(work_id) or {})
-                if asked is None or not asked(summary):
+                if asked is None:
                     raise SettingsError(msg('owner_roots.standing_owner_only'))
+                if not asked(summary):
+                    raise SettingsError(msg('owner_roots.standing_scope_not_requested'))
         elif (category, setting) in TRUST_SETTINGS:
             summary = self._trust_summary(setting, after)
         elif (category, setting) == ("phone_link", "send"):
@@ -1461,6 +1518,10 @@ class SettingsOrchestrator:
                 after=self._describe(category, setting, after, row),
             ))
         note = row[setting].get("note") or ""
+        if category == 'standing_delegations' and setting in ('add', 'narrow'):
+            note = self.service.payment_authority.loss_setup_notice(scope)
+        elif ledger_before is not None:
+            note = ''
         if (category, setting) == ("main_ai", "route"):
             destination = next((option.get("destination") for option in row["route"]["options"] if option["value"] == after), "")
             note = msg('settings_orchestrator.route_destination_note', destination=destination) if destination else note
@@ -1477,6 +1538,8 @@ class SettingsOrchestrator:
                  "reason": redact_known_secrets(self.store, reason), "work_id": work_id if isinstance(work_id, str) else None,
                  "created_at": now, "expires_at": now + self.TTL_SECONDS if self.TTL_SECONDS else None,
                  "state": "awaiting-confirmation"}
+        if _ledger_observation is not None:
+            draft['ledger_observation'] = _ledger_observation
         if exact_values:
             draft['exact_values'] = exact_values
         if _recovery_of is not None:
@@ -1538,7 +1601,8 @@ class SettingsOrchestrator:
             from .api_input import reads_update, start
             if reads_update(self.service, row):
                 # Live 2026-10-14: only the set's reviewed reads changed; no keys are asked for again.
-                self.__dict__.setdefault('_apply_text', {})[row['id']] = msg('settings_orchestrator.reads_added')
+                self.__dict__.setdefault('_apply_text', {})[row['id']] = msg(
+                    'owner_roots.ledger_sample_saved' if row.get('ledger_observation') else 'settings_orchestrator.reads_added')
                 return 'applied'
             self.__dict__.setdefault('_apply_text', {})[row['id']] = start(self.service, row)
             return 'awaiting-input'
@@ -1764,6 +1828,10 @@ class SettingsOrchestrator:
         response = (FOLLOW_REQUESTED_MESSAGE
                     if outcome == "requested" else msg('settings_orchestrator.changed_receipt', effect=row['effect']))
         response = self.__dict__.get("_apply_text", {}).pop(row["id"], None) or response
+        if row['category'] == 'standing_delegations' and row['setting'] in ('add', 'narrow') and outcome == 'applied':
+            setup = self.service.payment_authority.loss_setup_notice(json.loads(row['after']))
+            if setup:
+                response += '\n' + setup
         undoable = outcome == 'applied' and self.undoable(row)
         if undoable:
             response += ' ' + msg('settings_orchestrator.undo_offer')
@@ -1892,8 +1960,14 @@ class SettingsOrchestrator:
         record = trust_record.hand(self.store, trust_record.connection(*parts[:3]))
         return trust_record.read_revision_covers(record, previous[0], parts[3])
 
+    def _current_standing_preview(self, row):
+        return (row.get('category') != 'standing_delegations' or row.get('setting') not in ('add', 'narrow')
+                or self._digest(row) == row.get('digest'))
+
     def _current_before(self, row):
         """The target's ``before`` now when it still covers ``row``, else None; read-only (#675)."""
+        if not self._current_standing_preview(row):
+            raise ChoiceUnavailable(STALE_MESSAGE)
         after, current = self._normalized(row["category"], row["setting"], row["after"], work_id=row.get('work_id'))
         if after != row["after"]:
             return None
@@ -2016,7 +2090,7 @@ class SettingsOrchestrator:
         result; the caller is answered at once.  Otherwise the stale check and
         the setter run here under the category lock.
         """
-        if notify is not None and (row.get("category"), row.get("setting")) in SLOW_SETTINGS:
+        if notify is not None and not row.get("ledger_observation") and (row.get("category"), row.get("setting")) in SLOW_SETTINGS:
             return self._enqueue(self._admit(row, digest), notify)
         category_lock = self._category_locks.get(row.get("category"))
         if category_lock is None or not category_lock.acquire(timeout=APPLY_WAIT_SECONDS):
@@ -2108,7 +2182,7 @@ class SettingsOrchestrator:
                        and (work_id is None or row.get("work_id") == work_id)
                        and (row.get("state") == "expired" or row.get("state") == "awaiting-confirmation")
                        and deadline(row) <= now
-                       and now - deadline(row) <= self.RENEW_GRACE_SECONDS),
+                       and now - deadline(row) <= self.RENEW_GRACE_SECONDS and self._current_standing_preview(row)),
                       key=lambda row: (row.get("created_at") or 0, row["id"]))
 
     def pending_or_renewable(self, owner, channel, work_id=None):
@@ -2150,12 +2224,13 @@ class SettingsOrchestrator:
             current = self._owned(owner, channel, row['id'])
             retry = current.get('state') in ('failed','unknown') and self._recoverable(current)
             if ((current.get('state') not in ('awaiting-confirmation', 'expired') and not retry)
-                    or current.get('digest') != row.get('digest')):
+                    or current.get('digest') != row.get('digest') or not self._current_standing_preview(current)):
                 raise SettingsError(STALE_MESSAGE)
             draft = self.propose(owner, channel, row["category"], row["setting"], row["after"], row.get("reason"), row.get("work_id"),
                                  continue_work=row.get("continue_work", False), required_skill=row.get("required_skill"),
                                  _recovery_of=row['id'] if retry else row.get('recovery_of'),
-                                 _observe_only=current['state']=='unknown' if retry else row.get('observe_only',False))
+                                 _observe_only=current['state']=='unknown' if retry else row.get('observe_only',False),
+                                 _ledger_observation=current.get('ledger_observation'))
             fresh=self._drafts()[draft['draft_id']]
             if (not self._before_covered(row, draft['before'])
                     or (row.get('category'), row.get('setting')) == ('preparations', 'edit')
@@ -2180,10 +2255,10 @@ class SettingsOrchestrator:
         draft still passes the stale-state check when confirmed.  A superseded, settled
         or canceled draft is never revived.
         """
-        old = self._timed_out(owner, channel, work_id)
-        for start in range(len(old)):
-            if self.drafts_digest(old[start:]) == fingerprint:
-                return [self._renew(owner, channel, row) for row in old[start:]]
+        rows = self.pending_or_renewable(owner, channel, work_id)
+        if rows and self.drafts_digest(rows) == fingerprint:
+            return [self._renew(owner, channel, row) if self.expired(row) or row['state'] == 'expired' else row
+                    for row in rows]
         return []
 
     @staticmethod
@@ -2283,8 +2358,11 @@ class SettingsOrchestrator:
                     return applied
             how = ("소유자에게 이 대화에서 확인을 요청합니다: 적용 버튼을 누르거나 그렇게 하라고 답하면 적용되고, "
                    "아니라고 답하면 취소됩니다. 소유자가 답하거나 이 작업이 취소될 때까지 기다립니다.")
+            next_step = f"{draft['summary']} 변경은 소유자 확인을 기다립니다. {how} 확인 전에는 아무것도 바뀌지 않았습니다."
+            if draft['category'] == 'standing_delegations' and draft['note']:
+                next_step += '\n' + draft['note']
             return {**{key: value for key, value in draft.items() if key not in ("digest", "response", "expires_at")},
-                    "next_step": f"{draft['summary']} 변경은 소유자 확인을 기다립니다. {how} 확인 전에는 아무것도 바뀌지 않았습니다."}
+                    "next_step": next_step}
         return call
 
     def _apply_own_run(self, owner, channel, work_id, args, own_preparation, own_goal=None):

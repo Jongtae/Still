@@ -284,7 +284,7 @@ def test_concurrent_line_runs_can_claim_an_order_only_once(case):
     ('amount', 'payment_autonomy_changed'),
     ('slot_replaced', 'protective_unavailable'),
     ('other_capped_delegation', 'payment_autonomy_changed'),
-    ('unknown_loss', 'payment_autonomy_changed'),
+    ('unknown_loss', 'loss_unknown'),
 ])
 def test_confirmation_preserves_dispatch_guards(case, change, code):
     c = case
@@ -394,14 +394,34 @@ def test_protective_order_refuses_unknown_loss_even_when_a_source_reaches_the_ca
 
     with pytest.raises(ApiError) as denied:
         send(c.service, run, order, sent)
-    assert denied.value.code == 'payment_autonomy_changed'
+    assert denied.value.code == 'loss_unknown'
     assert str(denied.value) == msg('owner_roots.refusal_loss_unknown')
     assert sent == []
+    assert c.service._browser_request(run['id']) is None
     assert [trip['cap'] for trip in trips(c)] == [owner_roots.LOSS_CAP_DAY]
 
     observe(c, line, 1000, source='second-source')
     assert send(c.service, run, order, sent)['data'] == {'ok': True}
     assert sent == [('POST', URL, BODY.encode())]
+
+
+def test_a_one_use_unknown_loss_approval_cannot_dispatch_a_protective_order(case):
+    c = case
+    line, _, order, run = setup(c, totals=())
+    words(c, line, order)
+    sent = []
+
+    with pytest.raises(ApiError, match=msg('owner_roots.refusal_loss_unknown')):
+        send(c.service, run, None, sent)
+    offer = c.service._browser_request(run['id'])
+    assert c.service.browser_step_decision({'work_id': run['id'], 'decision': 'approve',
+                                            'digest': offer['offer_digest']})['approved']
+
+    with pytest.raises(ApiError) as denied:
+        send(c.service, run, order, sent)
+    assert denied.value.ran is False
+    assert sent == []
+    assert c.service._browser_request(run['id'])['state'] == 'issued'
 
 
 def test_a_repeat_needs_its_own_owner_confirmation(case):

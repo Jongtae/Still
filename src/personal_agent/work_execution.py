@@ -40,6 +40,8 @@ class WorkRun:
         self.response = ''
         self.reply_source = 'worker'  # #898: set where Still composes a receipt, never from its text.
         self.system_response = False  # Explicit Still-authored projection, never inferred from wording.
+        # #1901: the worker's (or plan's) own answer, before Still appends notices, disclosures or receipts.
+        self.worker_answer = None
         self.provider = 'builtin'
         self.model = 'notes'
         self.outcome = 'succeeded'

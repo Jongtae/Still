@@ -14,7 +14,7 @@ from test_line_outcome_learning_1284 import HOUR, _Case
 
 class StatedUpFrontTests(_LineCase):
     def test_the_description_states_what_each_action_needs(self):
-        for text in ('decide claim, expectation, settle_after', 'revise expected_version', 'undo version'):
+        for text in ('decide with claim, expectation and settle_after', 'Revise and undo can use the version last read'):
             self.assertIn(text, ENTRUSTED_LINE_DESCRIPTION)
         for name, limit in (('task', el.TASK_CHARS), ('report_promise', el.PROMISE_CHARS),
                             ('open_matters', el.OPEN_CHARS)):
@@ -54,6 +54,20 @@ class RefusalTests(_LineCase):
                             'line_version_required', ('value', {'field': 'expected_version', 'value': 'latest'}))
         self.assert_refused(self.call_line(action='undo'), 'line_version_required', ('missing', {'field': 'version'}))
 
+    def test_missing_version_uses_this_works_read_of_the_target_line(self):
+        work = self.store.job(self.brief['written_in'])
+        handle = self.service.line_handler(work)
+        handle({'action': 'read', 'line': self.line_id})
+        other = self.service.lines.open(work['id'], task='Another line', report_promise=PROMISE)
+        handle({'action': 'read', 'line': other['line_id']})
+        revised = handle({'action': 'revise', 'line': self.line_id, 'open_matters': 'fixture note'})
+        self.assertEqual(revised['version'], 2)
+        with self.assertRaises(ToolError) as refused:
+            handle({'action': 'revise', 'line': self.line_id, 'open_matters': 'would overwrite'})
+        self.assertEqual(refused.exception.code, 'line_version_conflict')
+        handle({'action': 'read', 'line': self.line_id})
+        self.assertEqual(handle({'action': 'undo', 'line': self.line_id})['open_matters'], '')
+
     def test_either_spelling_of_the_read_version_is_held_to_the_same_check(self):
         revised = self.call_line(action='revise', version='1', open_matters='다음엔 목록만')
         self.assertEqual(revised['version'], 2, revised)
@@ -73,11 +87,14 @@ class RefusalTests(_LineCase):
                             ('value', {'field': 'rule_scope', 'value': 'today'}),
                             ('value', {'field': 'action', 'value': 'read'}))
 
-    def test_a_today_rule_with_other_changes_names_them(self):
-        refused = self.call_line(action='revise', expected_version='1', rule_scope='today', rule='오늘은 쉬기',
-                                 open_matters='메모')
-        self.assert_refused(refused, 'line_invalid_rule_scope',
-                            ('length', {'field': 'open_matters', 'length': 2}))
+    def test_mixed_today_and_standing_revision_rolls_back_if_standing_changes_are_invalid(self):
+        result = self.call_line(action='revise', expected_version='1', rule_scope='today', rule='Temporary rule',
+                                open_matters='x' * (el.OPEN_CHARS + 1))
+        self.assert_refused(result, 'line_invalid_open')
+        day = self.service.preparations.budget_day(self.service.preparations.clock())
+        self.assertEqual(self.service.lines.day_rules(self.line_id, day), [])
+
+    def test_a_today_revision_without_rules_is_still_refused(self):
         refused = self.call_line(action='revise', expected_version='1', rule_scope='today')
         self.assert_refused(refused, 'line_invalid_rule_scope', ('missing', {'field': 'rule'}))
 

@@ -237,6 +237,14 @@ class TelegramFromConversation(TerminalCase):
         self.assertTrue(self.service.deliver_notification())
         return self.surface.take_request()
 
+    def test_stale_settings_choice_refuses_new_drafts_for_the_same_work(self):
+        choice = self.offered()
+        work_id = choice['ref']['work_id']
+        self.settings.propose(self.owner, self.channel, 'current_context', 'timezone',
+                              'Asia/Tokyo', work_id=work_id)
+        self.assertIsNone(self.surface.answer_choice(choice, True))
+        self.assertEqual(len(self.settings.pending_for_work(work_id)), 2)
+
     def test_the_draft_notice_is_answered_with_a_choice_and_no_judgment(self):
         """On a fresh install the judgment AI may still be qualifying; a choice is an exact act, like a button."""
         choice = self.offered()

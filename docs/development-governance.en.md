@@ -33,8 +33,10 @@ This is the one home for how much to test (owner direction #612 in `Jongtae/agen
 - Normal development uses focused unit tests with injected model/tool transports, fake clocks and temporary stores. Add a small model-free integration test when a changed serializer, broker, process or resume boundary needs it; do not mock away that boundary. Reserve mutations and counterexamples for load-bearing authority, idempotency or reachability checks.
 - On success report a short summary; inspect only the relevant failure diagnostics.
 - No routine live-model requests, duplicate judge calls or per-answer model verification. Real-model checks are opt-in, change-triggered and explicitly budgeted: select the affected cases or profiles, not the whole matrix. A model, prompt or tool-description change, an unexplained model-dependent defect or a scoped quality claim can justify a small sample. Live samples run within the owner's subscription limits.
-- The release procedure's re-run of affected owner flows on real models (#1212, [release procedure](release.en.md) step 3) is the one standing budgeted exception: selected scenarios only, once each.
+- The release procedure's re-run of affected owner flows on real models (#1212, [release procedure](release.en.md) step 3) is budgeted: selected scenarios only, once each.
 - Missing live authorization does not prevent development closure; it prevents claims of unobserved live behavior. Relevant known regressions must still pass.
+
+Before merging a change to authority, orders or stewardship, replay the latest recorded days on the [live twin](../evals/live_twin/README.md). The replay must have zero silently blocked effects.
 
 ### Concrete reuse
 

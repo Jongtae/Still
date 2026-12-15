@@ -163,7 +163,7 @@ class SteerStartsWork(_RunCase):
         return self.service.preparation_scheduler(run, '')({'offer': '바뀐 계획에 맞춰 결과를 준비해요.', 'kind': 'prepare', 'goal': 'New work',
             'due': prep.iso(self.clock[0] + 3600, 'UTC'), 'recurrence': 'daily'})
 
-    def test_post_work_announces_owner_steer_schedule_once_with_working_cancel(self):
+    def test_post_work_queues_no_receipt_for_an_owner_steer_schedule(self):
         row = self.preps.create(kind='prepare', goal=GOAL, due_at=self.clock[0], timezone='UTC',
                                 recurrence='daily', channel=prep.CHANNEL_TELEGRAM, created_from=None,
                                 state=prep.STATE_SCHEDULED, accepted_by=prep.ACCEPTED_OWNER_REQUEST)
@@ -177,33 +177,15 @@ class SteerStartsWork(_RunCase):
         self.assertEqual((new['accepted_by'], new['accepted_from'], new['created_from']),
                          (prep.ACCEPTED_OWNER_STEER, source, work))
 
-        # The real post-work pass must queue the announcement, even though this
-        # Work began as an unattended preparation rather than a typed request.
+        # The real post-work pass leaves telling to the reply, including for a steered run.
         with self.store.db() as db:
             db.execute("UPDATE jobs SET status='succeeded',delivery='none' WHERE id=?", (work,))
         finished = WorkRun(self.store.job(work), self.clock[0])
         finished.outcome = 'succeeded'
         self.service._after_work(finished)
-        notice = self.store.notification_of(work, 'preparation_scheduled')
-        self.assertIsNotNone(notice)
-        self.assertTrue(self.service.deliver_notification())
-        [body] = [body for method, body in self.telegram if method == 'sendMessage']
-        self.assertEqual(body['chat_id'], CHAT)
-        self.assertIn(new['goal_text'], body['text'])
-        [[button]] = body['reply_markup']['inline_keyboard']
-        self.assertTrue(button['callback_data'].endswith(':cancel'))
-        sent = self.store.notification_of(work, 'preparation_scheduled')
-        self.assertEqual(sent['state'], 'sent')
-
-        # Repeating either queueing entry point never sends the reservation twice.
-        self.service.queue_preparation_proposal(finished.job)
-        self.service._after_work(finished)
+        self.assertIsNone(self.store.notification_of(work, 'preparation_scheduled'))
         self.assertFalse(self.service.deliver_notification())
-        self.assertEqual(len([b for method, b in self.telegram if method == 'sendMessage']), 1)
-        self.service.ingest_callback({
-            'id': 'cancel-steered-work', 'from': {'id': CHAT}, 'data': button['callback_data'],
-            'message': {'message_id': sent['message_id'], 'chat': {'id': CHAT, 'type': 'private'}}}, GENERATION)
-        self.assertEqual(self.preps.get(new['id'])['state'], prep.STATE_CANCELLED)
+        self.assertEqual(self.preps.get(new['id'])['state'], prep.STATE_SCHEDULED)
         self.assertEqual(self.preps.get(row['id'])['state'], prep.STATE_RUNNING)
 
     def test_only_delivered_authenticated_steer_can_start_work(self):

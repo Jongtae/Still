@@ -18,7 +18,7 @@ from mcp_types.version import HANDSHAKE_PROTOCOL_VERSIONS, LATEST_HANDSHAKE_VERS
 
 from .agent_runtime import (CONNECTOR_APPROVAL_NOTE, CONNECTOR_APPROVAL_NOTE_DEFINITION, ENGINE_UNMEDIATED, OWNER_STATE_ACTIONS,
                             Capabilities, LedgerSuperseded, ToolError, WorkBudget, WorkLedger, attempted_outbound, classify_failure, declared_effect,
-                            STEER_EVENT, call_target_field, claim_owner_steers, evidence_summary, steer_before_effect, steer_first_result, lookup_sources, outbound_evidence, executed_field, observed_field, progress_step, ran_field, worker_result,
+                            STEER_EVENT, call_operation_field, call_target_field, claim_owner_steers, evidence_summary, steer_before_effect, steer_first_result, lookup_sources, outbound_evidence, executed_field, observed_field, progress_step, ran_field, worker_result,
                             recorded_private_sources, split_status, work_source_records,
                             work_stop_requested)
 from .current_context import redact_known_secrets
@@ -33,6 +33,7 @@ from .context_observations import can_request_location
 from .local_tools import LocalTools
 from .search_providers import ProviderRegistry
 from .quickstart_store import QuickStore
+from .refusal_resolutions import registered_refusal_code
 from .attempt_identity import record_served
 
 
@@ -610,7 +611,8 @@ def serve(data, job_id, provenance=(), native_search=False, profile=BOUNDED_PROF
             # A CLI-chosen name is stored only when it is an offered tool.
             listed = name if isinstance(name, str) and name in capabilities.allowed_tools else 'unlisted'
             action = (capabilities.tools.get(listed) or {}).get('host_action') if listed != 'unlisted' else None
-            if listed == 'unlisted' or name not in tools._offered():
+            definition = tools._offered().get(listed) if listed != 'unlisted' else None
+            if definition is None:
                 record(listed, 'failed', json.dumps({'scope':'subscription-mcp-bridge','call_id':call_id,'code':'unknown_tool','retry':'permanent', **bound_epoch(),
                                                      'effect':'none','ran':False,'error':'Unknown Still MCP tool.'}))
                 raise _Rejected(-32602, 'Unknown Still MCP tool.')
@@ -638,6 +640,7 @@ def serve(data, job_id, provenance=(), native_search=False, profile=BOUNDED_PROF
                     # #718: with the call's bounded, redacted display step.
                     record(listed, 'running', json.dumps({'scope':'subscription-mcp-bridge','call_id':call_id,'host_action':action,
                                                           'step':progress_step(action, arguments, status, capabilities.judgment_text),
+                                                          **call_operation_field(definition['function']['parameters'], arguments),
                                                           **declared, **call_target_field(action, arguments)}, ensure_ascii=False))
                 value = tools.call(name, arguments)
             except ExecutionError as exc:
@@ -650,10 +653,13 @@ def serve(data, job_id, provenance=(), native_search=False, profile=BOUNDED_PROF
             except (ValueError, TypeError, OSError, ProviderError) as exc:
                 # #607 AX-06: a normal tool failure is a typed tool result.
                 result, typed = tool_error_result(exc, action, capabilities.secret_redactor)
+                # Work builds the owner resolution from the recorded guard code.
+                # The MCP result still uses the tool's classified code.
+                evidence_code = registered_refusal_code(exc, typed['code'])
                 # #167: a call that failed after it was handed to a transport may still have carried a held value out.
                 record(listed, 'failed',
                        json.dumps({'scope':'subscription-mcp-bridge','call_id':call_id, **({'host_action':action} if action else {}), **typed,
-                                   'error':result['content'][0]['text'], **declared, **call_target_field(action, arguments),
+                                   'code':evidence_code, 'error':result['content'][0]['text'], **declared, **call_target_field(action, arguments),
                                    **attempted_outbound(capabilities, action, arguments, exc), **bound_epoch()}, ensure_ascii=False))
                 if not session_steers and current_run():
                     _with_steer(result, store, job_id, record, ledger=getattr(capabilities.budget, 'ledger', None))

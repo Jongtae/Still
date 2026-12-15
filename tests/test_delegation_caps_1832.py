@@ -92,6 +92,38 @@ def test_a_reached_cap_refuses_and_says_why(case, cap, code):
     assert [trip['cap'] for trip in trips(c)] == [code]
 
 
+@pytest.mark.parametrize('cap', ['day_loss_limit', 'day_loss_pct'])
+def test_unmapped_loss_cap_explains_setup_before_and_after_confirmation(case, cap):
+    line = open_line(case, 'Account')
+    scope = {'line_id': line, cap: 2, 'effects': ['code_run'], 'ends_at': case.clock[0] + 86400}
+    local = case.service.set_standing_delegation(scope, settings_view=True, preview=True)
+    assert msg('owner_roots.ledger_no_map', 'en') in local['loss_setup']['en']
+    assert case.service.standing_delegations()['delegations'] == []
+
+    settings = case.service.settings_orchestrator
+    draft = settings.propose('local-owner', 'web', 'standing_delegations', 'add', json.dumps(scope))
+    warning = msg('owner_roots.ledger_no_map')
+    guidance = msg('owner_roots.ledger_review_map')
+    assert warning in draft['response'] and guidance in draft['response']
+    assert case.service.standing_delegations()['delegations'] == []
+    receipt = settings.confirm('local-owner', 'web', draft['draft_id'], draft['digest'])
+    assert receipt['state'] == 'applied'
+    assert warning in receipt['response'] and guidance in receipt['response']
+    assert len(case.service.standing_delegations()['delegations']) == 1
+    assert trips(case) == []
+
+
+def test_measured_loss_has_no_setup_warning(case):
+    line = open_line(case, 'Account')
+    observe(case, line, 1000)
+    scope = {'line_id': line, 'day_loss_pct': 2, 'effects': ['code_run'], 'ends_at': case.clock[0] + 86400}
+
+    preview = case.service.set_standing_delegation(scope, settings_view=True, preview=True)
+    assert preview['loss_setup']['en'] == ''
+    applied = case.service.set_standing_delegation(scope, settings_view=True, expected_revision=preview['revision'])
+    assert applied['loss_setup']['en'] == ''
+
+
 def test_an_unknown_loss_with_a_cap_fails_closed_and_is_told_once(case):
     c = case
     line = open_line(c, 'Account')
@@ -103,7 +135,10 @@ def test_an_unknown_loss_with_a_cap_fails_closed_and_is_told_once(case):
     assert [trip['cap'] for trip in trips(c)] == [owner_roots.LOSS_UNKNOWN]
     told, = cap_messages(c)
     # #1849 (D11): the notice names the account (here every connection) and the delegation (its line, with no note).
-    assert told == msg('owner_roots.cap_notice_unknown', account=msg('owner_roots.cap_account_every'), delegation='Account')
+    assert told.startswith(msg('owner_roots.cap_notice_unknown', account=msg('owner_roots.cap_account_every'),
+                               delegation='Account'))
+    assert msg('owner_roots.ledger_no_map') in told
+    assert msg('owner_roots.ledger_review_map') in told
     # Once a balance is read, the cap is measured again: no loss yet, so the action proceeds.
     observe(c, line, 1000)
     assert gate(c, run, argument='buy 3')

@@ -777,7 +777,7 @@ class Notes(Dream):
     def test_removing_more_than_half_of_the_lessons_at_once_is_refused(self):
         lessons = om.WorkingLessons(self.store)
         self.assertTrue(lessons.migrated())
-        lessons.apply([add_lesson(text) for text in ('가', '나', '다')], 'start', None,
+        lessons.apply([add_lesson(text) for text in ('가', '나', '다')], None,
                       origin=om.ORIGIN_SELF_REVIEW)
         before = lessons.current()
         oldest, _second, _third = self.day('a', 'b', 'c')
@@ -870,17 +870,18 @@ class Told(Dream):
         self.assertNotIn('may no longer hold', self.service.owner_profile_snapshot('사무실', notes=False, ids=True))
         self.assertIn(old['id'], om.MemoryRaise(self.store).open(), 'reading it there consumes nothing')
 
-    def test_a_lesson_operation_whose_notice_is_taken_is_not_saved(self):
+    def test_an_old_lesson_notice_does_not_block_look_back(self):
         self.store.put('telegram', {'enabled': True, 'user_id': CHAT, 'generation': GENERATION})
         first, _second = self.day('a', 'b')
         self.a_day_earlier(first)
         newest = self.settled('c', telegram=True)
-        self.notice(newest, om.NOTICE_KIND, fingerprint={'ref': 'procedure:x', 'version': 1})
+        self.notice(newest, 'working_notes_saved', fingerprint={'ref': 'procedure:x', 'version': 1})
         self.dreams = [dream(lessons=[add_lesson('답은 짧게')], change='짧게', lesson_sources=['t1', 't2'])]
         self.tick()
-        self.assertEqual(om.WorkingLessons(self.store).current(), [])
+        self.assertEqual([lesson['text'] for lesson in om.WorkingLessons(self.store).current()], ['답은 짧게'])
         [(_status, detail)] = self.evidence(newest)
-        self.assertIn({'note': 'lesson', 'op': 'add', 'reason': 'notice-taken'}, detail['dropped'])
+        self.assertEqual(detail['lessons']['added'], 1)
+        self.assertEqual([row['kind'] for row in self.store.task_notifications(newest)], ['working_notes_saved'])
 
 
 class Diary(Dream):

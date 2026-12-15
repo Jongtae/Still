@@ -80,10 +80,6 @@ MIGRATED_MODULES = {
         '[가림: ',  # Stored redaction marker; not a UI sentence.
         '자]',  # Stored redaction marker; not a UI sentence.
         '[가림]',  # Stored redaction marker; not a UI sentence.
-        # Model-only tool description (#629: argument guidance is its argument's text); Korean examples describe input.
-        (
-            "Propose one owner-setting change the owner asked for. If the owner's own latest message asked for exactly this change and the setting allows it (e.g. cancel, pause or edit a reservation, remove a skill), Still applies it at once (applied true); for a set (e.g. all reservations) call it once per item. An earlier draft still waiting never blocks this: when the owner asks again, call it again instead of pointing to earlier 적용 buttons. Otherwise Still makes a draft that applies only after the owner confirms here: one 적용 button per Work applies all its waiting drafts, or a typed yes; never tell the owner a command to send or a number of buttons. Never pass API keys, tokens, passwords or credential-bearing endpoints: credentials go only in Settings. Then tell the owner in one sentence what changed or awaits confirmation."
-        ),
         # Model-only tool description; Korean examples describe input.
         (
             'Search the owner\'s current saved Memory for a fact relevant to this request. Use concise terms from the request and likely synonyms (for example, sushi and 초밥); results include saved_at and a source reference with source_status, as in list_memory, so you can say why you know something. Search only when prior saved information can help. It returns a bounded set and never reads another owner\'s data.'

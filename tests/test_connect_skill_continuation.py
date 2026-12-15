@@ -133,9 +133,10 @@ class SkillContinuation(_Case):
 
     def test_owner_explicit_renewal_preserves_original_continuation(self):
         self.propose()
+        digest = self.service.task_progress(self.job['id'])['selected']['settings_drafts_digest']
         self.clock[0] += self.settings.TTL_SECONDS + 1
         self.service.resume_settings_work()
-        self.service.work_settings_draft(self.job['id'], {'action': 'confirm'})
+        self.service.work_settings_draft(self.job['id'], {'action': 'confirm', 'digest': digest})
         # The owner web callback supplies a notifier, so slow acquisition runs in the existing worker.
         import time
         end = time.monotonic() + 5

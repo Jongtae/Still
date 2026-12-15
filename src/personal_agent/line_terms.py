@@ -13,18 +13,20 @@ the service calls ``confirm`` only from those two paths.  The previous confirmed
 is confirmed, so an amendment never runs before the owner confirms it.
 
 Terms grant nothing.  They have no authority, rung, Grant or amount field that code reads (an unknown field is
-refused); the loss and target are the owner's words, never parsed.  Code reads only ``horizon`` and
-``review_every_days``, to report the lifecycle and to schedule reviews (C16).  No authorizing path imports this
+refused); the loss and target are the owner's words, never parsed. Code reads the horizon and review cadence
+for reporting and scheduling, and carries the exact standing-rule replacement the owner may confirm.  No authorizing path imports this
 module.
 """
 import json
 from datetime import date
 
+from .entrusted_lines import RULE_CHARS
 from .procedures import CURRENT, KEPT, TERMS_PREFIX, ProcedureLibrary, commit_version
 
 SLOT_PREFIX = TERMS_PREFIX
 #: The whole terms format.  Nothing here names a subject, an authority or an amount code reads.
 FIELDS = ('target', 'largest_loss', 'horizon', 'review_every_days', 'constraints', 'defaults', 'summary')
+OPTIONAL_FIELDS = ('rule_change',)
 REQUIRED = ('target', 'largest_loss', 'horizon', 'review_every_days', 'summary')
 WORDS_CHARS, NOTE_CHARS, SUMMARY_CHARS = 300, 1000, 2000
 #: The review cadence uses the bounds of a line's periodic account (``entrusted_lines.account_rule``).
@@ -38,8 +40,9 @@ REVIEW_EVENT = 'line_terms_review'
 ANSWERED_EVENT = 'line_terms_review_answered'
 UNANSWERED_EVENT = 'line_terms_review_unanswered_told'
 #: How the owner confirmed: a supported button bound to the exact version, or the owner's own typed words.
-BY_BUTTON, BY_WORDS = 'owner-button', 'owner-answer'
-CONFIRMED_BY = (BY_BUTTON, BY_WORDS)
+# #1913: a reaction on the reply that showed the exact version is the owner's act on that message, like its button.
+BY_BUTTON, BY_WORDS, BY_REACTION = 'owner-button', 'owner-answer', 'owner-reaction'
+CONFIRMED_BY = (BY_BUTTON, BY_WORDS, BY_REACTION)
 
 #: Lifecycle states (contract: draft -> confirmed -> running -> review -> amended -> ended).
 DRAFT, RUNNING, REVIEW, AMENDED, ENDED = 'draft', 'running', 'review', 'amended', 'ended'
@@ -81,7 +84,7 @@ def validate(terms):
     """The normalised terms, or a ``TermsRefusal``: every field typed and bounded, nothing unknown."""
     if not isinstance(terms, dict):
         raise TermsRefusal('terms_invalid')
-    unknown = set(terms) - set(FIELDS)
+    unknown = set(terms) - set(FIELDS + OPTIONAL_FIELDS)
     if unknown:
         raise TermsRefusal('terms_unknown_field', ', '.join(sorted(unknown)))
     horizon = terms.get('horizon')
@@ -93,12 +96,23 @@ def validate(terms):
     days = review_days(terms.get('review_every_days'))
     if days is None:
         raise TermsRefusal('terms_invalid_review')
+    rule_change = terms.get('rule_change')
+    extra = {}
+    if rule_change is not None:
+        if not isinstance(rule_change, dict) or set(rule_change) != {'line_version', 'before', 'after'}:
+            raise TermsRefusal('terms_invalid_rule_change')
+        version = rule_change['line_version']
+        before = _text(rule_change['before'], RULE_CHARS, 'terms_invalid_rule_change', True)
+        after = _text(rule_change['after'], RULE_CHARS, 'terms_invalid_rule_change', True)
+        if type(version) is not int or version <= 0 or before == after:
+            raise TermsRefusal('terms_invalid_rule_change')
+        extra['rule_change'] = {'line_version': version, 'before': before, 'after': after}
     return {'target': _text(terms.get('target'), WORDS_CHARS, 'terms_invalid_target', True),
             'largest_loss': _text(terms.get('largest_loss'), WORDS_CHARS, 'terms_invalid_loss', True),
             'horizon': horizon, 'review_every_days': days,
             'constraints': _text(terms.get('constraints'), NOTE_CHARS, 'terms_invalid_constraints'),
             'defaults': _text(terms.get('defaults'), NOTE_CHARS, 'terms_invalid_defaults'),
-            'summary': _text(terms.get('summary'), SUMMARY_CHARS, 'terms_invalid_summary', True)}
+            'summary': _text(terms.get('summary'), SUMMARY_CHARS, 'terms_invalid_summary', True), **extra}
 
 
 def encode(terms):
@@ -120,9 +134,10 @@ def decode(row):
 class LineTerms:
     """The terms versions and their confirmations, in one owner store.  No model, no network."""
 
-    def __init__(self, store, clock):
+    def __init__(self, store, clock, *, ensure=True):
         self.store, self.clock = store, clock
-        ProcedureLibrary(store, clock=lambda: self.clock())
+        if ensure:
+            ProcedureLibrary(store, clock=clock)
 
     # -- reads ------------------------------------------------------------------------------------------------
 
@@ -242,7 +257,7 @@ class LineTerms:
 
 
 def public_terms(terms):
-    return {key: terms[key] for key in ('version', *FIELDS)} if terms else None
+    return {key: terms[key] for key in ('version', *FIELDS, *OPTIONAL_FIELDS) if key in terms} if terms else None
 
 
 def public_status(status):
