@@ -107,6 +107,13 @@ class LedgerService:
         return [root for root in owner_roots.account_delegations(db, now, connection)
                 if root['line_id'] == line]
 
+    def account_lines(self, connection):
+        """The active lines whose capped standing delegation covers ``connection`` now."""
+        with self.service.store.db() as db:
+            roots = owner_roots.account_delegations(db, self.service.preparations.clock(), connection)
+            lines = dict.fromkeys(root['line_id'] for root in roots if root['line_id'])
+            return [line for line in lines if not prep.line_refusal(db, line)]
+
     def capture_needed(self, line, connection):
         with self.service.store.db() as db:
             return bool(self._setup_roots(db, line, connection))
@@ -369,6 +376,14 @@ class LedgerService:
     # -- what runs and reads are told ------------------------------------------------------------------------
 
     def text(self, line_id, *, review=False):
+        """The line's ledger and the loss caps measured on it, for a run's input or a read (#1948)."""
+        ledger = self._ledger_text(line_id, review=review)
+        with self.service.store.db() as db:
+            db.execute('BEGIN')
+            caps = self.service.payment_authority.measured_caps_text(line_id, db)
+        return '\n'.join(part for part in (ledger, caps) if part)
+
+    def _ledger_text(self, line_id, *, review=False):
         """The ledger part of a line's run input or read; '' for a line with no ledger and no reviewed read."""
         service = self.service
         ledger = self.settle(line_id)

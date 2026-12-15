@@ -14632,6 +14632,54 @@
   "ja": "許容する最大損失",
   "zh": "可接受的最大亏损"
  },
+ "lines.ledger_cap_day": {
+  "ko": "하루 손실 한도: {limit}, 지금 계산된 손실 {loss}. {state}",
+  "en": "Day loss cap: {limit}, loss measured now {loss}. {state}",
+  "ja": "1日の損失上限: {limit}、現在計算された損失 {loss}。{state}",
+  "zh": "单日亏损上限：{limit}，当前计算的亏损 {loss}。{state}"
+ },
+ "lines.ledger_cap_cumulative": {
+  "ko": "누적 손실 한도: {limit}, 지금 계산된 손실 {loss}. {state}",
+  "en": "Cumulative loss cap: {limit}, loss measured now {loss}. {state}",
+  "ja": "累積の損失上限: {limit}、現在計算された損失 {loss}。{state}",
+  "zh": "累计亏损上限：{limit}，当前计算的亏损 {loss}。{state}"
+ },
+ "lines.ledger_cap_within": {
+  "ko": "계산됐고 한도에 닿지 않아서, 이 한도는 자동 주문을 막지 않아요.",
+  "en": "It is measured and not reached, so this cap does not hold automated orders.",
+  "ja": "計算済みで上限に達していないため、この上限は自動注文を止めません。",
+  "zh": "已计算且未达到上限，因此该上限不会阻止自动下单。"
+ },
+ "lines.ledger_cap_reached": {
+  "ko": "한도에 닿아서 자동 주문이 막혀요.",
+  "en": "It was reached, so automated orders are held.",
+  "ja": "上限に達したため、自動注文は止まります。",
+  "zh": "已达到上限，自动下单被阻止。"
+ },
+ "lines.ledger_cap_continued": {
+  "ko": "한도에 닿았지만 소유자가 오늘은 계속하기로 해서, 이 한도는 오늘 자동 주문을 막지 않아요.",
+  "en": "It was reached, but the owner chose to continue today, so this cap does not hold automated orders today.",
+  "ja": "上限に達しましたが、所有者が今日は続けると決めたため、この上限は今日の自動注文を止めません。",
+  "zh": "已达到上限，但所有者选择今天继续，因此该上限今天不会阻止自动下单。"
+ },
+ "lines.ledger_cap_unknown": {
+  "ko": "계산할 수 없어서 자동 주문이 막혀요.",
+  "en": "It cannot be measured, so automated orders are held.",
+  "ja": "計算できないため、自動注文は止まります。",
+  "zh": "无法计算，因此自动下单被阻止。"
+ },
+ "lines.ledger_cap_unknown_continued": {
+  "ko": "계산할 수 없지만 소유자가 오늘은 계속하기로 해서, 이 한도는 오늘 자동 주문을 막지 않아요.",
+  "en": "It cannot be measured, but the owner chose to continue today, so this cap does not hold automated orders today.",
+  "ja": "計算できませんが、所有者が今日は続けると決めたため、この上限は今日の自動注文を止めません。",
+  "zh": "无法计算，但所有者选择今天继续，因此该上限今天不会阻止自动下单。"
+ },
+ "lines.ledger_caps_note": {
+  "ko": "위 한도 상태는 Still이 마지막으로 기록한 잔액으로 계산했고, 자동 주문을 보내기 직전에 같은 방법으로 다시 확인해요. 손실이 계산된 한도는 따로 확인할 필요가 없어요.",
+  "en": "Still computed these caps from the last recorded balance and checks them the same way right before it sends an automated order. A cap with a measured loss needs no separate verification.",
+  "ja": "上の上限の状態は、Still が最後に記録した残高から計算したもので、自動注文を送る直前に同じ方法で再確認します。損失が計算されている上限は、別に確認する必要はありません。",
+  "zh": "以上上限状态由 Still 根据最近记录的余额计算，并会在发送自动订单前以同样方式再次检查。已计算出亏损的上限无需另行核实。"
+ },
  "lines.ledger_note": {
   "ko": "장부는 Still이 직접 조회한 서비스 응답을 근거로 삼아요(연결 확인 수준). 입출금을 확인할 수 있으면 변화 계산에서 제외해요. 변화를 계산할 수 없으면 모름으로 표시해요.",
   "en": "Ledger figures come from the service’s answers to Still’s own reads (connection-check evidence). The change excludes deposits and withdrawals when the available figures allow it. An unmeasurable change is shown as unknown.",

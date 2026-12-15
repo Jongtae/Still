@@ -559,7 +559,9 @@ class PreparationsService:
             stopped=None
             try:
                 # #582: a goal the owner declined is not set up again unless they ask for it again.
-                if not asked and service.declined_before(job['id'],goal,now):
+                # #1951: a piece of a line whose work the owner asked for in this Work is not a proposal of its own.
+                if (not asked and not (owner_work and line_id and service.preparations.asked_line_work(job['id'],line_id))
+                        and service.declined_before(job['id'],goal,now)):
                     raise not_run(prep.PreparationRefusal('declined_before'))
                 with (service.store.db() if current or line_id or commanded else nullcontext()) as db:
                     if db is not None:

@@ -3733,6 +3733,12 @@ class Preparations:
         with self.store.db() as db:
             return db.execute(f'SELECT COUNT(*) FROM preparations WHERE state NOT IN ({marks})', ACTIVE_STATES).fetchone()[0]
 
+    def asked_line_work(self, work_id, line_id):
+        """Whether Work ``work_id`` scheduled work of ``line_id`` that the owner asked for (#1951)."""
+        with self.store.db() as db:
+            return db.execute('SELECT 1 FROM preparations WHERE created_from=? AND line_id=? AND accepted_by=? LIMIT 1',
+                              (work_id, line_id, ACCEPTED_OWNER_REQUEST)).fetchone() is not None
+
     def declined_goals(self, now, limit=DECLINED_GOALS_LIMIT):
         """Goals of proposals the owner declined or let lapse in the last ``DECLINED_SECONDS`` (#582).
 
