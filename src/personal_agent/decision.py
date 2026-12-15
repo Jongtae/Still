@@ -39,6 +39,25 @@ class StructuredSchema(dict):
         self.optional = frozenset(optional)
 
 
+def strict_schema_gap(schema, at='$'):
+    """Where a strict structured-output transport refuses ``schema``, or None (#1935).
+
+    OpenAI structured outputs (Codex ``--output-schema`` too) answer HTTP 400 unless every object lists all its
+    properties in ``required`` and closes ``additionalProperties``; an optional field is a nullable one.
+    """
+    if isinstance(schema, list):
+        return next(filter(None, (strict_schema_gap(item, f'{at}[{index}]') for index, item in enumerate(schema))), None)
+    if not isinstance(schema, dict):
+        return None
+    properties = schema.get('properties')
+    if isinstance(properties, dict):
+        if set(schema.get('required') or ()) != set(properties) or schema.get('additionalProperties') is not False:
+            return at
+        return next(filter(None, (strict_schema_gap(item, f'{at}.{name}') for name, item in properties.items())), None)
+    return next(filter(None, (strict_schema_gap(schema[key], f'{at}.{key}') for key in ('items', 'anyOf')
+                              if key in schema)), None)
+
+
 #: #1093: what a model writes when a prompt's in-band "" (none) is copied as text.
 QUOTED_EMPTY = frozenset({'""', "''", '\u201c\u201d', '\u2018\u2019'})
 
@@ -429,6 +448,9 @@ class FixtureDecisionEngine(DecisionEngine):
     Each script is a callable receiving the same arguments as the contract
     method and returning a decision, or ``None`` for unavailable.  It is a
     test double for a provider, not a production fallback.
+
+    A ``structured`` schema the strict transports refuse is refused here too (#1935), so a test never passes on a
+    request the owner's route answers with HTTP 400.
     """
 
     def __init__(self, judge=None, choose=None, score=None, choose_many=None, structured=None):
@@ -469,6 +491,9 @@ class FixtureDecisionEngine(DecisionEngine):
         if self._structured is None:
             return DecisionEngine.structured(self, context, question, schema, valid)
         if not context.admit():return UnavailableDecisionEngine().structured(context, question, schema, valid)
+        gap = strict_schema_gap(schema)
+        if gap:
+            raise ValueError(f'{context.purpose}: a strict route refuses this schema at {gap} (list every property in required)')
         self.asked.append(('structured', context, question, schema))
         result = self._structured(context, question, schema)
         return result if result is not None else StructuredDecision(OUTCOME_UNAVAILABLE)

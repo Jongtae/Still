@@ -388,6 +388,11 @@ class SettingsOrchestrator:
         stopped = getattr(self.service, 'work_stopped', None)
         if not row.get("work_id") or not callable(stopped):
             return False
+        # #1935: ``work_stopped`` is also true while the service shuts down, which ends no draft: its
+        # queued message was cancelled for good by a restart.
+        stopping = getattr(self.service, 'stop', None)
+        if stopping is not None and stopping.is_set():
+            return False
         try:
             if row.get('ledger_observation'):
                 ledger = self.service.preparations_service.ledger_service
@@ -1582,6 +1587,7 @@ class SettingsOrchestrator:
         reason = reason.strip()[:MAX_REASON_CHARS] if isinstance(reason, str) else ""
         from .current_context import redact_known_secrets
         now = self.now()
+        replaced = None
         draft = {"id": uuid.uuid4().hex[:12], "owner": owner, "channel": channel, "category": category, "setting": setting,
                  "target": f"{category}.{setting}", "before": before, "after": after, "effect": summary, "note": note,
                  "reason": redact_known_secrets(self.store, reason), "work_id": work_id if isinstance(work_id, str) else None,
@@ -1589,6 +1595,12 @@ class SettingsOrchestrator:
                  "state": "awaiting-confirmation"}
         if _ledger_observation is not None:
             draft['ledger_observation'] = _ledger_observation
+        elif work_id is not None and _recovery_of is None and (category, setting) == ('api_connections', 'connect'):
+            replaced = self._waiting_ledger_draft(draft)
+            # A draft that does not continue the Work cannot stand in for one that promises to.
+            if (replaced is not None and replaced['after'] == draft['after']
+                    and (not continue_work or replaced.get('continue_work'))):
+                return self._proposal(replaced)
         if exact_values:
             draft['exact_values'] = exact_values
             if exact_catalog:
@@ -1627,14 +1639,39 @@ class SettingsOrchestrator:
         with self._confirming:
             self._put_drafts({draft["id"]: draft})
             self._audit(draft, "drafted")
-        response = summary + (f"\n{note}" if note else "")
-        if exact_values:
-            response += f"\n\n{msg('notice.exact_values')}\n{exact_values}"
+            if replaced is not None:
+                self._supersede(replaced, 'replaced')
+        return self._proposal(draft)
+
+    @staticmethod
+    def _proposal(draft):
+        """What a proposer is told about ``draft``."""
+        response = draft['effect'] + (f"\n{draft['note']}" if draft['note'] else "")
+        if draft.get('exact_values'):
+            response += f"\n\n{msg('notice.exact_values')}\n{draft['exact_values']}"
         return {"state": "awaiting-confirmation", "draft_id": draft["id"], "digest": draft["digest"],
-                "category": category, "setting": setting, "before": before, "after": after, "summary": summary,
-                "note": note, "expires_at": draft["expires_at"], "requires_owner_confirmation": True, "applied": False,
+                "category": draft["category"], "setting": draft["setting"], "before": draft["before"],
+                "after": draft["after"], "summary": draft["effect"],
+                "note": draft["note"], "expires_at": draft["expires_at"], "requires_owner_confirmation": True, "applied": False,
                 "continues_work": bool(draft.get("continuation")),
                 "response": response + "\n" + msg('settings_orchestrator.confirmation_required')}
+
+    def _waiting_ledger_draft(self, draft):
+        """This Work's waiting draft that maps the same endpoint on the same connection, or None (#1935).
+
+        Only one of two such drafts can apply: the first makes the second stale, and the owner was told the
+        connection they had just made failed.  The same map is the same offer; a different one replaces it.
+        """
+        def parts(row):
+            data = json.loads(row['after'])
+            reads = data.pop('ledger_reads', None) or []
+            return data, [(read['host'], read['path']) for read in reads]
+        wanted = parts(draft)
+        return next((row for row in self.pending_for_work(draft['work_id'])
+                     if row['category'] == draft['category'] and row['setting'] == draft['setting']
+                     and row['before'] == draft['before']
+                     and (row['owner'], row['channel']) == (draft['owner'], draft['channel'])
+                     and wanted[1] and parts(row) == wanted), None)
 
     def _continuation_withheld(self, row):
         """Whether the Work this draft belongs to was already settled as not going on after it."""

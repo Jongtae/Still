@@ -1338,6 +1338,12 @@ class AgentService:
         if not rows:
             return
         digest = self.settings_orchestrator.drafts_digest(rows)
+        note = self.store.notification_of(job['id'], 'settings_change_proposed')
+        # #1935: one message per Work, so a draft added after it was queued or sent needs it bound again;
+        # left on the old set it is cancelled as changed and the owner never sees either draft.
+        if note and note['fingerprint'] != digest and (note['state'] == 'queued' or any(
+                (row.get('created_at') or 0) > (note['sent_at'] or note['created']) for row in rows)):
+            self.store.rebind_notification(job['id'], 'settings_change_proposed', digest)
         self.queue_notification(job,'settings_change_proposed',fingerprint=digest)
         if all(row.get('ledger_observation') for row in rows) and not self.store.notification_of(
                 job['id'], 'settings_change_proposed'):
