@@ -1182,16 +1182,16 @@ class AgentService:
         return None
 
     def row_payment_standing(self, row, *, db=None):
-        """#1262: whether a run of ``row`` may pay now, as the message key that says so and why."""
-        refusal=self.row_standing_refusal(row,db=db)
-        if refusal=='payment_autonomy.changed':
-            # #1480: a row the owner's AI set up in the owner's conversation is not one Still set up on its own;
-            # its runs are told that they need a standing delegation for any payment.
-            return ('payment_autonomy.run_not_entrusted' if row is not None and dict(row).get('accepted_by')==prep.ACCEPTED_OWNER_WORK
-                    and dict(row).get('origin') not in prep.STILL_SET_ORIGINS else 'payment_autonomy.run_self_set')
-        if refusal:return 'payment_autonomy.run_standing_ended'
-        return ('payment_autonomy.run_allowed' if self.payment_autonomy_settings(db=db)['enabled']
-                else 'payment_autonomy.run_approval')
+        """#1262, #1898: whether a run of ``row`` may pay now, as the message key that says so and why.
+
+        One decision with the payment gate (``PaymentAuthority.run_authority``): a run is told it may order under a
+        standing delegation that covers it, and told the line stop or loss cap that refuses.
+        """
+        return self.payment_authority.run_authority(row,db=db)['key']
+
+    def row_payment_text(self, row, *, db=None, lang=None):
+        """#1898: the words a run and Settings are given for ``row_payment_standing``."""
+        return self.payment_authority.run_text(row,db=db,lang=lang)
 
     def owner_accepted_run(self, job):
         """#821 (owner decision 2026-11-14): ``job`` is the current run of a preparation the owner accepted.
