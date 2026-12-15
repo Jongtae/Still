@@ -272,7 +272,7 @@ def test_bridge_clock(root, data, refs, skills, at):
     env['PYTHONPATH'] = str(Path(env['PYTHONPATH']).resolve())
     env['PYTHONDONTWRITEBYTECODE'] = '1'
     wrapped = json.loads(config.read_text())['mcpServers']['agentos']
-    assert wrapped['command'] == str(HERE / 'boot' / 'bridge')
+    assert wrapped['command'] == sys.executable and wrapped['args'][0] == str(HERE / 'boot' / 'bridge.py')
 
     def call(spec, selected):
         command = [spec['command'], *spec['args']]

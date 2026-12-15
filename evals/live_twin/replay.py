@@ -9,6 +9,7 @@ import signal
 import sqlite3
 import subprocess
 import sys
+from tempfile import TemporaryDirectory
 import threading
 import time
 
@@ -19,6 +20,9 @@ from .config import CHECKOUT, HERE, WINDOW, data_dir, inside, kst, load_day, rea
 from .profiles import load_profile
 from .sample_windows import relevant_runs, scheduled_runs
 from .seed import payment_autonomy_at
+
+#: Seconds one judgment qualification may take (``evals.agentos_eval.cli``: a fresh one took about 410 s).
+JUDGMENT_TIMEOUT = 900
 
 
 def owner_inputs(live, day, start, end, operations):
@@ -211,6 +215,68 @@ def run_events(box, telegram, events, begin, until, sample, note, deadline, rt, 
     return 'wall_timeout'
 
 
+def twin_sandbox(sandbox):
+    """The eval ``Sandbox`` with the warm ACP adapters, so a worker runs on the live transport from the first Work.
+
+    A fresh slot installs them in the background and runs its first Works over the CLI fallback meanwhile.
+    """
+    class TwinSandbox(sandbox.Sandbox):
+        def prepare(self):
+            data = super().prepare()
+            if not sandbox.clone_acp_tools(data):
+                raise RuntimeError('no warm ACP adapters; run evals.agentos_eval.sandbox.warm_acp_tools first')
+            return data
+
+    return TwinSandbox
+
+
+def judgment_ready(client):
+    status = client.judgment()
+    open_check = status['qualification'].get('state') in ('queued', 'running')
+    return status['available'] and not status['active'].get('requalification_needed') and not open_check
+
+
+def qualified_judgment(sandbox, client_type, root, rt, seed, cache, note, **options):
+    """The judgment rows of a qualified Judgment AI for this slot, made before the recorded clock starts.
+
+    The seed's qualification names the live store's folders, so a fresh twin has none: every plan and judgment of
+    the window fell back and its Works ran without a plan, unlike the live ones.  A check takes minutes and cannot
+    finish while the replay jumps the clock, so it runs first, on a copy of the seed whose scheduled work is
+    cancelled.  The rows are bound to the slot's stable path and reused while they still hold.
+    """
+    with TemporaryDirectory(prefix='.qualify-', dir=cache.parent) as folder:
+        quiet = Path(folder) / 'store'
+        shutil.copytree(seed, quiet)
+        with closing(sqlite3.connect(quiet / 'private' / 'quickstart.db')) as db, db:
+            db.execute("UPDATE preparations SET state='cancelled' WHERE state NOT IN ('done','cancelled')")
+        box = twin_sandbox(sandbox)(root, seed=quiet, slot=0, keep=False, start_timeout=180, **options)
+        try:
+            box.start(json.loads(cache.read_text()) if cache.is_file() else None)
+            client = client_type(box.url)
+            box.wait_healthy(client)
+            client.login()
+            # Still may start its own check at boot, which replaces one asked for meanwhile; wait for whichever runs.
+            deadline = time.monotonic() + JUDGMENT_TIMEOUT
+            for _attempt in range(3):
+                status = client.wait_judgment(client.judgment()['main'], timeout=20)
+                if judgment_ready(client):
+                    break
+                note('judgment_check', state=status['qualification'].get('state'))
+                if status['qualification'].get('state') not in ('queued', 'running'):
+                    client.requalify_judgment(status['main'], status)
+                client.wait_judgment(status['main'], timeout=max(1, deadline - time.monotonic()))
+            if not judgment_ready(client):
+                raise RuntimeError(f"the twin's Judgment AI is not qualified: {client.judgment()['qualification']}")
+            rows = box.read_config(sandbox.JUDGMENT_KEYS)
+        finally:
+            box.stop()
+            (rt / 'offset').unlink(missing_ok=True)
+    cache.write_text(json.dumps(rows))
+    cache.chmod(0o600)
+    note('judgment_ready')
+    return rows
+
+
 def snapshot(work, output):
     with closing(readonly(Path(work) / 'private' / 'quickstart.db')) as src, closing(sqlite3.connect(output)) as dst:
         src.backup(dst)
@@ -265,7 +331,6 @@ def replay(args, begin, until, sample, manifest, data, rt, root):
     box = telegram = broker = None
     reason = 'startup_failed'
     try:
-        deadline = time.monotonic() + WINDOW
         with (out / 'sim.log').open('w') as log:
             broker = subprocess.Popen(
                 [sys.executable, '-m', 'evals.live_twin.sim.server', '--port-file', str(out / 'sim.port'),
@@ -283,9 +348,15 @@ def replay(args, begin, until, sample, manifest, data, rt, root):
                                                       'port': port, 'ca': str(certs / 'ca.pem')}))
         telegram = RecordedTelegram(chat_id=0, clock=lambda: getattr(pulse, 'at', None) or twin_now(rt) or begin)
         telegram.start()
-        box = sandbox.Sandbox(root, seed=args.seed, python=str(HERE / 'boot/server'),
-                              src=CHECKOUT / 'src', telegram=telegram, slot=0, keep=True, start_timeout=180)
-        box.start()
+        server = {'python': str(HERE / 'boot/server'), 'src': CHECKOUT / 'src'}
+        try:
+            rows = qualified_judgment(sandbox, AgentOSClient, root, rt, args.seed, data / 'judgment.json', note, **server)
+        except Exception as exc:
+            note('startup_failed', window=args.window, error=str(exc)[:300])
+            return reason
+        box = twin_sandbox(sandbox)(root, seed=args.seed, telegram=telegram, slot=0, keep=True, start_timeout=180, **server)
+        deadline = time.monotonic() + WINDOW
+        box.start(rows)
         box.wait_healthy(AgentOSClient(box.url))
         note('started', cap=short_time(until))
         reason = run_events(box, telegram, events, begin, until, sample, note, deadline, rt, control)

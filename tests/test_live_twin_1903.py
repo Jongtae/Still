@@ -1,5 +1,8 @@
 import json
 import sqlite3
+import subprocess
+import sys
+import tomllib
 from contextlib import closing
 from datetime import datetime
 from pathlib import Path
@@ -7,12 +10,14 @@ from types import SimpleNamespace
 
 import pytest
 
+from evals.live_twin.boot import twin_boot
 from evals.live_twin.config import KST, kst
 from evals.live_twin.profiles import MissingStartingBalance, kis
-from evals.live_twin.replay import Twin, owner_inputs
+from evals.live_twin.replay import Twin, owner_inputs, qualified_judgment
 from evals.live_twin.score import score
 from evals.live_twin.seed import build_seed, restore_preparations
 from personal_agent import line_decisions, owner_roots, preparations, protective_orders
+from personal_agent.bounded_execution import acp_codex_config
 from personal_agent.code_run import _runtime_digest
 from personal_agent.context_observations import continuation_key
 from personal_agent.payment_authority import PaymentAuthority
@@ -679,3 +684,108 @@ def test_live_twin_counts_a_continuation_denial_brief_for_its_run(tmp_path):
         {'job_id': cont, 'payment': message['payment_autonomy.run_not_entrusted']['en']}])
     work, = score(tmp_path)['works']
     assert (work['told'], work['silent_block']) == ('run_not_entrusted', True)
+
+
+def test_live_twin_bridge_starts_under_the_interpreter_a_codex_turn_names(tmp_path, monkeypatch):
+    # #1928: a Codex turn's config names sys.executable and takes only the bridge's args.
+    control = tmp_path / 'control'
+    control.mkdir()
+    monkeypatch.setattr(twin_boot, 'TWIN_DIR', control)
+    monkeypatch.setattr(twin_boot, 'RT', tmp_path / 'rt')
+    config = tmp_path / 'agentos-mcp.json'
+    config.write_text(json.dumps({'mcpServers': {'agentos': {
+        'command': sys.executable, 'args': ['-m', 'personal_agent.mcp_bridge', '--data', 'x']}}}))
+
+    class Adapter:
+        def environment(self, engine_id, binary, run_dir):
+            return {}
+
+    module = SimpleNamespace(BoundedExecutionAdapter=Adapter)
+    twin_boot._bridge_clock(module)
+    module.BoundedExecutionAdapter().environment('codex', 'codex', tmp_path)
+    bridge = json.loads(config.read_text())['mcpServers']['agentos']
+    server = tomllib.loads('\n'.join(acp_codex_config(bridge, False, None, '')))['mcp_servers']['agentos']
+    # No twin clock runs here, so the launcher itself refuses; before, the interpreter never reached it.
+    done = subprocess.run([server['command'], *server['args']], capture_output=True, text=True, timeout=30)
+    assert done.returncode == 1
+    assert 'not a twin bridge launch' in (control / 'bridge.log').read_text()
+
+
+class JudgmentClient:
+    """A server whose own boot check is replaced once before a requested one succeeds."""
+
+    def __init__(self, states):
+        self.states, self.requested = states, 0
+
+    def login(self):
+        pass
+
+    def judgment(self):
+        state = self.states[0]
+        return {'available': state == 'ok', 'main': 'codex', 'active': {}, 'qualification': {'state': state}}
+
+    def requalify_judgment(self, main, status):
+        self.requested += 1
+
+    def wait_judgment(self, main, timeout):
+        if len(self.states) > 1:
+            self.states.pop(0)
+        return self.judgment()
+
+
+def judgment_setup(tmp_path, states):
+    seed = tmp_path / 'seed'
+    (seed / 'private').mkdir(parents=True)
+    with closing(sqlite3.connect(seed / 'private/quickstart.db')) as db, db:
+        db.execute('CREATE TABLE preparations (id, state)')
+        db.executemany('INSERT INTO preparations VALUES (?,?)', [('due', 'scheduled'), ('old', 'done')])
+    client, boxes = JudgmentClient(states), []
+
+    class Box:
+        url = ''
+
+        def __init__(self, root, seed, **options):
+            with closing(sqlite3.connect(Path(seed) / 'private/quickstart.db')) as db:
+                self.rows = dict(db.execute('SELECT id,state FROM preparations'))
+            boxes.append(self)
+
+        def start(self, config=None):
+            self.config = config
+
+        def wait_healthy(self, client):
+            pass
+
+        def read_config(self, keys):
+            return {key: 'proof' for key in keys}
+
+        def stop(self):
+            self.stopped = True
+
+    sandbox = SimpleNamespace(Sandbox=Box, JUDGMENT_KEYS=('decision_cli',), clone_acp_tools=lambda data: True)
+    rt = tmp_path / 'rt'
+    rt.mkdir()
+    (rt / 'offset').write_text('1')
+
+    def qualify():
+        return qualified_judgment(sandbox, lambda url: client, tmp_path, rt, seed, tmp_path / 'judgment.json',
+                                  lambda *a, **k: None)
+    return client, boxes, rt, seed, qualify
+
+
+def test_live_twin_waits_for_its_judgment_ai_before_the_recorded_clock(tmp_path):
+    client, boxes, rt, seed, qualify = judgment_setup(tmp_path, ['running', 'cancelled', 'ok'])
+    assert qualify() == {'decision_cli': 'proof'}
+    # The check ran on a copy whose scheduled work stays quiet, and left no clock behind.
+    assert boxes[0].rows == {'due': 'cancelled', 'old': 'done'} and boxes[0].stopped
+    assert not (rt / 'offset').exists()
+    with closing(sqlite3.connect(seed / 'private/quickstart.db')) as db:
+        assert dict(db.execute('SELECT id,state FROM preparations'))['due'] == 'scheduled'
+    qualify()
+    assert boxes[1].config == {'decision_cli': 'proof'}
+
+
+def test_live_twin_refuses_to_replay_without_a_judgment_ai(tmp_path):
+    client, boxes, rt, _seed, qualify = judgment_setup(tmp_path, ['failed'])
+    with pytest.raises(RuntimeError, match='not qualified'):
+        qualify()
+    assert client.requested and boxes[0].stopped and not (tmp_path / 'judgment.json').exists()
