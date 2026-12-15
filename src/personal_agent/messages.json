@@ -14824,6 +14824,18 @@
   "ja": "教えていただいた {value} を本日の損失上限の基準額として記録しました。",
   "zh": "已将你提供的 {value} 记为今日亏损限额的期初值。"
  },
+ "code_run.approval_preview_aliases": {
+  "en": "Names in braces stand for values verified from this connection.",
+  "ko": "중괄호 안 이름은 이 연결에서 확인한 값을 뜻해요.",
+  "ja": "波括弧内の名前は、この接続で確認した値を示します。",
+  "zh": "花括号内的名称代表已从此连接核实的值。"
+ },
+ "code_run.approval_preview_unrepresentable": {
+  "en": "I held this request. I couldn’t show its exact contents safely for one-time approval. Use the connection’s stored fields for protected values, then try again.",
+  "ko": "이 요청을 보류했어요. 요청 내용을 안전하게 보여 드릴 수 없어 한 번 실행하는 승인을 요청하지 않았어요. 보호된 값은 연결에 저장된 항목으로 사용한 후 다시 시도해 주세요.",
+  "ja": "このリクエストを保留しました。内容を安全に表示できず、1回限りの承認を求められませんでした。保護された値には接続に保存済みの項目を使って再試行してください。",
+  "zh": "我暂停了这条请求，因为无法安全展示完整内容以供单次批准。请使用连接中已保存的字段提供受保护的值，然后重试。"
+ },
  "owner_roots.exact_unknown_order": {
   "en": "I held this request because the account values needed to measure loss are missing or incomplete. Approve to send this request once.",
   "ko": "손실을 계산하는 데 필요한 계좌 값이 부족해 이 요청을 보류했어요. 이 요청을 한 번 보내려면 승인해 주세요.",

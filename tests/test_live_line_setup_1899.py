@@ -569,3 +569,62 @@ def test_reviewed_balance_reuses_in_code_fields_and_exact_exchange(case, monkeyp
     if observations:
         assert 'fixture-host-token' not in observations[0]['excerpt']
         assert values['ACCOUNT'] not in observations[0]['excerpt']
+
+
+@pytest.mark.parametrize('protected_field', ['verified', 'unverified'])
+def test_loss_unknown_preview_aliases_protected_fields_but_binds_original_bytes(case, protected_field):
+    from urllib.parse import urlencode
+
+    from personal_agent import code_run
+    from personal_agent.api_requests import save_slot
+    from personal_agent.browser_jar import MemoryKey
+    from test_condition_check_orders_1194 import ARGS_WITH_SET, POST, Transport
+    from test_condition_checks_972 import HOST, WIRE
+
+    line = open_line(case, 'Account')
+    case.store.api_slot_key = MemoryKey()
+    account = 'fixture+private.account'
+    save_slot(case.store, 'fixture', [HOST], {'ACCOUNT': account, 'PRODUCT': '01'}, encrypted=True, money=True,
+              code={'fields': [{'name': field, 'use': 'in_code'} for field in ('ACCOUNT', 'PRODUCT')]})
+    delegate(case, line, capabilities=['fixture'], day_loss_pct=2)
+    switch(case, True)
+    job = run_of(case, still_row(case))
+    with case.store.db() as db:
+        db.execute("UPDATE jobs SET status='running' WHERE id=?", (job['id'],))
+    sent = []
+
+    def attempt(request):
+        process = Transport(sent, request=request)
+        runner = code_run.CodeRunner(case.store, job['id'], approvals=case.service.browser_approvals_for(job),
+                                     popen=lambda *a, **k: process, **WIRE)
+        result = runner.run(ARGS_WITH_SET)
+        return process.decisions[0]['allow'], code_run.evidence(result)
+
+    body = '{"account":"fixture+private.account","product":"01","quantity":2,"price":123.45000000000001}'
+    if protected_field == 'unverified':
+        body = body[:-1] + ',"session_token":"opaque-worker-value"}'
+    request = dict(POST, query=urlencode({'account': account, 'product': '01'}), bodyText=body)
+    allowed, evidence = attempt(request)
+    assert not allowed and not sent
+    approval = case.service._browser_request(job['id'])
+    if protected_field == 'unverified':
+        assert approval is None
+        [refusal] = evidence['refused_effects']
+        assert refusal['code'] == 'code_approval_preview_unrepresentable'
+        assert refusal['reason'] == msg('code_run.approval_preview_unrepresentable')
+        assert 'opaque-worker-value' not in str(evidence)
+        return
+
+    label = approval['label']
+    assert 'account={{FIXTURE_ACCOUNT}}&product={{FIXTURE_PRODUCT}}' in label
+    assert '"account":"{{FIXTURE_ACCOUNT}}","product":"{{FIXTURE_PRODUCT}}","quantity":2' in label
+    assert '"price":123.45000000000001' in label
+    assert account not in label and 'product=01' not in label and '"product":"01"' not in label
+    assert case.service._decide_browser_step(job['id'], True, approval['offer_digest'])['approved']
+    assert not attempt(dict(request, bodyText=body.replace('"quantity":2', '"quantity": 2')))[0]
+    assert not attempt(dict(request, query=request['query'].replace('%2B', '%2b')))[0]
+    assert not attempt(dict(request, literalMarkers=True))[0]
+    assert not sent
+    assert attempt(request)[0]
+    assert not attempt(request)[0]
+    assert sent == [request]
