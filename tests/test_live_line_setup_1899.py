@@ -382,7 +382,19 @@ def test_a_balance_followed_by_price_reads_is_still_offered(case, monkeypatch, l
     case.clock[0] += 1
     assert ledger.keep_observation(job, line, {**kept, 'data': {**kept['data'], 'later': 1}})
     ledger.offer_setup(job, line)
+    [waiting] = settings.pending_for_work(job['id'])
+
+    # The AI mapping the same read itself gets the waiting draft; a different read is its own draft.
+    def propose(read):
+        return settings.propose(case.service.settings_owner(job), job['channel'], 'api_connections', 'connect',
+                                json.dumps({'name': 'fixture', 'ledger_reads': [read]}), work_id=job['id'])
+
+    read = json.loads(waiting['after'])['ledger_reads'][0]
+    assert propose(read)['draft_id'] == waiting['id']
     assert len(settings.pending_for_work(job['id'])) == 1
+    assert propose({**read, 'path': '/other'})['draft_id'] != waiting['id']
+    result = settings.settle_pending(case.service.settings_owner(job), job['channel'], [waiting], True)
+    assert result['state'] == 'applied'
 
 
 @pytest.mark.parametrize('next_day', [False, True], ids=['same-observation', 'next-settlement-day'])

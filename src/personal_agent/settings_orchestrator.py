@@ -1557,6 +1557,10 @@ class SettingsOrchestrator:
                  "state": "awaiting-confirmation"}
         if _ledger_observation is not None:
             draft['ledger_observation'] = _ledger_observation
+        elif work_id is not None and _recovery_of is None and (category, setting) == ('api_connections', 'connect'):
+            waiting = self._observed_ledger_draft(draft)
+            if waiting is not None:
+                return self._proposal(waiting)
         if exact_values:
             draft['exact_values'] = exact_values
         if _recovery_of is not None:
@@ -1593,14 +1597,36 @@ class SettingsOrchestrator:
         with self._confirming:
             self._put_drafts({draft["id"]: draft})
             self._audit(draft, "drafted")
-        response = summary + (f"\n{note}" if note else "")
-        if exact_values:
-            response += f"\n\n{msg('notice.exact_values')}\n{exact_values}"
+        return self._proposal(draft)
+
+    @staticmethod
+    def _proposal(draft):
+        """What a proposer is told about ``draft``."""
+        response = draft['effect'] + (f"\n{draft['note']}" if draft['note'] else "")
+        if draft.get('exact_values'):
+            response += f"\n\n{msg('notice.exact_values')}\n{draft['exact_values']}"
         return {"state": "awaiting-confirmation", "draft_id": draft["id"], "digest": draft["digest"],
-                "category": category, "setting": setting, "before": before, "after": after, "summary": summary,
-                "note": note, "expires_at": draft["expires_at"], "requires_owner_confirmation": True, "applied": False,
+                "category": draft["category"], "setting": draft["setting"], "before": draft["before"],
+                "after": draft["after"], "summary": draft["effect"],
+                "note": draft["note"], "expires_at": draft["expires_at"], "requires_owner_confirmation": True, "applied": False,
                 "continues_work": bool(draft.get("continuation")),
                 "response": response + "\n" + msg('settings_orchestrator.confirmation_required')}
+
+    def _observed_ledger_draft(self, draft):
+        """This Work's waiting draft that maps the same ledger read with figures the host observed, or None (#1935).
+
+        Only one of two such drafts can apply: the first makes the second stale, and the owner was told the
+        connection they had just made failed.
+        """
+        def parts(row):
+            data = json.loads(row['after'])
+            reads = data.pop('ledger_reads', None) or []
+            return data, [(read['host'], read['path']) for read in reads]
+        wanted = parts(draft)
+        return next((row for row in self.pending_for_work(draft['work_id'])
+                     if row.get('ledger_observation') and row['before'] == draft['before']
+                     and (row['owner'], row['channel']) == (draft['owner'], draft['channel'])
+                     and wanted[1] and parts(row) == wanted), None)
 
     def _apply(self, row):
         """Run the service's own setter; ``applied``, or ``requested`` when it only queued the change."""
