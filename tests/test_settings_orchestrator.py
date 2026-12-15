@@ -142,7 +142,7 @@ class ServiceSettingsProjectionTests(unittest.TestCase):
         row = settings.pending_for_conversation(owner, 'web')[0]
         summary, exact = settings.confirmation_text([row], folded=True).split('<blockquote expandable>')
         self.assertIn('records', summary)
-        self.assertIn('매번 직접 승인', summary)
+        self.assertIn(msg('settings_orchestrator.api_money'), summary)
         for value in (probe, token):
             self.assertNotIn(value, summary)
             self.assertIn(value, exact)
