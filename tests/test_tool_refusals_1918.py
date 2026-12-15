@@ -3,10 +3,12 @@ from collections import Counter
 
 from personal_agent import agent_runtime as runtime
 from personal_agent.bounded_execution import AgentOSMcpTools
+from personal_agent.decision import OUTCOME_DECIDED, StructuredDecision, fixture_confidence
 from personal_agent.skills import SkillLibrary
 from test_agency_loop import CFG
 from test_check_plan_1201 import capabilities, plain, planning_run
 from test_condition_checks_972 import case  # noqa: F401 - fixture
+from test_line_terms_1838 import judge
 from test_skill_methods import GitHub, METHODS, REPO, SKILL
 
 
@@ -27,12 +29,19 @@ def test_synthetic_refusal_shapes_complete_on_the_first_call(case):
 
     draft = {'target': 'Observe a fixture', 'largest_loss': 'One missing reading', 'horizon': '2027-12-31',
              'summary': 'Review the readings weekly.'}
+    def extract(context, question, schema):
+        assert context.purpose == 'line-review-cadence'
+        return StructuredDecision(OUTCOME_DECIDED, {'review_every_days': 7}, fixture_confidence())
+
+    engine = c.service.decision_judge.engine
+    c.service.use_decision_engine(judge(structured=extract))
     assert change('draft_terms', **draft)['terms']['review_every_days'] == 7
     counts['terms_invalid'] += 1
 
     change('read')
     assert change('draft_terms', **{**draft, 'summary': 'Check this updated draft.'})['terms']['version'] == 2
     counts['terms_version_conflict'] += 1
+    c.service.use_decision_engine(engine)
 
     assert change('revise', open_matters='Review these readings')['version'] == 2
     counts['line_version_required'] += 1

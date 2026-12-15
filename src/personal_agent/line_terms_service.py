@@ -16,7 +16,6 @@ Code reads terms only to schedule reviews (the line's periodic account follows t
 the lifecycle.  Nothing here touches Grants, approvals, owner roots, payment autonomy or a row's acceptance.
 """
 import json
-import re
 
 from . import condition_checks as checks
 from . import entrusted_lines as el
@@ -30,17 +29,6 @@ from .quickstart_store import owner_words_work
 
 ACTIONS = ('draft_terms', 'confirm_terms', 'continue_terms')
 REPLY_OFFER_EVENT = 'line_terms_reply_offer'
-# Only explicit, standalone numeric cadence instructions can supply an omitted draft field.
-REVIEW_CADENCE = re.compile(r'(?:review every ([0-9]{1,2}) days?|([0-9]{1,2})\s*일마다\s*(?:검토|점검)(?:해\s*줘(?:요)?|하세요)?)',
-                            re.IGNORECASE)
-
-
-def stated_review_days(words):
-    clauses = re.split(r'[.!?。！？\n]+', words)
-    numbers = {int(match.group(1) or match.group(2)) for clause in clauses
-               if (match := REVIEW_CADENCE.fullmatch(clause.strip()))}
-    return lt.review_days(numbers.pop()) if len(numbers) == 1 else None
-
 #: Refusal codes of the terms format, each about one argument.
 FIELD_OF = {'terms_invalid_target': 'target', 'terms_invalid_loss': 'largest_loss', 'terms_invalid_horizon': 'horizon',
             'terms_invalid_review': 'review_every_days', 'terms_invalid_constraints': 'constraints',
@@ -125,22 +113,24 @@ class TermsService:
         if version not in (None, '', '0', 0) and expected is None:
             raise el.LineRefusal('terms_invalid', fields=('terms_version',))
         terms = self.terms
+        cadence_missing = 'review_every_days' not in fields
         with service.store.db() as db:
-            db.execute('BEGIN IMMEDIATE')
-            service.store.require_read_checkpoint_writer(db)
             if version in (None, ''):
                 read = self.ps._line_read(job['id'], line_id=line_id, db=db, terms=True)
                 own = db.execute('SELECT MAX(version) FROM procedure_versions WHERE slot=? AND work_id=? AND state IN (?,?)',
                                  (lt.slot(line_id), job['id'], lt.CURRENT, lt.KEPT)).fetchone()[0]
+                # Without a baseline only a first draft can pass the zero-version fence.
                 expected = max(read['terms_version'] if read else 0, own or 0)
-                # Before any read was recorded, a first draft remains possible under the zero-version fence.
-            if 'review_every_days' not in fields:
-                days = stated_review_days(service.owner_request_words(job))
-                if days is None:
-                    confirmed = terms.confirmed(line_id, db)
-                    days = confirmed['review_every_days'] if confirmed else None
-                if days is not None:
-                    fields['review_every_days'] = days
+            confirmed = terms.confirmed(line_id, db) if cadence_missing else None
+        if cadence_missing:
+            words = service.owner_request_words(job) if not confirmed else ''
+            if confirmed:
+                fields['review_every_days'] = confirmed['review_every_days']
+            elif words:
+                fields['review_every_days'] = service.decision_judge.line_review_cadence(words, work_id=job['id'])
+        with service.store.db() as db:
+            db.execute('BEGIN IMMEDIATE')
+            service.store.require_read_checkpoint_writer(db)
             saved = terms.draft(line_id, job['id'], expected, fields, db)
         untold = self.queue_confirmation(job, brief, saved)
         if args.get('entrust') == 'yes':

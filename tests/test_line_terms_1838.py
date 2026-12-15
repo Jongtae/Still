@@ -12,7 +12,7 @@ from personal_agent import entrusted_lines as el
 from personal_agent import line_terms as lt
 from personal_agent import preparations as prep
 from personal_agent.agent_runtime import ToolError
-from personal_agent.decision import OUTCOME_DECIDED, BinaryDecision, FixtureDecisionEngine, fixture_confidence
+from personal_agent.decision import OUTCOME_DECIDED, BinaryDecision, FixtureDecisionEngine, StructuredDecision, fixture_confidence
 from personal_agent.messages import msg
 from personal_agent.owner_forget import OwnerForget
 
@@ -24,7 +24,7 @@ TERMS = {'target': '1년 동안 원금 대비 8% 늘리기', 'largest_loss': '�
          'summary': '목표 8%, 최대 손실 10%, 2027년 말까지, 3일마다 점검. 목표에 비해 손실 한도가 빠듯해요.'}
 
 
-def judge(confirm=True):
+def judge(confirm=True, structured=None):
     """The owner-words judgment answers ``confirm``; the ordinary judgments answer yes."""
     seen = []
 
@@ -35,7 +35,7 @@ def judge(confirm=True):
         if context.purpose in ('goal-reached', 'explicit-preparation-request'):
             return BinaryDecision(OUTCOME_DECIDED, True, fixture_confidence())
         return None
-    engine = FixtureDecisionEngine(judge=answer)
+    engine = FixtureDecisionEngine(judge=answer, structured=structured)
     engine.seen = seen
     return engine
 
@@ -102,7 +102,16 @@ class ConfirmationTests(_TermsCase):
     def test_an_explicit_owner_cadence_can_complete_a_first_draft(self):
         brief, _work = self.open_line()
         line = brief['line_id']
-        result = self.draft(line, words='Review every 7 days.', review_every_days='')
+        words = 'Review every 7 days.'
+
+        def extract(context, question, schema):
+            self.assertEqual(context.purpose, 'line-review-cadence')
+            self.assertEqual(context.facts, {'owner_message': words})
+            self.assertIn('ambiguous', question)
+            return StructuredDecision(OUTCOME_DECIDED, {'review_every_days': 7}, fixture_confidence())
+
+        self.service.use_decision_engine(judge(structured=extract))
+        result = self.draft(line, words=words, review_every_days='')
         self.assertEqual(result['terms']['review_every_days'], 7)
         self.assertIsNone(self.status(line)['running'])
 
