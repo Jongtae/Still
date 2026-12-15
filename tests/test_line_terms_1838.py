@@ -97,7 +97,7 @@ class ConfirmationTests(_TermsCase):
         brief, work = self.open_line()
         line = brief['line_id']
         self.draft(line)
-        self.tap(*self.confirm_button(1))
+        self.accept(1, line)
         handle = self.service.line_handler(self.store.job(work))
         handle({'action': 'read', 'line': line})
         draft = {'action': 'draft_terms', 'line': line,
