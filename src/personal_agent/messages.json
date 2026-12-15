@@ -14405,7 +14405,7 @@
   "zh": "• 约束：{value}"
  },
  "lines.terms_item_defaults": {
-  "ko": "• 말씀이 없어 제가 정한 것: {value}",
+  "ko": "• 따로 정해 주지 않아 제가 정한 것: {value}",
   "en": "• What I filled in: {value}",
   "ja": "• お話がなく私が決めたこと: {value}",
   "zh": "• 您未说明、由我设定的内容：{value}"
