@@ -39,6 +39,7 @@ MEMORY_EVIDENCE_CHARS=300
 OWNER_STATE_ACTIONS=('forget','delete','undo','revert')
 
 READ_RESULT_EXCERPT_CHARS = 4000
+HOST_LEDGER_RESULT_CHARS = 32768
 READ_RESULTS_PER_WORK = 24
 READ_RESULT_RETENTION_SECONDS = 30 * 86400
 #: #307: address-bearing public reads and mediated browser views of HTTP(S) pages,
@@ -3028,7 +3029,8 @@ class QuickStore:
         from .preparations import preparation_lineage, preparation_of
 
         redacted = redact_known_secrets(self, text)
-        excerpt = redacted[:READ_RESULT_EXCERPT_CHARS]
+        limit = HOST_LEDGER_RESULT_CHARS if source_kind == 'host-ledger' else READ_RESULT_EXCERPT_CHARS
+        excerpt = redacted[:limit]
         kept_url = redact_known_secrets(self, page_url)[:512] if page_url else None
         etag = last_modified = None
         # A redacted or shortened address cannot identify the same representation.
@@ -3177,7 +3179,7 @@ class QuickStore:
     def read_results(self, job_id, *, epoch=_ANY_READ_RESULT_EPOCH, after_id=0, now=None):
         """Unexpired result rows, newest first. An explicit None matches only ledgerless reads."""
         cutoff = (time.time() if now is None else now) - READ_RESULT_RETENTION_SECONDS
-        sql = 'SELECT * FROM work_read_results WHERE job_id=? AND id>? AND created>?'
+        sql = "SELECT * FROM work_read_results WHERE job_id=? AND id>? AND created>? AND source_kind!='host-ledger'"
         params = (job_id, after_id, cutoff)
         if epoch is not _ANY_READ_RESULT_EPOCH:
             sql += ' AND epoch IS ?'

@@ -129,7 +129,7 @@ def test_a_figure_the_ai_declares_is_never_read(book):
     assert source.count('INSERT INTO line_ledger_reads') == 1
     callers = [path.name for path in (ROOT / 'src/personal_agent').glob('*.py')
                if re.search(r'LineLedger\([^)]*\)\.record\(|ledger\.record\(', path.read_text())]
-    assert callers == ['code_run.py']
+    assert set(callers) == {'code_run.py', 'line_ledger_service.py'}
 
 
 def test_a_missing_or_unconfirmable_figure_is_unknown_never_estimated(book):
@@ -494,6 +494,37 @@ class OwnerPath(PhoneInputServiceCase):
         self.assertTrue(api_input.code_draft({'fields': []}))
 
 
+def test_owner_can_draft_only_the_ledger_map_for_an_existing_connection(setup):
+    store, service, _wire, _home = setup
+    store.api_slot_key = MemoryKey()
+    name = CODE_SET['name']
+    api_requests.save_slot(store, name, CODE_SET['hosts'], dict(VALUES), note=CODE_SET['note'],
+                           money=True, encrypted=True, code={'fields': CODE_SET['fields'], 'reads': CODE_SET['reads']})
+    job = store.job(store.enqueue('Keep a ledger of the account', 'original'))
+    setting = service.settings_tools(job)
+    found = setting('settings_read', {'category': 'api_connections'})
+    assert name in {slot['slot'] for slot in found['settings']['api_connections']['connect']['code_sets']}
+    draft = setting('settings_change', {
+        'category': 'api_connections', 'setting': 'connect',
+        'value': json.dumps({'name': name, 'ledger_reads': [OwnerPath.LEDGER]})})
+    assert '/v1/balance' in draft['summary']
+    assert 'total_value $.total' in draft['summary']
+    assert 'ledger_reads' not in slots(store)[name]
+
+    settings = service.settings_orchestrator
+    row = settings._drafts()[draft['draft_id']]
+    button = {'operation': 'confirm', 'draft_id': row['id'], 'digest': row['digest']}
+    with pytest.raises(ValueError, match=msg('settings_orchestrator.owner_confirm_only')):
+        service.conversation_settings_request(button, row['owner'], row['channel'], owner_typed=False)
+    assert 'ledger_reads' not in slots(store)[name]
+    assert service.conversation_settings_request(button, row['owner'], row['channel'])['state'] == 'applied'
+    saved = slots(store)[name]
+    assert saved['ledger_reads'] == [OwnerPath.LEDGER]
+    assert saved['reads'] == CODE_SET['reads']
+    assert ApiCredentialsRead(store, saved) == VALUES
+    assert service.phone_input_session() is None
+
+
 def ApiCredentialsRead(store, slot):  # noqa: N802 - reads like the call it wraps
     from personal_agent.api_credentials import ApiCredentials
     return ApiCredentials(store).read(slot['name'], slot)
@@ -510,8 +541,7 @@ class ToldInConversation(_TermsCase):
         brief, _work = self.open_line()
         line = brief['line_id']
         self.draft(line, **terms)
-        data, message_id = self.confirm_button(1)
-        self.tap(data, message_id)
+        self.accept(1, line)
         return line
 
     def observe(self, line, total):

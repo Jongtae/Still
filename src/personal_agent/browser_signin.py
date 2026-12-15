@@ -281,6 +281,7 @@ class BrowserSignin:
         service=self.service
         row=service._browser_request(job['id'])
         if row and row.get('state')=='issued' and service.unattended_work(job) and not (
+                row.get('loss_unknown') or
                 binding.get('action')=='self_set_write' and service.self_set_write_wait(job,row)):
             raise not_run(ToolError(UNATTENDED_APPROVAL_TEXT,'unattended_run'))
         keys=service._browser_step_keys(binding)
@@ -298,7 +299,7 @@ class BrowserSignin:
             service._put_browser_request(job['id'],None,expected=row)
         return True
 
-    def _request_browser_step(self, job, binding, description):
+    def _request_browser_step(self, job, binding, description, *, loss_unknown=False):
         """Record the refused step for the owner's approval surfaces (web Settings, Telegram).
 
         #619: a scheduled run (no owner present) records nothing and raises ``unattended_run``.
@@ -306,7 +307,7 @@ class BrowserSignin:
         mode (a card, password or one-time-code field) still gets the owner's approval request here.
         """
         service=self.service
-        if service.unattended_work(job) and not (binding.get('action')=='self_set_write' and service.self_set_write_wait(job)):
+        if service.unattended_work(job) and not (loss_unknown or binding.get('action')=='self_set_write' and service.self_set_write_wait(job)):
             raise not_run(ToolError(UNATTENDED_APPROVAL_TEXT,'unattended_run'))  # #618: Still refused it, ran: false
         # #1456: a code run's request is approved as written (method, path, body), so its label is shown whole.
         from .quickstart_store import REQUEST_APPROVAL_ACTIONS
@@ -318,6 +319,8 @@ class BrowserSignin:
              'state':'requested','requested_at':time.time(),
              'offer_digest':secrets.token_hex(32),
              'generation':service._owner_generation(service.issuer_owner_id(job))}
+        if loss_unknown:
+            row['loss_unknown']=True
         if binding.get('action')=='self_set_write':
             row['source_action']=binding.get('source_action')
             preparation_id=prep.preparation_of(job.get('request_key'))
@@ -329,8 +332,13 @@ class BrowserSignin:
                 and time.time()<=float(current.get('requested_at',0))+PAYMENT_APPROVAL_SECONDS):return
         if service._put_browser_request(job['id'],row,expected=current):
             # #1468: a request that replaced an earlier one in this Work rebinds the Work's one prompt.
-            if not service.store.rebind_notification(job['id'],'browser_approval_needed',row['offer_digest']):
+            rebound = service.store.rebind_notification(job['id'],'browser_approval_needed',row['offer_digest'])
+            if not rebound:
                 service.queue_notification(job,'browser_approval_needed',fingerprint=row['offer_digest'])
+            if loss_unknown and not service._surface_work(service.preparations_service.notice_job(job)):
+                for owner,generation,surface in service.preparations_service.budget_notice_destinations():
+                    service.store.telegram.queue_notification(job['id'],owner,generation,'browser_approval_needed',
+                                                              row['offer_digest'],surface)
 
     def step_approval_pending(self, job_id):
         """Whether this Work waits for the owner's decision on a step it asked to approve (#1468)."""

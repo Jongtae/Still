@@ -1,9 +1,13 @@
 from __future__ import annotations
 
-from pathlib import Path
 from importlib.metadata import requires, version
+import os
+from pathlib import Path
+import shutil
+import subprocess
 import tomllib
 
+import pytest
 import yaml
 from packaging.requirements import Requirement
 
@@ -44,7 +48,7 @@ def test_uv_lock_covers_the_claimed_profiles_and_real_boundary() -> None:
     assert "pyobjc-framework-webkit" in packages
 
 
-def test_dependabot_is_one_bounded_discovery_path_without_auto_merge() -> None:
+def test_dependabot_has_bounded_discovery_and_cooldowns() -> None:
     config = yaml.safe_load(
         (ROOT / ".github/dependabot.yml").read_text(encoding="utf-8")
     )
@@ -77,12 +81,139 @@ def test_dependabot_is_one_bounded_discovery_path_without_auto_merge() -> None:
     assert "groups" not in updates["github-actions"]
     assert "groups" not in config
     assert "registries" not in config
+    assert {name: entry["cooldown"]["default-days"] for name, entry in updates.items()} == {
+        "uv": 7,
+        "pip": 3,
+        "github-actions": 7,
+    }
 
+
+def test_eval_automerge_is_limited_to_the_dependabot_eval_group() -> None:
+    workflow = (ROOT / ".github/workflows/dependabot-eval-automerge.yml").read_text(
+        encoding="utf-8"
+    )
+    config = yaml.safe_load(workflow)
+    assert config["on"] == {
+        "pull_request": {"types": ["opened", "synchronize", "reopened"], "branches": ["main"]}
+    }
+    assert config["permissions"] == {"contents": "write", "pull-requests": "write"}
+    assert "dependabot/fetch-metadata@25dd0e34f4fe68f24cc83900b1fe3fe149efef98" in workflow
+    assert "eval-harness" in workflow
+    assert "evals/requirements.txt" in workflow
+    assert "pull_request_target" not in workflow
+
+
+@pytest.mark.parametrize(
+    ("dependency_group", "changed_files", "should_merge"),
+    [
+        pytest.param("eval-harness", "evals/requirements.txt", True, id="eval-only"),
+        pytest.param("", "evals/requirements.txt", False, id="ungrouped"),
+        pytest.param("other-group", "evals/requirements.txt", False, id="other-group"),
+        pytest.param(
+            "eval-harness", "evals/requirements.txt\nuv.lock", False, id="mixed-files"
+        ),
+        pytest.param("eval-harness", "uv.lock", False, id="runtime-only"),
+        pytest.param("eval-harness", "", False, id="no-changes"),
+        pytest.param("eval-harness", None, False, id="diff-fails"),
+    ],
+)
+def test_eval_automerge_run_block(
+    tmp_path: Path,
+    dependency_group: str,
+    changed_files: str | None,
+    should_merge: bool,
+) -> None:
+    bash = shutil.which("bash")
+    if bash is None:
+        pytest.skip("bash is unavailable")
+
+    config = yaml.safe_load(
+        (ROOT / ".github/workflows/dependabot-eval-automerge.yml").read_text(
+            encoding="utf-8"
+        )
+    )
+    step = next(
+        step
+        for step in config["jobs"]["auto-merge"]["steps"]
+        if step.get("name") == "Enable auto-merge for eval-harness updates"
+    )
+
+    git_stub = tmp_path / "git"
+    git_stub.write_text(
+        """#!/bin/sh
+printf '%s\\000' "$@" >> git.log
+[ "$1" = diff ] && [ "$STUB_GIT_FAIL" = 0 ] || exit 1
+[ -z "$STUB_CHANGED_FILES" ] || printf '%s\\n' "$STUB_CHANGED_FILES"
+""",
+        encoding="utf-8",
+    )
+    git_stub.chmod(0o755)
+    gh_stub = tmp_path / "gh"
+    gh_stub.write_text(
+        """#!/bin/sh
+printf '%s\\000' "$@" >> gh.log
+exit 0
+""",
+        encoding="utf-8",
+    )
+    gh_stub.chmod(0o755)
+
+    base_sha = "a" * 40
+    head_sha = "b" * 40
+    pr_url = "https://github.example/Jongtae/Still/pull/123"
+    result = subprocess.run(
+        [bash, "--noprofile", "--norc", "-eo", "pipefail", "-c", step["run"]],
+        cwd=tmp_path,
+        env={
+            "PATH": os.pathsep.join((str(tmp_path), os.defpath)),
+            "DEPENDENCY_GROUP": dependency_group,
+            "BASE_SHA": base_sha,
+            "HEAD_SHA": head_sha,
+            "PR_URL": pr_url,
+            "GH_TOKEN": "stub-token",
+            "STUB_CHANGED_FILES": changed_files or "",
+            "STUB_GIT_FAIL": "1" if changed_files is None else "0",
+        },
+        capture_output=True,
+        text=True,
+        timeout=10,
+    )
+
+    gh_log = tmp_path / "gh.log"
+    if should_merge:
+        assert gh_log.read_text(encoding="utf-8").removesuffix("\0").split("\0") == [
+            "pr",
+            "merge",
+            "--auto",
+            "--squash",
+            pr_url,
+            "--match-head-commit",
+            head_sha,
+        ]
+    else:
+        assert not gh_log.exists()
+
+    if changed_files is not None:
+        assert result.returncode == 0, result.stderr
+    if dependency_group == "eval-harness":
+        git_args = (tmp_path / "git.log").read_text(encoding="utf-8").split("\0")
+        assert f"{base_sha}...{head_sha}" in git_args
+
+
+def test_dependabot_contract_describes_bounded_promotion() -> None:
     contract = (ROOT / "docs/dependency-update-contract.en.md").read_text(
         encoding="utf-8"
     )
     assert "The root `uv` entry excludes `evals/**`." in contract
     assert "The `pip` entry for `/evals` checks `evals/requirements.txt`" in contract
+    contract = " ".join(contract.split())
+    assert "Only the `eval-harness` workflow uses auto-merge and a repository write token" in contract
+    assert "The cooldown is 7 days for root `uv`, 3 days for `/evals` pip and 7 days for GitHub Actions" in contract
+    assert "`dependabot-eval-automerge.yml` enables auto-merge after required CI" in contract
+    assert "Root `uv` and Actions PRs go through maintainer promotion." in contract
+    assert "The gate records `Adopt` when Dependabot opened the PR, authored every commit, and changed only dependency manifests or locks." in contract
+    assert "Keep major updates separate." in contract
+    assert "Never apply packages to production from discovery." in contract
 
 
 def test_validation_uses_the_pinned_resolver_with_read_only_permissions() -> None:

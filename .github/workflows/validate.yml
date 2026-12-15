@@ -41,10 +41,17 @@ jobs:
         if: github.event_name == 'pull_request'
         env:
           PR_BODY: ${{ github.event.pull_request.body }}
+          PR_AUTHOR: ${{ github.event.pull_request.user.login }}
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         shell: bash
         run: |
           set -euo pipefail
+          PR_CHANGED_FILES="$(git diff --no-renames --name-only "$BASE_SHA...$HEAD_SHA")"
+          # Preserve blank author lines at the end of the log.
+          PR_COMMIT_AUTHORS="$(git log --format=%ae "$BASE_SHA..$HEAD_SHA" && printf '.')"
+          PR_COMMIT_AUTHORS="${PR_COMMIT_AUTHORS%.}"
+          export PR_CHANGED_FILES PR_COMMIT_AUTHORS
           trusted_validator="$RUNNER_TEMP/verify_reuse_review.py"
           if git cat-file -e "$BASE_SHA:scripts/verify_reuse_review.py" 2>/dev/null; then
             git show "$BASE_SHA:scripts/verify_reuse_review.py" > "$trusted_validator"

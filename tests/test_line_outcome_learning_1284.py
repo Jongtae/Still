@@ -77,7 +77,7 @@ class DecisionRecordTests(_Case):
     def test_lessons_applied_are_kept_for_attribution(self):
         self.lessons().migrate()
         self.lessons().apply([{'op': 'add', 'id': '', 'text': 'Check the source twice.', 'why': 'w', 'reason': ''}],
-                             'seed', None, origin='test')
+                             None, origin='test')
         lesson = self.lesson_by_text('Check the source twice.')
         result = self.decide(lessons_applied=lesson['ref'])
         self.assertEqual(self.decisions().get(result['decision'])['lessons_applied'], [lesson['id']])
@@ -90,9 +90,8 @@ class DecisionRecordTests(_Case):
         self.assertEqual(refused.exception.code, 'unattended_run')
         self.assertEqual(self.decisions().line_rows(other), [])
 
-    def test_missing_fields_and_past_or_unreadable_settle_time_are_refused(self):
-        for extra in ({'claim': ''}, {'expectation': ''}, {'about': '', 'claim': ''}, {'settle_after': 'soon'},
-                      {'settle_after': str(self.clock[0] - 1)}):
+    def test_missing_fields_and_unreadable_settle_time_are_refused(self):
+        for extra in ({'claim': ''}, {'expectation': ''}, {'about': '', 'claim': ''}, {'settle_after': 'soon'}):
             with self.subTest(extra=extra), self.assertRaises(ToolError) as refused:
                 self.decide(**extra)
             self.assertEqual(refused.exception.code, 'line_decision_invalid')
@@ -152,9 +151,15 @@ class RefusalNamesFieldTests(_Case):
                 self.refused('line_decision_invalid', lambda: self.decide(settle_after=value),
                              'settle_after:', 'ISO 8601')
 
-    def test_decide_names_a_settle_after_that_is_not_in_the_future(self):
-        self.refused('line_decision_invalid', lambda: self.decide(settle_after=str(self.clock[0])),
-                     'settle_after:', '지금')
+    def test_decide_moves_a_due_or_past_settle_after_to_the_next_second(self):
+        now = self.clock[0]
+        for when in (now, datetime.fromtimestamp(now - 60, timezone.utc).isoformat()):
+            with self.subTest(when=when):
+                result = self.decide(settle_after=str(when))
+                self.assertIs(result['settle_after_normalized'], True)
+                self.assertEqual(result['settle_after'], now + 1)
+                self.assertEqual(self.decisions().get(result['decision'])['settle_after'], now + 1)
+                self.assertIn(datetime.fromtimestamp(now + 1, timezone.utc).isoformat(), result['note'])
 
     def test_settle_names_a_missing_decision(self):
         self.refused('line_decision_invalid', lambda: self.settle_decision('', outcome='o', matched='yes'),
@@ -369,7 +374,7 @@ class LessonTests(_Case):
         filler = [{'op': 'add', 'id': '', 'text': f'Filler lesson {n}.', 'why': 'w', 'reason': ''}
                   for n in range(om.LESSONS_MAX - 1)]
         for start in range(0, len(filler), om.MAX_LESSON_OPS):
-            self.lessons().apply(filler[start:start + om.MAX_LESSON_OPS], 'fill', None, origin='test')
+            self.lessons().apply(filler[start:start + om.MAX_LESSON_OPS], None, origin='test')
         self.assertEqual(len(self.lessons().current()), om.LESSONS_MAX)
         self.learn([{'op': 'downvote', 'id': lesson['id'], 'decisions': [decision]}])
         self.assertEqual(self.strength(lesson), 1)
@@ -377,7 +382,7 @@ class LessonTests(_Case):
     def test_a_lesson_from_owner_feedback_without_strength_starts_from_the_add_strength(self):
         self.lessons().migrate()
         self.lessons().apply([{'op': 'add', 'id': '', 'text': 'Owner said: short notes.', 'why': 'w', 'reason': ''}],
-                             'seed', None, origin='test')
+                             None, origin='test')
         lesson = self.lesson_by_text('Owner said: short notes.')
         decision = self.settled()
         self.learn([{'op': 'downvote', 'id': lesson['id'], 'decisions': [decision]}])
@@ -386,7 +391,7 @@ class LessonTests(_Case):
     def test_outcomes_never_rewrite_or_end_a_lesson_saved_another_way(self):
         self.lessons().migrate()
         self.lessons().apply([{'op': 'add', 'id': '', 'text': 'Owner said: keep notes short.', 'why': 'w', 'reason': ''}],
-                             'seed', None, origin='test')
+                             None, origin='test')
         lesson = self.lesson_by_text('Owner said: keep notes short.')
         decision = self.settled()
         with self.assertRaises(ToolError) as refused:
@@ -398,10 +403,11 @@ class LessonTests(_Case):
         self.assertEqual(self.strength(lesson), 0)
 
     def test_a_line_run_lesson_change_sends_no_messenger_notice(self):
-        self.add()
+        _decision, _result, lesson = self.add()
         with self.store.db() as db:
             kinds = [row['kind'] for row in db.execute('SELECT kind FROM telegram_notifications')]
-        self.assertNotIn(om.NOTICE_KIND, kinds)
+        self.assertNotIn('working_notes_saved', kinds)
+        self.assertIn(f" * ({lesson['ref']})", om.WorkingLessons(self.store).block())
 
     def test_a_forgotten_lesson_is_not_learned_again(self):
         _decision, _result, lesson = self.add()

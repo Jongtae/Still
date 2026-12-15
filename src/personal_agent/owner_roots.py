@@ -17,6 +17,7 @@ provider or task (C16).  No model, no network.
 import json
 import math
 import uuid
+from datetime import datetime, timezone
 from decimal import Decimal
 
 KIND_COMMAND, KIND_STANDING = 'command', 'standing'
@@ -467,12 +468,67 @@ def command_root(db, now, *, work_id, ends_at):
     (Codex P2 on #1734).  Roots recorded before #1727 have no end and keep it.
     """
     found = db.execute('SELECT id,ends_at FROM owner_roots WHERE kind=? AND via=? AND source_work=? AND source_row IS NULL '
-                       'ORDER BY created_at LIMIT 1', (KIND_COMMAND, VIA_TYPED, work_id)).fetchone()
+                       'AND line_id IS NULL ORDER BY created_at LIMIT 1', (KIND_COMMAND, VIA_TYPED, work_id)).fetchone()
     if found:
         if found['ends_at'] is not None and (ends_at is None or ends_at > found['ends_at']):
             db.execute('UPDATE owner_roots SET ends_at=? WHERE id=?', (ends_at, found['id']))
         return found['id']
     return _insert(db, now, kind=KIND_COMMAND, via=VIA_TYPED, source_work=work_id, ends_at=ends_at)
+
+
+#: #1896: why a line's root ended when the owner stopped the line or its work.
+LINE_STOPPED = 'line-stopped'
+
+
+def line_root(db, now, *, work_id, line_id, ends_at):
+    """#1896: the root of the owner's entrusting of one line, one per Work and line.
+
+    The caller has established that the Work is the owner's own typed message and that the owner's own words
+    entrusted the line's work to the owner's AI (C17 case 3), and ``ends_at`` is the end those words gave
+    (``Preparations.commanded_end``; None stands until the owner stops the line).  The root belongs to the line:
+    work the owner's AI adds to the line records it (``standing_line_root``), and the line's stop ends it
+    (``revoke_line_roots``).  Only a row that carries the command itself (the owner's, ``_carries``) ends it when
+    the owner cancels the last such row (#1711), as for any command; work the AI derived never does.  Being bound
+    to the line (``bounded``), it covers nothing while the line is stopped.  As ``command_root``, a later end in
+    the same Work's words extends it and an earlier one never shortens it.
+    """
+    found = db.execute('SELECT id,ends_at FROM owner_roots WHERE kind=? AND via=? AND source_work=? AND line_id=? '
+                       'AND source_row IS NULL AND revoked_at IS NULL ORDER BY created_at LIMIT 1',
+                       (KIND_COMMAND, VIA_TYPED, work_id, line_id)).fetchone()
+    if found:
+        if found['ends_at'] is not None and (ends_at is None or ends_at > found['ends_at']):
+            db.execute('UPDATE owner_roots SET ends_at=? WHERE id=?', (ends_at, found['id']))
+        return found['id']
+    return _insert(db, now, kind=KIND_COMMAND, via=VIA_TYPED, source_work=work_id, line_id=line_id, ends_at=ends_at)
+
+
+def standing_line_root(db, now, line_id):
+    """#1896: the newest root of the owner's entrusting of ``line_id`` that stands at ``now``, or None."""
+    if not isinstance(line_id, str) or not line_id:
+        return None
+    return _row(db.execute('SELECT * FROM owner_roots WHERE kind=? AND via=? AND line_id=? AND source_row IS NULL '
+                           'AND revoked_at IS NULL AND (ends_at IS NULL OR ends_at>?) ORDER BY created_at DESC, id LIMIT 1',
+                           (KIND_COMMAND, VIA_TYPED, line_id, now)).fetchone())
+
+
+def revoke_line_roots(db, now, line_id, reason=LINE_STOPPED):
+    """#1896: the owner stopped the line or its work: every root of its entrusting ends (inside the stop).
+
+    The stop cancels the line's rows first, so a root may already have ended with its last carrying row
+    (``COMMAND_ROWS_CANCELLED``).  The stop's own reason replaces that one, so undoing one row's cancellation
+    (``restore_cancelled_command``) can never bring the line's authority back (Codex P1 on #1897).
+    """
+    ended = [row['id'] for row in db.execute(
+        'SELECT id FROM owner_roots WHERE kind=? AND via=? AND line_id=? AND source_row IS NULL '
+        'AND (revoked_at IS NULL OR revoked_reason=?)', (KIND_COMMAND, VIA_TYPED, line_id, COMMAND_ROWS_CANCELLED))]
+    if not ended:
+        return []
+    from .protective_orders import cancel_claims
+    for root_id in ended:
+        db.execute('UPDATE owner_roots SET revoked_at=coalesce(revoked_at,?),revoked_reason=? WHERE id=?',
+                   (now, reason, root_id))
+        cancel_claims(db, root_id=root_id)
+    return ended
 
 
 def revoke_sourced(db, now, source_row, reason, successor=None):
@@ -517,6 +573,11 @@ def validated_scope(body):
     if not finite_number(ends_at) or float(ends_at) > ends_at:
         # No open-ended delegation: the owner says until when.
         raise RootRefusal('standing_end')
+    try:
+        # Store the same precision as the ISO timestamp in the owner's preview.
+        ends_at = datetime.fromtimestamp(ends_at, timezone.utc).timestamp()
+    except (ValueError, OverflowError, OSError):
+        raise RootRefusal('standing_end') from None
     note = body.get('note')
     if note is not None and (not isinstance(note, str) or len(note) > NOTE_MAX_CHARS):
         raise RootRefusal('standing_note')

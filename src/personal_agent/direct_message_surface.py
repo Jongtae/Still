@@ -507,7 +507,7 @@ class DirectMessageSurface(ConversationSurface):
         return False   # no editable drafts on a direct-message surface
 
     # -- ingestion ----------------------------------------------------------------------
-    def _ingest_owner_message(self, message_id, text, reply_to, owner, generation, spoke=None, turn_data=None):
+    def _ingest_owner_message(self, message_id, text, reply_to, owner, generation, spoke=None, turn_data=None, *, quoted=False):
         """One owner message as Work, at most once and only in the current pairing; the Work id or None.
 
         ``spoke``: when the owner wrote it, in seconds on this Mac's clock (None when unknown).
@@ -532,6 +532,8 @@ class DirectMessageSurface(ConversationSurface):
             deferred_key = {'surface': self.name, 'message_id': message_id, 'text': text,
                             'reply_to': reply_to, 'owner': owner, 'generation': generation,
                             'spoke': spoke, 'turn_data': turn_data}
+            if quoted:
+                deferred_key['quoted'] = True
             # Redact bounded string leaves before deterministic serialization;
             # text redaction must never consume JSON delimiters or truncate JSON.
             detail = _serialize_record(deferred_key, service._redact_provenance)
@@ -549,8 +551,10 @@ class DirectMessageSurface(ConversationSurface):
             if db.execute('SELECT 1 FROM jobs WHERE request_key=?', (key,)).fetchone():
                 return None
             unidentified = [post for status, post in outbound if status == 'unidentified']
+            # Slack and Mattermost can also carry quote markup in the plain-text field.
+            quoted = quoted or any(line.lstrip().startswith('>') for line in text.splitlines())
             work_id = service.store.enqueue(text, key, f'{self.channel_prefix}{generation}', owner,
-                                            db=db, owner_typed=not bool(unidentified))
+                                            db=db, owner_typed=not (unidentified or quoted))
             if unidentified:
                 service.store.merge_turn_provenance(work_id, {'surface_origin': {
                     'kind': 'unidentified_outbound_window', 'surface': self.name, 'message_id': message_id,
@@ -662,12 +666,9 @@ class DirectMessageSurface(ConversationSurface):
                     db.execute(f'INSERT INTO {self.TURNS_TABLE}(job_id,owner,created) VALUES (?,?,?) ON CONFLICT(job_id) DO NOTHING',
                                (job['id'], job['chat_id'], time.time()))
                     db.execute(f'UPDATE {self.TURNS_TABLE} SET reply_post_id=? WHERE job_id=?', (post_id, job['id']))
-            for step in ((lambda: service.queue_memory_candidates(job)) if memory_pending and status == 'sent' else None,
-                         lambda: service.release_working_notes(job['id'])):
-                if step is None:
-                    continue
+            if memory_pending and status == 'sent':
                 try:
-                    step()
+                    service.queue_memory_candidates(job)
                 except Exception as exc:
                     LOG.warning('%s follow-up failed work=%s kind=%s', self.name, job['id'], type(exc).__name__)
         service._present_outcome(job, delivered=status == 'sent', blocked=bool(blocked), awaiting_owner=memory_pending)

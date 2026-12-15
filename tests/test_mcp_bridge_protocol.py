@@ -532,6 +532,40 @@ class BoundedProfileHostInvocation(unittest.TestCase):
     def _value(reply):
         return json.loads(reply["result"]["content"][0]["text"])
 
+    def test_terms_action_is_offered_and_recorded_without_call_arguments(self):
+        from unittest.mock import patch
+
+        from personal_agent.quickstart_service import AgentService
+
+        service = AgentService(self.store)
+        handle_line = service.preparations_service.line_handler(self.store.job(self.job))
+
+        def relay_call(name, arguments):
+            if name == mcp_bridge.SECRET_REDACTION:
+                return service._redact_known_secrets(arguments["text"])
+            self.assertEqual(name, "entrusted_line")
+            return handle_line(arguments)
+
+        # Substitute the relay transport only. The stdio bridge, schema and host handler are real.
+        with patch.object(mcp_bridge, "RelayClient") as relay:
+            relay.return_value.call.side_effect = relay_call
+            replies = self._serve([
+                {"jsonrpc": "2.0", "id": 2, "method": "tools/list"},
+                self._call(3, "entrusted_line", {"action": "draft_terms", "line": "missing-line",
+                                               "summary": "fixture terms summary"}),
+            ], browser_relay="fixture", relay_browser=False)
+        line = next(tool for tool in replies[2]["result"]["tools"] if tool["name"] == "entrusted_line")
+        fields = line["inputSchema"]["properties"]
+        self.assertIn("draft_terms", fields["action"]["enum"])
+        self.assertTrue({"target", "largest_loss", "horizon", "review_every_days", "summary"} <= fields.keys())
+        self.assertEqual(replies[3]["result"]["structuredContent"]["code"], "line_not_found")
+        events = self.store.task_events(self.job)
+        start, failed = [event["trace"] for event in events if event["tool"] == "entrusted_line"]
+        self.assertEqual(start["operation"], "draft_terms")
+        self.assertEqual(start["call_id"], failed["call_id"])
+        self.assertEqual(failed["code"], "line_not_found")
+        self.assertNotIn("fixture terms summary", json.dumps(events))
+
     def test_allowed_public_and_private_reads_reach_the_host_with_exact_fields(self):
         replies = self._serve([
             self._call(4, "public_page_read", {"url": "https://example.com/a"}),

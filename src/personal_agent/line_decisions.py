@@ -217,8 +217,9 @@ class LineDecisions:
             db.execute('BEGIN IMMEDIATE')
             self.store.require_read_checkpoint_writer(db)
             now = self.clock()
-            if settle_after is not None and settle_after <= now:
-                raise _invalid('decision_settle_after_past', now=_iso(now))
+            normalized = settle_after is not None and settle_after <= now
+            if normalized:
+                settle_after = math.floor(now) + 1
             # The Evidence survives row rotation, so the Work's budget does too.
             count = db.execute("SELECT COUNT(*) FROM tool_events WHERE job_id=? AND tool='line_decision'",
                                (work_id,)).fetchone()[0]
@@ -265,9 +266,15 @@ class LineDecisions:
             self._record(db, work_id, 'line_decision', now, line_id=line_id,
                          decision=decision, lessons_applied=applied,
                          **{name: ref for (ref, validity) in cited for name, state in CITES if state == validity})
+        notes = []
+        if defaulted:
+            notes.append(msg('lines.decide_about_defaulted', about=subject))
+        if normalized:
+            notes.append(msg('lines.decision_settle_after_normalized', when=_iso(settle_after)))
         return {'decision': decision, 'state': state,
                 **({'premises_unknown': unknown} if unknown else {}),
-                **({'note': msg('lines.decide_about_defaulted', about=subject)} if defaulted else {})}
+                **({'settle_after': settle_after, 'settle_after_normalized': True} if normalized else {}),
+                **({'note': ' '.join(notes)} if notes else {})}
 
     @staticmethod
     def _pending_ids(db, line_id):
@@ -427,8 +434,8 @@ class LineDecisions:
                          'text': '' if removing else _text(item.get('text')),
                          'why': '' if removing else _text(item.get('why')),
                          'reason': msg('lines.lesson_outcomes_contradicted') if removing else ''}
-            result = lessons.apply([operation], '', work_id, origin=ORIGIN_LINE_OUTCOMES,
-                                   sources=[settled[ref] for ref in decisions], notify=False, db=db, saved_at=now)
+            result = lessons.apply([operation], work_id, origin=ORIGIN_LINE_OUTCOMES,
+                                   sources=[settled[ref] for ref in decisions], db=db, saved_at=now)
             if not result['applied']:
                 return None, result['dropped'], None
             [change] = result['applied']

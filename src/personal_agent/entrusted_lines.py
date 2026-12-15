@@ -225,6 +225,16 @@ def line_state(db, line_id):
     return brief['state'] if brief else None
 
 
+def opened_line_of_work(db, work_id):
+    """The sole line explicitly opened by this exact Work, even after a brief revision."""
+    if not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='procedure_versions'").fetchone():
+        return None
+    rows = db.execute(
+        "SELECT slot FROM procedure_versions WHERE work_id=? AND version=1 AND slot LIKE ? "
+        "AND json_extract(stats_json,'$.change')='opened' LIMIT 2", (work_id, SLOT_PREFIX + '%')).fetchall()
+    return rows[0]['slot'][len(SLOT_PREFIX):] if len(rows) == 1 else None
+
+
 class EntrustedLines:
     """The brief versions of every line in one owner store.  No model, no network."""
 
@@ -252,9 +262,9 @@ class EntrustedLines:
         except LineRefusal:
             return None
 
-    def version(self, line_id, version):
+    def version(self, line_id, version, db=None):
         """One stored version (current or kept) of ``line_id``, or None."""
-        with self.store.db() as db:
+        with (self.store.db() if db is None else nullcontext(db)) as db:
             row = db.execute('SELECT * FROM procedure_versions WHERE slot=? AND version=? AND state IN (?,?)',
                              (slot(line_id), int(version), CURRENT, KEPT)).fetchone()
         return decode(self.library._row(row)) if row else None
@@ -340,15 +350,17 @@ class EntrustedLines:
                              "AND json_extract(detail,'$.line_id')=?", (DAY_RULE_EVENT, line_id)).fetchone()
         return row[0] or 0
 
-    def add_day_rule(self, line_id, work_id, expected_version, day, rule, *, on_added=None):
+    def add_day_rule(self, line_id, work_id, expected_version, day, rule, *, on_added=None, db=None):
         """Record one day rule, or a list of them in one transaction (#1367), without creating a brief version,
         under the same version fence as revise.
 
         ``on_added(db)`` runs in the same transaction when at least one new rule was recorded, so what the
         caller withdraws for it (a check's planned calls) goes with the rule or not at all."""
         entries = rule if isinstance(rule, list) else [rule]
-        with self.store.db() as db:
-            db.execute('BEGIN IMMEDIATE')
+        owns_transaction = db is None
+        with (self.store.db() if owns_transaction else nullcontext(db)) as db:
+            if owns_transaction:
+                db.execute('BEGIN IMMEDIATE')
             self.store.require_read_checkpoint_writer(db)
             brief = self._current_for_write(line_id, expected_version, db)
             if brief['state'] != STATE_ACTIVE:
@@ -636,6 +648,24 @@ def split_rules(value):
     return [' '.join(item.split()) for item in items if item.strip()]
 
 
+def rule_chunks(text):
+    """Fit an overlong rule into bounded pieces without breaking a sentence or changing its words."""
+    if len(text) <= RULE_CHARS:
+        return [text] if text else []
+    chunks = ['']
+    for sentence in re.split(r'(?<=[.!?])\s+|(?<=[。！？])\s*', text):
+        if not sentence:
+            continue
+        if len(sentence) > RULE_CHARS:
+            return [text]  # The existing length validator will name the indivisible rule.
+        combined = ' '.join(filter(None, (chunks[-1], sentence)))
+        if len(combined) <= RULE_CHARS:
+            chunks[-1] = combined
+        else:
+            chunks.append(sentence)
+    return chunks
+
+
 def outcome_label(status, delivered):
     """What came of one run of a line: delivered to the owner, kept in Still, failed, or still open."""
     from . import work_status as ws
@@ -717,7 +747,7 @@ def entry_text(entry, lang='ko'):
                following=following) + checks
 
 
-def change_text(brief, *, rule='', drop=None, changes=None, days=None, today=False, replace=None, rehearsal=None,
+def change_text(brief, *, append_rules=(), drop=None, changes=None, days=None, replace=None, rehearsal=None,
                 today_rules=None):
     """A plain description of one proposed brief change, for the owner-turn judgment."""
     parts = []
@@ -727,8 +757,7 @@ def change_text(brief, *, rule='', drop=None, changes=None, days=None, today=Fal
         before = '\n'.join(f'{n}. {item["text"]}' for n, item in enumerate(brief['rules'], 1)) or '(none)'
         after = '\n'.join(f'{n}. {text}' for n, text in enumerate(replace, 1)) or '(none)'
         parts.append('replace all standing rules.\nbefore:\n' + before + '\nafter:\n' + after)
-    if rule:
-        parts.append(('add rule for today only: ' if today else 'add rule: ') + rule)
+    parts.extend('add rule: ' + rule for rule in append_rules)
     if drop:
         parts.append('remove rule ' + str(drop) + ': ' + brief['rules'][drop - 1]['text'])
     for key, value in (changes or {}).items():

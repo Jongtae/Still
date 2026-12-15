@@ -68,7 +68,7 @@ SCANNED_MODULES = ('agent_runtime.py', 'conversation_handoff.py', 'current_conte
                    'browser_worker.py', 'browser_jar.py', 'browser_worker_chromium.py', 'chromium_runtime.py', 'browser_signin.py',
                    'preparations.py', 'preparations_service.py', 'local_tools.py', 'quickstart_service.py', 'settings_continuation.py', 'memory_prompts.py', 'google_connections.py', 'work_executor.py', 'telegram_delivery.py', 'telegram_store.py', 'orchestrator.py', 'owner_model.py',
                    # #1646: methods moved out of quickstart_service.py keep its scan.
-                   'continuation_offers.py', 'payment_authority.py',
+                   'continuation_offers.py', 'payment_authority.py', 'connector_authority.py', 'connector_handoffs.py',
                    # SKILL-SUPPLY-02 (#961): the skill-supply glue stays free of site/category branches;
                    # skill content is data in packages, not scanned (#960 section 8).
                    'skills.py',
@@ -872,7 +872,8 @@ class CoreSelectsNoSkill(unittest.TestCase):
 
     def test_skill_text_is_loaded_only_by_the_model_tool_dispatch(self):
         loads = skill_text_loads(sorted(path for path in SRC.rglob('*.py') if path.name != 'skills.py'))
-        self.assertEqual({(module, function) for module, function, _line in loads}, {('agent_runtime.py', 'execute')})
+        # #1646: ``Capabilities.execute`` dispatches the model's skill tool calls to ``_run_skill``.
+        self.assertEqual({(module, function) for module, function, _line in loads}, {('agent_runtime.py', '_run_skill')})
 
     def test_guards_catch_planted_selections_and_loads(self):
         with tempfile.TemporaryDirectory() as folder:

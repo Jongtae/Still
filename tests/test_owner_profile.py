@@ -221,7 +221,7 @@ class ProfileSupplyToEveryReader(_OwnerSurface):
         for start in range(0, om.LESSONS_MAX, om.MAX_LESSON_OPS):
             ops = [{'op': 'add', 'id': '', 'text': f'{index:02d} ' + 'x' * 72, 'why': 'owner feedback', 'reason': ''}
                    for index in range(start, min(start + om.MAX_LESSON_OPS, om.LESSONS_MAX))]
-            self.assertEqual(len(lessons.apply(ops, 'seed', None, origin=om.ORIGIN_SELF_REVIEW)['applied']), len(ops))
+            self.assertEqual(len(lessons.apply(ops, None, origin=om.ORIGIN_SELF_REVIEW)['applied']), len(ops))
         section = self.service.owner_profile_snapshot('한강 산책')
         self.assertTrue(section.startswith('profile.zzz.last_in_key_order: 산책은 저녁에 한강 쪽으로'), section[:80])
         self.assertIn('saved profile facts omitted by the context limit', section)
@@ -283,7 +283,7 @@ class ProfileSupplyToEveryReader(_OwnerSurface):
         for start in (0, 5):
             ops = [{'op': 'add', 'id': '', 'text': f'{index:02d} ' + '가' * 147, 'why': 'owner feedback', 'reason': ''}
                    for index in range(start, start + 5)]
-            self.assertEqual(len(lessons.apply(ops, 'seed', None, origin=om.ORIGIN_SELF_REVIEW)['applied']), len(ops))
+            self.assertEqual(len(lessons.apply(ops, None, origin=om.ORIGIN_SELF_REVIEW)['applied']), len(ops))
         instructions = CORE_INSTRUCTIONS + CLI_TOOL_GUIDANCE + CLI_NATIVE_SEARCH_GUIDANCE
         from personal_agent.memory_service import OWNER_WORDS_BYTES
         fixed = len(instructions.encode()) + PROFILE_SNAPSHOT_BYTES + len(lessons.block().encode()) + OWNER_WORDS_BYTES

@@ -132,7 +132,7 @@ class _Case(unittest.TestCase):
     def due_iso(self, seconds):
         return datetime.fromtimestamp(self.now + seconds, SEOUL).isoformat(timespec='seconds')
 
-    def receive(self, text, owner_typed=True):
+    def receive(self, text, owner_typed=True, **metadata):
         """The owner's Telegram message, run through the ordinary worker.
 
         ``owner_typed`` False stands for a Work the owner did not type (#717: a replayed or continued
@@ -142,7 +142,7 @@ class _Case(unittest.TestCase):
         self.message_id += 1
         self.service.ingest_update({'update_id': self.update_id, 'message': {
             'message_id': self.message_id, 'from': {'id': CHAT}, 'chat': {'id': CHAT, 'type': 'private'},
-            'text': text, 'date': int(self.now)}}, GENERATION)
+            'text': text, 'date': int(self.now), **metadata}}, GENERATION)
         job_id = self.store.jobs()[0]['id']
         if not owner_typed:
             with self.store.db() as db:
@@ -386,14 +386,10 @@ class ReminderTests(_Case):
         self.assertIn('치과 예약 10시', asked[0].facts['proposed_preparation'])
         self.assertEqual(self.store.job(work)['status'], 'succeeded')
         self.service.deliver_one()
-        self.service.deliver_notification()
-        # #1455: the reply, then the reservation in the conversation with a cancel button (no proposal to accept).
-        sends = self.sends()
-        self.assertEqual(len(sends), 2)
-        self.assertIn('치과 예약 10시', sends[1]['text'])
-        self.assertNotIn('설정 >', sends[1]['text'])
-        [[button]] = sends[1]['reply_markup']['inline_keyboard']
-        self.assertTrue(button['callback_data'].endswith(':cancel'))
+        self.assertFalse(self.service.deliver_notification())
+        [reply] = self.sends()
+        self.assertIn('내일 9시에 알려 드릴게요.', reply['text'])
+        self.assertNotIn('p7p:', json.dumps(reply.get('reply_markup')))
 
         # Not due yet: nothing happens.
         self.now += 3500
@@ -743,8 +739,8 @@ class DeclinedOfferTests(_Case):
         self.assertEqual(self.runs(row['id']), [])
         self.assertEqual(self.declined_asked(), [], 'no declined proposal, no extra judgment')
 
-    def test_in_the_owners_typed_work_it_is_set_up_and_told_with_a_cancel_button(self):
-        """#717: a no from the judgment schedules it as ``owner-work``; the owner is told with a cancel button."""
+    def test_in_the_owners_typed_work_the_reply_tells_it_without_a_notice(self):
+        """#717: a no from the judgment schedules it as ``owner-work``; the reply tells the owner."""
         self.judge = engine(preparation=False)
         self.service.use_decision_engine(self.judge)
         work, result = self.offer()
@@ -753,18 +749,11 @@ class DeclinedOfferTests(_Case):
                          ('scheduled', prep.ACCEPTED_OWNER_WORK, work))
         self.assertEqual((result['state'], result['requires_owner_acceptance']), ('scheduled', False))
         self.service.deliver_one()
-        self.service.deliver_notification()
-        with self.store.db() as db:
-            kinds = [r['kind'] for r in db.execute('SELECT kind FROM telegram_notifications WHERE job_id=?', (work,))]
-        self.assertEqual(kinds, ['preparation_scheduled'], 'told, not asked')
-        notice = self.sends()[-1]
-        self.assertIn('아침 요약 준비', notice['text'])
-        [[button]] = notice['reply_markup']['inline_keyboard']
-        self.assertTrue(button['callback_data'].endswith(':cancel'))
-        self.tap(button['callback_data'], self.store.notification_of(work, 'preparation_scheduled')['message_id'])
-        self.assertEqual(self.service.preparations.get(row['id'])['state'], prep.STATE_CANCELLED)
-        self.assertEqual(self.service.preparations.declined_goals(self.now), ['아침 요약 준비'],
-                         'cancelling what the AI set up is the owner\'s no')
+        self.assertFalse(self.service.deliver_notification())
+        self.assertIsNone(self.store.notification_of(work, 'preparation_scheduled'))
+        [reply] = self.sends()
+        self.assertIn('평일 아침마다 준비해 둘게요.', reply['text'])
+        self.assertNotIn('p7p:', json.dumps(reply.get('reply_markup')))
 
     def test_a_tapped_cancel_is_in_the_conversation_the_next_turn_reads(self):
         """#762: the owner's tap and the message it was on reach the next Work; it is no Work's reply."""
@@ -772,13 +761,16 @@ class DeclinedOfferTests(_Case):
         self.service.use_decision_engine(self.judge)
         work, _result = self.offer()
         self.service.deliver_one()
-        self.service.deliver_notification()
-        notice = self.sends()[-1]
-        message_id = self.store.notification_of(work, 'preparation_scheduled')['message_id']
-        [[button]] = notice['reply_markup']['inline_keyboard']
+        [row] = self.rows()
+        notice = self.store.queue_notification(work, CHAT, GENERATION, 'preparation_scheduled',
+                                               fingerprint='ids:' + row['id'])
+        message_id = 8000
+        self.store.update_notification(notice['id'], 'sent', message_id=message_id, delivered=True)
+        markup = self.service.preparation_cancel_markup(notice['id'])
+        [[button]] = markup['inline_keyboard']
         tapped = {'id': 'cb', 'from': {'id': CHAT}, 'data': button['callback_data'],
                   'message': {'message_id': message_id, 'chat': {'id': CHAT, 'type': 'private'},
-                              'text': notice['text'], 'reply_markup': notice['reply_markup']}}
+                              'text': self.service.scheduled_notice_text([row['id']]), 'reply_markup': markup}}
         reply = self.store.last_reply(work)['content']
         self.service.ingest_callback(tapped, GENERATION)
         self.service.ingest_callback(tapped, GENERATION)  # settled: the second tap changes nothing
@@ -1083,10 +1075,11 @@ class RestoreTests(_Case):
                     state=prep.STATE_SCHEDULED, accepted_by=prep.ACCEPTED_OWNER_REQUEST,
                     window=(300, self.now + 3600, 10)) for goal in ('첫 자료', '둘째 자료')]
         from personal_agent.quickstart_service import PREPARED_IDS_PREFIX
-        self.service.queue_notification(self.store.job(work), 'preparation_scheduled',
-                                        fingerprint=PREPARED_IDS_PREFIX + ','.join(row['id'] for row in rows))
-        self.service.deliver_notification()
-        return rows, self.store.notification_of(work, 'preparation_scheduled')
+        # A receipt sent before #1907, when it still carried a cancel button.
+        notice = self.store.queue_notification(work, CHAT, GENERATION, 'preparation_scheduled',
+                                               fingerprint=PREPARED_IDS_PREFIX + ','.join(row['id'] for row in rows))
+        self.store.update_notification(notice['id'], 'sent', message_id=8000, delivered=True)
+        return rows, self.store.notification(notice['id'])
 
     def test_cancel_restore_is_exact_persistent_symmetric_and_recorded(self):
         rows, notice = self.notice()
@@ -1373,23 +1366,17 @@ class PreparationScopeTests(_Case):
         states = {row['goal_text'][:4]: row['state'] for row in self.rows()}
         self.assertEqual({key for key, state in states.items() if state == 'scheduled'}, {row['goal_text'][:4] for row in shown})
         self.assertEqual(sum(state == 'proposed' for state in states.values()), 12 - len(shown))
-        # #1455: the accepted message keeps one cancel button bound to exactly what it accepted.
         edits = [body for method, body in self.telegram if method == 'editMessageText']
         self.assertNotIn('설정 >', edits[-1]['text'])
-        [[button]] = edits[-1]['reply_markup']['inline_keyboard']
-        self.assertEqual(button['callback_data'], f"p7p:{notification['id']}:cancel")
-        self.tap(button['callback_data'], notification['message_id'])
-        states = {row['goal_text'][:4]: row['state'] for row in self.rows()}
-        self.assertEqual({key for key, state in states.items() if state == 'cancelled'}, {row['goal_text'][:4] for row in shown})
-        self.assertEqual(sum(state == 'proposed' for state in states.values()), 12 - len(shown), 'the others are untouched')
-        self.assertIn('취소했어요', [body for method, body in self.telegram if method == 'editMessageText'][-1]['text'])
-        self.tap(button['callback_data'], notification['message_id'])
-        self.assertEqual(sum(state == 'cancelled' for state in states.values()), len(shown), 'a second tap changes nothing')
-        self.tap(f"p7p:{notification['id']}:restore", notification['message_id'])
-        self.assertEqual(self.store.notification(notification['id'])['state'], 'preparation_accepted')
-        self.assertEqual({row['id'] for row in self.rows() if row['state'] == 'scheduled'}, {row['id'] for row in shown})
-        self.tap(button['callback_data'], notification['message_id'])
-        self.assertEqual({row['id'] for row in self.rows() if row['state'] == 'cancelled'}, {row['id'] for row in shown})
+        self.assertIn(msg('notice.preparation_accepted'), edits[-1]['text'])
+        self.assertEqual(edits[-1]['reply_markup'], {'inline_keyboard': []})
+        # A legacy button on this accepted page can still cancel and restore exactly what it accepted.
+        [[button]] = self.service.preparation_cancel_markup(notification['id'])['inline_keyboard']
+        for action, expected in ((button['callback_data'], 'cancelled'),
+                                 (f"p7p:{notification['id']}:restore", 'scheduled')):
+            self.tap(action, notification['message_id'])
+            self.assertEqual({row['id'] for row in self.rows() if row['state'] == expected}, {row['id'] for row in shown})
+            self.assertEqual(sum(row['state'] == 'proposed' for row in self.rows()), 12 - len(shown))
 
 
 # --- SEC-ATTN-02 (#719): watching until a deadline, telling only when needed ---
@@ -1876,9 +1863,8 @@ class WatchAcceptanceTests(_WatchCase):
         edit = [body for method, body in self.telegram if method == 'editMessageText'][-1]
         self.assertIn('예약했어요', edit['text'])
         self.assertIn('시작하지 않았어요', edit['text'])
-        [[button]] = edit['reply_markup']['inline_keyboard']
-        self.tap(button['callback_data'], notification['message_id'])
-        self.assertEqual(get(made['OPEN']['id'])['state'], prep.STATE_CANCELLED, 'the cancel button covers what was accepted')
+        self.assertEqual(edit['reply_markup'], {'inline_keyboard': []})
+        self.assertEqual(self.store.notification(notification['id'])['fingerprint'], 'ids:' + made['OPEN']['id'])
 
     def test_accept_refuses_only_an_ended_window(self):
         """#395: the refusal is in the UPDATE; a one-shot proposal past its time is unaffected."""
@@ -2671,8 +2657,7 @@ class SurfaceTests(unittest.TestCase):
         schema = next(d for d in action_definitions({'schedule_preparation': {'host_action': 'schedule_preparation'}},
                                                     {'schedule_preparation'}))
         self.assertEqual(schema['function']['parameters']['required'], ['kind', 'goal', 'due'])
-        # #717: it is set up at once in the owner's Work and told with a cancel button.
-        self.assertIn('cancel button', schema['function']['description'])
+        self.assertIn('Your reply tells them', schema['function']['description'])
         # Scrubbed with the Work's redactor; without one, only the length.
         scrub = lambda text: text.replace('token-1', '[redacted]')
         self.assertEqual(recorded_arguments('schedule_preparation', {'goal': '갱신 token-1', 'kind': 'reminder'}, scrub)['goal'],

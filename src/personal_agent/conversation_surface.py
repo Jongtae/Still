@@ -32,6 +32,8 @@ import time
 from abc import ABC, abstractmethod
 from dataclasses import dataclass
 
+from .refusal_resolutions import INPUT_NOTICE_KIND, input_notice_current, input_notice_text
+
 
 #: Presence actions ``ConversationSurface.present`` carries (the draft has its own ``show_draft``).
 PRESENCE_REACT = 'react'
@@ -252,19 +254,37 @@ def surface_conversation(channel, chat_id):
 # what it is bound to and what it says are decided here once; each surface only adds
 # what it can (Telegram's buttons) and sends.
 
-#: #962: notice kinds no version sends any more (the #918 saved-memory notices, retired after #955).
-RETIRED_NOTICE_KINDS = ('memory_saved', 'memory_saved_upkeep')
+#: #962/#1910: earlier versions queued these saves. Changes are now told in answers.
+RETIRED_NOTICE_KINDS = ('memory_saved', 'memory_saved_upkeep', 'working_notes_saved', 'working_lessons_restored')
+
+
+def contains_quote_entities(entities):
+    """Recognize quoted content in flat or nested rich-text metadata."""
+    pending = list(entities) if isinstance(entities, list) else []
+    while pending:
+        entity = pending.pop()
+        if not isinstance(entity, dict):
+            continue
+        if entity.get('type') in ('quote', 'blockquote', 'expandable_blockquote', 'rich_text_quote'):
+            return True
+        children = entity.get('elements')
+        if isinstance(children, list):
+            pending.extend(children)
+    return False
 
 
 def notice_binding(service, notification):
     """What a queued notice is bound to now (``{}`` when nothing), or None when it is no longer to be shown."""
     from . import preparations as prep
-    from .quickstart_service import MEMORY_PROMPT_KINDS, WORKING_LESSON_NOTICE_KINDS, prepared_ids
+    from .quickstart_service import MEMORY_PROMPT_KINDS, prepared_ids
     kind = notification['kind']
     if kind == DELIVERY_UNKNOWN_KIND:
         # #842: told while its Work is still there to tell about.
         job = service.store.job(notification.get('job_id'))
         return {'delivery_unknown_text': delivery_unknown_text(job)} if job else None
+    if kind == INPUT_NOTICE_KIND:
+        job = service.store.job(notification.get('job_id'))
+        return {'input_text': input_notice_text(service.store, job)} if input_notice_current(service, job) else None
     if kind == 'approval_needed':
         # #820: the document-sharing consent was removed; a prompt an earlier version queued is not shown.
         return None
@@ -306,12 +326,7 @@ def notice_binding(service, notification):
         memory_prompt = service.bind_memory_prompt(notification, time.time())
         return {'memory_prompt': memory_prompt} if memory_prompt else None
     if kind in RETIRED_NOTICE_KINDS:
-        # #955/#962: a saved-memory notice an earlier version queued is not sent; the reply told the save.
         return None
-    if kind in WORKING_LESSON_NOTICE_KINDS:
-        # Bind to the lesson rows before rendering.
-        notes_text = service.working_notes_notice_text(notification)
-        return None if notes_text is None else {'notes_text': notes_text}
     if kind == 'settings_change_proposed':
         # #814: the exact drafts of one Work; changed or expired since -> not offered.
         drafts = service.offered_settings_drafts(notification)
@@ -334,7 +349,7 @@ def notice_binding(service, notification):
 def notice_text(service, notification, bound):
     """The text a notice shows, from what ``notice_binding`` bound."""
     from . import preparations as prep
-    from .quickstart_service import MEMORY_PROMPT_KINDS, WORKING_LESSON_NOTICE_KINDS
+    from .quickstart_service import MEMORY_PROMPT_KINDS
     kind = notification['kind']
     if kind == 'preparation_proposed':
         return prep.proposal_text(bound['proposals'], bound['remaining'], service.home_zone())
@@ -342,8 +357,6 @@ def notice_text(service, notification, bound):
         return bound['scheduled_text']
     if kind in MEMORY_PROMPT_KINDS:
         return service.memory_prompt_text(notification['job_id'], bound['memory_prompt'])
-    if kind in WORKING_LESSON_NOTICE_KINDS:
-        return bound['notes_text']
     if kind == 'settings_change_proposed':
         return service.settings_orchestrator.confirmation_text(bound['settings_drafts'])
     if kind in (prep.EXPIRED_NOTICE_KIND, prep.SCHEDULED_BUDGET_NOTICE) or kind.startswith(prep.BLOCKED_NOTICE_PREFIX):
@@ -356,6 +369,8 @@ def notice_text(service, notification, bound):
         return service.browser_step_prompt(notification.get('job_id'))
     if kind == 'budget_continue':
         return bound['text']
+    if kind == INPUT_NOTICE_KIND:
+        return bound['input_text']
     if kind == 'browser_login_needed':
         return service.browser_login_prompt(notification.get('job_id'))
     if kind == DELIVERY_UNKNOWN_KIND:
@@ -424,6 +439,16 @@ def settle_unknown_deliveries(service, now=None):
                         reoffered += 1
                 elif row['kind'] != DELIVERY_UNKNOWN_KIND:
                     tell.add(row['job_id'])
+            # #1913: a reply whose settlement never committed may not have carried its terms; they
+            # are offered by their confirmation notice, in this transaction, so they stay confirmable.
+            from .line_terms_service import OFFER_PUBLISHED, REPLY_OFFER_EVENT
+            terms = service.preparations_service.terms_service
+            for (job_id,) in db.execute(
+                    "SELECT DISTINCT e.job_id FROM tool_events e JOIN jobs j ON j.id=e.job_id "
+                    "WHERE j.delivery='unknown' AND e.tool=? AND e.status IN ('queued',?)",
+                    (REPLY_OFFER_EVENT, OFFER_PUBLISHED)).fetchall():
+                terms.mark_delivered(dict(db.execute('SELECT * FROM jobs WHERE id=?', (job_id,)).fetchone()),
+                                     None, now, db)
             tell.update(job_id for (job_id,) in db.execute(
                 "SELECT id FROM jobs WHERE delivery='unknown' AND created>=?", (since,)))
             tell -= {job_id for (job_id,) in db.execute(

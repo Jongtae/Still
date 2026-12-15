@@ -15,19 +15,32 @@ Who may do what:
 Code reads terms only to schedule reviews (the line's periodic account follows the review cadence) and to report
 the lifecycle.  Nothing here touches Grants, approvals, owner roots, payment autonomy or a row's acceptance.
 """
+import json
+
+from . import condition_checks as checks
 from . import entrusted_lines as el
 from . import line_terms as lt
 from . import preparations as prep
 from .agent_runtime import ToolError, not_run
 from .conversation_handoff import JUDGMENT_YES
+from .conversation_projection import TELEGRAM_RESULT_PREVIEW_CHARS
 from .messages import msg
 from .quickstart_service import LOG
+from .quickstart_store import owner_words_work
 
 ACTIONS = ('draft_terms', 'confirm_terms', 'continue_terms')
+REPLY_OFFER_EVENT = 'line_terms_reply_offer'
+# #1913 review: a remote reply's offer is confirmable once that reply was sent with the exact terms in it.
+OFFER_PUBLISHED, OFFER_DELIVERED, OFFER_BY_NOTICE = 'succeeded', 'delivered', 'notice'
+#: #1920: an offer that tells a rule change (``line:first[:last]``) rather than terms to confirm.
+RULE_OFFER = 'rule'
+# What a chat reply keeps for the AI's own explanation beside the exact terms.
+REPLY_ROOM_CHARS = 600
 #: Refusal codes of the terms format, each about one argument.
 FIELD_OF = {'terms_invalid_target': 'target', 'terms_invalid_loss': 'largest_loss', 'terms_invalid_horizon': 'horizon',
             'terms_invalid_review': 'review_every_days', 'terms_invalid_constraints': 'constraints',
-            'terms_invalid_defaults': 'defaults', 'terms_invalid_summary': 'summary'}
+            'terms_invalid_defaults': 'defaults', 'terms_invalid_summary': 'summary',
+            'terms_invalid_rule_change': 'method_rule'}
 
 
 def refusal(exc):
@@ -58,8 +71,9 @@ class TermsService:
             with self.service.store.db() as db:
                 return self.status(line_id, db)
         brief = self.service.lines.readable(line_id, db)
-        return self.terms.status(line_id, db, today=self.today(db),
-                                 line_active=bool(brief and brief['state'] == el.STATE_ACTIVE))
+        terms = lt.LineTerms(self.service.store, self.service.preparations.clock, ensure=False)
+        return terms.status(line_id, db, today=self.today(db),
+                            line_active=bool(brief and brief['state'] == el.STATE_ACTIVE))
 
     # -- the tool --------------------------------------------------------------------------------------------
 
@@ -72,7 +86,7 @@ class TermsService:
         try:
             if action == 'draft_terms':
                 return self.draft(job, brief, args)
-            if not service.owner_typed_work(job):
+            if not (owner_words_work(job) and service.owner_typed_work(job)):
                 # C17: only the owner confirms or answers; a run, a continuation or the AI on its own may propose.
                 raise el.LineRefusal('terms_owner_only')
             if action == 'confirm_terms':
@@ -92,14 +106,42 @@ class TermsService:
             raise el.LineRefusal('line_stopped')
         fields = {key: service._redact_known_secrets(args[key]) if isinstance(args.get(key), str) else args.get(key)
                   for key in lt.FIELDS if args.get(key) not in (None, '')}
-        expected = el.whole_days(args.get('terms_version')) if args.get('terms_version') not in (None, '', '0', 0) else None
-        if args.get('terms_version') not in (None, '', '0', 0) and expected is None:
+        if any(args.get(key) not in (None, '') for key in ('method_rule', 'drop_rule')):
+            version = self.ps.read_version(job, args, 'expected_version', 'version')
+            if version != brief['version']:
+                raise el.LineConflict(brief['version'])
+            index = el.whole_days(args.get('drop_rule'))
+            if not index or index > len(brief['rules']) or not isinstance(args.get('method_rule'), str):
+                raise lt.TermsRefusal('terms_invalid_rule_change')
+            fields['rule_change'] = {'line_version': version, 'before': brief['rules'][index - 1]['text'],
+                                     'after': service._redact_known_secrets(args['method_rule'])}
+        version = args.get('terms_version')
+        expected = el.whole_days(version)
+        if version not in (None, '', '0', 0) and expected is None:
             raise el.LineRefusal('terms_invalid', fields=('terms_version',))
+        terms = self.terms
+        cadence_missing = 'review_every_days' not in fields
+        with service.store.db() as db:
+            if version in (None, ''):
+                read = self.ps._line_read(job['id'], line_id=line_id, db=db, terms=True)
+                own = db.execute('SELECT MAX(version) FROM procedure_versions WHERE slot=? AND work_id=? AND state IN (?,?)',
+                                 (lt.slot(line_id), job['id'], lt.CURRENT, lt.KEPT)).fetchone()[0]
+                # Without a baseline only a first draft can pass the zero-version fence.
+                expected = max(read['terms_version'] if read else 0, own or 0)
+            confirmed = terms.confirmed(line_id, db) if cadence_missing else None
+        if cadence_missing:
+            words = service.owner_request_words(job) if not confirmed else ''
+            if confirmed:
+                fields['review_every_days'] = confirmed['review_every_days']
+            elif words:
+                fields['review_every_days'] = service.decision_judge.line_review_cadence(words, work_id=job['id'])
         with service.store.db() as db:
             db.execute('BEGIN IMMEDIATE')
             service.store.require_read_checkpoint_writer(db)
-            saved = self.terms.draft(line_id, job['id'], expected, fields, db)
+            saved = terms.draft(line_id, job['id'], expected, fields, db)
         untold = self.queue_confirmation(job, brief, saved)
+        if args.get('entrust') == 'yes':
+            self.ps.entrust_line_root(job, line_id)
         LOG.info('line terms drafted id=%s version=%s work=%s', line_id, saved['version'], job['id'])
         next_step = msg('lines.terms_drafted_next', version=saved['version'])
         if untold:
@@ -108,14 +150,177 @@ class TermsService:
                 'next_step': next_step}
 
     def queue_confirmation(self, job, brief, terms):
-        """One confirmation notice bound to exactly this version; '' when a surface took it, else its text."""
+        """Offer exactly this version; '' when the reply or a surface carries it, else its text to say.
+
+        #1913: in a Work the owner typed, the offer is the AI's own reply, which Still closes with the
+        exact terms (``publish_reply_offers``); no separate notice or button follows it.  A run's draft
+        has no conversation to answer in, so it keeps the confirmation notice.
+        """
         service = self.service
         kind = f"{el.NOTICE_TERMS}{brief['line_id']}:{terms['version']}"
         fingerprint = f"{brief['line_id']}:{terms['version']}:{terms['digest']}"
+        surface = service.surface_of(job)
+        # Only a surface that records the sent reply (``mark_delivered``) and binds owner acts to it offers
+        # terms in the reply; any other surface keeps the confirmation notice (Codex review of #1917).
+        if service.owner_typed_work(job) and surface is not None and surface.name == 'telegram':
+            from .telegram_locale import owner_language
+            offer = {'fingerprint': fingerprint, 'lang': owner_language(service.store, job['id'])}
+            with service.store.db() as db:
+                shown = self.reply_text(offer, db)
+            # Terms too long for one chat preview keep the confirmation notice, so they can still be confirmed.
+            if shown is not None and len(shown) <= TELEGRAM_RESULT_PREVIEW_CHARS - REPLY_ROOM_CHARS:
+                self.offer_in_reply(job, offer, terms['saved'])
+                return ''
         service.queue_notification(job, kind, fingerprint=fingerprint)
         if service.store.notification_of(job['id'], kind):
             return ''
-        return self.notice_text({'kind': kind, 'fingerprint': fingerprint, 'job_id': job['id']}) or ''
+        preview = self.notice_text({'fingerprint': fingerprint})
+        if preview and self.local_reply(job):
+            self.offer_in_reply(job, {'fingerprint': fingerprint}, terms['saved'])
+            return ''
+        return preview or ''
+
+    def offer_in_reply(self, job, offer, saved):
+        """Record an offer the reply will carry; ``offer`` is its fingerprint and the language it is shown in."""
+        with self.service.store.db() as db:
+            self.service.store.require_read_checkpoint_writer(db)
+            db.execute('INSERT INTO tool_events(job_id,tool,status,detail,created) VALUES (?,?,?,?,?)',
+                       (job['id'], REPLY_OFFER_EVENT, 'queued', json.dumps(offer), saved))
+
+    def local_reply(self, job):
+        return not job.get('chat_id') and self.service.surface_claiming(job) is None
+
+    def publish_reply_offers(self, job, response, published_at, db):
+        """Bind offers to the final reply, which closes with the exact terms each one would confirm."""
+        offers = db.execute("SELECT id,detail FROM tool_events WHERE job_id=? AND tool=? AND status='queued' ORDER BY id",
+                            (job['id'], REPLY_OFFER_EVENT)).fetchall()
+        shown_all, undo_in = [], None
+        # In a chat, what one preview can carry whole: an offer past it stays queued, and its delivery
+        # falls back to its notice (``mark_delivered``), so the reply never shows a set cut short.
+        room = TELEGRAM_RESULT_PREVIEW_CHARS - REPLY_ROOM_CHARS if job.get('chat_id') else None
+        for offer in offers:
+            detail = json.loads(offer['detail'])
+            shown = self.offer_text(detail, job['id'], db)
+            if shown is None:
+                continue
+            if shown not in response:
+                if room is not None and len(shown) + 2 > room:
+                    continue
+                if room is not None:
+                    room -= len(shown) + 2
+                shown_all.append(shown)
+            if RULE_OFFER in detail:
+                undo_in = detail.get('lang') or 'ko'
+            # The text as published: a later change elsewhere can change what it would say now (#1920).
+            db.execute("UPDATE tool_events SET status=?,created=?,detail=? WHERE id=?",
+                       (OFFER_PUBLISHED, published_at, json.dumps({**detail, 'shown': shown}), offer['id']))
+        if not shown_all:
+            return response
+        if undo_in:
+            # #1920: one line on how to undo the rule changes, after all of them.
+            shown_all.append(msg('lines.rules_undo_in_reply', undo_in))
+        terms = '\n\n'.join(shown_all)
+        if job.get('chat_id') and response and len(response) + len(terms) + 2 > TELEGRAM_RESULT_PREVIEW_CHARS:
+            # A chat preview is cut at its end, so the explanation gives way and the exact terms are kept whole.
+            # A strict cut: a link kept whole could push the terms past the preview's end.
+            room = max(0, TELEGRAM_RESULT_PREVIEW_CHARS - len(terms) - 4)
+            response = response[:room].rstrip() + ' …'
+        return '\n\n'.join((response, terms)) if response else terms
+
+    def mark_delivered(self, job, sent_text, delivered_at, db):
+        """A remote reply settled: offers whose exact terms it carried become confirmable.
+
+        An open offer it did not carry (cut off, a reply that was not sent, or a Work that ended
+        before publishing it) gets its confirmation notice instead, queued in the same transaction
+        as the delivery, so a restart can never leave it with neither.
+        """
+        work_id = job['id']
+        generation = str(job.get('channel') or '').removeprefix('telegram:')
+        # A queued offer was never published: its Work ended without a reply that could carry it.
+        offers = db.execute("SELECT id,status,detail FROM tool_events WHERE job_id=? AND tool=? AND status IN ('queued',?)",
+                            (work_id, REPLY_OFFER_EVENT, OFFER_PUBLISHED)).fetchall()
+        missing = []
+        for offer in offers:
+            detail = json.loads(offer['detail'])
+            shown = self.offer_text(detail, work_id, db)
+            if shown is None:
+                continue
+            if offer['status'] == OFFER_PUBLISHED and sent_text and detail.get('shown', shown) in sent_text:
+                db.execute("UPDATE tool_events SET status=?,created=? WHERE id=?",
+                           (OFFER_DELIVERED, delivered_at, offer['id']))
+            else:
+                if RULE_OFFER in detail:
+                    # #1920: the rule notice with its Undo button, for the whole set the reply would have told.
+                    line_id, _sep, versions = detail[RULE_OFFER].partition(':')
+                    kind, fingerprint = f"{el.NOTICE_RULE}{line_id}:{versions.split(':')[0]}", detail[RULE_OFFER]
+                else:
+                    line_id, version, _digest = detail['fingerprint'].split(':')
+                    kind, fingerprint = f'{el.NOTICE_TERMS}{line_id}:{version}', detail['fingerprint']
+                self.service.store.telegram.queue_notification(
+                    work_id, job['chat_id'], generation, kind, fingerprint, surface='telegram', db=db)
+                db.execute("UPDATE tool_events SET status=? WHERE id=?", (OFFER_BY_NOTICE, offer['id']))
+                missing.append(fingerprint)
+        return missing
+
+    def reply_offers(self, work_id, db, *, state=OFFER_DELIVERED):
+        """Terms still open that ``work_id``'s reply showed when it was sent: ``[(fingerprint, shown text)]``."""
+        offers = db.execute("SELECT detail FROM tool_events WHERE job_id=? AND tool=? AND status=? ORDER BY id",
+                            (work_id, REPLY_OFFER_EVENT, state)).fetchall()
+        shown = []
+        for offer in offers:
+            detail = json.loads(offer['detail'])
+            if 'fingerprint' not in detail:
+                continue
+            text = self.reply_text(detail, db=db)
+            if text is not None and all(detail['fingerprint'] != seen for seen, _text in shown):
+                shown.append((detail['fingerprint'], text))
+        return shown
+
+    def reply_rule_changes(self, work_id, db):
+        """Rule changes ``work_id``'s sent reply told that are still in force (#1920): ``[(range, shown text)]``."""
+        offers = db.execute("SELECT detail FROM tool_events WHERE job_id=? AND tool=? AND status=? ORDER BY id",
+                            (work_id, REPLY_OFFER_EVENT, OFFER_DELIVERED)).fetchall()
+        shown = []
+        for offer in offers:
+            detail = json.loads(offer['detail'])
+            if RULE_OFFER in detail:
+                text = self.offer_text(detail, work_id, db)
+                if text is not None:
+                    shown.append((detail[RULE_OFFER], text))
+        return shown
+
+    def rule_in_reply(self, job, line_id, version, rules_only_by):
+        """#1920: the reply of the owner's Work tells this rule change; one set per line, as #1227's notice."""
+        service = self.service
+        from .telegram_locale import owner_language
+        with service.store.db() as db:
+            service.store.require_read_checkpoint_writer(db)
+            rows = db.execute("SELECT id,detail FROM tool_events WHERE job_id=? AND tool=? AND status='queued' ORDER BY id DESC",
+                              (job['id'], REPLY_OFFER_EVENT)).fetchall()
+            for row in rows:
+                detail = json.loads(row['detail'])
+                held, _sep, versions = str(detail.get(RULE_OFFER) or '').partition(':')
+                if held != line_id:
+                    continue
+                first = int(versions.split(':')[0])
+                if first < version and rules_only_by(job, line_id, first, version):
+                    db.execute('UPDATE tool_events SET detail=? WHERE id=?',
+                               (json.dumps({**detail, RULE_OFFER: f'{line_id}:{first}:{version}'}), row['id']))
+                    return
+                break
+            db.execute('INSERT INTO tool_events(job_id,tool,status,detail,created) VALUES (?,?,?,?,?)',
+                       (job['id'], REPLY_OFFER_EVENT, 'queued',
+                        json.dumps({RULE_OFFER: f'{line_id}:{version}', 'lang': owner_language(service.store, job['id'])}),
+                        service.preparations.clock()))
+
+    def offer_text(self, detail, work_id, db):
+        """What the reply closes with for one offer: exact terms, or a rule change (#1920)."""
+        if RULE_OFFER not in detail:
+            return self.reply_text(detail, db=db)
+        line_id, _sep, versions = detail[RULE_OFFER].partition(':')
+        told = self.ps.line_notice_text({'kind': f"{el.NOTICE_RULE}{line_id}:{versions.split(':')[0]}",
+                                         'fingerprint': detail[RULE_OFFER], 'job_id': work_id})
+        return told
 
     def judged(self, job, brief, change):
         service = self.service
@@ -126,12 +331,20 @@ class TermsService:
             words, change, self.ps.line_owner_rules(brief), service.preparation_conversation(job), work_id=job['id'])
         return verdict.outcome == JUDGMENT_YES
 
-    @staticmethod
-    def change_text(brief, terms):
-        return (f"confirm the terms of the entrusted line {el.line_name(brief)!r}, version {terms['version']}, exactly as "
+    @classmethod
+    def change_text(cls, brief, terms):
+        text = (f"confirm the terms of the entrusted line {el.line_name(brief)!r}, version {terms['version']}, exactly as "
                 f"follows. Summary: {terms['summary']} Target: {terms['target']}. Largest accepted loss: "
                 f"{terms['largest_loss']}. Horizon: {terms['horizon']}. Review every {terms['review_every_days']} days. "
                 f"Constraints: {terms['constraints'] or 'none'}. Defaults: {terms['defaults'] or 'none'}.")
+
+        return text + cls.rule_change_text(terms)
+
+    @staticmethod
+    def rule_change_text(terms, lang=None):
+        change = terms.get('rule_change')
+        return ('\n' + msg('lines.terms_rule_change', lang or 'ko', before=change['before'], after=change['after'])
+                if change else '')
 
     def confirm_by_words(self, job, brief, args):
         version = el.whole_days(args.get('terms_version'))
@@ -141,12 +354,53 @@ class TermsService:
             terms = self.terms.version(brief['line_id'], version, db)
         if terms is None:
             raise el.LineRefusal('terms_not_found')
-        if not self.judged(job, brief, self.change_text(brief, terms)):
+        if not self.offer_precedes_message(job, terms) or not self.judged(job, brief, self.change_text(brief, terms)):
             raise el.LineRefusal('terms_owner_only')
         confirmed, changed = self.confirm(brief['line_id'], version, terms['digest'], by=lt.BY_WORDS, job=job)
         return {'line_id': brief['line_id'], 'terms': lt.public_terms(confirmed), 'terms_state': self.status(brief['line_id'])['state'],
                 'changed': changed, 'next_step': msg('lines.terms_confirmed_next', version=confirmed['version'],
                                                      days=confirmed['review_every_days'])}
+
+    def offer_precedes_message(self, job, terms):
+        service = self.service
+        fingerprint = f"{terms['line_id']}:{terms['version']}:{terms['digest']}"
+        surface = service.surface_of(job)
+        spoke = job.get('source_at')
+        if surface is not None:
+            kind = f"{el.NOTICE_TERMS}{terms['line_id']}:{terms['version']}"
+            notice = service.store.notification_of(terms['written_in'], kind)
+            if (notice and notice['state'] == 'sent' and notice.get('sent_at')
+                    and notice['surface'] == surface.name and notice['chat_id'] == job.get('chat_id')
+                    and notice['generation'] == surface.owner_generation() and notice['fingerprint'] == fingerprint):
+                delivered = notice['sent_at']
+            else:
+                # #1913: the reply of the Work that drafted it, in this same conversation and pairing.
+                delivered = self.reply_offered_at(terms['written_in'], job, fingerprint, same_chat=True)
+            if spoke is None and surface.name == 'terminal':
+                spoke = job['created']
+        elif self.local_reply(job):
+            delivered = self.reply_offered_at(terms['written_in'], job, fingerprint)
+            if spoke is None:
+                spoke = job['created']
+        else:
+            return False
+        # A remote clock can be ahead of the host. Ingestion is an upper bound
+        # on when the owner could have written a message already queued here.
+        return delivered is not None and spoke is not None and delivered < min(spoke, job['created'])
+
+    def reply_offered_at(self, work_id, job, fingerprint, *, same_chat=False):
+        """When ``work_id``'s published reply in ``job``'s conversation showed this exact version, or None."""
+        chat = ' AND j.chat_id IS ?' if same_chat else ''
+        # A remote reply counts from when it was sent; a local one from when it was published.
+        state = OFFER_DELIVERED if same_chat else OFFER_PUBLISHED
+        with self.service.store.db() as db:
+            offer = db.execute(
+                "SELECT MIN(e.created) AS delivered FROM tool_events e JOIN jobs j ON j.id=e.job_id "
+                "WHERE e.job_id=? AND e.tool=? AND e.status=? AND j.channel=? "
+                "AND json_extract(e.detail,'$.fingerprint')=?" + chat,
+                (work_id, REPLY_OFFER_EVENT, state, job['channel'], fingerprint,
+                 *((job.get('chat_id'),) if same_chat else ()))).fetchone()
+        return offer['delivered']
 
     def continue_by_words(self, job, brief):
         line_id = brief['line_id']
@@ -184,10 +438,33 @@ class TermsService:
                 raise el.LineRefusal('line_stopped')
             terms, changed = self.terms.confirm(line_id, version, terms_digest, by=by, work_id=job['id'] if job else None, db=db)
             before = after = brief
+            change = terms.get('rule_change') if changed else None
+            if change:
+                baseline = service.lines.version(line_id, change['line_version'], db=db)
+                if (baseline is None or baseline['rules'] != brief['rules']
+                        or not any(rule['text'] == change['before'] for rule in brief['rules'])):
+                    raise lt.TermsRefusal('terms_stale', str(version))
             if changed and brief['account_every_days'] != terms['review_every_days']:
                 before, after = service.lines.write(
                     line_id, job['id'] if job else None, None, 'revised',
                     lambda current: {**current, 'account_every_days': terms['review_every_days']}, db=db)
+            if change:
+                work_id = job['id'] if job else None
+                now = service.preparations.clock()
+
+                def replace_rule(current):
+                    rules = [{'text': change['after'], 'from': work_id, 'at': now}
+                             if rule['text'] == change['before'] else rule for rule in current['rules']]
+                    return {**current, 'rules': rules}
+
+                _prior, after = service.lines.write(line_id, work_id, after['version'], 'rule', replace_rule, db=db)
+                checks.clear_line_plans(service.store, db, line_id)
+        if change and job is not None and by == lt.BY_BUTTON:
+            # #1913: confirmed by words or a reaction, the answer to that act says the new rule.
+            untold = self.ps.line_rule_notice(job, line_id, after['version'])
+            if untold:
+                with service.store.db() as db:
+                    service.record_conversation_notice(untold, job=job, db=db)
         if after['account_every_days'] != before['account_every_days']:
             self.ps.retime_line_account(before, after)
         if changed and job is not None and self.ps.line_account_row(line_id) is None:
@@ -214,29 +491,72 @@ class TermsService:
             return None
         return terms
 
-    def notice_text(self, notification):
+    def confirm_offered(self, fingerprint, work_id, *, by):
+        """Confirm the exact version a reply showed (#1913); the confirmed terms, or None when it no longer applies."""
+        parts = str(fingerprint or '').split(':')
+        if len(parts) != 3 or not parts[1].isdecimal():
+            return None
+        line_id, version, terms_digest = parts
+        job = self.service.store.job(work_id) if work_id else None
+        try:
+            terms, _changed = self.confirm(line_id, int(version), terms_digest, by=by, job=job)
+        except (lt.TermsRefusal, el.LineRefusal):
+            return None
+        return terms
+
+    def open_offer(self, fingerprint, db):
+        """``(brief, latest, running)`` while ``fingerprint`` names the latest, unconfirmed version; else None."""
+        parts = str(fingerprint or '').split(':')
+        if len(parts) != 3 or not parts[1].isdecimal():
+            return None
+        line_id, version, terms_digest = parts
+        brief = self.service.lines.readable(line_id, db)
+        if brief is None or brief['state'] != el.STATE_ACTIVE:
+            return None
+        terms = self.terms
+        latest = terms.latest(line_id, db)
+        running = terms.confirmed(line_id, db)
+        if (latest is None or latest['version'] != int(version) or latest['digest'] != terms_digest
+                or running and running['version'] == latest['version']):
+            return None
+        return brief, latest, running
+
+    def reply_text(self, offer, db):
+        """The exact terms a reply closes with (#1913), while that version is still the latest, unconfirmed one."""
+        found = self.open_offer(offer.get('fingerprint'), db)
+        if found is None:
+            return None
+        brief, latest, running = found
+        # #1917 review: in the owner's language, decided once when offered, since AI text is not translated later.
+        lang = offer.get('lang') or 'ko'
+        previous = (msg('lines.terms_previous_applies', lang, version=running['version']) if running
+                    else msg('lines.terms_none_applies', lang))
+        return self.service._redact_known_secrets(msg(
+            'lines.terms_in_reply', lang, title=el.line_name(brief), version=latest['version'], target=latest['target'],
+            loss=latest['largest_loss'], horizon=latest['horizon'], days=latest['review_every_days'],
+            constraints=latest['constraints'] or msg('label.none', lang),
+            defaults=latest['defaults'] or msg('label.none', lang), previous=previous) + self.rule_change_text(latest, lang))
+
+    def notice_text(self, notification, db=None):
         """The confirmation notice's text while its version is still the latest, unconfirmed one; else None."""
         service = self.service
         parts = str(notification.get('fingerprint') or '').split(':')
         if len(parts) != 3 or not parts[1].isdecimal():
             return None
-        line_id, version, terms_digest = parts
-        brief = service.lines.readable(line_id)
-        if brief is None or brief['state'] != el.STATE_ACTIVE:
+        if db is None:
+            with service.store.db() as conn:
+                return self.notice_text(notification, db=conn)
+        found = self.open_offer(notification.get('fingerprint'), db)
+        if found is None:
             return None
-        with service.store.db() as db:
-            latest = self.terms.latest(line_id, db)
-            running = self.terms.confirmed(line_id, db)
-        if (latest is None or latest['version'] != int(version) or latest['digest'] != terms_digest
-                or running and running['version'] == latest['version']):
-            return None
+        brief, latest, running = found
         previous = (msg('lines.terms_previous_applies', version=running['version']) if running
                     else msg('lines.terms_none_applies'))
         return service._redact_known_secrets(msg(
             'lines.terms_notice', title=el.line_name(brief), version=latest['version'], summary=latest['summary'],
             target=latest['target'], loss=latest['largest_loss'], horizon=latest['horizon'],
             days=latest['review_every_days'], constraints=latest['constraints'] or msg('label.none'),
-            defaults=latest['defaults'] or msg('label.none'), previous=previous))
+            defaults=latest['defaults'] or msg('label.none'), previous=previous) + self.rule_change_text(latest))
 
     # -- what runs, reads and stops are told -----------------------------------------------------------------
 

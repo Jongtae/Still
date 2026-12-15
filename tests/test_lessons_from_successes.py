@@ -92,7 +92,7 @@ class EvidenceRule(Lessons):
         self.assertEqual(lesson['origin'], om.ORIGIN_DREAM)
         [row] = lesson_rows(self.store)
         sources = json.loads(row['source_works'])
-        self.assertEqual(sources[0], self.anchor, 'the anchor Work stays first, as the notice and undo use it')
+        self.assertEqual(sources[0], self.anchor, 'the anchor Work stays first, before the cited Works')
         self.assertIn(tonight, sources)
         self.assertIn(earlier, sources)
         self.assertEqual(len(sources), len(set(sources)), 'each Work once')
@@ -186,7 +186,7 @@ class EvidenceRule(Lessons):
         lessons = om.WorkingLessons(self.store)
         self.assertTrue(lessons.migrated())
         lessons.apply([{'op': 'add', 'id': '', 'text': text, 'why': 'w', 'reason': ''} for text in ('가', '나', '다')],
-                      'seed', None, origin=om.ORIGIN_SELF_REVIEW)
+                      None, origin=om.ORIGIN_SELF_REVIEW)
         ids = [lesson['id'] for lesson in lessons.current()]
         data = dream(lessons=[{'op': 'remove', 'id': ident, 'text': '', 'why': '', 'reason': 'r'} for ident in ids[:2]],
                      change='정리', lesson_sources=['t1', 's1'])
@@ -303,7 +303,7 @@ class GeneralRule(Lessons):
         lessons = om.WorkingLessons(self.store)
         self.assertTrue(lessons.migrated())
         lessons.apply([{'op': 'add', 'id': '', 'text': text, 'why': 'w', 'reason': ''} for text in ('가', '나', '다')],
-                      'seed', None, origin=om.ORIGIN_SELF_REVIEW)
+                      None, origin=om.ORIGIN_SELF_REVIEW)
         ident = lessons.current()[0]['id']
         self.two_occasions({'op': 'remove', 'id': ident, 'text': '', 'why': '', 'reason': 'the owner asked otherwise'})
         self.assertEqual(self.checks, [])

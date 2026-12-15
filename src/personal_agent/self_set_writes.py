@@ -11,6 +11,7 @@ import time
 
 from .agent_runtime import ToolError, base_label, not_run
 from .messages import catalog, msg
+from .refusal_resolutions import mark_refusal
 
 KEY = 'write_allowances'
 ACTION = 'self_set_write'
@@ -250,7 +251,7 @@ def cap_recheck(service, job, ticket, db):
         found = authority.account_caps_refusal(job, account, db)  # every account is judged, so each reached cap latches
         code = code or found
     if code:
-        raise not_run(ToolError(authority.refusal_text(code), 'payment_autonomy_changed'))
+        raise mark_refusal(not_run(ToolError(authority.refusal_text(code), 'payment_autonomy_changed')), code)
 
 
 #: #1849 review: the browser steps that press, type or submit on a page; each goes through its page's site origin.
@@ -313,7 +314,7 @@ def authorize(service, job, binding, connection, operation, target, names=(), *,
             authority.flush_cap_trips()
         if cap_code and not service._exact_effect_step_ready(job, scoped_binding(binding)) and not (
                 request and not service.unattended_work(job)):
-            raise not_run(ToolError(authority.refusal_text(cap_code), 'payment_autonomy_changed'))
+            raise mark_refusal(not_run(ToolError(authority.refusal_text(cap_code), 'payment_autonomy_changed')), cap_code)
     if caps_only and not cap_code:
         return None
     if awaiting and not browser_press:

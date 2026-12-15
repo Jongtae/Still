@@ -703,10 +703,6 @@ MEMORY_CANDIDATE_CHARS=120
 MEMORY_CANDIDATES_TTL_SECONDS=86400
 MEMORY_CANDIDATES_SWEEP_SECONDS=60
 MEMORY_CANDIDATE_STATUS={key:msg('memory.status.'+key) for key in ('accepted','rejected','outdated')}
-#: Working lesson notices held until the Work's conversation reply settles.
-WORKING_NOTES_KIND=om.NOTICE_KIND
-WORKING_LESSONS_RESTORED_KIND=om.RESTORED_NOTICE_KIND
-WORKING_LESSON_NOTICE_KINDS=(WORKING_NOTES_KIND,WORKING_LESSONS_RESTORED_KIND)
 #: #1455: a reservation message's binding: the ids it confirmed, in its notification fingerprint.
 PREPARED_IDS_PREFIX='ids:'
 
@@ -716,8 +712,6 @@ def prepared_ids(notification):
     value=(notification or {}).get('fingerprint')
     if not isinstance(value,str) or not value.startswith(PREPARED_IDS_PREFIX):return []
     return [item for item in value[len(PREPARED_IDS_PREFIX):].split(',') if item]
-#: A lesson notice whose send came back unknown is told again only within this window.
-LESSON_NOTICE_RETELL_SECONDS=7*86400
 #: Undo events on the Work (information-use audit, Evidence); not a Work step.
 MEMORY_UNDO_TOOL='memory_undo'
 MEMORY_CANDIDATES_OUTDATED_TEXT=msg('service.some_things_changed_in_the_meantime')
@@ -1312,9 +1306,21 @@ class AgentService:
         if not job:raise ValueError(msg('quickstart_service.work_missing'))
         action=(body or {}).get('action') if isinstance(body,dict) else None
         if action not in ('confirm','cancel'):raise ValueError(msg('quickstart_service.apply_or_cancel_only'))
-        rows=self.settings_orchestrator.pending_or_renewable(self.settings_owner(job),job['channel'],job['id'])
-        if not rows:raise ValueError(msg('quickstart_service.no_pending_settings'))
-        result=self.settings_orchestrator.settle_pending(self.settings_owner(job),job['channel'],rows,action=='confirm',
+        settings=self.settings_orchestrator
+        owner,channel=self.settings_owner(job),job['channel']
+        rows=[]
+        if action=='confirm':
+            # Check the fresh preview first. Recovery can only carry forward the exact shown set.
+            pending=[row for row in settings.pending_for_work(job['id'])
+                     if row.get('owner')==owner and row.get('channel')==channel]
+            if pending and body.get('digest')==settings.drafts_digest(pending):
+                rows=pending
+        if not rows:
+            rows=settings.pending_or_renewable(owner,channel,job['id'])
+            if not rows:raise ValueError(msg('quickstart_service.no_pending_settings'))
+            if action=='confirm' and body.get('digest')!=settings.drafts_digest(rows):
+                raise ValueError(msg('settings_orchestrator.stale'))
+        result=settings.settle_pending(owner,channel,rows,action=='confirm',
                                                          notify=lambda text,job=job:self.settings_followup(job,text))
         LOG.info('settings drafts %s by owner web button work=%s count=%s',action,job['id'],len(rows))
         # Review P2: the receipt outlives the buttons - it is appended to the proposing Work's
@@ -1328,7 +1334,14 @@ class AgentService:
     def queue_settings_confirmation(self, job):
         """Offer this Work's settings drafts to the paired owner once, with buttons (#814)."""
         rows=self.settings_orchestrator.pending_for_work(job['id'])
-        if rows:self.queue_notification(job,'settings_change_proposed',fingerprint=self.settings_orchestrator.drafts_digest(rows))
+        if not rows:
+            return
+        digest = self.settings_orchestrator.drafts_digest(rows)
+        self.queue_notification(job,'settings_change_proposed',fingerprint=digest)
+        if all(row.get('ledger_observation') for row in rows) and not self.store.notification_of(
+                job['id'], 'settings_change_proposed'):
+            for owner,generation,surface in self.preparations_service.budget_notice_destinations():
+                self.store.telegram.queue_notification(job['id'],owner,generation,'settings_change_proposed',digest,surface)
 
     def mcp_setup_value(self, value):
         return self.settings_continuation_service.mcp_setup_value(value)
@@ -1874,7 +1887,6 @@ class AgentService:
                 upkeep.finish(work_id,state,calls,status,detail,upkeep.clock(),kind=kind)
                 LOG.info('self-review work=%s reason=%s state=%s calls=%s lessons=%s blocker=%s',work_id,detail.get('reason'),
                          state,calls,len((detail.get('lessons') or {}).get('applied') or ()),bool(detail.get('blocker')))
-                # The lesson change notice was queued with its Memory operations.
                 return
             # SITUATION-01 (#1004): the same judgment rewrites the running note of the owner's day,
             # only while current context is on; stored secrets are removed.
@@ -2126,19 +2138,6 @@ class AgentService:
     def expire_memory_prompts(self, now=None):
         return self.memory_prompts.expire_memory_prompts(now)
 
-    #: Delivery states after which a Work's reply is no longer awaited: its held notices may go out.
-    DELIVERY_SETTLED=QuickStore.DELIVERY_SETTLED
-    #: A lost lesson notice (delivery ``unknown``) is told again at most this many times.
-    NOTICE_RETELLS=1
-
-    def release_working_notes(self, work_id):
-        """Queue this Work's held lesson notices after its reply settles."""
-        for row in self.store.telegram.notifications_of_kinds(work_id,WORKING_LESSON_NOTICE_KINDS):
-            if row['state']==self.store.NOTICE_HELD:self.store.update_notification(row['id'],'queued')
-
-    def release_lesson_notices(self, now=None):
-        return self.memory_prompts.release_lesson_notices(now)
-
     def offered_proposals(self, notification):
         """The exact proposals a proposal message shows, or [] if they changed (#659).
 
@@ -2210,13 +2209,13 @@ class AgentService:
         LOG.info('Stopped owner command; cancelled scheduled rows count=%d',len(row_ids))
         return self.preparations_status()
 
-    def cancel_preparation(self, preparation_id):
+    def cancel_preparation(self, preparation_id, *, include_lineage=True):
         """``Preparations.cancel`` plus withdrawing its run's pending location request (#774).
 
         A run that asked the owner for a location would otherwise continue on
         the answer and run the cancelled preparation's goal again.
         """
-        return self.preparations_service.cancel_preparation(preparation_id)
+        return self.preparations_service.cancel_preparation(preparation_id,include_lineage=include_lineage)
 
     def preparation_request(self, body):
         """Owner Settings operations on one preparation (#659, #575)."""
@@ -2390,45 +2389,6 @@ class AgentService:
         self.store.inherit_outside_content(work_id, (row['work_id'] for row in conversation_block_refs(block)),
                                           'earlier-exchanges')
         return block
-
-    def working_notes_notice_text(self, notification):
-        """Render the lesson notice only while it still describes a recorded change."""
-        try:
-            bound=json.loads((notification or {}).get('fingerprint') or '')
-        except (TypeError,ValueError):
-            return None
-        if not isinstance(bound,dict):return None
-
-        def lesson_row(memory_id):
-            row=self.store.memory(memory_id,MEMORY_OWNER,current_only=False)
-            return row if row and row['memory_key'].startswith(om.LESSONS_PREFIX) else None
-
-        if notification.get('kind')==WORKING_LESSONS_RESTORED_KIND:
-            ids=bound.get('memory_ids')
-            if not isinstance(ids,list):return None
-            current={lesson['memory_id']:lesson['text'] for lesson in om.WorkingLessons(self.store).current()}
-            restored=[current[ident] for ident in ids if isinstance(ident,str) and ident in current]
-            if not restored:return None
-            lines=self._redact_known_secrets(om.notes_text(restored[:20]))
-            return msg('working_lessons.restored',count=len(restored))+ai_text('\n'+lines)
-        items=bound.get('items')
-        change=bound.get('change')
-        if not isinstance(items,list) or not isinstance(change,str):return None
-        for item in items:
-            if not isinstance(item,dict) or not (row:=lesson_row(item.get('memory_id'))):continue
-            if item.get('op') in ('add','update') and row['state']=='current':
-                return msg('working_notes.saved',change=self._redact_known_secrets(change))
-            if item.get('op')=='remove' and row['state']!='current':
-                # Earlier notices described superseded rows. New removals bind to their exact move receipt.
-                receipt=item.get('receipt')
-                if isinstance(receipt,str):
-                    with self.store.db() as db:
-                        active=db.execute("SELECT 1 FROM owner_state_receipts WHERE id=? AND state='forgotten'",
-                                          (receipt,)).fetchone()
-                else:
-                    active=row['state']!='forgotten'
-                if active:return msg('working_notes.saved',change=self._redact_known_secrets(change))
-        return None
 
     #: The Work identity a Settings profile write is recorded under (#658).
     #: It is an owner operation from the local surface, not a conversation Work.
@@ -3406,13 +3366,16 @@ class AgentService:
             task['qualifier']=turn_qualifier(job.get('status'))
             # #240: the one typed waiting state (``work_waits_for_owner``): a finished Work that waits for the
             # owner's own decision says so, and its kinds; its stored status (often ``partial``) is unchanged.
-            waiting_for=self.work_waits_for_owner(job,awaiting_drafts.get(job['id'],[])) if kind!='active' else ()
+            settings_rows=[row for row in awaiting_drafts.get(job['id'],())
+                           if row.get('owner')==self.settings_owner(job) and row.get('channel')==job['channel']]
+            waiting_for=self.work_waits_for_owner(job,settings_rows) if kind!='active' else ()
             task['waiting_for_owner']=self.wait_explains_outcome(job,waiting_for)
             task['waiting_for']=list(waiting_for)
-            # #855: the settings drafts this Work still offers the owner (id and wording only; no digest).
+            # Bind Apply to the same snapshot used for the preview.
+            if settings_rows:task['settings_drafts_digest']=self.settings_orchestrator.drafts_digest(settings_rows)
             task['settings_drafts']=[{'id':row['id'],'effect':row['effect'],'note':row.get('note'),'reason':row.get('reason'),
                                       'exact_values':row.get('exact_values'),
-                                      'expires_at':row.get('expires_at')} for row in awaiting_drafts.get(job['id'],())]
+                                      'expires_at':row.get('expires_at')} for row in settings_rows]
             for draft in task['settings_drafts']:
                 if draft['exact_values']:
                     draft['texts']={lang:{key:translate(draft[key],lang) for key in ('effect','note')}
@@ -4120,45 +4083,10 @@ class AgentService:
         return surface.send_owner(text,owner=owner)
 
     def connection_handoff(self, job, decision):
-        """Owner guidance when a required connector is unavailable, else None.
-
-        Nothing is invoked here and no connection is ever reported as having
-        happened.  When the capability is not configured in this installation
-        at all there is no connection to offer, so the request fails with that
-        stated reason instead of being parked for a handoff that cannot come.
-        """
-        connector_id=ConnectorHandoff.requirement(decision)
-        if connector_id is None:
-            return None
-        if not self.connector_handoff:
-            # This installation declares no connectors at all, so there is no
-            # prerequisite to detect and no connection to offer.  Injecting
-            # nothing must change nothing: every intent keeps exactly the
-            # behaviour it had before this unit, which the pre-existing suite
-            # is the evidence for.
-            return None
-        if not self.connector_handoff.known(connector_id):
-            raise ValueError(ConnectorHandoff.unavailable(connector_id))
-        return self._park_for_connector(job,connector_id)
+        return self.connector_handoffs.connection_handoff(job, decision)
 
     def _park_for_connector(self, job, connector_id):
-        """Park one Work for one unmet connector and return the guidance, or None when ready."""
-        owner_id=self.issuer_owner_id(job)
-        result=self.connector_handoff.prerequisite('local-owner',connector_id)
-        if result is None:
-            return None
-        try:
-            _handle,superseded=self.connector_handoff.park(owner_id,job['id'],connector_id,
-                                                           generation=self._owner_generation(owner_id))
-        except ConnectorContractError as exc:
-            raise ValueError(ConnectorHandoff.refusal_text(exc.reason)) from None
-        if superseded:
-            self.cancel_superseded_work([superseded])
-        # The guidance names the connection the owner must make; without the
-        # address that makes it, the owner is told what is missing and not
-        # where to go.  The URL is this connector's own start route, so it is
-        # never invented and never names a port this process did not bind.
-        return self.connector_handoff.guidance(result,self.connector_connect_url(connector_id))
+        return self.connector_handoffs._park_for_connector(job, connector_id)
 
     #: Connectors a model-chosen read may be parked for (#606 T5).  Mail became
     #: a loop read through the Gmail API slot (CONN-API) and ``mail_read`` (#150).
@@ -4167,29 +4095,10 @@ class AgentService:
     PARKABLE_WRITE_CONNECTORS=connection_slots.write_grants()
 
     def connector_need(self, capabilities, job_id, since=None):
-        """The connector a turn that changed nothing found missing: a typed read result, else a refused change."""
-        return self.connector_read_need(capabilities,job_id) or self.recorded_connector_write_need(job_id,since)
+        return self.connector_handoffs.connector_need(capabilities, job_id, since)
 
     def recorded_connector_write_need(self, job_id, since=None):
-        """The write connection a change refused before dispatch named (#363), or None.
-
-        The refusal is a failed event of either route (``_error_observation`` records ``requires``);
-        guarded like ``connector_read_need``: only a Work whose every attempt changed nothing parks.
-        """
-        from .agent_runtime import EFFECT_NONE, record_effect
-        if not self.connector_handoff or not self.may_continue(job_id,'resume')[0]:return None
-        with self.store.db() as db:
-            rows=db.execute("SELECT tool,status,detail FROM tool_events WHERE job_id=? AND status='failed' AND id>? ORDER BY id",
-                            (job_id,since or 0)).fetchall()
-        for row in rows:
-            try:detail=json.loads(row['detail'] or '{}')
-            except (TypeError,ValueError):continue
-            if not isinstance(detail,dict):continue
-            need=detail.get('requires')
-            if (need in self.PARKABLE_WRITE_CONNECTORS and self.connector_handoff.known(need)
-                    and record_effect(detail.get('host_action') or row['tool'],detail,row['status'])==EFFECT_NONE):
-                return need
-        return None
+        return self.connector_handoffs.recorded_connector_write_need(job_id, since)
 
     def missing_connection_rows(self, rows):
         """Whether an attempt's failed call named a declared connector that is not connected (#366).
@@ -4208,30 +4117,10 @@ class AgentService:
         return False
 
     def connector_read_need(self, capabilities, job_id):
-        """The declared connector a read-only turn found missing, or None.
-
-        Keyed on the typed tool result (``needs_setup`` + ``requires``) and
-        guarded exactly like ``local_authority_need``: only a Work whose every
-        attempt was a read may be parked and resumed.
-        """
-        if not self.connector_handoff or not self.may_continue(job_id,'resume')[0]:return None
-        for result in capabilities.memo.values():
-            if (isinstance(result,dict) and result.get('needs_setup') is True
-                    and result.get('requires') in self.PARKABLE_READ_CONNECTORS
-                    and self.connector_handoff.known(result['requires'])):
-                return result['requires']
-        return None
+        return self.connector_handoffs.connector_read_need(capabilities, job_id)
 
     def park_for_connector_read(self, job, connector_id, notice=''):
-        """Park a read-only Work for one connection; one durable resume, like a pre-run handoff."""
-        guidance=self._park_for_connector(job,connector_id)
-        if guidance is None:
-            return False
-        guidance=notice+guidance
-        with self.store.db() as db:
-            self._record_connection_wait(db,job,guidance)
-        self.update_task_card(job,'awaiting_connection')
-        return True
+        return self.connector_handoffs.park_for_connector_read(job, connector_id, notice)
 
     def _record_connection_wait(self, db, job, guidance):
         db.execute('BEGIN IMMEDIATE')
@@ -4256,6 +4145,18 @@ class AgentService:
         """Effect continuation, budget-continue offers and read checkpoints over this service's existing state (#21, #1646)."""
         from .continuation_offers import ContinuationOffers
         return ContinuationOffers(self)
+
+    @cached_property
+    def connector_authority(self):
+        """Connector input checks, authority state, effect claims and call records over this service's existing state (#21, #1646)."""
+        from .connector_authority import ConnectorAuthority
+        return ConnectorAuthority(self)
+
+    @cached_property
+    def connector_handoffs(self):
+        """Connector needs, parked Work and handoff resumption over this service's existing state (#21, #1646)."""
+        from .connector_handoffs import ConnectorHandoffs
+        return ConnectorHandoffs(self)
 
     @cached_property
     def work_facts(self):
@@ -4597,60 +4498,13 @@ class AgentService:
                               (job_id,*NON_REPLY_PROJECTIONS)).fetchone() is not None
 
     def supersede_pending_handoffs(self, except_work_id=None, owner_id=None):
-        """Drop this owner's pending resume paths because the owner corrected course."""
-        if not self.resume_index:return []
-        dropped=self.resume_index.supersede(owner_id=owner_id,except_work_id=except_work_id)
-        return self.cancel_superseded_work(dropped)
+        return self.connector_handoffs.supersede_pending_handoffs(except_work_id, owner_id)
 
     def _schedule_resumed_work(self, work_id, *, db=None):
-        """Re-queue one parked Work and report whether *this* call did it.
-
-        The `AND status='awaiting_connection'` predicate is the exactly-once
-        decision, and it is the same compare-and-set the shipped Drive resume
-        already uses.  `rowcount` is read rather than discarded precisely so a
-        duplicate callback, a recovered claim and a restart are observably
-        refused here instead of silently making the resume at-least-once.
-        """
-        if db is None:
-            with self.store.db() as connection:
-                connection.execute('BEGIN IMMEDIATE')
-                return self._schedule_resumed_work(work_id,db=connection)
-        return db.execute("UPDATE jobs SET status='queued',error=NULL,delivery='none' WHERE id=? AND status='awaiting_connection'",(work_id,)).rowcount==1
+        return self.connector_handoffs._schedule_resumed_work(work_id, db=db)
 
     def resume_connector_work(self, connector_id, owner_id, granted_scopes):
-        """Resume the Work parked for one connector, exactly once.
-
-        This never reports a connection itself.  The caller must already have
-        observed one, and the Wave 0 contract re-checks `require_connected`
-        inside `claim`, so a handoff whose connector is denied, disconnected,
-        re-auth pending or blocked is refused rather than resumed.
-        """
-        if not self.connector_handoff:
-            raise ValueError(ConnectorHandoff.unavailable(connector_id))
-        records=self.connector_handoff.records(connector_id,owner_id=None if owner_id=='local-owner' else owner_id)
-        if not records:
-            reason='wrong_owner' if self.connector_handoff.record(connector_id) else 'no_pending_work'
-            raise ConversationHandoffError(reason)
-        resumed=[]
-        refused=[]
-        for row in records:
-            try:
-                issuer=self._local_handoff_owner(row)
-                if issuer is None:raise ConversationHandoffError('wrong_owner')
-                work_id,scheduled=self.connector_handoff.resume(
-                    issuer,connector_id,granted_scopes,self._schedule_resumed_work,
-                    generation=self._owner_generation(issuer),abandon=self._abandon_parked_work,
-                    handoff_id=row['handoff_id'])
-                resumed.append({'work_id':work_id,'scheduled':scheduled})
-            except ConversationHandoffError as exc:
-                # One expired or stale wait must not starve other valid Works.
-                refused.append({'work_id':row['work_id'],'reason':exc.reason})
-                if issuer is not None and row.get('generation','')==self._owner_generation(issuer):
-                    self._notify_owner(issuer,ConnectorHandoff.refusal_text(exc.reason))
-        if not resumed:
-            raise ConversationHandoffError(refused[0]['reason'])
-        representative=next((row for row in resumed if row['scheduled']),resumed[-1])
-        return {**representative,'connector_id':connector_id,'resumed':resumed,'refused':refused}
+        return self.connector_handoffs.resume_connector_work(connector_id, owner_id, granted_scopes)
 
     def _fail_waiting_work(self, work_id, text, *, status='failed'):
         return self.store.fail_waiting_work(work_id, text, status=status)
@@ -4661,127 +4515,13 @@ class AgentService:
         return changed
 
     def settle_native_handoffs(self):
-        """Close dead native/local waits without an owner callback or a model call."""
-        if not self.resume_index:return 0
-        notices=[]
-        # Local approval publishes the selected grant and queue together.
-        # Serialize settlement with its claim/commit/complete boundary.
-        with self._local_approve_lock:
-            for row in self.resume_index.records():
-                key=row['connector_id']
-                local=key in LOCAL_AUTHORITY_SCOPES
-                handoff=self.local_handoff if local else self.connector_handoff
-                if handoff is None:continue
-                job=self.store.job(row['work_id'])
-                if not job or not ws.is_awaiting_connection(job.get('status')):
-                    # Keep claimed/queued recovery handles: their claimant, not
-                    # an expired offer, still owns completion after a crash.
-                    if not job or ws.is_terminal(job.get('status')):
-                        if job:
-                            try:
-                                handoff.pending.complete(row['resume_token'],self.issuer_owner_id(job),
-                                                         key,row['handoff_id'])
-                            except ConnectorContractError:
-                                pass  # Unclaimed/terminal offers need no claim or scheduling.
-                        handoff._release(key,row['handoff_id'])
-                    continue
-                owner=self._local_handoff_owner(row)
-                if owner is None:
-                    reason='wrong_owner'
-                elif row.get('generation','')!=self._owner_generation(owner):
-                    reason='generation_changed'
-                else:
-                    try:
-                        reason=handoff.pending.settlement_reason(row['resume_token'],owner,key,row['work_id'])
-                    except ConnectorContractError as exc:
-                        if exc.reason=='invalid_clock':continue
-                        reason=exc.reason
-                if not reason:continue
-                text=local_refusal_text(reason) if local else ConnectorHandoff.refusal_text(reason)
-                if handoff.settle(row,reason,lambda work_id,_reason:self._fail_waiting_work(work_id,text)):
-                    self._local_selections.pop(row['handoff_id'],None)
-                    notices.append((row['work_id'],owner,text,row.get('generation','')))
-        for work_id,owner,text,generation in notices:
-            job=self.store.job(work_id)
-            self.update_task_card(job,'failed')
-            if self._surface_work(job):self._present_outcome(job,delivered=False,blocked=False)
-            if owner and generation==self._owner_generation(owner):self._notify_owner(owner,text)
-        return len(notices)
+        return self.connector_handoffs.settle_native_handoffs()
 
     def resume_ready_native_work(self):
-        """Recover a committed connection when its callback lost the queue handoff.
-
-        Readiness is current local registry state, not a new provider probe.
-        The existing exact claim/complete and Work CAS perform continuation;
-        local folder requests still require their own exact selected approval.
-        """
-        handoff=self.connector_handoff
-        if handoff is None:return 0
-        resumed=0
-        for row in handoff.records():
-            key=row['connector_id']
-            if not handoff.known(key):continue
-            job=self.store.job(row['work_id'])
-            if not job or not ws.is_awaiting_connection(job.get('status')):continue
-            owner=self._local_handoff_owner(row)
-            if owner is None or row.get('generation','')!=self._owner_generation(owner):continue
-            terminal='failed'
-            try:
-                if handoff.prerequisite(owner,key) is not None:continue
-                # #618 E2: the same rule that let the Work park decides its resume.
-                _ok,blocker=self.may_continue(job['id'],'resume')
-                if blocker in ('unknown','unaccounted'):
-                    refusal=UNKNOWN_EFFECT_RETRY_REFUSAL;terminal='unknown' if blocker=='unknown' else 'failed'
-                elif blocker=='limit':
-                    refusal=msg(CONTINUE_TEXT['limit'])
-                elif blocker:
-                    refusal=EFFECT_RETRY_REFUSAL
-                elif self.work_stopped(job['id']):
-                    refusal=WORK_STOPPED
-                else:
-                    refusal=None
-            except (ValueError,TypeError,KeyError):
-                # Unreadable request/effect evidence cannot license replay or
-                # prevent independent queued Works from reaching the worker.
-                refusal=UNKNOWN_EFFECT_RETRY_REFUSAL;terminal='unknown'
-            if refusal:
-                changed=handoff.settle(row,'unsafe_resume',
-                    lambda work_id,_reason:self._fail_waiting_work(work_id,refusal,status=terminal))
-                if changed:
-                    current=self.store.job(job['id'])
-                    self.update_task_card(current,terminal)
-                    if self._surface_work(current):
-                        self._present_outcome(current,delivered=False,blocked=False)
-                        self._notify_owner(owner,refusal)
-                continue
-            try:
-                _work_id,scheduled=handoff.resume(owner,key,handoff._required_scopes(key),
-                    self._schedule_resumed_work,generation=self._owner_generation(owner),
-                    abandon=self._abandon_parked_work,handoff_id=row['handoff_id'])
-                resumed+=int(scheduled)
-            except (ConnectorContractError,ConversationHandoffError) as exc:
-                # Another callback may have settled this exact handle. A
-                # retryable claim stays quiet; terminal failure is told once.
-                current=self.store.job(job['id'])
-                if current and ws.is_failed(current.get('status')) and self._surface_work(current):
-                    self._notify_owner(owner,ConnectorHandoff.refusal_text(exc.reason))
-        return resumed
+        return self.connector_handoffs.resume_ready_native_work()
 
     def deny_connector_work(self, connector_id, owner_id, reason='denied'):
-        """Fail the parked Work explicitly after a refused or failed connection."""
-        if not self.connector_handoff:
-            raise ValueError(ConnectorHandoff.unavailable(connector_id))
-        records=self.connector_handoff.records(connector_id,owner_id=None if owner_id=='local-owner' else owner_id)
-        if not records:
-            reason='wrong_owner' if self.connector_handoff.record(connector_id) else 'no_pending_work'
-            raise ConversationHandoffError(reason)
-        for row in records:
-            issuer=self._local_handoff_owner(row)
-            if issuer is None or row.get('generation','')!=self._owner_generation(issuer):continue
-            work_id=self.connector_handoff.deny(issuer,connector_id,handoff_id=row['handoff_id'])
-            self._abandon_parked_work(work_id,reason)
-            self._notify_owner(issuer,ConnectorHandoff.refusal_text(reason))
-        return records[-1]['work_id']
+        return self.connector_handoffs.deny_connector_work(connector_id, owner_id, reason)
 
     # -- contextual local authority handoff (PRESENCE-CAP-01 / #505) ------
     # Conversation is the trigger; the owner's Mac is the only surface that
@@ -5584,17 +5324,28 @@ class AgentService:
     def standing_delegations(self, *, settings_view=False):
         return self.payment_authority.standing_delegations(settings_view=settings_view)
 
-    def set_standing_delegation(self, body, *, expected_revision=None, settings_view=False):
-        """Apply a local Settings edit or an owner-confirmed draft."""
+    def set_standing_delegation(self, body, *, expected_revision=None, settings_view=False, preview=False):
+        """Preview a local Settings edit, or apply it or an owner-confirmed draft."""
         from . import owner_roots
         body=body if isinstance(body,dict) else {}
         try:
             with self.store.db() as db:
-                db.execute('BEGIN IMMEDIATE')
-                self.store.require_read_checkpoint_writer(db)
+                db.execute('BEGIN' if preview else 'BEGIN IMMEDIATE')
+                if not preview:
+                    self.store.require_read_checkpoint_writer(db)
                 now = self.preparations.clock()
-                if expected_revision is not None and expected_revision != owner_roots.standing_revision(db, now):
+                revision = owner_roots.standing_revision(db, now)
+                if expected_revision is not None and expected_revision != revision:
                     raise owner_roots.RootRefusal('standing_changed')
+                if preview:
+                    narrowed = body.get('narrow')
+                    scope = ({'narrow': narrowed, **owner_roots.narrower_scope(owner_roots.get(db, narrowed), now, body)}
+                             if narrowed is not None else owner_roots.validated_scope(body))
+                    if scope['line_id'] and self.lines.readable(scope['line_id'], db) is None:
+                        raise owner_roots.RootRefusal('standing_line')
+                    if scope['ends_at'] <= now:
+                        raise owner_roots.RootRefusal('standing_end')
+                    return {'revision': revision, 'loss_setup': self.payment_authority.loss_setup_texts(scope, db)}
                 if body.get('revoke') is not None:
                     owner_roots.revoke_standing(db,now,body['revoke'])
                 else:
@@ -5602,12 +5353,16 @@ class AgentService:
                     if isinstance(body.get('line_id'),str) and self.lines.readable(body['line_id'],db) is None:
                         raise owner_roots.RootRefusal('standing_line')
                     if body.get('narrow') is not None:
-                        owner_roots.narrow_standing(db,now,body['narrow'],body)
+                        root_id = owner_roots.narrow_standing(db,now,body['narrow'],body)
                     else:
-                        owner_roots.set_standing(db,now,body)
+                        root_id = owner_roots.set_standing(db,now,body)
         except owner_roots.RootRefusal as exc:
             raise ValueError(msg('owner_roots.refused',code=exc.code)) from None
-        return self.standing_delegations(settings_view=settings_view)
+        result = self.standing_delegations(settings_view=settings_view)
+        if settings_view and body.get('revoke') is None:
+            applied = next((row for row in result['delegations'] if row['id'] == root_id), {})
+            result['loss_setup'] = applied.get('loss_setup', {})
+        return result
 
     def _payment_root(self, job, binding, refusal, *, capability=None, amount=None, db=None, cap_exception=None):
         return self.payment_authority._payment_root(job, binding, refusal, capability=capability, amount=amount, db=db,
@@ -5711,15 +5466,36 @@ class AgentService:
                     code=authority.caps_blocking_payment(job,also,latch=unattended)
                     if unattended:
                         authority.flush_cap_trips()
-                        if code:raise not_run(ToolError(authority.refusal_text(code),'unattended_run'))
+                        if code:raise authority.refusal_error(code, 'unattended_run')
                     if code:return None
                 authorization=service._authorize_payment_autonomy(job,binding,description,capability=capability,
                                                                   amount=amount,also=also,**kwargs)
                 if binding is not None and not authorization and not kwargs.get('dispatch') and not kwargs.get('cap_exception'):
-                    refusal=service.scheduled_payment_refusal(job,binding,capability=capability,amount=amount)
-                    if refusal:raise not_run(ToolError(refusal,'unattended_run'))
+                    blocked=authority.scheduled_payment_block(job,binding,capability=capability,amount=amount)
+                    if blocked:
+                        from .refusal_resolutions import mark_refusal
+                        code, detail = blocked
+                        raise mark_refusal(not_run(ToolError(detail,'unattended_run')), code)
                 return authorization
             def request(self,binding,description):return service._request_browser_step(job,binding,description)
+            def ledger_read_line(self):
+                if service.owner_typed_work(job) and not service.work_stopped(job['id']):
+                    return service.preparations_service.held_line(job['id'])
+            def ledger_capture_needed(self,line,connection):
+                return (not service.work_stopped(job['id'])
+                        and service.preparations_service.ledger_service.capture_needed(line,connection))
+            def ledger_captured(self,line,sample):
+                return service.preparations_service.ledger_service.keep_observation(job,line,sample)
+            def offer_ledger_setup(self,line):
+                return service.preparations_service.ledger_service.offer_setup(job,line)
+            def request_unknown_loss(self,binding,description):
+                return service.browser_signin._request_browser_step(job,binding,description,loss_unknown=True)
+            def unknown_loss_replay(self):
+                row = service._browser_request(job['id']) or {}
+                return row.get('loss_unknown') and row.get('state') == 'issued'
+            def unknown_loss_ready(self,binding):
+                row = service._browser_request(job['id']) or {}
+                return row.get('loss_unknown') and service._exact_effect_step_ready(job,binding)
             def unattended(self):return service.unattended_work(job)
             def payment_autonomy_notice(self,ticket):return service._deliver_payment_autonomy_notice(job,ticket)
             # #1793: the authority an effect acts under, recorded on its claim and checked for a linked compensation.
@@ -5732,7 +5508,12 @@ class AgentService:
                 # acting run's row is resolved there, so its channel is told with the Continue button.
                 authority=service.payment_authority
                 code=authority.account_caps_refusal(job, capability, db, cap_exception=cap_exception)
-                return authority.refusal_text(code) if code else None
+                if code:
+                    from .api_requests import ApiError
+                    from .refusal_resolutions import mark_refusal
+                    error_code = 'loss_unknown' if code == 'loss_unknown' else 'payment_autonomy_changed'
+                    raise mark_refusal(ApiError(authority.refusal_text(code), error_code, ran=False), code)
+                return None
             def api_protective_order(self, db, identity, amount, *, claim=None):
                 return service.preparations_service.protective_orders.for_dispatch(job, db, *identity, amount, claim=claim)
             def payment_autonomy_release(self,authorization):return service._release_payment_autonomy(job,authorization)
@@ -6111,9 +5892,7 @@ class AgentService:
         return self.ai_connections_status()
 
     def connector_effect_progress(self, work_id):
-        """Observed outcomes and unresolved dispatch claims, never tool arguments."""
-        from .agent_runtime import external_effect_progress
-        return external_effect_progress(self.store,work_id)
+        return self.connector_authority.connector_effect_progress(work_id)
 
     #: #471: how long a budget-boundary Continue stays offered; the ledger epoch and Work state still bind it.
     BUDGET_CONTINUE_SECONDS=24*3600
@@ -6217,14 +5996,7 @@ class AgentService:
         return self._browser_step_keys(binding)['digest']
 
     def _connector_input_safe(self, values):
-        """Reject credential structures before classification, cards or effect dispatch.
-
-        Adapt the existing credential-shape and stored-secret exclusions to
-        structured tool input. Do not mask a value then approve a hidden action.
-        Credentials belong in the connection's secret channel, not arguments.
-        """
-        from .browser_session import action_input_safe
-        return action_input_safe(self.store,values)
+        return self.connector_authority._connector_input_safe(values)
 
     def connector_approval_note(self, job, arguments):
         """Keep display text for this Work's exact input without recording the input itself."""
@@ -6258,75 +6030,22 @@ class AgentService:
         return 'Approval note recorded. Now call the connector tool with the same exact input.'
 
     def _connector_approval_note(self, job_id, input_digest):
-        with self.store.db() as db:
-            row=db.execute("SELECT detail FROM tool_events WHERE job_id=? AND tool=? AND status='recorded' "
-                           "AND json_extract(detail,'$.input_digest')=? ORDER BY id DESC LIMIT 1",
-                           (job_id,CONNECTOR_APPROVAL_NOTE,input_digest)).fetchone()
-        return json.loads(row['detail'])['approval_note'] if row else ''
+        return self.connector_authority._connector_approval_note(job_id, input_digest)
 
     def record_connector_configuration(self, job, engine, definitions):
-        """Bind approvals to the actual launch definitions without retaining credentials."""
-        fingerprints={name:self.connector_input_digest('connection-definition',definition)
-                      for name,definition in definitions.items() if definition is not None}
-        current=self.store.turn_provenance(job['id']) or {}
-        configurations=dict(current.get('connector_configurations') or {})
-        configurations[engine]=fingerprints
-        # Unlike optional diagnostics, failure to persist this authority input
-        # prevents the launch. Only keyed digests enter durable provenance.
-        self.store.put_turn_provenance(job['id'],{**current,'connector_configurations':configurations})
+        return self.connector_authority.record_connector_configuration(job, engine, definitions)
 
     def _connector_authority_state(self, job, target, effect):
-        """What one connector action's approval is bound to besides its tool and input (#619).
-
-        Only the connection used: its trust record, whether it is still one the owner confirmed
-        and that server's own confirmation revision (a reconnect of it voids), and its configuration.  Owner decision 2026-11-03: never unrelated state (the whole
-        AI-connections switch record, the other servers the owner confirmed), so a change elsewhere
-        no longer voids a pending approval.  Whether connections are on is checked again when the
-        action runs (``_connector_authority_current``).
-        """
-        record=trust_record.hand(self.store,target)
-        state={'trust_revision':record['revision'],'trust_epoch':record['epoch'],
-               'engine':target['engine'],'connection':target['identity'],'kind':target['kind'],
-               'owner_generation':self._owner_generation(self.issuer_owner_id(job)),
-               'confirmed':target['identity'] in owner_mcp.confirmed(self.store,target['engine']),
-               'confirmation_revision':owner_mcp.server_revision(self.store,target['engine'],target['identity']),
-               'configuration_digest':((self.store.turn_provenance(job['id']) or {}).get('connector_configurations') or {}).get(target['engine'],{}).get(target['identity']),
-               'effect':effect}
-        return json.dumps(state,sort_keys=True,separators=(',',':'))
+        return self.connector_authority._connector_authority_state(job, target, effect)
 
     def _connector_action_binding(self, job, tool, values, target, effect):
-        return step_binding(job['id'],'connector_call','',tool,
-                            argument=json.dumps(values,sort_keys=True,separators=(',',':'),ensure_ascii=False,allow_nan=False),
-                            state=self._connector_authority_state(job,target,effect))
+        return self.connector_authority._connector_action_binding(job, tool, values, target, effect)
 
     def _connector_authority_current(self, job, target, binding, effect, operation):
-        current=trust_record.hand(self.store,target)
-        state=step_binding(job['id'],'connector_call','','',state=self._connector_authority_state(job,target,effect))
-        return (not self.work_stopped(job['id']) and self.ai_connections_enabled() and current['state']=='active'
-                and current['operations'].get(operation)!='refused' and not (effect=='mutate' and current['money'])
-                and (target['kind']!='owner-mcp' or target['identity'] in owner_mcp.confirmed(self.store,target['engine']))
-                and binding['state_digest']==state['state_digest'])
+        return self.connector_authority._connector_authority_current(job, target, binding, effect, operation)
 
     def _connector_effect_claim(self, job, detail, input_digest, binding, target, *, approved_next=False):
-        """Reserve one exact effect before returning permission to the worker.
-
-        A crash after reservation has an unknown outcome, never a licence to
-        repeat. Existing Work events supply the durable claim; no new queue.
-        """
-        from .agent_runtime import _claim_target, effect_mutation_refusal, effect_work_chain
-        ledger = getattr(self.current_decision_budget(),'ledger',None)
-        with self.store.db() as db:
-            db.execute('BEGIN IMMEDIATE')
-            if ledger is not None and ledger.lapse(db=db):return None
-            if effect_mutation_refusal(db,self.store,job['id'],_claim_target(target),replay_keys={input_digest},
-                                       approved_next=approved_next):return None
-            from .agent_runtime import line_rehearsal
-            if line_rehearsal(db,job['id']):return None
-            if not self._connector_authority_current(job,target,binding,detail['evidence']['effect'],detail['evidence']['operation']):return None
-            if any(work_stop_requested(self.store,work['id']) for work in effect_work_chain(db,job['id'])):
-                return None
-            return db.execute('INSERT INTO tool_events(job_id,tool,status,detail,created) VALUES (?,?,?,?,?)',
-                              (job['id'],'connector_permission','claiming',json.dumps(detail,ensure_ascii=False),time.time())).lastrowid
+        return self.connector_authority._connector_effect_claim(job, detail, input_digest, binding, target, approved_next=approved_next)
 
     def connector_permission(self, job, arguments, *, native_intake_wait=None):
         """Decide one confirmed AI connector call under current Work authority.
@@ -6583,150 +6302,13 @@ class AgentService:
         return self._connector_turn_accounted(job_id,engine,meta)
 
     def _connector_turn_accounted(self, job_id, engine, meta, *, allow_effects=False):
-        """Require complete CLI observations and a current decision per invocation."""
-        if not isinstance(meta,dict) or self.cli_host_actions(meta) is None:return False
-        with self.store.db() as db:
-            decisions=self._connector_decisions(db,job_id,engine,include_consumed=True)
-            observed_effects=set()
-            if allow_effects:
-                for row in db.execute("SELECT detail FROM tool_events WHERE job_id=? AND tool='connector_read' AND status='succeeded'",(job_id,)):
-                    detail=json.loads(row['detail'])
-                    if detail.get('effect') in ('mutate','payment'):observed_effects.add(detail.get('permission_event'))
-        calls=[]
-        for call in meta.get('tool_calls') or []:
-            # Claude's denial record is the outcome of an earlier tool_use, not another invocation.
-            if call.get('type')=='tool_use' and call.get('status')=='denied':continue
-            name=(f"mcp__{call.get('server')}__{call.get('name')}" if call.get('type')=='mcp_tool_call'
-                  else call.get('name'))
-            found=owner_mcp.tool_server(name)
-            if found:
-                queue=decisions.get((found[0],owner_mcp.tool_identity(name),found[2]),[])
-                # A denial is not an execution. Only explicit CLI denial evidence
-                # can remove its attempted tool_use; an arbitrary failed result
-                # remains unknown without a covering read decision.
-                denied=any(r.get('name')==name and r.get('status')=='denied' for r in meta.get('tool_calls') or [])
-                wanted='denied' if denied else 'allowed'
-                index=next((i for i,r in enumerate(queue) if r['status']==wanted),None)
-                decision=queue.pop(index) if index is not None else {}
-                if (decision.get('status')=='allowed' and (decision.get('effect')=='read' or allow_effects and decision.get('id') in observed_effects)
-                        or decision.get('status')=='denied' and denied):continue
-            calls.append(call)
-        return self.cli_host_actions({**meta,'tool_calls':calls})==()
+        return self.connector_authority._connector_turn_accounted(job_id, engine, meta, allow_effects=allow_effects)
 
     def record_connector_overlap(self, db, job_id, tool, detail):
-        """#970: observed connection use by overlapping Works, never an admission lock.
-
-        Reuse the effect ledger's target identity; keep only IDs, not call arguments.
-        The caller owns the event transaction so simultaneous observations cannot miss each other.
-        """
-        from .agent_runtime import _call_target, TARGET_API, TARGET_CONNECTION
-        try:detail=json.loads(detail) if isinstance(detail,str) else detail
-        except (TypeError,ValueError):return
-        target=_call_target(tool,detail)
-        if not target or target[0] not in (TARGET_API,TARGET_CONNECTION):return
-        peers=set()
-        for row in db.execute("SELECT e.job_id,e.tool,e.detail FROM tool_events e JOIN jobs j ON j.id=e.job_id "
-                              "WHERE j.status='running' AND e.status='succeeded' AND e.job_id!=?",(job_id,)):
-            try:other=_call_target(row['tool'],json.loads(row['detail']))
-            except (TypeError,ValueError):continue
-            if other and other[:2]==target[:2]:peers.add(row['job_id'])
-        for peer in sorted(peers):
-            receipt={'other_work_id':peer,'kind':target[0],'identity':target[1]}
-            encoded=json.dumps(receipt,sort_keys=True)
-            if not db.execute("SELECT 1 FROM tool_events WHERE job_id=? AND tool='connector_overlap' AND detail=?",
-                              (job_id,encoded)).fetchone():
-                db.execute('INSERT INTO tool_events(job_id,tool,status,detail,created) VALUES (?,?,?,?,?)',
-                           (job_id,'connector_overlap','observed',encoded,time.time()))
+        return self.connector_authority.record_connector_overlap(db, job_id, tool, detail)
 
     def record_connector_calls(self, job_id, calls, engine=None):
-        """Record the AI-side calls a worker's own stream shows, and fail closed on one Still never allowed.
-
-        A call counts as decided only when this Work holds an ``allowed``
-        decision for the same service and operation (Claude Code's permission
-        prompt or the Codex hook).  An undecided call that ran means the
-        decision point did not hold (for example a CLI that skipped the hook):
-        it is recorded, and the owner's servers are switched off for every
-        engine until the owner confirms them again (contract §6: lowering is
-        automatic and told).
-        """
-        undecided=[]
-        observations=[]
-        if engine not in trust_record.ENGINES:
-            provenance=self.store.turn_provenance(job_id) or {}
-            workers=[row for row in provenance.get('workers') or () if isinstance(row,dict)]
-            engine=workers[-1].get('engine') if workers else None
-        if engine not in trust_record.ENGINES:
-            return []
-        with self.store.db() as db:
-            db.execute('BEGIN IMMEDIATE')
-            self.store.require_read_checkpoint_writer(db)
-            decisions=self._connector_decisions(db,job_id,engine)
-            start=db.execute("SELECT MAX(id) FROM tool_events WHERE job_id=? AND tool='subscription_engine' AND status='running'",(job_id,)).fetchone()[0] or 0
-            observed=[json.loads(row['detail']) for row in db.execute("SELECT detail FROM tool_events WHERE job_id=? AND tool='connector_read' AND id>?",(job_id,start))]
-            for call in calls[:30]:
-                if not isinstance(call,dict) or call.get('status') not in ('succeeded','failed'):continue
-                found=owner_mcp.tool_server(call.get('tool'))
-                if found is None:continue
-                kind,service_name,operation=found
-                identity=owner_mcp.tool_identity(call.get('tool'))
-                if call.get('call_ref') and any(row.get('call_ref')==call['call_ref'] and row.get('input_digest')==call.get('input_digest')
-                    and row.get('evidence',{}).get('engine')==engine and row.get('evidence',{}).get('identity')==identity
-                    and row.get('evidence',{}).get('operation')==operation for row in observed):continue
-                queue=decisions.get((kind,identity,operation),[])
-                index=next((i for i,r in enumerate(queue) if r['status']=='allowed' and
-                            (r.get('effect')=='read' or call.get('input_digest') and call.get('input_digest')==r.get('input_digest'))),None)
-                decision=queue.pop(index) if index is not None else {}
-                decided=decision.get('status')=='allowed' and decision.get('effect') in ('read','mutate','payment')
-                detail={'scope':'ai-connection','host_action':'connector_read','effect':('none' if decision.get('effect')=='read' else decision.get('effect') if call['status']=='succeeded' else 'unknown') if decided else 'unknown',
-                        'permission_event':decision.get('id'),
-                        'evidence':{'engine':engine,'service':service_name,'identity':identity,
-                                    'operation':operation,'kind':kind}}
-                for key in ('call_ref','input_digest'):
-                    if call.get(key):detail[key]=call[key]
-                observed.append(detail)
-                event=db.execute('INSERT INTO tool_events(job_id,tool,status,detail,created) VALUES (?,?,?,?,?)',
-                                 (job_id,'connector_read',call['status'],json.dumps(detail,ensure_ascii=False),time.time()))
-                if call['status']=='succeeded':self.record_connector_overlap(db,job_id,'connector_read',detail)
-                if decided:observations.append((event.lastrowid,detail,call['status']))
-                if call['status']=='succeeded' and not decided:
-                    undecided.append(detail['evidence'])
-            for evidence in undecided[:5]:
-                db.execute('INSERT INTO tool_events(job_id,tool,status,detail,created) VALUES (?,?,?,?,?)',
-                           (job_id,'connector_undecided','failed',json.dumps({'scope':'ai-connection','host_action':'connector_undecided',
-                                                                              'evidence':evidence,'error':self.UNDECIDED_CALL_TEXT},ensure_ascii=False),time.time()))
-        for detail in observed:
-            self.store.mark_outside_content(job_id,{'category':'ai-connection', **detail['evidence']})
-        for _, detail, status in observations:
-            if detail.get('permission_event'):
-                with self.store.db() as db:
-                    permission=db.execute('SELECT detail FROM tool_events WHERE id=?',(detail['permission_event'],)).fetchone()
-                ticket=json.loads(permission['detail']).get('write_ticket') if permission else None
-                self.self_set_write_finished(self.store.job(job_id),ticket,observed=status=='succeeded')
-        if undecided:
-            LOG.warning('undecided AI-side call observed job=%s count=%s',job_id,len(undecided))
-            # Required shutdown cannot depend on optional bounded history writes.
-            for engine_id in owner_mcp.ENGINES:
-                if owner_mcp.confirmed(self.store,engine_id):owner_mcp.set_confirmed(self.store,engine_id,[])
-            # #1297: a failure lowers the hand's rung (contract §6: lowering is automatic and recorded).
-            for evidence in undecided[:5]:
-                try:
-                    target=trust_record.connection(evidence['engine'],evidence['kind'],evidence['identity'],evidence['service'])
-                    trust_record.lower(self.store,target,'undecided call observed')
-                except ValueError:pass
-        for event_id,detail,outcome in observations:
-            evidence=detail['evidence']
-            target=trust_record.connection(evidence['engine'],evidence['kind'],evidence['identity'],evidence['service'])
-            try:
-                record=trust_record.observe(self.store,target,evidence['operation'],outcome,job_id)
-            except ValueError:
-                evidence['trust_record_unavailable']=True
-            else:
-                if outcome=='failed' and record['state']=='active':evidence['trust_rung']=record['rung']
-            if evidence.get('trust_record_unavailable') or evidence.get('trust_rung'):
-                with self.store.db() as db:
-                    self.store.require_read_checkpoint_writer(db)
-                    db.execute('UPDATE tool_events SET detail=? WHERE id=?',(json.dumps(detail,ensure_ascii=False),event_id))
-        return undecided
+        return self.connector_authority.record_connector_calls(job_id, calls, engine)
 
     # -- phone input (PHONE-INPUT-01 #1213) ------------------------------------
     @cached_property
@@ -7663,8 +7245,8 @@ class AgentService:
                 # #970: the dispatcher hands claimed Works to lanes and returns at once.
                 'run_due_preparation','run_due_qualification','dispatch_work',
                 'deliver_one','deliver_notification',
-                # #818: expire old prompts; release lesson notices after uncertain sends.
-                'expire_memory_prompts','release_lesson_notices','sweep_after_work',
+                # #818: expire old memory prompts.
+                'expire_memory_prompts','sweep_after_work',
                 # #709/#990: settle in-flow logins; start at most one idle keepalive off-thread.
                 'process_browser_logins','start_session_keepalive'):
             run(name)
