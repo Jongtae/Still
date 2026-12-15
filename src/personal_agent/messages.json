@@ -14877,5 +14877,293 @@
   "ko": "잔액 조회 · GET {url}\n고정 파라미터: {params}\n연결 헤더: {headers}",
   "ja": "残高照会 · GET {url}\n固定パラメータ：{params}\n接続ヘッダー：{headers}",
   "zh": "余额查询 · GET {url}\n固定参数：{params}\n连接标头：{headers}"
+ },
+ "refusal.read_again.title": {
+  "ko": "현재 상태를 확인할 수 없어요.",
+  "en": "The current state could not be verified.",
+  "ja": "現在の状態を確認できませんでした。",
+  "zh": "无法确认当前状态。"
+ },
+ "refusal.read_again.action": {
+  "ko": "먼저 연결에서 최신 상태를 다시 확인해 주세요.",
+  "en": "Read the current state from the connection before proceeding.",
+  "ja": "接続先で最新の状態を確認してから進めてください。",
+  "zh": "请先通过连接查看最新状态。"
+ },
+ "refusal.supply_input.title": {
+  "ko": "무엇을 찾아볼까요?",
+  "en": "What should I look up?",
+  "ja": "何を調べましょうか？",
+  "zh": "你想查什么？"
+ },
+ "refusal.supply_input.action": {
+  "ko": "찾고 싶은 주제나 장소를 알려 주세요.",
+  "en": "Tell me the topic or place you want me to look up.",
+  "ja": "調べたいテーマや場所を教えてください。",
+  "zh": "告诉我你想查的主题或地点。"
+ },
+ "refusal.supply_baseline.title": {
+  "ko": "손실을 계산할 기준값이 필요해요.",
+  "en": "The loss calculation needs a starting value.",
+  "ja": "損失の計算に基準値が必要です。",
+  "zh": "计算损失需要基准值。"
+ },
+ "refusal.supply_baseline.action": {
+  "ko": "알림에 표시된 기준값 질문에 이 대화에서 답해 주세요.",
+  "en": "Reply to the baseline question in your conversation.",
+  "ja": "会話に表示された基準値の質問に答えてください。",
+  "zh": "请在对话中回答基准值问题。"
+ },
+ "refusal.exact_approval.title": {
+  "ko": "이 변경에는 직접 승인이 필요해요.",
+  "en": "This change needs your approval.",
+  "ja": "この変更には承認が必要です。",
+  "zh": "这项变更需要你的批准。"
+ },
+ "refusal.exact_approval.action": {
+  "ko": "승인 요청이 표시되면 정확한 변경 내용을 확인하고 결정해 주세요.",
+  "en": "If an approval request is shown, review the exact change and decide whether to approve it.",
+  "ja": "承認の依頼が表示されたら、具体的な変更内容を確認して判断してください。",
+  "zh": "如果出现批准请求，请核对具体变更并决定是否批准。"
+ },
+ "refusal.unknown_loss.title": {
+  "ko": "현재 손실을 확인할 수 없어요.",
+  "en": "The current loss could not be measured.",
+  "ja": "現在の損失を測定できませんでした。",
+  "zh": "无法测量当前损失。"
+ },
+ "refusal.unknown_loss.action": {
+  "ko": "기록에서 손실 측정값을 확인해 주세요. 이 변경의 승인 요청이 표시되면 내용을 확인하고 결정할 수 있어요.",
+  "en": "Check the loss measurement in your records. If an approval request is shown, you can review and decide on that exact change.",
+  "ja": "記録で損失の測定値を確認してください。承認の依頼が表示されたら、具体的な変更を確認して判断できます。",
+  "zh": "请在记录中查看损失测量数据。如果出现批准请求，可以核对具体变更后作出决定。"
+ },
+ "refusal.day_cap.title": {
+  "ko": "오늘 손실 한도 때문에 변경이 보류됐어요.",
+  "en": "A daily loss limit is holding the change.",
+  "ja": "日次の損失上限により変更が保留されています。",
+  "zh": "变更因每日损失上限而暂停。"
+ },
+ "refusal.day_cap.action": {
+  "ko": "손실 알림에서 한도와 오늘 계속할 수 있는지 확인해 주세요.",
+  "en": "Review the loss notice for the limit and any option to continue today.",
+  "ja": "損失の通知で上限と本日続行できるかを確認してください。",
+  "zh": "请查看损失通知中的上限和今天可用的继续选项。"
+ },
+ "refusal.cumulative_cap.title": {
+  "ko": "누적 손실 한도 때문에 변경이 보류됐어요.",
+  "en": "A cumulative loss limit is holding the change.",
+  "ja": "累積損失の上限により変更が保留されています。",
+  "zh": "变更因累计损失上限而暂停。"
+ },
+ "refusal.cumulative_cap.action": {
+  "ko": "손실 알림에서 한도와 이 위임의 계속 옵션을 확인해 주세요.",
+  "en": "Review the loss notice for the limit and the options for this delegation.",
+  "ja": "損失の通知で上限とこの委任の選択肢を確認してください。",
+  "zh": "请查看损失通知中的上限和此委托的可用选项。"
+ },
+ "refusal.line.title": {
+  "ko": "현재 맡긴 일의 상태로는 이 단계를 진행할 수 없어요.",
+  "en": "The standing Work is in a state that blocks this step.",
+  "ja": "継続中の作業の状態により、この手順を進められません。",
+  "zh": "长期工作的当前状态阻止了此步骤。"
+ },
+ "refusal.line.action": {
+  "ko": "맡긴 일의 상태와 최근 변경을 확인해 주세요.",
+  "en": "Review its status and recent changes.",
+  "ja": "作業の状態と最近の変更を確認してください。",
+  "zh": "请查看其状态和最近的变更。"
+ },
+ "refusal.delegation.title": {
+  "ko": "현재 권한으로는 이 변경을 진행할 수 없어요.",
+  "en": "The current authority does not cover this change.",
+  "ja": "現在の権限ではこの変更を行えません。",
+  "zh": "当前权限未涵盖这项变更。"
+ },
+ "refusal.delegation.action": {
+  "ko": "이 작업에 적용되는 허용 범위를 확인하고 필요한 변경을 직접 요청해 주세요.",
+  "en": "Review what this Work is allowed to do, then request the specific change you need.",
+  "ja": "この作業に許可された範囲を確認し、必要な変更を具体的に依頼してください。",
+  "zh": "请查看这项工作的授权范围，再提出你需要的具体变更。"
+ },
+ "refusal.verify_effect.title": {
+  "ko": "변경 결과를 확정할 수 없어요.",
+  "en": "The effect cannot be confirmed from this Work record.",
+  "ja": "この作業記録から変更の結果を確認できません。",
+  "zh": "无法根据工作记录确认变更结果。"
+ },
+ "refusal.verify_effect.action": {
+  "ko": "다시 요청하기 전에 대상 서비스에서 실제 상태와 작업 기록을 확인해 주세요.",
+  "en": "Check the actual state at the destination and the Work receipts before requesting another change.",
+  "ja": "再度変更を依頼する前に、接続先の状態と作業記録を確認してください。",
+  "zh": "再次请求变更前，请核对目标服务的实际状态及工作记录。"
+ },
+ "refusal.already_sent.title": {
+  "ko": "같은 변경에 대한 기존 기록이 있어요.",
+  "en": "There is a prior record for this change.",
+  "ja": "この変更には以前の記録があります。",
+  "zh": "这项变更已有记录。"
+ },
+ "refusal.already_sent.action": {
+  "ko": "다시 요청하기 전에 이전 변경 기록과 현재 상태를 확인해 주세요.",
+  "en": "Check that receipt and the current state before requesting another change.",
+  "ja": "再度変更を依頼する前に、記録と現在の状態を確認してください。",
+  "zh": "再次请求前，请核对该记录和当前状态。"
+ },
+ "refusal.continue_work.title": {
+  "ko": "이번 작업에 할당된 실행 한도에 도달했어요.",
+  "en": "This Work reached an execution limit.",
+  "ja": "この作業は実行上限に達しました。",
+  "zh": "工作已达到执行上限。"
+ },
+ "refusal.continue_work.action": {
+  "ko": "계속 옵션이 있으면 사용하거나 남은 범위를 좁혀 요청해 주세요.",
+  "en": "Use Continue if offered, or ask for a smaller remaining step.",
+  "ja": "続行が表示されたら選ぶか、残りの作業を絞って依頼してください。",
+  "zh": "若有继续选项，可选择继续，也可以缩小剩余步骤的范围。"
+ },
+ "refusal.new_work.title": {
+  "ko": "이 실행은 더 이상 진행할 수 없어요.",
+  "en": "This run can no longer proceed.",
+  "ja": "この実行は続行できません。",
+  "zh": "此次运行无法继续。"
+ },
+ "refusal.new_work.action": {
+  "ko": "최신 작업 기록을 확인하고 아직 필요한 단계만 요청해 주세요.",
+  "en": "Check the latest Work record and request only the steps you still need.",
+  "ja": "最新の作業記録を確認し、まだ必要な手順を依頼してください。",
+  "zh": "请查看最新工作记录，只请求仍然需要的步骤。"
+ },
+ "refusal.connect.title": {
+  "ko": "이 단계에 필요한 연결이나 기능을 사용할 수 없어요.",
+  "en": "A connection or capability needed for this step is unavailable.",
+  "ja": "この手順に必要な接続または機能を利用できません。",
+  "zh": "此步骤所需的连接或能力不可用。"
+ },
+ "refusal.connect.action": {
+  "ko": "연결 상태를 확인하고 설정이 필요하면 완료해 주세요.",
+  "en": "Check its status and complete any connection setup shown.",
+  "ja": "状態を確認し、接続の設定が表示されたら完了してください。",
+  "zh": "请查看状态，并完成所显示的连接设置。"
+ },
+ "refusal.destination.title": {
+  "ko": "이 대상에 요청을 보낼 수 없어요.",
+  "en": "This destination could not be reached through the current connection.",
+  "ja": "現在の接続からこの宛先にリクエストを送れません。",
+  "zh": "当前连接无法向此目标发送请求。"
+ },
+ "refusal.destination.action": {
+  "ko": "주소와 포트, 연결에서 허용하는 대상을 확인해 주세요.",
+  "en": "Check the address, port, and destinations already allowed by the connection.",
+  "ja": "アドレス、ポート、接続で許可されている宛先を確認してください。",
+  "zh": "请核对地址、端口和连接允许访问的目标。"
+ },
+ "refusal.route.title": {
+  "ko": "현재 방법으로 이 변경을 진행할 수 없어요.",
+  "en": "The current route cannot make this change.",
+  "ja": "現在の方法ではこの変更を行えません。",
+  "zh": "当前方式无法执行这项变更。"
+ },
+ "refusal.route.action": {
+  "ko": "허용된 연결 방법을 확인하고 필요한 변경을 구체적으로 요청해 주세요.",
+  "en": "Check the allowed connection methods and specify the change you need.",
+  "ja": "許可された接続方法を確認し、必要な変更を具体的に依頼してください。",
+  "zh": "请查看允许的连接方式并明确所需变更。"
+ },
+ "refusal.workspace.title": {
+  "ko": "작업 파일을 확인하거나 사용할 수 없어요.",
+  "en": "The Work could not use or verify the file it needed.",
+  "ja": "作業に必要なファイルを使用または確認できませんでした。",
+  "zh": "无法使用或验证工作所需的文件。"
+ },
+ "refusal.workspace.action": {
+  "ko": "원본이나 저장 위치를 확인하고 사용할 수 있는 파일을 지정해 주세요.",
+  "en": "Check the source or saved location and identify an available file.",
+  "ja": "参照元や保存場所を確認し、使用できるファイルを指定してください。",
+  "zh": "请查看来源或保存位置，并指定可用文件。"
+ },
+ "refusal.rehearsal.title": {
+  "ko": "연습 모드에서 변경을 실제로 보내지 않았어요.",
+  "en": "Rehearsal held the external change.",
+  "ja": "リハーサルのため外部への変更は保留されました。",
+  "zh": "演练暂缓了外部变更。"
+ },
+ "refusal.rehearsal.action": {
+  "ko": "실제 변경이 필요하면 연습 결과를 확인하고 원하는 변경을 직접 요청해 주세요.",
+  "en": "Review the rehearsal before requesting the live change.",
+  "ja": "実際の変更を依頼する前にリハーサルの結果を確認してください。",
+  "zh": "请求实施变更前，请查看演练结果。"
+ },
+ "refusal.privacy.title": {
+  "ko": "이 단계의 정보나 자격 증명을 안전하게 처리할 수 없었어요.",
+  "en": "This step could not safely handle its input or credentials.",
+  "ja": "この手順で入力や認証情報を安全に扱えませんでした。",
+  "zh": "此步骤无法安全处理输入或凭据。"
+ },
+ "refusal.privacy.action": {
+  "ko": "비밀값은 연결 설정에 두고 작업에 필요한 안전한 입력만 지정해 주세요.",
+  "en": "Keep credentials in connection settings and specify the safe input the Work should use.",
+  "ja": "認証情報は接続設定に置き、作業に使う安全な入力を指定してください。",
+  "zh": "请将凭据保留在连接设置中，并指定可安全使用的输入。"
+ },
+ "refusal.check.title": {
+  "ko": "이 변경의 조건을 확인할 수 없었어요.",
+  "en": "The Work could not verify a condition for this change.",
+  "ja": "この変更の条件を確認できませんでした。",
+  "zh": "工作无法验证这项变更的条件。"
+ },
+ "refusal.check.action": {
+  "ko": "현재 조건과 확인에 쓰는 연결을 검토해 주세요.",
+  "en": "Review the current condition and the connection used to check it.",
+  "ja": "現在の条件と確認に使う接続を見直してください。",
+  "zh": "请查看当前条件以及用于验证的连接。"
+ },
+ "refusal.schedule.title": {
+  "ko": "현재 일정 설정으로 이 단계를 진행할 수 없어요.",
+  "en": "The current schedule blocks this step.",
+  "ja": "現在のスケジュールによりこの手順を進められません。",
+  "zh": "当前安排阻止了此步骤。"
+ },
+ "refusal.schedule.action": {
+  "ko": "시간대, 실행 기간, 이미 잡힌 작업을 확인해 주세요.",
+  "en": "Check the time zone, run window, and any Work already scheduled.",
+  "ja": "タイムゾーン、実行時間帯、予定済みの作業を確認してください。",
+  "zh": "请查看时区、运行时段以及已经安排的工作。"
+ },
+ "refusal.edit_request.title": {
+  "ko": "현재 입력대로는 이 단계를 진행할 수 없어요.",
+  "en": "This step could not proceed with the current input.",
+  "ja": "現在の入力ではこの手順を進められません。",
+  "zh": "此步骤无法按当前输入进行。"
+ },
+ "refusal.edit_request.action": {
+  "ko": "작업 기록을 확인하고 사용할 대상과 필요한 변경을 구체적으로 알려 주세요.",
+  "en": "Review the Work record and specify the target and change you need.",
+  "ja": "作業記録を確認し、対象と必要な変更を具体的に知らせてください。",
+  "zh": "请查看工作记录并明确目标和所需变更。"
+ },
+ "refusal.review_work.title": {
+  "ko": "작업에서 이 단계를 완료하지 못했어요.",
+  "en": "The Work could not complete this step.",
+  "ja": "この手順を完了できませんでした。",
+  "zh": "工作未能完成此步骤。"
+ },
+ "refusal.review_work.action": {
+  "ko": "작업 기록을 확인한 뒤 아직 필요한 단계를 알려 주세요.",
+  "en": "Review the Work record and tell me which part you still need.",
+  "ja": "作業記録を確認し、まだ必要な部分を知らせてください。",
+  "zh": "请查看工作记录并告知仍然需要的部分。"
+ },
+ "refusal.memory_review.title": {
+  "ko": "이 내용은 아직 저장되지 않았어요.",
+  "en": "This information has not been saved.",
+  "ja": "この情報はまだ保存されていません。",
+  "zh": "此信息尚未保存。"
+ },
+ "refusal.memory_review.action": {
+  "ko": "저장할 내용을 직접 알려 주거나 검토 대기 중인 항목을 확인해 주세요.",
+  "en": "Specify what you want to save or review the pending suggestion.",
+  "ja": "保存したい内容を指定するか、確認待ちの提案を見直してください。",
+  "zh": "请明确想要保存的内容，或查看待审核的建议。"
  }
 }

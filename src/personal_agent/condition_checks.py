@@ -421,7 +421,9 @@ class CheckApprovals:
                 authority = self.service.payment_authority
                 reason = authority.bound_refusal(self.job, binding, capability=capability, amount=amount, db=connection)
                 if reason:
-                    raise ApiError(authority.refusal_text(reason), 'payment_autonomy_changed', ran=False)
+                    from .refusal_resolutions import mark_refusal
+                    raise mark_refusal(ApiError(authority.refusal_text(reason), 'payment_autonomy_changed', ran=False),
+                                       reason)
             return result
 
     def account_cap_refusal(self, capability, db, request=None):
@@ -436,7 +438,10 @@ class CheckApprovals:
         current = db.execute('SELECT * FROM preparations WHERE id=?', (self.row['id'],)).fetchone()
         authority = self.service.payment_authority
         code = authority.account_caps_refusal(self.job, capability, db, row=current)
-        return authority.refusal_text(code) if code else None
+        if code:
+            from .refusal_resolutions import mark_refusal
+            raise mark_refusal(ApiError(authority.refusal_text(code), 'payment_autonomy_changed', ran=False), code)
+        return None
 
     def flush_cap_trips(self):
         # #1832: a cap reached inside the reservation's transaction is latched once it ended.
