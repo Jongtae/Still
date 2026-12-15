@@ -339,8 +339,8 @@ def loss_cap_state(root, losses):
 
 
 def share_start(db, root):
-    """Narrowing keeps the original delegation's start."""
-    root_id = root.get('narrow') or root.get('id')
+    """Narrowing or changing keeps the original delegation's start."""
+    root_id = root.get('narrow') or root.get('change') or root.get('id')
     if root_id is None:
         return root.get('created_at')
     ids = lineage(db, root_id)
@@ -355,23 +355,47 @@ def lineage(db, root_id):
         'ON r.id=l.id WHERE r.replaces IS NOT NULL) SELECT id FROM lineage', (root_id,))]
 
 
+def latch_lineage(db, root_id, cap):
+    """The roots whose latch of ``cap`` still holds for ``root_id``: it and those it replaced (#1832).
+
+    It stops at a change that raised or lifted that cap (``change_standing``): the owner then set
+    another limit, and the loss is measured against it.
+    """
+    window = CAP_WINDOWS[cap]
+    keys = (f'{window}_loss_limit', f'{window}_loss_pct')
+    ids, root = [], get(db, root_id)
+    while root is not None and root['id'] not in ids:
+        ids.append(root['id'])
+        earlier = get(db, root['replaces']) if root.get('replaces') else None
+        if earlier is None or any(_wider(root.get(key), earlier.get(key)) for key in keys):
+            break
+        root = earlier
+    return ids
+
+
+def _wider(limit, earlier):
+    """Whether ``limit`` allows more than ``earlier``; None is no limit."""
+    return earlier is not None and (limit is None or limit > earlier)
+
+
 def tripped(db, root_id, windows):
     """#1832: the reached cap whose latch holds for ``root_id`` (or a root it replaced) in ``windows``, or None."""
-    ids = lineage(db, root_id)
-    found = db.execute(
-        f"SELECT cap FROM owner_root_cap_trips WHERE root_id IN ({','.join('?' * len(ids))}) AND cap IN (?,?) "
-        f"AND win IN ({','.join('?' * len(windows))}) ORDER BY created_at LIMIT 1",
-        (*ids, LOSS_CAP_DAY, LOSS_CAP_CUMULATIVE, *windows)).fetchone()
-    return found[0] if found else None
+    return next(iter(tripped_codes(db, root_id, windows)), None)
 
 
 def tripped_codes(db, root_id, windows):
     """#1849: every reached cap whose latch holds for ``root_id`` (or a root it replaced) in ``windows``, oldest first."""
-    ids = lineage(db, root_id)
-    return [row[0] for row in db.execute(
-        f"SELECT cap FROM owner_root_cap_trips WHERE root_id IN ({','.join('?' * len(ids))}) AND cap IN (?,?) "
-        f"AND win IN ({','.join('?' * len(windows))}) GROUP BY cap ORDER BY min(created_at)",
-        (*ids, LOSS_CAP_DAY, LOSS_CAP_CUMULATIVE, *windows))]
+    found = []
+    for cap in CAP_WINDOWS:
+        ids = latch_lineage(db, root_id, cap)
+        if not ids:
+            continue
+        first = db.execute(
+            f"SELECT min(created_at) FROM owner_root_cap_trips WHERE root_id IN ({','.join('?' * len(ids))}) "
+            f"AND cap=? AND win IN ({','.join('?' * len(windows))})", (*ids, cap, *windows)).fetchone()[0]
+        if first is not None:
+            found.append((first, cap))
+    return [cap for _first, cap in sorted(found)]
 
 
 def account_covers(root, capability):
@@ -642,10 +666,34 @@ def narrower_scope(root, now, body):
     return scope
 
 
+def changed_scope(root, now, body):
+    """#1927: the scope the owner's change gives the standing root, wider or narrower; a null field lifts that limit.
+
+    The line its caps are measured from stays: another line's ledger could show less loss.
+    """
+    if not root or not stands(root, now) or root['kind'] != KIND_STANDING:
+        raise RootRefusal('standing_not_found')
+    scope = validated_scope({**root, **body})
+    if root.get('line_id') is not None and scope['line_id'] != root['line_id']:
+        raise RootRefusal('standing_line')
+    if scope['ends_at'] <= now:
+        raise RootRefusal('standing_end')
+    return scope
+
+
 def narrow_standing(db, now, root_id, body):
+    """The owner's narrowing (``narrower_scope``) of the active root."""
+    return _replace_standing(db, now, root_id, narrower_scope(get(db, root_id), now, body), 'owner-narrowed')
+
+
+def change_standing(db, now, root_id, body):
+    """#1927: the owner's change (``changed_scope``) of the active root.  Only the owner's confirmed draft calls this."""
+    return _replace_standing(db, now, root_id, changed_scope(get(db, root_id), now, body), 'owner-changed')
+
+
+def _replace_standing(db, now, root_id, scope, reason):
     """Replace the active root in the caller's write transaction, invalidating its dispatch tickets."""
-    scope = narrower_scope(get(db, root_id), now, body)
-    db.execute('UPDATE owner_roots SET revoked_at=?, revoked_reason=? WHERE id=?', (now, 'owner-narrowed', root_id))
+    db.execute('UPDATE owner_roots SET revoked_at=?, revoked_reason=? WHERE id=?', (now, reason, root_id))
     from .protective_orders import cancel_claims
     cancel_claims(db, root_id=root_id)
     # The new root names the one it replaces, so an order still in flight under the old root keeps holding

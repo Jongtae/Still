@@ -246,7 +246,7 @@ class PaymentAuthority:
                 if start is None:
                     start = self.service.preparations.clock()
             ledger = self.service.preparations_service.ledger_service
-            root_id = root.get('narrow') or root.get('id')
+            root_id = root.get('narrow') or root.get('change') or root.get('id')
             return ledger.losses_in(root['line_id'], db, delegation_start=start, root_id=root_id)
         except Exception as exc:  # noqa: BLE001 - an unreadable ledger is an unknown loss (fail closed)
             LOG.warning('delegation loss not measured root=%s kind=%s', root.get('id'), type(exc).__name__)
@@ -494,12 +494,11 @@ class PaymentAuthority:
         """Reached caps noted but not yet written (their dispatch's transaction is still open) hold as latches."""
         from . import owner_roots
         pending=self.service.__dict__.get('_cap_trips_pending') or ()
-        ids=None
         found=[]
         for trip in list(pending):
             if trip['code']==owner_roots.LOSS_UNKNOWN or trip['window'] not in windows:continue
-            ids=ids if ids is not None else set(owner_roots.lineage(db,root_id))
-            if trip['root'] in ids and trip['code'] not in found:found.append(trip['code'])
+            if trip['code'] not in found and trip['root'] in owner_roots.latch_lineage(db,root_id,trip['code']):
+                found.append(trip['code'])
         return found
 
     #: #1832: the refusal codes a delegation's line binding gives (``bounds_refusal``).

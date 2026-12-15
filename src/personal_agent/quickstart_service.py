@@ -5337,9 +5337,11 @@ class AgentService:
                 if expected_revision is not None and expected_revision != revision:
                     raise owner_roots.RootRefusal('standing_changed')
                 if preview:
-                    narrowed = body.get('narrow')
+                    narrowed, changed = body.get('narrow'), body.get('change')
                     scope = ({'narrow': narrowed, **owner_roots.narrower_scope(owner_roots.get(db, narrowed), now, body)}
-                             if narrowed is not None else owner_roots.validated_scope(body))
+                             if narrowed is not None else
+                             {'change': changed, **owner_roots.changed_scope(owner_roots.get(db, changed), now, body)}
+                             if changed is not None else owner_roots.validated_scope(body))
                     if scope['line_id'] and self.lines.readable(scope['line_id'], db) is None:
                         raise owner_roots.RootRefusal('standing_line')
                     if scope['ends_at'] <= now:
@@ -5353,6 +5355,8 @@ class AgentService:
                         raise owner_roots.RootRefusal('standing_line')
                     if body.get('narrow') is not None:
                         root_id = owner_roots.narrow_standing(db,now,body['narrow'],body)
+                    elif body.get('change') is not None:
+                        root_id = owner_roots.change_standing(db,now,body['change'],body)
                     else:
                         root_id = owner_roots.set_standing(db,now,body)
         except owner_roots.RootRefusal as exc:

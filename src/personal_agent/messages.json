@@ -13780,6 +13780,24 @@
   "ja": "JSONのnarrowに委任IDを入れ、縮小する項目を指定してください。 損失上限を設定する場合は帳簿の line_id を指定してください。金額は day_loss_limit、cumulative_loss_limit、割合は day_loss_pct、cumulative_loss_pct に 0 より大きく 100 以下の数値を指定します。",
   "zh": "在 JSON 的 narrow 中填入委托 ID，再指定要缩小的字段。 设置亏损上限时，请指定账本的 line_id。金额填写在 day_loss_limit 或 cumulative_loss_limit，百分比填写在 day_loss_pct 或 cumulative_loss_pct，数值须大于 0 且不超过 100。"
  },
+ "owner_roots.standing_change": {
+  "ko": "상시 위임 변경",
+  "en": "Change standing delegation",
+  "ja": "継続委任を変更",
+  "zh": "更改常设委托"
+ },
+ "owner_roots.standing_change_help": {
+  "ko": "바꿀 위임의 ID를 change에, 바꿀 항목만 JSON으로 넣으세요. null을 넣으면 그 한도가 없어져요. 손실 한도를 재는 일(line_id)은 바꿀 수 없어요.",
+  "en": "Use JSON with the delegation ID in change and only the fields to change. null lifts that limit. The line its loss caps are measured on (line_id) stays the same.",
+  "ja": "変更する委任のIDをchangeに、変更する項目だけをJSONで入れてください。nullはその上限をなくします。損失上限を測る仕事（line_id）は変更できません。",
+  "zh": "请使用 JSON，在 change 中填写委托 ID，并只填写要更改的字段。null 表示取消该上限。用于衡量亏损上限的事项（line_id）不能更改。"
+ },
+ "owner_roots.standing_before_after": {
+  "ko": "지금: {before}\n변경 후: {after}",
+  "en": "Now: {before}\nAfter: {after}",
+  "ja": "現在: {before}\n変更後: {after}",
+  "zh": "当前：{before}\n更改后：{after}"
+ },
  "owner_roots.standing_revoke_help": {
   "ko": "철회할 위임 ID를 지정하세요.",
   "en": "Use the ID of the delegation to revoke.",
@@ -13805,10 +13823,10 @@
   "zh": "请用 JSON 对象指定常设委托。"
  },
  "owner_roots.standing_owner_only": {
-  "ko": "사장님이 직접 입력한 대화나 이 컴퓨터의 설정에서 상시 위임을 추가하거나 줄여 주세요.",
-  "en": "Add or narrow a standing delegation from a message you typed or from Settings on this computer.",
-  "ja": "自分で入力したメッセージか、このコンピューターの設定から継続委任を追加・縮小してください。",
-  "zh": "请通过您亲自输入的消息或在这台电脑的设置中添加或缩小常设委托。"
+  "ko": "상시 위임을 추가하거나 바꾸려면 사장님이 대화에 직접 입력해 주세요.",
+  "en": "To add or change a standing delegation, type it in the conversation yourself.",
+  "ja": "継続委任を追加・変更するには、会話に自分で入力してください。",
+  "zh": "要添加或更改常设委托，请亲自在对话中输入。"
  },
  "owner_roots.standing_scope_not_requested": {
   "ko": "제안한 상시 위임 범위가 소유자가 직접 입력한 요청에 명시되어 있는지 확인하지 못했어요. settings_change에 명시된 동작, 연결, 종료 시각, 한도만 넣고 요청하지 않은 한도는 빼세요. 범위가 불분명하면 다시 제안하기 전에 소유자에게 확인하세요.",
