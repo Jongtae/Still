@@ -514,6 +514,8 @@ def test_owner_can_draft_only_the_ledger_map_for_an_existing_connection(setup):
     for detail in ('/v1/balance', 'total_value $.total', 'view=summary'):
         assert detail in row['exact_values'] and detail not in row['effect']
         assert detail in settings.confirmation_text([row])
+    for lang in ('en', 'ja', 'zh'):
+        assert not re.search('[가-힣]', translate(row['effect'], lang)), 'every line is a catalog line'
     assert '$.' not in row['effect'] and '{{' not in row['effect'] and CODE_SET['hosts'][0] in row['effect']
     body, folded = settings.confirmation_text([row], folded=True).split('<blockquote expandable>')
     assert '/v1/balance' not in body and '/v1/balance' in folded
@@ -539,6 +541,7 @@ def ApiCredentialsRead(store, slot):  # noqa: N802 - reads like the call it wrap
 # -- told in conversation: the review and the line's runs ------------------------------------------------------
 
 from personal_agent.messages import msg  # noqa: E402
+from personal_agent.telegram_locale import translate
 from test_line_terms_1838 import TERMS, _TermsCase  # noqa: E402
 
 

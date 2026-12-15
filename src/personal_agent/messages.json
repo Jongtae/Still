@@ -14915,10 +14915,10 @@
   "zh": "因缺少计算亏损所需的账户数值，我暂停了这条请求。批准后将发送这条请求一次。"
  },
  "owner_roots.ledger_sample_preview": {
-  "ko": "방금 계좌에서 읽은 값: {figures}",
-  "en": "Just read from the account: {figures}",
-  "ja": "先ほど口座から読み取った値: {figures}",
-  "zh": "刚从账户读取的数值：{figures}"
+  "ko": "방금 계좌에서 읽은 값:",
+  "en": "Just read from the account:",
+  "ja": "先ほど口座から読み取った値:",
+  "zh": "刚从账户读取的数值："
  },
  "owner_roots.ledger_sample_expired": {
   "en": "This account reading has expired or the connection changed. Review a fresh reading.",
@@ -15233,10 +15233,10 @@
   "zh": "请明确想要保存的内容，或查看待审核的建议。"
  },
  "settings_orchestrator.api_ledger_figures": {
-  "ko": "읽는 값: {figures}",
-  "en": "Figures read: {figures}",
-  "ja": "読み取る値: {figures}",
-  "zh": "读取的数值：{figures}"
+  "ko": "읽는 값:",
+  "en": "Figures read:",
+  "ja": "読み取る値:",
+  "zh": "读取的数值："
  },
  "settings_orchestrator.api_ledger_hosts": {
   "ko": "요청을 보내는 곳: {hosts}",
@@ -15281,45 +15281,81 @@
   "zh": "查询设置已保存到连接。之前的任务不会自动继续；如需继续，请告诉我。"
  },
  "line_ledger.figure_total_value": {
-  "ko": "총평가액",
-  "en": "total value",
-  "ja": "総評価額",
-  "zh": "总资产"
+  "ko": "· 총평가액",
+  "en": "· Total value",
+  "ja": "· 総評価額",
+  "zh": "· 总资产"
  },
  "line_ledger.figure_cash": {
-  "ko": "예수금",
-  "en": "cash",
-  "ja": "預り金",
-  "zh": "现金余额"
+  "ko": "· 예수금",
+  "en": "· Cash",
+  "ja": "· 預り金",
+  "zh": "· 现金余额"
  },
  "line_ledger.figure_realised_pnl": {
-  "ko": "실현손익",
-  "en": "realised profit/loss",
-  "ja": "実現損益",
-  "zh": "已实现盈亏"
+  "ko": "· 실현손익",
+  "en": "· Realised profit/loss",
+  "ja": "· 実現損益",
+  "zh": "· 已实现盈亏"
  },
  "line_ledger.figure_open_pnl": {
-  "ko": "평가손익",
-  "en": "open profit/loss",
-  "ja": "評価損益",
-  "zh": "浮动盈亏"
+  "ko": "· 평가손익",
+  "en": "· Open profit/loss",
+  "ja": "· 評価損益",
+  "zh": "· 浮动盈亏"
  },
  "line_ledger.figure_executions": {
-  "ko": "체결 건수",
-  "en": "number of executions",
-  "ja": "約定件数",
-  "zh": "成交笔数"
+  "ko": "· 체결 건수",
+  "en": "· Number of executions",
+  "ja": "· 約定件数",
+  "zh": "· 成交笔数"
  },
  "line_ledger.figure_net_external_flow": {
-  "ko": "누적 순입출금",
-  "en": "net deposits and withdrawals",
-  "ja": "累計の純入出金",
-  "zh": "累计净出入金"
+  "ko": "· 누적 순입출금",
+  "en": "· Net deposits and withdrawals",
+  "ja": "· 累計の純入出金",
+  "zh": "· 累计净出入金"
  },
  "settings_orchestrator.api_lookup_update": {
   "ko": "{name} 연결로 Still이 계좌 잔액을 직접 조회할 수 있게 돼요. 조회한 금액을 손실 장부에 쓰려면 따로 한 번 더 확인을 받아요. 이미 저장한 인증 정보를 그대로 써서 다시 입력할 것은 없어요.",
   "en": "Still will be able to look up the account balance itself through the {name} connection. Using those amounts in the loss ledger takes a separate confirmation. It uses the credentials you already saved, so there is nothing to enter again.",
   "ja": "{name} の接続で、Still が口座残高を直接照会できるようになります。その金額を損失帳簿に使うには、別途もう一度確認をいただきます。保存済みの認証情報を使うため、再入力は不要です。",
   "zh": "Still 将可以通过 {name} 连接直接查询账户余额。若要将这些金额用于亏损账本，会另外请你确认一次。会使用已保存的认证信息，无需重新输入。"
+ },
+ "line_ledger.figure_value_total_value": {
+  "ko": "· 총평가액: {value}",
+  "en": "· Total value: {value}",
+  "ja": "· 総評価額: {value}",
+  "zh": "· 总资产：{value}"
+ },
+ "line_ledger.figure_value_cash": {
+  "ko": "· 예수금: {value}",
+  "en": "· Cash: {value}",
+  "ja": "· 預り金: {value}",
+  "zh": "· 现金余额：{value}"
+ },
+ "line_ledger.figure_value_realised_pnl": {
+  "ko": "· 실현손익: {value}",
+  "en": "· Realised profit/loss: {value}",
+  "ja": "· 実現損益: {value}",
+  "zh": "· 已实现盈亏：{value}"
+ },
+ "line_ledger.figure_value_open_pnl": {
+  "ko": "· 평가손익: {value}",
+  "en": "· Open profit/loss: {value}",
+  "ja": "· 評価損益: {value}",
+  "zh": "· 浮动盈亏：{value}"
+ },
+ "line_ledger.figure_value_executions": {
+  "ko": "· 체결 건수: {value}",
+  "en": "· Number of executions: {value}",
+  "ja": "· 約定件数: {value}",
+  "zh": "· 成交笔数：{value}"
+ },
+ "line_ledger.figure_value_net_external_flow": {
+  "ko": "· 누적 순입출금: {value}",
+  "en": "· Net deposits and withdrawals: {value}",
+  "ja": "· 累計の純入出金: {value}",
+  "zh": "· 累计净出入金：{value}"
  }
 }

@@ -1496,14 +1496,15 @@ class SettingsOrchestrator:
                         lines.append(msg('settings_orchestrator.api_values_in_code', labels=labels(in_code)))
                     if data['reads']:
                         lines.append(msg('settings_orchestrator.api_reads_plain', count=len(data['reads'])))
+                # One catalog line per figure: a surface translates whole lines only.
                 if _ledger_observation is not None:
-                    lines.append(msg('owner_roots.ledger_sample_preview', figures=', '.join(
-                        f"{msg('line_ledger.figure_' + key)} {_grouped(value)}"
-                        for key, value in _ledger_observation['figures'].items())))
+                    lines.append(msg('owner_roots.ledger_sample_preview'))
+                    lines.extend(msg('line_ledger.figure_value_' + key, value=_grouped(value))
+                                 for key, value in _ledger_observation['figures'].items())
                 elif ledger_reads:
-                    names = dict.fromkeys(key for read in ledger_reads for key in read['values'])
-                    lines.append(msg('settings_orchestrator.api_ledger_figures',
-                                     figures=', '.join(msg('line_ledger.figure_' + key) for key in names)))
+                    lines.append(msg('settings_orchestrator.api_ledger_figures'))
+                    lines.extend(msg('line_ledger.figure_' + key)
+                                 for key in dict.fromkeys(key for read in ledger_reads for key in read['values']))
                 if ledger_before is not None:
                     lines.append(msg('settings_orchestrator.api_ledger_hosts', hosts=', '.join(data['hosts'])))
                 if data.get('order_fields'):

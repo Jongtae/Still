@@ -1,5 +1,6 @@
 """Owner-reviewed setup for a capped line with no balance measurement."""
 import json
+import re
 from decimal import Decimal
 
 import pytest
@@ -7,6 +8,7 @@ import pytest
 from personal_agent import line_ledger as ll, owner_roots
 from personal_agent.decision import FixtureDecisionEngine, OUTCOME_DECIDED, StructuredDecision, fixture_confidence
 from personal_agent.messages import msg
+from personal_agent.telegram_locale import translate
 from personal_agent.owner_acts import KIND_BASELINE
 from owner_act_script import items_of
 from test_condition_check_orders_1194 import switch
@@ -282,6 +284,8 @@ def test_observed_read_drafts_exact_values_and_one_tap_records_them(case, monkey
     [draft] = settings.pending_for_work(job['id'])
     assert '1,012,345.50' in draft['effect'] and '400,000' in draft['effect'] and '-1,200' in draft['effect']
     assert '9999' not in draft['effect']
+    for lang in ('en', 'ja', 'zh'):
+        assert not re.search('[가-힣]', translate(draft['effect'], lang)), 'every line is a catalog line'
     assert not slots(case.store)['fixture'].get('ledger_reads')
     assert not ledger.losses(line)
     assert gate(case, job, argument='buy 2', capability='fixture') is None
