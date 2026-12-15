@@ -3120,10 +3120,10 @@
   "zh": "请以 JSON 提供 API 连接信息，不含凭据。"
  },
  "api_input.public_only": {
-  "ko": "대화에는 비밀값 없이 API 연결의 공개 정보만 주세요.",
-  "en": "Share only public API connection details in chat, without secrets.",
-  "ja": "会話には秘密情報を含めず、API 接続の公開情報だけを指定してください。",
-  "zh": "请在对话中仅提供 API 连接的公开信息，不含秘密值。"
+  "ko": "API 연결 정보에는 인증 값을 넣지 마세요. 기존 연결의 원장을 설정하려면 settings_read api_connections에서 잔액 조회 경로와 ledger_reads 또는 balance_lookup 형식을 확인하세요.",
+  "en": "Provide API connection details without credential values. For an existing connection’s ledger, use settings_read api_connections for the balance-read route and the ledger_reads or balance_lookup format.",
+  "ja": "API 接続情報に認証値を含めないでください。既存の接続の台帳を設定するには、settings_read api_connections で残高の照会手順と ledger_reads または balance_lookup の形式を確認してください。",
+  "zh": "请勿在 API 连接信息中填写凭据值。要为现有连接设置账本，请在 settings_read api_connections 中查看余额读取路径及 ledger_reads 或 balance_lookup 格式。"
  },
  "api_input.connection_keys": {
   "ko": "API 연결 정보의 키를 settings_read의 형식대로 주세요.",

@@ -415,10 +415,9 @@ BROWSER_SESSION_NOTE=(' The owner cannot see this browser session: whatever it h
 #: official API its own search had found.  Every text that tells the model to call ``browser_sign_in`` carries
 #: this one route rule (Connection and Delegation Contract §2), so no tool text competes with it.
 #: #567 (live 2026-11-02): a new Mac's worker found the official API and told the owner Still could not take its keys.
-API_KEY_ROUTE=('An API that needs the owner\'s keys, tokens or account identifiers is connected with settings_change '
-               'api_connections connect: Still opens a one-time input page where the owner enters them, so they never '
-               'pass through you or the chat, checks the read you declare and resumes the request with continue_work=yes. '
-               'Never tell the owner Still cannot connect such an API or take its keys; propose this connection.')
+API_KEY_ROUTE=('For a new API, use settings_change api_connections connect with public details and continue_work=yes. '
+               'Still collects credentials on a one-time input page and checks the declared read. '
+               'For an existing connection’s balance or ledger setup, use settings_read api_connections and reuse its balance read.')
 BROWSER_SIGN_IN_ROUTE_RULE=('A sign-in on the site is one route to the owner\'s own account, not the default: when the '
                             'service is not connected, weigh the candidate routes first (an official API or integration may '
                             'serve the request with less owner effort and more reliably) and request a sign-in only when '
@@ -715,12 +714,16 @@ SKILL_RESOURCE_DESCRIPTION=('Read one text file packaged with a skill you loaded
 SETTINGS_READ_DESCRIPTION=('Read the owner\'s current Still settings: Main AI (route, model, together), Judgment AI (mode, model), current context (enabled, time zone), owner-model upkeep (enabled, daily call cap), developer mode and external connections, each with the values it may take and, where given, a note on what it does. '
  'Read without a category, it also lists owner_commands: the exact commands the owner can type in the conversation, each with its usage line. '
  'Read it when the owner asks what Still can do or be set to, or how to use one of its options or commands, and explain from what it returns; '
- 'for a change the owner wants now, propose it with settings_change. '
- 'Keys, tokens and private endpoints are never included; connection setup may show only credential-free public HTTPS definitions.')
+ 'For an existing connection’s balance or ledger map, read api_connections for the read route and JSON format. '
+ 'Connection metadata contains only credential-free definitions.')
 SETTINGS_READ_ARGUMENTS={'category':'Optional, one of payment_autonomy (enabled, authority revision and risk; enabling always needs owner confirmation of the exact draft, disabling may apply on the owner direct request), standing_delegations (current delegations, supported effects and connections), api_connections (generic API connection metadata and a contextual secret input page), main_ai, judgment_ai, current_context, scheduled_work (daily scheduled Work quota across every AI route), owner_model, developer_mode (whether the AI and model running a Work are shown while the owner waits), skills (whether skills are on, which are installed, and the Still reference skills that can be added by name, listed even while skills are off), phone_link (what a one-time phone link can be sent for now), preparations (the owner\'s reservations - reminders, prepared tasks and watches - with when, how often, the goal and whether each is scheduled, running or waiting for the owner\'s yes; read it when the owner asks what is reserved), browser (what holds the one browser profile now - a login window waiting for the owner, another Work, a short session keep-alive or nothing - the login windows waiting for the owner, each by site and minutes left, and sites kept in desktop version; read it when a browser action was refused as busy), ai_connections (whether Works may use the owner\'s AI-side connected services for reads and general non-payment changes; payments require exact per-action owner approval by default, replaced by owner-enabled payment autonomy while on; the MCP servers the owner configured in each AI and which are on for Works; the owner\'s trust record per connection: each operation\'s class, money-capable marking and trust rung), connections (omit for all).'}
-SETTINGS_CHANGE_DESCRIPTION=("Propose one owner-setting change the owner asked for. If the owner's own latest message asked for exactly this change and the setting allows it (e.g. cancel, pause or edit a reservation, remove a skill), Still applies it at once (applied true); for a set (e.g. all reservations) call it once per item. An earlier draft still waiting never blocks this: when the owner asks again, call it again instead of pointing to earlier 적용 buttons. Otherwise Still makes a draft that applies only after the owner confirms here: one 적용 button per Work applies all its waiting drafts, or a typed yes; never tell the owner a command to send or a number of buttons. Never pass API keys, tokens, passwords or credential-bearing endpoints: credentials go only in Settings. Then tell the owner in one sentence what changed or awaits confirmation.")+(
- ' Exception (#702): a preparations edit of a reservation this same Work proposed, before the owner has been shown '
- 'it, applies at once (applied true); the owner then accepts the reservation once.')
+SETTINGS_CHANGE_DESCRIPTION=("Propose one owner-setting change per item. An exact request in the owner's latest message "
+ "applies immediately where the setting allows it. Ask again if the owner renewed the request. Otherwise Still offers "
+ "confirmation here (one Apply button for the Work’s drafts, or a typed yes). Say what changed or awaits confirmation. "
+ "An edit to this Work’s unshown reservation applies immediately and the owner accepts the reservation once. "
+ "Keep credentials and credential-bearing endpoints out of tool arguments. For an existing connection’s ledger, "
+ "read settings_read api_connections. Run its balance GET with code_run, or draft only name + ledger_reads (field map) "
+ "or name + balance_lookup (reviewed GET).")
 SETTINGS_CHANGE_ARGUMENTS={
  'setting':('category and setting: main_ai route or model, main_ai together (off, or the connected subscription AIs to use together with the Main AI: their ids from settings_read main_ai, comma separated; the Main AI is always included; on keeps the ones ticked before), judgment_ai mode or model, current_context enabled or timezone, '
   'standing_delegations add or narrow (value is JSON with effects, capabilities, ends_at as Unix seconds, and '
@@ -756,7 +759,7 @@ SETTINGS_CHANGE_ARGUMENTS={
   'mandate), ai_connections undo, forget and restore use the exact value offered by settings_read (undo restores '
   'the full prior authority snapshot; forget disables old permissions; restore requires owner confirmation and '
   'never revives old pending work), api_connections connect (use the public JSON format from settings_read; '
-  'for an existing set’s ledger map, send only name and ledger_reads from the balance docs, with no credentials. '
+  'For an existing set’s ledger map or balance GET, send only name plus ledger_reads or balance_lookup respectively. '
   'New connection confirmation opens a one-time input page, checks the required read, then '
   'resumes the originating Work when continue_work is yes), preparations cancel (value is a reservation id from '
   'settings_read preparations: stop every future run; a scheduled run may cancel, pause or narrow its own preparation '
