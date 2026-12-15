@@ -14867,16 +14867,16 @@
   "zh": "请先通过连接查看最新状态。"
  },
  "refusal.supply_input.title": {
-  "ko": "작업에 필요한 값이 빠져 있어요.",
-  "en": "The Work needs a missing value.",
-  "ja": "作業に必要な値が不足しています。",
-  "zh": "工作缺少所需的值。"
+  "ko": "무엇을 찾아볼까요?",
+  "en": "What should I look up?",
+  "ja": "何を調べましょうか？",
+  "zh": "你想查什么？"
  },
  "refusal.supply_input.action": {
-  "ko": "이 대화에서 요청한 값을 알려 주세요.",
-  "en": "Reply in this conversation with the requested value.",
-  "ja": "この会話で求められた値を知らせてください。",
-  "zh": "请在此对话中提供所请求的值。"
+  "ko": "찾고 싶은 주제나 장소를 알려 주세요.",
+  "en": "Tell me the topic or place you want me to look up.",
+  "ja": "調べたいテーマや場所を教えてください。",
+  "zh": "告诉我你想查的主题或地点。"
  },
  "refusal.supply_baseline.title": {
   "ko": "손실을 계산할 기준값이 필요해요.",

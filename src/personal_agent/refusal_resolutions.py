@@ -1,4 +1,5 @@
 """Work refusal resolution policy. Rendering never grants authority or retries an effect."""
+import time
 from dataclasses import dataclass
 from enum import Enum
 
@@ -226,12 +227,12 @@ def _record_code(record):
     return None
 
 
-def pending_problems(steps, *, stopped_codes=(), include_reads=True, lang='ko'):
-    """Project unresolved refusals from the paired tool trail into owner records."""
-    from .agent_runtime import (CODE_ACTIONS, FAILED_CALL_STATES, RECOVERED, effect_free_call,
+def pending_problems(steps, *, lang='ko'):
+    """Read unresolved refusal records from the paired tool trail."""
+    from .agent_runtime import (CODE_ACTIONS, FAILED_CALL_STATES, RECOVERED,
                                 recorded_evidence, refused_rows, step_recovery)
 
-    codes = dict.fromkeys(stopped_codes)
+    codes = {}
     recovered = step_recovery(steps)
     sent_later = set()
     for index in range(len(steps) - 1, -1, -1):
@@ -249,15 +250,53 @@ def pending_problems(steps, *, stopped_codes=(), include_reads=True, lang='ko'):
                 codes.setdefault(code, None)
         if state not in FAILED_CALL_STATES or recovered.get(index) == RECOVERED:
             continue
-        if not include_reads and effect_free_call(action, detail, 'failed'):
-            continue
         code = _record_code(detail.get('problem')) or detail.get('code')
         if isinstance(code, str) and code:
             codes.setdefault(code, None)
     return [problem(code, lang=lang) for code in codes]
 
 
-def with_refusal_notices(response, records):
-    """Use the Work reply's existing durable transcript and delivery path."""
-    lines = dict.fromkeys(resolution_message(record) for record in records)
-    return '\n\n'.join(part for part in (response, *(line for line in lines if line not in response)) if part)
+INPUT_NOTICE_KIND = 'refusal_input_needed'
+
+
+def input_notice_text(store, job):
+    """A public lookup can ask for its missing input in the owner's conversation."""
+    from .telegram_locale import owner_language
+    return resolution_message(problem('input_required', lang=owner_language(store, job['id'])))
+
+
+def input_notice_current(service, job):
+    return (job and job['status'] in ('failed', 'partial') and not service.work_stopped(job['id'])
+            and not service.store.work_turn_forgotten(job['id']))
+
+
+def queue_refusal_notice(service, job, since):
+    """Send a missing-input question via the Work's authenticated conversation.
+
+    The registry records hard stops and their documented next steps in Evidence.
+    Read recovery is observed in the Work trail. A baseline question and an exact
+    approval require the original gate's bound notice (#1900), which carries
+    the settlement day or the exact effect.
+    """
+    from .preparations import CHANNEL_WEB
+    from .quickstart_store import NOTICE_PROJECTION
+
+    if not input_notice_current(service, job):
+        return
+    store = service.store
+    work_id = job['id']
+    steps = service.work_steps(work_id, since=since)
+    if not any(_record_code(record) == 'input_required' for record in pending_problems(steps)):
+        return
+    target = service.preparations_service.notice_job(job)
+    if target['channel'] != CHANNEL_WEB or target.get('chat_id') is not None:
+        service.queue_notification(job, INPUT_NOTICE_KIND)
+        return
+    text = input_notice_text(store, job)
+    with store.db() as db:
+        db.execute(
+            "INSERT INTO messages(role,content,channel,created,workspace_id,job_id,delivery_projection) "
+            "SELECT 'assistant',?,?,?,?,id,? FROM jobs WHERE id=? AND status IN ('failed','partial') "
+            "AND NOT EXISTS (SELECT 1 FROM messages WHERE job_id=? AND delivery_projection=? AND content=?)",
+            (text, CHANNEL_WEB, time.time(), job.get('workspace_id'), NOTICE_PROJECTION, work_id,
+             work_id, NOTICE_PROJECTION, text))

@@ -1,6 +1,8 @@
 """Inventory Still's emitted Work refusal codes, including indirect gate codes."""
 import ast
 import re
+
+import pytest
 from pathlib import Path
 
 from personal_agent.refusal_resolutions import REGISTRY
@@ -122,15 +124,14 @@ def test_every_refusal_names_a_catalog_action_in_each_language():
             assert record['resolution']['action']
 
 
-def test_owner_notice_or_observed_recovery_for_each_registered_code():
+def test_each_registered_refusal_survives_in_work_evidence():
     from personal_agent.agent_runtime import trail_steps
-    from personal_agent.refusal_resolutions import pending_problems, problem, resolution_message, with_refusal_notices
+    from personal_agent.refusal_resolutions import pending_problems
 
     for code in REGISTRY:
         rows = [('api_request', 'failed', {'code': code, 'effect': 'none', 'ran': False})]
         records = pending_problems(trail_steps(rows), lang='en')
         assert [record['type'] for record in records] == [f'urn:still:refusal:{code}']
-        assert resolution_message(problem(code, lang='en')) in with_refusal_notices('', records)
 
 
 def test_successful_reread_is_the_automatic_resolution_record():
@@ -163,7 +164,7 @@ def test_budget_refused_write_resolves_after_the_same_invocation_succeeds():
     assert pending_problems(steps) == []
 
 
-def test_refused_write_is_visible_in_the_committed_owner_reply(tmp_path, monkeypatch):
+def test_refused_write_keeps_the_truthful_reply_and_evidence(tmp_path, monkeypatch):
     import io
     import json
     import sys
@@ -174,7 +175,7 @@ def test_refused_write_is_visible_in_the_committed_owner_reply(tmp_path, monkeyp
     from personal_agent.agent_runtime import ToolError, _error_observation
     from personal_agent.quickstart_service import AgentService
     from personal_agent.quickstart_store import QuickStore
-    from personal_agent.refusal_resolutions import mark_refusal, problem
+    from personal_agent.refusal_resolutions import mark_refusal, pending_problems
     from personal_agent.work_execution import WorkRun
 
     store = QuickStore(tmp_path)
@@ -215,12 +216,67 @@ def test_refused_write_is_visible_in_the_committed_owner_reply(tmp_path, monkeyp
             assert 'problem' not in detail
 
         run = WorkRun(job, time.time())
-        run.response = 'I checked the account.'
+        run.response = 'I checked the account, but I couldn’t make the change because the daily cap was reached.'
         run.outcome = 'partial'
         assert service.work_executor._finish_work(run) is not False
+        service.work_executor._after_work(run)
         stored = store.job(work_id)['response']
-        assert stored.startswith('I checked the account.')
-        assert problem('loss_cap_day')['resolution']['action'] in stored
+        assert stored == 'I checked the account, but I couldn’t make the change because the daily cap was reached.'
+        assert [record['type'] for record in pending_problems(service.work_steps(work_id))] == [
+            'urn:still:refusal:loss_cap_day']
+        assert store.task_notifications(work_id) == []
         with store.db() as db:
             reply, = db.execute('SELECT content FROM messages WHERE job_id=? AND role=?', (work_id, 'assistant'))
         assert reply['content'] == stored
+
+
+@pytest.mark.parametrize('channel', ['web', 'telegram:paired'])
+def test_missing_lookup_input_is_delivered_as_its_own_notice(tmp_path, monkeypatch, channel):
+    import json
+    import time
+
+    from personal_agent.quickstart_service import AgentService
+    from personal_agent.quickstart_store import NOTICE_PROJECTION, QuickStore
+    from personal_agent.refusal_resolutions import INPUT_NOTICE_KIND
+    from personal_agent.work_execution import WorkRun
+
+    store = QuickStore(tmp_path)
+    service = AgentService(store)
+    store.put('telegram', {'enabled': True, 'user_id': 42, 'generation': 'paired', 'owner_language': 'en'})
+    sent = []
+
+    def send(chat, text, *args, **kwargs):
+        sent.append((chat, text))
+        return {'message_id': 50}
+
+    monkeypatch.setattr(service.telegram, 'send_message', send)
+    chat_id = 42 if channel == 'telegram:paired' else None
+    work_id = store.enqueue('Look that up.', 'missing-input', channel=channel, chat_id=chat_id, owner_typed=True)
+    job = service._claim_queued_work()
+    assert job['id'] == work_id
+    with store.db() as db:
+        db.execute('INSERT INTO tool_events(job_id,tool,status,detail,created) VALUES (?,?,?,?,?)',
+                   (work_id, 'web_search', 'failed', json.dumps({'code': 'input_required'}), time.time()))
+    run = WorkRun(job, time.time())
+    run.outcome = 'failed'
+    run.response = 'I couldn’t tell what the lookup was about.'
+    assert service.work_executor._finish_work(run) is not False
+
+    # A restart after the Work commit can recover the notice without duplicating the answer.
+    assert service.work_executor.sweep_after_work() == 1
+    assert service.work_executor.sweep_after_work(now=time.time() + 61) == 0
+    question = 'What should I look up? Tell me the topic or place you want me to look up.'
+    if chat_id:
+        notice = store.notification_of(work_id, INPUT_NOTICE_KIND)
+        assert notice['state'] == 'queued'
+        assert service.telegram_surface.deliver_notification()
+        assert sent == [(chat_id, question)]
+        assert store.notification(notice['id'])['state'] == 'sent'
+    else:
+        assert not sent
+    with store.db() as db:
+        row, = db.execute('SELECT content,channel FROM messages WHERE job_id=? AND delivery_projection=?',
+                          (work_id, NOTICE_PROJECTION))
+    assert dict(row) == {'content': question, 'channel': channel}
+    assert store.job(work_id)['response'] == run.response
+    assert store.last_reply(work_id)['content'] == run.response

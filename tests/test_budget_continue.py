@@ -119,19 +119,24 @@ class BudgetContinueTests(unittest.TestCase):
         receipts=[e for e in store.task_events(job) if e['tool']=='action_continuation' and e['status']=='queued']
         self.assertEqual(len(receipts),1)
 
-    def test_resumed_write_does_not_repeat_the_previous_budget_notice(self):
+    def test_budget_continue_offer_is_separate_from_the_reply_and_settles_on_resume(self):
         note = 'Pick up the library books.'
         answer = 'I saved the note.'
+        partial_answer = 'I checked the notes and still need to save this one.'
         script = loop.Script({'tool_calls': [loop.call('read', 'list_notes')]},
                              {'tool_calls': [loop.call('write', 'save_note', content=note + ' ')]},
-                             {'content': 'I checked the notes and still need to save this one.'})
+                             {'content': partial_answer})
         service, store = self.service(script)
         job = store.enqueue(f'Save a note: {note}', 'write-budget', owner_typed=True)
         notice = resolution_message(problem('attempt_budget'))
 
         self.assertTrue(service.run_one())
         self.assertEqual(store.job(job)['status'], 'partial')
-        self.assertIn(notice, store.job(job)['response'])
+        self.assertEqual(store.job(job)['response'], partial_answer)
+        self.assertTrue(any(event['trace'].get('code') == 'attempt_budget' for event in store.task_events(job)))
+        offer = service.budget_continue_offer(job)
+        self.assertEqual(offer['state'], 'offered')
+        self.assertIn(partial_answer, offer['text'])
         self.assertEqual(store.notes(), [])
         self.assertTrue(self.press(service, job)['resumed'])
 
@@ -144,6 +149,7 @@ class BudgetContinueTests(unittest.TestCase):
         self.assertIn(answer, store.job(job)['response'])
         self.assertNotIn(notice, store.job(job)['response'])
         self.assertEqual(store.job(job)['status'], 'succeeded')
+        self.assertFalse(service.budget_continue_current(store.job(job), offer))
 
     def test_observed_change_cannot_be_replayed_and_unknown_withholds(self):
         service,store,job,run,_=self.stopped()

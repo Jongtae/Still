@@ -32,6 +32,8 @@ import time
 from abc import ABC, abstractmethod
 from dataclasses import dataclass
 
+from .refusal_resolutions import INPUT_NOTICE_KIND, input_notice_current, input_notice_text
+
 
 #: Presence actions ``ConversationSurface.present`` carries (the draft has its own ``show_draft``).
 PRESENCE_REACT = 'react'
@@ -280,6 +282,9 @@ def notice_binding(service, notification):
         # #842: told while its Work is still there to tell about.
         job = service.store.job(notification.get('job_id'))
         return {'delivery_unknown_text': delivery_unknown_text(job)} if job else None
+    if kind == INPUT_NOTICE_KIND:
+        job = service.store.job(notification.get('job_id'))
+        return {'input_text': input_notice_text(service.store, job)} if input_notice_current(service, job) else None
     if kind == 'approval_needed':
         # #820: the document-sharing consent was removed; a prompt an earlier version queued is not shown.
         return None
@@ -364,6 +369,8 @@ def notice_text(service, notification, bound):
         return service.browser_step_prompt(notification.get('job_id'))
     if kind == 'budget_continue':
         return bound['text']
+    if kind == INPUT_NOTICE_KIND:
+        return bound['input_text']
     if kind == 'browser_login_needed':
         return service.browser_login_prompt(notification.get('job_id'))
     if kind == DELIVERY_UNKNOWN_KIND:
