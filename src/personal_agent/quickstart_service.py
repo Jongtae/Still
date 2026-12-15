@@ -2369,7 +2369,9 @@ class AgentService:
         """
         ledger=self.store.retired_secret_ledger()  # an unreadable ledger raises: nothing goes to a model
         if not ledger:return rows
-        return [{**row,'content':self.store.redact_secret_spans(row.get('content'),(),ledger)}
+        from .api_requests import public_destination
+        public=public_destination(self.store)  # #1926
+        return [{**row,'content':self.store.redact_secret_spans(row.get('content'),(),ledger,keep=public)}
                 if isinstance(row.get('content'),str) else row for row in rows]
 
     def owner_words_block(self, request):

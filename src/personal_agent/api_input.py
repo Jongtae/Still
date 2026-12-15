@@ -15,6 +15,20 @@ from .mcp_setup import remote_url, SECRET_PATTERN, SENSITIVE
 from .messages import msg
 
 
+def reviewed_endpoints(text):
+    """#1926: the hosts and paths a draft's balance reads name, which its preview shows the owner in full."""
+    try:
+        data = json.loads(text)
+    except ValueError:
+        return ()
+    if not isinstance(data, dict):
+        return ()
+    reads = data.get('ledger_reads')
+    endpoints = [*(reads if isinstance(reads, list) else ()), data.get('balance_lookup')]
+    return tuple(item[key] for item in endpoints if isinstance(item, dict)
+                 for key in ('host', 'path') if isinstance(item.get(key), str) and item[key])
+
+
 def value(store, text):
     """Canonical non-secret draft; unsupported credential shapes stay explicit."""
     if not isinstance(text, str) or len(text) > 4000:
@@ -24,7 +38,8 @@ def value(store, text):
     except ValueError:
         raise ValueError(msg('api_input.public_json')) from None
     fields = {'name', 'hosts', 'header', 'scheme', 'money', 'note', 'subject_field', 'subject_value', 'probe'}
-    if redact_known_secrets(store, text) != text or SECRET_PATTERN.search(text) or SENSITIVE.search(text):
+    public = reviewed_endpoints(text)
+    if redact_known_secrets(store, text, public=public) != text or SECRET_PATTERN.search(text) or SENSITIVE.search(text):
         raise ValueError(msg('api_input.public_only'))
     if isinstance(data, dict) and 'fields' in data:
         # #1380: a code-run secret set; #1445 part 3: its format is one model (``draft_formats``).
@@ -34,7 +49,7 @@ def value(store, text):
         except FormatError as exc:
             raise ValueError(str(exc)) from None
         canonical = json.dumps(draft.model_dump(), sort_keys=True, ensure_ascii=False, separators=(',', ':'))
-        if draft.balance_lookup and draft.balance_lookup.exchange and redact_known_secrets(store, canonical) != canonical:
+        if draft.balance_lookup and draft.balance_lookup.exchange and redact_known_secrets(store, canonical, public=public) != canonical:
             raise ValueError(msg('api_input.public_only'))
         return canonical
     if not isinstance(data, dict) or set(data) not in (fields, fields | {'oauth'}):

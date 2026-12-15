@@ -976,8 +976,10 @@ class SettingsOrchestrator:
         if not isinstance(value, str) or len(value) > max_chars:
             raise SettingsError(msg('settings_orchestrator.invalid_value'))
         value = value.strip()
+        from .api_input import reviewed_endpoints
         from .current_context import redact_known_secrets
-        if redact_known_secrets(self.store, value) != value:
+        public = reviewed_endpoints(value) if (category, setting) == ('api_connections', 'connect') else ()
+        if redact_known_secrets(self.store, value, public=public) != value:
             raise SettingsError(msg('api_input.public_only') if (category, setting) == ('api_connections', 'connect')
                                 else CREDENTIAL_VALUE_MESSAGE)
         row = self._snapshot(category)
