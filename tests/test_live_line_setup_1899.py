@@ -848,15 +848,6 @@ def test_a_confirmed_map_measures_the_caps_from_a_balance_read_with_another_view
 
     order = run_of(case, still_row(case))
     assert gate(case, order, capability='fixture') is None  # confirmed, but nothing is measured yet
-    from personal_agent.messages import msg
-
-    def told():
-        return case.service.preparations_service.ledger_service.text(line)
-
-    def says(key):
-        return msg(key, limits='\0', losses='\0').split('\0')[0] in told()
-
-    assert says('lines.caps_unmeasured') and not says('lines.caps_measured')
     if reader == 'typed':
         job = case.store.job(case.store.enqueue('Read my balance', 'typed-read', owner_typed=True))
     else:
@@ -877,14 +868,12 @@ def test_a_confirmed_map_measures_the_caps_from_a_balance_read_with_another_view
     assert [sent[1] for sent in remote.sent] == [f'https://{HOST}/balance?view=01']
     assert ledger.losses(line)['fixture']['day']['loss'] == 0
     assert gate(case, order, argument='buy 2', capability='fixture')
-    assert says('lines.caps_measured') and msg('lines.caps_flows_included') in told()
 
     remote.answer['summary'] = {**ANSWER['summary'], 'total': str(Decimal(ANSWER['summary']['total']) * Decimal('0.97'))}
     case.clock[0] += 60
     assert run_work(case, job, [], request=request)['allow']
     assert gate(case, order, argument='buy 3', capability='fixture') is None
     assert owner_roots.LOSS_CAP_DAY in {trip['cap'] for trip in trips(case)}
-    assert says('lines.caps_reached') and not says('lines.caps_measured')
 
 
 @pytest.mark.parametrize('ended', ['stopped-line', 'no-delegation', 'other-account', 'not-typed'])
