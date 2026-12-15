@@ -715,3 +715,59 @@ def test_loss_unknown_refuses_protected_numeric_forms_and_unsafe_labels(case, ac
     assert not any(row['kind'] == 'browser_approval_needed' for row in case.store.task_notifications(job['id']))
     [refusal] = code_run.evidence(result)['refused_effects']
     assert refusal['code'] == 'code_approval_preview_unrepresentable'
+
+
+@pytest.mark.parametrize('reader', ['scheduled', 'typed'])
+def test_a_confirmed_map_measures_the_caps_from_a_balance_read_with_another_view(case, monkeypatch, reader):
+    """#1942: drafting the map, the owner's confirmation, one ordinary balance read, then a measured cap."""
+    from personal_agent import preparations as prep
+    from personal_agent.api_requests import save_slot
+    from personal_agent.browser_jar import MemoryKey
+    from test_condition_check_orders_1194 import run_work
+    from test_condition_checks_972 import HOST, SECRET
+    from test_line_ledger_1831 import ANSWER, Service
+
+    monkeypatch.setattr('personal_agent.code_run.time.time', lambda: case.clock[0])
+    line = open_line(case, 'Account')
+    delegate(case, line, capabilities=['fixture'], day_loss_pct=2, cumulative_loss_pct=10)
+    switch(case, True)
+    case.store.api_slot_key = MemoryKey()
+    save_slot(case.store, 'fixture', [HOST], {'TOKEN': SECRET}, encrypted=True, money=True, code={'fields': ['TOKEN']})
+    remote = Service()
+    monkeypatch.setattr('personal_agent.api_requests.pinned_http_request', remote.pin)
+    monkeypatch.setattr('personal_agent.local_tools._bounded_system_resolver', remote.resolve)
+
+    setup = case.store.job(case.store.enqueue('Connect the ledger', 'connect-ledger', owner_typed=True))
+    draft = case.service.settings_tools(setup)('settings_change', {
+        'category': 'api_connections', 'setting': 'connect', 'value': json.dumps({'name': 'fixture', 'ledger_reads': [
+            {'host': HOST, 'path': '/balance', 'params': {'view': '01'}, 'values': {'total_value': '$.summary.total'}}]})})
+    settings = case.service.settings_orchestrator
+    row = settings._drafts()[draft['draft_id']]
+    assert settings.confirm(row['owner'], row['channel'], row['id'], row['digest'])['state'] == 'applied'
+
+    order = run_of(case, still_row(case))
+    assert gate(case, order, capability='fixture') is None  # confirmed, but nothing is measured yet
+    if reader == 'typed':
+        job = case.store.job(case.store.enqueue('Read my balance', 'typed-read', owner_typed=True))
+    else:
+        job = run_of(case, case.preps.create(
+            kind=prep.KIND_PREPARE, goal='Read account', due_at=case.clock[0] + 120, timezone='UTC', channel='web',
+            created_from=case.owner, state=prep.STATE_SCHEDULED, recurrence=None,
+            accepted_by=prep.ACCEPTED_OWNER_REQUEST, line_id=line))
+    request = {'method': 'GET', 'host': HOST, 'path': '/balance', 'query': 'view=02',
+               'headers': [['authorization', 'Bearer {{FIXTURE_TOKEN}}']]}
+    ledger = case.service.preparations_service.ledger_service
+    if reader == 'typed':
+        assert run_work(case, job, [], request=request)['allow']
+        assert remote.sent == [] and not ledger.losses(line)  # this Work has not opened the line
+        case.service.line_handler(job)({'action': 'read', 'line': line})
+    assert run_work(case, job, [], request=request)['allow']
+    assert [sent[1] for sent in remote.sent] == [f'https://{HOST}/balance?view=01']
+    assert ledger.losses(line)['fixture']['day']['loss'] == 0
+    assert gate(case, order, argument='buy 2', capability='fixture')
+
+    remote.answer['summary'] = {**ANSWER['summary'], 'total': str(Decimal(ANSWER['summary']['total']) * Decimal('0.97'))}
+    case.clock[0] += 60
+    assert run_work(case, job, [], request=request)['allow']
+    assert gate(case, order, argument='buy 3', capability='fixture') is None
+    assert owner_roots.LOSS_CAP_DAY in {trip['cap'] for trip in trips(case)}
