@@ -1,5 +1,6 @@
 """Owner-reviewed setup for a capped line with no balance measurement."""
 import json
+import re
 from decimal import Decimal
 
 import pytest
@@ -7,6 +8,7 @@ import pytest
 from personal_agent import line_ledger as ll, owner_roots
 from personal_agent.decision import FixtureDecisionEngine, OUTCOME_DECIDED, StructuredDecision, fixture_confidence
 from personal_agent.messages import msg
+from personal_agent.telegram_locale import translate
 from personal_agent.owner_acts import KIND_BASELINE
 from owner_act_script import items_of
 from test_condition_check_orders_1194 import switch
@@ -280,8 +282,10 @@ def test_observed_read_drafts_exact_values_and_one_tap_records_them(case, monkey
     assert remote.sent == [('GET', f'https://{HOST}/balance', {'authorization': f'Bearer {SECRET}'}, None)]
     settings = case.service.settings_orchestrator
     [draft] = settings.pending_for_work(job['id'])
-    assert '1012345.50' in draft['effect'] and '400000' in draft['effect'] and '-1200' in draft['effect']
+    assert '1,012,345.50' in draft['effect'] and '400,000' in draft['effect'] and '-1,200' in draft['effect']
     assert '9999' not in draft['effect']
+    for lang in ('en', 'ja', 'zh'):
+        assert not re.search('[가-힣]', translate(draft['effect'], lang)), 'every line is a catalog line'
     assert not slots(case.store)['fixture'].get('ledger_reads')
     assert not ledger.losses(line)
     assert gate(case, job, argument='buy 2', capability='fixture') is None
@@ -355,7 +359,7 @@ def test_line_setup_from_a_reviewed_lookup(case, monkeypatch, next_day):
     settings = case.service.settings_orchestrator
     [draft] = settings.pending_for_work(job['id'])
     assert draft['expires_at'] is None
-    assert '1012345.50' in draft['effect']
+    assert '1,012,345.50' in draft['effect']
     assert 'account-fixture-123' not in draft['effect'] and SECRET not in draft['effect']
     assert not slots(case.store)['fixture'].get('ledger_reads')
     assert not ledger.losses(line)
@@ -369,7 +373,7 @@ def test_line_setup_from_a_reviewed_lookup(case, monkeypatch, next_day):
     assert len(remote.sent) == 2
     [replacement] = settings.pending_for_work(next_job['id'])
     assert replacement['ledger_observation']['row'] != draft['ledger_observation']['row']
-    assert '1023456.75' in replacement['effect']
+    assert '1,023,456.75' in replacement['effect']
 
     result = case.service.work_settings_draft(next_job['id'], {
         'action': 'confirm', 'digest': settings.drafts_digest([replacement]),
@@ -554,8 +558,10 @@ def test_reviewed_balance_reuses_in_code_fields_and_exact_exchange(case, monkeyp
     settings.propose(case.service.settings_owner(job), job['channel'], 'api_connections', 'connect',
                      json.dumps({'name': 'fixture', 'balance_lookup': lookup}), work_id=job['id'])
     [preview] = settings.pending_for_work(job['id'])
-    assert reviewed in preview['effect'] and '{{APP_SECRET}}' in preview['effect']
-    assert values['APP_SECRET'] not in preview['effect']
+    assert msg('settings_orchestrator.api_lookup_update', name='fixture') in preview['effect']
+    assert reviewed not in preview['effect'] and '{{' not in preview['effect']
+    assert reviewed in preview['exact_values'] and '{{APP_SECRET}}' in preview['exact_values']
+    assert values['APP_SECRET'] not in preview['effect'] + preview['exact_values']
     result = settings.confirm(case.service.settings_owner(job), job['channel'], preview['id'], preview['digest'])
     assert result['state'] == 'applied', result
     assert slots(case.store)['fixture']['balance_lookup']['exchange']['read'] == reviewed

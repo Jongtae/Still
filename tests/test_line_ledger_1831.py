@@ -417,7 +417,8 @@ class OwnerPath(PhoneInputServiceCase):
             'category': 'api_connections', 'setting': 'connect',
             'value': json.dumps({**CODE_SET, 'ledger_reads': [self.LEDGER]}), 'continue_work': 'yes'})
         row = self.settings._drafts()[draft['draft_id']]
-        self.assertIn(f"GET {CODE_SET['hosts'][0]}/v1/balance", row['effect'])
+        self.assertIn(f"GET {CODE_SET['hosts'][0]}/v1/balance", row['exact_values'])
+        self.assertNotIn('/v1/balance', row['effect'])
         # Drafting alone changes nothing: the set has no ledger read until the owner confirms.
         self.assertNotIn('ledger_reads', slots(self.store)['example-broker'])
         with self.store.db() as db:
@@ -507,12 +508,19 @@ def test_owner_can_draft_only_the_ledger_map_for_an_existing_connection(setup):
     draft = setting('settings_change', {
         'category': 'api_connections', 'setting': 'connect',
         'value': json.dumps({'name': name, 'ledger_reads': [OwnerPath.LEDGER]})})
-    assert '/v1/balance' in draft['summary']
-    assert 'total_value $.total' in draft['summary']
-    assert 'ledger_reads' not in slots(store)[name]
-
     settings = service.settings_orchestrator
     row = settings._drafts()[draft['draft_id']]
+    # #1940: plain words in the body, and every exact detail in the same message below it.
+    for detail in ('/v1/balance', 'total_value $.total', 'view=summary'):
+        assert detail in row['exact_values'] and detail not in row['effect']
+        assert detail in settings.confirmation_text([row])
+    for lang in ('en', 'ja', 'zh'):
+        assert not re.search('[가-힣]', translate(row['effect'], lang)), 'every line is a catalog line'
+    assert '$.' not in row['effect'] and '{{' not in row['effect'] and CODE_SET['hosts'][0] in row['effect']
+    body, folded = settings.confirmation_text([row], folded=True).split('<blockquote expandable>')
+    assert '/v1/balance' not in body and '/v1/balance' in folded
+    assert 'ledger_reads' not in slots(store)[name]
+
     button = {'operation': 'confirm', 'draft_id': row['id'], 'digest': row['digest']}
     with pytest.raises(ValueError, match=msg('settings_orchestrator.owner_confirm_only')):
         service.conversation_settings_request(button, row['owner'], row['channel'], owner_typed=False)
@@ -533,6 +541,7 @@ def ApiCredentialsRead(store, slot):  # noqa: N802 - reads like the call it wrap
 # -- told in conversation: the review and the line's runs ------------------------------------------------------
 
 from personal_agent.messages import msg  # noqa: E402
+from personal_agent.telegram_locale import translate
 from test_line_terms_1838 import TERMS, _TermsCase  # noqa: E402
 
 
@@ -591,3 +600,26 @@ class ToldInConversation(_TermsCase):
         plain = ledger.run_text({'id': 'run-1'}, row)
         self.assertIn(msg('lines.ledger_note'), plain)
         self.assertNotIn(msg('lines.ledger_change_percent', percent='0.00'), plain)
+
+
+@pytest.mark.parametrize('resumes', [True, False])
+def test_the_saved_answer_never_says_a_withheld_work_goes_on(setup, resumes):
+    """#1940: live, the answer said the Work goes on after its continuation had been withheld."""
+    store, service, _wire, _home = setup
+    store.api_slot_key = MemoryKey()
+    name = CODE_SET['name']
+    api_requests.save_slot(store, name, CODE_SET['hosts'], dict(VALUES), note=CODE_SET['note'],
+                           money=True, encrypted=True, code={'fields': CODE_SET['fields'], 'reads': CODE_SET['reads']})
+    job = store.job(store.enqueue('Keep a ledger of the account', 'original'))
+    draft = service.settings_tools(job)('settings_change', {
+        'category': 'api_connections', 'setting': 'connect', 'continue_work': 'yes',
+        'value': json.dumps({'name': name, 'ledger_reads': [OwnerPath.LEDGER]})})
+    settings = service.settings_orchestrator
+    row = settings._drafts()[draft['draft_id']]
+    if not resumes:
+        with store.db() as db:
+            db.execute("INSERT INTO tool_events(job_id,tool,status,detail,created) VALUES (?,'settings_continuation','withheld',?,?)",
+                       (job['id'], json.dumps({'draft_ids': [row['id']], 'resumed': False}), 1.0))
+    answer = settings.confirm(row['owner'], row['channel'], row['id'], row['digest'])['response']
+    assert (msg('settings_orchestrator.reads_added') in answer) is resumes
+    assert (msg('settings_orchestrator.reads_saved_not_resumed') in answer) is not resumes

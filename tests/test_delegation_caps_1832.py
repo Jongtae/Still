@@ -609,7 +609,10 @@ class OrderMapOwnerPath(PhoneInputServiceCase):
             'category': 'api_connections', 'setting': 'connect',
             'value': json.dumps({**CODE_SET, 'order_fields': [self.ORDER]}), 'continue_work': 'yes'})
         row = self.settings._drafts()[draft['draft_id']]
-        self.assertIn('/v1/orders', row['effect'])
+        # #1940: the exact order map is in the same confirmation, below the plain words.
+        self.assertIn('/v1/orders', row['exact_values'])
+        self.assertIn('/v1/orders', self.settings.confirmation_text([row]))
+        self.assertNotIn('/v1/orders', row['effect'])
         self.assertNotIn('order_fields', slots(self.store)[CODE_SET['name']])  # a draft changes nothing
         with self.store.db() as db:
             db.execute("UPDATE jobs SET status='partial' WHERE id=?", (self.job['id'],))
