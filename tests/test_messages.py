@@ -26,6 +26,15 @@ MIGRATED_MODULES = {
     'effect_ledger.py': set(),
     'turn_prompt.py': set(),
     'loop_helpers.py': set(),
+    'tool_definitions.py': {
+        '[가림: ',  # Stored redaction marker; not a UI sentence.
+        '자]',  # Stored redaction marker; not a UI sentence.
+        '[가림]',  # Stored redaction marker; not a UI sentence.
+        # Model-only tool description; Korean examples describe input.
+        (
+            'Search the owner\'s current saved Memory for a fact relevant to this request. Use concise terms from the request and likely synonyms (for example, sushi and 초밥); results include saved_at and a source reference with source_status, as in list_memory, so you can say why you know something. Search only when prior saved information can help. It returns a bounded set and never reads another owner\'s data.'
+        ),
+    },
     'completion_judgment.py': {
         'finish 인수가 올바르지 않습니다. status, evidence_refs(도구 호출 id 목록), summary를 지정하세요.',  # Model-only finish-claim retry guidance.
         '완료(done)에는 요청이 끝났음을 보여 주는 도구 호출 id가 evidence_refs에 하나 이상 필요합니다. 도구가 필요 없는 대화라면 finish 없이 바로 답하세요.',  # Model-only finish-claim retry guidance.
@@ -91,15 +100,7 @@ MIGRATED_MODULES = {
     'decision_routes.py': {
         '다시 해봐',  # Synthetic owner message sent only to the model by the route probe.
     },
-    'agent_runtime.py': {
-        '[가림: ',  # Stored redaction marker; not a UI sentence.
-        '자]',  # Stored redaction marker; not a UI sentence.
-        '[가림]',  # Stored redaction marker; not a UI sentence.
-        # Model-only tool description; Korean examples describe input.
-        (
-            'Search the owner\'s current saved Memory for a fact relevant to this request. Use concise terms from the request and likely synonyms (for example, sushi and 초밥); results include saved_at and a source reference with source_status, as in list_memory, so you can say why you know something. Search only when prior saved information can help. It returns a bounded set and never reads another owner\'s data.'
-        ),
-    },
+    'agent_runtime.py': set(),
     'settings_orchestrator.py': {
         r'(?:confirm|확인)\s+([A-Za-z0-9_-]+)',  # Matches owner input; never emitted.
         r'(?:cancel|취소)\s+([A-Za-z0-9_-]+)',  # Matches owner input; never emitted.
