@@ -21,6 +21,7 @@ PRESERVED_KOREAN_ROLE_IDS = frozenset({
 
 # Every retained literal is input syntax, stored identity, or guidance for the model.
 MIGRATED_MODULES = {
+    'runtime_shared.py': set(),  # Owner-visible text uses the existing message catalog.
     'browser_signin.py': {
         '[가림]',  # Redaction sentinel recognized in later comparisons.
     },
