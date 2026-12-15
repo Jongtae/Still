@@ -138,9 +138,6 @@ def test_only_the_same_piece_tree_can_update_a_check(keyed):
         with pytest.raises(runtime.ToolError) as exc:
             update(c, caller, row, {'plan': 'out of scope'})
         assert exc.value.code == 'check_outside_preparation_tree'
-    with pytest.raises(runtime.ToolError) as exc:
-        update(c, work['id'], row, {}, preparation_id=piece['id'])
-    assert exc.value.code == 'check_inactive'
     assert json.loads(saved(c, row)) == {'plan': {'limit': 3}}
 
 
@@ -378,16 +375,17 @@ def test_stale_digest_refusal_lists_live_targets_1693(keyed):
     assert row['id'] in str(exc.value) and arguments(row, {})['check_digest'] in str(exc.value)
 
 
-def test_inactive_refusal_lists_live_targets_1693(keyed):
+def test_patch_to_an_active_row_without_a_check_skips_and_lists_live_targets(keyed):
     c = keyed
     row = prepared(c, line=line(c))
     run(c, stdout='Condition met')
     piece = start_piece(c, row)
     work = wake_job(c, piece)
-    with pytest.raises(runtime.ToolError) as exc:
-        update(c, work['id'], row, {}, preparation_id=piece['id'])
-    assert exc.value.code == 'check_inactive'
-    assert row['id'] in str(exc.value) and arguments(row, {})['check_digest'] in str(exc.value)
+    result = update(c, work['id'], row, {'plan': 1}, preparation_id=piece['id'])
+    assert (result['state'], result['reason']) == ('skipped', 'no_check')
+    assert row['id'] in result['next_step'] and arguments(row, {})['check_digest'] in result['next_step']
+    assert not current(c, piece)['check_spec']
+    assert not saved(c, row)
 
 
 def test_inactive_refusal_names_the_creation_path_when_no_target_1693(keyed):

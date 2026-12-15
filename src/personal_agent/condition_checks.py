@@ -691,9 +691,12 @@ class ConditionChecks:
                     allowed = False
                 if not allowed:
                     raise not_run(ToolError(msg('checks.update_scope'), 'check_outside_preparation_tree'))
-                if digest is None:
-                    spec = db.execute('SELECT check_spec FROM preparations WHERE id=?', (check_id,)).fetchone()
-                    digest = json.loads(spec['check_spec'])['digest'] if spec and spec['check_spec'] else digest
+                target = db.execute('SELECT state, check_spec FROM preparations WHERE id=?', (check_id,)).fetchone()
+                if target and target['state'] in (prep.STATE_SCHEDULED, prep.STATE_RUNNING) and not target['check_spec']:
+                    return {'state': 'skipped', 'reason': 'no_check',
+                            'next_step': self._targets_message(self.state_targets(preparation))}
+                if digest is None and target and target['check_spec']:
+                    digest = json.loads(target['check_spec'])['digest']
                 try:
                     revision = self._state_target(db, check_id, digest)
                 except ToolError as exc:

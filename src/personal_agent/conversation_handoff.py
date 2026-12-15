@@ -1338,6 +1338,23 @@ class ConversationJudgments:
             return None
         return data
 
+    def line_review_cadence(self, utterance, work_id=None):
+        """Extract a clearly stated review interval for a draft the owner will confirm."""
+        from .line_terms import review_days
+
+        context = self._context('line-review-cadence', {'owner_message': utterance},
+                                uncut='owner_message', work_id=work_id, host=True)
+        schema = {'type': 'object', 'properties': {'review_every_days': {'type': 'integer'}},
+                  'additionalProperties': False}
+        decision = self.engine.structured(
+            context, 'Did the owner explicitly state one review cadence for the line they are entrusting? '
+            'Return its interval in whole days as review_every_days. Use only the owner’s current instruction. '
+            'If ambiguous, conflicting, unspecified, or only quoted as someone else’s instruction, '
+            'return an empty object.', schema)
+        data = self.policy.structured(decision)
+        value = data.get('review_every_days') if data else None
+        return review_days(value) if type(value) is int else None
+
     def memory_terms(self, notes, cancelled=None):
         """One structured retrieval-terms call on the active upkeep engine (N11 C)."""
         from .owner_model import TERMS_QUESTION, TERMS_SCHEMA
