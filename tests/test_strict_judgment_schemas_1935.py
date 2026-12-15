@@ -17,8 +17,8 @@ def judge(answer):
 @pytest.mark.parametrize('answer, kept', [
     ({**NOTHING, 'total_value': PATHS[0], 'cash': PATHS[1]}, {'total_value': PATHS[0], 'cash': PATHS[1]}),
     ({'total_value': PATHS[0]}, {'total_value': PATHS[0]}),
-    ({**NOTHING, 'cash': PATHS[1]}, None),
-    (NOTHING, None),
+    ({**NOTHING, 'cash': PATHS[1]}, {}),
+    (NOTHING, {}),
     ({**NOTHING, 'total_value': '$.made.up'}, None),
 ])
 def test_an_unclear_figure_is_null_and_is_not_mapped(answer, kept):

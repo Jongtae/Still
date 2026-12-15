@@ -318,6 +318,68 @@ def test_observed_read_drafts_exact_values_and_one_tap_records_them(case, monkey
     assert len(remote.sent) == 1
 
 
+@pytest.mark.parametrize('later', ['prices', 'nothing', 'unavailable'])
+def test_a_balance_followed_by_price_reads_is_still_offered(case, monkeypatch, later):
+    """#1935: the replay read prices after the balance in one run, and only the newest response was looked at."""
+    import json
+
+    from personal_agent import preparations as prep
+    from personal_agent.api_requests import save_slot
+    from personal_agent.browser_jar import MemoryKey
+    from test_condition_check_orders_1194 import run_work
+    from test_condition_checks_972 import HOST, SECRET
+    from test_line_ledger_1831 import Service
+
+    line = open_line(case, 'Account')
+    delegate(case, line, capabilities=['fixture'], day_loss_pct=2)
+    case.store.api_slot_key = MemoryKey()
+    save_slot(case.store, 'fixture', [HOST], {'TOKEN': SECRET}, encrypted=True, money=True, code={'fields': ['TOKEN']})
+    switch(case, True)
+    row = case.preps.create(kind=prep.KIND_PREPARE, goal='Read account', due_at=case.clock[0] + 120, timezone='UTC',
+                            channel='web', created_from=case.owner, state=prep.STATE_SCHEDULED, recurrence=None,
+                            accepted_by=prep.ACCEPTED_OWNER_REQUEST, line_id=line)
+    job = run_of(case, row)
+    remote = Service()
+    monkeypatch.setattr('personal_agent.api_requests.pinned_http_request', remote.pin)
+    monkeypatch.setattr('personal_agent.local_tools._bounded_system_resolver', remote.resolve)
+    asked, answering = [], [False]
+
+    def fields(context, _question, _schema):
+        asked.append(context.facts['endpoint'])
+        if not answering[0]:
+            return None
+        paths = context.facts['numeric_paths'].split()
+        total = '$.summary.total' if '$.summary.total' in paths else None
+        return StructuredDecision(OUTCOME_DECIDED, {'total_value': total, 'cash': None, 'realised_pnl': None,
+                                                    'open_pnl': None, 'net_external_flow': None}, fixture_confidence())
+
+    case.service.use_decision_engine(FixtureDecisionEngine(structured=fields))
+    request = {'method': 'GET', 'host': HOST, 'path': '/balance', 'headers': [['authorization', 'Bearer {{FIXTURE_TOKEN}}']]}
+    assert run_work(case, job, [], request=request, stdout='{}')['allow']
+    ledger = case.service.preparations_service.ledger_service
+    settings = case.service.settings_orchestrator
+    assert asked == ['/balance'] and settings.pending_for_work(job['id']) == []  # no answer is not a "no"
+    with case.store.db() as db:
+        [kept] = [json.loads(item['excerpt']) for item in ledger._observations(db, line)]
+    prices = {**kept, 'endpoint': {**kept['endpoint'], 'path': '/prices'}}
+    if later == 'prices':
+        for candles in ([{'p': 1}], [{'p': 1}, {'p': 2}]):
+            case.clock[0] += 1
+            assert ledger.keep_observation(job, line, {**prices, 'data': {'candles': candles}})
+    asked.clear()
+    answering[0] = later != 'unavailable'
+    offered = ledger.offer_setup(job, line)
+    drafts = settings.pending_for_work(job['id'])
+    if later == 'unavailable':
+        assert not offered and not drafts
+        return
+    assert offered and len(drafts) == 1 and '1012345.50' in drafts[0]['effect']
+    assert asked == (['/prices', '/balance'] if later == 'prices' else ['/balance'])
+    asked.clear()
+    ledger.offer_setup(job, line)
+    assert asked == []  # the price response is known, and the balance is already offered
+
+
 @pytest.mark.parametrize('next_day', [False, True], ids=['same-observation', 'next-settlement-day'])
 def test_line_setup_from_a_reviewed_lookup(case, monkeypatch, next_day):
     from personal_agent import preparations as prep
