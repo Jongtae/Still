@@ -1557,14 +1557,14 @@ class CodeRunner:
 
         The figures come only from the response Still received (``ApiRequests.code_own_read``), for the set's
         owner-reviewed read and fixed parameters; nothing the run printed or returned is read.  The run is told
-        how many were recorded and the code of each refusal.  #1942: the owner's typed Work that read the line
-        records too; it is the same conversation that can supply the setup sample.
+        how many were recorded and the code of each refusal.  #1942: the owner's typed Work records too.
+        #1947: its reading belongs to the account, so it goes to the lines whose loss caps cover that connection,
+        not to whichever line the Work had open.
         """
         requests, self._ledger_requests = self._ledger_requests, {}
         line_id = self._ledger_line
-        if line_id is None and self._candidate_line is not None and self._explicit_ledger_line() == self._candidate_line:
-            line_id = self._candidate_line  # still the typed Work's line: not stopped since the run began
-        if not requests or line_id is None:
+        account_lines = getattr(self.approvals, 'ledger_account_lines', None)
+        if not requests or line_id is None and not callable(account_lines):
             return
         from .api_requests import ApiRequests
         from .line_ledger import LineLedger
@@ -1575,6 +1575,9 @@ class CodeRunner:
             # #1843 (C8): the run's effects already happened; a failed ledger read (a locked database, an
             # unexpected answer) is only an unrecorded read, never a failed run that invites a retry.
             try:
+                lines = [line_id] if line_id is not None else account_lines(name)
+                if not lines:
+                    continue
                 owners = dict(self._owners.get(under, ()))
                 slot = owners.get(name)
                 copy = self._own_copy(request, under) if scratch is not None and slot is not None else None
@@ -1589,13 +1592,15 @@ class CodeRunner:
                     unrecorded += 1
                     continue
                 data, provenance = observed
-                LineLedger(self.store, time.time).record(line_id, name, read, data, provenance, work_id=self.work_id)
+                for line in lines:
+                    LineLedger(self.store, time.time).record(line, name, read, data, provenance, work_id=self.work_id)
             except Exception:
                 unrecorded += 1
                 refusals.append('ledger_candidate_unavailable')
                 continue
             recorded += 1
-        result['ledger_reads_recorded'] = recorded
+        if recorded or unrecorded:
+            result['ledger_reads_recorded'] = recorded
         if unrecorded:
             result['ledger_reads_unrecorded'] = unrecorded
             result['ledger_read_refusals'] = refusals
@@ -2136,8 +2141,8 @@ class CodeRunner:
                         self._status_read = message
                     if (allow and phase == 'run' and recorded is None
                             and str(message.get('method') or '').upper() == 'GET'):
+                        self._note_ledger_read(message)
                         if self._candidate_line is not None:
-                            self._note_ledger_read(message)
                             self._note_balance_candidate(message)
                     if callable(on_claim) and len(self._claims) > claims:
                         receipt, method, host, path = self._claims[-1]

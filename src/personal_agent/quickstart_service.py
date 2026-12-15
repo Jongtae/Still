@@ -5496,6 +5496,10 @@ class AgentService:
             def ledger_read_line(self):
                 if service.owner_typed_work(job) and not service.work_stopped(job['id']):
                     return service.preparations_service.held_line(job['id'])
+            def ledger_account_lines(self,connection):
+                if service.owner_typed_work(job) and not service.work_stopped(job['id']):
+                    return service.preparations_service.ledger_service.account_lines(connection)
+                return []
             def ledger_capture_needed(self,line,connection):
                 return (not service.work_stopped(job['id'])
                         and service.preparations_service.ledger_service.capture_needed(line,connection))

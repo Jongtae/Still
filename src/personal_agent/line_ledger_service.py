@@ -107,6 +107,13 @@ class LedgerService:
         return [root for root in owner_roots.account_delegations(db, now, connection)
                 if root['line_id'] == line]
 
+    def account_lines(self, connection):
+        """The active lines whose capped standing delegation covers ``connection`` now."""
+        with self.service.store.db() as db:
+            roots = owner_roots.account_delegations(db, self.service.preparations.clock(), connection)
+            lines = dict.fromkeys(root['line_id'] for root in roots if root['line_id'])
+            return [line for line in lines if not prep.line_refusal(db, line)]
+
     def capture_needed(self, line, connection):
         with self.service.store.db() as db:
             return bool(self._setup_roots(db, line, connection))
@@ -369,7 +376,48 @@ class LedgerService:
     # -- what runs and reads are told ------------------------------------------------------------------------
 
     def text(self, line_id, *, review=False):
-        """The ledger part of a line's run input or read; '' for a line with no ledger and no reviewed read."""
+        """The ledger part of a line's run input or read, with the state of its loss caps; '' for neither."""
+        return '\n'.join(part for part in (self._reads_text(line_id, review=review), self.caps_text(line_id)) if part)
+
+    def caps_text(self, line_id):
+        """Whether this line's loss caps are measured, reached or unknown now, as the order check sees them (#1947).
+
+        Without it a run had the figures but not their consequence, and told the owner the caps were unverified.
+        """
+        authority = self.service.payment_authority
+        parts = []
+        with self.service.store.db() as db:
+            for root in owner_roots.capped_delegations(db, self.service.preparations.clock()):
+                if root['line_id'] != line_id:
+                    continue
+                held, reached, _day, lifted, unknown, losses = authority._cap_state(root, db)
+                stopped = [code for code in dict.fromkeys([*held, *(item[0] for item in reached)])
+                           if code not in lifted and code != owner_roots.LOSS_UNKNOWN]
+                limits = []
+                measured = []
+                for window in owner_roots.CAP_WINDOWS.values():
+                    if root.get(f'{window}_loss_limit') is None and root.get(f'{window}_loss_pct') is None:
+                        continue
+                    amount = owner_roots.share_amount(root, losses, window)
+                    name = msg(f'owner_roots.cap_which_loss_cap_{window}')
+                    limits.append(f"{name} {authority._limit_text(root, window, amount)}")
+                    for source, found in (losses or {}).items():
+                        measure = found.get(f'{window}_pct', found[window]) \
+                            if root.get(f'{window}_loss_pct') is not None else found[window]
+                        measured.append((measure, f"{name} {ll.amount(measure['loss']) or msg('lines.ledger_unknown')} ({source})"))
+                facts = {'limits': ', '.join(limits), 'losses': ', '.join(text for _measure, text in measured) or '-'}
+                if stopped:
+                    parts.append(msg('lines.caps_reached', **facts))
+                elif unknown:
+                    parts.append(msg('lines.caps_unmeasured', **facts))
+                else:
+                    parts.append(msg('lines.caps_measured', **facts))
+                if any(measure['flows_unadjusted'] for measure, _text in measured):
+                    parts.append(msg('lines.caps_flows_included'))
+        return '\n'.join(parts)
+
+    def _reads_text(self, line_id, *, review=False):
+        """What the ledger's recorded reads say."""
         service = self.service
         ledger = self.settle(line_id)
         cut = self.cut(line_id)

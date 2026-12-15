@@ -848,6 +848,15 @@ def test_a_confirmed_map_measures_the_caps_from_a_balance_read_with_another_view
 
     order = run_of(case, still_row(case))
     assert gate(case, order, capability='fixture') is None  # confirmed, but nothing is measured yet
+    from personal_agent.messages import msg
+
+    def told():
+        return case.service.preparations_service.ledger_service.text(line)
+
+    def says(key):
+        return msg(key, limits='\0', losses='\0').split('\0')[0] in told()
+
+    assert says('lines.caps_unmeasured') and not says('lines.caps_measured')
     if reader == 'typed':
         job = case.store.job(case.store.enqueue('Read my balance', 'typed-read', owner_typed=True))
     else:
@@ -859,16 +868,49 @@ def test_a_confirmed_map_measures_the_caps_from_a_balance_read_with_another_view
                'headers': [['authorization', 'Bearer {{FIXTURE_TOKEN}}']]}
     ledger = case.service.preparations_service.ledger_service
     if reader == 'typed':
-        assert run_work(case, job, [], request=request)['allow']
-        assert remote.sent == [] and not ledger.losses(line)  # this Work has not opened the line
-        case.service.line_handler(job)({'action': 'read', 'line': line})
+        # #1947: the balance request joined a Work about another line; the account's line gets the reading.
+        other = open_line(case, 'Morning briefing')
+        case.service.line_handler(job)({'action': 'read', 'line': other})
     assert run_work(case, job, [], request=request)['allow']
+    if reader == 'typed':
+        assert not ledger.losses(other)
     assert [sent[1] for sent in remote.sent] == [f'https://{HOST}/balance?view=01']
     assert ledger.losses(line)['fixture']['day']['loss'] == 0
     assert gate(case, order, argument='buy 2', capability='fixture')
+    assert says('lines.caps_measured') and msg('lines.caps_flows_included') in told()
 
     remote.answer['summary'] = {**ANSWER['summary'], 'total': str(Decimal(ANSWER['summary']['total']) * Decimal('0.97'))}
     case.clock[0] += 60
     assert run_work(case, job, [], request=request)['allow']
     assert gate(case, order, argument='buy 3', capability='fixture') is None
     assert owner_roots.LOSS_CAP_DAY in {trip['cap'] for trip in trips(case)}
+    assert says('lines.caps_reached') and not says('lines.caps_measured')
+
+
+@pytest.mark.parametrize('ended', ['stopped-line', 'no-delegation', 'other-account', 'not-typed'])
+def test_a_typed_balance_read_is_recorded_only_for_a_line_capped_on_that_account(case, monkeypatch, ended):
+    """#1947: opening a line does not make an account's reading its own."""
+    from personal_agent.api_requests import save_slot
+    from personal_agent.browser_jar import MemoryKey
+    from test_condition_check_orders_1194 import run_work
+    from test_condition_checks_972 import HOST, SECRET
+    from test_line_ledger_1831 import Service
+
+    line = open_line(case, 'Account')
+    if ended != 'no-delegation':
+        delegate(case, line, capabilities=['elsewhere' if ended == 'other-account' else 'fixture'], day_loss_pct=2)
+    case.store.api_slot_key = MemoryKey()
+    save_slot(case.store, 'fixture', [HOST], {'TOKEN': SECRET}, encrypted=True, money=True, code={
+        'fields': ['TOKEN'], 'ledger_reads': [{'host': HOST, 'path': '/balance', 'params': {},
+                                               'values': {'total_value': '$.summary.total'}}]})
+    remote = Service()
+    monkeypatch.setattr('personal_agent.api_requests.pinned_http_request', remote.pin)
+    monkeypatch.setattr('personal_agent.local_tools._bounded_system_resolver', remote.resolve)
+    job = case.store.job(case.store.enqueue('Read my balance', 'typed-read', owner_typed=ended != 'not-typed'))
+    case.service.line_handler(job)({'action': 'read', 'line': line})
+    if ended == 'stopped-line':
+        case.service.preparations_service.stop_line(line)
+    request = {'method': 'GET', 'host': HOST, 'path': '/balance',
+               'headers': [['authorization', 'Bearer {{FIXTURE_TOKEN}}']]}
+    assert run_work(case, job, [], request=request)['allow']
+    assert remote.sent == [] and not case.service.preparations_service.ledger_service.losses(line)

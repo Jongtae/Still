@@ -14590,6 +14590,30 @@
   "ja": "許容する最大損失",
   "zh": "可接受的最大亏损"
  },
+ "lines.caps_measured": {
+  "ko": "이 계좌의 손실 한도는 지금 측정되고 있고 닿지 않았어요. 한도: {limits}. 지금 손실: {losses}. Still이 주문을 보낼 때마다 이 장부로 한도를 직접 확인하고, 닿으면 막아요. 그러니 한도가 검증되지 않았다고 말하거나, 검증을 주문의 조건으로 두거나, 검증을 기다리며 미루지 마세요.",
+  "en": "This account's loss limits are measured now and not reached. Limits: {limits}. Loss now: {losses}. Still checks them against this ledger at every order and stops one that would go past a reached limit. So do not say the limits are unverified, make verifying them a condition of an order, or wait for it.",
+  "ja": "この口座の損失上限は現在測定されていて、達していません。上限: {limits}。現在の損失: {losses}。Still は注文のたびにこの帳簿で上限を確認し、達していれば止めます。上限が未検証だと言ったり、検証を注文の条件にしたり、検証を待って先延ばししないでください。",
+  "zh": "此账户的亏损上限目前正在测量，且未达到。上限：{limits}。当前亏损：{losses}。Still 每次下单都会用此账本检查上限，达到时会拦下。因此不要说上限未经验证，不要把验证作为下单条件，也不要为等待验证而拖延。"
+ },
+ "lines.caps_reached": {
+  "ko": "손실 한도에 닿아 이 계좌의 새 주문과 변경을 멈췄어요. 한도: {limits}. 지금 손실: {losses}. 소유자가 직접 시킨 주문과 승인한 주문은 그대로 가요. 오늘만 계속할지, 정리할지, 한도를 바꿀지 소유자에게 물어보세요.",
+  "en": "A loss limit was reached, so new orders and changes on this account are stopped. Limits: {limits}. Loss now: {losses}. Orders the owner types or approves still go. Ask the owner whether to continue for today, unwind, or change the limit.",
+  "ja": "損失上限に達したため、この口座の新しい注文と変更を止めています。上限: {limits}。現在の損失: {losses}。オーナーが直接指示または承認した注文は通ります。今日だけ続けるか、整理するか、上限を変えるかをオーナーに尋ねてください。",
+  "zh": "已达到亏损上限，此账户的新订单和变更已停止。上限：{limits}。当前亏损：{losses}。所有者亲自下达或批准的订单仍可执行。请询问所有者是仅今天继续、平仓，还是更改上限。"
+ },
+ "lines.caps_unmeasured": {
+  "ko": "이 계좌의 손실을 아직 측정할 수 없어 예약된 주문이 멈춰 있어요. 한도: {limits}. 장부에 연결된 잔고 조회를 이 실행에서 한 번 보내면 측정이 시작돼요. 먼저 그 조회를 하고, 연결된 조회가 없으면 잔고 조회를 장부에 연결하는 설정을 바로 제안하세요. 소유자에게 막혔다고만 말하지 마세요.",
+  "en": "This account's loss cannot be measured yet, so scheduled orders are held. Limits: {limits}. Sending the balance read connected to the ledger once in this run starts the measuring. Do that first; if no read is connected, propose the setting that connects one right away. Do not just tell the owner it is blocked.",
+  "ja": "この口座の損失をまだ測定できないため、予約された注文が止まっています。上限: {limits}。帳簿につながる残高照会をこの実行で一度送ると測定が始まります。まずその照会をし、つながる照会がなければ、つなぐ設定をすぐ提案してください。オーナーに止まっているとだけ言わないでください。",
+  "zh": "目前还无法测量此账户的亏损，因此已安排的订单被暂停。上限：{limits}。在本次运行中发送一次与账本相连的余额查询即可开始测量。请先这样做；如果没有相连的查询，请立即提议建立连接的设置。不要只告诉所有者被阻止了。"
+ },
+ "lines.caps_flows_included": {
+  "ko": "이 손실에는 입출금이 따로 빠지지 않아, 출금하면 손실처럼 잡혀요. 한도가 작동하는 데는 문제없어요.",
+  "en": "Deposits and withdrawals are not taken out of this loss, so a withdrawal counts as a loss. The limits still work.",
+  "ja": "この損失から入出金は除かれないため、出金は損失として数えられます。上限の働きに問題はありません。",
+  "zh": "此亏损未扣除存取款，因此取款会计为亏损。上限仍正常起作用。"
+ },
  "lines.ledger_note": {
   "ko": "장부는 Still이 직접 조회한 서비스 응답을 근거로 삼아요(연결 확인 수준). 입출금을 확인할 수 있으면 변화 계산에서 제외해요. 변화를 계산할 수 없으면 모름으로 표시해요.",
   "en": "Ledger figures come from the service’s answers to Still’s own reads (connection-check evidence). The change excludes deposits and withdrawals when the available figures allow it. An unmeasurable change is shown as unknown.",
