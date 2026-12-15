@@ -2261,22 +2261,24 @@ class ApiRequests:
             return None
 
     def code_own_read(self, slot, url, headers, *, host, extra_values=(), covering=(), required_query=None,
-                      redact_short=False, eligible=lambda: True):
+                      redact_short=False, eligible=lambda: True, refusals=None):
         """Still's own copy of a code run's GET to a set's host: ``(data, provenance)``, or None.
 
         #1446 sent it to reconcile a claim (``code_status_read``); #1831 sends it for a line's ledger.  The
         sandbox shows Still each request, never its response, so only this copy is a response Still itself
-        received.  ``required_query`` (#1831) is the owner-reviewed fixed parameters the URL must carry, where
-        ``{{ENV}}`` stands for one of the set's ``in_code`` values; a URL without them is not sent.
+        received.  ``required_query`` (#1831) is the owner-reviewed fixed parameters Still sends, where
+        ``{{ENV}}`` stands for one of the set's ``in_code`` values.  ``refusals`` collects why no copy counted.
 
-        #1843: a ledger copy (``required_query`` given) measures only the set's own pinned account.  The run's
-        query must be exactly those parameters (any other parameter refuses the copy) and Still sends exactly
-        them; only this set's masked values are filled, and a header that carries another set's placeholder or
+        #1843: a ledger copy (``required_query`` given) measures only the set's own pinned account.  Still sends
+        exactly those parameters and nothing of the run's own query (#1942: the run may ask for another view of
+        the same read, and is never told the parameters); only this set's masked values are filled, and a header that carries another set's placeholder or
         value refuses the copy.  A status read (#1446) is unchanged.
         """
         def refuse(code):
             if redact_short:
                 raise ApiError('The host could not capture this balance read.', code)
+            if refusals is not None:
+                refusals.append(code)
             return None
 
         from .api_credentials import ApiCredentials
@@ -2314,9 +2316,7 @@ class ApiRequests:
                 elif '{{' in wanted:
                     return refuse('ledger_candidate_query_fields')
                 expected.append((key, wanted))
-            # Exactly the pinned parameters, each once: an unpinned one could name another account.
-            if sorted(parse_qsl(parts.query, keep_blank_values=True)) != sorted(expected):
-                return refuse('ledger_candidate_query_changed')
+            # Exactly the pinned parameters, each once: the run's own could name another account.
             url = urlunsplit(('https', parts.netloc, parts.path or '/', urlencode(expected), ''))
             parts = urlsplit(url)
             placeholders = {'{{' + env_name(slot['name'], item['name']) + '}}' for item in slot['fields']}

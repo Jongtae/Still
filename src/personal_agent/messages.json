@@ -14501,10 +14501,10 @@
   "zh": "当前没有生效的条款，因此无可继续。"
  },
  "settings_orchestrator.api_ledger_read": {
-  "ko": "일 맡김 장부 조회: {read} (고정 조건: {params}); 읽는 값: {values}. 이 일을 하는 실행이 이 조회를 보내면 Still이 같은 조회를 직접 한 번 더 보내 서비스의 답에서 값을 읽어요.",
-  "en": "Line ledger read: {read} (fixed parameters: {params}); figures read: {values}. When a run of a line sends this read, Still sends its own copy and takes the figures from the service's answer.",
-  "ja": "任せた仕事の帳簿の照会: {read}（固定条件: {params}）; 読む値: {values}。仕事の実行がこの照会を送ると、Still が同じ照会を自分で一度送り、サービスの答えから値を読みます。",
-  "zh": "委托事项账本查询：{read}（固定参数：{params}）；读取的数值：{values}。事项的运行发送此查询时，Still 会自己再发送一次同样的查询，并从服务的回答中读取数值。"
+  "ko": "일 맡김 장부 조회: {read} (고정 조건: {params}); 읽는 값: {values}. 이 일을 하는 실행이나 이 일을 확인한 대화가 이 주소를 조회하면, Still이 위 고정 조건으로 직접 한 번 조회해 서비스의 답에서 값을 읽어요.",
+  "en": "Line ledger read: {read} (fixed parameters: {params}); figures read: {values}. When a run of the line, or a conversation that opened the line, reads this address, Still sends this read itself with the fixed parameters above and takes the figures from the service's answer.",
+  "ja": "任せた仕事の帳簿の照会: {read}（固定条件: {params}）; 読む値: {values}。この仕事の実行、またはこの仕事を確認した会話がこのアドレスを照会すると、Still が上の固定条件で自分で一度照会し、サービスの答えから値を読みます。",
+  "zh": "委托事项账本查询：{read}（固定参数：{params}）；读取的数值：{values}。当此事项的运行或查看过此事项的对话查询该地址时，Still 会按上述固定参数自己查询一次，并从服务的回答中读取数值。"
  },
  "lines.ledger_none": {
   "ko": "장부: 아직 기록된 잔고 조회가 없어요. 이 일의 실행이 확인된 장부 조회({reads})를 보내면 Still이 서비스의 답에서 직접 기록해요.",
