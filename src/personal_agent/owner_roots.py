@@ -64,10 +64,12 @@ CREATE INDEX IF NOT EXISTS owner_roots_kind ON owner_roots(kind, revoked_at);
 #: #1832: one row per delegation, cap and window the cap was reached in (or the loss was unknown in).  A reached
 #: cap is a latch, the kill switch of broker pre-trade controls: it holds for the rest of its window (the day, or
 #: for a cumulative cap until the owner sets a new delegation) even if the measured loss recovers, across restarts.
+#: ``limits`` names the window's limits (amount, share) it reached; NULL, from before #1927, means any of them.
 #: The row is also the "told once" record: the owner is told when it is first written.
 TRIPS_SQL = '''
 CREATE TABLE IF NOT EXISTS owner_root_cap_trips(root_id TEXT NOT NULL, cap TEXT NOT NULL, win TEXT NOT NULL,
-    line_id TEXT, loss TEXT, cap_limit REAL, created_at REAL NOT NULL, PRIMARY KEY(root_id, cap, win));
+    line_id TEXT, loss TEXT, cap_limit REAL, created_at REAL NOT NULL, limits TEXT,
+    PRIMARY KEY(root_id, cap, win));
 '''
 #: #1849 (D11): the owner's continue past a reached loss cap of one standing delegation, one row per delegation, cap
 #: and settlement day.  Only the authenticated owner-interaction path writes it (the owner's own typed words judged to
@@ -88,6 +90,8 @@ def migrate(db):
         if column not in present:
             db.execute(f'ALTER TABLE owner_roots ADD COLUMN {column} {kind}')
     db.executescript(TRIPS_SQL)
+    if 'limits' not in {row[1] for row in db.execute('PRAGMA table_info(owner_root_cap_trips)')}:
+        db.execute('ALTER TABLE owner_root_cap_trips ADD COLUMN limits TEXT')
     db.executescript(CONTINUES_SQL)
 
 
@@ -309,6 +313,33 @@ def share_amount(root, losses, window):
     return sum(bases) * Decimal(str(pct)) / 100
 
 
+def _limit_state(root, losses, window, key):
+    """``(loss, limit, unknown)`` of one configured limit, on its own measurement (a share may start from another base)."""
+    share = key in LOSS_PCTS
+    limit = share_amount(root, losses, window) if share else root[key]
+    measurements = _cap_measurements(losses, window, share=share)
+    known = [item['loss'] for item in measurements if not item['unknown'] and item['loss'] is not None]
+    unknown = limit is None or not measurements or len(known) < len(measurements)
+    # A known subtotal is a lower bound because one source's gain never offsets a loss.
+    return (sum(known, Decimal(0)) if known else None), limit, unknown
+
+
+def _is_reached(loss, limit):
+    return limit is not None and loss is not None and loss >= Decimal(str(limit))
+
+
+def reached_limits(root, losses, cap):
+    """#1927: the limits of ``cap``'s window that are reached or cannot be measured now (what a latch is for)."""
+    window = CAP_WINDOWS[cap]
+    found = []
+    for key in (f'{window}_loss_limit', f'{window}_loss_pct'):
+        if root.get(key) is not None:
+            loss, limit, unknown = _limit_state(root, losses, window, key)
+            if unknown or _is_reached(loss, limit):
+                found.append(key)
+    return tuple(found)
+
+
 def loss_cap_state(root, losses):
     """Return every reached window (or unknown loss), and whether any cap lacks data."""
     found = []
@@ -317,18 +348,11 @@ def loss_cap_state(root, losses):
         reached = []
         unknown = False
         for key in (f'{window}_loss_limit', f'{window}_loss_pct'):
-            limit = root.get(key)
-            if limit is None:
+            if root.get(key) is None:
                 continue
-            share = key in LOSS_PCTS
-            if share:
-                limit = share_amount(root, losses, window)
-            measurements = _cap_measurements(losses, window, share=share)
-            known = [item['loss'] for item in measurements if not item['unknown'] and item['loss'] is not None]
-            unknown |= limit is None or not measurements or len(known) < len(measurements)
-            loss = sum(known, Decimal(0))
-            # A known subtotal is a lower bound because one source's gain never offsets a loss.
-            if limit is not None and known and loss >= Decimal(str(limit)):
+            loss, limit, lacks = _limit_state(root, losses, window, key)
+            unknown |= lacks
+            if _is_reached(loss, limit):
                 reached.append((code, loss, limit))
         if reached:
             found.append(min(reached, key=lambda item: Decimal(str(item[2]))))
@@ -339,8 +363,8 @@ def loss_cap_state(root, losses):
 
 
 def share_start(db, root):
-    """Narrowing keeps the original delegation's start."""
-    root_id = root.get('narrow') or root.get('id')
+    """Narrowing or changing keeps the original delegation's start."""
+    root_id = root.get('narrow') or root.get('change') or root.get('id')
     if root_id is None:
         return root.get('created_at')
     ids = lineage(db, root_id)
@@ -355,23 +379,50 @@ def lineage(db, root_id):
         'ON r.id=l.id WHERE r.replaces IS NOT NULL) SELECT id FROM lineage', (root_id,))]
 
 
+def latch_holds(db, root_id, trip):
+    """Whether a latch (``root_id``, ``cap``, ``limits``) still holds for ``root_id`` (#1832, #1927).
+
+    A delegation keeps the latches of those it replaced.  A change that raised or lifted the limit that was reached
+    ends its latch: the owner then set another one, and the loss is measured against it.  A window may have an amount
+    and a share limit: raising one leaves a latch the other, unraised, also reached.
+    """
+    window = CAP_WINDOWS[trip['cap']]
+    keys = (f'{window}_loss_limit', f'{window}_loss_pct')
+    raised, seen, root = set(), set(), get(db, root_id)
+    while root is not None and root['id'] not in seen:
+        seen.add(root['id'])
+        if root['id'] == trip['root_id']:
+            limits = trip.get('limits') or [key for key in keys if root.get(key) is not None]
+            return not raised or any(key not in raised for key in limits)
+        earlier = get(db, root['replaces']) if root.get('replaces') else None
+        if earlier is not None:
+            raised |= {key for key in keys if _wider(root.get(key), earlier.get(key))}
+        root = earlier
+    return False
+
+
+def _wider(limit, earlier):
+    """Whether ``limit`` allows more than ``earlier``; None is no limit."""
+    return earlier is not None and (limit is None or limit > earlier)
+
+
 def tripped(db, root_id, windows):
     """#1832: the reached cap whose latch holds for ``root_id`` (or a root it replaced) in ``windows``, or None."""
-    ids = lineage(db, root_id)
-    found = db.execute(
-        f"SELECT cap FROM owner_root_cap_trips WHERE root_id IN ({','.join('?' * len(ids))}) AND cap IN (?,?) "
-        f"AND win IN ({','.join('?' * len(windows))}) ORDER BY created_at LIMIT 1",
-        (*ids, LOSS_CAP_DAY, LOSS_CAP_CUMULATIVE, *windows)).fetchone()
-    return found[0] if found else None
+    return next(iter(tripped_codes(db, root_id, windows)), None)
 
 
 def tripped_codes(db, root_id, windows):
     """#1849: every reached cap whose latch holds for ``root_id`` (or a root it replaced) in ``windows``, oldest first."""
     ids = lineage(db, root_id)
-    return [row[0] for row in db.execute(
-        f"SELECT cap FROM owner_root_cap_trips WHERE root_id IN ({','.join('?' * len(ids))}) AND cap IN (?,?) "
-        f"AND win IN ({','.join('?' * len(windows))}) GROUP BY cap ORDER BY min(created_at)",
-        (*ids, LOSS_CAP_DAY, LOSS_CAP_CUMULATIVE, *windows))]
+    found = []
+    for row in db.execute(
+            f"SELECT root_id,cap,limits FROM owner_root_cap_trips WHERE root_id IN ({','.join('?' * len(ids))}) "
+            f"AND cap IN ({','.join('?' * len(CAP_WINDOWS))}) AND win IN ({','.join('?' * len(windows))}) "
+            'ORDER BY created_at, rowid', (*ids, *CAP_WINDOWS, *windows)).fetchall():
+        trip = {**dict(row), 'limits': (row['limits'] or '').split()}
+        if trip['cap'] not in found and latch_holds(db, root_id, trip):
+            found.append(trip['cap'])
+    return found
 
 
 def account_covers(root, capability):
@@ -433,12 +484,23 @@ def record_continue(db, now, caps, window, via, source):
     return written
 
 
-def record_trip(db, now, root_id, cap, window, line_id, loss, limit):
-    """Record one reached cap (or unknown loss) once; True when this call wrote it (the owner is told then)."""
-    return db.execute('INSERT OR IGNORE INTO owner_root_cap_trips(root_id,cap,win,line_id,loss,cap_limit,created_at) '
-                      'VALUES (?,?,?,?,?,?,?)', (root_id, cap, window, line_id,
-                                                 str(loss) if loss is not None else None,
-                                                 str(limit) if isinstance(limit, Decimal) else limit, now)).rowcount == 1
+def record_trip(db, now, root_id, cap, window, line_id, loss, limit, limits=()):
+    """Record one reached cap (or unknown loss) once; True when this call wrote it (the owner is told then).
+
+    ``limits`` (``reached_limits``) are added to a latch already written: another limit of the window may be reached
+    while it holds.
+    """
+    if db.execute('INSERT OR IGNORE INTO owner_root_cap_trips(root_id,cap,win,line_id,loss,cap_limit,created_at,limits) '
+                  'VALUES (?,?,?,?,?,?,?,?)', (root_id, cap, window, line_id, str(loss) if loss is not None else None,
+                                               str(limit) if isinstance(limit, Decimal) else limit, now,
+                                               ' '.join(limits) or None)).rowcount == 1:
+        return True
+    key = (root_id, cap, window)
+    known = db.execute('SELECT limits FROM owner_root_cap_trips WHERE root_id=? AND cap=? AND win=?', key).fetchone()[0]
+    if known and not set(limits) <= set(known.split()):
+        db.execute('UPDATE owner_root_cap_trips SET limits=? WHERE root_id=? AND cap=? AND win=?',
+                   (' '.join(sorted({*known.split(), *limits})), *key))
+    return False
 
 
 def _insert(db, now, **fields):
@@ -642,10 +704,34 @@ def narrower_scope(root, now, body):
     return scope
 
 
+def changed_scope(root, now, body):
+    """#1927: the scope the owner's change gives the standing root, wider or narrower; a null field lifts that limit.
+
+    The line its caps are measured from stays: another line's ledger could show less loss.
+    """
+    if not root or not stands(root, now) or root['kind'] != KIND_STANDING:
+        raise RootRefusal('standing_not_found')
+    scope = validated_scope({**root, **body})
+    if root.get('line_id') is not None and scope['line_id'] != root['line_id']:
+        raise RootRefusal('standing_line')
+    if scope['ends_at'] <= now:
+        raise RootRefusal('standing_end')
+    return scope
+
+
 def narrow_standing(db, now, root_id, body):
+    """The owner's narrowing (``narrower_scope``) of the active root."""
+    return _replace_standing(db, now, root_id, narrower_scope(get(db, root_id), now, body), 'owner-narrowed')
+
+
+def change_standing(db, now, root_id, body):
+    """#1927: the owner's change (``changed_scope``) of the active root.  Only the owner's confirmed draft calls this."""
+    return _replace_standing(db, now, root_id, changed_scope(get(db, root_id), now, body), 'owner-changed')
+
+
+def _replace_standing(db, now, root_id, scope, reason):
     """Replace the active root in the caller's write transaction, invalidating its dispatch tickets."""
-    scope = narrower_scope(get(db, root_id), now, body)
-    db.execute('UPDATE owner_roots SET revoked_at=?, revoked_reason=? WHERE id=?', (now, 'owner-narrowed', root_id))
+    db.execute('UPDATE owner_roots SET revoked_at=?, revoked_reason=? WHERE id=?', (now, reason, root_id))
     from .protective_orders import cancel_claims
     cancel_claims(db, root_id=root_id)
     # The new root names the one it replaces, so an order still in flight under the old root keeps holding

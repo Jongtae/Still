@@ -727,13 +727,13 @@ SETTINGS_CHANGE_DESCRIPTION=("Propose one owner-setting change per item. An exac
  "or name + balance_lookup (reviewed GET).")
 SETTINGS_CHANGE_ARGUMENTS={
  'setting':('category and setting: main_ai route or model, main_ai together (off, or the connected subscription AIs to use together with the Main AI: their ids from settings_read main_ai, comma separated; the Main AI is always included; on keeps the ones ticked before), judgment_ai mode or model, current_context enabled or timezone, '
-  'standing_delegations add or narrow (value is JSON with effects, capabilities, ends_at as Unix seconds, and '
+  'standing_delegations add or change (value is JSON with effects, capabilities, ends_at as Unix seconds, and '
   'optional line_id, amount_limit, day_loss_limit, cumulative_loss_limit, day_loss_pct and cumulative_loss_pct. '
   'effects and capabilities are arrays of strings; use the effect kinds and connection names from settings_read '
   'standing_delegations. Omit any limit the owner did not request. '
   'Loss caps require line_id from entrusted_line. Percent fields use percentage points, such as 2 for 2%. '
-  'For narrow include id and the fields to change. Use only the scope, expiry and limits stated by the owner. '
-  'Add and narrow always need owner confirmation. Use entrusted_line draft_terms separately when the owner '
+  'For change include id and only the fields to change; null lifts a limit, and it may widen or narrow. Use only the scope, expiry and limits stated by the owner. '
+  'Add and change always need owner confirmation. Use entrusted_line draft_terms separately when the owner '
   'gives line terms. If loss setup is missing, use settings_read api_connections for ledger map setup), standing_delegations revoke (value is the delegation id), '
   'scheduled_work daily_calls (0 turns off the daily scheduled Work limit; owner requests and run_now are exempt), '
   'owner_model enabled or daily_calls, developer_mode enabled (on or off: show the AI and model running a Work while the owner waits), '

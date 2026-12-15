@@ -246,7 +246,7 @@ class PaymentAuthority:
                 if start is None:
                     start = self.service.preparations.clock()
             ledger = self.service.preparations_service.ledger_service
-            root_id = root.get('narrow') or root.get('id')
+            root_id = root.get('narrow') or root.get('change') or root.get('id')
             return ledger.losses_in(root['line_id'], db, delegation_start=start, root_id=root_id)
         except Exception as exc:  # noqa: BLE001 - an unreadable ledger is an unknown loss (fail closed)
             LOG.warning('delegation loss not measured root=%s kind=%s', root.get('id'), type(exc).__name__)
@@ -353,6 +353,8 @@ class PaymentAuthority:
             win=owner_roots.CUMULATIVE_WINDOW if code==owner_roots.LOSS_CAP_CUMULATIVE else (day or 'day:unknown')
             self._note_cap_trip(db,{'root':root['id'],'line':root['line_id'],'code':code,'window':win,
                                     'loss':str(loss) if loss is not None else None,'limit':limit,
+                                    'limits':(() if code==owner_roots.LOSS_UNKNOWN else
+                                              owner_roots.reached_limits(root,losses,code)),
                                     'share_amounts': {window: owner_roots.share_amount(root, losses, window)
                                                       for window in owner_roots.CAP_WINDOWS.values()},
                                     'row':(row['id'] if row is not None else None)})
@@ -415,7 +417,7 @@ class PaymentAuthority:
                 pending=list(service.__dict__.get('_cap_trips_pending') or ())
             for delegation in owner_roots.capped_delegations(db,now):
                 if not any(root_id==delegation['id'] for root_id,_code in asked):continue
-                held,reached,day,lifted,_loss_unknown,_losses=self._cap_state(delegation,db)
+                held,reached,day,lifted,_loss_unknown,losses=self._cap_state(delegation,db)
                 if day is None or day=='day:unknown':continue
                 if notice_at is not None and notice_at<float(day.split(':',1)[1]):continue
                 if notice_window is not None and notice_window.startswith('day:') and notice_window!=day:continue
@@ -430,11 +432,12 @@ class PaymentAuthority:
                     if code in picked and code in latching:
                         win=owner_roots.CUMULATIVE_WINDOW if code==owner_roots.LOSS_CAP_CUMULATIVE else day
                         owner_roots.record_trip(db,now,delegation['id'],code,win,delegation['line_id'],
-                                                str(loss) if loss is not None else None,limit)
+                                                str(loss) if loss is not None else None,limit,
+                                                owner_roots.reached_limits(delegation,losses,code))
                 for trip in pending:
                     if trip['root']==delegation['id'] and trip['code'] in picked and trip['code'] in latching:
                         owner_roots.record_trip(db,now,trip['root'],trip['code'],trip['window'],trip['line'],
-                                                trip['loss'],trip['limit'])
+                                                trip['loss'],trip['limit'],trip.get('limits') or ())
                 written=owner_roots.record_continue(db,now,[(delegation['id'],code) for code in picked],day,via,source)
                 if written:
                     db.execute('INSERT INTO tool_events(job_id,tool,status,detail,created) VALUES (?,?,?,?,?)',
@@ -494,12 +497,12 @@ class PaymentAuthority:
         """Reached caps noted but not yet written (their dispatch's transaction is still open) hold as latches."""
         from . import owner_roots
         pending=self.service.__dict__.get('_cap_trips_pending') or ()
-        ids=None
         found=[]
         for trip in list(pending):
             if trip['code']==owner_roots.LOSS_UNKNOWN or trip['window'] not in windows:continue
-            ids=ids if ids is not None else set(owner_roots.lineage(db,root_id))
-            if trip['root'] in ids and trip['code'] not in found:found.append(trip['code'])
+            if trip['code'] not in found and owner_roots.latch_holds(db,root_id,{
+                    'root_id':trip['root'],'cap':trip['code'],'limits':trip.get('limits')}):
+                found.append(trip['code'])
         return found
 
     #: #1832: the refusal codes a delegation's line binding gives (``bounds_refusal``).
@@ -580,8 +583,10 @@ class PaymentAuthority:
         lock=_CAP_TRIPS_LOCK
         with lock:
             pending=service.__dict__.setdefault('_cap_trips_pending',[])
-            if not any((item['root'],item['code'],item['window'])==(trip['root'],trip['code'],trip['window'])
-                       for item in pending):
+            same=[item for item in pending if (item['root'],item['code'],item['window'])==
+                  (trip['root'],trip['code'],trip['window'])]
+            # Another limit reached before the first write: a second item, so one a flush is writing never changes.
+            if not same or not set(trip.get('limits') or ())<={limit for item in same for limit in item.get('limits') or ()}:
                 pending.append(trip)
         if not db.in_transaction:
             self.flush_cap_trips()
@@ -608,7 +613,7 @@ class PaymentAuthority:
                     db.execute('BEGIN IMMEDIATE')
                     now=service.preparations.clock()
                     if owner_roots.record_trip(db,now,trip['root'],trip['code'],trip['window'],trip['line'],
-                                               trip['loss'],trip['limit']):
+                                               trip['loss'],trip['limit'],trip.get('limits') or ()):
                         self._tell_cap_trip(db,trip,now)
                 written(trip)
             except Exception as exc:  # noqa: BLE001 - the refusal stands; the latch and its notice are retried later

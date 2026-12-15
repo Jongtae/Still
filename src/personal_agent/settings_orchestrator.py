@@ -106,7 +106,7 @@ CATEGORY_LABELS = {"scheduled_work": msg("scheduled_budget.label"), "write_allow
                    "phone_link": msg('settings_orchestrator.phone_link_label'), "ai_connections": msg('settings_orchestrator.ai_connections_label'), "api_connections": msg('settings_orchestrator.api_connections_label'),
                    "preparations": msg('settings_orchestrator.preparations_label'), "browser": msg('settings_orchestrator.browser_label'),
                    "developer_mode": msg('conversation_handoff.developer_mode')}
-SETTINGS = {"scheduled_work": ("daily_calls",), "write_allowances": ("allow", "revoke"), "payment_autonomy": ("enabled",), "standing_delegations": ("add", "narrow", "revoke"), "current_context": ("enabled", "timezone"), "judgment_ai": ("mode", "model"),
+SETTINGS = {"scheduled_work": ("daily_calls",), "write_allowances": ("allow", "revoke"), "payment_autonomy": ("enabled",), "standing_delegations": ("add", "change", "narrow", "revoke"), "current_context": ("enabled", "timezone"), "judgment_ai": ("mode", "model"),
             # #1425: "together" is the owner's "use connected AIs together" (off, or the ticked CLIs).
             "main_ai": ("route", "model", "together"),
             # #805 owner-model upkeep: its pause switch and rolling 24-hour call cap.
@@ -285,6 +285,8 @@ RECOVERY_DECLINED_MESSAGE = msg('settings_orchestrator.recovery_declined')
 #: this change.  Only changes that add no authority, no data destination and no external send:
 #: a new connection, server, trust level, skill, phone link, Telegram pairing, AI route or
 #: Judgment AI keeps the owner's confirmation of Still's exact preview.
+#: The standing-delegation settings that write a scope: the owner's typed words ask for it and the owner confirms it.
+STANDING_SCOPE_SETTINGS = ('add', 'change', 'narrow')
 DIRECT_REQUEST_SETTINGS = frozenset({
     ('scheduled_work', 'daily_calls'),
     ('current_context', 'enabled'), ('current_context', 'timezone'),
@@ -532,6 +534,7 @@ class SettingsOrchestrator:
             'add': row('add', msg('owner_roots.standing_add_help'), [],
                        effects=data['effect_kinds'], capabilities=data['capabilities'], revision=data['revision']),
             'narrow': row('narrow', msg('owner_roots.standing_narrow_help'), options, delegations=rows),
+            'change': row('change', msg('owner_roots.standing_change_help'), options),
             'revoke': row('revoke', msg('owner_roots.standing_revoke_help'), options),
         }
 
@@ -562,13 +565,14 @@ class SettingsOrchestrator:
             body = json.loads(value)
             if not isinstance(body, dict):
                 raise ValueError
-            if setting == 'narrow':
-                root_id = body.get('narrow', body.get('id'))
+            if setting in ('narrow', 'change'):
+                root_id = body.get(setting, body.get('id'))
                 if 'id' in body and body['id'] != root_id:
                     raise ValueError
                 current = next((root for root in row['narrow']['delegations'] if root['id'] == root_id), None)
                 root = {**current, 'kind': owner_roots.KIND_STANDING} if current else None
-                scope = {'narrow': root_id, **owner_roots.narrower_scope(root, now, body)}
+                scope = {setting: root_id, **(owner_roots.narrower_scope if setting == 'narrow'
+                                              else owner_roots.changed_scope)(root, now, body)}
             else:
                 scope = owner_roots.validated_scope(body)
             if scope['ends_at'] <= now:
@@ -1308,7 +1312,7 @@ class SettingsOrchestrator:
         body = {key: row.get(key) for key in ("id", "owner", "channel", "category", "setting", "before", "after", "expires_at")}
         if row.get('category') in ('payment_autonomy','write_allowances','standing_delegations'):
             body.update(work_id=row.get('work_id'), effect=row.get('effect'), note=row.get('note'))
-        if row.get('category') == 'standing_delegations' and row.get('setting') in ('add', 'narrow'):
+        if row.get('category') == 'standing_delegations' and row.get('setting') in STANDING_SCOPE_SETTINGS:
             # Older previews omitted expiry precision, the narrowed root or ledger setup.
             body['scope_preview_version'] = 2
         if "setup_guard" in row:
@@ -1346,7 +1350,7 @@ class SettingsOrchestrator:
             from .api_input import expand_ledger_update
             value, ledger_before = expand_ledger_update(self.store, value)
         after, row = self._normalized(category, setting, value, work_id=work_id)
-        if category == 'standing_delegations' and setting in ('add', 'narrow') and work_id:
+        if category == 'standing_delegations' and setting in STANDING_SCOPE_SETTINGS and work_id:
             from .quickstart_store import owner_words_work
             job = self.store.job(work_id) or {}
             if not owner_words_work(job) or self.service.owner_settings_request(job) is None:
@@ -1494,10 +1498,16 @@ class SettingsOrchestrator:
             scope = (next(root for root in row['narrow']['delegations'] if root['id'] == after)
                      if setting == 'revoke' else json.loads(after))
             summary = _CHANGE_LABELS[category, setting]
-            if setting == 'narrow':
-                summary += f" ({scope['narrow']})"
-            summary += '\n' + self._standing_scope_text(scope)
-            if setting in ('add', 'narrow') and work_id:
+            if setting in ('narrow', 'change'):
+                summary += f" ({scope[setting]})"
+            if setting == 'change':
+                # A change may widen: the owner sees what stands now beside what they would confirm.
+                current = next(root for root in row['narrow']['delegations'] if root['id'] == scope['change'])
+                summary += '\n' + msg('owner_roots.standing_before_after', before=self._standing_scope_text(current),
+                                      after=self._standing_scope_text(scope))
+            else:
+                summary += '\n' + self._standing_scope_text(scope)
+            if setting in STANDING_SCOPE_SETTINGS and work_id:
                 # C17: a delegation drafted in a Work needs the owner's own typed words to ask for exactly this
                 # change (the owner-request judgment over the owner's message and this preview), and then the
                 # owner's exact confirmation.  Outside text the AI read never stands in for the owner's words.
@@ -1518,7 +1528,7 @@ class SettingsOrchestrator:
                 after=self._describe(category, setting, after, row),
             ))
         note = row[setting].get("note") or ""
-        if category == 'standing_delegations' and setting in ('add', 'narrow'):
+        if category == 'standing_delegations' and setting in STANDING_SCOPE_SETTINGS:
             note = self.service.payment_authority.loss_setup_notice(scope)
         elif ledger_before is not None:
             note = ''
@@ -1828,7 +1838,7 @@ class SettingsOrchestrator:
         response = (FOLLOW_REQUESTED_MESSAGE
                     if outcome == "requested" else msg('settings_orchestrator.changed_receipt', effect=row['effect']))
         response = self.__dict__.get("_apply_text", {}).pop(row["id"], None) or response
-        if row['category'] == 'standing_delegations' and row['setting'] in ('add', 'narrow') and outcome == 'applied':
+        if row['category'] == 'standing_delegations' and row['setting'] in STANDING_SCOPE_SETTINGS and outcome == 'applied':
             setup = self.service.payment_authority.loss_setup_notice(json.loads(row['after']))
             if setup:
                 response += '\n' + setup
@@ -1961,7 +1971,7 @@ class SettingsOrchestrator:
         return trust_record.read_revision_covers(record, previous[0], parts[3])
 
     def _current_standing_preview(self, row):
-        return (row.get('category') != 'standing_delegations' or row.get('setting') not in ('add', 'narrow')
+        return (row.get('category') != 'standing_delegations' or row.get('setting') not in STANDING_SCOPE_SETTINGS
                 or self._digest(row) == row.get('digest'))
 
     def _current_before(self, row):
