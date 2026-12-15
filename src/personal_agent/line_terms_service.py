@@ -138,7 +138,10 @@ class TermsService:
         service = self.service
         kind = f"{el.NOTICE_TERMS}{brief['line_id']}:{terms['version']}"
         fingerprint = f"{brief['line_id']}:{terms['version']}:{terms['digest']}"
-        if service.owner_typed_work(job) and service.surface_of(job) is not None:
+        surface = service.surface_of(job)
+        # Only a surface that records the sent reply (``mark_delivered``) and binds owner acts to it offers
+        # terms in the reply; any other surface keeps the confirmation notice (Codex review of #1917).
+        if service.owner_typed_work(job) and surface is not None and surface.name == 'telegram':
             self.offer_in_reply(job, fingerprint, terms['saved'])
             return ''
         service.queue_notification(job, kind, fingerprint=fingerprint)

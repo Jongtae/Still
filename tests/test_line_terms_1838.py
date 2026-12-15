@@ -196,6 +196,26 @@ class ConfirmationTests(_TermsCase):
         self.assertIsNone(self.status(line)['running'])
         self.assertEqual(self.judge.seen, [])
 
+    def test_a_surface_that_does_not_record_its_sent_reply_keeps_the_confirmation_notice(self):
+        from types import SimpleNamespace
+        from unittest.mock import patch
+        brief, _work = self.open_line()
+        line = brief['line_id']
+        self.draft(line)
+        service = self.service
+        terms_service = service.preparations_service.terms_service
+        work = service.store.job(self.drafted_in(line, 1))
+        with service.store.db() as db:
+            terms = terms_service.terms.version(line, 1, db)
+        queued = []
+        with patch.object(service, 'surface_of', return_value=SimpleNamespace(name='slack')), \
+                patch.object(service, 'owner_typed_work', return_value=True), \
+                patch.object(service, 'queue_notification', side_effect=lambda job, kind, **kw: queued.append(kind)), \
+                patch.object(terms_service, 'offer_in_reply') as offered:
+            terms_service.queue_confirmation(work, service.lines.current(line), terms)
+        self.assertEqual(queued, [f'{el.NOTICE_TERMS}{line}:1'])
+        offered.assert_not_called()
+
     def test_a_reaction_on_another_reply_confirms_nothing(self):
         brief, _work = self.open_line()
         line = brief['line_id']
