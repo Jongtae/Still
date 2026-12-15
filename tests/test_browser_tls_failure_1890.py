@@ -5,7 +5,9 @@ certificate for m.smbs.biz). The model must not be sent to another address for t
 fallback is tried.
 """
 import queue
+import threading
 import unittest
+from unittest import mock
 
 from personal_agent import browser_session as bs
 from personal_agent.browser_session import ToolError, WebKitWorkerDriver
@@ -52,9 +54,13 @@ class WorkerReplyMappingTests(unittest.TestCase):
     """
 
     def _driver_answering(self, error_code):
-        driver = WebKitWorkerDriver('honest-fixture', cwd='.')
+        # No worker process: construction skips ``_start`` (CI has no browser engine).
+        with mock.patch.object(WebKitWorkerDriver, '_start', lambda self: None):
+            driver = WebKitWorkerDriver('honest-fixture', cwd='.')
         driver._proc = object()
         driver._queue = queue.Queue()
+        driver._observation_lock = threading.Lock()
+        driver._observations = {'alive': True, 'drained': False, 'steps': {}, 'active': set()}
 
         def answer(proc, command):
             driver._queue.put({'id': command['id'], 'ok': False, 'error': error_code})
