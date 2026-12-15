@@ -19,6 +19,7 @@ from personal_agent import preparations as prep
 from personal_agent.decision import (FixtureDecisionEngine, OUTCOME_DECIDED, StructuredDecision,
                                      fixture_confidence)
 from test_continuous_line_1218 import at, owner
+from test_line_terms_1838 import TERMS
 from test_one_scheduling_judgment_1757 import cases, command_answer  # noqa: F401 (fixture)
 
 TASK = 'Manage the brokerage account toward +10% a year; stop new buys after a 2% day loss'
@@ -81,6 +82,29 @@ def test_a_check_the_owner_never_named_acts_under_the_lines_root(cases):
     root = root_of(c, row)
     assert root is not None and root['kind'] == 'command' and root['line_id'] == line
     assert c.service.row_standing_refusal(c.preps.get(row['id'])) is None
+
+
+def test_drafting_terms_when_the_owner_entrusts_an_existing_line_records_the_root_in_that_work(cases):
+    c = cases('draft-terms')
+    line = entrusted_line(c)
+    owner_judge(c)
+    report = owner(c, ASKING, 'report')
+    entrust = owner(c, ENTRUSTING, 'entrust')
+    with c.store.db() as db:
+        assert owner_roots.standing_line_root(db, c.clock[0], line) is None
+    handler = c.service.preparations_service.line_handler
+    handler(report)({'action': 'draft_terms', 'line': line, 'entrust': 'yes', **TERMS})
+    with c.store.db() as db:
+        assert owner_roots.standing_line_root(db, c.clock[0], line) is None
+
+    draft = handler(entrust)({'action': 'draft_terms', 'line': line, 'entrust': 'yes', 'terms_version': '1', **TERMS})
+    assert draft['terms_state'] == 'draft'
+    with c.store.db() as db:
+        root = owner_roots.standing_line_root(db, c.clock[0], line)
+        assert root['source_work'] == entrust['id']
+        status = c.service.preparations_service.terms_service.status(line, db)
+        assert status['pending']['written_in'] == entrust['id']
+        assert status['running'] is None
 
 
 def test_every_row_of_the_line_shares_the_one_root(cases):

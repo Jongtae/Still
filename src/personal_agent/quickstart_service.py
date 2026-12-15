@@ -703,10 +703,6 @@ MEMORY_CANDIDATE_CHARS=120
 MEMORY_CANDIDATES_TTL_SECONDS=86400
 MEMORY_CANDIDATES_SWEEP_SECONDS=60
 MEMORY_CANDIDATE_STATUS={key:msg('memory.status.'+key) for key in ('accepted','rejected','outdated')}
-#: Working lesson notices held until the Work's conversation reply settles.
-WORKING_NOTES_KIND=om.NOTICE_KIND
-WORKING_LESSONS_RESTORED_KIND=om.RESTORED_NOTICE_KIND
-WORKING_LESSON_NOTICE_KINDS=(WORKING_NOTES_KIND,WORKING_LESSONS_RESTORED_KIND)
 #: #1455: a reservation message's binding: the ids it confirmed, in its notification fingerprint.
 PREPARED_IDS_PREFIX='ids:'
 
@@ -716,8 +712,6 @@ def prepared_ids(notification):
     value=(notification or {}).get('fingerprint')
     if not isinstance(value,str) or not value.startswith(PREPARED_IDS_PREFIX):return []
     return [item for item in value[len(PREPARED_IDS_PREFIX):].split(',') if item]
-#: A lesson notice whose send came back unknown is told again only within this window.
-LESSON_NOTICE_RETELL_SECONDS=7*86400
 #: Undo events on the Work (information-use audit, Evidence); not a Work step.
 MEMORY_UNDO_TOOL='memory_undo'
 MEMORY_CANDIDATES_OUTDATED_TEXT=msg('service.some_things_changed_in_the_meantime')
@@ -1340,7 +1334,14 @@ class AgentService:
     def queue_settings_confirmation(self, job):
         """Offer this Work's settings drafts to the paired owner once, with buttons (#814)."""
         rows=self.settings_orchestrator.pending_for_work(job['id'])
-        if rows:self.queue_notification(job,'settings_change_proposed',fingerprint=self.settings_orchestrator.drafts_digest(rows))
+        if not rows:
+            return
+        digest = self.settings_orchestrator.drafts_digest(rows)
+        self.queue_notification(job,'settings_change_proposed',fingerprint=digest)
+        if all(row.get('ledger_observation') for row in rows) and not self.store.notification_of(
+                job['id'], 'settings_change_proposed'):
+            for owner,generation,surface in self.preparations_service.budget_notice_destinations():
+                self.store.telegram.queue_notification(job['id'],owner,generation,'settings_change_proposed',digest,surface)
 
     def mcp_setup_value(self, value):
         return self.settings_continuation_service.mcp_setup_value(value)
@@ -1886,7 +1887,6 @@ class AgentService:
                 upkeep.finish(work_id,state,calls,status,detail,upkeep.clock(),kind=kind)
                 LOG.info('self-review work=%s reason=%s state=%s calls=%s lessons=%s blocker=%s',work_id,detail.get('reason'),
                          state,calls,len((detail.get('lessons') or {}).get('applied') or ()),bool(detail.get('blocker')))
-                # The lesson change notice was queued with its Memory operations.
                 return
             # SITUATION-01 (#1004): the same judgment rewrites the running note of the owner's day,
             # only while current context is on; stored secrets are removed.
@@ -2138,19 +2138,6 @@ class AgentService:
     def expire_memory_prompts(self, now=None):
         return self.memory_prompts.expire_memory_prompts(now)
 
-    #: Delivery states after which a Work's reply is no longer awaited: its held notices may go out.
-    DELIVERY_SETTLED=QuickStore.DELIVERY_SETTLED
-    #: A lost lesson notice (delivery ``unknown``) is told again at most this many times.
-    NOTICE_RETELLS=1
-
-    def release_working_notes(self, work_id):
-        """Queue this Work's held lesson notices after its reply settles."""
-        for row in self.store.telegram.notifications_of_kinds(work_id,WORKING_LESSON_NOTICE_KINDS):
-            if row['state']==self.store.NOTICE_HELD:self.store.update_notification(row['id'],'queued')
-
-    def release_lesson_notices(self, now=None):
-        return self.memory_prompts.release_lesson_notices(now)
-
     def offered_proposals(self, notification):
         """The exact proposals a proposal message shows, or [] if they changed (#659).
 
@@ -2222,13 +2209,13 @@ class AgentService:
         LOG.info('Stopped owner command; cancelled scheduled rows count=%d',len(row_ids))
         return self.preparations_status()
 
-    def cancel_preparation(self, preparation_id):
+    def cancel_preparation(self, preparation_id, *, include_lineage=True):
         """``Preparations.cancel`` plus withdrawing its run's pending location request (#774).
 
         A run that asked the owner for a location would otherwise continue on
         the answer and run the cancelled preparation's goal again.
         """
-        return self.preparations_service.cancel_preparation(preparation_id)
+        return self.preparations_service.cancel_preparation(preparation_id,include_lineage=include_lineage)
 
     def preparation_request(self, body):
         """Owner Settings operations on one preparation (#659, #575)."""
@@ -2402,45 +2389,6 @@ class AgentService:
         self.store.inherit_outside_content(work_id, (row['work_id'] for row in conversation_block_refs(block)),
                                           'earlier-exchanges')
         return block
-
-    def working_notes_notice_text(self, notification):
-        """Render the lesson notice only while it still describes a recorded change."""
-        try:
-            bound=json.loads((notification or {}).get('fingerprint') or '')
-        except (TypeError,ValueError):
-            return None
-        if not isinstance(bound,dict):return None
-
-        def lesson_row(memory_id):
-            row=self.store.memory(memory_id,MEMORY_OWNER,current_only=False)
-            return row if row and row['memory_key'].startswith(om.LESSONS_PREFIX) else None
-
-        if notification.get('kind')==WORKING_LESSONS_RESTORED_KIND:
-            ids=bound.get('memory_ids')
-            if not isinstance(ids,list):return None
-            current={lesson['memory_id']:lesson['text'] for lesson in om.WorkingLessons(self.store).current()}
-            restored=[current[ident] for ident in ids if isinstance(ident,str) and ident in current]
-            if not restored:return None
-            lines=self._redact_known_secrets(om.notes_text(restored[:20]))
-            return msg('working_lessons.restored',count=len(restored))+ai_text('\n'+lines)
-        items=bound.get('items')
-        change=bound.get('change')
-        if not isinstance(items,list) or not isinstance(change,str):return None
-        for item in items:
-            if not isinstance(item,dict) or not (row:=lesson_row(item.get('memory_id'))):continue
-            if item.get('op') in ('add','update') and row['state']=='current':
-                return msg('working_notes.saved',change=self._redact_known_secrets(change))
-            if item.get('op')=='remove' and row['state']!='current':
-                # Earlier notices described superseded rows. New removals bind to their exact move receipt.
-                receipt=item.get('receipt')
-                if isinstance(receipt,str):
-                    with self.store.db() as db:
-                        active=db.execute("SELECT 1 FROM owner_state_receipts WHERE id=? AND state='forgotten'",
-                                          (receipt,)).fetchone()
-                else:
-                    active=row['state']!='forgotten'
-                if active:return msg('working_notes.saved',change=self._redact_known_secrets(change))
-        return None
 
     #: The Work identity a Settings profile write is recorded under (#658).
     #: It is an owner operation from the local surface, not a conversation Work.
@@ -5375,17 +5323,28 @@ class AgentService:
     def standing_delegations(self, *, settings_view=False):
         return self.payment_authority.standing_delegations(settings_view=settings_view)
 
-    def set_standing_delegation(self, body, *, expected_revision=None, settings_view=False):
-        """Apply a local Settings edit or an owner-confirmed draft."""
+    def set_standing_delegation(self, body, *, expected_revision=None, settings_view=False, preview=False):
+        """Preview a local Settings edit, or apply it or an owner-confirmed draft."""
         from . import owner_roots
         body=body if isinstance(body,dict) else {}
         try:
             with self.store.db() as db:
-                db.execute('BEGIN IMMEDIATE')
-                self.store.require_read_checkpoint_writer(db)
+                db.execute('BEGIN' if preview else 'BEGIN IMMEDIATE')
+                if not preview:
+                    self.store.require_read_checkpoint_writer(db)
                 now = self.preparations.clock()
-                if expected_revision is not None and expected_revision != owner_roots.standing_revision(db, now):
+                revision = owner_roots.standing_revision(db, now)
+                if expected_revision is not None and expected_revision != revision:
                     raise owner_roots.RootRefusal('standing_changed')
+                if preview:
+                    narrowed = body.get('narrow')
+                    scope = ({'narrow': narrowed, **owner_roots.narrower_scope(owner_roots.get(db, narrowed), now, body)}
+                             if narrowed is not None else owner_roots.validated_scope(body))
+                    if scope['line_id'] and self.lines.readable(scope['line_id'], db) is None:
+                        raise owner_roots.RootRefusal('standing_line')
+                    if scope['ends_at'] <= now:
+                        raise owner_roots.RootRefusal('standing_end')
+                    return {'revision': revision, 'loss_setup': self.payment_authority.loss_setup_texts(scope, db)}
                 if body.get('revoke') is not None:
                     owner_roots.revoke_standing(db,now,body['revoke'])
                 else:
@@ -5393,12 +5352,16 @@ class AgentService:
                     if isinstance(body.get('line_id'),str) and self.lines.readable(body['line_id'],db) is None:
                         raise owner_roots.RootRefusal('standing_line')
                     if body.get('narrow') is not None:
-                        owner_roots.narrow_standing(db,now,body['narrow'],body)
+                        root_id = owner_roots.narrow_standing(db,now,body['narrow'],body)
                     else:
-                        owner_roots.set_standing(db,now,body)
+                        root_id = owner_roots.set_standing(db,now,body)
         except owner_roots.RootRefusal as exc:
             raise ValueError(msg('owner_roots.refused',code=exc.code)) from None
-        return self.standing_delegations(settings_view=settings_view)
+        result = self.standing_delegations(settings_view=settings_view)
+        if settings_view and body.get('revoke') is None:
+            applied = next((row for row in result['delegations'] if row['id'] == root_id), {})
+            result['loss_setup'] = applied.get('loss_setup', {})
+        return result
 
     def _payment_root(self, job, binding, refusal, *, capability=None, amount=None, db=None, cap_exception=None):
         return self.payment_authority._payment_root(job, binding, refusal, capability=capability, amount=amount, db=db,
@@ -5502,15 +5465,36 @@ class AgentService:
                     code=authority.caps_blocking_payment(job,also,latch=unattended)
                     if unattended:
                         authority.flush_cap_trips()
-                        if code:raise not_run(ToolError(authority.refusal_text(code),'unattended_run'))
+                        if code:raise authority.refusal_error(code, 'unattended_run')
                     if code:return None
                 authorization=service._authorize_payment_autonomy(job,binding,description,capability=capability,
                                                                   amount=amount,also=also,**kwargs)
                 if binding is not None and not authorization and not kwargs.get('dispatch') and not kwargs.get('cap_exception'):
-                    refusal=service.scheduled_payment_refusal(job,binding,capability=capability,amount=amount)
-                    if refusal:raise not_run(ToolError(refusal,'unattended_run'))
+                    blocked=authority.scheduled_payment_block(job,binding,capability=capability,amount=amount)
+                    if blocked:
+                        from .refusal_resolutions import mark_refusal
+                        code, detail = blocked
+                        raise mark_refusal(not_run(ToolError(detail,'unattended_run')), code)
                 return authorization
             def request(self,binding,description):return service._request_browser_step(job,binding,description)
+            def ledger_read_line(self):
+                if service.owner_typed_work(job) and not service.work_stopped(job['id']):
+                    return service.preparations_service.held_line(job['id'])
+            def ledger_capture_needed(self,line,connection):
+                return (not service.work_stopped(job['id'])
+                        and service.preparations_service.ledger_service.capture_needed(line,connection))
+            def ledger_captured(self,line,sample):
+                return service.preparations_service.ledger_service.keep_observation(job,line,sample)
+            def offer_ledger_setup(self,line):
+                return service.preparations_service.ledger_service.offer_setup(job,line)
+            def request_unknown_loss(self,binding,description):
+                return service.browser_signin._request_browser_step(job,binding,description,loss_unknown=True)
+            def unknown_loss_replay(self):
+                row = service._browser_request(job['id']) or {}
+                return row.get('loss_unknown') and row.get('state') == 'issued'
+            def unknown_loss_ready(self,binding):
+                row = service._browser_request(job['id']) or {}
+                return row.get('loss_unknown') and service._exact_effect_step_ready(job,binding)
             def unattended(self):return service.unattended_work(job)
             def payment_autonomy_notice(self,ticket):return service._deliver_payment_autonomy_notice(job,ticket)
             # #1793: the authority an effect acts under, recorded on its claim and checked for a linked compensation.
@@ -5523,7 +5507,12 @@ class AgentService:
                 # acting run's row is resolved there, so its channel is told with the Continue button.
                 authority=service.payment_authority
                 code=authority.account_caps_refusal(job, capability, db, cap_exception=cap_exception)
-                return authority.refusal_text(code) if code else None
+                if code:
+                    from .api_requests import ApiError
+                    from .refusal_resolutions import mark_refusal
+                    error_code = 'loss_unknown' if code == 'loss_unknown' else 'payment_autonomy_changed'
+                    raise mark_refusal(ApiError(authority.refusal_text(code), error_code, ran=False), code)
+                return None
             def api_protective_order(self, db, identity, amount, *, claim=None):
                 return service.preparations_service.protective_orders.for_dispatch(job, db, *identity, amount, claim=claim)
             def payment_autonomy_release(self,authorization):return service._release_payment_autonomy(job,authorization)
@@ -7255,8 +7244,8 @@ class AgentService:
                 # #970: the dispatcher hands claimed Works to lanes and returns at once.
                 'run_due_preparation','run_due_qualification','dispatch_work',
                 'deliver_one','deliver_notification',
-                # #818: expire old prompts; release lesson notices after uncertain sends.
-                'expire_memory_prompts','release_lesson_notices','sweep_after_work',
+                # #818: expire old memory prompts.
+                'expire_memory_prompts','sweep_after_work',
                 # #709/#990: settle in-flow logins; start at most one idle keepalive off-thread.
                 'process_browser_logins','start_session_keepalive'):
             run(name)

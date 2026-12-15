@@ -350,6 +350,29 @@ class SecretStaysOut(Base):
         self.assertNotIn(key, json.dumps(result, ensure_ascii=False))
         self.assertEqual(result['data']['debug'], 'Bearer [redacted]')
 
+    def test_numeric_credential_echoes_are_removed_from_api_data_and_errors(self):
+        key = '12345678901234560'
+        save_slot(self.store, 'fake-holdings', [HOST], key, subject_field='$.account_id', subject_value=ACCOUNT)
+        self.api.key = key
+        original = self.api.__call__
+
+        def echoing(method, url, headers, body, timeout):
+            status, response_headers, raw = original(method, url, headers, body, timeout)
+            return status, response_headers, raw.rstrip()[:-1] + (
+                b', "debug": [12345678901234560.0, "1.234567890123456e16", 10123]}'
+            )
+
+        with mock.patch('personal_agent.api_requests.http_request', echoing):
+            result = self.caps().execute('api_request', READ)
+        self.assertEqual(result['data']['debug'], [None, None, 10123])
+
+        raw = b'{"message":"1.234567890123456e16","error":{"message":"Use the correct scope"}}'
+        with mock.patch('personal_agent.api_requests.http_request', return_value=(400, {}, raw)):
+            with self.assertRaises(ToolError) as refused:
+                self.caps().execute('api_request', READ)
+        self.assertIn('Use the correct scope', str(refused.exception))
+        self.assertNotIn('1.234567890123456e16', str(refused.exception))
+
     def test_the_stored_secret_redactor_covers_slot_secrets_and_memory_refuses_them(self):
         self.assertEqual(redact_known_secrets(self.store, f'key={self.key}'), 'key=[redacted]')
         self.assertTrue(memory_value_has_secret(self.store, self.key))

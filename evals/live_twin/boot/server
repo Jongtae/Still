@@ -1,0 +1,13 @@
+#!/bin/bash
+set -eu
+[[ "$1" == -m && "$2" == personal_agent.quickstart ]]
+shift 2
+checkout="$(cd "$(dirname "$0")/../../.." && pwd)"
+export PYTHONPATH="${PYTHONPATH:+$PYTHONPATH:}$checkout"
+exec "$TWIN_PYTHON" -c '
+from evals.live_twin.boot import twin_boot
+if twin_boot.INSTALLED_MODE != "server":
+    raise SystemExit("Twin startup hooks did not install")
+from personal_agent.quickstart import main
+raise SystemExit(main())
+' "$@"

@@ -16,6 +16,7 @@ import traceback
 from urllib.parse import urlsplit
 from contextlib import ExitStack
 from .messages import msg
+from .refusal_resolutions import queue_refusal_notice
 from .telegram_locale import owner_language
 from .work_execution import PROCEED, REDELEGATED, WorkRun
 from .agent_runtime import Capabilities, ToolError, cut_to_fit, loop_definitions, run_agent, STEER_EVENT, steer_note, evidence_summary, turn_context, render_turn_prompt, attachment_facts, context_sections, ENGINE_UNMEDIATED, base_label, LedgerSuperseded, WorkLedger, NOTES_SUMMARY_COMMANDS
@@ -350,11 +351,13 @@ class WorkExecutor:
             outcome='unknown' if service._work_has_unknown_effect(job['id']) else 'failed'
             reason=msg('projection.i_couldn_t_complete_this_request')
             host_cause=run.host_cause
+            run.outcome=outcome
             with service.store.db() as db:
                 db.execute('BEGIN IMMEDIATE')
                 if not self._read_checkpoint_can_settle(run, db=db):return
                 changed=db.execute("UPDATE jobs SET status=?,error=?,delivery=?,owner_cause=COALESCE(?,owner_cause) WHERE id=? AND status='running'",
-                                   (outcome,host_cause or reason,service.reply_delivery(job),host_cause,job['id'])).rowcount
+                                   (outcome,host_cause or reason,service.reply_delivery(job),
+                                    host_cause,job['id'])).rowcount
                 if changed:
                     transcript=run.reply_notice+(msg('compose.i_couldn_t_complete_this_request', reason=run.response or reason)
                                                  if outcome=='unknown' or host_cause else reason)
@@ -590,7 +593,7 @@ class WorkExecutor:
         # reads this owner act against every item still waiting for the owner in this
         # conversation (settings drafts, approval prompts, the saved-memory
         # notice, memory and preparation proposals); a Telegram reply-to binds it to what that
-        # message showed.  Only a judged plain approve or decline of one named item settles,
+        # message showed. A judged approval, decline or typed value for one named item settles,
         # through that item's own path; anything else settles nothing, deletes nothing, and the
         # message runs as an ordinary turn.  Only a message the owner typed answers; a replayed,
         # command, photo or scheduled turn never does.
@@ -807,7 +810,7 @@ class WorkExecutor:
         else:
             # #619: an answer to an item settled meanwhile (another surface, a button) is still only that
             # answer; it never becomes a new Work that could ask for the same thing again.
-            run.act_reply=settled['text'] or msg('notice.owner_act_already_settled')
+            run.act_reply='' if settled['text'] is None else settled['text'] or msg('notice.owner_act_already_settled')
 
     def _load_work_photos(self, run):
         """Phase 2: the Telegram photos this Work carries, read within the album size limits."""
@@ -2357,15 +2360,12 @@ class WorkExecutor:
         if not self._read_checkpoint_can_settle(run):return False
         service=self.service
         job=run.job
+        silent=run.act_reply==''
         goal=run.goal_outcome if hasattr(run,'goal_outcome') else service.run_goal_outcome(run)
         effect=run.effect_state if hasattr(run,'effect_state') else service.work_effect_state(job['id'],run.claimed_at)
         terms_available=service._terms_engine_available()
         run.reply_notice+=self._usage_cooldown_notice(run)
         run.response=run.reply_notice+run.response
-        # #659: a preparation's answer is kept and replayed into later
-        # turns, so it is scrubbed before it is persisted anywhere.
-        scrub=(lambda text:service.scrub_work_text(job['id'],text) if text else text) if prep.preparation_of(job.get('request_key')) else (lambda text:text)
-        run.response=scrub(run.response)
         # #1216: stale, inconsistent, partial or undated response data is said in Still's own words,
         # on every route and whatever the outcome; a line the answer already carries is not repeated.
         run.response=service._with_disclosures(job['id'],run.response)
@@ -2373,15 +2373,25 @@ class WorkExecutor:
         run.response=service._with_payment_autonomy_closing(job['id'],run.response)
         # #1486: a Work judged to have reached its outcome saves the function libraries it proposed.
         run.response=service._settle_procedures(job['id'],run.response,ws.request_met(run.outcome,goal) and goal=='reached')
+        # #659: preparation answers are replayed into later turns. Scrub the
+        # decorated answer and the unknown statement before comparing them.
+        scrub=(lambda text:service.scrub_work_text(job['id'],text) if text else text) if prep.preparation_of(job.get('request_key')) else (lambda text:text)
+        run.response=scrub(run.response)
+        if run.outcome=='unknown':
+            # The unknown statement is also the remote reply for this outcome.
+            statement=scrub(run.unknown_statement)
+            if statement and statement not in run.response:
+                run.response='\n\n'.join(part for part in (run.response,statement) if part)
         with service.store.db() as db:
             db.execute('BEGIN IMMEDIATE')
             if not self._read_checkpoint_can_settle(run, db=db):return False
             service.record_work_sources(job['id'],run.work_sources|set(getattr(run.work_capabilities[0],'private_provenance',()) or ()),db=db)
             # #1601: a replay's answer stays in its own Work row only; it never joins the conversation transcript.
-            if not is_replay(job):
+            if not silent and not is_replay(job):
                 published_at=time.time()
                 terms_service=service.preparations_service.terms_service
-                if ws.has_delivered_result(run.outcome) and terms_service.local_reply(job):
+                # #1913: terms the reply offers close it with their exact text, on every surface.
+                if ws.has_delivered_result(run.outcome):
                     run.response=terms_service.publish_reply_offers(job,run.response,published_at,db)
                 db.execute('INSERT INTO messages(role,content,channel,created,workspace_id,job_id,delivery_projection) VALUES (?,?,?,?,?,?,?)',
                            ('assistant',run.response,job['channel'],published_at,job.get('workspace_id'),job['id'],
@@ -2427,7 +2437,8 @@ class WorkExecutor:
                 service.store.put('budget_continue:'+job['id'],{'state':'pending'},db=db)
             service.record_turn_provenance(job['id'],goal=service.work_goal(job['id'],run.work_capabilities[0],run.outcome),db=db)
             db.execute("UPDATE jobs SET status=?,response=?,error=?,provider=?,model=?,delivery=?,owner_cause=?,owner_verified=?,owner_note=?,goal_outcome=?,effect_state=? WHERE id=?",
-                       (run.outcome,run.response,cause,run.provider,run.model,service.reply_delivery(job),spoken,observed,note,goal,effect,job['id']))
+                       (run.outcome,run.response,cause,run.provider,run.model,'none' if silent else service.reply_delivery(job),
+                        spoken,observed,note,goal,effect,job['id']))
             # #308 S1: the steers the attempt whose reply this is had in hand are answered by it.
             if run.outcome in ('succeeded','partial') and run.attempt_started_at is not None:
                 service.store.answer_steers(job['id'],run.attempt_started_at,db)
@@ -2439,6 +2450,10 @@ class WorkExecutor:
                 om.enqueue_self_review(service.store,job['id'],om.REVIEW_FAILED,db=db)
             service.owner_model.arm_terms(db,available=terms_available)
             self._record_after_work(run,db)
+        if silent:
+            # #1907: no reply goes out, so delivery never clears the waiting 👀; clear it here.
+            service._present_outcome(service.store.job(job['id']) or job,delivered=False,blocked=False)
+            service.presence.pop(job['id'],None)
 
     def _host_failure_cause(self, run, exc):
         """#1531: what the owner reads when Still's own code failed outside the worker turn, or None for a typed failure.
@@ -2598,6 +2613,7 @@ class WorkExecutor:
             service.store.remove_telegram_photo(job['id'])
         if run.resolved_blocker:
             service.projection.clear(service.issuer_owner_id(job))
+        queue_refusal_notice(service, service.store.job(job['id']), run.attempt_start)
         if run.context_approval_needed[0]:service.queue_notification(job,'context_approval_needed')
         # Held results never pass through reply delivery's Memory follow-ups.
         # These are owner decisions/status receipts, not completed result reports.
@@ -2626,6 +2642,7 @@ class WorkExecutor:
         db.execute('INSERT INTO tool_events(job_id,tool,status,detail,created) VALUES (?,?,?,?,?)',
                    (run.job['id'],'after_work','pending',json.dumps({
                        'context_approval_needed':bool(run.context_approval_needed[0]),
+                       'refusal_attempt_start':run.attempt_start,
                    }),time.time()))
 
     def sweep_after_work(self, now=None):
@@ -2677,6 +2694,8 @@ class WorkExecutor:
                                          "WHERE m.job_id=? LIMIT 1",(row['job_id'],)).fetchone()
                 eligible=job and not forgotten and not service.work_stopped(job['id'])
                 if eligible:
+                    if 'refusal_attempt_start' in detail:
+                        queue_refusal_notice(service, job, detail['refusal_attempt_start'])
                     login=service._browser_login(job['id']) or {}
                     if (login.get('state')=='requested'
                             and max(now,time.time())-float(login.get('requested_at') or 0)<BROWSER_LOGIN_SECONDS

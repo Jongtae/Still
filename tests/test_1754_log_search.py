@@ -4,6 +4,7 @@ import uuid
 from unittest import mock
 
 from personal_agent.agent_runtime import Capabilities, MEMORY_OWNER, ToolError
+from personal_agent.bounded_execution import AgentOSMcpTools, ExecutionError
 from personal_agent.owner_forget import OwnerForget
 from personal_agent.quickstart_store import CONVERSATION_TURN_CHARS
 import test_conversation_recall as recall_helpers
@@ -31,6 +32,17 @@ class LogSearch(audit_helpers._ServiceBase):
 
     def search(self, query='', **options):
         return self.store.search_conversation(query, sources='all', **options)
+
+    def test_bridge_ignores_an_extra_search_option_but_checks_supported_fields(self):
+        work = self.exchange('Fixture phrase', 'Fixture reply')
+        self.age()
+        bridge = AgentOSMcpTools(self.caps())
+        result = bridge.call('search_conversation', {'query': 'Fixture phrase', 'extra_hint': 'synthetic'})
+        self.assertEqual([row['work_id'] for row in result['exchanges']], [work])
+        with self.assertRaises(ExecutionError):
+            bridge.call('search_conversation', {'query': 'Fixture phrase', 'limit': 'many'})
+        with self.assertRaises(ExecutionError):
+            bridge.call('list_notes', {'extra_hint': 'synthetic'})
 
     def test_still_started_work_is_found_labelled_and_linked_to_the_request_that_set_it_up(self):
         origin = self.exchange('매일 아침 장전 점검해 줘', '평일 08:40에 점검할게요')

@@ -3,6 +3,7 @@
 from .quickstart_store import copy_read_checkpoint_context
 from . import work_status as ws
 from .messages import msg
+from .refusal_resolutions import mark_refusal, refusal_fields
 import hashlib
 import inspect
 import json
@@ -415,10 +416,9 @@ BROWSER_SESSION_NOTE=(' The owner cannot see this browser session: whatever it h
 #: official API its own search had found.  Every text that tells the model to call ``browser_sign_in`` carries
 #: this one route rule (Connection and Delegation Contract §2), so no tool text competes with it.
 #: #567 (live 2026-11-02): a new Mac's worker found the official API and told the owner Still could not take its keys.
-API_KEY_ROUTE=('An API that needs the owner\'s keys, tokens or account identifiers is connected with settings_change '
-               'api_connections connect: Still opens a one-time input page where the owner enters them, so they never '
-               'pass through you or the chat, checks the read you declare and resumes the request with continue_work=yes. '
-               'Never tell the owner Still cannot connect such an API or take its keys; propose this connection.')
+API_KEY_ROUTE=('For a new API, use settings_change api_connections connect with public details and continue_work=yes. '
+               'Still collects credentials on a one-time input page and checks the declared read. '
+               'For an existing connection’s balance or ledger setup, use settings_read api_connections and reuse its balance read.')
 BROWSER_SIGN_IN_ROUTE_RULE=('A sign-in on the site is one route to the owner\'s own account, not the default: when the '
                             'service is not connected, weigh the candidate routes first (an official API or integration may '
                             'serve the request with less owner effort and more reliably) and request a sign-in only when '
@@ -490,11 +490,11 @@ PROPOSE_CURRENT_STATE_ARGUMENTS={
 }
 #: SEC-ATTN-01 (#659): the one model-facing operation of owner-accepted preparations.
 SCHEDULE_PREPARATION_DESCRIPTION=(
- 'Schedule later work that the owner asked for or that would serve them. For a timed or conditional external action, '
+ 'Schedule later work the owner asked for or would benefit from. For a timed or conditional external action, '
  'first read the service documentation and prefer its own scheduled or conditional action to a preparation or watch. '
  'Never schedule an action your tools cannot perform; explain what the owner can do instead (#1456). '
- 'A Work the owner started schedules at once and tells them with a cancel button. Scheduled runs take no step that '
- 'needs approval, and one the owner did not ask for never pays. Do not use this to answer a question now. '
+ 'Owner-started Work schedules at once. Your reply tells them what is scheduled and how to change or cancel it by asking. '
+ 'Scheduled runs skip steps needing approval. Unrequested runs never pay. Use this only for later work. '
  'The wish itself is not a memory: never save the request sentence with save_memory. '
  'For an agreed continuing request, choose a reasonable missing time, schedule it, then name the assumption. '
  'Ask one question only for a decisive detail the owner must supply. Claim it is scheduled only after the tool confirms it. '
@@ -555,11 +555,11 @@ SCHEDULE_PREPARATION_ARGUMENTS={
 #: #798: one continuing responsibility the owner entrusted, with an identity of its own.
 ENTRUSTED_LINE_DESCRIPTION=(
  'Keep continuing work in one line across schedules. Open it with the task in the owner’s words, report promise and standing rules. '
- 'When the owner gives an outcome target, accepted loss, end date and review cadence for entrusted work, use '
- 'draft_terms on that line in the same Work (open it first if needed). Show the draft for confirmation. Use '
- 'settings_change (standing_delegations, add) for a separate delegation. If requested, schedule with schedule_preparation line. '
- 'Reuse the line for the same work. Revise with rule_scope=today for session-specific or unclear duration corrections '
- 'unless the owner says to keep them. Revise expects expected_version and undo expects version, as last read. '
+ 'When the owner entrusts work, read its existing line or open one, then call draft_terms with entrust=yes in the '
+ 'same Work. Propose missing terms as defaults for confirmation. Use method_rule to propose replacing a conflicting '
+ 'method rule in that draft. Draft standing delegations separately with settings_change. Schedule with schedule_preparation line. '
+ 'Revise with rule_scope=today for session-specific or unclear duration corrections '
+ 'unless the owner says to keep them. Revise and undo can use the version last read in this Work. '
  'Record completion and its reason in open_matters. Use stop with scope work for current work or unclear scope, '
  'and scope line to end the line. Use decide with claim, expectation and settle_after, settle once after checking '
  'a pending decision, and learn from settled decisions. Use read_back to recheck a sent change at its source.')
@@ -591,15 +591,15 @@ ENTRUSTED_LINE_ARGUMENTS={
  'scope':('For stop only. "work" (default) cancels current and pending runs and keeps the mission active. '
           '"line" ends the mission and cancels its work.'),
  'rule_scope':('For revise. Use today with rule, or with rules for several corrections, to apply them until '
-               'owner-local midnight, and tell the owner they apply today. A today call changes nothing else: send other '
-               'changes in a separate revise. Use standing (default) for lasting rules. drop_rule removes a standing rule.'),
+               'owner-local midnight. Other fields in the same call are a separate standing revision. '
+               'Use standing (default) for lasting rules. drop_rule removes a standing rule.'),
  'rules':('For open: the standing rules, one per line in a plain text string. Up to 20 rules, 300 characters each. '
           'For revise: the complete new standing rule set, one per line, '
           'when the owner asks to replace or rewrite several rules at once; it is judged and saved as one change. '
           'With rule_scope=today: today\'s corrections, one per line, judged and saved as one change.'),
- 'expected_version':('Required for revise: the version you last read (from list, read, open or a revise result). '
+ 'expected_version':('For revise: the version you last read. If omitted, Still uses this Work’s last read of the line. '
                      'A newer version wins and is shown to you.'),
- 'version':'Required for undo: the version to undo (the current one, as last read).',
+ 'version':'For undo: the current version as last read. If omitted, Still uses this Work’s last read of the line.',
  'account_every_days':'How often the line gives an account of itself (default 7): 1-12 days, or whole weeks up to 84 days.',
  # #1058: a run used this field as its progress log, so every run sent the owner a plan-change notice.
  'open_matters':('For open or revise: what later runs must still do, wait for or avoid, and a recorded end with its reason; '
@@ -644,9 +644,12 @@ ENTRUSTED_LINE_ARGUMENTS={
  'target':'Required for draft_terms: the outcome wanted, in the owner\'s words and units (at most 300 characters).',
  'largest_loss':'Required for draft_terms: the largest loss the owner accepts, in their words (at most 300 characters).',
  'horizon':'Required for draft_terms: the end date, YYYY-MM-DD.',
- 'review_every_days':('Required for draft_terms: review cadence as a string of whole days, such as "7" for weekly. '
-                       'Use 1-12 days or whole weeks up to 84 days.'),
+ 'review_every_days':('Draft review cadence, as a string: 1-12 days or whole weeks up to 84 days. '
+                       'If omitted, Still uses the confirmed cadence or extracts a clear owner instruction.'),
  'constraints':'For draft_terms, optional: constraints the owner named (at most 1000 characters).',
+ 'entrust':'Use yes on draft_terms when the owner’s typed message entrusts this line now. Still judges those words.',
+ 'method_rule':('For draft_terms, propose one replacement standing method rule. Send drop_rule (the number of '
+                'the existing method rule) and expected_version from read. It only changes with owner confirmation.'),
  'defaults':('For draft_terms, optional: what you filled in for liquidity, tax, legal limits and preferences '
              '(at most 1000 characters).'),
  'summary':('Required for draft_terms: the one-screen summary the owner confirms: the terms, the defaults, the risk the target '
@@ -657,8 +660,8 @@ ENTRUSTED_LINE_ARGUMENTS={
                         'before sending). The owner receives the exact preview.'),
  'protective_order':('For confirm_protective_order or revoke_protective_order, the order ID named in the owner’s '
                      'own typed confirmation or revocation phrase. list_protective_orders shows the line’s records.'),
- 'terms_version':('For draft_terms, the terms version you last read (omit for the first); for confirm_terms, the '
-                  'version the owner confirmed.'),
+ 'terms_version':('For draft_terms, defaults to the latest terms this Work read or drafted. '
+                  'For confirm_terms, give the version the owner confirmed.'),
 }
 #: #774 step 2: ask the owner, in the paired Telegram chat, for a current position.
 ASK_LOCATION_DESCRIPTION=('Ask the owner through their paired Telegram chat to share their current location for this request. Use it only when the answer depends on where the owner is now and the current context does not already hold a fresh position. '
@@ -712,12 +715,16 @@ SKILL_RESOURCE_DESCRIPTION=('Read one text file packaged with a skill you loaded
 SETTINGS_READ_DESCRIPTION=('Read the owner\'s current Still settings: Main AI (route, model, together), Judgment AI (mode, model), current context (enabled, time zone), owner-model upkeep (enabled, daily call cap), developer mode and external connections, each with the values it may take and, where given, a note on what it does. '
  'Read without a category, it also lists owner_commands: the exact commands the owner can type in the conversation, each with its usage line. '
  'Read it when the owner asks what Still can do or be set to, or how to use one of its options or commands, and explain from what it returns; '
- 'for a change the owner wants now, propose it with settings_change. '
- 'Keys, tokens and private endpoints are never included; connection setup may show only credential-free public HTTPS definitions.')
+ 'For an existing connection’s balance or ledger map, read api_connections for the read route and JSON format. '
+ 'Connection metadata contains only credential-free definitions.')
 SETTINGS_READ_ARGUMENTS={'category':'Optional, one of payment_autonomy (enabled, authority revision and risk; enabling always needs owner confirmation of the exact draft, disabling may apply on the owner direct request), standing_delegations (current delegations, supported effects and connections), api_connections (generic API connection metadata and a contextual secret input page), main_ai, judgment_ai, current_context, scheduled_work (daily scheduled Work quota across every AI route), owner_model, developer_mode (whether the AI and model running a Work are shown while the owner waits), skills (whether skills are on, which are installed, and the Still reference skills that can be added by name, listed even while skills are off), phone_link (what a one-time phone link can be sent for now), preparations (the owner\'s reservations - reminders, prepared tasks and watches - with when, how often, the goal and whether each is scheduled, running or waiting for the owner\'s yes; read it when the owner asks what is reserved), browser (what holds the one browser profile now - a login window waiting for the owner, another Work, a short session keep-alive or nothing - the login windows waiting for the owner, each by site and minutes left, and sites kept in desktop version; read it when a browser action was refused as busy), ai_connections (whether Works may use the owner\'s AI-side connected services for reads and general non-payment changes; payments require exact per-action owner approval by default, replaced by owner-enabled payment autonomy while on; the MCP servers the owner configured in each AI and which are on for Works; the owner\'s trust record per connection: each operation\'s class, money-capable marking and trust rung), connections (omit for all).'}
-SETTINGS_CHANGE_DESCRIPTION=("Propose one owner-setting change the owner asked for. If the owner's own latest message asked for exactly this change and the setting allows it (e.g. cancel, pause or edit a reservation, remove a skill), Still applies it at once (applied true); for a set (e.g. all reservations) call it once per item. An earlier draft still waiting never blocks this: when the owner asks again, call it again instead of pointing to earlier 적용 buttons. Otherwise Still makes a draft that applies only after the owner confirms here: one 적용 button per Work applies all its waiting drafts, or a typed yes; never tell the owner a command to send or a number of buttons. Never pass API keys, tokens, passwords or credential-bearing endpoints: credentials go only in Settings. Then tell the owner in one sentence what changed or awaits confirmation.")+(
- ' Exception (#702): a preparations edit of a reservation this same Work proposed, before the owner has been shown '
- 'it, applies at once (applied true); the owner then accepts the reservation once.')
+SETTINGS_CHANGE_DESCRIPTION=("Propose one owner-setting change per item. An exact request in the owner's latest message "
+ "applies immediately where the setting allows it. Ask again if the owner renewed the request. Otherwise Still offers "
+ "confirmation here (one Apply button for the Work’s drafts, or a typed yes). Say what changed or awaits confirmation. "
+ "An edit to this Work’s unshown reservation applies immediately and the owner accepts the reservation once. "
+ "Keep credentials and credential-bearing endpoints out of tool arguments. For an existing connection’s ledger, "
+ "read settings_read api_connections. Run its balance GET with code_run, or draft only name + ledger_reads (field map) "
+ "or name + balance_lookup (reviewed GET).")
 SETTINGS_CHANGE_ARGUMENTS={
  'setting':('category and setting: main_ai route or model, main_ai together (off, or the connected subscription AIs to use together with the Main AI: their ids from settings_read main_ai, comma separated; the Main AI is always included; on keeps the ones ticked before), judgment_ai mode or model, current_context enabled or timezone, '
   'standing_delegations add or narrow (value is JSON with effects, capabilities, ends_at as Unix seconds, and '
@@ -727,7 +734,7 @@ SETTINGS_CHANGE_ARGUMENTS={
   'Loss caps require line_id from entrusted_line. Percent fields use percentage points, such as 2 for 2%. '
   'For narrow include id and the fields to change. Use only the scope, expiry and limits stated by the owner. '
   'Add and narrow always need owner confirmation. Use entrusted_line draft_terms separately when the owner '
-  'gives the line terms), standing_delegations revoke (value is the delegation id), '
+  'gives line terms. If loss setup is missing, use settings_read api_connections for ledger map setup), standing_delegations revoke (value is the delegation id), '
   'scheduled_work daily_calls (0 turns off the daily scheduled Work limit; owner requests and run_now are exempt), '
   'owner_model enabled or daily_calls, developer_mode enabled (on or off: show the AI and model running a Work while the owner waits), '
   'skills enabled (on or off), skills add (value is the GitHub folder address of one skill, '
@@ -753,7 +760,8 @@ SETTINGS_CHANGE_ARGUMENTS={
   'mandate), ai_connections undo, forget and restore use the exact value offered by settings_read (undo restores '
   'the full prior authority snapshot; forget disables old permissions; restore requires owner confirmation and '
   'never revives old pending work), api_connections connect (use the public JSON format from settings_read; '
-  'never put credentials in value; confirmation opens a one-time input page, checks the required read, then '
+  'For an existing set’s ledger map or balance GET, send only name plus ledger_reads or balance_lookup respectively. '
+  'New connection confirmation opens a one-time input page, checks the required read, then '
   'resumes the originating Work when continue_work is yes), preparations cancel (value is a reservation id from '
   'settings_read preparations: stop every future run; a scheduled run may cancel, pause or narrow its own preparation '
   'via edit (earlier end, fewer runs, longer interval); it applies at once and Still tells the owner; it cannot widen '
@@ -857,7 +865,8 @@ DEFINITIONS=[
         'invalidates':STRING,'decision':STRING,'receipt':STRING,'outcome':STRING,'matched':{'type':'string','enum':['yes','no','unclear']},
         'observed_at':STRING,'unsettleable':STRING,'lessons':STRING,'rehearsal':{'type':'boolean'},
         'target':STRING,'largest_loss':STRING,'horizon':STRING,'review_every_days':STRING,'constraints':STRING,
-        'defaults':STRING,'summary':STRING,'terms_version':STRING,'protective_proposal':STRING,
+        'defaults':STRING,'summary':STRING,'terms_version':STRING,'method_rule':STRING,
+        'entrust':{'type':'string','enum':['yes']},'protective_proposal':STRING,
         'protective_order':STRING},ENTRUSTED_LINE_ARGUMENTS),['action']),
  schema('tell_owner',TELL_OWNER_DESCRIPTION,{'text':STRING},['text']),
  schema('ask_location',ASK_LOCATION_DESCRIPTION,described({'reason':STRING,'button_label':STRING,'mode':{'type':'string','enum':['ask','with_answer']}},ASK_LOCATION_ARGUMENTS),['reason']),
@@ -4179,10 +4188,10 @@ def step_recovery(steps):
  another path; whether that path served the call's purpose is the outcome judgment's to say.
  "The same action" means the same invocation (``same_invocation``): the same recorded call, or
  equal recorded arguments - a later call of that action on another target recovers nothing.
- Both are exactly failures ``state_change_short`` does not hold against the Work.  A withheld,
- incomplete or budget-cut call, one whose effect is unknown, and (for ``ROUTED_AROUND``) one that
- waits for the owner (``requires``) are never marked.  A mark is an observed fact, never a success
- by itself and never a reason to run anything again.
+ Both are exactly failures ``state_change_short`` does not hold against the Work.  A budget-cut
+ call can only recover through the same invocation.  Withheld and incomplete calls and calls
+ whose effect is unknown stay open.  A call waiting for the owner (``requires``) cannot be routed
+ around.  A mark records what was observed and never authorizes another call.
 
  #1351: a call Still refused as written before running it (``worker_directed_refusal``) is
  corrected with other arguments by definition, so its recovery is not the same invocation: it is
@@ -4194,11 +4203,11 @@ def step_recovery(steps):
  found={};free=_state_free_actions()
  for index,(_tool,action,state,detail,_reason) in enumerate(steps):
   detail=detail if isinstance(detail,dict) else {}
-  if state not in ('failed','missed') or detail.get('state')=='withheld' or unknown_effect(detail):continue
-  later=[(other,result) for _t,other,result,_d,_r in steps[index+1:]]
+  if state not in FAILED_CALL_STATES or detail.get('state')=='withheld' or unknown_effect(detail):continue
   if any(other==action and result=='succeeded' and same_invocation(detail,done)
          for _t,other,result,done,_r in steps[index+1:]):
    found[index]=RECOVERED;continue
+  if state=='exhausted':continue
   if worker_directed_refusal(detail):
    corrected=next(((result,done) for _t,other,result,done,_r in steps[index+1:] if other==action and not (
     result in FAILED_CALL_STATES and worker_directed_refusal(done))),None)
@@ -4206,7 +4215,8 @@ def step_recovery(steps):
     found[index]=RECOVERED;continue
   unrun=state=='missed' or unrun_page_step(action,detail)
   if (unrun or action in free) and not detail.get('requires') \
-     and any(result=='succeeded' and other not in INTERNAL_STATE_ACTIONS for other,result in later):
+     and any(result=='succeeded' and other not in INTERNAL_STATE_ACTIONS
+             for _t,other,result,_d,_r in steps[index+1:]):
    found[index]=ROUTED_AROUND
  return found
 
@@ -5785,6 +5795,7 @@ class Capabilities:
   try:result=self.api().call(args)
   except ApiError as exc:
    error=ToolError(str(exc),exc.code,requires=exc.requires,ran=getattr(exc,'ran',None))
+   if getattr(exc,'refusal_code',None):mark_refusal(error,exc.refusal_code)
    if exc.effect:error.effect=exc.effect
    if getattr(exc,'dispatch_event',None):error.dispatch_event=exc.dispatch_event
    # #618 E1: the service refused the request before executing it (``rejected`` dispatch).
@@ -6883,7 +6894,7 @@ def _evidence_detail(name,result):
   return {key:result.get(key) for key in ('preparation_id','kind','state','scheduled','requires_owner_acceptance',
                                           'due','recurrence','delivery','accepted_by','every_minutes','until','max_runs')} | (
    {'check':result['check']} if 'check' in result else {})
- if name=='update_check_state':return {key:result[key] for key in ('keys','bytes') if key in result}
+ if name=='update_check_state':return {key:result[key] for key in ('keys','bytes','state','reason') if key in result}
  if name=='entrusted_line':
   # #798: which line, its version and state; never the brief's text.
   # #1767: a today-scope rule save leaves the version alone; its evidence is the day and a count, never the rule text.
@@ -7192,7 +7203,7 @@ def _error_observation(exc,validated,action=None):
  if not validated:return {'error':str(exc),'code':getattr(exc,'code',None) or 'invalid_call','retry':'permanent','effect':'none',**ran_field(exc)}
  code,retry,effect=classify_failure(exc,action)
  text=str(exc) or (TRANSIENT_FAILURE_TEXT if code=='transient_failure' else type(exc).__name__)
- observation={'error':text,'code':code,'retry':retry,'effect':effect,**ran_field(exc),**executed_field(exc),**observed_field(exc),**dispatch_event_field(exc),**refused_field(exc)}
+ observation={'error':text,'code':code,'retry':retry,'effect':effect,**ran_field(exc),**executed_field(exc),**observed_field(exc),**dispatch_event_field(exc),**refused_field(exc),**refusal_fields(exc,code)}
  if getattr(exc,'requires',None):observation['requires']=exc.requires
  return observation
 

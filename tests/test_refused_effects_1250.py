@@ -52,6 +52,9 @@ def test_unattended_refusal_is_recorded_and_holds_the_check(case):
     assert result['exit_status'] == 0, 'the code read the refusal and ended normally'
     refused, = result['refused_effects']
     assert refused.pop('input_digest'), 'the request keeps its keyed identity'
+    problem = refused.pop('problem')
+    assert problem['type'] == 'urn:still:refusal:unattended_run'
+    assert problem['resolution']['action']
     assert refused == {'method': 'POST', 'host': HOST, 'path': '/orders', 'layer': 'still', 'sent': False,
                        'reason': UNATTENDED_APPROVAL_TEXT}
     assert 'approval_requested' not in result and 'effects' not in result
@@ -224,3 +227,22 @@ def test_refusals_beyond_the_kept_bound_leave_an_unkeyed_marker(case):
     refused = {'scope': 'w', 'call_id': 'c1', 'host_action': 'code_run', 'evidence': {'refused_effects': rows}}
     sent = {'scope': 'w', 'call_id': 'c2', 'host_action': 'code_run', 'evidence': {'effects': [], 'effect_digests': kept}}
     assert state_change_short(trail_steps([('code_run', 'succeeded', json.dumps(d)) for d in (refused, sent)]))
+
+
+def test_undeclared_host_write_keeps_its_problem_without_the_target(case):
+    from personal_agent.refusal_resolutions import pending_problems
+
+    row = setup_check(case)
+    job = woken(case, row)
+    sent = []
+    request = {**POST, 'host': 'undeclared.example', 'path': '/private-value'}
+    result, (decision,) = run(case, job, sent, process=Transport(sent, request=request))
+    assert not decision['allow'] and sent == []
+    detail = record(case, job, result)
+    refused, = detail['evidence']['refused_effects']
+    assert refused['host'] == refused['path'] == ''
+    assert 'undeclared.example' not in json.dumps(refused)
+    assert '/private-value' not in json.dumps(refused)
+    problems = pending_problems(case.service.work_steps(job['id']), lang='en')
+    assert [problem['type'] for problem in problems] == ['urn:still:refusal:code_run_host_not_allowed']
+    assert problems[0]['resolution']['action']

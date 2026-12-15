@@ -2354,6 +2354,7 @@ function renderStandingDelegations(data,reset=false){
    t('금액 상한 · {value}',{value:row.amount_limit??t('제한 없음')}),
    t('종료 · {value}',{value:new Date(row.ends_at*1000).toLocaleString(currentLanguage)}),
    row.loss_scope?.[currentLanguage],
+   row.loss_setup?.[currentLanguage],
    row.note,
   ]);
   // Revoking is two steps: the first click names what stops, the second sends it.
@@ -2393,8 +2394,16 @@ async function loadStandingDelegations(){
 async function saveStandingDelegation(body){
  ++standingLoad;
  try{
-  renderStandingDelegations(await api('/api/standing-delegations',body),!body.revoke);
-  setFeedback('standing-delegations-feedback',t(body.revoke?'상시 위임을 철회했습니다.':'상시 위임을 저장했습니다.'));
+  if(!body.revoke&&standingLossFields.some(key=>body[key]!=null)){
+   const preview=await api('/api/standing-delegations',{...body,preview:true});
+   const warning=preview.loss_setup?.[currentLanguage];
+   if(warning&&!window.confirm(warning))return;
+   body={...body,expected_revision:preview.revision};
+  }
+  const saved=await api('/api/standing-delegations',body);
+  renderStandingDelegations(saved,!body.revoke);
+  const receipt=t(body.revoke?'상시 위임을 철회했습니다.':'상시 위임을 저장했습니다.');
+  setFeedback('standing-delegations-feedback',[receipt,saved.loss_setup?.[currentLanguage]].filter(Boolean).join(' '));
  }catch(error){setError('standing-delegations-feedback',error);}
 }
 $('standing-any-capability').onchange=event=>{$('standing-capabilities').hidden=event.currentTarget.checked;};

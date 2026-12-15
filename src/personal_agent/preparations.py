@@ -3034,13 +3034,14 @@ class Preparations:
                                                ends_at=row.get('standing_end'))
         return None
 
-    def cancel(self, preparation_id, *, db=None, successor=None):
+    def cancel(self, preparation_id, *, db=None, successor=None, include_lineage=True):
         """Stop every future run.  A Work already running finishes as its own Work, under no root (``stopped``).
 
         #1752: a stop (no ``successor``) is the owner's stop of the commitment: it also ends every other active
         row its lineage connects (a revision, a replacement, an undo), in the same transaction, so a stop
         named by an earlier row of the commitment (a button on an earlier message) reaches the live one.
         Cancellation reaches every child, as a durable-execution engine's workflow cancellation does.
+        A reply-bound cancellation passes ``include_lineage=False`` to stop only its own rows (#1907).
         ``stopped_rows`` maps each row this call cancelled to its new revision, for an exact undo.
         """
         owns_transaction = db is None
@@ -3050,7 +3051,7 @@ class Preparations:
                 self.store.require_read_checkpoint_writer(db)
             result = self._cancel_one(preparation_id, db, successor)
             stopped_rows = {result['id']: result['updated_at']} if result['changed'] else {}
-            if successor is None:
+            if successor is None and include_lineage:
                 for other in active_commitment_rows(db, preparation_id):
                     ended = self._cancel_one(other['id'], db, None)
                     if ended['changed']:

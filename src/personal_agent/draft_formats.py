@@ -89,7 +89,7 @@ class SecretField(BaseModel):
 
 #: #1831: the figures a ledger read may name; ``executions`` counts the records its path reaches.
 LEDGER_VALUES = ('total_value', 'cash', 'realised_pnl', 'open_pnl', 'executions', 'net_external_flow')
-MAX_LEDGER_READS, MAX_LEDGER_PARAMS = 4, 8
+MAX_LEDGER_READS, MAX_LEDGER_PARAMS = 4, 24
 LEDGER_PATH = r'^/[^\s?#]{0,300}$'
 LEDGER_PARAM = r'^[A-Za-z0-9_.-]{1,64}$'
 
@@ -103,12 +103,9 @@ def _json_path(value):
     return value
 
 
-class LedgerRead(BaseModel):
-    """One owner-reviewed balance read (#1831): a GET the set's runs send, and where its figures are.
+class LedgerEndpoint(BaseModel):
+    """The exact GET destination and fixed query the owner reviews."""
 
-    Still sends its own copy of a run's GET to exactly this host and path, when every fixed parameter
-    matches, and takes the figures from the response it received itself.
-    """
     model_config = ConfigDict(strict=True, extra='forbid')
 
     host: str = Field(pattern=HOST_PATTERN, max_length=259, description="one of the set's hosts")
@@ -117,11 +114,85 @@ class LedgerRead(BaseModel):
         default_factory=dict, max_length=MAX_LEDGER_PARAMS,
         description='query parameters the GET must carry with exactly these values; "{{ENV}}" stands for a value of '
                     'this set (one whose use is in_code) by its code_run name')
+
+
+class LedgerRead(LedgerEndpoint):
+    """An owner-reviewed balance GET and the JSON paths of its figures."""
+
     values: dict[Literal[LEDGER_VALUES], Annotated[str, BeforeValidator(_json_path)]] = Field(
         min_length=1, description='JSONPath ($, .name, [n], [*]) of each figure in the response; executions counts '
                                   'the records its path reaches. realised_pnl and net_external_flow are '
                                   'cumulative; net_external_flow is deposits minus withdrawals. Map these figures '
                                   'in the same response as the account value for share caps.')
+
+
+class BalanceHeader(BaseModel):
+    model_config = ConfigDict(strict=True, extra='forbid')
+
+    field: str = Field(pattern=r'^[A-Z][A-Z0-9_]{0,39}$')
+    scheme: str = Field(default='', pattern=r'^[A-Za-z]{0,20}$')
+
+
+BalanceHeaderName = Annotated[str, Field(pattern=r'^[A-Za-z0-9-]{1,60}$')]
+ExchangeFieldName = Annotated[str, Field(pattern=LEDGER_PARAM)]
+
+
+class BalanceExchangeField(BaseModel):
+    model_config = ConfigDict(strict=True, extra='forbid')
+
+    key: ExchangeFieldName
+    field: str = Field(pattern=FIELD_NAME, description='Existing in-code credential field name')
+
+
+class BalanceExchange(BaseModel):
+    """Bind a connection's already reviewed token read to a balance GET."""
+
+    model_config = ConfigDict(strict=True, extra='forbid')
+
+    read: str = Field(pattern=READ_PATTERN, description='Exact existing POST rule from this connection’s reads')
+    fields: list[BalanceExchangeField] = Field(
+        min_length=1, max_length=MAX_FIELDS, description='JSON body keys and the in-code fields they reference')
+    fixed: dict[ExchangeFieldName, Annotated[str, Field(max_length=200)]] = Field(
+        default_factory=dict, max_length=8, description='Public fixed JSON body parameters')
+    response_path: Annotated[str, BeforeValidator(_json_path)] = Field(
+        description='JSONPath of the one token string in the response')
+    header: BalanceHeaderName = 'Authorization'
+    scheme: str = Field(default='Bearer', pattern=r'^[A-Za-z]{0,20}$')
+
+    @model_validator(mode='after')
+    def _one_token(self):
+        keys = {item.key for item in self.fields}
+        if not self.read.startswith('POST ') or len(keys) != len(self.fields) or keys & self.fixed.keys():
+            raise ValueError('Use one reviewed POST and distinct JSON body keys.')
+        if api_requests.WILDCARD in api_requests.parse_path(self.response_path):
+            raise ValueError('The exchange must select one token string.')
+        return self
+
+
+class BalanceLookup(LedgerEndpoint):
+    """Documented balance GET the host can repeat with this connection's credentials."""
+
+    headers: dict[BalanceHeaderName, BalanceHeader] = Field(
+        default_factory=dict, max_length=8, description='Request header to connection field name and optional scheme')
+    exchange: BalanceExchange | None = Field(
+        default=None, description='Optional token recipe using an existing owner-reviewed POST read')
+
+    @model_validator(mode='after')
+    def _header_names(self):
+        headers = [*self.headers, *([self.exchange.header] if self.exchange else [])]
+        names = {header.lower() for header in headers}
+        if len(names) != len(headers) or names & {'host', 'connection', 'content-length', 'transfer-encoding',
+                                                 'proxy-authorization', 'proxy-connection', 'te', 'trailer',
+                                                 'upgrade', 'keep-alive'}:
+            raise ValueError('Use distinct, end-to-end connection headers.')
+        return self
+
+    @model_serializer(mode='wrap')
+    def _without_empty_exchange(self, handler):
+        data = handler(self)
+        if data.get('exchange') is None:
+            data.pop('exchange', None)
+        return data
 
 
 MAX_ORDER_FIELDS = 8
@@ -174,6 +245,9 @@ class CodeValues(BaseModel):
         description="balance reads an entrusted line's ledger takes its figures from (#1831): Still sends its own "
                     "copy of a line run's matching GET and reads the figures from the service's answer; each figure "
                     'in one read only; the owner reviews them on confirmation')
+    balance_lookup: BalanceLookup | None = Field(
+        default=None, description='Optional owner-reviewed GET from the account documentation, for fetching '
+                                  'the balance before a ledger field map exists')
     order_fields: list[OrderFields] = Field(
         default_factory=list, max_length=MAX_ORDER_FIELDS,
         description="where an order's price and quantity are in the JSON body sent; Still checks price x quantity "
@@ -185,7 +259,7 @@ class CodeValues(BaseModel):
         # for order fields.
         data = handler(self)
         if isinstance(data, dict):
-            for key in ('ledger_reads', 'order_fields'):
+            for key in ('ledger_reads', 'order_fields', 'balance_lookup'):
                 if not data.get(key):
                     data.pop(key, None)
         return data
@@ -212,6 +286,16 @@ class CodeValues(BaseModel):
             for key, value in read.params.items():
                 if '{{' in value and getattr(self, 'name', None) and value not in envs:
                     raise ValueError(f'ledger_reads[{index}].params.{key}: {{{{ENV}}}}는 이 묶음의 in_code 값 이름이어야 합니다.')
+        if self.balance_lookup:
+            lookup = self.balance_lookup
+            name = getattr(self, 'name', None)
+            if (lookup.host not in hosts or any(value.field not in names for value in lookup.headers.values())
+                    or name and any('{{' in value and value not in envs for value in lookup.params.values())):
+                raise ValueError('The balance lookup must use this connection’s host and credential fields.')
+            if lookup.exchange and (lookup.exchange.read not in self.reads
+                                    or {item.field for item in lookup.exchange.fields} - {
+                                        item.name for item in self.fields if item.use == 'in_code'}):
+                raise ValueError('The exchange must use an existing reviewed POST and this connection’s in-code fields.')
         seen = set()
         for index, order in enumerate(self.order_fields):
             if order.host not in hosts:

@@ -231,7 +231,7 @@ class Run(SelfReview):
         self.assertEqual((context.facts['review_reason'], context.facts['owner_followup'], context.facts['evaluation']),
                          (om.REVIEW_REACTION, 'the owner reacted: thumbs down', 'none'))
 
-    def test_a_lesson_is_attributed_to_the_reviewed_work_and_told_once(self):
+    def test_a_lesson_is_attributed_to_the_reviewed_work_without_queuing_a_notice(self):
         self.store.put('telegram', {'enabled': True, 'user_id': CHAT, 'generation': GENERATION})
         job = self.missed('그거 찾아줘', channel=f'telegram:{GENERATION}', chat_id=CHAT)
         with self.store.db() as db:
@@ -248,16 +248,15 @@ class Run(SelfReview):
         applied = [{'op': 'add', 'id': current['id'], 'memory_id': current['memory_id']}]
         with self.store.db() as db:
             notices = db.execute('SELECT kind,state,fingerprint FROM telegram_notifications WHERE job_id=?', (job,)).fetchall()
-        self.assertEqual([(n['kind'], n['state']) for n in notices], [(om.NOTICE_KIND, 'queued')],
-                         'the owner is told once, never silently')
-        self.assertEqual(json.loads(notices[0]['fingerprint']), {'change': change, 'items': applied})
+        self.assertEqual(notices, [])
+        self.assertIn('* = new:', om.WorkingLessons(self.store).block())
         [(status, detail)] = self.evidence(job)
         self.assertEqual(status, om.EVENT_RECORDED)
         self.assertEqual(detail['lessons'], {'outcome': om.APPLIED_LESSONS, 'applied': applied, 'added': 1,
                                              'updated': 0, 'removed': 0, 'auto_saved': True})
         self.assertIsNone(detail['blocker'])
         self.assertNotIn('그거"는', json.dumps(detail, ensure_ascii=False), 'Evidence never keeps the text')
-        self.assertIn(f"- {text} ({current['ref']})", self.service.owner_profile_snapshot())
+        self.assertIn(f"- {text} * ({current['ref']})", self.service.owner_profile_snapshot())
 
     def test_a_blocker_is_evidence_on_the_reviewed_work_redacted_and_filed_nowhere(self):
         self.store.secret('telegram_token', SECRET)
@@ -332,7 +331,7 @@ class Run(SelfReview):
         self.assertEqual(self.lessons(), [])
         self.assertEqual([row['content'] for row in self.store.memories(MEMORY_OWNER)], ['김밥'])
 
-    def test_a_secret_shaped_lesson_or_why_is_never_saved_and_change_is_redacted(self):
+    def test_a_secret_shaped_lesson_or_why_is_never_saved_and_change_is_never_exposed(self):
         self.store.secret('telegram_token', SECRET)
         for item in (add_lesson(f'use token {SECRET}'), add_lesson('a plain lesson', f'because {SECRET}'),
                      add_lesson('send it with sk-abcdefghijklmnopqrstuvwx')):
@@ -348,9 +347,8 @@ class Run(SelfReview):
         self.answers = [review([add_lesson('a plain lesson')], f'added token {SECRET}')]
         self.service.run_owner_model_upkeep()
         self.assertEqual(self.lessons(), ['a plain lesson'])
-        with self.store.db() as db:
-            [notice] = db.execute('SELECT fingerprint FROM telegram_notifications WHERE job_id=?', (job,)).fetchall()
-        self.assertEqual(json.loads(notice['fingerprint'])['change'], 'added token [redacted]')
+        self.assertEqual(self.store.task_notifications(job), [])
+        self.assertNotIn(SECRET, om.WorkingLessons(self.store).block())
         self.assertNotIn(SECRET, json.dumps(self.evidence(job)))
 
     def test_a_stored_secret_never_reaches_the_judgment_facts(self):
