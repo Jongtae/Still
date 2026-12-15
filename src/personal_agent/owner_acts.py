@@ -56,6 +56,7 @@ KIND_MEMORY_PROPOSAL = 'memory-proposal'
 KIND_BASELINE = 'opening-value'
 KIND_PREPARATION = 'preparation-proposal'
 KIND_RESERVATIONS = 'reply-reservations'
+KIND_TERMS = 'reply-terms'
 
 #: Items that stay open for many turns (days, or until answered); see ``OwnerActs._within_cost_bound``.
 LONG_LIVED = frozenset({KIND_MEMORY_PROPOSAL, KIND_PREPARATION})
@@ -69,6 +70,8 @@ ANSWERS = {
     KIND_MEMORY_PROPOSAL: 'approve remembers the facts shown; decline does not remember them',
     KIND_PREPARATION: 'approve schedules what was proposed; decline does not',
     KIND_RESERVATIONS: 'approve keeps all of these reservations as scheduled; decline cancels all of these reservations',
+    KIND_TERMS: ('approve confirms exactly these terms, which then apply; decline leaves them unconfirmed, '
+                 'and what applied before keeps applying'),
 }
 
 
@@ -156,9 +159,11 @@ class OwnerActs:
         if conversation_of:
             items.extend(self._notification_items(*conversation_of, now, target=target))
             if target is not None and conversation_of[0].name == 'telegram':
-                reservations = self._reply_reservations(job, target)
-                if reservations:
-                    items.append(reservations)
+                turn = self._reply_turn(job, target)
+                # Terms still waiting for an answer come first: keeping the reservations changes nothing.
+                for found in (self._reply_terms(target, turn), self._reply_reservations(job, target, turn)):
+                    if found:
+                        items.append(found)
             if not conversation_of[0].capabilities.action_approvals:
                 # #213: an exact action approval is never settled on this surface (approve at the Mac).
                 items = [item for item in items if item['kind'] != KIND_STEP]
@@ -178,16 +183,39 @@ class OwnerActs:
             item['id'] = f'item-{index}'
         return items
 
-    def _reply_reservations(self, job, target):
-        """Reservations set up by the Work that sent this reply in the current pairing (#1907)."""
-        service = self.service
-        with service.store.db() as db:
+    def _reply_turn(self, job, target):
+        """The Work whose reply is message ``target`` in this conversation and pairing, or None."""
+        with self.service.store.db() as db:
             turn = db.execute(
                 'SELECT t.job_id, t.created FROM telegram_turns t JOIN jobs j ON j.id=t.job_id '
                 'WHERE t.chat_id=? AND t.reply_message_id=? AND j.channel=? AND j.chat_id=t.chat_id '
                 'ORDER BY t.created DESC LIMIT 1', (job['chat_id'], target, job['channel'])).fetchone()
-            if turn is None:
-                return None
+        return dict(turn) if turn else None
+
+    def _shown_at(self, turn):
+        reply = self.service.store.last_reply(turn['job_id'], with_created=True)
+        return max(turn['created'], reply['created']) if reply else turn['created']
+
+    def _reply_terms(self, target, turn):
+        """Terms this reply offered that are still the latest, unconfirmed version (#1913)."""
+        if turn is None:
+            return None
+        service = self.service
+        terms_service = service.preparations_service.terms_service
+        with service.store.db() as db:
+            offers = terms_service.reply_offers(turn['job_id'], db)
+        if not offers:
+            return None
+        return {'kind': KIND_TERMS, 'message_id': target, 'shown_text': '\n\n'.join(text for _f, text in offers),
+                'shown_at': self._shown_at(turn), 'expires_at': None,
+                'ref': {'work_id': turn['job_id'], 'fingerprints': [fingerprint for fingerprint, _t in offers]}}
+
+    def _reply_reservations(self, job, target, turn):
+        """Reservations set up by the Work that sent this reply in the current pairing (#1907)."""
+        service = self.service
+        if turn is None:
+            return None
+        with service.store.db() as db:
             rows = [dict(row) for row in db.execute(
                 'SELECT * FROM preparations WHERE created_from=? AND state IN (?,?,?,?) '
                 'AND accepted_by IN (?,?,?,?) ORDER BY created_at, id',
@@ -195,13 +223,11 @@ class OwnerActs:
                  prep.ACCEPTED_OWNER_STEER, prep.ACCEPTED_LINE_INHERIT))]
         if not rows:
             return None
-        reply = service.store.last_reply(turn['job_id'], with_created=True)
         zone = service.home_zone()
         shown = '\n'.join(f'{index}. {prep.proposal_summary(row, zone, brief=False, compact=True)}'
                           for index, row in enumerate(rows, 1))
-        shown_at = max(turn['created'], reply['created']) if reply else turn['created']
         return {'kind': KIND_RESERVATIONS, 'message_id': target, 'shown_text': service._redact_known_secrets(shown),
-                'shown_at': shown_at, 'expires_at': None, 'ref': {'reservation_ids': [row['id'] for row in rows]}}
+                'shown_at': self._shown_at(turn), 'expires_at': None, 'ref': {'reservation_ids': [row['id'] for row in rows]}}
 
     def _notification_items(self, surface, chat, generation, now, target=None):
         """The open prompts and notices sent to this chat in this bot generation (#1472, #996, #818, #659).
@@ -422,7 +448,30 @@ class OwnerActs:
                     if cancelled:
                         from .telegram_locale import owner_language
                         result['text'] = msg('notice.reply_reservations_cancelled', owner_language(service.store, job.get('id')))
+        elif kind == KIND_TERMS:
+            result['text'] = self._settle_terms(ref, approve, job, by)
         return result
+
+    def _settle_terms(self, ref, approve, job, by):
+        """Confirm the exact versions the reply showed, or leave them unconfirmed (#1913); what the owner is told."""
+        from .telegram_locale import owner_language
+        from . import line_terms as lt
+        service = self.service
+        language = owner_language(service.store, ref['work_id'])
+        if not self._conversation(job):
+            return ''
+        if not approve:
+            return msg('notice.reply_terms_left', language)
+        terms_service = service.preparations_service.terms_service
+        told = []
+        with service.lock:
+            for fingerprint in ref['fingerprints']:
+                confirmed = terms_service.confirm_offered(
+                    fingerprint, ref['work_id'], by=lt.BY_REACTION if by == 'reaction' else lt.BY_WORDS)
+                if confirmed:
+                    told.append(msg('notice.reply_terms_confirmed', language, version=confirmed['version'],
+                                    days=confirmed['review_every_days']) + terms_service.rule_change_text(confirmed, language))
+        return '\n'.join(told) or msg('notice.reply_terms_stale', language)
 
     # -- a reaction ----------------------------------------------------------------
     @staticmethod
@@ -469,7 +518,8 @@ class OwnerActs:
         answer = self.read(job, 'reaction: ' + ' '.join(emoji), target=message_id, reaction=True)
         if not answer:
             return None
-        settled = self._settle_and_tell(surface, chat, generation, job, answer)
         kind = answer['item']['kind']
+        settled = self._settle_and_tell(surface, chat, generation, job, answer,
+                                        by='reaction' if kind == KIND_TERMS else 'answer')
         # #1907: keeping the reservations changes nothing, so the reaction still feeds the answer's self-review.
         return None if kind == KIND_RESERVATIONS and not settled.get('text') else kind

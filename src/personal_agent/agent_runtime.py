@@ -3,6 +3,7 @@
 from .quickstart_store import copy_read_checkpoint_context
 from . import work_status as ws
 from .messages import msg
+from .refusal_resolutions import mark_refusal, refusal_fields
 import hashlib
 import inspect
 import json
@@ -4187,10 +4188,10 @@ def step_recovery(steps):
  another path; whether that path served the call's purpose is the outcome judgment's to say.
  "The same action" means the same invocation (``same_invocation``): the same recorded call, or
  equal recorded arguments - a later call of that action on another target recovers nothing.
- Both are exactly failures ``state_change_short`` does not hold against the Work.  A withheld,
- incomplete or budget-cut call, one whose effect is unknown, and (for ``ROUTED_AROUND``) one that
- waits for the owner (``requires``) are never marked.  A mark is an observed fact, never a success
- by itself and never a reason to run anything again.
+ Both are exactly failures ``state_change_short`` does not hold against the Work.  A budget-cut
+ call can only recover through the same invocation.  Withheld and incomplete calls and calls
+ whose effect is unknown stay open.  A call waiting for the owner (``requires``) cannot be routed
+ around.  A mark records what was observed and never authorizes another call.
 
  #1351: a call Still refused as written before running it (``worker_directed_refusal``) is
  corrected with other arguments by definition, so its recovery is not the same invocation: it is
@@ -4202,11 +4203,11 @@ def step_recovery(steps):
  found={};free=_state_free_actions()
  for index,(_tool,action,state,detail,_reason) in enumerate(steps):
   detail=detail if isinstance(detail,dict) else {}
-  if state not in ('failed','missed') or detail.get('state')=='withheld' or unknown_effect(detail):continue
-  later=[(other,result) for _t,other,result,_d,_r in steps[index+1:]]
+  if state not in FAILED_CALL_STATES or detail.get('state')=='withheld' or unknown_effect(detail):continue
   if any(other==action and result=='succeeded' and same_invocation(detail,done)
          for _t,other,result,done,_r in steps[index+1:]):
    found[index]=RECOVERED;continue
+  if state=='exhausted':continue
   if worker_directed_refusal(detail):
    corrected=next(((result,done) for _t,other,result,done,_r in steps[index+1:] if other==action and not (
     result in FAILED_CALL_STATES and worker_directed_refusal(done))),None)
@@ -4214,7 +4215,8 @@ def step_recovery(steps):
     found[index]=RECOVERED;continue
   unrun=state=='missed' or unrun_page_step(action,detail)
   if (unrun or action in free) and not detail.get('requires') \
-     and any(result=='succeeded' and other not in INTERNAL_STATE_ACTIONS for other,result in later):
+     and any(result=='succeeded' and other not in INTERNAL_STATE_ACTIONS
+             for _t,other,result,_d,_r in steps[index+1:]):
    found[index]=ROUTED_AROUND
  return found
 
@@ -5783,6 +5785,7 @@ class Capabilities:
    try:result=self.api().call(args)
    except ApiError as exc:
     error=ToolError(str(exc),exc.code,requires=exc.requires,ran=getattr(exc,'ran',None))
+    if getattr(exc,'refusal_code',None):mark_refusal(error,exc.refusal_code)
     if exc.effect:error.effect=exc.effect
     if getattr(exc,'dispatch_event',None):error.dispatch_event=exc.dispatch_event
     # #618 E1: the service refused the request before executing it (``rejected`` dispatch).
@@ -7120,7 +7123,7 @@ def _error_observation(exc,validated,action=None):
  if not validated:return {'error':str(exc),'code':getattr(exc,'code',None) or 'invalid_call','retry':'permanent','effect':'none',**ran_field(exc)}
  code,retry,effect=classify_failure(exc,action)
  text=str(exc) or (TRANSIENT_FAILURE_TEXT if code=='transient_failure' else type(exc).__name__)
- observation={'error':text,'code':code,'retry':retry,'effect':effect,**ran_field(exc),**executed_field(exc),**observed_field(exc),**dispatch_event_field(exc),**refused_field(exc)}
+ observation={'error':text,'code':code,'retry':retry,'effect':effect,**ran_field(exc),**executed_field(exc),**observed_field(exc),**dispatch_event_field(exc),**refused_field(exc),**refusal_fields(exc,code)}
  if getattr(exc,'requires',None):observation['requires']=exc.requires
  return observation
 

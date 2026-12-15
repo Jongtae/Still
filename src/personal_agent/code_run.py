@@ -44,6 +44,7 @@ from contextlib import ExitStack
 from . import node_runtime
 from .messages import msg
 from .prompt_files import prompt
+from .refusal_resolutions import problem, refusal_code
 
 LOG = logging.getLogger(__name__)
 
@@ -207,6 +208,24 @@ class CodeRunError(ValueError):
     def __init__(self, message, code, requires=None):
         super().__init__(message)
         self.code, self.requires = code, requires
+
+
+class _RequestRefusal(str):
+    """The existing wire reason, with its host-side refusal code."""
+
+    def __new__(cls, code, detail):
+        reason = super().__new__(cls, detail)
+        reason.refusal_code = code
+        return reason
+
+
+def _refuse_request(code, detail):
+    return False, _RequestRefusal(code, detail)
+
+
+def _request_error(error):
+    code = 'effect_unknown' if getattr(error, 'effect', None) == 'unknown' else refusal_code(error)
+    return _refuse_request(code or 'code_run_failed', str(error))
 
 
 def find_node(which=shutil.which, run=subprocess.run):
@@ -1572,15 +1591,24 @@ class CodeRunner:
         """
         method = str(message.get('method') or '').upper()
         host = _host(message.get('host'))
-        if method in READ_METHODS or (host not in self._owners and _hostname(host) not in self._owners):
+        code = refusal_code(reason)
+        if method in READ_METHODS:
+            return
+        known_host = host in self._owners or _hostname(host) in self._owners
+        if not code and not known_host:
             return
         if len(self._refused) >= MAX_CHECKED_REQUESTS:
             # #1250 review: more than are kept; one unkeyed marker stands for them, so no later send clears them all.
             self._refused_overflow = True
             return
         # Held in memory as sent; redacted only once the run's own state values are known (``_redacted_refusals``).
-        row = {'method': method[:10], 'host': host[:253], 'path': str(message.get('path') or '/'),
-               'layer': 'still', 'sent': False, 'reason': str(reason or '')}
+        # Undeclared destinations are arbitrary worker input. Keep their
+        # keyed identity and fixed problem without publishing an address.
+        row = {'method': method[:10] if known_host else '', 'host': host[:253] if known_host else '',
+               'path': str(message.get('path') or '/') if known_host else '',
+               'layer': 'still', 'sent': False, 'reason': str(reason or '') if known_host else problem(code)['detail']}
+        if code:
+            row['problem'] = problem(code)
         if getattr(self, '_rehearsed', False):
             # #1274: recorded as rehearsed for a line in rehearsal, never as refused.
             row['rehearsal'] = True
@@ -1630,7 +1658,8 @@ class CodeRunner:
         rows = [{**row, 'path': clean(row['path'], 300), 'reason': clean(row['reason'], 300)} for row in self._refused]
         if self._refused_overflow:
             rows.append({'method': '', 'host': '', 'path': '', 'layer': 'still', 'sent': False, 'overflow': True,
-                         'reason': f'more than {MAX_CHECKED_REQUESTS} refused requests; the rest are not listed'})
+                         'reason': f'more than {MAX_CHECKED_REQUESTS} refused requests; the rest are not listed',
+                         'problem': problem('code_run_refusal_overflow')})
         return rows
 
     def _load_states(self, names, workdir, env):
@@ -1713,9 +1742,9 @@ class CodeRunner:
         reached = (name, port) if port is not None and intranet.declared(self.store, name, port) else None
         refused = work_mode.refusal(self.store, 'code_run', reached)
         if refused:
-            return False, refused
+            return _refuse_request('work_mode', refused)
         if name in self._intranet_hosts and reached is None:
-            return False, msg('intranet.not_declared', host=host)
+            return _refuse_request('intranet_not_declared', msg('intranet.not_declared', host=host))
         # A host named without a port covers every port of that host, as in sandbox-runtime's
         # allowedDomains (live: an API served on :9443 under a set listing the bare host).
         if host not in policy:
@@ -1723,17 +1752,19 @@ class CodeRunner:
             explicit = f'{name}:{port}'
             host = explicit if explicit in policy and explicit not in self._owners else _hostname(host)
         if host not in policy:
-            return False, f'host not allowed in this run; allowed: {", ".join(sorted(policy)) or "none"}'
+            return _refuse_request('code_run_host_not_allowed',
+                                   f'host not allowed in this run; allowed: {", ".join(sorted(policy)) or "none"}')
         if method in READ_METHODS or f"{method} {host}{message.get('path') or '/'}" in policy[host]:
             return True, ''
         if check:
-            return False, CHECK_TEXT
+            return _refuse_request('code_run_check_read_only', CHECK_TEXT)
         if self.approvals is not None and host in self._owners:
             return self._state_change(message, method, host)
         # Name what is allowed (live: a worker read a refused path as "POST is blocked" and gave up).
         reviewed = ', '.join(sorted(policy[host])) or 'none'
-        return False, (f'only GET/HEAD and owner-reviewed reads are allowed; reviewed reads here: {reviewed}. '
-                       'Check the exact path, or propose the read in the secret set.')
+        return _refuse_request('code_run_read_only',
+                               f'only GET/HEAD and owner-reviewed reads are allowed; reviewed reads here: {reviewed}. '
+                               'Check the exact path, or propose the read in the secret set.')
 
     def _state_change(self, message, method, host):
         """#1456: a state-changing request to a secret set's host, sent once.
@@ -1758,7 +1789,8 @@ class CodeRunner:
         name, slot = (money or owners)[0]
         body = message.get('bodyText')
         if body is None or len(body) > APPROVAL_BODY_CHARS:
-            return False, 'this request body cannot be shown to the owner for approval (not text, or too long)'
+            return _refuse_request('code_run_approval_unrepresentable',
+                                   'this request body cannot be shown to the owner for approval (not text, or too long)')
         path, query = str(message.get('path') or '/'), str(message.get('query') or '')
         url = f'https://{host}{path}' + (f'?{query}' if query else '')
         # #619: ``slots`` already reads a legacy set with no money mark as money; only a host whose every
@@ -1788,7 +1820,7 @@ class CodeRunner:
         ready = getattr(self.approvals, 'unknown_loss_ready', None)
         exact_cap = cap_binding is not None and callable(ready) and ready(cap_binding)
         if getattr(self, '_unknown_loss_replay', False) and not exact_cap:
-            return False, APPROVAL_REQUESTED_TEXT
+            return _refuse_request('approval_required', APPROVAL_REQUESTED_TEXT)
         try:
             identity, replay_keys = api._effect_identities(slot, method, url, body)
             api._effect_guard(slot, identity, replay_keys, approved_next=exact_cap or api._exact_step_ready(binding, effect),
@@ -1796,10 +1828,10 @@ class CodeRunner:
         except ApiError as exc:
             from .agent_runtime import EFFECT_REHEARSAL
             self._rehearsed = exc.code == EFFECT_REHEARSAL
-            if exc.code == 'loss_unknown':
+            if exc.code == 'loss_unknown' and cap_binding is not None:
                 self._unknown_loss_request = (cap_binding, identity, slot, method, destination, path, query, body,
                                               message.get('literalMarkers'))
-            return False, str(exc)
+            return _request_error(exc)
         if exact_cap:
             try:
                 # An offer written by an older preview must still pass today's marker check.
@@ -1807,7 +1839,7 @@ class CodeRunner:
             except ValueError:
                 return False, msg('code_run.approval_preview_unrepresentable')
             if not self.approvals.consume(cap_binding):
-                return False, APPROVAL_REQUESTED_TEXT
+                return _refuse_request('approval_required', APPROVAL_REQUESTED_TEXT)
             return self._claim_state_change(api, slot, identity, replay_keys, method, effect, host, path,
                                             approved_next=True, check_request=check_request, binding=cap_binding)
         if effect == 'payment':
@@ -1841,7 +1873,7 @@ class CodeRunner:
                 ticket = mode(binding, label, **scope) if callable(mode) else None
             except (ToolError, ApiError) as exc:
                 # A check whose row changed since the preflight is refused here, not raised through the run.
-                return False, str(exc)
+                return _request_error(exc)
             api._payment_ticket = (binding, label, ticket, scope) if ticket else None
             exact = not ticket and self.approvals.consume(binding)
             if ticket or exact:
@@ -1850,9 +1882,9 @@ class CodeRunner:
             unattended = getattr(self.approvals, 'unattended', None)
             if callable(unattended) and unattended():
                 from .quickstart_service import UNATTENDED_APPROVAL_TEXT
-                return False, UNATTENDED_APPROVAL_TEXT  # #619: a run with no owner present asks nothing.
+                return _refuse_request('unattended_run', UNATTENDED_APPROVAL_TEXT)  # #619: a run with no owner present asks nothing.
             if not note:
-                return False, APPROVAL_NOTE_REQUIRED
+                return _refuse_request('approval_note_required', APPROVAL_NOTE_REQUIRED)
             # #1849 review: while a loss cap holds on the set's account, the card names it.
             from .api_requests import cap_account_of
             cap_text = getattr(self.approvals, 'cap_text', None)
@@ -1861,9 +1893,9 @@ class CodeRunner:
                 self.approvals.request(binding, f'{label}\n\n{held}' if held else label)
             except ValueError as exc:
                 # #619: a run with no owner present (a scheduled run) asks nothing and says why.
-                return False, str(exc)
+                return _request_error(exc)
             self._asked.append({'method': method, 'host': host, 'path': redact_known_secrets(self.store, path)})
-            return False, APPROVAL_REQUESTED_TEXT
+            return _refuse_request('approval_required', APPROVAL_REQUESTED_TEXT)
         gate=getattr(self.approvals,'self_set_write',None)
         ticket=None
         if callable(gate):
@@ -1872,7 +1904,7 @@ class CodeRunner:
             except ValueError as exc:
                 if getattr(exc,'code',None)=='approval_required':
                     self._asked.append({'method':method,'host':host,'path':redact_known_secrets(self.store,path)})
-                return False,str(exc)
+                return _request_error(exc)
         try:
             result=self._claim_state_change(api, slot, identity, replay_keys, method, effect, host, path,
                                             write_ticket=ticket, check_request=check_request)
@@ -1950,16 +1982,16 @@ class CodeRunner:
                     self.approvals.payment_autonomy(binding, label, ticket=ticket, **scope)
                 except ValueError as exc:
                     api._release_effect(claim)
-                    return False, str(exc)
+                    return _request_error(exc)
         except ApiError as exc:
             from .agent_runtime import EFFECT_REHEARSAL
             self._rehearsed = exc.code == EFFECT_REHEARSAL
-            return False, str(exc)
+            return _request_error(exc)
         if write_ticket:
             try:self.approvals.self_set_write_check(write_ticket)
             except ValueError as exc:
                 api._release_effect(claim)
-                return False,str(exc)
+                return _request_error(exc)
         self._claims.append((claim, method, host, redact_known_secrets(self.store, path)))
         # #1250 review: the request's own keyed identity (the dispatch ledger's ``input_digest``), so a later
         # refused/sent comparison covers its query and body, never only its endpoint.
@@ -2164,7 +2196,7 @@ def evidence(result):
     if result.get('refused_effects'):
         # #1250: refused unsent by Still, nobody asked; by method, host, path and Still's reason only.
         kept['refused_effects'] = [{key: row.get(key) for key in ('method', 'host', 'path', 'layer', 'sent', 'reason', 'input_digest',
-                                                         'overflow', 'rehearsal', 'code') if key in row}
+                                                         'overflow', 'rehearsal', 'code', 'problem') if key in row}
                                    for row in result['refused_effects'][:MAX_CHECKED_REQUESTS] if isinstance(row, dict)]
     if isinstance(result.get('library'), dict):
         # #1486: what happened to each set's library, never its source.  #1489: and why a proposal was not

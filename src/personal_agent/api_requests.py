@@ -31,6 +31,7 @@ Field references use the RFC 9535 JSONPath syntax, only the subset ``$``,
 """
 
 from . import work_status as ws
+from .refusal_resolutions import mark_refusal
 import email.utils
 import hashlib
 import http.client
@@ -1680,6 +1681,10 @@ class ApiRequests:
         """
         try:
             return self._guard_and_reserve(slot, identity, replay_keys, **kwargs)
+        except ApiError as exc:
+            if not getattr(exc, 'refusal_code', None):
+                mark_refusal(exc)
+            raise
         finally:
             flush = getattr(self.approvals, 'flush_cap_trips', None)
             if callable(flush):
