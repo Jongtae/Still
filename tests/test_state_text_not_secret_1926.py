@@ -129,3 +129,16 @@ def test_a_path_holding_a_credential_is_not_captured(case, setup):
     keep(case, True, {'path': '/accounts/' + SECRET})
     capture(case, job, '/accounts/' + SECRET)
     assert remote.sent == [] and observations(case, line) == []
+
+
+@pytest.mark.parametrize('retired', [True, False])
+def test_a_state_token_inside_an_exempt_path_is_still_a_secret(case, setup, retired):
+    """Codex P1 on #1930: the state held the token and a path with it; the path's own exemption hid the token."""
+    line, job, remote = setup
+    path = '/accounts/' + TOKEN + '/balance'
+    keep(case, retired, {'session': TOKEN, 'path': path})
+    assert TOKEN not in redact_known_secrets(case.store, f'GET {ENDPOINT}{path}', public=(ENDPOINT, path))
+    with pytest.raises(SettingsError):
+        case.service.settings_orchestrator._normalized('api_connections', 'connect', draft(path=path))
+    capture(case, job, path)
+    assert remote.sent == [] and observations(case, line) == []

@@ -946,8 +946,10 @@ class QuickStore:
         self.write_private(self.retired_secrets_path,json.dumps(ledger))
 
     @classmethod
-    def _retired_spans(cls, text, ledger):
-        """``[(start, end)]`` of non-overlapping retired values in ``text``, longest first at each position."""
+    def _retired_spans(cls, text, ledger, keep=None):
+        """``[(start, end)]`` of non-overlapping retired values in ``text``, longest first at each position.
+
+        A match ``keep`` calls public (#1926) is no match: another retired value inside it is still found."""
         if not ledger or not ledger.get('marks'):return []
         key=bytes.fromhex(ledger['key'])
         by_prefix={}
@@ -958,7 +960,8 @@ class QuickStore:
             candidates=by_prefix.get(hmac.digest(key,text[start:start+width].encode(),'sha256').hex())
             matched=next((length for length,digest in candidates or ()
                           if start+length<=len(text)
-                          and hmac.digest(key,text[start:start+length].encode(),'sha256').hex()==digest),None)
+                          and hmac.digest(key,text[start:start+length].encode(),'sha256').hex()==digest
+                          and not (keep is not None and keep(text[start:start+length]))),None)
             if matched:
                 spans.append((start,start+matched));start+=matched
             else:
@@ -1053,8 +1056,7 @@ class QuickStore:
         text=str(text or '')
         for value in values:text=text.replace(value,'[redacted]')
         out,last=[],0
-        for start,end in cls._retired_spans(text,ledger):
-            if keep is not None and keep(text[start:end]):continue
+        for start,end in cls._retired_spans(text,ledger,keep):
             out.append(text[last:start]+'[redacted]');last=end
         return ''.join(out)+text[last:]
 
