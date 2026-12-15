@@ -1595,7 +1595,9 @@ class SettingsOrchestrator:
             draft['ledger_observation'] = _ledger_observation
         elif work_id is not None and _recovery_of is None and (category, setting) == ('api_connections', 'connect'):
             replaced = self._waiting_ledger_draft(draft)
-            if replaced is not None and replaced['after'] == draft['after']:
+            # A draft that does not continue the Work cannot stand in for one that promises to.
+            if (replaced is not None and replaced['after'] == draft['after']
+                    and (not continue_work or replaced.get('continue_work'))):
                 return self._proposal(replaced)
         if exact_values:
             draft['exact_values'] = exact_values

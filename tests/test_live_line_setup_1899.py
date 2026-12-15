@@ -388,9 +388,9 @@ def test_a_balance_followed_by_price_reads_is_still_offered(case, monkeypatch, l
     ledger.offer_setup(job, line)
     [waiting] = settings.pending_for_work(job['id'])
 
-    def propose(read):
+    def propose(read, **kw):
         return settings.propose(case.service.settings_owner(job), job['channel'], 'api_connections', 'connect',
-                                json.dumps({'name': 'fixture', 'ledger_reads': [read]}), work_id=job['id'])['draft_id']
+                                json.dumps({'name': 'fixture', 'ledger_reads': [read]}), work_id=job['id'], **kw)['draft_id']
 
     def waiting_ids():
         return [row['id'] for row in settings.pending_for_work(job['id'])]
@@ -405,6 +405,12 @@ def test_a_balance_followed_by_price_reads_is_still_offered(case, monkeypatch, l
     figure = {**read, 'values': {**read['values'], 'cash': '$.summary.total'}}
     account = {**figure, 'params': {**read['params'], 'account': '2'}}
     held = waiting['id']
+    # The same map that also continues the Work is not the offer, which would end at the setup.
+    monkeypatch.setattr(case.service, 'settings_continuation', lambda draft: {'kind': 'api-setting'} if draft.get('continue_work') else None)
+    going_on = propose(read, continue_work=True)
+    assert going_on != held and waiting_ids() == [going_on] and settings._drafts()[going_on]['continuation']
+    assert propose(read, continue_work=True) == going_on and propose(read) == going_on
+    held = going_on
     for corrected in (figure, account):
         fixed = propose(corrected)
         assert fixed != held and waiting_ids() == [fixed]
