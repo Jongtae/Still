@@ -107,6 +107,13 @@ class LedgerService:
         return [root for root in owner_roots.account_delegations(db, now, connection)
                 if root['line_id'] == line]
 
+    def account_lines(self, connection):
+        """The active lines whose capped standing delegation covers ``connection`` now."""
+        with self.service.store.db() as db:
+            roots = owner_roots.account_delegations(db, self.service.preparations.clock(), connection)
+            lines = dict.fromkeys(root['line_id'] for root in roots if root['line_id'])
+            return [line for line in lines if not prep.line_refusal(db, line)]
+
     def capture_needed(self, line, connection):
         with self.service.store.db() as db:
             return bool(self._setup_roots(db, line, connection))
