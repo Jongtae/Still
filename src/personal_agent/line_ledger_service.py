@@ -31,6 +31,16 @@ from .quickstart_store import HOST_LEDGER_RESULT_CHARS, owner_words_work
 
 LOG = logging.getLogger(__name__)
 
+def draft_slot(row):
+    """The connection an API-connection draft changes, or None."""
+    if row.get('category') != 'api_connections':
+        return None
+    try:
+        return json.loads(row.get('after') or '{}').get('name')
+    except (TypeError, ValueError, AttributeError):
+        return None
+
+
 class LedgerService:
     def __init__(self, preparations_service):
         self.ps = preparations_service
@@ -126,7 +136,6 @@ class LedgerService:
 
     def offer_setup(self, job, line):
         """Ask the judgment AI for paths. The host reads all preview values from the stored response."""
-        from .draft_formats import LedgerRead, validate
         service = self.service
         settings = service.settings_orchestrator
         with service.store.db() as db:
@@ -139,19 +148,40 @@ class LedgerService:
                 roots = self._setup_roots(db, line, sample['slot'])
                 if roots and slot and fingerprint(slot['name'], slot) == sample['connection'] and not slot.get('ledger_reads'):
                     eligible.append((row, sample, roots[0]))
-        if not eligible:
-            return None
-        row, sample, root = eligible[0]
         pending = settings._drafts().values()
-        if any(d.get('state') == 'awaiting-confirmation' and
-               (d.get('ledger_observation') or {}).get('row') == row['id'] and
-               not settings.expired(d) for d in pending):
-            return None
+        # #1935: one connection change waits at a time in one Work; applying the first makes a second one stale.
+        waiting = {draft_slot(row) for row in settings.pending_for_work(job['id'])}
+        eligible = [item for item in eligible if item[1]['slot'] not in waiting]
+        # Responses judged to hold no account total, by shape: not asked again while this process runs.
+        others = self.ps.__dict__.setdefault('_ledger_map_not_balances', set())
+        seen = set()
+        for row, sample, root in eligible:
+            # #1935: a run often reads prices after the balance, so each kind of response is looked at, newest first.
+            paths = sorted(numeric_paths(sample['data']), key=lambda path: path.count(".") + path.count("["))[:80]
+            kind = (line, sample['connection'], sample['endpoint']['host'], sample['endpoint']['path'],
+                    frozenset(re.sub(r'\[\d+\]', '[]', path) for path in paths))
+            if not paths or kind in seen or kind in others:
+                continue
+            seen.add(kind)
+            if any(d.get('state') == 'awaiting-confirmation' and
+                   (d.get('ledger_observation') or {}).get('row') == row['id'] and
+                   not settings.expired(d) for d in pending):
+                return None
+            decision = service.decision_judge.ledger_map(job['id'], sample['endpoint']['path'], paths)
+            if decision is None:
+                return None
+            if not decision:
+                others.add(kind)
+                continue
+            offered = self._offer_map(job, line, row, sample, root, decision)
+            if offered:
+                return offered
+        return None
+
+    def _offer_map(self, job, line, row, sample, root, decision):
+        """The owner's draft for one judged balance response, or None when its figures do not read as one."""
+        from .draft_formats import LedgerRead, validate
         data = sample['data']
-        paths = sorted(numeric_paths(data), key=lambda path: path.count(".") + path.count("["))[:80]
-        decision = service.decision_judge.ledger_map(job['id'], sample['endpoint']['path'], paths) if paths else None
-        if not decision:
-            return None
         if ll.NET_EXTERNAL_FLOW not in decision and not {ll.REALISED, ll.OPEN_PNL} <= decision.keys():
             decision = {key: path for key, path in decision.items() if key not in (ll.REALISED, ll.OPEN_PNL)}
         read = validate(LedgerRead, {**sample['endpoint'], 'values': decision}).model_dump()
@@ -160,7 +190,7 @@ class LedgerService:
         if value is None or value <= 0 or any(number is None for number in figures.values()):
             return None
         return api_input.propose_observed_ledger_read(
-            service, job, sample['slot'], read,
+            self.service, job, sample['slot'], read,
             {'line': line, 'row': row['id'], 'root': root['id'], 'connection': sample['connection'],
              'figures': figures, 'snapshot': api_requests.content_digest(row['excerpt'])})
 

@@ -149,12 +149,13 @@ def test_a_missing_or_unconfirmable_figure_is_unknown_never_estimated(book):
     assert summary['unknown'] == sorted(READ['values'])
 
 
-def test_a_read_off_its_fixed_parameters_or_outside_a_line_is_not_sent(book):
+def test_a_read_of_another_account_still_measures_only_the_pinned_one_and_nothing_outside_a_line(book):
     store, _, _, remote = book
     other_account = {**BALANCE, 'query': 'acct=99990000-01&view=summary'}
     allowed, output = run(store, line_work(store), [other_account])
-    assert allowed == [True] and output['ledger_reads_recorded'] == 0 and output['ledger_reads_unrecorded'] == 1
-    assert remote.sent == [] and recorded(store) == []
+    assert allowed == [True] and output['ledger_reads_recorded'] == 1
+    assert [entry[1] for entry in remote.sent] == [f'https://{HOST}/balance?acct={ACCOUNT}&view=summary']
+    remote.sent.clear()
     # A Work that is not a line's run records nothing and sends no copy.
     plain = store.enqueue('What is my balance?', 'owner-question', owner_typed=True)
     allowed, output = run(store, plain, [BALANCE])
@@ -162,19 +163,17 @@ def test_a_read_off_its_fixed_parameters_or_outside_a_line_is_not_sent(book):
     assert remote.sent == []
 
 
-def test_an_unpinned_query_parameter_refuses_the_copy_and_still_sends_exactly_the_pinned_query(book):
-    # #1843: an extra, repeated or missing parameter could name another account or sub-account.
+def test_whatever_query_the_run_used_still_sends_exactly_the_pinned_query(book):
+    # #1843: an extra, repeated or missing parameter could name another account or sub-account, so none is sent.
+    # #1942: the run is never told the parameters; another view of the same read must not leave the ledger empty.
     store, _, _, remote = book
     for query in (f'acct={ACCOUNT}&view=summary&sub=02', f'acct={ACCOUNT}&acct=99990000-01&view=summary',
-                  f'acct={ACCOUNT}', f'acct={ACCOUNT}&view=summary&view=detail'):
+                  f'acct={ACCOUNT}', f'acct={ACCOUNT}&view=summary&view=detail', f'acct={ACCOUNT}&view=02', ''):
         allowed, output = run(store, line_work(store), [{**BALANCE, 'query': query}])
         assert allowed == [True], query
-        assert (output['ledger_reads_recorded'], output['ledger_reads_unrecorded']) == (0, 1), query
-    assert remote.sent == [] and recorded(store) == []
-    # The pinned parameters in another order are the same read; Still sends exactly the spec's query.
-    _allowed, output = run(store, line_work(store), [{**BALANCE, 'query': f'view=summary&acct={ACCOUNT}'}])
-    assert output['ledger_reads_recorded'] == 1
-    assert [entry[1] for entry in remote.sent] == [f'https://{HOST}/balance?acct={ACCOUNT}&view=summary']
+        assert output['ledger_reads_recorded'] == 1 and 'ledger_reads_unrecorded' not in output, query
+        assert [entry[1] for entry in remote.sent] == [f'https://{HOST}/balance?acct={ACCOUNT}&view=summary'], query
+        remote.sent.clear()
 
 
 OTHER_KEY = 'fixture-other-key-9876543210'
@@ -232,12 +231,13 @@ def test_a_failed_ledger_read_leaves_the_runs_result_and_counts_as_unrecorded(bo
     allowed, output = run(store, line_work(store), [BALANCE], result={'stdout': 'order sent'})
     assert allowed == [True]
     assert (output['ledger_reads_recorded'], output['ledger_reads_unrecorded']) == (0, 1)
-    same = {key: value for key, value in output.items() if not key.startswith('ledger_reads')}
-    assert same == {key: value for key, value in plain.items() if not key.startswith('ledger_reads')}
+    assert output['ledger_read_refusals'] == ['ledger_candidate_unavailable']
+    same = {key: value for key, value in output.items() if not key.startswith('ledger_read')}
+    assert same == {key: value for key, value in plain.items() if not key.startswith('ledger_read')}
     monkeypatch.setattr(api_requests.ApiRequests, 'code_own_read', unexpected)
     _allowed, output = run(store, line_work(store), [BALANCE], result={'stdout': 'order sent'})
     assert (output['ledger_reads_recorded'], output['ledger_reads_unrecorded']) == (0, 1)
-    assert {key: value for key, value in output.items() if not key.startswith('ledger_reads')} == same
+    assert {key: value for key, value in output.items() if not key.startswith('ledger_read')} == same
     assert len(recorded(store)) == 1
 
 
@@ -417,7 +417,8 @@ class OwnerPath(PhoneInputServiceCase):
             'category': 'api_connections', 'setting': 'connect',
             'value': json.dumps({**CODE_SET, 'ledger_reads': [self.LEDGER]}), 'continue_work': 'yes'})
         row = self.settings._drafts()[draft['draft_id']]
-        self.assertIn(f"GET {CODE_SET['hosts'][0]}/v1/balance", row['effect'])
+        self.assertIn(f"GET {CODE_SET['hosts'][0]}/v1/balance", row['exact_values'])
+        self.assertNotIn('/v1/balance', row['effect'])
         # Drafting alone changes nothing: the set has no ledger read until the owner confirms.
         self.assertNotIn('ledger_reads', slots(self.store)['example-broker'])
         with self.store.db() as db:
@@ -507,12 +508,29 @@ def test_owner_can_draft_only_the_ledger_map_for_an_existing_connection(setup):
     draft = setting('settings_change', {
         'category': 'api_connections', 'setting': 'connect',
         'value': json.dumps({'name': name, 'ledger_reads': [OwnerPath.LEDGER]})})
-    assert '/v1/balance' in draft['summary']
-    assert 'total_value $.total' in draft['summary']
-    assert 'ledger_reads' not in slots(store)[name]
-
     settings = service.settings_orchestrator
     row = settings._drafts()[draft['draft_id']]
+    # #1940: plain words in the body, and every exact detail in the same message below it.
+    for detail in ('/v1/balance', 'total_value $.total', 'view=summary'):
+        assert detail in row['exact_values'] and detail not in row['effect']
+        assert detail in settings.confirmation_text([row])
+    for lang in ('en', 'ja', 'zh'):
+        assert not re.search('[가-힣]', translate(row['effect'], lang)), 'every line is a catalog line'
+    assert '$.' not in row['effect'] and '{{' not in row['effect'] and CODE_SET['hosts'][0] in row['effect']
+    for lang in ('en', 'ja', 'zh'):
+        for shown in (settings.confirmation_text([row]), settings.confirmation_text([row], folded=True)):
+            told = translate(shown, lang)
+            assert not re.search('[가-힣]', told) and 'total_value $.total' in told and '/v1/balance' in told
+    with store.db() as db:
+        db.execute("UPDATE jobs SET status='succeeded' WHERE id=?", (job['id'],))
+    [web] = service.task_progress(job['id'])['selected']['settings_drafts']
+    for lang in ('en', 'ja', 'zh'):
+        told = web['texts'][lang]['exact_values']
+        assert not re.search('[가-힣]', told) and 'total_value $.total' in told
+    body, folded = settings.confirmation_text([row], folded=True).split('<blockquote expandable>')
+    assert '/v1/balance' not in body and '/v1/balance' in folded
+    assert 'ledger_reads' not in slots(store)[name]
+
     button = {'operation': 'confirm', 'draft_id': row['id'], 'digest': row['digest']}
     with pytest.raises(ValueError, match=msg('settings_orchestrator.owner_confirm_only')):
         service.conversation_settings_request(button, row['owner'], row['channel'], owner_typed=False)
@@ -533,6 +551,7 @@ def ApiCredentialsRead(store, slot):  # noqa: N802 - reads like the call it wrap
 # -- told in conversation: the review and the line's runs ------------------------------------------------------
 
 from personal_agent.messages import msg  # noqa: E402
+from personal_agent.telegram_locale import translate
 from test_line_terms_1838 import TERMS, _TermsCase  # noqa: E402
 
 
@@ -591,3 +610,26 @@ class ToldInConversation(_TermsCase):
         plain = ledger.run_text({'id': 'run-1'}, row)
         self.assertIn(msg('lines.ledger_note'), plain)
         self.assertNotIn(msg('lines.ledger_change_percent', percent='0.00'), plain)
+
+
+@pytest.mark.parametrize('resumes', [True, False])
+def test_the_saved_answer_never_says_a_withheld_work_goes_on(setup, resumes):
+    """#1940: live, the answer said the Work goes on after its continuation had been withheld."""
+    store, service, _wire, _home = setup
+    store.api_slot_key = MemoryKey()
+    name = CODE_SET['name']
+    api_requests.save_slot(store, name, CODE_SET['hosts'], dict(VALUES), note=CODE_SET['note'],
+                           money=True, encrypted=True, code={'fields': CODE_SET['fields'], 'reads': CODE_SET['reads']})
+    job = store.job(store.enqueue('Keep a ledger of the account', 'original'))
+    draft = service.settings_tools(job)('settings_change', {
+        'category': 'api_connections', 'setting': 'connect', 'continue_work': 'yes',
+        'value': json.dumps({'name': name, 'ledger_reads': [OwnerPath.LEDGER]})})
+    settings = service.settings_orchestrator
+    row = settings._drafts()[draft['draft_id']]
+    if not resumes:
+        with store.db() as db:
+            db.execute("INSERT INTO tool_events(job_id,tool,status,detail,created) VALUES (?,'settings_continuation','withheld',?,?)",
+                       (job['id'], json.dumps({'draft_ids': [row['id']], 'resumed': False}), 1.0))
+    answer = settings.confirm(row['owner'], row['channel'], row['id'], row['digest'])['response']
+    assert (msg('settings_orchestrator.reads_added') in answer) is resumes
+    assert (msg('settings_orchestrator.reads_saved_not_resumed') in answer) is not resumes
