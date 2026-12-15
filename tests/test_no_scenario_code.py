@@ -64,7 +64,7 @@ SRC = Path(__file__).resolve().parents[1] / 'src' / 'personal_agent'
 #: is scanned once it exists (SEC-ATTN-01 #659); ``orchestrator.py`` is the
 #: ORCH-01 (#710) orchestration step and its worker catalogue; ``owner_model.py`` the
 #: #805 owner-model upkeep; ``skills.py`` the #961 skill-supply glue.
-SCANNED_MODULES = ('agent_runtime.py', 'runtime_shared.py', 'evidence_text.py', 'effect_ledger.py', 'lookup_privacy.py', 'turn_prompt.py', 'completion_judgment.py', 'loop_helpers.py', 'tool_definitions.py', 'work_budget.py', 'conversation_handoff.py', 'current_context.py', 'browser_session.py',
+SCANNED_MODULES = ('agent_runtime.py', 'runtime_shared.py', 'evidence_text.py', 'effect_ledger.py', 'lookup_privacy.py', 'turn_prompt.py', 'completion_judgment.py', 'loop_helpers.py', 'tool_definitions.py', 'work_budget.py', 'step_records.py', 'conversation_handoff.py', 'current_context.py', 'browser_session.py',
                    'browser_worker.py', 'browser_jar.py', 'browser_worker_chromium.py', 'chromium_runtime.py', 'browser_signin.py',
                    'preparations.py', 'preparations_service.py', 'local_tools.py', 'quickstart_service.py', 'settings_continuation.py', 'memory_prompts.py', 'google_connections.py', 'work_executor.py', 'telegram_delivery.py', 'telegram_store.py', 'orchestrator.py', 'owner_model.py',
                    # #1646: methods moved out of quickstart_service.py keep its scan.
@@ -531,7 +531,7 @@ class NoScenarioCodeTests(unittest.TestCase):
 
     def test_scope_is_the_decision_and_runtime_modules(self):
         names = {path.name for path in scanned_paths()}
-        for required in ('agent_runtime.py', 'runtime_shared.py', 'evidence_text.py', 'effect_ledger.py', 'lookup_privacy.py', 'turn_prompt.py', 'completion_judgment.py', 'loop_helpers.py', 'tool_definitions.py', 'work_budget.py', 'conversation_handoff.py', 'current_context.py', 'browser_session.py',
+        for required in ('agent_runtime.py', 'runtime_shared.py', 'evidence_text.py', 'effect_ledger.py', 'lookup_privacy.py', 'turn_prompt.py', 'completion_judgment.py', 'loop_helpers.py', 'tool_definitions.py', 'work_budget.py', 'step_records.py', 'conversation_handoff.py', 'current_context.py', 'browser_session.py',
                          'browser_worker.py', 'browser_jar.py',
                          'local_tools.py', 'quickstart_service.py', 'decision.py', 'decision_adapters.py',
                          'decision_routes.py', 'orchestrator.py',
