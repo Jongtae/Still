@@ -25,6 +25,7 @@ MIGRATED_MODULES = {
     'evidence_text.py': set(),
     'effect_ledger.py': set(),
     'turn_prompt.py': set(),
+    'loop_helpers.py': set(),
     'completion_judgment.py': {
         'finish 인수가 올바르지 않습니다. status, evidence_refs(도구 호출 id 목록), summary를 지정하세요.',  # Model-only finish-claim retry guidance.
         '완료(done)에는 요청이 끝났음을 보여 주는 도구 호출 id가 evidence_refs에 하나 이상 필요합니다. 도구가 필요 없는 대화라면 finish 없이 바로 답하세요.',  # Model-only finish-claim retry guidance.

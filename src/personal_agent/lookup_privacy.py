@@ -929,3 +929,25 @@ def outbound_evidence(capabilities,action,args,result):
   if hosts:out['destination']=hosts[0][:253]
   if len(hosts)>1:out['landed']=hosts[1][:253]
  return out
+
+class EvidenceLog(list):
+ """Tool evidence that records the provenance of everything put into it.
+
+ A list subclass rather than a ``record_evidence`` method because ``run_agent``
+ appends to ``capabilities.evidence`` directly, and so would any future call
+ site.  Provenance must not depend on every caller remembering to declare it,
+ so the label is taken at the point of storage.  An entry whose tool is not a
+ recognised private source is labelled ``unattributed-tool-evidence`` rather
+ than ignored: no known-public result is ever put in this list, so an
+ unrecognised one is an unreviewed source, not a safe one.
+ """
+ def __init__(self,provenance):
+  super().__init__();self.provenance=provenance;self._hold=None
+ def append(self,item):
+  held=getattr(self._hold,'held',None)
+  if held is not None:
+   held.append((self.append,(item,),{}));return
+  super().append(item)
+  self.provenance.add(PRIVATE_PROVENANCE.get(item.get('tool') if isinstance(item,dict) else None,UNATTRIBUTED_PROVENANCE))
+ def extend(self,items):
+  for item in items:self.append(item)

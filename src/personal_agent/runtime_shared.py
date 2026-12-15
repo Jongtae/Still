@@ -1,6 +1,8 @@
 """Shared action groups, refusal text and small evidence helpers for the runtime."""
 
 import hashlib
+import json
+import math
 import re
 
 from .manifests import HOST_TOOLS
@@ -354,3 +356,55 @@ def owner_said(word,owner_words):
 CONTEXT_MESSAGES=16
 
 STRING={'type':'string'}
+
+# --- SEC-PROGRESS-01 (#718): what a running call may show the owner ---------
+#
+# Every model-facing tool accepts one optional ``status``: a short sentence the
+# model writes about what this call is doing.  The model writes the wording
+# (Constitution C16); Still only validates, bounds and redacts it and records
+# it on the call's own ``running`` event.  Nothing else reads it: it is removed
+# from the arguments before validation, caching, repeat keys and execution.
+STATUS_ARGUMENT='status'
+
+def split_status(args):
+ """``(arguments without status, status)`` - the runtime never reads the status otherwise (#718)."""
+ if not isinstance(args,dict) or STATUS_ARGUMENT not in args:return args,None
+ return {key:value for key,value in args.items() if key!=STATUS_ARGUMENT},args[STATUS_ARGUMENT]
+
+def check_arguments(parameters,args):
+ """The schema-level argument check shared by the native loop and the MCP facade.
+
+ Check the object, scalar and array schemas declared by Still's tools,
+ including finish, before any value is used as a key. Unknown and missing
+ fields are refused rather than dropped. This is the tool-schema subset,
+ not a general JSON Schema implementation (no refs or external resolution).
+ """
+ def invalid(path,reason):
+  raise ToolError(f"{msg('agent_runtime.invalid_tool_arguments')} {path}: {reason}",'invalid_arguments',ran=False)
+ def check(spec,value,path):
+  kind=spec.get('type')
+  if kind=='object':
+   if not isinstance(value,dict):invalid(path,'expected object')
+   properties=spec.get('properties',{})
+   missing=set(spec.get('required',()))-set(value)
+   if missing:invalid(path,'missing required fields: '+', '.join(sorted(missing)))
+   if spec.get('additionalProperties') is False and set(value)-set(properties):
+    invalid(path,'unexpected fields; allowed: '+', '.join(properties))
+   for key,item in value.items():
+    if key in properties:check(properties[key],item,f'{path}.{key}')
+  elif kind=='array':
+   if not isinstance(value,list):invalid(path,'expected array')
+   for index,item in enumerate(value):check(spec['items'],item,f'{path}[{index}]')
+  elif kind=='string':
+   if not isinstance(value,str):invalid(path,'expected string')
+  elif kind=='boolean':
+   if not isinstance(value,bool):invalid(path,'expected boolean')
+  elif kind in ('integer','number'):
+   if (isinstance(value,bool) or not isinstance(value,(int,float))
+       or isinstance(value,float) and not math.isfinite(value) or kind=='integer' and not isinstance(value,int)):
+    invalid(path,'expected finite '+kind)
+   if value<spec.get('minimum',-math.inf) or value>spec.get('maximum',math.inf):invalid(path,'number outside bounds')
+  else:raise ValueError('Unsupported tool schema type')
+  if 'enum' in spec and value not in spec['enum']:invalid(path,'expected one of '+json.dumps(spec['enum'],ensure_ascii=False))
+ check(parameters,args,'arguments')
+ return args
