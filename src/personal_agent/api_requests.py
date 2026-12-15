@@ -851,7 +851,7 @@ def time_of(value):
     return None
 
 
-def _reported_time_quantum(source, data, text):
+def _reported_time_quantum(source, data, read_exact=None):
     """The service's timestamp resolution in seconds, when it reports one."""
     if source == 'header:last-modified':
         return Decimal(1)
@@ -862,9 +862,11 @@ def _reported_time_quantum(source, data, text):
     if isinstance(value, (int, float)):
         digits = 3 if value > 1e12 else 0  # Same epoch units as time_of.
         if isinstance(value, float):
+            if read_exact is None:
+                return None
             # JSON's default float decoder loses trailing zeroes, including .000.
             try:
-                exact, = (v for v in select(json.loads(text, parse_float=Decimal), path) if v is not MISSING)
+                exact, = (v for v in select(read_exact(), path) if v is not MISSING)
             except (InvalidOperation, ValueError):
                 return None
             if not isinstance(exact, Decimal) or float(exact) != value:
@@ -1130,20 +1132,20 @@ REFUSED_STATUSES = frozenset({400, 401, 403, 409, 412, 422, 429})
 MAX_PROVIDER_REASON_CHARS = 400
 
 
-def provider_reason(raw, redact):
+def provider_reason(raw, private, secret):
     """The provider's own words for a refused call, bounded and redacted, or ''.
 
     The AI corrects its request from this reason (#432): an error that says
     only its status leaves the AI nothing to go on. JSON error bodies (Google's
     ``error.message`` and ``error.errors[].reason``, OAuth's ``error`` and
     ``error_description``, a top-level ``message``) come back as those fields;
-    any other body as a short excerpt. ``redact`` replaces secret values.
+    any other body as a short excerpt.
     """
     text = (raw or b'')[:MAX_RESPONSE_BYTES].decode('utf-8', 'replace')
     try:
-        data = json.loads(text)
-    except ValueError:
-        data = None
+        data, _ = scrub_json(text, private, short_substrings=(secret,), allow_text=True)
+    except (ValueError, RecursionError):
+        return ''
     parts = []
     if isinstance(data, dict):
         error = data.get('error')
@@ -1154,12 +1156,13 @@ def provider_reason(raw, redact):
             parts.extend((error, data.get('error_description')))
         parts.append(data.get('message'))
         parts = [part for part in dict.fromkeys(parts) if isinstance(part, str) and part.strip()]
-    elif text.strip():
-        parts = [text]
+    elif isinstance(data, str):
+        parts = [data]
+    elif data is not None:
+        parts = [json.dumps(data, ensure_ascii=False)]
     reason = ' '.join(' / '.join(parts).split())
     if not reason:
         return ''
-    reason = redact(reason)
     return reason if len(reason) <= MAX_PROVIDER_REASON_CHARS else reason[:MAX_PROVIDER_REASON_CHARS - 1] + '…'
 
 
@@ -1170,18 +1173,6 @@ def _loopback(host):
         return ipaddress.ip_address(host).is_loopback
     except ValueError:
         return False
-
-
-def scrub(value, secret):
-    """``value`` with ``secret`` replaced in every string, after JSON decoding (review P1: escaped echoes)."""
-    if isinstance(value, str):
-        return value.replace(secret, '[redacted]')
-    if isinstance(value, list):
-        return [scrub(item, secret) for item in value]
-    if isinstance(value, dict):
-        return {scrub(key, secret): scrub(item, secret) for key, item in value.items()}
-    return value
-
 
 
 _GROUPED_NUMBER = re.compile(r'[+-]?\d+(?:\.\d+){2,}(?:[eE][+-]?\d+)?')
@@ -1244,21 +1235,26 @@ def protected_number_checker(secrets, *, min_substring_chars=1, redact=None):
 LEDGER_PROTECTED_NUMBER = 'ledger_observation_protected_number'
 
 
-def scrub_ledger_sample(text, secrets):
-    """Decode a balance sample and withhold credential echoes before it can be recorded."""
+def scrub_json(text, secrets, *, short_substrings=(), parse_float=float, allow_text=False,
+               redact_unknown=False):
+    """Decode host data and withhold credential echoes before any consumer can use it."""
     from .bounded_execution import SECRET_PATTERN
 
-    private = set(secrets)
+    private = {secret for secret in secrets if isinstance(secret, str) and secret}
+    substrings = {secret for secret in private if len(secret) >= _min_redacted_chars()}
+    substrings.update(secret for secret in short_substrings if secret)
     ordered = sorted(private, key=lambda s: (-len(s), s))
-    pattern = re.compile('|'.join(map(re.escape, ordered))) if ordered else None
+    patterns = [re.escape(secret) if secret in substrings else rf'(?<!\w){re.escape(secret)}(?!\w)'
+                for secret in ordered]
+    pattern = re.compile('|'.join(patterns)) if patterns else None
     protected_number = protected_number_checker(private, min_substring_chars=_min_redacted_chars())
-    withheld = '<redacted>'
+    withheld = '<redacted>' if redact_unknown else '[redacted]'
     hidden_number = object()
     codes = []
 
     def decode_number(lexeme, convert):
         # Check the original digits before float conversion can round them away.
-        return hidden_number if protected_number(lexeme) else convert(lexeme)
+        return hidden_number if protected_number(lexeme, numeric_lexeme=True) else convert(lexeme)
 
     def clean(value):
         if value is hidden_number or protected_number(value):
@@ -1266,7 +1262,7 @@ def scrub_ledger_sample(text, secrets):
                 codes.append(LEDGER_PROTECTED_NUMBER)
             return None
         if isinstance(value, str):
-            if SECRET_PATTERN.search(value):
+            if value in private or (redact_unknown and SECRET_PATTERN.search(value)):
                 return withheld
             if _NUMBER.fullmatch(value.strip()):
                 return value
@@ -1278,18 +1274,25 @@ def scrub_ledger_sample(text, secrets):
             for key, item in value.items():
                 shown_key = clean(key)
                 shown_item = clean(item)
-                if isinstance(shown_item, str) and SECRET_PATTERN.search(json.dumps({key: item}, ensure_ascii=False)):
+                if (redact_unknown and isinstance(shown_item, str)
+                        and SECRET_PATTERN.search(json.dumps({key: item}, ensure_ascii=False))):
                     shown_item = withheld
                 cleaned[withheld if shown_key is None else shown_key] = shown_item
             if len(cleaned) != len(value):
                 raise ValueError('Redacted JSON members collide.')
             return cleaned
-        if value is not None and json.dumps(value) in private:
+        if isinstance(value, bool) and json.dumps(value) in private:
             return withheld
         return value
 
-    data = json.loads(text, parse_int=lambda lexeme: decode_number(lexeme, int),
-                      parse_float=lambda lexeme: decode_number(lexeme, float)) if text.strip() else None
+    try:
+        data = json.loads(text, parse_int=lambda lexeme: decode_number(lexeme, int),
+                          parse_float=lambda lexeme: decode_number(lexeme, parse_float),
+                          parse_constant=lambda lexeme: decode_number(lexeme, float)) if text.strip() else None
+    except json.JSONDecodeError:
+        if not allow_text:
+            raise
+        data = text
     return clean(data), codes
 
 
@@ -1914,7 +1917,7 @@ class ApiRequests:
             return row['status'], evidence
         return None
 
-    def _reconcile_dispatch(self, slot, receipt, ref_field, data, record, text):
+    def _reconcile_dispatch(self, slot, receipt, ref_field, data, record, quantum):
         """Settle only the claim the authoritative response identifies, under the current epoch."""
         from .agent_runtime import external_effect_events
         from .api_credentials import fingerprint
@@ -1973,7 +1976,6 @@ class ApiRequests:
         as_of = time_of(record['as_of'])
         if as_of is None:
             return False
-        quantum = _reported_time_quantum(record['as_of_source'], data, text)
         with self.store.db() as db:
             db.execute('BEGIN IMMEDIATE')
             try:
@@ -2049,8 +2051,9 @@ class ApiRequests:
         read = self.code_own_read(slot, url, headers, host=host, extra_values=extra_values, covering=covering)
         if read is None:
             return False
-        data, record, text = read
-        return self._reconcile_dispatch(slot, int(receipt), None, data, record, text)
+        data, record = read
+        quantum = _reported_time_quantum(record['as_of_source'], data)
+        return self._reconcile_dispatch(slot, int(receipt), None, data, record, quantum)
 
     def code_balance_lookup(self, slot, *, eligible=lambda: True):
         """Run one owner-reviewed GET with the connection's current, host-held credentials."""
@@ -2182,9 +2185,9 @@ class ApiRequests:
 
     def _read_ledger_sample(self, slot, url, headers, endpoint, private, eligible):
         from .api_credentials import fingerprint
-        data, record, _ = self.code_own_read(slot, url, headers, host=endpoint['host'],
-                                             required_query=endpoint['params'], extra_values=private,
-                                             redact_short=True, eligible=eligible)
+        data, record = self.code_own_read(slot, url, headers, host=endpoint['host'],
+                                          required_query=endpoint['params'], extra_values=private,
+                                          redact_short=True, eligible=eligible)
         if not isinstance(data, (dict, list)):
             raise ApiError('The balance response did not contain a JSON object or list.',
                            'ledger_candidate_response_shape')
@@ -2210,7 +2213,7 @@ class ApiRequests:
 
     def code_own_read(self, slot, url, headers, *, host, extra_values=(), covering=(), required_query=None,
                       redact_short=False, eligible=lambda: True):
-        """Still's own copy of a code run's GET to a set's host: ``(data, provenance, text)``, or None.
+        """Still's own copy of a code run's GET to a set's host: ``(data, provenance)``, or None.
 
         #1446 sent it to reconcile a claim (``code_status_read``); #1831 sends it for a line's ledger.  The
         sandbox shows Still each request, never its response, so only this copy is a response Still itself
@@ -2302,27 +2305,18 @@ class ApiRequests:
         if len(raw) > MAX_RESPONSE_BYTES:
             return refuse('ledger_candidate_response_size')
         try:
-            header_values = ()
-            if redact_short:
-                # A token used by the run can be echoed by the destination even when it was never saved.
-                header_values = (*filled.values(), *(value.split(' ', 1)[-1] for name, value in filled.items()
-                                                      if name.lower() == 'authorization'))
-            private = [value for value in (*encrypted_secret_values(self.store, fresh=True), *values.values(), *extra_values)
-                       + header_values
-                       if isinstance(value, str) and len(value) >= (1 if redact_short else _min_redacted_chars())]
+            # A bearer used by the run can be echoed even when it was never saved.
+            authorization = [value.split(' ', 1)[-1] for name, value in filled.items()
+                             if name.lower() == 'authorization']
+            header_values = (*authorization, *filled.values())
+            private = (*encrypted_secret_values(self.store, fresh=True), *values.values(),
+                       *extra_values, *header_values)
         except Exception:
             return refuse('ledger_candidate_redaction')
-        text = raw.decode('utf-8', 'replace')
-        redaction_codes = []
         try:
-            if redact_short:
-                data, redaction_codes = scrub_ledger_sample(text, private)
-                text = json.dumps(data, ensure_ascii=False)
-            else:
-                data = json.loads(text) if text.strip() else None
-                for value in private:
-                    data = scrub(data, value)
-                    text = text.replace(value, '[redacted]')
+            data, redaction_codes = scrub_json(raw.decode('utf-8', 'replace'), private,
+                                               short_substrings=private if redact_short else (),
+                                               redact_unknown=redact_short)
         except (ValueError, RecursionError):
             return refuse('ledger_candidate_response_json')
         retrieved = datetime.fromtimestamp(self.clock(), timezone.utc)
@@ -2333,7 +2327,7 @@ class ApiRequests:
         record.update({'source': {'slot': slot['name'], 'host': host, 'path': parts.path or '/', 'method': 'GET',
                                   **({'query': parts.query[:200]} if parts.query and required_query is None else {})},
                        'status': status, 'effect': 'read'})
-        return data, record, text
+        return data, record
 
     def call(self, args):
         slot = self.slots().get(args.get('slot'))
@@ -2728,17 +2722,11 @@ class ApiRequests:
         if status >= 400:
             # #432: the provider's own reason, redacted like a response body; none when redaction cannot be checked.
             try:
-                private_values = [value for value in encrypted_secret_values(self.store, fresh=True)
-                                  if isinstance(value, str) and len(value) >= _min_redacted_chars()]
+                private_values = encrypted_secret_values(self.store, fresh=True)
             except Exception:
                 private_values = None
             if private_values is not None:
-                def redact(text):
-                    text = text.replace(secret, '[redacted]')
-                    for value in private_values:
-                        text = text.replace(value, '[redacted]')
-                    return text
-                reason = provider_reason(raw, redact)
+                reason = provider_reason(raw, (*private_values, secret), secret)
                 said = f' 서비스 응답: {reason}' if reason else ''
         if 300 <= status < 400:
             raise ApiError('API가 다른 주소로 보내려 해 따라가지 않았습니다(키는 허용 호스트에만 보냅니다).', 'api_redirect_refused',
@@ -2756,25 +2744,17 @@ class ApiRequests:
         if len(raw) > MAX_RESPONSE_BYTES:
             raise ApiError('응답이 너무 커서 읽지 않았습니다.' + (' ' + SENT_UNREADABLE_TEXT if effect in STATE_CHANGING_EFFECTS else ''),
                            'api_response_too_large', effect='unknown' if effect in STATE_CHANGING_EFFECTS else None)
-        # The key never comes back to the AI, even if the service echoes it.
-        text = raw.decode('utf-8', 'replace').replace(secret, '[redacted]')
+        text = raw.decode('utf-8', 'replace')
         try:
-            data = json.loads(text) if text.strip() else None
-        except ValueError:
-            raise ApiError('응답이 JSON이 아니어서 쓰지 않았습니다.' + (' ' + SENT_UNREADABLE_TEXT if effect in STATE_CHANGING_EFFECTS else ''),
-                           'api_not_json', effect='unknown' if effect in STATE_CHANGING_EFFECTS else None) from None
-        # An escaped echo (``\"`` or ``\u`` in the JSON text) decodes back to the key: scrub the decoded values too.
-        data = scrub(data, secret)
-        try:
-            private_values = encrypted_secret_values(self.store, fresh=True)
+            private_values = (*encrypted_secret_values(self.store, fresh=True), secret)
         except Exception:
             raise ApiError('API 응답의 인증 정보 가림을 확인할 수 없어 응답을 쓰지 않았습니다.',
                            'api_redaction_unavailable', effect='unknown' if effect in STATE_CHANGING_EFFECTS else None) from None
-        # #368: the same floor as every other redaction (``stored_secret_values``); a short value such
-        # as an account product code "01" replaced everywhere corrupted Gmail message ids for the AI.
-        for value in private_values:
-            if isinstance(value, str) and len(value) >= _min_redacted_chars():
-                data = scrub(data, value)
+        try:
+            data, _ = scrub_json(text, private_values, short_substrings=(secret,))
+        except (ValueError, RecursionError):
+            raise ApiError('응답이 JSON이 아니어서 쓰지 않았습니다.' + (' ' + SENT_UNREADABLE_TEXT if effect in STATE_CHANGING_EFFECTS else ''),
+                           'api_not_json', effect='unknown' if effect in STATE_CHANGING_EFFECTS else None) from None
         # A read for another subject is withheld.  A sent change already happened, so it is not
         # reported as a failure; its response body is withheld instead when it is not the
         # slot's subject (review P1: another account's data must not reach the AI either way).
@@ -2803,8 +2783,14 @@ class ApiRequests:
             record.update(state='outcome-unknown', completeness='partial')
         else:
             self._settle_effect(claim, 'observed', status)
-        if receipt is not None and self._reconcile_dispatch(slot, int(receipt), ref_field, data, record, text):
-            record['reconciled_receipt'] = int(receipt)
+        if receipt is not None:
+            def read_exact():
+                exact, _ = scrub_json(text, private_values, short_substrings=(secret,), parse_float=Decimal)
+                return exact
+
+            quantum = _reported_time_quantum(record['as_of_source'], data, read_exact)
+            if self._reconcile_dispatch(slot, int(receipt), ref_field, data, record, quantum):
+                record['reconciled_receipt'] = int(receipt)
         return {'data': data, 'provenance': record, 'sources': [f'{parts.scheme}://{named}{path}'],
                 # Typed Evidence qualifiers (``agent_runtime.EVIDENCE_QUALIFIER_FLAGS``).
                 'stale': record['freshness'] == 'stale', 'as_of_unknown': record['freshness'] == 'unknown',

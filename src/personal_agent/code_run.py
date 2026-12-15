@@ -551,7 +551,8 @@ def exact_approval_preview(store, slot, path, query, body, scratch, *, masked_bo
 
     def field_value(value, key=None, *, masked=False):
         if key is not None:
-            if key in private or any(len(secret) >= 8 and secret in key for secret in private):
+            if (key in private or protected_number(key)
+                    or any(len(secret) >= 8 and secret in key for secret in private)):
                 raise ValueError('protected field name')
             safe_key = action_input_safe(store, key) and not PLACEHOLDER.search(key)
             if not safe_key:
@@ -1571,7 +1572,7 @@ class CodeRunner:
                 if observed is None:
                     unrecorded += 1
                     continue
-                data, provenance, _text = observed
+                data, provenance = observed
                 LineLedger(self.store, time.time).record(line_id, name, read, data, provenance, work_id=self.work_id)
             except Exception:
                 unrecorded += 1

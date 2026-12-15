@@ -677,9 +677,10 @@ def test_loss_unknown_preview_aliases_protected_fields_but_binds_original_bytes(
     ('123456789', 'account=123_456_789'),
     ('123456789', '{"account":"123-456-789"}'),
     ('123456789', '{"account":"123.456.789"}'),
+    ('123456789', '{"1.23456789e8":2}'),
     ('내용: {"quantity"', '{"quantity":2}'),
 ], ids=['decimal', 'array', 'exponent', 'decimal-separator', 'leading-zeros', 'form',
-        'hyphen-separators', 'period-separators', 'formatted-label'])
+        'hyphen-separators', 'period-separators', 'field-name', 'formatted-label'])
 def test_loss_unknown_refuses_protected_numeric_forms_and_unsafe_labels(case, account, body):
     from personal_agent import code_run
     from personal_agent.api_requests import save_slot
