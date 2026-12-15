@@ -1601,7 +1601,7 @@ class CodeRunner:
         (``layer: still``, before any transport), and why in Still's own words; never a body or a value.
         """
         method = str(message.get('method') or '').upper()
-        host = _host(message.get('host'))
+        host = _destination(message)
         code = refusal_code(reason)
         if method in READ_METHODS:
             return
@@ -1643,7 +1643,8 @@ class CodeRunner:
         money = [owner for owner in owners if owner[1].get('money') is True]
         _name, slot = (money or owners)[0]
         path, query = str(message.get('path') or '/'), str(message.get('query') or '')
-        url = f'https://{host}{path}' + (f'?{query}' if query else '')
+        # #1923 (Codex review): the exact destination, as ``_state_change`` binds it; ``host`` only finds the sets.
+        url = f'https://{_destination(message)}{path}' + (f'?{query}' if query else '')
         try:
             identity, _keys = ApiRequests(self.store, self.work_id, approvals=self.approvals)._effect_identities(
                 slot, method, url, message.get('bodyText'))
