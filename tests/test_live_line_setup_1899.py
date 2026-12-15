@@ -492,3 +492,80 @@ def test_ledger_candidate_keeps_json_numbers_or_records_refusal(case, monkeypatc
     assert '"account": "[redacted]"' in observation['excerpt']
     assert 'transient-fixture-token' not in observation['excerpt']
     assert len(case.service.settings_orchestrator.pending_for_work(job['id'])) == 1
+
+
+@pytest.mark.parametrize('replace_after_exchange', [False, True])
+def test_reviewed_balance_reuses_in_code_fields_and_exact_exchange(case, monkeypatch, replace_after_exchange):
+    import json
+    from urllib.parse import parse_qsl, urlsplit
+
+    from personal_agent.api_requests import save_slot, slots
+    from personal_agent.browser_jar import MemoryKey
+    from test_condition_checks_972 import HOST
+    from test_line_ledger_1831 import Service
+
+    line = open_line(case, 'Account')
+    delegate(case, line, capabilities=['fixture'], day_loss_pct=2)
+    case.store.api_slot_key = MemoryKey()
+    values = {'APP_ID': 'fixture-application', 'APP_SECRET': 'fixture-app-secret',
+              'ACCOUNT': 'fixture-account', 'PRODUCT': '01'}
+    reviewed = f'POST {HOST}/session'
+    connection = {'fields': [{'name': name, 'use': 'in_code'} for name in values], 'reads': [reviewed]}
+    save_slot(case.store, 'fixture', [HOST], values, encrypted=True, money=True, code=connection)
+    job = case.store.job(case.store.enqueue('Set up a reviewed balance read', 'typed-balance-setup', owner_typed=True))
+    with case.store.db() as db:
+        db.execute("UPDATE jobs SET status='running' WHERE id=?", (job['id'],))
+    params = {'account': '{{FIXTURE_ACCOUNT}}', 'product': '{{FIXTURE_PRODUCT}}',
+              **{f'flag{i}': 'enabled' for i in range(10)}}
+    lookup = {'host': HOST, 'path': '/balance', 'params': params,
+              'headers': {'X-Application': {'field': 'APP_ID'}},
+              'exchange': {'read': reviewed, 'fields': [{'key': 'client_id', 'field': 'APP_ID'},
+                                          {'key': 'client_secret', 'field': 'APP_SECRET'}],
+                           'fixed': {'grant_type': 'client_credentials'}, 'response_path': '$.token'}}
+
+    settings = case.service.settings_orchestrator
+    with pytest.raises(ValueError, match='reviewed POST'):
+        settings.propose(case.service.settings_owner(job), job['channel'], 'api_connections', 'connect',
+                         json.dumps({'name': 'fixture', 'balance_lookup': {
+                             **lookup, 'exchange': {**lookup['exchange'], 'read': f'POST {HOST}/unreviewed'}}}),
+                         work_id=job['id'])
+    settings.propose(case.service.settings_owner(job), job['channel'], 'api_connections', 'connect',
+                     json.dumps({'name': 'fixture', 'balance_lookup': lookup}), work_id=job['id'])
+    [preview] = settings.pending_for_work(job['id'])
+    assert reviewed in preview['effect'] and '{{APP_SECRET}}' in preview['effect']
+    assert values['APP_SECRET'] not in preview['effect']
+    result = settings.confirm(case.service.settings_owner(job), job['channel'], preview['id'], preview['digest'])
+    assert result['state'] == 'applied', result
+    assert slots(case.store)['fixture']['balance_lookup']['exchange']['read'] == reviewed
+
+    remote = Service()
+    requests = []
+
+    def pin(method, url, headers, body, timeout, addresses):
+        assert addresses == ['93.184.216.34']
+        requests.append((method, url))
+        if method == 'POST':
+            assert url == f'https://{HOST}/session'
+            assert json.loads(body) == {'client_id': values['APP_ID'], 'client_secret': values['APP_SECRET'],
+                                        'grant_type': 'client_credentials'}
+            if replace_after_exchange:
+                save_slot(case.store, 'fixture', [HOST], values, encrypted=True, money=True, code=connection)
+            return 200, {}, b'{"token":"fixture-host-token"}'
+        assert urlsplit(url).path == '/balance'
+        assert dict(parse_qsl(urlsplit(url).query)) == {**params, 'account': values['ACCOUNT'], 'product': '01'}
+        assert headers == {'X-Application': values['APP_ID'], 'Authorization': 'Bearer fixture-host-token'}
+        return 200, {}, b'{"total":10123,"echo":"fixture-host-token"}'
+
+    monkeypatch.setattr('personal_agent.api_requests.pinned_http_request', pin)
+    monkeypatch.setattr('personal_agent.local_tools._bounded_system_resolver', remote.resolve)
+    case.service.use_decision_engine(FixtureDecisionEngine(structured=lambda *_: StructuredDecision(
+        OUTCOME_DECIDED, {'total_value': '$.total'}, fixture_confidence())))
+    ledger = case.service.preparations_service.ledger_service
+    ledger.prepare_setup(job, line)
+    assert [method for method, _ in requests] == (['POST'] if replace_after_exchange else ['POST', 'GET'])
+    with case.store.db() as db:
+        observations = ledger._observations(db, line)
+    assert len(observations) == int(not replace_after_exchange)
+    if observations:
+        assert 'fixture-host-token' not in observations[0]['excerpt']
+        assert values['ACCOUNT'] not in observations[0]['excerpt']

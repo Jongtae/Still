@@ -1326,12 +1326,15 @@ class CodeRunner:
         captured = False
         refusals = []
         for under, slot, message in self._ledger_candidates.values():
+            def eligible():
+                return ((self._ledger_line is not None or self._explicit_ledger_line() == line)
+                        and needed(line, slot['name']))
+
             try:
                 if self.scratch_secrets is None:
                     refusals.append('ledger_candidate_state_unknown')
                     continue
-                if (self._ledger_line is None and self._explicit_ledger_line() != line
-                        or not needed(line, slot['name'])):
+                if not eligible():
                     refusals.append('ledger_candidate_ineligible')
                     continue
                 copy = self._own_copy(message, under)
@@ -1339,8 +1342,9 @@ class CodeRunner:
                     refusals.append('ledger_candidate_incomplete_request')
                     continue
                 api = ApiRequests(self.store, self.work_id)
-                sample = api.code_ledger_candidate(slot, *copy, host=under, extra_values=self.scratch_secrets)
-                if self._ledger_line is None and self._explicit_ledger_line() != line:
+                sample = api.code_ledger_candidate(slot, *copy, host=under, extra_values=self.scratch_secrets,
+                                                   eligible=eligible)
+                if not eligible():
                     refusals.append('ledger_candidate_ineligible')
                 elif observed(line, sample):
                     captured = True

@@ -642,6 +642,8 @@ def describe(slot):
                           'env': {env_name(slot['name'], item['name']): item['use'] for item in slot['fields']}})
         if slot.get('ledger_reads'):
             described['ledger_reads'] = [f"GET {read['host']}{read['path']}" for read in slot['ledger_reads']]
+        if lookup := slot.get('balance_lookup'):
+            described['balance_lookup'] = f"GET {lookup['host']}{lookup['path']}"
         if slot.get('order_fields'):
             described['order_fields'] = [order_text(order) for order in slot['order_fields']]
     return described
@@ -1957,26 +1959,81 @@ class ApiRequests:
         data, record, text = read
         return self._reconcile_dispatch(slot, int(receipt), None, data, record, text)
 
-    def code_balance_lookup(self, slot):
-        """Run the saved read-only recipe through the existing pinned account transport."""
+    def code_balance_lookup(self, slot, *, eligible=lambda: True):
+        """Run one owner-reviewed GET with the connection's current, host-held credentials."""
         from .api_credentials import ApiCredentials
         lookup = slot.get('balance_lookup')
         if not lookup:
             return None
-        self._require_current_slot(slot)
+        self._require_balance_eligible(slot, eligible)
         values, _finish = ApiCredentials(self.store).resolve(slot['name'], slot)
         in_code = {'{{' + env_name(slot['name'], item['name']) + '}}': values[item['name']]
                    for item in slot['fields'] if item['use'] == 'in_code'}
         query = urlencode({key: in_code.get(value, value) for key, value in lookup['params'].items()})
         url = urlunsplit(('https', lookup['host'], lookup['path'], query, ''))
-        headers = [(header, ' '.join(part for part in (
-            recipe['scheme'], '{{' + env_name(slot['name'], recipe['field']) + '}}') if part))
+        headers = [(header, ' '.join(part for part in (recipe['scheme'], values[recipe['field']]) if part))
                    for header, recipe in lookup['headers'].items()]
-        return self.code_ledger_candidate(slot, url, headers, host=lookup['host'])
+        private = tuple(values.values())
+        if exchange := lookup.get('exchange'):
+            token = self._balance_exchange(slot, exchange, values, eligible)
+            headers.append((exchange['header'], ' '.join(part for part in (exchange['scheme'], token) if part)))
+            private += (token,)
+        if not headers and not any(value in in_code for value in lookup['params'].values()):
+            raise ApiError('The reviewed balance lookup has no connection credential.',
+                           'ledger_candidate_credentials')
+        endpoint = {key: lookup[key] for key in ('host', 'path', 'params')}
+        return self._read_ledger_sample(slot, url, headers, endpoint, private, eligible)
 
-    def code_ledger_candidate(self, slot, url, headers, *, host, extra_values=()):
+    def _require_balance_eligible(self, slot, eligible):
+        if not eligible():
+            raise ApiError('The line no longer qualifies for a balance read.', 'ledger_candidate_ineligible')
+        self._require_current_slot(slot)
+
+    def _balance_exchange(self, slot, exchange, values, eligible):
+        """Stage one reviewed JSON token read. The response token stays in this call."""
+        from .api_credentials import credential_values
+
+        def refuse():
+            raise ApiError('The reviewed balance credential exchange did not return a usable token.',
+                           'ledger_exchange_unavailable')
+
+        method, target = exchange['read'].split(' ', 1)
+        if method != 'POST' or exchange['read'] not in slot['reads']:
+            refuse()
+        url = 'https://' + target
+        parts, _host = self._target(slot, url)
+        if parts.query or parts.fragment:
+            refuse()
+        body = json.dumps({**exchange['fixed'], **{item['key']: values[item['field']]
+                                                   for item in exchange['fields']}}).encode()
+        if len(body) > MAX_BODY_BYTES:
+            refuse()
+        refuse_in_work_mode(self.store, url)
+        checked = self._code_read_addresses(url, parts)
+        if checked is None:
+            refuse()
+        self._require_balance_eligible(slot, eligible)
+        self._pins[url] = checked
+        try:
+            status, _headers, raw = self.transport(method, url, {'Content-Type': 'application/json'}, body, TIMEOUT)
+            if status != 200 or len(raw) > MAX_RESPONSE_BYTES:
+                refuse()
+            [token] = select(json.loads(raw, object_pairs_hook=_unique_keys), exchange['response_path'])
+            if not isinstance(token, str):
+                refuse()
+            credential_values(token)
+            # A token becomes a header value. Restrict it to visible ASCII without whitespace.
+            if any(not 33 <= ord(char) <= 126 for char in token):
+                refuse()
+        except Exception:
+            raise ApiError('The reviewed balance credential exchange did not return a usable token.',
+                           'ledger_exchange_unavailable') from None
+        self._require_balance_eligible(slot, eligible)
+        return token
+
+    def code_ledger_candidate(self, slot, url, headers, *, host, extra_values=(), eligible=lambda: True):
         """Host-owned balance candidate, with the exact query pinned for owner review."""
-        from .api_credentials import ApiCredentials, fingerprint
+        from .api_credentials import ApiCredentials
         from .browser_session import action_input_safe
         from .draft_formats import FormatError, LedgerRead, MAX_LEDGER_PARAMS, validate
         def refuse(code):
@@ -2019,17 +2076,37 @@ class ApiRequests:
             validate(LedgerRead, {**endpoint, 'values': {'total_value': '$.value'}})
         except FormatError:
             refuse('ledger_candidate_endpoint_format')
-        read = self.code_own_read(slot, url, headers, host=host, required_query=params,
-                                  extra_values=private, redact_short=True)
-        data, provenance, _text = read
+        return self._read_ledger_sample(slot, url, headers, endpoint, private, eligible)
+
+    def _read_ledger_sample(self, slot, url, headers, endpoint, private, eligible):
+        from .api_credentials import fingerprint
+        data, record, _ = self.code_own_read(slot, url, headers, host=endpoint['host'],
+                                             required_query=endpoint['params'], extra_values=private,
+                                             redact_short=True, eligible=eligible)
         if not isinstance(data, (dict, list)):
-            refuse('ledger_candidate_response_shape')
-        self._require_current_slot(slot)
+            raise ApiError('The balance response did not contain a JSON object or list.',
+                           'ledger_candidate_response_shape')
+        self._require_balance_eligible(slot, eligible)
         return {'slot': slot['name'], 'connection': fingerprint(slot['name'], slot), 'endpoint': endpoint, 'data': data,
-                'content_digest': provenance['content_digest']}
+                'content_digest': record['content_digest']}
+
+    def _code_read_addresses(self, url, parts):
+        """Resolve the addresses that a code-set host may reach, for a pinned host read."""
+        from . import intranet
+        checked = intranet_addresses(self.store, url, self.resolver)
+        if checked is not None:
+            return checked
+        try:
+            records = self.resolver(parts.hostname, parts.port or 443, type=socket.SOCK_STREAM, timeout=TIMEOUT)
+            checked = list(dict.fromkeys(str(record[4][0]).split('%')[0] for record in records or ()))
+            if checked and all(intranet.address_admitted(ipaddress.ip_address(address))
+                               and not intranet.private_use(ipaddress.ip_address(address)) for address in checked):
+                return checked
+        except (OSError, ValueError, TimeoutError, IndexError, TypeError):
+            return None
 
     def code_own_read(self, slot, url, headers, *, host, extra_values=(), covering=(), required_query=None,
-                      redact_short=False):
+                      redact_short=False, eligible=lambda: True):
         """Still's own copy of a code run's GET to a set's host: ``(data, provenance, text)``, or None.
 
         #1446 sent it to reconcile a claim (``code_status_read``); #1831 sends it for a line's ledger.  The
@@ -2047,7 +2124,6 @@ class ApiRequests:
                 raise ApiError('The host could not capture this balance read.', code)
             return None
 
-        from . import intranet
         from .api_credentials import ApiCredentials
         if slot.get('kind') != CODE_KIND or host not in slot['hosts']:
             return refuse('ledger_candidate_destination')
@@ -2108,19 +2184,11 @@ class ApiRequests:
                     # #1843: a header that names another set's value would measure another account.
                     return refuse('ledger_candidate_header_authority')
             filled[header] = value
-        checked = intranet_addresses(self.store, url, self.resolver)
+        checked = self._code_read_addresses(url, parts)
         if checked is None:
-            try:
-                records = self.resolver(name, port or 443, type=socket.SOCK_STREAM, timeout=TIMEOUT)
-                checked = list(dict.fromkeys(str(record[4][0]).split('%')[0] for record in records or ()))
-                if not checked or not all(intranet.address_admitted(ipaddress.ip_address(address))
-                                          and not intranet.private_use(ipaddress.ip_address(address))
-                                          for address in checked):
-                    return refuse('ledger_candidate_address')
-            except (OSError, ValueError, TimeoutError, IndexError, TypeError):
-                return refuse('ledger_candidate_address')
+            return refuse('ledger_candidate_address')
         if required_query is not None:
-            self._require_current_slot(slot)
+            self._require_balance_eligible(slot, eligible)
         self._pins[url] = checked
         try:
             status, response_headers, raw = self.transport('GET', url, filled, None, TIMEOUT)
@@ -2640,11 +2708,12 @@ class ApiRequests:
                 'partial': record['completeness'] == 'partial', 'inconsistent': record['completeness'] == 'inconsistent'}
 
 
-def reviewed_balance_sample(store, work_id, eligible_slots):
+def reviewed_balance_sample(store, work_id, eligible_slots, *, eligible):
     """Read one unambiguous owner-reviewed recipe using the pinned account transport."""
     lookups = [slot for slot in eligible_slots if slot.get('balance_lookup')]
     if len(lookups) == 1:
-        return ApiRequests(store, work_id).code_balance_lookup(lookups[0])
+        slot = lookups[0]
+        return ApiRequests(store, work_id).code_balance_lookup(slot, eligible=lambda: eligible(slot['name']))
     return None
 
 

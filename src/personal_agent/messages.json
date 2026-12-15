@@ -14848,6 +14848,12 @@
   "ja": "残高フィールドの対応を保存し、確認済みの口座の値を記録しました。",
   "zh": "已保存余额字段映射并记录你确认的账户数值。"
  },
+ "owner_roots.ledger_exchange_preview": {
+  "en": "Reviewed credential exchange: {read}\nJSON body: {fields}\nToken path: {path} · GET header: {header} ({scheme})",
+  "ko": "확인한 인증 요청: {read}\nJSON 본문: {fields}\n토큰 경로: {path} · GET 헤더: {header} ({scheme})",
+  "ja": "確認済みの認証リクエスト：{read}\nJSON 本文：{fields}\nトークンのパス：{path} · GET ヘッダー：{header} ({scheme})",
+  "zh": "已审核的凭据交换：{read}\nJSON 请求体：{fields}\n令牌路径：{path} · GET 请求头：{header} ({scheme})"
+ },
  "owner_roots.ledger_lookup_preview": {
   "en": "Balance lookup · GET {url}\nFixed parameters: {params}\nConnection headers: {headers}",
   "ko": "잔액 조회 · GET {url}\n고정 파라미터: {params}\n연결 헤더: {headers}",

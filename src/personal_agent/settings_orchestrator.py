@@ -591,7 +591,7 @@ class SettingsOrchestrator:
         store = getattr(self, 'store', None)
         slots = api_requests.slots(store) if store is not None else {}
         code_sets = [{key: value for key, value in api_requests.describe(slot).items()
-                      if key in ('slot', 'hosts', 'env', 'ledger_reads')}
+                      if key in ('slot', 'hosts', 'env', 'reads', 'ledger_reads', 'balance_lookup')}
                      for slot in slots.values() if slot.get('kind') == api_requests.CODE_KIND]
         return {'connect': self._row('connect', '', msg('settings_orchestrator.connection_request'), [],
             label=msg('settings_orchestrator.new_api_connection'),
@@ -1456,6 +1456,13 @@ class SettingsOrchestrator:
                                      params=', '.join(f'{key}={value}' for key, value in lookup['params'].items()) or '-',
                                      headers=', '.join(f"{key} ({value['scheme']} {value['field']})"
                                                        for key, value in lookup['headers'].items()) or '-'))
+                    if exchange := lookup.get('exchange'):
+                        body = {**exchange['fixed'], **{item['key']: '{{' + item['field'] + '}}'
+                                                        for item in exchange['fields']}}
+                        lines.append(msg('owner_roots.ledger_exchange_preview', read=exchange['read'],
+                                         fields=', '.join(f'{key}={value}' for key, value in body.items()),
+                                         path=exchange['response_path'], header=exchange['header'],
+                                         scheme=exchange['scheme'] or '-'))
                 if _ledger_observation is not None:
                     figures = _ledger_observation['figures']
                     lines.append(msg('owner_roots.ledger_sample_preview',

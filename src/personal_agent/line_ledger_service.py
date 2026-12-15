@@ -176,7 +176,13 @@ class LedgerService:
                               and fingerprint(sample['slot'], slots[sample['slot']]) == sample['connection'] for row in rows)
         if have_sample:
             return self.offer_setup(job, line)
-        sample = api_requests.reviewed_balance_sample(service.store, job['id'], (slots[name] for name in names))
+        try:
+            sample = api_requests.reviewed_balance_sample(
+                service.store, job['id'], (slots[name] for name in names),
+                eligible=lambda name: not service.work_stopped(job['id']) and self.capture_needed(line, name))
+        except api_requests.ApiError as exc:
+            LOG.info('reviewed balance lookup refused code=%s', exc.code)
+            return None
         if sample and self.keep_observation(job, line, sample):
             return self.offer_setup(job, line)
         return None
