@@ -412,3 +412,36 @@ def test_api_order_with_unknown_loss_uses_a_single_exact_approval(case):
     with pytest.raises(ApiError):
         api.call(args)
     assert len(sent) == 1
+
+
+@pytest.mark.parametrize('read_line', [False, True])
+def test_owner_typed_read_captures_only_for_an_explicit_line(case, monkeypatch, read_line):
+    from personal_agent.api_requests import save_slot
+    from personal_agent.browser_jar import MemoryKey
+    from test_condition_check_orders_1194 import run_work
+    from test_condition_checks_972 import HOST, SECRET
+    from test_line_ledger_1831 import Service
+
+    line = open_line(case, 'Account')
+    delegate(case, line, capabilities=['fixture'], day_loss_pct=2)
+    case.store.api_slot_key = MemoryKey()
+    save_slot(case.store, 'fixture', [HOST], {'TOKEN': SECRET}, encrypted=True, money=True,
+              code={'fields': ['TOKEN']})
+    job = case.store.job(case.store.enqueue('Read the account', 'typed-balance-read', owner_typed=True))
+    remote = Service()
+    monkeypatch.setattr('personal_agent.api_requests.pinned_http_request', remote.pin)
+    monkeypatch.setattr('personal_agent.local_tools._bounded_system_resolver', remote.resolve)
+    case.service.use_decision_engine(FixtureDecisionEngine(structured=lambda *_: StructuredDecision(
+        OUTCOME_DECIDED, {'total_value': '$.summary.total'}, fixture_confidence())))
+    if read_line:
+        assert case.service.line_handler(job)({'action': 'read', 'line': line})['line_id'] == line
+
+    sent = []
+    request = {'method': 'GET', 'host': HOST, 'path': '/balance',
+               'headers': [['authorization', 'Bearer {{FIXTURE_TOKEN}}']]}
+    assert run_work(case, job, sent, request=request)['allow']
+    assert sent == [request]
+    ledger = case.service.preparations_service.ledger_service
+    with case.store.db() as db:
+        assert len(ledger._observations(db, line)) == int(read_line)
+    assert len(case.service.settings_orchestrator.pending_for_work(job['id'])) == int(read_line)

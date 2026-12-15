@@ -587,7 +587,7 @@ class CodeRunner:
         self._reconcile, self._status_read = None, None
         #: #1831: the line a run of an entrusted line belongs to (when a named set has ledger reads), and the
         #: run's GETs matching a set's owner-reviewed ledger read, ``{(set, read index): (under, read, request)}``.
-        self._ledger_line, self._ledger_requests, self._ledger_candidates = None, {}, {}
+        self._ledger_line, self._candidate_line, self._ledger_requests, self._ledger_candidates = None, None, {}, {}
         self._named = frozenset()
         #: Per run: host -> [(set name, slot), ...] of every named secret set on it (#619: all of them, so a
         #: money set is never hidden behind another set on the same host), approval requests, dispatch claims.
@@ -652,7 +652,7 @@ class CodeRunner:
         # #1456: each run starts with no set hosts, approval requests or dispatch claims of an earlier run.
         self._owners, self._asked, self._claims, self._refused, self._claim_digests = {}, [], [], [], {}
         self._claim_requests, self._status_read = {}, None
-        self._ledger_line, self._ledger_requests, self._ledger_candidates = None, {}, {}
+        self._ledger_line, self._candidate_line, self._ledger_requests, self._ledger_candidates = None, None, {}, {}
         self._refused_overflow = False
         #: #1833: set -> authority binding of every set this run names (its sealed workspace folder is bound to the
         #: whole combination, like a set's saved state to its exact metadata).
@@ -739,6 +739,7 @@ class CodeRunner:
         if names and (callable(getattr(self.approvals, 'ledger_capture_needed', None)) or
                       any(slot.get('ledger_reads') for owners in self._owners.values() for _name, slot in owners)):
             self._ledger_line = self._line_of_work()
+            self._candidate_line = self._ledger_line or self._explicit_ledger_line()
         # #209: a run that reaches a declared intranet host reaches only declared hosts, so the sandbox can
         # refuse private-use addresses to every run that names none (``_session``).
         intranet = {host for host in [*hosts, *set_hosts] if self._intranet_host(host)}
@@ -1278,6 +1279,15 @@ class CodeRunner:
         except Exception:
             return None
 
+    def _explicit_ledger_line(self):
+        """The line explicitly read in this typed Work, for setup observations only."""
+        resolve = getattr(self.approvals, 'ledger_read_line', None)
+        if callable(resolve):
+            try:
+                return resolve()
+            except Exception:
+                return None
+
     def _note_ledger_read(self, message):
         """#1831: keep a line run's GET that matches a named set's owner-reviewed ledger read (the last one per read)."""
         from .line_ledger import matching_reads
@@ -1311,10 +1321,12 @@ class CodeRunner:
         observed = getattr(self.approvals, 'ledger_captured', None)
         if self.scratch_secrets is None or not callable(needed) or not callable(observed):
             return
+        line = self._candidate_line
         captured = False
         for under, slot, message in self._ledger_candidates.values():
             try:
-                if not needed(self._ledger_line, slot['name']):
+                if (self._ledger_line is None and self._explicit_ledger_line() != line
+                        or not needed(line, slot['name'])):
                     continue
                 copy = self._own_copy(message, under)
                 if copy is None:
@@ -1322,14 +1334,15 @@ class CodeRunner:
                 api = ApiRequests(self.store, self.work_id)
                 sample = api.code_ledger_candidate(slot, *copy, host=under, extra_values=self.scratch_secrets)
                 if sample is not None:
-                    captured = bool(observed(self._ledger_line, sample)) or captured
+                    if self._ledger_line is not None or self._explicit_ledger_line() == line:
+                        captured = bool(observed(line, sample)) or captured
             except Exception as exc:
                 LOG.warning('ledger candidate capture unavailable kind=%s', type(exc).__name__)
         if captured:
             propose = getattr(self.approvals, 'offer_ledger_setup', None)
             if callable(propose):
                 try:
-                    propose(self._ledger_line)
+                    propose(line)
                 except Exception as exc:
                     LOG.warning('ledger setup unavailable kind=%s', type(exc).__name__)
 
@@ -1877,10 +1890,12 @@ class CodeRunner:
                             and str(message.get('method') or '').upper() == 'GET'
                             and str(message.get('path') or '/') == self._reconcile[1]):
                         self._status_read = message
-                    if (allow and phase == 'run' and recorded is None and self._ledger_line is not None
+                    if (allow and phase == 'run' and recorded is None
                             and str(message.get('method') or '').upper() == 'GET'):
-                        self._note_ledger_read(message)
-                        self._note_balance_candidate(message)
+                        if self._ledger_line is not None:
+                            self._note_ledger_read(message)
+                        if self._candidate_line is not None:
+                            self._note_balance_candidate(message)
                     if callable(on_claim) and len(self._claims) > claims:
                         receipt, method, host, path = self._claims[-1]
                         # Rendered after the run, once its state values are known (#1195 review).

@@ -5474,8 +5474,12 @@ class AgentService:
                     if refusal:raise not_run(ToolError(refusal,'unattended_run'))
                 return authorization
             def request(self,binding,description):return service._request_browser_step(job,binding,description)
+            def ledger_read_line(self):
+                if service.owner_typed_work(job) and not service.work_stopped(job['id']):
+                    return service.preparations_service.held_line(job['id'])
             def ledger_capture_needed(self,line,connection):
-                return service.preparations_service.ledger_service.capture_needed(line,connection)
+                return (not service.work_stopped(job['id'])
+                        and service.preparations_service.ledger_service.capture_needed(line,connection))
             def ledger_captured(self,line,sample):
                 return service.preparations_service.ledger_service.keep_observation(job,line,sample)
             def offer_ledger_setup(self,line):
