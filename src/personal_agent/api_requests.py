@@ -242,6 +242,29 @@ def covers(hosts, host):
     return host in hosts or re.sub(r':\d{1,5}$', '', host) in hosts
 
 
+def public_destination(store):
+    """#1926: the test for text that is only a registered connection's own address, so never a secret.
+
+    A run state holds whatever the owner's AI wrote, and Still cannot tell a token from other long text
+    (#778).  It can tell this much: ``host[:port]``, with or without ``https://``, of a host the owner
+    registered is where the connection goes, which the owner reviewed.  Nothing with a path, a query or
+    user information qualifies.
+    """
+    try:
+        rows = store.config(SLOTS_KEY, {})
+    except Exception:
+        rows = {}
+    hosts = {str(host).lower() for row in (rows.values() if isinstance(rows, dict) else ()) if isinstance(row, dict)
+             for host in (row.get('hosts') if isinstance(row.get('hosts'), (list, tuple)) else ())}
+
+    def public(text):
+        name = re.sub(r'^https?://', '', str(text).lower())
+        return bool(hosts and HOST.fullmatch(name) and covers(hosts, name))
+
+    public.hosts = frozenset(hosts)  # the redaction cache's key
+    return public
+
+
 def _normal_hosts(hosts):
     out = []
     for host in hosts if isinstance(hosts, (list, tuple)) else ():
@@ -2160,14 +2183,17 @@ class ApiRequests:
         # #1922: the endpoint keeps the exact port the run used (a bare set host covers every port, as in the
         # sandbox), so the owner reviews, and Still later sends to, the real destination.
         destination = f'{name}:{port}' if port and port != 443 else name
+        # #1926: the owner reviews this path before it is used, so a run state that also names it does not make
+        # it a secret; a credential in it still does.
+        path = unquote(parts.path)
         if (host not in (destination, name) or parts.fragment
-                or not action_input_safe(self.store, unquote(parts.path))):
+                or not action_input_safe(self.store, path, public=(path,))):
             refuse('ledger_candidate_destination')
         host = destination
         self._require_current_slot(slot)
         values, _finish = ApiCredentials(self.store).resolve(slot['name'], slot)
-        private = tuple(values.values()) + tuple(extra_values)
-        if any(secret and secret in unquote(parts.path) for secret in private):
+        private = (*values.values(), *(value for value in extra_values if value != path))
+        if any(secret and secret in path for secret in private):
             refuse('ledger_candidate_protected_path')
         aliases = {}
         for item in slot['fields']:

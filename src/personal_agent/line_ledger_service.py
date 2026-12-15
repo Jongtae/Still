@@ -24,6 +24,7 @@ from . import line_ledger as ll
 from . import owner_roots
 from . import preparations as prep
 from .api_credentials import fingerprint
+from .current_context import redact_known_secrets
 from .messages import msg
 from .quickstart_store import HOST_LEDGER_RESULT_CHARS, owner_words_work
 
@@ -106,10 +107,13 @@ class LedgerService:
         if not self.capture_needed(line, sample['slot']):
             return None
         text = json.dumps({**sample, 'line': line}, ensure_ascii=False, sort_keys=True)
-        if len(text) > HOST_LEDGER_RESULT_CHARS or service._redact_known_secrets(text) != text:
+        # #1926: the endpoint is what the owner reviews; a run state that also names it does not make it a secret.
+        public = (sample['endpoint']['host'], sample['endpoint']['path'])
+        if (len(text) > HOST_LEDGER_RESULT_CHARS
+                or redact_known_secrets(service.store, text, public=public) != text):
             return None
         return service.store.record_read_result(job['id'], tool='ledger_observation', text=text,
-                                                source_kind='host-ledger', now=service.preparations.clock())
+                                                source_kind='host-ledger', now=service.preparations.clock(), public=public)
 
     def _observations(self, db, line, *, row_id=None):
         now = self.service.preparations.clock()

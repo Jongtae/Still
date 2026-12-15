@@ -1046,12 +1046,15 @@ class QuickStore:
         return {form for form in (json.dumps(value)[1:-1],json.dumps(value,ensure_ascii=False)[1:-1]) if form!=value}
 
     @classmethod
-    def redact_secret_spans(cls, text, values, ledger):
-        """``text`` with every current value and every span matching a retired digest replaced by ``[redacted]``."""
+    def redact_secret_spans(cls, text, values, ledger, keep=None):
+        """``text`` with every current value and every span matching a retired digest replaced by ``[redacted]``.
+
+        ``keep(span)`` (#1926): whether a matched span is known public text, left as it is."""
         text=str(text or '')
         for value in values:text=text.replace(value,'[redacted]')
         out,last=[],0
         for start,end in cls._retired_spans(text,ledger):
+            if keep is not None and keep(text[start:end]):continue
             out.append(text[last:start]+'[redacted]');last=end
         return ''.join(out)+text[last:]
 
@@ -3021,14 +3024,16 @@ class QuickStore:
 
     def record_read_result(self, job_id, *, tool, text, source_kind, epoch=None, call_id=None,
                            tool_event_id=None, now=None, db=None, page_url=None, page_title=None,
-                           page_etag=None, page_last_modified=None, page_signed_in=None):
-        """Keep one worker-visible excerpt locally, redacted before it can be cut."""
+                           page_etag=None, page_last_modified=None, page_signed_in=None, public=()):
+        """Keep one worker-visible excerpt locally, redacted before it can be cut.
+
+        ``public`` (#1926) is as in ``redact_known_secrets``."""
         from .current_context import redact_known_secrets
         from .entrusted_lines import line_state
         from .local_tools import page_validator
         from .preparations import preparation_lineage, preparation_of
 
-        redacted = redact_known_secrets(self, text)
+        redacted = redact_known_secrets(self, text, public=public)
         limit = HOST_LEDGER_RESULT_CHARS if source_kind == 'host-ledger' else READ_RESULT_EXCERPT_CHARS
         excerpt = redacted[:limit]
         kept_url = redact_known_secrets(self, page_url)[:512] if page_url else None

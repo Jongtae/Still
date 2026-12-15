@@ -642,11 +642,12 @@ def keyed_step_binding(store, binding):
             'step_digest': keyed('step|' + binding['argument_digest'] + '|' + binding['state_digest'])}
 
 
-def action_input_safe(store, values):
+def action_input_safe(store, values, *, public=()):
     """Existing connector credential-structure guard, shared by API approvals.
 
     Inspect names, nested JSON/form input, known secrets and credential shapes
     before constructing approval cards. No masked value is silently approved.
+    ``public`` (#1926) is as in ``redact_known_secrets``.
     """
     from .current_context import redact_known_secrets
     from .context_inbox import SENSITIVE
@@ -666,7 +667,7 @@ def action_input_safe(store, values):
             pending.extend(value.values())
         elif isinstance(value,list):pending.extend(value)
         elif isinstance(value,str):
-            if SENSITIVE.search(value) or redact_known_secrets(store,value)!=value:return False
+            if SENSITIVE.search(value) or redact_known_secrets(store,value,public=public)!=value:return False
             if '%' in value:
                 decoded=unquote_plus(value)
                 if decoded!=value:pending.append(decoded)
@@ -676,7 +677,7 @@ def action_input_safe(store, values):
                 except (ValueError,RecursionError):pass
     try:encoded=json.dumps(values,ensure_ascii=False,allow_nan=False)
     except (TypeError,ValueError,RecursionError):return False
-    return not SENSITIVE.search(encoded) and redact_known_secrets(store,encoded)==encoded
+    return not SENSITIVE.search(encoded) and redact_known_secrets(store,encoded,public=public)==encoded
 
 # --- output mediation --------------------------------------------------------
 

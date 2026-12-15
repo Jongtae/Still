@@ -91,7 +91,7 @@ class Validation(unittest.TestCase):
 
     def test_draft_defaults_optional_keys_and_names_unknown_ones(self):
         store = types.SimpleNamespace(config=lambda key, default=None: {}, secret_items=lambda prefix: {})
-        with mock.patch('personal_agent.api_input.redact_known_secrets', lambda store, text: text):
+        with mock.patch('personal_agent.api_input.redact_known_secrets', lambda store, text, public=(): text):
             canonical = json.loads(api_input.value(store, json.dumps(
                 {'name': 'Example_Broker', 'hosts': f'https://{HOST}/v1', 'fields': ['APP_KEY']})))
             self.assertEqual(canonical['hosts'], [HOST])
@@ -103,7 +103,7 @@ class Validation(unittest.TestCase):
 
     def test_input_draft_is_canonical_and_public_only(self):
         store = types.SimpleNamespace(config=lambda key, default=None: {}, secret_items=lambda prefix: {})
-        with mock.patch('personal_agent.api_input.redact_known_secrets', lambda store, text: text):
+        with mock.patch('personal_agent.api_input.redact_known_secrets', lambda store, text, public=(): text):
             canonical = json.loads(api_input.value(store, json.dumps(CODE_SET)))
             self.assertEqual(canonical['reads'], CODE_SET['reads'])
             self.assertTrue(api_input.code_draft(canonical))

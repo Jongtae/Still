@@ -1725,12 +1725,14 @@ class CodeRunner:
         them unknown, so the run's output is withheld rather than handed on unredacted.
         """
         from .api_credentials import secret_state_values
+        from .api_requests import public_destination
         if text is not None and hashlib.sha256(text.encode()).digest() == before:
             return
         try:
             if text is None:
                 raise ValueError('unreadable state file')
-            scratch_secrets.update(secret_state_values(text))
+            public = public_destination(self.store)  # #1926
+            scratch_secrets.update(value for value in secret_state_values(text) if not public(value))
         except ValueError:
             self._state_unknown = True
 

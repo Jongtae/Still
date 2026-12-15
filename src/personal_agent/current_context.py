@@ -123,7 +123,7 @@ def _literal_redaction_values(values, text):
     return sorted(matches, key=len, reverse=True)
 
 
-def redact_known_secrets(store, text, *, extra_values=()):
+def redact_known_secrets(store, text, *, extra_values=(), public=()):
     """The stored secrets' literal values and credential shapes, replaced.
 
     The deterministic pass provenance records and the #658 profile snapshot
@@ -135,9 +135,14 @@ def redact_known_secrets(store, text, *, extra_values=()):
     (#369).  A failed relayed call raises, so the caller withholds as before.
 
     ``extra_values`` are run-local secrets and must never enter the store's redaction cache.
+
+    ``public`` (#1926): whole strings the owner reviews as where a read goes (its host and path).  A run
+    state that also holds one does not make it a secret.  A credential inside one is still replaced.
     """
     from .bounded_execution import SECRET_PATTERN
     text = str(text or '')
+    if public and redact_credentials(store, text) != text:
+        public = ()
     relayed = getattr(store, 'relayed_secret_redaction', None)
     if callable(relayed):
         text = str(relayed(text))
@@ -148,7 +153,7 @@ def redact_known_secrets(store, text, *, extra_values=()):
     values, ledger = entry['values'], entry['ledger']
     # #819: the same text (a prompt envelope, a recorded step) is redacted several times per Work; its result
     # is kept with this secrets revision's own entry, so it is dropped with it on any secrets change.
-    memo = None if extra_values else entry.get('results')
+    memo = None if extra_values or public else entry.get('results')
     if memo is not None:
         with _MATERIAL_LOCK:
             known = memo.pop(text, None)
@@ -156,13 +161,16 @@ def redact_known_secrets(store, text, *, extra_values=()):
                 memo[text] = known
                 return known
     original = text
+    if public:
+        values = [value for value in values if value not in public]
     for value in _literal_redaction_values((*values, *extra_values), text):
         text = text.replace(value, '[redacted]')
     # #258 (Codex review): a value since replaced or removed is no longer stored; its spans are found by
     # their retired digests, at this one boundary every model-bound text already passes.
     if ledger:
         from .quickstart_store import QuickStore
-        text = QuickStore.redact_secret_spans(text, (), ledger)
+        text = QuickStore.redact_secret_spans(
+            text, (), ledger, keep=lambda span: span in public or entry['public'](span))
     text = SECRET_PATTERN.sub('[redacted]', text)
     if memo is not None and len(original) <= MEMO_MAX_CHARS:
         with _MATERIAL_LOCK:
@@ -225,16 +233,18 @@ def _material_entry(store):
     a partial read (an undecryptable run state, #772) is used once and not cached.  A store without secrets
     files (a test double) is read on every call, as before, and gets no memo.
     """
+    from .api_requests import public_destination
     secret_path = getattr(store, 'secret_path', None)
     retired_path = getattr(store, 'retired_secrets_path', None)
     if secret_path is None or retired_path is None:
         values, ledger = _read_material(store)
-        return {'values': values, 'ledger': ledger}
+        return {'values': values, 'ledger': ledger, 'public': public_destination(store)}
     from .api_requests import REDACTION_STATE, secret_names
     with _MATERIAL_LOCK:
         now = time.time_ns()
         stats = (_file_stat(secret_path), _file_stat(retired_path))
-        others = (secret_names(store, strict=True), id(getattr(store, 'api_slot_key', None)))
+        public = public_destination(store)
+        others = (secret_names(store, strict=True), id(getattr(store, 'api_slot_key', None)), public.hosts)
         cached = getattr(store, '_known_secret_material', None)
         if cached is not None and cached['others'] == others:
             if cached['trusted'] and cached['stats'] == stats:
@@ -248,11 +258,11 @@ def _material_entry(store):
         REDACTION_STATE.partial = False
         values, ledger = _read_material(store, others[0])
         entry = {'stats': stats, 'contents': contents, 'others': others, 'trusted': _settled(stats, now),
-                 'values': values, 'ledger': ledger, 'results': OrderedDict()}
+                 'values': values, 'ledger': ledger, 'public': public, 'results': OrderedDict()}
         if getattr(REDACTION_STATE, 'partial', False):
             # An encrypted run state could not be decrypted: retried on the next call, as before (#772).
             store._known_secret_material = None
-            return {'values': values, 'ledger': ledger}
+            return {'values': values, 'ledger': ledger, 'public': public}
         try:
             store._known_secret_material = entry
         except AttributeError:
@@ -319,7 +329,7 @@ def stored_secret_values(store, names=None, *, states=True):
     built from the environment), so they are a redaction rule, not a sign that a
     secret was written into code.
     """
-    from .api_requests import secret_names, encrypted_secret_values, encrypted_credential_values
+    from .api_requests import secret_names, encrypted_secret_values, encrypted_credential_values, public_destination
     values = []
     # #1216: every registered API slot's secret too.
     read = getattr(store, 'secret', None)
@@ -337,7 +347,9 @@ def stored_secret_values(store, names=None, *, states=True):
     # #1380: a short code-run value (an account product code such as "01") identifies nothing
     # alone and would garble every number it occurs in; the same floor as above.
     encrypted = encrypted_secret_values(store) if states else encrypted_credential_values(store)
-    values.extend(value for value in encrypted if len(value) >= MIN_REDACTED_CHARS)
+    # #1926: a registered connection's own address, kept in a run state, is not a secret.
+    public = public_destination(store)
+    values.extend(value for value in encrypted if len(value) >= MIN_REDACTED_CHARS and not public(value))
     # #211: the owner's cloud provider credentials.
     from .cloud_engines import CloudEngines
     values.extend(CloudEngines(store).secret_values())
