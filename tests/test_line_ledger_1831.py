@@ -149,12 +149,13 @@ def test_a_missing_or_unconfirmable_figure_is_unknown_never_estimated(book):
     assert summary['unknown'] == sorted(READ['values'])
 
 
-def test_a_read_off_its_fixed_parameters_or_outside_a_line_is_not_sent(book):
+def test_a_read_of_another_account_still_measures_only_the_pinned_one_and_nothing_outside_a_line(book):
     store, _, _, remote = book
     other_account = {**BALANCE, 'query': 'acct=99990000-01&view=summary'}
     allowed, output = run(store, line_work(store), [other_account])
-    assert allowed == [True] and output['ledger_reads_recorded'] == 0 and output['ledger_reads_unrecorded'] == 1
-    assert remote.sent == [] and recorded(store) == []
+    assert allowed == [True] and output['ledger_reads_recorded'] == 1
+    assert [entry[1] for entry in remote.sent] == [f'https://{HOST}/balance?acct={ACCOUNT}&view=summary']
+    remote.sent.clear()
     # A Work that is not a line's run records nothing and sends no copy.
     plain = store.enqueue('What is my balance?', 'owner-question', owner_typed=True)
     allowed, output = run(store, plain, [BALANCE])
@@ -162,19 +163,17 @@ def test_a_read_off_its_fixed_parameters_or_outside_a_line_is_not_sent(book):
     assert remote.sent == []
 
 
-def test_an_unpinned_query_parameter_refuses_the_copy_and_still_sends_exactly_the_pinned_query(book):
-    # #1843: an extra, repeated or missing parameter could name another account or sub-account.
+def test_whatever_query_the_run_used_still_sends_exactly_the_pinned_query(book):
+    # #1843: an extra, repeated or missing parameter could name another account or sub-account, so none is sent.
+    # #1942: the run is never told the parameters; another view of the same read must not leave the ledger empty.
     store, _, _, remote = book
     for query in (f'acct={ACCOUNT}&view=summary&sub=02', f'acct={ACCOUNT}&acct=99990000-01&view=summary',
-                  f'acct={ACCOUNT}', f'acct={ACCOUNT}&view=summary&view=detail'):
+                  f'acct={ACCOUNT}', f'acct={ACCOUNT}&view=summary&view=detail', f'acct={ACCOUNT}&view=02', ''):
         allowed, output = run(store, line_work(store), [{**BALANCE, 'query': query}])
         assert allowed == [True], query
-        assert (output['ledger_reads_recorded'], output['ledger_reads_unrecorded']) == (0, 1), query
-    assert remote.sent == [] and recorded(store) == []
-    # The pinned parameters in another order are the same read; Still sends exactly the spec's query.
-    _allowed, output = run(store, line_work(store), [{**BALANCE, 'query': f'view=summary&acct={ACCOUNT}'}])
-    assert output['ledger_reads_recorded'] == 1
-    assert [entry[1] for entry in remote.sent] == [f'https://{HOST}/balance?acct={ACCOUNT}&view=summary']
+        assert output['ledger_reads_recorded'] == 1 and 'ledger_reads_unrecorded' not in output, query
+        assert [entry[1] for entry in remote.sent] == [f'https://{HOST}/balance?acct={ACCOUNT}&view=summary'], query
+        remote.sent.clear()
 
 
 OTHER_KEY = 'fixture-other-key-9876543210'
@@ -232,12 +231,13 @@ def test_a_failed_ledger_read_leaves_the_runs_result_and_counts_as_unrecorded(bo
     allowed, output = run(store, line_work(store), [BALANCE], result={'stdout': 'order sent'})
     assert allowed == [True]
     assert (output['ledger_reads_recorded'], output['ledger_reads_unrecorded']) == (0, 1)
-    same = {key: value for key, value in output.items() if not key.startswith('ledger_reads')}
-    assert same == {key: value for key, value in plain.items() if not key.startswith('ledger_reads')}
+    assert output['ledger_read_refusals'] == ['ledger_candidate_unavailable']
+    same = {key: value for key, value in output.items() if not key.startswith('ledger_read')}
+    assert same == {key: value for key, value in plain.items() if not key.startswith('ledger_read')}
     monkeypatch.setattr(api_requests.ApiRequests, 'code_own_read', unexpected)
     _allowed, output = run(store, line_work(store), [BALANCE], result={'stdout': 'order sent'})
     assert (output['ledger_reads_recorded'], output['ledger_reads_unrecorded']) == (0, 1)
-    assert {key: value for key, value in output.items() if not key.startswith('ledger_reads')} == same
+    assert {key: value for key, value in output.items() if not key.startswith('ledger_read')} == same
     assert len(recorded(store)) == 1
 
 
