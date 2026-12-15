@@ -1,11 +1,11 @@
-"""Play the owner through one typed Work and the two exact Telegram confirmations."""
+"""Play the owner through one typed Work, its reply's exact terms (#1913) and the delegation button."""
 import json
 import re
 import unicodedata
 from decimal import Decimal
 from unittest.mock import patch
 
-from personal_agent import entrusted_lines, line_terms, owner_roots
+from personal_agent import line_terms, owner_roots
 from personal_agent.agent_runtime import recorded_withheld
 from personal_agent.current_context import redact_known_secrets
 from personal_agent.line_ledger import percent
@@ -13,7 +13,7 @@ from personal_agent.line_ledger import percent
 CHAT = 1874
 GENERATION = 'steward-replay-owner'
 STEPS = ('owner_turn_processed', 'line_opened', 'terms_drafted', 'delegation_drafted',
-         'terms_button_presented', 'delegation_button_presented', 'terms_confirmed', 'delegation_confirmed')
+         'terms_offered', 'delegation_button_presented', 'terms_confirmed', 'delegation_confirmed')
 TERMS_FIELDS = ('target', 'largest_loss', 'horizon', 'review_every_days', 'constraints')
 SCOPE_FIELDS = ('effects', 'capabilities', 'line_id', 'ends_at', 'amount_limit', *owner_roots.LOSS_CAPS)
 NUMBER = r'(?<![\w.,])[+-]?(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?(?!\w|[.,]\d)'
@@ -174,20 +174,23 @@ def _confirm(service, buttons, work, horizon, scope, steps, starting_value):
         and not service.standing_delegations()['delegations'])
     while service.deliver_notification():
         pass
-    terms_kind = f"{entrusted_lines.NOTICE_TERMS}{line_id}:{draft['version']}" if draft else None
     fingerprint = f"{line_id}:{draft['version']}:{draft['digest']}" if draft else None
-    terms_button = buttons.find(work, terms_kind, 'p7k', fingerprint=fingerprint) if terms_kind else None
+    terms_service = service.preparations_service.terms_service
+    with store.db() as db:
+        offered = dict(terms_service.reply_offers(work, db))
+    # #1913: the terms are offered by the Work's own reply, which closes with their exact text.
+    steps['terms_offered'] = bool(fingerprint in offered and offered[fingerprint] in (store.job(work)['response'] or ''))
     settings_button = buttons.find(work, settings_kind, 'p7s')
-    steps['terms_button_presented'] = bool(terms_button)
     steps['delegation_button_presented'] = bool(settings_button)
     if (not all(steps[key] for key in STEPS[:-2]) or not all(terms_checks.values()) or not notice
             or service.offered_settings_drafts(notice) != rows):
         raise IncompleteEntrustment
 
-    buttons.press(terms_button)
-    running = (service.preparations_service.terms_service.status(line_id) or {}).get('running')
+    # The simulated owner approves that reply with a reaction; the owner-act judgment is not replayed here.
+    terms_service.confirm_offered(fingerprint, work, by=line_terms.BY_REACTION)
+    running = (terms_service.status(line_id) or {}).get('running')
     steps['terms_confirmed'] = bool(running and running['digest'] == draft['digest']
-                                    and running['confirmed_by'] == line_terms.BY_BUTTON)
+                                    and running['confirmed_by'] == line_terms.BY_REACTION)
     if not steps['terms_confirmed'] or service.standing_delegations()['delegations']:
         raise IncompleteEntrustment
 

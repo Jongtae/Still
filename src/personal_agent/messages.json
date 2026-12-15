@@ -14447,10 +14447,10 @@
   "zh": "未找到该条款版本。"
  },
  "lines.refused_terms_owner_only": {
-  "ko": "조건을 확정하거나 점검에 답하는 건 소유자만 해요. 버튼이나 소유자가 직접 쓴 말로만 돼요. 바꾸지 않았어요. 소유자에게 요약을 보여 주고 물어보세요.",
-  "en": "Only the owner confirms terms or answers a review, by the button or in their own words. Nothing changed; show the owner the summary and ask.",
-  "ja": "条件の確定や点検への返事はオーナーだけが、ボタンかオーナー自身の言葉でします。変更していません。要約を見せて尋ねてください。",
-  "zh": "只有所有者才能确认条款或答复回顾，方式是按钮或所有者本人的话。未作更改；请向所有者展示摘要并询问。"
+  "ko": "조건을 확정하거나 점검에 답하는 건 소유자만 해요. 제안을 담은 답에 소유자가 직접 말이나 반응으로 답하거나 버튼을 눌러야 돼요. 바꾸지 않았어요. 소유자에게 제안을 설명하고 답을 기다리세요.",
+  "en": "Only the owner confirms terms or answers a review, by answering the reply that offered them in their own words or with a reaction, or by the button. Nothing changed; explain the proposal to the owner and wait for their answer.",
+  "ja": "条件の確定や点検への返事はオーナーだけが、提案した返信へのオーナー自身の言葉かリアクション、またはボタンでします。変更していません。提案を説明して返事を待ってください。",
+  "zh": "只有所有者才能确认条款或答复回顾，方式是所有者本人用文字或反应回复提出条款的那条回复，或按按钮。未作更改；请向所有者说明提案并等待答复。"
  },
  "lines.refused_terms_not_running": {
   "ko": "지금 적용 중인 조건이 없어서 계속할 것이 없어요.",
