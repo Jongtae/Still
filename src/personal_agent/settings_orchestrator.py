@@ -1550,6 +1550,7 @@ class SettingsOrchestrator:
         reason = reason.strip()[:MAX_REASON_CHARS] if isinstance(reason, str) else ""
         from .current_context import redact_known_secrets
         now = self.now()
+        replaced = None
         draft = {"id": uuid.uuid4().hex[:12], "owner": owner, "channel": channel, "category": category, "setting": setting,
                  "target": f"{category}.{setting}", "before": before, "after": after, "effect": summary, "note": note,
                  "reason": redact_known_secrets(self.store, reason), "work_id": work_id if isinstance(work_id, str) else None,
@@ -1558,9 +1559,9 @@ class SettingsOrchestrator:
         if _ledger_observation is not None:
             draft['ledger_observation'] = _ledger_observation
         elif work_id is not None and _recovery_of is None and (category, setting) == ('api_connections', 'connect'):
-            waiting = self._observed_ledger_draft(draft)
-            if waiting is not None:
-                return self._proposal(waiting)
+            replaced = self._waiting_ledger_draft(draft)
+            if replaced is not None and replaced['after'] == draft['after']:
+                return self._proposal(replaced)
         if exact_values:
             draft['exact_values'] = exact_values
         if _recovery_of is not None:
@@ -1597,6 +1598,8 @@ class SettingsOrchestrator:
         with self._confirming:
             self._put_drafts({draft["id"]: draft})
             self._audit(draft, "drafted")
+            if replaced is not None:
+                self._supersede(replaced, 'replaced')
         return self._proposal(draft)
 
     @staticmethod
@@ -1612,11 +1615,11 @@ class SettingsOrchestrator:
                 "continues_work": bool(draft.get("continuation")),
                 "response": response + "\n" + msg('settings_orchestrator.confirmation_required')}
 
-    def _observed_ledger_draft(self, draft):
-        """This Work's waiting draft that maps the same ledger read with figures the host observed, or None (#1935).
+    def _waiting_ledger_draft(self, draft):
+        """This Work's waiting draft that maps the same endpoint on the same connection, or None (#1935).
 
         Only one of two such drafts can apply: the first makes the second stale, and the owner was told the
-        connection they had just made failed.
+        connection they had just made failed.  The same map is the same offer; a different one replaces it.
         """
         def parts(row):
             data = json.loads(row['after'])
@@ -1624,7 +1627,8 @@ class SettingsOrchestrator:
             return data, [(read['host'], read['path']) for read in reads]
         wanted = parts(draft)
         return next((row for row in self.pending_for_work(draft['work_id'])
-                     if row.get('ledger_observation') and row['before'] == draft['before']
+                     if row['category'] == draft['category'] and row['setting'] == draft['setting']
+                     and row['before'] == draft['before']
                      and (row['owner'], row['channel']) == (draft['owner'], draft['channel'])
                      and wanted[1] and parts(row) == wanted), None)
 

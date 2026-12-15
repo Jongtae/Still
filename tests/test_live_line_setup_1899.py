@@ -324,7 +324,7 @@ def test_a_balance_followed_by_price_reads_is_still_offered(case, monkeypatch, l
     import json
 
     from personal_agent import preparations as prep
-    from personal_agent.api_requests import save_slot
+    from personal_agent.api_requests import save_slot, slots
     from personal_agent.browser_jar import MemoryKey
     from test_condition_check_orders_1194 import run_work
     from test_condition_checks_972 import HOST, SECRET
@@ -384,17 +384,33 @@ def test_a_balance_followed_by_price_reads_is_still_offered(case, monkeypatch, l
     ledger.offer_setup(job, line)
     [waiting] = settings.pending_for_work(job['id'])
 
-    # The AI mapping the same read itself gets the waiting draft; a different read is its own draft.
     def propose(read):
         return settings.propose(case.service.settings_owner(job), job['channel'], 'api_connections', 'connect',
-                                json.dumps({'name': 'fixture', 'ledger_reads': [read]}), work_id=job['id'])
+                                json.dumps({'name': 'fixture', 'ledger_reads': [read]}), work_id=job['id'])['draft_id']
 
+    def waiting_ids():
+        return [row['id'] for row in settings.pending_for_work(job['id'])]
+
+    # The AI mapping the same read the same way gets the waiting offer; another endpoint is its own draft.
     read = json.loads(waiting['after'])['ledger_reads'][0]
-    assert propose(read)['draft_id'] == waiting['id']
-    assert len(settings.pending_for_work(job['id'])) == 1
-    assert propose({**read, 'path': '/other'})['draft_id'] != waiting['id']
-    result = settings.settle_pending(case.service.settings_owner(job), job['channel'], [waiting], True)
+    assert propose(read) == waiting['id'] and waiting_ids() == [waiting['id']]
+    other = propose({**read, 'path': '/other'})
+    assert waiting_ids() == [waiting['id'], other]
+    settings.cancel(case.service.settings_owner(job), job['channel'], other)
+    # A corrected map of the same endpoint replaces the offer, so one draft waits and it is the corrected one.
+    figure = {**read, 'values': {**read['values'], 'cash': '$.summary.total'}}
+    account = {**figure, 'params': {**read['params'], 'account': '2'}}
+    held = waiting['id']
+    for corrected in (figure, account):
+        fixed = propose(corrected)
+        assert fixed != held and waiting_ids() == [fixed]
+        assert settings._drafts()[held]['state'] == 'superseded'
+        held = fixed
+    result = settings.settle_pending(case.service.settings_owner(job), job['channel'],
+                                     settings.pending_for_work(job['id']), True)
     assert result['state'] == 'applied'
+    [saved] = slots(case.store)['fixture']['ledger_reads']
+    assert (saved['params'], saved['values']) == (account['params'], account['values'])
 
 
 @pytest.mark.parametrize('next_day', [False, True], ids=['same-observation', 'next-settlement-day'])
