@@ -4201,7 +4201,7 @@ class PreparationsService:
         outside content, either is judged only on whether the change follows the owner's direction, #1435) or ``self`` (a line run's own open matters only, recorded with undo, not sent as a notice (#1228))."""
         service=self.service
         line_id=args.get('line')
-        expected=self.read_version(args,'expected_version','version')
+        expected=self.read_version(job,args,'expected_version','version')
         rule=' '.join(service._redact_known_secrets(args.get('rule') or '').split())
         drop=el.whole_days(args.get('drop_rule'))
         changes={key:service._redact_known_secrets(args[key]) for key in ('task','report_promise','open_matters')
@@ -4352,20 +4352,19 @@ class PreparationsService:
         if isinstance(value,str) and value.strip().lower() in ('true','false'):return value.strip().lower()=='true'
         raise el.LineRefusal('line_invalid_rehearsal')
 
-    @staticmethod
-    def read_version(args, name, other):
-        """The version the caller read, from ``name`` or, when that is absent, from ``other``.
-
-        #1384: revise names it ``expected_version`` and undo ``version``; both mean the current version the
-        caller read, so either spelling is held to the same check.
-        """
+    def read_version(self, job, args, name, other):
+        """Read either version spelling, or use this Work's last read of the target line."""
         field=name if args.get(name) not in (None,'') or args.get(other) in (None,'') else other
-        version=el.whole_days(args.get(field))
+        value=args.get(field)
+        if value in (None,'') and args.get('line'):
+            read=self._line_read(job['id'],line_id=args['line'])
+            value=read.get('version') if read else None
+        version=el.whole_days(value)
         if version is None:raise el.LineRefusal('line_version_required',fields=(field,))
         return version
 
     def _line_undo(self, job, args):
-        version=self.read_version(args,'version','expected_version')
+        version=self.read_version(job,args,'version','expected_version')
         after=self.undo_line_version(args.get('line'),version,job['id'])
         day=self.service.preparations.budget_day(self.service.preparations.clock())
         return {**el.public_brief(after,day=day),'next_step':msg('lines.undone_next')}
@@ -4675,6 +4674,11 @@ class PreparationsService:
         built earlier passes the mark it took before building it, or None when it has none (then any day rule
         counts as unread, so the next step is told the current brief: an extra note, never a missed rule).
         """
+        evidence={'line_id':brief['line_id'],'version':brief['version']}
+        if held:
+            terms=brief.get('terms') or {}
+            latest=terms.get('pending') or terms.get('running') or {}
+            evidence.update(held=True,terms_version=latest.get('version',0))
         with self.service.store.db() as db:
             db.execute('BEGIN IMMEDIATE')
             self.service.store.require_read_checkpoint_writer(db)
@@ -4683,11 +4687,10 @@ class PreparationsService:
                     "COALESCE(json_extract(detail,'$.evidence.line_id'),json_extract(detail,'$.line_id'))=? LIMIT 1",
                     (work_id,el.READ_EVENT,brief['line_id'])).fetchone():return
             mark=self.service.lines.day_rule_mark(brief['line_id'],db=db) if day_rule is CURRENT_MARK else day_rule
+            if isinstance(mark,int) and mark:evidence['day_rule']=mark
             db.execute('INSERT INTO tool_events(job_id,tool,status,detail,created) VALUES (?,?,?,?,?)',
                        # #802: as Evidence, so the information-use audit lists the line the run was given.
-                       (work_id,el.READ_EVENT,'succeeded',json.dumps({'evidence':{'line_id':brief['line_id'],'version':brief['version'],
-                                                                                 **({'day_rule':mark} if isinstance(mark,int) and mark else {}),
-                                                                                 **({'held':True} if held else {})}}),
+                       (work_id,el.READ_EVENT,'succeeded',json.dumps({'evidence':evidence}),
                         self.service.preparations.clock()))
 
     def held_line(self, work_id):
@@ -4706,11 +4709,19 @@ class PreparationsService:
                 if brief and brief['state']==el.STATE_ACTIVE:return read['line_id']
         return None
 
-    def _line_read(self, work_id):
-        """The newest line read this Work recorded, as its Evidence fields, or None."""
-        with self.service.store.db() as db:
-            row=db.execute('SELECT detail FROM tool_events WHERE job_id=? AND tool=? ORDER BY id DESC LIMIT 1',
-                           (work_id,el.READ_EVENT)).fetchone()
+    def _line_read(self, work_id, *, line_id=None, db=None, terms=False):
+        """The newest recorded read, optionally for one line and including its terms version."""
+        if db is None:
+            with self.service.store.db() as db:
+                return self._line_read(work_id,line_id=line_id,db=db,terms=terms)
+        filters,params=[],[work_id,el.READ_EVENT]
+        if line_id is not None:
+            filters.append("AND COALESCE(json_extract(detail,'$.evidence.line_id'),json_extract(detail,'$.line_id'))=?")
+            params.append(line_id)
+        if terms:
+            filters.append("AND json_type(detail,'$.evidence.terms_version')='integer'")
+        row=db.execute('SELECT detail FROM tool_events WHERE job_id=? AND tool=? '+ ' '.join(filters)
+                       +' ORDER BY id DESC LIMIT 1',params).fetchone()
         if row is None:return None
         detail=json.loads(row['detail'])
         # A read recorded before #802 kept its fields at the top level.

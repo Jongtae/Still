@@ -54,6 +54,20 @@ class RefusalTests(_LineCase):
                             'line_version_required', ('value', {'field': 'expected_version', 'value': 'latest'}))
         self.assert_refused(self.call_line(action='undo'), 'line_version_required', ('missing', {'field': 'version'}))
 
+    def test_missing_version_uses_this_works_read_of_the_target_line(self):
+        work = self.store.job(self.brief['written_in'])
+        handle = self.service.line_handler(work)
+        handle({'action': 'read', 'line': self.line_id})
+        other = self.service.lines.open(work['id'], task='Another line', report_promise=PROMISE)
+        handle({'action': 'read', 'line': other['line_id']})
+        revised = handle({'action': 'revise', 'line': self.line_id, 'open_matters': 'fixture note'})
+        self.assertEqual(revised['version'], 2)
+        with self.assertRaises(ToolError) as refused:
+            handle({'action': 'revise', 'line': self.line_id, 'open_matters': 'would overwrite'})
+        self.assertEqual(refused.exception.code, 'line_version_conflict')
+        handle({'action': 'read', 'line': self.line_id})
+        self.assertEqual(handle({'action': 'undo', 'line': self.line_id})['open_matters'], '')
+
     def test_either_spelling_of_the_read_version_is_held_to_the_same_check(self):
         revised = self.call_line(action='revise', version='1', open_matters='다음엔 목록만')
         self.assertEqual(revised['version'], 2, revised)
