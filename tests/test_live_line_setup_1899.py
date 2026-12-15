@@ -1,4 +1,5 @@
 """Owner-reviewed setup for a capped line with no balance measurement."""
+import json
 from decimal import Decimal
 
 import pytest
@@ -412,3 +413,299 @@ def test_api_order_with_unknown_loss_uses_a_single_exact_approval(case):
     with pytest.raises(ApiError):
         api.call(args)
     assert len(sent) == 1
+
+
+@pytest.mark.parametrize('line_state', ['unread', 'eligible', 'revoked'])
+def test_owner_typed_read_captures_only_for_an_explicit_line(case, monkeypatch, line_state):
+    from personal_agent.api_requests import save_slot
+    from personal_agent.browser_jar import MemoryKey
+    from test_condition_check_orders_1194 import run_work
+    from test_condition_checks_972 import HOST, SECRET
+    from test_line_ledger_1831 import Service
+
+    line = open_line(case, 'Account')
+    root = delegate(case, line, capabilities=['fixture'], day_loss_pct=2)
+    case.store.api_slot_key = MemoryKey()
+    save_slot(case.store, 'fixture', [HOST], {'TOKEN': SECRET}, encrypted=True, money=True,
+              code={'fields': ['TOKEN']})
+    job = case.store.job(case.store.enqueue('Read the account', 'typed-balance-read', owner_typed=True))
+    remote = Service()
+    monkeypatch.setattr('personal_agent.api_requests.pinned_http_request', remote.pin)
+    def resolve(*args, **kwargs):
+        if line_state == 'revoked':
+            case.service.set_standing_delegation({'revoke': root})
+        return remote.resolve(*args, **kwargs)
+
+    monkeypatch.setattr('personal_agent.local_tools._bounded_system_resolver', resolve)
+    case.service.use_decision_engine(FixtureDecisionEngine(structured=lambda *_: StructuredDecision(
+        OUTCOME_DECIDED, {'total_value': '$.summary.total'}, fixture_confidence())))
+    if line_state != 'unread':
+        assert case.service.line_handler(job)({'action': 'read', 'line': line})['line_id'] == line
+
+    sent = []
+    request = {'method': 'GET', 'host': HOST, 'path': '/balance',
+               'headers': [['authorization', 'Bearer {{FIXTURE_TOKEN}}']]}
+    assert run_work(case, job, sent, request=request)['allow']
+    assert sent == [request]
+    ledger = case.service.preparations_service.ledger_service
+    expected = int(line_state == 'eligible')
+    assert len(remote.sent) == expected
+    with case.store.db() as db:
+        assert len(ledger._observations(db, line)) == expected
+    assert len(case.service.settings_orchestrator.pending_for_work(job['id'])) == expected
+
+
+@pytest.mark.parametrize('response', ['ordinary', 'malformed', 'numeric_echoes'])
+def test_ledger_candidate_keeps_json_numbers_or_records_refusal(case, monkeypatch, response):
+    from urllib.parse import urlencode
+
+    from personal_agent import code_run, preparations as prep
+    from personal_agent.api_requests import save_slot
+    from personal_agent.browser_jar import MemoryKey
+    from test_code_run import FakeProcess
+    from test_condition_checks_972 import HOST, WIRE
+    from test_line_ledger_1831 import Service
+
+    line = open_line(case, 'Account')
+    delegate(case, line, capabilities=['fixture'], day_loss_pct=2)
+    case.store.api_slot_key = MemoryKey()
+    # Both the short credential and the transient bearer are echoed by this response.
+    account = '1234567' if response == 'numeric_echoes' else '01'
+    save_slot(case.store, 'fixture', [HOST], {'ACCOUNT': account}, encrypted=True, money=True,
+              code={'fields': [{'name': 'ACCOUNT', 'use': 'in_code'}]})
+    row = case.preps.create(kind=prep.KIND_PREPARE, goal='Read account', due_at=case.clock[0] + 120, timezone='UTC',
+                            channel='web', created_from=case.owner, state=prep.STATE_SCHEDULED, recurrence=None,
+                            accepted_by=prep.ACCEPTED_OWNER_REQUEST, line_id=line)
+    job = run_of(case, row)
+    remote = Service()
+    body = b'{"total":10123,"cash":"20123.45","account":"01","echo":"Bearer transient-fixture-token","session":"opaque-run-session"}'
+    if response == 'numeric_echoes':
+        body = (b'{"total":10123,"cash":"20123.45","number":1234567.0,"string":"1234567.0",'
+                b'"exponent":1.234567e6,"grouped":"1,234,567","nested":[1234.567,800]}')
+    elif response == 'malformed':
+        body = body[:-1]
+    monkeypatch.setattr('personal_agent.api_requests.pinned_http_request', lambda *a: (200, {}, body))
+    monkeypatch.setattr('personal_agent.local_tools._bounded_system_resolver', remote.resolve)
+    case.service.use_decision_engine(FixtureDecisionEngine(structured=lambda *_: StructuredDecision(
+        OUTCOME_DECIDED, {'total_value': '$.total'}, fixture_confidence())))
+    params = {'acct': account, **{f'fixed{i}': 'enabled' for i in range(10)}}
+    request = {'method': 'GET', 'host': HOST, 'path': '/balance', 'query': urlencode(params),
+               'headers': [['Authorization', 'Bearer transient-fixture-token'], ['X-Session', 'opaque-run-session']]}
+    runner = code_run.CodeRunner(case.store, job['id'], approvals=case.service.browser_approvals_for(job),
+                                 popen=lambda *a, **k: FakeProcess(requests=[request]), **WIRE)
+    result = runner.run({'code': 'print(1)', 'secrets': ['fixture']})
+    if response == 'malformed':
+        assert code_run.evidence(result)['ledger_capture_refusals'] == ['ledger_candidate_response_json']
+        return
+    assert 'ledger_capture_refusals' not in result, result.get('ledger_capture_refusals')
+    ledger = case.service.preparations_service.ledger_service
+    with case.store.db() as db:
+        [observation] = ledger._observations(db, line)
+    assert '"total": 10123' in observation['excerpt']
+    assert '"cash": "20123.45"' in observation['excerpt']
+    if response == 'numeric_echoes':
+        sample = json.loads(observation['excerpt'])
+        assert sample['data'] == {'total': 10123, 'cash': '20123.45', 'number': None, 'string': None,
+                                  'exponent': None, 'grouped': None, 'nested': [None, 800]}
+        assert sample['redaction_codes'] == ['ledger_observation_protected_number']
+        assert '1234567' not in observation['excerpt']
+    else:
+        assert json.loads(observation['excerpt'])['data']['account'] is None
+        assert 'transient-fixture-token' not in observation['excerpt']
+        assert 'opaque-run-session' not in observation['excerpt']
+    assert len(case.service.settings_orchestrator.pending_for_work(job['id'])) == 1
+
+
+@pytest.mark.parametrize('replace_after_exchange', [False, True])
+def test_reviewed_balance_reuses_in_code_fields_and_exact_exchange(case, monkeypatch, replace_after_exchange):
+    import json
+    from urllib.parse import parse_qsl, urlsplit
+
+    from personal_agent.api_requests import save_slot, slots
+    from personal_agent.browser_jar import MemoryKey
+    from test_condition_checks_972 import HOST
+    from test_line_ledger_1831 import Service
+
+    line = open_line(case, 'Account')
+    delegate(case, line, capabilities=['fixture'], day_loss_pct=2)
+    case.store.api_slot_key = MemoryKey()
+    values = {'APP_ID': 'fixture-application', 'APP_SECRET': 'fixture-app-secret',
+              'ACCOUNT': 'fixture-account', 'PRODUCT': '01'}
+    reviewed = f'POST {HOST}/session'
+    connection = {'fields': [{'name': name, 'use': 'in_code'} for name in values], 'reads': [reviewed]}
+    save_slot(case.store, 'fixture', [HOST], values, encrypted=True, money=True, code=connection)
+    job = case.store.job(case.store.enqueue('Set up a reviewed balance read', 'typed-balance-setup', owner_typed=True))
+    with case.store.db() as db:
+        db.execute("UPDATE jobs SET status='running' WHERE id=?", (job['id'],))
+    params = {'account': '{{FIXTURE_ACCOUNT}}', 'product': '{{FIXTURE_PRODUCT}}',
+              **{f'flag{i}': 'enabled' for i in range(10)}}
+    lookup = {'host': HOST, 'path': '/balance', 'params': params,
+              'headers': {'X-Application': {'field': 'APP_ID'}},
+              'exchange': {'read': reviewed, 'fields': [{'key': 'client_id', 'field': 'APP_ID'},
+                                          {'key': 'client_secret', 'field': 'APP_SECRET'}],
+                           'fixed': {'grant_type': 'client_credentials'}, 'response_path': '$.token'}}
+
+    settings = case.service.settings_orchestrator
+    with pytest.raises(ValueError, match='reviewed POST'):
+        settings.propose(case.service.settings_owner(job), job['channel'], 'api_connections', 'connect',
+                         json.dumps({'name': 'fixture', 'balance_lookup': {
+                             **lookup, 'exchange': {**lookup['exchange'], 'read': f'POST {HOST}/unreviewed'}}}),
+                         work_id=job['id'])
+    settings.propose(case.service.settings_owner(job), job['channel'], 'api_connections', 'connect',
+                     json.dumps({'name': 'fixture', 'balance_lookup': lookup}), work_id=job['id'])
+    [preview] = settings.pending_for_work(job['id'])
+    assert reviewed in preview['effect'] and '{{APP_SECRET}}' in preview['effect']
+    assert values['APP_SECRET'] not in preview['effect']
+    result = settings.confirm(case.service.settings_owner(job), job['channel'], preview['id'], preview['digest'])
+    assert result['state'] == 'applied', result
+    assert slots(case.store)['fixture']['balance_lookup']['exchange']['read'] == reviewed
+
+    remote = Service()
+    requests = []
+
+    def pin(method, url, headers, body, timeout, addresses):
+        assert addresses == ['93.184.216.34']
+        requests.append((method, url))
+        if method == 'POST':
+            assert url == f'https://{HOST}/session'
+            assert json.loads(body) == {'client_id': values['APP_ID'], 'client_secret': values['APP_SECRET'],
+                                        'grant_type': 'client_credentials'}
+            if replace_after_exchange:
+                save_slot(case.store, 'fixture', [HOST], values, encrypted=True, money=True, code=connection)
+            return 200, {}, b'{"token":"fixture-host-token"}'
+        assert urlsplit(url).path == '/balance'
+        assert dict(parse_qsl(urlsplit(url).query)) == {**params, 'account': values['ACCOUNT'], 'product': '01'}
+        assert headers == {'X-Application': values['APP_ID'], 'Authorization': 'Bearer fixture-host-token'}
+        return 200, {}, b'{"total":10123,"echo":"fixture-host-token"}'
+
+    monkeypatch.setattr('personal_agent.api_requests.pinned_http_request', pin)
+    monkeypatch.setattr('personal_agent.local_tools._bounded_system_resolver', remote.resolve)
+    case.service.use_decision_engine(FixtureDecisionEngine(structured=lambda *_: StructuredDecision(
+        OUTCOME_DECIDED, {'total_value': '$.total'}, fixture_confidence())))
+    ledger = case.service.preparations_service.ledger_service
+    ledger.prepare_setup(job, line)
+    assert [method for method, _ in requests] == (['POST'] if replace_after_exchange else ['POST', 'GET'])
+    with case.store.db() as db:
+        observations = ledger._observations(db, line)
+    assert len(observations) == int(not replace_after_exchange)
+    if observations:
+        assert 'fixture-host-token' not in observations[0]['excerpt']
+        assert values['ACCOUNT'] not in observations[0]['excerpt']
+
+
+@pytest.mark.parametrize('protected_field', ['verified', 'unverified', 'masked', 'escaped_marker'])
+def test_loss_unknown_preview_aliases_protected_fields_but_binds_original_bytes(case, protected_field):
+    from urllib.parse import urlencode
+
+    from personal_agent import code_run
+    from personal_agent.api_requests import save_slot
+    from personal_agent.browser_jar import MemoryKey
+    from test_condition_check_orders_1194 import ARGS_WITH_SET, POST, Transport
+    from test_condition_checks_972 import HOST, WIRE
+
+    line = open_line(case, 'Account')
+    case.store.api_slot_key = MemoryKey()
+    account = 'fixture+private.account'
+    save_slot(case.store, 'fixture', [HOST], {'ACCOUNT': account, 'PRODUCT': '01', 'TOKEN': 'fixture-bearer'},
+              encrypted=True, money=True,
+              code={'fields': [{'name': 'ACCOUNT', 'use': 'in_code'}, {'name': 'PRODUCT', 'use': 'in_code'},
+                               {'name': 'TOKEN', 'use': 'header_or_body'}]})
+    delegate(case, line, capabilities=['fixture'], day_loss_pct=2)
+    switch(case, True)
+    job = run_of(case, still_row(case))
+    with case.store.db() as db:
+        db.execute("UPDATE jobs SET status='running' WHERE id=?", (job['id'],))
+    sent = []
+
+    def attempt(request):
+        process = Transport(sent, request=request)
+        runner = code_run.CodeRunner(case.store, job['id'], approvals=case.service.browser_approvals_for(job),
+                                     popen=lambda *a, **k: process, **WIRE)
+        result = runner.run(ARGS_WITH_SET)
+        return process.decisions[0]['allow'], code_run.evidence(result)
+
+    body = '{"account":"fixture+private.account","product":"01","quantity":2,"price":123.45000000000003}'
+    if protected_field == 'unverified':
+        body = body[:-1] + ',"session_token":"opaque-worker-value"}'
+    elif protected_field == 'masked':
+        body = body.replace(account, '{{FIXTURE_TOKEN}}')
+    elif protected_field == 'escaped_marker':
+        body = body.replace(account, r'\u007b\u007bFIXTURE_TOKEN\u007d\u007d')
+    request = dict(POST, query=urlencode({'account': account, 'product': '01'}), bodyText=body,
+                   literalMarkers=False)
+    allowed, evidence = attempt(request)
+    assert not allowed and not sent
+    approval = case.service._browser_request(job['id'])
+    if protected_field == 'unverified':
+        assert approval is None
+        [refusal] = evidence['refused_effects']
+        assert refusal['code'] == 'code_approval_preview_unrepresentable'
+        assert refusal['reason'] == msg('code_run.approval_preview_unrepresentable')
+        assert 'opaque-worker-value' not in str(evidence)
+        return
+
+    if protected_field == 'escaped_marker':
+        assert approval is None
+        [refusal] = evidence['refused_effects']
+        assert refusal['code'] == 'code_approval_preview_unverified_marker'
+        return
+
+    label = approval['label']
+    if protected_field == 'masked':
+        assert '"account":"{{FIXTURE_TOKEN}}"' in label
+        return
+    assert 'account={{FIXTURE_ACCOUNT}}&product={{FIXTURE_PRODUCT}}' in label
+    assert '"account":"{{FIXTURE_ACCOUNT}}","product":"{{FIXTURE_PRODUCT}}","quantity":2' in label
+    assert '"price":123.45000000000003' in label
+    assert account not in label and 'product=01' not in label and '"product":"01"' not in label
+    assert case.service._decide_browser_step(job['id'], True, approval['offer_digest'])['approved']
+    assert not attempt(dict(request, bodyText=body.replace('"quantity":2', '"quantity": 2')))[0]
+    assert not attempt(dict(request, query=request['query'].replace('%2B', '%2b')))[0]
+    assert not attempt(dict(request, literalMarkers=True))[0]
+    assert not sent
+    assert attempt(request)[0]
+    assert not attempt(request)[0]
+    assert sent == [request]
+
+
+@pytest.mark.parametrize(('account', 'body'), [
+    ('123456789', '{"account":123456789.0}'),
+    ('123456789', '{"account":[91234567890]}'),
+    ('123456789', '{"account":1.23456789e8}'),
+    ('123456789', '{"account":1234.56789}'),
+    ('123456789', '{"account":"000123,456,789"}'),
+    ('123456789', 'account=123_456_789'),
+    ('123456789', '{"account":"123-456-789"}'),
+    ('123456789', '{"account":"123.456.789"}'),
+    ('123456789', '{"1.23456789e8":2}'),
+    ('내용: {"quantity"', '{"quantity":2}'),
+], ids=['decimal', 'array', 'exponent', 'decimal-separator', 'leading-zeros', 'form',
+        'hyphen-separators', 'period-separators', 'field-name', 'formatted-label'])
+def test_loss_unknown_refuses_protected_numeric_forms_and_unsafe_labels(case, account, body):
+    from personal_agent import code_run
+    from personal_agent.api_requests import save_slot
+    from personal_agent.browser_jar import MemoryKey
+    from test_condition_check_orders_1194 import ARGS_WITH_SET, POST, Transport
+    from test_condition_checks_972 import HOST, WIRE
+
+    line = open_line(case, 'Account')
+    case.store.api_slot_key = MemoryKey()
+    save_slot(case.store, 'fixture', [HOST], {'ACCOUNT': account}, encrypted=True, money=True,
+              code={'fields': [{'name': 'ACCOUNT', 'use': 'in_code'}]})
+    delegate(case, line, capabilities=['fixture'], day_loss_pct=2)
+    switch(case, True)
+    job = run_of(case, still_row(case))
+    with case.store.db() as db:
+        db.execute("UPDATE jobs SET status='running' WHERE id=?", (job['id'],))
+    sent = []
+    process = Transport(sent, request=dict(POST, bodyText=body))
+    runner = code_run.CodeRunner(case.store, job['id'], approvals=case.service.browser_approvals_for(job),
+                                 popen=lambda *args, **kwargs: process, **WIRE)
+    result = runner.run(ARGS_WITH_SET)
+
+    assert not process.decisions[0]['allow']
+    assert sent == []
+    assert case.service._browser_request(job['id']) is None
+    assert not any(row['kind'] == 'browser_approval_needed' for row in case.store.task_notifications(job['id']))
+    [refusal] = code_run.evidence(result)['refused_effects']
+    assert refusal['code'] == 'code_approval_preview_unrepresentable'

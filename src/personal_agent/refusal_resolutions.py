@@ -41,6 +41,15 @@ _register(ResolutionKind.ASK_VALUE, 'supply_baseline', 'loss_baseline_required')
 _register(ResolutionKind.EXACT_APPROVAL, 'exact_approval', 'approval_required')
 _register(ResolutionKind.EXACT_APPROVAL, 'unknown_loss', 'loss_unknown')
 
+# #1915: a balance sample the ledger could not use is discarded with its reason; the next read tries again.
+_register(ResolutionKind.SELF_RESOLVE, 'read_again',
+          '''ledger_candidate_address ledger_candidate_ambiguous_field ledger_candidate_credentials
+             ledger_candidate_destination ledger_candidate_endpoint_format ledger_candidate_header_authority
+             ledger_candidate_ineligible ledger_candidate_protected_path ledger_candidate_protected_query
+             ledger_candidate_query_changed ledger_candidate_query_fields ledger_candidate_query_limit
+             ledger_candidate_redaction ledger_candidate_response_json ledger_candidate_response_shape
+             ledger_candidate_response_size ledger_candidate_response_status ledger_candidate_transport''')
+_stop('connect', 'ledger_exchange_unavailable')
 _stop('day_cap', 'loss_cap_day')
 _stop('cumulative_cap', 'loss_cap_cumulative')
 _stop('line', 'line_not_active line_inactive line_stopped line_active')

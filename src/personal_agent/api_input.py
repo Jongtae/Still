@@ -33,7 +33,10 @@ def value(store, text):
             draft = validate(CodeSetDraft, data)
         except FormatError as exc:
             raise ValueError(str(exc)) from None
-        return json.dumps(draft.model_dump(), sort_keys=True, ensure_ascii=False, separators=(',', ':'))
+        canonical = json.dumps(draft.model_dump(), sort_keys=True, ensure_ascii=False, separators=(',', ':'))
+        if draft.balance_lookup and draft.balance_lookup.exchange and redact_known_secrets(store, canonical) != canonical:
+            raise ValueError(msg('api_input.public_only'))
+        return canonical
     if not isinstance(data, dict) or set(data) not in (fields, fields | {'oauth'}):
         raise ValueError(msg('api_input.connection_keys'))
     if not isinstance(data['name'], str) or not api_requests.NAME.fullmatch(data['name']) or len(data['name']) > 40:

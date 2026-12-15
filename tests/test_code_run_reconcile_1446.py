@@ -135,6 +135,38 @@ def test_a_reconciled_applied_order_can_be_cancelled_but_never_placed_again(brok
     assert allowed == [False] and not output.get('effects')
 
 
+@pytest.mark.parametrize(('key', 'float_echo', 'exponent_echo', 'string_echo'), [
+    ('12345678901234560', '12345678901234560.0', '1.234567890123456e+16', '12,345,678,901,234,560'),
+    ('07', '7.0', '7e0', '7.00'),
+    ('9007199254740993', '9007199254740993.0', '9.007199254740993e15', '9007199254740993.00'),
+])
+def test_numeric_status_echoes_stay_out_of_reconciliation(broker, monkeypatch, caplog,
+                                                        key, float_echo, exponent_echo, string_echo):
+    store, _, job, service_wire = broker
+    # Keep the normal reconciliation path and change only the credential and the wire response.
+    save_slot(store, 'broker', [HOST], {'KEY': key}, money=False, encrypted=True, code={'fields': ['KEY']})
+    receipt = unknown_order(broker)
+    body = (f'{{"orders":{json.dumps(service_wire.orders)},"echoes":'
+            f'[{float_echo},{exponent_echo},{json.dumps(string_echo)}],"total":10123}}').encode()
+
+    def status_read(*args):
+        status, headers, _ = service_wire.pin(*args)
+        return status, headers, body
+
+    monkeypatch.setattr('personal_agent.api_requests.pinned_http_request', status_read)
+    with caplog.at_level('DEBUG'):
+        output, seen = reconcile(broker, receipt, 'applied')
+
+    assert output['reconciled_receipt'] == receipt
+    [facts] = seen
+    assert json.loads(facts['authoritative_service_response']) == {
+        'orders': service_wire.orders, 'echoes': [None, None, None], 'total': 10123,
+    }
+    for echo in (float_echo, exponent_echo, string_echo):
+        assert echo not in caplog.text
+        assert echo not in json.dumps(external_effect_events(store, job['id']))
+
+
 @pytest.mark.parametrize('outcome', ['unknown', 'unavailable'])
 def test_an_unknown_or_unavailable_judgment_settles_nothing(broker, outcome):
     store, _, job, _ = broker

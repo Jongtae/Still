@@ -3138,10 +3138,10 @@
   "zh": "请以 JSON 提供 API 连接信息，不含凭据。"
  },
  "api_input.public_only": {
-  "ko": "대화에는 비밀값 없이 API 연결의 공개 정보만 주세요.",
-  "en": "Share only public API connection details in chat, without secrets.",
-  "ja": "会話には秘密情報を含めず、API 接続の公開情報だけを指定してください。",
-  "zh": "请在对话中仅提供 API 连接的公开信息，不含秘密值。"
+  "ko": "API 연결 정보에는 인증 값을 넣지 마세요. 기존 연결의 원장을 설정하려면 settings_read api_connections에서 잔액 조회 경로와 ledger_reads 또는 balance_lookup 형식을 확인하세요.",
+  "en": "Provide API connection details without credential values. For an existing connection’s ledger, use settings_read api_connections for the balance-read route and the ledger_reads or balance_lookup format.",
+  "ja": "API 接続情報に認証値を含めないでください。既存の接続の台帳を設定するには、settings_read api_connections で残高の照会手順と ledger_reads または balance_lookup の形式を確認してください。",
+  "zh": "请勿在 API 连接信息中填写凭据值。要为现有连接设置账本，请在 settings_read api_connections 中查看余额读取路径及 ledger_reads 或 balance_lookup 格式。"
  },
  "api_input.connection_keys": {
   "ko": "API 연결 정보의 키를 settings_read의 형식대로 주세요.",
@@ -14860,6 +14860,18 @@
   "ja": "教えていただいた {value} を本日の損失上限の基準額として記録しました。",
   "zh": "已将你提供的 {value} 记为今日亏损限额的期初值。"
  },
+ "code_run.approval_preview_aliases": {
+  "en": "Names in braces stand for values verified from this connection.",
+  "ko": "중괄호 안 이름은 이 연결에서 확인한 값을 뜻해요.",
+  "ja": "波括弧内の名前は、この接続で確認した値を示します。",
+  "zh": "花括号内的名称代表已从此连接核实的值。"
+ },
+ "code_run.approval_preview_unrepresentable": {
+  "en": "I held this request. I couldn’t show its exact contents safely for one-time approval. Use the connection’s stored fields for protected values, then try again.",
+  "ko": "이 요청을 보류했어요. 요청 내용을 안전하게 보여 드릴 수 없어 한 번 실행하는 승인을 요청하지 않았어요. 보호된 값은 연결에 저장된 항목으로 사용한 후 다시 시도해 주세요.",
+  "ja": "このリクエストを保留しました。内容を安全に表示できず、1回限りの承認を求められませんでした。保護された値には接続に保存済みの項目を使って再試行してください。",
+  "zh": "我暂停了这条请求，因为无法安全展示完整内容以供单次批准。请使用连接中已保存的字段提供受保护的值，然后重试。"
+ },
  "owner_roots.exact_unknown_order": {
   "en": "I held this request because the account values needed to measure loss are missing or incomplete. Approve to send this request once.",
   "ko": "손실을 계산하는 데 필요한 계좌 값이 부족해 이 요청을 보류했어요. 이 요청을 한 번 보내려면 승인해 주세요.",
@@ -14883,6 +14895,12 @@
   "ko": "잔액 필드 연결을 저장하고 확인하신 계좌 값을 기록했어요.",
   "ja": "残高フィールドの対応を保存し、確認済みの口座の値を記録しました。",
   "zh": "已保存余额字段映射并记录你确认的账户数值。"
+ },
+ "owner_roots.ledger_exchange_preview": {
+  "en": "Reviewed credential exchange: {read}\nJSON body: {fields}\nToken path: {path} · GET header: {header} ({scheme})",
+  "ko": "확인한 인증 요청: {read}\nJSON 본문: {fields}\n토큰 경로: {path} · GET 헤더: {header} ({scheme})",
+  "ja": "確認済みの認証リクエスト：{read}\nJSON 本文：{fields}\nトークンのパス：{path} · GET ヘッダー：{header} ({scheme})",
+  "zh": "已审核的凭据交换：{read}\nJSON 请求体：{fields}\n令牌路径：{path} · GET 请求头：{header} ({scheme})"
  },
  "owner_roots.ledger_lookup_preview": {
   "en": "Balance lookup · GET {url}\nFixed parameters: {params}\nConnection headers: {headers}",

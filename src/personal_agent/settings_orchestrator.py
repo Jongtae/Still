@@ -591,21 +591,19 @@ class SettingsOrchestrator:
         store = getattr(self, 'store', None)
         slots = api_requests.slots(store) if store is not None else {}
         code_sets = [{key: value for key, value in api_requests.describe(slot).items()
-                      if key in ('slot', 'hosts', 'env', 'ledger_reads')}
+                      if key in ('slot', 'hosts', 'env', 'reads', 'ledger_reads', 'balance_lookup')}
                      for slot in slots.values() if slot.get('kind') == api_requests.CODE_KIND]
         return {'connect': self._row('connect', '', msg('settings_orchestrator.connection_request'), [],
             label=msg('settings_orchestrator.new_api_connection'),
             note=msg('settings_orchestrator.api_input_note'),
             code_sets=code_sets,
-            format='To add or update an existing code-run set’s ledger reads, supply only name and ledger_reads '
-                   '(the full intended ledger map; see its schema below). Use the documented balance GET: '
-                   'its endpoint, fixed query and response paths for total account value, cash, realised and open '
-                   'P&L, and external flows when reported. Ask the owner to review the map and press Apply. '
-                   'Once confirmed, a read-only run scheduled under the line must send the matching GET so Still '
-                   'can record its own account response. Report what the ledger recorded before saying the caps '
-                   'can be measured. If the documentation or connection is unclear, say exactly what is needed. '
-                   'To save the documented balance GET independently of a field map, supply only name '
-                   'and balance_lookup from the same schema. '
+            format='For an existing connection’s ledger, open the line with entrusted_line read and send the '
+                   'documented balance GET through code_run using the existing set. Still can capture its own response '
+                   'and offer a field map for owner confirmation. To draft a map from documentation, supply only name '
+                   'and ledger_reads (the complete map with endpoint, fixed query and JSON paths). To save a reviewed '
+                   'GET for host lookup, supply only name and balance_lookup. The lookup can reference existing fields '
+                   'and a POST already listed in reads using exchange. Use field names or aliases in the draft. '
+                   'Report what the ledger actually recorded before saying the caps can be measured. '
                    'For a new connection, JSON: name, hosts, header, scheme, money(boolean), note, subject_field/subject_value(null or strings), '
                    'probe: {url: public HTTPS read URL, required_fields: nonempty JSONPath array}. '
                    'Optional oauth: {token_url: public HTTPS URL, client_auth: basic or body, scope: string array}. '
@@ -976,7 +974,8 @@ class SettingsOrchestrator:
         value = value.strip()
         from .current_context import redact_known_secrets
         if redact_known_secrets(self.store, value) != value:
-            raise SettingsError(CREDENTIAL_VALUE_MESSAGE)
+            raise SettingsError(msg('api_input.public_only') if (category, setting) == ('api_connections', 'connect')
+                                else CREDENTIAL_VALUE_MESSAGE)
         row = self._snapshot(category)
         if row.get("unavailable"):
             raise SettingsError(row["unavailable"])
@@ -1456,6 +1455,13 @@ class SettingsOrchestrator:
                                      params=', '.join(f'{key}={value}' for key, value in lookup['params'].items()) or '-',
                                      headers=', '.join(f"{key} ({value['scheme']} {value['field']})"
                                                        for key, value in lookup['headers'].items()) or '-'))
+                    if exchange := lookup.get('exchange'):
+                        body = {**exchange['fixed'], **{item['key']: '{{' + item['field'] + '}}'
+                                                        for item in exchange['fields']}}
+                        lines.append(msg('owner_roots.ledger_exchange_preview', read=exchange['read'],
+                                         fields=', '.join(f'{key}={value}' for key, value in body.items()),
+                                         path=exchange['response_path'], header=exchange['header'],
+                                         scheme=exchange['scheme'] or '-'))
                 if _ledger_observation is not None:
                     figures = _ledger_observation['figures']
                     lines.append(msg('owner_roots.ledger_sample_preview',

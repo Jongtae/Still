@@ -62,16 +62,33 @@ async function filterRequest (request) {
     body = new Uint8Array(await request.clone().arrayBuffer())
   }
   // Masked values are still sentinels here: substitution happens after this filter.
+  const marker = /\{\{[A-Za-z0-9_]+\}\}/
+  let literalMarkers = false
   let bodyText = null
   if (body.byteLength && body.byteLength <= BODY_TEXT_BYTES) {
     try {
-      bodyText = new TextDecoder('utf-8', { fatal: true }).decode(body)
+      bodyText = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(body)
+      literalMarkers = marker.test(bodyText)
       for (const [sentinel, name] of sentinels) bodyText = bodyText.split(sentinel).join(`{{${name}}}`)
+      // A sentinel that appears only after decoding was never substituted.
+      if (sentinels.length && bodyText.includes('\\')) {
+        try {
+          JSON.parse(bodyText, (key, value) => {
+            literalMarkers ||= sentinels.some(([sentinel]) =>
+              key.includes(sentinel) || (typeof value === 'string' && value.includes(sentinel)))
+            return value
+          })
+        } catch { /* The host handles bodies that are not JSON. */ }
+      }
     } catch { bodyText = null }
   }
   let headers = []
+  let headersComplete = false
   try {
-    headers = Array.from(request.headers.entries()).slice(0, HEADER_COUNT).map(([name, value]) => {
+    const entries = Array.from(request.headers.entries())
+    headersComplete = entries.length < HEADER_COUNT && entries.every(([, value]) => value.length < HEADER_CHARS)
+    literalMarkers ||= entries.some(([, value]) => marker.test(value))
+    headers = entries.slice(0, HEADER_COUNT).map(([name, value]) => {
       let text = String(value).slice(0, HEADER_CHARS)
       for (const [sentinel, label] of sentinels) text = text.split(sentinel).join(`{{${label}}}`)
       return [name, text]
@@ -87,7 +104,9 @@ async function filterRequest (request) {
     bodyBytes: body.byteLength,
     bodyDigest: body.byteLength ? createHash('sha256').update(body).digest('hex') : '',
     bodyText: body.byteLength ? bodyText : '',
-    headers
+    headers,
+    headersComplete,
+    literalMarkers
   })
   return decision.allow ? { action: 'allow' } : { action: 'deny', reason: String(decision.reason || 'denied by Still') }
 }
