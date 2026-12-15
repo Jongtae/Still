@@ -57,6 +57,20 @@ class OwnerButtons:
     def press(self, callback):
         self.service.ingest_callback(callback, GENERATION)
 
+    def react(self, work, emoji):
+        """React to the Work's delivered reply as the paired owner, and wait for the judgment to settle it."""
+        turn = self.service.telegram_turns.get(work) or {}
+        if not turn.get('reply_message_id'):
+            return
+        spawn = self.service.steer_spawn
+        self.service.steer_spawn = lambda task: task()
+        try:
+            self.service.ingest_reaction({'chat': {'type': 'private', 'id': CHAT}, 'user': {'id': CHAT},
+                                          'message_id': turn['reply_message_id'],
+                                          'new_reaction': [{'type': 'emoji', 'emoji': emoji}]}, GENERATION)
+        finally:
+            self.service.steer_spawn = spawn
+
 
 def _scope_matches(actual, expected):
     return bool(actual and all(actual.get(key) == expected.get(key) for key in SCOPE_FIELDS))
@@ -188,8 +202,8 @@ def _confirm(service, buttons, work, horizon, scope, steps, starting_value):
             or service.offered_settings_drafts(notice) != rows):
         raise IncompleteEntrustment
 
-    # The simulated owner approves that reply with a reaction; the owner-act judgment is not replayed here.
-    terms_service.confirm_offered(fingerprint, work, by=line_terms.BY_REACTION)
+    # The simulated owner reacts to the delivered reply, through the product's own reaction path and judgment.
+    buttons.react(work, '👍')
     running = (terms_service.status(line_id) or {}).get('running')
     steps['terms_confirmed'] = bool(running and running['digest'] == draft['digest']
                                     and running['confirmed_by'] == line_terms.BY_REACTION)

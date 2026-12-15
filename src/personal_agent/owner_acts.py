@@ -160,7 +160,8 @@ class OwnerActs:
             items.extend(self._notification_items(*conversation_of, now, target=target))
             if target is not None and conversation_of[0].name == 'telegram':
                 turn = self._reply_turn(job, target)
-                for found in (self._reply_reservations(job, target, turn), self._reply_terms(target, turn)):
+                # Terms still waiting for an answer come first: keeping the reservations changes nothing.
+                for found in (self._reply_terms(target, turn), self._reply_reservations(job, target, turn)):
                     if found:
                         items.append(found)
             if not conversation_of[0].capabilities.action_approvals:
