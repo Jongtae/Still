@@ -237,6 +237,28 @@ class ConfirmationTests(_TermsCase):
             self.assertFalse(db.execute('SELECT 1 FROM tool_events WHERE job_id=? AND tool=?',
                                         (work, 'line_terms_reply_offer')).fetchone())
 
+    def test_terms_a_delivered_reply_cut_off_are_offered_by_their_confirmation_notice(self):
+        from unittest.mock import patch
+        brief, _work = self.open_line()
+        line = brief['line_id']
+        self.script = [{'content': None, 'tool_calls': [call('draft', 'entrusted_line', action='draft_terms',
+                                                             line=line, **TERMS)]},
+                       {'content': '설명 ' * 2000}]
+        # Whatever cuts the sent reply (here, publication leaving the explanation unclipped), the terms stay confirmable.
+        with patch('personal_agent.line_terms_service.TELEGRAM_RESULT_PREVIEW_CHARS', 100000):
+            self.receive('운용 조건을 만들어 줘')
+        self.deliver_all()
+        work = self.drafted_in(line, 1)
+        with self.store.db() as db:
+            self.assertEqual(self.service.preparations_service.terms_service.reply_offers(work, db), [])
+        notice = self.store.notification_of(work, f'{el.NOTICE_TERMS}{line}:1')
+        self.assertEqual(notice['state'], 'sent')
+        [data] = [button['callback_data'] for _method, body in self.telegram
+                  for row in ((body or {}).get('reply_markup') or {}).get('inline_keyboard') or [] for button in row
+                  if button.get('callback_data', '').endswith(':confirm')]
+        self.tap(data, notice['message_id'])
+        self.assertEqual(self.status(line)['running']['confirmed_by'], lt.BY_BUTTON)
+
     def test_a_reaction_on_another_reply_confirms_nothing(self):
         brief, _work = self.open_line()
         line = brief['line_id']

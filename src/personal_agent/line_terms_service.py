@@ -23,7 +23,7 @@ from . import line_terms as lt
 from . import preparations as prep
 from .agent_runtime import ToolError, not_run
 from .conversation_handoff import JUDGMENT_YES
-from .conversation_projection import TELEGRAM_LINK_KEEP_CHARS, TELEGRAM_RESULT_PREVIEW_CHARS, clip_keeping_links
+from .conversation_projection import TELEGRAM_RESULT_PREVIEW_CHARS
 from .messages import msg
 from .quickstart_service import LOG
 from .quickstart_store import owner_words_work
@@ -31,7 +31,7 @@ from .quickstart_store import owner_words_work
 ACTIONS = ('draft_terms', 'confirm_terms', 'continue_terms')
 REPLY_OFFER_EVENT = 'line_terms_reply_offer'
 # #1913 review: a remote reply's offer is confirmable once that reply was sent with the exact terms in it.
-OFFER_PUBLISHED, OFFER_DELIVERED = 'succeeded', 'delivered'
+OFFER_PUBLISHED, OFFER_DELIVERED, OFFER_BY_NOTICE = 'succeeded', 'delivered', 'notice'
 # What a chat reply keeps for the AI's own explanation beside the exact terms.
 REPLY_ROOM_CHARS = 600
 #: Refusal codes of the terms format, each about one argument.
@@ -188,19 +188,38 @@ class TermsService:
         terms = '\n\n'.join(shown_all)
         if job.get('chat_id') and response and len(response) + len(terms) + 2 > TELEGRAM_RESULT_PREVIEW_CHARS:
             # A chat preview is cut at its end, so the explanation gives way and the exact terms are kept whole.
+            # A strict cut: a link kept whole could push the terms past the preview's end.
             room = max(0, TELEGRAM_RESULT_PREVIEW_CHARS - len(terms) - 4)
-            response = clip_keeping_links(response, room, keep=TELEGRAM_LINK_KEEP_CHARS).rstrip() + ' …'
+            response = response[:room].rstrip() + ' …'
         return '\n\n'.join((response, terms)) if response else terms
 
     def mark_delivered(self, work_id, sent_text, delivered_at, db):
-        """A remote reply was sent: its offers whose exact terms the sent text carries become confirmable."""
+        """A remote reply settled: offers whose exact terms it carried become confirmable.
+
+        Returns the fingerprints of open offers it did not carry (cut off, or a reply that was not
+        sent), which ``offer_by_notice`` then sends as the confirmation notice instead.
+        """
         offers = db.execute("SELECT id,detail FROM tool_events WHERE job_id=? AND tool=? AND status=?",
                             (work_id, REPLY_OFFER_EVENT, OFFER_PUBLISHED)).fetchall()
+        missing = []
         for offer in offers:
-            shown = self.reply_text(json.loads(offer['detail']), db=db)
-            if shown is not None and shown in (sent_text or ''):
+            detail = json.loads(offer['detail'])
+            shown = self.reply_text(detail, db=db)
+            if shown is None:
+                continue
+            if sent_text and shown in sent_text:
                 db.execute("UPDATE tool_events SET status=?,created=? WHERE id=?",
                            (OFFER_DELIVERED, delivered_at, offer['id']))
+            else:
+                db.execute("UPDATE tool_events SET status=? WHERE id=?", (OFFER_BY_NOTICE, offer['id']))
+                missing.append(detail['fingerprint'])
+        return missing
+
+    def offer_by_notice(self, job, fingerprints):
+        """The confirmation notice for offers a reply could not carry whole, so each stays confirmable."""
+        for fingerprint in fingerprints:
+            line_id, version, _digest = fingerprint.split(':')
+            self.service.queue_notification(job, f'{el.NOTICE_TERMS}{line_id}:{version}', fingerprint=fingerprint)
 
     def reply_offers(self, work_id, db, *, state=OFFER_DELIVERED):
         """Terms still open that ``work_id``'s reply showed when it was sent: ``[(fingerprint, shown text)]``."""
