@@ -322,9 +322,9 @@ class TermsService:
                                          'fingerprint': detail[RULE_OFFER], 'job_id': work_id})
         return told
 
-    def judged(self, job, brief, change):
+    def judged(self, job, brief, change, *, words=None):
         service = self.service
-        words = service.owner_request_words(job)
+        words = service.owner_request_words(job) if words is None else words
         if not words:
             return False
         verdict = service.decision_judge.explicit_line_change_request(
@@ -354,7 +354,10 @@ class TermsService:
             terms = self.terms.version(brief['line_id'], version, db)
         if terms is None:
             raise el.LineRefusal('terms_not_found')
-        if not self.offer_precedes_message(job, terms) or not self.judged(job, brief, self.change_text(brief, terms)):
+        # #1951: only what the owner wrote after seeing the offer can answer it, also when it joined a running Work.
+        words = '\n'.join(text for source, text in self.service.owner_request_messages(job)
+                          if self.offer_precedes_message(source, terms))
+        if not words or not self.judged(job, brief, self.change_text(brief, terms), words=words):
             raise el.LineRefusal('terms_owner_only')
         confirmed, changed = self.confirm(brief['line_id'], version, terms['digest'], by=lt.BY_WORDS, job=job)
         return {'line_id': brief['line_id'], 'terms': lt.public_terms(confirmed), 'terms_state': self.status(brief['line_id'])['state'],

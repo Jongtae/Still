@@ -1107,18 +1107,34 @@ class AgentService:
             rows=db.execute('SELECT s.source_job_id,s.content FROM work_steers s JOIN jobs j ON j.id=s.job_id '
                             'WHERE s.delivered_at IS NOT NULL AND (j.request_key=? OR substr(j.request_key,1,?)=?) '
                             'ORDER BY s.created',(slot,len(lead),lead)).fetchall()
+        return [(source['id'],text) for source,text in self._owner_typed_steers(rows)]
+
+    def owner_request_words(self, job):
+        """#968: the owner's own words that ask for what ``job`` does, oldest first (``owner_request_messages``)."""
+        return '\n'.join(text for _source,text in self.owner_request_messages(job))
+
+    def owner_request_messages(self, job):
+        """``[(source Work, text)]``: the typed message that started ``job`` and the owner's messages it received since.
+
+        #1951: a message the owner typed while the Work ran is as much their request as the one that opened it,
+        so every judgment of what the owner asked for reads it, once it reached the worker (``delivered_at``).
+        """
+        if not self.owner_typed_work(job):
+            return [(self.store.job(source),text) for source,text in self.owner_steer_words(job)]
+        with self.store.db() as db:
+            rows=db.execute('SELECT source_job_id,content FROM work_steers WHERE job_id=? AND delivered_at IS NOT NULL '
+                            'ORDER BY created',(job['id'],)).fetchall()
+        return [(job,job['message']),*self._owner_typed_steers(rows)]
+
+    def _owner_typed_steers(self, rows):
+        """The steers among ``rows`` that are the owner's own typed words and are not forgotten."""
         words=[]
         for row in rows:
             source=self.store.job(row['source_job_id'])
             if (owner_words_work(source) and not self.store.work_request_forgotten(source['id'])
                     and isinstance(row['content'],str) and row['content'].strip()):
-                words.append((source['id'],self._redact_known_secrets(row['content'])))
+                words.append((source,self._redact_known_secrets(row['content'])))
         return words
-
-    def owner_request_words(self, job):
-        """#968: the owner's own words that ask for what ``job`` does: its typed message, or the steers it received."""
-        if self.owner_typed_work(job):return job['message']
-        return '\n'.join(text for _source,text in self.owner_steer_words(job))
 
     def work_reply_delivery(self, job):
         """#898: use the preparation's existing delivery routing facts for judgment.
@@ -1235,7 +1251,7 @@ class AgentService:
         if not self.owner_typed_work(job):
             return None
         def asked(summary):
-            judged=self.decision_judge.explicit_settings_request(job['message'],summary,self.preparation_conversation(job),
+            judged=self.decision_judge.explicit_settings_request(self.owner_request_words(job),summary,self.preparation_conversation(job),
                                                                  work_id=job['id'])
             return getattr(judged,'outcome',None)==JUDGMENT_YES
         return asked
