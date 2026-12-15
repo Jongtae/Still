@@ -193,12 +193,15 @@ class TermsService:
             response = response[:room].rstrip() + ' …'
         return '\n\n'.join((response, terms)) if response else terms
 
-    def mark_delivered(self, work_id, sent_text, delivered_at, db):
+    def mark_delivered(self, job, sent_text, delivered_at, db):
         """A remote reply settled: offers whose exact terms it carried become confirmable.
 
-        Returns the fingerprints of open offers it did not carry (cut off, or a reply that was not
-        sent), which ``offer_by_notice`` then sends as the confirmation notice instead.
+        An open offer it did not carry (cut off, a reply that was not sent, or a Work that ended
+        before publishing it) gets its confirmation notice instead, queued in the same transaction
+        as the delivery, so a restart can never leave it with neither.
         """
+        work_id = job['id']
+        generation = str(job.get('channel') or '').removeprefix('telegram:')
         # A queued offer was never published: its Work ended without a reply that could carry it.
         offers = db.execute("SELECT id,status,detail FROM tool_events WHERE job_id=? AND tool=? AND status IN ('queued',?)",
                             (work_id, REPLY_OFFER_EVENT, OFFER_PUBLISHED)).fetchall()
@@ -212,15 +215,13 @@ class TermsService:
                 db.execute("UPDATE tool_events SET status=?,created=? WHERE id=?",
                            (OFFER_DELIVERED, delivered_at, offer['id']))
             else:
+                line_id, version, _digest = detail['fingerprint'].split(':')
+                self.service.store.telegram.queue_notification(
+                    work_id, job['chat_id'], generation, f'{el.NOTICE_TERMS}{line_id}:{version}',
+                    detail['fingerprint'], surface='telegram', db=db)
                 db.execute("UPDATE tool_events SET status=? WHERE id=?", (OFFER_BY_NOTICE, offer['id']))
                 missing.append(detail['fingerprint'])
         return missing
-
-    def offer_by_notice(self, job, fingerprints):
-        """The confirmation notice for offers a reply could not carry whole, so each stays confirmable."""
-        for fingerprint in fingerprints:
-            line_id, version, _digest = fingerprint.split(':')
-            self.service.queue_notification(job, f'{el.NOTICE_TERMS}{line_id}:{version}', fingerprint=fingerprint)
 
     def reply_offers(self, work_id, db, *, state=OFFER_DELIVERED):
         """Terms still open that ``work_id``'s reply showed when it was sent: ``[(fingerprint, shown text)]``."""

@@ -1665,7 +1665,6 @@ class TelegramSurface(ConversationSurface):
             except ProviderError as exc:
                 status='unknown'
                 LOG.warning('telegram delivery unknown work=%s kind=%s status=%s',job['id'],type(exc).__name__,exc.status)
-            unoffered=[]
             try:
                 with service.store.db() as db:
                     db.execute('UPDATE jobs SET delivery=? WHERE id=?',(status,job['id']))
@@ -1673,8 +1672,8 @@ class TelegramSurface(ConversationSurface):
                     if isinstance(message_id,int):
                         service.telegram_turns.record_reply(job['id'],job['chat_id'],message_id,db=db)
                     # #1913: terms this reply offered are confirmable from now, and only if it carried them whole.
-                    unoffered=service.preparations_service.terms_service.mark_delivered(
-                        job['id'],text if status=='sent' else None,time.time(),db)
+                    service.preparations_service.terms_service.mark_delivered(
+                        job,text if status=='sent' else None,time.time(),db)
             except Exception as exc:
                 # Telegram may already have accepted the reply. Never replay it
                 # if local persistence failed; a process death is covered by recovery.
@@ -1687,11 +1686,6 @@ class TelegramSurface(ConversationSurface):
                     LOG.warning('telegram uncertain receipt not saved work=%s kind=%s',job['id'],type(fallback_exc).__name__)
                 # Continue through outcome presentation and presence cleanup;
                 # a remaining sending row is made unknown by restart recovery.
-            # Terms the reply could not carry whole are offered by their confirmation notice instead.
-            try:
-                if unoffered:service.preparations_service.terms_service.offer_by_notice(job,unoffered)
-            except Exception as exc:
-                LOG.warning('terms notice fallback failed work=%s kind=%s',job['id'],type(exc).__name__)
             # #818/#836: after a reply confirmed sent (never 'unknown'), the Work's
             # one ask about its pending memory proposals.
             try:

@@ -176,7 +176,7 @@ class ConfirmationTests(_TermsCase):
         work = self.drafted_in(line, 1)
         terms_service = self.service.preparations_service.terms_service
         with self.store.db() as db:
-            terms_service.mark_delivered(work, '조건 설명만 있고 조건 문구는 잘린 답', time.time(), db)
+            terms_service.mark_delivered(self.store.job(work), '조건 설명만 있고 조건 문구는 잘린 답', time.time(), db)
             self.assertEqual(terms_service.reply_offers(work, db), [])
         self.now = time.time() + 1
         self.use_judge(True)
@@ -274,6 +274,24 @@ class ConfirmationTests(_TermsCase):
         self.deliver_all()
         notice = self.store.notification_of(work, f'{el.NOTICE_TERMS}{line}:1')
         self.assertEqual(notice['state'], 'sent')
+
+    def test_the_fallback_notice_commits_with_the_delivery_or_not_at_all(self):
+        brief, _work = self.open_line()
+        line = brief['line_id']
+        self.draft(line)
+        work = self.drafted_in(line, 1)
+        terms_service = self.service.preparations_service.terms_service
+        kind = f'{el.NOTICE_TERMS}{line}:1'
+        with self.assertRaises(RuntimeError), self.store.db() as db:
+            terms_service.mark_delivered(self.store.job(work), None, time.time(), db)
+            self.assertIsNotNone(db.execute('SELECT 1 FROM telegram_notifications WHERE job_id=? AND kind=?',
+                                            (work, kind)).fetchone())
+            raise RuntimeError('process stopped before commit')
+        # Neither change survived: the offer is still open, so the next settlement offers it again.
+        self.assertIsNone(self.store.notification_of(work, kind))
+        with self.store.db() as db:
+            terms_service.mark_delivered(self.store.job(work), None, time.time(), db)
+        self.assertEqual(self.store.notification_of(work, kind)['state'], 'queued')
 
     def test_a_reaction_on_another_reply_confirms_nothing(self):
         brief, _work = self.open_line()
