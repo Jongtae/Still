@@ -3,6 +3,7 @@ import collections
 from contextlib import closing
 from datetime import datetime
 import json
+from math import gcd
 import re
 from urllib.parse import urlsplit
 
@@ -150,16 +151,63 @@ class Record:
             future = next(iter(future_codes)) if len(future_codes) == 1 else None
             for pos, item in extracted:
                 self.ingest(at, excerpt, pos, item, names, future, cutoff=cutoff)
-        for path, markets in bars:
+        for path, markets, days in bars:
             for symbol, rows in json.loads(path.read_text()).get('stock', {}).items():
                 if not rows:
                     continue
                 for market in markets:
                     series = self.series[('stock', symbol, market)]
                     for row in rows:
-                        series[row['stck_bsop_date'] + row['stck_cntg_hour']] = dict(row)
+                        if date := (days.get(row['stck_bsop_date']) if days else row['stck_bsop_date']):
+                            series[date + row['stck_cntg_hour']] = dict(row, stck_bsop_date=date)
+        self.derive_daily()
         self.series = {key: sorted(values.items()) for key, values in self.series.items()}
         self.snapshots = {key: sorted(values.items()) for key, values in self.snapshots.items()}
+
+    def derive_daily(self):
+        """Daily bars for days the minute bars cover and the record holds no daily row for."""
+        for (kind, symbol, market), rows in list(self.series.items()):
+            if kind != 'stock':
+                continue
+            days = collections.defaultdict(list)
+            for stamp, row in sorted(rows.items()):
+                days[stamp[:8]].append(row)
+            for date, part in days.items():
+                highs, lows = ([int(r.get(key) or r['stck_prpr']) for r in part] for key in ('stck_hgpr', 'stck_lwpr'))
+                self.series['daily', symbol, market].setdefault(date + '153000', {
+                    'stck_bsop_date': date, 'stck_oprc': part[0].get('stck_oprc') or part[0]['stck_prpr'],
+                    'stck_hgpr': str(max(highs)), 'stck_lwpr': str(min(lows)), 'stck_clpr': part[-1]['stck_prpr'],
+                    'acml_vol': str(sum(int(r.get('cntg_vol') or 0) for r in part))})
+
+    def day_quote(self, symbol, market, now):
+        """The current-price fields the day's minute bars support, or {}."""
+        cutoff = now.strftime('%Y%m%d%H%M%S')
+        rows = self.bars('stock', symbol, market, cutoff)
+        if not rows:
+            return {}
+        price = int(rows[0]['stck_prpr'])
+        quote = {'stck_oprc': rows[-1].get('stck_oprc') or rows[-1]['stck_prpr'],
+                 'stck_hgpr': str(max(int(r.get('stck_hgpr') or r['stck_prpr']) for r in rows)),
+                 'stck_lwpr': str(min(int(r.get('stck_lwpr') or r['stck_prpr']) for r in rows)),
+                 'acml_vol': str(sum(int(r.get('cntg_vol') or 0) for r in rows))}
+        prior = [r for r in self.bars('daily', symbol, market, cutoff, include_prior=True)
+                 if r['stck_bsop_date'] < cutoff[:8]]
+        if prior:
+            base = int(prior[0]['stck_clpr'])
+            quote.update(stck_sdpr=str(base), prdy_vrss=str(price - base), prdy_ctrt=f'{100 * (price - base) / base:.2f}')
+        return quote
+
+    def day_book(self, symbol, market, now):
+        """A one-tick book around the last minute bar's price; the size is nominal."""
+        rows = self.bars('stock', symbol, market, now.strftime('%Y%m%d%H%M%S'))
+        if not rows:
+            return {}
+        price, tick = int(rows[0]['stck_prpr']), gcd(*(int(r['stck_prpr']) for r in rows)) if len(rows) > 5 else 5
+        book = {'aspr_acpt_hour': now.strftime('%H%M%S')}
+        for level in range(1, 6):
+            book.update({f'askp{level}': str(price + tick * (level - 1)), f'bidp{level}': str(price - tick * level),
+                         f'askp_rsqn{level}': '10000', f'bidp_rsqn{level}': '10000'})
+        return book
 
     def ingest(self, at, excerpt, pos, item, names, future, *, cutoff):
         for parents, raw in walk(item):

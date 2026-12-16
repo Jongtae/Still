@@ -1,4 +1,5 @@
 """KIS wire format and recorded market responses for the live twin."""
+from datetime import datetime, timedelta
 from decimal import Decimal, InvalidOperation
 import hashlib
 import json
@@ -115,6 +116,17 @@ class Ledger:
             return self.chart(endpoint, params, symbol, market, now)
         if endpoint == 'inquire-balance':
             return self.balance(now)
+        if endpoint == 'inquire-balance-rlz-pl':
+            result = self.balance(now)
+            result['output2'][0]['rlzt_pfls'] = self.state['pnl']
+            return result
+        if endpoint == 'chk-holiday':
+            # Sessions here run on weekdays; the twin records no market holidays.
+            first = datetime.strptime(params.get('BASS_DT') or now.strftime('%Y%m%d'), '%Y%m%d')
+            days = [first + timedelta(days=offset) for offset in range(7)]
+            return page(output=[{'bass_dt': day.strftime('%Y%m%d'), 'wday_dvsn_cd': f'{(day.weekday() + 1) % 7 + 1:02d}',
+                                 **dict.fromkeys(('bzdy_yn', 'tr_day_yn', 'opnd_yn', 'sttl_day_yn'),
+                                                 'Y' if day.weekday() < 5 else 'N')} for day in days])
         if endpoint in ('inquire-daily-ccld', 'inquire-psbl-rvsecncl'):
             return self.orders(params, now, endpoint == 'inquire-psbl-rvsecncl')
         if endpoint == 'inquire-psbl-order':
@@ -127,7 +139,8 @@ class Ledger:
                                         'nrcvb_buy_qty': qty, 'max_buy_qty': qty,
                                         'psbl_qty_calc_unpr': money(unit), 'ord_psbl_sbst': '0'})
         if endpoint == 'inquire-price':
-            data = dict(self.record.snapshot('quote', symbol, market, now.timestamp()) or {})
+            data = {**self.record.day_quote(symbol, market, now),
+                    **(self.record.snapshot('quote', symbol, market, now.timestamp()) or {})}
             if not price:
                 price = self.record.price(symbol, market, now, side='01')
             if price:
@@ -135,6 +148,9 @@ class Ledger:
             return success(output=data)
         if endpoint == 'inquire-asking-price-exp-ccn':
             quote = self.record.snapshot('asking', symbol, market, now.timestamp()) or {}
+            venue = 'NXT' if market == 'NX' else 'KRX'
+            if not quote and session_open(SESSIONS[venue], now):
+                quote = self.record.day_book(symbol, market, now)
             return success(output1=quote, output2={'stck_prpr': price, 'stck_shrn_iscd': symbol} if price else {})
         if endpoint == 'inquire-index-price':
             return success(output=self.record.snapshot('index_quote', symbol, 'J', now.timestamp()) or {})
@@ -371,7 +387,7 @@ class Ledger:
 
 
 def load_record(path, day, manifest, data, *, cutoff):
-    bars = [(data / item['file'], item['markets']) for item in manifest.get('bars', [])]
+    bars = [(data / item['file'], item['markets'], item.get('days')) for item in manifest.get('bars', [])]
     return Record(path, day, bars=bars, suffix=SUFFIX, cutoff=cutoff)
 
 
