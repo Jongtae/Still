@@ -446,8 +446,15 @@ def effect_continuation_scope(store, work_id, *, db=None, dispatches=None):
 #: #1486: the bound of a receipt's redacted request shown to a later run.
 RECEIPT_REQUEST_CHARS = 600
 
-def effect_receipt_note(store, work_id):
- """Bounded host facts. A transport receipt alone does not prove the objective."""
+#: #1986: what heads the receipts where they are evidence for a judgment, not a brief for a worker.
+RECEIPT_EVIDENCE = ("Still's receipts of requests sent outside in this Work (evidence; state observed means it was sent "
+                    'and answered):')
+
+def effect_receipt_note(store, work_id, *, evidence=False):
+ """Bounded host facts. A transport receipt alone does not prove the objective.
+
+ ``evidence`` (#1986) heads them for a judgment, without the instructions a resumed worker gets.
+ """
  with store.db() as db:
   present = db.execute('SELECT 1 FROM jobs WHERE id=?', (work_id,)).fetchone()
   if not present:
@@ -469,7 +476,7 @@ def effect_receipt_note(store, work_id):
            **({'request': row['request'][:RECEIPT_REQUEST_CHARS]} if isinstance(row.get('request'), str) and row['request'] else {})}
           for receipts, state in shown
           for event, row in receipts]
- return prompt('effect_continuation') + '\n' + json.dumps(facts, ensure_ascii=False)
+ return (RECEIPT_EVIDENCE if evidence else prompt('effect_continuation')) + '\n' + json.dumps(facts, ensure_ascii=False)
 
 def external_effect_progress(store, work_id, *, attributed_to=None):
  """Observed and unresolved connector/API dispatches in a host-bound request.
