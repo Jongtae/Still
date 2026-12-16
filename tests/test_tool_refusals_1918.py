@@ -25,6 +25,8 @@ def test_synthetic_refusal_shapes_complete_on_the_first_call(case):
     bridge = AgentOSMcpTools(caps)
     counts = Counter()
     bridge.call('search_conversation', {'query': 'fixture', 'extra_hint': 'synthetic'})
+    # #2014: more exchanges than one page holds is answered with one page.
+    assert len(bridge.call('search_conversation', {'query': 'fixture', 'limit': 50})['exchanges']) <= 10
     counts['invalid_arguments'] += 1
 
     draft = {'target': 'Observe a fixture', 'largest_loss': 'One missing reading', 'horizon': '2027-12-31',
