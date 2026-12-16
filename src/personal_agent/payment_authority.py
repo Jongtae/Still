@@ -12,6 +12,7 @@ import time
 from contextlib import nullcontext
 from decimal import Decimal
 
+from .information_use import ORDER_AUTHORITY_LINE
 from .messages import WEB_LANGUAGES
 from .refusal_resolutions import mark_refusal
 from .quickstart_service import (LOG, ToolError, msg, not_run, owner_language, payment_autonomy_notice, prep)
@@ -103,6 +104,37 @@ class PaymentAuthority:
         if names or settings_view:
             data['capabilities'] = sorted({owner_roots.capability_name(name) for name in names})
         return data
+
+    def context_line(self):
+        """#2026: the order authority that stands now, as the gate reads it, for the current context; None for none.
+
+        Facts only (the switch, each standing delegation's scope, end and caps, a cap that refuses now): it grants
+        nothing, and every order is still checked when it is made.
+        """
+        from . import entrusted_lines as el, owner_roots
+        service=self.service
+        with service.store.db() as db:
+            on=service.payment_autonomy_settings(db=db)['enabled']
+            roots=owner_roots.standing(db,service.preparations.clock())
+            if not on and not roots:return None
+            held={root['id'] for root,_code,_text in self.cap_hold(db)[0]} if roots else set()
+            rows=[]
+            for root in roots:
+                brief=service.lines.readable(root['line_id'],db) if root.get('line_id') else None
+                through=', '.join(root.get('capabilities') or ()) or 'any connected account'
+                parts=[f"entrusted line {el.line_name(brief)!r}" if brief else 'any work',
+                       'actions '+', '.join(root['effects'] or owner_roots.EFFECT_KINDS),
+                       'through '+through]
+                if root.get('amount_limit') is not None:parts.append(f"at most {root['amount_limit']:g} each")
+                caps=', '.join(f'{name} {root[name]:g}' for name in owner_roots.LOSS_CAPS if root.get(name) is not None)
+                if caps:parts.append('loss caps '+caps)
+                parts.append('until '+(time.strftime('%Y-%m-%d %H:%M',time.localtime(root['ends_at'])) if root.get('ends_at')
+                                       else 'the owner ends it'))
+                if root['id'] in held:parts.append('a loss cap is reached, so new orders are refused now')
+                rows.append('; '.join(parts))
+        return service._redact_known_secrets(
+            ORDER_AUTHORITY_LINE+f"payment autonomy {'on' if on else 'off (each order or payment needs the owner to approve it)'}"
+            +''.join(f' | standing delegation: {row}' for row in rows)).replace('\n',' ')
 
     def _payment_root(self, job, binding, refusal, *, capability=None, amount=None, db=None, cap_exception=None):
         """#1704: the owner root one action is checked against, or None.

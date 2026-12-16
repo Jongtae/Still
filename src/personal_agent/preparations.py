@@ -3753,18 +3753,6 @@ class Preparations:
         with self.store.db() as db:
             return db.execute(f'SELECT COUNT(*) FROM preparations WHERE state NOT IN ({marks})', ACTIVE_STATES).fetchone()[0]
 
-    def asked_line_work(self, work_id, line_id):
-        """Whether Work ``work_id`` scheduled, or restarted (#2012), work of ``line_id`` that the owner asked for (#1951)."""
-        with self.store.db() as db:
-            return db.execute(
-                'SELECT 1 FROM preparations WHERE created_from=? AND line_id=? AND accepted_by=? '
-                "UNION ALL SELECT 1 FROM tool_events e JOIN preparations p ON p.id=json_extract(e.detail,'$.evidence.after') "
-                "WHERE e.job_id=? AND e.tool='settings_change' AND e.status='succeeded' AND p.line_id=? "
-                "AND json_extract(e.detail,'$.evidence.category')='preparations' "
-                "AND json_extract(e.detail,'$.evidence.setting') IN ('restore','resume') "
-                "AND json_extract(e.detail,'$.evidence.applied')=1 LIMIT 1",
-                (work_id, line_id, ACCEPTED_OWNER_REQUEST, work_id, line_id)).fetchone() is not None
-
     def declined_goals(self, now, limit=DECLINED_GOALS_LIMIT):
         """Goals of proposals the owner declined or let lapse in the last ``DECLINED_SECONDS`` (#582).
 

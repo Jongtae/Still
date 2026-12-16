@@ -819,7 +819,10 @@ class DeclinedOfferTests(_Case):
                 _work, result = self.offer(text='오늘도 아침 요약해줘')
                 self.assertEqual(result.get('code'), 'declined_before', result)
                 self.assertEqual([r['state'] for r in self.rows()].count('scheduled'), 0, 'not set up again')
-                self.assertEqual(self.declined_asked(), [], 'the same goal text needs no judgment')
+                # #2026: the owner's newer message is read; a judgment that cannot answer keeps the same goal closed.
+                [asked] = self.declined_asked()
+                self.assertEqual(asked.facts['owner_message'], '오늘도 아침 요약해줘')
+                self.judge.asked.clear()
                 with self.store.db() as db:
                     db.execute('DELETE FROM preparations')
 
@@ -857,6 +860,31 @@ class DeclinedOfferTests(_Case):
         self.service.use_decision_engine(self.judge)
         _work, result = self.offer(text='평일 아침마다 요약 준비해줘')
         self.assertEqual((result.get('state'), result.get('accepted_by')), ('scheduled', prep.ACCEPTED_OWNER_REQUEST), result)
+
+    def test_work_the_owners_newer_message_directs_is_not_the_declined_proposal(self):
+        """#2026 (live 2026-12-17): the owner cancelled every schedule, then commanded the work again the next day.
+
+        The schedule was judged not asked for in so many words, then refused as a declined proposal; the judgment
+        of the decline had never been given the owner's newer message."""
+        newer = '오늘 아침부터 다시 요약 일을 자동으로 진행해줘'
+
+        def judge(context, proposition):
+            if context.purpose == 'goal-reached':
+                return BinaryDecision(OUTCOME_DECIDED, True, fixture_confidence())
+            if context.purpose == 'explicit-preparation-request':
+                return BinaryDecision(OUTCOME_DECIDED, False, fixture_confidence())
+            if context.purpose == 'declined-preparation-goal':
+                return BinaryDecision(OUTCOME_DECIDED, newer not in context.facts.get('owner_message', ''), fixture_confidence())
+            return None
+        self.judge = FixtureDecisionEngine(judge=judge)
+        self.service.use_decision_engine(self.judge)
+        self.offer()
+        [row] = self.rows()
+        self.service.cancel_preparation(row['id'])
+        _work, result = self.offer(text='오늘 날씨 알려줘')
+        self.assertEqual(result.get('code'), 'declined_before', result)
+        _work, result = self.offer(text=newer)
+        self.assertEqual((result.get('state'), result.get('accepted_by')), ('scheduled', prep.ACCEPTED_OWNER_WORK), result)
 
     def test_the_owners_own_request_is_never_blocked_by_an_earlier_decline(self):
         self.judge = engine(preparation=False)
