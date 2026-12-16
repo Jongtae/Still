@@ -1589,6 +1589,13 @@ class AgentService:
         slots=context_line(self.store,self.connection_slots(job) if job else None)
         if slots:
             text=f'{text}\n{slots}' if text else slots
+        # #2026: the order authority that stands now, so neither the plan nor a worker guesses about it.
+        try:authority=self.payment_authority.context_line() if job else None
+        except Exception:
+            LOG.warning('order authority line unavailable job=%s',job.get('id'))
+            authority=None
+        if authority:
+            text=f'{text}\n{authority}' if text else authority
         # #937: the continuing responsibilities the owner entrusted, so every route reads them as its own work.
         held=self.preparations_service.lines_index(job) if job else ''
         if held:
@@ -1658,15 +1665,16 @@ class AgentService:
         """
         return self.preparations_service.repeats_refused_watch(job_id, goal)
 
-    def declined_before(self, job_id, goal, now, judge=None):
+    def declined_before(self, job_id, goal, now, judge=None, **owner):
         """Did the owner recently decline a proposal of this same preparation (#582)?
 
         The same stored goal text is the exact identity; any other wording is the
         Judgment AI's ``declined_preparation_goal`` call, asked only when there are
         declined goals.  Unavailable lets the proposal through: it still waits for
         the owner's yes.  ``judge`` is the caller's ``ConversationJudgments`` (#583: the look-back's own).
+        ``owner`` is the owner's newer message and the exchange before it (#2026).
         """
-        return self.preparations_service.declined_before(job_id, goal, now, judge)
+        return self.preparations_service.declined_before(job_id, goal, now, judge, **owner)
 
     def prepared_text(self, job):
         """The bounded "Prepared for you" section for this Work, or None (#659).

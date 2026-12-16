@@ -1037,17 +1037,19 @@ class ConversationJudgments:
         return Judgment(JUDGMENT_UNAVAILABLE if verdict == 'unknown' else verdict,
                         source=decision.confidence.provider or decision.outcome)
 
-    def declined_preparation_goal(self, proposed_goal, declined_goals, work_id=None):
+    def declined_preparation_goal(self, proposed_goal, declined_goals, work_id=None, *, owner_message='', conversation=''):
         """Does ``proposed_goal`` offer again a preparation the owner declined (#582)?
 
         Asked only when the worker proposes a preparation the owner's message did not
         ask for and the owner has declined some recently, so no turn gains a call
-        otherwise.  Both texts are worker-written goals, redacted.
+        otherwise.  Both texts are worker-written goals, redacted.  #2026: ``owner_message`` is the owner's own
+        message of the Work that proposes it, sent after every decline, with the exchange before it.
         """
-        context = self._context('declined-preparation-goal', {
-            'proposed_goal': proposed_goal,
-            'declined_goals': '; '.join(declined_goals),
-        }, work_id=work_id)
+        facts = {'proposed_goal': proposed_goal, 'declined_goals': '; '.join(declined_goals)}
+        if owner_message:
+            facts.update(owner_message=owner_message, recent_conversation=conversation or 'none')
+        context = self._context('declined-preparation-goal', facts, work_id=work_id,
+                                **({'uncut': ('owner_message',)} if owner_message else {}))
         decision = self.engine.judge(context, DECLINED_PREPARATION_PROPOSITION)
         verdict = self.policy.binary(decision)
         return Judgment(JUDGMENT_UNAVAILABLE if verdict == 'unknown' else verdict,

@@ -203,19 +203,26 @@ class PreparationsService:
         judged=service.decision_judge.same_preparation_goal(goal,refused,work_id=job_id)
         return judged.outcome!=JUDGMENT_NO
 
-    def declined_before(self, job_id, goal, now, judge=None):
+    def declined_before(self, job_id, goal, now, judge=None, *, owner_message='', conversation=''):
         """Did the owner recently decline a proposal of this same preparation (#582)?
 
         The same stored goal text is the exact identity; any other wording is the
         Judgment AI's ``declined_preparation_goal`` call, asked only when there are
         declined goals.  Unavailable lets the proposal through: it still waits for
         the owner's yes.  ``judge`` is the caller's ``ConversationJudgments`` (#583: the look-back's own).
+
+        #2026: a decline holds against the AI's own initiative.  In a Work the owner's own words started, those
+        words are newer than every decline, so the same judgment reads them (``owner_message``): work they direct
+        is not the declined proposal again, even with the same goal text.  Unavailable keeps an exact match closed.
         """
         service=self.service
         declined=service.preparations.declined_goals(now)
         if not declined:return False
-        if goal in declined:return True
-        return (judge or service.decision_judge).declined_preparation_goal(goal,declined,work_id=job_id).outcome==JUDGMENT_YES
+        exact=goal in declined
+        if exact and not owner_message:return True
+        judged=(judge or service.decision_judge).declined_preparation_goal(
+            goal,declined,work_id=job_id,**({'owner_message':owner_message,'conversation':conversation} if owner_message else {}))
+        return judged.outcome==JUDGMENT_YES or (exact and judged.outcome!=JUDGMENT_NO)
 
     def prepared_text(self, job):
         """The bounded "Prepared for you" section for this Work, or None (#659).
@@ -451,8 +458,8 @@ class PreparationsService:
             # owner asked for keeps what the owner's payment autonomy allows (``self_set_run``).
             # #1757: every scheduling-authority question this call reads is registered first and answered
             # in one structured judgment when the first answer is read.
-            authority=SchedulingAuthority(service.decision_judge,service.owner_request_words(job),
-                                          service.preparation_conversation(job),service.preparations.owner_clock(now))
+            words,exchange=service.owner_request_words(job),service.preparation_conversation(job)
+            authority=SchedulingAuthority(service.decision_judge,words,exchange,service.preparations.owner_clock(now))
             if owner_work:authority.ask(authority.REQUEST,judged)
             # A steered Work asks no line or command question (both need ``not steered``), so reading its
             # request answer here asks only that one.
@@ -560,9 +567,11 @@ class PreparationsService:
             stopped=None
             try:
                 # #582: a goal the owner declined is not set up again unless they ask for it again.
-                # #1951: a piece of a line whose work the owner asked for in this Work is not a proposal of its own.
-                if (not asked and not (owner_work and line_id and service.preparations.asked_line_work(job['id'],line_id))
-                        and service.declined_before(job['id'],goal,now)):
+                # #2026: nor is a piece of work the owner entrusted (an active line) that the owner's own message set
+                # going: cancelling a schedule ends that schedule, not the line.  The judgments above say whose
+                # request the row is; one of them misread never keeps entrusted work from being scheduled.
+                if not asked and not (owner_work and line_id) and service.declined_before(
+                        job['id'],goal,now,**({'owner_message':words,'conversation':exchange} if owner_work else {})):
                     raise not_run(prep.PreparationRefusal('declined_before'))
                 with (service.store.db() if current or line_id or commanded else nullcontext()) as db:
                     if db is not None:

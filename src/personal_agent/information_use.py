@@ -225,6 +225,8 @@ def profile_keys(text, *, lesson_key=None):
 
 #: #942: the line ``current_context_text`` adds after the JSON, and how many sites it may name.
 BROWSER_SIGNINS_PREFIX = 'Browser sign-ins'
+#: #2026: the current-context line that states the order authority standing now (``PaymentAuthority.context_line``).
+ORDER_AUTHORITY_LINE = "Order authority in force now (Still's record): "
 
 
 def browser_signin_claims(text):

@@ -58,7 +58,7 @@ from .agent_runtime import (BUDGET_CODES, BUDGET_TEXTS, CURRENT_CONTEXT_FACT_CHA
                             budget_stop_code, owner_context_fact, second_judgment_allowed, split_entrusted, utf8_prefix)
 from .current_context import without_moving_clock
 from .api_requests import CONTEXT_LINE_PREFIXES as API_SLOTS_LINES
-from .information_use import BROWSER_SIGNINS_PREFIX
+from .information_use import BROWSER_SIGNINS_PREFIX, ORDER_AUTHORITY_LINE
 from .skills import CATALOGUE_BYTES, catalogue_ids
 from .decision import MAX_CONTEXT_CHARS, OUTCOME_DECIDED, OUTCOME_MALFORMED, DecisionContext, DecisionPolicy, StructuredSchema
 
@@ -186,7 +186,7 @@ LINKED_NOTE = ('Lines of recent_conversation marked "linked earlier Work" belong
 #: #501: the lines of the current-context section that say what the worker can reach now: the browser
 #: sign-ins, the API slots and the code-run secret sets (#983) with what each can and cannot do.  They come after the snapshot, so the
 #: snapshot's cut dropped them first; the plan reads them as their own ``connections`` fact.
-ROUTE_LINE_PREFIXES = (BROWSER_SIGNINS_PREFIX, *API_SLOTS_LINES)
+ROUTE_LINE_PREFIXES = (ORDER_AUTHORITY_LINE, BROWSER_SIGNINS_PREFIX, *API_SLOTS_LINES)
 #: #501: that fact's own bound (20 signed-in sites and several slots with their notes fit).
 CONNECTIONS_FACT_CHARS = 4000
 ATTEMPTS_CHARS = 1800
