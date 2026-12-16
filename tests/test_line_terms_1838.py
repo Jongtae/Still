@@ -36,7 +36,14 @@ def judge(confirm=True, structured=None):
         if context.purpose in ('goal-reached', 'explicit-preparation-request'):
             return BinaryDecision(OUTCOME_DECIDED, True, fixture_confidence())
         return None
-    engine = FixtureDecisionEngine(judge=answer, structured=structured)
+
+    def shaped(context, question, schema):
+        if context.purpose == 'offer-accepted':
+            seen.append(context.facts['open_offer'])
+            return StructuredDecision(OUTCOME_DECIDED, {'offer_about': 'the terms', 'message_about': 'the terms',
+                                                        'same_work': True, 'accepts': confirm}, fixture_confidence())
+        return structured(context, question, schema) if structured else None
+    engine = FixtureDecisionEngine(judge=answer, structured=shaped)
     engine.seen = seen
     return engine
 
@@ -386,12 +393,36 @@ class ConfirmationTests(_TermsCase):
         engine = self.use_judge(True)
         confirmed = self.line_call('그 조건 1판으로 확정할게', action='confirm_terms', line=line, terms_version='1')
         self.assertEqual(confirmed['terms_state'], lt.RUNNING)
-        self.assertIn('version 1', engine.seen[-1])
-        self.assertIn(TERMS['summary'], engine.seen[-1])
         self.assertEqual(self.status(line)['running']['confirmed_by'], lt.BY_WORDS)
-        # #1957: the judgment is given the offer itself, since later messages can push it out of the recent turns.
-        [context] = [item[1] for item in engine.asked if item[0] == 'judge' and item[1].purpose == 'explicit-line-change']
+        # #1959: the judgment is asked only about the offer the owner was shown, named with its version.
+        [context] = [item[1] for item in engine.asked if item[0] == 'structured' and item[1].purpose == 'offer-accepted']
+        self.assertEqual(context.facts['owner_message'], '그 조건 1판으로 확정할게')
+        self.assertIn('version 1', context.facts['offer_name'])
         self.assertIn(TERMS['target'], context.facts['open_offer'])
+        self.assertFalse([item for item in engine.asked if item[1].purpose == 'explicit-line-change'])
+
+    def test_a_yes_to_other_work_or_an_unsure_answer_confirms_nothing(self):
+        brief, _work = self.open_line()
+        line = brief['line_id']
+        self.draft(line)
+        self.offer(1)
+        self.now = time.time() + 1
+        answers = iter([({'same_work': False, 'accepts': True}, fixture_confidence()),
+                        ({'same_work': True, 'accepts': False}, fixture_confidence()),
+                        ({'same_work': True, 'accepts': True}, fixture_confidence(0.6))])
+
+        def shaped(context, _question, _schema):
+            if context.purpose != 'offer-accepted':
+                return None
+            flags, sure = next(answers)
+            return StructuredDecision(OUTCOME_DECIDED, {'offer_about': 'a', 'message_about': 'b', **flags}, sure)
+        engine = FixtureDecisionEngine(structured=shaped)
+        self.service.use_decision_engine(engine)
+        for _ in range(3):
+            refused = self.line_call('확정해줘', action='confirm_terms', line=line, terms_version='1')
+            self.assertIn(msg('lines.refused_terms_owner_only'), str(refused))
+        self.assertIsNone(self.status(line)['running'])
+        self.assertIsNone(next(answers, None))
 
     def test_a_local_reply_offer_allows_only_later_owner_words(self):
         brief, _ = self.open_line()

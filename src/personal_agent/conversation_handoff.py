@@ -716,6 +716,7 @@ WATCH_NOTIFY_PROPOSITION = prompt('watch_notify')
 #: #798: a rule change on an entrusted line that touches a money-marked connection is made only on the
 #: owner's own turn; the owner's AI cannot widen a limit, an end time or a stop condition on its own.
 LINE_CHANGE_PROPOSITION = prompt('line_change')
+OFFER_ACCEPTED_QUESTION = prompt('offer_accepted')
 #: #1435 (C17 case 3): after outside content, the change must come from the owner's direction, not from that content;
 #: the owner's AI may still choose the concrete values.
 LINE_DIRECTION_PROPOSITION = prompt('line_change_direction')
@@ -1668,30 +1669,47 @@ class ConversationJudgments:
                         source=decision.confidence.provider or decision.outcome)
 
 
-    def explicit_line_change_request(self, utterance, change, owner_rules, conversation='', work_id=None, directed=False,
-                                     open_offer=None):
+    def explicit_line_change_request(self, utterance, change, owner_rules, conversation='', work_id=None, directed=False):
         """Is ``utterance`` the owner's own request for exactly this rule ``change`` (#798)?
 
         Asked when a line goes live (#1274), and, with ``directed``, after the Work read outside content
         (#1435, C17 case 3): then the question is only whether the change follows the owner's direction
         rather than that content, and the owner's AI may choose the concrete values.
-        A yes lets the change through; no or unavailable refuses it.  ``open_offer`` (#1957) is the text of an
-        offer of exactly this change that Still recorded as sent before ``utterance`` and not answered yet.
+        A yes lets the change through; no or unavailable refuses it.
         """
-        facts = {'owner_message': utterance,
-                 'recent_conversation': conversation or 'none',
-                 'owner_rules': owner_rules or 'none',
-                 'proposed_change': change}
-        # #968: Still writes the whole change; none of it may be cut from the judgment.
-        uncut = ('owner_message', 'recent_conversation', 'proposed_change')
-        if open_offer:
-            facts['open_offer'], uncut = open_offer, (*uncut, 'open_offer')
-        context = self._context('line-change-direction' if directed else 'explicit-line-change', facts,
-                                uncut=uncut, work_id=work_id, host=True)
+        context = self._context('line-change-direction' if directed else 'explicit-line-change', {'owner_message': utterance,
+                                                         'recent_conversation': conversation or 'none',
+                                                         'owner_rules': owner_rules or 'none',
+                                                         'proposed_change': change},
+                                # #968: Still writes the whole change; none of it may be cut from the judgment.
+                                uncut=('owner_message', 'recent_conversation', 'proposed_change'), work_id=work_id,
+                                host=True)
         decision = self.engine.judge(context, LINE_DIRECTION_PROPOSITION if directed else LINE_CHANGE_PROPOSITION)
         verdict = self.policy.binary(decision)
         return Judgment(JUDGMENT_UNAVAILABLE if verdict == 'unknown' else verdict,
                         source=decision.confidence.provider or decision.outcome)
+
+    def offer_accepted(self, utterance, name, offer, work_id=None):
+        """Do the owner's words accept the pending ``offer`` they were shown (#1959)?
+
+        The caller holds which exact offer this is and that ``utterance`` was written after it was sent; only
+        the words are judged here.  The answer names what each is about first, so a go-ahead for other work
+        is not read as this one.  ``name`` is the offered work's name with the offer's version.
+        """
+        context = self._context('offer-accepted', {'owner_message': utterance, 'offer_name': name, 'open_offer': offer},
+                                uncut=('owner_message', 'open_offer'), work_id=work_id, host=True)
+        flags = {'same_work': {'type': 'boolean'}, 'accepts': {'type': 'boolean'}}
+        schema = {'type': 'object', 'additionalProperties': False,
+                  'properties': {'offer_about': {'type': 'string'}, 'message_about': {'type': 'string'}, **flags},
+                  'required': ['offer_about', 'message_about', *flags]}
+        decision = self.engine.structured(context, OFFER_ACCEPTED_QUESTION, schema,
+                                          lambda data: all(isinstance(data.get(flag), bool) for flag in flags))
+        data = self.policy.structured(decision)
+        source = decision.confidence.provider or decision.outcome
+        if data is None:
+            return Judgment(JUDGMENT_UNAVAILABLE, source=source)
+        accepted = data['same_work'] and data['accepts'] and self.policy.confident_binary(decision)
+        return Judgment(JUDGMENT_YES if accepted else JUDGMENT_NO, source=source)
 
     def watch_window_closed(self, goal, result, work_id=None, offer=None, window=None):
         """Can the observed result end this accepted window early (#797)?
