@@ -13739,10 +13739,10 @@
   "zh": "我会负责“{title}”直到 {end}。付款会遵循当前的自主付款设置。要停止今天的工作，请说“停止{title}”。"
  },
  "payment_autonomy.run_allowed": {
-  "ko": "결제: 사장님의 자율 결제 설정에 따라 이 일의 실행은 주문·결제를 바로 보낼 수 있어요.",
-  "en": "Payments: runs of this work may send orders and payments under the owner's payment autonomy.",
-  "ja": "決済: オーナーの自律決済設定により、この作業の実行は注文・決済をそのまま送れます。",
-  "zh": "付款：按照主人的自主付款设置，这项工作的运行可以直接发送订单和付款。"
+  "ko": "결제: 사장님의 자율 결제 설정에 따라 이 일의 실행은 주문·결제를 바로 보낼 수 있어요. 목표와 조건에 맞는 주문·결제는 먼저 묻거나 다른 승인을 기다리지 말고 보내세요.",
+  "en": "Payments: under the owner's payment autonomy setting, runs of this work may send orders and payments directly. A run sends what the goal and its conditions call for without asking first or waiting for another approval.",
+  "ja": "決済: オーナーの自律決済の設定により、この仕事の実行は注文・決済をそのまま送れます。目標と条件に合う注文・決済は、事前に尋ねたり別の承認を待ったりせずに送ってください。",
+  "zh": "付款：按照您的自主付款设置，这项工作的运行可以直接下单或付款。凡是目标和条件要求的下单或付款，请直接发送，不要先询问或等待其他批准。"
  },
  "payment_autonomy.run_approval": {
   "ko": "결제: 자율 결제가 꺼져 있어 주문·결제마다 사장님 승인이 필요해요. 예약 실행은 승인을 물을 수 없어요.",
