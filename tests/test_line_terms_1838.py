@@ -563,7 +563,7 @@ class ConfirmationTests(_TermsCase):
             accepted_by=prep.ACCEPTED_OWNER_REQUEST, line_id=line)
         run = self.store.job(self.store.enqueue(row['goal_text'], prep.request_key(row['id'], row['due_at'])))
         told = lambda: self.service.preparations_service.work_schedule_fact(run)
-        waiting = msg('lines.terms_pending', version=1)
+        waiting = msg('lines.terms_pending', version=1, defaults=TERMS['defaults'])
         self.assertNotIn(waiting, told())
         self.draft(line)
         self.assertIn(waiting, told())
@@ -726,3 +726,23 @@ class ThePeriodKeepsTheLineOpenTests(_TermsCase):
             self.assertTrue(self.service.preparations.line_goes_on(db, line))
             self.now += 800 * 86400
             self.assertFalse(self.service.preparations.line_goes_on(db, line))
+
+
+class AWaitingDraftHoldsNothingTests(_TermsCase):
+    def test_a_run_reads_the_confirmed_terms_and_that_the_newer_draft_holds_nothing_1994(self):
+        """#1994: the confirmed version stays in force beside a newer draft, in what a run of the line reads."""
+        brief, _work = self.open_line()
+        line = brief['line_id']
+        self.draft(line)
+        self.accept(1)
+        self.draft(line, words='손실 한도를 더 줄인 안도 보여 줘', terms_version='1', largest_loss='원금의 5%',
+                   defaults='장 초반에는 전일 고가 돌파로 판단')
+        status = self.status(line)
+        self.assertEqual((status['running']['version'], status['pending']['version']), (1, 2))
+        [row] = self.work_rows(line)
+        run = self.store.job(self.store.enqueue(row['goal_text'], prep.request_key(row['id'], row['due_at'])))
+        told = self.service.preparations_service.line_run_input(run, row)
+        self.assertIn(TERMS['largest_loss'], told)
+        # The method the AI filled in is told to the run; a loss limit only the draft changes is not.
+        self.assertIn(msg('lines.terms_pending', version=2, defaults='장 초반에는 전일 고가 돌파로 판단'), told)
+        self.assertNotIn('원금의 5%', told)
