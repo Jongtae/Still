@@ -123,14 +123,19 @@ class ClosingLine(mode.Mode, mode._Case):
         # Refused before any hand-off: no effect, so not counted.
         self.event('browser_click', 'failed', {**call, 'call_id': 'refused', 'ran': False})
         line = self.service.payment_autonomy_closing(self.job['id'])
-        self.assertEqual(line, msg('payment_autonomy.closing', allowed=4, observed=1, failed=1, unknown=2)
-                         + ' ' + msg('payment_autonomy.closing_stopped', stopped=1))
+        self.assertEqual(line, ' '.join((msg('payment_autonomy.closing', allowed=4), msg('payment_autonomy.closing_failed', failed=1),
+                                         msg('payment_autonomy.closing_unknown', unknown=2), msg('payment_autonomy.closing_stopped', stopped=1))))
         self.assertEqual(self.service._with_payment_autonomy_closing(self.job['id'], 'answer'), 'answer\n\n' + line)
 
     def test_no_effect_recorded_is_said_as_none_not_as_success(self):
         self.allow(1)
         self.assertEqual(self.service.payment_autonomy_closing(self.job['id']),
-                         msg('payment_autonomy.closing', allowed=1, observed=0, failed=0, unknown=0))
+                         msg('payment_autonomy.closing', allowed=1) + ' ' + msg('payment_autonomy.closing_unseen'))
+
+    def test_an_observed_result_adds_no_counts_1971(self):
+        self.allow(1)
+        self.event('browser_click', 'succeeded', {'host_action': 'browser_click', 'scope': 'browser', 'call_id': 'ok'})
+        self.assertEqual(self.service.payment_autonomy_closing(self.job['id']), msg('payment_autonomy.closing', allowed=1))
 
 
 if __name__ == '__main__':

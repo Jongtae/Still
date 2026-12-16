@@ -11945,10 +11945,28 @@
   "zh": "自主付款模式已在这项工作中无需确认地允许了 {count} 个请求。是否实际完成会在这项工作的回复中说明。最新的请求：\n\n{label}"
  },
  "payment_autonomy.closing": {
-  "ko": "자율 결제 모드로 이 작업에서 요청 {allowed}건을 허용했어요. Still 기록으로는 변경 확인 {observed}건, 실패 {failed}건, 결과 모름 {unknown}건이에요.",
-  "en": "Payment autonomy allowed {allowed} requests in this Work. Still's records show {observed} changes observed, {failed} failed and {unknown} with an unknown result.",
-  "ja": "自律決済モードで、この作業のリクエスト{allowed}件を許可しました。Stillの記録では、変更の確認{observed}件、失敗{failed}件、結果不明{unknown}件です。",
-  "zh": "自主付款模式在这项工作中允许了 {allowed} 个请求。Still 的记录显示：已确认变更 {observed} 个，失败 {failed} 个，结果未知 {unknown} 个。"
+  "ko": "자율 결제 설정에 따라 주문·결제 요청 {allowed}건은 먼저 여쭙지 않고 진행했어요.",
+  "en": "Under your payment autonomy setting, {allowed} order or payment requests went ahead without asking you first.",
+  "ja": "自律決済の設定に従い、注文・決済のリクエスト{allowed}件は事前に確認せずに進めました。",
+  "zh": "按照您的自主付款设置，{allowed} 个下单或付款请求未事先询问便已执行。"
+ },
+ "payment_autonomy.closing_failed": {
+  "ko": "이 작업에서 보낸 요청 중 {failed}건은 실패했어요.",
+  "en": "{failed} of the requests in this work failed.",
+  "ja": "この作業で送ったリクエストのうち{failed}件は失敗しました。",
+  "zh": "这项工作中有 {failed} 个请求失败。"
+ },
+ "payment_autonomy.closing_unknown": {
+  "ko": "{unknown}건은 결과를 확인하지 못했어요.",
+  "en": "The result of {unknown} could not be confirmed.",
+  "ja": "{unknown}件は結果を確認できませんでした。",
+  "zh": "有 {unknown} 个请求的结果未能确认。"
+ },
+ "payment_autonomy.closing_unseen": {
+  "ko": "그 결과는 Still 기록에서 확인되지 않아요.",
+  "en": "Still's records do not show their result.",
+  "ja": "その結果はStillの記録では確認できません。",
+  "zh": "Still 的记录中没有显示其结果。"
  },
  "payment_autonomy.closing_stopped": {
   "ko": "보내기 전에 멈춘 요청은 {stopped}건이에요.",
@@ -12065,16 +12083,16 @@
   "zh": "其他有效的预约在 still_active 中。如果做同一件事的预约仍然存在，请在回复中说明它仍在，而不是说已停止。"
  },
  "effects.pending_retained": {
-  "ko": "남은 작업이 있어요. 보낸 요청 기록은 그대로 남겨 뒀어요.",
-  "en": "Some work is still pending. The records of the requests already sent are kept.",
-  "ja": "まだ残っている作業があります。送信済みのリクエストの記録はそのまま残しています。",
-  "zh": "还有未完成的工作。已发送请求的记录会保留。"
+  "ko": "아직 끝내지 못한 부분이 있어요. 이미 보낸 요청은 취소하지 않고 그대로 뒀어요.",
+  "en": "Part of this is not finished yet. The requests already sent were left as they are, not cancelled.",
+  "ja": "まだ終わっていない部分があります。送信済みのリクエストは取り消さず、そのままにしています。",
+  "zh": "还有部分工作没有完成。已发送的请求未取消，保持原样。"
  },
  "effects.pending_retained_interrupted": {
-  "ko": "남은 작업이 있어요. 이전에 보낸 요청 기록은 그대로 남겨 뒀어요.",
-  "en": "Some work is still pending. The records of the requests sent earlier are kept.",
-  "ja": "まだ残っている作業があります。以前に送信したリクエストの記録はそのまま残しています。",
-  "zh": "还有未完成的工作。之前发送请求的记录会保留。"
+  "ko": "중단되어 아직 끝내지 못한 부분이 있어요. 그 전에 보낸 요청은 취소하지 않고 그대로 뒀어요.",
+  "en": "This was interrupted, so part of it is not finished yet. The requests sent before that were left as they are, not cancelled.",
+  "ja": "中断されたため、まだ終わっていない部分があります。それまでに送ったリクエストは取り消さず、そのままにしています。",
+  "zh": "工作被中断，还有部分没有完成。此前发送的请求未取消，保持原样。"
  },
  "lines.stop_cancelled_all": {
   "ko": "이 멈춤은 오늘 것만이 아니라 이 일의 남은 실행을 모두 취소했어요(cancelled 목록). 소유자가 오늘 것만 멈추라고 했다면, 나중 날짜의 실행은 settings_change preparations restore로 되살리세요. 되살린 예약은 원래 권한을 그대로 가져요. 답에서 무엇을 멈췄고 무엇을 되살렸는지 이름으로 말하세요.",
