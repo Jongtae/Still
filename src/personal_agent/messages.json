@@ -186,10 +186,10 @@
   "zh": "此任务可更新的检查不止一个。请从以下列表中指定 preparation_id：{targets}"
  },
  "checks.update_none": {
-  "ko": "이 작업에서 변경할 수 있는 검사가 없어요. 먼저 settings_change(category=preparations, setting=edit)로 이 준비에 check를 추가해 주세요.",
-  "en": "This Work has no active check to update. Add one first with settings_change (category preparations, setting edit) giving the row a check.",
-  "ja": "この作業には更新できる有効なチェックがありません。先に settings_change（category=preparations, setting=edit）でこの準備にチェックを追加してください。",
-  "zh": "此任务没有可更新的有效检查。请先用 settings_change（category=preparations, setting=edit）为该准备添加检查。"
+  "ko": "이 작업에는 조건 검사가 없고, 없어도 돼요. 계획은 이 작업과 다음 회차가 직접 실행하면 돼요. 회차 사이에도 확인해야 할 때만 settings_change(category=preparations, setting=edit)로 이 준비에 check를 추가해 주세요.",
+  "en": "This Work has no condition check to update, and needs none: this Work and the next runs carry the plan out themselves. Only when something must be watched between runs, add a check to the row with settings_change (category preparations, setting edit).",
+  "ja": "この作業には更新できるチェックがなく、なくても問題ありません。計画はこの作業と次の回が直接実行します。回と回の間も確認が必要な場合だけ、settings_change（category=preparations, setting=edit）でこの準備にチェックを追加してください。",
+  "zh": "此任务没有可更新的检查，也不需要：计划由此任务和之后的各次运行直接执行。只有两次运行之间也必须查看时，才用 settings_change（category=preparations, setting=edit）为该准备添加检查。"
  },
  "checks.update_stale": {
   "ko": "조건 검사 버전이 달라졌어요. 현재 검사 다이제스트를 사용해 주세요.",

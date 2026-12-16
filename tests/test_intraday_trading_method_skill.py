@@ -49,7 +49,7 @@ class IntradayMethodContent(unittest.TestCase):
         self.assertEqual((record['status'], record['licence']), (['supported_as_is'], 'AGPL-3.0-only'))
         self.assertEqual(sorted(record['files']), ['SKILL.md', GATE], 'text only: no scripts Still would refuse')
         frontmatter, _body = parse_frontmatter(self.text)
-        self.assertEqual(frontmatter['metadata']['version'], '15')
+        self.assertEqual(frontmatter['metadata']['version'], '16')
         listed = {row['name']: row for row in reference_skills()}
         # #1291: pinned to one exact commit and its content digest.
         self.assertRegex(listed[NAME]['address'], rf'^github\.com/{REPO}/tree/[0-9a-f]{{40}}/skills/{NAME}$')
@@ -141,6 +141,12 @@ class IntradayMethodContent(unittest.TestCase):
                        'with every owner limit unchanged', 'the rule is data-limited', '**Let history accumulate.**',
                        'the full gate applies', '**Recorded outcomes also decide.**', 'returns to observe-only',
                        'Data-limited mode lowers risk; it never widens'):
+            self.assertIn(phrase, self.text)
+
+    def test_a_schedule_without_a_condition_check_still_trades(self):
+        """#2004: rounds looked for a check, found none and held a valid entry."""
+        for phrase in ('**No condition check is not a reason to hold.**', 'This run sends the entry;',
+                       'Enter when a later run comes before the time exit', 'the stop is judged at each run'):
             self.assertIn(phrase, self.text)
 
     def test_it_judges_the_day_and_keeps_one_method_learned_by_day_type(self):

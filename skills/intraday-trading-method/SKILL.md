@@ -3,11 +3,11 @@ name: intraday-trading-method
 description: A method for intraday trading on short closed bars within the owner's own limits, where an entry rule and a way of executing that the owner names are followed as stated - a judgment of the day's regime and macro backdrop recorded before one method is chosen and kept, closed-bar data, an in-session regime check with hysteresis, limit-only entries that never chase unless the owner says otherwise, ATR exits with the owner's stop and a time exit, stop-sized positions, filters that set the size inside a portfolio method's exploration budget, a backtest gate before a rule goes live, a plan that a condition check carries out between runs, and every entry and skipped signal recorded to settle later. Use when an owner's line or request trades or plans intraday trades. It grants nothing.
 license: AGPL-3.0-only
 metadata:
-  version: "15"
+  version: "16"
 ---
 # An intraday trading method
 
-Use this when the owner asks you to trade, plan or review intraday trades on any exchange-traded instrument from short bars (such as 1, 5 or 15 minutes), including a recurring line that plans on a schedule and leaves a condition check to act between runs.
+Use this when the owner asks you to trade, plan or review intraday trades on any exchange-traded instrument from short bars (such as 1, 5 or 15 minutes), including a recurring line that plans and acts on a schedule.
 
 Do not use it to choose the owner's goal, instruments, budget, stop, daily loss limit, trade count or hours: those come from the owner's line or request, never from this skill. Its numbers are method defaults, tuned only through the backtest gate (section 9), never an owner limit. It does not predict prices and is not advice. It also grants nothing: an order still needs the owner's approval, or the owner's standing autonomy setting, exactly as before, and it never widens a budget, a stop or an approval.
 
@@ -126,26 +126,26 @@ Chasing raises the limit while price runs away, and the position opens at the to
 - Enter only with a **limit order**. Never use a market order to enter.
 - **Anchor the entry to the level the signal refers to.** For a trend pullback that is EMA(20); for range reversion it is the lower Bollinger band; for an opening-range breakout it is the opening range's high (its low for a short). VWAP stays a filter of the trend pullback signal (section 6), not its entry price: on a trend day price holds away from VWAP, so a limit tied to it never fills.
 - Set the limit at or below the lower of the last close and the anchor, minus one tick.
-- **Ceiling:** never place or move a buy limit above anchor + 1 × ATR(14) (for a sell, below anchor − 1 × ATR). If the last close is already past the ceiling, the pullback is over and there is no entry: record the skipped signal.
-- **Opening-range breakout:** the one method that buys strength, so it has its own limit. When price reaches the anchor, buy with a limit at the anchor plus at most two ticks (a stop-limit order where the broker offers one). Its ceiling is the anchor + 0.1 × the 14-day daily ATR, the same distance as its stop: if the last price is already beyond it, the break has run away, so record the skipped signal and do not enter that stock again that day.
+- **Ceiling:** never place or move a buy limit above anchor + 1 × ATR(14) (for a sell, below anchor − 1 × ATR). If the last close is already past the ceiling, there is no entry: record the skipped signal.
+- **Opening-range breakout:** it buys strength, so it has its own limit. When price reaches the anchor, buy with a limit at the anchor plus at most two ticks (a stop-limit order where the broker offers one). Its ceiling is the anchor + 0.1 × the 14-day daily ATR, the same distance as its stop: if the last price is already beyond it, the break has run away, so record the skipped signal and do not enter that stock again that day.
 - **No upward re-pricing.** Once placed, a buy limit is never raised. If it does not fill within the time the plan states (for example 3 bars), cancel it and record it as unfilled. A later signal gets a new limit computed from scratch, still under the ceiling. At most one new limit per instrument per signal.
 - Do not average down, and do not add to a losing position.
 
 ## 8. Exits and position size
 
-Place the exits together with the entry, so they are in force the moment the entry fills:
+Set the exits together with the entry, and say who carries them out (section 10):
 
 - **Stop:** the owner's stop from the fill (section 1). If a tighter technical stop (for example below the signal bar's low or 1.5 × ATR) is closer, use the closer one; never use a wider stop than the owner's.
 - **Take profit:** 1.5 to 2 × ATR(14) from the fill, or a return to VWAP in a range trade, whichever comes first.
 - **Exits come from the session that is trading.** Compute ATR, VWAP, volume and range from the closed bars of the session in which the order will actually fill. A thin or extended session (pre-market, after-market, an alternative venue) uses its own bars, volume and range, never the regular session's ATR.
-- **Reachability before the take profit.** Estimate the expected move over the time left in that session: sigma per bar (the standard deviation of that session's bar returns, or its ATR) × sqrt(bars left), the random-walk scaling of volatility over time. Compare it with the target distance, and where the broker shows resting orders, check the resting depth on the exit side. The chance that a resting limit fills falls quickly as its distance grows relative to volatility (the form used by Avellaneda and Stoikov, 2008, on quoting limit orders), so a target beyond the expected reach is not a plan.
+- **Reachability before the take profit.** Estimate the expected move over the time left in that session: sigma per bar (the standard deviation of that session's bar returns, or its ATR) × sqrt(bars left). Compare it with the target distance, and where the broker shows resting orders, check the resting depth on the exit side. The chance that a resting limit fills falls quickly as its distance grows relative to volatility (Avellaneda and Stoikov, 2008), so a target beyond the expected reach is not a plan.
   - Target within reach: place it.
   - Target beyond reach: set it at the nearest reachable level that still clears the round-trip cost (below), or state a session-end exit (sell in the last minutes or the closing auction, at the time the plan states).
   - If neither clears the round-trip cost, there is no trade. Never leave an exit that cannot fill before the session ends: it becomes an unintended carry.
   - Record the reach estimate, the bars left and the depth seen with the decision (section 11), and say in one line in the report why the exit sits where it does. This never moves a stop wider and never lifts a no-chase or cost rule.
 - **Opening-range breakout exits (the paper's rules):** stop at 0.1 × the 14-day daily ATR from the fill, or the owner's stop if that is closer; no take profit; hold to the time exit. Compare the round-trip cost with that stop distance as well: when the cost is half the stop distance or more, the trade cannot pay and there is no entry.
 - **Time exit:** close every intraday position before the session's closing auction, at a time the plan states, and leave no open entry order past it, unless the owner says to hold past it.
-- **Exhaustion exit:** when a closed bar in the position's favour prints about four times the session's average bar volume and the next closed bar reverses against the position, exit at the next bar with a limit at the last price. A climax with a reversal often ends the move. Practitioner rule without a published test; it never replaces the stop.
+- **Exhaustion exit:** when a closed bar in the position's favour prints about four times the session's average bar volume and the next closed bar reverses against the position, exit at the next bar with a limit at the last price. It never replaces the stop.
 - An exit is never moved against the position: a stop may be raised to break-even after a gain of 1 × ATR, never lowered.
 
 **Size from the stop, inside the budget:**
@@ -167,7 +167,7 @@ Before a new rule or a changed parameter (a threshold, a multiple, a bar length)
 - Costs: the broker's real commission on each side, taxes, and slippage of one tick per fill.
 - **Full gate**, when that history is available: at least 30 trades, positive expectancy after costs, and a maximum drawdown no larger than three times the owner's daily loss stop. Pass: the rule trades at normal size. Fail: the rule stays in observe-only mode: you plan and record signals (section 11) but place no order with it.
 - **Data-limited mode**, when the source cannot supply that history (for example a broker that returns only today's bars): run the same test on whatever closed-bar history you have and state how much (sessions, bars, trades). If the result is clearly negative after costs (negative expectancy over at least 10 trades), the rule stays observe-only. Otherwise, including when there is too little history to test, the rule may trade at reduced risk: a quarter of the normal risk per trade (section 8) and at most two new entries per day, with every owner limit unchanged and every decision recorded (section 11). Say plainly in the plan and in each report that the rule is data-limited.
-- **Let history accumulate.** Each run saves the closed bars it fetched, by your own means (for example a file per instrument and session in the line's workspace), adding to what earlier runs saved and never keeping a forming bar. Read the saved bars first when you run the gate. Once they cover the full history above, the full gate applies and decides between normal size and observe-only.
+- **Let history accumulate.** Each run saves the closed bars it fetched (for example a file per instrument and session in the line's workspace), never a forming bar. Read the saved bars first when you run the gate. Once they cover the full history above, the full gate applies and decides between normal size and observe-only.
 - **Recorded outcomes also decide.** A rule whose settled decisions (section 11) turn clearly negative after costs, by the same measure, returns to observe-only whatever its backtest said, until a changed rule passes the gate.
 - Report the result in the plan: the mode (full or data-limited), sessions tested, trades, win rate, average gain and loss after costs, expectancy, maximum drawdown and pass or fail. A sketch is in `references/backtest-gate.md`; read it with `skill_resource` when you run the gate.
 
@@ -175,15 +175,17 @@ Data-limited mode lowers risk; it never widens a budget, a stop, a daily loss st
 
 Replays of fixed intraday rules on index funds found almost none that beat costs (0 and 1 of 84 rules on two pairs over 248 sessions; local deterministic): a new rule is a small recorded bet until it passes this gate.
 
-A backtest is evidence about the past under assumptions, not a promise. Say so when you report it.
+A backtest is evidence about the past under assumptions, not a promise. Say so.
 
-## 10. Plan, then let the condition check act
+## 10. Plan, and carry it out
 
-On a recurring line, each run plans and the line's condition check carries the plan out between runs. A run is short, so:
+On a recurring line each run plans and acts. A condition check on the schedule, when there is one, carries the plan out between runs.
 
-- **Finish inside the run's time.** Install the packages once per run, fetch only the bars you need, compute in one `code_run` call where you can, and leave time to write the plan. If time runs short, write a no-new-entry plan rather than none.
+- **No condition check is not a reason to hold.** This run sends the entry; each later run cancels it when its time is up, or exits at the stop, the target or the time exit. Enter when a later run comes before the time exit, size for what the price can do until that run, and say that the stop is judged at each run. With a position open you may add a check for a faster stop (`settings_change`, category `preparations`, setting `edit`).
+
+- **Finish inside the run's time.** Fetch only the bars you need and compute in one `code_run` call where you can. If time runs short, write a no-new-entry plan rather than none.
 - **Write the plan as conditions the check can evaluate without judgment:** the day judgment and the method (sections 3 and 4) with the time they were set; for each instrument, the regime and since when; either no entry (and why) or the exact limit price, the ceiling, the quantity, the cancel-after time, the stop, the take profit and the time exit; and the daily loss figures used. Every number is concrete and every time is in the exchange timezone.
-- The condition check only does what the plan states. It never re-prices (unless the plan states the owner's re-pricing rule), never widens a stop, and never opens a position the plan did not state. Anything the plan did not foresee waits for the next run.
+- The condition check only does what the plan states. It never re-prices (unless the plan states the owner's re-pricing rule), never widens a stop, and never opens a position the plan did not state. Anything else waits for the next run.
 - **A report is not a condition.** Nor is a proposal the owner has not answered. Neither decides an entry: say that it is open and carry on with the plan inside the owner's limits, unless they said to wait.
 - The next run starts by reading what actually happened (fills, cancels, exits, realised profit and loss from the account), not what the plan expected, and continues from there.
 
