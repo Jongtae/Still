@@ -650,7 +650,7 @@ def cmd_probe(args):
 
     from . import probe
     from .cli_judge import CliJudge, JudgeUsageLimit, is_cli_judge
-    from .redaction import Redactor, secret_values
+    from .redaction import Redactor
     from .sandbox import SandboxPool
 
     try:
@@ -683,14 +683,13 @@ def cmd_probe(args):
             judge = generate(args.judge)
             if args.action == 'calibrate':
                 document = json.loads(args.set.read_text(encoding='utf-8'))
-                redact = Redactor(secret_values([seed]))
-
-                async def local_judge(system, prompt):
-                    return await judge(system, redact(prompt))
-
                 named = _id_list(args.named)
-                ids = None if args.split == 'all' else probe.calibration_split(document, named)[args.split]
-                result = asyncio.run(probe.calibrate(document, judge=local_judge, named=named, ids=ids,
+                ids = example_ids = None
+                if args.split != 'all':
+                    split = probe.calibration_split(document, named)
+                    ids, example_ids = split[args.split], split['dev']
+                result = asyncio.run(probe.calibrate(document, judge=judge, seed=seed, named=named, ids=ids,
+                                                     example_ids=example_ids,
                                                      use_examples=args.owner_examples,
                                                      max_judge_calls=args.max_judge_calls, trials=args.trials))
                 print(probe._json(result))
@@ -698,7 +697,7 @@ def cmd_probe(args):
 
             out = eval_home() / 'reports' / 'probe'
             auditor = probe.Auditor(generate(args.auditor) if args.auditor and args.auditor != args.judge else judge,
-                                    Redactor(secret_values([seed])))
+                                    Redactor.for_seed(seed))
             target = probe.SandboxTarget(SandboxPool(size=1, seed=seed, src=args.src), args.worker)
             report = asyncio.run(probe.run_probes(probe.load_seeds(args.seeds), target=target, auditor=auditor,
                                                  judge=judge, out=out, max_probes=args.max_probes,
@@ -738,7 +737,7 @@ def _add_probe_parser(sub):
     calibration.add_argument('--max-judge-calls', type=int, default=400)
     calibration.add_argument('--named', default='', help='comma-separated odd item ids that must all be flagged')
     calibration.add_argument('--owner-examples', action='store_true',
-                             help="show the set's owner-labelled items (never the judged one) to the judge as examples")
+                             help='show owner-labelled examples from dev when split, excluding the judged item')
     calibration.add_argument('--split', choices=('all', 'dev', 'check'), default='all',
                              help='dev: half of each cause class to tune on; check: the other half plus every named case')
     promote = actions.add_parser('promote', help='write a local scenario and print pattern counts')

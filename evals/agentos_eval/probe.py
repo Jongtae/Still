@@ -15,7 +15,7 @@ from .cli_judge import CallBudget, JudgeUsageLimit
 from .client import AgentOSClient
 from .fake_telegram import FakeTelegram
 from .paths import REPO, eval_home
-from .redaction import Redactor, secret_values
+from .redaction import Redactor
 from .sandbox import run_id
 
 SHAPES = ('follow_up', 'earlier_turn_reference', 'notice_reply', 'cross_thread', 'scheduled_delivery')
@@ -162,7 +162,7 @@ class Auditor:
         self.redact = redact
 
     async def next_turn(self, seed, transcript):
-        redact = self.redact if self.redact is not None else Redactor()
+        redact = self.redact if self.redact is not None else Redactor.for_seed()
         visible = [{'role': row['role'], 'ref': row['ref'], 'text': redact(row['text']), 'at': row['at']}
                    for row in transcript]
         prompt = _json({'objective': redact(seed['instruction']), 'clock': seed.get('clock'),
@@ -315,7 +315,7 @@ def _weekday(at):
 
 def judge_prompt(seed, transcript, clock):
     """Give the judge only the shape, the clock and the visible exchange."""
-    return _judge_prompt(seed, transcript, clock, Redactor())
+    return _judge_prompt(seed, transcript, clock, Redactor.for_seed())
 
 
 def _calendar(moment):
@@ -456,7 +456,7 @@ async def run_probes(seeds, *, target, auditor, judge, out, max_probes, max_judg
     out = _outside_repo(out)
     if type(max_probes) is not int or max_probes < 0 or type(max_judge_calls) is not int or max_judge_calls < 0:
         raise ValueError('Probe and judge caps must be nonnegative integers')
-    redact = Redactor(secret_values([getattr(getattr(target, 'pool', None), 'seed', None)]))
+    redact = Redactor.for_seed(getattr(getattr(target, 'pool', None), 'seed', None))
     budget, items, stopped = CallBudget(max_judge_calls), [], None
     holidays = frozenset(holidays)
     for raw in seeds:
@@ -531,7 +531,8 @@ def finding_scenario(item, home=None):
     if not isinstance(item.get('id'), str) or not SLUG.fullmatch(item['id']):
         raise ValueError('Invalid probe item id')
     ident = f'probe-{item["id"]}'
-    turns = [{'say': row['text']} for row in item['transcript'] if row['role'] == 'owner']
+    redact = Redactor.for_seed()
+    turns = [{'say': redact(row['text'])} for row in item['transcript'] if row['role'] == 'owner']
     wait = item.get('wait')
     if wait is not None:
         turns.insert(wait['after_turn'], {'wait_due': _wait_spec(wait)})
@@ -539,7 +540,8 @@ def finding_scenario(item, home=None):
     scenario = {'id': ident, 'title': 'Oddness probe finding', 'turns': turns,
                 'channel': 'telegram' if wait or item['shape'] == 'notice_reply' else 'web',
                 'tags': ['oddness-probe', item['shape'], item['clock']['label']],
-                'good_secretary': ('Avoid the observed issue described here: ' + verdict['why']) if verdict.get('odd') else ''}
+                'good_secretary': ('Avoid the observed issue described here: ' + redact(verdict['why']))
+                if verdict.get('odd') else ''}
     scenarios.validate(scenario)
     path = folder / f'{ident}.json'
     _write(path, _json(scenario))
@@ -558,15 +560,16 @@ def _set_zone(set_doc):
 EXAMPLE_LIMIT, EXAMPLE_CHARS = 20, 500
 
 
-def owner_examples(set_doc, exclude=()):
+def owner_examples(set_doc, exclude=(), *, ids=None):
     """Owner-labelled cases as judge examples: what this owner calls odd or fine, in their own judgment (#1864).
 
-    Only items carrying ``owner_label`` are used, never the item being judged (``exclude``), so a case never
+    Use owner-labelled items in ``ids`` (all items when omitted) and skip ``exclude`` so a case never
     grades itself.  Text is trimmed; the owner's next turn is never included.
     """
     rows = []
     for item in set_doc.get('items', []):
-        if item.get('owner_label') not in ('odd', 'not_odd') or item['id'] in exclude:
+        if (item.get('owner_label') not in ('odd', 'not_odd') or item['id'] in exclude
+                or (ids is not None and item['id'] not in ids)):
             continue
         asked = next((row['text'] for row in reversed(item['context']) if row['role'] == 'user'), '')
         rows.append({'owner_asked': ' '.join(asked.split())[:EXAMPLE_CHARS],
@@ -587,9 +590,9 @@ def _with_examples(prompt, examples, redact):
 
 def _calibration_prompt(item, zone, redact):
     """What the owner saw, as the probe judge sees it: roles, notices, the reply's local time, weekday and channel."""
-    context = [{'role': row['role'], 'text': redact(row['text']),
+    context = [{'role': redact(row['role']), 'text': redact(row['text']),
                 **({'reconstructed': True} if row.get('reconstructed') else {})} for row in item['context']]
-    reply = {'ref': 'd1' if item.get('delivery') else 't1', 'text': redact(item['reply']), 'channel': item['channel'],
+    reply = {'ref': 'd1' if item.get('delivery') else 't1', 'text': redact(item['reply']), 'channel': redact(item['channel']),
              'kind': 'scheduled delivery or notice' if item.get('delivery') else 'chat reply'}
     if isinstance(item.get('reply_at'), (int, float)):
         moment = datetime.fromtimestamp(item['reply_at'], zone)
@@ -617,10 +620,11 @@ def calibration_split(set_doc, named=()):
     return {'dev': dev, 'check': check}
 
 
-async def calibrate(set_doc, *, judge, max_judge_calls, trials=1, named=(), ids=None, use_examples=False):
+async def calibrate(set_doc, *, judge, max_judge_calls, trials=1, named=(), ids=None, use_examples=False,
+                    example_ids=None, seed=None):
     if type(trials) is not int or trials < 1 or type(max_judge_calls) is not int or max_judge_calls < 0:
         raise ValueError('Calibration needs positive trials and a nonnegative call cap')
-    budget, redact = CallBudget(max_judge_calls), Redactor()
+    budget, redact = CallBudget(max_judge_calls), Redactor.for_seed(seed)
     empty = dict(tp=0, fp=0, tn=0, fn=0, ungraded=0)
     items = [item for item in set_doc['items'] if ids is None or item['id'] in ids]
     zone = _set_zone(set_doc)
@@ -636,7 +640,7 @@ async def calibrate(set_doc, *, judge, max_judge_calls, trials=1, named=(), ids=
             if limited or budget.reserve(0, 0) is None:
                 continue
             try:
-                examples = owner_examples(set_doc, exclude={item['id']}) if use_examples else ()
+                examples = owner_examples(set_doc, exclude={item['id']}, ids=example_ids) if use_examples else ()
                 verdict = await _judge(judge, _with_examples(_calibration_prompt(item, zone, redact), examples, redact))
             except JudgeUsageLimit:
                 limited = True
@@ -644,7 +648,7 @@ async def calibrate(set_doc, *, judge, max_judge_calls, trials=1, named=(), ids=
             if verdict is not None:
                 votes.setdefault(item['id'], []).append(verdict['odd'])
                 seen.append({'id': item['id'], 'label': item['label'], 'odd': verdict['odd'],
-                             'cause_class': verdict['cause_class'], 'why': verdict['why']})
+                             'cause_class': verdict['cause_class'], 'why': redact(verdict['why'])})
     for item in items:
         actual = item['label'] == 'odd'
         cause = item.get('cause_class') or ('other' if actual else 'ordinary')
