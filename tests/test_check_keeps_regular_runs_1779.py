@@ -143,3 +143,14 @@ def test_only_the_last_run_of_a_watch_can_leave_something_pending_1971(case):
     assert c.service.effect_pending_notice(work) == ''
     c.clock[0] = row['due_at'] + 601
     assert c.service.effect_pending_notice(work) == msg('effects.pending_retained')
+
+
+def test_a_scheduled_runs_own_report_is_not_called_unfinished_1988(case):
+    c = case
+    row, work = running(c, window_row(c, until=600))
+    c.clock[0] = row['due_at'] + 601
+    assert c.service.effect_pending_notice(work, reported=True) == ''
+    # A run that stopped without a report still says so, and so does Work the owner asked for directly.
+    assert c.service.effect_pending_notice(work) == msg('effects.pending_retained')
+    asked = c.store.job(c.store.enqueue('change it', 'owner-asked', owner_typed=True))
+    assert c.service.effect_pending_notice(asked, reported=True) == msg('effects.pending_retained')
