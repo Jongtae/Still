@@ -194,7 +194,7 @@ def test_live_twin_reserves_cash_for_open_buys_and_reuses_it_on_amendment():
     now = datetime(2026, 12, 14, 10, tzinfo=KST)
     record = SimpleNamespace(
         day='20261214', balance={'output1': [], 'output2': [{'dnca_tot_amt': '1000'}]},
-        prior_orders={}, price=lambda *args: '100', snapshot=lambda *args: None,
+        prior_orders={}, price=lambda *args: '100', snapshot=lambda *args: None, bars=lambda *args: [],
     )
     ledger = kis.Ledger(record, None)
     buy = {'PDNO': 'TEST', 'ORD_DVSN': '00', 'ORD_QTY': '10', 'ORD_UNPR': '90'}
@@ -214,6 +214,32 @@ def test_live_twin_reserves_cash_for_open_buys_and_reuses_it_on_amendment():
     assert (replacement['rmn_qty'], replacement['ord_unpr'], ledger.state['cash']) == ('11', '90', '1000')
     orderable = ledger.dispatch(route, {'PDNO': 'TEST'}, {}, '', now)['output']
     assert (orderable['ord_psbl_cash'], orderable['max_buy_qty']) == ('10', '0')
+
+
+def test_live_twin_fills_a_resting_order_when_a_later_minute_reaches_its_price():
+    rows = {'20261214100000': {'stck_prpr': '97', 'stck_lwpr': '90', 'stck_hgpr': '120'},
+            '20261214100100': {'stck_prpr': '98', 'stck_lwpr': '96', 'stck_hgpr': '99'},
+            '20261214100200': {'stck_prpr': '98', 'stck_lwpr': '95', 'stck_hgpr': '104'},
+            '20261214100300': {'stck_prpr': '98', 'stck_lwpr': '95', 'stck_hgpr': '110'}}
+    record = SimpleNamespace(
+        day='20261214', balance={'output1': [], 'output2': [{'dnca_tot_amt': '1000'}]}, prior_orders={},
+        price=lambda *args, **kwargs: '100', snapshot=lambda *args: None,
+        bars=lambda kind, symbol, market, end, start='': [row for at, row in rows.items() if start <= at <= end])
+    ledger = kis.Ledger(record, None)
+    at = datetime(2026, 12, 14, 10, 0, 30, tzinfo=KST)
+    params = {'PDNO': 'TEST', 'ORD_QTY': '2', 'ORD_DVSN': '00'}
+    assert ledger.order({**params, 'ORD_UNPR': '95'}, 'TTTC0802U', at)['rt_cd'] == '0'
+    order = ledger.state['orders'][-1]
+    # Neither the order's own minute nor the one still running fills it.
+    ledger.fill_resting(at.replace(minute=2, second=59))
+    assert (order['rmn_qty'], ledger.state['cash']) == ('2', '1000')
+    ledger.fill_resting(at.replace(minute=3, second=0))
+    assert (order['rmn_qty'], order['tot_ccld_qty'], order['avg_prvs']) == ('0', '2', '95')
+    assert (ledger.state['cash'], ledger.state['positions']['TEST']['hldg_qty']) == ('810', '2')
+    sell = {**params, 'ORD_UNPR': '110'}
+    assert ledger.order(sell, 'TTTC0801U', at.replace(minute=2))['rt_cd'] == '0'
+    ledger.fill_resting(at.replace(minute=4))
+    assert (ledger.state['cash'], ledger.state['positions']['TEST']['hldg_qty'], float(ledger.state['pnl'])) == ('1030', '0', 30)
 
 
 def test_live_twin_balance_applies_cash_and_equity_deltas():

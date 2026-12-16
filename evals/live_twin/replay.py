@@ -331,6 +331,9 @@ def replay(args, begin, until, sample, manifest, data, rt, root):
     control = out / 'control'
     control.mkdir(mode=0o700)
     (control / 'clock.json').write_text(json.dumps({'start': begin}))
+    if account := sample.get('broker_state'):
+        # The account an earlier replay of the same day ended with, so a window can start from a holding.
+        shutil.copy2(inside(data, account), out / 'broker-state.json')
     (out / 'broker.jsonl').touch()
     (out / 'briefs.jsonl').touch()
 
