@@ -978,7 +978,11 @@ class PaymentAuthority:
             if effect==EFFECT_UNKNOWN or (effect==EFFECT_CHANGED and status=='running'):unknown+=1
             elif effect==EFFECT_CHANGED and status=='succeeded':observed+=1
             elif effect==EFFECT_CHANGED:failed+=1
-        line=msg('payment_autonomy.closing',allowed=receipts['authorized'],observed=observed,failed=failed,unknown=unknown)
+        # #1971: only what the owner can use; a result Still never saw is still said, never passed over.
+        line=msg('payment_autonomy.closing',allowed=receipts['authorized'])
+        if failed:line+=' '+msg('payment_autonomy.closing_failed',failed=failed)
+        if unknown:line+=' '+msg('payment_autonomy.closing_unknown',unknown=unknown)
+        if not (observed or failed or unknown):line+=' '+msg('payment_autonomy.closing_unseen')
         if receipts.get('not_run'):line+=' '+msg('payment_autonomy.closing_stopped',stopped=receipts['not_run'])
         return line
 

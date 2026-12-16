@@ -135,3 +135,11 @@ def test_a_stored_first_check_gets_its_cadence_back_from_its_receipt(case):
         prep.migrate(db)
     assert current(c, row)['slot_seconds'] is None and current(c, watch)['slot_seconds'] is None
     assert checks.DAILY_WAKES  # the hit-wake cap is unchanged
+
+
+def test_only_the_last_run_of_a_watch_can_leave_something_pending_1971(case):
+    c = case
+    row, work = running(c, window_row(c, until=600))
+    assert c.service.effect_pending_notice(work) == ''
+    c.clock[0] = row['due_at'] + 601
+    assert c.service.effect_pending_notice(work) == msg('effects.pending_retained')
