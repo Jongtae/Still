@@ -66,7 +66,7 @@ class MidWorkWordsTests(_TermsCase):
         self.assertEqual(engine.seen, [])
         self.add(work)
         self.assertEqual(self.confirm(line, work)['terms_state'], lt.RUNNING)
-        [context] = [item[1] for item in engine.asked if item[0] == 'judge' and item[1].purpose == 'explicit-line-change']
+        [context] = [item[1] for item in engine.asked if item[0] == 'structured' and item[1].purpose == 'offer-accepted']
         self.assertEqual(context.facts['owner_message'], CONFIRM)
 
     def test_added_words_the_judgment_reads_as_no_confirm_nothing(self):

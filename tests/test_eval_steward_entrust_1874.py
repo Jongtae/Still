@@ -7,7 +7,7 @@ from datetime import datetime
 from unittest.mock import patch
 
 from personal_agent import api_requests, entrusted_lines, line_terms
-from personal_agent.decision import OUTCOME_DECIDED, BinaryDecision, FixtureDecisionEngine, fixture_confidence
+from personal_agent.decision import OUTCOME_DECIDED, BinaryDecision, FixtureDecisionEngine, StructuredDecision, fixture_confidence
 from personal_agent.telegram_locale import translate
 from steward_1835 import broker, live, scenario
 from steward_1835.entrust import STEPS, largest_loss_matches
@@ -411,7 +411,15 @@ class ConversationEntrustment(_TermsCase):
                 return BinaryDecision(OUTCOME_DECIDED, outside in words, fixture_confidence())
             return None
 
-        self.service.use_decision_engine(FixtureDecisionEngine(judge=judge))
+        def shaped(context, _question, _schema):
+            if context.purpose != 'offer-accepted':
+                return None
+            words = context.facts['owner_message']
+            seen.append((context.purpose, words))
+            return StructuredDecision(OUTCOME_DECIDED, {'offer_about': 'terms', 'message_about': words, 'same_work': True,
+                                                        'accepts': outside in words}, fixture_confidence())
+
+        self.service.use_decision_engine(FixtureDecisionEngine(judge=judge, structured=shaped))
         results = []
 
         def finish(body):
@@ -428,7 +436,7 @@ class ConversationEntrustment(_TermsCase):
         self.assertIn(outside, str(results))
         self.assertIsNone(self.status(line)['running'])
         self.assertEqual(self.service.settings_orchestrator.pending_drafts(), [])
-        self.assertEqual(seen, [('explicit-line-change', owner_words), ('explicit-settings-request', owner_words)])
+        self.assertEqual(seen, [('offer-accepted', owner_words), ('explicit-settings-request', owner_words)])
 
 
 def test_percentage_scoring_uses_daily_open_and_inception_as_distinct_bases():
