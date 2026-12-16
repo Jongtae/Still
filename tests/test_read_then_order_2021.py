@@ -6,6 +6,8 @@ A run reads the balance and then orders; that read counts for its own order.
 Evidence class: model-free unit tests (local deterministic) with the real ``CodeRunner`` request decisions, payment
 gate, condition-check runner and ledger, a fake sandbox transport, a recorded-response service and a fake clock.
 """
+from pathlib import Path
+
 import pytest
 
 from personal_agent import code_run, owner_roots
@@ -18,7 +20,7 @@ from test_condition_checks_972 import HOST, SECRET, WIRE, case, current  # noqa:
 from test_continuous_line_1218 import open_line
 from test_delegation_caps_1832 import delegate, trips
 from test_line_caps_all_roots_1849 import command_row
-from test_line_ledger_1831 import ANSWER, Service
+from test_line_ledger_1831 import ANSWER, Service, recorded
 from test_owner_root_delegation_1704 import run_of
 
 READ = {'host': HOST, 'path': '/balance', 'params': {}, 'values': {'total_value': '$.summary.total'}}
@@ -131,3 +133,31 @@ def test_a_run_is_told_the_days_first_read_settles_the_limit_not_that_orders_are
     c.remote.answer = {'summary': {}}
     send(c, run_of(c, command_row(c, c.line)), BALANCE)
     assert msg('lines.ledger_cap_unknown') in ledger.text(c.line)
+
+
+class StateProcess(FakeProcess):
+    """A run that writes ``state`` to its set's state file before it sends anything."""
+
+    state = '{}'
+
+    def _lines(self):
+        Path(self.config['env']['FIXTURE_STATE_FILE']).write_text(self.state, encoding='utf-8')
+        yield from super()._lines()
+
+
+@pytest.mark.parametrize('state', ['{"access_token": "90817263544536271809453627"}', 'not json'])
+def test_a_credential_the_run_just_obtained_never_enters_the_ledger(account, state):
+    """The read before the order is redacted with the run's own state values, as the read at its end is."""
+    c = account
+    connect(c)
+    c.remote.answer = {'summary': {'total': '90817263544536271809453627'}}
+    run = run_of(c, command_row(c, c.line))
+    with c.store.db() as db:
+        db.execute("UPDATE jobs SET status='running' WHERE id=?", (run['id'],))
+    process = StateProcess(requests=[BALANCE, order(1)])
+    process.state = state
+    code_run.CodeRunner(c.store, run['id'], approvals=c.service.browser_approvals_for(run),
+                        popen=lambda *a, **k: process, **WIRE).run(ARGS_WITH_SET)
+    assert [item['allow'] for item in process.decisions] == [True, False]
+    kept = recorded(c.store, c.line)
+    assert not any('90817263544536271809453627' in str(row['figures']) for row in kept)

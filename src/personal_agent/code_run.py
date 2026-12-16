@@ -754,7 +754,7 @@ class CodeRunner:
         #: #1831: the line a run of an entrusted line belongs to (when a named set has ledger reads), and the
         #: run's GETs matching a set's owner-reviewed ledger read, ``{(set, read index): (under, read, request)}``.
         self._ledger_line, self._candidate_line, self._ledger_requests, self._ledger_candidates = None, None, {}, {}
-        self._ledger_recorded = 0
+        self._ledger_recorded, self._run_states = 0, {}
         self._named = frozenset()
         #: Per run: host -> [(set name, slot), ...] of every named secret set on it (#619: all of them, so a
         #: money set is never hidden behind another set on the same host), approval requests, dispatch claims.
@@ -820,7 +820,7 @@ class CodeRunner:
         self._owners, self._asked, self._claims, self._refused, self._claim_digests = {}, [], [], [], {}
         self._claim_requests, self._status_read = {}, None
         self._ledger_line, self._candidate_line, self._ledger_requests, self._ledger_candidates = None, None, {}, {}
-        self._ledger_recorded = 0
+        self._ledger_recorded, self._run_states = 0, {}
         self._refused_overflow = False
         #: #1833: set -> authority binding of every set this run names (its sealed workspace folder is bound to the
         #: whole combination, like a set's saved state to its exact metadata).
@@ -963,6 +963,7 @@ class CodeRunner:
             policy = {**{host: set() for host in hosts if _hostname(host) not in set_hosts}, **set_hosts}
             self._state_before = {}
             states = self._load_states(names, workdir, plain)
+            self._run_states = states
             download_options = {}
             if download is not None:
                 self.download_budget.check()
@@ -1562,14 +1563,21 @@ class CodeRunner:
 
         A run reads the balance and then orders.  Recorded only at the end of the run, that read did not count for
         the run's own order, and the first order of every settlement day was refused as an unmeasured loss.  The
-        run waits for this decision, so the read is the account's state right before the order.  Only figures are
-        kept (``LineLedger.record``), never the response, so the run's still unknown state values need no redaction.
+        run waits for this decision, so the read is the account's state right before the order.  The values the run
+        has put in its state files so far are redacted as at its end; while they cannot be read nothing is recorded.
         A read that could not be recorded stays for the end of the run and the gate judges without it, as before.
         """
         sent, earlier, noted = dict(self._ledger_requests), self._ledger_recorded, {}
         if not sent:
             return
-        self._ledger_observe(noted, scratch=())
+        unknown = self._state_unknown
+        try:
+            scratch = self._scratch_values(self._run_states)
+        finally:
+            self._state_unknown = unknown  # the files are read again, and judged, at the end of the run
+        if scratch is None:
+            return
+        self._ledger_observe(noted, scratch=scratch)
         if noted.get('ledger_reads_unrecorded'):
             self._ledger_requests, self._ledger_recorded = sent, earlier
         else:
