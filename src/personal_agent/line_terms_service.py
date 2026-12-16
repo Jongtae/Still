@@ -29,6 +29,8 @@ from .quickstart_service import LOG
 from .quickstart_store import owner_words_work
 
 ACTIONS = ('draft_terms', 'confirm_terms', 'continue_terms')
+#: The terms a reply shows the owner, in this order (``lines.terms_item_*``).
+OFFER_FIELDS = ('target', 'largest_loss', 'horizon', 'review_every_days', 'constraints', 'defaults')
 REPLY_OFFER_EVENT = 'line_terms_reply_offer'
 # #1913 review: a remote reply's offer is confirmable once that reply was sent with the exact terms in it.
 OFFER_PUBLISHED, OFFER_DELIVERED, OFFER_BY_NOTICE = 'succeeded', 'delivered', 'notice'
@@ -539,13 +541,14 @@ class TermsService:
         brief, latest, running = found
         # #1917 review: in the owner's language, decided once when offered, since AI text is not translated later.
         lang = offer.get('lang') or 'ko'
-        previous = (msg('lines.terms_previous_applies', lang, version=running['version']) if running
-                    else msg('lines.terms_none_applies', lang))
+        previous = msg('lines.terms_previous_applies' if running else 'lines.terms_none_applies', lang)
+        # #1953: a change shows only what differs from the terms that run now; the version itself is internal.
+        changed = [name for name in OFFER_FIELDS if not running or latest[name] != running[name]]
+        items = '\n'.join(msg(f'lines.terms_item_{name}', lang, value=latest[name] or msg('label.none', lang))
+                          for name in changed or OFFER_FIELDS)
         return self.service._redact_known_secrets(msg(
-            'lines.terms_in_reply', lang, title=el.line_name(brief), version=latest['version'], target=latest['target'],
-            loss=latest['largest_loss'], horizon=latest['horizon'], days=latest['review_every_days'],
-            constraints=latest['constraints'] or msg('label.none', lang),
-            defaults=latest['defaults'] or msg('label.none', lang), previous=previous) + self.rule_change_text(latest, lang))
+            'lines.terms_change_in_reply' if running and changed else 'lines.terms_in_reply', lang,
+            title=el.line_name(brief), items=items, previous=previous) + self.rule_change_text(latest, lang))
 
     def notice_text(self, notification, db=None):
         """The confirmation notice's text while its version is still the latest, unconfirmed one; else None."""
@@ -560,10 +563,9 @@ class TermsService:
         if found is None:
             return None
         brief, latest, running = found
-        previous = (msg('lines.terms_previous_applies', version=running['version']) if running
-                    else msg('lines.terms_none_applies'))
+        previous = msg('lines.terms_previous_applies' if running else 'lines.terms_none_applies')
         return service._redact_known_secrets(msg(
-            'lines.terms_notice', title=el.line_name(brief), version=latest['version'], summary=latest['summary'],
+            'lines.terms_notice', title=el.line_name(brief), summary=latest['summary'],
             target=latest['target'], loss=latest['largest_loss'], horizon=latest['horizon'],
             days=latest['review_every_days'], constraints=latest['constraints'] or msg('label.none'),
             defaults=latest['defaults'] or msg('label.none'), previous=previous) + self.rule_change_text(latest))

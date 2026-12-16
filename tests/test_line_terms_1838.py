@@ -507,6 +507,11 @@ class ConfirmationTests(_TermsCase):
         status = self.status(line)
         self.assertEqual((status['running']['version'], status['pending']['version']), (1, 2))
         second_id = self.offer(2)
+        # #1953: the reply shows what changes, not the terms that stay or the internal version number.
+        shown = self.reply_text(second_id)
+        self.assertIn(msg('lines.terms_item_largest_loss', value='원금의 5%'), shown)
+        for same in (TERMS['target'], TERMS['horizon'], TERMS['constraints'], TERMS['defaults'], '2판', '1판'):
+            self.assertNotIn(same, shown)
         # A third draft before the owner answered makes version 2's reply stale: nothing is confirmed.
         self.draft(line, words='기한을 늘리자', horizon='2028-06-30', terms_version='2')
         self.react(second_id)
