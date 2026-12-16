@@ -65,6 +65,24 @@ def test_a_quiet_check_still_starts_the_rows_regular_run_at_its_slot(case):
     assert status(c, row)['regular_runs'] == 2
 
 
+def test_the_check_runs_at_the_rows_slot_so_the_regular_run_is_on_time_1969(case):
+    c = case
+    row, work = running(c, window_row(c, until=3600))
+    proof_in(c, work, CHECK)
+    assert edit(c, row, work, CHECK)['applied']
+    c.clock[0] = row['due_at'] + 210  # the first run took until here, so checks fall at :30 past the minute
+    finish(c, row)
+    assert current(c, row)['check_next_at'] == row['due_at'] + 270
+    assert quiet_until(c, row, 360)
+    assert c.clock[0] == row['due_at'] + 300
+    # The check after a run that ended shortly before the next slot is followed by one at that slot.
+    c.clock[0] = row['due_at'] + 570
+    finish(c, row)
+    tick(c)
+    assert current(c, row)['state'] == prep.STATE_SCHEDULED
+    assert current(c, row)['check_next_at'] == row['due_at'] + 600
+
+
 def test_a_hit_counts_as_the_slots_run_and_moves_the_next_slot(case):
     c = case
     row, _ = checked_row(c)

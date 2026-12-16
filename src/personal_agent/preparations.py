@@ -298,6 +298,11 @@ def check_slot_after(row, after):
     return anchor + (math.floor((after - anchor) / every) + 1) * every
 
 
+def check_by_slot(row, now, next_at):
+    """#1969: ``next_at``, or the row's next regular slot when that comes first, so its regular run starts on time."""
+    return min(next_at, check_slot_after(row, now)) if row['slot_seconds'] else next_at
+
+
 def _migrate_check_slots(db):
     """#1779: a row whose current receipt is a run's un-undone first check keeps the cadence it had."""
     for record in db.execute('SELECT id,self_change FROM preparations WHERE check_spec IS NOT NULL '
@@ -4438,8 +4443,8 @@ class Preparations:
                 if (change.get('run_key') == slot_key(job['request_key'] if job else None)
                         and change.get('after', {}).get('check_spec')):
                     # A replacement waits a full interval after the current Work returns.
-                    updates['check_next_at'] = min(current['until_at'], max(
-                        current['check_next_at'], now + current['every_seconds']))
+                    updates['check_next_at'] = min(current['until_at'], check_by_slot(current, now, max(
+                        current['check_next_at'], now + current['every_seconds'])))
                 following = None if closed_early or now >= current['until_at'] or current['run_count'] >= current['max_runs'] \
                     else updates.get('check_next_at', current['check_next_at'])
             elif current['recurrence'] == RECURRENCE_WINDOW:
