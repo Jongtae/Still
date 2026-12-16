@@ -399,7 +399,9 @@ class PaymentAuthority:
         if not lines:return ''
         lines+=[msg('lines.ledger_flows_unadjusted',source=self.service._redact_known_secrets(source))
                 for source in dict.fromkeys(unadjusted)]
-        return '\n'.join([*dict.fromkeys(lines),msg('lines.ledger_caps_note')])
+        # The owner words a limit as realised or net of cash flows; a value-only ledger still is what the gate judges.
+        wording=[msg('lines.ledger_caps_wording')] if unadjusted else []
+        return '\n'.join([*dict.fromkeys(lines),msg('lines.ledger_caps_note'),*wording])
 
     def cap_hold(self, db, *, line_id=None):
         """#1849: ``(caps, day)``: the delegation caps that refuse now, and today's settlement window.

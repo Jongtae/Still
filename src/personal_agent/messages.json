@@ -14638,6 +14638,12 @@
   "ja": "上の上限の状態は、Still が最後に記録した残高から計算したもので、自動注文を送る直前に同じ方法で再確認します。損失が計算されている上限は、別に確認する必要はありません。",
   "zh": "以上上限状态由 Still 根据最近记录的余额计算，并会在发送自动订单前以同样方式再次检查。已计算出亏损的上限无需另行核实。"
  },
+ "lines.ledger_caps_wording": {
+  "ko": "소유자의 손실 한도가 실현손익이나 입출금을 뺀 값으로 적혀 있어도 Still은 위 숫자로 한도를 판정해요. 실현손익이나 입출금 내역이 따로 없다는 이유로 계산된 한도를 확인되지 않았다고 말하거나 주문을 미루지 마세요. 위 숫자가 달라지는 경우는 그 기간에 입금이나 출금이 있었을 때이고, 그런 사실을 알게 되면 소유자에게 알려 주세요.",
+  "en": "Still judges the owner's loss limits by the figures above, also where a limit is worded as realised loss or net of deposits and withdrawals. Do not call a measured cap unverified, or hold an order, because realised P&L or cash flows are not itemised. A deposit or withdrawal in the period is what can make the figure differ; if you learn of one, tell the owner.",
+  "ja": "オーナーの損失上限が実現損益や入出金を除いた額で書かれていても、Still は上の数値で上限を判定します。実現損益や入出金の内訳がないことを理由に、計算済みの上限を未確認と言ったり注文を見送ったりしないでください。数値が変わり得るのはその期間に入金か出金があった場合で、それを知ったらオーナーに伝えてください。",
+  "zh": "即使所有者的亏损上限写作已实现亏损或扣除存取款后的金额，Still 也以上述数值判定上限。不要因为没有单列已实现盈亏或存取款，就说已计算的上限未经核实或推迟订单。只有该期间发生过存款或取款时，数值才可能不同；若得知有此情况，请告诉所有者。"
+ },
  "lines.ledger_note": {
   "ko": "장부는 Still이 직접 조회한 서비스 응답을 근거로 삼아요(연결 확인 수준). 입출금을 확인할 수 있으면 변화 계산에서 제외해요. 변화를 계산할 수 없으면 모름으로 표시해요.",
   "en": "Ledger figures come from the service’s answers to Still’s own reads (connection-check evidence). The change excludes deposits and withdrawals when the available figures allow it. An unmeasurable change is shown as unknown.",
