@@ -282,3 +282,21 @@ class QueueIsolation(_PaceCase):
         job = self.piece_run(piece)
         with self.store.db() as db:
             self.assertIsNone(prep.Preparations.run_refusal(db, job['id'], self.now))
+
+
+class AQueuedRunIsNotARunningOne(_PaceCase):
+    def test_a_run_reads_that_the_lines_next_run_has_not_started_1984(self):
+        """#1984: the line's other row is due while this one runs; the list must not say it is already running."""
+        from personal_agent.messages import msg
+        current = self.running(self.line_row(recurrence='daily'))
+        due = self.line_row(goal='sell what is left')
+        work = self.store.enqueue(due['goal_text'], prep.request_key(due['id'], due['due_at']))
+        with self.store.db() as db:
+            db.execute("UPDATE preparations SET state='running',last_run_job_id=? WHERE id=?", (work, due['id']))
+        listed = lambda: self.service.settings_orchestrator._preparations()['cancel']['value_label']
+        waiting = msg('settings_orchestrator.waiting_line')
+        self.assertEqual(listed().count(waiting), 1)
+        with self.store.db() as db:
+            db.execute("UPDATE jobs SET status='succeeded',delivery='none' WHERE id=?", (current['id'],))
+            db.execute("UPDATE jobs SET status='running' WHERE id=?", (work,))
+        self.assertNotIn(waiting, listed())

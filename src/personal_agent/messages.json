@@ -4943,6 +4943,18 @@
   "ja": "予約済み",
   "zh": "已预约"
  },
+ "settings_orchestrator.waiting_start": {
+  "ko": "시작 대기 중, 아직 실행되지 않았어요",
+  "en": "waiting to start, not running yet",
+  "ja": "開始待ち、まだ実行されていません",
+  "zh": "等待开始，尚未运行"
+ },
+ "settings_orchestrator.waiting_line": {
+  "ko": "시작 대기 중, 아직 실행되지 않았어요. 같은 일의 실행은 한 번에 하나씩만 해서 지금 실행이 끝난 뒤에 시작해요",
+  "en": "waiting to start, not running yet. Runs of the same work take turns, so it starts after the current one ends",
+  "ja": "開始待ち、まだ実行されていません。同じ仕事の実行は一度に一つなので、今の実行が終わってから始まります",
+  "zh": "等待开始，尚未运行。同一工作的运行每次只进行一个，所以要等当前运行结束后才开始"
+ },
  "settings_orchestrator.running": {
   "ko": "실행 중",
   "en": "Running",
