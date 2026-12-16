@@ -194,7 +194,7 @@ def test_live_twin_reserves_cash_for_open_buys_and_reuses_it_on_amendment():
     now = datetime(2026, 12, 14, 10, tzinfo=KST)
     record = SimpleNamespace(
         day='20261214', balance={'output1': [], 'output2': [{'dnca_tot_amt': '1000'}]},
-        prior_orders={}, price=lambda *args: '100', snapshot=lambda *args: None, bars=lambda *args: [],
+        prior_orders={}, price=lambda *args: '100', snapshot=lambda *args: None, bars=lambda *args: [], cutoff=0,
     )
     ledger = kis.Ledger(record, None)
     buy = {'PDNO': 'TEST', 'ORD_DVSN': '00', 'ORD_QTY': '10', 'ORD_UNPR': '90'}
@@ -221,9 +221,10 @@ def test_live_twin_fills_a_resting_order_when_a_later_minute_reaches_its_price()
             '20261214100100': {'stck_prpr': '98', 'stck_lwpr': '96', 'stck_hgpr': '99'},
             '20261214100200': {'stck_prpr': '98', 'stck_lwpr': '95', 'stck_hgpr': '104'},
             '20261214100300': {'stck_prpr': '98', 'stck_lwpr': '95', 'stck_hgpr': '110'}}
+    rows = {at: {'stck_bsop_date': at[:8], 'stck_cntg_hour': at[8:], **row} for at, row in rows.items()}
     record = SimpleNamespace(
         day='20261214', balance={'output1': [], 'output2': [{'dnca_tot_amt': '1000'}]}, prior_orders={},
-        price=lambda *args, **kwargs: '100', snapshot=lambda *args: None,
+        price=lambda *args, **kwargs: '100', snapshot=lambda *args: None, cutoff=0,
         bars=lambda kind, symbol, market, end, start='': [row for at, row in rows.items() if start <= at <= end])
     ledger = kis.Ledger(record, None)
     at = datetime(2026, 12, 14, 10, 0, 30, tzinfo=KST)
@@ -240,6 +241,29 @@ def test_live_twin_fills_a_resting_order_when_a_later_minute_reaches_its_price()
     assert ledger.order(sell, 'TTTC0801U', at.replace(minute=2))['rt_cd'] == '0'
     ledger.fill_resting(at.replace(minute=4))
     assert (ledger.state['cash'], ledger.state['positions']['TEST']['hldg_qty'], float(ledger.state['pnl'])) == ('1030', '0', 30)
+
+
+def test_live_twin_fills_follow_market_time_and_start_with_the_replay():
+    rows = [{'stck_bsop_date': '20261214', 'stck_cntg_hour': hour, 'stck_prpr': '100', 'stck_lwpr': low, 'stck_hgpr': high}
+            for hour, low, high in (('100100', '90', '100'), ('100200', '100', '110'), ('100300', '90', '100'))]
+    order = {'ord_dt': '20261214', 'ord_tmd': '093000', 'pdno': 'TEST', 'ord_qty': '1', 'rmn_qty': '1', 'cncl_yn': 'N',
+             'excg_id_dvsn_cd': 'KRX'}
+    buy = {**order, 'odno': '0001', 'ord_unpr': '90', 'sll_buy_dvsn_cd': '02'}
+    sell = {**order, 'odno': '0002', 'ord_unpr': '110', 'sll_buy_dvsn_cd': '01'}
+    now = datetime(2026, 12, 14, 10, 5, tzinfo=KST)
+    for minute, realized in ((0, 15), (2, 10)):
+        record = SimpleNamespace(
+            day='20261214', prior_orders={('20261214', row['odno']): row for row in (buy, sell)},
+            balance={'output1': [{'pdno': 'TEST', 'hldg_qty': '1', 'pchs_avg_pric': '100'}],
+                     'output2': [{'dnca_tot_amt': '1000'}]},
+            cutoff=now.replace(minute=minute).timestamp(),
+            bars=lambda kind, symbol, market, end, start='': [
+                row for row in rows if start <= row['stck_bsop_date'] + row['stck_cntg_hour'] <= end])
+        ledger = kis.Ledger(record, None)
+        ledger.fill_resting(now)
+        # From 10:00 the buy comes first (cost 95); from 10:02 its 10:01 touch is history and the sell comes first.
+        assert float(ledger.state['pnl']) == realized
+        assert ledger.state['positions']['TEST']['hldg_qty'] == '1'
 
 
 def test_live_twin_balance_applies_cash_and_equity_deltas():
@@ -515,7 +539,7 @@ def test_live_twin_partial_cancel_keeps_the_remainder_open(tmp_path):
                'ord_qty': '10', 'ord_unpr': '90', 'rmn_qty': '10', 'cncl_yn': 'N',
                'sll_buy_dvsn_cd': '02', 'ord_dvsn_cd': '00', 'excg_id_dvsn_Cd': 'NXT'}
     record = SimpleNamespace(
-        day='20261214', balance={'output1': [], 'output2': [{'dnca_tot_amt': '1000'}]},
+        day='20261214', cutoff=0, balance={'output1': [], 'output2': [{'dnca_tot_amt': '1000'}]},
         prior_orders={('20261214', '0001'): resting},
         price=lambda *args, **kwargs: '100', snapshot=lambda *args: None,
     )
@@ -532,7 +556,7 @@ def test_live_twin_partial_cancel_keeps_the_remainder_open(tmp_path):
 def test_live_twin_orderability_treats_zero_price_as_current_price(tmp_path):
     now = datetime(2026, 12, 14, 10, 0, tzinfo=KST)
     record = SimpleNamespace(
-        day='20261214', balance={'output1': [], 'output2': [{'dnca_tot_amt': '1000'}]}, prior_orders={},
+        day='20261214', cutoff=0, balance={'output1': [], 'output2': [{'dnca_tot_amt': '1000'}]}, prior_orders={},
         price=lambda *args, **kwargs: '100', snapshot=lambda *args: None,
     )
     ledger = kis.Ledger(record, tmp_path / 'broker-state.json')
@@ -589,7 +613,7 @@ def test_live_twin_partial_revision_keeps_the_unrevised_remainder(tmp_path):
                'ord_qty': '10', 'ord_unpr': '90', 'rmn_qty': '10', 'cncl_yn': 'N',
                'sll_buy_dvsn_cd': '02', 'ord_dvsn_cd': '00', 'excg_id_dvsn_Cd': 'NXT'}
     record = SimpleNamespace(
-        day='20261214', balance={'output1': [], 'output2': [{'dnca_tot_amt': '1000'}]},
+        day='20261214', cutoff=0, balance={'output1': [], 'output2': [{'dnca_tot_amt': '1000'}]},
         prior_orders={('20261214', '0001'): resting},
         price=lambda *args, **kwargs: '100', snapshot=lambda *args: None,
     )
@@ -634,7 +658,7 @@ def test_live_twin_scores_owner_typed_continuation_under_its_initiating_work(tmp
 def test_live_twin_daily_totals_start_from_the_captured_balance(tmp_path):
     now = datetime(2026, 12, 14, 14, 0, tzinfo=KST)
     record = SimpleNamespace(
-        day='20261214', prior_orders={}, price=lambda *args, **kwargs: '100', snapshot=lambda *args: None,
+        day='20261214', cutoff=0, prior_orders={}, price=lambda *args, **kwargs: '100', snapshot=lambda *args: None,
         balance={'output1': [], 'output2': [{'dnca_tot_amt': '1000', 'thdt_buy_amt': '500', 'thdt_sll_amt': '600',
                                              'tot_evlu_amt': '1000', 'nass_amt': '1000', 'scts_evlu_amt': '0'}]},
     )
@@ -674,7 +698,7 @@ def test_live_twin_balance_reports_shares_net_of_open_sells(tmp_path):
     now = datetime(2026, 12, 14, 10, 0, tzinfo=KST)
     held = {'pdno': 'TEST', 'hldg_qty': '10', 'ord_psbl_qty': '10', 'pchs_avg_pric': '90'}
     record = SimpleNamespace(
-        day='20261214', prior_orders={}, price=lambda *args, **kwargs: '100', snapshot=lambda *args: None,
+        day='20261214', cutoff=0, prior_orders={}, price=lambda *args, **kwargs: '100', snapshot=lambda *args: None,
         balance={'output1': [held], 'output2': [{'dnca_tot_amt': '1000', 'tot_evlu_amt': '1900',
                                                  'nass_amt': '1900', 'scts_evlu_amt': '900'}]},
     )
