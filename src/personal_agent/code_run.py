@@ -1566,13 +1566,14 @@ class CodeRunner:
         kept (``LineLedger.record``), never the response, so the run's still unknown state values need no redaction.
         A read that could not be recorded stays for the end of the run and the gate judges without it, as before.
         """
-        sent = dict(self._ledger_requests)
-        noted = {}
+        sent, earlier, noted = dict(self._ledger_requests), self._ledger_recorded, {}
+        if not sent:
+            return
         self._ledger_observe(noted, scratch=())
         if noted.get('ledger_reads_unrecorded'):
-            self._ledger_requests = {**sent, **self._ledger_requests}
+            self._ledger_requests, self._ledger_recorded = sent, earlier
         else:
-            self._ledger_recorded += noted.get('ledger_reads_recorded', 0)
+            self._ledger_recorded = noted.get('ledger_reads_recorded', 0)
 
     def _ledger_observe(self, result, *, scratch=None):
         """#1831: record a line's ledger figures from Still's own read for each reviewed GET this run sent.

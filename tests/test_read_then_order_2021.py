@@ -67,6 +67,9 @@ def test_the_first_order_of_the_day_is_judged_with_the_balance_its_run_just_read
     allowed, _reasons, result = send(c, run, BALANCE, order(1))
     assert allowed == [True, True] and trips(c) == []
     assert result['ledger_reads_recorded'] == 1 and len(c.remote.sent) == 1  # read once, not again after the run
+    # A later read of the same run is recorded at its end, and the run is told of both.
+    _allowed, _reasons, result = send(c, run, BALANCE, order(2), BALANCE)
+    assert result['ledger_reads_recorded'] == 2 and len(c.remote.sent) == 3
 
 
 def test_a_loss_read_in_the_same_run_refuses_that_runs_order(account):
