@@ -225,6 +225,11 @@ class ApprovingJudgment(RecordingJudgment):
             self.seen.append((context.purpose, dict(context.facts)))
             return StructuredDecision('decided', {'item': items_of(context)[0]['id'],
                 'answer': 'approve', 'rest': ''}, fixture_confidence())
+        if context.purpose == 'explicit-settings-request':
+            self.seen.append((context.purpose, dict(context.facts)))
+            return StructuredDecision('decided', {'change_about': '', 'message_about': '', 'same_item': True, 'asks': True,
+                                       'stated_values': '', 'set_values': '', 'values_agree': True},
+                                      fixture_confidence())
         return super().structured(context, question, schema, valid)
 
 
@@ -1237,3 +1242,34 @@ def test_unprovable_foreign_process_expires_when_heartbeat_stops(service, paired
     assert_no_pending_ingress(service)
     assert_recovery_message_is_data(service, 'echo before heartbeat stopped')
     assert_owner_message_after_recovery(service, paired, monkeypatch)
+
+
+@pytest.mark.parametrize('missing', ['', 'same_item', 'asks', 'values_agree'])
+def test_a_settings_request_applies_only_when_item_request_and_values_all_agree_2001(service, missing):
+    """#2001: a request about another item, a mere question or a value the owner never stated is not the owner's request."""
+    class Answers(RecordingJudgment):
+        def structured(self, context, question, schema, valid=None):
+            data = {name: (name != missing if item['type'] == 'boolean' else '')
+                    for name, item in schema['properties'].items()}
+            assert valid is None or valid(data)
+            return StructuredDecision('decided', data, fixture_confidence())
+    service.use_decision_engine(Answers())
+    judged = service.decision_judge.explicit_settings_request('Start the cancelled check again', 'Restore the check')
+    assert judged.outcome == ('no' if missing else 'yes')
+
+
+def test_a_route_with_only_yes_or_no_answers_still_settles_a_direct_settings_request_2001(service):
+    """#2001 review: such a route is asked the same question as one statement, not left without an answer."""
+    from personal_agent.decision import DecisionEngine
+
+    class YesOrNo(DecisionEngine):
+        asked = []
+
+        def judge(self, context, proposition):
+            self.asked.append(proposition)
+            return BinaryDecision('decided', 'restore' in context.facts['owner_message'], fixture_confidence())
+    service.use_decision_engine(YesOrNo())
+    ask = service.decision_judge.explicit_settings_request
+    assert ask('restore the cancelled check', 'Restore the check').outcome == 'yes'
+    assert ask('why was it cancelled?', 'Restore the check').outcome == 'no'
+    assert all('same_item, asks, values_agree are all true' in text for text in YesOrNo.asked)

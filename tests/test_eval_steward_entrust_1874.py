@@ -70,6 +70,11 @@ class ConversationEntrustment(_TermsCase):
         self.judgments = []
 
         def judge(context, _proposition):
+            if context.purpose in ('explicit-line-change', 'goal-reached', 'explicit-preparation-request'):
+                return BinaryDecision(OUTCOME_DECIDED, context.purpose != 'explicit-line-change', fixture_confidence())
+            return None
+
+        def shaped(context, _question, _schema):
             if context.purpose == 'explicit-settings-request':
                 words = context.facts['owner_message']
                 proposed = translate(context.facts['proposed_change'], 'en')
@@ -77,12 +82,12 @@ class ConversationEntrustment(_TermsCase):
                 matches = ('standing delegation' in words and '2%' in words and '5%' in words
                            and 'Amount limit Unrestricted' in proposed
                            and 'Day loss limit 2%' in proposed and 'Cumulative loss limit 5%' in proposed)
-                return BinaryDecision(OUTCOME_DECIDED, matches, fixture_confidence())
-            if context.purpose in ('explicit-line-change', 'goal-reached', 'explicit-preparation-request'):
-                return BinaryDecision(OUTCOME_DECIDED, context.purpose != 'explicit-line-change', fixture_confidence())
+                return StructuredDecision(OUTCOME_DECIDED, {'change_about': proposed, 'message_about': words, 'same_item': True,
+                                                            'asks': True, 'stated_values': words,
+                                                            'set_values': proposed, 'values_agree': bool(matches)}, fixture_confidence())
             return None
 
-        self.service.use_decision_engine(self.owner_acts(FixtureDecisionEngine(judge=judge)))
+        self.service.use_decision_engine(self.owner_acts(FixtureDecisionEngine(judge=judge, structured=shaped)))
 
     def draft_sequence(self, line_id=None, *, invented_amounts=False, revise_terms=False, **term_overrides):
         def current_line(body):
@@ -405,17 +410,21 @@ class ConversationEntrustment(_TermsCase):
         seen = []
 
         def judge(context, _proposition):
-            if context.purpose in ('explicit-line-change', 'explicit-settings-request'):
+            if context.purpose == 'explicit-line-change':
                 words = context.facts['owner_message']
                 seen.append((context.purpose, words))
                 return BinaryDecision(OUTCOME_DECIDED, outside in words, fixture_confidence())
             return None
 
         def shaped(context, _question, _schema):
-            if context.purpose != 'offer-accepted':
+            if context.purpose not in ('offer-accepted', 'explicit-settings-request'):
                 return None
             words = context.facts['owner_message']
             seen.append((context.purpose, words))
+            if context.purpose == 'explicit-settings-request':
+                return StructuredDecision(OUTCOME_DECIDED, {'change_about': 'a delegation', 'message_about': words,
+                                                            'same_item': True, 'asks': outside in words,
+                                                            'stated_values': '', 'set_values': '', 'values_agree': True}, fixture_confidence())
             return StructuredDecision(OUTCOME_DECIDED, {'offer_about': 'terms', 'message_about': words, 'same_work': True,
                                                         'accepts': outside in words}, fixture_confidence())
 
