@@ -4407,6 +4407,8 @@ class AgentService:
         # #1830: a routine line run plans on the pace the owner stated for its line (never authority).
         try:orchestration.pace=self.preparations_service.line_pace_for(job)
         except Exception:orchestration.pace=None
+        # #1990: a rule about how the line's runs go reaches the choice it is about.
+        orchestration.line_rules=self.preparations_service.line_rules_for(job)
         orchestration.read_progress = self.read_checkpoint_note(job)
         if orchestration.read_progress:
             orchestration.can_ask_location = False

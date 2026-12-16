@@ -300,3 +300,28 @@ class AQueuedRunIsNotARunningOne(_PaceCase):
             db.execute("UPDATE jobs SET status='succeeded',delivery='none' WHERE id=?", (current['id'],))
             db.execute("UPDATE jobs SET status='running' WHERE id=?", (work,))
         self.assertNotIn(waiting, listed())
+
+
+class ThePlanReadsTheLinesRules(_PaceCase):
+    """#1990: an owner's rule about how a line's runs go reaches the call that chooses their model and effort."""
+
+    RULE = '점검은 빠른 모델과 낮은 추론으로 2분 안에 마친다'
+
+    def test_a_run_of_the_line_hands_its_rules_and_todays_corrections_to_the_plan(self):
+        rules = self.service.preparations_service.line_rules_for
+        run = self.running(self.line_row(recurrence='daily'))
+        self.assertNotIn(self.RULE, rules(run))
+        brief = self.service.lines.current(self.line_id)
+        self.service.lines.write(self.line_id, 'owner-work', brief['version'], 'rule',
+                                 lambda value: {**value, 'rules': [{'text': self.RULE, 'from': 'owner-work'}]})
+        self.assertIn('- ' + self.RULE, rules(run).split('\n'))
+        # The line's account and Work outside a line plan as before.
+        account = self.line_row(recurrence='daily', origin=prep.ORIGIN_LINE_ACCOUNT, accepted_by=prep.ACCEPTED_LINE_PIECE)
+        self.assertEqual(rules(self.running(account)), '')
+        self.assertEqual(rules(self.store.job(self.store.enqueue('hello', 'plain'))), '')
+
+    def test_the_plan_is_asked_over_the_rules_only_when_there_are_some(self):
+        orchestration = Orchestration(None, TheOrchestratorAppliesThePace.catalogue(), request='r')
+        self.assertNotIn('line_rules', orchestration._plan_context([]).facts)
+        orchestration.line_rules = '- ' + self.RULE
+        self.assertIn(self.RULE, orchestration._plan_context([]).facts['line_rules'])
