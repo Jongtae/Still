@@ -133,12 +133,25 @@ class TermsService:
                                  (lt.slot(line_id), job['id'], lt.CURRENT, lt.KEPT)).fetchone()[0]
                 # Without a baseline only a first draft can pass the zero-version fence.
                 expected = max(read['terms_version'] if read else 0, own or 0)
-            confirmed = terms.confirmed(line_id, db) if cadence_missing else None
-        if cadence_missing:
-            words = service.owner_request_words(job) if not confirmed else ''
-            if confirmed:
-                fields['review_every_days'] = confirmed['review_every_days']
-            elif words:
+            running = terms.confirmed(line_id, db)
+            latest = terms.latest(line_id, db)
+        # '-' takes standing constraints away, since an amendment that leaves them out keeps them.
+        fields.update({key: '' for key in ('constraints', 'defaults') if str(fields.get(key, '')).strip() == '-'})
+        if running:
+            # #2018: an amendment is a patch on the terms that run now, as JSON Merge Patch (RFC 7396) reads a partial
+            # document: a field left out did not change, so the owner is never shown it reworded as a change.
+            fields = {**{key: running[key] for key in lt.CARRIED}, **fields}
+            if 'rule_change' not in fields and all(lt.same_field(key, fields[key], running[key]) for key in lt.OWNER_FIELDS):
+                if expected is not None and expected != latest['version']:
+                    raise lt.TermsRefusal('terms_version_conflict', str(latest['version']))
+                # What the AI fills in itself needs no confirmation (#1994), so there is nothing to offer.
+                if args.get('entrust') == 'yes':
+                    self.ps.entrust_line_root(job, line_id)
+                return {'line_id': line_id, 'terms_unchanged': True, 'terms_state': self.status(line_id)['state'],
+                        'next_step': msg('lines.terms_unchanged_next')}
+        elif cadence_missing:
+            words = service.owner_request_words(job)
+            if words:
                 fields['review_every_days'] = service.decision_judge.line_review_cadence(words, work_id=job['id'])
         with service.store.db() as db:
             db.execute('BEGIN IMMEDIATE')

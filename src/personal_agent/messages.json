@@ -14530,6 +14530,12 @@
   "ja": "条件を確定しました。{days}日ごとに点検してお知らせします。",
   "zh": "条款已确认。每 {days} 天回顾一次。"
  },
+ "lines.terms_unchanged_next": {
+  "ko": "지금 조건에서 소유자가 정하는 것(목표·손실 한도·기한·점검 주기·제약)은 바뀌지 않아서, 새 초안을 만들지 않았고 확정을 물을 것도 없어요. 소유자가 시킨 일을 지금 진행하세요. 오늘만의 방식이나 범위는 revise의 rule_scope=today로 적으세요.",
+  "en": "Nothing the owner decides (target, loss limit, end date, review cadence, constraints) changes from the running terms, so no draft was made and there is nothing to ask the owner to confirm. Carry on with what they asked for now. Put a method or scope for today only in revise with rule_scope=today.",
+  "ja": "いまの条件のうちオーナーが決めること（目標・損失上限・期限・点検周期・制約）は変わらないため、新しい下書きは作らず、確定を求めることもありません。頼まれたことをいま進めてください。今日だけの方法や範囲は revise の rule_scope=today に書いてください。",
+  "zh": "现行条件中由所有者决定的内容（目标、亏损上限、期限、检查周期、限制）没有变化，因此没有新建草案，也无需请所有者确认。请现在就进行所有者交代的事。仅限今天的方法或范围，请用 revise 的 rule_scope=today 记录。"
+ },
  "lines.terms_confirmed_next": {
   "ko": "소유자가 조건 {version}판을 확정해서 이제 적용돼요. 점검은 {days}일마다 정기 보고로 와요.",
   "en": "The owner confirmed terms version {version}; it applies now. Reviews come every {days} days with the periodic account.",

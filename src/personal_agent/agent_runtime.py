@@ -864,12 +864,12 @@ ENTRUSTED_LINE_ARGUMENTS={
             'and optional why (at most 200 characters). '
             'Every operation needs a decisions array citing settled decisions of this line.'),
  # #1838: a line's terms; generic, they name no task, site or amount Still reads.
- 'target':'Required for draft_terms: the outcome wanted, in the owner\'s words and units (at most 300 characters).',
- 'largest_loss':'Required for draft_terms: the largest loss the owner accepts, in their words (at most 300 characters).',
- 'horizon':'Required for draft_terms: the end date, YYYY-MM-DD.',
+ 'target':'For draft_terms: the outcome wanted, in the owner\'s words and units (at most 300 characters). A line\'s first terms need target, largest_loss and horizon; once terms run, send only the fields the owner changed for good, and the rest carries over.',
+ 'largest_loss':'For draft_terms: the largest loss the owner accepts, in their words (at most 300 characters).',
+ 'horizon':'For draft_terms: the end date, YYYY-MM-DD.',
  'review_every_days':('Draft review cadence, as a string: 1-12 days or whole weeks up to 84 days. '
                        'If omitted, Still uses the confirmed cadence or extracts a clear owner instruction.'),
- 'constraints':'For draft_terms, optional: lasting constraints the owner named, kept short (at most 1000 characters). A change for one day is rule_scope=today, not terms.',
+ 'constraints':'For draft_terms, optional: lasting constraints the owner named, kept short (at most 1000 characters); - removes them. A change for one day is rule_scope=today, not terms.',
  'entrust':'Use yes on draft_terms when the owner’s typed message entrusts this line now. Still judges those words.',
  'method_rule':('For draft_terms, propose one replacement standing method rule. Send drop_rule (the number of '
                 'the existing method rule) and expected_version from read. It only changes with owner confirmation.'),
