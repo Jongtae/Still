@@ -14867,10 +14867,10 @@
   "zh": "请提供现有代码运行连接的名称，以及与当前映射不同且非空的账本映射。"
  },
  "owner_roots.refusal_loss_unknown": {
-  "ko": "이 계좌에는 손실 한도가 있는데, 장부에 입출금을 뺀 손실이나 비율 한도를 계산할 값이 없어 이 계좌로 새 주문이나 변경을 보내지 않았어요. 사장님이 직접 입력하신 대화의 주문과, 사장님이 그 주문 하나를 직접 승인하신 것만 그대로 가요. 서비스에서 필요한 값을 읽은 뒤에 다시 판단해요.",
-  "en": "This account has a loss limit, but its ledger cannot measure the loss net of external cash flows or calculate a configured share right now, so no new order or change was sent through it; only the owner's own typed conversation, and an order the owner approves exactly, still goes through. It is judged again when the service reports the required figures.",
-  "ja": "この口座には損失上限がありますが、帳簿に入出金を除いた損失または割合の上限を計算する値がないため、この口座で新しい注文や変更を送信しませんでした。オーナーが自分で入力した会話の注文と、オーナーがその注文ひとつを直接承認したものだけはそのまま通ります。サービスから必要な値を読み取った後にもう一度判断します。",
-  "zh": "此账户设有亏损上限，但账本目前缺少扣除存取款影响后衡量亏损或计算比例上限所需的数值，因此没有通过此账户发送新订单或变更；只有主人亲自输入的对话以及主人逐笔批准的订单仍会执行。读取到服务报告的所需数值后会再次判断。"
+  "ko": "이 계좌에는 손실 한도가 있는데, 장부에 입출금을 뺀 손실이나 비율 한도를 계산할 값이 없어 이 계좌로 새 주문이나 변경을 보내지 않았어요. 사장님이 직접 입력하신 대화의 주문과, 사장님이 그 주문 하나를 직접 승인하신 것만 그대로 가요. 오늘 아직 잔고를 읽지 않았다면 이게 보통이에요. 서비스에서 이 계좌의 잔고를 읽으면 그 값으로 바로 다시 판단해요.",
+  "en": "This account has a loss limit, but its ledger cannot measure the loss net of external cash flows or calculate a configured share right now, so no new order or change was sent through it; only the owner's own typed conversation, and an order the owner approves exactly, still goes through. This is usual before the day's first balance is read. Reading this account's balance from the service gets it judged again at once.",
+  "ja": "この口座には損失上限がありますが、帳簿に入出金を除いた損失または割合の上限を計算する値がないため、この口座で新しい注文や変更を送信しませんでした。オーナーが自分で入力した会話の注文と、オーナーがその注文ひとつを直接承認したものだけはそのまま通ります。その日の残高をまだ読み取っていないときは普通の状態です。サービスからこの口座の残高を読み取るとその値ですぐに判断し直します。",
+  "zh": "此账户设有亏损上限，但账本目前缺少扣除存取款影响后衡量亏损或计算比例上限所需的数值，因此没有通过此账户发送新订单或变更；只有主人亲自输入的对话以及主人逐笔批准的订单仍会执行。当天尚未读取余额时这是正常状态。从服务读取此账户的余额后会立即按该数值重新判断。"
  },
  "owner_roots.refusal_line_not_active": {
   "ko": "이 상시 위임이 묶인 맡긴 일이 멈춰 있어 새 주문이나 변경을 보내지 않았어요.",

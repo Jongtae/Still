@@ -219,3 +219,15 @@ def test_each_account_is_told_open_exactly_when_the_gate_sends_there(case, first
                 made = [root['id'] for root in owner_roots.standing(db, c.clock[0])]
             for root in made:
                 c.service.set_standing_delegation({'revoke': root})
+
+
+def test_reading_the_balance_ends_the_unmeasured_reason_1998(case):
+    """#1998: the reason points at reading the balance, and one reading is enough for the next judgment."""
+    c = case
+    line = open_line(c, 'Account')
+    capped_unmeasured(c, line)
+    row = line_row(c, line)
+    reason = msg('owner_roots.refusal_loss_unknown')
+    assert reason in c.service.row_payment_text(c.preps.get(row['id']))
+    observe(c, line, 1000)
+    assert reason not in c.service.row_payment_text(c.preps.get(row['id']))
