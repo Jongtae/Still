@@ -810,6 +810,8 @@ ENTRUSTED_LINE_ARGUMENTS={
           'never invent a label. If the owner asks to remove the title, revise it to an empty string to use the task fallback.'),
  'scope':('For stop only. "work" (default) cancels current and pending runs and keeps the mission active. '
           '"line" ends the mission and cancels its work.'),
+ 'rule':('For revise: one rule holding only what the owner said or accepted. Never add a condition, a wait '
+         'or a limit of your own to it.'),
  'rule_scope':('For revise. Use today with rule, or with rules for several corrections, to apply them until '
                'owner-local midnight. Other fields in the same call are a separate standing revision. '
                'Use standing (default) for lasting rules. drop_rule removes a standing rule.'),
