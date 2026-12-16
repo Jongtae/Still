@@ -166,7 +166,7 @@ class LogSearch(audit_helpers._ServiceBase):
         with self.assertRaises(ToolError):
             caps.execute('search_conversation', {'query': '장전', 'order': 'random'})
         with self.assertRaises(ToolError):
-            caps.execute('search_conversation', {'query': '장전', 'limit': 11})
+            caps.execute('search_conversation', {'query': '장전', 'limit': 0})
 
     def test_window_listing_through_the_tool_and_peers_never_get_it(self):
         self.work('점검', '보고', request_key='preparation:w:s', created=100)
