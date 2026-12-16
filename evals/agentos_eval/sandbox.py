@@ -417,7 +417,7 @@ def clock_file(data):
 
 
 def reanchor_clock(data, at, timeout=10.0):
-    """Ask the server to travel to ``at`` now; True once its clock thread confirms."""
+    """Return the server's (simulated epoch, monotonic time) sample, or None on timeout."""
     path = clock_file(data)
     token = uuid.uuid4().hex
     path.write_text(json.dumps({'at': at, 'token': token}))
@@ -425,12 +425,13 @@ def reanchor_clock(data, at, timeout=10.0):
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
         try:
-            if done.read_text() == token:
-                return True
-        except OSError:
+            sample = json.loads(done.read_text())
+            if isinstance(sample, dict) and sample.get('token') == token:
+                return sample['epoch'], sample['monotonic']
+        except (OSError, ValueError):
             pass
         time.sleep(0.1)
-    return False
+    return None
 
 
 def clock_site(environ=None):

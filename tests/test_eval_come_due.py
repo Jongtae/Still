@@ -717,13 +717,45 @@ def test_unsupported_kind_ends_immediately_but_missing_admission_does_not(tmp_pa
     assert result['timed_out'] and result['elapsed'] == 11
 
 
-def test_reminder_recurring_slot_needs_observed_running_origin(tmp_path):
+def test_reminder_recurring_slot_can_use_observed_running_origin(tmp_path):
     trace = ReminderTrace(tmp_path,recurrence='daily')
     result = trace.wait()
     assert result['completed'] and result['reminder_origin']['preparation']['state'] == 'running'
     # Advanced state alone cannot distinguish a missed run-now from a scheduled run.
     trace = ReminderTrace(tmp_path/'unobserved',recurrence='daily',late=True)
     assert not trace.wait()['completed']
+
+
+@pytest.mark.parametrize('fault', [None, 'run_now_at_due', 'wrong_message'])
+def test_recurring_reminder_that_settles_between_polls(tmp_path, fault):
+    trace = ReminderTrace(tmp_path, recurrence='daily', fault=fault)
+    assert trace.preparations.due(trace.clock.wall()) == []
+
+    def sleep(seconds):
+        # The scheduler and delivery can both finish before the eval's next poll.
+        end = trace.clock.now + seconds
+        if trace.work_id is None and end >= 6:
+            trace.clock.now = 4
+            due, = trace.preparations.due(trace.clock.wall())
+            assert due['id'] == trace.row['id']
+            trace.update()
+            trace.clock.now = 6
+            trace.update()
+        trace.clock.now = end
+
+    result = r.wait_due(trace, trace.telegram, SPEC, SOURCE, trace.owner_ids, {}, trace.root,
+                        clock=trace.clock.mono, wall=trace.clock.wall, sleep=sleep, poll_interval=5,
+                        reader=trace.read)
+    assert trace.finished
+    observation = s.proactive_observation({'turns': [SOURCE], 'due_observations': [result]})
+    if fault is None:
+        assert result['completed']
+        proof = result['reminder_origin']
+        assert proof['preparation']['due_at'] > proof['scheduled']['due_at'] == trace.due
+        assert observation['outputs'][0]['kind'] == 'scheduled_reminder'
+    else:
+        assert not result['completed']
+        assert not observation['observed']
 
 
 def test_run_now_reused_at_scheduled_slot_does_not_promote_its_prior_reply(tmp_path):

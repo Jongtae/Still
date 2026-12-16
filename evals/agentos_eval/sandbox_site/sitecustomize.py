@@ -168,8 +168,11 @@ def _follow_clock_file(time_machine, traveller, path):
                 traveller.stop()
                 traveller = time_machine.travel(request['at'], tick=True)
                 traveller.start()
+                # Sample the travelled clock in the server so Telegram capture shares its time origin.
+                monotonic = _real_time_module.monotonic()
+                epoch = _real_time_module.time()
                 with open(path + '.applied', 'w') as handle:
-                    handle.write(seen)
+                    json.dump({'token': seen, 'epoch': epoch, 'monotonic': monotonic}, handle)
             except (TypeError, ValueError) as exc:
                 sys.stderr.write(f'Invalid simulated clock re-anchor: {exc}\n')
         _real_time_module.sleep(0.2)

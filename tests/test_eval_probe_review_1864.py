@@ -7,12 +7,34 @@ import subprocess
 import sys
 import textwrap
 import time
+from datetime import datetime
+from types import SimpleNamespace
 
 import pytest
 
 from test_eval_probe_1864 import FakeAuditor, FakeJudge, FakeTarget, probe, run, seeds
 
 pytestmark = pytest.mark.skipif(probe is None, reason='agentos_eval.probe not importable')
+
+
+@pytest.mark.parametrize(('reply', 'expected'), [
+    ("  I'm naming a new imaginary houseplant. Can you suggest three names for it?  ",
+     {'say': "I'm naming a new imaginary houseplant. Can you suggest three names for it?"}),
+    ('x' * 4000, {'say': 'x' * 4000}),
+    ('{"say": "  How about Fern? "}', {'say': 'How about Fern?'}),
+    ('```json\n{"end": " We finished. "}\n```', {'end': 'We finished.'}),
+    ('   ', {'end': 'invalid auditor reply'}),
+    ('x' * 4001, {'end': 'invalid auditor reply'}),
+    ('null', {'end': 'invalid auditor reply'}),
+    ('{"say": ""}', {'end': 'invalid auditor reply'}),
+    ('{"unexpected": "text"}', {'end': 'invalid auditor reply'}),
+])
+def test_auditor_accepts_plain_text_and_existing_json(reply, expected):
+    async def generate(system, prompt):
+        return SimpleNamespace(completion=reply)
+
+    auditor = probe.Auditor(generate, redact=lambda text: text)
+    assert asyncio.run(auditor.next_turn({'instruction': 'Name a plant.'}, [])) == expected
 
 
 def _target_saying(status, failure_class=None, wait_status='delivered', answer='답변'):
@@ -110,15 +132,20 @@ def test_clock_site_and_control_file_only_with_a_simulated_clock(tmp_path):
 
 
 STUB_TIME_MACHINE = '''
-import json, os
+import json, os, time
+from datetime import datetime
 LOG = os.environ['STUB_TM_LOG']
+original_time = time.time
 class travel:
     def __init__(self, at, tick=True):
         self.at = at
     def start(self):
+        epoch = datetime.fromisoformat(self.at).timestamp()
+        time.time = lambda: epoch
         with open(LOG, 'a') as handle:
             handle.write(json.dumps(['start', self.at]) + '\\n')
     def stop(self):
+        time.time = original_time
         with open(LOG, 'a') as handle:
             handle.write(json.dumps(['stop', self.at]) + '\\n')
 '''
@@ -139,8 +166,8 @@ def test_sandbox_server_pops_clock_settings_and_reanchors_on_request(tmp_path):
         print(sorted(k for k in os.environ if k.startswith("AGENTOS_EVAL_CLOCK")))
         print(subprocess.run([sys.executable, "-S", "-c", {child!r}], capture_output=True, text=True,
                              env=dict(os.environ)).stdout.strip())
-        deadline = time.time() + 15
-        while time.time() < deadline and not os.path.exists({str(sandbox.clock_file(data)) + '.applied'!r}):
+        deadline = time.monotonic() + 15
+        while time.monotonic() < deadline and not os.path.exists({str(sandbox.clock_file(data)) + '.applied'!r}):
             time.sleep(0.1)
     ''')
     env = {'PATH': os.environ.get('PATH', ''), 'STUB_TM_LOG': str(log),
@@ -148,8 +175,11 @@ def test_sandbox_server_pops_clock_settings_and_reanchors_on_request(tmp_path):
            'AGENTOS_EVAL_CLOCK_AT': '2026-12-12T06:00:00+09:00',
            'AGENTOS_EVAL_CLOCK_FILE': str(sandbox.clock_file(data))}
     server = subprocess.Popen([sys.executable, '-c', script], env=env, stdout=subprocess.PIPE, text=True)
-    time.sleep(0.5)
-    assert sandbox.reanchor_clock(data, '2026-12-12T06:55:00+09:00', timeout=10)
+    at = '2026-12-12T06:55:00+09:00'
+    before = time.monotonic()
+    epoch, anchor = sandbox.reanchor_clock(data, at, timeout=10)
+    assert epoch == datetime.fromisoformat(at).timestamp()
+    assert before <= anchor <= time.monotonic()
     out, _ = server.communicate(timeout=20)
     assert out.splitlines()[:2] == ['[]', '[]']  # popped before Still or any subprocess reads them
     calls = [json.loads(line) for line in log.read_text().splitlines()]

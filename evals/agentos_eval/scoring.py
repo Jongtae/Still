@@ -445,7 +445,8 @@ def proactive_observation(run):
             reminder = (proof.get('work', {}).get('id') == work
                         and proof.get('preparation', {}).get('id') == receipt.get('preparation_id')
                         and scheduled_reminder_origin(proof.get('preparation', {}), proof.get('work', {}),
-                                                      receipt.get('start'), proof.get('settlement'), receipt.get('due_epoch'))
+                                                      receipt.get('start'), proof.get('settlement'), receipt.get('due_epoch'),
+                                                      scheduled=proof.get('scheduled'))
                         and settled.get('outcome') == 'delivered' and settled.get('delivery') == 'sent'
                         and (receipt.get('settlement') or {}).get('job_id') == work
                         and settled.get('preparation_id') == receipt.get('preparation_id'))
