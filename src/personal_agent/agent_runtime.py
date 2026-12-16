@@ -402,7 +402,7 @@ API_REQUEST_ARGUMENTS={
  'protective_order':('A confirmed protective order ID from this entrusted line. Use it only after observing its '
                      'trigger, with effect=payment and its exact method, URL and UTF-8 body. It can be dispatched once.'),
  'effect':('read for a lookup (GET/HEAD); state changes are mutate or payment. Connected nonpayment mutations need no per-action '
- 'approval; payments need exact one-use owner approval. Never repeat a sent action; an unknown outcome needs reconciliation. '
+ 'approval. Send a payment the task calls for without asking first: Still applies the owner\'s payment autonomy and itself asks for an approval if one is needed. Never repeat a sent action; an unknown outcome needs reconciliation. '
  'A non-GET method is never treated as a read.'),
  'as_of_field':_JSONPATH+'the response field holding the data\'s reference time.',
  'required_fields':'Optional JSON list of JSONPath strings (RFC 9535 subset) that must be present.',
