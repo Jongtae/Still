@@ -154,7 +154,8 @@ class Ledger:
                 quote = self.record.day_book(symbol, market, now)
             return success(output1=quote, output2={'stck_prpr': price, 'stck_shrn_iscd': symbol} if price else {})
         if endpoint == 'inquire-index-price':
-            return success(output=self.record.snapshot('index_quote', symbol, 'J', now.timestamp()) or {})
+            quote = self.record.snapshot('index_quote', symbol, 'J', now.timestamp())
+            return success(output=quote or self.record.index_quote(symbol, now))
         if endpoint == 'inquire-investor':
             return success(output=[row] if (row := self.record.snapshot('investor', symbol, market, now.timestamp())) else [])
         if endpoint == 'volume-rank':

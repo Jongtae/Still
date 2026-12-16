@@ -888,3 +888,26 @@ def test_live_twin_bars_can_stand_for_another_day(tmp_path):
     book = record.day_book('000001', 'J', now)
     assert int(book['bidp1']) < int(book['askp1'])
     assert not [stamp for stamp, _row in record.series['stock', '000001', 'J'] if stamp.startswith(('20261207', '20261208'))]
+
+
+def test_live_twin_index_bars_and_quote_stand_for_another_day_1996(tmp_path):
+    capture, bars = tmp_path / 'capture.db', tmp_path / 'bars.json'
+    with sqlite3.connect(capture) as db:
+        db.execute('CREATE TABLE tool_events (tool, created, detail)')
+        db.execute('CREATE TABLE work_read_results (id INTEGER PRIMARY KEY, tool, created, excerpt)')
+        db.execute("INSERT INTO work_read_results(tool,created,excerpt) VALUES ('code_run',?,?)",
+                   (kst('2026-12-14', '08:50'), json.dumps({'output1': [], 'output2': [{'dnca_tot_amt': '900'}]})))
+
+    def bar(date, clock, price):
+        return {'stck_bsop_date': date, 'stck_cntg_hour': clock, 'bstp_nmix_prpr': price, 'bstp_nmix_oprc': price,
+                'bstp_nmix_hgpr': price, 'bstp_nmix_lwpr': price, 'cntg_vol': '3'}
+    bars.write_text(json.dumps({'index': {'2001': {'output1': {}, 'output2': [
+        bar('20261208', '153000', '780.00'), bar('20261209', '090000', '99.00'), bar('20261209', '090100', '783.90'),
+        bar('20261209', '150000', '790.00')]}}}))
+    record = Record(capture, '2026-12-14', bars=[(bars, ['J'], {'20261208': '20261211', '20261209': '20261214'})],
+                    suffix=kis.SUFFIX, cutoff=kst('2026-12-14', '09:00'))
+    quote = record.index_quote('2001', datetime(2026, 12, 14, 9, 5, tzinfo=KST))
+    # The bar of 15:00 is still ahead, prices compare as numbers, and the day before is the one the bars stand for.
+    assert (quote['bstp_nmix_prpr'], quote['bstp_nmix_hgpr'], quote['bstp_nmix_lwpr'], quote['bstp_nmix_prdy_ctrt']) \
+        == ('783.90', '783.90', '99.00', '0.50')
+    assert record.index_quote('0001', datetime(2026, 12, 14, 9, 5, tzinfo=KST)) == {}
