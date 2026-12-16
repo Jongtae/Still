@@ -591,6 +591,11 @@ class TermsService:
                    horizon=terms['horizon'], days=terms['review_every_days'],
                    constraints=terms['constraints'] or msg('label.none'), defaults=terms['defaults'] or msg('label.none'))
 
+    @staticmethod
+    def pending_line(terms):
+        # #1994: the method the AI filled in is its own judgment, so a run reads it and does not wait for the draft.
+        return msg('lines.terms_pending', version=terms['version'], defaults=terms['defaults'] or msg('label.none'))
+
     def text(self, status):
         parts = []
         if status['running'] is not None:
@@ -598,7 +603,7 @@ class TermsService:
         if status['state'] == lt.ENDED:
             parts.append(msg('lines.terms_ended', horizon=status['running']['horizon']))
         if status['pending'] is not None:
-            parts.append(msg('lines.terms_pending', version=status['pending']['version']))
+            parts.append(self.pending_line(status['pending']))
         return '\n'.join(parts)
 
     def run_text(self, job, row):

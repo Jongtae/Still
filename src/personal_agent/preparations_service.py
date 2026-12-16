@@ -1620,7 +1620,7 @@ class PreparationsService:
                     lines.append(msg('preparations.schedule_terms',version=terms['running']['version'],
                                      at=prep.local_text(terms['running']['confirmed_at'],row['timezone'])))
                 elif terms and terms['pending']:
-                    lines.append(msg('lines.terms_pending',version=terms['pending']['version']))
+                    lines.append(self.terms_service.pending_line(terms['pending']))
             with service.store.db() as db:
                 own=[dict(item) for item in db.execute(
                     'SELECT * FROM preparations WHERE created_from=? AND state IN (?,?,?,?) ORDER BY created_at LIMIT 8',

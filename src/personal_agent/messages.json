@@ -14543,10 +14543,10 @@
   "zh": "所有者确认的条款第 {version} 版（判断与汇报的标准，不授予任何权限）：目标 {target}；可接受的最大损失 {loss}；期限 {horizon}；每 {days} 天回顾；约束 {constraints}；默认值 {defaults}。"
  },
  "lines.terms_pending": {
-  "ko": "조건 {version}판은 소유자의 확정을 기다리는 초안이라 아직 적용되지 않아요. 이 대기는 아무것도 붙잡지 않아요. 소유자가 직접 기다리라고 하지 않았다면, 소유자가 시킨 일은 규칙과 이미 확정된 조건에 따라 지금 그대로 진행하세요.",
-  "en": "Terms version {version} is a draft waiting for the owner's confirmation; it does not apply yet. The wait holds nothing back: what the owner asked for goes on now under the rules and any terms already confirmed, unless the owner's own words say to wait.",
-  "ja": "条件の第{version}版はオーナーの確定を待つ下書きで、まだ適用されません。この待ちは何も止めません。オーナー自身が待つように言っていなければ、頼まれたことは規則と確定済みの条件に従って、いまそのまま進めてください。",
-  "zh": "条款第 {version} 版是等待所有者确认的草稿，尚未生效。这个等待不会搁置任何事情：除非所有者自己说要等，否则所有者交代的事现在就按规则和已确认的条款继续进行。"
+  "ko": "조건 {version}판은 소유자의 확정을 기다리는 초안이라, 거기서 바뀐 목표·손실 한도·제약은 아직 적용되지 않아요. 이 대기는 아무것도 붙잡지 않아요. 소유자가 직접 기다리라고 하지 않았다면, 소유자가 시킨 일은 규칙과 이미 확정된 조건 안에서 지금 그대로 진행하세요. 초안에서 소유자가 말하지 않아 당신이 채운 방법은 다음과 같고, 맡은 일을 하는 당신의 판단이니 확정 전에도 그대로 쓰세요. 규칙이나 확정된 조건과 부딪치면 그쪽을 따르세요: {defaults}",
+  "en": "Terms version {version} is a draft waiting for the owner's confirmation; a target, loss limit or constraint it changes does not apply yet. The wait holds nothing back: what the owner asked for goes on now within the rules and any terms already confirmed, unless the owner's own words say to wait. The method you filled in because the owner did not state it is below. It is your judgment in carrying out the work, so use it before the confirmation too; where it conflicts with a rule or a confirmed term, follow those: {defaults}",
+  "ja": "条件の第{version}版はオーナーの確定を待つ下書きで、そこで変わる目標・損失上限・制約はまだ適用されません。この待ちは何も止めません。オーナー自身が待つように言っていなければ、頼まれたことは規則と確定済みの条件の範囲で、いまそのまま進めてください。オーナーが言わずにあなたが埋めた方法は次のとおりです。任された仕事を進めるあなたの判断なので、確定前でもそのまま使ってください。規則や確定済みの条件とぶつかるときは、そちらに従ってください: {defaults}",
+  "zh": "条件第{version}版是等待所有者确认的草案，其中改变的目标、亏损上限和限制尚未适用。这一等待不会搁置任何事情。除非所有者亲口说要等，否则所有者交代的事现在就在规则和已确认条件的范围内照常进行。所有者没有说明而由你填入的方法如下，这是你执行所托之事的判断，确认前也照此使用；与规则或已确认条件冲突时，以后者为准：{defaults}"
  },
  "lines.terms_ended": {
   "ko": "조건이 끝났어요(기한 {horizon}이 지났거나 일이 끝났어요). 그렇다고 알리고, 새 조건을 정할지, 조건 없이 계속할지, 그만할지 소유자에게 물어보세요.",
