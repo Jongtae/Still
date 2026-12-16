@@ -14747,10 +14747,10 @@
   "zh": "以上上限状态由 Still 根据最近记录的余额计算，并会在发送自动订单前以同样方式再次检查。已计算出亏损的上限无需另行核实。"
  },
  "lines.ledger_caps_wording": {
-  "ko": "소유자의 손실 한도가 실현손익이나 입출금을 뺀 값으로 적혀 있어도 Still은 위 숫자로 한도를 판정해요. 실현손익이나 입출금 내역이 따로 없다는 이유로 계산된 한도를 확인되지 않았다고 말하거나 주문을 미루지 마세요. 위 숫자가 달라지는 경우는 그 기간에 입금이나 출금이 있었을 때이고, 그런 사실을 알게 되면 소유자에게 알려 주세요.",
-  "en": "Still judges the owner's loss limits by the figures above, also where a limit is worded as realised loss or net of deposits and withdrawals. Do not call a measured cap unverified, or hold an order, because realised P&L or cash flows are not itemised. A deposit or withdrawal in the period is what can make the figure differ; if you learn of one, tell the owner.",
-  "ja": "オーナーの損失上限が実現損益や入出金を除いた額で書かれていても、Still は上の数値で上限を判定します。実現損益や入出金の内訳がないことを理由に、計算済みの上限を未確認と言ったり注文を見送ったりしないでください。数値が変わり得るのはその期間に入金か出金があった場合で、それを知ったらオーナーに伝えてください。",
-  "zh": "即使所有者的亏损上限写作已实现亏损或扣除存取款后的金额，Still 也以上述数值判定上限。不要因为没有单列已实现盈亏或存取款，就说已计算的上限未经核实或推迟订单。只有该期间发生过存款或取款时，数值才可能不同；若得知有此情况，请告诉所有者。"
+  "ko": "소유자의 손실 한도가 실현손익이나 입출금을 뺀 값으로 적혀 있어도 Still은 위 숫자로 한도를 판정해요. 실현손익이나 입출금 내역이 따로 없다는 이유로 계산된 한도를 확인되지 않았다고 말하거나 주문을 미루지 마세요. 위 숫자가 달라지는 경우는 그 기간에 입금이나 출금이 있었을 때이고, 그런 사실을 알게 되면 소유자에게 알려 주세요. 규칙·조건·남은 일에 이 한도를 확인하거나 측정할 때까지 주문을 보류한다고 적혀 있으면, 위에 숫자로 계산된 한도는 이미 확인된 것이니 그 보류는 끝난 거예요. 새 예약이나 규칙에 옮겨 적지 말고, 남은 일에 남은 그 문장은 고쳐 적으세요.",
+  "en": "Still judges the owner's loss limits by the figures above, also where a limit is worded as realised loss or net of deposits and withdrawals. Do not call a measured cap unverified, or hold an order, because realised P&L or cash flows are not itemised. A deposit or withdrawal in the period is what can make the figure differ; if you learn of one, tell the owner. Where a rule, the terms or the open matters hold orders until a limit is verified or measured, a limit given as a figure above is verified and that hold is over. Do not copy it into a new schedule or rule, and correct the sentence if it is still in the open matters.",
+  "ja": "オーナーの損失上限が実現損益や入出金を除いた額で書かれていても、Still は上の数値で上限を判定します。実現損益や入出金の内訳がないことを理由に、計算済みの上限を未確認と言ったり注文を見送ったりしないでください。数値が変わり得るのはその期間に入金か出金があった場合で、それを知ったらオーナーに伝えてください。規則・条件・残りの事項に、上限を確認または測定できるまで注文を保留すると書かれていても、上に数値で計算された上限は確認済みなので、その保留は終わっています。新しい予定や規則に書き写さず、残りの事項に残っている文は書き直してください。",
+  "zh": "即使所有者的亏损上限写作已实现亏损或扣除存取款后的金额，Still 也以上述数值判定上限。不要因为没有单列已实现盈亏或存取款，就说已计算的上限未经核实或推迟订单。只有该期间发生过存款或取款时，数值才可能不同；若得知有此情况，请告诉所有者。若规则、条件或未完事项写着在核实或测定上限之前暂不下单，则上面已给出数值的上限即为已核实，该保留已经结束。不要把它抄入新的安排或规则；未完事项中若仍有这句话，请改正。"
  },
  "lines.ledger_note": {
   "ko": "장부는 Still이 직접 조회한 서비스 응답을 근거로 삼아요(연결 확인 수준). 입출금을 확인할 수 있으면 변화 계산에서 제외해요. 변화를 계산할 수 없으면 모름으로 표시해요.",
