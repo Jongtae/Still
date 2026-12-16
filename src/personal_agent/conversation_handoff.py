@@ -687,7 +687,7 @@ MEMORY_FACT_PROPOSITION = prompt('memory_fact')
 OWNER_STATED_MEMORY_PROPOSITION = prompt('owner_stated_memory')
 #: SEC-ATTN-01 (#659): is the owner's own message the acceptance of this preparation?
 #: #619: the owner's own typed message asks for exactly this settings change.
-SETTINGS_REQUEST_PROPOSITION = prompt('settings_request')
+SETTINGS_REQUEST_QUESTION = prompt('settings_request')
 PREPARATION_REQUEST_PROPOSITION = prompt('preparation_request')
 #: #1678: do the proposed runs carry out the action the owner's latest message commanded?
 COMMANDED_ACTION_PROPOSITION = prompt('commanded_action')
@@ -1641,10 +1641,28 @@ class ConversationJudgments:
                                                               'recent_conversation': conversation or 'none',
                                                               'proposed_change': change},
                                 uncut=('owner_message', 'recent_conversation'), work_id=work_id, host=True)
-        decision = self.engine.judge(context, SETTINGS_REQUEST_PROPOSITION)
-        verdict = self.policy.binary(decision)
-        return Judgment(JUDGMENT_UNAVAILABLE if verdict == 'unknown' else verdict,
-                        source=decision.confidence.provider or decision.outcome)
+        return self._about_then_all(context, SETTINGS_REQUEST_QUESTION,
+                                    {'change_about': str, 'message_about': str, 'same_item': bool, 'asks': bool,
+                                     'stated_values': str, 'set_values': str, 'values_agree': bool})
+
+    def _about_then_all(self, context, question, fields):
+        """Yes only when every ``bool`` of ``fields`` is true; the ``str`` ones are written out on the way (#1959, #2001).
+
+        ``fields`` keeps the order the model answers in.  Naming what each side is about, and the values each
+        states, before deciding keeps a request about one thing from being read as a request about another.
+        """
+        kinds = {str: 'string', bool: 'boolean'}
+        schema = {'type': 'object', 'additionalProperties': False,
+                  'properties': {name: {'type': kinds[kind]} for name, kind in fields.items()}, 'required': list(fields)}
+        flags = [name for name, kind in fields.items() if kind is bool]
+        decision = self.engine.structured(context, question, schema,
+                                          lambda data: all(isinstance(data.get(flag), bool) for flag in flags))
+        data = self.policy.structured(decision)
+        source = decision.confidence.provider or decision.outcome
+        if data is None:
+            return Judgment(JUDGMENT_UNAVAILABLE, source=source)
+        yes = all(data[flag] for flag in flags) and self.policy.confident_binary(decision)
+        return Judgment(JUDGMENT_YES if yes else JUDGMENT_NO, source=source)
 
     def watch_notification_needed(self, goal, result, last_notified, work_id=None, offer=None, report_promise=None):
         """Should this watch run's ``result`` reach the owner now (#719)?
@@ -1698,18 +1716,8 @@ class ConversationJudgments:
         """
         context = self._context('offer-accepted', {'owner_message': utterance, 'offer_name': name, 'open_offer': offer},
                                 uncut=('owner_message', 'open_offer'), work_id=work_id, host=True)
-        flags = {'same_work': {'type': 'boolean'}, 'accepts': {'type': 'boolean'}}
-        schema = {'type': 'object', 'additionalProperties': False,
-                  'properties': {'offer_about': {'type': 'string'}, 'message_about': {'type': 'string'}, **flags},
-                  'required': ['offer_about', 'message_about', *flags]}
-        decision = self.engine.structured(context, OFFER_ACCEPTED_QUESTION, schema,
-                                          lambda data: all(isinstance(data.get(flag), bool) for flag in flags))
-        data = self.policy.structured(decision)
-        source = decision.confidence.provider or decision.outcome
-        if data is None:
-            return Judgment(JUDGMENT_UNAVAILABLE, source=source)
-        accepted = data['same_work'] and data['accepts'] and self.policy.confident_binary(decision)
-        return Judgment(JUDGMENT_YES if accepted else JUDGMENT_NO, source=source)
+        return self._about_then_all(context, OFFER_ACCEPTED_QUESTION,
+                                    {'offer_about': str, 'message_about': str, 'same_work': bool, 'accepts': bool})
 
     def watch_window_closed(self, goal, result, work_id=None, offer=None, window=None):
         """Can the observed result end this accepted window early (#797)?
