@@ -2167,7 +2167,7 @@ class WorkExecutor:
         run.outcome=ws.derive_status(goal,effect,steps,shortfall=shortfall,
                                      owner_gate=run.context_approval_needed[0],login_pending=login_pending)
         if run.outcome in ('partial','failed') and service.effect_progress_note(job):
-            pending = service.effect_pending_notice(job)
+            pending = service.effect_pending_notice(job,reported=bool((run.worker_answer or '').strip()))
             if pending:
                 run.response = (run.response or '').rstrip() + '\n\n' + pending
         # #752: the reached goal recovers the steps, on either route; Evidence keeps the calls.

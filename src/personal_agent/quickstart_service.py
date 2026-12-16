@@ -7178,12 +7178,15 @@ class AgentService:
         from .agent_runtime import effect_receipt_note
         return self._redact_known_secrets(effect_receipt_note(self.store,job['id']))
 
-    def effect_pending_notice(self, job):
+    def effect_pending_notice(self, job, *, reported=False):
         with self.store.db() as db:
             piece = db.execute("SELECT 1 FROM preparations WHERE created_from=? AND origin=? AND state=?",
                                (job['id'], prep.ORIGIN_LINE_PIECE, prep.STATE_SCHEDULED)).fetchone()
             row = db.execute('SELECT * FROM preparations WHERE id=?',
                              (prep.preparation_of(job.get('request_key')) or '',)).fetchone()
+        # #1988: a scheduled run that wrote its own report says what is left there; this line names nothing.
+        if row and reported:
+            return ''
         # #1971: a watch whose next run is coming goes on by itself; nothing is left for the owner to wonder about.
         if row and row['recurrence'] == prep.RECURRENCE_WINDOW and not row['run_return_state'] \
                 and prep.next_window_slot(dict(row), self.preparations.clock()) is not None:
