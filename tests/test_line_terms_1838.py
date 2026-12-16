@@ -554,6 +554,24 @@ class ConfirmationTests(_TermsCase):
         status = self.status(line)
         self.assertEqual((status['state'], status['running']['version'], status['pending']), (lt.RUNNING, 3, None))
 
+    def test_the_outcome_judgment_of_a_run_reads_which_terms_the_owner_confirmed_1986(self):
+        brief, _work = self.open_line()
+        line = brief['line_id']
+        row = self.service.preparations.create(
+            kind='prepare', goal='act once the terms are confirmed', due_at=self.now + 60, timezone='Asia/Seoul', recurrence=None,
+            channel='web', created_from='owner-work', state=prep.STATE_SCHEDULED,
+            accepted_by=prep.ACCEPTED_OWNER_REQUEST, line_id=line)
+        run = self.store.job(self.store.enqueue(row['goal_text'], prep.request_key(row['id'], row['due_at'])))
+        told = lambda: self.service.preparations_service.work_schedule_fact(run)
+        waiting = msg('lines.terms_pending', version=1)
+        self.assertNotIn(waiting, told())
+        self.draft(line)
+        self.assertIn(waiting, told())
+        self.accept(1)
+        confirmed = self.status(line)['running']['confirmed_at']
+        self.assertIn(msg('preparations.schedule_terms', version=1, at=prep.local_text(confirmed, 'Asia/Seoul')), told())
+        self.assertNotIn(waiting, told())
+
     def test_a_passed_horizon_ends_the_terms(self):
         brief, _work = self.open_line()
         line = brief['line_id']

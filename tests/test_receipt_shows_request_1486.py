@@ -4,6 +4,7 @@ import tempfile
 from pathlib import Path
 
 from personal_agent.agent_runtime import RECEIPT_REQUEST_CHARS, effect_receipt_note
+from personal_agent.prompt_files import prompt
 from personal_agent.quickstart_store import QuickStore
 
 REQUEST = ('POST [redacted]:9443[redacted]\n{"CANO":"[redacted]","PDNO":"034020","ORD_QTY":"5",'
@@ -45,3 +46,11 @@ def test_a_long_request_is_bounded_and_a_receipt_without_one_shows_none():
     tmp, store, job, _ = receipt_store(None)
     with tmp:
         assert 'request' not in facts(effect_receipt_note(store, job))[0]
+
+
+def test_a_judgment_reads_the_receipts_without_the_next_workers_instructions_1986():
+    tmp, store, job, _receipt = receipt_store()
+    with tmp:
+        brief, evidence = effect_receipt_note(store, job), effect_receipt_note(store, job, evidence=True)
+    assert facts(evidence) == facts(brief)
+    assert prompt('effect_continuation') in brief and prompt('effect_continuation') not in evidence

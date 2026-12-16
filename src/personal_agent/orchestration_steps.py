@@ -376,7 +376,9 @@ class OrchestrationSteps:
         receipt_note = service.effect_progress_note({'id': job_id})
         effect_ledger = None
         if receipt_note:
-            observations = receipt_note+'\n'+observations[:max(0,16000-len(receipt_note)-1)]
+            # #1986: the judgment reads the receipts as facts; the instructions beside them are the next worker's.
+            receipts = service.effect_progress_note({'id': job_id}, evidence=True)
+            observations = receipts+'\n'+observations[:max(0,16000-len(receipts)-1)]
             ledger = getattr(service.current_decision_budget(),'ledger',None)
             if (effect == 'changed' and not owner_needed and not unaccounted and ledger is not None
                     and not ledger.lapse() and service.may_continue(job_id,'effect-resume')[0]):

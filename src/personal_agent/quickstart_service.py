@@ -7174,9 +7174,9 @@ class AgentService:
                                 ancestors)
             return '\n\n'.join((root['message'], *(row['content'] for row in steers)))
 
-    def effect_progress_note(self, job):
+    def effect_progress_note(self, job, *, evidence=False):
         from .agent_runtime import effect_receipt_note
-        return self._redact_known_secrets(effect_receipt_note(self.store,job['id']))
+        return self._redact_known_secrets(effect_receipt_note(self.store,job['id'],evidence=evidence))
 
     def effect_pending_notice(self, job):
         with self.store.db() as db:

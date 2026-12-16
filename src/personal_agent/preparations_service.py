@@ -19,6 +19,7 @@ from .line_decisions import LineDecisions
 from . import preparations as prep
 from . import premise_changes
 from . import line_pace
+from . import line_terms as lt
 from . import owner_model as om
 from . import work_status as ws
 from .agent_runtime import WORK_STOP_KEEP, WORK_STOP_KEY, ToolError, WorkLedger, not_run, ran_field
@@ -1613,6 +1614,13 @@ class PreparationsService:
                                      end=self.schedule_end_text(row)))
                 total=prep.rule_run_total(row.get('recurrence'))
                 if total:lines[-1]+=' '+msg('preparations.schedule_run_total',total=total)
+                # #1986: a goal may say what waits for the owner to confirm the line's terms; say which version is confirmed.
+                terms=self.terms_service.status(row['line_id']) if row and row.get('line_id') else None
+                if terms and terms['running'] and terms['state']!=lt.ENDED:
+                    lines.append(msg('preparations.schedule_terms',version=terms['running']['version'],
+                                     at=prep.local_text(terms['running']['confirmed_at'],row['timezone'])))
+                elif terms and terms['pending']:
+                    lines.append(msg('lines.terms_pending',version=terms['pending']['version']))
             with service.store.db() as db:
                 own=[dict(item) for item in db.execute(
                     'SELECT * FROM preparations WHERE created_from=? AND state IN (?,?,?,?) ORDER BY created_at LIMIT 8',
