@@ -457,6 +457,10 @@ class CheckApprovals:
             raise mark_refusal(ApiError(authority.refusal_text(code), 'payment_autonomy_changed', ran=False), code)
         return None
 
+    def ledger_account_lines(self, connection):
+        """#2021: a check's balance read is the account's, so the caps its own order is judged by read it too."""
+        return self.service.preparations_service.ledger_service.account_lines(connection)
+
     def flush_cap_trips(self):
         # #1832: a cap reached inside the reservation's transaction is latched once it ended.
         return self.service.payment_authority.flush_cap_trips()

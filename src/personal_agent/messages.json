@@ -14770,6 +14770,12 @@
   "ja": "計算できないため、自動注文は止まります。",
   "zh": "无法计算，因此自动下单被阻止。"
  },
+ "lines.ledger_cap_unread": {
+  "ko": "이 기간의 잔고를 아직 읽지 않았을 뿐, 막힌 상태가 아니에요. 자동 주문 전에 확인된 장부 조회({reads})를 보내면 같은 실행의 주문부터 바로 그 값으로 판단해요.",
+  "en": "Only this window's balance has not been read yet; nothing is held. Send the reviewed ledger read ({reads}) before an automated order, and orders from that same run on are judged with it.",
+  "ja": "この期間の残高をまだ読み取っていないだけで、止まってはいません。自動注文の前に確認済みの帳簿照会（{reads}）を送ると、同じ実行の注文からその値で判断します。",
+  "zh": "只是尚未读取此期间的余额，并未被阻止。在自动下单前发送已审核的账本查询（{reads}），从同一次运行的订单起就会按该数值判断。"
+ },
  "lines.ledger_cap_unknown_continued": {
   "ko": "계산할 수 없지만 소유자가 오늘은 계속하기로 해서, 이 한도는 오늘 자동 주문을 막지 않아요.",
   "en": "It cannot be measured, but the owner chose to continue today, so this cap does not hold automated orders today.",
