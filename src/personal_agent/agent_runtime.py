@@ -827,7 +827,8 @@ ENTRUSTED_LINE_ARGUMENTS={
  'open_matters':('For open or revise: what later runs must still do, wait for or avoid, and a recorded end with its reason; '
                  'at most 1000 characters (a longer value is refused and nothing is saved), in plain words. It is the line\'s plan, not a log: what a run observed or did '
                  '(figures, prices, times checked) goes in that run\'s own answer, whose start later runs receive. Change it only '
-                 'when what later runs should do changes. Run-written matters become dated notes after the owner’s day ends.'),
+                 'when what later runs should do changes. Never write a state Still records itself (a confirmation, approval, limit '
+                 'or schedule that waits); later runs read it from Still. What the owner said to wait for is a rule. Run-written matters become dated notes after the owner’s day ends.'),
  # #1274: generic; names no task or service.
  'rehearsal':('For open or revise. true: the line runs in rehearsal. Its external changes are recorded as rehearsed, '
               'not sent. Use it when the owner asks to try the line out first. false takes the line live, and only '

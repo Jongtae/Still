@@ -86,6 +86,24 @@ class OpenMattersQuiet(_RunCase):
         self.assertEqual(brief['open_matters'], '')
         self.assertEqual(brief['previous_run_notes'], {'date': '2027-01-15', 'text': hold})
 
+    def test_a_note_keeps_the_time_it_was_written_while_the_line_changes_around_it(self):
+        """#2018: the owner's conversation note stays current and is never shown without its time."""
+        self.service.context_observations.set_controls({'timezone': 'Asia/Seoul'})
+        line = self.brief['line_id']
+        self.clock[0] = datetime.fromisoformat('2027-01-15T05:00:00+00:00').timestamp()
+        owner = self.store.job(self.store.enqueue('Keep this pending', 'owner-note-2018', 'web', None, owner_typed=True))
+        note = 'The draft waits for a confirmation.'
+        self.line_call(owner, action='revise', line=line, expected_version='1', open_matters=note)
+        self.clock[0] += 3 * 86400
+        self.line_call(owner, action='revise', line=line, expected_version='2', rule='Report in one sentence.')
+        lines = self.service.preparations_service
+        shown = msg('lines.open_note', at='2027-01-15 14:00 (Fri, Asia/Seoul)', text=note)
+        row, run = self.running(line=line)
+        self.assertIn(shown, lines.line_run_input(run, row))
+        self.assertIn(shown, lines.line_read(line)['text'])
+        self.line_call(owner, action='revise', line=line, expected_version='3', open_matters='Something else.')
+        self.assertIn(msg('lines.open_note', at='2027-01-18 14:00 (Mon, Asia/Seoul)', text='Something else.'), lines.line_read(line)['text'])
+
     def test_a_run_writing_after_midnight_keeps_its_start_day(self):
         self.service.context_observations.set_controls({'timezone': 'Asia/Seoul'})
         self.clock[0] = datetime.fromisoformat('2027-01-15T14:55:00+00:00').timestamp()
