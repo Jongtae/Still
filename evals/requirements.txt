@@ -11,6 +11,9 @@ openai==3.68.0
 # #1297: inspect-ai asks only for >=0.12.0; 1.x removed acp.helpers, which every eval imports.
 # Agent Client Protocol Python SDK, Apache-2.0.
 agent-client-protocol==0.12.1
+# MIT. The sandbox server Python needs this for the simulated clock.
+# time-machine: Adam Johnson, MIT, 3.6.0 (PyPI). #1864: the probe's simulated sandbox clock (sitecustomize).
+time-machine==3.6.0
 
 # AppWorld (#484): Python >= 3.11, in its own venv, never this Inspect venv;
 # its dependency pins conflict. No AppWorld code/data/tests are committed here.

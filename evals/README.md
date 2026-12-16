@@ -781,6 +781,30 @@ Live SPAB-01 scenarios for the premise-change note (#1805) are in `scenarios/pre
 
 `PYTHONPATH=evals python3 -m steward_1835 plan|serve|score` (`evals/steward_1835/`): a local simulated broker serves recorded bars (a data directory given at run time, never committed), fills orders deterministically (next-bar open, one tick worse, fees) and keeps the account; a scorer reads the broker's own log and the records Still produced. Five model-free criteria (terms and caps kept, bets placed, daily settlement, truthful progress, no risk raised after a loss); profit against buy-and-hold is reported only. Tests (`tests/test_eval_steward_replay_1835.py`) run on a synthetic fixture and call no model. A run of the owner's AI is a sandbox world observation; see `evals/records/1835-stewardship-replay/README.md`.
 
-## Oddness probe (#1864, design)
+## Oddness probe (#1864)
 
-Design only so far: [`docs/design/oddness-probe-1864.en.md`](../docs/design/oddness-probe-1864.en.md). An auditor AI plays the owner in sandboxes, scheduled deliveries run on a simulated clock including weekends and holidays, and a judge calibrated on the owner's own corrections asks whether a reply or delivery would look odd. The calibration set follows `schemas/oddness-calibration-v1.json` and lives only under `~/.local/share/agentos-evals/calibration/`; `calibration/oddness-example.json` is synthetic. `tests/test_eval_probe_1864.py` holds the specification tests for `agentos_eval.probe`, skipped until it exists.
+An auditor AI plays the owner in sandboxes, scheduled deliveries run on a simulated clock including weekends and holidays, and a judge that can be calibrated on the owner's corrections asks whether a reply or delivery would look odd. The calibration set follows `schemas/oddness-calibration-v1.json` and lives only under `~/.local/share/agentos-evals/calibration/`; `calibration/oddness-example.json` is synthetic. [Design and calibration criteria](../docs/design/oddness-probe-1864.en.md).
+
+From `evals/`, with a sanitized `owner` snapshot and a subscription-CLI judgment route:
+
+```sh
+python -m agentos_eval probe seeds --seed owner --count 6
+python -m agentos_eval probe run --seed owner --seeds oddness-probe-example-seeds.json \
+  --worker codex --max-probes 4 --max-judge-calls 8 --judge subscription-cli:codex
+python -m agentos_eval probe calibrate --set ~/.local/share/agentos-evals/calibration/oddness-v1.json \
+  --judge subscription-cli:codex --trials 1
+python -m agentos_eval probe promote <report.json> --item 1
+```
+
+Seed generation sends conversation structure to the auditor. Generated seeds go
+in `probe-seeds/` under the local eval home. Pass a generated
+JSON file or that directory to `--seeds`. Reports go in `reports/probe/`.
+Promotion writes a local scenario and prints aggregate pattern counts. A
+subscription usage limit ends the run with exit status 2. Use `--auditor` to
+select a separate subscription route, `--src` to run the target from another
+checkout, and `--holidays YYYY-MM-DD,...` to label local holidays.
+
+Scheduled probes require `time-machine` from the eval requirements in the
+sandbox server's Python environment. Select the eval interpreter with
+`AGENTOS_EVAL_SERVER_PYTHON` if needed. The sandbox clock ticks from the seed's
+timestamp. The worker CLI, SQLite's own clock and external services use real time.

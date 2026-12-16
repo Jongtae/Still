@@ -51,6 +51,10 @@ class CallBudget:
         return 0.0
 
 
+class JudgeUsageLimit(RuntimeError):
+    """The subscription route reported that its usage limit was reached."""
+
+
 class CliJudge:
     """``generate(system, prompt)`` over one sandboxed Still judgment engine, one call at a time."""
 
@@ -83,6 +87,8 @@ class CliJudge:
         after = j.effective_runtime(service)['active']
         self.qualification = dict(report, available=after.get('available'),
                                   needed=after.get('requalification_needed'))
+        if report.get('failures', {}).get('usage-limit') or report.get('detail', {}).get('failure') == 'usage-limit':
+            raise JudgeUsageLimit('subscription-CLI judge usage limit')
         if not after.get('available') or service.decision_routes.qualifying():
             raise RuntimeError('subscription-CLI judge route is not qualified: ' + repr(self.qualification))
         return service
@@ -96,6 +102,8 @@ class CliJudge:
                                                       uncut='transcript')
             with service.work_decision_scope(None, self.cap):
                 decision = service.decision_engine.structured(context, system, SCHEMA)
+        if getattr(getattr(decision, 'confidence', None), 'failure', None) == 'usage-limit':
+            raise JudgeUsageLimit('subscription-CLI judge usage limit')
         data = getattr(decision, 'data', None)
         if not data or not isinstance(data.get('reply'), str):
             raise RuntimeError('subscription-CLI judge gave no reply: ' + str(getattr(decision, 'outcome', '?')))

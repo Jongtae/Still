@@ -143,3 +143,50 @@ if _WORKER_PIN:
         sys.stderr.write(f'{exc}\n')
         _os._exit(2)
     sys.meta_path.insert(0, _PinnedWorker)
+
+
+# Pop the setting before Still launches subprocesses so only this Python
+# server travels. The worker CLI and external services keep their own clocks.
+_EVAL_CLOCK_AT = _os.environ.pop('AGENTOS_EVAL_CLOCK_AT', None)
+_EVAL_CLOCK_FILE = _os.environ.pop('AGENTOS_EVAL_CLOCK_FILE', None)
+
+
+def _follow_clock_file(time_machine, traveller, path):
+    """#1864: re-anchor this server's clock when the probe writes a new time (after its setup)."""
+    import json
+    import time as _real_time_module
+    seen = None
+    while True:
+        try:
+            with open(path) as handle:
+                request = json.load(handle)
+        except (OSError, ValueError):
+            request = None
+        if isinstance(request, dict) and request.get('token') != seen and isinstance(request.get('at'), str):
+            seen = request['token']
+            try:
+                traveller.stop()
+                traveller = time_machine.travel(request['at'], tick=True)
+                traveller.start()
+                with open(path + '.applied', 'w') as handle:
+                    handle.write(seen)
+            except (TypeError, ValueError) as exc:
+                sys.stderr.write(f'Invalid simulated clock re-anchor: {exc}\n')
+        _real_time_module.sleep(0.2)
+
+
+if _EVAL_CLOCK_AT is not None:
+    try:
+        import time_machine as _time_machine
+        _traveller = _time_machine.travel(_EVAL_CLOCK_AT, tick=True)
+        _traveller.start()
+        if _EVAL_CLOCK_FILE:
+            import threading as _threading
+            _threading.Thread(target=_follow_clock_file, args=(_time_machine, _traveller, _EVAL_CLOCK_FILE),
+                              name='eval-clock', daemon=True).start()
+    except ImportError:
+        sys.stderr.write('AGENTOS_EVAL_CLOCK_AT requires time-machine in the sandbox server Python\n')
+        _os._exit(2)
+    except (TypeError, ValueError) as exc:
+        sys.stderr.write(f'Invalid AGENTOS_EVAL_CLOCK_AT: {exc}\n')
+        _os._exit(2)
