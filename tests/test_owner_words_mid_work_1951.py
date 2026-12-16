@@ -7,6 +7,7 @@ import time
 from personal_agent import line_terms as lt
 from personal_agent import preparations as prep
 from personal_agent.agent_runtime import ToolError
+from personal_agent.messages import msg
 from personal_agent.decision import OUTCOME_DECIDED, BinaryDecision, FixtureDecisionEngine, fixture_confidence
 
 from test_line_terms_1838 import _TermsCase
@@ -192,3 +193,19 @@ class MidWorkWordsTests(_TermsCase):
         self.assertIn('새 조건 확정 전 주문 보류', result['next_step'])
         self.assertIn('replaces: ' + row['id'], result['next_step'])
         self.assertEqual(self.service.preparations.get(row['id'])['state'], prep.STATE_SCHEDULED)
+
+    def test_a_schedule_set_up_beside_a_waiting_draft_is_told_it_does_not_wait(self):
+        """#2016: an instruction copied from an old note is corrected while it is being set up."""
+        line, work = self.drafted()
+        self.asks('본 작업')
+        beside = self.schedule(work, line, '본 작업 점검')
+        self.assertTrue(beside['scheduled'])
+        self.assertIn(msg('lines.schedule_beside_draft', version=1, id=beside['preparation_id']), beside['next_step'])
+
+    def test_a_schedule_without_a_waiting_draft_is_not_told_about_one(self):
+        brief, _work = self.open_line()
+        work = self.running()
+        self.asks('본 작업')
+        alone = self.schedule(work, brief['line_id'], '본 작업 점검')
+        self.assertTrue(alone['scheduled'])
+        self.assertNotIn(msg('lines.schedule_beside_draft', version=1, id=alone['preparation_id']), alone['next_step'])
