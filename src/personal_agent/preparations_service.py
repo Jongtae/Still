@@ -714,6 +714,9 @@ class PreparationsService:
                     brief=service.lines.readable(row['line_id'])
                     note=self.line_schedule_note(brief,row)
                     if note:result['line_schedule_note']=note
+                    # #2016: said when the instruction was just written, so a wait copied from an old note is corrected here.
+                    draft=(self.terms_service.status(row['line_id']) or {}).get('pending')
+                    if draft:result['next_step']+=' '+msg('lines.schedule_beside_draft',version=draft['version'],id=row['id'])
             if spec:
                 result['check']={key:spec['arguments'][key] for key in ('hosts','secrets')}
                 result['check'].update(digest=spec['digest'],every_seconds=spec['every_seconds'])
