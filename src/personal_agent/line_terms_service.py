@@ -322,14 +322,20 @@ class TermsService:
                                          'fingerprint': detail[RULE_OFFER], 'job_id': work_id})
         return told
 
-    def judged(self, job, brief, change, *, words=None):
+    def judged(self, job, brief, change, *, words=None, open_offer=None):
         service = self.service
         words = service.owner_request_words(job) if words is None else words
         if not words:
             return False
         verdict = service.decision_judge.explicit_line_change_request(
-            words, change, self.ps.line_owner_rules(brief), service.preparation_conversation(job), work_id=job['id'])
+            words, change, self.ps.line_owner_rules(brief), service.preparation_conversation(job), work_id=job['id'],
+            open_offer=open_offer)
         return verdict.outcome == JUDGMENT_YES
+
+    def offered_text(self, terms):
+        """#1957: what the owner was shown for ``terms`` while that version is the latest, unconfirmed one, or None."""
+        with self.service.store.db() as db:
+            return self.reply_text({'fingerprint': f"{terms['line_id']}:{terms['version']}:{terms['digest']}"}, db)
 
     @classmethod
     def change_text(cls, brief, terms):
@@ -357,7 +363,8 @@ class TermsService:
         # #1951: only what the owner wrote after seeing the offer can answer it, also when it joined a running Work.
         words = '\n'.join(text for source, text in self.service.owner_request_messages(job)
                           if self.offer_precedes_message(source, terms))
-        if not words or not self.judged(job, brief, self.change_text(brief, terms), words=words):
+        if not words or not self.judged(job, brief, self.change_text(brief, terms), words=words,
+                                        open_offer=self.offered_text(terms)):
             raise el.LineRefusal('terms_owner_only')
         confirmed, changed = self.confirm(brief['line_id'], version, terms['digest'], by=lt.BY_WORDS, job=job)
         return {'line_id': brief['line_id'], 'terms': lt.public_terms(confirmed), 'terms_state': self.status(brief['line_id'])['state'],

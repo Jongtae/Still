@@ -389,6 +389,9 @@ class ConfirmationTests(_TermsCase):
         self.assertIn('version 1', engine.seen[-1])
         self.assertIn(TERMS['summary'], engine.seen[-1])
         self.assertEqual(self.status(line)['running']['confirmed_by'], lt.BY_WORDS)
+        # #1957: the judgment is given the offer itself, since later messages can push it out of the recent turns.
+        [context] = [item[1] for item in engine.asked if item[0] == 'judge' and item[1].purpose == 'explicit-line-change']
+        self.assertIn(TERMS['target'], context.facts['open_offer'])
 
     def test_a_local_reply_offer_allows_only_later_owner_words(self):
         brief, _ = self.open_line()

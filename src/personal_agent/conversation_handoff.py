@@ -1668,21 +1668,26 @@ class ConversationJudgments:
                         source=decision.confidence.provider or decision.outcome)
 
 
-    def explicit_line_change_request(self, utterance, change, owner_rules, conversation='', work_id=None, directed=False):
+    def explicit_line_change_request(self, utterance, change, owner_rules, conversation='', work_id=None, directed=False,
+                                     open_offer=None):
         """Is ``utterance`` the owner's own request for exactly this rule ``change`` (#798)?
 
         Asked when a line goes live (#1274), and, with ``directed``, after the Work read outside content
         (#1435, C17 case 3): then the question is only whether the change follows the owner's direction
         rather than that content, and the owner's AI may choose the concrete values.
-        A yes lets the change through; no or unavailable refuses it.
+        A yes lets the change through; no or unavailable refuses it.  ``open_offer`` (#1957) is the text of an
+        offer of exactly this change that Still recorded as sent before ``utterance`` and not answered yet.
         """
-        context = self._context('line-change-direction' if directed else 'explicit-line-change', {'owner_message': utterance,
-                                                         'recent_conversation': conversation or 'none',
-                                                         'owner_rules': owner_rules or 'none',
-                                                         'proposed_change': change},
-                                # #968: Still writes the whole change; none of it may be cut from the judgment.
-                                uncut=('owner_message', 'recent_conversation', 'proposed_change'), work_id=work_id,
-                                host=True)
+        facts = {'owner_message': utterance,
+                 'recent_conversation': conversation or 'none',
+                 'owner_rules': owner_rules or 'none',
+                 'proposed_change': change}
+        # #968: Still writes the whole change; none of it may be cut from the judgment.
+        uncut = ('owner_message', 'recent_conversation', 'proposed_change')
+        if open_offer:
+            facts['open_offer'], uncut = open_offer, (*uncut, 'open_offer')
+        context = self._context('line-change-direction' if directed else 'explicit-line-change', facts,
+                                uncut=uncut, work_id=work_id, host=True)
         decision = self.engine.judge(context, LINE_DIRECTION_PROPOSITION if directed else LINE_CHANGE_PROPOSITION)
         verdict = self.policy.binary(decision)
         return Judgment(JUDGMENT_UNAVAILABLE if verdict == 'unknown' else verdict,
