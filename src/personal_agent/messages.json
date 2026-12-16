@@ -209,6 +209,12 @@
   "ja": "チェックのコードに次のキーの名前がないため、コードがこの値を読まない可能性があります: {keys}。",
   "zh": "检查代码中没有出现以下键名，因此代码可能不会读取这些值：{keys}。"
  },
+ "checks.output_repeated": {
+  "ko": "이 조건 검사는 같은 출력으로 {count}번 연속 이 실행을 깨웠어요. 새로 할 일이 없다면, settings_change(preparations, edit)의 check로 코드를 고쳐 바뀐 것이 있을 때만 출력하게 하세요. 이전 값은 CHECKSTATEFILE에 남길 수 있어요.",
+  "en": "This condition check woke the work {count} times in a row with the same output. If there is nothing new to do, change its code with settings_change (preparations, edit, check) so it prints only when something changed. It can keep the earlier value in CHECKSTATEFILE.",
+  "ja": "この条件チェックは、同じ出力でこの実行を {count} 回続けて起動しました。新しくすることがなければ、settings_change（preparations、edit）の check でコードを直し、変化があったときだけ出力するようにしてください。前の値は CHECKSTATEFILE に残せます。",
+  "zh": "此条件检查已连续 {count} 次以相同输出唤醒本次执行。如果没有新的事情要做，请用 settings_change（preparations、edit）的 check 修改代码，使其仅在有变化时输出。之前的值可以保存在 CHECKSTATEFILE 中。"
+ },
  "checks.proof_printed": {
   "ko": "이 코드를 확인한 실행이 출력을 냈어요. 출력이 있으면 매번 AI를 깨우니, 조건이 맞지 않은 상태였다면 그때는 아무것도 출력하지 않게 고치세요.",
   "en": "The run that proved this code printed output. Any output wakes the AI each time, so if the condition was not met then, change the code to print nothing in that case.",

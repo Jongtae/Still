@@ -338,9 +338,12 @@ def handoff_text(store, handoff, timezone):
     hosts = ', '.join(handoff.get('allowed_hosts') or ()) or '-'
     sets = ', '.join(handoff.get('allowed_secret_sets', handoff.get('secrets')) or ()) or '-'
     output = '\n\n'.join(part for part in (*handoff.get('dispatched', ()), handoff['output']) if part)
-    return msg('checks.handoff', kind=kind, at=prep.local_text(handoff['at'], timezone),
+    text = msg('checks.handoff', kind=kind, at=prep.local_text(handoff['at'], timezone),
                digest=handoff['check'], hosts=redact_known_secrets(store, hosts),
                secrets=redact_known_secrets(store, sets), output=redact_known_secrets(store, output))
+    if not handoff.get('repeats'):
+        return text
+    return msg('checks.output_repeated', count=handoff['repeats'] + 1) + '\n' + text
 
 
 class CheckApprovals:
@@ -1181,6 +1184,13 @@ class ConditionChecks:
                 handoff = {key: value for key, value in result.items() if key != 'outside'}
                 if regular:
                     handoff['output'] = msg('checks.regular_run', minutes=max(1, row['slot_seconds'] // 60))
+                # #1967: the run is told when the output is the one that woke the last run. It still wakes: a
+                # condition that stays met can still need the AI.
+                woke_with, repeats = None, 0
+                if kind == 'hit' and not result.get('dispatched'):
+                    woke_with = hashlib.sha256(f"{result['check']}:{result['output']}".encode()).hexdigest()[:16]
+                    if woke_with == status.get('woke_with'):
+                        repeats = handoff['repeats'] = status.get('repeats', 0) + 1
                 wake = {'handoff': handoff,
                         'outside': result['outside'], 'slot': slot, 'title': title,
                         'budget_destinations': budget_destinations, 'return_state': prep.STATE_PAUSED if failed else None}
@@ -1193,6 +1203,7 @@ class ConditionChecks:
                     else:
                         status['wakes'] += 1
                         counts['wakes'] += 1
+                        status.update(woke_with=woke_with, repeats=repeats)
                     if row['slot_seconds']:
                         status['slot_at'] = prep.check_slot_after(row, now)
                     if failed:
