@@ -111,7 +111,7 @@ class StewardshipContent(unittest.TestCase):
     def test_it_reads_the_ledger_and_caps_and_asks_about_unwinding_at_a_cap(self):
         first = section(self.text, '## 1.', '## 2.')
         for phrase in ('the cumulative change since the running terms were confirmed', 'stays unknown',
-                       'Keep any sizing estimate in the workspace', 'is not running terms'):
+                       'Keep any sizing estimate in the workspace', 'A pending draft is not a condition', 'changes no target, accepted loss or constraint yet'):
             self.assertIn(phrase, first)
         part = section(self.text, '## 7. Caps and the ledger', '## 8.')
         for phrase in ('**Size with conservative estimates.**', "broker's stated fees", 'latest balance read',
