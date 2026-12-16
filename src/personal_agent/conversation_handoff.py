@@ -1651,12 +1651,19 @@ class ConversationJudgments:
         ``fields`` keeps the order the model answers in.  Naming what each side is about, and the values each
         states, before deciding keeps a request about one thing from being read as a request about another.
         """
+        from .decision import STRUCTURED_UNSUPPORTED
         kinds = {str: 'string', bool: 'boolean'}
         schema = {'type': 'object', 'additionalProperties': False,
                   'properties': {name: {'type': kinds[kind]} for name, kind in fields.items()}, 'required': list(fields)}
         flags = [name for name, kind in fields.items() if kind is bool]
         decision = self.engine.structured(context, question, schema,
                                           lambda data: all(isinstance(data.get(flag), bool) for flag in flags))
+        if decision.confidence.engine == STRUCTURED_UNSUPPORTED:
+            # #2001 review: a route with only yes-or-no answers decides the same question as one statement.
+            decision = self.engine.judge(context, f"{question}\n\nThe statement to judge: {', '.join(flags)} are all true.")
+            verdict = self.policy.binary(decision)
+            return Judgment(JUDGMENT_UNAVAILABLE if verdict == 'unknown' else verdict,
+                            source=decision.confidence.provider or decision.outcome)
         data = self.policy.structured(decision)
         source = decision.confidence.provider or decision.outcome
         if data is None:

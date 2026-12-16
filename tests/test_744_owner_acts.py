@@ -1256,3 +1256,20 @@ def test_a_settings_request_applies_only_when_item_request_and_values_all_agree_
     service.use_decision_engine(Answers())
     judged = service.decision_judge.explicit_settings_request('Start the cancelled check again', 'Restore the check')
     assert judged.outcome == ('no' if missing else 'yes')
+
+
+def test_a_route_with_only_yes_or_no_answers_still_settles_a_direct_settings_request_2001(service):
+    """#2001 review: such a route is asked the same question as one statement, not left without an answer."""
+    from personal_agent.decision import DecisionEngine
+
+    class YesOrNo(DecisionEngine):
+        asked = []
+
+        def judge(self, context, proposition):
+            self.asked.append(proposition)
+            return BinaryDecision('decided', 'restore' in context.facts['owner_message'], fixture_confidence())
+    service.use_decision_engine(YesOrNo())
+    ask = service.decision_judge.explicit_settings_request
+    assert ask('restore the cancelled check', 'Restore the check').outcome == 'yes'
+    assert ask('why was it cancelled?', 'Restore the check').outcome == 'no'
+    assert all('same_item, asks, values_agree are all true' in text for text in YesOrNo.asked)
