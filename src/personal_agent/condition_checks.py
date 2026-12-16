@@ -1243,7 +1243,7 @@ class ConditionChecks:
                     self._notice(db, row, title, pause, now, status_destination,
                                  resume_at=status.get('resume_at'), home_zone=home_zone)
             status.update({f'total_{key}': count for key, count in counts.items()})
-            self._advance(db, row, next_at, status)
+            self._advance(db, row, prep.check_by_slot(row, now, next_at) if not pause else next_at, status)
         return accepted
 
     @staticmethod
