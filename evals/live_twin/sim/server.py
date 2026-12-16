@@ -83,6 +83,14 @@ def handle(broker, offset_path):
         def log_message(self, *_):
             pass
 
+        def date_time_string(self, timestamp=None):
+            # The broker's own clock: a run compares the Date header with the time it was started at.
+            try:
+                offset = float(offset_path.read_text())
+            except (OSError, ValueError):
+                offset = 0
+            return super().date_time_string(time.time() + offset if timestamp is None else timestamp)
+
         def service(self):
             url = urlsplit(self.path)
             query = {k.upper(): v[-1] for k, v in parse_qs(url.query, keep_blank_values=True).items()}
