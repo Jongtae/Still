@@ -678,3 +678,51 @@ class StopAndAuthorityTests(_TermsCase):
         self.assertIsNone(self.status(line))
         OwnerForget(self.store).undo('local-owner', receipt['receipt'])
         self.assertEqual(self.status(line)['pending']['version'], 1)
+
+
+class ThePeriodKeepsTheLineOpenTests(_TermsCase):
+    """#1992: a line whose confirmed period still runs is not closed when its scheduled work ends."""
+
+    def line_with_one_run(self, *, confirmed):
+        brief, _ = self.open_line(recurrence=None)
+        line = brief['line_id']
+        self.draft(line)
+        if confirmed:
+            self.accept(1, line)
+        due = self.account_row(line)['due_at']
+        [work] = self.work_rows(line)
+        self.run_line(work)
+        self.assertFalse(self.live(line))
+        return line, due
+
+    def live(self, line):
+        with self.store.db() as db:
+            return self.service.preparations.line_has_live_work(db, line)
+
+    def account_texts(self, line):
+        bodies = self.run_line(self.account_row(line), [{'content': '지금 예약된 작업이 없어요.'}])
+        return json.dumps([body['messages'] for body in bodies], ensure_ascii=False)
+
+    def test_the_account_keeps_its_cadence_and_says_nothing_is_scheduled(self):
+        line, due = self.line_with_one_run(confirmed=True)
+        account = self.account_row(line)
+        self.assertEqual((account['state'], account['due_at']), (prep.STATE_SCHEDULED, due))
+        self.assertIsNotNone(self.service.preparations.line_resume_target(line))
+        text = self.account_texts(line)
+        self.assertIn(msg('lines.account_idle'), text)
+        self.assertNotIn(msg('lines.account_closing'), text)
+        after = self.service.preparations.get(account['id'])
+        self.assertEqual(after['state'], prep.STATE_SCHEDULED)
+        self.assertGreater(after['due_at'], self.now)
+
+    def test_an_unconfirmed_draft_or_an_ended_period_closes_the_line_as_before(self):
+        line, _ = self.line_with_one_run(confirmed=False)
+        self.assertLessEqual(self.account_row(line)['due_at'], self.now)
+        self.assertIn(msg('lines.account_closing'), self.account_texts(line))
+
+    def test_the_period_ends_after_its_last_day(self):
+        line, _ = self.line_with_one_run(confirmed=True)
+        with self.store.db() as db:
+            self.assertTrue(self.service.preparations.line_goes_on(db, line))
+            self.now += 800 * 86400
+            self.assertFalse(self.service.preparations.line_goes_on(db, line))
