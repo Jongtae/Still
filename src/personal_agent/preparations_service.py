@@ -717,6 +717,7 @@ class PreparationsService:
                 result['check']={key:spec['arguments'][key] for key in ('hosts','secrets')}
                 result['check'].update(digest=spec['digest'],every_seconds=spec['every_seconds'])
                 result['next_step']+=' '+msg('checks.scheduled')
+                if note:=checks.printed_note(service.store,job['id'],spec):result['next_step']+=' '+note
             if stopped:
                 self.withdraw_cancelled_location(stopped)
                 LOG.info('preparation replaced id=%s by=%s work=%s changed=%s',replaces,row['id'],job['id'],stopped['changed'])

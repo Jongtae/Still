@@ -258,6 +258,17 @@ def prove(store, work_id, args, interval):
     raise prep.PreparationRefusal('check_not_proven')
 
 
+def printed_note(store, work_id, spec):
+    """#1965: what a proving run that printed output means for the check it proves, or ''."""
+    args = spec['arguments']
+    expected = check_arguments_digest(args['code'], args['hosts'], args['secrets'], args['timeout_seconds'])
+    for event in reversed(store.task_events(work_id)):
+        proof = (event['trace'].get('evidence') or {}).get('check_proof') or {}
+        if proof.get('arguments') == expected:
+            return msg('checks.proof_printed') if proof.get('printed') else ''
+    return ''
+
+
 def _spec_digest(spec):
     return hashlib.sha256(json.dumps({key: value for key, value in spec.items() if key != 'digest'},
                                      sort_keys=True).encode()).hexdigest()
@@ -739,7 +750,15 @@ class ConditionChecks:
                                             'check_digest_mismatch'))
                 if not credentials.store_sealed(sealed):
                     raise not_run(ToolError(msg('checks.update_unsaved'), 'check_state_unsaved'))
-        return {'keys': keys, 'bytes': len(text.encode())}
+        result = {'keys': keys, 'bytes': len(text.encode())}
+        # #1965: Still reads the state for the check's code and limits only; an order written here alone never goes out.
+        code = json.loads(target['check_spec'])['arguments'].get('code') or ''
+        notes = [msg('checks.update_calls_note')] if patch.get('calls') else []
+        unnamed = [shown for key, shown in zip(sorted(patch), keys)
+                   if patch[key] is not None and key not in ('calls', 'expires') and key not in code]
+        if unnamed:
+            notes.append(msg('checks.update_unnamed_keys', keys=', '.join(unnamed)))
+        return {**result, 'next_step': ' '.join(notes)} if notes else result
 
     def sweep_states(self):
         """Discard state for ended rows and replaced digests (D4, D10).

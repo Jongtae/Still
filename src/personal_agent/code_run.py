@@ -1036,6 +1036,7 @@ class CodeRunner:
                 'arguments': check_arguments_digest(code, hosts, names, declared_timeout),
                 'libraries': {name: {'id': item['row']['id'], 'digest': item['row']['digest']}
                               for name, item in libraries.items()},
+                'printed': bool(outcome.get('stdout')),
             }
         self._settle(outcome, result)
         self._reconcile_status(result)
