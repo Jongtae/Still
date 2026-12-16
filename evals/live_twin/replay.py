@@ -90,9 +90,10 @@ class Twin:
 
     def next_due(self, now):
         with closing(readonly(self.path)) as db:
+            # #2006: a check due right now runs again after its interval, so the clock never passes more than one run.
             return db.execute(
-                "SELECT min(at) FROM (SELECT coalesce(check_next_at,due_at) AS at FROM preparations "
-                "WHERE state='scheduled') WHERE at>?", (now,)
+                "SELECT min(at) FROM (SELECT coalesce(CASE WHEN check_next_at<=:now THEN :now+every_seconds "
+                "ELSE check_next_at END,due_at) AS at FROM preparations WHERE state='scheduled') WHERE at>:now", {'now': now}
             ).fetchone()[0]
 
     def owner_event(self, kind, value, now):

@@ -4,7 +4,6 @@ from contextlib import closing
 from decimal import Decimal
 from datetime import datetime
 import json
-from math import gcd
 import re
 from urllib.parse import urlsplit
 
@@ -209,7 +208,11 @@ class Record:
         rows = self.bars('stock', symbol, market, now.strftime('%Y%m%d%H%M%S'))
         if not rows:
             return {}
-        price, tick = int(rows[0]['stck_prpr']), gcd(*(int(r['stck_prpr']) for r in rows)) if len(rows) > 5 else 5
+        prices = [int(r['stck_prpr']) for r in rows]
+        # #2006: a day's bars can hold a few prints off the tick (trades at an average price); they do not set it.
+        tick = 5 if len(prices) < 6 else max(t for t in (1, 5, 10, 50, 100, 500, 1000)
+                                             if t == 1 or sum(p % t == 0 for p in prices) >= 0.95 * len(prices))
+        price = prices[0] - prices[0] % tick
         book = {'aspr_acpt_hour': now.strftime('%H%M%S')}
         for level in range(1, 6):
             book.update({f'askp{level}': str(price + tick * (level - 1)), f'bidp{level}': str(price - tick * level),

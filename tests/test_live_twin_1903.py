@@ -864,6 +864,30 @@ def test_live_twin_clock_waits_for_due_rows_and_unsent_replies(tmp_path):
     assert Twin(tmp_path).unsettled(now - 30, now) == 2
 
 
+def test_live_twin_clock_never_passes_the_next_run_of_a_check_due_now_2006(tmp_path):
+    (tmp_path / 'private').mkdir()
+    now = kst('2026-12-14', '10:00')
+    with closing(sqlite3.connect(tmp_path / 'private' / 'quickstart.db')) as db, db:
+        db.execute('CREATE TABLE preparations (state, due_at, check_next_at, every_seconds)')
+        db.executemany('INSERT INTO preparations VALUES (?,?,?,?)', [
+            ('scheduled', now - 900, now - 1, 60), ('scheduled', now + 4000, None, None), ('scheduled', now - 5, None, None)])
+    assert Twin(tmp_path).next_due(now) == now + 60
+
+
+def test_live_twin_quotes_stay_on_the_tick_beside_a_few_off_tick_prints_2006():
+    class Rows(Record):
+        def __init__(self, prices):
+            self.prices = prices
+
+        def bars(self, *_args, **_kwargs):
+            return [{'stck_prpr': str(price)} for price in self.prices]
+    now = datetime(2026, 12, 14, 15, 5, tzinfo=KST)
+    book = Rows([83217] + [83200 + 5 * (n % 7) for n in range(99)]).day_book('000001', 'J', now)
+    assert (book['askp1'], book['bidp1']) == ('83215', '83210')
+    book = Rows([1250 + n % 9 for n in range(99)]).day_book('000001', 'J', now)
+    assert int(book['askp1']) - int(book['bidp1']) == 1
+
+
 def test_live_twin_bars_can_stand_for_another_day(tmp_path):
     capture, bars = tmp_path / 'capture.db', tmp_path / 'bars.json'
     with sqlite3.connect(capture) as db:
