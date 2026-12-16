@@ -14,6 +14,7 @@ import asyncio
 import json
 import os
 import sys
+import textwrap
 from pathlib import Path
 
 import pytest
@@ -219,6 +220,43 @@ def test_sandbox_site_travels_to_simulated_clock(tmp_path):
                           'print(datetime.datetime.fromtimestamp(time.time(), datetime.timezone.utc).isoformat())'],
                          env=env, capture_output=True, text=True, check=True).stdout
     assert out.startswith('2026-12-11T21:5')  # 06:55 KST, ticking from there
+
+
+@needs_probe
+def test_sandbox_clock_drives_preparation_due_selection_and_claim(tmp_path):
+    pytest.importorskip('time_machine')
+    import subprocess
+    from agentos_eval.paths import SANDBOX_SITE
+
+    due = '2026-12-12T07:00:00+09:00'
+    env = {'PATH': os.environ.get('PATH', ''),
+           'PYTHONPATH': os.pathsep.join([str(SANDBOX_SITE), str(ROOT / 'src'), *sys.path]),
+           'AGENTOS_EVAL_CLOCK_AT': '2026-12-12T06:55:00+09:00'}
+    script = textwrap.dedent(f'''
+        import time
+        import time_machine
+        from personal_agent.preparations import Preparations, parse_due
+        from personal_agent.quickstart_store import QuickStore
+
+        preparations = Preparations(QuickStore({str(tmp_path)!r}))
+        due_at, zone = parse_due({due!r}, 'Asia/Seoul', '', preparations.clock())
+        preparations.create(kind='reminder', goal='Check the houseplant.', due_at=due_at,
+                            timezone=zone, recurrence='daily', channel='web',
+                            created_from='owner', state='scheduled', accepted_by='owner-request')
+        assert preparations.clock() < due_at
+        assert preparations.due(preparations.clock()) == []
+        with time_machine.travel({due!r}, tick=False):
+            now = preparations.clock()
+            assert now == due_at
+            row, = preparations.due(now)
+            assert row['created_at'] < due_at
+            work = preparations.start(row, channel='web', chat_id=None, now=now)
+            with preparations.store.db() as db:
+                created, = db.execute('SELECT created FROM jobs WHERE id=?', (work,)).fetchone()
+            assert created == due_at
+    ''')
+    result = subprocess.run([sys.executable, '-c', script], env=env, capture_output=True, text=True)
+    assert result.returncode == 0, result.stderr
 
 
 # --- specification: owner-local paths and text never reach repository outputs ------------------------

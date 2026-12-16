@@ -221,15 +221,15 @@ def _slot_epoch(value):
         return None
 
 
-def scheduled_reminder_origin(row, job, start, settlement, slot):
+def scheduled_reminder_origin(row, job, start, settlement, slot, *, scheduled=None):
     """Typed proof of a scheduled builtin start, without an admission event.
 
     Preparations.start marks immediate runs with run_return_state. Settlement
     restores their prior scheduled/paused state and clears that marker; it never
     gives them a terminal row outcome. A terminal matching slot therefore works
-    even when the whole due run happened between polls. Advanced recurring rows
-    need a previously observed running-slot proof; next_due alone also occurs on
-    run-now and cannot establish origin.
+    even when the whole due run happened between polls. A recurring row can also
+    prove origin by moving from a previously observed scheduled slot to a later
+    slot in the matching settlement receipt.
     """
     if (type(slot) not in (int, float) or not math.isfinite(slot)
             or row.get('kind') != 'reminder' or job.get('provider') != 'builtin'
@@ -242,15 +242,25 @@ def scheduled_reminder_origin(row, job, start, settlement, slot):
             or facts.get('kind', 'reminder') != 'reminder'
             or job.get('request_key') != f'preparation:{row["id"]}:{int(slot)}'
             or _slot_epoch(facts.get('slot')) != int(slot // 60) * 60
-            or (job.get('created') or 0) < slot or (start.get('created') or 0) < slot
-            or int(row.get('due_at', -1)) != slot):
+            or (job.get('created') or 0) < slot or (start.get('created') or 0) < slot):
+        return False
+    settled = (settlement or {}).get('facts') or {}
+    matching_settlement = (bool(settled) and settlement.get('job_id') == job['id']
+                           and settled.get('preparation_id') == row['id']
+                           and settled.get('outcome') == row.get('last_outcome'))
+    if row.get('state') == 'scheduled' and scheduled:
+        return (matching_settlement and row['last_run_job_id'] == job['id']
+                and scheduled['id'] == row['id'] and scheduled['state'] == 'scheduled'
+                and scheduled['last_run_job_id'] != job['id']
+                and row['recurrence'] and row['recurrence'] == scheduled['recurrence']
+                and int(scheduled['due_at']) == slot and row['due_at'] > scheduled['due_at']
+                and _slot_epoch(settled.get('next_due')) == int(row['due_at'] // 60) * 60)
+    if int(row.get('due_at', -1)) != slot:
         return False
     if row.get('state') == 'running':
         return True
-    settled = (settlement or {}).get('facts') or {}
-    return (row.get('state') in ('delivered', 'failed', 'unknown', 'cancelled')
-            and row['state'] == row.get('last_outcome') == settled.get('outcome')
-            and settlement.get('job_id') == job['id'] and settled.get('preparation_id') == row['id']
+    return (matching_settlement and row.get('state') in ('delivered', 'failed', 'unknown', 'cancelled')
+            and row['state'] == settled.get('outcome')
             and settled.get('next_due') is None)
 
 
@@ -320,6 +330,7 @@ def wait_due(client, telegram, spec, source, owner_ids, before, data, *, step=2,
         result.update(run=target, earlier_runs=[])
     drain = None
     pending_lock = False
+    scheduled_reminders = {}
     try:
         while clock() < deadline:
             api = client.get('/api/preparations', timeout=max(.001, deadline - clock()))
@@ -430,12 +441,17 @@ def wait_due(client, telegram, spec, source, owner_ids, before, data, *, step=2,
                     result.update(status='failed', reason='budget_refusal')
                     break
                 proof = result.get('reminder_origin') or {}
-                reminder = scheduled_reminder_origin(row, job or {}, start, settlement, slot)
-                if reminder:
-                    proof = {'preparation': dict(row), 'work': dict(job), 'start': start, 'settlement': settlement}
-                elif (proof.get('work', {}).get('id') != work or proof.get('preparation', {}).get('id') != row['id']
-                      or proof.get('start') != start):
+                if (proof.get('work', {}).get('id') != work or proof.get('preparation', {}).get('id') != row['id']
+                        or proof.get('start') != start):
                     proof = {}
+                if row['kind'] == 'reminder' and not proof:
+                    scheduled = scheduled_reminders.get((row['id'], int(slot)))
+                    if scheduled_reminder_origin(row, job or {}, start, settlement, slot, scheduled=scheduled):
+                        proof = {'preparation': dict(row), 'work': dict(job), 'start': start, 'settlement': settlement}
+                        if row['state'] == 'scheduled':
+                            proof['scheduled'] = scheduled
+                if row['kind'] == 'reminder' and row['state'] == 'scheduled':
+                    scheduled_reminders[(row['id'], int(row['due_at']))] = dict(row)
                 origin = (row['kind'] == 'prepare' and admitted) or (row['kind'] == 'reminder' and proof)
                 valid = (origin and start and job and work not in owner_ids and job['created'] >= since
                          and job['request_key'] == f'preparation:{row["id"]}:{int(slot)}'
