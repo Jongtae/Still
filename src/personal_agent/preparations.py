@@ -2846,6 +2846,20 @@ class Preparations:
                           f"AND state IN ({','.join('?' * len(ACTIVE_STATES))}) LIMIT 1",
                           (line_id, ORIGIN_LINE_ACCOUNT, *ACTIVE_STATES)).fetchone() is not None
 
+    def line_period_runs(self, db, line_id):
+        """#1992: whether the owner confirmed terms for this active line whose period has not ended."""
+        from .entrusted_lines import EntrustedLines, STATE_ACTIVE
+        from .line_terms import LineTerms
+        brief = EntrustedLines(self.store, clock=self.clock).readable(line_id, db)
+        if not brief or brief['state'] != STATE_ACTIVE:
+            return False
+        running = LineTerms(self.store, self.clock, ensure=False).confirmed(line_id, db)
+        return running is not None and running['horizon'] >= self.budget_day(self.clock(), db)
+
+    def line_goes_on(self, db, line_id):
+        """#1992: whether the line still has something ahead: live work, or a confirmed period that runs."""
+        return self.line_has_live_work(db, line_id) or self.line_period_runs(db, line_id)
+
     def line_resume_target(self, line_id, db=None):
         """The owner-opened, stopped or unscheduled brief eligible for an offer."""
         from .entrusted_lines import EntrustedLines, STATE_ACTIVE
@@ -2856,7 +2870,8 @@ class Preparations:
             if provenance.get('change') != 'opened' or provenance.get('by', 'owner') != 'owner':
                 return None
             if brief['state'] == STATE_ACTIVE and (self.line_has_pending_work(db, line_id)
-                                                   or self.line_work_finished(db, line_id)):
+                                                   or (self.line_work_finished(db, line_id)
+                                                       and not self.line_period_runs(db, line_id))):
                 return None
             return brief
 
@@ -3953,10 +3968,9 @@ class Preparations:
             return db.execute(f'UPDATE preparations SET state=?,updated_at=? WHERE {where}',
                               (STATE_EXPIRED, now, *params)).rowcount
 
-    @classmethod
-    def _close_line_account(cls, db, line_id, now):
+    def _close_line_account(self, db, line_id, now):
         """#1299: when the line's last work has ended, its account runs now as the closing account, not days later."""
-        if not cls.line_has_live_work(db, line_id):
+        if not self.line_goes_on(db, line_id):
             db.execute('UPDATE preparations SET due_at=?,updated_at=? WHERE line_id=? AND origin=? AND state=? AND due_at>?',
                        (now, now, line_id, ORIGIN_LINE_ACCOUNT, STATE_SCHEDULED, now))
 
@@ -4467,7 +4481,7 @@ class Preparations:
                 updates.update(state=current['run_return_state'], due_at=current['due_at'], run_return_state=None)
                 following = current['due_at']
             if (current.get('origin') == ORIGIN_LINE_ACCOUNT and current.get('line_id')
-                    and not self.line_has_live_work(db, current['line_id'])):
+                    and not self.line_goes_on(db, current['line_id'])):
                 # #1299: the account lasts as long as the line's work; with none left this was the closing one,
                 # an extra run the owner asked for included.
                 updates['state'], following = outcome, None

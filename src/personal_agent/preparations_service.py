@@ -4483,9 +4483,12 @@ class PreparationsService:
         if row.get('origin')==prep.ORIGIN_LINE_ACCOUNT:
             lead=msg('lines.account_input')
             with service.store.db() as db:
-                closing=not service.preparations.line_has_live_work(db,row['line_id'])
+                live=service.preparations.line_has_live_work(db,row['line_id'])
+                closing=not live and not service.preparations.line_period_runs(db,row['line_id'])
             # #1299: with no work left the account ends after this run, so it is the closing one.
             if closing:lead+='\n'+msg('lines.account_closing')
+            # #1992: the confirmed period runs on, so the account says that nothing is scheduled instead of ending.
+            elif not live:lead+='\n'+msg('lines.account_idle')
             pieces=self.line_pieces_account(row,job)
             if pieces:lead+='\n'+pieces
             check_counts=self.line_checks_account(row,job)

@@ -12454,6 +12454,12 @@
   "ja": "この仕事には実行される作業がもう残っていません。今回が最後の報告で、以後の定期報告はありません。任された仕事がどう終わったか（最後の結果と、すでにオーナーに伝わったこと）を先に伝え、これ以上報告しないことを伝えてください。次の定期報告の予定は言わないでください。",
   "zh": "此事已没有待运行的工作。这是最后一次汇报，之后不再有定期汇报。请先说明受托事项如何结束（最后的结果以及已送达主人的内容），并说明不再汇报；不要提下一次定期汇报的时间。"
  },
+ "lines.account_idle": {
+  "ko": "소유자가 확정한 이 일의 기간은 아직 끝나지 않았는데 예약된 작업이 없어요. 마지막 보고가 아니에요. 지금은 아무 작업도 예약돼 있지 않아 다시 예약할 때까지 실행되지 않는다는 점과, 이어 가려면 무엇을 예약하면 되는지를 먼저 말하세요.",
+  "en": "The period the owner confirmed for this line has not ended, but no work of it is scheduled. This is not the closing account. Lead with the fact that nothing is scheduled, so nothing runs until work is scheduled again, and with what to schedule to go on.",
+  "ja": "オーナーが確定したこの仕事の期間はまだ終わっていませんが、予定された作業がありません。これは最後の報告ではありません。いまは何も予定されておらず、あらためて予定するまで実行されないことと、続けるには何を予定すればよいかを先に伝えてください。",
+  "zh": "主人确认的此事期限尚未结束，但目前没有已安排的工作。这不是最后一次汇报。请先说明目前没有安排任何工作，重新安排之前不会运行，并说明要继续需要安排什么。"
+ },
  "lines.account_pieces": {
   "ko": "지난 보고 이후 이 일의 조각이 {count}번 실행됐어요: 전달 {delivered}, 보관 {kept}, 실패 {failed}, 진행 중 {open}. 이 숫자는 조각 실행만 센 것이고 이 일의 다른 정기 실행은 들어 있지 않아요. 보고에서는 숫자를 옮기지 말고 조각들이 무엇을 냈는지 소유자가 쓰는 말로 전하세요.",
   "en": "Since the last account, {count} pieces of this work ran: {delivered} delivered, {kept} kept, {failed} failed, {open} still open. These counts cover the line's pieces only, not its other scheduled runs. In the account, tell what came of the pieces in the owner's terms instead of quoting the counts.",
