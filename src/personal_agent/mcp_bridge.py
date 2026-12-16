@@ -644,12 +644,15 @@ def serve(data, job_id, provenance=(), native_search=False, profile=BOUNDED_PROF
                                                           **declared, **call_target_field(action, arguments)}, ensure_ascii=False))
                 value = tools.call(name, arguments)
             except ExecutionError as exc:
-                # Invalid arguments stay a protocol error (MCP: invalid
-                # params).  Redacted: the reason, never the arguments.
+                # #2010: a tool result the worker reads, so that it can correct the call (MCP
+                # SEP-1303).  An unknown tool or a malformed request stays a protocol error.
+                typed = {'code':'invalid_arguments','retry':'permanent','effect':'none', **ran_field(exc)}
+                text = _error_text(exc, capabilities.secret_redactor)
                 record(listed, 'failed',
-                       json.dumps({'scope':'subscription-mcp-bridge','call_id':call_id,'code':'invalid_arguments','retry':'permanent','effect':'none',
-                                   **ran_field(exc), **bound_epoch(), 'error':redact_reason(str(exc))}, ensure_ascii=False))
-                raise _Rejected(-32602, 'Invalid Still MCP tool arguments.') from None
+                       json.dumps({'scope':'subscription-mcp-bridge','call_id':call_id, **typed, **bound_epoch(), 'error':text},
+                                  ensure_ascii=False))
+                return _with_remaining({'content':[{'type':'text','text':text}], 'structuredContent':typed, 'isError':True},
+                                       capabilities.budget)
             except (ValueError, TypeError, OSError, ProviderError) as exc:
                 # #607 AX-06: a normal tool failure is a typed tool result.
                 result, typed = tool_error_result(exc, action, capabilities.secret_redactor)

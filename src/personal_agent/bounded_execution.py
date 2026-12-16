@@ -2909,8 +2909,9 @@ class AgentOSMcpTools:
             arguments = {key: value for key, value in arguments.items() if key in parameters['properties']}
         try:
             check_arguments(parameters, arguments)
-        except ValueError:
-            raise ExecutionError('허용하지 않은 Still MCP 도구 또는 인수입니다.') from None
+        except ValueError as exc:
+            # #2010: the reason names the field and what it takes, never the value.
+            raise ExecutionError(str(exc)) from None
         if any(isinstance(arguments[field], str) and not arguments[field].strip()
                for field in parameters['required']):
             raise ExecutionError('MCP 도구의 필수 문자열 인수가 비어 있습니다.')

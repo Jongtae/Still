@@ -213,7 +213,12 @@ class InstalledHostBridge(unittest.TestCase):
                     call(2, arguments={'city':'Synthetic', 'approved':True}),
                     call(3, arguments={'city':7}),
                     call(4, arguments={'city':'token=abcdefgh12345678'})], profile=profile)
-                self.assertEqual([row['error']['code'] for row in replies[:3]], [-32602]*3)
+                self.assertEqual(replies[0]['error']['code'], -32602)
+                # #2010: the worker reads which field was wrong and what it takes, never the value it sent.
+                refused = [row['result'] for row in replies[1:3]]
+                self.assertTrue(all(row['isError'] and row['structuredContent']['code'] == 'invalid_arguments' for row in refused))
+                self.assertIn('allowed: ', refused[0]['content'][0]['text'])
+                self.assertIn('arguments.city: expected string', refused[1]['content'][0]['text'])
                 self.assertTrue(replies[3]['result']['isError'])
                 self.assertEqual([row for row in effects if row['kind']=='enter'], [])
         self.assertTrue(any(row[0]=='unlisted' and row[2].get('code')=='unknown_tool' for row in self._events()))
