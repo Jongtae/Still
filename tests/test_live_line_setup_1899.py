@@ -876,9 +876,11 @@ def test_a_confirmed_map_measures_the_caps_from_a_balance_read_with_another_view
     assert owner_roots.LOSS_CAP_DAY in {trip['cap'] for trip in trips(case)}
 
 
-@pytest.mark.parametrize('ended', ['stopped-line', 'no-delegation', 'other-account', 'not-typed'])
-def test_a_typed_balance_read_is_recorded_only_for_a_line_capped_on_that_account(case, monkeypatch, ended):
-    """#1947: opening a line does not make an account's reading its own."""
+@pytest.mark.parametrize('ended,kept', [('stopped-line', True), ('not-typed', True), ('no-delegation', False),
+                                        ('other-account', False)])
+def test_a_balance_read_is_recorded_only_for_a_line_capped_on_that_account(case, monkeypatch, ended, kept):
+    """#1947: opening a line does not make an account's reading its own.  #2021: the caps on the account decide,
+    not who read it or whether that line still runs, because those caps still judge every order on the account."""
     from personal_agent.api_requests import save_slot
     from personal_agent.browser_jar import MemoryKey
     from test_condition_check_orders_1194 import run_work
@@ -902,4 +904,4 @@ def test_a_typed_balance_read_is_recorded_only_for_a_line_capped_on_that_account
     request = {'method': 'GET', 'host': HOST, 'path': '/balance',
                'headers': [['authorization', 'Bearer {{FIXTURE_TOKEN}}']]}
     assert run_work(case, job, [], request=request)['allow']
-    assert remote.sent == [] and not case.service.preparations_service.ledger_service.losses(line)
+    assert bool(remote.sent) is kept and bool(case.service.preparations_service.ledger_service.losses(line)) is kept

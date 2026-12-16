@@ -656,7 +656,7 @@ def cap_line(window, limit, loss, state):
 def test_the_ai_is_told_a_measured_cap_as_the_gate_judges_it(case, total, state, allowed):
     line, _root, run = capped_run(case, day=100, totals=(1000, total))
     assert cap_line('day', '100.0', str(1000 - total), state) in told(case, line)
-    assert msg('lines.ledger_caps_wording') not in told(case, line)  # this ledger itemises the flows
+    assert msg('lines.ledger_caps_flows') not in told(case, line)  # this ledger itemises the flows
     assert trips(case) == []  # telling latches and notifies nothing
     assert bool(gate(case, run)) is allowed
 
@@ -678,8 +678,8 @@ def test_a_value_only_map_is_told_as_measured_with_deposits_counted(case):
             share = case.service.payment_authority._loss_share_amounts(root, db)[window]
         assert share == limit
         assert cap_line(window, msg('owner_roots.loss_share', pct=pct, amount=ll.amount(share)), '10', 'within') in text
-    assert text.count(msg('lines.ledger_flows_unadjusted', source='fixture')) == 1
-    assert text.count(msg('lines.ledger_caps_wording')) == 1
+    assert msg('lines.ledger_flows_unadjusted', source='fixture') not in text  # the owner's notice, not the AI's doubt
+    assert text.count(msg('lines.ledger_caps_flows')) == 1
     assert gate(case, run_of(case, still_row(case)))
 
 

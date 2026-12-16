@@ -827,7 +827,8 @@ ENTRUSTED_LINE_ARGUMENTS={
  'open_matters':('For open or revise: what later runs must still do, wait for or avoid, and a recorded end with its reason; '
                  'at most 1000 characters (a longer value is refused and nothing is saved), in plain words. It is the line\'s plan, not a log: what a run observed or did '
                  '(figures, prices, times checked) goes in that run\'s own answer, whose start later runs receive. Change it only '
-                 'when what later runs should do changes. Run-written matters become dated notes after the owner’s day ends.'),
+                 'when what later runs should do changes. Never write a state Still records itself (a confirmation, approval, limit '
+                 'or schedule that waits); later runs read it from Still. What the owner said to wait for is a rule. Run-written matters become dated notes after the owner’s day ends.'),
  # #1274: generic; names no task or service.
  'rehearsal':('For open or revise. true: the line runs in rehearsal. Its external changes are recorded as rehearsed, '
               'not sent. Use it when the owner asks to try the line out first. false takes the line live, and only '
@@ -863,12 +864,12 @@ ENTRUSTED_LINE_ARGUMENTS={
             'and optional why (at most 200 characters). '
             'Every operation needs a decisions array citing settled decisions of this line.'),
  # #1838: a line's terms; generic, they name no task, site or amount Still reads.
- 'target':'Required for draft_terms: the outcome wanted, in the owner\'s words and units (at most 300 characters).',
- 'largest_loss':'Required for draft_terms: the largest loss the owner accepts, in their words (at most 300 characters).',
- 'horizon':'Required for draft_terms: the end date, YYYY-MM-DD.',
+ 'target':'For draft_terms: the outcome wanted, in the owner\'s words and units (at most 300 characters). A line\'s first terms need target, largest_loss and horizon; once terms run, send only the fields the owner changed for good, and the rest carries over.',
+ 'largest_loss':'For draft_terms: the largest loss the owner accepts, in their words (at most 300 characters).',
+ 'horizon':'For draft_terms: the end date, YYYY-MM-DD.',
  'review_every_days':('Draft review cadence, as a string: 1-12 days or whole weeks up to 84 days. '
                        'If omitted, Still uses the confirmed cadence or extracts a clear owner instruction.'),
- 'constraints':'For draft_terms, optional: lasting constraints the owner named, kept short (at most 1000 characters). A change for one day is rule_scope=today, not terms.',
+ 'constraints':'For draft_terms, optional: lasting constraints the owner named, kept short (at most 1000 characters); - removes them. A change for one day is rule_scope=today, not terms.',
  'entrust':'Use yes on draft_terms when the owner’s typed message entrusts this line now. Still judges those words.',
  'method_rule':('For draft_terms, propose one replacement standing method rule. Send drop_rule (the number of '
                 'the existing method rule) and expected_version from read. It only changes with owner confirmation.'),

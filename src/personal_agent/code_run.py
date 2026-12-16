@@ -754,6 +754,7 @@ class CodeRunner:
         #: #1831: the line a run of an entrusted line belongs to (when a named set has ledger reads), and the
         #: run's GETs matching a set's owner-reviewed ledger read, ``{(set, read index): (under, read, request)}``.
         self._ledger_line, self._candidate_line, self._ledger_requests, self._ledger_candidates = None, None, {}, {}
+        self._ledger_recorded, self._run_states = 0, {}
         self._named = frozenset()
         #: Per run: host -> [(set name, slot), ...] of every named secret set on it (#619: all of them, so a
         #: money set is never hidden behind another set on the same host), approval requests, dispatch claims.
@@ -819,6 +820,7 @@ class CodeRunner:
         self._owners, self._asked, self._claims, self._refused, self._claim_digests = {}, [], [], [], {}
         self._claim_requests, self._status_read = {}, None
         self._ledger_line, self._candidate_line, self._ledger_requests, self._ledger_candidates = None, None, {}, {}
+        self._ledger_recorded, self._run_states = 0, {}
         self._refused_overflow = False
         #: #1833: set -> authority binding of every set this run names (its sealed workspace folder is bound to the
         #: whole combination, like a set's saved state to its exact metadata).
@@ -961,6 +963,7 @@ class CodeRunner:
             policy = {**{host: set() for host in hosts if _hostname(host) not in set_hosts}, **set_hosts}
             self._state_before = {}
             states = self._load_states(names, workdir, plain)
+            self._run_states = states
             download_options = {}
             if download is not None:
                 self.download_budget.check()
@@ -1555,30 +1558,60 @@ class CodeRunner:
         query = str(request.get('query') or '')
         return f"https://{destination}{request.get('path') or '/'}" + (f'?{query}' if query else ''), headers
 
-    def _ledger_observe(self, result):
+    def _ledger_before_change(self):
+        """#2021: record the reviewed balance reads this run already sent before its next state change is judged.
+
+        A run reads the balance and then orders.  Recorded only at the end of the run, that read did not count for
+        the run's own order, and the first order of every settlement day was refused as an unmeasured loss.  The
+        run waits for this decision, so the read is the account's state right before the order.  The values the run
+        has put in its state files so far are redacted as at its end; while they cannot be read nothing is recorded.
+        A read that could not be recorded stays for the end of the run and the gate judges without it, as before.
+        """
+        sent, earlier, noted = dict(self._ledger_requests), self._ledger_recorded, {}
+        if not sent:
+            return
+        unknown = self._state_unknown
+        try:
+            scratch = self._scratch_values(self._run_states)
+        finally:
+            self._state_unknown = unknown  # the files are read again, and judged, at the end of the run
+        if scratch is None:
+            return
+        self._ledger_observe(noted, scratch=scratch)
+        if noted.get('ledger_reads_unrecorded'):
+            self._ledger_requests, self._ledger_recorded = sent, earlier
+        else:
+            self._ledger_recorded = noted.get('ledger_reads_recorded', 0)
+
+    def _ledger_observe(self, result, *, scratch=None):
         """#1831: record a line's ledger figures from Still's own read for each reviewed GET this run sent.
 
         The figures come only from the response Still received (``ApiRequests.code_own_read``), for the set's
         owner-reviewed read and fixed parameters; nothing the run printed or returned is read.  The run is told
         how many were recorded and the code of each refusal.  #1942: the owner's typed Work records too.
         #1947: its reading belongs to the account, so it goes to the lines whose loss caps cover that connection,
-        not to whichever line the Work had open.
+        not to whichever line the Work had open.  #2021: so does every other run's, besides the run's own line:
+        another line's run or a condition check trades the same account and its caps read that ledger.
         """
         requests, self._ledger_requests = self._ledger_requests, {}
         line_id = self._ledger_line
         account_lines = getattr(self.approvals, 'ledger_account_lines', None)
+        earlier, self._ledger_recorded = self._ledger_recorded, 0
+        if earlier:
+            result['ledger_reads_recorded'] = earlier
         if not requests or line_id is None and not callable(account_lines):
             return
         from .api_requests import ApiRequests
         from .line_ledger import LineLedger
         recorded = unrecorded = 0
         refusals = []
-        scratch = self.scratch_secrets
+        scratch = self.scratch_secrets if scratch is None else scratch
         for (name, _index), (under, read, request) in sorted(requests.items(), key=lambda item: item[0]):
             # #1843 (C8): the run's effects already happened; a failed ledger read (a locked database, an
             # unexpected answer) is only an unrecorded read, never a failed run that invites a retry.
             try:
-                lines = [line_id] if line_id is not None else account_lines(name)
+                lines = list(dict.fromkeys([*([line_id] if line_id is not None else []),
+                                            *(account_lines(name) if callable(account_lines) else [])]))
                 if not lines:
                     continue
                 owners = dict(self._owners.get(under, ()))
@@ -1603,7 +1636,7 @@ class CodeRunner:
                 continue
             recorded += 1
         if recorded or unrecorded:
-            result['ledger_reads_recorded'] = recorded
+            result['ledger_reads_recorded'] = earlier + recorded
         if unrecorded:
             result['ledger_reads_unrecorded'] = unrecorded
             result['ledger_read_refusals'] = refusals
@@ -1791,6 +1824,7 @@ class CodeRunner:
         if check:
             return _refuse_request('code_run_check_read_only', CHECK_TEXT)
         if self.approvals is not None and host in self._owners:
+            self._ledger_before_change()
             return self._state_change(message, method, host)
         # Name what is allowed (live: a worker read a refused path as "POST is blocked" and gave up).
         reviewed = ', '.join(sorted(policy[host])) or 'none'

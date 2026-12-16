@@ -14530,6 +14530,12 @@
   "ja": "条件を確定しました。{days}日ごとに点検してお知らせします。",
   "zh": "条款已确认。每 {days} 天回顾一次。"
  },
+ "lines.terms_unchanged_next": {
+  "ko": "지금 조건에서 소유자가 정하는 것(목표·손실 한도·기한·점검 주기·제약)은 바뀌지 않아서, 새 초안을 만들지 않았고 확정을 물을 것도 없어요. 소유자가 시킨 일을 지금 진행하세요. 오늘만의 방식이나 범위는 revise의 rule_scope=today로 적으세요.",
+  "en": "Nothing the owner decides (target, loss limit, end date, review cadence, constraints) changes from the running terms, so no draft was made and there is nothing to ask the owner to confirm. Carry on with what they asked for now. Put a method or scope for today only in revise with rule_scope=today.",
+  "ja": "いまの条件のうちオーナーが決めること（目標・損失上限・期限・点検周期・制約）は変わらないため、新しい下書きは作らず、確定を求めることもありません。頼まれたことをいま進めてください。今日だけの方法や範囲は revise の rule_scope=today に書いてください。",
+  "zh": "现行条件中由所有者决定的内容（目标、亏损上限、期限、检查周期、限制）没有变化，因此没有新建草案，也无需请所有者确认。请现在就进行所有者交代的事。仅限今天的方法或范围，请用 revise 的 rule_scope=today 记录。"
+ },
  "lines.terms_confirmed_next": {
   "ko": "소유자가 조건 {version}판을 확정해서 이제 적용돼요. 점검은 {days}일마다 정기 보고로 와요.",
   "en": "The owner confirmed terms version {version}; it applies now. Reviews come every {days} days with the periodic account.",
@@ -14554,17 +14560,17 @@
   "ja": "オーナーが確定した条件 第{version}版（判断と報告の基準で、権限は与えません）: 目標 {target}; 許容できる最大損失 {loss}; 期限 {horizon}; {days}日ごとに点検; 制約 {constraints}; 既定値 {defaults}。",
   "zh": "所有者确认的条款第 {version} 版（判断与汇报的标准，不授予任何权限）：目标 {target}；可接受的最大损失 {loss}；期限 {horizon}；每 {days} 天回顾；约束 {constraints}；默认值 {defaults}。"
  },
- "lines.schedule_beside_draft": {
-  "ko": "이 일에는 확정을 기다리는 조건 {version}판 초안이 있지만, 이 예약은 그것을 기다리지 않아요. 방금 쓴 목표에 확정·적용·복원을 먼저 기다린다는 말이 있고 소유자가 직접 그렇게 말한 게 아니라면, 지금 replaces: {id}로 그 말을 뺀 목표로 바꾸세요. 함께 필요한 단계(예: 마무리 단계)가 예약돼 있지 않으면 소유자에게 버튼을 부탁하지 말고 지금 직접 예약하세요. 답에서 확정을 시작 조건으로 요구하지 마세요.",
-  "en": "Terms version {version} of this line is a draft that waits for a confirmation, and this schedule does not wait for it. If the goal you just wrote first waits for a confirmation, an apply button or a restore, and the owner's own words did not say so, replace it now (replaces: {id}) with a goal without that wait. If a step the work needs beside it, such as its closing step, is not scheduled, schedule it yourself now instead of asking the owner for a button. Do not ask for the confirmation as a condition to start.",
-  "ja": "この仕事には確定を待つ条件の第{version}版の下書きがありますが、この予定はそれを待ちません。いま書いた目標に、確定・適用・復元を先に待つという言葉があり、オーナー自身がそう言ったのでなければ、いま replaces: {id} でその言葉を除いた目標に置き換えてください。一緒に必要な段階（締めの段階など）が予定にないときは、オーナーにボタンを頼まず、いま自分で予定してください。返信で確定を開始条件として求めないでください。",
-  "zh": "此事项有一份等待确认的条件第{version}版草案，但这项安排不等待它。若你刚写的目标中写着先等待确认、应用或恢复，而所有者并未亲口这样说，请现在用 replaces: {id} 换成去掉这一等待的目标。若一并需要的步骤（例如收尾步骤）尚未安排，不要请所有者点击按钮，现在就自行安排。不要在回复中把确认当作开始条件。"
+ "lines.open_note": {
+  "ko": "{text}\n(이 메모는 {at}에 적은 거예요. 확정·승인·손실 한도·예약의 지금 상태는 Still의 기록이 기준이고, 메모나 예약 목표에 적힌 그때의 상태는 조건이 아니에요. 소유자가 직접 기다리라고 한 것은 지키세요.)",
+  "en": "{text}\n(This note was written at {at}. Still's records give the state of confirmations, approvals, loss limits and schedules now; a state written in a note or a schedule's goal is what held then, not a condition. Keep what the owner's own words said to wait for.)",
+  "ja": "{text}\n（このメモは{at}に書かれたものです。確定・承認・損失上限・予定のいまの状態は Still の記録が基準で、メモや予定の目標に書かれた当時の状態は条件ではありません。オーナー自身が待つように言ったことは守ってください。）",
+  "zh": "{text}\n（此备注写于{at}。确认、批准、亏损上限和安排的当前状态以 Still 的记录为准；备注或安排目标中写的当时状态不是条件。所有者亲口说要等待的事项请照办。）"
  },
  "lines.terms_pending": {
-  "ko": "조건 {version}판은 소유자의 확정을 기다리는 초안이라, 거기서 바뀐 목표·손실 한도·제약은 아직 적용되지 않아요. 이 대기는 아무것도 붙잡지 않아요. 소유자가 직접 기다리라고 하지 않았다면, 소유자가 시킨 일은 규칙과 이미 확정된 조건 안에서 지금 그대로 진행하세요. 규칙·남은 일·예약 목표에 이 확정이나 적용 버튼을 기다린다고 적힌 예전 메모는 시작 조건이 아니에요. 새 예약이나 답에 옮겨 적지 말고, 남은 일에 있으면 고쳐 적으세요. 초안에서 소유자가 말하지 않아 당신이 채운 방법은 다음과 같고, 맡은 일을 하는 당신의 판단이니 확정 전에도 그대로 쓰세요. 규칙이나 확정된 조건과 부딪치면 그쪽을 따르세요: {defaults}",
-  "en": "Terms version {version} is a draft waiting for the owner's confirmation; a target, loss limit or constraint it changes does not apply yet. The wait holds nothing back: what the owner asked for goes on now within the rules and any terms already confirmed, unless the owner's own words say to wait. An earlier note in the rules, the open matters or a schedule that waits for this confirmation or for an apply button is not a start condition: do not copy it into a new schedule or your reply, and correct it in the open matters. The method you filled in because the owner did not state it is below. It is your judgment in carrying out the work, so use it before the confirmation too; where it conflicts with a rule or a confirmed term, follow those: {defaults}",
-  "ja": "条件の第{version}版はオーナーの確定を待つ下書きで、そこで変わる目標・損失上限・制約はまだ適用されません。この待ちは何も止めません。オーナー自身が待つように言っていなければ、頼まれたことは規則と確定済みの条件の範囲で、いまそのまま進めてください。規則・残りの事項・予定の目標に、この確定や適用ボタンを待つと書かれた以前のメモは開始条件ではありません。新しい予定や返信に書き写さず、残りの事項にあれば書き直してください。オーナーが言わずにあなたが埋めた方法は次のとおりです。任された仕事を進めるあなたの判断なので、確定前でもそのまま使ってください。規則や確定済みの条件とぶつかるときは、そちらに従ってください: {defaults}",
-  "zh": "条件第{version}版是等待所有者确认的草案，其中改变的目标、亏损上限和限制尚未适用。这一等待不会搁置任何事情。除非所有者亲口说要等，否则所有者交代的事现在就在规则和已确认条件的范围内照常进行。规则、未完事项或安排目标中写着等待此确认或等待点击应用按钮的旧备注，并不是开始条件。不要抄入新的安排或回复；未完事项中若有，请改正。所有者没有说明而由你填入的方法如下，这是你执行所托之事的判断，确认前也照此使用；与规则或已确认条件冲突时，以后者为准：{defaults}"
+  "ko": "조건 {version}판은 소유자의 확정을 기다리는 초안이라, 거기서 바뀐 목표·손실 한도·제약은 아직 적용되지 않아요. 이 대기는 아무것도 붙잡지 않아요. 소유자가 직접 기다리라고 하지 않았다면, 소유자가 시킨 일은 규칙과 이미 확정된 조건 안에서 지금 그대로 진행하세요. 초안에서 소유자가 말하지 않아 당신이 채운 방법은 다음과 같고, 맡은 일을 하는 당신의 판단이니 확정 전에도 그대로 쓰세요. 규칙이나 확정된 조건과 부딪치면 그쪽을 따르세요: {defaults}",
+  "en": "Terms version {version} is a draft waiting for the owner's confirmation; a target, loss limit or constraint it changes does not apply yet. The wait holds nothing back: what the owner asked for goes on now within the rules and any terms already confirmed, unless the owner's own words say to wait. The method you filled in because the owner did not state it is below. It is your judgment in carrying out the work, so use it before the confirmation too; where it conflicts with a rule or a confirmed term, follow those: {defaults}",
+  "ja": "条件の第{version}版はオーナーの確定を待つ下書きで、そこで変わる目標・損失上限・制約はまだ適用されません。この待ちは何も止めません。オーナー自身が待つように言っていなければ、頼まれたことは規則と確定済みの条件の範囲で、いまそのまま進めてください。オーナーが言わずにあなたが埋めた方法は次のとおりです。任された仕事を進めるあなたの判断なので、確定前でもそのまま使ってください。規則や確定済みの条件とぶつかるときは、そちらに従ってください: {defaults}",
+  "zh": "条件第{version}版是等待所有者确认的草案，其中改变的目标、亏损上限和限制尚未适用。这一等待不会搁置任何事情。除非所有者亲口说要等，否则所有者交代的事现在就在规则和已确认条件的范围内照常进行。所有者没有说明而由你填入的方法如下，这是你执行所托之事的判断，确认前也照此使用；与规则或已确认条件冲突时，以后者为准：{defaults}"
  },
  "lines.terms_ended": {
   "ko": "조건이 끝났어요(기한 {horizon}이 지났거나 일이 끝났어요). 그렇다고 알리고, 새 조건을 정할지, 조건 없이 계속할지, 그만할지 소유자에게 물어보세요.",
@@ -14764,6 +14770,12 @@
   "ja": "計算できないため、自動注文は止まります。",
   "zh": "无法计算，因此自动下单被阻止。"
  },
+ "lines.ledger_cap_unread": {
+  "ko": "이 기간의 잔고를 아직 읽지 않았을 뿐, 막힌 상태가 아니에요. 자동 주문 전에 확인된 장부 조회({reads})를 보내면 같은 실행의 주문부터 바로 그 값으로 판단해요.",
+  "en": "Only this window's balance has not been read yet; nothing is held. Send the reviewed ledger read ({reads}) before an automated order, and orders from that same run on are judged with it.",
+  "ja": "この期間の残高をまだ読み取っていないだけで、止まってはいません。自動注文の前に確認済みの帳簿照会（{reads}）を送ると、同じ実行の注文からその値で判断します。",
+  "zh": "只是尚未读取此期间的余额，并未被阻止。在自动下单前发送已审核的账本查询（{reads}），从同一次运行的订单起就会按该数值判断。"
+ },
  "lines.ledger_cap_unknown_continued": {
   "ko": "계산할 수 없지만 소유자가 오늘은 계속하기로 해서, 이 한도는 오늘 자동 주문을 막지 않아요.",
   "en": "It cannot be measured, but the owner chose to continue today, so this cap does not hold automated orders today.",
@@ -14771,16 +14783,16 @@
   "zh": "无法计算，但所有者选择今天继续，因此该上限今天不会阻止自动下单。"
  },
  "lines.ledger_caps_note": {
-  "ko": "위 한도 상태는 Still이 마지막으로 기록한 잔액으로 계산했고, 자동 주문을 보내기 직전에 같은 방법으로 다시 확인해요. 손실이 계산된 한도는 따로 확인할 필요가 없어요.",
-  "en": "Still computed these caps from the last recorded balance and checks them the same way right before it sends an automated order. A cap with a measured loss needs no separate verification.",
-  "ja": "上の上限の状態は、Still が最後に記録した残高から計算したもので、自動注文を送る直前に同じ方法で再確認します。損失が計算されている上限は、別に確認する必要はありません。",
-  "zh": "以上上限状态由 Still 根据最近记录的余额计算，并会在发送自动订单前以同样方式再次检查。已计算出亏损的上限无需另行核实。"
+  "ko": "이 한도를 지키는 일은 Still이 해요. 마지막으로 기록한 잔액으로 위와 같이 쟀고, 자동 주문을 보내기 직전에 다시 재서 한도에 닿았거나 잴 수 없으면 그 주문을 거절해요. 규칙·조건·목표·메모가 요구하는 한도 확인은 이것으로 이루어지니, 따로 확인하거나 소유자에게 입출금 내역을 묻지 말고 일을 진행하세요.",
+  "en": "Keeping these limits is Still's job. It measured them as above from the last recorded balance, and it measures them again right before it sends an automated order and refuses that order if a limit is reached or cannot be measured. That is the limit check a rule, the terms, a goal or a note asks for, so carry on with the work without checking the limits another way or asking the owner for deposits and withdrawals.",
+  "ja": "この上限を守るのは Still の役目です。最後に記録した残高から上のとおり測定し、自動注文を送る直前に測り直して、上限に達しているか測定できなければその注文を断ります。規則・条件・目標・メモが求める上限の確認はこれで行われるので、別の方法で確認したりオーナーに入出金を尋ねたりせずに仕事を進めてください。",
+  "zh": "守住这些上限是 Still 的工作。Still 已根据最近记录的余额得出上述结果，并会在发送自动订单前重新测算；若已达到上限或无法测算，就会拒绝该订单。规则、条件、目标或备注要求的上限检查由此完成，因此请继续工作，不要另行核实，也不要向所有者询问存取款记录。"
  },
- "lines.ledger_caps_wording": {
-  "ko": "소유자의 손실 한도가 실현손익이나 입출금을 뺀 값으로 적혀 있어도 Still은 위 숫자로 한도를 판정해요. 실현손익이나 입출금 내역이 따로 없다는 이유로 계산된 한도를 확인되지 않았다고 말하거나 주문을 미루지 마세요. 위 숫자가 달라지는 경우는 그 기간에 입금이나 출금이 있었을 때이고, 그런 사실을 알게 되면 소유자에게 알려 주세요. 규칙·조건·남은 일에 이 한도를 확인하거나 측정할 때까지 주문을 보류한다고 적혀 있으면, 위에 숫자로 계산된 한도는 이미 확인된 것이니 그 보류는 끝난 거예요. 새 예약이나 규칙에 옮겨 적지 말고, 남은 일에 남은 그 문장은 고쳐 적으세요.",
-  "en": "Still judges the owner's loss limits by the figures above, also where a limit is worded as realised loss or net of deposits and withdrawals. Do not call a measured cap unverified, or hold an order, because realised P&L or cash flows are not itemised. A deposit or withdrawal in the period is what can make the figure differ; if you learn of one, tell the owner. Where a rule, the terms or the open matters hold orders until a limit is verified or measured, a limit given as a figure above is verified and that hold is over. Do not copy it into a new schedule or rule, and correct the sentence if it is still in the open matters.",
-  "ja": "オーナーの損失上限が実現損益や入出金を除いた額で書かれていても、Still は上の数値で上限を判定します。実現損益や入出金の内訳がないことを理由に、計算済みの上限を未確認と言ったり注文を見送ったりしないでください。数値が変わり得るのはその期間に入金か出金があった場合で、それを知ったらオーナーに伝えてください。規則・条件・残りの事項に、上限を確認または測定できるまで注文を保留すると書かれていても、上に数値で計算された上限は確認済みなので、その保留は終わっています。新しい予定や規則に書き写さず、残りの事項に残っている文は書き直してください。",
-  "zh": "即使所有者的亏损上限写作已实现亏损或扣除存取款后的金额，Still 也以上述数值判定上限。不要因为没有单列已实现盈亏或存取款，就说已计算的上限未经核实或推迟订单。只有该期间发生过存款或取款时，数值才可能不同；若得知有此情况，请告诉所有者。若规则、条件或未完事项写着在核实或测定上限之前暂不下单，则上面已给出数值的上限即为已核实，该保留已经结束。不要把它抄入新的安排或规则；未完事项中若仍有这句话，请改正。"
+ "lines.ledger_caps_flows": {
+  "ko": "기록한 값에는 그 기간의 입금과 출금도 섞여 있어요. 입출금이 있었다는 사실을 알게 되면 손실 숫자가 그만큼 달라진다고 소유자에게 알려 주세요.",
+  "en": "The recorded value also moves with deposits and withdrawals in the period. If you learn of one, tell the owner that the loss figure differs by it.",
+  "ja": "記録した値は、その期間の入出金によっても変わります。入出金があったと知ったら、損失の数値がその分ずれることをオーナーに伝えてください。",
+  "zh": "记录的数值也会因该期间的存取款而变动。若得知有存取款，请告诉所有者亏损数字会相应偏差。"
  },
  "lines.ledger_note": {
   "ko": "장부는 Still이 직접 조회한 서비스 응답을 근거로 삼아요(연결 확인 수준). 입출금을 확인할 수 있으면 변화 계산에서 제외해요. 변화를 계산할 수 없으면 모름으로 표시해요.",

@@ -27,6 +27,9 @@ SLOT_PREFIX = TERMS_PREFIX
 #: The whole terms format.  Nothing here names a subject, an authority or an amount code reads.
 FIELDS = ('target', 'largest_loss', 'horizon', 'review_every_days', 'constraints', 'defaults', 'summary')
 OPTIONAL_FIELDS = ('rule_change',)
+#: What the owner decides, and what an amendment that leaves a field out carries over from the running terms (#2018).
+OWNER_FIELDS = ('target', 'largest_loss', 'horizon', 'review_every_days', 'constraints')
+CARRIED = OWNER_FIELDS + ('defaults',)
 REQUIRED = ('target', 'largest_loss', 'horizon', 'review_every_days', 'summary')
 WORDS_CHARS, NOTE_CHARS, SUMMARY_CHARS = 300, 1000, 2000
 #: The review cadence uses the bounds of a line's periodic account (``entrusted_lines.account_rule``).
@@ -113,6 +116,13 @@ def validate(terms):
             'constraints': _text(terms.get('constraints'), NOTE_CHARS, 'terms_invalid_constraints'),
             'defaults': _text(terms.get('defaults'), NOTE_CHARS, 'terms_invalid_defaults'),
             'summary': _text(terms.get('summary'), SUMMARY_CHARS, 'terms_invalid_summary', True), **extra}
+
+
+def same_field(key, value, current):
+    """Whether ``value`` states the saved ``current``; an invalid value differs, so ``validate`` refuses it."""
+    if key == 'review_every_days':
+        return review_days(value) == current
+    return isinstance(value, str) and ' '.join(value.split()) == ' '.join(current.split())
 
 
 def encode(terms):

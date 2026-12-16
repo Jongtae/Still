@@ -108,11 +108,14 @@ class LedgerService:
                 if root['line_id'] == line]
 
     def account_lines(self, connection):
-        """The active lines whose capped standing delegation covers ``connection`` now."""
+        """The lines whose ledger the caps on ``connection`` are measured on now.
+
+        #2021: a stopped line too.  Its delegation's caps still hold the account (``account_caps_refusal``), so without
+        its reads every later order through the account, another line's included, would be refused as unmeasured.
+        """
         with self.service.store.db() as db:
             roots = owner_roots.account_delegations(db, self.service.preparations.clock(), connection)
-            lines = dict.fromkeys(root['line_id'] for root in roots if root['line_id'])
-            return [line for line in lines if not prep.line_refusal(db, line)]
+            return list(dict.fromkeys(root['line_id'] for root in roots if root['line_id']))
 
     def capture_needed(self, line, connection):
         with self.service.store.db() as db:

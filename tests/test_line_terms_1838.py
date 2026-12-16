@@ -109,16 +109,50 @@ class ConfirmationTests(_TermsCase):
         handle({'action': 'read', 'line': line})
         draft = {'action': 'draft_terms', 'line': line,
                  **{key: value for key, value in TERMS.items() if key != 'review_every_days'}}
-        revised = handle({**draft, 'summary': 'Synthetic amendment'})
+        revised = handle({**draft, 'target': '1년 동안 9% 늘리기', 'summary': 'Synthetic amendment'})
         self.assertEqual((revised['terms']['version'], revised['terms']['review_every_days']), (2, 3))
         self.assertEqual(self.status(line)['running']['version'], 1)
         # The same Work can build on its own draft, but another Work's intervening change is fenced.
-        self.assertEqual(handle({**draft, 'summary': 'A second amendment'})['terms']['version'], 3)
-        self.draft(line, terms_version='3', summary='An intervening draft')
+        self.assertEqual(handle({**draft, 'target': '1년 동안 7% 늘리기', 'summary': 'A second amendment'})['terms']['version'], 3)
+        self.draft(line, terms_version='3', target='1년 동안 6% 늘리기', summary='An intervening draft')
         with self.assertRaises(ToolError) as refused:
-            handle({**draft, 'summary': 'A stale amendment'})
+            handle({**draft, 'target': '1년 동안 5% 늘리기', 'summary': 'A stale amendment'})
         self.assertEqual(refused.exception.code, 'terms_version_conflict')
         self.assertEqual(self.status(line)['pending']['version'], 4)
+
+    def test_an_amendment_offers_only_the_field_it_names(self):
+        brief, work = self.open_line()
+        line = brief['line_id']
+        self.draft(line)
+        self.accept(1, line)
+        handle = self.service.line_handler(self.store.job(work))
+        handle({'action': 'read', 'line': line})
+        saved = handle({'action': 'draft_terms', 'line': line, 'largest_loss': '원금의 5%', 'summary': '손실 한도만 줄여요'})
+        self.assertEqual((saved['terms']['target'], saved['terms']['horizon'], saved['terms']['constraints']),
+                         (TERMS['target'], TERMS['horizon'], TERMS['constraints']))
+        terms = self.service.preparations_service.terms_service
+        with self.store.db() as db:
+            latest = terms.terms.latest(line, db)
+            shown = terms.reply_text({'fingerprint': f"{line}:{latest['version']}:{latest['digest']}"}, db)
+        self.assertIn('원금의 5%', shown)
+        self.assertNotIn(TERMS['target'], shown)
+        self.assertNotIn(TERMS['constraints'], shown)
+        cleared = handle({'action': 'draft_terms', 'line': line, 'constraints': '-', 'summary': '제약을 없애요'})
+        self.assertEqual((cleared['terms']['constraints'], cleared['terms']['largest_loss']), ('', TERMS['largest_loss']))
+
+    def test_a_draft_that_changes_nothing_the_owner_decides_is_neither_saved_nor_offered(self):
+        brief, work = self.open_line()
+        line = brief['line_id']
+        self.draft(line)
+        self.accept(1, line)
+        handle = self.service.line_handler(self.store.job(work))
+        handle({'action': 'read', 'line': line})
+        told = handle({'action': 'draft_terms', 'line': line, 'review_every_days': '3', 'defaults': '오늘은 15분마다 판단', 'summary': '방식만 바꿔요'})
+        self.assertTrue(told['terms_unchanged'])
+        self.assertIsNone(self.status(line)['pending'])
+        with self.store.db() as db:
+            self.assertEqual(db.execute("SELECT COUNT(*) FROM tool_events WHERE tool='line_terms_reply_offer'"
+                                        " AND status='queued'").fetchone()[0], 0)
 
     def test_omitted_terms_version_can_amend_a_read_draft(self):
         brief, work = self.open_line()

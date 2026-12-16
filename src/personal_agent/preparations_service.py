@@ -714,9 +714,6 @@ class PreparationsService:
                     brief=service.lines.readable(row['line_id'])
                     note=self.line_schedule_note(brief,row)
                     if note:result['line_schedule_note']=note
-                    # #2016: said when the instruction was just written, so a wait copied from an old note is corrected here.
-                    draft=(self.terms_service.status(row['line_id']) or {}).get('pending')
-                    if draft:result['next_step']+=' '+msg('lines.schedule_beside_draft',version=draft['version'],id=row['id'])
             if spec:
                 result['check']={key:spec['arguments'][key] for key in ('hosts','secrets')}
                 result['check'].update(digest=spec['digest'],every_seconds=spec['every_seconds'])
@@ -3192,7 +3189,7 @@ class PreparationsService:
         outcomes=self.line_outcomes(line_id,limit=el.READ_OUTCOMES)
         result={**el.public_brief(brief,day=day),'ref':el.REF_PREFIX+brief['line_id'],
                 'outcomes':outcomes,
-                'text':el.brief_text(brief,day=day,day_rules=day_rules)+'\n'+el.outcomes_text(outcomes,service.home_zone())}
+                'text':el.brief_text(brief,day=day,day_rules=day_rules,matters_at=self.matters_at(brief))+'\n'+el.outcomes_text(outcomes,service.home_zone())}
         if day_rules:result['today_rules']=day_rules
         terms=self.terms_service.read_part(line_id)
         if terms:result={**result,'terms':terms['terms'],'text':result['text']+'\n'+terms['terms_text']}
@@ -4697,7 +4694,12 @@ class PreparationsService:
         day=service.preparations.budget_day(service.preparations.clock())
         day_rules=[rule['text'] for rule in service.lines.day_rules(brief['line_id'],day)]
         return el.brief_text(brief,day=day,day_rules=day_rules,
-                             past_day_rules=service.lines.past_day_rules(brief['line_id'],day))
+                             past_day_rules=service.lines.past_day_rules(brief['line_id'],day),matters_at=self.matters_at(brief))
+
+    def matters_at(self, brief):
+        """#2018: when the line's open matters were written, as the owner's local time; '' when there is none."""
+        at=self.service.lines.matters_saved(brief['line_id']) if brief['open_matters'] else None
+        return prep.local_text(at,self.service.home_zone()) if at else ''
 
     def record_line_judgment_reads(self, work_id, text):
         """Record only briefs retained in the bounded block, after its call went out."""

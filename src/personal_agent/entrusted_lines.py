@@ -278,6 +278,18 @@ class EntrustedLines:
         briefs = [brief for brief in (decode(row) for row in rows) if brief is not None]
         return sorted(briefs, key=lambda brief: brief['state'] != STATE_ACTIVE)
 
+    def matters_saved(self, line_id, db=None):
+        """#2018: when the open matters as they stand were written: the first version of the unbroken run that holds them."""
+        with (self.store.db() if db is None else nullcontext(db)) as db:
+            rows = db.execute("SELECT created,json_extract(source,'$.open_matters') AS text FROM procedure_versions "
+                              'WHERE slot=? AND state IN (?,?) ORDER BY version DESC', (slot(line_id), CURRENT, KEPT))
+            at = held = None
+            for row in rows:
+                if at is not None and row['text'] != held:
+                    break
+                at, held = row['created'], row['text']
+        return at
+
     def first_saved(self, line_id, db=None):
         with (self.store.db() if db is None else nullcontext(db)) as db:
             row = db.execute('SELECT MIN(created) AS at FROM procedure_versions WHERE slot=?', (slot(line_id),)).fetchone()
@@ -692,7 +704,7 @@ def public_brief(brief, *, day=None):
             'rehearsal': brief.get('rehearsal', False)}
 
 
-def brief_text(brief, lang='ko', *, day=None, day_rules=(), past_day_rules=()):
+def brief_text(brief, lang='ko', *, day=None, day_rules=(), past_day_rules=(), matters_at=''):
     rules = '\n'.join(f'{number}. {rule["text"]}' for number, rule in enumerate(brief['rules'], 1)) or msg('lines.no_rules', lang)
     if day_rules:
         rules += '\n' + msg('lines.today_rules', lang, date=day, rules='\n'.join('- ' + rule for rule in day_rules))
@@ -702,7 +714,10 @@ def brief_text(brief, lang='ko', *, day=None, day_rules=(), past_day_rules=()):
             f'- {item["date"]}: {item["text"]}' for item in past_day_rules))
     matters = open_matters_for_day(brief, day)
     text = msg('lines.brief', lang, title=line_name(brief), task=brief['task'], promise=brief['report_promise'], rules=rules,
-               open=matters['open_matters'] or msg('label.none', lang), version=brief['version'],
+               # #2018: a note says what held when it was written; the state now is in Still's own records.
+               open=(msg('lines.open_note', lang, at=matters_at, text=matters['open_matters'])
+                     if matters['open_matters'] and matters_at else matters['open_matters'] or msg('label.none', lang)),
+               version=brief['version'],
                days=brief['account_every_days'])
     if 'previous_run_notes' in matters:
         text += '\n' + msg('lines.previous_run_notes', lang, **matters['previous_run_notes'])

@@ -365,6 +365,15 @@ class PaymentAuthority:
             return owner_roots.LOSS_UNKNOWN if loss_unknown else None
         return (holding[0] if holding else None) or (refusing[0][0] if refusing else None)
 
+    @staticmethod
+    def _window_read(db, line_id, window, day):
+        """Whether the line's ledger has any balance read in the ``day`` (or cumulative) window."""
+        if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='line_ledger_reads'").fetchone() is None:
+            return False
+        since = float(day.split(':', 1)[1]) if window == 'day' and day else 0
+        return db.execute('SELECT 1 FROM line_ledger_reads WHERE line_id=? AND read_at>=? LIMIT 1',
+                          (line_id, since)).fetchone() is not None
+
     def measured_caps_text(self, line_id, db):
         """#1948: the loss caps measured on this line's ledger, for its runs and reads, as the gate judges them now.
 
@@ -374,9 +383,10 @@ class PaymentAuthority:
         from . import owner_roots
         from .line_ledger import amount
         lines,unadjusted=[],[]
+        reads='; '.join(self.service.preparations_service.ledger_service.reviewed_reads())
         for root in owner_roots.capped_delegations(db,self.service.preparations.clock()):
             if root['line_id']!=line_id:continue
-            held,_reached,_day,lifted,_unknown,losses=self._cap_state(root,db)
+            held,_reached,day,lifted,_unknown,losses=self._cap_state(root,db)
             limits=owner_roots.measured_limits(root,losses)
             over={code for code,*_rest,reached in limits if reached}
             for code,window,key,loss,limit,unknown,reached in limits:
@@ -384,7 +394,9 @@ class PaymentAuthority:
                 if latched and code not in lifted:state='reached'
                 # Continuing a reached cap does not lift an unknown loss; the gate names a window unknown only
                 # while none of its limits is reached (``loss_cap_state``).
-                elif unknown and code not in over and owner_roots.LOSS_UNKNOWN not in lifted:state='unknown'
+                elif unknown and code not in over and owner_roots.LOSS_UNKNOWN not in lifted:
+                    # #2021: before the window's first balance read nothing is wrong yet; the run's own read settles it.
+                    state='unread' if reads and not self._window_read(db,line_id,window,day) else 'unknown'
                 elif unknown:state='unknown_continued'
                 elif latched:state='continued'
                 else:state='within'
@@ -393,15 +405,13 @@ class PaymentAuthority:
                                  limit=(self._limit_text({key:root[key]},window,limit) if share
                                         else amount(Decimal(str(root[key])))),
                                  loss=amount(loss) if loss is not None and not unknown else msg('lines.ledger_unknown'),
-                                 state=msg('lines.ledger_cap_'+state)))
+                                 state=msg('lines.ledger_cap_'+state,**({'reads':reads} if state=='unread' else {}))))
                 unadjusted+=[source for source,item in (losses or {}).items()
                              if (item.get(f'{window}_pct',item[window]) if share else item[window])['flows_unadjusted']]
         if not lines:return ''
-        lines+=[msg('lines.ledger_flows_unadjusted',source=self.service._redact_known_secrets(source))
-                for source in dict.fromkeys(unadjusted)]
-        # The owner words a limit as realised or net of cash flows; a value-only ledger still is what the gate judges.
-        wording=[msg('lines.ledger_caps_wording')] if unadjusted else []
-        return '\n'.join([*dict.fromkeys(lines),msg('lines.ledger_caps_note'),*wording])
+        # The gate decides, the AI does not judge the caps again (#2018): one statement of that, and what moves the figure.
+        flows=[msg('lines.ledger_caps_flows')] if unadjusted else []
+        return '\n'.join([*dict.fromkeys(lines),msg('lines.ledger_caps_note'),*flows])
 
     def cap_hold(self, db, *, line_id=None):
         """#1849: ``(caps, day)``: the delegation caps that refuse now, and today's settlement window.
