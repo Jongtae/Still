@@ -1,6 +1,7 @@
 """Extract attributable KIS observations from the read-only Still record."""
 import collections
 from contextlib import closing
+from decimal import Decimal
 from datetime import datetime
 import json
 from math import gcd
@@ -153,7 +154,12 @@ class Record:
             for pos, item in extracted:
                 self.ingest(at, excerpt, pos, item, names, future, cutoff=cutoff)
         for path, markets, days in bars:
-            for symbol, rows in json.loads(path.read_text()).get('stock', {}).items():
+            recorded = json.loads(path.read_text())
+            for code, data in recorded.get('index', {}).items():
+                for row in data.get('output2', ()):
+                    if date := (days.get(row['stck_bsop_date']) if days else row['stck_bsop_date']):
+                        self.series[('index', code, 'J')][date + row['stck_cntg_hour']] = dict(row, stck_bsop_date=date)
+            for symbol, rows in recorded.get('stock', {}).items():
                 if not rows:
                     continue
                 for market in markets:
@@ -271,6 +277,22 @@ class Record:
             if stamp <= at:
                 return row
         return None
+
+    def index_quote(self, code, now):
+        """The index quote of the minute bars so far, with its change from the day before, or {}."""
+        rows = self.bars('index', code, 'J', now.strftime('%Y%m%d%H%M%S'), include_prior=True)
+        if not rows:
+            return {}
+        today = [row for row in rows if row['stck_bsop_date'] == rows[0]['stck_bsop_date']]
+        quote = {'bstp_nmix_prpr': today[0]['bstp_nmix_prpr'], 'bstp_nmix_oprc': today[-1]['bstp_nmix_oprc'],
+                 'bstp_nmix_hgpr': max((row['bstp_nmix_hgpr'] for row in today), key=Decimal),
+                 'bstp_nmix_lwpr': min((row['bstp_nmix_lwpr'] for row in today), key=Decimal)}
+        if len(today) < len(rows):
+            before = Decimal(rows[len(today)]['bstp_nmix_prpr'])
+            change = Decimal(quote['bstp_nmix_prpr']) - before
+            quote.update(prdy_nmix=str(before), bstp_nmix_prdy_vrss=str(change),
+                         bstp_nmix_prdy_ctrt=str(round(100 * change / before, 2)))
+        return quote
 
     def price(self, symbol, market, now, side=None):
         cutoff = now.strftime('%Y%m%d%H%M%S')
