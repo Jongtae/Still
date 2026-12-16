@@ -104,6 +104,7 @@ class Ledger:
                     'access_token_token_expired': now.strftime('%Y-%m-%d 23:59:59')}
         if route.kind == 'hash':
             return {'HASH': hashlib.sha256(json.dumps(body, sort_keys=True).encode()).hexdigest()}
+        self.fill_resting(now)
         if route.kind == 'order_entry':
             return self.order(body, tr_id, now)
         if route.kind == 'revise':
@@ -316,20 +317,8 @@ class Ledger:
                 'ord_dvsn_cd': '00'})
             self.finish_order(replaced)
             return success(output={'KRX_FWDG_ORD_ORGNO': '09999', 'ODNO': order_id, 'ORD_TMD': clock})
-        after = held + qty if buys else held - qty
-        average = number(position.get('pchs_avg_pric'))
-        new_average = (average * held + total) / after if buys else average
-        if not buys:
-            self.state['pnl'] = money(number(self.state['pnl']) + (price - average) * qty)
         name = position.get('prdt_name') or (self.record.snapshot('quote', symbol, mark, now.timestamp()) or {}).get('hts_kor_isnm', symbol)
-        self.state['positions'][symbol] = {**position, 'pdno': symbol, 'prdt_name': name,
-                                          'hldg_qty': money(after), 'ord_psbl_qty': money(after),
-                                          'prpr': money(price), 'pchs_avg_pric': money(round(new_average, 4)),
-                                          'thdt_buyqty': money(number(position.get('thdt_buyqty')) + (qty if buys else 0)),
-                                          'thdt_sll_qty': money(number(position.get('thdt_sll_qty')) + (0 if buys else qty))}
-        self.state['cash'] = money(cash - total if buys else cash + total)
-        cash_key = 'buy_total' if buys else 'sell_total'
-        self.state[cash_key] = money(number(self.state[cash_key]) + total)
+        self.apply_fill(symbol, name, buys, qty, price)
         order_id = f'{9000000000 + len(self.state["orders"]):010d}'
         clock = now.strftime('%H%M%S')
         self.state['orders'].append({
@@ -342,6 +331,50 @@ class Ledger:
         })
         self.finish_order(replaced)
         return success(output={'KRX_FWDG_ORD_ORGNO': '09999', 'ODNO': order_id, 'ORD_TMD': clock})
+
+    def apply_fill(self, symbol, name, buys, qty, price):
+        position = self.state['positions'].get(symbol, {})
+        held, total = number(position.get('hldg_qty')), qty * price
+        after = held + qty if buys else held - qty
+        average = number(position.get('pchs_avg_pric'))
+        new_average = (average * held + total) / after if buys else average
+        if not buys:
+            self.state['pnl'] = money(number(self.state['pnl']) + (price - average) * qty)
+        self.state['positions'][symbol] = {**position, 'pdno': symbol, 'prdt_name': name,
+                                          'hldg_qty': money(after), 'ord_psbl_qty': money(after),
+                                          'prpr': money(price), 'pchs_avg_pric': money(round(new_average, 4)),
+                                          'thdt_buyqty': money(number(position.get('thdt_buyqty')) + (qty if buys else 0)),
+                                          'thdt_sll_qty': money(number(position.get('thdt_sll_qty')) + (0 if buys else qty))}
+        self.state['cash'] = money(number(self.state['cash']) + (-total if buys else total))
+        cash_key = 'buy_total' if buys else 'sell_total'
+        self.state[cash_key] = money(number(self.state[cash_key]) + total)
+
+    def fill_resting(self, now):
+        """Fill each resting limit order in full once a finished minute after it reached its price.
+
+        The order's own minute and the running one are left out: their high or low may lie before the order
+        or after the request. Touching the price counts, so a fill here is the favourable case.
+        """
+        changed = False
+        until = (now - timedelta(minutes=1)).strftime('%Y%m%d%H%M%S')
+        for order in self.mutable_orders():
+            limit = number(order.get('ord_unpr'))
+            if not is_open(order) or not limit or order['ord_dt'] != self.day:
+                continue
+            buys = order['sll_buy_dvsn_cd'] == '02'
+            placed = datetime.strptime(order['ord_dt'] + order['ord_tmd'], '%Y%m%d%H%M%S').replace(second=0)
+            mark = MARKETS.get(order.get('excg_id_dvsn_cd') or order.get('excg_id_dvsn_Cd'), 'J')
+            bars = self.record.bars('stock', order['pdno'], mark, until, (placed + timedelta(minutes=1)).strftime('%Y%m%d%H%M%S'))
+            key = 'stck_lwpr' if buys else 'stck_hgpr'
+            if not any(limit_fill(number(bar.get(key) or bar['stck_prpr']), limit, buying=buys) for bar in bars):
+                continue
+            qty = number(order['rmn_qty'])
+            self.apply_fill(order['pdno'], order.get('prdt_name') or order['pdno'], buys, qty, limit)
+            order.update(tot_ccld_qty=money(number(order.get('tot_ccld_qty')) + qty), avg_prvs=money(limit), rmn_qty='0',
+                         tot_ccld_amt=money(number(order.get('tot_ccld_amt')) + qty * limit))
+            changed = True
+        if changed:
+            self.persist()
 
     def finish_order(self, replaced):
         if replaced:
