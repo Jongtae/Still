@@ -732,6 +732,13 @@ class SettingsOrchestrator:
         from . import preparations as prep
         return {prep.STATE_PROPOSED: msg('settings_orchestrator.awaiting_acceptance'), prep.STATE_SCHEDULED: msg('settings_orchestrator.scheduled'), prep.STATE_RUNNING: msg('settings_orchestrator.running'), prep.STATE_PAUSED: msg('settings_orchestrator.paused'), prep.STATE_CANCELLED: msg('state.cancelled')}
 
+    def _preparation_state(self, row):
+        """The state as it is read: #1984, a run that only waits to start is not a running one."""
+        from . import preparations as prep
+        if row['state'] == prep.STATE_RUNNING and row.get('last_status') == 'queued':
+            return msg('settings_orchestrator.waiting_line' if row.get('line_id') else 'settings_orchestrator.waiting_start')
+        return self._preparation_states().get(row['state'], row['state'])
+
     def _preparation_label(self, row, full=True, home_zone=..., brief=True):
         """One reservation as the owner reads it: the full summary, or (#904) its title and schedule.
 
@@ -743,7 +750,7 @@ class SettingsOrchestrator:
         home_zone = self.service.home_zone() if home_zone is ... else home_zone  # None is a valid zone
         text = (prep.proposal_summary(row, home_zone, brief=brief) if full
                 else ' · '.join((prep.owner_title(row), prep.schedule_text(row, home_zone))))
-        label = f"{redact_known_secrets(self.store, text)} ({self._preparation_states().get(row['state'], row['state'])})"
+        label = f"{redact_known_secrets(self.store, text)} ({self._preparation_state(row)})"
         if full and row.get('state') in prep.ACTIVE_STATES and row.get('kind') == prep.KIND_PREPARE:
             # #1262: whether its runs may pay, by the same rule the payment gate applies.
             label += ' ' + self.service.row_payment_text(row)
