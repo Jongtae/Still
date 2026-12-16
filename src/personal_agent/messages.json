@@ -197,6 +197,24 @@
   "ja": "準備のチェックダイジェストが一致しません。現在のダイジェストを使用してください。",
   "zh": "检查摘要与准备事项不再匹配。请使用当前检查摘要。"
  },
+ "checks.update_calls_note": {
+  "ko": "요청은 보내지 않았어요. calls는 점검 코드가 보낼 수 있는 요청을 정할 뿐이고, 그 코드가 직접 요청을 보낼 때만 나가요. 조건이 이미 맞은 동작은 이 실행에서 바로 보내세요.",
+  "en": "Nothing was sent. calls only sets which requests the check's code may make; one goes out only when that code itself makes it. If an action's condition is already met, send it in this Work now.",
+  "ja": "リクエストは送信していません。calls はチェックのコードが送れるリクエストを定めるだけで、そのコード自身が送る場合にだけ送信されます。条件がすでに満たされた操作は、この実行で今すぐ送ってください。",
+  "zh": "没有发送任何请求。calls 只规定检查代码可以发出的请求，只有该代码自己发出时才会发送。条件已经满足的操作，请在本次执行中立即发送。"
+ },
+ "checks.update_unnamed_keys": {
+  "ko": "점검 코드에는 다음 키의 이름이 없어서, 코드가 이 값을 읽지 않을 수 있어요: {keys}.",
+  "en": "The check's code does not name these keys, so it may never read them: {keys}.",
+  "ja": "チェックのコードに次のキーの名前がないため、コードがこの値を読まない可能性があります: {keys}。",
+  "zh": "检查代码中没有出现以下键名，因此代码可能不会读取这些值：{keys}。"
+ },
+ "checks.proof_printed": {
+  "ko": "이 코드를 확인한 실행이 출력을 냈어요. 출력이 있으면 매번 AI를 깨우니, 조건이 맞지 않은 상태였다면 그때는 아무것도 출력하지 않게 고치세요.",
+  "en": "The run that proved this code printed output. Any output wakes the AI each time, so if the condition was not met then, change the code to print nothing in that case.",
+  "ja": "このコードを確認した実行は出力を出しました。出力があるたびに AI が起動するため、そのとき条件が満たされていなかったなら、その場合は何も出力しないようにコードを直してください。",
+  "zh": "验证此代码的运行产生了输出。只要有输出就会唤醒 AI，因此如果当时条件并未满足，请修改代码，使其在这种情况下不输出任何内容。"
+ },
  "checks.update_targets": {
   "ko": "이 작업에서 update_check_state로 변경할 수 있는 검사: {targets}",
   "en": "Checks this Work can address with update_check_state: {targets}",

@@ -19,8 +19,8 @@ SECOND_HOST = 'data.example.org'
 REPLACEMENT = {**ARGS, 'code': 'print("replacement check")', 'every_seconds': 30}
 
 
-def proof_in(c, work, args=REPLACEMENT, *, exit_status=0):
-    process = FakeProcess(result={'exit': exit_status})
+def proof_in(c, work, args=REPLACEMENT, *, exit_status=0, stdout=''):
+    process = FakeProcess(result={'exit': exit_status, 'stdout': stdout})
     runner = code_run.CodeRunner(c.store, work['id'], popen=lambda *a, **k: process, **WIRE)
     result = runner.run(args)
     assert result['exit_status'] == exit_status
@@ -175,6 +175,22 @@ def test_ordinary_work_with_a_proof_does_not_own_the_running_check(case):
         c.preps.change_own(row['id'], c.owner, 'check', {'check': REPLACEMENT})
     assert exc.value.code == 'self_change_refused'
     assert current(c, row) == before
+
+
+@pytest.mark.parametrize('stdout', ['', 'orders: none'])
+def test_attaching_a_check_says_when_its_proving_run_printed_1965(case, stdout):
+    """Output wakes the AI every time, so a proof that printed is told on both ways to attach a check."""
+    c = case
+    row, work = woken(c)
+    proof_in(c, work, stdout=stdout)
+    assert (msg('checks.proof_printed') in edit(c, row, work)['next_step']) is bool(stdout)
+    prove(c, process=FakeProcess(result={'exit': 0, 'stdout': stdout}))
+    result = c.service.preparation_scheduler(c.store.job(c.owner), '')({
+        'offer': 'Report new findings', 'kind': 'prepare', 'goal': 'Watch another condition', 'timezone': 'UTC',
+        'due': datetime.fromtimestamp(c.clock[0], timezone.utc).isoformat(),
+        'until': datetime.fromtimestamp(c.clock[0] + 3600, timezone.utc).isoformat(),
+        'check': json.dumps({**ARGS, 'every_seconds': 15})})
+    assert (msg('checks.proof_printed') in result['next_step']) is bool(stdout)
 
 
 def test_replay_is_refused_even_after_a_second_replacement_and_undo_restores_exact_spec(case):

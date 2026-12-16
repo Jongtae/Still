@@ -2531,8 +2531,10 @@ class SettingsOrchestrator:
         except (ValueError, TypeError, RecursionError):
             return refused
         after = event['after']
+        note = ''
         if operation == 'check':
             from .api_credentials import CredentialError
+            note = checks.printed_note(self.store, work_id, json.loads(after['check_spec']))
             try:
                 # #1693: the digest stays internal; update_check_state defaults to the run's own current one.
                 after = {'check': {key: value for key, value in checks.spec_summary(
@@ -2541,7 +2543,7 @@ class SettingsOrchestrator:
                 after = {'check': '[redacted]'}
         return {"state": "applied", "draft_id": event['draft_ref'], "category": "preparations",
                 "setting": args['setting'], "after": after, "applied": True, "own_run": True,
-                "next_step": msg('preparations.self_change_applied')}
+                "next_step": ' '.join(filter(None, (msg('preparations.self_change_applied'), note)))}
 
     def _own_proposal_edit(self, args, work_id):
         """#702: apply a schedule edit of a reservation this Work proposed and has not offered yet, or None.

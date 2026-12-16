@@ -120,6 +120,21 @@ def test_own_work_updates_next_check_and_preserves_bookkeeping(keyed):
     assert json.loads(run(c).seen) == {'count': 2, 'plan': {'limit': 2}}
 
 
+def test_an_update_says_what_the_state_does_not_do_1965(keyed):
+    """Still sends nothing from the state, and a key the check's code never names is told."""
+    c = keyed
+    row = prepared(c)
+    run(c, stdout='Condition met')
+    job = wake_job(c, row)
+    code = json.loads(row['check_spec'])['arguments']['code']
+    assert 'entry_plan' not in code
+    told = update(c, job['id'], row, {'calls': [CALL], 'expires': None, 'entry_plan': {'limit': 2}})['next_step']
+    assert msg('checks.update_calls_note') in told
+    assert msg('checks.update_unnamed_keys', keys='entry_plan') in told
+    # Holding or removing sends nothing the AI could be waiting for.
+    assert 'next_step' not in update(c, job['id'], row, {'calls': [], 'entry_plan': None})
+
+
 def test_only_the_same_piece_tree_can_update_a_check(keyed):
     c = keyed
     line_id = line(c)
