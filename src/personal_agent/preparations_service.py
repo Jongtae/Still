@@ -4633,6 +4633,22 @@ class PreparationsService:
             return None
         return pace
 
+    def line_rules_for(self, job):
+        """#1990: the owner's current rules of the line ``job`` is a work run of, one per line, for its plan; '' otherwise."""
+        service=self.service
+        preparation_id=prep.preparation_of((job or {}).get('request_key'))
+        try:
+            row=service.preparations.get(preparation_id) if preparation_id else None
+            if not row or not row.get('line_id') or row.get('origin')==prep.ORIGIN_LINE_ACCOUNT:return ''
+            brief=service.lines.current(row['line_id'])
+            if not brief or brief['state']!=el.STATE_ACTIVE:return ''
+            day=service.preparations.budget_day(service.preparations.clock())
+            rules=[rule['text'] for rule in (*brief['rules'],*service.lines.day_rules(row['line_id'],day))]
+        except Exception:  # noqa: BLE001 - an unreadable brief plans as before
+            LOG.info('line rules unavailable for the plan job=%s',(job or {}).get('id'))
+            return ''
+        return '\n'.join('- '+' '.join(text.split()) for text in rules)
+
     def _line_pace(self, job, args):
         """#1830: set or clear a line's pace in a Work the owner's own typed message started (the caller checked)."""
         service=self.service

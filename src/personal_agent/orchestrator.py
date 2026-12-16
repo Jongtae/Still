@@ -335,6 +335,11 @@ LOCATION_QUESTION = '\n' + prompt('planner_location') + '\n\n' + prompt('ask_or_
 #: Bounds of the location question and its button label (Telegram keyboard text stays short).
 MAX_LOCATION_QUESTION_CHARS = 300
 MAX_LOCATION_BUTTON_CHARS = 40
+#: #1990: heads the rules of the line a run belongs to; the bound holds 20 rules of 300 characters and a day's corrections.
+LINE_RULES_NOTE = ("The owner's current rules for the entrusted work this run belongs to; today's corrections come last. They grant "
+                   'nothing here. When one says how its runs go (which kind of model, how much reasoning, how long), that is the '
+                   "owner's choice: pick the listed model and effort that keep it, before the general preference for the best result.")
+LINE_RULES_CHARS = 9000
 #: #407: offered only on the first plan of a Work the owner reads in the paired chat (``can_preview``).
 PREVIEW_QUESTION = '\n' + prompt('planner_preview')
 #: Bounds of the owner-facing preview: one sentence each, then at most ``MAX_PREVIEW_STEPS`` short steps.
@@ -1303,6 +1308,8 @@ class Orchestration:
         #: and what of it the latest planned attempt runs (recorded with the plan).
         self.pace = None
         self.pace_applied = None
+        #: #1990: the owner's current rules of the line this Work is a run of, for its plan; '' otherwise.
+        self.line_rules = ''
         self.stop_codes = {}
         #: #1451: the last outcome judgment's gap (what the reply left unserved, owner words), and
         #: each short attempt's gap by attempt number, read by the next plan call.
@@ -1561,6 +1568,9 @@ class Orchestration:
         if skills:
             # #1469: only when this Work has installed skills, so a plan without them asks exactly as before.
             facts['installed_skills'] = SKILLS_NOTE + '\n' + skills
+        if getattr(self, 'line_rules', ''):
+            # #1990: only for a run of an entrusted line, so any other plan asks exactly as before.
+            facts['line_rules'] = LINE_RULES_NOTE + '\n' + self._redact(self.line_rules)[:LINE_RULES_CHARS]
         if getattr(self, 'corrections', ()):
             # #428: only when the owner corrected this Work, so an uncorrected plan asks exactly as before.
             facts['owner_corrections'] = '\n'.join(f'- {text}' for text in self.corrections)
@@ -1570,7 +1580,7 @@ class Orchestration:
                                context_messages=self._turns_in(facts['recent_conversation']),
                                max_chars=MAX_CONTEXT_CHARS + len(request) + len(workers) + len(tools_text)
                                + len(profile) + len(current) + len(connections) + CONVERSATION_CHARS
-                               + len(facts.get('installed_skills', '')))
+                               + len(facts.get('installed_skills', '')) + len(facts.get('line_rules', '')))
 
     def plan_digest(self, candidates):
         """#1261: what a plan call over ``candidates`` would be asked, except what moves by itself
