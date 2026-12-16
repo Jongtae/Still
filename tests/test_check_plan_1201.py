@@ -175,9 +175,8 @@ def test_the_runs_only_check_is_the_default_target(keyed, omit):
     other = plain(c, c.store.enqueue('Observe something else', 'owner-2', owner_typed=True), line_id)
     assert c.preps.run_now(other['id'], channel='web', chat_id=None)
     outsider = wake_job(c, other)['id']
-    with pytest.raises(runtime.ToolError) as exc:
-        AgentOSMcpTools(capabilities(c, outsider)).call(ACTION, {'patch': '{}'})
-    assert exc.value.code == 'check_target_required'
+    unnamed = AgentOSMcpTools(capabilities(c, outsider)).call(ACTION, {'patch': '{}'})
+    assert (unnamed['state'], unnamed['reason']) == ('skipped', 'no_check')  # #2012: nothing to update is not a failure
     with pytest.raises(runtime.ToolError) as exc:
         AgentOSMcpTools(capabilities(c, outsider)).call(ACTION, {'patch': '{}', 'preparation_id': row['id']})
     assert exc.value.code == 'check_outside_preparation_tree'

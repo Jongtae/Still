@@ -4248,6 +4248,8 @@ class PreparationsService:
         today_rules=(listed if listed is not None else el.rule_chunks(rule)) if scope=='today' else []
         append_rules=el.rule_chunks(rule) if scope=='standing' else []
         replace=listed if scope=='standing' else None
+        if scope=='today' and not today_rules and set(changes)=={'open_matters'}:
+            scope='standing'  # #2012: the open matters name no rule, so the rule's scope says nothing.
         if scope=='today' and not today_rules:
             raise el.LineRefusal('line_invalid_rule_scope',fields=('rule_scope','rule'))
         if scope=='today' and args.get('account_every_days') not in (None,'') and days is None:
@@ -4255,8 +4257,13 @@ class PreparationsService:
         current=service.lines.current(line_id) if isinstance(line_id,str) and line_id else None
         if current is None:raise el.LineRefusal('line_not_found')
         if current['state']!=el.STATE_ACTIVE:raise el.LineRefusal('line_stopped')
+        if drop is None and isinstance(args.get('drop_rule'),str) and args['drop_rule'].strip():
+            # #2012: the rule named by its own words instead of its number.
+            named=' '.join(service._redact_known_secrets(args['drop_rule']).split())
+            numbers=[number for number,item in enumerate(current['rules'],1) if item['text']==named]
+            drop=numbers[0] if len(numbers)==1 else None
         if args.get('drop_rule') not in (None,'') and not (drop and 1<=drop<=len(current['rules'])):
-            raise el.LineRefusal('line_invalid_rules',fields=('drop_rule',))
+            raise el.LineRefusal('line_invalid_rules',fields=('drop_rule',),message='lines.drop_rule_number')
         if replace is not None and replace==[item['text'] for item in current['rules']]:replace=None
         if rehearsal is not None and rehearsal==current.get('rehearsal',False):rehearsal=None
         standing_change=bool(append_rules or drop or changes or days is not None or replace is not None or rehearsal is not None)

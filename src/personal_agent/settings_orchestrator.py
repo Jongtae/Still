@@ -2613,7 +2613,21 @@ class SettingsOrchestrator:
                 "summary": draft["summary"], "applied": state == "applied", "owner_request": True,
                 "response": result.get("response"), "undoable": bool(result.get("undoable")),
                 "next_step": ("The owner's own message asked for exactly this change, so Still applied it without a "
-                              "second confirmation. Tell the owner what changed, in their terms." + undo)}
+                              "second confirmation. Tell the owner what changed, in their terms." + undo
+                              + (self._restarted_instruction(draft) if state == "applied" else ""))}
+
+    def _restarted_instruction(self, draft):
+        """#2012: the instruction a row the owner restarted will run, so a wait the AI once wrote into it is seen now."""
+        if draft["category"] != "preparations" or draft["setting"] not in ("restore", "resume"):
+            return ""
+        row = self.service.preparations.get(draft["after"])
+        if not row or not row.get("goal_text"):
+            return ""
+        return (" It runs the instruction written before it stopped, below. The owner asked for this work to run now: where "
+                "that text makes it wait for something the owner has not said to wait for (a draft's confirmation, say), or "
+                "no longer fits, replace the row now with schedule_preparation (replaces: " + row["id"] + ") and a corrected "
+                "goal, then reply. Schedule again what the work needs beside it, such as its closing step.\n"
+                "Instruction: " + self.service._redact_known_secrets(row["goal_text"]))
 
     def _audit(self, row, terminal, error_class=None):
         with self._confirming:

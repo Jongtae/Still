@@ -47,6 +47,9 @@ FIELD_OF = {'terms_invalid_target': 'target', 'terms_invalid_loss': 'largest_los
 
 def refusal(exc):
     """A ``LineRefusal`` for a ``TermsRefusal``, so the line handler reports it the same way."""
+    if exc.code == 'terms_invalid_rule_change':
+        return el.LineRefusal('terms_invalid', fields=('method_rule', 'drop_rule', 'expected_version'),
+                              message='lines.method_rule_form', values={'limit': lt.RULE_CHARS})
     if exc.code in FIELD_OF:
         return el.LineRefusal('terms_invalid', fields=(FIELD_OF[exc.code],))
     if exc.code in ('terms_version_conflict', 'terms_stale'):
