@@ -1169,6 +1169,8 @@ class ConditionChecks:
                               failures=status.get('failures', 0) + 1 if kind == 'failure' else 0)
                 if kind != 'failure':
                     status.pop('pause_streak', None)
+            if kind == 'quiet':
+                status.pop('woke_with', None)
             failed = status['failures'] >= FAILURE_LIMIT
             # Whether this result is kept: counted, handed off, or held for a retry (``_commit_state``).
             accepted = True
@@ -1184,11 +1186,12 @@ class ConditionChecks:
                 handoff = {key: value for key, value in result.items() if key != 'outside'}
                 if regular:
                     handoff['output'] = msg('checks.regular_run', minutes=max(1, row['slot_seconds'] // 60))
-                # #1967: the run is told when the output is the one that woke the last run. It still wakes: a
-                # condition that stays met can still need the AI.
+                # #1967, #1975: the run is told when the check has not been quiet since it last woke the AI, whatever
+                # the output says (a time in it makes every output new). It still wakes: a condition that stays met
+                # can still need the AI.
                 woke_with, repeats = None, 0
                 if kind == 'hit' and not result.get('dispatched'):
-                    woke_with = hashlib.sha256(f"{result['check']}:{result['output']}".encode()).hexdigest()[:16]
+                    woke_with = result['check'][:16]
                     if woke_with == status.get('woke_with'):
                         repeats = handoff['repeats'] = status.get('repeats', 0) + 1
                 wake = {'handoff': handoff,

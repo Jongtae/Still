@@ -177,18 +177,22 @@ def test_ordinary_work_with_a_proof_does_not_own_the_running_check(case):
     assert current(c, row) == before
 
 
-def test_a_run_is_told_when_a_check_wakes_it_with_the_same_output_again_1967(case):
+def test_a_run_is_told_when_a_check_wakes_it_on_every_run_1967(case):
     c = case
     row = prepared(c)
     told = []
-    for output in ('[]', '[]', '[]', '[1]', '[]'):
+    # The time in the output makes every one different (#1975).
+    for output in ('[] 09:14', '[] 09:17', '[] 09:21', '', '[] 09:25'):
         tick(c, {'exit': 0, 'stdout': output})
+        if not output:
+            c.clock[0] += 15
+            continue
         told.append(checks.handoff_text(c.store, checks.handoff_event(c.store, wake_job(c, row))['trace'], 'UTC'))
         finish(c, row)
         c.clock[0] += 15
-    assert status(c, row)['wakes'] == 5  # it is told, not silenced
+    assert status(c, row)['wakes'] == 4  # it is told, not silenced
     assert [msg('checks.output_repeated', count=2) in told[1], msg('checks.output_repeated', count=3) in told[2]] == [True, True]
-    assert all(msg('checks.output_repeated', count=n) not in told[i] for i in (0, 3, 4) for n in range(1, 6))
+    assert all(msg('checks.output_repeated', count=n) not in told[i] for i in (0, 3) for n in range(1, 6))
 
 
 @pytest.mark.parametrize('stdout', ['', 'orders: none'])

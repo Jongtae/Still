@@ -210,10 +210,10 @@
   "zh": "检查代码中没有出现以下键名，因此代码可能不会读取这些值：{keys}。"
  },
  "checks.output_repeated": {
-  "ko": "이 조건 검사는 같은 출력으로 {count}번 연속 이 실행을 깨웠어요. 새로 할 일이 없다면, settings_change(preparations, edit)의 check로 코드를 고쳐 바뀐 것이 있을 때만 출력하게 하세요. 이전 값은 CHECKSTATEFILE에 남길 수 있어요.",
-  "en": "This condition check woke the work {count} times in a row with the same output. If there is nothing new to do, change its code with settings_change (preparations, edit, check) so it prints only when something changed. It can keep the earlier value in CHECKSTATEFILE.",
-  "ja": "この条件チェックは、同じ出力でこの実行を {count} 回続けて起動しました。新しくすることがなければ、settings_change（preparations、edit）の check でコードを直し、変化があったときだけ出力するようにしてください。前の値は CHECKSTATEFILE に残せます。",
-  "zh": "此条件检查已连续 {count} 次以相同输出唤醒本次执行。如果没有新的事情要做，请用 settings_change（preparations、edit）的 check 修改代码，使其仅在有变化时输出。之前的值可以保存在 CHECKSTATEFILE 中。"
+  "ko": "이 조건 검사는 조용했던 적 없이 {count}번 연속 AI를 깨웠어요. 새로 알릴 일이 없는데도 깨웠다면 바뀐 것이 있을 때만 출력하게 하세요. 저장해 둔 값과 비교하는 검사라면, 코드가 읽는 바로 그 키에 새 값을 update_check_state로 저장하세요. 아니면 settings_change(preparations, edit)의 check로 코드를 고치세요. 이전 값은 CHECKSTATEFILE에 남길 수 있어요.",
+  "en": "This condition check woke the AI {count} times in a row without a quiet run. If there was nothing new, make it print only when something changed. If it compares with a saved value, save the new value with update_check_state under the exact key its code reads. Otherwise change its code with settings_change (preparations, edit, check). It can keep the earlier value in CHECKSTATEFILE.",
+  "ja": "この条件チェックは、何も出力しない回が一度もないまま{count}回連続でAIを起こしました。新しいことがなかったのなら、変化があったときだけ出力するようにしてください。保存した値と比較するチェックなら、コードが読むキーそのものに新しい値をupdate_check_stateで保存してください。それ以外は、settings_change(preparations, edit)のcheckでコードを直してください。以前の値はCHECKSTATEFILEに残せます。",
+  "zh": "此条件检查在没有任何一次无输出的情况下，连续 {count} 次唤醒了 AI。如果并没有新情况，请让它只在有变化时输出。如果它与保存的值比较，请用 update_check_state 把新值保存到代码实际读取的那个键。否则请通过 settings_change(preparations, edit) 的 check 修改代码。之前的值可以保留在 CHECKSTATEFILE 中。"
  },
  "checks.proof_printed": {
   "ko": "이 코드를 확인한 실행이 출력을 냈어요. 출력이 있으면 매번 AI를 깨우니, 조건이 맞지 않은 상태였다면 그때는 아무것도 출력하지 않게 고치세요.",
