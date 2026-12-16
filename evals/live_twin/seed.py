@@ -82,7 +82,7 @@ def restore_preparations(src, dst, start):
     restored = []
     for row_id, state, old_due, created, check_spec, check_next in dst.execute(
         "SELECT id,state,due_at,created_at,check_spec,check_next_at FROM preparations "
-        "WHERE updated_at>=? AND state IN ('cancelled','delivered','expired','running','scheduled')", (start,)
+        "WHERE updated_at>=? AND state IN ('cancelled','delivered','expired','failed','running','scheduled')", (start,)
     ).fetchall():
         jobs = src.execute(
             "SELECT id,created,request_key FROM jobs WHERE request_key GLOB ? ORDER BY created,id",

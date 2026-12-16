@@ -13,7 +13,8 @@ import pytest
 from evals.live_twin.boot import twin_boot
 from evals.live_twin.config import KST, kst
 from evals.live_twin.profiles import MissingStartingBalance, kis
-from evals.live_twin.replay import Twin, owner_inputs, qualified_judgment
+from evals.live_twin.profiles.kis_record import Record
+from evals.live_twin.replay import Twin, owner_inputs, qualified_judgment, scripted_inputs
 from evals.live_twin.score import score
 from evals.live_twin.seed import build_seed, restore_preparations
 from personal_agent import line_decisions, owner_roots, preparations, protective_orders
@@ -789,3 +790,51 @@ def test_live_twin_refuses_to_replay_without_a_judgment_ai(tmp_path):
     with pytest.raises(RuntimeError, match='not qualified'):
         qualify()
     assert client.requested and boxes[0].stopped and not (tmp_path / 'judgment.json').exists()
+
+
+def test_live_twin_types_only_scripted_messages_inside_the_window():
+    start = kst('2026-12-14', '10:00')
+    assert scripted_inputs('2026-12-14', start, start + 600, [{'at': '10:05:00', 'text': 'b'}, {'at': '10:01:00', 'text': 'a'}]) \
+        == [(start + 60, 'say', 'a'), (start + 300, 'say', 'b')]
+    with pytest.raises(ValueError):
+        scripted_inputs('2026-12-14', start, start + 600, [{'at': '10:30:00', 'text': 'late'}])
+
+
+def test_live_twin_clock_waits_for_due_rows_and_unsent_replies(tmp_path):
+    (tmp_path / 'private').mkdir()
+    now = kst('2026-12-14', '10:00')
+    with closing(sqlite3.connect(tmp_path / 'private' / 'quickstart.db')) as db, db:
+        db.execute('CREATE TABLE jobs (created, response, channel, delivery)')
+        db.execute('CREATE TABLE preparations (state, due_at, check_next_at)')
+        db.executemany('INSERT INTO preparations VALUES (?,?,?)', [
+            ('scheduled', now - 5, None), ('scheduled', now + 5, None), ('scheduled', now - 90, now + 5), ('cancelled', now - 5, None)])
+        db.executemany('INSERT INTO jobs VALUES (?,?,?,?)', [
+            (now, 'answer', 'telegram:1:1', None), (now, 'answer', 'telegram:1:1', 'sent'),
+            (now, 'run', 'preparation', 'none'), (now - 60, 'earlier', 'telegram:1:1', None)])
+    assert Twin(tmp_path).unsettled(now - 30, now) == 2
+
+
+def test_live_twin_bars_can_stand_for_another_day(tmp_path):
+    capture, bars = tmp_path / 'capture.db', tmp_path / 'bars.json'
+    with sqlite3.connect(capture) as db:
+        db.execute('CREATE TABLE tool_events (tool, created, detail)')
+        db.execute('CREATE TABLE work_read_results (id INTEGER PRIMARY KEY, tool, created, excerpt)')
+        db.execute("INSERT INTO work_read_results(tool,created,excerpt) VALUES ('code_run',?,?)",
+                   (kst('2026-12-14', '08:50'), json.dumps({'output1': [], 'output2': [{'dnca_tot_amt': '900'}]})))
+
+    def bar(date, clock, price):
+        return {'stck_bsop_date': date, 'stck_cntg_hour': clock, 'stck_prpr': str(price), 'stck_oprc': str(price),
+                'stck_hgpr': str(price + 10), 'stck_lwpr': str(price - 10), 'cntg_vol': '3'}
+    bars.write_text(json.dumps({'stock': {'000001': [
+        bar('20261207', '090000', 900), bar('20261208', '090000', 1000), bar('20261209', '090000', 1100),
+        bar('20261209', '090100', 1120), bar('20261209', '150000', 2000)]}}))
+    record = Record(capture, '2026-12-14', bars=[(bars, ['J'], {'20261208': '20261211', '20261209': '20261214'})],
+                    suffix=kis.SUFFIX, cutoff=kst('2026-12-14', '09:00'))
+    now = datetime(2026, 12, 14, 9, 5, tzinfo=KST)
+    quote = record.day_quote('000001', 'J', now)
+    # Nothing later than now is used, and the day before is the one the bars stand for.
+    assert (quote['stck_oprc'], quote['stck_hgpr'], quote['acml_vol'], quote['stck_sdpr'], quote['prdy_vrss']) \
+        == ('1100', '1130', '6', '1000', '120')
+    book = record.day_book('000001', 'J', now)
+    assert int(book['bidp1']) < int(book['askp1'])
+    assert not [stamp for stamp, _row in record.series['stock', '000001', 'J'] if stamp.startswith(('20261207', '20261208'))]

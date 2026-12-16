@@ -23,6 +23,8 @@ from .seed import payment_autonomy_at
 
 #: Seconds one judgment qualification may take (``evals.agentos_eval.cli``: a fresh one took about 410 s).
 JUDGMENT_TIMEOUT = 900
+#: How long an already due row or an unsent reply may hold the clock.
+SETTLE_SECONDS = 120
 
 
 def owner_inputs(live, day, start, end, operations):
@@ -57,6 +59,14 @@ def owner_inputs(live, day, start, end, operations):
     return sorted(events, key=lambda e: e[0])
 
 
+def scripted_inputs(day, start, end, says):
+    """What the owner types in a window that asks what would have happened: none of the recorded inputs."""
+    events = [(kst(day, item['at']), 'say', item['text']) for item in says]
+    if any(not start <= at < end for at, _, _ in events):
+        raise ValueError('a scripted message falls outside its window')
+    return sorted(events, key=lambda e: e[0])
+
+
 class Twin:
     def __init__(self, data):
         self.path = Path(data) / 'private' / 'quickstart.db'
@@ -68,6 +78,15 @@ class Twin:
                               (*TERMINAL, begin)).fetchone()[0]
             rows = db.execute("SELECT count(*) FROM preparations WHERE state='running'").fetchone()[0]
         return jobs + rows
+
+    def unsettled(self, begin, now):
+        """Rows already due that have not started and replies not sent yet; the clock must not pass them."""
+        with closing(readonly(self.path)) as db:
+            due = db.execute("SELECT count(*) FROM preparations WHERE state='scheduled' "
+                             "AND coalesce(check_next_at,due_at)<=?", (now,)).fetchone()[0]
+            replies = db.execute("SELECT count(*) FROM jobs WHERE created>=? AND response IS NOT NULL "
+                                 "AND channel LIKE 'telegram:%' AND coalesce(delivery,'')<>'sent'", (begin,)).fetchone()[0]
+        return due + replies
 
     def next_due(self, now):
         with closing(readonly(self.path)) as db:
@@ -174,7 +193,7 @@ def wait_port(process, port_file):
 
 def run_events(box, telegram, events, begin, until, sample, note, deadline, rt, control):
     twin = Twin(box.data)
-    index = 0
+    index, held = 0, None
     while time.monotonic() < deadline:
         if box.process.poll() is not None:
             raise RuntimeError(f'twin server exited with status {box.process.returncode}; see server.log')
@@ -198,7 +217,12 @@ def run_events(box, telegram, events, begin, until, sample, note, deadline, rt, 
                 note('owner_says', recorded=short_time(at), telegram_message=message)
             else:
                 note(kind, recorded=short_time(at), **twin.owner_event(kind, value, now))
-        if not twin.busy(begin):
+        if twin.busy(begin) or not twin.unsettled(begin, now):
+            held = None
+        elif held is None:
+            held = time.monotonic()
+        # A row Still refuses to start must not stop the replay for good.
+        if not twin.busy(begin) and (held is None or time.monotonic() - held > SETTLE_SECONDS):
             next_input = events[index][0] if index < len(events) else until
             due = twin.next_due(now)
             # Land before the next tick. Give retries and Telegram polling a
@@ -301,7 +325,8 @@ def replay(args, begin, until, sample, manifest, data, rt, root):
     profile = load_profile(manifest['profile'])
     out = args.out
     certs = inside(data, manifest.get('certs', 'certs'))
-    events = owner_inputs(args.live, args.day, begin, until, manifest.get('operations', []))
+    events = scripted_inputs(args.day, begin, until, sample['says']) if 'says' in sample else owner_inputs(
+        args.live, args.day, begin, until, manifest.get('operations', []))
     out.mkdir(parents=True, mode=0o700)
     control = out / 'control'
     control.mkdir(mode=0o700)
@@ -355,7 +380,7 @@ def replay(args, begin, until, sample, manifest, data, rt, root):
             note('startup_failed', window=args.window, error=str(exc)[:300])
             return reason
         box = twin_sandbox(sandbox)(root, seed=args.seed, telegram=telegram, slot=0, keep=True, start_timeout=180, **server)
-        deadline = time.monotonic() + WINDOW
+        deadline = time.monotonic() + 60 * sample.get('wall_minutes', WINDOW // 60)
         box.start(rows)
         box.wait_healthy(AgentOSClient(box.url))
         note('started', cap=short_time(until))
@@ -409,7 +434,7 @@ def run(args):
     if args.window and not sample:
         raise ValueError('unknown recorded window')
     begin = kst(args.day, args.begin or sample['begin'])
-    until = begin + WINDOW
+    until = begin + 60 * sample.get('minutes', WINDOW // 60)
     if deadline := args.until or sample.get('until'):
         until = min(until, kst(args.day, deadline))
     if until <= begin:

@@ -3,6 +3,7 @@
   {"method": "POST", "path": "/uapi/hashkey", "tr_id": "*", "kind": "hash"},
   {"method": "POST", "path": "/hashkey", "tr_id": "*", "kind": "hash"},
   {"method": "GET", "path": "/uapi/domestic-stock/v1/trading/inquire-balance", "tr_id": "*", "kind": "balance"},
+  {"method": "GET", "path": "/uapi/domestic-stock/v1/trading/inquire-balance-rlz-pl", "tr_id": "*", "kind": "balance"},
   {"method": "GET", "path": "/uapi/domestic-stock/v1/trading/inquire-psbl-order", "tr_id": "*", "kind": "balance"},
   {"method": "GET", "path": "/uapi/domestic-stock/v1/trading/inquire-daily-ccld", "tr_id": "*", "kind": "orders"},
   {"method": "GET", "path": "/uapi/domestic-stock/v1/trading/inquire-psbl-rvsecncl", "tr_id": "*", "kind": "orders"},
@@ -23,5 +24,6 @@
   {"method": "GET", "path": "/uapi/domestic-stock/v1/quotations/volume-rank", "tr_id": "*", "kind": "quote"},
   {"method": "GET", "path": "/uapi/domestic-stock/v1/quotations/search-stock-info", "tr_id": "*", "kind": "quote"},
   {"method": "GET", "path": "/uapi/domestic-futureoption/v1/quotations/inquire-time-fuopchartprice", "tr_id": "*", "kind": "quote"},
+  {"method": "GET", "path": "/uapi/domestic-stock/v1/quotations/chk-holiday", "tr_id": "*", "kind": "quote"},
   {"method": "GET", "path": "/uapi/etfetn/v1/quotations/inquire-price", "tr_id": "*", "kind": "quote"}
 ]
