@@ -125,6 +125,7 @@ class Record:
         self.series = collections.defaultdict(dict)
         self.snapshots = collections.defaultdict(dict)
         self.prior_orders = {}
+        self.cutoff = cutoff
         self.endpoints = collections.Counter()
         self.unattributed = collections.Counter()
         with closing(readonly(db_path, capture=True)) as db:

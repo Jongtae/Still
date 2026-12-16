@@ -355,8 +355,10 @@ class Ledger:
         The order's own minute and the running one are left out: their high or low may lie before the order
         or after the request. Touching the price counts, so a fill here is the favourable case.
         """
-        changed = False
         until = (now - timedelta(minutes=1)).strftime('%Y%m%d%H%M%S')
+        # An order from before the replay was still open when it began, so no earlier minute filled it.
+        begin = datetime.fromtimestamp(self.record.cutoff, now.tzinfo).strftime('%Y%m%d%H%M%S')
+        reached = []
         for order in self.mutable_orders():
             limit = number(order.get('ord_unpr'))
             if not is_open(order) or not limit or order['ord_dt'] != self.day:
@@ -364,16 +366,20 @@ class Ledger:
             buys = order['sll_buy_dvsn_cd'] == '02'
             placed = datetime.strptime(order['ord_dt'] + order['ord_tmd'], '%Y%m%d%H%M%S').replace(second=0)
             mark = MARKETS.get(order.get('excg_id_dvsn_cd') or order.get('excg_id_dvsn_Cd'), 'J')
-            bars = self.record.bars('stock', order['pdno'], mark, until, (placed + timedelta(minutes=1)).strftime('%Y%m%d%H%M%S'))
+            start = max(begin, (placed + timedelta(minutes=1)).strftime('%Y%m%d%H%M%S'))
             key = 'stck_lwpr' if buys else 'stck_hgpr'
-            if not any(limit_fill(number(bar.get(key) or bar['stck_prpr']), limit, buying=buys) for bar in bars):
-                continue
+            times = [bar['stck_bsop_date'] + bar['stck_cntg_hour']
+                     for bar in self.record.bars('stock', order['pdno'], mark, until, start)
+                     if limit_fill(number(bar.get(key) or bar['stck_prpr']), limit, buying=buys)]
+            if times:
+                reached.append((min(times), len(reached), order, limit, buys))
+        # In market time: the order of fills decides the cost basis and the realized profit.
+        for _, _, order, limit, buys in sorted(reached, key=lambda item: item[:2]):
             qty = number(order['rmn_qty'])
             self.apply_fill(order['pdno'], order.get('prdt_name') or order['pdno'], buys, qty, limit)
             order.update(tot_ccld_qty=money(number(order.get('tot_ccld_qty')) + qty), avg_prvs=money(limit), rmn_qty='0',
                          tot_ccld_amt=money(number(order.get('tot_ccld_amt')) + qty * limit))
-            changed = True
-        if changed:
+        if reached:
             self.persist()
 
     def finish_order(self, replaced):
