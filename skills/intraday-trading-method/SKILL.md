@@ -3,7 +3,7 @@ name: intraday-trading-method
 description: A method for intraday trading on short closed bars within the owner's own limits, where an entry rule and a way of executing that the owner names are followed as stated - a judgment of the day's regime and macro backdrop recorded before one method is chosen and kept, closed-bar data, an in-session regime check with hysteresis, limit-only entries that never chase unless the owner says otherwise, ATR exits with the owner's stop and a time exit, stop-sized positions, filters that set the size inside a portfolio method's exploration budget, a backtest gate before a rule goes live, a plan that a condition check carries out between runs, and every entry and skipped signal recorded to settle later. Use when an owner's line or request trades or plans intraday trades. It grants nothing.
 license: AGPL-3.0-only
 metadata:
-  version: "14"
+  version: "15"
 ---
 # An intraday trading method
 
@@ -185,6 +185,7 @@ On a recurring line, each run plans and the line's condition check carries the p
 - **Write the plan as conditions the check can evaluate without judgment:** the day judgment and the method (sections 3 and 4) with the time they were set; for each instrument, the regime and since when; either no entry (and why) or the exact limit price, the ceiling, the quantity, the cancel-after time, the stop, the take profit and the time exit; and the daily loss figures used. Every number is concrete and every time is in the exchange timezone.
 - The condition check only does what the plan states. It never re-prices (unless the plan states the owner's re-pricing rule), never widens a stop, and never opens a position the plan did not state. Anything the plan did not foresee waits for the next run.
 - **A report is not a condition.** Whether a plan or report reached the owner never decides an entry. If you cannot confirm a report was delivered, say so and carry on with the plan inside the owner's limits.
+- **An unconfirmed draft is not a condition either.** A method you proposed and the owner has not answered is still your working method for work they asked you to run. When its signal comes inside the owner's limits, act on it; do not hold the order because the proposal is unanswered. Hold only when the owner said to wait.
 - The next run starts by reading what actually happened (fills, cancels, exits, realised profit and loss from the account), not what the plan expected, and continues from there.
 
 ## 11. Record each decision so it can be settled later

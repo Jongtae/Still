@@ -3,7 +3,7 @@ name: portfolio-stewardship-method
 description: A method for running an entrusted line that manages the owner's own investment account toward owner-confirmed terms (target, largest accepted loss, horizon, review cadence) - translating the target into a risk level and a portfolio by replaying candidate mixes, stating any conflict between target and accepted loss with options, a core layer of daily trend that takes the current signal from cash or below target using volatility sizing and settles on paper daily, a small exploration layer whose filters set size instead of refusing, a validation gate with out-of-sample splits before a rule change goes live, reading the ledger and caps and stopping to ask about unwinding at a cap, and never raising risk to catch up with a target. Use when a line with terms holds or plans investments. It predicts no price, is not advice and grants nothing.
 license: AGPL-3.0-only
 metadata:
-  version: "3"
+  version: "4"
 ---
 # A portfolio stewardship method
 
@@ -19,7 +19,11 @@ At the start of every run, read and write down in your plan:
 - the caps of the standing delegation the line links to: the daily and cumulative loss caps and any amount limit;
 - the ledger: the last settled day, the cumulative change since the running terms were confirmed, and whether anything was read since the last cut. A figure the ledger shows as unknown stays unknown. Keep any sizing estimate in the workspace (section 7).
 
-Terms are criteria for your judgment and your reports, not authority. A newer draft that the owner has not confirmed is not running terms: keep to the last confirmed version and say the draft is pending. When a line has no confirmed terms yet, work from the owner's own words and draft terms (section 2) rather than inventing them.
+Terms are criteria for your judgment and your reports, not authority. A newer draft that the owner has not confirmed changes no target, accepted loss or constraint yet; those stay as last confirmed.
+
+**A pending draft is not a condition.** What the owner asked for goes on now, under their own words, the rules and the confirmed terms, with the method you filled in: choosing the method is your job. Never make an order, a schedule or a rule wait for the confirmation, and never tell the owner that the work waits for it, unless they said to wait. Where confirmed terms were written for an earlier day or a test and the owner's newer message asks for more, the newer message decides. Ask for the confirmation after saying what has started.
+
+When a line has no confirmed terms yet, work from the owner's own words and draft terms (section 2) rather than inventing them.
 
 ## 2. Targets as risk
 

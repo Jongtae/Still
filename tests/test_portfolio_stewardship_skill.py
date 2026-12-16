@@ -55,7 +55,7 @@ class StewardshipContent(unittest.TestCase):
         self.assertEqual((record['status'], record['licence']), (['supported_as_is'], 'AGPL-3.0-only'))
         self.assertEqual(sorted(record['files']), ['SKILL.md', EVIDENCE], 'text only: no scripts Still would refuse')
         frontmatter, body = parse_frontmatter(self.text)
-        self.assertEqual(frontmatter['metadata']['version'], '3')
+        self.assertEqual(frontmatter['metadata']['version'], '4')
         self.assertLessEqual(len(body.encode()), MAX_BODY_BYTES)
         self.assertIn(f'`{NAME}`', (ROOT / 'skills' / 'README.md').read_text())
 
