@@ -378,8 +378,10 @@ def _host_problem(host, declared):
 
 def _arguments(args, declared=lambda host: False):
     code = args.get('code')
-    if not isinstance(code, str) or not code.strip() or len(code.encode()) > MAX_CODE_BYTES:
-        raise CodeRunError('실행할 Python 코드를 64KB 이하로 주세요.', 'code_run_argument_invalid')
+    if not isinstance(code, str) or not code.strip():
+        raise CodeRunError(msg('code_run.code_missing'), 'code_run_argument_invalid')
+    if len(code.encode()) > MAX_CODE_BYTES:
+        raise CodeRunError(msg('code_run.code_too_long', size=len(code.encode()), limit=MAX_CODE_BYTES), 'code_run_argument_invalid')
     packages = args.get('packages') or []
     if isinstance(packages, str):
         packages = [part for part in re.split(r'[\s,]+', packages) if part]
@@ -433,8 +435,8 @@ def _reconcile_argument(args, names):
     reconciles the receipt from what it reads (``ApiRequests.code_status_read``).
     """
     receipt, path = args.get('reconcile_receipt'), args.get('reconcile_path')
-    if receipt in (None, '') and path in (None, ''):
-        return None
+    if receipt in (None, ''):
+        return None  # #2012: without a receipt there is nothing to settle; the code runs as an ordinary read.
     if (not isinstance(receipt, str) or not receipt.isascii() or not receipt.isdecimal() or len(receipt) > 18
             or not isinstance(path, str) or not path.startswith('/') or len(path) > 300 or '?' in path or not names):
         raise CodeRunError('reconcile_receipt는 영수증 번호, reconcile_path는 그 묶음의 상태 조회(GET) 경로(/로 시작, 쿼리 없이)로 '

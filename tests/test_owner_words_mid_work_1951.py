@@ -145,3 +145,50 @@ class MidWorkWordsTests(_TermsCase):
         self.assertEqual(refused.exception.code, 'declined_before')
         self.assertEqual(self.schedule(work, line, '본 작업 점검')['accepted_by'], prep.ACCEPTED_OWNER_REQUEST)
         self.assertEqual(self.schedule(work, line, goal)['accepted_by'], prep.ACCEPTED_OWNER_WORK)
+
+    def restarts(self, work, owner_request=lambda summary: True):
+        tools = self.service.settings_orchestrator.work_tools('local-owner', self.channel, work['id'],
+                                                              owner_request=owner_request)
+        return lambda row: tools('settings_change', {'category': 'preparations', 'setting': 'restore', 'value': row['id']})
+
+    def record(self, work, row, **evidence):
+        """The bridge's own record of an applied restore."""
+        import json
+        detail = json.dumps({'evidence': {'category': 'preparations', 'setting': 'restore', 'after': row['id'],
+                                          'applied': True, **evidence}})
+        with self.store.db() as db:
+            db.execute('INSERT INTO tool_events(job_id,tool,status,detail,created) VALUES (?,?,?,?,?)',
+                       (work['id'], 'settings_change', 'succeeded', detail, self.now))
+
+    def cancelled(self, line, goal):
+        row = self.service.preparations.create(
+            kind='prepare', goal=goal, due_at=self.now + 3600, timezone='UTC', recurrence=None, channel='web',
+            created_from=None, state=prep.STATE_SCHEDULED, accepted_by=prep.ACCEPTED_OWNER_REQUEST, line_id=line)
+        self.service.cancel_preparation(row['id'])
+        return row
+
+    def test_restarted_line_work_lets_its_companion_piece_through(self):
+        """#2012: the closing step beside a schedule the owner restarted is not a declined proposal."""
+        brief, _work = self.open_line()
+        line = brief['line_id']
+        row, goal = self.cancelled(line, '본 작업'), self.declined_piece(line)
+        work = self.running()
+        self.asks('없는 말')
+        for unsettled in ({'applied': False}, {'setting': 'cancel'}, {'after': 'other'}):
+            self.record(work, row, **unsettled)
+            with self.assertRaises(ToolError) as refused:
+                self.schedule(work, line, goal)
+            self.assertEqual(refused.exception.code, 'declined_before')
+        self.record(work, row)
+        self.assertEqual(self.schedule(work, line, goal)['accepted_by'], prep.ACCEPTED_OWNER_WORK)
+
+    def test_a_restart_shows_the_instruction_it_will_run(self):
+        """#2012: a wait the AI once wrote into the row is seen when the owner restarts it."""
+        brief, _work = self.open_line()
+        row = self.cancelled(brief['line_id'], '새 조건 확정 전 주문 보류')
+        work = self.running()
+        result = self.restarts(work)(row)
+        self.assertTrue(result['applied'])
+        self.assertIn('새 조건 확정 전 주문 보류', result['next_step'])
+        self.assertIn('replaces: ' + row['id'], result['next_step'])
+        self.assertEqual(self.service.preparations.get(row['id'])['state'], prep.STATE_SCHEDULED)

@@ -13,6 +13,7 @@ from unittest import mock
 
 from personal_agent import code_run
 from personal_agent.code_run import CodeRunError, CodeRunner
+from personal_agent.messages import msg
 
 
 class FakeProcess:
@@ -97,6 +98,20 @@ class Arguments(unittest.TestCase):
                 with self.assertRaises(CodeRunError) as caught:
                     code_run._arguments(args)
                 self.assertEqual(caught.exception.code, code)
+
+    def test_missing_and_oversized_code_are_told_apart(self):
+        for args, key in (({}, 'code_run.code_missing'), ({'code': ' '}, 'code_run.code_missing'),
+                          ({'code': 'x' * (code_run.MAX_CODE_BYTES + 1)}, 'code_run.code_too_long')):
+            with self.assertRaises(CodeRunError) as caught:
+                code_run._arguments(args)
+            self.assertEqual(str(caught.exception), msg(key, size=code_run.MAX_CODE_BYTES + 1, limit=code_run.MAX_CODE_BYTES))
+
+    def test_a_status_path_without_a_receipt_settles_nothing_and_refuses_nothing(self):
+        self.assertIsNone(code_run._reconcile_argument({'reconcile_path': '/orders'}, ['fixture']))
+        self.assertEqual(code_run._reconcile_argument({'reconcile_receipt': '7', 'reconcile_path': '/orders'}, ['fixture']),
+                         (7, '/orders'))
+        with self.assertRaises(CodeRunError):
+            code_run._reconcile_argument({'reconcile_receipt': '7'}, ['fixture'])
 
     def test_an_unpinned_package_refusal_names_the_item_and_the_way_on(self):
         # #983: a worker retried an unpinned name unchanged; the refusal names it, the form and lib_<set>.

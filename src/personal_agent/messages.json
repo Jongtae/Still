@@ -257,6 +257,18 @@
   "ja": "チェック内に直接記述された認証情報が見つかりました。",
   "zh": "检查中包含直接写入的凭据。"
  },
+ "code_run.code_missing": {
+  "ko": "code가 비어 있어요. 실행할 Python 코드를 code에 넣어 주세요.",
+  "en": "code is empty. Put the Python code to run in code.",
+  "ja": "code が空です。実行する Python コードを code に入れてください。",
+  "zh": "code 为空。请在 code 中填写要运行的 Python 代码。"
+ },
+ "code_run.code_too_long": {
+  "ko": "code가 너무 길어요({size}바이트, 최대 {limit}바이트). 데이터는 코드에 넣지 말고 작업 공간 파일이나 API에서 읽어 주세요.",
+  "en": "code is too long ({size} bytes, at most {limit}). Read data from a workspace file or the API instead of putting it in the code.",
+  "ja": "code が長すぎます（{size} バイト、最大 {limit} バイト）。データはコードに入れず、作業スペースのファイルか API から読んでください。",
+  "zh": "code 过长（{size} 字节，最多 {limit} 字节）。请从工作区文件或 API 读取数据，不要写进代码。"
+ },
  "code_run.state_withheld": {
   "ko": "실행 출력을 보여 주지 않았어요. 실행이 바꾼 상태 파일을 읽을 수 없어 그 안의 값을 가릴 수 없었어요. 상태 파일은 16 KB 이하의 JSON 객체여야 해요.",
   "en": "The run's output was withheld: a state file it changed could not be read, so the values in it could not be redacted. A state file must be a JSON object of at most 16 KB.",
@@ -14571,6 +14583,18 @@
   "en": "Ask the owner whether to unwind what is still open under it; do not unwind on your own.",
   "ja": "まだ開いているものを整理（巻き戻し）するかはオーナーに尋ねてください。自分で整理しないでください。",
   "zh": "是否撤回或了结仍未完成的部分，请询问所有者；不要自行处理。"
+ },
+ "lines.drop_rule_number": {
+  "ko": "drop_rule에는 없앨 규칙의 번호나, 지금 규칙의 글 그대로를 넣어 주세요. read가 번호와 글을 보여 줘요. 아무것도 바꾸지 않았어요.",
+  "en": "drop_rule takes the number of the rule to remove, or its current text exactly. read shows both. Nothing was changed.",
+  "ja": "drop_rule には、外すルールの番号か、いまのルールの文をそのまま入れてください。read で両方確認できます。何も変更していません。",
+  "zh": "drop_rule 请填写要删除的规则编号，或该规则现有的原文。read 会显示两者。未做任何更改。"
+ },
+ "lines.method_rule_form": {
+  "ko": "method_rule은 지금 규칙 하나를 바꾸는 제안이에요. 새 규칙 글({limit}자 이내), drop_rule(바꿀 규칙의 번호), expected_version을 함께 보내고, 새 글은 지금 글과 달라야 해요. 바꿀 규칙이 없으면 method_rule 없이 방법을 defaults에 적으세요. 저장하지 않았어요.",
+  "en": "method_rule proposes replacing one existing rule. Send the new text (at most {limit} characters, different from the current one) with drop_rule (the number of the rule it replaces) and expected_version. When it replaces no rule, leave method_rule out and put the method in defaults. Nothing was saved.",
+  "ja": "method_rule は、いまあるルール 1 つを置き換える提案です。新しい文（{limit} 字以内、いまの文と異なるもの）を drop_rule（置き換えるルールの番号）と expected_version と一緒に送ってください。置き換えるルールがなければ method_rule は使わず、方法は defaults に書いてください。保存していません。",
+  "zh": "method_rule 用于提议替换一条现有规则。请同时提供新文本（不超过 {limit} 字，且与现有文本不同）、drop_rule（被替换规则的编号）和 expected_version。没有要替换的规则时，不要填写 method_rule，把做法写入 defaults。未保存。"
  },
  "lines.refused_terms_invalid": {
   "ko": "조건 형식이 맞지 않아요. target, largest_loss, summary는 글로, horizon은 YYYY-MM-DD 날짜로, review_every_days는 1-12일이나 84일까지의 주 단위로 주세요. 저장하지 않았어요.",

@@ -700,6 +700,9 @@ class ConditionChecks:
                 preparation = prep.preparation_of(job['request_key']) if job else None
                 if check_id is None and preparation:
                     only = self.state_targets(preparation)
+                    if not only:
+                        # #2012: the same answer as for a named row without a check; nothing failed.
+                        return {'state': 'skipped', 'reason': 'no_check', 'next_step': self._targets_message(only)}
                     if len(only) != 1:
                         raise not_run(ToolError(self._targets_message(only), 'check_target_required'))
                     check_id = only[0]['preparation_id']

@@ -98,6 +98,30 @@ class RefusalTests(_LineCase):
         refused = self.call_line(action='revise', expected_version='1', rule_scope='today')
         self.assert_refused(refused, 'line_invalid_rule_scope', ('missing', {'field': 'rule'}))
 
+    def test_open_matters_alone_are_saved_whatever_the_rule_scope_says(self):
+        saved = self.call_line(action='revise', expected_version='1', rule_scope='today', open_matters='Check the log')
+        self.assertEqual((saved['version'], saved['open_matters']), (2, 'Check the log'), saved)
+        day = self.service.preparations.budget_day(self.service.preparations.clock())
+        self.assertEqual(self.service.lines.day_rules(self.line_id, day), [])
+        refused = self.call_line(action='revise', expected_version='2', rule_scope='today', task='Another task')
+        self.assertEqual(refused['code'], 'line_invalid_rule_scope', refused)
+
+    def test_a_rule_is_dropped_by_its_exact_words_and_by_nothing_close_to_them(self):
+        self.call_line(action='revise', expected_version='1', rules='First fixture rule\nSecond fixture rule')
+        refused = self.call_line(action='revise', expected_version='2', drop_rule='First fixture')
+        self.assertEqual(refused['code'], 'line_invalid_rules', refused)
+        self.assertIn(msg('lines.drop_rule_number'), refused['error'])
+        dropped = self.call_line(action='revise', expected_version='2', drop_rule='First  fixture rule')
+        self.assertEqual([item['text'] for item in self.service.lines.current(self.line_id)['rules']],
+                         ['Second fixture rule'], dropped)
+
+    def test_a_method_rule_without_the_rule_it_replaces_says_so(self):
+        refused = self.call_line(action='draft_terms', target='Observe', largest_loss='None', horizon='2027-12-31',
+                                 review_every_days='7', summary='Observe weekly', method_rule='A new method', expected_version='1')
+        self.assertEqual(refused['code'], 'terms_invalid', refused)
+        self.assertIn('drop_rule', refused['error'])
+        self.assertNotIn('horizon', refused['error'])
+
     def test_other_argument_refusals_say_what_was_sent(self):
         self.assert_refused(self.line_call('새 일 맡아 줘', action='open', task='', report_promise=PROMISE),
                             'line_invalid_task', ('missing', {'field': 'task'}))
