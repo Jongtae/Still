@@ -9,11 +9,12 @@ import json
 import os
 from pathlib import Path
 import tempfile
+import time
 import types
 import unittest
 from unittest import mock
 
-from personal_agent import api_input, api_requests, code_run, phone_input
+from personal_agent import api_input, api_requests, code_run, issued_tokens, phone_input
 from personal_agent.api_credentials import ApiCredentials, credential_values
 from personal_agent.api_requests import ApiError, slots
 from personal_agent.browser_jar import MemoryKey
@@ -363,36 +364,102 @@ class Storage(unittest.TestCase):
         api_requests.remove_slot(self.store, 'example-broker')
         self.assertEqual(self.store.secret_items('api_credential_state:'), {})
 
-    def test_the_ai_is_told_what_the_state_holds_and_when_a_requested_token_was_not_kept(self):
-        # #2030 live: code outside the saved library signed in again although the state held a valid token;
-        # it did not keep the new one either, and the service refused the next request for another.
+    def test_the_ai_is_told_what_the_state_holds(self):
+        # #2030: names only, so code outside the saved library finds the saved token and its expiry.
         self.save()
         token = 'access-token-' + 'x' * 40
-        sign_in = {'method': 'POST', 'host': HOST, 'path': '/oauth2/token'}
-        bodies = (json.dumps({'grant_type': 'client_credentials'}), 'grant_type=client_credentials&appkey=a')
 
-        def run(state=None, body=bodies[0], **result):
-            class Signer(FakeProcess):
-                def _lines(inner):
-                    if state is not None:
-                        Path(inner.config['env']['EXAMPLE_BROKER_STATE_FILE']).write_text(json.dumps(state), encoding='utf-8')
-                    yield from FakeProcess._lines(inner)
-            return self.runner(Signer(requests=[{**sign_in, 'bodyText': body}],
-                                      result={'stdout': '', 'stderr': '', **result})).run(
-                {'code': 'print(1)', 'secrets': 'example-broker'})
-
+        class Saver(FakeProcess):
+            def _lines(inner):
+                Path(inner.config['env']['EXAMPLE_BROKER_STATE_FILE']).write_text(json.dumps(
+                    {'access_token': token, 'expires_at': 1, 'a value used as a key ' + token: 1}), encoding='utf-8')
+                yield from FakeProcess._lines(inner)
         self.assertNotIn('now holds', api_requests.context_line(self.store))
-        self.assertNotIn('It already held', run()['token_hint'])
-        kept = {'access_token': token, 'expires_at': 1, 'a value used as a key ' + token: 1}
-        self.assertNotIn('token_hint', run(kept), 'a token that was kept needs no hint')
+        self.runner(Saver(result={'stdout': '', 'stderr': ''})).run({'code': 'print(1)', 'secrets': 'example-broker'})
         line = api_requests.context_line(self.store)
         self.assertIn('EXAMPLE_BROKER_STATE_FILE now holds: access_token, expires_at;', line)
         self.assertNotIn(token, line)
-        for body in bodies:
-            hint = run(body=body, exit=1)['token_hint']  # a refused sign-in is told too
-            self.assertIn('It already held: access_token, expires_at.', hint)
-            self.assertIn('EXAMPLE_BROKER_STATE_FILE', hint)
-        self.assertNotIn('token_hint', run(body=json.dumps({'date': '20261217'})), 'another reviewed read is no sign-in')
+
+    def test_a_repeated_sign_in_gets_the_token_already_issued(self):
+        # #2034 live: code written anew signed in again while the last token was valid, and the service refused.
+        self.save()
+        now = [1_000_000.0]
+        cache = issued_tokens.IssuedTokens(clock=lambda: now[0])
+        token = 'issued-token-' + 'x' * 40
+        body = json.dumps({'grant_type': 'client_credentials', 'appkey': '{{EXAMPLE_BROKER_APP_KEY}}'})
+
+        def sign_in(text=body, path='/oauth2/token'):
+            return {'method': 'POST', 'protocol': 'https:', 'host': HOST, 'port': 9443, 'path': path, 'query': '',
+                    'bodyText': text, 'headers': [], 'headersComplete': True}
+
+        def run(*requests, status=200, reply=None, refused=False, **result):
+            """One run; the service answers each sign-in that goes out with ``reply``."""
+            reply = json.dumps({'access_token': token, 'expires_in': 86400}) if reply is None else reply
+
+            class Service(FakeProcess):
+                def _lines(inner):
+                    for index, request in enumerate(inner._requests, 1):
+                        yield json.dumps({'type': 'request', 'id': index, **request}) + '\n'
+                        while len(inner.decisions) < index:  # the host reads on another thread
+                            time.sleep(0.001)
+                        ask = inner.decisions[-1].get('token') or {}
+                        if ask.get('keep'):
+                            fell_back = refused and bool(ask.get('fallback'))
+                            yield json.dumps({'type': 'token', 'id': index, 'status': 403 if refused else status,
+                                              **({'fallback': True} if fell_back else {'body': reply})}) + '\n'
+                    yield json.dumps({'type': 'result', 'exit': 0, 'timedOut': False, 'stdout': '', 'stderr': '', **result}) + '\n'
+            process = Service(requests=requests)
+            with mock.patch.object(issued_tokens, 'ISSUED', cache):
+                outcome = self.runner(process).run({'code': 'print(1)', 'secrets': 'example-broker'})
+            return [item.get('token') for item in process.decisions], outcome
+
+        asked, outcome = run(sign_in(), stdout=f'got {token}')
+        self.assertEqual(asked, [{'keep': True}], 'the first sign-in goes to the service')
+        self.assertNotIn(token, outcome['stdout'], 'an issued token stays out of the output even when it was not saved')
+
+        now[0] += 300  # the next round, with the body's fields in another order
+        asked, outcome = run(sign_in(json.dumps({'appkey': '{{EXAMPLE_BROKER_APP_KEY}}', 'grant_type': 'client_credentials'})),
+                             stdout=token)
+        self.assertEqual(json.loads(asked[0]['answer']), {'access_token': token, 'expires_in': 86100})
+        self.assertEqual(outcome['requests'][0]['answered_by'], code_run.HELD_TOKEN)
+        self.assertEqual(code_run.evidence(outcome)['requests'][0]['answered_by'], code_run.HELD_TOKEN)
+        self.assertEqual(outcome['sources'], [], 'nothing was sent')
+        self.assertNotIn(token, outcome['stdout'])
+
+        # Asked again in one run, the service is asked; when it refuses for now the held token stands in.
+        asked, outcome = run(sign_in(), sign_in(), refused=True)
+        self.assertIn('answer', asked[0])
+        self.assertTrue(asked[1]['keep'])
+        self.assertIn(token, asked[1]['fallback'])
+        self.assertEqual(outcome['requests'][1]['answered_by'], code_run.HELD_TOKEN)
+
+        # Another sign-in, another destination or a body that is no sign-in is never answered from it.
+        for other in (sign_in(json.dumps({'grant_type': 'client_credentials', 'appkey': 'another'})),
+                      {**sign_in(), 'headers': [['Authorization', 'Basic other']]}, {**sign_in(), 'headersComplete': False},
+                      sign_in(json.dumps({'date': '20261217'}))):
+            with self.subTest(other=str(other)[-80:]):
+                asked, _ = run(other, reply='{}')
+                self.assertNotIn('answer', asked[0] or {})
+
+        now[0] += issued_tokens.FRESH_SECONDS
+        asked, _ = run(sign_in(), reply='{}', status=401)
+        self.assertTrue(asked[0]['keep'], 'a token is asked for again after a while, in case it was withdrawn')
+        self.assertEqual(run(sign_in())[0], [{'keep': True}], 'credentials the service refused drop the held token')
+        self.assertIn('answer', run(sign_in())[0][0])
+        self.save()  # the owner entered the values again
+        self.assertEqual(run(sign_in(), reply='{}')[0], [{'keep': True}], 'a token never outlives the set it was issued to')
+
+    def test_only_a_standard_unexpired_token_is_held(self):
+        now = [1000.0]
+        cache = issued_tokens.IssuedTokens(clock=lambda: now[0])
+        for reply in ('', '[]', '{}', '{"access_token": "abc"}', '{"access_token": "abc", "expires_in": "soon"}',
+                      '{"access_token": "abc", "expires_in": 60}', '{"access_token": 1, "expires_in": 9000}'):
+            with self.subTest(reply=reply):
+                self.assertFalse(cache.keep('k', reply))
+                self.assertIsNone(cache.held('k'))
+        self.assertTrue(cache.keep('k', '{"access_token": "abc", "expires_in": "900"}'))
+        now[0] += 900 - issued_tokens.MARGIN_SECONDS
+        self.assertIsNone(cache.held('k'))
 
     def test_a_run_state_linked_to_a_host_file_is_never_read(self):
         # #1126 review: the unsandboxed host reads the state file the code left, so it must not follow a link.

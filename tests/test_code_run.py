@@ -342,6 +342,25 @@ class RealSandbox(unittest.TestCase):
         self.assertNotIn('OPENED', result['stdout'])
         self.assertIn('workdir ok', result['stdout'])
 
+    def test_a_held_token_answers_the_code_without_a_request(self):
+        # #2034: the proxy returns the token itself; example.invalid never resolves, so anything sent would fail.
+        runner = CodeRunner(types.SimpleNamespace(root=tempfile.mkdtemp()), 'work-1')
+        runner._intranet_host = lambda host: False
+        held = json.dumps({'access_token': 'held-token-000000', 'expires_in': 900})
+
+        def decide(message, policy, check=False):
+            runner._sign_in = 'key'
+            return True, ''
+        code = ('import json, urllib.request\n'
+                'q = urllib.request.Request("https://example.invalid/token", b"grant_type=client_credentials")\n'
+                'print(sorted(json.load(urllib.request.urlopen(q))))\n')
+        with mock.patch('personal_agent.current_context.redact_known_secrets', lambda store, text, **_: text), \
+                mock.patch.object(runner, '_decide', decide), \
+                mock.patch.object(code_run.issued_tokens.ISSUED, 'held', lambda key: (held, True)):
+            result = runner.run({'code': code, 'hosts': 'example.invalid'})
+        self.assertIn("['access_token', 'expires_in']", result['stdout'], result['stderr'])
+        self.assertEqual([row['answered_by'] for row in result['requests']], [code_run.HELD_TOKEN])
+
 
 if __name__ == '__main__':
     unittest.main()

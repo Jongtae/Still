@@ -41,7 +41,7 @@ import threading
 import time
 from contextlib import ExitStack
 
-from . import node_runtime
+from . import issued_tokens, node_runtime
 from .messages import msg
 from .prompt_files import prompt
 from .refusal_resolutions import problem, refusal_code
@@ -182,8 +182,8 @@ LIBRARY_REPORT_BYTES = 64 * 1024
 #: Work id -> the arguments of the run that asked the owner to approve a request (``rerun: approved``).
 APPROVAL_RUNS_KEY = 'code_run_approval_runs'
 LIBRARY_HINT = prompt('code_run_library_hint')
-#: What a run that requested an access token and did not keep it is told.
-TOKEN_HINT = prompt('code_run_token_hint')
+#: #2034: how a sign-in Still answered itself is named in the run's requests.
+HELD_TOKEN = 'the still valid token issued earlier; the service issued no new one'
 #: #770: what a run that used a saved library says when one of its functions raised.
 SAVED_FUNCTION_FAILED = ('These saved functions raised an error in this run: {functions}. They are code written for '
                          'earlier requests, not fixed tools: read the error, fix its cause (an argument they lack, a '
@@ -454,16 +454,6 @@ def check_arguments_digest(code, hosts, names, timeout):
 
 #: #1833: the environment names through which a run of a line reaches its workspace.
 WORKSPACE_MARKERS = ('STILL_WORKSPACE', 'STILL_SEALED_DIR')
-
-
-def token_request(body):
-    """Whether a request body asks for an access token: OAuth's ``grant_type`` (RFC 6749), as a form or JSON."""
-    from urllib.parse import parse_qs
-    try:
-        fields = json.loads(body or '')
-    except ValueError:
-        fields = parse_qs(body or '')
-    return isinstance(fields, dict) and 'grant_type' in fields
 
 
 def _library_argument(args, names):
@@ -767,7 +757,9 @@ class CodeRunner:
         #: run's GETs matching a set's owner-reviewed ledger read, ``{(set, read index): (under, read, request)}``.
         self._ledger_line, self._candidate_line, self._ledger_requests, self._ledger_candidates = None, None, {}, {}
         self._ledger_recorded, self._run_states = 0, {}
-        self._token_set, self._state_held = None, {}
+        #: #2034: the sign-in the last decided request makes (its cache key), the sign-ins this run already made,
+        #: and the tokens it was given, which stay out of its output.
+        self._sign_in, self._signed_in, self._token_values = None, set(), set()
         self._named = frozenset()
         #: Per run: host -> [(set name, slot), ...] of every named secret set on it (#619: all of them, so a
         #: money set is never hidden behind another set on the same host), approval requests, dispatch claims.
@@ -832,6 +824,7 @@ class CodeRunner:
         # #1456: each run starts with no set hosts, approval requests or dispatch claims of an earlier run.
         self._owners, self._asked, self._claims, self._refused, self._claim_digests = {}, [], [], [], {}
         self._claim_requests, self._status_read = {}, None
+        self._sign_in, self._signed_in, self._token_values = None, set(), set()
         self._ledger_line, self._candidate_line, self._ledger_requests, self._ledger_candidates = None, None, {}, {}
         self._ledger_recorded, self._run_states = 0, {}
         self._refused_overflow = False
@@ -1026,12 +1019,6 @@ class CodeRunner:
             result['download_artifact'] = args['download_artifact']
         if saved:
             result['state_saved'] = saved
-        if self._token_set in saved and not self.changed_state:
-            from .api_requests import env_name
-            held = self._state_held.get(self._token_set) or []
-            result['token_hint'] = TOKEN_HINT.format(
-                file=env_name(self._token_set, 'STATE_FILE'),
-                held=f" It already held: {', '.join(held)}." if held else '')
         if kept:
             result['library'] = kept
         if self._asked:
@@ -1749,10 +1736,9 @@ class CodeRunner:
         example), so a run reuses a valid token instead of requesting a new one each time.  It is
         kept encrypted between runs, bound to the set's exact metadata, and redacted from output.
         """
-        from .api_credentials import ApiCredentials, state_names
+        from .api_credentials import ApiCredentials
         from .api_requests import env_name, slots
         self._state_unknown = False
-        self._token_set, self._state_held = None, {}
         current, states = slots(self.store), {}
         for name in names:
             slot = current.get(name)
@@ -1761,7 +1747,6 @@ class CodeRunner:
             path = Path(workdir, f'state-{name}.json')
             original = ApiCredentials(self.store).read_state(name, slot)
             path.write_text(original or '{}', encoding='utf-8')
-            self._state_held[name] = state_names(original)
             self._state_before[name] = hashlib.sha256((original or '{}').encode()).digest()
             env[env_name(name, 'STATE_FILE')] = str(path)
             states[name] = (slot, path)
@@ -1778,7 +1763,7 @@ class CodeRunner:
             saved[name] = text is not None and ApiCredentials(self.store).write_state(name, slot, text)
             if saved[name] and hashlib.sha256(text.encode()).digest() != self._state_before[name]:
                 self.changed_state = True
-        return saved, scratch_secrets
+        return saved, scratch_secrets | self._token_values
 
     def _scratch_values(self, states):
         """The state values of a run that stopped early, without saving them; None when not all are known."""
@@ -1786,7 +1771,7 @@ class CodeRunner:
         scratch = set()
         for name, (_slot, path) in states.items():
             self._state_secrets(read_run_file(path, MAX_STATE_BYTES), self._state_before[name], scratch)
-        return None if self._state_unknown else scratch
+        return None if self._state_unknown else scratch | self._token_values
 
     def _state_secrets(self, text, before, scratch_secrets):
         """#1126 review: the values a run put in a state file are redacted from its output, saved or not.
@@ -1841,9 +1826,10 @@ class CodeRunner:
         # #1922: a reviewed read under a bare set host may name the port the request went to.
         path = message.get('path') or '/'
         if method in READ_METHODS or {f"{method} {host}{path}", f"{method} {_destination(message)}{path}"} & set(policy[host]):
-            if method not in READ_METHODS and not check and token_request(message.get('bodyText')):
-                owners = self._owners.get(host) or ()
-                self._token_set = owners[0][0] if len(owners) == 1 else None
+            owners = self._owners.get(host) or ()
+            if method == 'POST' and len(owners) == 1:
+                binding = [str(getattr(self.store, 'private', '')), *owners[0][:1], self._set_bindings.get(owners[0][0])]
+                self._sign_in = issued_tokens.request_key(binding, message)
             return True, ''
         if check:
             return _refuse_request('code_run_check_read_only', CHECK_TEXT)
@@ -1855,6 +1841,35 @@ class CodeRunner:
         return _refuse_request('code_run_read_only',
                                f'only GET/HEAD and owner-reviewed reads are allowed; reviewed reads here: {reviewed}. '
                                'Check the exact path, or propose the read in the secret set.')
+
+    def _token_answer(self):
+        """#2034: how the runner treats an allowed sign-in.
+
+        ``answer``: the token already issued for it, returned unsent.  Otherwise the request goes out and the
+        runner reports the response (``keep``); ``fallback`` is returned when the service refuses to issue
+        another one now.  A sign-in a run makes again goes out: the first token may not have worked.
+        """
+        held = issued_tokens.ISSUED.held(self._sign_in)
+        again = self._sign_in in self._signed_in
+        self._signed_in.add(self._sign_in)
+        if held is None:
+            return {'keep': True}
+        body, fresh = held
+        self._token_values |= issued_tokens.token_values(body)
+        return {'answer': body} if fresh and not again else {'keep': True, 'fallback': body}
+
+    def _token_settled(self, message, key, row):
+        """The service's answer to a sign-in that went out."""
+        if key is None:
+            return
+        status, body = message.get('status'), message.get('body')
+        if message.get('fallback'):
+            row['answered_by'] = HELD_TOKEN
+        elif isinstance(status, int) and 200 <= status < 300:
+            self._token_values |= issued_tokens.token_values(body)
+            issued_tokens.ISSUED.keep(key, body)
+        elif status in (400, 401):
+            issued_tokens.ISSUED.forget(key)  # the credentials themselves were refused (RFC 6749 5.2)
 
     def _state_change(self, message, method, host):
         """#1456: a state-changing request to a secret set's host, sent once.
@@ -2139,7 +2154,7 @@ class CodeRunner:
                              stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, bufsize=1,
                              env={'PATH': f'{Path(node).parent}:/usr/bin:/bin', 'HOME': workdir,
                                   'CLAUDE_CODE_TMPDIR': workdir})
-        lines = queue.Queue()
+        lines, sign_ins = queue.Queue(), {}
 
         def pump():
             for line in process.stdout:
@@ -2190,8 +2205,18 @@ class CodeRunner:
                                                      if isinstance(pair, list) and len(pair) == 2)[:APPROVAL_BODY_CHARS]
                         recorded.append(entry)
                     claims, asked = len(self._claims), len(self._asked)
-                    self._rehearsed = False
+                    self._rehearsed, self._sign_in = False, None
                     allow, reason = self._decide(message, policy, check=recorded is not None)
+                    token = self._token_answer() if allow and self._sign_in else {}
+                    if 'answer' in token:
+                        # #2034: answered with the token the service already issued; nothing was sent.
+                        requests.append({'phase': phase, 'method': str(message.get('method') or '')[:10],
+                                         'host': _host(message.get('host'))[:253],
+                                         'path': str(message.get('path') or '/')[:300],
+                                         'allowed': True, 'answered_by': HELD_TOKEN})
+                        process.stdin.write(json.dumps({'id': message.get('id'), 'allow': True, 'token': token}) + '\n')
+                        process.stdin.flush()
+                        continue
                     if not allow and phase == 'run' and recorded is None and len(self._asked) == asked:
                         self._note_refused(message, reason)
                     if len(self._claims) > claims:
@@ -2225,8 +2250,13 @@ class CodeRunner:
                     requests.append({'phase': phase, 'method': str(message.get('method') or '')[:10],
                                      'host': _host(message.get('host'))[:253], 'path': str(message.get('path') or '/')[:300],
                                      'allowed': allow})
-                    process.stdin.write(json.dumps({'id': message.get('id'), 'allow': allow, 'reason': reason}) + '\n')
+                    if token:
+                        sign_ins[message.get('id')] = (self._sign_in, requests[-1])
+                    process.stdin.write(json.dumps({'id': message.get('id'), 'allow': allow, 'reason': reason,
+                                                    **({'token': token} if token else {})}) + '\n')
                     process.stdin.flush()
+                elif message.get('type') == 'token':
+                    self._token_settled(message, *sign_ins.pop(message.get('id'), (None, {})))
                 elif message.get('type') == 'result':
                     output = {stream: str(message.get(stream) or '') for stream in ('stdout', 'stderr')}
                     if self.withhold_truncated_output:
@@ -2263,7 +2293,7 @@ class CodeRunner:
                   'code_digest': hashlib.sha256(code.encode()).hexdigest()[:16],
                   # #989: URL strings like every other tool's sources; the Work's source list is deduplicated as one list.
                   'sources': [f"https://{row['host']}{row['path']}" for row in requests
-                              if row['allowed'] and row['phase'] == 'run'][:20]}
+                              if row['allowed'] and row['phase'] == 'run' and not row.get('answered_by')][:20]}
         if failed:
             result['failed_phase'] = failed
         return result
@@ -2294,5 +2324,6 @@ def evidence(result):
         kept['library'] = {name: {key: (str(item[key])[:300] if key == 'reason' else item[key])
                                   for key in ('state', 'version', 'functions', 'dropped', 'failed', 'reason') if item.get(key) is not None}
                            for name, item in result['library'].items() if isinstance(item, dict)}
-    return kept | {'requests': [{key: row.get(key) for key in ('phase', 'method', 'host', 'path', 'allowed')}
+    return kept | {'requests': [{**{key: row.get(key) for key in ('phase', 'method', 'host', 'path', 'allowed')},
+                                 **({'answered_by': row['answered_by']} if row.get('answered_by') else {})}
                                               for row in (result.get('requests') or [])[:50]]}
