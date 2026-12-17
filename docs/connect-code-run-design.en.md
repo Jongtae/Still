@@ -88,6 +88,12 @@ A secret set extends the existing API slot instead of adding a store:
 - Stored values are redacted from stdout, stderr and the request log (`redact_known_secrets` covers named fields).
 - The run sees `<SET>_<FIELD>` (set name upper-cased, `-` as `_`). The current-context line and `settings_read` list those names and the reviewed reads, never values.
 
+Still holds the token a service issues to a set's runs, as an OAuth client's token cache does ([#2034](https://github.com/Jongtae/Still/issues/2034)):
+
+- It applies to an owner-reviewed sign-in (a POST read with `grant_type`) on a host of exactly one named set, and to a standard response with `access_token` and `expires_in`.
+- The same sign-in in a later run is answered with the held token and nothing is sent. The run's request list says so. After 30 minutes, or when a run signs in a second time, the service is asked again; if it refuses for now (403, 429 or 5xx), the held token is returned while it is valid.
+- The token stays in the process's memory, bound to the set's exact metadata and the exact sign-in, and is redacted from the run's output.
+
 Owner input reuses the `api_input` flow:
 
 1. The AI proposes the public draft (name, hosts, money, note, `fields`, `reads`) through `settings_change api_connections connect` with `continue_work=yes`. The confirmation summary shows each label and its use.

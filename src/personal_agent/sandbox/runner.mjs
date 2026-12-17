@@ -18,14 +18,20 @@
 //     null when the body is not text or longer than BODY_TEXT_BYTES.
 //     headers (#1489): [[name, value]] with the same {{NAME}} replacement, bounded; the host reads them
 //     only in a function library's parameter-flow check, where an argument may travel in a header.
-//   host -> runner: {id, allow, reason}
+//   host -> runner: {id, allow, reason, token}
+//     token (#2034), only on an allowed sign-in: {answer} is returned to the code and nothing is sent;
+//     {keep: true, fallback} sends it, reports the response, and returns fallback if the service refuses for now.
+//   runner -> host: {type: "token", id, status, body, fallback} for a sign-in that was sent
 //   runner -> host, last line: {type: "result", exit, signal, timedOut, stdout, stderr, truncated}
 //                              or {type: "error", message}
 import { SandboxManager } from '@anthropic-ai/sandbox-runtime'
+import { AsyncLocalStorage } from 'node:async_hooks'
 import { spawn } from 'node:child_process'
 import { createHash } from 'node:crypto'
+import { subscribe } from 'node:diagnostics_channel'
 import { lstatSync, realpathSync } from 'node:fs'
 import { createInterface } from 'node:readline'
+import { brotliDecompressSync, gunzipSync, inflateSync } from 'node:zlib'
 
 const send = message => process.stdout.write(JSON.stringify(message) + '\n')
 const lines = createInterface({ input: process.stdin })
@@ -45,17 +51,74 @@ process.on('SIGTERM', () => {
   process.exit(143)
 })
 
+// #2034: sandbox-runtime's filter can only allow or deny.  Node announces each request its proxy receives with the
+// response that will answer it, in the async context the filter then runs in; with neither, sign-ins are just sent.
+const answering = new AsyncLocalStorage()
+subscribe('http.server.request.start', ({ response }) => { answering.enterWith(response) })
+const TOKEN_BYTES = 64 * 1024
+const DECODERS = { gzip: gunzipSync, 'x-gzip': gunzipSync, br: brotliDecompressSync, deflate: inflateSync }
+
+function reply (response, body) {
+  response.writeHead(200, { 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(body) })
+  response.end(body)
+}
+
+// Watch one sign-in's response on its way to the code: report it, or replace a refusal with the held token.
+function watchToken (response, id, fallback) {
+  const { writeHead, write, end } = response
+  const restore = () => Object.assign(response, { writeHead, write, end })
+  const chunks = []
+  let size = 0
+  let status = 0
+  let encoding = ''
+  const take = chunk => {
+    if (chunk === undefined || chunk === null || typeof chunk === 'function') return
+    size += chunk.length
+    if (size <= TOKEN_BYTES) chunks.push(Buffer.from(chunk))
+  }
+  response.writeHead = (code, ...rest) => {
+    status = code
+    if (fallback && (code === 403 || code === 429 || code >= 500)) {
+      restore()
+      reply(response, fallback)
+      send({ type: 'token', id, status, fallback: true })
+      // What the service said is dropped: the code has its answer.
+      response.write = () => true
+      response.end = () => response
+      return response
+    }
+    const headers = rest.find(item => item && typeof item === 'object') || {}
+    encoding = String(headers['content-encoding'] || '').toLowerCase()
+    return writeHead.call(response, code, ...rest)
+  }
+  response.write = (chunk, ...rest) => { take(chunk); return write.call(response, chunk, ...rest) }
+  response.end = (chunk, ...rest) => {
+    take(chunk)
+    let body = null
+    try {
+      if (size <= TOKEN_BYTES) {
+        const decode = DECODERS[encoding]
+        const raw = Buffer.concat(chunks)
+        body = (decode ? decode(raw, { maxOutputLength: TOKEN_BYTES }) : raw).toString('utf8')
+      }
+    } catch {}
+    send({ type: 'token', id, status, body })
+    return end.call(response, chunk, ...rest)
+  }
+}
+
 const quote = value => "'" + String(value).replace(/'/g, "'\\''") + "'"
 
 function ask (summary) {
   const id = nextId++
   return new Promise(resolve => {
-    pending.set(id, resolve)
+    pending.set(id, decision => resolve({ ...decision, id }))
     send({ type: 'request', id, ...summary })
   })
 }
 
 async function filterRequest (request) {
+  const response = answering.getStore()
   const url = new URL(request.url)
   let body = new Uint8Array()
   if (!['GET', 'HEAD'].includes(request.method)) {
@@ -108,6 +171,13 @@ async function filterRequest (request) {
     headersComplete,
     literalMarkers
   })
+  const token = decision.allow && decision.token
+  if (token && token.answer) {
+    if (!response) return { action: 'deny', reason: 'the token could not be returned' }
+    reply(response, token.answer)
+    return new Promise(() => {}) // answered here: the proxy has nothing to forward or refuse
+  }
+  if (token && response) watchToken(response, decision.id, token.fallback)
   return decision.allow ? { action: 'allow' } : { action: 'deny', reason: String(decision.reason || 'denied by Still') }
 }
 
