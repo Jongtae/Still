@@ -119,6 +119,12 @@
   "ja": "条件チェックに出力があると、この準備が実行されます。",
   "zh": "条件检查产生输出时运行此准备任务。"
  },
+ "checks.scheduled_regular": {
+  "ko": "정기 회차는 {minutes}분마다 계속돼요. 다음 정기 회차: {due}. 회차 사이의 조건 검사는 출력이 있을 때 더 일찍 실행을 시작할 수 있어요. 다음 회차를 따로 예약하지 마세요.",
+  "en": "Regular runs continue every {minutes} minutes. Next regular run: {due}. The condition check between runs can start a run earlier when it has output. Do not schedule the next run separately.",
+  "ja": "定期の実行は{minutes}分ごとに続きます。次の定期実行: {due}。実行の合間の条件チェックは、出力があればより早く実行を始めることがあります。次の実行を別に予約しないでください。",
+  "zh": "定期运行每{minutes}分钟继续。下一次定期运行：{due}。运行之间的条件检查有输出时可以提前开始一次运行。不要另行预约下一次运行。"
+ },
  "checks.dispatch_withheld": {
   "ko": "요청 내용은 보여 주지 않았어요. 실행이 상태 파일에 남긴 값을 확인할 수 없어 그 값을 가릴 수 없었어요.",
   "en": "The request's content was withheld: the values the run left in its state file could not be checked, so they could not be redacted.",
@@ -12437,10 +12443,10 @@
   "zh": "- {at}：仍在运行或等待"
  },
  "lines.row_request": {
-  "ko": "소유자가 직접 시킨 말 (오래된 것부터):\n{words}\n\n이번 실행이 할 일: 위에 시킨 일을 소유자의 규칙과 한도 안에서 실제로 해내세요.\n\n아래는 Still의 AI가 위 말을 보고 미리 써 둔 진행 계획이에요. 일정·대상·확인 방법은 이어서 쓰고, 소유자의 말이나 규칙에 없는 조건·기준값은 통과 요건이 아니라 참고로 보세요:\n{plan}",
-  "en": "What the owner typed (oldest first):\n{words}\n\nWhat this run does: carry out what is asked above, within the owner's rules and limits.\n\nBelow is the plan Still's AI wrote from those words. Keep its schedule, subjects and ways of checking. Read a condition or threshold that neither the owner's words nor rules state as reference, not as something that must hold:\n{plan}",
-  "ja": "オーナーが直接頼んだ言葉（古い順）:\n{words}\n\nこの実行がすること: 上で頼まれたことを、オーナーのルールと上限の範囲で実際に行ってください。\n\n以下はStillのAIがその言葉をもとに書いておいた計画です。日程・対象・確認方法はそのまま使い、オーナーの言葉にもルールにもない条件や基準値は、通過要件ではなく参考として見てください:\n{plan}",
-  "zh": "主人亲自交代的话（从旧到新）：\n{words}\n\n本次运行要做的事：在主人的规则和限制之内，切实完成上面交代的事。\n\n以下是Still的AI根据这些话预先写的计划。日程、对象和检查方法照用；主人的话和规则中都没有的条件或阈值只作参考，不是必须满足的要求：\n{plan}"
+  "ko": "소유자가 직접 시킨 말 (오래된 것부터):\n{words}\n\n이번 실행이 할 일: 위에 시킨 일 가운데 이번 실행의 몫(실행 기록에 적힌 이번 회차)을 소유자의 규칙과 한도 안에서 실제로 해내세요. 위 일이 여러 회차에 걸치면 남은 회차는 예약이 이어서 하고, 이번 실행은 이번 회차로 판단해요.\n\n아래는 Still의 AI가 위 말을 보고 미리 써 둔 진행 계획이에요. 일정·대상·확인 방법은 이어서 쓰고, 소유자의 말이나 규칙에 없는 조건·기준값은 통과 요건이 아니라 참고로 보세요:\n{plan}",
+  "en": "What the owner typed (oldest first):\n{words}\n\nWhat this run does: carry out this run's part of what is asked above (the run its record names), within the owner's rules and limits. When that work spans several runs, the schedule carries the rest, and this run is judged on its own part.\n\nBelow is the plan Still's AI wrote from those words. Keep its schedule, subjects and ways of checking. Read a condition or threshold that neither the owner's words nor rules state as reference, not as something that must hold:\n{plan}",
+  "ja": "オーナーが直接頼んだ言葉（古い順）:\n{words}\n\nこの実行がすること: 上で頼まれたことのうち、この実行の分（実行記録にある今回の回）を、オーナーのルールと上限の範囲で実際に行ってください。複数回にわたる仕事なら残りは予約が続けて行い、この実行は今回の分で判断します。\n\n以下はStillのAIがその言葉をもとに書いておいた計画です。日程・対象・確認方法はそのまま使い、オーナーの言葉にもルールにもない条件や基準値は、通過要件ではなく参考として見てください:\n{plan}",
+  "zh": "主人亲自交代的话（从旧到新）：\n{words}\n\n本次运行要做的事：在主人的规则和限制之内，切实完成上面交代的事中属于本次运行的部分（运行记录所写的本次）。若这件事跨越多次运行，其余由预约继续完成，本次运行只按本次的部分来判断。\n\n以下是Still的AI根据这些话预先写的计划。日程、对象和检查方法照用；主人的话和规则中都没有的条件或阈值只作参考，不是必须满足的要求：\n{plan}"
  },
  "lines.row_nothing_sent": {
   "ko": "이 예약은 {runs}번 실행됐고, 그동안 보낸 주문은 0건이에요. 실행까지 맡은 예약이라면 보류를 되풀이하기 전에, 막은 조건이 소유자가 말한 것인지 스스로 정한 것인지 가려서 스스로 정한 조건은 이번에 고쳐서 하세요.",

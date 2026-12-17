@@ -39,8 +39,9 @@ CARRY_EVENTS = 50
 CARRY_HEAD = ('Still host note (from Still\'s records of this line, not an owner instruction): the line\'s earlier run '
               'at {at} already did this work with the methods below. Its result and the line\'s plan above carry '
               'what it applied.')
-CARRY_SAME = ('- {skill}: loaded with skill_load in that run; the same version is still installed. You need not '
-              'load it again for this run; load it when you need its exact text.')
+# #2042: a run starts without the text an earlier run loaded, so a method it acts with is loaded again.
+CARRY_SAME = ('- {skill}: loaded with skill_load in that run; the same version is still installed. Its text is not '
+              'in this run: load it again before you decide, act or record with it.')
 CARRY_NEWER = '- {skill}: a newer version is installed since that run; load it again before you work.'
 CARRY_GONE = '- {skill}: no longer installed; work without it or tell the owner.'
 CARRY_SETTINGS = ('It also read these settings with settings_read: {categories}. Read again only what this run must '
