@@ -168,6 +168,9 @@ def test_a_failing_check_pauses_only_itself_and_the_regular_run_still_comes_2042
     paused = status(c, row)
     assert current(c, row)['state'] == prep.STATE_PAUSED and paused['wakes'] == 0
     assert paused['resume_at'] == row['due_at'] + 300, 'the check is back at the next regular slot'
+    with c.store.db() as db:
+        told = [m[0] for m in db.execute("SELECT content FROM messages WHERE role='assistant'")]
+    assert not any(msg('checks.failures') in m for m in told), 'the work goes on, so the owner is not told it paused'
     # At the slot the check runs again; it fails, and the row's regular run starts and is told why.
     c.clock[0] = paused['resume_at']
     tick(c, fail)
