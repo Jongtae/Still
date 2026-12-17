@@ -182,6 +182,15 @@ def test_a_failing_check_pauses_only_itself_and_the_regular_run_still_comes_2042
     assert msg('checks.scheduled_regular', minutes=5,
                due=prep.local_text(row['due_at'] + 600, row['timezone'])) in fact
     assert msg('checks.scheduled') not in fact
+    # The last run of the row is told so, not that another follows.
+    for change in ({'until_at': row['due_at'] + 600}, {'max_runs': current(c, row)['run_count']}):
+        with c.store.db() as db:
+            db.execute(f"UPDATE preparations SET {next(iter(change))}=? WHERE id=?", (*change.values(), row['id']))
+        fact = c.service.preparations_service.preparation_run_fact(regular)
+        assert msg('preparations.run_last') in fact and 'scheduled_regular' not in fact
+        assert msg('checks.scheduled_regular', minutes=5, due=prep.local_text(row['due_at'] + 600, row['timezone'])) not in fact
+        with c.store.db() as db:
+            db.execute('UPDATE preparations SET until_at=?, max_runs=? WHERE id=?', (row['until_at'], row['max_runs'], row['id']))
     finish(c, row)
     assert current(c, row)['state'] == prep.STATE_SCHEDULED
 

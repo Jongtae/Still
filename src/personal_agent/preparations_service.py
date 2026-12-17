@@ -1489,9 +1489,14 @@ class PreparationsService:
             if row.get('check_spec'):
                 # #2042: a check added to a row with regular runs works between them (#1779); the run is told both,
                 # or it schedules the next run itself.
-                schedule=(msg('checks.scheduled_regular',minutes=max(1,row['slot_seconds']//60),
-                              due=local(prep.check_slot_after(row,service.preparations.clock())))
-                          if row.get('slot_seconds') else msg('checks.scheduled'))
+                schedule=msg('checks.scheduled')
+                if row.get('slot_seconds'):
+                    slot=prep.check_slot_after(row,service.preparations.clock())
+                    # Codex P2 on #2043: a next regular run only inside the window and the run limit.
+                    exhausted=((until_at is not None and slot>=until_at)
+                               or (row.get('max_runs') and (row.get('run_count') or 0)>=row['max_runs']))
+                    schedule=(msg('preparations.run_last') if exhausted else
+                              msg('checks.scheduled_regular',minutes=max(1,row['slot_seconds']//60),due=local(slot)))
             if until_at is not None:
                 schedule+=msg('preparations.run_end',end=local(until_at))
             terms=prep.stored_window_terms(row)
