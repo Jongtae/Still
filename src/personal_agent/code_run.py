@@ -182,6 +182,8 @@ LIBRARY_REPORT_BYTES = 64 * 1024
 #: Work id -> the arguments of the run that asked the owner to approve a request (``rerun: approved``).
 APPROVAL_RUNS_KEY = 'code_run_approval_runs'
 LIBRARY_HINT = prompt('code_run_library_hint')
+#: What a run that requested an access token and did not keep it is told.
+TOKEN_HINT = prompt('code_run_token_hint')
 #: #770: what a run that used a saved library says when one of its functions raised.
 SAVED_FUNCTION_FAILED = ('These saved functions raised an error in this run: {functions}. They are code written for '
                          'earlier requests, not fixed tools: read the error, fix its cause (an argument they lack, a '
@@ -452,6 +454,16 @@ def check_arguments_digest(code, hosts, names, timeout):
 
 #: #1833: the environment names through which a run of a line reaches its workspace.
 WORKSPACE_MARKERS = ('STILL_WORKSPACE', 'STILL_SEALED_DIR')
+
+
+def token_request(body):
+    """Whether a request body asks for an access token: OAuth's ``grant_type`` (RFC 6749), as a form or JSON."""
+    from urllib.parse import parse_qs
+    try:
+        fields = json.loads(body or '')
+    except ValueError:
+        fields = parse_qs(body or '')
+    return isinstance(fields, dict) and 'grant_type' in fields
 
 
 def _library_argument(args, names):
@@ -755,6 +767,7 @@ class CodeRunner:
         #: run's GETs matching a set's owner-reviewed ledger read, ``{(set, read index): (under, read, request)}``.
         self._ledger_line, self._candidate_line, self._ledger_requests, self._ledger_candidates = None, None, {}, {}
         self._ledger_recorded, self._run_states = 0, {}
+        self._token_set, self._state_held = None, {}
         self._named = frozenset()
         #: Per run: host -> [(set name, slot), ...] of every named secret set on it (#619: all of them, so a
         #: money set is never hidden behind another set on the same host), approval requests, dispatch claims.
@@ -1013,6 +1026,12 @@ class CodeRunner:
             result['download_artifact'] = args['download_artifact']
         if saved:
             result['state_saved'] = saved
+        if self._token_set in saved and not self.changed_state:
+            from .api_requests import env_name
+            held = self._state_held.get(self._token_set) or []
+            result['token_hint'] = TOKEN_HINT.format(
+                file=env_name(self._token_set, 'STATE_FILE'),
+                held=f" It already held: {', '.join(held)}." if held else '')
         if kept:
             result['library'] = kept
         if self._asked:
@@ -1730,9 +1749,10 @@ class CodeRunner:
         example), so a run reuses a valid token instead of requesting a new one each time.  It is
         kept encrypted between runs, bound to the set's exact metadata, and redacted from output.
         """
-        from .api_credentials import ApiCredentials
+        from .api_credentials import ApiCredentials, state_names
         from .api_requests import env_name, slots
         self._state_unknown = False
+        self._token_set, self._state_held = None, {}
         current, states = slots(self.store), {}
         for name in names:
             slot = current.get(name)
@@ -1741,6 +1761,7 @@ class CodeRunner:
             path = Path(workdir, f'state-{name}.json')
             original = ApiCredentials(self.store).read_state(name, slot)
             path.write_text(original or '{}', encoding='utf-8')
+            self._state_held[name] = state_names(original)
             self._state_before[name] = hashlib.sha256((original or '{}').encode()).digest()
             env[env_name(name, 'STATE_FILE')] = str(path)
             states[name] = (slot, path)
@@ -1820,6 +1841,9 @@ class CodeRunner:
         # #1922: a reviewed read under a bare set host may name the port the request went to.
         path = message.get('path') or '/'
         if method in READ_METHODS or {f"{method} {host}{path}", f"{method} {_destination(message)}{path}"} & set(policy[host]):
+            if method not in READ_METHODS and not check and token_request(message.get('bodyText')):
+                owners = self._owners.get(host) or ()
+                self._token_set = owners[0][0] if len(owners) == 1 else None
             return True, ''
         if check:
             return _refuse_request('code_run_check_read_only', CHECK_TEXT)

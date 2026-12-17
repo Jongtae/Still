@@ -45,6 +45,20 @@ def _strings(item, shortest):
     return values
 
 
+#: A run state's name that is stated to the AI: a short identifier, never a value used as a key.
+STATE_NAME = re.compile(r'[A-Za-z_][A-Za-z0-9_]{0,22}')
+MAX_STATE_NAMES = 12
+
+
+def state_names(text):
+    """The short top-level names of a run state's text, in its order."""
+    try:
+        state = json.loads(text or '{}')
+    except ValueError:
+        return []
+    return [key for key in state if STATE_NAME.fullmatch(key)][:MAX_STATE_NAMES] if isinstance(state, dict) else []
+
+
 def plain_state_values(text):
     """The strings under a run state's ``plain`` key, which are never redacted or retired (#778)."""
     try:
@@ -240,6 +254,13 @@ class ApiCredentials:
     def read_state(self, name, slot):
         """The set's saved run state text, or '' when none, unreadable or saved for other metadata."""
         return self._read_bound(STATE_PREFIX + name, fingerprint(name, slot))
+
+    def state_names(self, name, slot):
+        """The top-level names the set's saved run state holds now, never a value; [] when none is readable."""
+        try:
+            return state_names(self.read_state(name, slot))
+        except Exception:
+            return []
 
     def check_work_plain(self, check_id):
         """#1265: the Work-written plan strings recorded with the check's saved state."""
