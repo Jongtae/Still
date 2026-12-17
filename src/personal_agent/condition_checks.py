@@ -1257,8 +1257,10 @@ class ConditionChecks:
                 spec = json.dumps(scrubbed, sort_keys=True) if scrubbed else row['check_spec']
                 db.execute('UPDATE preparations SET state=?,updated_at=?,check_spec=? WHERE id=?',
                            (prep.STATE_PAUSED, now, spec, row['id']))
-                if pause != 'failures' or status['pause_streak'] == 1:
-                    # A pause again after a cool-down is not news: the first notice said it keeps trying.
+                # A pause again after a cool-down is not news: the first notice said it keeps trying. A row
+                # with regular runs is not stopped by its check failing: its next regular run comes as before
+                # and is told why the check failed, so the owner is not told the work was paused (#2042).
+                if pause != 'failures' or (status['pause_streak'] == 1 and not row['slot_seconds']):
                     self._notice(db, row, title, pause, now, status_destination,
                                  resume_at=status.get('resume_at'), home_zone=home_zone)
             status.update({f'total_{key}': count for key, count in counts.items()})
