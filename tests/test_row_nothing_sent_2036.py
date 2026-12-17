@@ -106,4 +106,11 @@ def test_the_request_is_the_owners_own_words_and_never_an_ai_text(case):
         case.service.work_orchestration(job, job['message'], [], {}, None)
     assert read['request'].startswith('\n'.join(request.split('\n')[:2]))
     assert helper.row_owner_words({**row, 'created_from': other}) == ''
+    # A stored value the owner typed is taken out before the text's spaces and lines are joined.
+    secret = 'plain  stored\tvalue-1'
+    case.store.secret('decision_jev_key', secret)
+    with case.store.db() as db:
+        db.execute('UPDATE jobs SET message=? WHERE id=?', (f'Trade with {secret} today', typed))
+    words = helper.row_owner_words({**row, 'created_from': typed})
+    assert 'stored' not in words and 'value-1' not in words and words.startswith('- Trade with')
     assert helper.row_owner_words({**row, 'created_from': typed, 'root_id': None}) == ''
