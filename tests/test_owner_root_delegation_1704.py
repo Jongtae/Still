@@ -43,8 +43,7 @@ def binding(job, action='api_request', target='orders', argument='sell 1'):
 
 
 def authorize(c, job, bound, **kwargs):
-    return c.service._authorize_payment_autonomy(job, bound, 'sell the held position', dispatch=True,
-                                                 status_notice=False, **kwargs)
+    return c.service._authorize_payment_autonomy(job, bound, 'sell the held position', dispatch=True, **kwargs)
 
 
 def still_row(c, origin=prep.ORIGIN_DREAM, accepted_by=prep.ACCEPTED_DREAM):
@@ -199,7 +198,7 @@ def test_a_revoked_delegation_takes_effect_on_the_next_action(case):
     root = delegate(c)
     switch(c, True)
     run = run_of(c, still_row(c))
-    ticket = c.service._authorize_payment_autonomy(run, binding(run), 'sell', status_notice=False)
+    ticket = c.service._authorize_payment_autonomy(run, binding(run), 'sell')
     assert ticket['root'] == root
     c.service.set_standing_delegation({'revoke': root})
     assert c.service.standing_delegations() == {'delegations': []}

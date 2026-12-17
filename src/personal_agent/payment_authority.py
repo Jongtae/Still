@@ -15,7 +15,7 @@ from decimal import Decimal
 from .information_use import ORDER_AUTHORITY_LINE
 from .messages import WEB_LANGUAGES
 from .refusal_resolutions import mark_refusal
-from .quickstart_service import (LOG, ToolError, msg, not_run, owner_language, payment_autonomy_notice, prep)
+from .quickstart_service import (LOG, ToolError, msg, not_run, owner_language, prep)
 
 #: Guards each service's pending cap latches and measurement notices.
 _CAP_TRIPS_LOCK = threading.Lock()
@@ -30,6 +30,21 @@ def cap_notice_id(notification):
     fingerprint=str(notification.get('fingerprint') or '')
     return fingerprint if fingerprint.startswith('cap:') else str(notification.get('job_id') or '')
 
+
+
+def _order_name(label):
+    """#2045: what identifies one sent order in its receipt label: the AI's description, else the values
+    Still checked, else where the request went (Codex P2 on #2046: never the bare money line)."""
+    from .code_run import APPROVAL_FIELDS_LABEL, APPROVAL_FIELDS_OK, APPROVAL_MONEY_LINE
+    for part in str(label or '').split('\n\n'):
+        lines=[line.strip() for line in part.strip().splitlines() if line.strip()]
+        if not lines or lines[0]==APPROVAL_MONEY_LINE:continue
+        if lines[0]==APPROVAL_FIELDS_LABEL:
+            values=[line for line in lines[1:] if line!=APPROVAL_FIELDS_OK and not line.startswith(('✅','⚠️'))]
+            if values:return ' · '.join(values)[:160]
+            continue
+        return lines[0][:160]
+    return ''
 
 class PaymentAuthority:
     """Payment autonomy, standing delegations and payment roots over one owning service's existing state."""
@@ -886,8 +901,7 @@ class PaymentAuthority:
             return {'root':None,'owner_typed':False,'object':None,'refused':root['refused'],'now':now}
         return {'root':root['id'],'owner_typed':False,'object':root,'refused':None,'now':now}
 
-    def _authorize_payment_autonomy(self, job, binding, description, *, ticket=None, dispatch=False, db=None,
-                                    status_notice=True, capability=None, amount=None, also=(), cap_exception=None,
+    def _authorize_payment_autonomy(self, job, binding, description, *, ticket=None, dispatch=False, db=None, capability=None, amount=None, also=(), cap_exception=None,
                                     protective_observation=None):
         """One payment-mode gate: bind standing authority, recheck at dispatch, receipt and notice.
 
@@ -900,14 +914,12 @@ class PaymentAuthority:
             try:
                 with service.store.db() as db:
                     db.execute('BEGIN IMMEDIATE')
-                    result=service._authorize_payment_autonomy(job,binding,description,ticket=ticket,dispatch=True,db=db,
-                                                            status_notice=status_notice,capability=capability,amount=amount,also=also,
+                    result=service._authorize_payment_autonomy(job,binding,description,ticket=ticket,dispatch=True,db=db,capability=capability,amount=amount,also=also,
                                                             cap_exception=cap_exception,
                                                             protective_observation=protective_observation)
             finally:
                 # #1832: a cap reached at dispatch is latched and told after the dispatch's transaction ends.
                 self.flush_cap_trips()
-            if result and status_notice:service._deliver_payment_autonomy_notice(job,result)
             return result
         if dispatch and also:
             code = self.caps_blocking_payment(job, also, db=db, latch=True)
@@ -976,31 +988,9 @@ class PaymentAuthority:
         receipt=db.execute('INSERT INTO tool_events(job_id,tool,status,detail,created) VALUES (?,?,?,?,?)',
                    (job['id'],'payment_autonomy','authorized',json.dumps({'scope':'payment','effect':'none',
                     'evidence':authorization},ensure_ascii=False),time.time())).lastrowid
-        if status_notice:service._record_payment_autonomy_status(job,authorization,db)
         return {**authorization,'receipt':receipt,'scope':scope}
 
-    def _record_payment_autonomy_status(self, job, authorization, db):
-        """#782: the durable half of the Work's one status notice, in the receipt's transaction.
-
-        The first allowed request adds the notice row; each later one rewrites that same row with
-        the count of ``authorized`` receipts and the latest request.  A row the owner forgot is
-        never rewritten: the next request starts a new one.
-        """
-        service=self.service
-        key=service.PAYMENT_STATUS_KEY+job['id']
-        count=service._payment_receipt_counts(db,job['id']).get('authorized',0)
-        text=payment_autonomy_notice(authorization,count=count)
-        held=service.store.config(key,{},db=db) or {}
-        row=held.get('row')
-        if isinstance(row,int) and not db.execute('SELECT 1 FROM forgotten_messages WHERE message_id=?',(row,)).fetchone() \
-                and db.execute("UPDATE messages SET content=? WHERE id=? AND job_id=? AND role='assistant'",
-                               (text,row,job['id'])).rowcount==1:
-            return
-        row=service.record_conversation_notice(text,job=job,db=db)
-        # A new row is a new bubble: the message showing the old one is not edited into it.
-        service.store.put(key,{'row':row},db=db)
-
-    def payment_autonomy_closing(self, job_id):
+    def payment_autonomy_closing(self, job_id, *, name=False):
         """#782: one closing line for a Work the payment mode allowed requests in, or None.
 
         Derived only from Still's own records of this Work: its payment-mode receipts (allowed,
@@ -1013,6 +1003,10 @@ class PaymentAuthority:
         with service.store.db() as db:
             receipts=service._payment_receipt_counts(db,job_id)
             if not receipts.get('authorized'):return None
+            # #2045: a Work that ends without its answer names what it sent, in the AI's own words.
+            named=[json.loads(row['detail']).get('evidence',{}).get('label','') for row in db.execute(
+                "SELECT detail FROM tool_events WHERE job_id=? AND tool='payment_autonomy' AND status='authorized' ORDER BY id",
+                (job_id,))] if name else []
             calls,_unscoped=_effect_call_history(db,job_id)
         observed=failed=unknown=0
         for work,_action,effect,status,_detail in calls:
@@ -1026,12 +1020,13 @@ class PaymentAuthority:
         if unknown:line+=' '+msg('payment_autonomy.closing_unknown',unknown=unknown)
         if not (observed or failed or unknown):line+=' '+msg('payment_autonomy.closing_unseen')
         if receipts.get('not_run'):line+=' '+msg('payment_autonomy.closing_stopped',stopped=receipts['not_run'])
-        return line
+        named=[name for name in map(_order_name,named) if name]
+        return line+''.join(f'\n- {text}' for text in named)
 
-    def _with_payment_autonomy_closing(self, job_id, text):
+    def _with_payment_autonomy_closing(self, job_id, text, *, name=False):
         """``text`` followed by the payment-mode closing line when the Work has one (#782)."""
         service=self.service
-        try:line=service.payment_autonomy_closing(job_id)
+        try:line=service.payment_autonomy_closing(job_id,name=name)
         except Exception as exc:  # noqa: BLE001 - a summary line never fails the Work's finish
             LOG.warning('payment autonomy closing line not built work=%s kind=%s',job_id,type(exc).__name__)
             return text
@@ -1051,35 +1046,6 @@ class PaymentAuthority:
             service.store.require_read_checkpoint_writer(db)
             db.execute("UPDATE tool_events SET status='not_run' WHERE id=? AND job_id=? AND tool='payment_autonomy' "
                        "AND status='authorized'",(receipt,job['id']))
-
-    def _deliver_payment_autonomy_notice(self, job, authorization):
-        """#782: show the Work's one status notice on its surface, edited in place when it can be.
-
-        The text is the durable row's (``_record_payment_autonomy_status``), so the bubble reads
-        what the transcript reads; without a row it is this authorization's own notice.
-        """
-        service=self.service
-        surface=service.surface_of(job)
-        if surface is None:return
-        key=service.PAYMENT_STATUS_KEY+job['id']
-        with service._payment_status_lock:
-            try:
-                with service.store.db() as db:
-                    held=service.store.config(key,{},db=db) or {}
-                    row=db.execute('SELECT content FROM messages WHERE id=? AND job_id=?',
-                                   (held.get('row'),job['id'])).fetchone() if isinstance(held.get('row'),int) else None
-                text=row['content'] if row and row['content'] else payment_autonomy_notice(authorization)
-                shown=held.get('shown')
-                if isinstance(shown,dict) and shown.get('text')==hashlib.sha256(text.encode()).hexdigest():return
-                shown=surface.deliver_status_notice(text,shown)
-                if isinstance(shown,dict):
-                    with service.store.db() as db:
-                        db.execute('BEGIN IMMEDIATE')
-                        current=service.store.config(key,{},db=db) or {}
-                        if current.get('row')==held.get('row'):
-                            service.store.put(key,{**current,'shown':{**shown,'text':hashlib.sha256(text.encode()).hexdigest()}},db=db)
-            except Exception:
-                LOG.warning('payment autonomy notice delivery failed')
 
     def scheduled_payment_refusal(self, job, binding=None, *, capability=None, amount=None):
         blocked = self.scheduled_payment_block(job, binding, capability=capability, amount=amount)

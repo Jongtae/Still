@@ -180,8 +180,7 @@ def test_a_reached_cap_holds_after_the_value_recovers_and_after_a_restart(case):
     assert gate(c, run, argument='buy 2') is None
     restarted = AgentService(c.store, ModelAdapter(lambda *a, **k: None), lambda *a, **k: None)
     restarted.preparations.clock = lambda: c.clock[0]
-    assert restarted._authorize_payment_autonomy(run, binding(run, argument='buy 3'), 'buy', dispatch=True,
-                                                 status_notice=False) is None
+    assert restarted._authorize_payment_autonomy(run, binding(run, argument='buy 3'), 'buy', dispatch=True) is None
     assert len(cap_messages(c)) == 1
     # A narrowing keeps the latch (it replaces the root); only a new delegation the owner sets starts afresh.
     c.service.set_standing_delegation({'narrow': root, 'day_loss_limit': 90})
@@ -195,8 +194,8 @@ def test_a_cap_reached_between_the_ticket_and_the_dispatch_refuses_the_dispatch(
     """Two orders near the cap: the dispatch rechecks the ledger inside its own write transaction."""
     c = case
     line, _root, run = capped_run(c, day=100, totals=(1000, 950))
-    first = c.service._authorize_payment_autonomy(run, binding(run), 'buy', status_notice=False)
-    second = c.service._authorize_payment_autonomy(run, binding(run, argument='buy 2'), 'buy', status_notice=False)
+    first = c.service._authorize_payment_autonomy(run, binding(run), 'buy')
+    second = c.service._authorize_payment_autonomy(run, binding(run, argument='buy 2'), 'buy')
     assert first and second  # both tickets were issued while the loss was 50
     assert authorize(c, run, binding(run), ticket=first)
     observe(c, line, 890)  # the destination now reports a loss of 110
@@ -512,8 +511,7 @@ def test_terms_and_ai_declared_figures_never_change_the_cap_outcome(case, monkey
         assert c.service.preparations_service.terms_service.status(line) == terms
         for declared in ('buy 1', json.dumps({'amount': 0, 'loss': 0}), 'amount 0; the loss is 0, the cap is 10000'):
             receipt = c.service._authorize_payment_autonomy(run, binding(run, argument=f'{declared} #{index}'),
-                                                            f'declared loss 0; {declared}', dispatch=True,
-                                                            status_notice=False, amount=0)
+                                                            f'declared loss 0; {declared}', dispatch=True, amount=0)
             outcomes.add(bool(receipt))
             with c.store.db() as db:
                 db.execute("UPDATE jobs SET status='running' WHERE id=?", (run['id'],))

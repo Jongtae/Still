@@ -343,60 +343,6 @@ def request_prompt_parts(label):
     return title,summary,rest,check,exact
 
 
-def _autonomy_request_text(label):
-    """The request half of the after-the-fact autonomy notice, in the owner's words (#1695).
-
-    The clear-signing split of ``request_prompt_parts``: when every value the description names checks
-    out against the exact request, the notice says so and the request's own text stays in the receipt
-    (never JSON or broker field names in the owner's conversation).  When a described value does not
-    check out, or nothing in the description could be checked, the exact request stays in the notice
-    under a line that says plainly which.  The receipt and its evidence are unchanged.
-    """
-    from .code_run import APPROVAL_FIELDS_LABEL, APPROVAL_FIELDS_UNLABELED, APPROVAL_MONEY_LINE
-    unlabeled_head=APPROVAL_FIELDS_UNLABELED.split('{')[0]
-    _title,summary,rest,check,exact=request_prompt_parts(label)
-    note,exact_all=split_approval_preview(label)
-    exact=exact or exact_all
-    fields_block=note.partition(f'\n\n{APPROVAL_FIELDS_LABEL}\n')[2]
-    if fields_block:
-        lines=[line for line in fields_block.split('\n') if line.strip()]
-        differs=any(line.startswith('⚠️') for line in lines)
-        # ``rest`` already carries the labelled value lines; the check lines are replaced by the verdict.
-        body=[summary,*[line for line in rest if line!=APPROVAL_MONEY_LINE and not line.startswith(('✅','⚠️',unlabeled_head))]]
-        verdict=msg('payment_autonomy.values_differ' if differs else 'payment_autonomy.values_ok')
-        # Items the description did not name are said plainly (a count); the receipt keeps them.
-        others=next((re.search(r'\d+',line) for line in lines if line.startswith(unlabeled_head)),None)
-        if others and not differs:verdict+='\n'+msg('payment_autonomy.values_others',count=others.group())
-    else:
-        # Numbers alone never tie a description to a side, symbol or recipient, so without labelled
-        # fields (each checked against a named request field) the exact request always stays.
-        differs=True
-        body=[summary,*rest]
-        verdict=check or msg('payment_autonomy.values_unchecked')
-    parts=['\n'.join(line for line in body if line).strip(),verdict]
-    if differs and exact:parts.append(f"{msg('notice.request_raw')}\n{exact}")
-    return '\n\n'.join(part for part in parts if part)
-
-
-def payment_autonomy_notice(authorization, count=1):
-    """The owner's notice for one action the payment mode allowed (#777).
-
-    A request label reads like its approval prompt (``request_prompt_parts``): the AI's
-    description, the values Still checked and the exact request only when a value does not
-    check out.  The receipt keeps the whole label; a browser step's short label is shown as is.
-    #782: ``count`` is how many of the Work's receipts are ``authorized``; from the second on,
-    the one status notice of the Work says so and shows the latest request.
-    """
-    from .quickstart_store import REQUEST_APPROVAL_ACTIONS
-    label=authorization['label']
-    if authorization.get('action') in REQUEST_APPROVAL_ACTIONS:
-        label=_autonomy_request_text(label) or label
-    if observation := authorization.get('protective_observation'):
-        label += '\n\n' + msg('lines.protective_observation', observation=observation)
-    if count>1:return msg('payment_autonomy.status',count=count,label=label)
-    return msg('payment_autonomy.notice',label=label)
-
-
 def truncated_owner_message(text):
     """An over-long owner message cut to what one Work stores, with a note saying so (#832)."""
     note = OVERLONG_MESSAGE_NOTE.format(total=len(text), kept='{kept}')
@@ -985,7 +931,6 @@ class AgentService:
         self.folder_picker=None
         self._local_selections={}
         self._local_approve_lock=threading.Lock()
-        self._payment_status_lock=threading.Lock()  # #782: one status notice edit at a time
         from .capability_search import CapabilitySearch
         self.capability_search=CapabilitySearch()
 
@@ -5412,17 +5357,13 @@ class AgentService:
         return self.payment_authority._payment_root(job, binding, refusal, capability=capability, amount=amount, db=db,
                                                     cap_exception=cap_exception)
 
-    def _authorize_payment_autonomy(self, job, binding, description, *, ticket=None, dispatch=False, db=None,
-                                    status_notice=True, capability=None, amount=None, also=(), cap_exception=None,
+    def _authorize_payment_autonomy(self, job, binding, description, *, ticket=None, dispatch=False, db=None, capability=None, amount=None, also=(), cap_exception=None,
                                     protective_observation=None):
         return self.payment_authority._authorize_payment_autonomy(
-            job, binding, description, ticket=ticket, dispatch=dispatch, db=db, status_notice=status_notice,
+            job, binding, description, ticket=ticket, dispatch=dispatch, db=db,
             capability=capability, amount=amount, also=also, cap_exception=cap_exception,
             protective_observation=protective_observation)
 
-    #: #782: config key of a Work's one payment-mode status notice: its transcript row and the
-    #: surface message showing it (``deliver_status_notice``).
-    PAYMENT_STATUS_KEY='payment_autonomy_status:'
 
     @staticmethod
     def _payment_receipt_counts(db, job_id):
@@ -5430,14 +5371,12 @@ class AgentService:
                         "GROUP BY status",(job_id,)).fetchall()
         return {row['status']:row['n'] for row in rows}
 
-    def _record_payment_autonomy_status(self, job, authorization, db):
-        return self.payment_authority._record_payment_autonomy_status(job, authorization, db)
 
-    def payment_autonomy_closing(self, job_id):
-        return self.payment_authority.payment_autonomy_closing(job_id)
+    def payment_autonomy_closing(self, job_id, *, name=False):
+        return self.payment_authority.payment_autonomy_closing(job_id, name=name)
 
-    def _with_payment_autonomy_closing(self, job_id, text):
-        return self.payment_authority._with_payment_autonomy_closing(job_id, text)
+    def _with_payment_autonomy_closing(self, job_id, text, *, name=False):
+        return self.payment_authority._with_payment_autonomy_closing(job_id, text, name=name)
 
     def _release_payment_autonomy(self, job, authorization):
         return self.payment_authority._release_payment_autonomy(job, authorization)
@@ -5449,8 +5388,6 @@ class AgentService:
             except Exception:
                 if on_failure is not None:on_failure()
 
-    def _deliver_payment_autonomy_notice(self, job, authorization):
-        return self.payment_authority._deliver_payment_autonomy_notice(job, authorization)
 
     def scheduled_payment_refusal(self, job, binding=None, *, capability=None, amount=None):
         return self.payment_authority.scheduled_payment_refusal(job, binding, capability=capability, amount=amount)
@@ -5545,7 +5482,6 @@ class AgentService:
                 row = service._browser_request(job['id']) or {}
                 return row.get('loss_unknown') and service._exact_effect_step_ready(job,binding)
             def unattended(self):return service.unattended_work(job)
-            def payment_autonomy_notice(self,ticket):return service._deliver_payment_autonomy_notice(job,ticket)
             # #1793: the authority an effect acts under, recorded on its claim and checked for a linked compensation.
             def effect_root(self,binding,**kwargs):return service.payment_authority.effect_root(job,binding,**kwargs)
             def flush_cap_trips(self):return service.payment_authority.flush_cap_trips()  # #1832
@@ -6279,8 +6215,7 @@ class AgentService:
                 db.execute('INSERT INTO tool_events(job_id,tool,status,detail,created) VALUES (?,?,?,?,?)',
                            (job['id'],'connector_permission','allowed' if allow else 'denied',json.dumps(detail,ensure_ascii=False),time.time()))
         if allow and autonomy:
-            self._deliver_payment_autonomy_notice(job,autonomy)
-            # Delivery may wait on a remote conversation. Recheck immediately before CLI dispatch.
+            # Recheck immediately before CLI dispatch.
             with self.store.db() as db:
                 db.execute('BEGIN IMMEDIATE')
                 self.store.require_read_checkpoint_writer(db)
@@ -7256,11 +7191,26 @@ class AgentService:
 
     def recover_interrupted_work(self):
         """Recover verified read checkpoints and settle other interrupted Works."""
+        with self.store.db() as db:
+            running = [row[0] for row in db.execute("SELECT id FROM jobs WHERE status='running'")]
         # #841 (matrix X9): one transaction, so a stop inside recovery cannot strand the reply.
-        return self.store.recover(
+        replies = self.store.recover(
             (surface.channel_prefix for surface in self.surfaces if surface.channel_prefix),
             can_resume_checkpoint=self.can_resume_read_checkpoint, can_resume_effect=self.can_resume_effect,
         )
+        # #2045 (Codex P2 on #2046): a Work cut off after an order the payment mode sent says what it sent.
+        # Recovery runs before any reply is delivered, so the reply carries it.
+        for work_id in running:
+            try:
+                line = self.payment_autonomy_closing(work_id, name=True)
+                if line:
+                    with self.store.db() as db:
+                        db.execute("UPDATE jobs SET response=CASE WHEN COALESCE(response,'')='' THEN ? "
+                                   "ELSE response||? END WHERE id=? AND status='interrupted'",
+                                   (line, '\n\n' + line, work_id))
+            except Exception as exc:  # noqa: BLE001 - a summary line never fails recovery
+                LOG.warning('payment closing not added on recovery work=%s kind=%s', work_id, type(exc).__name__)
+        return replies
 
     def purge_forgotten(self):
         """Purge forgotten owner state whose undo window ended (#794); a failure is logged and retried next tick."""

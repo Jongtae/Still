@@ -8,7 +8,7 @@ from personal_agent.agent_runtime import ToolError
 from personal_agent.api_requests import ApiRequests, ApiError, save_slot
 from personal_agent.conversation_handoff import JUDGMENT_YES, Judgment
 from personal_agent.context_observations import CONTINUATION_KEY_PREFIX
-from personal_agent.quickstart_service import AgentService, payment_autonomy_notice
+from personal_agent.quickstart_service import AgentService
 from personal_agent.settings_orchestrator import SettingsError, direct_request_setting
 from test_owner_settings_conversation import _Case
 import test_action_bound_approvals_619 as prior
@@ -44,8 +44,8 @@ class Mode:
         self.assertEqual(len(rows[0]['digest']), 64)
         with self.store.db() as db:
             messages = [dict(row) for row in db.execute("SELECT * FROM messages WHERE role='assistant'")]
-        # #777: the notice is the receipt's label as the owner reads it.
-        self.assertTrue(any(row['content'] == payment_autonomy_notice(rows[0]) and row['job_id'] == work for row in messages))
+        # #2045: the Work's answer tells the owner; no notice comes before it.
+        self.assertFalse(any(row['job_id'] == work for row in messages))
         return rows[0]
 
 
@@ -130,31 +130,6 @@ class Settings(Mode, _Case):
         self.assertEqual(driver.approved, [True])
         self.assert_receipt(job['id'], 'browser_click')
 
-    def test_a_step_stopped_by_the_final_recheck_is_not_held_as_replayed(self):
-        # Codex P2 on #668: the owner turns the mode off while its notice is being delivered.
-        self.switch(True)
-        job = self.store.job(self.store.enqueue('pay', 'recheck', owner_typed=True))
-        browser, driver = self.browser(job)
-        deliver = self.service._deliver_payment_autonomy_notice
-        def off_during_notice(job_, authorization):
-            deliver(job_, authorization)
-            self.switch(False)
-        with mock.patch.object(self.service, '_deliver_payment_autonomy_notice', off_during_notice):
-            with self.assertRaises(ToolError) as stopped:
-                browser.click({'target': 'Buy now', 'effect': 'payment'})
-        self.assertEqual(stopped.exception.code, 'payment_autonomy_changed')
-        self.assertEqual(driver.approved, [], 'nothing was dispatched')
-        with self.store.db() as db:
-            statuses = [row['status'] for row in db.execute(
-                "SELECT status FROM tool_events WHERE job_id=? AND tool='payment_autonomy'", (job['id'],))]
-        self.assertEqual(statuses, ['not_run'], 'the record stays, released')
-        self.switch(True)
-        browser.click({'target': 'Buy now', 'effect': 'payment'})
-        self.assertEqual(driver.approved, [True], 'the same step runs once the mode is on again')
-        with self.assertRaises(ToolError):
-            browser.click({'target': 'Buy now', 'effect': 'payment'})
-        self.assertEqual(driver.approved, [True], 'a dispatched step is still held as replayed')
-
     def test_browser_held_submit_and_secret_fields(self):
         self.switch(True)
         job = self.store.job(self.store.enqueue('pay', 'submit', owner_typed=True))
@@ -221,16 +196,6 @@ class Settings(Mode, _Case):
             browser.type({'target': '받는 사람', 'text': 'Owner', 'effect': 'payment'})
             self.assertEqual([row[2] for row in driver.log if row[0] == 'type'], ['Owner'])
             self.assert_receipt(job['id'], 'browser_type')
-
-    def test_off_during_notice_delivery_still_prevents_browser_send(self):
-        self.switch(True)
-        job = self.store.job(self.store.enqueue('pay', 'notice-revoke', owner_typed=True))
-        browser, driver = self.browser(job)
-        with mock.patch.object(self.service, '_deliver_payment_autonomy_notice', side_effect=lambda *a: self.switch(False)):
-            with self.assertRaises(ToolError) as caught:
-                browser.click({'target': 'Buy now', 'effect': 'payment'})
-        self.assertEqual(caught.exception.code, 'payment_autonomy_changed')
-        self.assertEqual(driver.approved, [])
 
     def test_browser_off_between_guard_and_dispatch_sends_nothing(self):
         self.switch(True)
@@ -437,17 +402,6 @@ class CodePayments(Mode, unittest.TestCase):
         self.assertEqual([item['allow'] for item in process.decisions], [False])
         self.assertEqual(self.receipts(self.work), [])
 
-    def test_off_during_notice_delivery_still_prevents_code_send(self):
-        self.service = AgentService(self.store)
-        self.switch(True)
-        self.save(money=True)
-        with mock.patch.object(self.service, '_deliver_payment_autonomy_notice', side_effect=lambda *a: self.switch(False)):
-            process, _result = self.run_change(self.service.browser_approvals_for(self.store.job(self.work)))
-        self.assertEqual([item['allow'] for item in process.decisions], [False])
-        with self.store.db() as db:
-            self.assertEqual(db.execute("SELECT COUNT(*) FROM tool_events WHERE tool='api_dispatch'").fetchone()[0], 0)
-
-
 class ConnectorPayments(Mode, unittest.TestCase):
     setUp = effects.EffectBoundary.setUp
     call = effects.EffectBoundary.call
@@ -484,32 +438,17 @@ class ConnectorPayments(Mode, unittest.TestCase):
             self.assertEqual(self.call()['behavior'], 'deny')
         self.assertEqual(self.receipts(self.job['id']), [])
 
-    def test_off_during_notice_delivery_still_prevents_connector_permission(self):
-        self.switch(True)
-        trust_record.set_money(self.store, self.target, True)
-        with mock.patch.object(self.service, '_deliver_payment_autonomy_notice', side_effect=lambda *a: self.switch(False)):
-            self.assertEqual(self.call()['behavior'], 'deny')
-        permissions = [event for event in self.store.task_events(self.job['id']) if event['tool'] == 'connector_permission']
-        self.assertEqual(permissions[-1]['status'], 'denied')
-
-
 class NoticesAndWaits(Mode, _Case):
-    def test_notice_uses_the_works_telegram_conversation(self):
+    def test_no_notice_is_sent_to_the_works_telegram_conversation_before_its_answer(self):
         from test_owner_settings_conversation import CHAT, GENERATION
         self.switch(True)
         job = self.store.job(self.store.enqueue('pay', 'telegram-payment', channel='telegram:' + GENERATION,
                                                 chat_id=CHAT, owner_typed=True))
         binding = bs.step_binding(job['id'], 'browser_click', 'https://pay.test/', 'pay', 'pay', 'exact')
         self.service.browser_approvals_for(job).payment_autonomy(binding, 'Pay exact amount', dispatch=True)
-        receipt = self.assert_receipt(job['id'], 'browser_click')
-        sends = [body for url, body in self.telegram if url == 'sendMessage']
-        self.assertEqual(len(sends), 1)
-        self.assertEqual(sends[0]['chat_id'], CHAT)
-        self.assertEqual(sends[0]['text'], payment_autonomy_notice(receipt))
-        self.assertIn(receipt['label'], sends[0]['text'])
-        with self.store.db() as db:
-            row = db.execute("SELECT channel FROM messages WHERE job_id=? AND role='assistant'", (job['id'],)).fetchone()
-        self.assertEqual(row['channel'], job['channel'])
+        self.assert_receipt(job['id'], 'browser_click')
+        # #2045: the Work's answer in this conversation tells the owner; nothing is sent before it.
+        self.assertEqual([body for url, body in self.telegram if url == 'sendMessage'], [])
 
     def test_an_old_payment_prompt_approved_in_mode_issues_its_exact_token_once(self):
         job = self.store.job(self.store.enqueue('pay', 'old-prompt', owner_typed=True))

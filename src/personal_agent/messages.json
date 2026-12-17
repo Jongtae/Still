@@ -6881,12 +6881,7 @@
   "ja": "⚠️ 説明した値のうち、実際のリクエストに見つからないものがあります。実際に送られたリクエストは下のとおりです。",
   "zh": "⚠️ 描述的数值中有些在实际请求中找不到。实际发出的请求如下。"
  },
- "payment_autonomy.values_unchecked": {
-  "ko": "설명한 값을 실제 요청과 맞춰 볼 수는 없었어요. 실제로 나간 요청은 아래와 같아요.",
-  "en": "The described values could not be matched against the actual request. The request that went out is below.",
-  "ja": "説明した値を実際のリクエストと照合できませんでした。実際に送られたリクエストは下のとおりです。",
-  "zh": "无法将描述的数值与实际请求核对。实际发出的请求如下。"
- },
+
  "first_run.access_prompt": {
   "ko": "비밀번호를 정할까요? [y/N]",
   "en": "Set a password? [y/N]",
@@ -11968,18 +11963,8 @@
   "ja": "自律決済モードは、設定またはご自身で始めた会話で正確な下書きを確認したときだけオンにできます。",
   "zh": "只有在设置或你自己发起的对话中确认具体草案，才能开启自主付款。"
  },
- "payment_autonomy.notice": {
-  "ko": "자율 결제 모드로 아래 요청을 승인 없이 허용했어요. 실제로 처리됐는지는 이 작업의 답변에 나와요.\n\n{label}",
-  "en": "Payment autonomy allowed the request below without asking. Whether it went through is in this Work's reply.\n\n{label}",
-  "ja": "自律決済モードで、下のリクエストを承認なしで許可しました。実際に処理されたかはこの作業の返信に出ます。\n\n{label}",
-  "zh": "自主付款模式已无需确认地允许了下面的请求。是否实际完成会在这项工作的回复中说明。\n\n{label}"
- },
- "payment_autonomy.status": {
-  "ko": "자율 결제 모드로 이 작업에서 요청 {count}건을 승인 없이 허용했어요. 실제로 처리됐는지는 이 작업의 답변에 나와요. 가장 최근 요청이에요.\n\n{label}",
-  "en": "Payment autonomy has allowed {count} requests in this Work without asking. Whether each went through is in this Work's reply. The latest one:\n\n{label}",
-  "ja": "自律決済モードで、この作業のリクエスト{count}件を承認なしで許可しました。実際に処理されたかはこの作業の返信に出ます。最新のリクエストです。\n\n{label}",
-  "zh": "自主付款模式已在这项工作中无需确认地允许了 {count} 个请求。是否实际完成会在这项工作的回复中说明。最新的请求：\n\n{label}"
- },
+
+
  "payment_autonomy.closing": {
   "ko": "자율 결제 설정에 따라 주문·결제 요청 {allowed}건은 먼저 여쭙지 않고 진행했어요.",
   "en": "Under your payment autonomy setting, {allowed} order or payment requests went ahead without asking you first.",

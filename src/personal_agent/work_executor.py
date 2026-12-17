@@ -352,6 +352,8 @@ class WorkExecutor:
             reason=msg('projection.i_couldn_t_complete_this_request')
             host_cause=run.host_cause
             run.outcome=outcome
+            # #2045 (Codex P2 on #2046): the fallback reply still names an order the payment mode sent.
+            closing=service._with_payment_autonomy_closing(job['id'],'',name=True)
             with service.store.db() as db:
                 db.execute('BEGIN IMMEDIATE')
                 if not self._read_checkpoint_can_settle(run, db=db):return
@@ -361,6 +363,9 @@ class WorkExecutor:
                 if changed:
                     transcript=run.reply_notice+(msg('compose.i_couldn_t_complete_this_request', reason=run.response or reason)
                                                  if outcome=='unknown' or host_cause else reason)
+                    if closing:
+                        transcript=f'{transcript}\n\n{closing}'
+                        self._keep_payment_closing(job['id'],db,closing)
                     if prep.preparation_of(job.get('request_key')):
                         transcript=service.scrub_work_text(job['id'],transcript)
                     db.execute('INSERT INTO messages(role,content,channel,created,workspace_id,job_id,delivery_projection) VALUES (?,?,?,?,?,?,?)',
@@ -371,6 +376,18 @@ class WorkExecutor:
             # An unavailable store cannot accept a terminal commit. Leave recovery's
             # running-row fence intact and keep the worker available for other work.
             LOG.warning('work terminal state not saved job=%s kind=%s',run.job['id'],type(exc).__name__)
+
+    def _keep_payment_closing(self, work_id, db, closing=None):
+        """#2045 (Codex P2 on #2046): a failed reply is rendered from the Work's cause, not its transcript row,
+        so the line naming what the payment mode sent is kept with the cause too."""
+        if closing is None:
+            try:closing=self.service.payment_autonomy_closing(work_id,name=True)
+            except Exception:  # noqa: BLE001 - a summary line never fails the Work's finish
+                LOG.warning('payment closing not kept work=%s',work_id)
+                return
+        if closing:
+            db.execute("UPDATE jobs SET owner_cause=COALESCE(NULLIF(owner_cause,''),error,'')||? WHERE id=?",
+                       ('\n\n'+closing,work_id))
 
     def _claim_queued_work(self, lanes=None):
         """The next runnable queued Work marked running, or False (nothing runnable now) / True (settled without running).
@@ -2439,6 +2456,8 @@ class WorkExecutor:
             db.execute("UPDATE jobs SET status=?,response=?,error=?,provider=?,model=?,delivery=?,owner_cause=?,owner_verified=?,owner_note=?,goal_outcome=?,effect_state=? WHERE id=?",
                        (run.outcome,run.response,cause,run.provider,run.model,'none' if silent else service.reply_delivery(job),
                         spoken,observed,note,goal,effect,job['id']))
+            # #2045 (Codex P2 on #2046): an unknown outcome is delivered from its statement alone.
+            if run.outcome=='unknown':self._keep_payment_closing(job['id'],db)
             # #308 S1: the steers the attempt whose reply this is had in hand are answered by it.
             if run.outcome in ('succeeded','partial') and run.attempt_started_at is not None:
                 service.store.answer_steers(job['id'],run.attempt_started_at,db)
@@ -2526,8 +2545,9 @@ class WorkExecutor:
                 LOG.warning('failed-attempt report could not be built job=%s',job['id'])
             if report:transcript=run.reply_notice+TERMINAL_FAILED_HEADER+'\n\n'+report
             elif run.host_cause:report=run.host_cause
-        # #782: see the success path; the line reads only this Work's own records.
-        transcript=service._with_payment_autonomy_closing(job['id'],transcript)
+        # #782: see the success path; the line reads only this Work's own records. #2045: no answer says
+        # what was sent, so the line names it.
+        transcript=service._with_payment_autonomy_closing(job['id'],transcript,name=True)
         if prep.preparation_of(job.get('request_key')):
             # #659: see the success path; nothing unscrubbed is persisted.
             run.response,transcript=service.scrub_work_text(job['id'],run.response),service.scrub_work_text(job['id'],transcript)
@@ -2550,6 +2570,7 @@ class WorkExecutor:
             # A phase can commit before its presence/card cleanup fails. As in
             # _fail_work_terminal, only the claimed state admits a failure and tail.
             if not changed:return False
+            self._keep_payment_closing(job['id'],db)
             db.execute('INSERT INTO messages(role,content,channel,created,workspace_id,job_id,delivery_projection) VALUES (?,?,?,?,?,?,?)',('assistant',transcript,job['channel'],time.time(),job.get('workspace_id'),job['id'],'blocked-turn' if isinstance(exc,BlockedTurn) else None))
             # #998: a worker attempt failed and nothing followed: one self-review, settled with the Work.
             # A blocker the owner resolves (BlockedTurn) is a setup need, not a miss.

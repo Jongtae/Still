@@ -1,4 +1,4 @@
-"""#782: a Work the payment mode allows repeatedly keeps one updating notice and closes with a summary.
+"""#782: a Work the payment mode allowed requests in closes with a summary; #2045: no notice before.
 
 Model-free: the real service, store and Telegram client over the fake Bot API transport of
 ``test_owner_settings_conversation._Case``; no model call is made.
@@ -9,84 +9,8 @@ import unittest
 
 from personal_agent import browser_session as bs
 from personal_agent.messages import msg
-from personal_agent.quickstart_service import payment_autonomy_notice
 from test_owner_settings_conversation import CHAT, GENERATION
 import test_payment_autonomy_662 as mode
-
-
-class StatusNotice(mode.Mode, mode._Case):
-    def setUp(self):
-        super().setUp()
-        self.refuse_edits = False
-        self.switch(True)
-        self.job = self.store.job(self.store.enqueue('pay', 'telegram-782', channel='telegram:' + GENERATION,
-                                                     chat_id=CHAT, owner_typed=True))
-        self.telegram.clear()
-
-    def _telegram(self, url, body=None, headers=None, timeout=60):
-        if url.endswith('/editMessageText') and self.refuse_edits:
-            self.telegram.append(('editMessageText', body))
-            return {'ok': False, 'error_code': 400, 'description': 'Bad Request: message to edit not found'}
-        return super()._telegram(url, body, headers, timeout)
-
-    def allow(self, n):
-        binding = bs.step_binding(self.job['id'], 'browser_click', 'https://pay.test/', f'pay-{n}', f'pay-{n}', 'exact')
-        return self.service.browser_approvals_for(self.job).payment_autonomy(binding, f'Pay exact amount {n}', dispatch=True)
-
-    def calls(self, method):
-        return [body for name, body in self.telegram if name == method]
-
-    def notice_rows(self):
-        with self.store.db() as db:
-            return [dict(row) for row in db.execute(
-                "SELECT id,content FROM messages WHERE job_id=? AND role='assistant' ORDER BY id", (self.job['id'],))]
-
-    def test_repeated_requests_edit_one_message_and_one_row(self):
-        first = self.allow(1)
-        self.allow(2)
-        third = self.allow(3)
-        sends, edits = self.calls('sendMessage'), self.calls('editMessageText')
-        self.assertEqual(len(sends), 1)
-        self.assertEqual(len(edits), 2)
-        self.assertEqual({edit['message_id'] for edit in edits}, {9001})
-        self.assertEqual(sends[0]['text'], payment_autonomy_notice(first))
-        latest = payment_autonomy_notice(third, count=3)
-        self.assertEqual(edits[-1]['text'], latest)
-        self.assertIn('Pay exact amount 3', latest)
-        self.assertNotIn('Pay exact amount 1', latest)
-        # One transcript row, rewritten in place; every request keeps its own receipt.
-        self.assertEqual([row['content'] for row in self.notice_rows()], [latest])
-        self.assertEqual(len(self.receipts(self.job['id'])), 3)
-
-    def test_an_edit_failure_falls_back_to_a_new_message(self):
-        self.allow(1)
-        self.refuse_edits = True
-        self.allow(2)
-        sends = self.calls('sendMessage')
-        self.assertEqual(len(sends), 2)
-        self.assertEqual(len(self.calls('editMessageText')), 1)
-        self.assertEqual(sends[1]['text'], self.notice_rows()[0]['content'])
-        # The new message is the one later requests edit.
-        self.refuse_edits = False
-        self.allow(3)
-        held = self.store.config(self.service.PAYMENT_STATUS_KEY + self.job['id'])
-        second_id = [i for i, (name, _body) in enumerate(self.telegram, 1) if name == 'sendMessage'][1] + 9000
-        self.assertEqual(held['shown']['message_id'], second_id)
-        self.assertEqual(self.calls('editMessageText')[-1]['message_id'], second_id)
-
-    def test_a_forgotten_row_is_not_rewritten(self):
-        self.allow(1)
-        row = self.notice_rows()[0]['id']
-        with self.store.db() as db:
-            db.execute("UPDATE messages SET content='' WHERE id=?", (row,))
-            db.execute('INSERT INTO forgotten_messages(message_id,receipt_id,created) VALUES (?,?,?)', (row, 'r', time.time()))
-        self.allow(2)
-        rows = self.notice_rows()
-        self.assertEqual(rows[0]['content'], '')
-        self.assertEqual(len(rows), 2)
-        # A new row is a new bubble, not an edit of the forgotten one.
-        self.assertEqual(len(self.calls('sendMessage')), 2)
-        self.assertEqual(self.calls('editMessageText'), [])
 
 
 class ClosingLine(mode.Mode, mode._Case):
@@ -136,6 +60,88 @@ class ClosingLine(mode.Mode, mode._Case):
         self.allow(1)
         self.event('browser_click', 'succeeded', {'host_action': 'browser_click', 'scope': 'browser', 'call_id': 'ok'})
         self.assertEqual(self.service.payment_autonomy_closing(self.job['id']), msg('payment_autonomy.closing', allowed=1))
+
+    def test_nothing_is_sent_before_the_answer_and_an_answerless_end_names_the_orders_2045(self):
+        # #2045 live: each order sent a notice with the raw request, then the round's answer said it again.
+        self.allow(1)
+        self.allow(2)
+        with self.store.db() as db:
+            told = db.execute("SELECT COUNT(*) FROM messages WHERE job_id=? AND role='assistant'", (self.job['id'],)).fetchone()[0]
+        self.assertEqual(told, 0, 'the answer tells the owner; nothing is told before it')
+        self.assertEqual([name for name, _body in self.telegram if name in ('sendMessage', 'editMessageText')], [])
+        named = self.service.payment_autonomy_closing(self.job['id'], name=True)
+        self.assertTrue(named.endswith('\n- Pay 1\n- Pay 2'), named)
+        self.assertNotIn('Pay 1', self.service.payment_autonomy_closing(self.job['id']))
+
+    def test_the_last_resort_failure_reply_names_a_sent_order_2045(self):
+        # Codex P2 on #2046: a finalizer failure falls back to a fresh reply; it still names the order.
+        from types import SimpleNamespace
+        self.allow(1)
+        with self.store.db() as db:
+            db.execute("UPDATE jobs SET status='running' WHERE id=?", (self.job['id'],))
+        executor = self.service.work_executor
+        run = SimpleNamespace(job=self.store.job(self.job['id']), host_cause=None, reply_notice='', response='', work_budget=None, context_approval_needed=[False], attempt_start=0,
+                              outcome=None)
+        executor._fail_work_terminal_fenced(run)
+        with self.store.db() as db:
+            replies = [row[0] for row in db.execute("SELECT content FROM messages WHERE job_id=? AND role='assistant'",
+                                                    (self.job['id'],))]
+        self.assertEqual(len(replies), 1, replies)
+        self.assertIn('\n- Pay 1', replies[0])
+        # The Telegram reply is rendered from the Work's row, not its transcript (Codex P2 on #2046).
+        job = self.store.job(self.job['id'])
+        self.assertIn('\n- Pay 1', self.service.telegram_result_text(
+            job['response'], job['owner_cause'] or job['error'], job['status']))
+
+    def test_an_ordinary_failure_reply_names_a_sent_order_2045(self):
+        from types import SimpleNamespace
+        self.allow(1)
+        with self.store.db() as db:
+            db.execute("UPDATE jobs SET status='running' WHERE id=?", (self.job['id'],))
+        run = SimpleNamespace(job=self.store.job(self.job['id']), host_cause=None, reply_notice='', response='boom',
+                              outcome=None, work_budget=None, context_approval_needed=[False], attempt_start=0,
+                              work_sources=set(), work_capabilities=[None], claimed_at=0)
+        self.service.work_executor._fail_work_fenced(run, RuntimeError('boom'))
+        job = self.store.job(self.job['id'])
+        self.assertIn(job['status'], ('failed', 'unknown'))
+        self.assertIn('\n- Pay 1', self.service.telegram_result_text(
+            job['response'], job['owner_cause'] or job['error'], job['status']))
+
+    def test_a_work_cut_off_by_a_restart_names_a_sent_order_2045(self):
+        # Codex P2 on #2046: recovery marks the Work interrupted; its one reply still names the order.
+        self.allow(1)
+        with self.store.db() as db:
+            db.execute("UPDATE jobs SET status='running' WHERE id=?", (self.job['id'],))
+        self.service.recover_interrupted_work()
+        job = self.store.job(self.job['id'])
+        self.assertEqual(job['status'], 'interrupted')
+        text = self.service.telegram_result_text(job['response'], job['error'], job['status'])
+        self.assertIn('\n- Pay 1', text)
+
+    def test_an_unknown_outcome_reply_names_a_sent_order_2045(self):
+        # Codex P2/P1 on #2046: the normal finish delivers an unknown outcome from its statement alone.
+        from personal_agent.work_execution import WorkRun
+        self.allow(1)
+        with self.store.db() as db:
+            db.execute("UPDATE jobs SET status='running' WHERE id=?", (self.job['id'],))
+        run = WorkRun(self.store.job(self.job['id']), time.time())
+        run.response = 'answer'
+        run.outcome = 'unknown'
+        run.unknown_statement = '결과를 확인하지 못했어요.'
+        self.service._finish_work(run)
+        job = self.store.job(self.job['id'])
+        self.assertEqual(job['status'], 'unknown')
+        text = self.service.telegram_result_text(job['response'], job['owner_cause'] or job['error'], job['status'])
+        self.assertTrue(text.startswith('결과를 확인하지 못했어요.') and '\n- Pay 1' in text, text)
+
+    def test_an_order_without_a_description_is_named_by_its_request_2045(self):
+        # Codex P2 on #2046: a code run's label without the AI's note starts with the money line.
+        from personal_agent.code_run import APPROVAL_FIELDS_LABEL, APPROVAL_FIELDS_OK, APPROVAL_MONEY_LINE
+        from personal_agent.payment_authority import _order_name
+        fields = f'{APPROVAL_FIELDS_LABEL}\n종목: 183300\n수량: 1\n{APPROVAL_FIELDS_OK}'
+        self.assertEqual(_order_name(f'{APPROVAL_MONEY_LINE}\n\n{fields}\n\n보낼 요청: POST host/order'), '종목: 183300 · 수량: 1')
+        self.assertEqual(_order_name(f'{APPROVAL_MONEY_LINE}\n\n보낼 요청: POST host/order\n내용: {{}}'), '보낼 요청: POST host/order')
+        self.assertEqual(_order_name(f'코미코 1주 매도\n\n{APPROVAL_MONEY_LINE}'), '코미코 1주 매도')
 
 
 if __name__ == '__main__':

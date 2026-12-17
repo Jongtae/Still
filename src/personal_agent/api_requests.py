@@ -2664,8 +2664,6 @@ class ApiRequests:
                     if isinstance(exc, ApiError) and exc.code == 'loss_unknown' and protective_request is None:
                         self._offer_unknown_loss(cap_binding, slot, method, url, body)
                     raise
-                if self._payment_ticket and protective_request is None:
-                    self.approvals.payment_autonomy_notice(self._payment_ticket[2])
             attempts += 1
             # #208 review: work mode switched on during this call (a retry, or after the token
             # exchange) refuses before anything is handed off; a reservation made for this
@@ -2747,7 +2745,6 @@ class ApiRequests:
                 _release_live_reservations(self.store, reservations)
                 if protective_receipt is not None:
                     self.approvals.flush_cap_trips()
-                    self.approvals.payment_autonomy_notice(protective_receipt)
             break
         response_refused = status in REFUSED_STATUSES or bool(write_ticket) and 400 <= status < 500
         if identity and response_refused:

@@ -383,11 +383,9 @@ def test_no_bypass_after_a_restart_or_in_a_replay(case):
     assert through(c, run, argument='buy 2') is None
     restarted = AgentService(c.store, ModelAdapter(lambda *a, **k: None), lambda *a, **k: None)
     restarted.preparations.clock = lambda: c.clock[0]
-    assert restarted._authorize_payment_autonomy(run, binding(run, argument='buy 3'), 'buy', dispatch=True,
-                                                 status_notice=False, capability=ACCOUNT) is None
+    assert restarted._authorize_payment_autonomy(run, binding(run, argument='buy 3'), 'buy', dispatch=True, capability=ACCOUNT) is None
     replay = {**run, 'request_key': REPLAY_PREFIX + run['id']}
-    assert c.service._authorize_payment_autonomy(replay, binding(replay, argument='buy 4'), 'buy', dispatch=True,
-                                                 status_notice=False, capability=ACCOUNT) is None
+    assert c.service._authorize_payment_autonomy(replay, binding(replay, argument='buy 4'), 'buy', dispatch=True, capability=ACCOUNT) is None
     assert len(cap_messages(c)) == 1
 
 
@@ -395,8 +393,8 @@ def test_a_cap_reached_between_the_ticket_and_the_dispatch_refuses_the_dispatch(
     c = case
     line, _capping = capped_account(c, totals=(1000, 950))
     run = run_of(c, command_row(c, line))
-    first = c.service._authorize_payment_autonomy(run, binding(run), 'buy', status_notice=False, capability=ACCOUNT)
-    second = c.service._authorize_payment_autonomy(run, binding(run, argument='buy 2'), 'buy', status_notice=False,
+    first = c.service._authorize_payment_autonomy(run, binding(run), 'buy', capability=ACCOUNT)
+    second = c.service._authorize_payment_autonomy(run, binding(run, argument='buy 2'), 'buy',
                                                    capability=ACCOUNT)
     assert first and second
     assert authorize(c, run, binding(run), ticket=first, capability=ACCOUNT)
@@ -412,8 +410,7 @@ def test_concurrent_dispatches_at_the_cap_are_judged_one_after_the_other(case):
     c = case
     line, _capping = capped_account(c, totals=(1000, 950))
     runs = [run_of(c, command_row(c, line, f'k{n}')) for n in range(2)] + [continuation_of(c, owner(c, 'Buy', 'b'))]
-    tickets = [c.service._authorize_payment_autonomy(run, binding(run, argument=f'buy {n}'), 'buy',
-                                                     status_notice=False, capability=ACCOUNT)
+    tickets = [c.service._authorize_payment_autonomy(run, binding(run, argument=f'buy {n}'), 'buy', capability=ACCOUNT)
                for n, run in enumerate(runs)]
     assert all(tickets)
     observe(c, line, 880)

@@ -102,7 +102,7 @@ def test_protective_execution_record_and_notice_show_the_ai_observation(case):
             (order,)).fetchone()
         notices = db.execute("SELECT content FROM messages WHERE job_id=? AND role='assistant'", (run['id'],)).fetchall()
     assert json.loads(receipt['detail'])['evidence']['protective_observation'] == OBSERVATION
-    assert any(OBSERVATION in row['content'] for row in notices)
+    assert not notices, '#2045: the receipt keeps the observation; the answer tells the owner'
 
 
 @pytest.mark.parametrize('change,code', [
