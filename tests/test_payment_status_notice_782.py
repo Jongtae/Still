@@ -73,6 +73,22 @@ class ClosingLine(mode.Mode, mode._Case):
         self.assertTrue(named.endswith('\n- Pay 1\n- Pay 2'), named)
         self.assertNotIn('Pay 1', self.service.payment_autonomy_closing(self.job['id']))
 
+    def test_the_last_resort_failure_reply_names_a_sent_order_2045(self):
+        # Codex P2 on #2046: a finalizer failure falls back to a fresh reply; it still names the order.
+        from types import SimpleNamespace
+        self.allow(1)
+        with self.store.db() as db:
+            db.execute("UPDATE jobs SET status='running' WHERE id=?", (self.job['id'],))
+        executor = self.service.work_executor
+        run = SimpleNamespace(job=self.store.job(self.job['id']), host_cause=None, reply_notice='', response='', work_budget=None, context_approval_needed=[False], attempt_start=0,
+                              outcome=None)
+        executor._fail_work_terminal_fenced(run)
+        with self.store.db() as db:
+            replies = [row[0] for row in db.execute("SELECT content FROM messages WHERE job_id=? AND role='assistant'",
+                                                    (self.job['id'],))]
+        self.assertEqual(len(replies), 1, replies)
+        self.assertIn('\n- Pay 1', replies[0])
+
     def test_an_order_without_a_description_is_named_by_its_request_2045(self):
         # Codex P2 on #2046: a code run's label without the AI's note starts with the money line.
         from personal_agent.code_run import APPROVAL_FIELDS_LABEL, APPROVAL_FIELDS_OK, APPROVAL_MONEY_LINE

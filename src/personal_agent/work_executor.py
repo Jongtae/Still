@@ -352,6 +352,8 @@ class WorkExecutor:
             reason=msg('projection.i_couldn_t_complete_this_request')
             host_cause=run.host_cause
             run.outcome=outcome
+            # #2045 (Codex P2 on #2046): the fallback reply still names an order the payment mode sent.
+            closing=service._with_payment_autonomy_closing(job['id'],'',name=True)
             with service.store.db() as db:
                 db.execute('BEGIN IMMEDIATE')
                 if not self._read_checkpoint_can_settle(run, db=db):return
@@ -361,6 +363,7 @@ class WorkExecutor:
                 if changed:
                     transcript=run.reply_notice+(msg('compose.i_couldn_t_complete_this_request', reason=run.response or reason)
                                                  if outcome=='unknown' or host_cause else reason)
+                    if closing:transcript=f'{transcript}\n\n{closing}'
                     if prep.preparation_of(job.get('request_key')):
                         transcript=service.scrub_work_text(job['id'],transcript)
                     db.execute('INSERT INTO messages(role,content,channel,created,workspace_id,job_id,delivery_projection) VALUES (?,?,?,?,?,?,?)',
