@@ -1186,13 +1186,18 @@ class ConditionChecks:
             regular = False
             if row['slot_seconds'] and not pause:
                 status.setdefault('slot_at', prep.check_slot_after(row, now))
-                regular = (kind == 'quiet' and not pending and not result.get('dispatched')
+                # A failing check is the AI's own helper: the row's regular run still comes at its slot.
+                regular = (kind in ('quiet', 'failure') and not pending and not result.get('dispatched')
                            and now >= status['slot_at'])
-            if not pause and (kind == 'hit' or failed or result.get('dispatched') or regular):
+            # A row with regular runs does not wake between them for its failing check; its next regular run
+            # is told why the check failed.
+            failure_wake = failed and not row['slot_seconds']
+            if not pause and (kind == 'hit' or failure_wake or result.get('dispatched') or regular):
                 slot = pending['slot'] if pending else row['check_next_at']
                 handoff = {key: value for key, value in result.items() if key != 'outside'}
                 if regular:
-                    handoff['output'] = msg('checks.regular_run', minutes=max(1, row['slot_seconds'] // 60))
+                    note = msg('checks.regular_run', minutes=max(1, row['slot_seconds'] // 60))
+                    handoff['output'] = f"{note}\n{handoff['output']}" if kind == 'failure' and handoff.get('output') else note
                 # #1967, #1975: the run is told when the check has not been quiet since it last woke the AI, whatever
                 # the output says (a time in it makes every output new). It still wakes: a condition that stays met
                 # can still need the AI.
@@ -1203,7 +1208,8 @@ class ConditionChecks:
                         repeats = handoff['repeats'] = status.get('repeats', 0) + 1
                 wake = {'handoff': handoff,
                         'outside': result['outside'], 'slot': slot, 'title': title,
-                        'budget_destinations': budget_destinations, 'return_state': prep.STATE_PAUSED if failed else None}
+                        'budget_destinations': budget_destinations,
+                        'return_state': prep.STATE_PAUSED if failure_wake else None}
                 # A regular run is one the row had before its check, so it does not spend the check's wakes.
                 if (regular or status['wakes'] < DAILY_WAKES) and preparations.start(
                         row, channel=pairing.channel if pairing else 'web', chat_id=pairing.owner if pairing else None,
@@ -1216,7 +1222,7 @@ class ConditionChecks:
                         status.update(woke_with=woke_with, repeats=repeats)
                     if row['slot_seconds']:
                         status['slot_at'] = prep.check_slot_after(row, now)
-                    if failed:
+                    if failure_wake:
                         self._pause_for_failures(row, status, now)
                 elif regular:
                     # A full queue tries again on the next check run; a refused budget waits for the next slot.
@@ -1240,6 +1246,9 @@ class ConditionChecks:
                         accepted = False
                 else:
                     accepted = False
+            elif failed and not pause:
+                # #2042: a row with regular runs pauses only its check, until its next regular slot.
+                pause = 'failures'
             if pause:
                 status['paused'] = pause
                 if pause == 'failures':
@@ -1262,6 +1271,9 @@ class ConditionChecks:
         status['paused'] = 'failures'
         status['pause_streak'] = status.get('pause_streak', 0) + 1
         status['resume_at'] = now + failure_cooldown(status['pause_streak'], row['every_seconds'])
+        if row['slot_seconds']:
+            # #2042: the pause stops only the check; it runs again at the row's next regular slot, which is a run.
+            status['resume_at'] = min(status['resume_at'], prep.check_slot_after(row, now))
 
     def _notice(self, db, row, title, pause, now, destination, *, resume_at=None, home_zone=None):
         notice = f"check:{row['id']}:{row['check_next_at']}"

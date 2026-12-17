@@ -188,6 +188,9 @@ class CarriedForwardWithoutInjection(_PaceCase):
         with self.installed('d1'):
             text = self.service.preparations_service.line_run_input(job, row)
         self.assertIn(SKILL + ': loaded with skill_load in that run; the same version is still installed', text)
+        # #2042: the run does not have that text, so it is told to load what it acts with, never that it need not.
+        self.assertIn('load it again before you decide, act or record with it', text)
+        self.assertNotIn('need not', text)
         self.assertIn('settings_read: connections', text)
         self.assertNotIn('METHOD-BODY-TEXT', text, 'only ids and versions are carried, never a method text')
         self.assertNotIn('method changed since', text)

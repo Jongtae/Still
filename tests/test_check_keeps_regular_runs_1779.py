@@ -154,3 +154,46 @@ def test_a_scheduled_runs_own_report_is_not_called_unfinished_1988(case):
     assert c.service.effect_pending_notice(work) == msg('effects.pending_retained')
     asked = c.store.job(c.store.enqueue('change it', 'owner-asked', owner_typed=True))
     assert c.service.effect_pending_notice(asked, reported=True) == msg('effects.pending_retained')
+
+
+def test_a_failing_check_pauses_only_itself_and_the_regular_run_still_comes_2042(case):
+    # #2042 live: three failures woke the row and paused it 15 minutes, and three 5-minute rounds did not run.
+    c = case
+    row, first = checked_row(c)
+    fail = {'exit': 1, 'stderr': 'Traceback: boom'}
+    for _ in range(checks.FAILURE_LIMIT):
+        c.clock[0] = current(c, row)['check_next_at']
+        tick(c, fail)
+        assert current(c, row)['state'] != prep.STATE_RUNNING, 'no wake between the regular runs'
+    paused = status(c, row)
+    assert current(c, row)['state'] == prep.STATE_PAUSED and paused['wakes'] == 0
+    assert paused['resume_at'] == row['due_at'] + 300, 'the check is back at the next regular slot'
+    # At the slot the check runs again; it fails, and the row's regular run starts and is told why.
+    c.clock[0] = paused['resume_at']
+    tick(c, fail)
+    regular = wake_job(c, row)
+    assert regular['id'] != first['id']
+    trace = handoff(c, regular)
+    assert trace['kind'] == 'failure'
+    assert trace['output'].startswith(msg('checks.regular_run', minutes=5)) and 'boom' in trace['output']
+    assert status(c, row)['regular_runs'] == 1 and status(c, row)['wakes'] == 0
+    finish(c, row)
+    assert current(c, row)['state'] == prep.STATE_SCHEDULED
+
+
+def test_a_failing_check_of_a_watch_still_wakes_and_pauses(case):
+    # A watch has no regular runs: its failures wake the AI and pause the check as before.
+    c = case
+    row, work = running(c, window_row(c, until=3600))
+    proof_in(c, work, CHECK)
+    with c.store.db() as db:
+        db.execute('UPDATE preparations SET slot_seconds=NULL WHERE id=?', (row['id'],))
+    assert edit(c, row, work, CHECK)['applied']
+    with c.store.db() as db:
+        db.execute('UPDATE preparations SET slot_seconds=NULL WHERE id=?', (row['id'],))
+    finish(c, row)
+    for _ in range(checks.FAILURE_LIMIT):
+        c.clock[0] = current(c, row)['check_next_at']
+        tick(c, {'exit': 1, 'stderr': 'boom'})
+    assert status(c, row)['wakes'] == 1 and status(c, row)['paused'] == 'failures'
+    assert status(c, row)['resume_at'] - c.clock[0] >= checks.FAILURE_COOLDOWN
