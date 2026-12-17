@@ -2526,8 +2526,9 @@ class WorkExecutor:
                 LOG.warning('failed-attempt report could not be built job=%s',job['id'])
             if report:transcript=run.reply_notice+TERMINAL_FAILED_HEADER+'\n\n'+report
             elif run.host_cause:report=run.host_cause
-        # #782: see the success path; the line reads only this Work's own records.
-        transcript=service._with_payment_autonomy_closing(job['id'],transcript)
+        # #782: see the success path; the line reads only this Work's own records. #2045: no answer says
+        # what was sent, so the line names it.
+        transcript=service._with_payment_autonomy_closing(job['id'],transcript,name=True)
         if prep.preparation_of(job.get('request_key')):
             # #659: see the success path; nothing unscrubbed is persisted.
             run.response,transcript=service.scrub_work_text(job['id'],run.response),service.scrub_work_text(job['id'],transcript)

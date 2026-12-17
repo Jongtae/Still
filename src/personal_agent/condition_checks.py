@@ -427,7 +427,7 @@ class CheckApprovals:
                 # the plan is the AI's own text and never vouches for an amount.
                 capability = action['connection']
             result = self.service._authorize_payment_autonomy(self.job, binding, description, ticket=ticket,
-                                                              dispatch=dispatch, db=connection, status_notice=False,
+                                                              dispatch=dispatch, db=connection,
                                                               capability=capability, amount=amount)
             if result is None and ticket is None and binding is not None:
                 # #1832: a delegation bound to a line refused (its stop, a reached or unmeasurable loss cap): the
@@ -464,10 +464,6 @@ class CheckApprovals:
     def flush_cap_trips(self):
         # #1832: a cap reached inside the reservation's transaction is latched once it ended.
         return self.service.payment_authority.flush_cap_trips()
-
-    def payment_autonomy_notice(self, ticket):
-        # Authorizing a request precedes dispatch. Checks use the preparation's status channel.
-        pass
 
     def api_effect_claimed(self, receipt, request):
         self.claimed[receipt] = request

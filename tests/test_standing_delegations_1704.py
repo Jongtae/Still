@@ -105,7 +105,7 @@ def test_narrowing_applies_to_the_next_action_and_to_a_ticket_issued_before_it(c
     root = delegate(c, capabilities=['broker-a', 'broker-b'], amount_limit=100)
     switch(c, True)
     run = run_of(c, still_row(c))
-    ticket = c.service._authorize_payment_autonomy(run, binding(run), 'sell', status_notice=False,
+    ticket = c.service._authorize_payment_autonomy(run, binding(run), 'sell',
                                                    capability='broker-b', amount=90)
     assert ticket
     c.service.set_standing_delegation({'narrow': root, 'capabilities': ['broker-a'], 'amount_limit': 50})
@@ -144,7 +144,7 @@ def test_revoking_applies_to_the_next_action(case):
     root = delegate(c)
     switch(c, True)
     run = run_of(c, still_row(c))
-    ticket = c.service._authorize_payment_autonomy(run, binding(run), 'sell', status_notice=False)
+    ticket = c.service._authorize_payment_autonomy(run, binding(run), 'sell')
     assert ticket['root'] == root
     c.service.set_standing_delegation({'revoke': root})
     assert listed(c) == {}

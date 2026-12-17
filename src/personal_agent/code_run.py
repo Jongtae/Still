@@ -2101,7 +2101,6 @@ class CodeRunner:
                                       check_request=check_request, binding=binding)
             if getattr(api, '_payment_ticket', None):
                 binding, label, ticket, scope = api._payment_ticket
-                self.approvals.payment_autonomy_notice(ticket)
                 try:
                     self.approvals.payment_autonomy(binding, label, ticket=ticket, **scope)
                 except ValueError as exc:
