@@ -177,6 +177,11 @@ def test_a_failing_check_pauses_only_itself_and_the_regular_run_still_comes_2042
     assert trace['kind'] == 'failure'
     assert trace['output'].startswith(msg('checks.regular_run', minutes=5)) and 'boom' in trace['output']
     assert status(c, row)['regular_runs'] == 1 and status(c, row)['wakes'] == 0
+    # The run is told the regular runs go on and when the next one is, so it schedules none itself.
+    fact = c.service.preparations_service.preparation_run_fact(regular)
+    assert msg('checks.scheduled_regular', minutes=5,
+               due=prep.local_text(row['due_at'] + 600, row['timezone'])) in fact
+    assert msg('checks.scheduled') not in fact
     finish(c, row)
     assert current(c, row)['state'] == prep.STATE_SCHEDULED
 

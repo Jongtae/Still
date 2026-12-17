@@ -119,6 +119,12 @@
   "ja": "条件チェックに出力があると、この準備が実行されます。",
   "zh": "条件检查产生输出时运行此准备任务。"
  },
+ "checks.scheduled_regular": {
+  "ko": "정기 회차는 {minutes}분마다 계속돼요. 다음 정기 회차: {due}. 회차 사이의 조건 검사는 출력이 있을 때 더 일찍 실행을 시작할 수 있어요. 다음 회차를 따로 예약하지 마세요.",
+  "en": "Regular runs continue every {minutes} minutes. Next regular run: {due}. The condition check between runs can start a run earlier when it has output. Do not schedule the next run separately.",
+  "ja": "定期の実行は{minutes}分ごとに続きます。次の定期実行: {due}。実行の合間の条件チェックは、出力があればより早く実行を始めることがあります。次の実行を別に予約しないでください。",
+  "zh": "定期运行每{minutes}分钟继续。下一次定期运行：{due}。运行之间的条件检查有输出时可以提前开始一次运行。不要另行预约下一次运行。"
+ },
  "checks.dispatch_withheld": {
   "ko": "요청 내용은 보여 주지 않았어요. 실행이 상태 파일에 남긴 값을 확인할 수 없어 그 값을 가릴 수 없었어요.",
   "en": "The request's content was withheld: the values the run left in its state file could not be checked, so they could not be redacted.",

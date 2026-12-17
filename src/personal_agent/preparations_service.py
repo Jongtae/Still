@@ -1487,7 +1487,11 @@ class PreparationsService:
             schedule=(msg('preparations.run_next',due=local(following)) if following is not None
                       else msg('preparations.run_last'))
             if row.get('check_spec'):
-                schedule=msg('checks.scheduled')
+                # #2042: a check added to a row with regular runs works between them (#1779); the run is told both,
+                # or it schedules the next run itself.
+                schedule=(msg('checks.scheduled_regular',minutes=max(1,row['slot_seconds']//60),
+                              due=local(prep.check_slot_after(row,service.preparations.clock())))
+                          if row.get('slot_seconds') else msg('checks.scheduled'))
             if until_at is not None:
                 schedule+=msg('preparations.run_end',end=local(until_at))
             terms=prep.stored_window_terms(row)
