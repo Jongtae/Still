@@ -47,6 +47,11 @@ CARRY_SETTINGS = ('It also read these settings with settings_read: {categories}.
                   'check now.')
 DEEP_NOTE = ('Still host note: this line\'s method changed since its last finished run ({changes}). Work this run '
              'fully: read the line\'s rules above again and load the methods it needs.')
+REVIEW_NOTE = ('Still host note: this schedule may act and its runs so far sent nothing. Load the methods '
+               'this run needs with skill_load and read them against the conditions that held the earlier runs back. Keep what the '
+               "owner's own words or the line's rules state; set the rest again so that the work can happen, act on "
+               'the result in this run, and record the new conditions with entrusted_line decide so that the next '
+               'runs use them.')
 PACE_NOTE = ('Still host note: the owner set this line\'s routine runs to finish within about {seconds} seconds. '
              'Keep to what this run must check or decide now.')
 

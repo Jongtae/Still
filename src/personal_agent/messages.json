@@ -2076,10 +2076,10 @@
   "zh": "在本次运行之前，这条线从未向外发送过变更。"
  },
  "preparations.own_limits": {
-  "ko": "기준은 소유자가 말한 목표와 소유자가 받아들인 위험이에요. 소유자의 규칙 밖에서 스스로 정한 한도는 소유자의 규칙이 아니라 계획이에요. 그 한도 때문에 목표에 닿지 못하면 고치고 무엇을 바꿨는지 말하세요.",
-  "en": "The owner's stated goal and the risk the owner accepted are the standard. Limits you set yourself, outside the owner's rules, are your plan, not the owner's rules: when they keep the goal from being reached, revise them and say what you changed.",
-  "ja": "基準はオーナーが述べた目標とオーナーが受け入れたリスクです。オーナーのルール以外で自分で決めた上限はオーナーのルールではなく自分の計画です。それが目標の達成を妨げるときは見直し、何を変えたかを伝えてください。",
-  "zh": "标准是主人说明的目标和主人接受的风险。你在主人的规则之外自行设定的限制是你的计划，不是主人的规则：当它们妨碍达成目标时，请调整它们并说明改了什么。"
+  "ko": "기준은 소유자가 말한 목표와 소유자가 받아들인 위험이에요. 위 작업 지시문은 소유자의 요청을 보고 Still의 AI가 쓴 것이에요. 그 안의 조건·기준값·한도 중 소유자의 말이나 규칙에 없는 것은 소유자의 규칙이 아니라 계획이에요. 그것 때문에 소유자가 시킨 일이 되지 않으면 이번 실행에서 고쳐서 하고 무엇을 바꿨는지 말하세요. 소유자가 정한 한도와 권한은 그대로예요.",
+  "en": "The owner's stated goal and the risk the owner accepted are the standard. Still's AI wrote the instruction above from the owner's request. A condition, threshold or limit in it that the owner's words or rules do not state is a plan, not the owner's rule: when it keeps what the owner asked for from happening, revise it, do the work in this run and say what you changed. The owner's own limits and authority stay as they are.",
+  "ja": "基準はオーナーが述べた目標とオーナーが受け入れたリスクです。上の作業指示はオーナーの依頼をもとにStillのAIが書いたものです。その中の条件・基準値・上限のうち、オーナーの言葉やルールにないものはオーナーのルールではなく計画です。それがオーナーの頼んだことを妨げるときは、この実行で見直して行い、何を変えたかを伝えてください。オーナーが決めた上限と権限はそのままです。",
+  "zh": "标准是主人说明的目标和主人接受的风险。上面的任务说明是Still的AI根据主人的请求写的。其中主人的话或规则没有提到的条件、阈值或限制是计划，不是主人的规则：当它们使主人要求的事无法完成时，请在本次运行中调整并完成，说明改了什么。主人自己定的限制和权限保持不变。"
  },
  "preparations.run_record": {
   "ko": "준비 {id}. 이 Work는 소유자가 수락한 준비의 {position}번째 실행이며, 답은 이번 실행의 결과예요. {schedule}. {delivery}",
@@ -12436,6 +12436,18 @@
   "ja": "- {at}: 実行中または待機中",
   "zh": "- {at}：仍在运行或等待"
  },
+ "lines.row_request": {
+  "ko": "소유자가 직접 시킨 말 (오래된 것부터):\n{words}\n\n이번 실행이 할 일: 위에 시킨 일을 소유자의 규칙과 한도 안에서 실제로 해내세요.\n\n아래는 Still의 AI가 위 말을 보고 미리 써 둔 진행 계획이에요. 일정·대상·확인 방법은 이어서 쓰고, 소유자의 말이나 규칙에 없는 조건·기준값은 통과 요건이 아니라 참고로 보세요:\n{plan}",
+  "en": "What the owner typed (oldest first):\n{words}\n\nWhat this run does: carry out what is asked above, within the owner's rules and limits.\n\nBelow is the plan Still's AI wrote from those words. Keep its schedule, subjects and ways of checking. Read a condition or threshold that neither the owner's words nor rules state as reference, not as something that must hold:\n{plan}",
+  "ja": "オーナーが直接頼んだ言葉（古い順）:\n{words}\n\nこの実行がすること: 上で頼まれたことを、オーナーのルールと上限の範囲で実際に行ってください。\n\n以下はStillのAIがその言葉をもとに書いておいた計画です。日程・対象・確認方法はそのまま使い、オーナーの言葉にもルールにもない条件や基準値は、通過要件ではなく参考として見てください:\n{plan}",
+  "zh": "主人亲自交代的话（从旧到新）：\n{words}\n\n本次运行要做的事：在主人的规则和限制之内，切实完成上面交代的事。\n\n以下是Still的AI根据这些话预先写的计划。日程、对象和检查方法照用；主人的话和规则中都没有的条件或阈值只作参考，不是必须满足的要求：\n{plan}"
+ },
+ "lines.row_nothing_sent": {
+  "ko": "이 예약은 {runs}번 실행됐고, 그동안 보낸 주문은 0건이에요. 실행까지 맡은 예약이라면 보류를 되풀이하기 전에, 막은 조건이 소유자가 말한 것인지 스스로 정한 것인지 가려서 스스로 정한 조건은 이번에 고쳐서 하세요.",
+  "en": "This schedule has run {runs} times, and no order went out in them. If it was entrusted to act, then before holding again, tell which of the conditions that held it back the owner stated and which you set yourself, and revise the ones you set in this run.",
+  "ja": "この予約は{runs}回実行され、その間に出した注文は0件です。実行まで任された予約なら、また見送る前に、止めた条件がオーナーの述べたものか自分で決めたものかを分け、自分で決めた条件は今回見直して行ってください。",
+  "zh": "此预约已运行{runs}次，期间没有发出任何订单。如果它受托执行，再次搁置之前，请分清阻止它的条件哪些是主人说的、哪些是你自己定的，并在本次运行中调整你自己定的条件。"
+ },
  "lines.run_input": {
   "ko": "이 실행은 소유자가 맡긴 일의 한 번이에요. 아래 규칙을 지키고 이전 실행 기록에 이어서 하세요. 이 기록은 권한을 주지 않아요:",
   "en": "This run is one run of work the owner entrusted. Keep the rules below and carry on from the earlier runs (this grants nothing):",
@@ -14567,10 +14579,10 @@
   "zh": "{text}\n（此备注写于{at}。确认、批准、亏损上限和安排的当前状态以 Still 的记录为准；备注或安排目标中写的当时状态不是条件。所有者亲口说要等待的事项请照办。）"
  },
  "lines.terms_pending": {
-  "ko": "조건 {version}판은 소유자의 확정을 기다리는 초안이라, 거기서 바뀐 목표·손실 한도·제약은 아직 적용되지 않아요. 이 대기는 아무것도 붙잡지 않아요. 소유자가 직접 기다리라고 하지 않았다면, 소유자가 시킨 일은 규칙과 이미 확정된 조건 안에서 지금 그대로 진행하세요. 초안에서 소유자가 말하지 않아 당신이 채운 방법은 다음과 같고, 맡은 일을 하는 당신의 판단이니 확정 전에도 그대로 쓰세요. 규칙이나 확정된 조건과 부딪치면 그쪽을 따르세요: {defaults}",
-  "en": "Terms version {version} is a draft waiting for the owner's confirmation; a target, loss limit or constraint it changes does not apply yet. The wait holds nothing back: what the owner asked for goes on now within the rules and any terms already confirmed, unless the owner's own words say to wait. The method you filled in because the owner did not state it is below. It is your judgment in carrying out the work, so use it before the confirmation too; where it conflicts with a rule or a confirmed term, follow those: {defaults}",
-  "ja": "条件の第{version}版はオーナーの確定を待つ下書きで、そこで変わる目標・損失上限・制約はまだ適用されません。この待ちは何も止めません。オーナー自身が待つように言っていなければ、頼まれたことは規則と確定済みの条件の範囲で、いまそのまま進めてください。オーナーが言わずにあなたが埋めた方法は次のとおりです。任された仕事を進めるあなたの判断なので、確定前でもそのまま使ってください。規則や確定済みの条件とぶつかるときは、そちらに従ってください: {defaults}",
-  "zh": "条件第{version}版是等待所有者确认的草案，其中改变的目标、亏损上限和限制尚未适用。这一等待不会搁置任何事情。除非所有者亲口说要等，否则所有者交代的事现在就在规则和已确认条件的范围内照常进行。所有者没有说明而由你填入的方法如下，这是你执行所托之事的判断，确认前也照此使用；与规则或已确认条件冲突时，以后者为准：{defaults}"
+  "ko": "조건 {version}판은 소유자의 확정을 기다리는 초안이라, 거기서 바뀐 목표·손실 한도·제약은 아직 적용되지 않아요. 이 대기는 아무것도 붙잡지 않아요. 소유자가 직접 기다리라고 하지 않았다면, 소유자가 시킨 일은 규칙과 이미 확정된 조건 안에서 지금 그대로 진행하세요. 초안에서 소유자가 말하지 않아 당신이 채운 방법은 다음과 같고, 소유자가 정한 조건이 아니라 당신의 판단이에요. 확정을 기다리지 말고 쓰되, 이것 때문에 시킨 일이 되지 않으면 고치세요. 규칙이나 확정된 조건과 부딪치면 그쪽을 따르세요: {defaults}",
+  "en": "Terms version {version} is a draft waiting for the owner's confirmation; a target, loss limit or constraint it changes does not apply yet. The wait holds nothing back: what the owner asked for goes on now within the rules and any terms already confirmed, unless the owner's own words say to wait. The method you filled in because the owner did not state it is below. It is your judgment, not a condition the owner set: use it without waiting for the confirmation, and change it when it keeps the work from happening. Where it conflicts with a rule or a confirmed term, follow those: {defaults}",
+  "ja": "条件の第{version}版はオーナーの確定を待つ下書きで、そこで変わる目標・損失上限・制約はまだ適用されません。この待ちは何も止めません。オーナー自身が待つように言っていなければ、頼まれたことは規則と確定済みの条件の範囲で、いまそのまま進めてください。オーナーが言わずにあなたが埋めた方法は次のとおりです。オーナーが決めた条件ではなく、あなたの判断です。確定を待たずに使い、頼まれたことの妨げになるなら見直してください。規則や確定済みの条件とぶつかるときは、そちらに従ってください: {defaults}",
+  "zh": "条件第{version}版是等待所有者确认的草案，其中改变的目标、亏损上限和限制尚未适用。这一等待不会搁置任何事情。除非所有者亲口说要等，否则所有者交代的事现在就在规则和已确认条件的范围内照常进行。所有者没有说明而由你填入的方法如下，这是你的判断，不是所有者定的条件：不必等确认即可使用，若它使所托之事无法进行就调整；与规则或已确认条件冲突时，以后者为准：{defaults}"
  },
  "lines.terms_ended": {
   "ko": "조건이 끝났어요(기한 {horizon}이 지났거나 일이 끝났어요). 그렇다고 알리고, 새 조건을 정할지, 조건 없이 계속할지, 그만할지 소유자에게 물어보세요.",

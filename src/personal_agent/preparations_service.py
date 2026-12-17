@@ -16,6 +16,7 @@ from datetime import datetime, timedelta, timezone
 from . import entrusted_lines as el
 from . import condition_checks as checks
 from .line_decisions import LineDecisions
+from .line_ledger import LineLedger
 from . import preparations as prep
 from . import premise_changes
 from . import line_pace
@@ -28,7 +29,7 @@ from .conversation_handoff import JUDGMENT_NO, JUDGMENT_YES
 from .conversation_projection import earlier_turn_line
 from .messages import LANGUAGES, msg
 from .telegram_locale import owner_language
-from .quickstart_store import owner_words_work
+from .quickstart_store import forgotten_turn, owner_words_work
 from .prompt_files import prompt
 from .providers import ProviderError
 from .procedures import digest as source_digest
@@ -122,6 +123,10 @@ DAY_PLAN_KEY = 'day_plan'
 #: #780: the recent conversation a plan run is shown, as an owner-present Work is.
 PLAN_HISTORY_MESSAGES = 16
 BUNDLE_SETTLE_SECONDS = 1800
+#: Finished runs of one row with no change sent before the next run is told so.
+ROW_NOTHING_SENT_RUNS = 3
+#: The owner's own messages a commanded row's run reads, the newest kept, each cut to this length.
+ROW_OWNER_WORDS, ROW_OWNER_WORDS_CHARS = 5, 900
 BUNDLE_CHARS = el.BUNDLE_CHARS
 
 
@@ -1778,7 +1783,8 @@ class PreparationsService:
         # Both worker routes and the planner apply turn_context's existing earlier-turn bounds.
         # #671: the run is told it is one run of a schedule Still keeps and delivers.
         fact=service.preparation_run_fact(job)
-        content=job['message']+('\n\n'+fact if fact else '')
+        content=self.run_request(job,row)
+        if fact:content+='\n\n'+fact
         if previous:
             # #692: the worker's envelope shows earlier turns without their time; say which report it is.
             row_zone=(row or {}).get('timezone')
@@ -3209,6 +3215,69 @@ class PreparationsService:
         from .line_workspace import read_part as workspace_part
         return {**result,**workspace_part(service.store,line_id)}
 
+    def run_request(self, job, row=None):
+        """The request a run, its plan and its judgment read: for a commanded row, the owner's own words first.
+
+        #2036: the stored instruction follows as the plan the AI wrote for those words. Any other row's run, and one
+        whose words cannot be read, has the instruction alone.
+        """
+        message=job['message']
+        try:
+            row=row or self.service.preparations.get(prep.preparation_of(job.get('request_key')))
+            words=self.row_owner_words(row)
+        except Exception as exc:  # noqa: BLE001 - a run without the words works from its instruction as before
+            LOG.warning('row owner words unavailable job=%s kind=%s',job.get('id'),type(exc).__name__)
+            words=''
+        return msg('lines.row_request',words=words,plan=message) if words else message
+
+    def row_owner_words(self, row):
+        """What the owner typed to set this commanded row's work up, oldest first; '' when nothing is readable.
+
+        #2036: the row's instruction is the AI's reading of these words, and a run saw at most the last of them.
+        They are the Work the row was made in, the line's other commands of the day it was made, and the sources
+        of today's day rules: text the owner typed only, never a forgotten one.
+        """
+        service=self.service
+        if not row or not row.get('root_id') or not row.get('line_id') or row.get('origin')==prep.ORIGIN_LINE_ACCOUNT:return ''
+        day=service.preparations.budget_day
+        works={row.get('created_from')}|{rule.get('from') for rule in service.lines.day_rules(
+            row['line_id'],day(service.preparations.clock()))}
+        with service.store.db() as db:
+            works|={root['source_work'] for root in db.execute(
+                "SELECT source_work,created_at FROM owner_roots WHERE line_id=? AND kind='command' AND via='owner-typed' "
+                "AND created_at BETWEEN ? AND ?",(row['line_id'],row['created_at']-86400,row['created_at']))
+                if day(root['created_at'])==day(row['created_at'])}
+            works=sorted(work for work in works if work)
+            typed=[dict(item) for item in db.execute(
+                'SELECT * FROM jobs WHERE id IN ('+','.join('?'*len(works))+f") AND NOT {forgotten_turn('user')} "
+                'ORDER BY created,rowid',works)] if works else []
+        words=[' '.join(str(item['message'] or '').split()) for item in typed if owner_words_work(item)][-ROW_OWNER_WORDS:]
+        if not words:return ''
+        return '\n'.join('- '+service._redact_known_secrets(text)[:ROW_OWNER_WORDS_CHARS] for text in words)
+
+    def row_nothing_sent(self, row, job):
+        """How many finished runs of a row that may order have gone by with no order authorised; 0 when not told.
+
+        #2036, live 2026-12-17: 23 rounds of an owner-commanded schedule each held back on conditions its own AI
+        had written into the instruction, and each round saw only the one before it. Only a commanded row of a
+        line that works with money, while the payment gate would let it order. Requests that order nothing (a
+        sign-in, a read) are in the effect ledger too, so the gate's own record decides.
+        """
+        if not row.get('root_id') or not row.get('line_id'):return 0
+        ledger=LineLedger(self.service.store,self.service.preparations.clock)
+        with self.service.store.db() as db:
+            kept=bool(ledger.sources(row['line_id'],db))
+        if not (kept or self.line_touches_money(row['line_id'])):return 0
+        with self.service.store.db() as db:
+            key=self.service.payment_authority.run_authority(row,db=db)['key']
+            if key not in ('payment_autonomy.run_allowed','payment_autonomy.run_delegated'):return 0
+            count,ordered=db.execute(
+                'SELECT COUNT(*),SUM(EXISTS(SELECT 1 FROM tool_events t WHERE t.job_id=j.id AND t.tool=? '
+                "AND t.status='authorized')) FROM jobs j "
+                'WHERE j.request_key LIKE ? AND j.id<>? AND j.response IS NOT NULL',
+                ('payment_autonomy',prep.REQUEST_KEY_PREFIX+row['id']+':%',job['id'])).fetchone()
+        return 0 if ordered or count<ROW_NOTHING_SENT_RUNS else count
+
     def line_touches_money(self, line_id):
         """Whether a run of this line declared or reached a payment, or called a connection the owner marked money-capable.
 
@@ -4532,6 +4601,8 @@ class PreparationsService:
             # #1252: a run that continues the line reconciles an open change before acting again.
             effects=self.line_effects_text(self.line_effects(row['line_id']))
             if effects:lead+='\n'+effects
+            idle=self.row_nothing_sent(row,job)
+            if idle:lead+='\n'+msg('lines.row_nothing_sent',runs=idle)
         clock=service.preparations.clock
         recall=LineDecisions(service.store,clock).recall_text(row['line_id'],as_of=clock())
         # #1838: the line's terms as judgment and reporting criteria; an account run is also their review.
@@ -4625,8 +4696,9 @@ class PreparationsService:
         if carry['previous'] is None:return ''
         if carry['changes']:
             return line_pace.DEEP_NOTE.format(changes=', '.join(carry['changes']))
-        text=line_pace.carry_text(prep.local_text(carry['previous']['created'],row.get('timezone')),
-                                  carry['loads'],carry['settings'])
+        # #2036: while the row keeps sending nothing, the run reads its methods again instead of being told it need not.
+        text=line_pace.REVIEW_NOTE if self.row_nothing_sent(row,job) else line_pace.carry_text(
+            prep.local_text(carry['previous']['created'],row.get('timezone')),carry['loads'],carry['settings'])
         pace=line_pace.pace_of(self.service.store,row.get('line_id'))
         if pace and pace.get('seconds'):
             text=(text+'\n' if text else '')+line_pace.PACE_NOTE.format(seconds=pace['seconds'])
