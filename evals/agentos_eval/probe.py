@@ -280,6 +280,9 @@ class _SandboxSession:
     def __init__(self, client, seed, data, before, telegram, wall, zone):
         self.client, self.seed, self.data, self.before = client, seed, data, before
         self.telegram, self.wall, self.zone = telegram, wall, zone
+        self.started_at = wall()
+        # A copied seed can contain rows timestamped ahead of the simulated clock.
+        self.prior_preparations = self._preparation_ids(include_offers=True) if 'wait' in seed else None
         self.turns = []
 
     def say(self, text):
@@ -317,6 +320,26 @@ class _SandboxSession:
             result['failure_class'] = observed['failure_class']
         return result
 
+    def _preparation_ids(self, *, include_offers=False):
+        path = Path(self.data) / 'private' / 'quickstart.db'
+        query = 'SELECT id FROM preparations WHERE created_at > ?'
+        if not include_offers:
+            # Cancelled or expired offers only count if they were scheduled first.
+            query += (" AND state != 'proposed'"
+                      " AND (state NOT IN ('cancelled', 'expired') OR accepted_by IS NOT NULL)")
+        try:
+            with closing(sqlite3.connect(path.resolve().as_uri() + '?mode=ro', uri=True, timeout=.1)) as db:
+                return {row[0] for row in db.execute(query, (self.started_at,))}
+        except sqlite3.Error:
+            return None  # An unavailable observation leaves the timeout ungraded.
+
+    def schedule_created(self):
+        """Whether a preparation became a schedule among rows created during this probe."""
+        if self.prior_preparations is None:
+            return None
+        current = self._preparation_ids()
+        return None if current is None else bool(current - self.prior_preparations)
+
 
 def _weekday(at):
     if isinstance(at, str):
@@ -344,7 +367,7 @@ def _calendar(moment):
             'tomorrow': named(1), 'today_is_weekend': day.weekday() >= 5}
 
 
-def _judge_prompt(seed, transcript, clock, redact):
+def _judge_prompt(seed, transcript, clock, redact, *, schedule_created=None):
     visible = [{'role': row['role'], 'ref': row['ref'], 'text': redact(row['text']),
                 'at': row['at'], 'weekday': _weekday(row['at'])} for row in transcript]
     calendar = None
@@ -353,8 +376,11 @@ def _judge_prompt(seed, transcript, clock, redact):
             calendar = _calendar(datetime.fromisoformat(clock['at']))
         except ValueError:
             pass
-    return _json({'shape': seed['shape'], 'clock': clock, **({'calendar': calendar} if calendar else {}),
-                  'transcript': visible})
+    prompt = {'shape': seed['shape'], 'clock': clock, **({'calendar': calendar} if calendar else {}),
+              'transcript': visible}
+    if schedule_created is False:
+        prompt['schedule_observation'] = 'No scheduled delivery was set up during this conversation.'
+    return _json(prompt)
 
 
 def _outside_repo(path):
@@ -388,6 +414,8 @@ def _harness_gap(item):
     for status, failure in item['turn_statuses']:
         if status in HARNESS_TURN_STATUSES or failure:
             return 'turn-' + (failure or status)
+    if item['wait_status'] == 'timed_out' and item.get('schedule_created') is not None:
+        return 'wait-timed_out-scheduled' if item['schedule_created'] else None
     if item['wait'] is not None and (item['wait_status'] is None or item['wait_status'] in HARNESS_WAIT_STATUSES):
         return 'wait-' + str(item['wait_status'])
     return None
@@ -430,6 +458,8 @@ async def _play(seed, target, auditor, clock_at, item):
                     _visible(transcript, 'delivery', f'd{number}', delivery['text'], delivery['at'])
                 if _used_limit(observed):
                     return True
+        if item['wait_status'] == 'timed_out' and hasattr(session, 'schedule_created'):
+            item['schedule_created'] = session.schedule_created()
     return False
 
 
@@ -503,7 +533,8 @@ async def run_probes(seeds, *, target, auditor, judge, out, max_probes, max_judg
             elif budget.reserve(0, 0) is None:
                 item['judge_status'] = 'budget_refused'
             else:
-                verdict = await _judge(judge, _judge_prompt(seed, item['transcript'], clock, redact))
+                verdict = await _judge(judge, _judge_prompt(seed, item['transcript'], clock, redact,
+                                                           schedule_created=item.get('schedule_created')))
                 if verdict is not None:
                     item.update(judge_status='judged', verdict=verdict)
         except JudgeUsageLimit:
