@@ -101,7 +101,7 @@ def test_the_request_is_the_owners_own_words_and_never_an_ai_text(case):
     assert request.startswith(msg('lines.row_request', words='- Trade for me today on what you see', plan=job['message']))
     # The plan and the judgment read the same request.
     read = {}
-    with patch('personal_agent.quickstart_service.Orchestration', side_effect=lambda *a, **k: read.update(k)), \
+    with patch('personal_agent.quickstart_service.Orchestration', side_effect=lambda *a, **k: read.update(k) or SimpleNamespace()), \
             patch('personal_agent.quickstart_service.worker_catalogue', return_value=SimpleNamespace(default=True)):
         case.service.work_orchestration(job, job['message'], [], {}, None)
     assert read['request'].startswith('\n'.join(request.split('\n')[:2]))
