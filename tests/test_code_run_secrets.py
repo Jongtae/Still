@@ -449,6 +449,44 @@ class Storage(unittest.TestCase):
         self.save()  # the owner entered the values again
         self.assertEqual(run(sign_in(), reply='{}')[0], [{'keep': True}], 'a token never outlives the set it was issued to')
 
+    def test_sign_ins_made_at_once_reach_the_service_one_at_a_time(self):
+        # #2038: each thread of a run signs in as it starts; a service with one token a minute refused the others.
+        self.save()
+        token = json.dumps({'access_token': 'issued-token-' + 'x' * 40, 'expires_in': 86400})
+        request = {'method': 'POST', 'protocol': 'https:', 'host': HOST, 'port': 9443, 'path': '/oauth2/token', 'query': '',
+                   'bodyText': json.dumps({'grant_type': 'client_credentials', 'appkey': '{{EXAMPLE_BROKER_APP_KEY}}'}),
+                   'headers': [], 'headersComplete': True}
+
+        def run(*replies):
+            """Three sign-ins before any answer; the service answers each that goes out with the next of ``replies``."""
+            left, sent = list(replies), []
+
+            class Service(FakeProcess):
+                def _lines(inner):
+                    for index in (1, 2, 3):
+                        yield json.dumps({'type': 'request', 'id': index, **request}) + '\n'
+                    while len(inner.decisions) < 3 or len(sent) < len(replies):
+                        kept = [item['id'] for item in list(inner.decisions) if item['token'].get('keep') and item['id'] not in sent]
+                        if not kept:
+                            time.sleep(0.001)
+                            continue
+                        time.sleep(0.05)
+                        sent.append(kept[0])
+                        status, body = left.pop(0)
+                        yield json.dumps({'type': 'token', 'id': kept[0], 'status': status, 'body': body}) + '\n'
+                    yield json.dumps({'type': 'result', 'exit': 0, 'timedOut': False, 'stdout': '', 'stderr': ''}) + '\n'
+            process = Service()
+            with mock.patch.object(issued_tokens, 'ISSUED', issued_tokens.IssuedTokens()):
+                self.runner(process).run({'code': 'print(1)', 'secrets': 'example-broker'})
+            return sent, {item['id']: 'answer' in item['token'] for item in process.decisions}
+
+        self.assertEqual(run((200, token)), ([1], {1: False, 2: True, 3: True}))
+        self.assertEqual(run((503, ''), (200, token)), ([1, 2], {1: False, 2: False, 3: True}),
+                         'when the first brought no token the next one goes out')
+        with mock.patch.object(code_run, 'SIGN_IN_WAIT_SECONDS', 0):
+            sent, answered = run((503, ''), (503, ''), (503, ''))
+        self.assertEqual((sorted(sent), set(answered.values())), ([1, 2, 3], {False}), 'a wait always ends')
+
     def test_only_a_standard_unexpired_token_is_held(self):
         now = [1000.0]
         cache = issued_tokens.IssuedTokens(clock=lambda: now[0])
