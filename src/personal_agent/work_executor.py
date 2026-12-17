@@ -363,7 +363,9 @@ class WorkExecutor:
                 if changed:
                     transcript=run.reply_notice+(msg('compose.i_couldn_t_complete_this_request', reason=run.response or reason)
                                                  if outcome=='unknown' or host_cause else reason)
-                    if closing:transcript=f'{transcript}\n\n{closing}'
+                    if closing:
+                        transcript=f'{transcript}\n\n{closing}'
+                        self._keep_payment_closing(job['id'],db,closing)
                     if prep.preparation_of(job.get('request_key')):
                         transcript=service.scrub_work_text(job['id'],transcript)
                     db.execute('INSERT INTO messages(role,content,channel,created,workspace_id,job_id,delivery_projection) VALUES (?,?,?,?,?,?,?)',
@@ -374,6 +376,18 @@ class WorkExecutor:
             # An unavailable store cannot accept a terminal commit. Leave recovery's
             # running-row fence intact and keep the worker available for other work.
             LOG.warning('work terminal state not saved job=%s kind=%s',run.job['id'],type(exc).__name__)
+
+    def _keep_payment_closing(self, work_id, db, closing=None):
+        """#2045 (Codex P2 on #2046): a failed reply is rendered from the Work's cause, not its transcript row,
+        so the line naming what the payment mode sent is kept with the cause too."""
+        if closing is None:
+            try:closing=self.service.payment_autonomy_closing(work_id,name=True)
+            except Exception:  # noqa: BLE001 - a summary line never fails the Work's finish
+                LOG.warning('payment closing not kept work=%s',work_id)
+                return
+        if closing:
+            db.execute("UPDATE jobs SET owner_cause=COALESCE(NULLIF(owner_cause,''),error,'')||? WHERE id=?",
+                       ('\n\n'+closing,work_id))
 
     def _claim_queued_work(self, lanes=None):
         """The next runnable queued Work marked running, or False (nothing runnable now) / True (settled without running).
@@ -2554,6 +2568,7 @@ class WorkExecutor:
             # A phase can commit before its presence/card cleanup fails. As in
             # _fail_work_terminal, only the claimed state admits a failure and tail.
             if not changed:return False
+            self._keep_payment_closing(job['id'],db)
             db.execute('INSERT INTO messages(role,content,channel,created,workspace_id,job_id,delivery_projection) VALUES (?,?,?,?,?,?,?)',('assistant',transcript,job['channel'],time.time(),job.get('workspace_id'),job['id'],'blocked-turn' if isinstance(exc,BlockedTurn) else None))
             # #998: a worker attempt failed and nothing followed: one self-review, settled with the Work.
             # A blocker the owner resolves (BlockedTurn) is a setup need, not a miss.

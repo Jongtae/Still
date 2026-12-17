@@ -88,6 +88,24 @@ class ClosingLine(mode.Mode, mode._Case):
                                                     (self.job['id'],))]
         self.assertEqual(len(replies), 1, replies)
         self.assertIn('\n- Pay 1', replies[0])
+        # The Telegram reply is rendered from the Work's row, not its transcript (Codex P2 on #2046).
+        job = self.store.job(self.job['id'])
+        self.assertIn('\n- Pay 1', self.service.telegram_result_text(
+            job['response'], job['owner_cause'] or job['error'], job['status']))
+
+    def test_an_ordinary_failure_reply_names_a_sent_order_2045(self):
+        from types import SimpleNamespace
+        self.allow(1)
+        with self.store.db() as db:
+            db.execute("UPDATE jobs SET status='running' WHERE id=?", (self.job['id'],))
+        run = SimpleNamespace(job=self.store.job(self.job['id']), host_cause=None, reply_notice='', response='boom',
+                              outcome=None, work_budget=None, context_approval_needed=[False], attempt_start=0,
+                              work_sources=set(), work_capabilities=[None], claimed_at=0)
+        self.service.work_executor._fail_work_fenced(run, RuntimeError('boom'))
+        job = self.store.job(self.job['id'])
+        self.assertIn(job['status'], ('failed', 'unknown'))
+        self.assertIn('\n- Pay 1', self.service.telegram_result_text(
+            job['response'], job['owner_cause'] or job['error'], job['status']))
 
     def test_a_work_cut_off_by_a_restart_names_a_sent_order_2045(self):
         # Codex P2 on #2046: recovery marks the Work interrupted; its one reply still names the order.
