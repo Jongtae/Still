@@ -31,6 +31,21 @@ def cap_notice_id(notification):
     return fingerprint if fingerprint.startswith('cap:') else str(notification.get('job_id') or '')
 
 
+
+def _order_name(label):
+    """#2045: what identifies one sent order in its receipt label: the AI's description, else the values
+    Still checked, else where the request went (Codex P2 on #2046: never the bare money line)."""
+    from .code_run import APPROVAL_FIELDS_LABEL, APPROVAL_FIELDS_OK, APPROVAL_MONEY_LINE
+    for part in str(label or '').split('\n\n'):
+        lines=[line.strip() for line in part.strip().splitlines() if line.strip()]
+        if not lines or lines[0]==APPROVAL_MONEY_LINE:continue
+        if lines[0]==APPROVAL_FIELDS_LABEL:
+            values=[line for line in lines[1:] if line!=APPROVAL_FIELDS_OK and not line.startswith(('✅','⚠️'))]
+            if values:return ' · '.join(values)[:160]
+            continue
+        return lines[0][:160]
+    return ''
+
 class PaymentAuthority:
     """Payment autonomy, standing delegations and payment roots over one owning service's existing state."""
 
@@ -1005,7 +1020,7 @@ class PaymentAuthority:
         if unknown:line+=' '+msg('payment_autonomy.closing_unknown',unknown=unknown)
         if not (observed or failed or unknown):line+=' '+msg('payment_autonomy.closing_unseen')
         if receipts.get('not_run'):line+=' '+msg('payment_autonomy.closing_stopped',stopped=receipts['not_run'])
-        named=[text.strip().splitlines()[0][:160] for text in named if text and text.strip()]
+        named=[name for name in map(_order_name,named) if name]
         return line+''.join(f'\n- {text}' for text in named)
 
     def _with_payment_autonomy_closing(self, job_id, text, *, name=False):

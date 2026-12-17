@@ -73,6 +73,15 @@ class ClosingLine(mode.Mode, mode._Case):
         self.assertTrue(named.endswith('\n- Pay 1\n- Pay 2'), named)
         self.assertNotIn('Pay 1', self.service.payment_autonomy_closing(self.job['id']))
 
+    def test_an_order_without_a_description_is_named_by_its_request_2045(self):
+        # Codex P2 on #2046: a code run's label without the AI's note starts with the money line.
+        from personal_agent.code_run import APPROVAL_FIELDS_LABEL, APPROVAL_FIELDS_OK, APPROVAL_MONEY_LINE
+        from personal_agent.payment_authority import _order_name
+        fields = f'{APPROVAL_FIELDS_LABEL}\n종목: 183300\n수량: 1\n{APPROVAL_FIELDS_OK}'
+        self.assertEqual(_order_name(f'{APPROVAL_MONEY_LINE}\n\n{fields}\n\n보낼 요청: POST host/order'), '종목: 183300 · 수량: 1')
+        self.assertEqual(_order_name(f'{APPROVAL_MONEY_LINE}\n\n보낼 요청: POST host/order\n내용: {{}}'), '보낼 요청: POST host/order')
+        self.assertEqual(_order_name(f'코미코 1주 매도\n\n{APPROVAL_MONEY_LINE}'), '코미코 1주 매도')
+
 
 if __name__ == '__main__':
     unittest.main()
