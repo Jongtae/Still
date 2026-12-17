@@ -37,18 +37,16 @@ def record(c, job_id, tool, detail):
                    (job_id, tool, 'authorized' if tool == 'payment_autonomy' else 'observed', json.dumps(detail), time.time()))
 
 
-def test_the_next_run_is_told_and_reviews_its_conditions(case):
+def test_the_next_run_is_told_and_reads_its_methods_again(case):
     helper, row, job, ids = held_runs(case)
     assert helper.row_nothing_sent(row, job) == len(ids)
     text = str(helper.line_run_input(job, row))
     assert msg('lines.row_nothing_sent', runs=len(ids)) in text and line_pace.REVIEW_NOTE in text
-
-
-def test_between_reviews_the_run_is_told_and_stays_routine(case):
-    helper, row, job, ids = held_runs(case, ROW_NOTHING_SENT_RUNS + 1)
-    text = str(helper.line_run_input(job, row))
-    assert msg('lines.row_nothing_sent', runs=len(ids)) in text and line_pace.REVIEW_NOTE not in text
+    # The owner's pace for a routine run still applies: nothing in the method changed.
     assert helper.line_carry(job, row)['changes'] == []
+    record(case, ids[0], 'payment_autonomy', {'scope': 'payment'})
+    text = str(helper.line_run_input(job, row))
+    assert msg('lines.row_nothing_sent', runs=len(ids)) not in text and line_pace.REVIEW_NOTE not in text
 
 
 def test_a_request_that_orders_nothing_does_not_hide_it(case):
@@ -84,14 +82,15 @@ def test_a_row_that_moves_no_money_or_has_no_owner_command_says_nothing(case, mo
     assert helper.row_nothing_sent({**row, 'root_id': root}, job) == 0
 
 
-def test_the_run_reads_the_owners_own_words_and_not_an_ai_or_forgotten_one(case):
+def test_the_request_is_the_owners_own_words_and_never_an_ai_text(case):
     helper, row, job, _ids = held_runs(case)
     typed = case.store.enqueue('Trade for me today on what you see', 'tg:a:1')
     other = case.store.enqueue('Text no owner typed', 'tg:a:2')
     with case.store.db() as db:
         db.execute('UPDATE jobs SET owner_typed=1, channel=? WHERE id=?', ('telegram:1', typed))
         db.execute('UPDATE jobs SET owner_typed=0 WHERE id=?', (other,))
-    row = {**row, 'created_from': typed}
-    assert 'Trade for me today on what you see' in str(helper.line_run_input(job, row))
-    assert 'Text no owner typed' not in helper.row_owner_words({**row, 'created_from': other})
-    assert helper.row_owner_words({**row, 'root_id': None}) == ''
+        db.execute('UPDATE preparations SET created_from=? WHERE id=?', (typed, row['id']))
+    request = helper.preparation_history(job)[-1]['content']
+    assert request.startswith(msg('lines.row_request', words='- Trade for me today on what you see', plan=job['message']))
+    assert helper.row_owner_words({**row, 'created_from': other}) == ''
+    assert helper.row_owner_words({**row, 'created_from': typed, 'root_id': None}) == ''

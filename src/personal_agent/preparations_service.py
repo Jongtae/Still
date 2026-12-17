@@ -125,8 +125,6 @@ PLAN_HISTORY_MESSAGES = 16
 BUNDLE_SETTLE_SECONDS = 1800
 #: Finished runs of one row with no change sent before the next run is told so.
 ROW_NOTHING_SENT_RUNS = 3
-#: Such a row reviews its conditions in one run of this many (the first when it is first told).
-ROW_REVIEW_EVERY = 3
 #: The owner's own messages a commanded row's run reads, the newest kept, each cut to this length.
 ROW_OWNER_WORDS, ROW_OWNER_WORDS_CHARS = 5, 900
 BUNDLE_CHARS = el.BUNDLE_CHARS
@@ -1785,7 +1783,14 @@ class PreparationsService:
         # Both worker routes and the planner apply turn_context's existing earlier-turn bounds.
         # #671: the run is told it is one run of a schedule Still keeps and delivers.
         fact=service.preparation_run_fact(job)
-        content=job['message']+('\n\n'+fact if fact else '')
+        content=job['message']
+        try:words=self.row_owner_words(row)
+        except Exception as exc:  # noqa: BLE001 - a run without the words works from its instruction as before
+            LOG.warning('row owner words unavailable job=%s kind=%s',job.get('id'),type(exc).__name__)
+            words=''
+        # #2036: the request of a commanded row is what the owner typed; the instruction is the AI's plan for it.
+        if words:content=msg('lines.row_request',words=words,plan=content)
+        if fact:content+='\n\n'+fact
         if previous:
             # #692: the worker's envelope shows earlier turns without their time; say which report it is.
             row_zone=(row or {}).get('timezone')
@@ -3224,7 +3229,7 @@ class PreparationsService:
         of today's day rules: text the owner typed only, never a forgotten one.
         """
         service=self.service
-        if not row.get('root_id'):return ''
+        if not row or not row.get('root_id') or not row.get('line_id') or row.get('origin')==prep.ORIGIN_LINE_ACCOUNT:return ''
         day=service.preparations.budget_day
         works={row.get('created_from')}|{rule.get('from') for rule in service.lines.day_rules(
             row['line_id'],day(service.preparations.clock()))}
@@ -3239,8 +3244,7 @@ class PreparationsService:
                 'ORDER BY created,rowid',works)] if works else []
         words=[' '.join(str(item['message'] or '').split()) for item in typed if owner_words_work(item)][-ROW_OWNER_WORDS:]
         if not words:return ''
-        return msg('lines.row_owner_words',words='\n'.join('- '+service._redact_known_secrets(text)[:ROW_OWNER_WORDS_CHARS]
-                                                           for text in words))
+        return '\n'.join('- '+service._redact_known_secrets(text)[:ROW_OWNER_WORDS_CHARS] for text in words)
 
     def row_nothing_sent(self, row, job):
         """How many finished runs of a row that may order have gone by with no order authorised; 0 when not told.
@@ -4587,8 +4591,6 @@ class PreparationsService:
             # #1252: a run that continues the line reconciles an open change before acting again.
             effects=self.line_effects_text(self.line_effects(row['line_id']))
             if effects:lead+='\n'+effects
-            words=self.row_owner_words(row)
-            if words:lead+='\n'+words
             idle=self.row_nothing_sent(row,job)
             if idle:lead+='\n'+msg('lines.row_nothing_sent',runs=idle)
         clock=service.preparations.clock
@@ -4672,9 +4674,6 @@ class PreparationsService:
         loads=[(skill,'gone' if skill not in current else 'same' if current[skill]==digest else 'newer')
                for skill,digest in sorted(loaded.items())]
         if any(state=='newer' for _skill,state in loads):changes.append(line_pace.CHANGE_METHOD_VERSION)
-        # #2036: a row that keeps sending nothing reviews its own conditions now and then, instead of checking them again.
-        idle=0 if changes else self.row_nothing_sent(row,job)
-        if idle and (idle-ROW_NOTHING_SENT_RUNS)%ROW_REVIEW_EVERY==0:changes.append(line_pace.CHANGE_NOTHING_SENT)
         return {'previous':previous,'loads':loads,'settings':sorted(categories),'changes':changes}
 
     def line_carry_note(self, job, row, brief=None):
@@ -4685,11 +4684,11 @@ class PreparationsService:
             LOG.warning('line carry unavailable job=%s kind=%s',job.get('id'),type(exc).__name__)
             return ''
         if carry['previous'] is None:return ''
-        if carry['changes']==[line_pace.CHANGE_NOTHING_SENT]:return line_pace.REVIEW_NOTE
         if carry['changes']:
             return line_pace.DEEP_NOTE.format(changes=', '.join(carry['changes']))
-        text=line_pace.carry_text(prep.local_text(carry['previous']['created'],row.get('timezone')),
-                                  carry['loads'],carry['settings'])
+        # #2036: while the row keeps sending nothing, the run reads its methods again instead of being told it need not.
+        text=line_pace.REVIEW_NOTE if self.row_nothing_sent(row,job) else line_pace.carry_text(
+            prep.local_text(carry['previous']['created'],row.get('timezone')),carry['loads'],carry['settings'])
         pace=line_pace.pace_of(self.service.store,row.get('line_id'))
         if pace and pace.get('seconds'):
             text=(text+'\n' if text else '')+line_pace.PACE_NOTE.format(seconds=pace['seconds'])
