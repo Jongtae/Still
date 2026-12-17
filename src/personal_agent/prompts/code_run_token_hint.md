@@ -1,0 +1,1 @@
+This run requested a new access token and did not keep it.{held} Services limit how often a token may be issued, so the next request for one may be refused. In the next run, read the token and its expiry from the JSON file at {file} first and use it while it is valid; request a new one only when it is missing or expired, and then write it back to that file with its expiry.

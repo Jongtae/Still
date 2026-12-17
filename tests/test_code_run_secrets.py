@@ -363,6 +363,37 @@ class Storage(unittest.TestCase):
         api_requests.remove_slot(self.store, 'example-broker')
         self.assertEqual(self.store.secret_items('api_credential_state:'), {})
 
+    def test_the_ai_is_told_what_the_state_holds_and_when_a_requested_token_was_not_kept(self):
+        # #2030 live: code outside the saved library signed in again although the state held a valid token;
+        # it did not keep the new one either, and the service refused the next request for another.
+        self.save()
+        token = 'access-token-' + 'x' * 40
+        sign_in = {'method': 'POST', 'host': HOST, 'path': '/oauth2/token'}
+        bodies = (json.dumps({'grant_type': 'client_credentials'}), 'grant_type=client_credentials&appkey=a')
+
+        def run(state=None, body=bodies[0], **result):
+            class Signer(FakeProcess):
+                def _lines(inner):
+                    if state is not None:
+                        Path(inner.config['env']['EXAMPLE_BROKER_STATE_FILE']).write_text(json.dumps(state), encoding='utf-8')
+                    yield from FakeProcess._lines(inner)
+            return self.runner(Signer(requests=[{**sign_in, 'bodyText': body}],
+                                      result={'stdout': '', 'stderr': '', **result})).run(
+                {'code': 'print(1)', 'secrets': 'example-broker'})
+
+        self.assertNotIn('now holds', api_requests.context_line(self.store))
+        self.assertNotIn('It already held', run()['token_hint'])
+        kept = {'access_token': token, 'expires_at': 1, 'a value used as a key ' + token: 1}
+        self.assertNotIn('token_hint', run(kept), 'a token that was kept needs no hint')
+        line = api_requests.context_line(self.store)
+        self.assertIn('EXAMPLE_BROKER_STATE_FILE now holds: access_token, expires_at;', line)
+        self.assertNotIn(token, line)
+        for body in bodies:
+            hint = run(body=body, exit=1)['token_hint']  # a refused sign-in is told too
+            self.assertIn('It already held: access_token, expires_at.', hint)
+            self.assertIn('EXAMPLE_BROKER_STATE_FILE', hint)
+        self.assertNotIn('token_hint', run(body=json.dumps({'date': '20261217'})), 'another reviewed read is no sign-in')
+
     def test_a_run_state_linked_to_a_host_file_is_never_read(self):
         # #1126 review: the unsandboxed host reads the state file the code left, so it must not follow a link.
         self.save()

@@ -725,6 +725,11 @@ def context_line(store, connections=None):
         text = f"{name} ({', '.join(slot['hosts'])})"
         # #1380: a code-run secret set: environment names and owner-reviewed reads, for code_run only.
         env = ', '.join(f"{env_name(name, item['name'])} [{item['use']}]" for item in slot['fields'])
+        # The AI was told it may keep a token in the state, never that one was there: its own code signed in
+        # again and the service refused the second token within a minute.
+        from .api_credentials import ApiCredentials
+        held = ApiCredentials(store).state_names(name, slot)
+        env += f"; {env_name(name, 'STATE_FILE')} now holds: {', '.join(held)}" if held else ''
         reads = f"; reviewed reads: {', '.join(slot['reads'])}" if slot['reads'] else ''
         # #1566: an add-only redraft keeps the stored values only with the same money flag.
         if slot.get('ledger_reads'):
