@@ -3029,8 +3029,8 @@ class AgentService:
         or never reported one), when the stream did not end with the CLI's own
         end-of-turn record (``CLI_TURN_END_RECORDS``: empty, malformed or cut
         off output), when the summary is partial (#808: a dropped line, a
-        capped list) or the list reached ``CLI_TOOL_CALLS_KEPT``: absent
-        evidence is not evidence of no action.  ``()`` for an execute that
+        capped list, ``tool_calls_partial``): absent evidence is not evidence
+        of no action.  ``()`` for an execute that
         never launched the CLI (``launched: False``).
         """
         from collections import Counter
@@ -3039,8 +3039,10 @@ class AgentService:
         # #808: an execute that never launched the CLI ran nothing.
         if isinstance(meta,dict) and meta.get('launched') is False:return ()
         calls=meta.get('tool_calls') if isinstance(meta,dict) else None
-        # #808: a summary that dropped a line or reached its cap may have lost a call.
-        if not isinstance(calls,list) or meta.get('tool_calls_partial') or len(calls)>=CLI_TOOL_CALLS_KEPT:return None
+        # #808: a summary that dropped a line or cut its list says so (``tool_calls_partial``: ``cli_metadata`` sets it
+        # when it keeps fewer than it read).  #2049: the length of a list is no sign of a cut; the app-server path
+        # passes every call of the turn, bridge calls included, so a long complete list is still complete.
+        if not isinstance(calls,list) or meta.get('tool_calls_partial'):return None
         tail=meta.get('stream_tail')
         if not isinstance(tail,list) or not tail or tail[-1] not in CLI_TURN_END_RECORDS:return None
         host,denied=[],Counter()
