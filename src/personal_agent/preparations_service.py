@@ -3263,7 +3263,8 @@ class PreparationsService:
             key=self.service.payment_authority.run_authority(row,db=db)['key']
             if key not in ('payment_autonomy.run_allowed','payment_autonomy.run_delegated'):return 0
             count,ordered=db.execute(
-                'SELECT COUNT(*),SUM(EXISTS(SELECT 1 FROM tool_events t WHERE t.job_id=j.id AND t.tool=?)) FROM jobs j '
+                'SELECT COUNT(*),SUM(EXISTS(SELECT 1 FROM tool_events t WHERE t.job_id=j.id AND t.tool=? '
+                "AND t.status='authorized')) FROM jobs j "
                 'WHERE j.request_key LIKE ? AND j.id<>? AND j.response IS NOT NULL',
                 ('payment_autonomy',prep.REQUEST_KEY_PREFIX+row['id']+':%',job['id'])).fetchone()
         return 0 if ordered or count<ROW_NOTHING_SENT_RUNS else count

@@ -62,6 +62,10 @@ def test_one_authorised_order_ends_it(case):
     helper, row, job, ids = held_runs(case)
     record(case, ids[0], 'payment_autonomy', {'scope': 'payment'})
     assert helper.row_nothing_sent(row, job) == 0
+    # One released before it was sent keeps its receipt as ``not_run`` and ordered nothing.
+    with case.store.db() as db:
+        db.execute("UPDATE tool_events SET status='not_run' WHERE tool='payment_autonomy'")
+    assert helper.row_nothing_sent(row, job) == len(ids)
 
 
 def test_too_few_runs_say_nothing(case):
