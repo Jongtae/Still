@@ -2456,6 +2456,8 @@ class WorkExecutor:
             db.execute("UPDATE jobs SET status=?,response=?,error=?,provider=?,model=?,delivery=?,owner_cause=?,owner_verified=?,owner_note=?,goal_outcome=?,effect_state=? WHERE id=?",
                        (run.outcome,run.response,cause,run.provider,run.model,'none' if silent else service.reply_delivery(job),
                         spoken,observed,note,goal,effect,job['id']))
+            # #2045 (Codex P2 on #2046): an unknown outcome is delivered from its statement alone.
+            if run.outcome=='unknown':self._keep_payment_closing(job['id'],db)
             # #308 S1: the steers the attempt whose reply this is had in hand are answered by it.
             if run.outcome in ('succeeded','partial') and run.attempt_started_at is not None:
                 service.store.answer_steers(job['id'],run.attempt_started_at,db)
