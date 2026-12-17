@@ -3534,11 +3534,23 @@ class CliHostActions(unittest.TestCase):
         from personal_agent.quickstart_service import CLI_TOOL_CALLS_KEPT
         host = AgentService.cli_host_actions
         full = [{'type': 'mcp_tool_call', 'name': 'web_search', 'status': 'completed'}] * CLI_TOOL_CALLS_KEPT
-        for meta in (None, {}, {'tool_calls': None}, {'tool_calls': 'x'}, reported([None]), reported(full),
+        cut = {**reported(full), 'tool_calls_partial': True}  # a summary that kept fewer calls than it read
+        for meta in (None, {}, {'tool_calls': None}, {'tool_calls': 'x'}, reported([None]), cut,
                      # No end-of-turn record: a report from before #793, or a stream that stopped mid-turn.
                      {'tool_calls': []}, reported([], end='item.completed'), {'tool_calls': [], 'stream_tail': 'x'}):
             with self.subTest(meta=meta):
                 self.assertIsNone(host(meta))
+
+    def test_a_long_complete_list_of_bridge_calls_is_accounted(self):
+        """#2049: the app-server path passes every call of a turn; 30 or more bridge reads are no host action."""
+        from personal_agent.quickstart_service import CLI_TOOL_CALLS_KEPT
+        reads = [{'type': 'mcp_tool_call', 'server': 'agentos', 'name': 'public_page_read', 'status': 'completed'}]
+        searches = [{'type': 'web_search', 'name': 'web_search', 'status': 'completed'}]
+        for count in (CLI_TOOL_CALLS_KEPT, CLI_TOOL_CALLS_KEPT + 10):
+            with self.subTest(count=count):
+                self.assertEqual(AgentService.cli_host_actions(reported(reads * (count - 6) + searches * 6)), ())
+        shell = [{'type': 'acp_tool_call', 'name': 'curl', 'status': 'completed'}]
+        self.assertEqual(AgentService.cli_host_actions(reported(reads * CLI_TOOL_CALLS_KEPT + shell)), ('curl',))
 
     def test_an_empty_malformed_or_cut_off_stream_is_unobservable(self):
         """#803 review P1: ``cli_metadata`` reports ``tool_calls: []`` for any stdout; that alone is no evidence."""
