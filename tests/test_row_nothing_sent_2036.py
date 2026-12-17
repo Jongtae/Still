@@ -5,6 +5,9 @@ with the fact is not shown here.
 """
 import json
 import time
+from types import SimpleNamespace
+
+from unittest.mock import patch
 
 import pytest
 
@@ -96,5 +99,11 @@ def test_the_request_is_the_owners_own_words_and_never_an_ai_text(case):
         db.execute('UPDATE preparations SET created_from=? WHERE id=?', (typed, row['id']))
     request = helper.preparation_history(job)[-1]['content']
     assert request.startswith(msg('lines.row_request', words='- Trade for me today on what you see', plan=job['message']))
+    # The plan and the judgment read the same request.
+    read = {}
+    with patch('personal_agent.quickstart_service.Orchestration', side_effect=lambda *a, **k: read.update(k)), \
+            patch('personal_agent.quickstart_service.worker_catalogue', return_value=SimpleNamespace(default=True)):
+        case.service.work_orchestration(job, job['message'], [], {}, None)
+    assert read['request'].startswith('\n'.join(request.split('\n')[:2]))
     assert helper.row_owner_words({**row, 'created_from': other}) == ''
     assert helper.row_owner_words({**row, 'created_from': typed, 'root_id': None}) == ''

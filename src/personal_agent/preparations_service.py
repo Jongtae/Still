@@ -1783,13 +1783,7 @@ class PreparationsService:
         # Both worker routes and the planner apply turn_context's existing earlier-turn bounds.
         # #671: the run is told it is one run of a schedule Still keeps and delivers.
         fact=service.preparation_run_fact(job)
-        content=job['message']
-        try:words=self.row_owner_words(row)
-        except Exception as exc:  # noqa: BLE001 - a run without the words works from its instruction as before
-            LOG.warning('row owner words unavailable job=%s kind=%s',job.get('id'),type(exc).__name__)
-            words=''
-        # #2036: the request of a commanded row is what the owner typed; the instruction is the AI's plan for it.
-        if words:content=msg('lines.row_request',words=words,plan=content)
+        content=self.run_request(job,row)
         if fact:content+='\n\n'+fact
         if previous:
             # #692: the worker's envelope shows earlier turns without their time; say which report it is.
@@ -3220,6 +3214,21 @@ class PreparationsService:
         # #1833: the workspace's size (numbers only).
         from .line_workspace import read_part as workspace_part
         return {**result,**workspace_part(service.store,line_id)}
+
+    def run_request(self, job, row=None):
+        """The request a run, its plan and its judgment read: for a commanded row, the owner's own words first.
+
+        #2036: the stored instruction follows as the plan the AI wrote for those words. Any other row's run, and one
+        whose words cannot be read, has the instruction alone.
+        """
+        message=job['message']
+        try:
+            row=row or self.service.preparations.get(prep.preparation_of(job.get('request_key')))
+            words=self.row_owner_words(row)
+        except Exception as exc:  # noqa: BLE001 - a run without the words works from its instruction as before
+            LOG.warning('row owner words unavailable job=%s kind=%s',job.get('id'),type(exc).__name__)
+            words=''
+        return msg('lines.row_request',words=words,plan=message) if words else message
 
     def row_owner_words(self, row):
         """What the owner typed to set this commanded row's work up, oldest first; '' when nothing is readable.

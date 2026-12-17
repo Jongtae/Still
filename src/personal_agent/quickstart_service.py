@@ -4383,7 +4383,10 @@ class AgentService:
         state=(lambda:self.store.config(self.ORCHESTRATION_STATE,{}),lambda value:self.store.put(self.ORCHESTRATION_STATE,value))
         # #671: a preparation's run is judged as this run, not as the schedule Still itself keeps.
         if prep.preparation_of(job.get('request_key')) and job.get('model')!='preparation':
-            request=str(self.effect_mandate(job,request) or '')+'\n\n'+self.preparation_run_fact(job)
+            mandate=self.effect_mandate(job,request)
+            # #2036: the plan and the judgment read the same request as the worker, the owner's own words first.
+            if mandate==job.get('message'):mandate=self.preparations_service.run_request(job)
+            request=str(mandate or '')+'\n\n'+self.preparation_run_fact(job)
             # #1667: a line row's run is judged against the task the owner gave the line, not its check alone.
             task=self.preparations_service.line_task_fact(job)
             if task:request+='\n'+task
