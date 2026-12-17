@@ -184,6 +184,8 @@ APPROVAL_RUNS_KEY = 'code_run_approval_runs'
 LIBRARY_HINT = prompt('code_run_library_hint')
 #: #2034: how a sign-in Still answered itself is named in the run's requests.
 HELD_TOKEN = 'the still valid token issued earlier; the service issued no new one'
+#: How long a sign-in waits for the answer of the same one already on its way.
+SIGN_IN_WAIT_SECONDS = 10
 #: #770: what a run that used a saved library says when one of its functions raised.
 SAVED_FUNCTION_FAILED = ('These saved functions raised an error in this run: {functions}. They are code written for '
                          'earlier requests, not fixed tools: read the error, fix its cause (an argument they lack, a '
@@ -1858,6 +1860,23 @@ class CodeRunner:
         self._token_values |= issued_tokens.token_values(body)
         return {'answer': body} if fresh and not again else {'keep': True, 'fallback': body}
 
+    def _release_sign_ins(self, waiting, sign_ins, process):
+        """#2038: answer the sign-ins that waited for another with its token; the next one goes out when it brought none."""
+        now, left = self.clock(), []
+        for identity, key, row, until in waiting:
+            if any(key == other for other, _row in sign_ins.values()) and now < until:
+                left.append((identity, key, row, until))
+                continue
+            held = issued_tokens.ISSUED.held(key)
+            if held is not None:
+                self._token_values |= issued_tokens.token_values(held[0])
+                row['answered_by'], token = HELD_TOKEN, {'answer': held[0]}
+            else:
+                sign_ins[identity], token = (key, row), {'keep': True}
+            process.stdin.write(json.dumps({'id': identity, 'allow': True, 'token': token}) + '\n')
+            process.stdin.flush()
+        waiting[:] = left
+
     def _token_settled(self, message, key, row):
         """The service's answer to a sign-in that went out."""
         if key is None:
@@ -2154,7 +2173,7 @@ class CodeRunner:
                              stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, bufsize=1,
                              env={'PATH': f'{Path(node).parent}:/usr/bin:/bin', 'HOME': workdir,
                                   'CLAUDE_CODE_TMPDIR': workdir})
-        lines, sign_ins = queue.Queue(), {}
+        lines, sign_ins, waiting = queue.Queue(), {}, []
 
         def pump():
             for line in process.stdout:
@@ -2186,6 +2205,8 @@ class CodeRunner:
                     watch()
                 if self.clock() > deadline:
                     raise CodeRunError('코드 실행 환경이 제때 끝나지 않아 멈췄어요.', 'code_run_timeout')
+                if waiting:
+                    self._release_sign_ins(waiting, sign_ins, process)
                 try:
                     line = lines.get(timeout=0.5)
                 except queue.Empty:
@@ -2251,12 +2272,17 @@ class CodeRunner:
                                      'host': _host(message.get('host'))[:253], 'path': str(message.get('path') or '/')[:300],
                                      'allowed': allow})
                     if token:
+                        if any(key == self._sign_in for key, _row in sign_ins.values()):
+                            # #2038: one sign-in at a time: this one waits for the answer of the one on its way.
+                            waiting.append((message.get('id'), self._sign_in, requests[-1], self.clock() + SIGN_IN_WAIT_SECONDS))
+                            continue
                         sign_ins[message.get('id')] = (self._sign_in, requests[-1])
                     process.stdin.write(json.dumps({'id': message.get('id'), 'allow': allow, 'reason': reason,
                                                     **({'token': token} if token else {})}) + '\n')
                     process.stdin.flush()
                 elif message.get('type') == 'token':
                     self._token_settled(message, *sign_ins.pop(message.get('id'), (None, {})))
+                    self._release_sign_ins(waiting, sign_ins, process)
                 elif message.get('type') == 'result':
                     output = {stream: str(message.get(stream) or '') for stream in ('stdout', 'stderr')}
                     if self.withhold_truncated_output:
