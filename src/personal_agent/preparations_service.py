@@ -16,6 +16,7 @@ from datetime import datetime, timedelta, timezone
 from . import entrusted_lines as el
 from . import condition_checks as checks
 from .line_decisions import LineDecisions
+from .line_ledger import LineLedger
 from . import preparations as prep
 from . import premise_changes
 from . import line_pace
@@ -124,6 +125,8 @@ PLAN_HISTORY_MESSAGES = 16
 BUNDLE_SETTLE_SECONDS = 1800
 #: Finished runs of one row with no change sent before the next run is told so.
 ROW_NOTHING_SENT_RUNS = 3
+#: Such a row reviews its conditions in one run of this many (the first when it is first told).
+ROW_REVIEW_EVERY = 6
 BUNDLE_CHARS = el.BUNDLE_CHARS
 
 
@@ -3212,20 +3215,26 @@ class PreparationsService:
         return {**result,**workspace_part(service.store,line_id)}
 
     def row_nothing_sent(self, row, job):
-        """How often a money line's row ran without one change going out, or ``''``.
+        """How many finished runs of a row that may order have gone by with no order authorised; 0 when not told.
 
-        #2036, live 2026-12-17: 23 rounds of an owner-commanded schedule each held back on conditions its own AI had
-        written into the brief, and each round saw only the one before it.
+        #2036, live 2026-12-17: 23 rounds of an owner-commanded schedule each held back on conditions its own AI
+        had written into the instruction, and each round saw only the one before it. Only a commanded row of a
+        line that works with money, while the payment gate would let it order. Requests that order nothing (a
+        sign-in, a read) are in the effect ledger too, so the gate's own record decides.
         """
-        if not row.get('root_id') or not self.line_touches_money(row['line_id']):return ''
+        if not row.get('root_id') or not row.get('line_id'):return 0
+        ledger=LineLedger(self.service.store,self.service.preparations.clock)
         with self.service.store.db() as db:
-            works=[item['id'] for item in db.execute(
-                'SELECT id FROM jobs WHERE request_key LIKE ? AND id<>? AND response IS NOT NULL',
-                (prep.REQUEST_KEY_PREFIX+row['id']+':%',job['id']))]
-        if len(works)<ROW_NOTHING_SENT_RUNS:return ''
-        effects=self.line_effects(row['line_id'],works=works)
-        if any(effects.get(key) for key in ('sent','unconfirmed','refused','asked')):return ''
-        return msg('lines.row_nothing_sent',runs=len(works))
+            kept=bool(ledger.sources(row['line_id'],db))
+        if not (kept or self.line_touches_money(row['line_id'])):return 0
+        with self.service.store.db() as db:
+            key=self.service.payment_authority.run_authority(row,db=db)['key']
+            if key not in ('payment_autonomy.run_allowed','payment_autonomy.run_delegated'):return 0
+            count,ordered=db.execute(
+                'SELECT COUNT(*),SUM(EXISTS(SELECT 1 FROM tool_events t WHERE t.job_id=j.id AND t.tool=?)) FROM jobs j '
+                'WHERE j.request_key LIKE ? AND j.id<>? AND j.response IS NOT NULL',
+                ('payment_autonomy',prep.REQUEST_KEY_PREFIX+row['id']+':%',job['id'])).fetchone()
+        return 0 if ordered or count<ROW_NOTHING_SENT_RUNS else count
 
     def line_touches_money(self, line_id):
         """Whether a run of this line declared or reached a payment, or called a connection the owner marked money-capable.
@@ -4551,7 +4560,7 @@ class PreparationsService:
             effects=self.line_effects_text(self.line_effects(row['line_id']))
             if effects:lead+='\n'+effects
             idle=self.row_nothing_sent(row,job)
-            if idle:lead+='\n'+idle
+            if idle:lead+='\n'+msg('lines.row_nothing_sent',runs=idle)
         clock=service.preparations.clock
         recall=LineDecisions(service.store,clock).recall_text(row['line_id'],as_of=clock())
         # #1838: the line's terms as judgment and reporting criteria; an account run is also their review.
@@ -4633,6 +4642,9 @@ class PreparationsService:
         loads=[(skill,'gone' if skill not in current else 'same' if current[skill]==digest else 'newer')
                for skill,digest in sorted(loaded.items())]
         if any(state=='newer' for _skill,state in loads):changes.append(line_pace.CHANGE_METHOD_VERSION)
+        # #2036: a row that keeps sending nothing reviews its own conditions now and then, instead of checking them again.
+        if not changes and self.row_nothing_sent(row,job)%ROW_REVIEW_EVERY==ROW_NOTHING_SENT_RUNS:
+            changes.append(line_pace.CHANGE_NOTHING_SENT)
         return {'previous':previous,'loads':loads,'settings':sorted(categories),'changes':changes}
 
     def line_carry_note(self, job, row, brief=None):
@@ -4643,6 +4655,7 @@ class PreparationsService:
             LOG.warning('line carry unavailable job=%s kind=%s',job.get('id'),type(exc).__name__)
             return ''
         if carry['previous'] is None:return ''
+        if carry['changes']==[line_pace.CHANGE_NOTHING_SENT]:return line_pace.REVIEW_NOTE
         if carry['changes']:
             return line_pace.DEEP_NOTE.format(changes=', '.join(carry['changes']))
         text=line_pace.carry_text(prep.local_text(carry['previous']['created'],row.get('timezone')),

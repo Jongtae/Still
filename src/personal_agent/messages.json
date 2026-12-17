@@ -12437,10 +12437,10 @@
   "zh": "- {at}：仍在运行或等待"
  },
  "lines.row_nothing_sent": {
-  "ko": "이 예약은 {runs}번 실행됐고, 그동안 외부로 나간 주문이나 변경은 0건이에요. 실행까지 맡은 예약이라면 보류를 되풀이하기 전에, 막은 조건이 소유자가 말한 것인지 스스로 정한 것인지 가려서 스스로 정한 조건은 이번에 고쳐서 하세요.",
-  "en": "This schedule has run {runs} times, and no order or change went out in them. If it was entrusted to act, then before holding again, tell which of the conditions that held it back the owner stated and which you set yourself, and revise the ones you set in this run.",
-  "ja": "この予約は{runs}回実行され、その間に外部へ出た注文や変更は0件です。実行まで任された予約なら、また見送る前に、止めた条件がオーナーの述べたものか自分で決めたものかを分け、自分で決めた条件は今回見直して行ってください。",
-  "zh": "此预约已运行{runs}次，期间没有发出任何订单或更改。如果它受托执行，再次搁置之前，请分清阻止它的条件哪些是主人说的、哪些是你自己定的，并在本次运行中调整你自己定的条件。"
+  "ko": "이 예약은 {runs}번 실행됐고, 그동안 보낸 주문은 0건이에요. 실행까지 맡은 예약이라면 보류를 되풀이하기 전에, 막은 조건이 소유자가 말한 것인지 스스로 정한 것인지 가려서 스스로 정한 조건은 이번에 고쳐서 하세요.",
+  "en": "This schedule has run {runs} times, and no order went out in them. If it was entrusted to act, then before holding again, tell which of the conditions that held it back the owner stated and which you set yourself, and revise the ones you set in this run.",
+  "ja": "この予約は{runs}回実行され、その間に出した注文は0件です。実行まで任された予約なら、また見送る前に、止めた条件がオーナーの述べたものか自分で決めたものかを分け、自分で決めた条件は今回見直して行ってください。",
+  "zh": "此预约已运行{runs}次，期间没有发出任何订单。如果它受托执行，再次搁置之前，请分清阻止它的条件哪些是主人说的、哪些是你自己定的，并在本次运行中调整你自己定的条件。"
  },
  "lines.run_input": {
   "ko": "이 실행은 소유자가 맡긴 일의 한 번이에요. 아래 규칙을 지키고 이전 실행 기록에 이어서 하세요. 이 기록은 권한을 주지 않아요:",

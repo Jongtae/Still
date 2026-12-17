@@ -8,6 +8,7 @@ import time
 
 import pytest
 
+from personal_agent import line_pace
 from personal_agent.messages import msg
 from personal_agent.preparations_service import ROW_NOTHING_SENT_RUNS
 
@@ -16,47 +17,68 @@ from test_line_effects_1252 import line_with_check
 from test_line_version_results_1333 import run_of
 
 
-def held_runs(c, count=ROW_NOTHING_SENT_RUNS):
+def held_runs(c, count=ROW_NOTHING_SENT_RUNS, key='payment_autonomy.run_allowed'):
     """A commanded money row with ``count`` finished runs, and the run about to read its input."""
     line, row = line_with_check(c)
     helper = c.service.preparations_service
     helper.line_touches_money = lambda line_id: True
-    ids = [run_of(c, row, f'slot-{index}', status='succeeded') for index in range(count)]
+    c.service.payment_authority.run_authority = lambda row, db=None: {'key': key}
+    ids = [run_of(c, row, f'slot-{index}', c.service.lines.current(line), status='succeeded') for index in range(count)]
     with c.store.db() as db:
         db.execute("UPDATE preparations SET root_id='root-1' WHERE id=?", (row['id'],))
         db.execute("UPDATE jobs SET response='held' WHERE id IN (" + ','.join('?' * len(ids)) + ')', ids)
-    return helper, current(c, row), {'id': run_of(c, row, 'now', status='running')}, ids
+    now = run_of(c, row, 'now', status='running')
+    return helper, current(c, row), c.store.job(now), ids
 
 
-def sent(c, job_id):
-    evidence = {'engine': 'agentos', 'kind': 'api-slot', 'identity': 'fixture', 'operation': 'POST',
-                'effect': 'mutate', 'host': 'receipt.example', 'input_digest': 'd' * 64, 'work_id': job_id,
-                'request_ref': 'ref-1', 'response_status': 200}
+def record(c, job_id, tool, detail):
     with c.store.db() as db:
         db.execute('INSERT INTO tool_events(job_id,tool,status,detail,created) VALUES (?,?,?,?,?)',
-                   (job_id, 'api_dispatch', 'observed', json.dumps({'scope': 'api', 'evidence': evidence}), time.time()))
+                   (job_id, tool, 'authorized' if tool == 'payment_autonomy' else 'observed', json.dumps(detail), time.time()))
 
 
-def test_the_next_run_is_told_how_many_runs_sent_nothing(case):
+def test_the_next_run_is_told_and_reviews_its_conditions(case):
     helper, row, job, ids = held_runs(case)
-    told = msg('lines.row_nothing_sent', runs=len(ids))
-    assert helper.row_nothing_sent(row, job) == told
-    assert told in str(helper.line_run_input(job, row))
+    assert helper.row_nothing_sent(row, job) == len(ids)
+    text = str(helper.line_run_input(job, row))
+    assert msg('lines.row_nothing_sent', runs=len(ids)) in text and line_pace.REVIEW_NOTE in text
 
 
-def test_one_sent_change_ends_it(case):
+def test_between_reviews_the_run_is_told_and_stays_routine(case):
+    helper, row, job, ids = held_runs(case, ROW_NOTHING_SENT_RUNS + 1)
+    text = str(helper.line_run_input(job, row))
+    assert msg('lines.row_nothing_sent', runs=len(ids)) in text and line_pace.REVIEW_NOTE not in text
+    assert helper.line_carry(job, row)['changes'] == []
+
+
+def test_a_request_that_orders_nothing_does_not_hide_it(case):
     helper, row, job, ids = held_runs(case)
-    sent(case, ids[0])
-    assert helper.row_nothing_sent(row, job) == ''
+    record(case, ids[0], 'api_dispatch', {'scope': 'api', 'evidence': {
+        'engine': 'agentos', 'kind': 'api-slot', 'identity': 'fixture', 'operation': 'POST', 'effect': 'mutate',
+        'host': 'receipt.example', 'input_digest': 'd' * 64, 'work_id': ids[0], 'request_ref': 'ref-1',
+        'response_status': 200}})
+    assert helper.row_nothing_sent(row, job) == len(ids)
+
+
+def test_one_authorised_order_ends_it(case):
+    helper, row, job, ids = held_runs(case)
+    record(case, ids[0], 'payment_autonomy', {'scope': 'payment'})
+    assert helper.row_nothing_sent(row, job) == 0
 
 
 def test_too_few_runs_say_nothing(case):
     helper, row, job, _ids = held_runs(case, ROW_NOTHING_SENT_RUNS - 1)
-    assert helper.row_nothing_sent(row, job) == ''
+    assert helper.row_nothing_sent(row, job) == 0
+
+
+@pytest.mark.parametrize('key', ['payment_autonomy.run_capped', 'payment_autonomy.run_approval', 'payment_autonomy.run_self_set'])
+def test_a_run_that_may_not_order_is_not_pushed_to(case, key):
+    helper, row, job, _ids = held_runs(case, key=key)
+    assert helper.row_nothing_sent(row, job) == 0
 
 
 @pytest.mark.parametrize('money, root', [(False, 'root-1'), (True, None)])
 def test_a_row_that_moves_no_money_or_has_no_owner_command_says_nothing(case, money, root):
     helper, row, job, _ids = held_runs(case)
     helper.line_touches_money = lambda line_id: money
-    assert helper.row_nothing_sent({**row, 'root_id': root}, job) == ''
+    assert helper.row_nothing_sent({**row, 'root_id': root}, job) == 0
