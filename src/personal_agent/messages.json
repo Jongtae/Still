@@ -12436,6 +12436,12 @@
   "ja": "- {at}: 実行中または待機中",
   "zh": "- {at}：仍在运行或等待"
  },
+ "lines.row_owner_words": {
+  "ko": "이 예약은 소유자가 직접 한 아래 말에서 나왔어요(오래된 것부터). 작업 지시문은 Still의 AI가 이 말을 보고 쓴 계획이에요. 아래 말이나 이 일의 규칙에 없이 지시문에만 있는 조건과 기준값은 AI가 정한 것이에요:\n{words}",
+  "en": "This schedule comes from what the owner typed below (oldest first). The instruction is the plan Still's AI wrote from these words. A condition or threshold that is only in the instruction, and in neither these words nor this work's rules, was set by the AI:\n{words}",
+  "ja": "この予約はオーナーが直接書いた次の言葉から作られました（古い順）。作業指示はStillのAIがこの言葉をもとに書いた計画です。次の言葉にもこの仕事のルールにもなく、指示にだけある条件や基準値はAIが決めたものです:\n{words}",
+  "zh": "此预约来自主人亲自写的以下内容（从旧到新）。任务说明是Still的AI根据这些话写的计划。只出现在说明里、而不在这些话或这项工作的规则中的条件和阈值，是AI定的：\n{words}"
+ },
  "lines.row_nothing_sent": {
   "ko": "이 예약은 {runs}번 실행됐고, 그동안 보낸 주문은 0건이에요. 실행까지 맡은 예약이라면 보류를 되풀이하기 전에, 막은 조건이 소유자가 말한 것인지 스스로 정한 것인지 가려서 스스로 정한 조건은 이번에 고쳐서 하세요.",
   "en": "This schedule has run {runs} times, and no order went out in them. If it was entrusted to act, then before holding again, tell which of the conditions that held it back the owner stated and which you set yourself, and revise the ones you set in this run.",

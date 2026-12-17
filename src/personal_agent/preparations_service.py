@@ -29,7 +29,7 @@ from .conversation_handoff import JUDGMENT_NO, JUDGMENT_YES
 from .conversation_projection import earlier_turn_line
 from .messages import LANGUAGES, msg
 from .telegram_locale import owner_language
-from .quickstart_store import owner_words_work
+from .quickstart_store import forgotten_turn, owner_words_work
 from .prompt_files import prompt
 from .providers import ProviderError
 from .procedures import digest as source_digest
@@ -126,7 +126,9 @@ BUNDLE_SETTLE_SECONDS = 1800
 #: Finished runs of one row with no change sent before the next run is told so.
 ROW_NOTHING_SENT_RUNS = 3
 #: Such a row reviews its conditions in one run of this many (the first when it is first told).
-ROW_REVIEW_EVERY = 6
+ROW_REVIEW_EVERY = 3
+#: The owner's own messages a commanded row's run reads, the newest kept, each cut to this length.
+ROW_OWNER_WORDS, ROW_OWNER_WORDS_CHARS = 5, 900
 BUNDLE_CHARS = el.BUNDLE_CHARS
 
 
@@ -3214,6 +3216,32 @@ class PreparationsService:
         from .line_workspace import read_part as workspace_part
         return {**result,**workspace_part(service.store,line_id)}
 
+    def row_owner_words(self, row):
+        """What the owner typed to set this commanded row's work up, oldest first; '' when nothing is readable.
+
+        #2036: the row's instruction is the AI's reading of these words, and a run saw at most the last of them.
+        They are the Work the row was made in, the line's other commands of the day it was made, and the sources
+        of today's day rules: text the owner typed only, never a forgotten one.
+        """
+        service=self.service
+        if not row.get('root_id'):return ''
+        day=service.preparations.budget_day
+        works={row.get('created_from')}|{rule.get('from') for rule in service.lines.day_rules(
+            row['line_id'],day(service.preparations.clock()))}
+        with service.store.db() as db:
+            works|={root['source_work'] for root in db.execute(
+                "SELECT source_work,created_at FROM owner_roots WHERE line_id=? AND kind='command' AND via='owner-typed' "
+                "AND created_at BETWEEN ? AND ?",(row['line_id'],row['created_at']-86400,row['created_at']))
+                if day(root['created_at'])==day(row['created_at'])}
+            works=sorted(work for work in works if work)
+            typed=[dict(item) for item in db.execute(
+                'SELECT * FROM jobs WHERE id IN ('+','.join('?'*len(works))+f") AND NOT {forgotten_turn('user')} "
+                'ORDER BY created,rowid',works)] if works else []
+        words=[' '.join(str(item['message'] or '').split()) for item in typed if owner_words_work(item)][-ROW_OWNER_WORDS:]
+        if not words:return ''
+        return msg('lines.row_owner_words',words='\n'.join('- '+service._redact_known_secrets(text)[:ROW_OWNER_WORDS_CHARS]
+                                                           for text in words))
+
     def row_nothing_sent(self, row, job):
         """How many finished runs of a row that may order have gone by with no order authorised; 0 when not told.
 
@@ -4559,6 +4587,8 @@ class PreparationsService:
             # #1252: a run that continues the line reconciles an open change before acting again.
             effects=self.line_effects_text(self.line_effects(row['line_id']))
             if effects:lead+='\n'+effects
+            words=self.row_owner_words(row)
+            if words:lead+='\n'+words
             idle=self.row_nothing_sent(row,job)
             if idle:lead+='\n'+msg('lines.row_nothing_sent',runs=idle)
         clock=service.preparations.clock
@@ -4643,8 +4673,8 @@ class PreparationsService:
                for skill,digest in sorted(loaded.items())]
         if any(state=='newer' for _skill,state in loads):changes.append(line_pace.CHANGE_METHOD_VERSION)
         # #2036: a row that keeps sending nothing reviews its own conditions now and then, instead of checking them again.
-        if not changes and self.row_nothing_sent(row,job)%ROW_REVIEW_EVERY==ROW_NOTHING_SENT_RUNS:
-            changes.append(line_pace.CHANGE_NOTHING_SENT)
+        idle=0 if changes else self.row_nothing_sent(row,job)
+        if idle and (idle-ROW_NOTHING_SENT_RUNS)%ROW_REVIEW_EVERY==0:changes.append(line_pace.CHANGE_NOTHING_SENT)
         return {'previous':previous,'loads':loads,'settings':sorted(categories),'changes':changes}
 
     def line_carry_note(self, job, row, brief=None):

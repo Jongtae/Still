@@ -82,3 +82,16 @@ def test_a_row_that_moves_no_money_or_has_no_owner_command_says_nothing(case, mo
     helper, row, job, _ids = held_runs(case)
     helper.line_touches_money = lambda line_id: money
     assert helper.row_nothing_sent({**row, 'root_id': root}, job) == 0
+
+
+def test_the_run_reads_the_owners_own_words_and_not_an_ai_or_forgotten_one(case):
+    helper, row, job, _ids = held_runs(case)
+    typed = case.store.enqueue('Trade for me today on what you see', 'tg:a:1')
+    other = case.store.enqueue('Text no owner typed', 'tg:a:2')
+    with case.store.db() as db:
+        db.execute('UPDATE jobs SET owner_typed=1, channel=? WHERE id=?', ('telegram:1', typed))
+        db.execute('UPDATE jobs SET owner_typed=0 WHERE id=?', (other,))
+    row = {**row, 'created_from': typed}
+    assert 'Trade for me today on what you see' in str(helper.line_run_input(job, row))
+    assert 'Text no owner typed' not in helper.row_owner_words({**row, 'created_from': other})
+    assert helper.row_owner_words({**row, 'root_id': None}) == ''
