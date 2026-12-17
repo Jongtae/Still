@@ -222,7 +222,8 @@ class PaymentAuthority:
             row=(db.execute('SELECT * FROM preparations WHERE id=?',(preparation_id,)).fetchone()
                  if preparation_id is not None else None)
         found=None
-        for delegation in owner_roots.account_delegations(db,now,capability):
+        line=prep.line_of_works(db,[job]) if job is not None else None
+        for delegation in owner_roots.account_delegations(db,now,capability,line=line):
             code=self._caps_refusal(delegation, row, db, protective=cap_exception == (capability, delegation['id']))
             found=found or code
         return found
@@ -236,7 +237,8 @@ class PaymentAuthority:
         from . import owner_roots
         if job is not None and self.service.owner_typed_work(job):return None
         now=self.service.preparations.clock()
-        for delegation in owner_roots.account_delegations(db,now,capability):
+        line=prep.line_of_works(db,[job]) if job is not None else None
+        for delegation in owner_roots.account_delegations(db,now,capability,line=line):
             held,reached,_day,lifted,_loss_unknown,_losses=self._cap_state(delegation,db)
             code=(next((code for code in held if code not in lifted),None)
                   or next((item[0] for item in reached if item[0] not in lifted),None))
@@ -251,7 +253,9 @@ class PaymentAuthority:
         try:
             with self.service.store.db() as db:
                 caps = owner_roots.capped_delegations(db, self.service.preparations.clock())
-                return any(owner_roots.account_covers(cap, capability) for cap in caps for capability in capabilities)
+                line = prep.line_of_works(db, [job])
+                return any(owner_roots.account_covers(cap, capability, db=db, line=line)
+                           for cap in caps for capability in capabilities)
         except Exception:  # noqa: BLE001 - an unreadable delegation list also requires the submit gate
             return True
 

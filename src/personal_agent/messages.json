@@ -14894,8 +14894,8 @@
   "zh": "等待的只是自动订单：主人在对话中亲自输入要求的订单，以及主人逐笔批准的订单，现在仍会发送。"
  },
  "owner_roots.ledger_run_read": {
-  "ko": "장부에서 한도를 계산할 때까지 자동 주문과 변경은 보류돼요. 이 대화에서 이 일이 검토한 잔액 조회만 실행하도록 요청하세요. 수치가 계속 부족하면 문서에 따라 조회 주소, 고정 매개변수와 응답 필드를 다시 검토하고 새 매핑을 적용하세요.",
-  "en": "Automated orders and changes will be blocked until the ledger can measure the caps. In this conversation, ask this line to run its reviewed balance read only. If figures are still missing, check the endpoint, fixed parameters and response fields against the documentation and approve a corrected map.",
+  "ko": "맡긴 일이 다음 회차에 이 계좌 잔액을 읽으면 한도를 다시 계산해 이어 가요. 따로 하실 일은 없어요.",
+  "en": "When the line's next round reads this account's balance, the caps are measured again and the work continues. Nothing is needed from you.",
   "ja": "帳簿で上限を測れるまで、自動注文と変更は保留されます。この会話で、この仕事に確認済みの残高取得だけを実行するよう依頼してください。数値が不足する場合は、取得先、固定パラメータ、応答項目を仕様と照合し、修正版を承認してください。",
   "zh": "在账本可以衡量上限之前，自动订单和变更会被阻止。请在本对话中要求此事项仅执行已审核的余额查询。如果仍缺少数据，请根据文档核对端点、固定参数和响应字段，再批准修正后的映射。"
  },

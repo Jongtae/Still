@@ -83,7 +83,7 @@ class ProtectiveOrders:
         root = owner_roots.get(db, delegation)
         if (owner_roots.stands(root, self.service.preparations.clock())
                 and root['kind'] == owner_roots.KIND_STANDING and root['line_id'] == line_id
-                and owner_roots.capped(root) and owner_roots.account_covers(root, account)
+                and owner_roots.capped(root) and owner_roots.account_covers(root, account, db=db, line=line_id)
                 and 'api_request' in root['effects']):
             return root
 

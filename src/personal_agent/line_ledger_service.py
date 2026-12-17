@@ -72,7 +72,7 @@ class LedgerService:
         share = any(root.get(key) is not None for key in owner_roots.LOSS_PCTS)
         maps = []
         for name, slot in api_requests.slots(self.service.store, db=db).items():
-            if name in observed_sources or owner_roots.account_covers(root, name):
+            if name in observed_sources or owner_roots.account_covers(root, name, db=db):
                 maps.extend(read['values'] for read in slot.get('ledger_reads') or ())
         if not maps:
             return 'no_map'
