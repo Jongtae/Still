@@ -89,6 +89,17 @@ class ClosingLine(mode.Mode, mode._Case):
         self.assertEqual(len(replies), 1, replies)
         self.assertIn('\n- Pay 1', replies[0])
 
+    def test_a_work_cut_off_by_a_restart_names_a_sent_order_2045(self):
+        # Codex P2 on #2046: recovery marks the Work interrupted; its one reply still names the order.
+        self.allow(1)
+        with self.store.db() as db:
+            db.execute("UPDATE jobs SET status='running' WHERE id=?", (self.job['id'],))
+        self.service.recover_interrupted_work()
+        job = self.store.job(self.job['id'])
+        self.assertEqual(job['status'], 'interrupted')
+        text = self.service.telegram_result_text(job['response'], job['error'], job['status'])
+        self.assertIn('\n- Pay 1', text)
+
     def test_an_order_without_a_description_is_named_by_its_request_2045(self):
         # Codex P2 on #2046: a code run's label without the AI's note starts with the money line.
         from personal_agent.code_run import APPROVAL_FIELDS_LABEL, APPROVAL_FIELDS_OK, APPROVAL_MONEY_LINE

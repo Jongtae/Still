@@ -7191,11 +7191,26 @@ class AgentService:
 
     def recover_interrupted_work(self):
         """Recover verified read checkpoints and settle other interrupted Works."""
+        with self.store.db() as db:
+            running = [row[0] for row in db.execute("SELECT id FROM jobs WHERE status='running'")]
         # #841 (matrix X9): one transaction, so a stop inside recovery cannot strand the reply.
-        return self.store.recover(
+        replies = self.store.recover(
             (surface.channel_prefix for surface in self.surfaces if surface.channel_prefix),
             can_resume_checkpoint=self.can_resume_read_checkpoint, can_resume_effect=self.can_resume_effect,
         )
+        # #2045 (Codex P2 on #2046): a Work cut off after an order the payment mode sent says what it sent.
+        # Recovery runs before any reply is delivered, so the reply carries it.
+        for work_id in running:
+            try:
+                line = self.payment_autonomy_closing(work_id, name=True)
+                if line:
+                    with self.store.db() as db:
+                        db.execute("UPDATE jobs SET response=CASE WHEN COALESCE(response,'')='' THEN ? "
+                                   "ELSE response||? END WHERE id=? AND status='interrupted'",
+                                   (line, '\n\n' + line, work_id))
+            except Exception as exc:  # noqa: BLE001 - a summary line never fails recovery
+                LOG.warning('payment closing not added on recovery work=%s kind=%s', work_id, type(exc).__name__)
+        return replies
 
     def purge_forgotten(self):
         """Purge forgotten owner state whose undo window ended (#794); a failure is logged and retried next tick."""
