@@ -3251,9 +3251,11 @@ class PreparationsService:
             typed=[dict(item) for item in db.execute(
                 'SELECT * FROM jobs WHERE id IN ('+','.join('?'*len(works))+f") AND NOT {forgotten_turn('user')} "
                 'ORDER BY created,rowid',works)] if works else []
-        words=[' '.join(str(item['message'] or '').split()) for item in typed if owner_words_work(item)][-ROW_OWNER_WORDS:]
+        # A stored value is taken out of the text as typed: joined lines would no longer match it.
+        words=[' '.join(service._redact_known_secrets(str(item['message'] or '')).split())
+               for item in typed if owner_words_work(item)][-ROW_OWNER_WORDS:]
         if not words:return ''
-        return '\n'.join('- '+service._redact_known_secrets(text)[:ROW_OWNER_WORDS_CHARS] for text in words)
+        return '\n'.join('- '+text[:ROW_OWNER_WORDS_CHARS] for text in words)
 
     def row_nothing_sent(self, row, job):
         """How many finished runs of a row that may order have gone by with no order authorised; 0 when not told.
