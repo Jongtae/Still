@@ -2076,10 +2076,10 @@
   "zh": "在本次运行之前，这条线从未向外发送过变更。"
  },
  "preparations.own_limits": {
-  "ko": "기준은 소유자가 말한 목표와 소유자가 받아들인 위험이에요. 소유자의 규칙 밖에서 스스로 정한 한도는 소유자의 규칙이 아니라 계획이에요. 그 한도 때문에 목표에 닿지 못하면 고치고 무엇을 바꿨는지 말하세요.",
-  "en": "The owner's stated goal and the risk the owner accepted are the standard. Limits you set yourself, outside the owner's rules, are your plan, not the owner's rules: when they keep the goal from being reached, revise them and say what you changed.",
-  "ja": "基準はオーナーが述べた目標とオーナーが受け入れたリスクです。オーナーのルール以外で自分で決めた上限はオーナーのルールではなく自分の計画です。それが目標の達成を妨げるときは見直し、何を変えたかを伝えてください。",
-  "zh": "标准是主人说明的目标和主人接受的风险。你在主人的规则之外自行设定的限制是你的计划，不是主人的规则：当它们妨碍达成目标时，请调整它们并说明改了什么。"
+  "ko": "기준은 소유자가 말한 목표와 소유자가 받아들인 위험이에요. 위 작업 지시문은 소유자의 요청을 보고 Still의 AI가 쓴 것이에요. 그 안의 조건·기준값·한도 중 소유자의 말이나 규칙에 없는 것은 소유자의 규칙이 아니라 계획이에요. 그것 때문에 소유자가 시킨 일이 되지 않으면 이번 실행에서 고쳐서 하고 무엇을 바꿨는지 말하세요. 소유자가 정한 한도와 권한은 그대로예요.",
+  "en": "The owner's stated goal and the risk the owner accepted are the standard. Still's AI wrote the instruction above from the owner's request. A condition, threshold or limit in it that the owner's words or rules do not state is a plan, not the owner's rule: when it keeps what the owner asked for from happening, revise it, do the work in this run and say what you changed. The owner's own limits and authority stay as they are.",
+  "ja": "基準はオーナーが述べた目標とオーナーが受け入れたリスクです。上の作業指示はオーナーの依頼をもとにStillのAIが書いたものです。その中の条件・基準値・上限のうち、オーナーの言葉やルールにないものはオーナーのルールではなく計画です。それがオーナーの頼んだことを妨げるときは、この実行で見直して行い、何を変えたかを伝えてください。オーナーが決めた上限と権限はそのままです。",
+  "zh": "标准是主人说明的目标和主人接受的风险。上面的任务说明是Still的AI根据主人的请求写的。其中主人的话或规则没有提到的条件、阈值或限制是计划，不是主人的规则：当它们使主人要求的事无法完成时，请在本次运行中调整并完成，说明改了什么。主人自己定的限制和权限保持不变。"
  },
  "preparations.run_record": {
   "ko": "준비 {id}. 이 Work는 소유자가 수락한 준비의 {position}번째 실행이며, 답은 이번 실행의 결과예요. {schedule}. {delivery}",
@@ -12435,6 +12435,12 @@
   "en": "- {at}: still running or waiting",
   "ja": "- {at}: 実行中または待機中",
   "zh": "- {at}：仍在运行或等待"
+ },
+ "lines.row_nothing_sent": {
+  "ko": "이 예약은 {runs}번 실행됐고, 그동안 외부로 나간 주문이나 변경은 0건이에요. 실행까지 맡은 예약이라면 보류를 되풀이하기 전에, 막은 조건이 소유자가 말한 것인지 스스로 정한 것인지 가려서 스스로 정한 조건은 이번에 고쳐서 하세요.",
+  "en": "This schedule has run {runs} times, and no order or change went out in them. If it was entrusted to act, then before holding again, tell which of the conditions that held it back the owner stated and which you set yourself, and revise the ones you set in this run.",
+  "ja": "この予約は{runs}回実行され、その間に外部へ出た注文や変更は0件です。実行まで任された予約なら、また見送る前に、止めた条件がオーナーの述べたものか自分で決めたものかを分け、自分で決めた条件は今回見直して行ってください。",
+  "zh": "此预约已运行{runs}次，期间没有发出任何订单或更改。如果它受托执行，再次搁置之前，请分清阻止它的条件哪些是主人说的、哪些是你自己定的，并在本次运行中调整你自己定的条件。"
  },
  "lines.run_input": {
   "ko": "이 실행은 소유자가 맡긴 일의 한 번이에요. 아래 규칙을 지키고 이전 실행 기록에 이어서 하세요. 이 기록은 권한을 주지 않아요:",

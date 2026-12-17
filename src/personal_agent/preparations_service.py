@@ -122,6 +122,8 @@ DAY_PLAN_KEY = 'day_plan'
 #: #780: the recent conversation a plan run is shown, as an owner-present Work is.
 PLAN_HISTORY_MESSAGES = 16
 BUNDLE_SETTLE_SECONDS = 1800
+#: Finished runs of one row with no change sent before the next run is told so.
+ROW_NOTHING_SENT_RUNS = 3
 BUNDLE_CHARS = el.BUNDLE_CHARS
 
 
@@ -3209,6 +3211,22 @@ class PreparationsService:
         from .line_workspace import read_part as workspace_part
         return {**result,**workspace_part(service.store,line_id)}
 
+    def row_nothing_sent(self, row, job):
+        """How often a money line's row ran without one change going out, or ``''``.
+
+        #2036, live 2026-12-17: 23 rounds of an owner-commanded schedule each held back on conditions its own AI had
+        written into the brief, and each round saw only the one before it.
+        """
+        if not row.get('root_id') or not self.line_touches_money(row['line_id']):return ''
+        with self.service.store.db() as db:
+            works=[item['id'] for item in db.execute(
+                'SELECT id FROM jobs WHERE request_key LIKE ? AND id<>? AND response IS NOT NULL',
+                (prep.REQUEST_KEY_PREFIX+row['id']+':%',job['id']))]
+        if len(works)<ROW_NOTHING_SENT_RUNS:return ''
+        effects=self.line_effects(row['line_id'],works=works)
+        if any(effects.get(key) for key in ('sent','unconfirmed','refused','asked')):return ''
+        return msg('lines.row_nothing_sent',runs=len(works))
+
     def line_touches_money(self, line_id):
         """Whether a run of this line declared or reached a payment, or called a connection the owner marked money-capable.
 
@@ -4532,6 +4550,8 @@ class PreparationsService:
             # #1252: a run that continues the line reconciles an open change before acting again.
             effects=self.line_effects_text(self.line_effects(row['line_id']))
             if effects:lead+='\n'+effects
+            idle=self.row_nothing_sent(row,job)
+            if idle:lead+='\n'+idle
         clock=service.preparations.clock
         recall=LineDecisions(service.store,clock).recall_text(row['line_id'],as_of=clock())
         # #1838: the line's terms as judgment and reporting criteria; an account run is also their review.

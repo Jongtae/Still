@@ -49,7 +49,7 @@ class IntradayMethodContent(unittest.TestCase):
         self.assertEqual((record['status'], record['licence']), (['supported_as_is'], 'AGPL-3.0-only'))
         self.assertEqual(sorted(record['files']), ['SKILL.md', GATE], 'text only: no scripts Still would refuse')
         frontmatter, _body = parse_frontmatter(self.text)
-        self.assertEqual(frontmatter['metadata']['version'], '16')
+        self.assertEqual(frontmatter['metadata']['version'], '17')
         listed = {row['name']: row for row in reference_skills()}
         # #1291: pinned to one exact commit and its content digest.
         self.assertRegex(listed[NAME]['address'], rf'^github\.com/{REPO}/tree/[0-9a-f]{{40}}/skills/{NAME}$')
@@ -101,7 +101,7 @@ class IntradayMethodContent(unittest.TestCase):
     def test_inside_an_exploration_budget_filters_set_the_size(self):
         # #1834 (v12): a live entry gate of 4-5 conditions left a line in cash for most decisions; a portfolio
         # method's exploration budget scales size instead, while the owner's limits and hard stops stay.
-        part = self.text.split('**Inside an exploration budget, filters set the size.**', 1)[1].split('## 2.', 1)[0]
+        part = self.text.split('**Filters set the size; they do not refuse.**', 1)[1].split('## 2.', 1)[0]
         for phrase in ('`portfolio-stewardship-method`', 'halves its size, down to the smallest lot', 'instead of standing aside',
                        "Only the owner's limits and caps, stale data, the spent budget",
                        'a cost of half the expected move or more stop a bet', 'Record every bet (section 11)'):
