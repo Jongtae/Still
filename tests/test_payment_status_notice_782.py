@@ -118,14 +118,19 @@ class ClosingLine(mode.Mode, mode._Case):
         text = self.service.telegram_result_text(job['response'], job['error'], job['status'])
         self.assertIn('\n- Pay 1', text)
 
-    def test_an_unknown_outcome_statement_names_a_sent_order_2045(self):
-        # Codex P2 on #2046: an unknown outcome is delivered from its statement alone, not its answer.
+    def test_an_unknown_outcome_reply_names_a_sent_order_2045(self):
+        # Codex P2/P1 on #2046: the normal finish delivers an unknown outcome from its statement alone.
+        from personal_agent.work_execution import WorkRun
         self.allow(1)
         with self.store.db() as db:
-            db.execute("UPDATE jobs SET status='unknown',owner_cause='결과를 확인하지 못했어요.' WHERE id=?",
-                       (self.job['id'],))
-            self.service.work_executor._keep_payment_closing(self.job['id'], db)
+            db.execute("UPDATE jobs SET status='running' WHERE id=?", (self.job['id'],))
+        run = WorkRun(self.store.job(self.job['id']), time.time())
+        run.response = 'answer'
+        run.outcome = 'unknown'
+        run.unknown_statement = '결과를 확인하지 못했어요.'
+        self.service._finish_work(run)
         job = self.store.job(self.job['id'])
+        self.assertEqual(job['status'], 'unknown')
         text = self.service.telegram_result_text(job['response'], job['owner_cause'] or job['error'], job['status'])
         self.assertTrue(text.startswith('결과를 확인하지 못했어요.') and '\n- Pay 1' in text, text)
 
