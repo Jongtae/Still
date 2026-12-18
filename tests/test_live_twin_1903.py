@@ -1000,3 +1000,49 @@ def test_live_twin_closing_auction_waits_without_a_closing_print():
     assert ledger.order(sell, 'TTTC0801U', at)['rt_cd'] == '0'
     ledger.fill_resting(at.replace(minute=40))
     assert ledger.state['orders'][-1]['rmn_qty'] == '1'
+
+
+def test_live_twin_ioc_limit_never_fills_past_its_limit_and_ends_when_missed():
+    # #2053: 2026-12-18 an IOC limit buy (ORD_DVSN 11) at 1,285 was filled at 1,287 as if it were a market order.
+    record = auction_record({'20261218090000': {'stck_prpr': '1287', 'stck_lwpr': '1284', 'stck_hgpr': '1288'}})
+    record.price = lambda *args, **kwargs: '1287'
+    ledger = kis.Ledger(record, None)
+    at = datetime(2026, 12, 18, 9, 1, 13, tzinfo=KST)
+    base = {'PDNO': 'TEST', 'ORD_QTY': '1', 'EXCG_ID_DVSN_CD': 'KRX'}
+    assert ledger.order({**base, 'ORD_DVSN': '11', 'ORD_UNPR': '1285'}, 'TTTC0012U', at)['rt_cd'] == '0'
+    missed = ledger.state['orders'][-1]
+    assert (missed['tot_ccld_qty'], missed['rmn_qty'], missed['cncl_yn']) == ('0', '0', 'Y')
+    assert ledger.state['cash'] == '10000'
+    # Nothing rests: a later minute at the limit does not fill it.
+    record.bars = lambda kind, symbol, market, end, start='': [
+        {'stck_bsop_date': '20261218', 'stck_cntg_hour': '090300', 'stck_prpr': '1285', 'stck_lwpr': '1280', 'stck_hgpr': '1286'}]
+    ledger.fill_resting(at.replace(minute=5))
+    assert missed['tot_ccld_qty'] == '0'
+    assert ledger.order({**base, 'ORD_DVSN': '11', 'ORD_UNPR': '1290'}, 'TTTC0012U', at)['rt_cd'] == '0'
+    filled = ledger.state['orders'][-1]
+    assert (filled['tot_ccld_qty'], filled['avg_prvs']) == ('1', '1287')
+    assert ledger.order({**base, 'ORD_DVSN': '13', 'ORD_UNPR': '0'}, 'TTTC0012U', at)['rt_cd'] == '0'
+    assert ledger.state['orders'][-1]['avg_prvs'] == '1287'
+    assert ledger.order({**base, 'ORD_DVSN': '11', 'ORD_UNPR': '1290'}, 'TTTC0012U',
+                        at.replace(hour=15, minute=25))['msg_cd'] == 'TWIN_BAD_ORDER'
+
+
+def test_live_twin_after_hours_closing_price_session_fills_at_the_close():
+    # #2053: 2026-12-18 the leftover share was sold at 15:53 through KRX after-hours closing-price trading (ORD_DVSN 06).
+    ledger = kis.Ledger(auction_record({'20261218151900': {'stck_prpr': '1288', 'stck_lwpr': '1287', 'stck_hgpr': '1289'},
+                                        '20261218153000': {'stck_prpr': '1283', 'stck_lwpr': '1283', 'stck_hgpr': '1283'}},
+                                       holding='1'), None)
+    sell = {'PDNO': 'TEST', 'ORD_QTY': '1', 'ORD_DVSN': '06', 'ORD_UNPR': '0', 'EXCG_ID_DVSN_CD': 'KRX'}
+    assert ledger.order(sell, 'TTTC0801U', datetime(2026, 12, 18, 15, 35, tzinfo=KST))['msg_cd'] == 'TWIN_MARKET_CLOSED'
+    assert ledger.order(sell, 'TTTC0801U', datetime(2026, 12, 18, 16, 0, tzinfo=KST))['msg_cd'] == 'TWIN_MARKET_CLOSED'
+    assert ledger.order(sell, 'TTTC0801U', datetime(2026, 12, 18, 15, 53, tzinfo=KST))['rt_cd'] == '0'
+    order = ledger.state['orders'][-1]
+    assert (order['tot_ccld_qty'], order['avg_prvs']) == ('1', '1283')
+    assert ledger.state['positions']['TEST']['hldg_qty'] == '0'
+
+
+def test_live_twin_after_hours_closing_price_needs_a_recorded_close():
+    ledger = kis.Ledger(auction_record({'20261218151900': {'stck_prpr': '1288', 'stck_lwpr': '1287', 'stck_hgpr': '1289'}},
+                                       holding='1'), None)
+    sell = {'PDNO': 'TEST', 'ORD_QTY': '1', 'ORD_DVSN': '06', 'ORD_UNPR': '0', 'EXCG_ID_DVSN_CD': 'KRX'}
+    assert ledger.order(sell, 'TTTC0801U', datetime(2026, 12, 18, 15, 50, tzinfo=KST))['msg_cd'] == 'TWIN_NO_PRICE'

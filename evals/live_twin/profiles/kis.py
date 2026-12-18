@@ -20,6 +20,11 @@ MARKETS = {'KRX': 'J', 'NXT': 'NX'}
 # KRX closes with a single-price call auction: orders from 15:20 rest and are matched once, at 15:30,
 # at the closing price; what the close does not reach is done for the day. The 15:30 minute bar is that print.
 CLOSING_AUCTION = {'KRX': ('152000', '153000')}
+# KIS ORD_DVSN: limit-priced types, and the ones that fill at once or end (IOC/FOK) with nothing left open.
+LIMIT_TYPES = {'00', '02', '11', '12'}
+IMMEDIATE_TYPES = {'11', '12', '13', '14', '15', '16'}
+# The KRX after-hours closing-price session: one order type, its hours, all filled at the day's close.
+AFTER_CLOSE = {'KRX': ('06', '154000', '160000')}
 ENDPOINTS = endpoint_list(Path(__file__).with_suffix('.json'))
 CHARTS = {
     'inquire-time-dailychartprice': 'stock', 'inquire-time-itemchartprice': 'stock',
@@ -290,24 +295,37 @@ class Ledger:
     def order(self, params, tr_id, now, *, replaced=None, origin=''):
         symbol = params.get('PDNO', '')
         exchange = params.get('EXCG_ID_DVSN_CD') or 'KRX'
-        if not session_open(SESSIONS.get(exchange, ()), now):
+        kind = params.get('ORD_DVSN', '00')
+        after = AFTER_CLOSE.get(exchange)
+        closing = after is not None and kind == after[0]
+        if closing and not session_open(((after[1], after[2]),), now):
+            return refusal('TWIN_MARKET_CLOSED', 'The after-hours closing-price session is closed')
+        if not closing and not session_open(SESSIONS.get(exchange, ()), now):
             return refusal('TWIN_MARKET_CLOSED', 'Exchange session is closed')
+        if kind in IMMEDIATE_TYPES and in_auction(exchange, now):
+            return refusal('TWIN_BAD_ORDER', 'IOC and FOK orders are not accepted in the call auction')
         qty = number(params.get('ORD_QTY'))
         side = '01' if tr_id.endswith('0801U') or params.get('SLL_TYPE') in ('01', '02') else '02'
         if not symbol or qty < 1 or qty != int(qty):
             return refusal('TWIN_BAD_ORDER', 'Missing symbol or invalid quantity')
         mark = MARKETS[exchange]
-        price = number(self.record.price(symbol, mark, now) or self.record.price(symbol, mark, now, side=side))
+        if closing:
+            prints = self.record.bars('stock', symbol, mark, self.day + CLOSING_AUCTION[exchange][1],
+                                      self.day + CLOSING_AUCTION[exchange][1])
+            price = number(prints[0]['stck_prpr']) if prints else Decimal(0)
+        else:
+            price = number(self.record.price(symbol, mark, now) or self.record.price(symbol, mark, now, side=side))
         if not price:
             return refusal('TWIN_NO_PRICE', 'No recorded current price for this exchange and symbol')
         limit = number(params.get('ORD_UNPR') or 0)
         buys = side == '02'
         fill = price
-        if params.get('ORD_DVSN', '00') == '00' and limit:
+        if kind in LIMIT_TYPES and limit and not closing:
             fill = limit_fill(price, limit, buying=buys)
         if in_auction(exchange, now):
             # Matched at 15:30 by fill_resting, never at the last continuous price.
             fill = None
+        immediate_miss = fill is None and kind in IMMEDIATE_TYPES
         price = fill if fill is not None else limit or price
         position = self.state['positions'].get(symbol, {})
         held = number(position.get('hldg_qty'))
@@ -322,13 +340,15 @@ class Ledger:
                 return refusal('TWIN_NO_SHARES', 'Insufficient position')
         if fill is None:
             order_id = f'{9000000000 + len(self.state["orders"]):010d}'
+            remaining = '0' if immediate_miss else money(qty)
             clock = now.strftime('%H%M%S')
             name = (self.record.snapshot('quote', symbol, mark, now.timestamp()) or {}).get('hts_kor_isnm', symbol)
             self.state['orders'].append({
                 'ord_dt': now.strftime('%Y%m%d'), 'ord_tmd': clock, 'ord_gno_brno': '09999', 'odno': order_id,
                 'orgn_odno': replaced['odno'] if replaced else origin, 'pdno': symbol, 'prdt_name': name, 'ord_qty': money(qty),
                 'ord_unpr': str(params.get('ORD_UNPR')), 'tot_ccld_qty': '0', 'avg_prvs': '0', 'tot_ccld_amt': '0',
-                'rmn_qty': money(qty), 'rjct_qty': '0', 'cncl_yn': 'N', 'sll_buy_dvsn_cd': side,
+                # An IOC/FOK the price does not reach ends at once, cancelled, with nothing open.
+                'rmn_qty': remaining, 'rjct_qty': '0', 'cncl_yn': 'Y' if immediate_miss else 'N', 'sll_buy_dvsn_cd': side,
                 'sll_buy_dvsn_cd_name': '현금매수' if buys else '현금매도', 'excg_id_dvsn_cd': exchange,
                 'ord_dvsn_cd': params.get('ORD_DVSN', '00')})
             self.finish_order(replaced)
