@@ -436,26 +436,61 @@ def tripped_codes(db, root_id, windows):
     return found
 
 
-def account_covers(root, capability):
+def line_sources(db, line_id):
+    """#2047: the connections the ledger of ``line_id`` has recorded reads from (its account), oldest name first."""
+    if db is None or not line_id or db.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='line_ledger_reads'").fetchone() is None:
+        return []
+    return [row[0] for row in db.execute('SELECT DISTINCT source FROM line_ledger_reads WHERE line_id=? ORDER BY source',
+                                         (line_id,))]
+
+
+def work_line(db, job):
+    """#2047: the entrusted line the Work ``job`` runs for, or None (a Work with no request key has none)."""
+    if job is None or not job.get('request_key'):
+        return None
+    from .preparations import line_of_works
+    return line_of_works(db, [job])
+
+
+def account_names(root, db):
+    """#2047: the connections a capped delegation's caps hold: those it names, else its line's ledger sources, else
+    None (every connection)."""
+    names = root.get('capabilities')
+    if names is not None or db is None:
+        return names
+    return line_sources(db, root.get('line_id')) or None
+
+
+def account_covers(root, capability, *, db=None, line=None):
     """#1849 (D11): whether the account of capped delegation ``root`` takes in an action sent through ``capability``.
 
     A delegation's account is the connection or capability it names (``capabilities``, compared as the gate compares
-    them, ``capability_covers``); a delegation naming none covers every connection, so its caps take in every one.
-    An action whose connection is not known (``capability`` None, e.g. one request through two sets) is taken in by
-    every capped delegation: fail closed.
+    them, ``capability_covers``).  An action whose connection is not known (``capability`` None, e.g. one request
+    through two sets) is taken in by every capped delegation: fail closed.
+    #2047: a delegation naming none that is bound to a line takes in what that line does: the line's own Works
+    (``line``, the acting Work's line) and the connections its ledger reads (``line_sources`` on ``db``).  Until the
+    line's ledger has a source, or without ``db``, it takes in every connection, as before (fail closed).  So one
+    line's caps never hold another delegation's account, such as a shopping payment or a briefing's page.
     """
     names = root.get('capabilities')
-    if names is None or capability_name(capability) is None:
+    if capability_name(capability) is None:
         return True
+    if names is None:
+        sources = line_sources(db, root.get('line_id'))
+        if not sources:
+            return True
+        return line == root['line_id'] or any(capability_covers(name, capability) for name in sources)
     return any(capability_covers(name, capability) for name in names)
 
 
-def account_delegations(db, now, capability):
+def account_delegations(db, now, capability, *, line=None):
     """#1849 (D11): the standing delegations with loss caps whose account takes in ``capability`` now, oldest first.
 
     A delegation that ended or that the owner revoked sets no cap any more (the owner's own setting ended it).
+    ``line`` is the acting Work's line, if any (#2047).
     """
-    return [root for root in standing(db, now) if capped(root) and account_covers(root, capability)]
+    return [root for root in standing(db, now) if capped(root) and account_covers(root, capability, db=db, line=line)]
 
 
 def capped_delegations(db, now):
