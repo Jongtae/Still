@@ -65,7 +65,28 @@ def test_a_line_with_no_ledger_source_yet_stays_fail_closed(case):
     refused_with(c, other, owner_roots.LOSS_UNKNOWN, account=OTHER)
 
 
-def test_the_run_read_line_asks_nothing_of_the_owner():
-    for lang in ('ko', 'en'):
-        text = msg('owner_roots.ledger_run_read', lang)
-        assert '매핑' not in text and 'map' not in text.lower()
+def test_the_notice_for_a_missing_read_tells_the_owner_nothing_to_do():
+    """The setup text the unmeasured-cap notice appends (``loss_setup_notice``) when only a reading is missing."""
+    from personal_agent.payment_authority import PaymentAuthority
+    for status in ('no_read', 'unusable_read'):
+        for lang in ('ko', 'en'):
+            text = PaymentAuthority._loss_setup_text(status, lang)
+            assert msg('owner_roots.ledger_run_read', lang) in text
+            assert msg('owner_roots.ledger_review_map', lang) not in text
+
+
+def test_a_run_under_another_lines_root_is_told_the_ledger_connection_is_closed(case):
+    """``_open_scopes``: the run-authority guidance holds the line's ledger connection, not every account."""
+    c = case
+    judges(c)
+    unnamed_capped(c)
+    other = open_line(c, 'Other line')
+    c.clock[0] += 1  # delegations listed by creation time: the new one is last
+    other_root = delegate(c, other, capabilities=[OTHER, ACCOUNT])
+    authority = c.service.payment_authority
+    with c.store.db() as db:
+        roots = [owner_roots.get(db, other_root)]
+        opened, refused = authority._open_scopes(roots, db, c.clock[0])
+    assert [(root['id'], free) for root, free in opened] == [(other_root, [OTHER])]
+    assert refused == [(owner_roots.LOSS_CAP_DAY, [ACCOUNT])]
+

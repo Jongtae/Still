@@ -445,6 +445,23 @@ def line_sources(db, line_id):
                                          (line_id,))]
 
 
+def work_line(db, job):
+    """#2047: the entrusted line the Work ``job`` runs for, or None (a Work with no request key has none)."""
+    if job is None or not job.get('request_key'):
+        return None
+    from .preparations import line_of_works
+    return line_of_works(db, [job])
+
+
+def account_names(root, db):
+    """#2047: the connections a capped delegation's caps hold: those it names, else its line's ledger sources, else
+    None (every connection)."""
+    names = root.get('capabilities')
+    if names is not None or db is None:
+        return names
+    return line_sources(db, root.get('line_id')) or None
+
+
 def account_covers(root, capability, *, db=None, line=None):
     """#1849 (D11): whether the account of capped delegation ``root`` takes in an action sent through ``capability``.
 
