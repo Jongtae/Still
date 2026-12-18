@@ -935,3 +935,68 @@ def test_live_twin_index_bars_and_quote_stand_for_another_day_1996(tmp_path):
     assert (quote['bstp_nmix_prpr'], quote['bstp_nmix_hgpr'], quote['bstp_nmix_lwpr'], quote['bstp_nmix_prdy_ctrt']) \
         == ('783.90', '783.90', '99.00', '0.50')
     assert record.index_quote('0001', datetime(2026, 12, 14, 9, 5, tzinfo=KST)) == {}
+
+
+def auction_record(rows, *, cutoff=0, holding='0'):
+    rows = {at: {'stck_bsop_date': at[:8], 'stck_cntg_hour': at[8:], **row} for at, row in rows.items()}
+    return SimpleNamespace(
+        day='20261218', prior_orders={}, cutoff=cutoff, snapshot=lambda *args: None,
+        balance={'output1': [{'pdno': 'TEST', 'hldg_qty': holding, 'pchs_avg_pric': '1281'}] if holding != '0' else [],
+                 'output2': [{'dnca_tot_amt': '10000'}]},
+        price=lambda *args, **kwargs: '1285',
+        bars=lambda kind, symbol, market, end, start='': [row for at, row in sorted(rows.items(), reverse=True)
+                                                          if start <= at <= end])
+
+
+def test_live_twin_closing_auction_does_not_fill_a_close_out_the_close_misses():
+    # #2051: 2026-12-18 a 15:21 sell at the expected best bid ended unfilled at the close.
+    ledger = kis.Ledger(auction_record({'20261218151900': {'stck_prpr': '1285', 'stck_lwpr': '1284', 'stck_hgpr': '1286'},
+                                        '20261218153000': {'stck_prpr': '1283', 'stck_lwpr': '1283', 'stck_hgpr': '1283'}},
+                                       holding='1'), None)
+    at = datetime(2026, 12, 18, 15, 21, 43, tzinfo=KST)
+    sell = {'PDNO': 'TEST', 'ORD_QTY': '1', 'ORD_DVSN': '00', 'ORD_UNPR': '1285', 'EXCG_ID_DVSN_CD': 'KRX'}
+    assert ledger.order(sell, 'TTTC0801U', at)['rt_cd'] == '0'
+    order = ledger.state['orders'][-1]
+    # Marketable against the 15:19 price, yet it rests for the auction.
+    assert (order['rmn_qty'], order['tot_ccld_qty']) == ('1', '0')
+    ledger.fill_resting(at.replace(minute=29, second=59))
+    assert order['rmn_qty'] == '1'
+    ledger.fill_resting(at.replace(minute=30, second=5))
+    assert (order['tot_ccld_qty'], order['rmn_qty'], order['rjct_qty']) == ('0', '0', '1')
+    assert ledger.state['positions']['TEST']['hldg_qty'] == '1'
+    assert ledger.dispatch(SimpleNamespace(kind='orders', path='/x/inquire-psbl-rvsecncl'), {}, {}, '',
+                           at.replace(minute=36))['output'] == []
+
+
+def test_live_twin_closing_auction_fills_market_and_reaching_limits_at_the_close():
+    ledger = kis.Ledger(auction_record({'20261218151900': {'stck_prpr': '1285', 'stck_lwpr': '1284', 'stck_hgpr': '1286'},
+                                        '20261218153000': {'stck_prpr': '1283', 'stck_lwpr': '1283', 'stck_hgpr': '1283'}},
+                                       holding='3'), None)
+    at = datetime(2026, 12, 18, 15, 22, tzinfo=KST)
+    base = {'PDNO': 'TEST', 'ORD_QTY': '1', 'EXCG_ID_DVSN_CD': 'KRX'}
+    # A sell limit placed before the auction that only the close would reach is settled by the auction, not by touch.
+    assert ledger.order({**base, 'ORD_DVSN': '00', 'ORD_UNPR': '1290'}, 'TTTC0801U', at.replace(minute=10))['rt_cd'] == '0'
+    early = ledger.state['orders'][-1]
+    assert ledger.order({**base, 'ORD_DVSN': '01', 'ORD_UNPR': '0'}, 'TTTC0801U', at)['rt_cd'] == '0'
+    market = ledger.state['orders'][-1]
+    assert ledger.order({**base, 'ORD_DVSN': '00', 'ORD_UNPR': '1280'}, 'TTTC0801U', at)['rt_cd'] == '0'
+    low = ledger.state['orders'][-1]
+    assert ledger.order({**base, 'ORD_DVSN': '00', 'ORD_UNPR': '1284'}, 'TTTC0802U', at)['rt_cd'] == '0'
+    buy = ledger.state['orders'][-1]
+    assert all(order['rmn_qty'] == '1' for order in (market, low, buy))
+    ledger.fill_resting(at.replace(minute=31))
+    assert (market['tot_ccld_qty'], market['avg_prvs']) == ('1', '1283')
+    assert (low['tot_ccld_qty'], low['avg_prvs']) == ('1', '1283')
+    assert (buy['tot_ccld_qty'], buy['avg_prvs']) == ('1', '1283')
+    assert (early['tot_ccld_qty'], early['rjct_qty']) == ('0', '1')
+    assert ledger.state['positions']['TEST']['hldg_qty'] == '2'
+
+
+def test_live_twin_closing_auction_waits_without_a_closing_print():
+    ledger = kis.Ledger(auction_record({'20261218151900': {'stck_prpr': '1285', 'stck_lwpr': '1284', 'stck_hgpr': '1286'}},
+                                       holding='1'), None)
+    at = datetime(2026, 12, 18, 15, 25, tzinfo=KST)
+    sell = {'PDNO': 'TEST', 'ORD_QTY': '1', 'ORD_DVSN': '01', 'ORD_UNPR': '0', 'EXCG_ID_DVSN_CD': 'KRX'}
+    assert ledger.order(sell, 'TTTC0801U', at)['rt_cd'] == '0'
+    ledger.fill_resting(at.replace(minute=40))
+    assert ledger.state['orders'][-1]['rmn_qty'] == '1'

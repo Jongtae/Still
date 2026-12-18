@@ -17,6 +17,9 @@ FAKE_FIELDS = {'APP_KEY': 'twin-fake-app-key', 'APP_SECRET': 'twin-fake-app-secr
 RESPONSE_HEADERS = {'tr_cont': 'D'}
 SESSIONS = {'KRX': (('090000', '153000'),), 'NXT': (('080000', '085000'), ('153000', '200000'))}
 MARKETS = {'KRX': 'J', 'NXT': 'NX'}
+# KRX closes with a single-price call auction: orders from 15:20 rest and are matched once, at 15:30,
+# at the closing price; what the close does not reach is done for the day. The 15:30 minute bar is that print.
+CLOSING_AUCTION = {'KRX': ('152000', '153000')}
 ENDPOINTS = endpoint_list(Path(__file__).with_suffix('.json'))
 CHARTS = {
     'inquire-time-dailychartprice': 'stock', 'inquire-time-itemchartprice': 'stock',
@@ -56,6 +59,15 @@ def page(**fields):
 
 def is_open(order):
     return number(order.get('rmn_qty')) > 0 and order.get('cncl_yn') != 'Y'
+
+
+def exchange_of(order):
+    return order.get('excg_id_dvsn_cd') or order.get('excg_id_dvsn_Cd') or 'KRX'
+
+
+def in_auction(exchange, now):
+    window = CLOSING_AUCTION.get(exchange)
+    return bool(window) and window[0] <= now.strftime('%H%M%S') < window[1]
 
 
 class Ledger:
@@ -293,7 +305,10 @@ class Ledger:
         fill = price
         if params.get('ORD_DVSN', '00') == '00' and limit:
             fill = limit_fill(price, limit, buying=buys)
-        price = limit if fill is None else fill
+        if in_auction(exchange, now):
+            # Matched at 15:30 by fill_resting, never at the last continuous price.
+            fill = None
+        price = fill if fill is not None else limit or price
         position = self.state['positions'].get(symbol, {})
         held = number(position.get('hldg_qty'))
         cash = number(self.state['cash'])
@@ -315,7 +330,7 @@ class Ledger:
                 'ord_unpr': str(params.get('ORD_UNPR')), 'tot_ccld_qty': '0', 'avg_prvs': '0', 'tot_ccld_amt': '0',
                 'rmn_qty': money(qty), 'rjct_qty': '0', 'cncl_yn': 'N', 'sll_buy_dvsn_cd': side,
                 'sll_buy_dvsn_cd_name': '현금매수' if buys else '현금매도', 'excg_id_dvsn_cd': exchange,
-                'ord_dvsn_cd': '00'})
+                'ord_dvsn_cd': params.get('ORD_DVSN', '00')})
             self.finish_order(replaced)
             return success(output={'KRX_FWDG_ORD_ORGNO': '09999', 'ODNO': order_id, 'ORD_TMD': clock})
         name = position.get('prdt_name') or (self.record.snapshot('quote', symbol, mark, now.timestamp()) or {}).get('hts_kor_isnm', symbol)
@@ -366,22 +381,56 @@ class Ledger:
                 continue
             buys = order['sll_buy_dvsn_cd'] == '02'
             placed = datetime.strptime(order['ord_dt'] + order['ord_tmd'], '%Y%m%d%H%M%S').replace(second=0)
-            mark = MARKETS.get(order.get('excg_id_dvsn_cd') or order.get('excg_id_dvsn_Cd'), 'J')
+            exchange = exchange_of(order)
+            mark = MARKETS.get(exchange, 'J')
             start = max(begin, (placed + timedelta(minutes=1)).strftime('%Y%m%d%H%M%S'))
             key = 'stck_lwpr' if buys else 'stck_hgpr'
+            auction = CLOSING_AUCTION.get(exchange)
             times = [bar['stck_bsop_date'] + bar['stck_cntg_hour']
                      for bar in self.record.bars('stock', order['pdno'], mark, until, start)
-                     if limit_fill(number(bar.get(key) or bar['stck_prpr']), limit, buying=buys)]
+                     # A print from the auction window is the close, which the auction below settles.
+                     if not (auction and auction[0] <= bar['stck_cntg_hour'] <= auction[1])
+                     and limit_fill(number(bar.get(key) or bar['stck_prpr']), limit, buying=buys)]
             if times:
                 reached.append((min(times), len(reached), order, limit, buys))
         # In market time: the order of fills decides the cost basis and the realized profit.
         for _, _, order, limit, buys in sorted(reached, key=lambda item: item[:2]):
-            qty = number(order['rmn_qty'])
-            self.apply_fill(order['pdno'], order.get('prdt_name') or order['pdno'], buys, qty, limit)
-            order.update(tot_ccld_qty=money(number(order.get('tot_ccld_qty')) + qty), avg_prvs=money(limit), rmn_qty='0',
-                         tot_ccld_amt=money(number(order.get('tot_ccld_amt')) + qty * limit))
-        if reached:
+            self.fill_order(order, buys, limit)
+        settled = self.settle_auctions(now)
+        if reached or settled:
             self.persist()
+
+    def fill_order(self, order, buys, price):
+        qty = number(order['rmn_qty'])
+        self.apply_fill(order['pdno'], order.get('prdt_name') or order['pdno'], buys, qty, price)
+        order.update(tot_ccld_qty=money(number(order.get('tot_ccld_qty')) + qty), avg_prvs=money(price), rmn_qty='0',
+                     tot_ccld_amt=money(number(order.get('tot_ccld_amt')) + qty * price))
+
+    def settle_auctions(self, now):
+        """Match the day's open orders of an exchange whose closing auction has ended, at its closing print.
+
+        A buy fills when its limit is at or above the close, a sell when at or below it, a market order always,
+        all at the close. The rest is refused for the day. With no closing print recorded the orders stay open.
+        """
+        clock = now.strftime('%H%M%S')
+        settled = False
+        for order in self.mutable_orders():
+            auction = CLOSING_AUCTION.get(exchange_of(order))
+            if not auction or not is_open(order) or order['ord_dt'] != self.day or clock < auction[1]:
+                continue
+            mark = MARKETS[exchange_of(order)]
+            prints = self.record.bars('stock', order['pdno'], mark, self.day + auction[1], self.day + auction[1])
+            if not prints:
+                continue
+            close = number(prints[0]['stck_prpr'])
+            buys = order['sll_buy_dvsn_cd'] == '02'
+            limit = number(order.get('ord_unpr'))
+            if order.get('ord_dvsn_cd', '00') != '00' or not limit or limit_fill(close, limit, buying=buys) is not None:
+                self.fill_order(order, buys, close)
+            else:
+                order.update(rjct_qty=money(number(order.get('rjct_qty')) + number(order['rmn_qty'])), rmn_qty='0')
+            settled = True
+        return settled
 
     def finish_order(self, replaced):
         if replaced:
