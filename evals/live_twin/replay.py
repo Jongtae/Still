@@ -4,6 +4,7 @@ import fcntl
 import json
 import shutil
 import os
+import re
 from pathlib import Path
 import signal
 import sqlite3
@@ -138,13 +139,21 @@ def jump(control, target):
     tmp.replace(control / 'jump')
 
 
+def box_name():
+    """#2057: ``STILL_TWIN_BOX`` names a second box so two days replay at once; each needs its own ``STILL_TWIN_RT``."""
+    name = os.environ.get('STILL_TWIN_BOX') or 'still-twin-box'
+    if not re.fullmatch(r'still-twin-box(-[a-z0-9]+)?', name):
+        raise ValueError('STILL_TWIN_BOX must be still-twin-box or still-twin-box-<name>')
+    return name
+
+
 def sandbox_root():
     # Keep the slot at a stable path in the per-user macOS temp directory.
     if sys.platform == 'darwin':
         base = subprocess.check_output(['getconf', 'DARWIN_USER_TEMP_DIR'], text=True).strip()
-        path = Path(base).resolve() / 'still-twin-box'
+        path = Path(base).resolve() / box_name()
     else:
-        path = Path.home().resolve() / '.still-twin-box'
+        path = Path.home().resolve() / f'.{box_name()}'
     if path.is_symlink():
         raise ValueError('twin sandbox root must be a directory')
     path.mkdir(mode=0o700, exist_ok=True)
@@ -379,7 +388,7 @@ def replay(args, begin, until, sample, manifest, data, rt, root):
         telegram.start()
         server = {'python': str(HERE / 'boot/server'), 'src': CHECKOUT / 'src'}
         try:
-            rows = qualified_judgment(sandbox, AgentOSClient, root, rt, args.seed, data / 'judgment.json', note, **server)
+            rows = qualified_judgment(sandbox, AgentOSClient, root, rt, args.seed, data / ('judgment.json' if box_name() == 'still-twin-box' else f'judgment-{box_name()}.json'), note, **server)
         except Exception as exc:
             note('startup_failed', window=args.window, error=str(exc)[:300])
             return reason
