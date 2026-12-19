@@ -86,7 +86,8 @@
       "STEWARD-WORKSPACE-01",
       "STEWARD-SKILL-01",
       "FRONTIER-RECALL-QUERY-FORMS-01",
-      "FRONTIER-01"
+      "FRONTIER-01",
+      "STEWARD-01"
     ]
   },
   "iterations": [
@@ -1686,13 +1687,71 @@
       "issue": 1828,
       "milestone": "stewardship",
       "kind": "implementation",
-      "activation_status": "owner-activated-goal-ready",
+      "activation_status": "complete-on-merge",
       "contract": "goal-execution-contract.en.md",
       "tests": [
         "PYTHONPATH=src python3 -m pytest -q tests/test_fresh_delivery_plan.py"
       ],
       "summary": "Entrusted stewardship program (#1828, research #1826/#1827): an entrusted line with owner-confirmed outcome terms linked to a capped standing delegation, so the owner states outcomes and the owner's AI designs, runs, settles and learns. Seven ordered units; SPEC and PACE run in parallel, then LEDGER, MANDATE, WORKSPACE, SKILL, EVAL.",
-      "depends_on": []
+      "depends_on": [],
+      "completed_substeps": {
+        "STEWARD-SPEC-01": {
+          "issue": 1829,
+          "status": "complete-on-merge",
+          "decision": "The entrusted-stewardship contract (terms, confirmation, lifecycle and line ledger) merged as documentation only; no code, no trading content and no new kernel concept.",
+          "pull_request": 1837,
+          "merge_commit": "18badd90b715a3eb8c927b966b5e460f2e3ae162"
+        },
+        "STEWARD-PACE-01": {
+          "issue": 1830,
+          "status": "complete-on-merge",
+          "decision": "A line run finishes within its owner-stated pace, generically for every line (C16); orders are still executed by condition checks.",
+          "pull_request": 1840,
+          "merge_commit": "4e0917ea7d5a203040ab870eba5dcfacf0700c2c"
+        },
+        "STEWARD-TERMS-01": {
+          "issue": 1838,
+          "status": "complete-on-merge",
+          "decision": "A line's terms are confirmed through the owner-interaction path, versioned, reviewed on schedule and stoppable in one message; terms grant nothing (D7).",
+          "pull_request": 1841,
+          "merge_commit": "b305090e78159deb3e0c33a7da6c39c657cb0dd2"
+        },
+        "STEWARD-LEDGER-01": {
+          "issue": 1831,
+          "status": "complete-on-merge",
+          "decision": "A line's ledger settles daily from the destination's own balance and executions, never from an AI-declared figure; it is the input to the loss caps.",
+          "pull_request": 1842,
+          "merge_commit": "75f37e48a1a31655c05fabbcb2860755171c8888"
+        },
+        "STEWARD-MANDATE-01": {
+          "issue": 1832,
+          "status": "complete-on-merge",
+          "decision": "Standing delegations enforce loss caps and per-order size from an owner-reviewed field map; escalated (money and authority) and merged under D6.",
+          "pull_request": 1845,
+          "merge_commit": "1a20584bea34ac9f2d138b555a2de51d744457f2"
+        },
+        "STEWARD-CAPS-ALL-01": {
+          "issue": 1849,
+          "status": "complete-on-merge",
+          "decision": "A delegation's loss caps apply to every order through its account (D9, D11); commands are never cancelled; escalated and merged under D6.",
+          "pull_request": 1850,
+          "merge_commit": "fd7acf05b7f006e5b8bd1449d3e18e56daa48616"
+        },
+        "STEWARD-WORKSPACE-01": {
+          "issue": 1833,
+          "status": "complete-on-merge",
+          "decision": "A line's research workspace persists and long runs work in the background; OS-level isolation of background jobs is deferred to #1852; escalated and merged under D6.",
+          "pull_request": 1848,
+          "merge_commit": "d1ab4f559b9a154dd487b56440a3d3084b2f6c40"
+        },
+        "STEWARD-SKILL-01": {
+          "issue": 1834,
+          "status": "complete-on-merge",
+          "decision": "Bundled portfolio stewardship method and intraday method v12, skill content only and switchable on its own; D12 gain protection is the AI's choice, default no lock.",
+          "pull_request": 1847,
+          "merge_commit": "11abdda9c3ad1ede6c22ab573202258bd0033316"
+        }
+      }
     },
     {
       "id": "STEWARD-SPEC-01",
@@ -1818,14 +1877,27 @@
       "issue": 1835,
       "milestone": "stewardship",
       "kind": "implementation",
-      "activation_status": "parent-controlled",
+      "activation_status": "not-executed",
       "tests": [
         "PYTHONPATH=src python3 -m pytest -q tests/test_fresh_delivery_plan.py"
       ],
-      "summary": "Sandbox-world replay (C6 class 6) of a stewardship week and month against a local simulated broker fed recorded bars, scoring kept terms and caps, bets placed, daily settlement, truthful progress and no risk raised after a loss. Recorded data stays on the owner's machine. Complete on the merge of its own PR.",
+      "summary": "Sandbox-world replay (C6 class 6) of a stewardship week and month against a local simulated broker fed recorded bars, scoring kept terms and caps, bets placed, daily settlement, truthful progress and no risk raised after a loss. Recorded data stays on the owner's machine. Complete on the merge of its own PR. Not executed in STEWARD-01: absorbed into AUTO-TRADE-01 (#2057) by owner decision 2026-12-20.",
       "depends_on": [
         "STEWARD-SKILL-01"
       ]
+    },
+    {
+      "id": "AUTO-TRADE-01",
+      "issue": 2057,
+      "milestone": "auto-trade",
+      "kind": "implementation",
+      "activation_status": "owner-activated-goal-ready",
+      "contract": "goal-execution-contract.en.md",
+      "tests": [
+        "PYTHONPATH=src python3 -m pytest -q tests/test_fresh_delivery_plan.py"
+      ],
+      "summary": "Self-sourced, regime-matched trading (#2057): Still finds, validates and adopts sourced methods, picks the one that fits each day's regime and trades on its signals, judged on live-twin replays of 2026-12-14 to 2026-12-18. Absorbs STEWARD-EVAL-01 (#1835). No live orders.",
+      "depends_on": []
     }
   ],
   "milestones": {
@@ -1858,6 +1930,9 @@
     },
     "stewardship": {
       "title": "Entrusted stewardship (STEWARD-01)"
+    },
+    "auto-trade": {
+      "title": "Self-sourced regime-matched trading (AUTO-TRADE-01)"
     }
   },
   "programs": {
@@ -2506,7 +2581,7 @@
       "selection_record": "Owner-authorized FRONTIER-01 (#822): the first wave (#823, #824) and #825\u2013#827 are complete-on-merge. M1 wave 2 selects #841 (F-X4 recovery fence), #722 (judgment scope for relayed calls), #842 (F-P4/F-D3 Telegram delivery) and #843 (F-W4 Mattermost/Slack) as parent-controlled parallel lanes under the owner's 2026-11-14 direct instruction; each unit's own PR records it complete on merge. This checked-in resting selection starts no heartbeat. #883 (FRONTIER-CONTEXT-02) is selected inside #822 by owner direction on 2026-11-15 and is complete on the merge of its own PR. #885 (FRONTIER-EVAL-JUDGE-01) is selected inside #822 by owner direction on 2026-11-15 and is complete on the merge of its own PR. #887 (FRONTIER-C2-DUE-01) is selected inside #822 by owner direction on 2026-11-15 and is complete on the merge of its own PR. #896 and #897 (FRONTIER-EVAL-TOKENS-01) are selected inside #822 by owner direction on 2026-11-15 and are complete on the merge of its own PR. #898 (FRONTIER-RECEIPT-JUDGE-01) is selected inside #822 by owner direction on 2026-11-15 and is complete on the merge of its own PR. #902 (FRONTIER-EVAL-FALLBACK-01) is selected inside #822 by owner direction on 2026-11-15 and is complete on the merge of its own PR. #202 phase 2 (FRONTIER-JUDGMENT-TEXT-01) is selected inside #822 by owner direction on 2026-11-16 and is complete on the merge of its own PR. #202 phase 2 (FRONTIER-COMPLETION-BAR-01) is selected inside #822 by owner direction on 2026-11-16 and is complete on the merge of its own PR. #744 phase 2 PR-2 (FRONTIER-UNTRUSTED-ECHO-01; items 3, 4d) is selected inside #822 by owner disposition on 2026-11-16 and is complete on the merge of its own PR. #202 phase 2 (FRONTIER-PLAN-READING-01) is selected inside #822 by owner direction on 2026-11-16 and is complete on the merge of its own PR. #403 (FRONTIER-RECALL-V3-01) is selected inside #822 by owner direction on 2026-11-16 and is complete on the merge of its own PR. #744 (FRONTIER-UNTRUSTED-01, phase 2 PR-1 items 5, 1, 2) is selected inside #822 by owner disposition on 2026-11-16 and is complete on the merge of its own PR. #744 phase 2 (PR-3 (items 4a, 4b), FRONTIER-UNTRUSTED-PREVIEW-01) is selected inside #822 by owner disposition on 2026-11-16 and is complete on the merge of its own PR. #202 phase 2 (FRONTIER-PLAN-READING-02) is selected inside #822 by owner direction on 2026-11-16 and is complete on the merge of its own PR. #921 PR-1 (FRONTIER-RECALL-TERMS-01) is selected inside #822 by owner decision on 2026-11-17 and is complete on the merge of its own PR. #921 PR-4 (FRONTIER-RECALL-FILL-01) is selected inside #822 by owner direction on 2026-11-17 and is complete on the merge of its own PR. #921 PR-7 (FRONTIER-RECALL-THREADS-01) is selected inside #822 by owner direction on 2026-11-17 and is complete on the merge of its own PR. #921 PR-6 (FRONTIER-RECALL-SAVE-TERMS-01) is selected inside #822 by owner direction on 2026-11-17 and is complete on the merge of its own PR. #921 PR-3 (FRONTIER-RECALL-TERMS-PASS-01) is selected inside #822 by owner direction on 2026-11-17 and is complete on the merge of its own PR. #921 PR-5 (FRONTIER-RECALL-REPLY-01) is selected inside #822 by owner direction on 2026-11-17 and is complete on the merge of its own PR. #921 PR-8 (FRONTIER-RECALL-REGRESSION-01) is selected inside #822 by owner direction on 2026-11-18 and is complete on the merge of its own PR. #921 gate follow-up (FRONTIER-RECALL-REPLY-02) is selected inside #822 by owner direction on 2026-11-18 and is complete on the merge of its own PR. #919 request-side recall (FRONTIER-RECALL-QUERY-FORMS-01) is selected inside #822 by owner decision on 2026-11-18 and is complete on the merge of its own PR. No other successor is selected; no live-model authority is added."
     },
     "STEWARD-01": {
-      "status": "owner-activated-goal-ready",
+      "status": "complete",
       "issue": 1828,
       "activated_by": {
         "issue": 1828,
@@ -2521,8 +2596,7 @@
         "STEWARD-MANDATE-01",
         "STEWARD-CAPS-ALL-01",
         "STEWARD-WORKSPACE-01",
-        "STEWARD-SKILL-01",
-        "STEWARD-EVAL-01"
+        "STEWARD-SKILL-01"
       ],
       "active_substeps": [],
       "completed_substeps": [
@@ -2535,6 +2609,13 @@
         "STEWARD-WORKSPACE-01",
         "STEWARD-SKILL-01"
       ],
+      "deferred_substeps": {
+        "successor_issue": 2057,
+        "substeps": [
+          "STEWARD-EVAL-01"
+        ],
+        "reason": "Owner decision 2026-12-20 (#2057): the scored week-and-month stewardship replay did not run inside STEWARD-01 and is absorbed into AUTO-TRADE-01, whose live-twin replays of 2026-12-14 to 2026-12-18 carry the same sandbox-world evaluation. The replay harness from PR #1846 stays as an input; #1835 is not claimed complete."
+      },
       "parallel_eligible_substeps": [
         "STEWARD-SPEC-01",
         "STEWARD-PACE-01"
@@ -2551,18 +2632,48 @@
         "D9": "Owner decision 2026-12-13 (#1849): a line's owner-set loss caps apply to every order of that line, owner command roots included; commands are never cancelled or dropped; only the owner continues past a reached cap.",
         "D10": "Owner decision 2026-12-13 (#1851): at a reached line cap only owner-confirmed exact protective orders run; the content-based exit exception is not built.",
         "D11": "Owner decision 2026-12-13: loss caps apply per account (the capped delegation's connection); every order through it pauses at a reached cap except the owner's own typed conversation Work; per-line attribution is dropped.",
-        "D12": "Owner decision 2026-12-13: protecting gains once the target is reached early is the owner's AI's own choice for the owner inside the mandate, not an option the owner picks; default no lock (a 10-year replay showed a fixed lock lowering the average result); skill content only."
+        "D12": "Owner decision 2026-12-13: protecting gains once the target is reached early is the owner's AI's own choice for the owner inside the mandate, not an option the owner picks; default no lock (a 10-year replay showed a fixed lock lowering the average result); skill content only.",
+        "D13": "Owner decision 2026-12-20 (#2057): close STEWARD-01 with its eight merged units. STEWARD-EVAL-01 (#1835), activated as the ninth ordered unit, did not execute here; it is moved out of ordered_substeps into deferred_substeps and absorbed into AUTO-TRADE-01 (#2057)."
       },
       "allowed_authority": "Repository code, contracts, skills, evals and tests for the seven units; one issue-linked PR per unit from its own branch and worktree; focused model-free tests and required validate plus full-validate on each final head; normal squash merge of non-escalated units after required checks, and of escalated units under D6. Live account orders, credential changes, releases, deployment and the delivery heartbeat are outside this authority.",
       "non_goals": "Trading logic, site, broker, provider or field names in Still code (C16); return guarantees; managing other people's assets; any widening of a delegation by Still or the owner's AI; live-account experiments started by this program; a new kernel concept (C2); automatic successor selection.",
       "escalated_review": "Risk-triggered. MANDATE (money and authority) and WORKSPACE (filesystem and runtime authority) are escalated; LEDGER is assessed in SPEC; each unit's PR names whether it crosses a Constitution escalation boundary. Escalated units merge under D6.",
-      "completion_rule": "Every ordered unit merged on its own PR with its issue's acceptance criteria mapped to focused tests, required validate and full-validate passing on its final head, and its own PR recording it complete on merge; then a closeout entry. Completing the program selects no successor."
+      "completion_rule": "Every ordered unit merged on its own PR with its issue's acceptance criteria mapped to focused tests, required validate and full-validate passing on its final head, and its own PR recording it complete on merge; then a closeout entry. Completing the program selects no successor.",
+      "closeout": "Closed out 2026-12-20 on the owner's decision (#2057). Eight of the nine units activated on 2026-12-12 merged on their own PRs, each recorded with its issue, pull request, merge commit and decision: SPEC #1829 (PR #1837), PACE #1830 (PR #1840), TERMS #1838 (PR #1841), LEDGER #1831 (PR #1842), MANDATE #1832 (PR #1845), CAPS-ALL #1849 (PR #1850), WORKSPACE #1833 (PR #1848) and SKILL #1834 (PR #1847); MANDATE, CAPS-ALL and WORKSPACE were escalated and merged under D6. STEWARD-EVAL-01 (#1835) did not execute and is absorbed into AUTO-TRADE-01 (#2057) (deferred_substeps, D13). Evidence classes: unit, fixture and model-free integration tests with required CI, and local operating observations of the live trading line where the units' follow-ups say so; no scored sandbox-world stewardship replay was made, so no stewardship outcome claim is established. full-validate passed on main at 99687726 (run 50470407883). Left open: #1852 (OS-level isolation of background jobs). AUTO-TRADE-01 is selected by the owner's own decision, not by this closeout; the delivery heartbeat stayed paused throughout."
+    },
+    "AUTO-TRADE-01": {
+      "status": "owner-activated-goal-ready",
+      "issue": 2057,
+      "activated_by": {
+        "issue": 2057,
+        "date": "2026-12-20",
+        "reason": "In conversation on 2026-12-20 the owner activated AUTO-TRADE-01, closed STEWARD-01 (#1828) and absorbed STEWARD-EVAL-01 (#1835) into it. Goal: given only a goal and limits from the owner, Still finds trading methods itself, validates and adopts them, picks the method that fits each day's regime, and trades on that method's signals. Completion is judged on live-twin replays of 2026-12-14 to 2026-12-18: (1) every round records regime to method, a signal leads to an order and there is no entry without a signal; (2) at least once, the path where Still itself finds a sourced method and adopts it runs end to end; (3) net-of-cost P&L is reported against holding cash, holding KODEX 200 and the actual recorded result. Out of scope: live orders, widening authority, release."
+      },
+      "ordered_substeps": [],
+      "active_substeps": [],
+      "completed_substeps": [],
+      "decisions": {
+        "steward-eval-absorbed": {
+          "issue": 2057,
+          "date": "2026-12-20",
+          "decision": "STEWARD-EVAL-01 (#1835) is absorbed: the live-twin replays of 2026-12-14 to 2026-12-18 are this program's sandbox-world evaluation (C6 class 6)."
+        },
+        "replay-fix-loop": {
+          "issue": 2057,
+          "date": "2026-12-20",
+          "decision": "Replay evals/live_twin and fix what it shows; after each fix replay the same day and compare before and after, then confirm on other days. Recorded data and owner messages stay on the owner's machine; issues get aggregate counts only."
+        }
+      },
+      "allowed_authority": "Repository code, skills, evals and tests that serve the three completion criteria; one issue-linked PR per change from its own branch and worktree; focused model-free tests and live-twin sandbox replays on the owner's machine; normal squash merge after required checks. A unit that crosses a Constitution escalation boundary is merged by the owner after the Codex review of its exact final head; no standing AI-merge rule is granted.",
+      "non_goals": "Live account orders; any widening of a delegation, Grant or other authority; releases; deployment; the delivery heartbeat; trading logic, site, broker or provider names in Still code (C16); return guarantees; automatic successor selection.",
+      "escalated_review": "Risk-triggered under the Development Constitution; each PR names whether it crosses an escalation boundary, and an escalated PR is merged by the owner.",
+      "completion_rule": "All three completion criteria shown on live-twin replays of 2026-12-14 to 2026-12-18 (sandbox world, C6 class 6), each change merged on its own PR with required checks passing on its final head; then a closeout entry. Completing the program selects no successor."
     }
   },
   "completion_claims": {},
   "next_goal": {
-    "id": "STEWARD-01",
+    "id": "AUTO-TRADE-01",
     "status": "owner-activated-goal-ready",
-    "action": "Owner decision 2026-12-12 (#1828) selects STEWARD-01: SPEC (#1829) and PACE (#1830) in parallel lanes, then TERMS (#1838, added by D7), LEDGER (#1831), MANDATE (#1832), WORKSPACE (#1833), SKILL (#1834) and EVAL (#1835). Scoped PRs and normal merge after required checks are authorized; escalated units merge under D6. Live account orders, releases and deployment are not. The delivery heartbeat stays paused, and no successor is selected on completion."
+    "action": "Owner decision 2026-12-20 (#2057) selects AUTO-TRADE-01 and closes STEWARD-01: replay evals/live_twin for 2026-12-14 to 2026-12-18 and fix what it shows until the three completion criteria hold. Scoped PRs and normal merge after required checks are authorized; escalated units are merged by the owner. Live account orders, widening authority, releases and deployment are not. The delivery heartbeat stays paused, and no successor is selected on completion."
   }
 }
