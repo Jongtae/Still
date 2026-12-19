@@ -1046,3 +1046,25 @@ def test_live_twin_after_hours_closing_price_needs_a_recorded_close():
                                        holding='1'), None)
     sell = {'PDNO': 'TEST', 'ORD_QTY': '1', 'ORD_DVSN': '06', 'ORD_UNPR': '0', 'EXCG_ID_DVSN_CD': 'KRX'}
     assert ledger.order(sell, 'TTTC0801U', datetime(2026, 12, 18, 15, 50, tzinfo=KST))['msg_cd'] == 'TWIN_NO_PRICE'
+
+
+def test_live_twin_a_captured_book_gives_way_to_later_bars_2058():
+    # #2058: 2026-12-18 the capture's books of 12:06 and 12:26 answered every
+    # later request, so each afternoon signal was held for a stale quote.
+    class Rows(Record):
+        def __init__(self):
+            seen = datetime(2026, 12, 18, 12, 6, 18, tzinfo=KST).timestamp()
+            self.snapshots = {('asking', '000001', 'J'): [(seen, {'aspr_acpt_hour': '120618', 'askp1': '12105'})]}
+
+        def bars(self, kind, symbol, market, cutoff, **_kwargs):
+            rows = [('20261218', '120500', 12100), ('20261218', '125000', 12130)]
+            return [{'stck_bsop_date': d, 'stck_cntg_hour': c, 'stck_prpr': str(p)}
+                    for d, c, p in reversed(rows) if d + c <= cutoff]
+    record = Rows()
+    early = record.book('000001', 'J', datetime(2026, 12, 18, 12, 7, tzinfo=KST), session_open=True)
+    assert early['aspr_acpt_hour'] == '120618'
+    late = record.book('000001', 'J', datetime(2026, 12, 18, 12, 51, tzinfo=KST), session_open=True)
+    assert (late['aspr_acpt_hour'], late['askp1']) == ('125100', '12130')
+    # Outside the session the last book seen stays the answer.
+    closed = record.book('000001', 'J', datetime(2026, 12, 18, 15, 50, tzinfo=KST), session_open=False)
+    assert closed['aspr_acpt_hour'] == '120618'
