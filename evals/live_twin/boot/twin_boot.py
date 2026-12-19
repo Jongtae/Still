@@ -293,6 +293,41 @@ def _bridge_clock(module):
     module.BoundedExecutionAdapter.environment = environment
 
 
+#: The Codex CLI writes the wall-clock date into the model's context (``<current_date>``), outside the twin
+#: clock. A replay of an earlier day then reads its own rounds as after the fact and refuses to act on signals.
+CODEX_TWIN_DATE = ('-c', 'include_environment_context_time=false')
+
+
+def codex_argv(argv):
+    """A Codex launch without the wall-clock date; Still's own turn context states the twin time."""
+    if isinstance(argv, (list, tuple)) and argv and os.path.basename(str(argv[0])) == 'codex':
+        return [argv[0], *CODEX_TWIN_DATE, *argv[1:]]
+    return argv
+
+
+def _codex_date():
+    import subprocess
+    original = subprocess.Popen.__init__
+
+    def init(self, args, *rest, **kwargs):
+        original(self, codex_argv(args), *rest, **kwargs)
+    subprocess.Popen.__init__ = init
+
+
+def _codex_acp_date(module):
+    """The ACP route's Codex reads the turn's own ``config.toml``, not the command line: the same key there."""
+    original = module.acp_codex_config
+
+    def acp_codex_config(*args, **kwargs):
+        return [*original(*args, **kwargs), CODEX_TWIN_DATE[1]]
+    module.acp_codex_config = acp_codex_config
+
+
+def _bounded_execution(module):
+    _bridge_clock(module)
+    _codex_acp_date(module)
+
+
 def install():
     global INSTALLED_MODE
     mode = os.environ.get('TWIN_MODE')
@@ -301,10 +336,12 @@ def install():
     if mode != 'keys':
         _clock()
     _keys()
+    if mode == 'server':
+        _codex_date()
     hooks = {}
     if mode == 'server':
         hooks.update({
-            'personal_agent.bounded_execution': _bridge_clock,
+            'personal_agent.bounded_execution': _bounded_execution,
             'personal_agent.code_run': lambda module: _code_runs(),
             'personal_agent.api_requests': _api_transport,
             'personal_agent.preparations_service': _preparation_audit,

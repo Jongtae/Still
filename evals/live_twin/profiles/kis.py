@@ -17,6 +17,8 @@ FAKE_FIELDS = {'APP_KEY': 'twin-fake-app-key', 'APP_SECRET': 'twin-fake-app-secr
 RESPONSE_HEADERS = {'tr_cont': 'D'}
 SESSIONS = {'KRX': (('090000', '153000'),), 'NXT': (('080000', '085000'), ('153000', '200000'))}
 MARKETS = {'KRX': 'J', 'NXT': 'NX'}
+#: Seconds a recorded order book stays the answer; after that the book is derived from the minute bars.
+ASKING_MAX_AGE = 60
 # KRX closes with a single-price call auction: orders from 15:20 rest and are matched once, at 15:30,
 # at the closing price; what the close does not reach is done for the day. The 15:30 minute bar is that print.
 CLOSING_AUCTION = {'KRX': ('152000', '153000')}
@@ -165,7 +167,8 @@ class Ledger:
                 data.update(stck_prpr=price, stck_shrn_iscd=symbol)
             return success(output=data)
         if endpoint == 'inquire-asking-price-exp-ccn':
-            quote = self.record.snapshot('asking', symbol, market, now.timestamp()) or {}
+            # A recorded book is shown only while it is current; an older one would be served as live for hours.
+            quote = self.record.snapshot('asking', symbol, market, now.timestamp(), max_age=ASKING_MAX_AGE) or {}
             venue = 'NXT' if market == 'NX' else 'KRX'
             if not quote and session_open(SESSIONS[venue], now):
                 quote = self.record.day_book(symbol, market, now)
