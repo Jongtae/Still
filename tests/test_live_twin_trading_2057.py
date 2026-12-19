@@ -11,6 +11,8 @@ def test_a_claim_gives_regime_method_and_signal_in_either_language():
         'regime': 'trend up', 'method': 'trend pullback', 'signal': True}
     assert parse_claim('장세: 횡보 → 기법: 범위 회귀 | 신호: 없음, 밴드 미도달') == {
         'regime': '횡보', 'method': '범위 회귀', 'signal': False}
+    assert parse_claim('장세: 장전 혼조 → 기법: 현금 | 채택 신호 없음. 신규매수 0주')['signal'] is False
+    assert parse_claim('regime: range → method: range reversion, no signal yet')['signal'] is False
     # A claim without the form records nothing: it cannot count as a recorded regime and method.
     assert parse_claim('09:35 KRX ETF 관망, 신규 주문 0건') == {'regime': None, 'method': None, 'signal': None}
 

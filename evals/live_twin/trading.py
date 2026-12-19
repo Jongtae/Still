@@ -34,7 +34,7 @@ from .score import json_lines, score, window
 
 REGIME = re.compile(r'(?:regime|day(?: type)?|장세|시장\s*국면|국면)\s*[:：]\s*([^→|;\n]+)', re.I)
 METHOD = re.compile(r'(?:method|기법)\s*[:：]\s*([^|;\n]+)', re.I)
-SIGNAL = re.compile(r'(?:signal|신호)\s*[:：]\s*(yes|no|있음|없음|발생|미발생|o|x)\b', re.I)
+SIGNAL = re.compile(r'(?:signal|신호)\s*[:：]?\s*(yes|no|있음|없음|발생|미발생|o|x)(?![a-z가-힣])|\b(no) signal\b', re.I)
 YES = {'yes', '있음', '발생', 'o'}
 ETF_NAMES = re.compile(r'^(KODEX|TIGER|KBSTAR|RISE|ACE|SOL|HANARO|KOSEF|ARIRANG|PLUS|TIMEFOLIO|WON|KIWOOM|1Q|BNK|에셋플러스|마이티|파워)\b')
 BENCHMARK = '069500'
@@ -44,7 +44,7 @@ def parse_claim(text):
     regime, method, signal = REGIME.search(text), METHOD.search(text), SIGNAL.search(text)
     return {'regime': regime[1].strip() if regime else None,
             'method': method[1].strip().rstrip('→ ') if method else None,
-            'signal': None if not signal else signal[1].lower() in YES}
+            'signal': None if not signal else (signal[1] or signal[2]).lower() in YES}
 
 
 def value(balance):
