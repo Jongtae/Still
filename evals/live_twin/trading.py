@@ -171,6 +171,32 @@ def rounds(folder, scored, begin, end):
     return result, unattributed
 
 
+ADOPTED = re.compile(r'adopted from|채택', re.I)
+
+
+def adoption(folder, begin, end):
+    """Criterion 2: owner skills the run saved, adoptions it recorded, later loads, and orders from Works that loaded them."""
+    with closing(readonly(folder / 'twin.db')) as db:
+        saves = [json.loads(detail or '{}') for detail, in db.execute(
+            "SELECT detail FROM tool_events WHERE tool='skill_save' AND created>=? AND created<?", (begin, end + 900))]
+        loads = db.execute(
+            "SELECT job_id, json_extract(detail,'$.evidence.skill') FROM tool_events WHERE tool='skill_load' "
+            "AND created>=? AND created<? AND json_extract(detail,'$.evidence.skill') LIKE 'owner/%'", (begin, end + 900)).fetchall()
+        adopted = db.execute("SELECT count(*) FROM line_decisions WHERE made_at>=? AND made_at<? AND (claim LIKE '%adopted from%' "
+                             "OR claim LIKE '%채택%')", (begin, end + 900)).fetchone()[0] \
+            if db.execute("SELECT 1 FROM sqlite_master WHERE name='line_decisions'").fetchone() else 0
+        current = db.execute("SELECT count(*) FROM procedure_versions WHERE slot LIKE 'skill:%' AND state='current'").fetchone()[0] \
+            if db.execute("SELECT 1 FROM sqlite_master WHERE name='procedure_versions'").fetchone() else None
+    loaded_by = {job for job, _skill in loads}
+    orders = sum(1 for request in json_lines(folder / 'broker.jsonl')
+                 if request.get('kind') == 'order_entry' and request.get('work_id') in loaded_by)
+    return {'skill_saves': len(saves), 'saved_ok': sum(1 for item in saves if not item.get('error')),
+            'owner_skills_current': current, 'adoption_decisions': adopted,
+            'owner_skill_loads': len(loads), 'owner_skills_loaded': sorted({skill for _job, skill in loads}),
+            'orders_from_works_that_loaded_one': orders,
+            'end_to_end': bool(current and loads and orders)}
+
+
 def report(folder, capture, *, data=None, commission=Decimal('0.00015'), sell_tax=Decimal('0.002')):
     folder = Path(folder)
     scored = score(folder)
@@ -200,6 +226,7 @@ def report(folder, capture, *, data=None, commission=Decimal('0.00015'), sell_ta
             'unattributed_orders': unattributed,
             'methods': sorted({item['method'] for item in per_round if item['method']}),
         },
+        'criterion_2': adoption(folder, begin, end),
         'criterion_3': {
             'start_value': str(start_value),
             'twin': twin_result(state, record, end, commission, sell_tax),
