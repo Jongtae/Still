@@ -22,6 +22,8 @@ Do not search in every run. A search belongs to a run with time for it: the firs
    - **Find the real fee first.** Take the commission for this account type and channel from the broker's published fee schedule (search it), not from the account's trade history, which shows nothing until a trade happens. Test at that rate. Only when no schedule can be found, test at a high estimate and say so; do not test at two rates and let the worse one decide.
    - **The gate decides, not the index.** A candidate passes or fails on the gate's own measures (expectancy after costs, drawdown, trade count). Do not add a test that it must beat holding the index over the test period: the owner's target is how the line's results are reviewed over its horizon (section 12), not a filter on each method. Report the comparison with holding beside the gate result.
 5. **Decide.** Full gate pass: adopt at normal size. Data-limited and not clearly negative: adopt at reduced risk (section 9). Clearly negative: reject and record why. Never adopt a method because its source is famous.
+   - **Too little history is data-limited mode, not a rejection.** "Only five sessions to test on" or "no separate period to validate" adopts the candidate at reduced risk when its result so far is not clearly negative; the settled decisions then decide (section 9, *Recorded outcomes also decide*).
+   - **This procedure is yours, not the owner's.** Do not write the search, the gate or a validation period into the owner's line terms or rules as a condition. The owner's terms hold the owner's goal and limits only.
 
 ## How to adopt
 
