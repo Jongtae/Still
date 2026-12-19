@@ -1,0 +1,35 @@
+# Finding, testing and adopting a sourced method
+
+Read this with `skill_resource` when section 4 sends you here. The methods in section 4 and 6 are where you start, not a closed list. When the owner gives a goal and limits and leaves the method to you, finding better methods is part of the work.
+
+## When to search
+
+Search when any of these holds, and say which one:
+
+- the owner handed the method to you (goal and limits only, or "find a method yourself") and the line has no method of its own yet;
+- today's day type has no method that is adopted for this line and passed the gate (section 9), or the only one is "stand aside";
+- a method's settled decisions for a day type turned clearly negative after costs (section 11);
+- the owner asks for it.
+
+Do not search in every run. A search belongs to a run with time for it: the first run of a session before the open, a run with no position and no pending signal, or a Work the owner started. A run that has a live signal places its order first (section 7) and searches later.
+
+## How to search
+
+1. **Look outside, with sources.** Use `web_search` or a connected data tool for published methods that fit the day type and the instruments the owner allows: peer-reviewed or working papers (SSRN, arXiv, journals), textbooks, exchange or index-provider research, and maintained open-source strategy libraries with a licence. Prefer methods tested out of sample, after costs, on instruments like the owner's. Note for each: the source (authors, title, year, link), what it was tested on, its rules, its holding time and its reported result after costs.
+2. **Use only what was public at the decision time.** In a replay of a past session, the source and the bars you test on must predate the decision.
+3. **Pick at most three candidates.** Rules must be exact enough for a condition check: the signal, the entry price, the stop, the exit and the size. Drop a candidate whose rules need judgment you cannot write down, data you cannot get, or an order type the broker or the owner's limits do not allow (for example shorting, leverage or margin when the owner said cash only).
+4. **Run the gate (section 9) on each.** Use the line's saved bars and whatever history the broker or a public source gives for the same instruments; state the sessions, bars and trades. Costs are the broker's commission, taxes and one tick of slippage per fill.
+5. **Decide.** Full gate pass: adopt at normal size. Data-limited and not clearly negative: adopt at reduced risk (section 9). Clearly negative: reject and record why. Never adopt a method because its source is famous.
+
+## How to adopt
+
+An adopted method is kept so later runs use it the same way:
+
+- **Save it as the owner's own skill** with `skill_save`: a short `name` (the method and the day type it serves), a `description` that names the day type, the instruments, the source and the gate result, and a `method` in your own words with the exact rules (signal, entry limit, stop, exit, size), the source citation and the gate figures. Do not paste the source's text. A saved skill becomes current only when this Work reaches its outcome, and it grants nothing.
+- **Record the adoption** as a decision (`entrusted_line` `decide` on a line): `about` the day type, a `claim` that starts `regime: <day type> → method: <name> | adopted from <source>` with the gate mode and figures, an `expectation` of what the settled trades should show, and a `settle_after` a few sessions ahead.
+- **Use it.** From the next decision on, section 4's choice for that day type is the adopted method. Later runs load it with `skill_load` (`owner/<name>`) before they plan. Its signals are signals like any other (section 7).
+- **Keep it honest.** Settle its decisions like the others. When they turn clearly negative after costs, it returns to observe-only (section 9) and the search starts again for that day type.
+
+## What it never changes
+
+A found method never widens the owner's budget, stop, daily or cumulative loss limits, instruments, hours or approvals, and never replaces an entry rule the owner named (section 1). It decides only what to do inside them.

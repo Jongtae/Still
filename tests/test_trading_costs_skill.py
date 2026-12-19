@@ -45,7 +45,7 @@ class TradingCostsContent(unittest.TestCase):
         record = inspect_skill(FOLDER)
         self.assertEqual((record['status'], record['licence']), (['supported_as_is'], 'AGPL-3.0-only'))
         frontmatter, _body = parse_frontmatter(self.text)
-        self.assertEqual(frontmatter['metadata']['version'], '2')
+        self.assertEqual(frontmatter['metadata']['version'], '3')
         listed = {row['name']: row for row in reference_skills()}
         # #1291: pinned to one exact commit and its content digest.
         self.assertRegex(listed[NAME]['address'], rf'^github\.com/{REPO}/tree/[0-9a-f]{{40}}/skills/{NAME}$')
@@ -61,7 +61,7 @@ class TradingCostsContent(unittest.TestCase):
             self.assertIn(phrase, header)
 
     def test_it_teaches_the_cost_check_the_hold_back_and_net_reporting(self):
-        for phrase in ('minimum fee', 'Do not assume it is zero', 'round-trip cost =', 'break-even move =',
+        for phrase in ('minimum fee', 'Never assume it is zero', 'never hold an order only because a fee is unconfirmed', 'round-trip cost =', 'break-even move =',
                        'Selling at the same price you bought is always a loss', 'do not place the order',
                        'Then wait for their decision', '**net P&L**', 'never present gross P&L as the result',
                        # #1772: the owner's own decision and a loss-cutting sell are not held back by cost.

@@ -3,7 +3,7 @@ name: trading-costs
 description: A method for checking, before placing a buy or sell order, whether the expected gain survives commission, tax and spread; telling the owner instead of placing the order when costs would eat the gain, unless the owner already said to trade anyway; never holding back a loss-cutting sell; and reporting profit and loss net of costs. Use when the owner asks you to trade, or to report how a trade went. It is a cost check, not trading advice.
 license: AGPL-3.0-only
 metadata:
-  version: "2"
+  version: "3"
 ---
 # Checking trading costs before an order
 
@@ -20,7 +20,7 @@ Take every cost from the account or the broker's own fee schedule for this order
 - **Spread**: the gap between the best buy and sell price now. Buying at the ask and selling at the bid loses the spread even if the price does not move.
 - **Other**: currency conversion, platform or network fees, if this order has them.
 
-If you cannot find a cost, say which one is unknown and treat the check as incomplete. Do not assume it is zero.
+If the account does not show a cost, take it from the broker's published fee schedule and say so. If that is not available either, estimate it on the high side, say it is an estimate, and go on. Never assume it is zero, and never hold an order only because a fee is unconfirmed.
 
 ## 2. Compute the round-trip cost and the break-even move
 
