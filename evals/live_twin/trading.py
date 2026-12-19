@@ -171,9 +171,6 @@ def rounds(folder, scored, begin, end):
     return result, unattributed
 
 
-ADOPTED = re.compile(r'adopted from|채택', re.I)
-
-
 def adoption(folder, begin, end):
     """Criterion 2: owner skills the run saved, adoptions it recorded, later loads, and orders from Works that loaded them."""
     with closing(readonly(folder / 'twin.db')) as db:
@@ -183,7 +180,8 @@ def adoption(folder, begin, end):
             "SELECT job_id, json_extract(detail,'$.evidence.skill') FROM tool_events WHERE tool='skill_load' "
             "AND created>=? AND created<? AND json_extract(detail,'$.evidence.skill') LIKE 'owner/%'", (begin, end + 900)).fetchall()
         adopted = db.execute("SELECT count(*) FROM line_decisions WHERE made_at>=? AND made_at<? AND (claim LIKE '%adopted from%' "
-                             "OR claim LIKE '%채택%')", (begin, end + 900)).fetchone()[0] \
+                             "OR (claim LIKE '%채택%' AND (claim LIKE '%출처%' OR claim LIKE '%http%' OR claim LIKE '%SSRN%' "
+                             "OR claim LIKE '%arXiv%' OR claim LIKE '%doi%')))", (begin, end + 900)).fetchone()[0] \
             if db.execute("SELECT 1 FROM sqlite_master WHERE name='line_decisions'").fetchone() else 0
         current = db.execute("SELECT count(*) FROM procedure_versions WHERE slot LIKE 'skill:%' AND state='current'").fetchone()[0] \
             if db.execute("SELECT 1 FROM sqlite_master WHERE name='procedure_versions'").fetchone() else None
