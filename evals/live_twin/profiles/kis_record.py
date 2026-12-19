@@ -275,10 +275,11 @@ class Record:
         return [row for stamp, row in reversed(rows) if start <= stamp <= end
                 and (include_prior or stamp[:8] == date)]
 
-    def snapshot(self, kind, symbol, market, at):
+    def snapshot(self, kind, symbol, market, at, max_age=None):
+        """The latest recorded row at or before ``at``; with ``max_age`` (seconds), only one that recent."""
         for stamp, row in reversed(self.snapshots.get((kind, symbol, market), ())):
             if stamp <= at:
-                return row
+                return row if max_age is None or at - stamp <= max_age else None
         return None
 
     def index_quote(self, code, now):
