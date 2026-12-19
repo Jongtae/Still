@@ -203,6 +203,27 @@ class Record:
             quote.update(stck_sdpr=str(base), prdy_vrss=str(price - base), prdy_ctrt=f'{100 * (price - base) / base:.2f}')
         return quote
 
+    def book(self, symbol, market, now, *, session_open):
+        """The captured book, unless a later minute bar has traded since it was seen.
+
+        A live capture holds books only when a run asked for one, so the last one
+        can be hours old by the replayed minute (2026-12-18: books of 12:06 and
+        12:26 answered every request until the close, and each signal was held as
+        stale). A book older than the newest bar is replaced by one around that bar.
+        """
+        seen = None
+        for stamp, row in reversed(self.snapshots.get(('asking', symbol, market), ())):
+            if stamp <= now.timestamp():
+                seen = (stamp, row)
+                break
+        rows = self.bars('stock', symbol, market, now.strftime('%Y%m%d%H%M%S'))
+        if rows and session_open:
+            last = datetime.strptime(rows[0]['stck_bsop_date'] + rows[0]['stck_cntg_hour'],
+                                     '%Y%m%d%H%M%S').replace(tzinfo=KST).timestamp()
+            if seen is None or seen[0] < last:
+                return self.day_book(symbol, market, now)
+        return seen[1] if seen else {}
+
     def day_book(self, symbol, market, now):
         """A one-tick book around the last minute bar's price; the size is nominal."""
         rows = self.bars('stock', symbol, market, now.strftime('%Y%m%d%H%M%S'))

@@ -165,10 +165,8 @@ class Ledger:
                 data.update(stck_prpr=price, stck_shrn_iscd=symbol)
             return success(output=data)
         if endpoint == 'inquire-asking-price-exp-ccn':
-            quote = self.record.snapshot('asking', symbol, market, now.timestamp()) or {}
             venue = 'NXT' if market == 'NX' else 'KRX'
-            if not quote and session_open(SESSIONS[venue], now):
-                quote = self.record.day_book(symbol, market, now)
+            quote = self.record.book(symbol, market, now, session_open=session_open(SESSIONS[venue], now))
             return success(output1=quote, output2={'stck_prpr': price, 'stck_shrn_iscd': symbol} if price else {})
         if endpoint == 'inquire-index-price':
             quote = self.record.snapshot('index_quote', symbol, 'J', now.timestamp())
