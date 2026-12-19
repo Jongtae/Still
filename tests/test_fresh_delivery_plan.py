@@ -504,9 +504,9 @@ def test_frontier_declares_completed_units_and_owner_authorized_wave_2():
     program = current["programs"]["FRONTIER-01"]
     items = items_of(current)
     # #822 closed out on 2026-11-25 on the owner's acceptance of the scenario measurements;
-    # STEWARD-01 (#1828) holds the declared goal since 2026-12-12.
+    # AUTO-TRADE-01 (#2057) holds the declared goal since 2026-12-20.
     assert invariants.assert_declared_goal_shape(TestCase(), plan=current) == "goal-ready"
-    assert current["next_goal"]["id"] == "STEWARD-01"
+    assert current["next_goal"]["id"] == "AUTO-TRADE-01"
     assert "heartbeat stays paused" in current["next_goal"]["action"]
     assert program["status"] == "complete"
     assert "FRONTIER-01" in invariants.closed_out_programs(current)
@@ -591,7 +591,7 @@ def test_frontier_declares_completed_units_and_owner_authorized_wave_2():
 def test_frontier_historical_programs_and_completed_units_stay_unselectable(tmp_path):
     current = plan()
     closed = set(invariants.closed_out_programs(current))
-    assert set(current["programs"]) - {"FRONTIER-01", "STEWARD-01"} <= closed | invariants.LEGACY_CLOSED_PROGRAMS
+    assert set(current["programs"]) - {"FRONTIER-01", "AUTO-TRADE-01"} <= closed | invariants.LEGACY_CLOSED_PROGRAMS
     invariants.assert_completed_work_is_unselectable(TestCase(), current)
     path = tmp_path / "delivery-plan.yaml"
     completed = current["history"]["documented_completed_iterations"]
@@ -1115,7 +1115,9 @@ def test_frontier_919_records_request_side_recall():
     assert unit['contract'] == 'frontier-delivery.en.md' and unit['depends_on'] == []
     program = current['programs']['FRONTIER-01']
     assert program['ordered_substeps'][-1] == name and program['completed_substeps'][-1] == name
-    assert current['history']['documented_completed_iterations'][-2:] == [name, 'FRONTIER-01']
+    history = current['history']['documented_completed_iterations']
+    # FRONTIER-01's closeout follows its last unit; later closeouts (STEWARD-01, #2057) append after it.
+    assert history[history.index('FRONTIER-01') - 1:history.index('FRONTIER-01') + 1] == [name, 'FRONTIER-01']
     activation = items['FRONTIER-01']['completed_substeps'][name]
     assert activation['issue'] == 919 and activation['status'] == 'complete-on-merge'
     assert 'Korean particle list is dropped' in activation['decision']
@@ -1132,30 +1134,45 @@ STEWARD_ISSUES = {"STEWARD-SPEC-01": 1829, "STEWARD-PACE-01": 1830, "STEWARD-TER
                   "STEWARD-SKILL-01": 1834, "STEWARD-EVAL-01": 1835, "STEWARD-CAPS-ALL-01": 1849}
 
 
-def test_steward_is_the_owner_activated_goal_with_parallel_spec_and_pace():
-    """#1828: owner decisions D1-D11 select STEWARD-01; nothing runs that was not listed."""
+def test_steward_is_closed_out_and_its_eval_is_absorbed_into_auto_trade():
+    """#1828 closed out 2026-12-20 (#2057): eight units merged; STEWARD-EVAL-01 did not run and moves to AUTO-TRADE-01."""
     current = plan()
     program = current["programs"]["STEWARD-01"]
     items = items_of(current)
-    assert invariants.assert_declared_goal_shape(TestCase(), plan=current) == "goal-ready"
-    assert current["next_goal"] == {**current["next_goal"], "id": "STEWARD-01", "status": invariants.GOAL_READY}
-    assert "heartbeat stays paused" in current["next_goal"]["action"]
+    assert program["status"] == "complete"
+    assert "STEWARD-01" in invariants.closed_out_programs(current)
+    invariants.assert_closed_out_record(TestCase(), current, "STEWARD-01")
+    invariants.assert_completed_work_is_unselectable(TestCase(), current)
+    assert current["next_goal"]["id"] != "STEWARD-01"
     invariants.assert_activation_record(TestCase(), "STEWARD-01 activation", program["activated_by"])
-    assert program["ordered_substeps"] == STEWARD_ORDER
+    completed = STEWARD_ORDER[:-1]
+    # D13: the eval was moved out of the activated order into a deferral that names its successor, so
+    # unfinished work does not close the program as if it were an ordered substep.
+    assert program["ordered_substeps"] == completed
     assert program["active_substeps"] == []
-    assert program["completed_substeps"] == ["STEWARD-SPEC-01", "STEWARD-PACE-01", "STEWARD-TERMS-01",
-                                             "STEWARD-LEDGER-01", "STEWARD-MANDATE-01", "STEWARD-CAPS-ALL-01",
-                                             "STEWARD-WORKSPACE-01", "STEWARD-SKILL-01"]
+    assert program["completed_substeps"] == completed
     assert program["parallel_eligible_substeps"] == ["STEWARD-SPEC-01", "STEWARD-PACE-01"]
-    assert set(program["decisions"]) == {"D1", "D2", "D3", "D4", "D5", "D6", "D7", "D8", "D9", "D10", "D11", "D12"}
+    assert set(program["decisions"]) == {"D1", "D2", "D3", "D4", "D5", "D6", "D7", "D8", "D9", "D10", "D11", "D12",
+                                         "D13"}
     assert {name: items[name]["issue"] for name in STEWARD_ORDER} == STEWARD_ISSUES
     for name in STEWARD_ORDER:
         assert items[name]["program"] == "STEWARD-01"
-        expected = "complete-on-merge" if name in ("STEWARD-SPEC-01", "STEWARD-PACE-01", "STEWARD-TERMS-01",
-                                                   "STEWARD-LEDGER-01", "STEWARD-MANDATE-01",
-                                                   "STEWARD-CAPS-ALL-01", "STEWARD-WORKSPACE-01",
-                                                   "STEWARD-SKILL-01") else "parent-controlled"
+        expected = "complete-on-merge" if name in completed else "not-executed"
         assert items[name]["activation_status"] == expected
+    done = items["STEWARD-01"]["completed_substeps"]
+    assert {name: (done[name]["issue"], done[name]["pull_request"]) for name in completed} == {
+        "STEWARD-SPEC-01": (1829, 1837), "STEWARD-PACE-01": (1830, 1840), "STEWARD-TERMS-01": (1838, 1841),
+        "STEWARD-LEDGER-01": (1831, 1842), "STEWARD-MANDATE-01": (1832, 1845),
+        "STEWARD-CAPS-ALL-01": (1849, 1850), "STEWARD-WORKSPACE-01": (1833, 1848),
+        "STEWARD-SKILL-01": (1834, 1847)}
+    # The deferred eval names its successor and is not claimed complete.
+    deferred = program["deferred_substeps"]
+    assert (deferred["successor_issue"], deferred["substeps"]) == (2057, ["STEWARD-EVAL-01"])
+    assert "unexecuted_substeps" not in program
+    assert "ninth ordered unit" in program["decisions"]["D13"]
+    assert "STEWARD-EVAL-01" not in current["history"]["documented_completed_iterations"]
+    assert "STEWARD-01" in current["history"]["documented_completed_iterations"]
+    assert "AUTO-TRADE-01" in program["closeout"] and "heartbeat stayed paused" in program["closeout"]
     assert "per account" in program["decisions"]["D11"] and "owner's own typed conversation Work" in program["decisions"]["D11"]
     # The order is a dependency chain after the two parallel units; D7 put TERMS before LEDGER.  D8: WORKSPACE no
     # longer waits for MANDATE; it follows LEDGER.  D9 (#1849) adds CAPS-ALL after MANDATE, on which it depends.
@@ -1165,3 +1182,27 @@ def test_steward_is_the_owner_activated_goal_with_parallel_spec_and_pace():
     assert items["STEWARD-CAPS-ALL-01"]["depends_on"] == ["STEWARD-MANDATE-01"]
     assert items["STEWARD-TERMS-01"]["depends_on"] == ["STEWARD-SPEC-01"]
     assert items["STEWARD-SPEC-01"]["depends_on"] == items["STEWARD-PACE-01"]["depends_on"] == []
+
+
+def test_auto_trade_is_the_owner_activated_goal_and_grants_no_live_orders():
+    """#2057: the owner's 2026-12-20 decision selects AUTO-TRADE-01; escalated units stay owner-merged."""
+    current = plan()
+    program = current["programs"]["AUTO-TRADE-01"]
+    items = items_of(current)
+    assert invariants.assert_declared_goal_shape(TestCase(), plan=current) == "goal-ready"
+    assert current["next_goal"] == {**current["next_goal"], "id": "AUTO-TRADE-01", "status": invariants.GOAL_READY}
+    assert "heartbeat stays paused" in current["next_goal"]["action"]
+    assert program["status"] == invariants.GOAL_READY
+    assert program["issue"] == program["activated_by"]["issue"] == 2057
+    assert program["activated_by"]["date"] == "2026-12-20"
+    invariants.assert_activation_record(TestCase(), "AUTO-TRADE-01 activation", program["activated_by"])
+    assert items["AUTO-TRADE-01"]["activation_status"] == invariants.GOAL_READY
+    assert items["AUTO-TRADE-01"]["milestone"] == "auto-trade" and "auto-trade" in current["milestones"]
+    assert program["active_substeps"] == [] and program["completed_substeps"] == []
+    assert "STEWARD-EVAL-01" in program["decisions"]["steward-eval-absorbed"]["decision"]
+    # No D6-like standing rule: an escalated unit is merged by the owner.
+    assert "merged by the owner" in program["allowed_authority"]
+    assert "merged by the owner" in program["escalated_review"]
+    for excluded in ("Live account orders", "widening", "releases", "deployment"):
+        assert excluded in program["non_goals"]
+    assert "AUTO-TRADE-01" not in current["history"]["documented_completed_iterations"]
