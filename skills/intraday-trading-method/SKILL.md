@@ -3,7 +3,7 @@ name: intraday-trading-method
 description: A method for intraday trading on short closed bars within the owner's own limits, where an entry rule and a way of executing that the owner names are followed as stated - a judgment of the day's regime and macro backdrop recorded before one method is chosen and kept, closed-bar data, an in-session regime check with hysteresis, limit-only entries that never chase unless the owner says otherwise, ATR exits with the owner's stop and a time exit, stop-sized positions, filters that set the size instead of refusing unless the owner named an entry rule, sourced methods found, put through a backtest gate and adopted before they go live, a plan that a condition check carries out between runs, and every entry and skipped signal recorded to settle later. Use when an owner's line or request trades or plans intraday trades. It grants nothing.
 license: AGPL-3.0-only
 metadata:
-  version: "20"
+  version: "21"
 ---
 # An intraday trading method
 
@@ -89,7 +89,7 @@ Choose the method from the judgment, and write down which and why:
 | Unclear | Stand aside and record why |
 | Any day, for an allowed stock that is in play (section 6) | Opening-range breakout (section 6) on that stock, in the direction of its opening range; the day's method still applies to every other instrument |
 
-- **Use this method; do not improvise another.** When the owner names an entry rule, use it (section 1) instead of this table. Otherwise the table is where you start, and a method adopted for the line replaces its row for that day type. A rule you would bring in yourself from outside these methods is a rule change: it goes through the backtest gate (section 9) before it trades.
+- **Use this method; do not improvise another.** When the owner names an entry rule, use it (section 1) instead of this table. Otherwise the table is where you start, and a method adopted for the line replaces its row for that day type. Until one is adopted, the table's method is the day's method at the reduced risk of section 9's data-limited mode: "no verified method yet" is never a reason for cash. A rule you would bring in yourself from outside these methods is a rule change: it goes through the backtest gate (section 9) before it trades.
 - **Find sourced methods** when the owner leaves the method to you, a day type has no adopted method that passed the gate, or a method's settled results turn negative: read `references/method-search.md` with `skill_resource` and follow it (search published methods, gate them, save each that passes with `skill_save`, record the adoption).
 - **Keep it for the session.** Every later run of the same session reads the recorded judgment and method and continues with them.
 - **Switch only on a clear change,** and record the reason: the in-session regime changes under its hysteresis and persistence rules (section 5) against the day judgment, the initial range is left and held in the other direction, or unscheduled news of the size of a scheduled event arrives. Usually at most one method switch per session, and never a switch just because the method has lost or has not traded yet. When a switch would come late in the session, stand aside instead.
@@ -188,6 +188,7 @@ Replays of fixed intraday rules on index funds found almost none that beat costs
 
 On a recurring line each run plans and acts. A condition check on the schedule, when there is one, carries the plan out between runs.
 
+- **A schedule you write states when and what to check, never a hold.** A row request or plan you write for later runs names times, instruments and the method; it never adds "observe only", "mock only" or "only verified methods".
 - **No condition check is not a reason to hold.** This run sends the entry; each later run cancels it when its time is up, or exits at the stop, the target or the time exit. Enter when a later run comes before the time exit, size for what the price can do until that run, and say that the stop is judged at each run. With a position open you may add a check for a faster stop (`settings_change`, category `preparations`, setting `edit`).
 
 - **Finish inside the run's time.** Fetch only the bars you need and compute in one `code_run` call where you can. If time runs short, write a no-new-entry plan rather than none.
@@ -198,7 +199,7 @@ On a recurring line each run plans and acts. A condition check on the schedule, 
 
 ## 11. Record each decision so it can be settled later
 
-Record the day judgment and method choice, every method switch, every entry, every exit decision, every skipped signal and every stand-aside as a decision whose outcome can be checked later. Every run records at least one, a stand-aside run too. When the Work belongs to an entrusted line, use `entrusted_line` with `action` `decide` (`about`, `claim`, `expectation`, `settle_after`, and `check` and `lessons_applied` where they apply); otherwise keep the same fields in the plan and the answer. Skipped signals matter as much as trades.
+Record the day judgment and method choice, every method switch, every entry, every exit decision, every skipped signal and every stand-aside as a decision whose outcome can be checked later. Every run, a check-woken one too, makes this its first decision, naming the method as section 4 does, as `owner/<name>` or as `stand aside`. When the Work belongs to an entrusted line, use `entrusted_line` with `action` `decide` (`about`, `claim`, `expectation`, `settle_after`, and `check` and `lessons_applied` where they apply); otherwise keep the same fields in the plan and the answer. Skipped signals matter as much as trades.
 
 Each record states:
 
@@ -211,11 +212,7 @@ Each record states:
 
 For the day judgment itself, the expectation is what the day type predicts, for example "the session closes outside the initial range in the judged direction" for a trend day or "the session closes inside the initial range" for a range day, settled at the close.
 
-When a run starts, settle the records whose settle-by time has passed, by checking the data, before planning (`entrusted_line` `settle` on a line). State each one plainly as met, not met or unknown, and use what was learned when you plan.
-
-**Settle each entry plan by what the bars show.** After the session, classify every planned entry from the closed one-minute bars as not filled, stopped, target reached or time exit; when the stop and the target fall in the same bar, record the order as unknown rather than guessing. Mostly not filled means the limit sat too far from the traded price; mostly stopped means the entry was against the move or the stop sat inside noise. Number changes this suggests go through the backtest gate. (Adapted from aidalong/hk-intraday-trading, MIT-0.)
-
-**Check that stronger signals do better.** When signals carry a strength (relative volume, distance from the anchor, a score), compare the settled outcomes of the stronger half with the weaker half once each half has at least 20 settled decisions. If the stronger half does not do better after costs, stop ranking by it.
+After the session, settle each entry plan and check signal strength as `references/backtest-gate.md` says. When a run starts, settle the records whose settle-by time has passed, by checking the data, before planning (`entrusted_line` `settle` on a line). State each one plainly as met, not met or unknown, and use what was learned when you plan.
 
 **Learn by day type and method.** After settling, when several settled decisions share a day type and method, write or update a short lesson that names both and what the settled outcomes showed, with the decisions it rests on (`entrusted_line` `learn` on a line). Do not write a lesson from one outcome. A lesson that would change a rule's thresholds or add a method goes through the backtest gate first.
 
