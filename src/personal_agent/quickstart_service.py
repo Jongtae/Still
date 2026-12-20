@@ -47,7 +47,7 @@ from .conversation_projection import (BLOCKER_CLOUD_PROFILE, BLOCKER_MODEL_UNVER
                                       answer_note, owner_cause, report_statement, terminal_text, tried_statement, turn_qualifier,
                                       verified_portion, worker_directed_refusal)
 from .subscription_engines import SubscriptionEngines
-from .bounded_execution import SECRET_PATTERN, reported_usage, BRIDGE_UNAVAILABLE, CLI_TOOL_CALLS_KEPT, TOOL_INCOMPLETE, TOOL_INCOMPLETE_TEXT, bridge_sdk_problem, incomplete_bridge_calls, MAX_NATIVE_EXCERPT, STALL_STOP_RECORD
+from .bounded_execution import ACP_SEARCH_UNFINISHED, SECRET_PATTERN, reported_usage, BRIDGE_UNAVAILABLE, CLI_TOOL_CALLS_KEPT, TOOL_INCOMPLETE, TOOL_INCOMPLETE_TEXT, bridge_sdk_problem, incomplete_bridge_calls, MAX_NATIVE_EXCERPT, STALL_STOP_RECORD
 from .bounded_execution import AgentOSMcpTools, ReadOnlyAgentOSMcpTools, StrictIsolatedAgentOSMcpTools, BoundedExecutionAdapter, ExecutionError, ExecutionResult, MAX_PROMPT_BYTES, BOUNDED_PROFILE, HOST_CLI_PROFILES, STRICT_PROFILE, profile_actions, profile_status, route_unavailable
 from .orchestrator import DEFAULT_MODEL_LABEL, MIN_ATTEMPT_SECONDS, model_refused, observations_with_pages, preview_text, remember_model_refusal
 from .orchestrator import (EVENT_TOOL as ORCHESTRATION_EVENT, PURPOSE as ORCHESTRATION_PURPOSE, NOT_JUDGED, NOT_REACHED, OWNER_NEEDED, REACHED, UNJUDGED, WORKER_FAILED,
@@ -2615,6 +2615,12 @@ class AgentService:
                 # Search was off for this turn or Still's permission setting
                 # refused it: nothing about the CLI's availability was learned.
                 record('web_search','unavailable',json.dumps({**base,'code':'native_search_off','reason':reason},ensure_ascii=False))
+                continue
+            if state!='succeeded' and search.get('reason')==ACP_SEARCH_UNFINISHED:
+                # #2061: the engine never said how its own search ended.  Still did not run it and its
+                # result is unknown, not failed, so it is kept (with its queries, above) without
+                # deciding the Work's outcome; a search the engine reported failed stays failed below.
+                record('web_search','unavailable',json.dumps({**base,'code':'native_search_unfinished','reason':reason},ensure_ascii=False))
                 continue
             if state!='succeeded':
                 record('web_search','failed',json.dumps({**base,'code':'tool_failed','retry':'permanent','effect':'none',
