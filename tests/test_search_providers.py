@@ -1141,6 +1141,26 @@ class ServiceIntegration(unittest.TestCase):
                 self.assertEqual((events[-1][1], last['code']), (status, code))
                 self.assertEqual(service.store.config(NATIVE_STATUS_KEY, {}), {})
 
+    def test_an_engine_search_never_reported_finished_does_not_decide_the_works_outcome_2061(self):
+        """#2061: a twin replay adopted a method, and one unfinished engine search left the Work partial."""
+        from personal_agent.agent_runtime import outcome_from_events
+        from personal_agent.bounded_execution import ACP_SEARCH_UNFINISHED
+        service = self.service()
+        events = [('skill_save', 'succeeded', json.dumps({'host_action': 'skill_save'}))]
+        meta = {'native_searches': [
+            {'id': 'u', 'engine': 'codex', 'queries': ['intraday momentum paper'], 'results': [],
+             'state': 'failed', 'reason': ACP_SEARCH_UNFINISHED},
+            {'id': 'f', 'engine': 'codex', 'queries': ['other'], 'results': [], 'state': 'failed', 'reason': ''}]}
+        service.record_cli_native_searches('job', 'codex', meta, lambda *e: events.append(e))
+        statuses = [(tool, status, json.loads(detail).get('code')) for tool, status, detail in events[1:]]
+        self.assertEqual(statuses, [('web_search', 'running', None), ('web_search', 'unavailable', 'native_search_unfinished'),
+                                    ('web_search', 'running', None), ('web_search', 'failed', 'tool_failed')])
+        # The query that may have left the machine stays recorded.
+        self.assertEqual(json.loads(events[1][2])['arguments']['query'], 'intraday momentum paper')
+        # Without the search the engine reported failed, the Work's own steps decide: it succeeded.
+        self.assertEqual(outcome_from_events(events[:3])[0], 'succeeded')
+        self.assertEqual(outcome_from_events(events)[0], 'partial')
+
     def test_worker_reported_search_text_is_redacted_capped_and_labelled(self):
         """#621: the fixture's searches become worker-reported evidence; secrets never reach it or the turn record."""
         from personal_agent.quickstart_service import native_observation_line
