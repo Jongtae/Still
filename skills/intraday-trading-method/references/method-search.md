@@ -11,7 +11,7 @@ Search when any of these holds, and say which one:
 - a method's settled decisions for a day type turned clearly negative after costs (section 11);
 - the owner asks for it.
 
-**Give the search a Work of its own.** When the same request also asks you to set up or change the line's schedules or terms, do that first and finish; then schedule one run soon after (a one-off row, today, with the request "find, gate and adopt sourced methods for this line") and do the search there. A Work that does both runs out of time, and a method saved in a Work that did not reach its outcome never becomes current. Until the search run finishes, rounds trade the section 4 table at reduced risk.
+**Give the search a Work of its own.** When the same request also sets up or changes the line's schedules or terms, do that, then call `schedule_preparation` once for a one-off run due within a few minutes whose request is only "find, gate and adopt sourced intraday methods for this line (intraday-trading-method, references/method-search.md)", and finish without searching yourself. A Work that does both runs out of time, and a method saved in a Work that did not reach its outcome never becomes current. Never put the search into the recurring rounds' request. Until the search run adopts a method, rounds record `stand aside` when the owner asked for a found and validated method, and otherwise trade the section 4 table at reduced risk.
 
 Do not search in every run. A search belongs to a run with time for it: the first run of a session before the open, a run with no position and no pending signal, or a Work the owner started. A run that has a live signal places its order first (section 7) and searches later.
 
