@@ -37,6 +37,7 @@ An adopted method is kept so later runs use it the same way:
 - **Record the adoption** as a decision (`entrusted_line` `decide` on a line): `about` the day type, a `claim` that starts `regime: <day type> → method: <name> | adopted from <source>` with the gate mode and figures, an `expectation` of what the settled trades should show, and a `settle_after` a few sessions ahead.
 - **Carry the rules with it.** Write the exact rules (signal, entry limit, stop, exit, size) into the adoption decision's claim and the line's open matters too, so later runs trade it even before the saved skill becomes current.
 - **Use it.** From the next decision on, section 4's choice for that day type is the adopted method. Later runs load it with `skill_load` (`owner/<name>`) before they plan. Its signals are signals like any other (section 7).
+- **Keep it for the session.** Once adopted, it trades for the rest of the session at the size its gate mode allows. A test you run again during the session does not move it to observe-only; only its settled decisions do (next item).
 - **Keep it honest.** Settle its decisions like the others. When they turn clearly negative after costs, it returns to observe-only (section 9) and the search starts again for that day type.
 
 ## What it never changes

@@ -50,7 +50,7 @@ class IntradayMethodContent(unittest.TestCase):
         self.assertEqual((record['status'], record['licence']), (['supported_as_is'], 'AGPL-3.0-only'))
         self.assertEqual(sorted(record['files']), ['SKILL.md', GATE, SEARCH], 'text only: no scripts Still would refuse')
         frontmatter, _body = parse_frontmatter(self.text)
-        self.assertEqual(frontmatter['metadata']['version'], '27')
+        self.assertEqual(frontmatter['metadata']['version'], '28')
         listed = {row['name']: row for row in reference_skills()}
         # #1291: pinned to one exact commit and its content digest.
         self.assertRegex(listed[NAME]['address'], rf'^github\.com/{REPO}/tree/[0-9a-f]{{40}}/skills/{NAME}$')
@@ -242,6 +242,7 @@ class IntradayMethodContent(unittest.TestCase):
             self.assertIn(phrase, entries)
         first = self.text[self.text.index('## 1. The owner'):self.text.index('## 2.')]
         self.assertIn("**Every run's first record** (section 11)", first)
+        self.assertIn('a close-out or check run too', first)
         record = self.text[self.text.index('## 11. Record each decision'):self.text.index('## 12.')]
         for phrase in ('`regime: <day type> → method: <method> | signal: yes`', '`| signal: no`',
                        'Every run, a check-woken one too, makes this its first decision', '`stand aside`'):
@@ -250,7 +251,7 @@ class IntradayMethodContent(unittest.TestCase):
         for phrase in ('## When to search', '**Search across everything the owner allows, not one fund.**', 'individual stocks that are in play by relative volume', '**Where the search runs.**', 'call `schedule_preparation` once for a one-off run', 'Never put the search or the line\'s overall goal into the recurring rounds', '**Pick candidates per day type, best evidence first.**', 'If none passes, that is a finished search', 'Use only what was public at the decision time', 
                        'Run the gate (section 9) on each', '**Gather history first.**', 'at least 20 sessions', '**Find the real fee first.**', 'published fee schedule', '**The gate decides, not the index.**', '**Too little history is data-limited mode, not a rejection.**', '**This procedure is yours, not the owner\'s.**', 'not a filter on each method', 'Never adopt a method because its source is famous',
                        'with `skill_save`', 'Do not paste the source', '| adopted from <source>',
-                       '`skill_load` (`owner/<name>`)', '**Carry the rules with it.**', 'returns to observe-only',
+                       '`skill_load` (`owner/<name>`)', '**Carry the rules with it.**', 'A test you run again during the session does not move it to observe-only', 'returns to observe-only',
                        "never widens the owner's budget", 'never replaces an entry rule the owner named'):
             self.assertIn(phrase, search)
 
