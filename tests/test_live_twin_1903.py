@@ -1068,3 +1068,24 @@ def test_live_twin_a_captured_book_gives_way_to_later_bars_2058():
     # Outside the session the last book seen stays the answer.
     closed = record.book('000001', 'J', datetime(2026, 12, 18, 15, 50, tzinfo=KST), session_open=False)
     assert closed['aspr_acpt_hour'] == '120618'
+
+
+def test_live_twin_codex_launches_drop_the_wall_clock_date():
+    # A 12-18 replay run on 12-19 read <current_date>2026-12-19 and refused every signal as past.
+    from evals.live_twin.boot.twin_boot import codex_argv
+    assert codex_argv(['/opt/bin/codex', 'app-server', '--stdio'])[:3] == [
+        '/opt/bin/codex', '-c', 'include_environment_context_time=false']
+    assert codex_argv(['/opt/bin/codex', 'exec', '--json'])[-2:] == ['exec', '--json']
+    assert codex_argv(['/usr/bin/python3', '-c', 'x']) == ['/usr/bin/python3', '-c', 'x']
+    assert codex_argv('codex exec') == 'codex exec'
+
+
+def test_live_twin_codex_acp_config_drops_the_wall_clock_date():
+    from types import ModuleType
+    from evals.live_twin.boot import twin_boot
+    module = ModuleType('bounded_execution_stub')
+    module.acp_codex_config = lambda *args, **kwargs: ['web_search="disabled"']
+    twin_boot._codex_acp_date(module)
+    assert module.acp_codex_config(None, False, None, '') == ['web_search="disabled"', 'include_environment_context_time=false']
+
+
