@@ -226,7 +226,8 @@ class AcpEngineWork(unittest.TestCase):
         recorded = [row for row in self.web_search_events(job) if row.get('scope') == 'cli-native']
         self.assertTrue(any('https://weather.example/seoul' in json.dumps(row) for row in recorded), recorded)
 
-    def test_a_search_never_reported_finished_is_recorded_as_failed_not_as_a_success(self):
+    def test_a_search_never_reported_finished_is_recorded_as_unfinished_not_as_a_success(self):
+        # #2061: unfinished is not failed either: it is kept without deciding the Work's outcome.
         job = self.store.enqueue('acp engine request: search-the-web-1404 and-leave-one-unfinished', 'acp-11')
         self.assertTrue(self.service.run_one())
         first, second = self.store.turn_provenance(job)['native_searches']
@@ -234,8 +235,9 @@ class AcpEngineWork(unittest.TestCase):
         events = [(event['status'], event['trace'].get('call_id')) for event in self.store.task_events(job)
                   if event['tool'] == 'web_search' and event['trace'].get('scope') == 'cli-native']
         self.assertIn(('succeeded', 'ws-1'), events)
-        self.assertIn(('failed', 'ws-2'), events)
+        self.assertIn(('unavailable', 'ws-2'), events)
         self.assertNotIn(('succeeded', 'ws-2'), events)
+        self.assertNotIn(('failed', 'ws-2'), events)
 
     def test_a_search_is_marked_from_its_first_report_before_a_later_call_is_decided(self):
         order = []

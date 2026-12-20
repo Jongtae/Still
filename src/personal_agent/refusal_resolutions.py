@@ -141,7 +141,7 @@ _stop('connect', '''
     api_unavailable api_not_ready browser_failed browser_relay_unavailable
     browser_unavailable_platform code_run_unavailable drive_not_found drive_unavailable host_not_found
     host_unreachable mail_not_found mail_rate_limited mail_rejected mail_unavailable native_search_empty
-    native_search_off native_search_rejected native_search_unavailable provider_rate_limited provider_unavailable
+    native_search_off native_search_rejected native_search_unavailable native_search_unfinished provider_rate_limited provider_unavailable
     relay_refused settings_unavailable skill_unavailable source_unavailable location_unavailable
     tls_failed
 ''')
