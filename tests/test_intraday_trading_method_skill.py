@@ -29,6 +29,7 @@ NAME = 'intraday-trading-method'
 FOLDER = ROOT / 'skills' / NAME
 SKILL = f'{NAME}/{NAME}'
 GATE = 'references/backtest-gate.md'
+SEARCH = 'references/method-search.md'
 
 
 class GitHub:
@@ -47,9 +48,9 @@ class IntradayMethodContent(unittest.TestCase):
     def test_it_is_supported_versioned_content_listed_for_the_owner_to_add(self):
         record = inspect_skill(FOLDER)
         self.assertEqual((record['status'], record['licence']), (['supported_as_is'], 'AGPL-3.0-only'))
-        self.assertEqual(sorted(record['files']), ['SKILL.md', GATE], 'text only: no scripts Still would refuse')
+        self.assertEqual(sorted(record['files']), ['SKILL.md', GATE, SEARCH], 'text only: no scripts Still would refuse')
         frontmatter, _body = parse_frontmatter(self.text)
-        self.assertEqual(frontmatter['metadata']['version'], '17')
+        self.assertEqual(frontmatter['metadata']['version'], '20')
         listed = {row['name']: row for row in reference_skills()}
         # #1291: pinned to one exact commit and its content digest.
         self.assertRegex(listed[NAME]['address'], rf'^github\.com/{REPO}/tree/[0-9a-f]{{40}}/skills/{NAME}$')
@@ -186,7 +187,7 @@ class IntradayMethodContent(unittest.TestCase):
         # #1377: a steadily rising stock never pulled back to EMA(20), so the only method gave no entry.
         signals = self.text[self.text.index('## 6. Signals by method'):self.text.index('## 7. Entries')]
         for phrase in ('**Opening-range breakout (stocks in play only):**', 'SSRN 4729284', 'It has not been tested on any other exchange',
-                       'first 5-minute bar', 'previous 14 sessions', 'at least 1, that is, at least its usual opening volume', 'otherwise there is no trade',
+                       'first 5-minute bar', 'previous 14 sessions', '(relative volume) is at least 1', 'otherwise there is no trade',
                        'once per stock per day'):
             self.assertIn(phrase, signals)
         entries = self.text[self.text.index('## 7. Entries'):self.text.index('## 8. Exits')]
@@ -221,6 +222,31 @@ class IntradayMethodContent(unittest.TestCase):
         self.assertIsNone(re.search(r'\d[\d,]*\s?(krw|won|usd|원)', both), 'no budget amount is hard-coded')
         for module in SRC.rglob('*.py'):
             self.assertNotIn(NAME, module.read_text(), f'{module.name} names the {NAME} skill')
+
+
+    def test_it_finds_gates_and_adopts_sourced_methods_and_records_regime_method_signal(self):
+        """#2057 (v18): given only a goal and limits, the line never looked for a method beyond the table, a
+        seen signal was held for an unconfirmed fee or a missed chase, and rounds recorded no comparable
+        regime, method and signal."""
+        choose = self.text[self.text.index('## 4. Choose one method'):self.text.index('## 5.')]
+        for phrase in ('**Find sourced methods**', '`references/method-search.md`', '`skill_resource`', '`skill_save`',
+                       'a method adopted for the line replaces its row for that day type'):
+            self.assertIn(phrase, choose)
+        entries = self.text[self.text.index('## 7. Entries'):self.text.index('## 8.')]
+        for phrase in ('**A signal places its order in the run that sees it.**', 'record which',
+                       "A fee the account does not show is no reason to hold", 'the limit is the current ask, once'):
+            self.assertIn(phrase, entries)
+        record = self.text[self.text.index('## 11. Record each decision'):self.text.index('## 12.')]
+        for phrase in ('`regime: <day type> → method: <method> | signal: yes`', '`| signal: no`',
+                       'Every run records at least one, a stand-aside run too.'):
+            self.assertIn(phrase, record)
+        search = (FOLDER / SEARCH).read_text()
+        for phrase in ('## When to search', 'Use only what was public at the decision time', 'Pick at most three candidates',
+                       'Run the gate (section 9) on each', '**Find the real fee first.**', 'published fee schedule', '**The gate decides, not the index.**', '**Too little history is data-limited mode, not a rejection.**', '**This procedure is yours, not the owner\'s.**', 'not a filter on each method', 'Never adopt a method because its source is famous',
+                       'with `skill_save`', 'Do not paste the source', 'it grants nothing', '| adopted from <source>',
+                       '`skill_load` (`owner/<name>`)', 'returns to observe-only',
+                       "never widens the owner's budget", 'never replaces an entry rule the owner named'):
+            self.assertIn(phrase, search)
 
 
 class IntradayMethodLifecycle(unittest.TestCase):

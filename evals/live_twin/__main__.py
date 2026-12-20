@@ -9,6 +9,7 @@ COMMANDS = {
     'replay': ('replay', 'Replay a recorded window'),
     'score': ('score', 'Summarize a replay using aggregate JSON'),
     'selftest': ('selftest', 'Check the recorded inputs, clock and broker offline'),
+    'trading': ('trading', 'Report regime and method per round, signals against orders, and net results'),
     'fetch-bars': ('fetch_bars', 'Fetch read-only market bars into the private data directory'),
 }
 
